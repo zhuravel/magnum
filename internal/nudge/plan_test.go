@@ -1,0 +1,332 @@
+package nudge
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/needyou"
+)
+
+// base is a Thursday at 10:00 on this machine's clock: quiet hours are
+// local time.
+var base = time.Date(2026, 12, 10, 10, 0, 0, 0, time.Local)
+
+func testSettings(t *testing.T) Settings {
+	t.Helper()
+	q, err := ParseQuiet("22:00-08:00", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Settings{
+		RemindAfter: []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour},
+		RemindEvery: time.Hour,
+		Openers:     []string{"Heads up."},
+		Quiet:       q,
+	}
+}
+
+// pr is a PR of example/talkable that waits on your call since since.
+func pr(n int, topic string, since time.Time) needyou.Item {
+	key := fmt.Sprintf("example/talkable#%d", n)
+	return needyou.Item{Key: key, Kind: needyou.KindPR, Line: key + " your call", Wait: "your call", Repo: "example/talkable",
+		PR: n, Since: since, Topic: topic}
+}
+
+// say is the line of one pass, "" for none.
+func say(s Settings, st *State, p Pass) string {
+	u, ok := Plan(s, st, p)
+	if !ok {
+		return ""
+	}
+	return u.Text
+}
+
+// A new item is said at once, its repository and number as a person says
+// them, what it is about and its short wait; one with no topic has no colon.
+func TestANewItemIsSaidAtOnceWithItsTopic(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	if got := say(s, st, Pass{Now: base, First: true}); got != "" {
+		t.Fatalf("an empty list said %q", got)
+	}
+	items := []needyou.Item{pr(12363, "Upgrade Alpine…", base.Add(-time.Minute))}
+	if got, want := say(s, st, Pass{Now: base.Add(30 * time.Second), Items: items}), "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call."; got != want {
+		t.Errorf("new item: %q, want %q", got, want)
+	}
+	items = append(items, pr(346, "", base))
+	if got, want := say(s, st, Pass{Now: base.Add(time.Minute), Items: items}), "Heads up. talkable three forty-six, your call."; got != want {
+		t.Errorf("new item without a topic: %q, want %q", got, want)
+	}
+	if got := say(s, st, Pass{Now: base.Add(90 * time.Second), Items: items}); got != "" {
+		t.Errorf("a known item was said again at once: %q", got)
+	}
+}
+
+// After an item is first said, it is said again 15, 30 and 60 minutes after
+// it was first heard, then every hour, and never in between.
+func TestRemindersComeAt15And30And60MinutesThenHourly(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Second), First: true})
+	items := []needyou.Item{pr(12104, "Add Tailwind tokens", base)}
+	var at []time.Duration
+	var lines []string
+	for d := time.Duration(0); d <= 4*time.Hour; d += 30 * time.Second {
+		if got := say(s, st, Pass{Now: base.Add(d), Items: items}); got != "" {
+			at, lines = append(at, d), append(lines, got)
+		}
+	}
+	want := []time.Duration{0, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour, 4 * time.Hour}
+	if !slices.Equal(at, want) {
+		t.Fatalf("said at %v, want %v", at, want)
+	}
+	if w := "Heads up. talkable twelve one oh four Add Tailwind tokens: your call, for 15 minutes."; lines[1] != w {
+		t.Errorf("the first reminder: %q, want %q", lines[1], w)
+	}
+	if !strings.HasSuffix(lines[4], "for 2 hours.") {
+		t.Errorf("the hourly reminder: %q, want it to say for 2 hours", lines[4])
+	}
+	if e := st.Items[items[0].Key]; e.Times != 7 || !e.First.Equal(base) || !e.Last.Equal(base.Add(4*time.Hour)) {
+		t.Errorf("the state: %+v, want first heard at the start, said 7 times, last at 4h", e)
+	}
+}
+
+// Several items due in one pass are one line: how many wait, and the
+// oldest; the pass after says nothing.
+func TestSeveralDueBecomeOneSummaryLine(t *testing.T) {
+	s := testSettings(t)
+	heard := base.Add(-16 * time.Minute)
+	st := &State{Items: map[string]Entry{
+		"example/talkable#12363": {First: heard, Last: heard, Times: 1},
+		"example/talkable#346":   {First: heard, Last: heard, Times: 1},
+		"example/talkable#11":    {First: heard, Last: heard, Times: 1},
+	}}
+	items := []needyou.Item{
+		pr(12363, "Upgrade Alpine", base.Add(-2*time.Hour)),
+		pr(346, "Fix the footer", base.Add(-time.Hour)),
+		pr(11, "Rename a column", heard),
+	}
+	want := "Three things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 2 hours."
+	if got := say(s, st, Pass{Now: base, Items: items}); got != want {
+		t.Errorf("several due: %q, want %q", got, want)
+	}
+	if got := say(s, st, Pass{Now: base.Add(30 * time.Second), Items: items}); got != "" {
+		t.Errorf("the pass after a summary said %q", got)
+	}
+}
+
+// Quiet hours say nothing, neither a new item nor a reminder, and their end
+// says one summary line of what still waits; the reminders go on from it.
+func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	evening := time.Date(2026, 12, 10, 21, 40, 0, 0, time.Local)
+	say(s, st, Pass{Now: evening.Add(-time.Minute), First: true})
+	items := []needyou.Item{pr(12363, "Upgrade Alpine", evening)}
+	if got := say(s, st, Pass{Now: evening, Items: items}); got == "" {
+		t.Fatal("a new item before the quiet hours was not said")
+	}
+	morning := time.Date(2026, 12, 11, 8, 0, 0, 0, time.Local)
+	var said []string
+	for now := evening.Add(30 * time.Second); now.Before(morning); now = now.Add(30 * time.Second) {
+		if now.Equal(evening.Add(80 * time.Minute)) {
+			items = append(items, pr(346, "Fix the footer", now))
+		}
+		if got := say(s, st, Pass{Now: now, Items: items}); got != "" {
+			said = append(said, now.Format("15:04:05")+" "+got)
+		}
+	}
+	// 21:40 + 15m is before 22:00: the first reminder still comes.
+	if len(said) != 1 || !strings.HasPrefix(said[0], "21:55:00 ") {
+		t.Fatalf("before and in the quiet hours: %q, want the 21:55 reminder alone", said)
+	}
+	want := "Two things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 10 hours."
+	if got := say(s, st, Pass{Now: morning, Items: items}); got != want {
+		t.Errorf("the end of the quiet hours: %q, want %q", got, want)
+	}
+	for now := morning.Add(30 * time.Second); now.Before(morning.Add(time.Hour)); now = now.Add(30 * time.Second) {
+		if got := say(s, st, Pass{Now: now, Items: items}); got != "" {
+			t.Fatalf("%s: %q; the summary covers every item until its next reminder", now.Format("15:04:05"), got)
+		}
+	}
+	if got := say(s, st, Pass{Now: morning.Add(time.Hour), Items: items}); !strings.HasPrefix(got, "Two things wait on you.") {
+		t.Errorf("an hour after the summary: %q, want both reminded in one line", got)
+	}
+}
+
+// A snooze says nothing while it lasts and its end says one summary; a
+// pass while nothing waits ends the hold without a word.
+func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	until := base.Add(time.Hour)
+	items := []needyou.Item{pr(12363, "Upgrade Alpine", base.Add(5*time.Minute))}
+	for now := base; now.Before(until); now = now.Add(30 * time.Second) {
+		var in []needyou.Item
+		if now.After(base.Add(5 * time.Minute)) {
+			in = items
+		}
+		if got := say(s, st, Pass{Now: now, Items: in, Snoozed: until}); got != "" {
+			t.Fatalf("%s while snoozed: %q", now.Format("15:04:05"), got)
+		}
+	}
+	want := "One thing waits on you: talkable twelve three sixty-three Upgrade Alpine, for 55 minutes."
+	if got := say(s, st, Pass{Now: until, Items: items, Snoozed: until}); got != want {
+		t.Errorf("the snooze's end: %q, want %q", got, want)
+	}
+	st2 := &State{}
+	say(s, st2, Pass{Now: base, Snoozed: until, First: true})
+	if got := say(s, st2, Pass{Now: until}); got != "" || st2.Held {
+		t.Errorf("a snooze that ends with nothing waiting: %q, held %v", got, st2.Held)
+	}
+}
+
+// While the screen is locked nothing is said; the first unlocked pass says
+// one summary.
+func TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	items := []needyou.Item{pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base.Add(time.Minute))}
+	for now := base; now.Before(base.Add(40 * time.Minute)); now = now.Add(30 * time.Second) {
+		if got := say(s, st, Pass{Now: now, Items: items, Locked: true}); got != "" {
+			t.Fatalf("said %q while the screen was locked", got)
+		}
+	}
+	want := "Two things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 40 minutes."
+	if got := say(s, st, Pass{Now: base.Add(40 * time.Minute), Items: items}); got != want {
+		t.Errorf("the unlock: %q, want %q", got, want)
+	}
+}
+
+// The first pass after the command starts names what already waits in one
+// summary, not one line per item; a saved state that knows them all says
+// nothing on a restart, and goes on with their reminders.
+func TestTheFirstPassAfterTheStartSaysOneSummary(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	items := []needyou.Item{
+		pr(12363, "Upgrade Alpine", base.Add(-3*time.Hour)),
+		pr(346, "Fix the footer", base.Add(-time.Hour)),
+		{Key: "11", Kind: needyou.KindTask, Task: 11, Wait: "questions", Topic: "Add Tailwind tokens", Since: base.Add(-10 * time.Minute)},
+	}
+	want := "Three things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 3 hours."
+	if got := say(s, st, Pass{Now: base, Items: items, First: true}); got != want {
+		t.Errorf("the first pass: %q, want %q", got, want)
+	}
+	if got := say(s, st, Pass{Now: base.Add(30 * time.Second), Items: items}); got != "" {
+		t.Errorf("the pass after the first: %q", got)
+	}
+	saved := st.Clone()
+	if got := say(s, saved, Pass{Now: base.Add(time.Minute), Items: items, First: true}); got != "" {
+		t.Errorf("a restart whose saved state knows every item said %q", got)
+	}
+	if got := say(s, saved, Pass{Now: base.Add(15 * time.Minute), Items: items}); !strings.HasPrefix(got, "Three things wait on you.") {
+		t.Errorf("the reminders after a restart: %q", got)
+	}
+}
+
+// An item that leaves the list is dropped from the state; when it comes
+// back it is new again.
+func TestAnItemThatLeavesTheListIsForgotten(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	it := pr(12363, "Upgrade Alpine", base)
+	say(s, st, Pass{Now: base, Items: []needyou.Item{it}})
+	say(s, st, Pass{Now: base.Add(time.Minute)})
+	if len(st.Items) != 0 {
+		t.Fatalf("the state keeps %v after the item left the list", slices.Collect(maps.Keys(st.Items)))
+	}
+	if got := say(s, st, Pass{Now: base.Add(2 * time.Minute), Items: []needyou.Item{it}}); !strings.HasSuffix(got, ": your call.") {
+		t.Errorf("the item back on the list: %q, want it said as new", got)
+	}
+}
+
+// Several new items in one pass are one line; the openers take turns.
+func TestSeveralNewItemsAreOneLineAndOpenersTakeTurns(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	s.Openers = []string{"Heads up.", "Hey."}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	items := []needyou.Item{pr(12363, "Upgrade Alpine", base.Add(-5*time.Minute)), pr(346, "Fix the footer", base)}
+	want := "Heads up. Two new things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine: your call."
+	if got := say(s, st, Pass{Now: base, Items: items}); got != want {
+		t.Errorf("two new: %q, want %q", got, want)
+	}
+	items = append(items, needyou.Item{Key: "factory:disk", Kind: needyou.KindFactory, Wait: "disk full", Since: base})
+	if got, want := say(s, st, Pass{Now: base.Add(time.Minute), Items: items}), "Hey. the factory, disk full."; got != want {
+		t.Errorf("the next opener: %q, want %q", got, want)
+	}
+}
+
+// Quiet hours run across midnight in local time, a quiet day is quiet all
+// day, and equal ends or a bad day are refused.
+func TestQuietHoursSpanMidnightAndQuietDaysAreWhole(t *testing.T) {
+	q, err := ParseQuiet("22:00-08:00", []string{"sat", "Sunday"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(day, hour, minute int) time.Time { return time.Date(2026, 12, day, hour, minute, 0, 0, time.Local) }
+	for _, tc := range []struct {
+		t    time.Time
+		want bool
+	}{
+		{at(10, 21, 59), false}, {at(10, 22, 0), true}, {at(11, 7, 59), true}, {at(11, 8, 0), false},
+		{at(12, 13, 0), true}, {at(13, 13, 0), true}, {at(14, 13, 0), false},
+	} {
+		if got := q.In(tc.t); got != tc.want {
+			t.Errorf("In(%s) = %v, want %v", tc.t.Format("Mon 15:04"), got, tc.want)
+		}
+	}
+	day, err := ParseQuiet("12:30-14:00", nil)
+	if err != nil || !day.In(at(10, 13, 0)) || day.In(at(10, 14, 0)) {
+		t.Errorf("a quiet span within a day: %v", err)
+	}
+	if none, err := ParseQuiet("", nil); err != nil || none.In(at(10, 3, 0)) {
+		t.Errorf("no quiet hours: %v", err)
+	}
+	for _, bad := range []string{"22:00-22:00", "25:00-08:00", "22-08", "22:00"} {
+		if _, err := ParseQuiet(bad, nil); err == nil {
+			t.Errorf("ParseQuiet(%q) took it", bad)
+		}
+	}
+	if _, err := ParseQuiet("", []string{"someday"}); err == nil {
+		t.Error("a day that is no day was taken")
+	}
+}
+
+// Each line posts a notification for every item it names: a new item's
+// with a sound, a reminder's without, and a summary one per item that is
+// due, the oldest first and at most five, never one for the summary itself.
+func TestEveryLinePostsANotificationPerItemItNames(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	it := pr(12363, "Upgrade Alpine…", base.Add(-2*time.Hour))
+	it.Words = "example/talkable#12363 needs you: fix: your call"
+	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{it}})
+	want := []Note{{Key: it.Key, Title: "talkable #12363 Upgrade Alpine…",
+		Message: "example/talkable#12363 needs you: fix: your call · for 2 hours", Sound: true}}
+	if !ok || !slices.Equal(l.Notes, want) {
+		t.Errorf("a new item's notes: %+v, want %+v", l.Notes, want)
+	}
+	l, ok = Plan(s, st, Pass{Now: base.Add(15 * time.Minute), Items: []needyou.Item{it}})
+	if !ok || len(l.Notes) != 1 || l.Notes[0].Sound || l.Notes[0].Key != it.Key {
+		t.Errorf("a reminder's notes: %+v, want one without a sound", l.Notes)
+	}
+
+	st = &State{}
+	var items []needyou.Item
+	for i := range 7 {
+		items = append(items, pr(100+i, "", base.Add(-time.Duration(7-i)*time.Hour)))
+	}
+	l, ok = Plan(s, st, Pass{Now: base, Items: items, First: true})
+	var keys []string
+	for _, n := range l.Notes {
+		if !n.Sound {
+			t.Errorf("the first note of %s has no sound", n.Key)
+		}
+		keys = append(keys, n.Key)
+	}
+	wantKeys := []string{"example/talkable#100", "example/talkable#101", "example/talkable#102", "example/talkable#103", "example/talkable#104"}
+	if !ok || !strings.HasPrefix(l.Text, "Seven things wait on you.") || !slices.Equal(keys, wantKeys) {
+		t.Errorf("a summary of seven: %q, notes %v; want the five oldest", l.Text, keys)
+	}
+}
