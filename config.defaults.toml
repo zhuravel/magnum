@@ -336,7 +336,15 @@ auto_deploy = true                # the review daemon deploys your own PRs to th
                                   # review requests and `magnum review` still run; 0 = off); the factory's local
                                   # review waits, and its stages' Codex roles run as their codex_fallback (the twin
                                   # fx-points-codex sits out)
-# codex_hard = 95                 # at this % used, rounds that need Codex wait until it is below again (0 = off)
+# codex_hard = 95                 # at this % used, Codex pauses until it is below again (0 = off): rounds that need it
+                                  # run without it (codex_hard_fallback) or wait
+# codex_hard_fallback = false     # true: at codex_hard a review round runs without Codex instead of waiting: the watch's
+                                  # judge_fallback judges in a Codex judge's place and the Codex reviewers (codex-review
+                                  # too) sit out; a round event (round.without_codex) and `magnum status` name each such
+                                  # round. The factory's local review, a task's and a fix cycle's, runs so at the hard
+                                  # cap too (its events review.without_codex, fix.local_without_codex). A watch with no
+                                  # judge_fallback of another kind still waits. Such a round never approves, as the
+                                  # App or as you. false = every round that needs Codex waits for the cap
 # codex_home = ""                 # "" = $CODEX_HOME, else ~/.codex
 
 # Triage: before a round starts its agents, a cheap model reads the round's diff and says which reviewers it
@@ -467,8 +475,8 @@ critic_prompt = "notes-critic.md" # in prompts_dir; the embedded copy when absen
 critic_timeout = "30m"            # a critic turn that takes longer is abandoned
 critic_fallback_models = ["opus"] # when critic_model hits its own limit, the critique restarts on these, in order
                                   # ([] = the kind's fallback_models)
-critic_declines = 2               # proposals of a repository the critic may reject or re-curate in a row; the next
-                                  # one waits for you (`magnum notes <repo> --review`)
+critic_declines = 2               # proposals of a repository the critic may reject or re-curate in a row; then they
+                                  # wait for you (`magnum notes <repo> --review`) for a week, and the critic comes back
 critic_per_day = 4                # critiques started per local day, over every repository
 
 # The review pipeline ("a Procfile of agents"): [kinds.<name>] says how to drive an agent CLI, each

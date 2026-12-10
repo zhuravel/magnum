@@ -287,6 +287,7 @@ type statusMachine struct {
 	Cmd    string    `json:"cmd,omitempty"`
 	Error  string    `json:"error"`
 	Rounds int       `json:"rounds"`
+	Others int       `json:"others,omitempty"` // rounds with another error than Error
 	Last   time.Time `json:"last"`
 }
 
@@ -415,6 +416,23 @@ type statusCodexUsage struct {
 	SoftAt        *time.Time `json:"soft_at,omitempty"`
 	HardAt        *time.Time `json:"hard_at,omitempty"`
 	OverruledAt   *time.Time `json:"overruled_at,omitempty"`
+	// HardFallback is [usage] codex_hard_fallback: at the hard cap rounds
+	// run without Codex instead of waiting.
+	HardFallback bool `json:"hard_fallback"`
+	// WithoutCodex are the rounds that started without Codex at the hard
+	// cap since the window began (engine.EventRoundWithoutCodex), newest
+	// first.
+	WithoutCodex []statusWithoutCodex `json:"without_codex,omitempty"`
+}
+
+// statusWithoutCodex is one round that ran without Codex at the hard cap:
+// its PR ("owner/name#N"), when it started and the event's sentence, which
+// names the role that judged in the Codex judge's place and those that sat
+// out.
+type statusWithoutCodex struct {
+	PR      string    `json:"pr"`
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
 }
 
 // statusRetro is the learning loop: whether [learn] schedules the daily
@@ -441,11 +459,16 @@ type statusRetro struct {
 // still has to restart on (engine.KVLearnRestart). It is left out when no
 // proposal was ever made and no restart waits.
 type statusLearn struct {
-	Last    *statusLearnLast         `json:"last,omitempty"`
-	Held    int                      `json:"held"`
-	Passed  int                      `json:"passed"`
-	Gating  int                      `json:"gating"`
-	Restart *engine.LearnRestartMark `json:"restart,omitempty"`
+	Last *statusLearnLast `json:"last,omitempty"`
+	Held int              `json:"held"`
+	// HeldWhy is why the gate held the oldest held proposal (its reason),
+	// and HeldExpires when it expires unless decided
+	// (engine.LearnProposalExpires).
+	HeldWhy     string                   `json:"held_why,omitempty"`
+	HeldExpires *time.Time               `json:"held_expires,omitempty"`
+	Passed      int                      `json:"passed"`
+	Gating      int                      `json:"gating"`
+	Restart     *engine.LearnRestartMark `json:"restart,omitempty"`
 }
 
 // statusLearnLast is the newest skill proposal.

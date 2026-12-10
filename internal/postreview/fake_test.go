@@ -3,9 +3,11 @@ package postreview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
@@ -69,6 +71,19 @@ type world struct {
 	// readback overrides the review GET returns (user, commit, state, body).
 	readUser, readCommit, readState, readBody string
 	readComments                              int // -1: as many as were sent
+	// readMisses: the next readMisses GETs of a review (its comments too)
+	// answer 404, as GitHub does for a review it created a moment ago.
+	readMisses int
+	// lateNodes are listed from the reviews list's lateAt-th read on: a
+	// review GitHub created while the POST's answer was lost, listed late.
+	lateNodes []node
+	lateAt    int
+	lists     int // the reviews lists read
+	// prFails and listFails: the next prFails reads of the PR, and the next
+	// listFails reads of its reviews, fail with no answer (a TLS handshake
+	// timeout, a dropped connection); prRefusals answer the PR's read 403.
+	prFails, listFails, prRefusals int
+	slept                          []time.Duration
 
 	gitDiffs map[string]string // path → git diff output
 	missing  map[string]bool   // commits git does not have
@@ -110,7 +125,8 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) deps() Deps {
-	return Deps{GitHub: &github.Client{Run: w.fake, Env: map[string]string{"GH_CONFIG_DIR": "/state/gh/talkable-app"}}, Git: gitx.New(w.fake), Dir: "."}
+	return Deps{GitHub: &github.Client{Run: w.fake, Env: map[string]string{"GH_CONFIG_DIR": "/state/gh/talkable-app"}}, Git: gitx.New(w.fake), Dir: ".",
+		Sleep: func(_ context.Context, d time.Duration) error { w.slept = append(w.slept, d); return nil }}
 }
 
 func (w *world) run(o Options, file string) Outcome {
@@ -147,6 +163,13 @@ func (w *world) gh(c execx.Cmd) (execx.Result, error) {
 		if w.listErr != nil {
 			return execx.Result{}, w.listErr
 		}
+		if w.listFails > 0 {
+			w.listFails--
+			return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("error connecting to api.github.com")}
+		}
+		if w.lists++; w.lists == w.lateAt {
+			w.nodes = append(w.nodes, w.lateNodes...)
+		}
 		var nodes []map[string]any
 		for _, n := range w.nodes {
 			typ := "User"
@@ -182,6 +205,12 @@ func (w *world) gh(c execx.Cmd) (execx.Result, error) {
 	}
 	path := args[1]
 	switch {
+	case path == "repos/talkable/talkable/pulls/5" && w.prRefusals > 0:
+		w.prRefusals--
+		return apiFail(c, 403, "Resource not accessible by integration")
+	case path == "repos/talkable/talkable/pulls/5" && w.prFails > 0:
+		w.prFails--
+		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("net/http: TLS handshake timeout")}
 	case path == "repos/talkable/talkable/pulls/5":
 		return ok(map[string]any{"base": map[string]any{"sha": w.prBase}, "head": map[string]any{"sha": w.prHead}})
 	case strings.HasPrefix(path, "repos/talkable/talkable/pulls/5/files?per_page=100&page="):
@@ -192,6 +221,10 @@ func (w *world) gh(c execx.Cmd) (execx.Result, error) {
 	case strings.HasPrefix(path, "repos/talkable/talkable/compare/"):
 		return ok(map[string]any{"status": "ahead", "files": w.compareFiles})
 	case strings.HasPrefix(path, reviews+"/"):
+		if w.readMisses > 0 {
+			w.readMisses--
+			return apiFail(c, 404, "Not Found")
+		}
 		rest := strings.TrimPrefix(path, reviews+"/")
 		id, tail, _ := strings.Cut(rest, "/")
 		if tail != "" {

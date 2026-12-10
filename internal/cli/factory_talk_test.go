@@ -9,11 +9,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -122,7 +124,7 @@ func TestFactoryTalkQueuesATalkRequest(t *testing.T) {
 	refuse := false
 	tt := newFactoryTalkTest(t, func(q registry.Request) (string, string) {
 		if refuse {
-			return registry.RequestFailed, "PR-12345 is stopped: a task that ended has no liaison to talk with"
+			return registry.RequestFailed, "the liaison of PR-12345: no factory role fx-liaison"
 		}
 		return talked(t, &got, "p_9")(q)
 	})
@@ -155,7 +157,7 @@ func TestFactoryTalkQueuesATalkRequest(t *testing.T) {
 
 	refuse = true
 	tt.stderr.Reset()
-	if code := tt.run("factory", "talk", "PR-12345"); code != 1 || !strings.Contains(tt.stderr.String(), "PR-12345 is stopped") {
+	if code := tt.run("factory", "talk", "PR-12345"); code != 1 || !strings.Contains(tt.stderr.String(), "no factory role fx-liaison") {
 		t.Fatalf("a refused talk: exit %d, stderr %s", code, tt.stderr)
 	}
 	for _, bad := range [][]string{{}, {"PR-12345", "PR-12346"}} {
@@ -208,7 +210,7 @@ func TestFactoryTalkStepsIntoNothingWithoutAnAnswerAndSaysWhatFailed(t *testing.
 	refuse := false
 	tt := newFactoryTalkTest(t, func(q registry.Request) (string, string) {
 		if refuse {
-			return registry.RequestFailed, "PR-12345 is stopped: a task that ended has no liaison to talk with"
+			return registry.RequestFailed, "the liaison of PR-12345: no factory role fx-liaison"
 		}
 		return talked(t, &got, "p_9")(q)
 	})
@@ -361,5 +363,84 @@ func TestFactoryTalkAboutAPRsCallsQueuesItsTalkAndStepsIntoItsLiaison(t *testing
 	}
 	if len(tt.focused) != focused {
 		t.Fatalf("a refused talk focused %q", tt.focused[focused:])
+	}
+}
+
+// `magnum factory talk --needs-me` talks about the task that waits on you
+// longest, as the running factory daemon last listed what waits on you
+// (needs.json, oldest first): a PR or a blocker before it is passed over, it
+// says which task it took, then talks as `talk <task>` does and steps into
+// the liaison's pane. It is the herdr palette's "talk about the task that
+// waits on me", one action from anywhere in herdr, where before you had to
+// open the factory screen and find the row. No daemon running, a list of
+// another daemon's, or no task in it, is said and talks with nobody; a task
+// beside --needs-me is a usage error.
+func TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest(t *testing.T) {
+	storetest.Serial(t)
+	var got factory.TalkPayload
+	tt := newFactoryTalkTest(t, talked(t, &got, "p_9"))
+	comm, args := daemonRulePS("/opt/bin/magnum", "/opt/bin/magnum factory daemon")
+	tt.fake.Rules = append([]execx.Rule{comm, args}, tt.fake.Rules...)
+	pid := 250
+	daemonSys.FactoryPID = func(paths.Layout) (int, error) { return pid, nil }
+	older := tt.task(t, "PR-12344", registry.TaskNeedsYou)
+	newer := tt.task(t, "PR-12345", registry.TaskNeedsYou)
+	tt.liaison(t, older, "factory-liaison/liaison-1-fx-liaison", "p_9")
+	at := time.Date(2026, 12, 9, 9, 30, 0, 0, time.UTC)
+	writeNeeds := func(writer int, items ...factory.NeedItem) {
+		t.Helper()
+		b, err := json.Marshal(factory.NeedsRecord{PID: writer, At: at, Items: items})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fsx.WriteFileAtomic(tt.ctx.Layout.FactoryNeeds(), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocker := factory.NeedItem{Key: "factory:mysql", Kind: factory.NeedFactory, Line: "MySQL down", Wait: "MySQL", Since: at.Add(-3 * time.Hour)}
+	pr := factory.NeedItem{Key: "example/shop#41", Kind: factory.NeedPR, Line: "example/shop#41 your call", Wait: "your call",
+		Repo: "example/shop", PR: 41, Since: at.Add(-2 * time.Hour)}
+	first := factory.NeedItem{Key: strconv.FormatInt(older.ID, 10), Kind: factory.NeedTask, Line: "PR-12344 questions", Wait: "questions",
+		Words: "PR-12344: you: 2 questions before coding", Task: older.ID, Since: at.Add(-time.Hour)}
+	second := factory.NeedItem{Key: strconv.FormatInt(newer.ID, 10), Kind: factory.NeedTask, Line: "PR-12345 ready to push", Wait: "ready to push",
+		Task: newer.ID, Since: at.Add(-time.Minute)}
+	writeNeeds(pid, blocker, pr, first, second)
+
+	if code := tt.run("factory", "talk", "--needs-me"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, tt.stderr)
+	}
+	if got != (factory.TalkPayload{TaskID: older.ID, Surface: "cli"}) {
+		t.Fatalf("payload %+v, want a talk about task %d, the oldest task that waits on you", got, older.ID)
+	}
+	out := tt.stdout.String()
+	if !strings.Contains(out, "waits on you longest: PR-12344: you: 2 questions before coding") ||
+		!strings.Contains(out, "you're in the pane of the liaison") {
+		t.Fatalf("stdout %q, want the task it took and the step into its liaison", out)
+	}
+	if len(tt.focused) != 1 || tt.focused[0] != "factory-liaison/liaison-1-fx-liaison" {
+		t.Fatalf("herdr focused %q, want the liaison's agent", tt.focused)
+	}
+
+	for _, c := range []struct {
+		name  string
+		setup func()
+		want  string
+	}{
+		{"no task waits", func() { writeNeeds(pid, blocker, pr) }, "no task waits on you"},
+		{"another daemon's list", func() { writeNeeds(pid+1, first) }, "no task waits on you"},
+		{"no daemon", func() { pid = 0 }, "no factory daemon runs"},
+	} {
+		c.setup()
+		got = factory.TalkPayload{}
+		tt.stderr.Reset()
+		if code := tt.run("factory", "talk", "--needs-me"); code != 1 || !strings.Contains(tt.stderr.String(), c.want) {
+			t.Errorf("%s: exit %d, stderr %q, want 1 saying %q", c.name, code, tt.stderr, c.want)
+		}
+		if got != (factory.TalkPayload{}) {
+			t.Errorf("%s: talked %+v", c.name, got)
+		}
+	}
+	if code := tt.run("factory", "talk", "--needs-me", "PR-12345"); code != 2 {
+		t.Errorf("--needs-me with a task: exit %d, want a usage error", code)
 	}
 }

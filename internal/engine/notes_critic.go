@@ -317,8 +317,10 @@ func (e *Engine) criticToolPause(ctx context.Context) string {
 // nextCritique is the oldest pending curation proposal the critic may take
 // now: a curator's (not a restore, not a recovery), with fewer than
 // criticAttempts undecided critiques, no stop within curateRetry, its
-// repository below [notes] critic_declines in a row and no round of it in
-// its judge stage (no queue: a later tick tries again), and allowed by
+// repository not stepped back from (CriticSteppedBack: critic_declines
+// declines in a row, the last within CriticStepBack), no round of it in
+// its judge stage (no queue: a later tick tries again), not a proposal from
+// before a step-back that no longer merges (criticBackStale), and allowed by
 // `magnum pause` (only the operator's --curate proposals are critiqued
 // under it).
 func (e *Engine) nextCritique(ctx context.Context, now time.Time) (store.Repo, store.NotesProposal, bool) {
@@ -344,7 +346,8 @@ func (e *Engine) nextCritique(ctx context.Context, now time.Time) (store.Repo, s
 		if n, _ := CriticAttempts(ctx, e.st, p.ID); n >= CriticMaxAttempts {
 			continue
 		}
-		if CriticDeclines(ctx, e.st, repo.ID) >= e.cfg.Notes.CriticDeclines || e.notesJudging(ctx, repo.ID) {
+		if CriticSteppedBack(ctx, e.st, repo.ID, e.cfg.Notes.CriticDeclines, now) || e.notesJudging(ctx, repo.ID) ||
+			e.criticBackStale(ctx, repo, p, now) {
 			continue
 		}
 		return repo, p, true
@@ -369,23 +372,66 @@ func CriticAttempts(ctx context.Context, st *store.Store, id int64) (int, error)
 // sent back in a row, newest first: an apply by anyone or a decision of the
 // operator ends the run; magnum's own decisions (an expiry, an invalid
 // proposal, a stale follow-up) and waiting proposals neither count nor end
-// it. At [notes] critic_declines the critic steps back: the repository's
-// next proposal waits for the operator.
+// it. At [notes] critic_declines the critic steps back (CriticSteppedBack).
 func CriticDeclines(ctx context.Context, st *store.Store, repoID int64) int {
+	n, _ := criticDeclineRun(ctx, st, repoID)
+	return n
+}
+
+// CriticStepBack is how long the critic stays stepped back from a
+// repository after the decline that made it: the repository's proposals
+// wait for the operator that long, then the critic takes the waiting one
+// again, and its next decline steps it back for as long again.
+const CriticStepBack = 7 * 24 * time.Hour
+
+// CriticSteppedBack reports whether the critic is stepped back from repoID
+// at now: limit declines in a row (CriticDeclines), the newest of them
+// within CriticStepBack.
+func CriticSteppedBack(ctx context.Context, st *store.Store, repoID int64, limit int, now time.Time) bool {
+	n, last := criticDeclineRun(ctx, st, repoID)
+	return n >= limit && now.Sub(last) < CriticStepBack
+}
+
+// criticBackStale reports whether p, a curation of repo made before the
+// critic's step-back from it ended, no longer merges with the notes: the
+// critic back from the step-back could only decline it (an apply needs a
+// clean merge) and step back again for a mere "redo from the notes now".
+// The critic skips it (nextCritique), and the next curation scan supersedes
+// it at once, as magnum's own decision, with a curation of the notes now
+// (dueCurations), which the critic takes instead.
+func (e *Engine) criticBackStale(ctx context.Context, repo store.Repo, p store.NotesProposal, now time.Time) bool {
+	if !e.cfg.Notes.Critic || p.Kind != store.ProposalCuration || p.Trigger == CurateTriggerRecover {
+		return false
+	}
+	n, last := criticDeclineRun(ctx, e.st, repo.ID)
+	back := last.Add(CriticStepBack)
+	if n < e.cfg.Notes.CriticDeclines || now.Before(back) || !p.CreatedAt.Before(back) {
+		return false
+	}
+	return e.staleConflicts(ctx, repo, p)
+}
+
+// criticDeclineRun is CriticDeclines with the time of the newest decline
+// of the run (zero with none).
+func criticDeclineRun(ctx context.Context, st *store.Store, repoID int64) (int, time.Time) {
 	ps, err := st.NotesProposals(ctx, store.NotesProposalFilter{RepoID: repoID, Limit: 50})
 	if err != nil {
-		return 0
+		return 0, time.Time{}
 	}
 	n := 0
+	var last time.Time
 	for _, p := range ps {
 		switch {
 		case p.State == store.ProposalApplied || p.DecidedBy == store.DecidedByOperator:
-			return n
+			return n, last
 		case p.DecidedBy == store.DecidedByCritic && (p.State == store.ProposalRejected || p.State == store.ProposalSuperseded):
 			n++
+			if at := store.Deref(p.DecidedAt); at.After(last) {
+				last = at
+			}
 		}
 	}
-	return n
+	return n, last
 }
 
 func (e *Engine) criticTriedRecently(id int64, now time.Time) bool {
@@ -797,9 +843,9 @@ func (c *critique) act(ctx context.Context, d notes.Decision, in critiqueIn) {
 	}
 	c.end(ctx, rec)
 	what := map[string]string{notes.DecisionReject: "rejected", notes.DecisionRecurate: "re-curated"}[d.Decision]
-	if n := CriticDeclines(ctx, e.st, c.repo.ID); n >= e.cfg.Notes.CriticDeclines {
-		c.decided(ctx, what, reason, fmt.Sprintf(" The critic declined %s in a row and stepped back: the next proposal of %s waits for you.",
-			textx.Count(n, "proposal", "proposals"), c.full))
+	if CriticSteppedBack(ctx, e.st, c.repo.ID, e.cfg.Notes.CriticDeclines, e.now()) {
+		c.decided(ctx, what, reason, fmt.Sprintf(" The critic declined %s in a row and stepped back for %s: the proposals of %s wait for you till then.",
+			textx.Count(CriticDeclines(ctx, e.st, c.repo.ID), "proposal", "proposals"), textx.DurationWords(CriticStepBack), c.full))
 		return
 	}
 	if !e.curationRuns() {

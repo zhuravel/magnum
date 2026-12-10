@@ -342,6 +342,88 @@ func TestTheCriticStepsBackAfterDeclinesInARow(t *testing.T) {
 	}
 }
 
+// The critic's step-back lasts a week from the decline that made it: a
+// repository whose proposals wait for an operator who does not review them
+// would otherwise never be curated again (its misses wait, and a stale
+// proposal is curated anew each day for nobody). After the week the critic
+// takes the waiting proposal; its next decline steps it back again.
+func TestTheCriticComesBackAWeekAfterItSteppedBack(t *testing.T) {
+	h, cr, _ := criticHarness(t, decides(notes.DecisionReject, "keep the QA steps for the admin"), func(h *harness) { h.cfg.Notes.CriticDeclines = 2 })
+	curatedProposal(t, h)
+	h.tick()
+	h.settle()
+	h.advance(11 * time.Minute)
+	h.tick() // the review curation
+	h.settle()
+	h.tick() // its critique, the second decline: the critic steps back
+	h.settle()
+	h.advance(24 * time.Hour) // the next curation a trigger starts, a day later
+	p3 := curatedProposal(t, h)
+	if !CriticSteppedBack(h.ctx, h.st, p3.RepoID, 2, h.e.now()) {
+		t.Fatal("the critic has not stepped back after two declines")
+	}
+	h.advance(CriticStepBack - 24*time.Hour - time.Hour)
+	h.tick()
+	h.settle()
+	if cr.count() != 2 || proposalNow(t, h, p3.ID).State != store.ProposalPending {
+		t.Fatalf("critiques = %d within the week, the third proposal = %+v", cr.count(), proposalNow(t, h, p3.ID))
+	}
+	h.advance(2 * time.Hour)
+	if CriticSteppedBack(h.ctx, h.st, p3.RepoID, 2, h.e.now()) {
+		t.Fatal("the critic is still stepped back a week after its last decline")
+	}
+	h.tick()
+	h.settle()
+	if cr.count() != 3 || proposalNow(t, h, p3.ID).State != store.ProposalRejected {
+		t.Fatalf("critiques = %d after the week, the third proposal = %+v; want it critiqued", cr.count(), proposalNow(t, h, p3.ID))
+	}
+	if msg := decidedEvent(t, h); !strings.Contains(msg, "stepped back") {
+		t.Errorf("the third decline does not step the critic back again: %q", msg)
+	}
+	if v, _ := h.e.getKV(h.ctx, KVNotesRecurate("talkable/talkable")); v != "" {
+		t.Errorf("a re-curation was marked by a decline that stepped back: %q", v)
+	}
+}
+
+// At the end of its step-back the critic finds a proposal made while it
+// was away that no longer merges with the notes (judges write a busy
+// repository's notes every hour): it could only decline it and step back
+// for another week. The daemon supersedes that proposal on its own (an
+// uncounted decision) with a curation of the notes now, and the critic
+// takes the new one.
+func TestTheCriticBackFromAStepBackGetsAFreshProposal(t *testing.T) {
+	h, cr, nr := criticHarness(t, decides(notes.DecisionReject, "keep the QA steps for the admin"), func(h *harness) { h.cfg.Notes.CriticDeclines = 2 })
+	curatedProposal(t, h)
+	h.tick()
+	h.settle()
+	h.advance(11 * time.Minute)
+	h.tick() // the review curation
+	h.settle()
+	h.tick() // its critique, the second decline: the critic steps back
+	h.settle()
+	h.advance(CriticStepBack - 12*time.Hour) // the daily stale follow-up keeps the waiting proposal under a day old
+	p3 := curatedProposal(t, h)
+	h.advance(11 * time.Hour)
+	h.tick()
+	h.settle()
+	writeNotes(t, nr, staleNotes, nil) // a round rewrites the line p3 rewrites: no merge
+	h.advance(2 * time.Hour)
+	for range 3 {
+		h.tick()
+		h.settle()
+	}
+	if got := proposalNow(t, h, p3.ID); got.State != store.ProposalSuperseded || got.DecidedBy != store.DecidedByMagnum {
+		t.Fatalf("the proposal made during the step-back = %+v; want it superseded by magnum", got)
+	}
+	if cs := critiques(t, h, p3.ID); len(cs) != 0 {
+		t.Errorf("the critic critiqued the proposal that no longer merges: %+v", cs)
+	}
+	ps := proposals(t, h)
+	if cr.count() != 3 || len(ps) == 0 || ps[0].ID == p3.ID || len(critiques(t, h, ps[0].ID)) != 1 {
+		t.Fatalf("critiques = %d, proposals = %+v; want the new curation critiqued", cr.count(), ps)
+	}
+}
+
 // Two critiques without a valid decision are two attempts: the proposal is
 // left to the operator for good, across a daemon restart, with one toast.
 func TestTwoUndecidedAttemptsLeaveAProposalToTheOperatorAcrossARestart(t *testing.T) {

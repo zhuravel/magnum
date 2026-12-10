@@ -269,6 +269,38 @@ func TestARetryOfAFailedTasksPRIsTheTasks(t *testing.T) {
 	}
 }
 
+// A word on a PR a task carries is refused in the words of the task's state:
+// a published task's staging QA is the task's own, and its word is the
+// task's `--staging` retry; a task not yet published walks the PR once it
+// is, and its `--staging` word is refused too, so the words do not name it.
+func TestAWordOnATasksPRIsRefusedInTheWordsOfTheTasksState(t *testing.T) {
+	for _, tc := range []struct {
+		state    string
+		want     string
+		wantNot  string
+		scenario string
+	}{
+		{registry.TaskPublished, "its staging QA is the task's (`magnum factory retry PR-12398 --staging void`)", "is not walked", "published"},
+		{registry.TaskActive, "is not walked until PR-12398 is published", "--staging", "not yet published"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			r := newOwnQARig(t)
+			r.ownToWalk("void")
+			task := r.harness.task("PR-12398", tc.state, "publish")
+			if err := r.reg.TransitionTask(r.ctx, task.ID, nil, tc.state, func(u *registry.TaskUpdate) { u.Set("pr_number", ownRef.Number) }); err != nil {
+				t.Fatal(err)
+			}
+			_, err := r.e.retryTask(r.ctx, RetryPayload{Repo: ownRef.Repo, Number: ownRef.Number, Staging: "void", Skip: true})
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.wantNot) {
+				t.Fatalf("a word on the PR of a %s task: %v, want it refused with %q and without %q", tc.scenario, err, tc.want, tc.wantNot)
+			}
+			if got := r.ownEnv("void"); got.Skipped {
+				t.Fatal("the refused word skipped the env of your PR's record")
+			}
+		})
+	}
+}
+
 // Your own PR's bugs go to its fixer as a task's do: the hand names no task
 // and the PR, and the env shows them handed.
 func TestYourOwnPRsBugsGoToItsFixer(t *testing.T) {
@@ -304,6 +336,55 @@ func TestYourOwnPRsWalkEndsWhenThePRLeaves(t *testing.T) {
 	q := &qaSubject{pr: ownRef}
 	if !slices.Contains(r.copies.stoppedBrowsers, "staging-"+q.name()+"-void") {
 		t.Fatalf("stopped browsers %v, want your PR's", r.copies.stoppedBrowsers)
+	}
+}
+
+// A walk of your own PR tended while your PRs cannot be listed
+// (tendOwnWalks) reads its env's status for the base the PR was walked on,
+// not the repository's default, and judges its verdict as the PR it
+// walked: its report names the PR's title.
+func TestAFailedReadOfYourPRsTendsItsWalkAsTheBaseAndTitleItWalked(t *testing.T) {
+	r := newOwnQARig(t)
+	r.ownAt(prHead, func(p *PRState) { p.BaseRef = "release" })
+	var printed []string
+	var mu sync.Mutex
+	r.e.printPDF = func(_ context.Context, htmlPath, pdfPath string) error {
+		page, err := os.ReadFile(htmlPath)
+		mu.Lock()
+		printed = append(printed, string(page))
+		mu.Unlock()
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(pdfPath, []byte("%PDF-1.7 the report %%EOF"), 0o600)
+	}
+	run := r.ownToWalk("void")
+	r.stg.mu.Lock()
+	read := len(r.stg.prs)
+	r.stg.mu.Unlock()
+	r.magnum.mu.Lock()
+	r.magnum.ownErr = os.ErrDeadlineExceeded
+	r.magnum.mu.Unlock()
+	r.ownVerdict(run, passRow)
+	r.step()
+	if got := r.ownEnv("void"); got.State != StagingQAPassed || len(got.Runs) != 1 || got.Runs[0].Outcome != walkPassed {
+		t.Fatalf("void after its verdict while your PRs cannot be read: %s %q, want it judged", got.State, got.Why)
+	}
+	r.stg.mu.Lock()
+	var bases []string
+	for _, pr := range r.stg.prs[read:] {
+		if pr.Number == ownRef.Number {
+			bases = append(bases, pr.Base)
+		}
+	}
+	r.stg.mu.Unlock()
+	if len(bases) == 0 || slices.ContainsFunc(bases, func(b string) bool { return b != "release" }) {
+		t.Fatalf("the env's status read for your PR on bases %q, want the PR's own, release", bases)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(printed) != 1 || !strings.Contains(printed[0], "PS-777 the referral export") {
+		t.Fatalf("%d report pages printed, want one that names the PR's title", len(printed))
 	}
 }
 

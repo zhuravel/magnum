@@ -122,7 +122,7 @@ type Runtime interface {
 	Proving(entry int64) bool
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
-	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	Talk(ctx context.Context, t registry.Task, prompt, note string) (pane string, err error)
 	// Ask starts a role for one turn beside the task's liaison and sends it
 	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
 	// parks nothing and says so (agents.ErrHumanActive).

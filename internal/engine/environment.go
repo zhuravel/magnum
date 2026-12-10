@@ -52,6 +52,9 @@ type MachineGroup struct {
 	Error string
 	// Rounds counts the events (one per round) that list the command.
 	Rounds int
+	// Others counts those of Rounds whose error is not Error, digits aside
+	// (sameMachineError): a group shows its newest error alone.
+	Others int
 	// First and Last are the oldest and the newest of those events.
 	First, Last time.Time
 }
@@ -65,6 +68,7 @@ func MachineGroups(evs []store.Event) []MachineGroup {
 	type key struct{ repo, cmd string }
 	idx := map[key]int{}
 	var out []MachineGroup
+	var said [][]string // each group's errors, one per round
 	for _, ev := range evs {
 		repo := machineRepo(ev)
 		if repo == "" {
@@ -91,7 +95,9 @@ func MachineGroups(evs []store.Event) []MachineGroup {
 				i = len(out)
 				idx[k] = i
 				out = append(out, MachineGroup{Repo: k.repo, Cmd: k.cmd, First: ev.At})
+				said = append(said, nil)
 			}
+			said[i] = append(said[i], errs[k])
 			g := &out[i]
 			g.Rounds++
 			if ev.At.Before(g.First) {
@@ -105,10 +111,36 @@ func MachineGroups(evs []store.Event) []MachineGroup {
 			}
 		}
 	}
+	for i := range out {
+		for _, e := range said[i] {
+			if !sameMachineError(e, out[i].Error) {
+				out[i].Others++
+			}
+		}
+	}
 	slices.SortStableFunc(out, func(a, b MachineGroup) int {
 		return cmp.Or(cmp.Compare(b.Rounds, a.Rounds), b.Last.Compare(a.Last))
 	})
 	return out
+}
+
+// machineDigits are the runs of digits sameMachineError leaves out.
+var machineDigits = regexp.MustCompile(`[0-9]+`)
+
+// sameMachineError reports whether two errors of a command are one, their
+// numbers aside (a review's or a PR's id, a time).
+func sameMachineError(a, b string) bool {
+	return machineDigits.ReplaceAllString(strings.TrimSpace(a), "#") == machineDigits.ReplaceAllString(strings.TrimSpace(b), "#")
+}
+
+// MachineOthers is " (N with another error)" for a group whose rounds said
+// others errors than the one it shows (MachineGroup.Others), "" for none:
+// the toast's words and the status line's.
+func MachineOthers(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d with another error)", n)
 }
 
 // machineFailure is one entry of a round.environment event's failures.
@@ -254,7 +286,7 @@ func machineToast(key string, g MachineGroup, now time.Time) notify.Item {
 	if msg := machineText(g.Error, 200); msg != "" {
 		body += ": " + msg
 	}
-	body += "; `magnum status` lists the machine's failures."
+	body += MachineOthers(g.Others) + "; `magnum status` lists the machine's failures."
 	return notify.Item{Key: key, Title: "magnum: " + what + " (" + name + ")", Body: body,
 		Line: name + ": " + what + " (" + rounds + ")", Kind: kindMachine, Window: MachineWindow}
 }

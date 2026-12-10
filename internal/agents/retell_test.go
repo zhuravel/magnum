@@ -41,3 +41,22 @@ func TestRetellPutsAnEndedRunBackAtWorkUntilItsNextTurnEnds(t *testing.T) {
 		t.Error("magnum's retold text read as someone's typing")
 	}
 }
+
+// Retell of a run still at work types nothing: the run's state is checked
+// before the text goes to its agent, not after it, where the failed
+// transition would leave the text typed into a turn that has not ended.
+// Mutant: the check of the run's state removed.
+func TestRetellOfARunAtWorkTypesNothing(t *testing.T) {
+	e := newEnv(t)
+	id := e.promptClaude()
+	before := e.typedCounts()
+	if err := e.m.Retell(e.ctx, e.run1(id), "Rewrite your report."); err == nil {
+		t.Fatal("Retell of a run at work was accepted")
+	}
+	if after := e.typedCounts(); after != before {
+		t.Errorf("magnum typed %+v into the pane of a run at work, had typed %+v", after, before)
+	}
+	if r := e.run1(id); r.State != store.RunWorking {
+		t.Errorf("the run is %s, want it still at work", r.State)
+	}
+}

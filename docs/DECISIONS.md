@@ -1565,6 +1565,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
   that the head is a commit of the PR's own after the merge, the full pass). Mutants, each killed: the key
   without the head, the pending guess kept, a failed measure kept as "no", an own diff not read counted as
   measured.
+- **At the Codex hard cap a round runs without Codex** (2026-12-10; amends "The Codex budget gates dispatch").
+  On 2026-12-10 Codex sat at 98% of its weekly limit with four days to the reset, and the hard cap's pause held
+  every review round that needed Codex for those days while Claude had room. The design already prefers a
+  fallback to a wait: a shared launch failure's hold runs the watch's `judge_fallback` instead of holding the
+  rounds ("A launch failure shared across PRs holds its kind until a probe launches it", which rejected a tool
+  pause because "it holds every round that uses the kind instead of running the fallback"), and the factory's
+  stages yield their Codex roles to Claude at `codex_soft`. Now `[usage] codex_hard_fallback` (default false: the
+  operator turns it on, and until then nothing changes) runs
+  a round without Codex while the hard cap's pause lasts (`cappedRoles`, before the kind holds in `rolesForPR`,
+  so dispatch, the setup, the settle and `magnum review`'s answer see the same roles): the watch's
+  `judge_fallback` judges in a Codex judge's place, and every other Codex role sits out, codex-review's shell
+  `codex review` too, since unlike a kind hold's TUI failure the cap is about the budget the shell role spends.
+  The pause, not the reading, decides, so `magnum resume --tool codex` gives rounds their Codex roles back. A
+  Codex judge without a `judge_fallback` of another kind keeps its roles and the round waits, as before. Each
+  round that starts so writes an info `round.without_codex` event on its PR before its `engine.round_start`,
+  naming the judge that took over and the roles that sat out; `magnum status` lists those rounds since the
+  window's reset on the codex line (`hard_fallback` and `without_codex` in the JSON), the line and the codex
+  pause's fix say that rounds run without Codex, and the hard cap's toast says the same. A PR flagged for Codex
+  already runs without it and writes no event. The factory's local review, a task's and a fix cycle's, yields its
+  Codex to magnum's reviews from `codex_soft` on and so waited out the hard cap too, a fixer's commits held until
+  the reset; at the hard cap with the key on it now runs as magnum's rounds do (`cappedRoles` in codex_cap.go:
+  `localRoles` with Codex off, before its waits, on its own reading of the budget and your overrule), with an
+  info event (`review.without_codex` on the task, `fix.local_without_codex` naming the PR's work); a Codex judge
+  no judge of another kind replaces keeps the roles, and the round waits. Not done: the soft cap's hold of full
+  re-reviews and the factory's yield between the caps (they save the budget for first reviews and for magnum's
+  rounds; a fallback there would spend Claude on rounds the cap means to defer). A round without Codex never
+  approves, as the App or as the operator: its judge gets the fixed words "Codex did not review it" (a clean
+  verdict posts as a comment, with a `round.approval_refused` event and `without_codex` on its round_start), and
+  auto-approval refuses the head that round reviewed (`pr.<id>.without_codex_head`, cleared by a later round
+  that runs a Codex role); its findings and comments still post. The factory's second opinion runs the
+  `judge_fallback` in the Codex judge's place, so after a local round that the same judge already judged at the
+  cap it does not run, and the task says why; a second opinion by another role still runs. Rejected: running Codex's review
+  on Claude as a second Claude reviewer (a second reader of the same model adds little and doubles Claude's
+  spend). Tests, failing first: TestAtTheHardCapARoundRunsWithoutCodex,
+  TestAtTheHardCapWithTheFallbackOffARoundWaits, TestAtTheHardCapAWatchWithoutAJudgeFallbackWaits,
+  TestAForcedReviewAtTheHardCapSaysWhetherItWaits, TestStatusNamesTheRoundsThatRanWithoutCodex,
+  TestAtTheCodexHardCapALocalRoundRunsWithoutCodex, TestAtTheCodexHardCapWithTheFallbackOffALocalRoundWaits,
+  TestAtTheCodexHardCapALocalRoundWithoutAFallbackJudgeWaits,
+  TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex, TestARoundWithoutCodexNeverApproves,
+  TestAReviewWithoutCodexIsNotApprovedAsTheOperator, TestAtTheCodexHardCapARoundGetsNoSecondOpinionFromItsOwnJudge,
+  TestUsageAndParkIdleDefaults.
 
 ## Agents in panes
 
@@ -8737,6 +8778,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and the cause in TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves (agents), TestAReusedDraftIsToastedOnce
     (engine). TestAHardQuitWithNoTextToClearRefusesAScreenWithNoComposer (agents) fails without the guard.
 
+- **2026-12-10: doctor warns when Claude Code bills an API key or a cloud provider.** Claude Code's
+  authentication order puts `ANTHROPIC_API_KEY` and an `apiKeyHelper` (and the Bedrock and Vertex switches) before
+  the claude.ai login, and `claude auth status` says so (`authMethod: api_key` with `apiKeySource`, or an
+  `apiProvider` other than `firstParty`). Magnum's one brake on Claude's spend is the subscription's usage limit,
+  which pauses the kind; a key has none, so it would bill every review per token unchecked, or block each
+  interactive start on the key's approval dialog, which magnum never answers. Another factory strips both variables from every session for this reason. Magnum warns instead
+  (`claude billing` in `magnum doctor`, after a passing login line, parsed from the login check's own output, so
+  no extra process): a user who pays per token or uses a gateway on purpose keeps working. `authMethod:
+  oauth_token` is shared by a subscription's `CLAUDE_CODE_OAUTH_TOKEN` and a gateway's `ANTHROPIC_AUTH_TOKEN`
+  (which Claude Code takes first), so for it doctor reads whether `ANTHROPIC_AUTH_TOKEN` is set in its own
+  environment, never its value. A key that `/login` made with a Console account (`apiKeySource: /login managed
+  key`) lives in no variable, so its fix is a new login with the subscription account. Rejected: unsetting the variables in every
+  launch line (the pane's shell startup files run after the pane's env, so only an `env -u` prefix on all three
+  pane backends would hold, and it would break a deliberate API-key or gateway setup without a config key).
+
+- **The idle park quits hard an agent stuck on a dialog after magnum's own command** (2026-12-10). After a
+  round ended, the early park typed claude-simplify's `/exit` while 6 background tasks it had started still ran.
+  The agent did not quit, a later look found its composer not bare, and 4 minutes later it waited on a dialog
+  (herdr-core: blocked). Nothing ended it for more than 6 hours:
+  - the `/exit`'s delivery record stayed open. A command is proven only by a look at an agent at rest, never by
+    a transcript, and the record belongs to no run, so only the session's end abandons it. `magnum status`
+    said "a command typed at 14:52 is not proven yet; its next prompt waits";
+  - the idle park takes nothing of a PR while an agent works or is blocked (planPark, and Park refuses a
+    blocked agent too), so the PR's other two agents and its slot stayed held;
+  - the "needs you" toast of the blocked agent came back every 30 minutes.
+  Now an agent blocked for an hour (`stuckBlockAfter`) since a command of magnum's own that nothing proved (the
+  session's open record is a command written before the block began) is quit hard and alone
+  (`Agents.QuitHard`: ctrl+c, the exit keys, then the pane closed), under every other condition of the idle
+  park (no round, fix or whiteboard job, no person within human_cooldown, no pinned or held slot), with one
+  `pr.park_stuck` warning. The PR's other agents park at a later tick as usual; a failed quit backs off as a
+  failed park does. parkIdle no longer skips a PR by the tick's `busyPR`: that is the same read of the live
+  sessions that planPark refuses an agent at work or blocked on, so only the exception passes. A person who
+  typed in the PR's panes after the command (`human_active_at` later than the record) refuses it too: their
+  own turn can raise the dialog, and a hard quit's ctrl+c would deny it (review of 2026-12-10).
+  - Why it is safe: such a dialog follows magnum's own key, no run waits for its answer, and the toast asked
+    the operator for an hour. A dialog with no such command before it (a turn's permission prompt with
+    `on_permission_prompt = "wait"`, the agent's own question, a command typed after the dialog came up, a
+    person's input after the command) stays the operator's.
+  - Open: the hour counts from the first dialog of a chain the observe passes saw as one (agent_status_at moves
+    only on a status change), any command counts (not only the exit keys), and no key turns it off.
+  - Rejected: settling the command's record after a bound (a text typed next could follow an `/exit` still in
+    the composer, the very case the record guards); making Park take blocked agents in general.
+  - Tests: TestIdleParkQuitsHardAnAgentBlockedAfterItsOwnCommand and
+    TestIdleParkLeavesAnAgentBlockedWithoutItsOwnCommand (engine), each failing without its guard.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
@@ -9681,6 +9767,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
   mutation: without the `LoadConfig` of finish-review, three of its tests fail (before, one failed). Without
   the load of `factory start`, its test panics, and the old setup passed it. If a run keeps a loaded config,
   `TestTheHarnessesLeaveTheConfigToTheCommand` fails. AGENTS.md says it.
+
+- **T is offered wherever a task shows** (2026-12-10, the comparison with another factory, whose every card names its
+  "discuss with Claude" key and says what it does; amends "Home's hints speak the approved frames' words").
+  - Why. T opens the one agent that knows the task, and the operator found it only in `?`: home's hint line and every
+    right-click menu left it out, and the question card and the ready card, the two cards where you decide, did not
+    take it at all.
+  - The rule. Home's hints offer `T talk` after `o` on a task's row (never on your PR's row, which has no task), and
+    its menu `talk with its liaison`. The question card and the ready card take `T` (the y/N and the talk of home's),
+    offer it before `esc`, and list it in their menus; the task card's menu lists it too. A call card's `T` stays its
+    call liaison's. The task card's hints also offer `o` in home's words (`o pane finding the cause`, `o follow
+    live.log`), which the card took but did not name.
+  - Tests, failing first: `TestTIsOfferedWhereverATaskShows`, `TestHomesMenuOffersNoTalkOnYourPR` and
+    `TestTheTaskCardOffersO` in internal/tui;
+    the approved frames' hints and `held-140.txt` gain `T talk`.
+
+- **The factory screen's answers not sent yet outlive it** (2026-12-10, the comparison with another factory, which
+  writes each draft to a file as it changes).
+  - Why. The question card's answers waited in the screen's memory until the recap's `y`: a quit, a crash or a
+    rebuild of the screen lost every answer you had given and not sent, and the questions are the factory's slowest
+    wait on you.
+  - The rule. The screen saves its batches after each message that changed them (`FactoryOptions.Drafts`; the CLI's
+    is `answer-drafts.json` beside the factory's registry, 0600, written atomically, removed when empty), only once
+    the factory was read, and without the batches of tasks whose question card it no longer shows (answered through
+    the liaison, ended). A new screen opens with them; `rebind` binds them to the questions it reads, as it binds a
+    batch whose card changed revision. A file that does not read starts the screen with none; a failed save is said
+    in the footer and the next change tries again. Two screens open at once keep the last one's drafts.
+  - Tests, failing first: `TestUnsentAnswersOutliveTheScreen` and `TestSavedAnswersOfQuestionsNoLongerShownAreDropped`
+    in internal/tui; `TestTheFactoryScreensDraftsLiveInAFile` in internal/cli. New exports: `tui.FactoryDraft`,
+    `tui.FactoryDraftAnswer`, `tui.FactoryDrafts`, `FactoryOptions.Drafts`, `paths.Layout.FactoryDrafts`.
 
 ## Operations
 
@@ -25700,6 +25815,118 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
+- **A leak problem of a curation names its lines** (2026-12-10, amends "A curator proposes curated notes"). Four of
+  the last five curations of the largest repository's notes (about 800 KB) were stored invalid: "proposal.md holds
+  what looks like a secret (a token or a key)", once "harness/ARCHIVE.md" too. The live notes hold three lines the
+  leak rules refuse and nobody would call secret: a gh-ost constraint name `_<table>_gho_chk_1` (`gho_` is a GitHub
+  OAuth token's prefix to `execx.Redact`) and prose about an `Authorization: Basic` header. The curator prompt
+  already says such a line leaves the notes without the archive, but the problem named no line, so the one nudge
+  could not find them in 3,900 lines, and the curator kept them or archived them each time. Meanwhile that
+  repository's misses for its notes have waited since 2026-11-11.
+  - The secret and home-path problems now name each line by its number (the first ten), quote the first three
+    with the match masked (`<redacted>`, a home directory as `~/`), and, for `proposal.md` and the archive, say that
+    such a line leaves the notes without going to the archive. The token itself is never quoted, in the nudge,
+    the stored reason or the review.
+  - The curator's first prompt names those lines too, by number (`notes.LeakingLines` of the notes it copies, the
+    first 30), so the first turn on a large file need not fail on them: "Lines 541, 981 and 982 of current.md hold
+    such a word to magnum's leak rules". When the word is no real secret, the curator keeps the line's fact in a
+    reworded line without it (review finding 4: a gh-ost naming fact is a code fact, and the critic declines a
+    curation that drops one; `lineLeaks` exempts only the original line, so a reworded one passes every check).
+  - Rejected: narrowing `execx.Redact`'s token pattern (it is the last line of defence of every log; a looser
+    pattern there to suit the notes is the wrong trade) and exempting lines the live notes already hold (the design
+    wants such a line out of the notes, `lineLeaks`).
+  - Tests: in notes TestALeakProblemNamesTheLinesMasked and TestLeakingLinesNumbersTheLinesTheLeakRulesRefuse, in
+    engine TestTheCuratorPromptNamesTheLeakingLines (each written first and failed without its change).
+  No migration, no new key.
+- **The critic's step-back lasts a week** (2026-12-10, amends "The notes critic decides curation proposals"). The critic
+  declined two curations of the largest repository's notes on 2026-11-11 and stepped back. A step-back ended only at an
+  apply or a decision of the operator, and none came: in the month since, 22 curations of those notes (about 800 KB)
+  ran and none was decided (17 superseded, 5 invalid). Each waited for the operator, went stale within a day (judges write those notes every
+  hour) and was curated anew, or was stored invalid. The repository's misses for its notes, 20 of them, have waited
+  since that day, among them the same lesson missed twice (a change with no recorded decision, one with no eval
+  case). The operator asked eight times for magnum to "process notes for me" (the critic's entry), so a stall that
+  only he can end defeats the critic.
+  - Now the step-back lasts `CriticStepBack`, a week from the newest decline of the run (`CriticSteppedBack`, which
+    the critic's choice of a proposal, its decision's "stepped back" and `magnum notes`' "the critic stepped back"
+    all read). After it the critic takes the repository's waiting proposal again. A third decline steps it back for
+    another week and still marks no review curation, so a curator and a critic that disagree cost at most one
+    critique a week on the decline path. Undecided critiques (two per proposal) and critiques that end
+    `changed` (retried at the next tick) are bounded only by `critic_per_day`, as for any repository; before this
+    change a stepped-back repository cost no critique at all. An apply or a decision of the operator still resets
+    the count.
+  - A proposal made while the critic was away that no longer merges with the notes when it comes back is not
+    critiqued (the critic could only decline it and step back again for a mere "redo from the notes now"): the
+    next curation scan supersedes it as magnum's own, uncounted decision with a curation of the notes now, and the
+    critic takes that one (`criticBackStale`, review finding 1: judges write the largest notes every hour, so the
+    waiting proposal, under a day old from the daily stale follow-up, conflicts within hours).
+  - This reverses the design's rule (2026-10-10, section 3.4) that the next proposal waits for the operator. It
+    needs his explicit yes before a merge; a `critic_step_back` key ("0" = until you decide) is the way out if he
+    wants one.
+  - Rejected: a new `[notes]` key for the length (nothing asks to tune it), and stopping the daily stale
+    re-curation while the critic is stepped back (it is how a proposal waiting for the operator stays fresh, with the
+    critic off too).
+  - Tests (written first): in engine TestTheCriticComesBackAWeekAfterItSteppedBack (failed while the step-back had no
+    end) and TestTheCriticBackFromAStepBackGetsAFreshProposal (failed: the critic rejected the conflicting proposal); in cli TestTheListShowsTheCriticRunningAndWhatItLeftToYou says the list drops "the critic stepped back" a
+    week after the decline.
+  No migration, no new key.
+- **The learn line says why a skill proposal is held** (2026-12-10). No skill version has landed since 2026-11-14.
+  Proposals 24 to 26 were held one after the other and two of them expired, nobody having decided them in 7 days;
+  the 42 misses and 26 declined findings the retro keeps for the editor wait meanwhile. Two of the three were held for
+  the same cause: three gates in a row stopped because a replay's checkout could not be set up (the machine could not
+  build the Ruby an older head pins). `magnum status` said only "1 held for review", which reads as a review that can
+  wait, not as a machine fault that stops the loop.
+  - The `learn:` line now gives, for the oldest held proposal, when it expires (`engine.ProposalTTL` from when it
+    began to wait: `engine.LearnProposalExpires`, which `expireLearnProposals` uses too) and its reason, the first
+    line clipped to 200 runes. One past its expiry while the daemon is down reads "expired, waiting for the daemon".
+    `--json` has them as `held_why` and `held_expires`.
+  - Rejected: holding the editor while the gate's replays cannot set up (the editor's run is cheap beside the
+    replays, and a held proposal already stops it till it expires); a doctor check of the replay's setup (it would need
+    a checkout of an old head, which is the replay itself).
+  - Test: in cli TestStatusLearnLineSaysWhyAProposalIsHeld (written first; TestStatusLearnLineShowsTheLoop now shows
+    the expiry).
+  No migration, no new key.
+
+- **2026-12-10: the improvement loop's evidence lists the skills and subagents of the Claude agents.** Another
+  factory found that its sessions loaded the operator's personal chat setup (a plugin that caps lists at five items,
+  a short output style) and turned it off for its steps, whose reader is no person in a chat. Magnum's Claude roles
+  load the operator's user settings and CLAUDE.md too. Over 14 days of this machine's transcripts, 193 of 194
+  claude-simplify sessions loaded a personal "delegate to cheaper subagents" skill and started 2,018 Sonnet subagents,
+  and status-block and QA skills of the operator's own loaded in the reviewers, the fixer and the staging walker; no
+  evidence showed it. `evidence.sh` now prints, per role, the skills the sessions loaded (starred where magnum's
+  prompts, skills or default config invoke them: a slash command, or the name next to the word "skill") and the
+  subagent calls by model, from the transcripts of the sessions the registries started since the run's since; lens
+  11 reads it. A resumed session keeps its id and its transcript, so it counts once, under its newest row's role. Whether a role should load such a skill stays the
+  operator's call: the loop reports it and never edits the operator's files. Rejected: turning the operator's plugins
+  off in every launch (a decision for each operator; `[kinds.claude] args` can pass `--settings` already) and a
+  `magnum stats` column (the loop is where such a drift is judged).
+
+- **post-review waits out GitHub's late answers before it gives up** (2026-12-10). In one hour three judges'
+  `magnum post-review` ended in `error`, and `magnum status` showed them as one machine line ("3 rounds of
+  talkable"). Two were a review POST that gh ended with "unexpected end of JSON input" (an error answer with an
+  empty body), with no review carrying the marker. Each round ended in error, and the daemon ran the whole round
+  again (reviewers and judge, about 10 minutes of agents each). The third was the read-back: the POST worked, and
+  the GET of that review answered 404, while the daemon's footer read the same review 2 seconds later. Now:
+  - the read-back reads a review (and its comments) that answers 404 again after 2, 4 and 8 seconds before it
+    reports `error`;
+  - after an unclear POST failure with no marker found at once, it looks for the marker again after 3 and 10
+    seconds before it reports `error`. It never posts again. A review GitHub lists later than that would be a
+    second review with every inline comment twice, and GitHub cannot delete a submitted review; the pipeline's
+    own look for the marker after the judge's turn adopts it instead. A refusal (4xx) is still never retried;
+  - a read GitHub did not answer (a 5xx, or no HTTP status at all: a TLS handshake timeout reading the PR, no
+    connection listing its reviews, as two rounds of 2026-11-24 and -25 ended) is read again after 2, 4 and 8
+    seconds: the PR, its files or comparison, the reviews list of the marker check, the read-back. A 4xx read
+    is not.
+  Rejected: retrying in the judge's skill (each judge would spend a turn on it, and some ended the round instead);
+  a retry on every error (a refusal is GitHub's answer, not a lost one); a second POST after the looks (review of
+  2026-12-10: a duplicate cannot be undone). A safe second try needs a pending review created first and then
+  submitted (GitHub keeps one pending review per user and PR), which needs a live probe first.
+
+- **A machine line counts the rounds that said another error** (2026-12-10). `magnum status` groups the judges'
+  machine failures by repository and command and names the newest error alone. "3 rounds of talkable:
+  `magnum post-review`: read review … back (HTTP 404)" read as three 404s, while two of the three were a failed POST.
+  `MachineGroup.Others` now counts the rounds whose error is not the one shown, numbers aside (another review's id is
+  the same error), and the line and the toast say "(2 with another error)" (`others` in the JSON). Rejected: listing
+  every error (the line is one line; the registry's events have them all).
 
 ## The factory (2026-11-03)
 
@@ -44990,6 +45217,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestFactorySpansSaysWhatHeldAPRAndForHowLong` (internal/cli). One migration (0013:
     `bin/magnum factory install --drain` on the new build applies it), no new configuration key, no new dependency;
     new exports `registry.PRWorkSpan`, `SpanPhase`, `SpanLook`, `NotePRWorkLook`, `PRWorkSpans`.
+
+- **You talk about a task that ended too, and every talk gives the liaison the task's timeline** (2026-12-10, the
+  comparison with another factory's "discuss with Claude", which opens on any ticket in any state; amends
+  "`magnum factory talk <task>` starts the task's liaison", which refused a task that is done, stopped or failed).
+  - Why. The talk you need most is "why did this fail?", and T refused exactly that task: the screen before anything
+    was asked, the daemon for a stopped or failed one. The liaison also read only the folder's files, which say what
+    the agents found and planned, never what the factory did with them: the stage that failed, the checks' fail
+    lines, the waits. Those are in the registry's events, which no agent reads.
+  - The rule. A talk about a task that ended starts (or finds) its liaison as any talk does, with the prompt's ended
+    variant (`PromptData.Ended`, its state): it explains why the task ended and what it left, and offers no `answer`,
+    `decide` or `retry`, so the liaison records nothing for such a task; for the work done after all it names `factory
+    start` and never runs it. The daemon parks nothing after such a talk: the observe pass parks the liaison of a
+    task that ended once it idled past `human_cooldown`, as before. A task that ends while its talk runs is still
+    parked after it and the talk fails, as before. Before each talk the daemon writes the task's newest 60 events
+    into its folder as `timeline.md` (oldest first, UTC, one line each, the text on one line and scrubbed, as the
+    alerts scrub it), and the prompt lists it first. A write that fails is logged and the talk goes on. A liaison
+    that you talked with before the task ended resumes a conversation that knew the task as live and gets no first
+    prompt again, so the talk sends it a short note in a turn of its own: the task ended, in which state, read
+    `timeline.md` again, explain, and record nothing.
+  - T keeps its y/N on a done task (every action key asks; T starts an agent), with a question that says the talk is
+    about how the task ended and that the liaison records nothing.
+  - Tests, failing first: `TestTalkAboutAnEndedTask` and `TestTalkWritesTheTasksTimeline` in internal/factory;
+    `TestTOnADoneTaskTalksAboutHowItEnded` in internal/tui. No migration, no new configuration key, no new
+    dependency; one new exported field (`factory.PromptData.Ended`).
+
+- **One herdr action talks about the task that waits on you longest** (2026-12-10, the comparison with another
+  factory, whose "open in Herdr" and "discuss" run from its CLI as well as its screen).
+  - Why. The herdr palette could jump to a review that needs you, but nothing in herdr reached the factory: to talk
+    about a task that waited on you, you opened the factory screen and found its row first.
+  - The rule. `magnum factory talk --needs-me` takes the first task of what waits on you, oldest first, as the
+    running factory daemon last listed it (needs.json, only while that pid runs, as `factory status --json` reads
+    it); a PR or a blocker before it is passed over, since the liaison is a task's. It prints which one it took,
+    then talks as `talk <task>` does. No daemon, a list another pid wrote, or no task in it, exits 1 saying so and
+    sends nothing. The plugin's action "Magnum: talk about the task that waits on me" (`talk-needs`, every context)
+    toasts that it began (a liaison's start takes minutes), runs it out of sight and toasts its last line, as
+    `attention` does.
+  - Not done: a PR's item (a call the fixer left you) is not taken, though `talk <owner/name#N>` would reach its
+    call liaison; the toast of an alert opens nothing yet (goto's work, in flight).
+  - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and
+    `TestPluginTalksAboutTheTaskThatWaitsOnMe` in internal/cli. No new export, configuration key or dependency.
 
 ## Learned rules
 

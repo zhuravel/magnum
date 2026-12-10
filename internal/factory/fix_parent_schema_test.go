@@ -80,3 +80,29 @@ func TestAParentMergeThatChangesTheSchemaLoadsItBeforeTheFixer(t *testing.T) {
 		}
 	})
 }
+
+// A move of a fix copy whose reset_db for the merged schema failed halfway
+// (its load began and never ended ok) loads again at the next move, though
+// the development database then reads at the code's versions: a load cut
+// short can leave a database the check does not read, the test database,
+// behind. The move of a fix copy runs its reset_db as a claim's does
+// (resetStep).
+func TestAMoveRunsAResetThatBeganAndNeverEndedOkAgain(t *testing.T) {
+	r := newFixRig(t, 2, 1)
+	r.pushPR(r.origin, 7, "fix.txt", "v1\n")
+	w := r.prWork("talkable/talkable", 7)
+	fc := r.claimFix(w)
+	merge := r.mergeOnPR(r.origin, r.main, 7, "2026_11_14_000000")
+	r.failResets(fc.Name, connRefused)
+	if _, err := r.c.MoveFix(r.ctx, w, merge); err == nil {
+		t.Fatal("MoveFix = nil, want reset_db's failure")
+	}
+	dev := "talkable_development__" + fc.Name
+	r.dbs.load(fc.Path, dev) // the merged schema in the development database alone
+	if _, err := r.c.MoveFix(r.ctx, w, merge); err != nil {
+		t.Fatalf("the next MoveFix = %v", err)
+	}
+	if resets := r.calls("bin/rails db:schema:load", fc.Path); len(resets) != 2 {
+		t.Fatalf("reset_db ran %d times, want the failed load and one more", len(resets))
+	}
+}

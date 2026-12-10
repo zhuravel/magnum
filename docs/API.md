@@ -10414,6 +10414,13 @@ type Usage struct {
 	// CodexHard: at or above this share every kind backed by Codex pauses
 	// until the budget drops below it again. 0 = off.
 	CodexHard float64 `toml:"codex_hard"`
+	// CodexHardFallback: while CodexHard pauses Codex, a review round, and
+	// the factory's local review, runs without Codex instead of waiting: the
+	// watch's judge_fallback judges in a Codex judge's place, and the Codex
+	// reviewers (agent and shell roles) sit out. A Codex judge without a
+	// fallback still waits, and such a round never approves. Default false:
+	// rounds wait for the cap until the operator turns it on.
+	CodexHardFallback bool `toml:"codex_hard_fallback"`
 	// CodexHome is the CODEX_HOME whose sessions are read; "" = $CODEX_HOME,
 	// else ~/.codex.
 	CodexHome string `toml:"codex_home"`
@@ -11601,6 +11608,12 @@ const ControlsVersion = 1
     the drain for a reboot and its acknowledgement, and the factory's
     pause.json.
 
+const CriticStepBack = 7 * 24 * time.Hour
+    CriticStepBack is how long the critic stays stepped back from a repository
+    after the decline that made it: the repository's proposals wait for the
+    operator that long, then the critic takes the waiting one again, and its
+    next decline steps it back for as long again.
+
 const DrainQuietToastAfter = time.Hour
     DrainQuietToastAfter is how long a daemon stays quiet under a drain for
     a reboot before it says once that the drain still holds: the Mac did not
@@ -11641,6 +11654,11 @@ const EventReportCap = "round.report_cap"
     EventReportCap is the warning of a round whose report folder passed
     scratch.ReportCap at its end: it names the agents' folders the round's end
     removes, with their sizes.
+
+const EventRoundWithoutCodex = "round.without_codex"
+    EventRoundWithoutCodex is the info event on a PR whose round started without
+    Codex at the hard cap: what ran in the Codex roles' place and what sat out
+    (cappedRoles), with {"judge", "fallback", "skipped"}.
 
 const EventSharedFailure = "agents.shared_failure"
     EventSharedFailure is recorded (warn) when two or more PRs' agent launches
@@ -12026,8 +12044,12 @@ func CriticDeclines(ctx context.Context, st *store.Store, repoID int64) int
     sent back in a row, newest first: an apply by anyone or a decision of
     the operator ends the run; magnum's own decisions (an expiry, an invalid
     proposal, a stale follow-up) and waiting proposals neither count nor end it.
-    At notes critic_declines the critic steps back: the repository's next
-    proposal waits for the operator.
+    At notes critic_declines the critic steps back (CriticSteppedBack).
+
+func CriticSteppedBack(ctx context.Context, st *store.Store, repoID int64, limit int, now time.Time) bool
+    CriticSteppedBack reports whether the critic is stepped back from repoID
+    at now: limit declines in a row (CriticDeclines), the newest of them within
+    CriticStepBack.
 
 func DaemonPID(layout paths.Layout) (int, error)
     DaemonPID returns the pid of the running daemon from the pidfile, or 0 when
@@ -12307,6 +12329,11 @@ func KnowsControls(v string, pid, want int) bool
     KnowsControls reports whether the KVDaemonControls value v says that the
     daemon pid knows the controls of version want.
 
+func LearnProposalExpires(p store.LearnProposal) time.Time
+    LearnProposalExpires is when a held or passed skill proposal expires unless
+    decided (expireLearnProposals): ProposalTTL from when it began to wait so
+    (WaitingSince; its making when later or unknown).
+
 func LiveAgents(live []store.Session) (n, working int)
     LiveAgents counts the registry's live sessions (starting or live,
     as Store.LiveSessions lists them) and those of them herdr last saw working;
@@ -12329,6 +12356,11 @@ func LooksLikeMagnum(comm, args string, sub ...string) bool
     LooksLikeMagnum is LooksLikeDaemon for any subcommand path: the executable
     is magnum and the first arguments that are not flags are sub, as in
     LooksLikeMagnum(comm, args, "factory", "daemon").
+
+func MachineOthers(n int) string
+    MachineOthers is " (N with another error)" for a group whose rounds said
+    others errors than the one it shows (MachineGroup.Others), "" for none:
+    the toast's words and the status line's.
 
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
@@ -12763,6 +12795,11 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
+	// QuitHard quits one session's agent the way ParkHard quits each of a
+	// PR's (ctrl+c, the exit keys, then the pane closed), alone, whatever
+	// its agent shows: the idle park's quit of an agent stuck on a dialog
+	// after a command of magnum's own (park_stuck.go).
+	QuitHard(ctx context.Context, s store.Session) error
 	// QuitOrForce quits one session as Quit does and, when that fails and
 	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
 	// keys, then the pane closed), holding the session's turn throughout
@@ -14412,6 +14449,9 @@ type MachineGroup struct {
 	Error string
 	// Rounds counts the events (one per round) that list the command.
 	Rounds int
+	// Others counts those of Rounds whose error is not Error, digits aside
+	// (sameMachineError): a group shows its newest error alone.
+	Others int
 	// First and Last are the oldest and the newest of those events.
 	First, Last time.Time
 }
@@ -20066,6 +20106,11 @@ type PromptData struct {
 	// `magnum factory` commands with it, so they reach the daemon's build,
 	// never whatever magnum the PATH finds first.
 	Magnum string
+	// Ended is, in the liaison's prompt of a task that ended, its state
+	// (done, stopped, failed): the liaison explains what happened and
+	// records nothing: its prompt offers no answer, decision or retry. Empty
+	// for a task that goes on, and in every other role's prompt.
+	Ended string
 	// Tracker names the tracker of Key when it is not Jira's ("linear.app"):
 	// the prompts call the key the issue of that tracker, never a Jira
 	// issue. Empty for a Jira key, and for a task of a free prompt.
@@ -20698,7 +20743,7 @@ type Runtime interface {
 	Proving(entry int64) bool
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
-	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	Talk(ctx context.Context, t registry.Task, prompt, note string) (pane string, err error)
 	// Ask starts a role for one turn beside the task's liaison and sends it
 	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
 	// parks nothing and says so (agents.ErrHumanActive).
@@ -24086,7 +24131,7 @@ func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error
     and those of its live sessions' folders. Its local review rounds' folders
     are held by the same space while their round runs.
 
-func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error)
+func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt, note string) (string, error)
     Talk starts or finds task t's liaison (LiaisonRole, on a row of its own:
     liaisonRow) and returns its pane. A live liaison whose agent herdr shows
     in its pane is kept as it is. A starting or live row herdr does not show so
@@ -24101,17 +24146,22 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
     once a push or a drop freed the copy, and whose env names the daemon's
     MAGNUM_HOME (liaisonEnv). Its agent resumes the role's newest parked or
     lost conversation (ResumeID). Either way the conversation gets prompt,
-    once, as its first (store.RunInitial), while no prompt of it ever went
-    out (firstPromptDue): a fresh one, or one whose first prompt was refused
-    or rejected before it was sent; a conversation that had one gets nothing,
-    and the talk is you in the liaison's pane (its row's human_active_at,
-    which operatorOn reads: a park leaves it for the human cooldown). When that
-    prompt fails, the liaison is live in its pane all the same: Talk returns the
-    pane with the error (you may step in; agents.ErrHumanActive while you typed
-    into it), and the next Talk sends the prompt. Talks take turns, so two never
-    start two liaisons, and a park of the task that comes meanwhile leaves its
-    liaison alone (parkLiaison; the engine parks it again when the task ended
-    while Talk ran, and an observe pass once it may: parkLeftLiaisons).
+    once, as its first (store.RunInitial), while no prompt of it ever went out
+    (firstPromptDue): a fresh one, or one whose first prompt was refused or
+    rejected before it was sent; a conversation that had one gets only note,
+    when set, and otherwise the talk is you in the liaison's pane (its row's
+    human_active_at, which operatorOn reads: a park leaves it for the human
+    cooldown). When that prompt fails, the liaison is live in its pane
+    all the same: Talk returns the pane with the error (you may step in;
+    agents.ErrHumanActive while you typed into it), and the next Talk sends
+    the prompt. Talks take turns, so two never start two liaisons, and a park
+    of the task that comes meanwhile leaves its liaison alone (parkLiaison;
+    the engine parks it again when the task ended while Talk ran, and an observe
+    pass once it may: parkLeftLiaisons).
+
+    note, when set, goes to a liaison whose first prompt went out before,
+    in a turn of its own: the engine's word that the task ended since, which the
+    conversation it resumes does not know.
 
 func (r *Runtime) TalkCall(ctx context.Context, c CallTalk) (string, error)
     TalkCall starts or finds the call liaison of PR c (CallLiaisonRole, on a row
@@ -35421,6 +35471,12 @@ func HarnessDelta(before, after []File) (added, removed, changed []string)
 func IsArchive(p string) bool
     IsArchive reports whether the harness path p is the archive.
 
+func LeakingLines(text []byte) []int
+    LeakingLines are the numbers, from 1, of text's lines that the leak rules
+    refuse (lineLeaks): such a line leaves the notes without the archive,
+    and the curator's first prompt names them, since a word that only reads as a
+    token to the rules is no secret to an agent. nil = none.
+
 func Leftovers(r Repo, cutoff time.Time) ([]string, error)
     Leftovers lists the directories next to r's harness that a write left behind
     (".old-" or ".new-" and WriteState's eight random characters after the
@@ -36385,6 +36441,10 @@ func (l Layout) FactoryCheckouts() string
 func (l Layout) FactoryDB() string
     FactoryDB is the factory's own registry (factory.db in the factory directory
     of the data directory), separate from the review registry.
+
+func (l Layout) FactoryDrafts() string
+    FactoryDrafts is answer-drafts.json, the factory screen's answers not sent
+    yet by task, which the next screen opens with, beside FactoryDB.
 
 func (l Layout) FactoryDrain() string
     FactoryDrain is drain.json, the drain `magnum factory install --drain`
@@ -38300,9 +38360,11 @@ type Deps struct {
 	GitHub GitHub
 	Git    Git
 	Dir    string
+	Sleep  func(ctx context.Context, d time.Duration) error
 }
     Deps are Run's GitHub, as the judge's identity, and git in Dir, the checkout
-    ("." = the current directory).
+    ("." = the current directory). Sleep waits between GitHub's looks (nil:
+    the clock, cut short by ctx).
 
 type FixReplyGitHub interface {
 	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)
@@ -49660,6 +49722,31 @@ type FactoryData struct {
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
     by task id (FactoryRow.ID).
 
+type FactoryDraft struct {
+	Rev      int                           `json:"rev"`
+	Answers  map[string]FactoryDraftAnswer `json:"answers,omitempty"`
+	Needless map[string]string             `json:"needless,omitempty"`
+}
+    FactoryDraft is a task's answers not sent yet, as the factory screen
+    keeps them across its restarts: for the questions of revision Rev,
+    by the question's text, each answer (the option picked, -1 for typed words,
+    and what it sends) and each needless flag (its reason's key).
+
+type FactoryDraftAnswer struct {
+	Option int       `json:"option"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+}
+    FactoryDraftAnswer is one answer of a FactoryDraft, and when it was given.
+
+type FactoryDrafts interface {
+	Load() (map[int64]FactoryDraft, error)
+	Save(map[int64]FactoryDraft) error
+}
+    FactoryDrafts keeps the factory screen's answers not sent yet, by task:
+    Load gives what the last screen saved (none on a first run), Save replaces
+    it all (an empty map: nothing waits to be sent).
+
 type FactoryGroup int
     FactoryGroup is the band of the home list a task sits in, by who it waits
     on.
@@ -49769,6 +49856,10 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// Drafts, when set, keeps the question card's answers not sent yet
+	// across the screen's restarts: the screen opens with what it holds and
+	// saves each change of them.
+	Drafts FactoryDrafts
 }
     FactoryOptions tune the factory screen.
 

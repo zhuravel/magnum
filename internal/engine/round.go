@@ -222,11 +222,11 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	// 2. The roles this round runs (the watch's, per their runs and this
 	// round's requests, then the ones triage keeps), then a preflight of
 	// their agent kinds before starting or prompting anything.
-	roles, rerr := e.setupRoles(ctx, &job.watch, pr.ID) // judge_fallback.go: the flag and the factory's links read now
+	roles, wc, rerr := e.setupRoles(ctx, &job.watch, pr.ID) // judge_fallback.go: the flag and the factory's links read now
 	if rerr != nil {
 		return pipeline.RoundInput{}, ws, rerr
 	}
-	rs.roles = roles
+	rs.roles, rs.withoutCodex = roles, wc
 	rs.requested = e.requestedRoles(ctx, pr.ID)
 	if job.deltaCheck && job.kind == pipeline.KindRereview {
 		rs.delta = e.confirmDeltaCheck(ctx, job, rs.target) // nil: the round runs in full
@@ -362,6 +362,12 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	if job.postMerge {
 		what = "post-merge " + what
 	}
+	if rs.withoutCodex.changed() {
+		data["without_codex"] = true
+	}
+	if !dryRun {
+		e.noteWithoutCodex(ctx, prSubject(job.repo, pr.Number), pr.ID, rs.target, rs.roles, rs.withoutCodex) // budget_fallback.go
+	}
 	e.event(ctx, "info", prSubject(job.repo, pr.Number), "engine.round_start",
 		fmt.Sprintf("%s in %s at %s: %s", what, job.slot.Name, textx.ShortSHA(rs.target), strings.Join(names, ", ")), data)
 	return in, ws, nil
@@ -374,8 +380,11 @@ type roundSetup struct {
 	roles     []config.Role // the watch's roles
 	requested []string      // roles requested for this round
 	toRun     []config.Role // the roles that run (pipeline.RolesToRun)
-	kind      string        // the round's kind once the judge's conversation is known
-	round     int           // the round number a continue keeps (0 = the pipeline's next)
+	// withoutCodex is what the Codex hard cap changed in roles
+	// (budget_fallback.go: cappedRoles), said once the round starts.
+	withoutCodex withoutCodex
+	kind         string // the round's kind once the judge's conversation is known
+	round        int    // the round number a continue keeps (0 = the pipeline's next)
 	// delta is the delta check the round runs (confirmDeltaCheck); nil = a
 	// round of every role that runs.
 	delta *pipeline.DeltaCheck
@@ -577,7 +586,7 @@ func (e *Engine) startSessions(ctx context.Context, job *roundJob, rs *roundSetu
 	}
 	full := job.kind == kindContinue && rs.kind != kindContinue
 	if rs.judgeOnly() && rs.kind != pipeline.KindRereview && !e.checkFresh(ctx, job, rs, effort, cmp.Or(why, "the judge's session is gone")) {
-		roles, serr := e.setupRoles(ctx, &job.watch, pr.ID) // judge_fallback.go: the flag and the factory's links read now
+		roles, _, serr := e.setupRoles(ctx, &job.watch, pr.ID) // judge_fallback.go: the flag and the factory's links read now
 		if serr != nil {
 			return ws, serr
 		}

@@ -234,6 +234,13 @@ func TestTheListShowsTheCriticRunningAndWhatItLeftToYou(t *testing.T) {
 		t.Fatalf("stepped back: %+v", r.Proposal)
 	}
 	actContains(t, h.out.String(), "proposal "+itoa(p3.ID)+" to review (over_limit, 0s; the critic stepped back)")
+	// A week after its last decline the critic takes the proposal again.
+	stepped := h.now
+	h.now = h.now.Add(engine.CriticStepBack)
+	if r := row(); r.Proposal == nil || r.Proposal.CriticSteppedBack {
+		t.Fatalf("a week after the decline: %+v", r.Proposal)
+	}
+	h.now = stepped
 
 	// With the critic off the list says nothing of it.
 	h.c.preset.Notes.Critic = false

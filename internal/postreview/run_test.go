@@ -324,8 +324,10 @@ func TestRunReportsARefusedReviewWithoutRetrying(t *testing.T) {
 }
 
 // A failure whose outcome is unclear (a 502, a dropped connection) is
-// settled by the marker: a review carrying it is the posted review;
-// without one the outcome is error, and nothing is posted twice.
+// settled by the marker: a review carrying it is the posted review, also
+// one GitHub lists only a few seconds later. With none after those looks
+// the run is an error, and the review is not posted again: GitHub cannot
+// delete a submitted review, and it can list one later still.
 func TestRunSettlesAnUnclearFailureByTheMarker(t *testing.T) {
 	w := newWorld(t)
 	w.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
@@ -338,13 +340,82 @@ func TestRunSettlesAnUnclearFailureByTheMarker(t *testing.T) {
 		t.Fatalf("outcome = %+v after %d POSTs", out, w.postCount())
 	}
 
-	w2 := newWorld(t)
-	w2.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
-		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("connection reset by peer")}
+	// GitHub lists the review it created only at the third look.
+	late := newWorld(t)
+	late.posts = []func(execx.Cmd) (execx.Result, error){func(c execx.Cmd) (execx.Result, error) {
+		late.lateNodes, late.lateAt = []node{{ID: 906, Body: late.sent[0].Body, Author: "talkable", Bot: true}}, 4
+		return execx.Result{Stdout: []byte(""), Stderr: []byte("unexpected end of JSON input\n"), Code: 1},
+			&execx.ExitError{Cmd: c, Code: 1, Stderr: "unexpected end of JSON input"}
 	}}
-	out = w2.run(opts(), review("COMMENT", "x"))
-	if out.Status != StatusError || out.ExitCode() != 1 || w2.postCount() != 1 || !strings.Contains(out.Message, "no review carries the run marker") {
-		t.Fatalf("outcome = %+v after %d POSTs", out, w2.postCount())
+	out = late.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusPosted || out.ReviewID != 906 || late.postCount() != 1 || len(late.slept) == 0 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, late.postCount(), late.slept)
+	}
+
+	// No review carries the marker after the looks: an error, one POST.
+	none := newWorld(t)
+	reset := func(c execx.Cmd) (execx.Result, error) {
+		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("connection reset by peer")}
+	}
+	none.posts = []func(execx.Cmd) (execx.Result, error){reset, reset}
+	out = none.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusError || out.ExitCode() != 1 || none.postCount() != 1 || len(none.slept) != len(lateLookWaits) ||
+		!strings.Contains(out.Message, "no review carries the run marker") {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, none.postCount(), none.slept)
+	}
+	if lists := none.calls("gh", "api", "graphql"); lists != 2+len(lateLookWaits) {
+		t.Errorf("%d lists; want one before the POST, one at once and one per late look", lists)
+	}
+}
+
+// GitHub can answer 404 for a review it created a moment ago (talkable
+// round of 2026-12-10: the review read back 404, and was there 2 s later):
+// the read-back waits and reads it again, a few times, before it says so.
+func TestRunReadsBackAReviewGitHubShowsLate(t *testing.T) {
+	w := newWorld(t)
+	w.readMisses = 2
+	out := w.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusPosted || out.ReviewID != 900 || w.postCount() != 1 || *out.Comments != 1 || len(w.slept) != 2 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, w.postCount(), w.slept)
+	}
+
+	never := newWorld(t)
+	never.readMisses = 100
+	out = never.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusError || out.ReviewID != 900 || never.postCount() != 1 ||
+		!strings.Contains(out.Message, "read review 900 back") || !strings.Contains(out.Message, "404") {
+		t.Fatalf("outcome = %+v after %d POSTs", out, never.postCount())
+	}
+	if gets, want := never.calls("gh", "api", reviews+"/900"), len(readBackWaits)+1; gets != want {
+		t.Errorf("%d reads of the review; want %d", gets, want)
+	}
+}
+
+// A read that GitHub did not answer (a TLS handshake timeout reading the PR,
+// no connection listing its reviews: two rounds of 2026-11-24 and -25 ended
+// in error so, and ran whole again) is read again after a wait; a refusal
+// (4xx) is not.
+func TestRunReadsAgainAReadGitHubDidNotAnswer(t *testing.T) {
+	w := newWorld(t)
+	w.prFails, w.listFails = 1, 1
+	out := w.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusPosted || w.postCount() != 1 || len(w.slept) != 2 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, w.postCount(), w.slept)
+	}
+
+	refused := newWorld(t)
+	refused.prRefusals = 1
+	out = refused.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusError || refused.postCount() != 0 || len(refused.slept) != 0 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, refused.postCount(), refused.slept)
+	}
+
+	down := newWorld(t)
+	down.listFails = 100
+	out = down.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusError || down.postCount() != 0 || len(down.slept) != len(readBackWaits) ||
+		!strings.Contains(out.Message, "error connecting") {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, down.postCount(), down.slept)
 	}
 }
 

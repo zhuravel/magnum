@@ -57,7 +57,8 @@ func newNotesCmd(c *Context) *cobra.Command {
 			"curation queued (it waits for a round's judge stage, or for another curation, to end), critic running (the "+
 			"notes critic reviews a proposal: its model and for how long), proposal N to review, or proposal N stale (the "+
 			"notes changed since it was made). With [notes] critic on, a proposal the critic stepped back from (it "+
-			"declined critic_declines proposals of the repository in a row) or left to you (two critiques without a "+
+			"declined critic_declines proposals of the repository in a row, the last within a week) or left to you (two "+
+			"critiques without a "+
 			"decision) says so, the second with the time left before it expires. A hint under the table says what to "+
 			"run for each; --json prints the same data.\n\n"+
 			"With a repository: print the notes file magnum keeps for it, ~/.local/share/magnum/notes/<owner>/<repo>.md: what the "+

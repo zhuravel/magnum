@@ -183,7 +183,7 @@ func (m factoryModel) menuItems() []menuItem {
 		}
 		return slices.Concat([]menuItem{
 			{"open its card", "enter", "enter", row}, {"oldest that needs you", "a", "a", decision},
-			m.oItem(sel, row, acts),
+			m.oItem(sel, row, acts), {"talk with its liaison", "T", "T", row && acts},
 			{"open its PR", "b", "b", row && acts && c.PRURL != ""}, {"open its Jira issue", "t", "t", row && acts && c.IssueURL != ""},
 			m.reportItem(sel.ID)}, fixKeys, []menuItem{{"new task", "n", "n", acts},
 			{"refresh", "ctrl+r", "ctrl+r", true}, {"action log", logKey, logKey, true}, {"help", "?", "?", true},
@@ -200,7 +200,7 @@ func (m factoryModel) menuItems() []menuItem {
 		return []menuItem{
 			{"take the marked one", "enter", "enter", c.Cursor >= 0 && c.Cursor < len(q.Options)},
 			{"flag it needless", "−", "-", c.Needless}, {"previous question", "backspace", "backspace", c.Current > 0},
-			{"step into its pane", "o", "o", acts}, {"back", "esc", "esc", true},
+			{"step into its pane", "o", "o", acts}, {"talk with its liaison", "T", "T", acts}, {"back", "esc", "esc", true},
 		}
 	case fvRecap: // a click there answers its standing question with no: no menu
 	case fvReady:
@@ -212,7 +212,8 @@ func (m factoryModel) menuItems() []menuItem {
 		if c.Known > 0 { // the key exists only on a card that counts known defects
 			items = append(items, menuItem{"send the known defects back", knownKey, knownKey, acts})
 		}
-		return append(items, menuItem{"step into its pane", "o", "o", acts}, menuItem{"back", "esc", "esc", true})
+		return append(items, menuItem{"step into its pane", "o", "o", acts}, menuItem{"talk with its liaison", "T", "T", acts},
+			menuItem{"back", "esc", "esc", true})
 	case fvTask:
 		if m.pendingRating() != 0 { // esc and "back" would store the rating with no reason: a click never does
 			return nil
@@ -239,7 +240,7 @@ func (m factoryModel) menuItems() []menuItem {
 			{"end the local review", finishKey, finishKey, acts && c.FinishReview != ""},
 			stackItem(c, acts),
 			{"diff", "d", "d", acts}, {"rate +", "+", "+", acts && c.Rate}, {"rate −", "−", "-", acts && c.Rate}, {"drop", "x", "x", acts},
-			{"step into its pane", "o", "o", acts}, {"open its PR", "b", "b", acts && c.PRURL != ""},
+			{"step into its pane", "o", "o", acts}, {"talk with its liaison", "T", "T", acts}, {"open its PR", "b", "b", acts && c.PRURL != ""},
 			{"open its Jira issue", "t", "t", acts && c.IssueURL != ""}, m.reportItem(m.task)}, fixKeys,
 			[]menuItem{{"back", "esc", "esc", true}})
 	}

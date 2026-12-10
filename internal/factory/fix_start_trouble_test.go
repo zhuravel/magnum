@@ -508,6 +508,46 @@ func TestTheWaitOfFailedStartsEndsWhenThePRLeavesTheFactorysAutofix(t *testing.T
 	}
 }
 
+// A PR that GitHub shows merged or closed is a PR the look leaves, and the look
+// that no longer looks at it ends its backoff after failed starts, as it does
+// for a PR handed back to magnum or a watch whose autofix is not "open" (the
+// reviewer's P2-2 on W0.5).
+func TestTheWaitOfFailedStartsEndsWhenThePRIsMergedOrClosed(t *testing.T) {
+	for _, state := range []string{store.GHMerged, store.GHClosed} {
+		t.Run(state, func(t *testing.T) {
+			r := newStartFailsRig(t)
+			r.failStarts(errResetFails, 3)
+			r.failingClaims(nil)
+			r.edit(shopPR, func(l *FixLook) { l.PR.GHState = state })
+			r.fixTick()
+			if w := r.work(r.w.ID); w.Ledger.StartFail != nil {
+				t.Fatalf("the backoff %+v after the PR was %s, want it ended", w.Ledger.StartFail, state)
+			}
+		})
+	}
+}
+
+// With the factory's fixes off ([factory] fix) autofix starts nothing, so the
+// look's verdict says no backoff that goes on: the look that covers the PR
+// anyway reads the ledger it just ended, never the backoff it held (the
+// reviewer's P3-3 on 8ef4cf3f).
+func TestTheVerdictOfAPRWhoseFailedStartsEndedWithFixesOffSaysNoBackoff(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 3)
+	if v, ok := r.verdictOf(shopPR); !ok || !strings.Contains(v.Why, "autofix starts it again at") {
+		t.Fatalf("verdict = %+v, %v; want the backoff before the key goes off", v, ok)
+	}
+	r.cfg.Factory.Fix = config.FactoryFixOff
+	r.clock.Add(time.Minute)
+	r.e.lookOpen(r.ctx) // one look: the PR's in-memory work is the one the step reads
+	if w := r.work(r.w.ID); w.Ledger.StartFail != nil {
+		t.Fatalf("the backoff %+v with the factory's fixes off, want it ended", w.Ledger.StartFail)
+	}
+	if v, ok := r.verdictOf(shopPR); ok && strings.Contains(v.Why, "autofix starts it again at") {
+		t.Fatalf("verdict %+v, want no backoff that goes on with the factory's fixes off", v)
+	}
+}
+
 // Your stop (K) of autofix's retry, while its claim waits, holds autofix off
 // the head: the wait stands, and what waits on you says your stop holds
 // autofix, never a next try that will not come (the reviewer's P3-3 on
@@ -525,6 +565,22 @@ func TestTheWaitOfFailedStartsSaysYourStopInPlaceOfANextTry(t *testing.T) {
 	n, ok := r.startFailsNeed()
 	if !ok || !strings.Contains(n.Words, "your stop holds autofix off aaaaaaa") || strings.Contains(n.Words, "autofix tries again at") {
 		t.Fatalf("needs %+v, want the wait naming your stop and no next try", r.needsNow())
+	}
+}
+
+// The alert that failed starts wait on you says your stop too, in place of a
+// next try: your stop (K) landed while the third claim ran, and its failure
+// is the one that raises the alert (the reviewer's P3-3 on 8ef4cf3f).
+func TestTheAlertOfFailedStartsSaysYourStopInPlaceOfANextTry(t *testing.T) {
+	r := newStartFailsRig(t)
+	r.failStarts(errResetFails, 2)
+	l := r.ledger()
+	l.Stopped = &fixwork.StopHold{Head: headA, At: r.clock.Now()}
+	r.seedLedger(l)
+	r.e.failedStart(r.ctx, r.work(r.w.ID), failClaimLead+errResetFails.Error())
+	evs := r.startFailsAlerts()
+	if len(evs) != 1 || !strings.Contains(evs[0].Text, "your stop holds autofix off aaaaaaa") || strings.Contains(evs[0].Text, "tries again at") {
+		t.Fatalf("alerts %+v, want one for the third failure naming your stop and no next try", r.events(0, "alert"))
 	}
 }
 
@@ -572,6 +628,59 @@ func TestTheEventsOfAFailedStartLeaveOutPathsAndValues(t *testing.T) {
 			if strings.Contains(ev.Text, "/Volumes") || strings.Contains(ev.Text, "development") {
 				t.Errorf("%s says %q: a path or a variable's value", kind, ev.Text)
 			}
+		}
+	}
+}
+
+// scrub.Text reads a failed start's text before the factory's own passes
+// (startFailRedact): it takes a URL's whole password up to the last "@", where
+// the factory's pass stops at the first, so a password that holds an "@" is cut
+// whole only when the scrub comes first (the reviewer's P2 on e6316b30).
+func TestTheTextOfAFailedStartIsScrubbedBeforeTheFactorysOwnPasses(t *testing.T) {
+	for _, c := range []struct{ why, secret string }{
+		{"connect mysql2://root:pa@ssw0rd@db.internal/shop failed", "ssw0rd"},
+		{"reset_db: Access denied for mysql2://root:s3@cretpw@localhost:3306/shop_dev", "cretpw"},
+	} {
+		if got := startFailLine(c.why); strings.Contains(got, c.secret) {
+			t.Errorf("startFailLine(%q) = %q, which names the secret %q", c.why, got, c.secret)
+		}
+		if got := startFailRedact(c.why); strings.Contains(got, c.secret) {
+			t.Errorf("startFailRedact(%q) = %q, which names the secret %q", c.why, got, c.secret)
+		}
+	}
+}
+
+// The alert of a loop that failed after its first turn (a fixer that cannot
+// be brought back for cycle 2: no backoff, no wait of failed starts) names no
+// credential, path or variable's value either, as its fix.failed event does
+// (the reviewer's P3-6 on 8ef4cf3f).
+func TestTheAlertOfAFixThatFailedAfterItsFirstTurnLeavesOutSecretsAndPaths(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	_, run := r.turnOf(w.ID)
+	r.mu.Lock()
+	r.head = headB
+	r.mu.Unlock()
+	r.report(run, []string{headB[:7]})
+	r.setPRHead(headB, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}, "posted", "")
+	r.clock.Add(r.e.fixAnswerWait())
+	r.rt.mu.Lock()
+	r.rt.fixer.resumeWait = func(int) error {
+		return errors.New("dial mysql2://root:hunter2@127.0.0.1/shop from /Volumes/Work/copies/factory4 failed (RAILS_ENV=development)")
+	}
+	r.rt.mu.Unlock()
+	r.fixTick()
+	evs := r.eventsWith("alert", endedEarlyLead)
+	if len(evs) != 1 || !strings.Contains(evs[0].Text, "its fixer could not be brought back") {
+		t.Fatalf("alerts %+v, want the loop's failure said once", r.events(0, "alert"))
+	}
+	for _, leak := range []string{"hunter2", "/Volumes", "development"} {
+		if strings.Contains(evs[0].Text, leak) {
+			t.Errorf("the alert says %q, which names %q: a credential, a path or a variable's value", evs[0].Text, leak)
 		}
 	}
 }

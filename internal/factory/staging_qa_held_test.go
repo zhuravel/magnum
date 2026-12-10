@@ -286,3 +286,36 @@ func TestAKeptVerdictOfAHeadThePRLeftIsNotJudged(t *testing.T) {
 		})
 	}
 }
+
+// Your skip or your retry leaves a kept verdict unjudged: a skip ends the
+// env skipped, and a retry walks again, so a verdict of the walk before
+// your word is never judged, and its bugs are never handed, once the env's
+// deployments read.
+func TestYourSkipOrRetryLeavesAKeptVerdictUnjudged(t *testing.T) {
+	for name, word := range map[string]RetryPayload{
+		"your skip":  {Staging: "void", Skip: true},
+		"your retry": {Staging: "void"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStagingQARig(t)
+			run := keptAtCap(t, r, failRow)
+			r.clock.Add(time.Minute) // your word comes after the walk
+			word.TaskID = r.task.ID
+			if _, err := r.e.retryTask(r.ctx, word); err != nil {
+				t.Fatal(err)
+			}
+			r.live("void", prHead, run.TipAt)
+			for range 3 {
+				r.step()
+			}
+			got := r.env("void")
+			if got.Runs[0].Cut != stagingCutUnjudged || got.Runs[0].Outcome != walkInterrupted || len(r.handList()) != 0 {
+				t.Fatalf("void after %s: %s %q, runs %+v, hands %+v; want the kept verdict left unjudged, nothing handed",
+					name, got.State, got.Why, got.Runs, r.handList())
+			}
+			if skipped := got.State == StagingQASkipped; skipped != word.Skip {
+				t.Fatalf("void after %s: %s %q; want skipped: %v", name, got.State, got.Why, word.Skip)
+			}
+		})
+	}
+}

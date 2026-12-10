@@ -1773,17 +1773,18 @@ func TestTheDiffsEndLeavesNoFileUnread(t *testing.T) {
 	mustNotContain(t, h.view(), "unread:")
 }
 
-// Home's hints speak the approved frames' words for the rows they showed.
+// Home's hints speak the approved frames' words for the rows they showed,
+// with T's talk after o on a task's row.
 func TestHomesHintsSpeakTheApprovedFramesWords(t *testing.T) {
 	h := testFactory(t, 100, 40)
 	hints := func() string { return strings.TrimSpace(strings.Split(h.view(), "\n")[39]) }
 	want := map[string]string{
-		"#4512":    "enter task card · a oldest ask · o pane fixing bart · n new task · ? more",
-		"PR-12345": "enter answer · a oldest ask · o pane that asked · n new task · ? more",
-		"PR-12371": "enter task card · a oldest ask · o pane finding the cause · n new task · ? more",
+		"#4512":    "enter task card · a oldest ask · o pane fixing bart · T talk · n new task · ? more",
+		"PR-12345": "enter answer · a oldest ask · o pane that asked · T talk · n new task · ? more",
+		"PR-12371": "enter task card · a oldest ask · o pane finding the cause · T talk · n new task · ? more",
 		// Rows with no pane to step into offer no o.
-		"PR-12330": "enter task card · a oldest ask · n new task · ? more",
-		"PR-12302": "enter task card · a oldest ask · n new task · ? more",
+		"PR-12330": "enter task card · a oldest ask · T talk · n new task · ? more",
+		"PR-12302": "enter task card · a oldest ask · T talk · n new task · ? more",
 	}
 	for key, w := range want {
 		h.press("g")

@@ -362,6 +362,10 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// Drafts, when set, keeps the question card's answers not sent yet
+	// across the screen's restarts: the screen opens with what it holds and
+	// saves each change of them.
+	Drafts FactoryDrafts
 }
 
 // RunFactory shows the factory screen until the operator quits or ctx ends.
@@ -613,8 +617,11 @@ type factoryModel struct {
 	owner     string
 
 	batches map[int64]*factoryBatch
-	readies map[int64]*factoryReady
-	cursors map[int64]int // the task card's mark, by task
+	// draftsSaved is the batches as last saved or loaded (opts.Drafts), as
+	// JSON: saveDrafts saves only a change.
+	draftsSaved string
+	readies     map[int64]*factoryReady
+	cursors     map[int64]int // the task card's mark, by task
 	// diffs is where the operator is with each task's diff in this run of
 	// the screen (d, on the task card or the ready card): the pager
 	// opening, or its end read; a rating says whether it was read first.
@@ -665,6 +672,7 @@ func newFactoryModel(ctx context.Context, src FactorySource, act FactoryActions,
 	}
 	m.mouseOn = !opts.NoMouse
 	m.applyStyles(defaultStyles)
+	m.loadDrafts()
 	return m
 }
 
@@ -723,6 +731,9 @@ func (m factoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := tea.Batch(gone, m.update(msg))
 	m.keepRecapAsking()
 	cmd = tea.Batch(cmd, m.dropHeld()) // after new data: a row gone, a PR merged
+	if s := m.saveDrafts(); s != nil {
+		cmd = tea.Batch(cmd, s)
+	}
 	if a := m.startAnim(); a != nil {
 		cmd = tea.Batch(cmd, a)
 	}
@@ -1576,7 +1587,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 }
 
 // homeHints are home's key hints for the row under the cursor: on your
-// PR's row its card and its PR's keys, O while the rows span several
+// PR's row its card and its PR's keys, T on a task's row, O while the rows span several
 // owners, and E on a row it deploys (dropped first on a narrow line);
 // while the filter is typed, its own.
 func (m factoryModel) homeHints() []hint {
@@ -1617,6 +1628,9 @@ func (m factoryModel) homeHints() []hint {
 		hs = append(hs, hint{"o", follow})
 	} else if pane := m.paneHint(r); ok && m.act != nil && pane != "" {
 		hs = append(hs, hint{"o", pane})
+	}
+	if ok && m.act != nil && !r.yourPR() { // the task's liaison (talkKey); your PR has no task
+		hs = append(hs, hint{"T", "talk"})
 	}
 	if m.act != nil {
 		hs = append(hs, hint{"n", "new task"})
