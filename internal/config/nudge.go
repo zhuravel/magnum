@@ -1,0 +1,131 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/nudge"
+	"github.com/zhuravel/magnum/internal/paths"
+)
+
+// Nudge is the [nudge] table: `magnum nudge run`, which tells you aloud and
+// in a Mac notification when something new waits on you (needyou's list)
+// and reminds you until you act (internal/nudge plans what and when).
+type Nudge struct {
+	// Enabled lets `magnum nudge run` and `magnum nudge install` run; off
+	// by default.
+	Enabled bool `toml:"enabled"`
+	// Voice says each line through VoiceCommand; false posts the
+	// notifications alone.
+	Voice bool `toml:"voice"`
+	// VoiceCommand is the argv that speaks: magnum writes the line to its
+	// stdin and waits for it to exit (at most a minute). No shell.
+	VoiceCommand []string `toml:"voice_command"`
+	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
+	// up on PATH); "" posts no notification.
+	Notifier string `toml:"notifier"`
+	// QuietHours is "HH:MM-HH:MM" in local time ("" for none) and QuietDays
+	// whole days ("sat", "sun"): nothing is said nor posted then.
+	QuietHours string   `toml:"quiet_hours"`
+	QuietDays  []string `toml:"quiet_days"`
+	// RemindAfter are the reminders after an item is first heard, rising;
+	// RemindEvery the reminders after the last of them.
+	RemindAfter []Duration `toml:"remind_after"`
+	RemindEvery Duration   `toml:"remind_every"`
+	// Openers are said, in turn, before a line about one item or new items.
+	Openers []string `toml:"openers"`
+	// Names rename a repository aloud and in a notification, by its
+	// "owner/name" or its name, in any case.
+	Names map[string]string `toml:"names"`
+	// Sounds are sound files played with Player before a line, by the kind
+	// of the item it names (pr, task, factory); none by default.
+	Sounds map[string]string `toml:"sounds"`
+	Player []string          `toml:"player"`
+}
+
+// DefaultNudge is [nudge] as the built-in defaults set it.
+func DefaultNudge() Nudge {
+	return Nudge{
+		Voice:        true,
+		VoiceCommand: []string{"say"},
+		QuietHours:   "22:00-08:00",
+		RemindAfter:  []Duration{{15 * time.Minute}, {30 * time.Minute}, {time.Hour}},
+		RemindEvery:  Duration{time.Hour},
+		Openers:      []string{"Heads up.", "Hey there.", "Quick one.", "Excuse me.", "Psst."},
+		Player:       []string{"afplay"},
+	}
+}
+
+// Settings are the planner's settings of n (Validate has checked them).
+func (n Nudge) Settings() nudge.Settings {
+	q, _ := nudge.ParseQuiet(n.QuietHours, n.QuietDays)
+	after := make([]time.Duration, 0, len(n.RemindAfter))
+	for _, d := range n.RemindAfter {
+		after = append(after, d.Duration)
+	}
+	return nudge.Settings{RemindAfter: after, RemindEvery: n.RemindEvery.Duration, Openers: n.Openers, Names: n.Names, Quiet: q}
+}
+
+// nudgeSoundKinds are the kinds [nudge] sounds takes.
+var nudgeSoundKinds = []string{needyou.KindPR, needyou.KindTask, needyou.KindFactory}
+
+// expandNudge expands ~ in the notifier's and the sounds' paths, and in the
+// first word of the voice's and the player's argv.
+func (c *Config) expandNudge() {
+	n := &c.Nudge
+	n.Notifier = paths.Expand(n.Notifier)
+	for k, v := range n.Sounds {
+		n.Sounds[k] = paths.Expand(v)
+	}
+	for _, argv := range [][]string{n.VoiceCommand, n.Player} {
+		if len(argv) > 0 {
+			argv[0] = paths.Expand(argv[0])
+		}
+	}
+}
+
+// validateNudge checks [nudge]: the quiet hours and days, rising positive
+// reminders and a positive remind_every, a voice command while the voice is
+// on, something to tell you with while it is enabled, and sounds of known
+// kinds with a player.
+func (c *Config) validateNudge() []error {
+	n := c.Nudge
+	var errs []error
+	bad := func(format string, args ...any) { errs = append(errs, fmt.Errorf("nudge."+format, args...)) }
+	if _, err := nudge.ParseQuiet(n.QuietHours, n.QuietDays); err != nil {
+		bad("quiet_hours/quiet_days: %v", err)
+	}
+	for i, d := range n.RemindAfter {
+		switch {
+		case d.Duration <= 0:
+			bad("remind_after[%d] must be positive, got %s", i, d.Duration)
+		case i > 0 && d.Duration <= n.RemindAfter[i-1].Duration:
+			bad("remind_after must rise: %s comes after %s", d.Duration, n.RemindAfter[i-1].Duration)
+		}
+	}
+	if n.RemindEvery.Duration < time.Minute {
+		bad("remind_every must be a minute or more, got %s", n.RemindEvery.Duration)
+	}
+	if n.Voice && (len(n.VoiceCommand) == 0 || strings.TrimSpace(n.VoiceCommand[0]) == "") {
+		bad(`voice_command must name a program while voice is on, such as ["say"]`)
+	}
+	if n.Enabled && !n.Voice && n.Notifier == "" {
+		errs = append(errs, errors.New("nudge: voice is off and no notifier is set, so nothing would tell you: set voice = true or notifier"))
+	}
+	for k, v := range n.Sounds {
+		if !slices.Contains(nudgeSoundKinds, k) {
+			bad("sounds: %q is no kind of item; want pr, task or factory", k)
+		}
+		if strings.TrimSpace(v) == "" {
+			bad("sounds.%s names no file", k)
+		}
+	}
+	if len(n.Sounds) > 0 && (len(n.Player) == 0 || strings.TrimSpace(n.Player[0]) == "") {
+		bad(`player must name a program while sounds are set, such as ["afplay"]`)
+	}
+	return errs
+}

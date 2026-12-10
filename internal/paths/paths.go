@@ -252,6 +252,18 @@ func (l Layout) Logs() string { return filepath.Join(l.State(), "logs") }
 // DaemonLog is the daemon's log file in Logs.
 func (l Layout) DaemonLog() string { return filepath.Join(l.Logs(), "daemon.log") }
 
+// NudgeState is what `magnum nudge run` keeps between its passes, under
+// State: what it said of each thing that waits on you, and when, so a
+// restart does not say it all again.
+func (l Layout) NudgeState() string { return filepath.Join(l.State(), "nudge.json") }
+
+// NudgeSnooze is until when the nudges are snoozed (`magnum nudge snooze`,
+// Z on the PR board and the factory screen), under State.
+func (l Layout) NudgeSnooze() string { return filepath.Join(l.State(), "nudge-snooze.json") }
+
+// NudgeLog is `magnum nudge run`'s log file in Logs.
+func (l Layout) NudgeLog() string { return filepath.Join(l.Logs(), "nudge.log") }
+
 // factoryDir is where the factory daemon keeps its registries and its task
 // directories, in the data directory.
 func (l Layout) factoryDir() string { return filepath.Join(l.data(), "factory") }

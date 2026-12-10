@@ -1,0 +1,408 @@
+package cli
+
+// `magnum nudge run`: every 30 s it reads what waits on you (the list of
+// `magnum needs`), asks the planner (internal/nudge) what to say, and says
+// it through [nudge] voice_command and posts its notifications through
+// terminal-notifier, whose click runs `magnum goto <key>`. Nothing it runs
+// stops the loop: a voice, a player or a notifier that fails or hangs is
+// logged once an hour. What it said is kept in nudge.json (State), so a
+// restart does not say it all again. DECISIONS "magnum nudges you about what
+// waits on you, aloud and in a notification".
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/nudge"
+	"github.com/zhuravel/magnum/internal/paths"
+)
+
+// nudgeLabel is the LaunchAgent of `magnum nudge run`.
+const nudgeLabel = "zhuravel.magnum.nudge"
+
+const (
+	// nudgeEvery is how often `magnum nudge run` looks at the list.
+	nudgeEvery = 30 * time.Second
+	// nudgeVoiceTimeout bounds the voice's line, nudgeSoundTimeout the
+	// player's sound and nudgeNotifyTimeout a notification's post.
+	nudgeVoiceTimeout  = time.Minute
+	nudgeSoundTimeout  = 30 * time.Second
+	nudgeNotifyTimeout = 10 * time.Second
+	// nudgeWarnEvery is how often one cause of failure is logged at most.
+	nudgeWarnEvery = time.Hour
+	// nudgeAllow is where macOS lets terminal-notifier post.
+	nudgeAllow = "System Settings > Notifications > terminal-notifier > Allow"
+	// nudgeIoreg reads whether the screen is locked (nudgeScreenLocked).
+	nudgeIoreg = "/usr/sbin/ioreg"
+)
+
+// nudgeDeps is what `magnum nudge` reaches outside itself, which tests
+// replace (nudgeSys): the runner of the voice, the player, the notifier and
+// ioreg (nil: execx.Real), the clock (nil: time.Now), the ticker of the
+// passes (nil: time.NewTicker) and the read of what waits on you (nil:
+// nudgeReadNeeds).
+type nudgeDeps struct {
+	Runner execx.Runner
+	Now    func() time.Time
+	Ticker func(d time.Duration) (<-chan time.Time, func())
+	Needs  func(ctx context.Context, c *Context) needyou.List
+}
+
+var nudgeSys nudgeDeps
+
+func (d nudgeDeps) runner() execx.Runner {
+	if d.Runner != nil {
+		return d.Runner
+	}
+	return &execx.Real{}
+}
+
+func (d nudgeDeps) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
+}
+
+func (d nudgeDeps) ticker(every time.Duration) (<-chan time.Time, func()) {
+	if d.Ticker != nil {
+		return d.Ticker(every)
+	}
+	t := time.NewTicker(every)
+	return t.C, t.Stop
+}
+
+func (d nudgeDeps) needs(ctx context.Context, c *Context) needyou.List {
+	if d.Needs != nil {
+		return d.Needs(ctx, c)
+	}
+	return nudgeReadNeeds(ctx, c)
+}
+
+// nudgeReadNeeds is what waits on you, as `magnum needs` reads it: the
+// factory daemon's needs.json and magnum's registry, opened for this read
+// alone (query only, never migrated), so a daemon's restart on a new
+// schema does not hold it.
+func nudgeReadNeeds(ctx context.Context, c *Context) needyou.List {
+	st := openMagnumQuery(c.Layout)
+	if st != nil {
+		defer st.Close()
+	}
+	return gatherNeeds(ctx, c.Layout, st, c.Config)
+}
+
+// nudgeUnread are the daemons whose lists l does not hold.
+func nudgeUnread(l needyou.List) []string {
+	var out []string
+	if !l.Factory {
+		out = append(out, needyou.DaemonFactory)
+	}
+	if !l.Review {
+		out = append(out, needyou.DaemonReview)
+	}
+	return out
+}
+
+// nudgeRecord is nudge.json: the pid of the `magnum nudge run` that wrote
+// it, its last pass and the hold that kept that pass silent, when macOS last
+// refused terminal-notifier (zero once a post went out), and the planner's
+// state.
+type nudgeRecord struct {
+	PID            int         `json:"pid"`
+	At             time.Time   `json:"at"`
+	Hold           string      `json:"hold,omitempty"`
+	NotifierDenied time.Time   `json:"notifier_denied,omitzero"`
+	State          nudge.State `json:"state"`
+}
+
+// readNudgeRecord reads nudge.json; ok is false when there is none.
+func readNudgeRecord(l paths.Layout) (rec nudgeRecord, ok bool, err error) {
+	b, err := fsx.ReadRegular(l.NudgeState(), 4<<20)
+	if errors.Is(err, os.ErrNotExist) {
+		return nudgeRecord{}, false, nil
+	}
+	if err != nil {
+		return nudgeRecord{}, false, err
+	}
+	if err := json.Unmarshal(b, &rec); err != nil {
+		return nudgeRecord{}, false, fmt.Errorf("%s: %w", l.NudgeState(), err)
+	}
+	return rec, true, nil
+}
+
+// writeNudgeRecord writes nudge.json atomically.
+func writeNudgeRecord(l paths.Layout, rec nudgeRecord) error {
+	b, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(l.NudgeState()), 0o700); err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(l.NudgeState(), b, 0o600)
+}
+
+// nudgeSnoozeRecord is nudge-snooze.json: until when the nudges are
+// snoozed.
+type nudgeSnoozeRecord struct {
+	Until time.Time `json:"until"`
+}
+
+// readNudgeSnooze is until when the nudges are snoozed; zero when they are
+// not (no file, or one that does not read).
+func readNudgeSnooze(l paths.Layout) time.Time {
+	b, err := fsx.ReadRegular(l.NudgeSnooze(), 4096)
+	if err != nil {
+		return time.Time{}
+	}
+	var rec nudgeSnoozeRecord
+	if json.Unmarshal(b, &rec) != nil {
+		return time.Time{}
+	}
+	return rec.Until
+}
+
+// writeNudgeSnooze snoozes the nudges until until; zero ends a snooze.
+func writeNudgeSnooze(l paths.Layout, until time.Time) error {
+	if until.IsZero() {
+		if err := os.Remove(l.NudgeSnooze()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	b, err := json.Marshal(nudgeSnoozeRecord{Until: until.UTC()})
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(l.NudgeSnooze()), 0o700); err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(l.NudgeSnooze(), b, 0o600)
+}
+
+// snoozeNudges snoozes the nudges for d from now (the screens' key and
+// `magnum nudge snooze`) and says until when.
+func snoozeNudges(l paths.Layout, now time.Time, d time.Duration) (time.Time, error) {
+	until := now.Add(d)
+	if err := writeNudgeSnooze(l, until); err != nil {
+		return time.Time{}, fmt.Errorf("snooze the nudges: %w", err)
+	}
+	return until, nil
+}
+
+// nudgeLockedRe finds a locked screen in `ioreg -n Root -d1`: the console's
+// IOConsoleLocked (the login window, a locked session), or the console
+// user's CGSSessionScreenIsLocked, which macOS sets only while the screen
+// is locked.
+var nudgeLockedRe = regexp.MustCompile(`"IOConsoleLocked"\s*=\s*Yes|"CGSSessionScreenIsLocked"\s*=\s*Yes`)
+
+// nudgeScreenLocked reads whether the screen is locked from ioreg's root
+// entry.
+func nudgeScreenLocked(ioreg []byte) bool { return nudgeLockedRe.Match(ioreg) }
+
+// nudgeLoop is one `magnum nudge run`: its config, the planner's settings,
+// the runner, the log, the magnum binary a notification's click runs, the
+// record it keeps, whether its next pass is its first, and when it last
+// logged each cause of failure.
+type nudgeLoop struct {
+	c      *Context
+	cfg    config.Nudge
+	set    nudge.Settings
+	run    execx.Runner
+	log    *slog.Logger
+	bin    string
+	rec    nudgeRecord
+	first  bool
+	warned map[string]time.Time
+}
+
+// newNudgeLoop is the loop of c's config, its record read from nudge.json
+// (a record that does not read starts afresh).
+func newNudgeLoop(c *Context, log *slog.Logger) *nudgeLoop {
+	n := &nudgeLoop{c: c, cfg: c.Config.Nudge, set: c.Config.Nudge.Settings(), run: nudgeSys.runner(), log: log,
+		bin: c.Layout.Binary(), first: true, warned: map[string]time.Time{}}
+	rec, _, err := readNudgeRecord(c.Layout)
+	if err != nil {
+		log.Warn("nudge: the saved state does not read; starting afresh", "err", err)
+	}
+	n.rec = rec
+	return n
+}
+
+// loop runs a pass at once and then at each tick until ctx ends.
+func (n *nudgeLoop) loop(ctx context.Context) {
+	tick, stop := nudgeSys.ticker(nudgeEvery)
+	defer stop()
+	for {
+		n.pass(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick:
+		}
+	}
+}
+
+// pass reads the list, the snooze and the screen's lock, asks the planner,
+// saves its state, then posts and says its line.
+func (n *nudgeLoop) pass(ctx context.Context) {
+	now := nudgeSys.now()
+	list := nudgeSys.needs(ctx, n.c)
+	p := nudge.Pass{Now: now, Items: list.Items, First: n.first, Snoozed: readNudgeSnooze(n.c.Layout),
+		Locked: n.locked(ctx, now), Unread: nudgeUnread(list)}
+	n.first = false
+	line, ok := nudge.Plan(n.set, &n.rec.State, p)
+	n.rec.PID, n.rec.At, n.rec.Hold = os.Getpid(), now, n.set.Hold(p)
+	n.save(now)
+	if !ok || ctx.Err() != nil {
+		return
+	}
+	// The log names the items' keys, never the line: it holds PR titles.
+	n.log.Info("nudge", "why", line.Why, "items", len(line.Keys), "keys", line.Keys, "notes", len(line.Notes))
+	n.deliver(ctx, line, now)
+	n.save(now)
+}
+
+// deliver posts line's notifications, then plays its sound and says it.
+func (n *nudgeLoop) deliver(ctx context.Context, line nudge.Line, now time.Time) {
+	if n.cfg.Notifier != "" {
+		for _, note := range line.Notes {
+			if !n.notify(ctx, note, now) {
+				break
+			}
+		}
+	}
+	if !n.cfg.Voice {
+		return
+	}
+	if f := n.cfg.Sounds[line.Kind]; f != "" && len(n.cfg.Player) > 0 {
+		cmd := execx.Cmd{Name: n.cfg.Player[0], Args: append(append([]string(nil), n.cfg.Player[1:]...), f),
+			Timeout: nudgeSoundTimeout, NoTTY: true, Quiet: true, Label: "nudge sound"}
+		if res, err := n.run.Run(ctx, cmd); err != nil {
+			n.warn(now, "sound", "nudge: the player failed; the line is still said", nudgeFailure(res, err, nudgeSoundTimeout)...)
+		}
+	}
+	if err := nudgeSpeak(ctx, n.run, n.cfg.VoiceCommand, line.Text); err != nil {
+		n.warn(now, "voice", "nudge: the voice failed; the notifications still go out", "err", err)
+	}
+}
+
+// nudgeSpeak says text through argv, on its stdin; the error says how it
+// failed (its exit status, or its timeout), never the text or its output.
+func nudgeSpeak(ctx context.Context, run execx.Runner, argv []string, text string) error {
+	if len(argv) == 0 || argv[0] == "" {
+		return errors.New("[nudge] voice_command names no program")
+	}
+	res, err := run.Run(ctx, execx.Cmd{Name: argv[0], Args: argv[1:], Stdin: []byte(text + "\n"), Timeout: nudgeVoiceTimeout,
+		NoTTY: true, Quiet: true, Label: "nudge voice"})
+	if err != nil {
+		return errors.New(nudgeFailureText(res, err, nudgeVoiceTimeout))
+	}
+	return nil
+}
+
+// nudgeFailureText says how a command failed, in fixed words: it ran out of
+// time, exited with a status, or did not start.
+func nudgeFailureText(res execx.Result, err error, timeout time.Duration) string {
+	var ee *execx.ExitError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "it did not end within " + timeout.String()
+	case errors.As(err, &ee) || res.Code != 0:
+		return fmt.Sprintf("it exited with status %d", res.Code)
+	}
+	return "it did not start: " + execx.Redact(err.Error())
+}
+
+// nudgeFailure is nudgeFailureText as a log attribute.
+func nudgeFailure(res execx.Result, err error, timeout time.Duration) []any {
+	return []any{"err", nudgeFailureText(res, err, timeout)}
+}
+
+// nudgeNotifierDenied reports a post macOS refused: terminal-notifier
+// exits 3 and says "Notifications are not allowed for this application".
+func nudgeNotifierDenied(res execx.Result) bool {
+	return res.Code == 3 || strings.Contains(string(res.Stdout)+string(res.Stderr), "Notifications are not allowed")
+}
+
+// notify posts note; false when macOS refuses terminal-notifier (the rest
+// of the line's notes would be refused too). The refusal is kept in the
+// record for `magnum nudge status` and doctor, and a post that goes out
+// clears it.
+func (n *nudgeLoop) notify(ctx context.Context, note nudge.Note, now time.Time) bool {
+	res, err := n.run.Run(ctx, nudgeNotifyCmd(n.cfg.Notifier, n.bin, note))
+	switch {
+	case err == nil:
+		n.rec.NotifierDenied = time.Time{}
+		return true
+	case nudgeNotifierDenied(res):
+		n.rec.NotifierDenied = now
+		n.warn(now, "notifier", "nudge: macOS does not let terminal-notifier post; the voice goes on", "fix", "allow it in "+nudgeAllow)
+		return false
+	}
+	n.warn(now, "notifier", "nudge: terminal-notifier failed; the voice goes on", nudgeFailure(res, err, nudgeNotifyTimeout)...)
+	return true
+}
+
+// nudgeNotifyArg is a value terminal-notifier takes as text: one that
+// opens with a character it would read as a property list or a flag gets a
+// zero-width space in front.
+func nudgeNotifyArg(s string) string {
+	if s != "" && strings.ContainsRune(`([{<"'-\`, rune(s[0])) {
+		return "\u200b" + s
+	}
+	return s
+}
+
+// nudgeNotifyCmd posts note through terminal-notifier: its title and
+// message, grouped by its item's key (a newer note of the same wait
+// replaces the older), a click that runs `<bin> goto <key>` (shell-quoted:
+// -execute runs a shell), and the default sound on the item's first note.
+func nudgeNotifyCmd(notifier, bin string, note nudge.Note) execx.Cmd {
+	args := []string{"-title", nudgeNotifyArg(note.Title), "-message", nudgeNotifyArg(note.Message), "-group", note.Key,
+		"-execute", execx.ShellQuote(bin) + " goto " + execx.ShellQuote(note.Key)}
+	if note.Sound {
+		args = append(args, "-sound", "default")
+	}
+	return execx.Cmd{Name: notifier, Args: args, Timeout: nudgeNotifyTimeout, NoTTY: true, Quiet: true, Label: "nudge notification"}
+}
+
+// locked reads whether the screen is locked; a read that fails is logged
+// once an hour and counts as unlocked.
+func (n *nudgeLoop) locked(ctx context.Context, now time.Time) bool {
+	res, err := n.run.Run(ctx, execx.Cmd{Name: nudgeIoreg, Args: []string{"-n", "Root", "-d1"}, Timeout: 10 * time.Second,
+		NoTTY: true, Quiet: true, Label: "ioreg console"})
+	if err != nil {
+		n.warn(now, "lock", "nudge: ioreg does not say whether the screen is locked; taken as unlocked", nudgeFailure(res, err, 10*time.Second)...)
+		return false
+	}
+	return nudgeScreenLocked(res.Stdout)
+}
+
+// save writes the record; a write that fails is logged once an hour.
+func (n *nudgeLoop) save(now time.Time) {
+	if err := writeNudgeRecord(n.c.Layout, n.rec); err != nil {
+		n.warn(now, "state", "nudge: the state is not saved; a restart may say things again", "err", err)
+	}
+}
+
+// warn logs msg once per cause in nudgeWarnEvery.
+func (n *nudgeLoop) warn(now time.Time, cause, msg string, attrs ...any) {
+	if last, ok := n.warned[cause]; ok && now.Sub(last) < nudgeWarnEvery {
+		return
+	}
+	n.warned[cause] = now
+	n.log.Warn(msg, attrs...)
+}

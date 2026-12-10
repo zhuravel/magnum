@@ -241,6 +241,25 @@ func TestAnItemThatLeavesTheListIsForgotten(t *testing.T) {
 	}
 }
 
+// While a daemon's list is not read (the factory daemon restarts), the
+// items heard from it are kept, so they are not new again when it is back;
+// the other daemon's items that leave the list are still forgotten.
+func TestAnUnreadDaemonsItemsAreKeptNotForgotten(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := needyou.Item{Key: "11", Kind: needyou.KindTask, Task: 11, Wait: "questions", Daemon: needyou.DaemonFactory}
+	review := pr(346, "Fix the footer", base)
+	review.Daemon = needyou.DaemonReview
+	say(s, st, Pass{Now: base, Items: []needyou.Item{task, review}})
+	say(s, st, Pass{Now: base.Add(time.Minute), Unread: []string{needyou.DaemonFactory}})
+	if _, ok := st.Items["11"]; !ok || len(st.Items) != 1 {
+		t.Fatalf("the state while the factory's list is unread: %v, want the task alone", slices.Collect(maps.Keys(st.Items)))
+	}
+	if got := say(s, st, Pass{Now: base.Add(2 * time.Minute), Items: []needyou.Item{task}}); got != "" {
+		t.Errorf("the factory's item back on its list was said again: %q", got)
+	}
+}
+
 // Several new items in one pass are one line; the openers take turns.
 func TestSeveralNewItemsAreOneLineAndOpenersTakeTurns(t *testing.T) {
 	s, st := testSettings(t), &State{}

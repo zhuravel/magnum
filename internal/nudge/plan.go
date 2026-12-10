@@ -42,13 +42,14 @@ type Settings struct {
 
 // Entry is what the planner knows of one item it heard: when it first
 // heard it, when it last named it in a line (zero while a hold kept it from
-// being said), how many lines named it, and how many notifications went out
-// for it.
+// being said), how many lines named it, how many notifications went out
+// for it, and the daemon whose list names it (needyou.Item.Daemon).
 type Entry struct {
 	First  time.Time `json:"first"`
 	Last   time.Time `json:"last,omitzero"`
 	Times  int       `json:"times,omitempty"`
 	Alerts int       `json:"alerts,omitempty"`
+	Daemon string    `json:"daemon,omitempty"`
 }
 
 // State is what the planner keeps between passes, which `magnum nudge run`
@@ -74,13 +75,17 @@ func (st *State) Clone() *State {
 // Pass is one look at the list: its time (in local time: quiet hours are
 // local), the items that wait (oldest first, needyou.List's order),
 // whether it is the first pass since the command started, until when the
-// nudges are snoozed (zero: not snoozed) and whether the screen is locked.
+// nudges are snoozed (zero: not snoozed), whether the screen is locked,
+// and the daemons whose lists were not read (needyou.DaemonFactory while
+// the factory daemon does not run): the items st heard from those are kept,
+// not forgotten, so a daemon's restart does not make its items new again.
 type Pass struct {
 	Now     time.Time
 	Items   []needyou.Item
 	First   bool
 	Snoozed time.Time
 	Locked  bool
+	Unread  []string
 }
 
 // The holds that keep a pass silent (Settings.Hold).
@@ -174,7 +179,7 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 // is due, at most MaxNotes, the oldest first.
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
-	fresh := st.record(items, p.Now)
+	fresh := st.record(items, p.Now, p.Unread)
 	if s.Hold(p) != "" {
 		st.Held = true
 		return Line{}, false
@@ -222,21 +227,27 @@ func unique(items []needyou.Item) []needyou.Item {
 	return out
 }
 
-// record forgets the items of st that are not listed and hears the listed
-// ones it does not know at now; fresh are those, in the list's order.
-func (st *State) record(items []needyou.Item, now time.Time) (fresh []needyou.Item) {
+// record forgets the items of st that are not listed, but those of a
+// daemon in unread, and hears the listed ones it does not know at now;
+// fresh are those, in the list's order.
+func (st *State) record(items []needyou.Item, now time.Time, unread []string) (fresh []needyou.Item) {
 	if st.Items == nil {
 		st.Items = map[string]Entry{}
 	}
 	listed := make(map[string]bool, len(items))
 	for _, it := range items {
 		listed[it.Key] = true
-		if _, ok := st.Items[it.Key]; !ok {
-			st.Items[it.Key] = Entry{First: now}
+		e, ok := st.Items[it.Key]
+		if !ok {
+			e = Entry{First: now}
 			fresh = append(fresh, it)
 		}
+		e.Daemon = it.Daemon
+		st.Items[it.Key] = e
 	}
-	maps.DeleteFunc(st.Items, func(k string, _ Entry) bool { return !listed[k] })
+	maps.DeleteFunc(st.Items, func(k string, e Entry) bool {
+		return !listed[k] && (e.Daemon == "" || !slices.Contains(unread, e.Daemon))
+	})
 	return fresh
 }
 
