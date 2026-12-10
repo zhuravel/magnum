@@ -931,6 +931,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   cut), TestWhatNoInterruptedAddLeftStays, TestAWorktreeAddHasItsOwnLongerLimit (mutant: the add on the 5-minute
   limit), TestTheAddsOfOneCloneRunOneAtATime (mutant: no lock) and TestWorktreeDiscardClearsItsDirsInterruptedAdd
   (mutant: the locked entry skipped).
+- **post_checkout_paths: a pool reruns post_checkout when files a build reads change** (2026-12-10). A
+  pool slot's webpack packs were what its setup built on the day the slot was made: post_checkout reran only
+  on a lockfile or a command change, and nothing else rebuilt them. When the base added a pack entry (a new
+  stylesheet bundle), the rounds whose specs rendered a page with it failed on the slot's stale manifest of
+  entry points: `magnum status` listed 6 rounds of one repository on that machine issue and 2 more in other
+  words, the reviewers stubbed the entry to run their specs, and 15 of 18 slots and 3 of 5 factory copies
+  still lacked it. Now a `[[pool]]`'s `post_checkout_paths` (pathspecs, schema_paths' rules) joins lock_sha:
+  the lines `git diff-tree` gives for the files they match at HEAD (gitx.TreeFiles: mode, blob id, path) are
+  hashed after the commands under a name of their own, so a checkout or a release whose matching files
+  differ from the last run's reruns post_checkout, where the operator puts the build after the installs.
+  None matching (or the key unset) adds nothing, so the pinned hash of a pool without the key does not move
+  and no slot reruns anything at the build that brings the key. Kept: one record (lock_sha) and one command
+  list, so a lockfile change also rebuilds (a new package can change the build's output) and a change under
+  the paths reruns the installs, which are no-ops then. Rejected: reading the build's own manifest for a
+  missing entry (it knows one tool's file format), a list of builds each with its own paths and record (a
+  slot column or KV rows per entry for a second command list, while one list covers it). The rate: the hash
+  reads the files at the slot's HEAD, a PR's head and not its merge with the base, and PR heads lag the base,
+  so most slot handovers build twice, about a minute each: once at the release (back to the base) and once at
+  the next PR's checkout (on 2026-12-10, 38 of 47 recently updated open PRs differed from the base under the two
+  paths, 5 of them by their own change). A round that reuses its slot for the same head builds nothing. Tests,
+  failing first:
+  TestAChangeUnderPostCheckoutPathsRerunsPostCheckout (mutant: no paths in the hash; post_checkout ran 0
+  times), TestTheLockHashMovesOnlyWithTheLockfilesAndTheCommands' new half (mutant: the section written for
+  no files too; the pinned hash moves) and TestValidatePools' blank path (git refuses an empty pathspec, so a
+  blank entry would fail every checkout and release; mutant: no check, the config loads).
 
 ## Scheduling
 
@@ -25928,6 +25953,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the same error), and the line and the toast say "(2 with another error)" (`others` in the JSON). Rejected: listing
   every error (the line is one line; the registry's events have them all).
 
+- **A page of review threads whose answer is cut is asked again at half the size** (2026-12-10). execx
+  keeps at most 8 MiB of a command's stdout and appends a marker that starts with a newline. One pull request's
+  first page of 100 review threads was 17 MB (each thread's diff hunk, up to 260 KB on generated files), so
+  the decode failed on the marker ("decode response: invalid character '\n' in string") at every read of its
+  threads: two judge rounds could not read them to post their replies, and every other read of them (the
+  engine's, the factory's) fails the same way. Now a GraphQL answer cut at the cap is
+  github.ErrAnswerTooLarge, which names the cap, and AllReviewThreads asks the same cursor again at half the
+  page size (`first` is a variable of the query now), down to one thread; the pages after it keep the smaller
+  size, and the pages ask for MaxReviewThreads threads in all, as before. One thread that alone passes the
+  cap is that error. Rejected: a larger cap (memory for every call, and one hunk can still pass it) and
+  dropping the diff hunk from the page (the learn loop's candidates read it). Tests, failing first:
+  TestReviewThreadsAskSmallerPagesWhenAnAnswerIsCut (mutants: no truncation check in graphqlOnce, which
+  fails with the live error's words; no smaller page; no cap of the last page, which asks for 1008 threads).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
@@ -45078,6 +45117,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestTheAuthorsCallIsReadInAnyCase` and `TestALoopsEndNamesTheReportThatHoldsItsEntries` in
     internal/fixwork; `TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing` in
     internal/factory. No migration, no new configuration key, no new dependency, no new export.
+- **A factory installs entry may name paths instead of a lock** (2026-12-10). A copy's webpack packs were
+  what its setup or its last QA boot built, and its specs read their manifest of entry points: after the base
+  added a pack entry, 3 of the 5 copies lacked it, and a fix loop's local review ran into the same
+  missing entry the review slots did ("post_checkout_paths" above). `installs` ran a command only when a
+  lockfile changed. Now an entry may give `paths` (pathspecs) instead of `lock`: its `run` runs at a claim
+  when the files they match at the copy's HEAD (gitx.TreeFiles' lines, hashed) differ from its last run's,
+  recorded under FactoryInstall.Name ("paths " and the pathspecs), so a lock entry keeps its key and no copy
+  reruns an install at the build that brings this. None matching runs nothing. The precheck's heal runs it
+  with the other installs, so a spec that failed on a stale build runs again after the build. Validation
+  wants run and exactly one of lock or paths, and no blank path. Rejected: the pool's post_checkout_paths
+  shape here (the factory runs no post_checkout at a claim; installs are its per-claim commands). Tests,
+  failing first: TestClaimRunsAPathsInstallOnlyWhenItsFilesDiffer (an entry with paths was refused as a lock
+  of ""; mutant: an empty match hashed, and the entry whose paths match nothing runs) and
+  TestFactoryChecksTheRepositoryBlock's three install cases (mutants: lock and paths both allowed, a blank path
+  allowed).
 
 - **A person's new change request starts a fix loop beside what an earlier loop left you** (2026-12-10, an own
   PR's change request waited 33 minutes behind a held local default; amends rule 2 of "`autofix = "open"`: a fix
@@ -45192,32 +45246,6 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `config.Beat*` rule names, `factory.ReqHeartbeat`, `factory.HeartbeatPayload`, `fixwork.OpenVerdict.Behind`,
     `fixwork.OpenVerdict.BehindHold` and the `fixwork.Behind*` hold names.
 
-- **A PR's fix work keeps its spans** (2026-12-10). The forensics of an own PR's loop that day had to infer from
-  timestamps and code which rule held it, and for how long: `pr_work` keeps only the phase it is in (`phase_at` is
-  overwritten) and the look only its last verdict (`open.json`).
-  - The rule. Migration 0013 adds `pr_work_spans`, one row per span from the moment it began. Kind `phase`: each move
-    of the work's phase, written by `UpdatePRWork` in its own transaction when the phase it enters is another (an
-    update that keeps the phase, or a compare-and-set the row refuses, writes none), with who the work then waits on
-    (a closed word per phase: factory, fixer, local review, magnum, you; none for idle) and the head. Kind `look`: the
-    look's verdict, written by `lookWrite` through `NotePRWorkLook` when its verdict or its why differs from the
-    work's last look span (the same words again write nothing), with who from the verdict (fixer, you, github; a
-    verdict that waits names what in its why), its why and head. A span lasts until the next of its kind of the same
-    work. When the look stops covering a PR (GitHub merged or closed it, or its watch's autofix is no longer open),
-    `dropOpen` ends its last span with an `off` span that says why, once, so a look that begins again starts a span
-    of its own. A verdict a build before the spans wrote, which the look says again unchanged, gets its span at the
-    daemon's first look of the work (`lookNoted`), so a hold that goes on across the upgrade shows. `registry.PRWorkSpans` is that one query (`LEAD(at) OVER (PARTITION BY kind ORDER BY id)`), which
-    `magnum factory spans <owner/name#N>` prints (read only, `--json` too), and the README gives it for `sqlite3`.
-  - Why two kinds in one table: the phase says what the factory does with the PR, the look why it starts nothing;
-    a hold's cause is the look's why (rule 2 names the attention), so one read by the work's id answers both.
-  - Not done: a why for the phase spans (their callers pass none; a loop's end words stay in its record and events),
-    pruning (a verdict span is written only when its words change, a few a day per PR), the spans on a screen.
-  - Tests, failing first: `TestEachPhaseChangeOfAPRsFixWorkIsASpan` and `TestALookVerdictIsASpanWhenItsWordsChange`
-    (internal/factory/registry), `TestTheLooksVerdictsAreSpansOfThePRsWork` (internal/factory),
-    `TestALookThatStopsEndsItsLastSpan`, `TestAVerdictFromBeforeTheSpansGetsItsSpanAtTheFirstLook`,
-    `TestFactorySpansSaysWhatHeldAPRAndForHowLong` (internal/cli). One migration (0013:
-    `bin/magnum factory install --drain` on the new build applies it), no new configuration key, no new dependency;
-    new exports `registry.PRWorkSpan`, `SpanPhase`, `SpanLook`, `NotePRWorkLook`, `PRWorkSpans`.
-
 - **You talk about a task that ended too, and every talk gives the liaison the task's timeline** (2026-12-10, the
   comparison with another factory's "discuss with Claude", which opens on any ticket in any state; amends
   "`magnum factory talk <task>` starts the task's liaison", which refused a task that is done, stopped or failed).
@@ -45257,6 +45285,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     call liaison; the toast of an alert opens nothing yet (goto's work, in flight).
   - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and
     `TestPluginTalksAboutTheTaskThatWaitsOnMe` in internal/cli. No new export, configuration key or dependency.
+
+- **A PR's fix work keeps its spans** (2026-12-10). The forensics of an own PR's loop that day had to infer from
+  timestamps and code which rule held it, and for how long: `pr_work` keeps only the phase it is in (`phase_at` is
+  overwritten) and the look only its last verdict (`open.json`).
+  - The rule. Migration 0013 adds `pr_work_spans`, one row per span from the moment it began. Kind `phase`: each move
+    of the work's phase, written by `UpdatePRWork` in its own transaction when the phase it enters is another (an
+    update that keeps the phase, or a compare-and-set the row refuses, writes none), with who the work then waits on
+    (a closed word per phase: factory, fixer, local review, magnum, you; none for idle) and the head. Kind `look`: the
+    look's verdict, written by `lookWrite` through `NotePRWorkLook` when its verdict or its why differs from the
+    work's last look span (the same words again write nothing), with who from the verdict (fixer, you, github; a
+    verdict that waits names what in its why), its why and head. A span lasts until the next of its kind of the same
+    work. When the look stops covering a PR (GitHub merged or closed it, or its watch's autofix is no longer open),
+    `dropOpen` ends its last span with an `off` span that says why, once, so a look that begins again starts a span
+    of its own. A verdict a build before the spans wrote, which the look says again unchanged, gets its span at the
+    daemon's first look of the work (`lookNoted`), so a hold that goes on across the upgrade shows. `registry.PRWorkSpans` is that one query (`LEAD(at) OVER (PARTITION BY kind ORDER BY id)`), which
+    `magnum factory spans <owner/name#N>` prints (read only, `--json` too), and the README gives it for `sqlite3`.
+  - Why two kinds in one table: the phase says what the factory does with the PR, the look why it starts nothing;
+    a hold's cause is the look's why (rule 2 names the attention), so one read by the work's id answers both.
+  - Not done: a why for the phase spans (their callers pass none; a loop's end words stay in its record and events),
+    pruning (a verdict span is written only when its words change, a few a day per PR), the spans on a screen.
+  - Tests, failing first: `TestEachPhaseChangeOfAPRsFixWorkIsASpan` and `TestALookVerdictIsASpanWhenItsWordsChange`
+    (internal/factory/registry), `TestTheLooksVerdictsAreSpansOfThePRsWork` (internal/factory),
+    `TestALookThatStopsEndsItsLastSpan`, `TestAVerdictFromBeforeTheSpansGetsItsSpanAtTheFirstLook`,
+    `TestFactorySpansSaysWhatHeldAPRAndForHowLong` (internal/cli). One migration (0013:
+    `bin/magnum factory install --drain` on the new build applies it), no new configuration key, no new dependency;
+    new exports `registry.PRWorkSpan`, `SpanPhase`, `SpanLook`, `NotePRWorkLook`, `PRWorkSpans`.
 
 - **One retry for every task of a repository that waits on you for the same reason** (2026-12-10, the comparison
   with another factory, whose screen retries all the tickets that stopped for one reason).

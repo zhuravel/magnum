@@ -8293,11 +8293,19 @@ func (h FactoryHeartbeat) On(rule string) bool
     On reports whether the heartbeat runs rule.
 
 type FactoryInstall struct {
-	Lock string `toml:"lock"`
-	Run  string `toml:"run"`
+	Lock  string   `toml:"lock"`
+	Paths []string `toml:"paths"`
+	Run   string   `toml:"run"`
 }
     FactoryInstall is an `installs` entry of a repository: Run runs when the
-    file Lock differs from the copy's last install.
+    file Lock differs from the copy's last install, or, for an entry with Paths
+    instead (pathspecs, a pool's schema_paths' rules), when the files they match
+    at the copy's HEAD differ from its last run's: a build the code reads,
+    such as webpack's manifest of its entry points.
+
+func (in FactoryInstall) Name() string
+    Name is how the entry is known in its record and its step: its Lock,
+    or "paths " and its Paths joined by commas.
 
 type FactoryJiraMove struct {
 	To   string   `toml:"to"`
@@ -8512,7 +8520,7 @@ type FactoryRepo struct {
 	PostCheckout []string `toml:"post_checkout"`
 	ResetDB      []string `toml:"reset_db"`
 	// Installs run Run when Lock differs from the one the copy last
-	// installed.
+	// installed, or when the files Paths match differ from its last run's.
 	Installs []FactoryInstall `toml:"installs"`
 	// Server is the command that starts a copy's local server.
 	Server string `toml:"server"`
@@ -9687,6 +9695,13 @@ type Pool struct {
 	// (unset) is the MySQL when Databases is set, [] none. Its repository's
 	// [[factory.repo]]'s services join them either way.
 	Services []string `toml:"services"`
+	// PostCheckoutPaths are pathspecs (SchemaPaths' rules) whose files at
+	// the checkout's HEAD join the lockfiles PostCheckout reruns on: a
+	// checkout whose matching files differ from the last run's reruns
+	// PostCheckout, so a build the code reads (webpack's manifest of its
+	// entry points) follows a base or a PR that adds an entry. None
+	// matching adds nothing, as a missing lockfile does.
+	PostCheckoutPaths []string `toml:"post_checkout_paths"`
 	// ResetDBOnSchemaChange runs ResetDB before the reviewers of a round
 	// whose checkout's files under SchemaPaths differ from those the slot's
 	// databases were last loaded from (slots.CheckSchema), as the first
@@ -29760,6 +29775,11 @@ var (
 )
     Errors matched by *APIError through errors.Is.
 
+var ErrAnswerTooLarge = fmt.Errorf("github: the answer passed the %d MiB a call keeps", execx.MaxOutput>>20)
+    ErrAnswerTooLarge is a GraphQL answer longer than the execx.MaxOutput a call
+    keeps of gh's stdout: it came back cut, and reading the rest needs a smaller
+    question (fewer nodes on a page).
+
 var ErrFileTooLarge = errors.New("github: file too large")
     ErrFileTooLarge matches FileAt's error for a file above FileAtLimit; callers
     skip such a file.
@@ -30442,8 +30462,10 @@ func (c *Client) ReviewREST(ctx context.Context, owner, repo string, number int,
 
 func (c *Client) ReviewThreads(ctx context.Context, owner, repo string, number int) ([]Thread, error)
     ReviewThreads lists the inline review threads of a pull request with
-    their comments, oldest thread first (at most threadsMaxPages pages of
-    threadsPageSize threads, threadCommentsMax comments each, and the newest
+    their comments, oldest thread first (at most MaxReviewThreads, in pages of
+    threadsPageSize threads; a page whose answer was cut, ErrAnswerTooLarge,
+    is asked again at half the size, down to one thread, and the pages after
+    it keep the smaller size; threadCommentsMax comments each, and the newest
     threadTailMax of a longer thread as its Tail, read in one more query per
     threadTailBatch such threads). The diff hunk and the original commit are
     read once per thread, for its first comment only (see ThreadComment),

@@ -2593,7 +2593,12 @@ slot through `mise exec` after a checkout or a release, within 30 minutes, when 
 or the commands themselves differ from those of their last run in that slot: Gemfile.lock,
 pnpm-lock.yaml, yarn.lock, package-lock.json, bun.lock, composer.lock, go.sum, Cargo.lock, poetry.lock
 and uv.lock at the checkout's root, one it lacks counting for nothing. So an edit to the commands reruns
-them at each slot's next checkout. A new slot (and a repaired one) runs them once after its `setup` and the
+them at each slot's next checkout. `post_checkout_paths` (pathspecs, as `schema_paths` takes them, such as
+`["app/javascript/packs/", "config/webpack/"]`) adds the files they match at the checkout's head to those
+lockfiles: a head whose matching files differ from the last run's reruns the commands too, so a build the
+code reads (webpack's manifest of its entry points, put in `post_checkout` after the installs) follows a base
+or a PR that adds an entry instead of staying at what the slot's `setup` built; none matching counts for
+nothing. A new slot (and a repaired one) runs them once after its `setup` and the
 checks of what the setup made, before it is free, logged to `logs/provision-<slot>.log` with the setup: a
 `setup` that installs less than they do (gems but no `node_modules`) leaves no slot without the rest. One that
 fails or runs past its 30 minutes leaves the slot provisioning, and the next try starts at them, not at the
@@ -4616,7 +4621,9 @@ comment of other reviewers"). When nothing waits, the request is refused with "n
 them, the request is refused with the cause, since the fixer would have nothing to do. GitHub lists at most
 1,000 review threads, 500 reviews and 1,000 comments back to your last, so a read cut short that shows nothing
 waiting is refused with what was cut ("... could not all be read (over 1000 review threads); answer them by
-hand"), and the `fix.external` event of any fix names the lists cut short. A request that a whiteboard writer
+hand"), and the `fix.external` event of any fix names the lists cut short. A page of threads whose answer
+passes the 8 MiB a read keeps (long diff hunks of generated files) is read again in smaller pages, down to one
+thread a page. A request that a whiteboard writer
 yields to reads them once, before the yield. The board leaves the
 call to the daemon: on such a review `f` asks "Answer the other reviewers' open threads and comments on …, and
 merge its base if it conflicts, as <the fixer's login> (magnum's review of <sha> found nothing to fix)?" and the daemon's refusal
@@ -6686,7 +6693,10 @@ stages = [
   (default `max_active`) and `min_free_disk_gb` (default `[daemon]`'s) have defaults. `copy_name` and `copies`
   must not render a name or path a `[[pool]]` renders. `setup`, `teardown`, `post_checkout`, `reset_db`,
   `copy_files`, `strip_env`, `env` and `databases` are a pool's keys; `installs` runs its `run` when its
-  `lock` file differs from the copy's last install; `server` starts the copy's local server, a shell line that
+  `lock` file differs from the copy's last install, or, for an entry with `paths` instead (pathspecs, such as
+  `["app/javascript/packs/", "config/webpack/"]`), when the files they match at the copy's head differ from its
+  last run's (a build the code reads, such as webpack's manifest of its entry points, after the installs; none
+  matching runs nothing); `server` starts the copy's local server, a shell line that
   stays in the foreground (steps joined by `&&` before it, such as a seed or an asset build, run first, within
   QA's `boot`). `reviewer` is a
   GitHub login. `error_skill` (the read-only error-tracker skill), `pr_body_skill` (the skill that lays out
