@@ -283,6 +283,57 @@ func TestTheHeartbeatLiftsADefaultTheHandedRoundProves(t *testing.T) {
 	}
 }
 
+// unmatchedEnd is the attention of a loop that the re-review's unmatched
+// defaults ended (fix_rereview.go), held for you with the last cycle's
+// calls after its own words (withCalls): its words name another cause, so
+// its end records no calls alone (loopAttention.Calls). The review of the
+// heartbeat (B1, B2) found both sides acting on it.
+func unmatchedEnd(t *testing.T, l *fixLoop) {
+	t.Helper()
+	l.Attention.Why = "fix: magnum's re-review of ccccccc keeps 1 earlier finding open at the priority of 1 default taken (x), and magnum's " +
+		"review could not be matched to the default taken (y): the loop counts none of them out and starts no cycle on them; " + l.Attention.Why
+	l.Attention.Calls = false
+}
+
+// A loop held for you on the re-review's unmatched defaults, with a local
+// default of its last cycle after them, stays held when the round proves
+// that default: default_proven lifts only a hold on the calls alone
+// (heldOnCalls), and the unmatched findings still wait on you. Mutant: the
+// rule reading the cause alone (the work goes idle, and the look starts a
+// cycle on findings the loop refused to guess about).
+func TestTheHeartbeatLeavesAHoldOnTheUnmatchedDefaultsWhenItsDefaultIsProven(t *testing.T) {
+	r, w, _ := localDefaultCycle(t, findingRound("P2", 19, localFixBody), nil, localDefault)
+	r.reReviewed(w, headC)
+	l := r.loop(w.ID)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || l.Attention == nil || !l.heldOnCalls() {
+		t.Fatalf("the work is %s with attention %+v, want it held for you on F1 alone", got.Phase, l.Attention)
+	}
+	l.Attention.Answered = r.clock.Now().UTC()
+	unmatchedEnd(t, &l)
+	if err := r.e.writeLoop(w, l); err != nil {
+		t.Fatal(err)
+	}
+	rf, ok, err := readReviewFile(r.e.workDir(w), 1)
+	if err != nil || !ok {
+		t.Fatalf("review-1.json: %v, %v", ok, err)
+	}
+	rf.Findings[0].Body = localCallBody
+	b, err := json.Marshal(rf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.e.workDir(w), reviewFile(1)), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.e.heartbeat(r.ctx)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || !r.loop(w.ID).Attention.Lifted.IsZero() {
+		t.Errorf("the work is %s: default_proven lifted a hold on the unmatched defaults", got.Phase)
+	}
+	if evs := r.events(0, "heartbeat.lift"); len(evs) != 0 {
+		t.Errorf("heartbeat.lift %+v", evs)
+	}
+}
+
 // A person's change request that waits behind the PR's attention (a call
 // in magnum's own thread holds the start, as rule 2 says) is asked about
 // once, in the factory's alerts, worded as what you do, while [factory]

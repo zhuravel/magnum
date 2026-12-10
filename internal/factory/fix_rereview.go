@@ -266,7 +266,7 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		return
 	case pipeline.OutcomeStopped:
 		if calls {
-			e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText()})
+			e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText(), calls: true})
 			return
 		}
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: fmt.Sprintf("the fix loop ends: magnum's re-review of %s was stopped (%s)",
@@ -284,7 +284,7 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		return
 	case !fp.HasReview || fp.Review.SHA != head:
 		if calls {
-			e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText()})
+			e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText(), calls: true})
 			return
 		}
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: fmt.Sprintf("the fix loop ends: magnum's last review is no longer the re-review of %s",
@@ -335,7 +335,7 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 	case calls && (remains || optional > 0) && w.Cycle >= w.Cap: // the cap's words before the calls: the cap holds the look's start (fix_beside.go)
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: e.capWords(w, l, left) + "; " + callsText()})
 	case calls && !next:
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText()})
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText(), calls: true})
 	case !remains && optional == 0 && work.defaulted > 0: // fix_defaults.go: what it keeps open is the defaults, yours to overturn
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends after %s: the re-review of %s keeps open only %s "+
 			"whose safer option the fixer took by default", textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head),

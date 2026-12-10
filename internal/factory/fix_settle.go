@@ -550,11 +550,12 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 	case settledMergeHeld: // fix_held_merge.go: merge ready, and the calls the loop carries
 		e.heldEnd(ctx, w, l, t)
 	case settledNeedsYou:
-		msg := "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)
+		calls := "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)
+		msg := calls
 		if t.End == cycleEndHead { // fix_open_loops.go: the skill's report of a checkout not at the prompt's head hands nothing
 			msg += othersStay(openOthersOf(t.Report))
 		}
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: msg})
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: msg, calls: msg == calls})
 	case settledReplied:
 		if l.CIHead != "" && w.Cycle <= 1 { // fix_ci.go: the CI fix found what it could not fix
 			e.endCIFix(ctx, w, l)

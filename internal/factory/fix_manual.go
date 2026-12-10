@@ -207,7 +207,8 @@ func (e *Engine) unreviewedPushed(ctx context.Context, w registry.PRWork, l fixL
 		needs = append(needs, fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, e.prURLOf(ctx, w), key, len(l.Carried) > 0))
 	}
 	if len(needs) > 0 {
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + strings.Join(needs, "; ")})
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + strings.Join(needs, "; "),
+			calls: len(needs) == 1 && l.calls()}) // heldOnCalls: the loop's own words name another cause
 		return
 	}
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: fmt.Sprintf("the fix loop ends: the fixer pushed %s and answered the other "+

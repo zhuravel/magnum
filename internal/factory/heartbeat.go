@@ -312,14 +312,16 @@ func (e *Engine) beatRereview(ctx context.Context, w registry.PRWork) (beatStep,
 }
 
 // beatDefault is the default_proven rule on PR work w, held: a loop held
-// for you on entries of a local review's findings alone, none carried from
+// for you on its calls alone (heldOnCalls: no end whose words name another
+// cause, such as the re-review's unmatched defaults, with the entries after
+// them), entries of a local review's findings alone, none carried from
 // an earlier cycle, each a default its last cycle's fixer took (under "##
 // Defaults taken" and not "## Needs you" of the turn's report) that the
 // round the cycle handed the fixer proves the author's call now
 // (localDefaultOf).
 func (e *Engine) beatDefault(_ context.Context, w registry.PRWork) (beatStep, bool) {
 	l, ok := e.beatHeld(w)
-	if !ok || l.Attention.Cause != causeNeedsYou || len(l.Carried) > 0 || len(l.NeedsYou) == 0 {
+	if !ok || !l.heldOnCalls() || len(l.Carried) > 0 || len(l.NeedsYou) == 0 {
 		return beatStep{}, false
 	}
 	var local []fixwork.LocalEntry
