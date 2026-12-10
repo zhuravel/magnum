@@ -438,14 +438,51 @@ func Validate(p Proposal, c Check) []string {
 	}
 	for _, name := range slices.Sorted(maps.Keys(bodies)) {
 		body := bodies[name]
+		// A line of the notes or the archive that leaks leaves both
+		// (lineLeaks): say so where the curator can act on it.
+		fate := ""
+		if name == scratchProposal || name == scratchHarness+"/"+ArchiveName {
+			fate = "; such a line leaves the notes without going to the archive"
+		}
 		if execx.Redact(body) != body {
-			add("%s holds what looks like a secret (a token or a key)", name)
+			add("%s holds what looks like a secret (a token or a key)%s%s", name,
+				leakLines(body, func(l string) bool { return execx.Redact(l) != l }), fate)
 		}
 		if name != scratchChanges && homePathRe.MatchString(body) {
-			add("%s names a home directory path (machine-specific)", name)
+			add("%s names a home directory path (machine-specific)%s%s", name, leakLines(body, homePathRe.MatchString), fate)
 		}
 	}
 	return problems
+}
+
+// leakLines names the lines of body that leaks reports, by their number,
+// and quotes the first few masked (a secret's match as "<redacted>", a home
+// directory as "~/"), so a curator finds them in a large file: " on lines 9
+// and 10: "…", "…"". "" when no single line does (a secret across lines).
+func leakLines(body string, leaks func(string) bool) string {
+	const named = 10
+	var nums []string
+	var lines []string
+	n := 0
+	for line := range strings.Lines(body) {
+		n++
+		if line = strings.TrimRight(line, "\r\n"); leaks(line) {
+			nums = append(nums, strconv.Itoa(n))
+			lines = append(lines, homePathRe.ReplaceAllString(execx.Redact(line), "~/"))
+		}
+	}
+	switch len(nums) {
+	case 0:
+		return ""
+	case 1:
+		return " on line " + nums[0] + ": " + quoteLines(lines)
+	}
+	shown := nums[:min(named, len(nums))]
+	list := strings.Join(shown[:len(shown)-1], ", ") + " and " + shown[len(shown)-1]
+	if len(nums) > named {
+		list = strings.Join(shown, ", ") + fmt.Sprintf(" and %d more", len(nums)-named)
+	}
+	return " on lines " + list + ": " + quoteLines(lines)
 }
 
 // CheckLeaks applies Validate's leak rules to one text that is not notes

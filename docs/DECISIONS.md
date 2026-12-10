@@ -25700,6 +25700,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
+- **A leak problem of a curation names its lines** (2026-12-10, amends "A curator proposes curated notes"). Four of
+  the last five curations of the largest repository's notes (about 800 KB) were stored invalid: "proposal.md holds
+  what looks like a secret (a token or a key)", once "harness/ARCHIVE.md" too. The live notes hold three lines the
+  leak rules refuse and nobody would call secret: a gh-ost constraint name `_<table>_gho_chk_1` (`gho_` is a GitHub
+  OAuth token's prefix to `execx.Redact`) and prose about an `Authorization: Basic` header. The curator prompt
+  already says such a line leaves the notes without the archive, but the problem named no line, so the one nudge
+  could not find them in 3,900 lines, and the curator kept them or archived them each time. Meanwhile that
+  repository's misses for its notes have waited since 2026-11-11.
+  - The secret and home-path problems now name each line by its number (the first ten), quote the first three
+    with the match masked (`<redacted>`, a home directory as `~/`), and, for `proposal.md` and the archive, say that
+    such a line leaves the notes without going to the archive. The token itself is never quoted, in the nudge,
+    the stored reason or the review.
+  - Rejected: narrowing `execx.Redact`'s token pattern (it is the last line of defence of every log; a looser
+    pattern there to suit the notes is the wrong trade) and exempting lines the live notes already hold (the design
+    wants such a line out of the notes, `lineLeaks`).
+  - Test: in notes TestALeakProblemNamesTheLinesMasked (written first, failed on the bare problem).
+  No migration, no new key.
 
 ## The factory (2026-11-03)
 

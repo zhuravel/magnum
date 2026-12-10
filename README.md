@@ -10493,7 +10493,8 @@ symbolic link is refused, never followed), every file kept or added present in `
 every item kept, every miss
 accounted for, no pull request number, branch name or probe file (a file name or path that says probe, not
 an identifier such as `window.PROBE_SELECTOR`), no secret and no home directory path
-(size is not checked). A proposal that changes nothing is invalid, unless it skips every miss it was given:
+(that problem names each such line by its number and quotes the first three masked, so the nudge finds a
+line the curator could not tell leaks, such as gh-ost's `_<table>_gho_chk_1`; size is not checked). A proposal that changes nothing is invalid, unless it skips every miss it was given:
 then you confirm the skips. An invalid proposal gets one nudge naming its problems, then is kept as
 invalid; the live notes never change during a curation. One curation runs at a time, none while the retro,
 a notes critique, a skill edit or a skill gate runs (learn jobs run one at a time), and none starts while a round of the
