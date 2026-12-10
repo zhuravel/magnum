@@ -324,8 +324,8 @@ func TestEveryListHasWhatHomePutsInNeedsYou(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	_, home := factoryStatusRows(c, reg, needsPID, now)
-	if status := factoryNeeds(c, needsPID, home, true); status == nil || !slices.Equal(needKeys(status.Items), keys) {
+	_, home, homeOK := factoryStatusRows(c, reg, needsPID, now)
+	if status := factoryNeeds(c, needsPID, home, homeOK); status == nil || !slices.Equal(needKeys(status.Items), keys) {
 		t.Errorf("factory status's needs_you %+v, want %v", status, keys)
 	}
 }
@@ -378,14 +378,15 @@ func TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds(t *testing.T) {
 
 // `magnum factory status --help` says what its needs_you is: the list
 // `magnum needs` prints, with home's rows in NEEDS YOU and magnum's open
-// PRs, one item per PR. Before, it said needs_you was the daemon's own list.
+// PRs, one item per PR, and the parts it read (home_unread). Before, it
+// said needs_you was the daemon's own list.
 func TestFactoryStatusHelpSaysNeedsYouIsTheOneList(t *testing.T) {
 	c, out, _ := bareContext(t)
 	if code := execute(c, []string{"factory", "status", "--help"}); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 	help := strings.Join(strings.Fields(out.String()), " ")
-	for _, want := range []string{"the list `magnum needs --json` prints", "NEEDS YOU", "one item per PR"} {
+	for _, want := range []string{"the list `magnum needs --json` prints", "NEEDS YOU", "one item per PR", "home_unread"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("factory status --help lacks %q:\n%s", want, out)
 		}
@@ -451,6 +452,43 @@ func TestAnUnreadableHomeStillListsYourPRsAndSaysSo(t *testing.T) {
 	withStatusMagnum(t, ownFailsMagnum{})
 	if l := list(); !l.HomeUnread {
 		t.Errorf("your PRs not read: home unread %v, items %v", l.HomeUnread, needKeys(l.Items))
+	}
+}
+
+// `magnum factory status --json`'s needs_you says which parts of the list
+// it read, as `magnum needs --json` does (factory, review, home_unread): a
+// read of your own PRs that fails leaves them out and says home was not
+// read, and one that reads lists them. Before, needs_you gave only at,
+// count and items, and a failed read of your PRs dropped them with no word
+// (ScreenData returns no error for it).
+func TestFactoryStatusNeedsYouSaysWhatItDidNotRead(t *testing.T) {
+	f, now := needsFixture(t)
+	c := loaded(t, f.Ctx)
+	status := func() needyou.List {
+		t.Helper()
+		rows, home, homeOK := factoryStatusRows(c, nil, needsPID, now) // no factory registry: home lists your PRs alone
+		if rows == nil {
+			t.Fatalf("no rows: %s", f.Err.String())
+		}
+		b, err := json.Marshal(factoryNeeds(c, needsPID, home, homeOK))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got needyou.List
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatalf("%v: %s", err, b)
+		}
+		return got
+	}
+	withStatusMagnum(t, ownFailsMagnum{})
+	if l := status(); !l.Factory || !l.Review || !l.HomeUnread || slices.Contains(needKeys(l.Items), "example/widget#12") {
+		t.Errorf("your PRs not read: factory %v, review %v, home unread %v, items %v; want both read and home unread",
+			l.Factory, l.Review, l.HomeUnread, needKeys(l.Items))
+	}
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{mergeIsYours(now)}})
+	if l := status(); !l.Factory || !l.Review || l.HomeUnread || !slices.Contains(needKeys(l.Items), "example/widget#12") {
+		t.Errorf("your PRs read: factory %v, review %v, home unread %v, items %v; want all read and your PR",
+			l.Factory, l.Review, l.HomeUnread, needKeys(l.Items))
 	}
 }
 

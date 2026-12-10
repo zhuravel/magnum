@@ -1290,6 +1290,7 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 			w := youWait(waits.MergeWaitClass(v, false), o.Why, short, "")
 			if _, merge, ok := strings.Cut(o.Why, " · "); ok { // the merge's words, without magnum's side
 				w.cause = merge
+				w.on.Short = firstClause(merge) // what is yours, as mergeWait's: "approved, merge is yours"
 			}
 			if v.Class == waits.MergePast { // the block you can merge past is the cause; the move says the merge
 				w.cause = v.Why

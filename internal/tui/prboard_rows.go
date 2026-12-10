@@ -202,9 +202,10 @@ type PRBoardRow struct {
 	// reviewer never sees (a project field, a resolved thread); tui --json
 	// only.
 	GitHubUpdatedAt time.Time
-	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's):
-	// what waits on you of an attention or a stalemate whose own start is
-	// unknown waits since then (ReviewNeeds).
+	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's),
+	// for tui --json only: a later write (a colleague's comment) moves it,
+	// so it is never the start of a wait (ReviewNeeds takes AttentionSince
+	// and StalemateSince, and a wait whose start is unknown has none).
 	ChangedAt time.Time
 	// AttentionSince is when magnum raised the PR's attention it is in
 	// (store.BoardRow's), StalemateSince when magnum first flagged the

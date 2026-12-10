@@ -291,7 +291,8 @@ func TestAPublishedTaskInNeedsAttentionNeedsYouWithoutAFreshVerdict(t *testing.T
 }
 
 // An idle PR a person approved needs only your merge: NEEDS YOU, the
-// merge your move, and the commits pushed after the approval named.
+// merge your move (its short wait the merge's words, never magnum's side),
+// and the commits pushed after the approval named.
 func TestAnIdleApprovedPRWaitsOnYouToMerge(t *testing.T) {
 	r := newScreenRig(t)
 	r.withMagnum()
@@ -299,7 +300,7 @@ func TestAnIdleApprovedPRWaitsOnYouToMerge(t *testing.T) {
 	why := "nothing open at a1b2c3d · approved, merge is yours · 2 commits after the approval"
 	r.pr(4534, func(v *PRState) { v.HasOpen, v.Approved, v.Open = true, true, verdict(engine.OpenIdle, why) })
 	row := rowOf(t, r.data(time.Time{}), "PR-12324")
-	want := tui.WaitsOn{Who: tui.WaitsOnYou, What: why, Short: "nothing open at a1b2c3d", OnYou: true}
+	want := tui.WaitsOn{Who: tui.WaitsOnYou, What: why, Short: "approved, merge is yours", OnYou: true}
 	if row.Group != tui.GroupNeedsYou || row.Mark != tui.MarkNeedsYou || row.WaitsOn[0] != want {
 		t.Fatalf("an idle approved PR: %+v, want NEEDS YOU with %+v", row, want)
 	}

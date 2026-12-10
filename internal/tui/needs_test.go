@@ -286,6 +286,26 @@ func TestTheWaitsLineSaysWhenHomeWasNotRead(t *testing.T) {
 	}
 }
 
+// When magnum's registry was not read (needyou.List.Review false: the
+// review daemon's rows did not read), the red line says so right after the
+// count, as it does for home, since the count then misses every wait of
+// the review daemon (attentions, your approvals, stalemates). Both notes
+// stand together when neither part read. Before, the line said it only
+// beside "nothing waits on you".
+func TestTheWaitsLineSaysWhenMagnumsRegistryWasNotRead(t *testing.T) {
+	st, g := newStyles(true), newGlyphs(IconsUnicode)
+	l := waitsList(boardNow, 1)
+	l.Review = false
+	if got := ansi.Strip(waitsLine(st, g, l, boardNow, 200, "")); !strings.HasPrefix(got, " ▲ 1 WAITS ON YOU (magnum's registry not read) · for 7h12m: ") {
+		t.Errorf("magnum's registry not read: line = %q", got)
+	}
+	l.HomeUnread = true
+	if got := ansi.Strip(waitsLine(st, g, l, boardNow, 200, "")); !strings.HasPrefix(got,
+		" ▲ 1 WAITS ON YOU (magnum's registry not read, the factory's home not read) · for 7h12m: ") {
+		t.Errorf("neither read: line = %q", got)
+	}
+}
+
 // With [board] own_prs = "factory" the board leaves your own PRs to the
 // factory screen (PRBoardOptions.OwnOnFactory): when the oldest wait is
 // one of them, the line says that it is on the factory screen, and so does

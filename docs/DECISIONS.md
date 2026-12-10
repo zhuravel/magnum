@@ -9780,6 +9780,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `nothing waits on you`, and `magnum needs` says it in its note. We made the flag negative so that a zero
   `List`, as every older test and caller builds it, still reads as complete. `magnum needs` also opens magnum's
   registry for a query only (`openMagnumQuery`): it no longer creates a missing registry or migrates an old one.
+  A third review found the same gap on the other side and in `factory status --json`. The red line said that
+  magnum's registry was not read only beside `nothing waits on you`, so a count that missed every wait of the
+  review daemon gave no sign. It now says `magnum's registry not read` right after the count too, beside the
+  note of home when neither part read. `factory status --json`'s `needs_you` gave only `at`, `count` and
+  `items`, and its read of home did not notice a failed read of your own PRs. It now carries `factory`,
+  `review` and `home_unread` as `magnum needs --json` does, and its read of home watches the read of your PRs
+  as the screen's frame does (`ownReadWatch`). Its `at` stays the time that the daemon wrote its list.
+
+  The short wait of home's item is the row's own `Short`, which each wait's builder writes as what is yours.
+  Before, the list cut the row's words at the first ` · ` to drop magnum's side (`nothing open at a1b2c3d ·
+  approved, merge is yours`). But a PR that must go to a staging env before its merge puts the deploy first
+  (`deploy to a staging before the merge (it changes …) · nothing open at …`), so its item read as your merge,
+  and a fixer's items read `2 more`. The list now cuts the words only when the row has no `Short`. The look's
+  idle merge (`verdictWait`) had magnum's side as its `Short` (`nothing open at a1b2c3d`), while the same merge
+  read by `mergeWait` had `approved, merge is yours`. Both now say what is yours, on a narrow factory screen too.
 
   Two smaller points. A muted PR in needs_attention keeps its attention pill on the board, and home keeps your
   own such PR in NEEDS YOU (`offOf` reads the attention before the mute), so the list keeps it too. The second
@@ -9796,8 +9811,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestNeedsCreatesNoRegistryAndMigratesNone, TestPruneKeepsTheRaiseOfAnAttentionThatStillWaits,
   TestAStalemateFlaggedBeforeItsTimeWasKeptTakesTheTimeItsEventsProve,
   TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen, TestTheBoardKnowsWhichWaitsAreYourOwnPRsOnTheFactoryScreen,
-  TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestMergeListsEachPROnceOldestFirst and
-  TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
+  TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestTheWaitsLineSaysWhenMagnumsRegistryWasNotRead,
+  TestFactoryStatusNeedsYouSaysWhatItDidNotRead, TestAnIdleApprovedPRWaitsOnYouToMerge,
+  TestMergeListsEachPROnceOldestFirst and TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
 
 ## Operations
 

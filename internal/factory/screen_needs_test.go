@@ -20,15 +20,19 @@ import (
 // CI failed, whose reviewers asked for changes, that nobody was asked to
 // review or that waits on the reviewers asked; an attention, a stalemate,
 // either with a fix in line or a loop at work; a stale verdict, a mute, a
-// mute of a PR in needs_attention, which stays in NEEDS YOU)
-// and of tasks (questions, a ready card, a task at work, a published task
-// whose PR waits on your merge or on its reviewers). Before, the line
+// mute of a PR in needs_attention, which stays in NEEDS YOU, an attention
+// whose fixer left you items) and of tasks (questions, a ready card, a
+// task at work, a published task whose PR waits on your merge, on a
+// staging deploy before it or on its reviewers). Each item's short wait is
+// the row's own short words: never magnum's side, never the fixer's count
+// of more items, and the deploy before the merge stays. Before, the line
 // counted the factory daemon's list and the board's rows alone, so an own
 // PR whose merge was yours sat in NEEDS YOU while the line said nothing
-// waited.
+// waited; and an item took what followed the first " · " of the row's
+// words, which read "nothing open at a1b2c3d · approved, merge is yours"
+// for a PR to deploy first and "2 more" for a fixer's two items.
 func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
-	r := newScreenRig(t)
-	r.withMagnum()
+	r := stagedRig(t)
 	idle := func(why string) func(*PRState) {
 		return func(v *PRState) {
 			v.HasOpen, v.Open = true, verdict(engine.OpenIdle, "nothing open at a1b2c3d · "+why)
@@ -77,6 +81,12 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 		},
 		func(v *PRState) { v.OpenWatch, v.Muted = false, true; attn(v) },
 		func(v *PRState) {
+			v.OpenWatch = false
+			attn(v)
+			v.FixReport = "/reports/claude-fix.md"
+			v.FixNeeds = []string{"2101 P1 app/a.rb:42: pick a rounding mode", "2102 P2 app/b.rb:7: name the constant"}
+		},
+		func(v *PRState) {
 			v.HasOpen, v.Stale, v.Open = true, true, verdict(engine.OpenNeedsYou, "1 item needs you")
 		},
 		func(v *PRState) { v.OpenWatch, v.Muted = false, true },
@@ -91,6 +101,10 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 	r.pr(4900, approved)
 	r.publishedTask("PR-12348", 4901)
 	r.pr(4901, func(v *PRState) { idle("asked rev-ann")(v); v.Gate = &store.ReviewGate{Decision: "REVIEW_REQUIRED"} })
+	deploy := r.publishedTask("PR-12349", 4902)
+	r.changes(deploy.ID, "app/models/metric.rb", theMigration)
+	r.stagingRecord(4902, "none", "outdated", "none")
+	r.pr(4902, approvedIdle)
 	d := r.data(time.Time{})
 
 	items := tui.HomeNeeds(d.Rows)
@@ -112,12 +126,19 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 			t.Errorf("%s (%s) is in %v and in the list: %+v", row.Key, key, row.Group, it)
 		case inNeeds:
 			needs++
-			if it.Since.IsZero() || it.Wait == "" || it.Topic == "" || strings.HasPrefix(it.Wait, "nothing open") {
+			if it.Since.IsZero() || it.Wait == "" || it.Topic == "" || strings.HasPrefix(it.Wait, "nothing open") ||
+				strings.HasSuffix(it.Wait, " more") {
 				t.Errorf("%s's item %+v: want its wait (what is yours, not magnum's side), its start and its topic", row.Key, it)
 			}
 		}
 	}
-	if needs < 10 || len(items) != needs {
+	for key, want := range map[string]string{strconv.FormatInt(deploy.ID, 10): "deploy to a staging before the merge",
+		"example/talkable#4812": "P1 app/a.rb:42: pick a rounding"} {
+		if it := listed[key]; !strings.HasPrefix(it.Wait, want) {
+			t.Errorf("%s waits as %q, want %q first", key, it.Wait, want)
+		}
+	}
+	if needs < 12 || len(items) != needs {
 		t.Errorf("%d rows in NEEDS YOU, %d items: want every wait above that is yours", needs, len(items))
 	}
 }

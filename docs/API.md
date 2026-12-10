@@ -48498,7 +48498,9 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item
     you"): every row of rows in GroupNeedsYou, a task's by its id (KindTask,
     its PR's repository and number with it when it has one), your own PR's by
     its PR's key ("owner/name#4602", KindPR), each with its first wait in short
-    words (what is yours of a wait that names magnum's side first: "approved,
+    words (the wait's own Short, which its builder writes: "approved, merge is
+    yours", "deploy to a staging before the merge", a fixer's first item; with
+    none, what is yours of a wait that names magnum's side first: "approved,
     merge is yours" of "nothing open at a1b2c3d · approved, merge is yours")
     and in whole ("<key>: you: <what>"), since the row's wait began as its
     WAITED cell counts it (FactoryRow.Waited), about its title without its key
@@ -50120,9 +50122,10 @@ type PRBoardRow struct {
 	// reviewer never sees (a project field, a resolved thread); tui --json
 	// only.
 	GitHubUpdatedAt time.Time
-	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's):
-	// what waits on you of an attention or a stalemate whose own start is
-	// unknown waits since then (ReviewNeeds).
+	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's),
+	// for tui --json only: a later write (a colleague's comment) moves it,
+	// so it is never the start of a wait (ReviewNeeds takes AttentionSince
+	// and StalemateSince, and a wait whose start is unknown has none).
 	ChangedAt time.Time
 	// AttentionSince is when magnum raised the PR's attention it is in
 	// (store.BoardRow's), StalemateSince when magnum first flagged the

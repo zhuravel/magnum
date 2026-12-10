@@ -108,8 +108,12 @@ func waitsMark(g glyphs) string {
 }
 
 // homeUnreadNote is what the waits line says of a list whose home was not
-// read in full (needyou.List.HomeUnread).
-const homeUnreadNote = "the factory's home not read"
+// read in full (needyou.List.HomeUnread), reviewUnreadNote of one whose
+// review daemon's rows were not read (needyou.List.Review false).
+const (
+	homeUnreadNote   = "the factory's home not read"
+	reviewUnreadNote = "magnum's registry not read"
+)
 
 // waitsLine is the line under the title that says what waits on you (the
 // file's doc), width cells wide at most: the count and how long the oldest
@@ -117,7 +121,8 @@ const homeUnreadNote = "the factory's home not read"
 // about, its short wait with its lane, and hint (what the screen's key does
 // with it, or where it is) last; what does not fit goes in that order from
 // the end, the topic cut before it goes, and the line never wraps. A count
-// that may miss home's waits says so right after it. Its text is cleaned
+// that may miss the review daemon's waits or home's says so right after
+// it. Its text is cleaned
 // (it names PR titles and the daemons' words). Nothing waits: one dim line,
 // which says too which part of the list was not read.
 func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hint string) string {
@@ -129,7 +134,7 @@ func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hi
 			unread = append(unread, "the factory daemon's list not read")
 		}
 		if !l.Review {
-			unread = append(unread, "magnum's registry not read")
+			unread = append(unread, reviewUnreadNote)
 		}
 		if l.HomeUnread {
 			unread = append(unread, homeUnreadNote)
@@ -144,8 +149,15 @@ func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hi
 	if n == 1 {
 		head = " " + waitsMark(g) + " 1 WAITS ON YOU"
 	}
+	var unread []string // the parts the count may miss
+	if !l.Review {
+		unread = append(unread, reviewUnreadNote)
+	}
 	if l.HomeUnread {
-		head += " (" + homeUnreadNote + ")"
+		unread = append(unread, homeUnreadNote)
+	}
+	if len(unread) > 0 {
+		head += " (" + strings.Join(unread, ", ") + ")"
 	}
 	age := ""
 	if !oldest.Since.IsZero() {

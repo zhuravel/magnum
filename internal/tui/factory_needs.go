@@ -85,9 +85,12 @@ func (m factoryModel) waitRow(it needyou.Item) (int64, bool) {
 // waits on you"): every row of rows in GroupNeedsYou, a task's by its id
 // (KindTask, its PR's repository and number with it when it has one), your
 // own PR's by its PR's key ("owner/name#4602", KindPR), each with its first
-// wait in short words (what is yours of a wait that names magnum's side
-// first: "approved, merge is yours" of "nothing open at a1b2c3d · approved,
-// merge is yours") and in whole ("<key>: you: <what>"), since the row's
+// wait in short words (the wait's own Short, which its builder writes:
+// "approved, merge is yours", "deploy to a staging before the merge", a
+// fixer's first item; with none, what is yours of a wait that names
+// magnum's side first: "approved, merge is yours" of "nothing open at
+// a1b2c3d · approved, merge is yours") and in whole ("<key>: you:
+// <what>"), since the row's
 // wait began as its WAITED cell counts it (FactoryRow.Waited), about its
 // title without its key (needyou.Topic). The list
 // takes every row the screen's builders put there, so the line never says
@@ -102,7 +105,7 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item {
 		if len(r.WaitsOn) > 0 {
 			w := r.WaitsOn[0]
 			wait, what = cmp.Or(w.Short, w.What, wait), cmp.Or(w.Long, w.What, w.Short, what)
-			if _, next, ok := strings.Cut(w.What, " · "); ok && next != "" { // magnum's side, then what is yours
+			if _, next, ok := strings.Cut(w.What, " · "); ok && next != "" && w.Short == "" { // magnum's side, then what is yours
 				wait = next
 			}
 		}
