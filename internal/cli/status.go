@@ -287,6 +287,7 @@ type statusMachine struct {
 	Cmd    string    `json:"cmd,omitempty"`
 	Error  string    `json:"error"`
 	Rounds int       `json:"rounds"`
+	Others int       `json:"others,omitempty"` // rounds with another error than Error
 	Last   time.Time `json:"last"`
 }
 

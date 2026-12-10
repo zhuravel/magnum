@@ -25746,6 +25746,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Rejected: retrying in the judge's skill (each judge would spend a turn on it, and some ended the round instead);
   a retry on every error (a refusal is GitHub's answer, not a lost one).
 
+- **A machine line counts the rounds that said another error** (2026-12-10). `magnum status` groups the judges'
+  machine failures by repository and command and names the newest error alone. "3 rounds of talkable:
+  `magnum post-review`: read review … back (HTTP 404)" read as three 404s, while two of the three were a failed POST.
+  `MachineGroup.Others` now counts the rounds whose error is not the one shown, numbers aside (another review's id is
+  the same error), and the line and the toast say "(2 with another error)" (`others` in the JSON). Rejected: listing
+  every error (the line is one line; the registry's events have them all).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

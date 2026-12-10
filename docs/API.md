@@ -12290,6 +12290,11 @@ func LooksLikeMagnum(comm, args string, sub ...string) bool
     is magnum and the first arguments that are not flags are sub, as in
     LooksLikeMagnum(comm, args, "factory", "daemon").
 
+func MachineOthers(n int) string
+    MachineOthers is " (N with another error)" for a group whose rounds said
+    others errors than the one it shows (MachineGroup.Others), "" for none:
+    the toast's words and the status line's.
+
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
     without ".md". "" under the same conditions as NotesPath.
@@ -14377,6 +14382,9 @@ type MachineGroup struct {
 	Error string
 	// Rounds counts the events (one per round) that list the command.
 	Rounds int
+	// Others counts those of Rounds whose error is not Error, digits aside
+	// (sameMachineError): a group shows its newest error alone.
+	Others int
 	// First and Last are the oldest and the newest of those events.
 	First, Last time.Time
 }
