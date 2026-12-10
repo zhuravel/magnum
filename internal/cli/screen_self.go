@@ -42,13 +42,16 @@ const gotoKeep = time.Minute
 type screenSelf struct {
 	dir string
 
-	mu  sync.Mutex
-	rec screens.Record
+	mu     sync.Mutex
+	rec    screens.Record
+	closed bool
 }
 
 // openScreenSelf writes the record of this process as a running screen of
-// kind, its pane the one its environment names (screens.PaneFromEnv).
-func openScreenSelf(ctx context.Context, l paths.Layout, kind string) *screenSelf {
+// kind, its pane the one its environment names (screens.PaneFromEnv), goto
+// its opener when the environment says so (screens.EnvOpenedBy), scope a
+// narrowed PR board's (nil for none).
+func openScreenSelf(ctx context.Context, l paths.Layout, kind string, scope *screens.Scope) *screenSelf {
 	if !l.Valid() {
 		return nil
 	}
@@ -57,7 +60,8 @@ func openScreenSelf(ctx context.Context, l paths.Layout, kind string) *screenSel
 	if err != nil {
 		return nil
 	}
-	rec := screens.Record{Kind: kind, PID: pid, Start: start, Started: inspNow().UTC()}
+	rec := screens.Record{Kind: kind, PID: pid, Start: start, Started: inspNow().UTC(), Scope: scope,
+		ByGoto: os.Getenv(screens.EnvOpenedBy) == screens.OpenedByGoto}
 	if p, ok := screens.PaneFromEnv(os.Getenv); ok {
 		rec.Pane = &p
 	}
@@ -68,22 +72,30 @@ func openScreenSelf(ctx context.Context, l paths.Layout, kind string) *screenSel
 	return s
 }
 
-// close removes the record and any request not taken.
+// close removes the record and any request not taken; a focus told after
+// it writes nothing.
 func (s *screenSelf) close() {
-	if s != nil {
-		_ = screens.Remove(s.dir, s.rec.PID)
+	if s == nil {
+		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	_ = screens.Remove(s.dir, s.rec.PID)
 }
 
 // focused keeps in the record the time the screen's terminal gained the
 // focus at (the screens' Focused option): goto shows the screen you looked
-// at last.
+// at last. Once the screen closed, its record stays gone.
 func (s *screenSelf) focused(gained bool, at time.Time) {
 	if s == nil || !gained {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	s.rec.Focused = at.UTC()
 	_ = screens.Save(s.dir, s.rec)
 }

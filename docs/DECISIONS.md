@@ -9752,9 +9752,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   a restore claims a slot and holds the PR, which a click must never do. A wait of the factory daemon (questions,
   a ready card, a fixer's call, your own PR's staging QA, a blocker), and your own PR's while `[board] own_prs =
   "factory"`, goes to the factory screen, its card open. Any other PR's goes to the PR board, the PR selected,
-  and the board widens to every PR of every owner when its view hides it. A screen never takes away what you
-  type: while the filter, an answer or the new task's form has the keyboard, the footer says what waits and which
-  key jumps to it.
+  and the board widens to every PR of every owner when its view hides it. That widening is for the board on
+  screen alone: a click changes no saved setting (the owner scope, the view, h), so the next board opens as you
+  left it. A screen never takes away what you type: while the filter, an answer, the new task's form, a y/N, a
+  rating that waits for its reason or the settings screen has the keyboard, the footer says what waits, and the
+  screen keeps the request and shows it on the first second after you are done.
 
   How a running screen is found (the coordinator's decision). focus.json was not used: the factory daemon
   writes it only on a focus or a blur, so it named a pid that had ended. Each screen (`magnum factory`, and the
@@ -9763,13 +9765,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   (`ps lstart`, which tells it from a later process with its pid), when it started, when its terminal last gained
   the focus (Bubble Tea's focus reports, `FactoryOptions.Focused` and `PRBoardOptions.Focused`), and its pane as
   its environment names it: `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` on herdr-core, `REX_BLOCK`, `REX_SESSION`
-  and `REX_SERVER` on Rex, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` on herdr. goto removes a record whose process
-  ended or whose pid another process took, and takes the most recently focused screen of the kind, else the
-  newest. It shows the screen's pane, then writes `goto-<pid>.json`. On herdr-core it finds the space by one
-  `terminal.get` of the address (`hcterm.SpaceOf`), then runs hcterm's Focus in the window of that core session.
-  On Rex it runs `session.focus_block` in the session its environment names. The screen asks for it every second
-  (`Options.Goto`), and the read removes it. A request older than a minute is dropped. Every file is written
-  atomically.
+  and `REX_SERVER` on Rex, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` on herdr. A PR board run with `--repo`,
+  `--needs-me` or `--auto-approved` also keeps that scope. goto removes a record whose process ended or whose pid
+  another process took. It tries the screens of the kind in turn, the most recently focused first, then the
+  newest (`screens.Order`), and skips a board whose scope leaves out the wait's PR: such a board said it showed
+  the PR while its footer said the PR was not on it. It shows the first screen whose pane it can, then writes
+  `goto-<pid>.json`. On herdr-core it finds the space by one `terminal.get` of the address (`hcterm.SpaceOf`),
+  then runs hcterm's Focus in the window of that core session. On Rex it runs `session.focus_block` in the
+  session its environment names, on Rex for Mac's own server (`rexterm.MacSocket` under home) when `REX_SERVER`
+  is not set, as Rex sets it off the default server alone (macOS only). The screen asks for its request every
+  second (`Options.Goto`). It first moves the file to a name of its own (`taking-<pid>.json`), then reads and
+  removes it there, so a request goto leaves meanwhile is kept for the next take, and of two left before a take
+  the newer is the one there. A request older than a minute is dropped. Every file is written atomically, and a
+  screen that ended writes no record again on a late focus report.
 
   When none runs, or the one that runs cannot be shown, goto opens a new screen in a tab of its own
   (`magnum-factory`, `magnum-tui`) in magnum's panes (the binding where `magnum open` shows panes), running
@@ -9777,23 +9785,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
   rows load), and shows it as open does. herdr focuses agents only, so on herdr a running screen is never shown:
   goto opens the new one and its line says why.
 
+  A screen goto cannot show must not make every click open another, each of which reads the factory every second
+  (the first review's P2). The new tab's environment holds `MAGNUM_SCREEN_OPENED_BY=goto`, which the screen's
+  record keeps (`by_goto`). When no screen of the kind can be shown, the first one that goto opened in magnum's
+  panes (its backend and socket) takes the request instead: on herdr with magnum's session revealed, elsewhere
+  where it is, and the line says why it was not shown (magnum's Herdr window closed, say). One goto at a time
+  finds or opens a screen (an flock of `<state>/screens/open.lock`, waited for at most 10 s), and a goto that
+  opened one keeps it until that screen records itself (at most 5 s), so two clicks at once open one screen. A
+  command line no pane takes (`terminal.CheckLine`) opens no tab, and a tab whose command does not start is
+  closed: a click leaves no bare shell.
+
   It is safe from a click: no TTY, no y/N, at most 15 s in all (a few hundred ms in the usual case), and for a
   key it always exits 0 after one line on stderr, which `logs/goto.log` keeps too (redacted, rotated at 1 MB).
   With no key it prints its usage and exits 2, as every command that needs an argument does: no click runs it so.
-  It starts, restores and stops no agent, and writes to no registry: its only writes are the request, the removal
-  of stale records and the new tab.
+  It starts, restores and stops no agent, and writes to no registry: its only writes are the request, the lock
+  file, the removal of stale records and the new tab.
 
   Not done. Rex's focus of a screen is not probed: the variable names come from the rex binary's strings, and a
   value of another shape is refused and falls back to a new screen. With two Herdr windows open, macOS picks the
   one `open -a Herdr` raises (as S12 said). The dashboard does not take a request.
 
   Tests: TestAScreensPaneIsTheOneItsEnvironmentNames, TestAScreensRecordIsOneFileOfItsPid,
-  TestGotoPicksTheLastFocusedScreenElseTheNewest, TestARequestIsTakenOnceByItsScreen (screens);
-  TestSpaceOfIsTheSpaceOfATerminalOfTheCore (hcterm); TestTheFactoryScreenOpensTheCardOfAGotoRequest,
-  TestTheFactoryScreenOpenedWithGotoShowsTheWaitOnceHomeLoads, TestAGotoOfAWaitThatIsGoneSaysSo,
-  TestAGotoNeverTakesAwayWhatYouType, TestTheFactoryScreenTellsItsFocus, TestTheBoardSelectsThePRofAGotoRequest,
+  TestGotoPicksTheLastFocusedScreenElseTheNewest, TestARequestIsTakenOnceByItsScreen,
+  TestGotoTriesEveryScreenOfItsKindInOrder, TestARequestLeftWhileOneIsTakenIsKept,
+  TestOneGotoAtATimeFindsOrOpensAScreen (screens); TestSpaceOfIsTheSpaceOfATerminalOfTheCore (hcterm);
+  TestTheFactoryScreenOpensTheCardOfAGotoRequest, TestTheFactoryScreenOpenedWithGotoShowsTheWaitOnceHomeLoads,
+  TestAGotoOfAWaitThatIsGoneSaysSo, TestAGotoNeverTakesAwayWhatYouType, TestAGotoWaitsForARatingsReason,
+  TestAGotoWaitsForTheSettingsScreen, TestTheFactoryScreenTellsItsFocus, TestTheBoardSelectsThePRofAGotoRequest,
   TestTheBoardOpenedWithGotoSelectsThePROnceItsRowsLoad, TestTheBoardKeepsTheFilterYouType,
-  TestTheBoardTellsItsFocus (tui); TestGotoShowsAFactoryWaitOnTheFactoryScreenThatRuns,
+  TestTheBoardWaitsForTheSettingsScreen, TestTheBoardTellsItsFocus (tui);
+  TestThreeClicksWithAScreenGotoCannotShowOpenOneScreen, TestTwoClicksAtOnceOpenOneScreen,
+  TestGotoSkipsABoardWhoseScopeLeavesOutThePR, TestGotoLeavesNoBareShellTab, TestGotoFindsAScreenOnRexsDefaultServer,
+  TestAScreenThatEndedNeverComesBackOnAFocus, TestGotoShowsAFactoryWaitOnTheFactoryScreenThatRuns,
   TestGotoOpensAScreenInMagnumsPanesWhenNoneRuns, TestGotoOnHerdrOpensANewScreenAndSaysWhy,
   TestGotoSelectsThePROnTheBoardAndNeverRestoresAParkedOne, TestGotoFocusesTheAgentBlockedOnADialog,
   TestGotoOfAWaitThatIsGoneSaysSoAndOpensItsScreen, TestGotoOfAKeyThatNamesNothingSaysSo,

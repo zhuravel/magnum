@@ -40,14 +40,50 @@ type gotoEnv struct {
 	tb      *terminaltest.Fake
 	shown   []screens.Pane
 	showErr error
+	// envs is the environment of each tab goto opened; with starts, a
+	// screen goto types in a tab records itself there, as the real one does
+	// once it runs (pid 901 on).
+	envs    []map[string]string
+	starts  bool
+	started []int
+}
+
+// gotoTB is magnum's panes as goto drives them: the fake, which keeps the
+// environment of each tab goto opens and, with starts, has the screen goto
+// types record itself.
+type gotoTB struct {
+	*terminaltest.Fake
+	e *gotoEnv
+}
+
+func (b gotoTB) Open(ctx context.Context, g terminal.GroupSpec) (terminal.Group, terminal.Pane, error) {
+	b.e.envs = append(b.e.envs, g.Env)
+	return b.Fake.Open(ctx, g)
+}
+
+func (b gotoTB) Run(ctx context.Context, pane, line string) error {
+	if err := b.Fake.Run(ctx, pane, line); err != nil || !b.e.starts {
+		return err
+	}
+	kind := screens.KindBoard
+	if strings.Contains(line, " factory --goto ") {
+		kind = screens.KindFactory
+	}
+	ep := b.Endpoint()
+	pid := 901 + len(b.e.started)
+	b.e.started = append(b.e.started, pid)
+	env := b.e.envs[len(b.e.envs)-1]
+	b.e.record(screens.Record{Kind: kind, PID: pid, Started: time.Now().UTC(), ByGoto: env[screens.EnvOpenedBy] == screens.OpenedByGoto,
+		Pane: &screens.Pane{Backend: ep.BackendName(), ID: pane, Socket: ep.Socket}})
+	return nil
 }
 
 func newGotoEnv(t *testing.T, factoryItems ...factory.NeedItem) *gotoEnv {
 	t.Helper()
 	h := newActHarness(t)
 	e := &gotoEnv{actHarness: h, tb: terminaltest.NewFake(terminal.Endpoint{}, terminal.Traits{})}
-	oldSelf, oldShow, oldTerm := gotoSelf, gotoShowScreen, gotoTerminal
-	t.Cleanup(func() { gotoSelf, gotoShowScreen, gotoTerminal = oldSelf, oldShow, oldTerm })
+	oldSelf, oldShow, oldTerm, oldWait := gotoSelf, gotoShowScreen, gotoTerminal, gotoOpenWait
+	t.Cleanup(func() { gotoSelf, gotoShowScreen, gotoTerminal, gotoOpenWait = oldSelf, oldShow, oldTerm, oldWait })
 	gotoSelf = func() (string, error) { return gotoBin, nil }
 	gotoShowScreen = func(ctx context.Context, d *actDeps, p screens.Pane) (app.Shown, error) {
 		e.shown = append(e.shown, p)
@@ -64,8 +100,10 @@ func newGotoEnv(t *testing.T, factoryItems ...factory.NeedItem) *gotoEnv {
 		if b != h.d.Binding {
 			t.Errorf("a new screen opens on %+v, want magnum's panes %+v", b, h.d.Binding)
 		}
-		return e.tb, nil
+		return gotoTB{Fake: e.tb, e: e}, nil
 	}
+	// A screen goto types records itself at once here, or never.
+	gotoOpenWait = 0
 	controlSys.FactoryAlive = func(paths.Layout) int { return needsPID } // newActHarness restores controlSys
 	now := time.Now().UTC().Truncate(time.Second)
 	if factoryItems == nil {
@@ -94,11 +132,17 @@ func newGotoEnv(t *testing.T, factoryItems ...factory.NeedItem) *gotoEnv {
 // (and focused at focused, when not zero) in pane p (nil: none).
 func (e *gotoEnv) running(kind string, pid int, started, focused time.Time, p *screens.Pane) {
 	e.t.Helper()
-	start := "start of " + kind + " " + started.Format(time.RFC3339)
-	testScreenStarts.Store(pid, start)
-	e.t.Cleanup(func() { testScreenStarts.Delete(pid) })
-	if err := screens.Save(e.d.Layout.Screens(), screens.Record{Kind: kind, PID: pid, Start: start, Started: started, Focused: focused, Pane: p}); err != nil {
-		e.t.Fatal(err)
+	e.record(screens.Record{Kind: kind, PID: pid, Started: started, Focused: focused, Pane: p})
+}
+
+// record records the screen r that runs, its start the process table's.
+func (e *gotoEnv) record(r screens.Record) {
+	e.t.Helper()
+	r.Start = "start of " + r.Kind + " " + r.Started.Format(time.RFC3339Nano)
+	testScreenStarts.Store(r.PID, r.Start)
+	e.t.Cleanup(func() { testScreenStarts.Delete(r.PID) })
+	if err := screens.Save(e.d.Layout.Screens(), r); err != nil {
+		e.t.Error(err)
 	}
 }
 
@@ -357,7 +401,8 @@ func TestGotoOfAKeyThatNamesNothingSaysSo(t *testing.T) {
 }
 
 // The factory screen writes its record while it runs, its pane as its
-// environment names it, keeps the time its terminal gained the focus,
+// environment names it and whether goto opened it (the environment of the
+// tab goto opens), keeps the time its terminal gained the focus,
 // takes goto's request once (a stale one never), opens on --goto's wait,
 // and removes its record when it ends.
 func TestTheFactoryScreenTakesTheRequestsOfGoto(t *testing.T) {
@@ -365,6 +410,7 @@ func TestTheFactoryScreenTakesTheRequestsOfGoto(t *testing.T) {
 	dt := newDaemonGroupTest(t)
 	t.Setenv("HC_TERMINAL_ID", "t12")
 	t.Setenv("HC_TERMINAL_SOCKET", "/s/default.sock")
+	t.Setenv("MAGNUM_SCREEN_OPENED_BY", "goto")
 	dir := dt.ctx.Layout.Screens()
 	onScreen(t)
 	var opts tui.FactoryOptions
@@ -374,7 +420,8 @@ func TestTheFactoryScreenTakesTheRequestsOfGoto(t *testing.T) {
 		opts = o
 		recs, err := screens.List(dir)
 		if err != nil || len(recs) != 1 || recs[0].Kind != screens.KindFactory || recs[0].PID != os.Getpid() || recs[0].Start != testOwnStart ||
-			recs[0].Pane == nil || *recs[0].Pane != (screens.Pane{Backend: "herdr-core", ID: "t12", Socket: "/s/default.sock"}) {
+			recs[0].Pane == nil || *recs[0].Pane != (screens.Pane{Backend: "herdr-core", ID: "t12", Socket: "/s/default.sock"}) ||
+			!recs[0].ByGoto || recs[0].Scope != nil {
 			t.Errorf("records while the screen runs: %+v (%v)", recs, err)
 		}
 		if o.Goto == nil || o.Focused == nil {
@@ -417,7 +464,8 @@ func TestTheFactoryScreenTakesTheRequestsOfGoto(t *testing.T) {
 }
 
 // The PR board writes its record while it runs (the dashboard behind tab
-// takes no request) and opens on --goto's PR the first time alone.
+// takes no request), with the scope its flags narrow it to, and opens on
+// --goto's PR the first time alone.
 func TestTheBoardTakesTheRequestsOfGoto(t *testing.T) {
 	f := newInspFixture(t)
 	onScreen(t)
@@ -433,7 +481,9 @@ func TestTheBoardTakesTheRequestsOfGoto(t *testing.T) {
 	}
 	tuiPRBoard = func(_ context.Context, _ tui.PRBoardSource, _ tui.DashboardActions, o tui.PRBoardOptions) error {
 		firsts = append(firsts, o.GotoFirst)
-		if recs, _ := screens.List(dir); len(recs) != 1 || recs[0].Kind != screens.KindBoard || o.Goto == nil || o.Focused == nil {
+		recs, _ := screens.List(dir)
+		if len(recs) != 1 || recs[0].Kind != screens.KindBoard || o.Goto == nil || o.Focused == nil || recs[0].ByGoto ||
+			recs[0].Scope == nil || *recs[0].Scope != (screens.Scope{Repo: "talkable/talkable", NeedsMe: true}) {
 			t.Errorf("records while the board runs: %+v", recs)
 		}
 		if len(firsts) == 1 {
@@ -441,7 +491,7 @@ func TestTheBoardTakesTheRequestsOfGoto(t *testing.T) {
 		}
 		return nil
 	}
-	if code := f.run("tui", "--goto", "talkable/talkable#5"); code != 0 {
+	if code := f.run("tui", "--repo", "talkable/talkable", "--needs-me", "--goto", "talkable/talkable#5"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err.String())
 	}
 	if len(firsts) != 2 || firsts[0] == nil || firsts[0].Repo != "talkable/talkable" || firsts[0].PR != 5 || firsts[1] != nil {

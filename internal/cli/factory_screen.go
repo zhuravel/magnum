@@ -73,7 +73,7 @@ func runFactoryScreen(c *Context, f factoryScreenFlags) int {
 		defer kv.Close()
 	}
 	owner, _ := screenOwner(ctx, kv)
-	self := openScreenSelf(ctx, c.Layout, screens.KindFactory) // `magnum goto` finds the screen by it
+	self := openScreenSelf(ctx, c.Layout, screens.KindFactory, nil) // `magnum goto` finds the screen by it
 	defer self.close()
 	opts := tui.FactoryOptions{Icons: screenIcons(c.Config), NoMouse: !c.Config.Terminal.Mouse, Now: inspNow,
 		Settings: &tui.SettingsScreen{Source: newSettingsSource(c, acts), Runtime: screenRuntime{acts}},

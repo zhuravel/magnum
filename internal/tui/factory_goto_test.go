@@ -117,7 +117,8 @@ func TestAGotoOfAWaitThatIsGoneSaysSo(t *testing.T) {
 }
 
 // What you type is never taken away: with the new task's form open the
-// screen stays and its footer says what waits and that a jumps to it.
+// screen stays, its footer says what waits, and the request is kept: the
+// wait's card opens on the first second after you leave the form.
 func TestAGotoNeverTakesAwayWhatYouType(t *testing.T) {
 	q := &gotoQueue{}
 	h := factoryGoto(t, q, nil)
@@ -128,7 +129,64 @@ func TestAGotoNeverTakesAwayWhatYouType(t *testing.T) {
 	if h.m.view != fvNew {
 		t.Fatalf("view %v, want the new task's form kept", h.m.view)
 	}
-	mustContain(t, h.view(), "PR-12345 waits on you: a jumps to it once you are done here")
+	mustContain(t, h.view(), "PR-12345 waits on you: its card opens once you are done here")
+	h.feed(factoryGotoMsg{})
+	if h.m.view != fvNew {
+		t.Fatalf("view %v on the next second, want the form kept while it is open", h.m.view)
+	}
+	h.press("esc")
+	h.feed(factoryGotoMsg{})
+	if h.m.view != fvQuestion || h.m.task != 2 {
+		t.Fatalf("view %v of task %d once the form closed, want task 2's question card", h.m.view, h.m.task)
+	}
+}
+
+// A rating that waits for its reason is not taken away either: the request
+// is kept until the rating is given.
+func TestAGotoWaitsForARatingsReason(t *testing.T) {
+	h := testRatable(t)
+	q := &gotoQueue{}
+	h.m.opts.Goto = q.take
+	h.open("PR-12330")
+	h.press("+")
+	q.push(needyou.Item{Key: "2", Task: 2})
+	h.feed(factoryGotoMsg{})
+	if h.m.view != fvTask || h.m.task != 5 || h.m.pendingRating() != 1 {
+		t.Fatalf("view %v of task %d, rating %d: want the rating kept waiting for its reason", h.m.view, h.m.task, h.m.pendingRating())
+	}
+	h.press("4")
+	h.feed(factoryGotoMsg{})
+	if h.m.task != 2 || len(h.act.rated()) != 1 {
+		t.Fatalf("task %d after the rating (%+v), want task 2's card once it is given", h.m.task, h.act.rated())
+	}
+}
+
+// The settings screen over the factory screen keeps a request until it
+// closes: the wait's card opens then.
+func TestAGotoWaitsForTheSettingsScreen(t *testing.T) {
+	q := &gotoQueue{}
+	s := &SettingsScreen{Source: newFakeSettings(), Runtime: newFakeRuntime()}
+	d := fixtureFactoryData()
+	l := factoryWaits(factoryNow)
+	d.Needs = &l
+	h := testFactoryWith(t, 140, 40, FactoryOptions{Goto: q.take, Settings: s}, d)
+	host := hostPump(t, withSettings(t.Context(), h.m, s), keyMsg(","))
+	if host.(settingsHost).settings == nil {
+		t.Fatal(", opened no settings")
+	}
+	q.push(needyou.Item{Key: "2", Task: 2})
+	host = hostPump(t, host, factoryGotoMsg{})
+	if m := unwrapSettings(host).(factoryModel); m.view != fvHome || m.gotoPending == nil {
+		t.Fatalf("under settings: view %v, pending %+v; want the request kept", m.view, m.gotoPending)
+	}
+	host = hostPump(t, host, keyMsg("esc"))
+	if host.(settingsHost).settings != nil {
+		t.Fatal("esc left settings open")
+	}
+	host = hostPump(t, host, factoryGotoMsg{})
+	if m := unwrapSettings(host).(factoryModel); m.view != fvQuestion || m.task != 2 {
+		t.Fatalf("after settings: view %v of task %d, want task 2's question card", m.view, m.task)
+	}
 }
 
 // The screen tells opts.Focused each focus report of its terminal, with the

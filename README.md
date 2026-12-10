@@ -9546,21 +9546,30 @@ The place depends on the wait:
 - A wait of the factory daemon (a task's questions or ready card, a fixer's call, your own PR's staging QA, a
   blocker) opens on the factory screen with its card open. So does your own PR's wait while `[board] own_prs =
   "factory"`.
-- Any other PR's wait opens on the PR board with the PR selected. If the view hides the PR, the board shows every
-  PR of every owner, and its footer says so.
+- Any other PR's wait opens on the PR board with the PR selected. If the view hides the PR, the board on screen
+  shows every PR of every owner, and its footer says so. This changes no saved setting: the next board opens as you
+  left it.
 
 If a screen of that kind runs, goto shows it where it runs: it focuses the screen's pane and raises the app. On
-herdr-core that can be your own Herdr window, and goto selects the space and the tab there. The screen then takes
-the wait within a second. If several screens of one kind run, goto takes the one you focused last, else the
-newest. If none runs, goto opens a new one on the wait in a tab of its own in magnum's panes (`magnum factory
---goto <key>` or `magnum tui --goto <key>`) and shows it as `magnum open` shows a pane. herdr can focus only
-agents, so on herdr goto always opens a new screen, and its line says why.
+herdr-core that can be your own Herdr window, and goto selects the space and the tab there. On Rex, a screen on
+Rex for Mac's own server is found there. The screen then takes the wait within a second. If several screens of
+one kind run, goto tries the one you focused last first, then the others, and shows the first one it can. It skips
+a PR board run with `--repo`, `--needs-me` or `--auto-approved` that leaves out the wait's PR. If none runs, goto
+opens a new one on the wait in a tab of its own in magnum's panes (`magnum factory --goto <key>` or `magnum tui
+--goto <key>`) and shows it as `magnum open` shows a pane. herdr can focus only agents, so on herdr goto opens a
+new screen, and its line says why.
+
+goto opens at most one screen for clicks on screens it cannot show. If no screen can be shown, a screen that goto
+opened in magnum's panes takes the wait: on herdr, goto reveals magnum's session. Elsewhere, its line says why that
+screen was not shown, for example because magnum's Herdr window is closed. One goto at a time finds or opens a
+screen, so two quick clicks open one screen.
 
 Each screen keeps a record of itself while it runs, in `screens/` under magnum's state folder: its pid, the start
-of its process, and its pane as its environment names it (`HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` on herdr-core,
-`REX_BLOCK`, `REX_SESSION` and `REX_SERVER` on Rex, `HERDR_PANE_ID` on herdr). goto removes the record of a screen
-whose process ended. A screen that you type in (the filter, an answer, the new task's form) keeps what you type.
-Its footer then says what waits and which key jumps to it.
+of its process, its pane as its environment names it (`HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` on herdr-core,
+`REX_BLOCK`, `REX_SESSION` and `REX_SERVER` on Rex, `HERDR_PANE_ID` on herdr), whether goto opened it, and a
+narrowed board's scope. goto removes the record of a screen whose process ended. A screen never takes away what
+you type or what it asks: the filter, an answer, the new task's form, a y/N, a rating that waits for its reason,
+the settings screen. Its footer then says what waits, and the screen shows the wait once you are done.
 
 If the wait is gone (you answered it since the alert), goto says so and opens its screen all the same. While the
 factory daemon does not run, goto cannot read its list, so it says that a task's wait may still be there. A key

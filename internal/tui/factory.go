@@ -617,8 +617,11 @@ type factoryModel struct {
 	walk     bool // a: a decision leads to the next oldest
 	walked   map[int64]bool
 	// gotoPending is the wait `magnum goto` asked to show before home
-	// loaded (opts.GotoFirst, or a request): shown once it does.
+	// loaded (opts.GotoFirst, or a request), or while something was typed
+	// or asked (gotoBusy): shown once home loads and nothing is.
 	gotoPending *needyou.Item
+	// settingsOpen is true while the settings screen shows over this one.
+	settingsOpen bool
 	// filter is home's / filter (factoryMatch), which has the keyboard
 	// while filtering, and does not outlive the screen; owner is the owner
 	// scope O cycles, the board's ("" = every owner), which the cli keeps
@@ -776,7 +779,9 @@ func (m *factoryModel) update(msg tea.Msg) tea.Cmd {
 	case factoryTickMsg:
 		return tea.Batch(m.reload(), m.tickCmd())
 	case factoryGotoMsg:
-		return tea.Batch(m.takeGoto(), m.gotoTick())
+		return tea.Batch(m.gotoKept(), m.takeGoto(), m.gotoTick())
+	case settingsShownMsg:
+		m.settingsOpen = msg.open
 	case factoryGotoTakenMsg:
 		return m.gotoWait(msg.it)
 	case factoryAnimMsg:
@@ -853,10 +858,7 @@ func (m *factoryModel) loaded(msg factoryDataMsg) tea.Cmd {
 		}
 	}
 	cmd = tea.Batch(cmd, m.cardGone())
-	if it := m.gotoPending; it != nil { // factory_goto.go: `magnum goto` asked before home loaded
-		cmd = tea.Batch(cmd, m.gotoWait(*it))
-	}
-	return cmd
+	return tea.Batch(cmd, m.gotoKept()) // factory_goto.go: what `magnum goto` asked before home loaded
 }
 
 // rebind keeps the answers not sent yet of a task whose questions changed

@@ -65,16 +65,22 @@ func TestTheBoardOpenedWithGotoSelectsThePROnceItsRowsLoad(t *testing.T) {
 	if r, _ := m.selected(); r.Ref != "talkable/talkable#11931" {
 		t.Fatalf("the cursor on %s, want talkable/talkable#11931", r.Ref)
 	}
-	var views []PRView
+	var told []string // a click changes no saved setting: the view, the owner and h stay as they were saved
 	q := &gotoQueue{}
-	m = boardGoto(t, q, nil, PRBoardOptions{DefaultView: ViewMine, ViewChanged: func(v PRView) { views = append(views, v) }})
+	m = boardGoto(t, q, nil, PRBoardOptions{DefaultView: ViewMine,
+		ViewChanged:  func(v PRView) { told = append(told, "view") },
+		OwnerChanged: func(string) { told = append(told, "owner") },
+		HideToggled:  func(bool) { told = append(told, "h") }})
+	m.owner, m.hide = "talkable", true
+	m.rebuild()
 	if m.waitRow(needyou.Item{Repo: "talkable/talkable", PR: 11931}) >= 0 {
 		t.Fatal("the fixture's mine view shows talkable/talkable#11931: the test shows nothing")
 	}
 	q.push(needyou.Item{Key: "talkable/talkable#11931", Repo: "talkable/talkable", PR: 11931})
 	m = gotoBoard(t, m)
-	if r, _ := m.selected(); r.Ref != "talkable/talkable#11931" || m.boardView != ViewAll || len(views) != 1 || views[0] != ViewAll {
-		t.Fatalf("the cursor on %s in view %v (told %v), want the PR in the view of all", r.Ref, m.boardView, views)
+	if r, _ := m.selected(); r.Ref != "talkable/talkable#11931" || m.boardView != ViewAll || m.owner != "" || m.hide || len(told) != 0 {
+		t.Fatalf("the cursor on %s in view %v, owner %q, hide %v (told %v): want the PR in the view of all, nothing saved",
+			r.Ref, m.boardView, m.owner, m.hide, told)
 	}
 	mustContain(t, viewOf(m), "the board shows every PR of every owner to show it")
 	q.push(needyou.Item{Key: "talkable/talkable#11902", Repo: "talkable/talkable", PR: 11902})
@@ -88,9 +94,10 @@ func TestTheBoardOpenedWithGotoSelectsThePROnceItsRowsLoad(t *testing.T) {
 	mustContain(t, viewOf(m), "acme/none#1 is not on the board")
 }
 
-// The filter's line is never taken away: the board stays and its footer
-// says what waits and that n jumps to it. A request before the first load
-// waits for it.
+// The filter's line is never taken away: the board stays, its footer says
+// what waits, and the request is kept: the board moves to the PR on the
+// first second after the filter's line closes. A request before the first
+// load waits for it.
 func TestTheBoardKeepsTheFilterYouType(t *testing.T) {
 	q := &gotoQueue{}
 	m := boardGoto(t, q, nil, PRBoardOptions{})
@@ -101,12 +108,44 @@ func TestTheBoardKeepsTheFilterYouType(t *testing.T) {
 	if r, _ := m.selected(); !m.filtering || r.Ref != before.Ref {
 		t.Fatalf("filtering %v on %s, want the filter kept on %s", m.filtering, r.Ref, before.Ref)
 	}
-	mustContain(t, viewOf(m), "talkable/talkable#11931 waits on you: n jumps to it once you are done here")
+	mustContain(t, viewOf(m), "talkable/talkable#11931 waits on you: the board moves to it once you are done here")
+	m = gotoBoard(t, m)
+	if !m.filtering {
+		t.Fatal("the filter's line closed on the next second")
+	}
+	m, _ = send(t, m, keyMsg("esc"))
+	m = gotoBoard(t, m)
+	if r, _ := m.selected(); m.filtering || r.Ref != "talkable/talkable#11931" {
+		t.Fatalf("filtering %v on %s once the line closed, want the PR selected", m.filtering, r.Ref)
+	}
 
 	fresh := testPRBoard(context.Background(), &fakeBoardSource{rows: boardRows()}, nil, PRBoardOptions{Now: func() time.Time { return boardNow }})
 	fresh, _ = fresh.gotoWait(needyou.Item{Key: "talkable/talkable#11931"})
 	if fresh.gotoPending == nil {
 		t.Fatal("a request before the first load was dropped")
+	}
+}
+
+// The settings screen over the board keeps a request until it closes: the
+// board moves to the PR then.
+func TestTheBoardWaitsForTheSettingsScreen(t *testing.T) {
+	q := &gotoQueue{}
+	s := &SettingsScreen{Source: newFakeSettings(), Runtime: newFakeRuntime()}
+	m := boardGoto(t, q, nil, PRBoardOptions{Settings: s})
+	m, _ = send(t, m, keyMsg("G"))
+	before, _ := m.selected()
+	host := hostPump(t, withSettings(t.Context(), m, s), keyMsg(","))
+	q.push(needyou.Item{Key: "talkable/talkable#11931", Repo: "talkable/talkable", PR: 11931})
+	host = hostPump(t, host, prbGotoMsg{})
+	if b := unwrapSettings(host).(prBoardModel); b.gotoPending == nil {
+		t.Fatal("the request was not kept under settings")
+	} else if r, _ := b.selected(); r.Ref != before.Ref {
+		t.Fatalf("the board moved to %s under settings", r.Ref)
+	}
+	host = hostPump(t, host, keyMsg("esc"))
+	host = hostPump(t, host, prbGotoMsg{})
+	if r, _ := unwrapSettings(host).(prBoardModel).selected(); r.Ref != "talkable/talkable#11931" {
+		t.Fatalf("the cursor on %s after settings, want talkable/talkable#11931", r.Ref)
 	}
 }
 

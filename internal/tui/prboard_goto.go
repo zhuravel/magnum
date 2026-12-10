@@ -58,14 +58,32 @@ func (m prBoardModel) focusedCmd(focused bool) tea.Cmd {
 	}
 }
 
+// gotoKept shows the wait kept in gotoPending once the rows loaded and the
+// keyboard is free (gotoBusy); none before.
+func (m prBoardModel) gotoKept() (prBoardModel, tea.Cmd) {
+	if m.gotoPending == nil || !m.haveData || m.gotoBusy() {
+		return m, nil
+	}
+	return m.gotoWait(*m.gotoPending)
+}
+
+// gotoBusy reports whether something has the board's keyboard, which a
+// goto must not take away: a y/N, E's chooser, the menu, the filter's
+// line, the settings screen over the board.
+func (m prBoardModel) gotoBusy() bool {
+	return m.confirm != nil || m.choose != nil || m.menu.open || m.filtering || m.leaving || m.settingsOpen
+}
+
 // gotoWait puts the cursor on the row of want's PR, as n does (the card,
 // when open, follows it); a PR the view, the owner scope, the filter or h
-// hides is shown by widening the board to every PR of every owner, and the
-// footer says so. A wait the list no longer holds still selects its PR,
-// and the footer says it no longer waits; one of no PR on the board says
-// that. Before the first load the request waits for it. While a y/N, E's
-// chooser, the menu or the filter has the keyboard the board is not moved:
-// the footer says what waits and that n jumps to it.
+// hides is shown by widening this board to every PR of every owner (no
+// saved setting changes), and the footer says so. A wait the list no
+// longer holds still selects its PR, and the footer says it no longer
+// waits; one of no PR on the board says that. Before the first load the
+// request waits for it. While something has the keyboard (gotoBusy) the
+// board is not moved: the footer says what waits, and the request is kept
+// (gotoPending) until nothing has it, when the next second shows it
+// (gotoKept).
 func (m prBoardModel) gotoWait(want needyou.Item) (prBoardModel, tea.Cmd) {
 	if !m.haveData {
 		m.gotoPending = &want
@@ -82,8 +100,9 @@ func (m prBoardModel) gotoWait(want needyou.Item) (prBoardModel, tea.Cmd) {
 		}
 	}
 	name := cmp.Or(it.PRKey(), it.Key)
-	if m.confirm != nil || m.choose != nil || m.menu.open || m.filtering || m.leaving {
-		cmd := m.note(name + " waits on you: " + boardWaitsKey + " jumps to it once you are done here")
+	if m.gotoBusy() {
+		m.gotoPending = &want
+		cmd := m.note(name + " waits on you: the board moves to it once you are done here")
 		return m, cmd
 	}
 	i := m.waitRow(it)
@@ -125,24 +144,12 @@ func (m prBoardModel) loadedRow(k string) bool {
 	return false
 }
 
-// widen shows every row the last load has: every owner, the view of all,
-// no filter, nothing hidden; each change told as its own key tells it.
+// widen shows every row the last load has on this board alone: every
+// owner, the view of all, no filter, nothing hidden. A click changes no
+// saved setting, so none of it is told (OwnerChanged, ViewChanged,
+// HideToggled): the next board opens as you left it.
 func (m *prBoardModel) widen() {
-	if m.owner != "" {
-		m.setOwner("")
-	}
-	if m.boardView != ViewAll {
-		m.boardView = ViewAll
-		if m.opts.ViewChanged != nil {
-			m.opts.ViewChanged(ViewAll)
-		}
-	}
+	m.owner, m.boardView, m.hide = "", ViewAll, false
 	m.filter.SetValue("")
-	if m.hide {
-		m.hide = false
-		if m.opts.HideToggled != nil {
-			m.opts.HideToggled(false)
-		}
-	}
 	m.rebuild()
 }

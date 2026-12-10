@@ -1,8 +1,10 @@
 package screens_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -38,14 +40,15 @@ func TestAScreensPaneIsTheOneItsEnvironmentNames(t *testing.T) {
 }
 
 // A screen's record is one file of its pid's: written atomically, read back
-// oldest first, gone with its request once the screen removes it; a file
+// oldest first with its pane, its scope and whether goto opened it, gone with its request once the screen removes it; a file
 // that does not read is no record.
 func TestAScreensRecordIsOneFileOfItsPid(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "screens")
 	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	newer := screens.Record{Kind: screens.KindFactory, PID: 41, Start: "Thu Dec 10 10:00:05 2026", Started: at.Add(time.Minute),
-		Pane: &screens.Pane{Backend: "herdr-core", ID: "t12", Socket: "/s/default.sock"}}
-	older := screens.Record{Kind: screens.KindBoard, PID: 7, Start: "Thu Dec 10 10:00:00 2026", Started: at}
+		Pane: &screens.Pane{Backend: "herdr-core", ID: "t12", Socket: "/s/default.sock"}, ByGoto: true}
+	older := screens.Record{Kind: screens.KindBoard, PID: 7, Start: "Thu Dec 10 10:00:00 2026", Started: at,
+		Scope: &screens.Scope{Repo: "example/shop", NeedsMe: true}}
 	for _, r := range []screens.Record{newer, older} {
 		if err := screens.Save(dir, r); err != nil {
 			t.Fatal(err)
@@ -58,7 +61,8 @@ func TestAScreensRecordIsOneFileOfItsPid(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := screens.List(dir)
-	if err != nil || len(got) != 2 || got[0].PID != 7 || got[1].PID != 41 || *got[1].Pane != *newer.Pane {
+	if err != nil || len(got) != 2 || got[0].PID != 7 || got[1].PID != 41 || *got[1].Pane != *newer.Pane ||
+		!got[1].ByGoto || got[0].ByGoto || got[1].Scope != nil || *got[0].Scope != *older.Scope {
 		t.Fatalf("List: %+v %v, want the board's then the factory's", got, err)
 	}
 	if err := screens.SaveGoto(dir, 41, screens.Goto{Key: "13", Task: 13, At: at}); err != nil {
@@ -130,5 +134,117 @@ func TestARequestIsTakenOnceByItsScreen(t *testing.T) {
 	}
 	if err := screens.SaveGoto(dir, 0, want); err == nil {
 		t.Fatal("a request to no screen was saved")
+	}
+}
+
+// goto tries every screen of a kind in turn: the one whose terminal
+// reported the focus last first, then the others the same way, a screen
+// that never reported it after them, newest first. Pick is the first.
+func TestGotoTriesEveryScreenOfItsKindInOrder(t *testing.T) {
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	recs := []screens.Record{
+		{Kind: screens.KindFactory, PID: 1, Started: at},
+		{Kind: screens.KindFactory, PID: 2, Started: at.Add(time.Hour)},
+		{Kind: screens.KindFactory, PID: 3, Started: at.Add(30 * time.Minute), Focused: at.Add(2 * time.Hour)},
+		{Kind: screens.KindFactory, PID: 4, Started: at.Add(10 * time.Minute), Focused: at.Add(3 * time.Hour)},
+		{Kind: screens.KindBoard, PID: 5, Started: at.Add(4 * time.Hour), Focused: at.Add(4 * time.Hour)},
+	}
+	var pids []int
+	for _, r := range screens.Order(recs, screens.KindFactory) {
+		pids = append(pids, r.PID)
+	}
+	if !slices.Equal(pids, []int{4, 3, 2, 1}) {
+		t.Fatalf("the factory screens in the order goto tries them: %v, want 4 3 2 1", pids)
+	}
+	if r, ok := screens.Pick(recs, screens.KindFactory); !ok || r.PID != 4 {
+		t.Fatalf("Pick: %+v %v, want the first of Order", r, ok)
+	}
+}
+
+// A request goto leaves while the screen takes another is kept for its next
+// take: a take makes the request its own (a name of its own) before it reads
+// it. Of two requests left before a take, the newer is taken, and a screen's
+// Remove removes a request it was taking too.
+func TestARequestLeftWhileOneIsTakenIsKept(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	first, second := screens.Goto{Key: "7", Task: 7, At: at}, screens.Goto{Key: "8", Task: 8, At: at.Add(time.Second)}
+	if err := screens.SaveGoto(dir, 41, first); err != nil {
+		t.Fatal(err)
+	}
+	restore := screens.SetTakeHook(func() {
+		if err := screens.SaveGoto(dir, 41, second); err != nil {
+			t.Error(err)
+		}
+	})
+	got, ok, err := screens.TakeGoto(dir, 41)
+	restore()
+	if err != nil || !ok || got != first {
+		t.Fatalf("the take: %+v %v %v, want the first request", got, ok, err)
+	}
+	if got, ok, err := screens.TakeGoto(dir, 41); err != nil || !ok || got != second {
+		t.Fatalf("the next take: %+v %v %v, want the request left meanwhile", got, ok, err)
+	}
+	for _, g := range []screens.Goto{first, second} {
+		if err := screens.SaveGoto(dir, 41, g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, ok, _ := screens.TakeGoto(dir, 41); !ok || got != second {
+		t.Fatalf("two requests: %+v %v, want the newer", got, ok)
+	}
+	if _, ok, _ := screens.TakeGoto(dir, 41); ok {
+		t.Fatal("the older of two requests was taken after the newer")
+	}
+	restore = screens.SetTakeHook(func() {
+		if err := screens.Remove(dir, 41); err != nil {
+			t.Error(err)
+		}
+	})
+	defer restore()
+	if err := screens.SaveGoto(dir, 41, first); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = screens.TakeGoto(dir, 41)
+	if ents, err := os.ReadDir(dir); err != nil || len(ents) != 0 {
+		t.Fatalf("files left after the screen's Remove: %v %v", ents, err)
+	}
+}
+
+// One goto at a time finds or opens a screen: a second Lock waits while the
+// first holds it, gets it once the first lets go, and gives up when its
+// context ends.
+func TestOneGotoAtATimeFindsOrOpensAScreen(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "screens")
+	unlock, err := screens.Lock(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := screens.Lock(ctx, dir); err == nil {
+		t.Fatal("a second lock while the first holds it")
+	}
+	done := make(chan error, 1)
+	go func() {
+		u, err := screens.Lock(t.Context(), dir)
+		if err == nil {
+			u()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("a second lock while the first holds it: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second lock never got it")
 	}
 }

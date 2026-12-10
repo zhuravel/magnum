@@ -39519,11 +39519,12 @@ its pid, its process's start (which tells it from a later process that got its
 pid), when it started, the last time its terminal reported the focus, and its
 own pane as its environment names it (PaneFromEnv): herdr-core's HC_TERMINAL_ID
 on the core at HC_TERMINAL_SOCKET, Rex's REX_BLOCK of REX_SESSION on REX_SERVER,
-herdr's HERDR_PANE_ID on HERDR_SOCKET_PATH. `magnum goto` reads the records of
-a kind, drops a record whose process is gone, takes the most recently focused
-screen (else the newest), shows its pane and leaves it a request (SaveGoto),
-which the screen takes on its next second (TakeGoto: read and removed). Every
-file is written atomically.
+herdr's HERDR_PANE_ID on HERDR_SOCKET_PATH; whether `magnum goto` opened it;
+a narrowed PR board's scope. `magnum goto`, one at a time (Lock), reads the
+records of a kind, drops a record whose process is gone, tries the screens in
+turn, the most recently focused first (Order), shows the first whose pane it can
+and leaves it a request (SaveGoto), which the screen takes on its next second
+(TakeGoto: moved, read and removed). Every file is written atomically.
 
 It imports the standard library and fsx alone.
 
@@ -39555,11 +39556,26 @@ const (
     The environment a screen reads its pane from (PaneFromEnv), as each backend
     sets it in the terminals it starts.
 
+const (
+	EnvOpenedBy  = "MAGNUM_SCREEN_OPENED_BY"
+	OpenedByGoto = "goto"
+)
+    EnvOpenedBy is set to OpenedByGoto in the environment of the tab `magnum
+    goto` opens a screen in, so the screen's record says goto opened it
+    (Record.ByGoto).
+
 
 FUNCTIONS
 
+func Lock(ctx context.Context, dir string) (func(), error)
+    Lock is the lock of finding or opening a screen in dir (made private when
+    missing): an flock of its file open.lock, which one goto at a time holds,
+    so two clicks open one screen. It waits while another holds it, and gives up
+    with ctx's error when ctx ends; the func it returns lets it go.
+
 func Remove(dir string, pid int) error
-    Remove removes the record of pid and its request from dir; none is no error.
+    Remove removes the record of pid and its request from dir, also one it was
+    taking; none is no error.
 
 func Save(dir string, r Record) error
     Save writes r in dir (made private when missing), atomically, over the
@@ -39584,9 +39600,11 @@ type Goto struct {
     finds its row though the wait is gone; At is when it was asked.
 
 func TakeGoto(dir string, pid int) (Goto, bool, error)
-    TakeGoto is the request dir holds for the screen of pid, removed as it is
-    read; ok is false for none. A request that does not read is removed too,
-    and is an error.
+    TakeGoto is the request dir holds for the screen of pid; ok is false for
+    none. It first moves the request to a name of the screen's own (takingFile),
+    then reads and removes it there: a request goto leaves meanwhile is a new
+    file, kept for the next take, and of two left before a take the newer is the
+    one there. A request that does not read is removed too, and is an error.
 
 type Pane struct {
 	Backend string `json:"backend"`
@@ -39609,19 +39627,38 @@ type Record struct {
 	Started time.Time `json:"started"`
 	Focused time.Time `json:"focused,omitzero"`
 	Pane    *Pane     `json:"pane,omitempty"`
+	ByGoto  bool      `json:"by_goto,omitempty"`
+	Scope   *Scope    `json:"scope,omitempty"`
 }
     Record is one running screen: its kind, its pid, its process's start as
     the process table says it (Start: the pid's lifetime identity, compared as
     text), when it started, when its terminal last reported the focus (zero when
-    it never did), and its pane (nil outside a known backend).
+    it never did), its pane (nil outside a known backend), whether `magnum goto`
+    opened it (its environment's EnvOpenedBy), and, for a PR board run narrowed
+    to some PRs, its scope.
 
 func List(dir string) ([]Record, error)
     List is every record in dir, oldest first; a file that does not read is
     skipped, and no dir is none.
 
+func Order(recs []Record, kind string) []Record
+    Order is the screens of kind among recs in the order goto tries them:
+    the one whose terminal reported the focus last first, then the others the
+    same way, those that never reported it last; the newest first among equals.
+
 func Pick(recs []Record, kind string) (Record, bool)
-    Pick is the screen of kind among recs that goto shows: the one whose
-    terminal reported the focus last, else the newest; ok is false for none.
+    Pick is the screen of kind among recs that goto tries first (Order);
+    ok is false for none.
+
+type Scope struct {
+	Repo         string `json:"repo,omitempty"`
+	NeedsMe      bool   `json:"needs_me,omitempty"`
+	AutoApproved bool   `json:"auto_approved,omitempty"`
+}
+    Scope is what a PR board run with flags that narrow it shows: the PRs of one
+    repository (--repo: owner/name, or a name of any owner), those that need you
+    (--needs-me), those magnum approved as you (--auto-approved). A board that
+    leaves out the PR of a wait is no board goto shows it on.
 
 ```
 

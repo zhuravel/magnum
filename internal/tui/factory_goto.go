@@ -62,13 +62,22 @@ func (m factoryModel) focusedCmd(focused bool) tea.Cmd {
 	}
 }
 
+// gotoKept shows the wait kept in gotoPending once home loaded and nothing
+// is typed or asked any more; none before.
+func (m *factoryModel) gotoKept() tea.Cmd {
+	if m.gotoPending == nil || !m.haveData || m.gotoBusy() {
+		return nil
+	}
+	return m.gotoWait(*m.gotoPending)
+}
+
 // gotoWait shows the wait want: its card, on home's row of it (waitRow),
 // with the cursor on that row; a wait the list no longer holds still shows
 // its row's card when home has one, and the footer says it no longer
 // waits. Before the first load the request waits for it. A screen where
-// something is typed or asked (the new task's form, a filter, an answer, a
-// note, a y/N) is not moved: the footer says what waits and that a jumps
-// to it.
+// something is typed or asked (gotoBusy) is not moved: the footer says
+// what waits, and the request is kept (gotoPending) until nothing is, when
+// the next second shows it (gotoKept).
 func (m *factoryModel) gotoWait(want needyou.Item) tea.Cmd {
 	if !m.haveData {
 		m.gotoPending = &want
@@ -89,7 +98,8 @@ func (m *factoryModel) gotoWait(want needyou.Item) tea.Cmd {
 		name = want.Key
 	}
 	if m.gotoBusy() {
-		return m.note(name + " waits on you: " + factoryWaitsKey + " jumps to it once you are done here")
+		m.gotoPending = &want
+		return m.note(name + " waits on you: its card opens once you are done here")
 	}
 	id, ok := m.waitRow(it)
 	if !ok {
@@ -108,9 +118,12 @@ func (m *factoryModel) gotoWait(want needyou.Item) tea.Cmd {
 }
 
 // gotoBusy reports whether something is typed or asked on the screen,
-// which a goto must not take away.
+// which a goto must not take away: the new task's form, a filter, an
+// answer, a note, a y/N, a chooser, a rating that waits for its reason,
+// the settings screen over this one.
 func (m factoryModel) gotoBusy() bool {
-	if m.view == fvNew || m.filtering || m.q.typing || m.q.reasons || m.q.overriding || m.bar.asking != nil || m.bar.choose != nil {
+	if m.view == fvNew || m.filtering || m.q.typing || m.q.reasons || m.q.overriding || m.bar.asking != nil || m.bar.choose != nil ||
+		m.settingsOpen || m.pendingRating() != 0 {
 		return true
 	}
 	if rs := m.readies[m.task]; rs != nil && (m.view == fvReady || m.view == fvTask) && (rs.reasons || rs.noting) {

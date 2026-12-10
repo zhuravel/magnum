@@ -9,17 +9,20 @@
 // reported the focus, and its own pane as its environment names it
 // (PaneFromEnv): herdr-core's HC_TERMINAL_ID on the core at
 // HC_TERMINAL_SOCKET, Rex's REX_BLOCK of REX_SESSION on REX_SERVER, herdr's HERDR_PANE_ID
-// on HERDR_SOCKET_PATH. `magnum goto` reads the records of a kind, drops a
-// record whose process is gone, takes the most recently focused screen
-// (else the newest), shows its pane and leaves it a request (SaveGoto),
-// which the screen takes on its next second (TakeGoto: read and removed).
-// Every file is written atomically.
+// on HERDR_SOCKET_PATH; whether `magnum goto` opened it; a narrowed PR
+// board's scope. `magnum goto`, one at a time (Lock), reads the records of a
+// kind, drops a record whose process is gone, tries the screens in turn,
+// the most recently focused first (Order), shows the first whose pane it
+// can and leaves it a request (SaveGoto), which the screen takes on its next
+// second (TakeGoto: moved, read and removed). Every file is written
+// atomically.
 //
 // It imports the standard library and fsx alone.
 package screens
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +32,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -87,10 +91,20 @@ func PaneFromEnv(getenv func(string) string) (Pane, bool) {
 	return Pane{}, false
 }
 
+// EnvOpenedBy is set to OpenedByGoto in the environment of the tab
+// `magnum goto` opens a screen in, so the screen's record says goto opened
+// it (Record.ByGoto).
+const (
+	EnvOpenedBy  = "MAGNUM_SCREEN_OPENED_BY"
+	OpenedByGoto = "goto"
+)
+
 // Record is one running screen: its kind, its pid, its process's start as
 // the process table says it (Start: the pid's lifetime identity, compared
 // as text), when it started, when its terminal last reported the focus
-// (zero when it never did), and its pane (nil outside a known backend).
+// (zero when it never did), its pane (nil outside a known backend), whether
+// `magnum goto` opened it (its environment's EnvOpenedBy), and, for a PR
+// board run narrowed to some PRs, its scope.
 type Record struct {
 	Kind    string    `json:"kind"`
 	PID     int       `json:"pid"`
@@ -98,6 +112,18 @@ type Record struct {
 	Started time.Time `json:"started"`
 	Focused time.Time `json:"focused,omitzero"`
 	Pane    *Pane     `json:"pane,omitempty"`
+	ByGoto  bool      `json:"by_goto,omitempty"`
+	Scope   *Scope    `json:"scope,omitempty"`
+}
+
+// Scope is what a PR board run with flags that narrow it shows: the PRs of
+// one repository (--repo: owner/name, or a name of any owner), those that
+// need you (--needs-me), those magnum approved as you (--auto-approved). A
+// board that leaves out the PR of a wait is no board goto shows it on.
+type Scope struct {
+	Repo         string `json:"repo,omitempty"`
+	NeedsMe      bool   `json:"needs_me,omitempty"`
+	AutoApproved bool   `json:"auto_approved,omitempty"`
 }
 
 // Goto is a request to a screen to show one wait: its key as `magnum
@@ -121,6 +147,12 @@ func gotoFile(dir string, pid int) string {
 	return filepath.Join(dir, "goto-"+strconv.Itoa(pid)+".json")
 }
 
+// takingFile is where TakeGoto moves the request of pid before it reads
+// it.
+func takingFile(dir string, pid int) string {
+	return filepath.Join(dir, "taking-"+strconv.Itoa(pid)+".json")
+}
+
 // Save writes r in dir (made private when missing), atomically, over the
 // record of its pid.
 func Save(dir string, r Record) error {
@@ -130,10 +162,10 @@ func Save(dir string, r Record) error {
 	return write(dir, recordFile(dir, r.PID), r)
 }
 
-// Remove removes the record of pid and its request from dir; none is no
-// error.
+// Remove removes the record of pid and its request from dir, also one it
+// was taking; none is no error.
 func Remove(dir string, pid int) error {
-	return errors.Join(removeFile(recordFile(dir, pid)), removeFile(gotoFile(dir, pid)))
+	return errors.Join(removeFile(recordFile(dir, pid)), removeFile(gotoFile(dir, pid)), removeFile(takingFile(dir, pid)))
 }
 
 // List is every record in dir, oldest first; a file that does not read is
@@ -166,20 +198,30 @@ func List(dir string) ([]Record, error) {
 	return out, nil
 }
 
-// Pick is the screen of kind among recs that goto shows: the one whose
-// terminal reported the focus last, else the newest; ok is false for none.
-func Pick(recs []Record, kind string) (Record, bool) {
-	var best Record
-	ok := false
+// Order is the screens of kind among recs in the order goto tries them:
+// the one whose terminal reported the focus last first, then the others the
+// same way, those that never reported it last; the newest first among
+// equals.
+func Order(recs []Record, kind string) []Record {
+	var out []Record
 	for _, r := range recs {
-		if r.Kind != kind {
-			continue
-		}
-		if !ok || r.Focused.After(best.Focused) || r.Focused.Equal(best.Focused) && r.Started.After(best.Started) {
-			best, ok = r, true
+		if r.Kind == kind {
+			out = append(out, r)
 		}
 	}
-	return best, ok
+	slices.SortStableFunc(out, func(a, b Record) int {
+		return cmp.Or(b.Focused.Compare(a.Focused), b.Started.Compare(a.Started), cmp.Compare(b.PID, a.PID))
+	})
+	return out
+}
+
+// Pick is the screen of kind among recs that goto tries first (Order); ok
+// is false for none.
+func Pick(recs []Record, kind string) (Record, bool) {
+	if o := Order(recs, kind); len(o) > 0 {
+		return o[0], true
+	}
+	return Record{}, false
 }
 
 // SaveGoto leaves the screen of pid the request g in dir, atomically, over
@@ -191,19 +233,36 @@ func SaveGoto(dir string, pid int, g Goto) error {
 	return write(dir, gotoFile(dir, pid), g)
 }
 
-// TakeGoto is the request dir holds for the screen of pid, removed as it
-// is read; ok is false for none. A request that does not read is removed
-// too, and is an error.
+// takeHook, when set (tests), runs while TakeGoto takes a request: once the
+// request is its own, before it reads it.
+var takeHook func()
+
+// TakeGoto is the request dir holds for the screen of pid; ok is false for
+// none. It first moves the request to a name of the screen's own
+// (takingFile), then reads and removes it there: a request goto leaves
+// meanwhile is a new file, kept for the next take, and of two left before
+// a take the newer is the one there. A request that does not read is
+// removed too, and is an error.
 func TakeGoto(dir string, pid int) (Goto, bool, error) {
-	path := gotoFile(dir, pid)
-	b, err := os.ReadFile(path)
+	path, own := gotoFile(dir, pid), takingFile(dir, pid)
+	err := os.Rename(path, own)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Goto{}, false, nil
 	}
 	if err != nil {
 		return Goto{}, false, err
 	}
-	if err := removeFile(path); err != nil {
+	if takeHook != nil {
+		takeHook()
+	}
+	b, err := os.ReadFile(own)
+	if errors.Is(err, fs.ErrNotExist) { // the screen's Remove took it meanwhile
+		return Goto{}, false, nil
+	}
+	if err != nil {
+		return Goto{}, false, err
+	}
+	if err := removeFile(own); err != nil {
 		return Goto{}, false, err
 	}
 	var g Goto
@@ -211,6 +270,42 @@ func TakeGoto(dir string, pid int) (Goto, bool, error) {
 		return Goto{}, false, fmt.Errorf("screens: %s names no wait", filepath.Base(path))
 	}
 	return g, true, nil
+}
+
+// lockPoll is how often Lock tries again while another goto holds it.
+const lockPoll = 50 * time.Millisecond
+
+// Lock is the lock of finding or opening a screen in dir (made private when
+// missing): an flock of its file open.lock, which one goto at a time holds,
+// so two clicks open one screen. It waits while another holds it, and gives
+// up with ctx's error when ctx ends; the func it returns lets it go.
+func Lock(ctx context.Context, dir string) (func(), error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "open.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() {
+				_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+				_ = f.Close()
+			}, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+			_ = f.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(lockPoll):
+		}
+	}
 }
 
 // write writes v as JSON to path in dir, made private when missing.

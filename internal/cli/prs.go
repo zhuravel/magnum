@@ -224,10 +224,23 @@ func (o prsOptions) source(src tui.PRBoardSourceFunc) tui.PRBoardSourceFunc {
 	}
 	return func(ctx context.Context) ([]tui.PRBoardRow, error) {
 		rows, err := src(ctx)
-		return slices.DeleteFunc(rows, func(r tui.PRBoardRow) bool {
-			return (o.NeedsMe && r.NeedsMe == "" && !r.DeployNeedsYou() && len(r.Stalemate) == 0) || (o.AutoApproved && r.AutoApproved == nil)
-		}), err
+		return slices.DeleteFunc(rows, o.leaves), err
 	}
+}
+
+// leaves reports whether o's NeedsMe or AutoApproved leaves the row r out
+// (source).
+func (o prsOptions) leaves(r tui.PRBoardRow) bool {
+	return (o.NeedsMe && r.NeedsMe == "" && !r.DeployNeedsYou() && len(r.Stalemate) == 0) || (o.AutoApproved && r.AutoApproved == nil)
+}
+
+// scope is what o narrows the board to, as its screen's record keeps it
+// for `magnum goto`; nil when it shows every PR.
+func (o prsOptions) scope() *screens.Scope {
+	if o.Repo == "" && !o.NeedsMe && !o.AutoApproved {
+		return nil
+	}
+	return &screens.Scope{Repo: o.Repo, NeedsMe: o.NeedsMe, AutoApproved: o.AutoApproved}
 }
 
 func runPRs(c *Context, f prsFlags, pos []string) int {
@@ -333,7 +346,7 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 		// `magnum goto` finds the board by its record while it runs (the
 		// dashboard, behind tab, takes no request), and --goto's wait is
 		// the first board's alone.
-		self := openScreenSelf(ctx, c.Layout, screens.KindBoard)
+		self := openScreenSelf(ctx, c.Layout, screens.KindBoard, po.scope())
 		defer self.close()
 		if self != nil {
 			o.Goto, o.Focused = self.take, self.focused

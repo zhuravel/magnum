@@ -247,8 +247,11 @@ type prBoardModel struct {
 	// it goes on to the next wait.
 	waitAt string
 	// gotoPending is the wait `magnum goto` asked to show before the rows
-	// loaded (opts.GotoFirst, or a request): shown once they do.
+	// loaded (opts.GotoFirst, or a request), or while the keyboard was
+	// taken (gotoBusy): shown once they load and it is not.
 	gotoPending *needyou.Item
+	// settingsOpen is true while the settings screen shows over the board.
+	settingsOpen bool
 
 	gen   int64     // stamps all and view; a new stamp on every rebuild
 	cache *prbCache // shared by every copy of the model
@@ -550,19 +553,21 @@ func (m prBoardModel) update(msg tea.Msg) (prBoardModel, tea.Cmd) {
 		m.rebuild()
 		anim := m.startAnim() // before m is returned: it marks the chain started
 		// prboard_goto.go: what `magnum goto` asked before the rows loaded.
-		if it := m.gotoPending; it != nil {
-			var gcmd tea.Cmd
-			m, gcmd = m.gotoWait(*it)
-			cmd = tea.Batch(cmd, gcmd)
-		}
-		return m, tea.Batch(cmd, anim)
+		var kept tea.Cmd
+		m, kept = m.gotoKept()
+		return m, tea.Batch(cmd, kept, anim)
 	case prbTickMsg:
 		cmd := tea.Batch(m.startLoad(), m.follow(), m.tickCmd())
 		return m, cmd
 	case prbGotoMsg:
-		return m, tea.Batch(m.takeGoto(), m.gotoTick())
+		var kept tea.Cmd
+		m, kept = m.gotoKept()
+		return m, tea.Batch(kept, m.takeGoto(), m.gotoTick())
 	case prbGotoTakenMsg:
 		return m.gotoWait(msg.it)
+	case settingsShownMsg:
+		m.settingsOpen = msg.open
+		return m, nil
 	case tea.FocusMsg:
 		return m, m.focusedCmd(true)
 	case tea.BlurMsg:

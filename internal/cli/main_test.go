@@ -47,7 +47,8 @@ func TestMain(m *testing.M) {
 		"CODEX_HOME", "CLAUDE_CONFIG_DIR", // `magnum hooks` and doctor: never the user's own agent homes
 		"HERDR_SOCKET_PATH", "HERDR_BIN_PATH", "HERDR_PLUGIN_ID", "HERDR_PLUGIN_CONTEXT_JSON", "HERDR_ENV",
 		// a screen's record names its pane from them (screens.PaneFromEnv)
-		"HERDR_PANE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "REX_BLOCK", "REX_SERVER", "REX_SESSION"} {
+		"HERDR_PANE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "REX_BLOCK", "REX_SERVER", "REX_SESSION",
+		"MAGNUM_SCREEN_OPENED_BY"} {
 		os.Unsetenv(k)
 	}
 	// A screen's record and goto read a process's start from the process

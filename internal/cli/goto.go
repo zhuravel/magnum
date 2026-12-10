@@ -15,15 +15,18 @@ package cli
 //     factory screen, the wait's card open;
 //   - any other PR's wait: the PR board, the PR selected.
 //
-// A screen of yours that runs (internal/screens: the most recently focused,
-// else the newest) is shown where it runs, in your own Herdr window too (the
-// click is the one exception to magnum never touching that window:
-// DECISIONS), and left a request it takes within a second; with none, or
-// one that cannot be shown (herdr focuses agents only), a new one opens on
-// the wait in a tab of its own in magnum's panes (`--goto`), and is shown
-// there. It asks nothing, starts, restores or stops no agent, writes nothing
-// to a registry, and for a key always exits 0 after one line on stderr, which
-// logs/goto.log keeps too.
+// The first screen of yours that runs and can be shown (internal/screens:
+// the most recently focused first; a PR board whose scope leaves out the
+// wait's PR is skipped) is shown where it runs, in your own Herdr window too
+// (the click is the one exception to magnum never touching that window:
+// DECISIONS), and left a request it takes within a second. With none that
+// can be shown (herdr focuses agents only), a screen goto opened in magnum's
+// panes takes it there; with none of those either, a new one opens on the
+// wait in a tab of its own in magnum's panes (`--goto`), and is shown there.
+// One goto at a time finds or opens a screen (screens.Lock). It asks
+// nothing, starts, restores or stops no agent, writes nothing to a registry,
+// and for a key always exits 0 after one line on stderr, which logs/goto.log
+// keeps too.
 
 import (
 	"cmp"
@@ -32,6 +35,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -68,12 +73,21 @@ const gotoShellWait = 3 * time.Second
 // gotoLogMax is the size at which logs/goto.log rotates (one old copy kept).
 const gotoLogMax = 1 << 20
 
-// What goto says of each screen, the command that opens one, and the label
-// of the tab a new one opens in.
+// gotoLockWait bounds the wait for another goto that finds or opens a
+// screen (screens.Lock).
+const gotoLockWait = 10 * time.Second
+
+// gotoOpenWait bounds the wait for a screen goto opened to record itself,
+// before goto lets the lock go; tests shorten it.
+var gotoOpenWait = 5 * time.Second
+
+// What goto says of each screen (one, and several), the command that opens
+// one, and the label of the tab a new one opens in.
 var (
-	gotoScreenWords = map[string]string{screens.KindFactory: "the factory screen", screens.KindBoard: "the PR board"}
-	gotoScreenCmd   = map[string]string{screens.KindFactory: "factory", screens.KindBoard: "tui"}
-	gotoScreenLabel = map[string]string{screens.KindFactory: "magnum-factory", screens.KindBoard: "magnum-tui"}
+	gotoScreenWords  = map[string]string{screens.KindFactory: "the factory screen", screens.KindBoard: "the PR board"}
+	gotoScreenPlural = map[string]string{screens.KindFactory: "factory screens", screens.KindBoard: "PR boards"}
+	gotoScreenCmd    = map[string]string{screens.KindFactory: "factory", screens.KindBoard: "tui"}
+	gotoScreenLabel  = map[string]string{screens.KindFactory: "magnum-factory", screens.KindBoard: "magnum-tui"}
 )
 
 // The seams of goto; tests replace them.
@@ -107,11 +121,14 @@ func newGotoCmd(c *Context) *cobra.Command {
 			"dialog, or the live agent pane of a PR that needs attention, is focused as `magnum attention` focuses it; a "+
 			"parked session is never restored. A wait of the factory daemon (a task's questions or ready card, a fixer's "+
 			"call, your own PR's staging QA, a blocker), and your own PR's while [board] own_prs = \"factory\", opens on "+
-			"the factory screen with its card open; any other PR's on the PR board with the PR selected. A screen of "+
-			"yours that runs is shown where it runs (its pane focused, in your own Herdr window too, and the app raised) "+
-			"and takes the wait within a second; with none, or on herdr, which focuses agents only, a new one opens on "+
-			"the wait (`magnum factory --goto <key>`, `magnum tui --goto <key>`) in a tab of its own in magnum's panes, "+
-			"which is then shown as `magnum open` shows a pane. A wait that is gone says so and opens its screen all "+
+			"the factory screen with its card open; any other PR's on the PR board with the PR selected. The first "+
+			"screen of yours that runs and can be shown, the one you focused last first, is shown where it runs (its "+
+			"pane focused, in your own Herdr window too, and the app raised) and takes the wait within a second; a "+
+			"board run with --repo, --needs-me or --auto-approved that leaves out the PR is skipped. With none that "+
+			"can be shown (herdr focuses agents only), a screen goto opened in magnum's panes takes the wait there; "+
+			"with none of those either, a new one opens on the wait (`magnum factory --goto <key>`, `magnum tui "+
+			"--goto <key>`) in a tab of its own in magnum's panes, which is then shown as `magnum open` shows a "+
+			"pane. One goto at a time finds or opens a screen. A wait that is gone says so and opens its screen all "+
 			"the same; a key that names nothing says so. It asks nothing, starts, restores or stops no agent, writes "+
 			"to no registry, and for a key exits 0 after one line on stderr, which logs/goto.log keeps too.",
 		func(pos []string) int { return runGoto(c, pos) })
@@ -168,7 +185,7 @@ func gotoMain(ctx context.Context, d *actDeps, key string) string {
 		}
 	}
 	kind := gotoKind(d.Cfg, it, found, rows)
-	line := gotoScreen(ctx, d, kind, it) + note
+	line := gotoScreen(ctx, d, kind, it, rows) + note
 	if !found {
 		return key + gotoGone(l, kind) + "; " + line
 	}
@@ -298,37 +315,171 @@ func gotoBlocked(ctx context.Context, d *actDeps, live []store.Session) *store.S
 	return nil
 }
 
-// gotoScreen shows it on the screen of kind: the running one's pane, then
-// its request; else a new screen on it in magnum's panes.
-func gotoScreen(ctx context.Context, d *actDeps, kind string, it needyou.Item) string {
+// gotoMiss is a running screen goto did not show, and why.
+type gotoMiss struct {
+	pid int
+	why string
+}
+
+// gotoScreen shows it on a screen of kind, one goto at a time
+// (screens.Lock), so two clicks open one screen: the first running screen
+// of kind whose pane it shows (gotoRunning's order; a PR board whose scope
+// leaves out the wait's PR is skipped), which takes its request; else a
+// screen goto opened in magnum's panes, which takes it there unshown (on
+// herdr, which focuses no screen, magnum's session revealed); else a new
+// screen on it in magnum's panes. The line says why each other screen was
+// not shown.
+func gotoScreen(ctx context.Context, d *actDeps, kind string, it needyou.Item, rows []tui.PRBoardRow) string {
 	words, dir := gotoScreenWords[kind], d.Layout.Screens()
-	why := ""
-	if rec, ok := gotoRunning(ctx, dir, kind); ok {
+	lctx, cancel := context.WithTimeout(ctx, gotoLockWait)
+	unlock, err := screens.Lock(lctx, dir)
+	cancel()
+	if err != nil {
+		return fmt.Sprintf("%s was not shown: another `magnum goto` still opens a screen (%s)", words, textx.FirstLine(err.Error()))
+	}
+	defer unlock()
+	var misses []gotoMiss
+	var ours *screens.Record
+	oursWhy := ""
+	for _, rec := range gotoRunning(ctx, dir, kind) {
+		if kind == screens.KindBoard {
+			if why := gotoScopeLeaves(rec.Scope, it, rows); why != "" {
+				misses = append(misses, gotoMiss{rec.PID, why})
+				continue
+			}
+		}
 		s, err := gotoShowRecord(ctx, d, rec)
 		if err == nil {
-			g := screens.Goto{Key: it.Key, Task: it.Task, Repo: it.Repo, PR: it.PR, At: inspNow().UTC()}
-			if err := screens.SaveGoto(dir, rec.PID, g); err != nil {
-				return fmt.Sprintf("%s is at %s, but the request to show it there was not written: %s", words, shownLine(s), textx.FirstLine(err.Error()))
-			}
-			return fmt.Sprintf("%s shows it at %s", words, shownLine(s))
+			return gotoHand(dir, rec.PID, it, fmt.Sprintf("%s shows it at %s", words, shownLine(s))) + gotoMissed(kind, misses)
 		}
-		why = fmt.Sprintf(" (%s that runs as pid %d was not shown: %s)", words, rec.PID, textx.FirstLine(err.Error()))
+		why := textx.FirstLine(err.Error())
+		if ours == nil && rec.ByGoto && gotoInPanes(rec.Pane, d.Binding) {
+			ours, oursWhy = &rec, why
+		}
+		misses = append(misses, gotoMiss{rec.PID, why})
+	}
+	if ours != nil {
+		misses = slices.DeleteFunc(misses, func(m gotoMiss) bool { return m.pid == ours.PID })
+		return gotoHand(dir, ours.PID, it, gotoOurs(ctx, d, words, *ours, oursWhy)) + gotoMissed(kind, misses)
+	}
+	before := map[int]bool{}
+	if recs, err := screens.List(dir); err == nil {
+		for _, r := range recs {
+			before[r.PID] = true
+		}
 	}
 	line, err := gotoNewScreen(ctx, d, kind, it.Key)
 	if err != nil {
 		return fmt.Sprintf("%s does not run here and none opened: %s; `magnum %s --goto %s` opens it%s", words,
-			textx.FirstLine(err.Error()), gotoScreenCmd[kind], actShellQuote(it.Key), why)
+			textx.FirstLine(err.Error()), gotoScreenCmd[kind], actShellQuote(it.Key), gotoMissed(kind, misses))
 	}
-	return line + why
+	gotoAwaitRecord(ctx, dir, kind, before)
+	return line + gotoMissed(kind, misses)
 }
 
-// gotoRunning is the screen of kind goto shows (screens.Pick) among the
-// records in dir of screens that still run; a record whose process ended,
-// or whose pid another process has now, is removed.
-func gotoRunning(ctx context.Context, dir, kind string) (screens.Record, bool) {
+// gotoHand leaves the screen of pid in dir the request to show it, and
+// says line, or that the request was not written.
+func gotoHand(dir string, pid int, it needyou.Item, line string) string {
+	g := screens.Goto{Key: it.Key, Task: it.Task, Repo: it.Repo, PR: it.PR, At: inspNow().UTC()}
+	if err := screens.SaveGoto(dir, pid, g); err != nil {
+		return fmt.Sprintf("%s, but the request to show it there was not written: %s", line, textx.FirstLine(err.Error()))
+	}
+	return line
+}
+
+// gotoMissed says why the running screens of kind that misses names were
+// not shown; "" for none.
+func gotoMissed(kind string, misses []gotoMiss) string {
+	switch len(misses) {
+	case 0:
+		return ""
+	case 1:
+		return fmt.Sprintf(" (%s that runs as pid %d was not shown: %s)", gotoScreenWords[kind], misses[0].pid, misses[0].why)
+	}
+	var parts []string
+	for _, m := range misses {
+		parts = append(parts, fmt.Sprintf("pid %d: %s", m.pid, m.why))
+	}
+	return fmt.Sprintf(" (%d %s that run were not shown: %s)", len(misses), gotoScreenPlural[kind], strings.Join(parts, "; "))
+}
+
+// gotoOurs says that rec, a screen goto opened in magnum's panes that was
+// not shown (why), takes the request there, shown as a new screen is:
+// through magnum's panes off herdr (said where it is when that fails too),
+// on herdr, which focuses no screen, with magnum's session revealed.
+func gotoOurs(ctx context.Context, d *actDeps, words string, rec screens.Record, why string) string {
+	b := d.Binding
+	if offHerdr(b) {
+		if d.Show != nil {
+			s, err := d.Show(ctx, b, rec.Pane.ID, true)
+			if err == nil {
+				return fmt.Sprintf("%s goto opened takes it at %s", words, shownLine(s))
+			}
+			why = textx.FirstLine(err.Error())
+		}
+		return fmt.Sprintf("%s goto opened takes it in pane %s of %s (not shown: %s)", words, rec.Pane.ID, b.Where(), why)
+	}
+	line := fmt.Sprintf("%s goto opened takes it in a tab of %s", words, b.Where())
+	if d.Reveal == nil {
+		return line
+	}
+	out, err := d.Reveal(ctx, reveal.Options{Session: b.Name})
+	if err != nil {
+		return fmt.Sprintf("%s (not revealed: %s)", line, textx.FirstLine(err.Error()))
+	}
+	return line + "; " + out.String()
+}
+
+// gotoInPanes reports whether pane p is in magnum's panes on binding b: of
+// its backend, on its server's socket.
+func gotoInPanes(p *screens.Pane, b terminal.Endpoint) bool {
+	sock := func(s string) string { return filepath.Clean(strings.TrimPrefix(s, "unix://")) }
+	return p != nil && p.Socket != "" && p.Backend == b.BackendName() && sock(p.Socket) == sock(b.Socket)
+}
+
+// gotoScopeLeaves says how the PR board of scope s leaves out the PR of it
+// ("" when it shows it): its --repo names another repository, or its
+// --needs-me or --auto-approved leaves out the PR's row of rows (the review
+// daemon's), or a PR rows does not have.
+func gotoScopeLeaves(s *screens.Scope, it needyou.Item, rows []tui.PRBoardRow) string {
+	if s == nil || it.PRKey() == "" {
+		return ""
+	}
+	if repo := strings.TrimSpace(s.Repo); repo != "" && !gotoRepoIn(repo, it.Repo) {
+		return "its --repo " + repo + " leaves the PR out"
+	}
+	o := prsOptions{NeedsMe: s.NeedsMe, AutoApproved: s.AutoApproved}
+	if !o.NeedsMe && !o.AutoApproved {
+		return ""
+	}
+	i := slices.IndexFunc(rows, func(r tui.PRBoardRow) bool { return needyou.PRKey(r.Owner+"/"+r.Repo, r.Number) == it.PRKey() })
+	switch {
+	case i >= 0 && !o.leaves(rows[i]):
+		return ""
+	case o.NeedsMe && (i < 0 || (prsOptions{NeedsMe: true}).leaves(rows[i])):
+		return "its --needs-me leaves the PR out"
+	}
+	return "its --auto-approved leaves the PR out"
+}
+
+// gotoRepoIn reports whether a board's --repo scope (owner/name, or a name
+// of any owner, as the board reads it) holds the repository repo
+// (owner/name).
+func gotoRepoIn(scope, repo string) bool {
+	if strings.Contains(scope, "/") {
+		return strings.EqualFold(scope, repo)
+	}
+	_, name, _ := strings.Cut(repo, "/")
+	return strings.EqualFold(scope, name)
+}
+
+// gotoRunning is the screens of kind in dir that still run, in the order
+// goto tries them (screens.Order); a record whose process ended, or whose
+// pid another process has now, is removed.
+func gotoRunning(ctx context.Context, dir, kind string) []screens.Record {
 	recs, err := screens.List(dir)
 	if err != nil {
-		return screens.Record{}, false
+		return nil
 	}
 	var live []screens.Record
 	for _, r := range recs {
@@ -340,7 +491,25 @@ func gotoRunning(ctx context.Context, dir, kind string) (screens.Record, bool) {
 			_ = screens.Remove(dir, r.PID)
 		}
 	}
-	return screens.Pick(live, kind)
+	return screens.Order(live, kind)
+}
+
+// gotoAwaitRecord waits, at most gotoOpenWait, for the screen of kind goto
+// just opened to record itself in dir (a pid before does not have): the
+// lock is let go only then, so the next click finds it.
+func gotoAwaitRecord(ctx context.Context, dir, kind string, before map[int]bool) {
+	ctx, cancel := context.WithTimeout(ctx, gotoOpenWait)
+	defer cancel()
+	for {
+		if recs, err := screens.List(dir); err == nil && slices.ContainsFunc(recs, func(r screens.Record) bool { return r.Kind == kind && !before[r.PID] }) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 // gotoShowRecord shows the pane of the running screen rec: an error when
@@ -388,14 +557,14 @@ func showScreenPane(ctx context.Context, d *actDeps, p screens.Pane) (app.Shown,
 		}
 		return app.ShowPane(ctx, b.WithApp(hcterm.App{Bin: hcterm.FindApp(home), Home: window}), ep, p.ID, app.ShowOptions{Raise: raise})
 	case screens.BackendRex:
-		if p.Session == "" || p.Socket == "" {
-			return app.Shown{}, errors.New("its environment names no Rex session or server of its block")
+		ep, err := screenRexEndpoint(p, home, runtime.GOOS)
+		if err != nil {
+			return app.Shown{}, err
 		}
 		cli, err := rexterm.FindCLI(d.Cfg.Rex.Binary, home)
 		if err != nil {
 			return app.Shown{}, err
 		}
-		ep := terminal.Endpoint{Backend: terminal.BackendRex, Name: "screen", Scope: p.Session, Socket: p.Socket}
 		b, err := rexterm.New(cli, ep)
 		if err != nil {
 			return app.Shown{}, err
@@ -403,6 +572,25 @@ func showScreenPane(ctx context.Context, d *actDeps, p screens.Pane) (app.Shown,
 		return app.ShowPane(ctx, b, ep, p.ID, app.ShowOptions{Raise: raise})
 	}
 	return app.Shown{}, errors.New("herdr focuses agents only, not the pane of a screen")
+}
+
+// screenRexEndpoint is the endpoint of the session of the Rex block p names
+// on its server: on macOS, a block whose environment names no server
+// (REX_SERVER is set off the default server alone) is on Rex for Mac's own
+// (rexterm.MacSocket under home). A block of no named session, and one of
+// the default server elsewhere, is an error.
+func screenRexEndpoint(p screens.Pane, home, goos string) (terminal.Endpoint, error) {
+	sock := p.Socket
+	if sock == "" && goos == "darwin" && home != "" {
+		sock = filepath.Join(home, rexterm.MacSocket)
+	}
+	switch {
+	case p.Session == "":
+		return terminal.Endpoint{}, errors.New("its environment names no Rex session of its block")
+	case sock == "":
+		return terminal.Endpoint{}, errors.New("its environment names no Rex server, and only macOS's default one is known")
+	}
+	return terminal.Endpoint{Backend: terminal.BackendRex, Name: "screen", Scope: p.Session, Socket: sock}, nil
 }
 
 // gotoWindowHome is the home of the Herdr window that shows the core
@@ -424,13 +612,19 @@ func gotoWindowHome(cfg *config.Config, sock string) string {
 }
 
 // gotoNewScreen opens a screen of kind on the wait of key in a tab of its
-// own in magnum's panes (d.Binding, where `magnum open` shows a pane), and
-// shows it there as open does: through its backend off herdr, herdr's
-// reveal on herdr.
+// own in magnum's panes (d.Binding, where `magnum open` shows a pane), its
+// environment saying goto opened it (screens.EnvOpenedBy), and shows it
+// there as open does: through its backend off herdr, herdr's reveal on
+// herdr. A command line no pane takes opens no tab, and a tab whose command
+// does not start is closed: a click leaves no bare shell.
 func gotoNewScreen(ctx context.Context, d *actDeps, kind, key string) (string, error) {
 	self, err := gotoSelf()
 	if err != nil {
 		return "", fmt.Errorf("this binary's path: %w", err)
+	}
+	line := actShellQuote(self) + " " + gotoScreenCmd[kind] + " --goto " + actShellQuote(key)
+	if err := terminal.CheckLine(line); err != nil {
+		return "", fmt.Errorf("its command line: %w", err)
 	}
 	b, words := d.Binding, gotoScreenWords[kind]
 	t, err := gotoTerminal(d.Cfg, b)
@@ -438,14 +632,20 @@ func gotoNewScreen(ctx context.Context, d *actDeps, kind, key string) (string, e
 		return "", err
 	}
 	home, _ := os.UserHomeDir()
-	_, pane, err := t.Open(ctx, terminal.GroupSpec{Label: gotoScreenLabel[kind], Cwd: home, Focus: true})
+	grp, pane, err := t.Open(ctx, terminal.GroupSpec{Label: gotoScreenLabel[kind], Cwd: home,
+		Env: map[string]string{screens.EnvOpenedBy: screens.OpenedByGoto}, Focus: true})
 	if err != nil {
 		return "", fmt.Errorf("open a tab in %s: %w", b.Where(), err)
 	}
 	gotoAwaitShell(ctx, t, pane.ID)
-	line := actShellQuote(self) + " " + gotoScreenCmd[kind] + " --goto " + actShellQuote(key)
 	if err := t.Run(ctx, pane.ID, line); err != nil {
-		return "", fmt.Errorf("start it in pane %s of %s: %w", pane.ID, b.Where(), err)
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gotoShellWait)
+		defer cancel()
+		closed := "its tab was closed"
+		if cerr := t.CloseGroup(cctx, grp.ID); cerr != nil {
+			closed = "its tab " + grp.ID + " was not closed: " + textx.FirstLine(cerr.Error())
+		}
+		return "", fmt.Errorf("start it in pane %s of %s: %w; %s", pane.ID, b.Where(), err, closed)
 	}
 	if offHerdr(b) {
 		if d.Show == nil {
