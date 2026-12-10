@@ -9729,6 +9729,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestFactoryAJumpsToTheOldestWait, TestFactoryClickHitsTheRowUnderTheWaitsLine,
   TestNeedsListsWhatWaitsOnYouFromBothDaemons and TestBoardNeedsReadTheBoardsOwnRows.
 
+- **What waits on you lists every NEEDS YOU row, from the time each wait began** (2026-12-10). A fresh review
+  of the red line found that the list missed rows. Home put your own PR in NEEDS YOU when its merge was yours,
+  its CI failed, its reviewers asked for changes or nobody was asked to review it, and the list had no item for
+  it. So the line could say that nothing waited while NEEDS YOU listed a row. The list now takes home's rows
+  themselves (`tui.HomeNeeds` of `factory.ScreenData`): a task's row goes with the factory daemon's items, and
+  your own PR's row goes with the review daemon's. We did not copy the factory's wait rules into the board's
+  `reviewWait`, because two copies of the rules drift apart. Two invariant tests hold the sources together
+  instead: every row that home's builders put in NEEDS YOU has an item, and every board row that the painter
+  marks as needing you has one. To make the second one true, the board's part now follows the painter: an
+  attention or a stalemate counts only where its pill shows, and a draft is no longer left out.
+
+  The start of a wait was wrong. The board took magnum's last write of the PR's row, which every poll moves,
+  so a colleague's comment made a three-day attention read `2m`. An attention now waits since magnum raised
+  it: its newest `pr.needs_attention` or `fix.factory_attention` event at level warn (the factory's lift is
+  the same kind at level info). The events table already held these, so this needs no migration
+  (`store.AttentionRaisedAt`, and a subquery of the board's query for a PR in needs_attention). A stalemate
+  waits since magnum first flagged its threads: `engine.Stalemate.Since`, which later rounds keep. A row
+  without either time falls back to its last write.
+
+  An attention that a fix waiting in line will take is not yours yet. The board's row now carries `FixHeld`
+  (magnum's held fix, `engine.KVPRFixHeld`, and the factory's first cycle in line, `FixLoop.Starts`), and
+  the list leaves such a PR out, as the factory screen's home does.
+
+  The smaller points. The factory daemon's list can name a PR more than once (its fix lane and its staging
+  QA), so the list now gives one item per PR whose wait lists each wait with its lane (`waits` in JSON). The
+  staging QA of your own PR has its own lane word, `qa`, in place of `fix`. A topic loses only a leading
+  tracker key (`[ABC-123]`, `ABC-123:`) and the issue key that the title names: `UTF-8 export`, `CVE-2024-1234
+  fix` and `(Re)write…` keep their words. The cut counts runes, so a title that is not ASCII is cut where it
+  should be. Each screen reads the part that its frame does not read at most every 5 seconds, with one reader
+  for its life: the factory screen keeps one board source on one read-only opening of magnum's registry, and
+  the board keeps one reader of home. This replaces the "not done" note of the entry above. The board and
+  `magnum needs` read home without migrating the factory's registry: a registry of another schema gives no
+  rows, and only the factory's own commands migrate it.
+
+  Tests: TestEveryHomeRowInNeedsYouHasAnItem, TestEveryRowTheBoardMarksAsNeedingYouHasAnItem,
+  TestEveryListHasWhatHomePutsInNeedsYou, TestAnAttentionWaitsSinceItWasRaised,
+  TestAStalemateKeepsTheTimeItWasRaised, TestPRStatesReadWhenTheAttentionAndTheStalemateBegan,
+  TestAnOwnPRsAttentionAndStalemateWaitSinceTheyWentUp, TestTheBoardsRowsSayWhenTheAttentionAndTheStalemateBegan,
+  TestAnAttentionAFixInLineTakesIsNotListed, TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds,
+  TestHomesRowsForTheListNeverMigrateTheFactorysRegistry, TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestMergeListsEachPROnceOldestFirst and
+  TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

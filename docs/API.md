@@ -67,7 +67,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [learn](#learn) | Package learn is the deterministic half of the retro (DECISIONS "Learning loop: daily retro"): after a pull request magnum reviewed closes, Build turns what other reviewers said about it into candidates for a classifier, after dropping what cannot be a miss (the author's and magnum's own comments, short approvals, comments on code magnum never saw, findings magnum already posted or dropped as a duplicate of the comment), and ParseOutput reads the classifier's answer back, refusing anything off schema and any lesson that retells the pull request instead of teaching (ScrubLesson). |
 | [linear](#linear) | Package linear reads the Linear issue a key names, as internal/jira reads a Jira ticket: the factory's start of a key of a Linear tracker and a review round's ticket.md (DECISIONS "Magnum reads Linear issues"). |
 | [mysqlx](#mysqlx) | Package mysqlx inventories and drops the per-worktree MySQL databases that Talkable's bin/worktree-setup creates (talkable_<env>[_<role>]__<slug>) on the local DBngin server. |
-| [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
+| [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
@@ -15422,8 +15422,11 @@ func CheckStale(ctx context.Context, st *store.Store, nr notes.Repo, p store.Not
 
 type Stalemate struct {
 	Threads []StalemateThread `json:"threads"`
+	Since   time.Time         `json:"since,omitzero"`
 }
     Stalemate is the threads where magnum stopped arguing (KVPRStalemate).
+    Since is when the flag went up: the round that raised it, which later rounds
+    that flag more threads keep (zero in a flag written before it was recorded).
 
 func ParseStalemate(s string) (Stalemate, bool)
     ParseStalemate reads a KVPRStalemate value; ok is false for "" or a value it
@@ -19631,6 +19634,7 @@ type PRState struct {
 	Fixing, Stalemate, FixOff             bool
 	FixHeld                               string
 	Attention, AttentionMsg               string
+	AttentionSince, StalemateSince        time.Time
 	FixReport                             string
 	FixNeeds                              []string
 	// Calls are the decision calls the fixer left you (FixerCall,
@@ -19733,24 +19737,27 @@ type PRState struct {
 	// Has unexported fields.
 }
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
-    Found says the registry has the PR; DaemonUp that magnum's daemon runs (its
-    pidfile names a live process); Watched that a [[watch]] of the config covers
-    the repository, so a PR not found yet will be; OpenWatch that the watch
-    runs autofix = "open", so a PR without a verdict has one still to come.
-    GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin,
-    SkipReason (why magnum does not review the PR, in its own words: the watch
-    rule that skips it, or the Codex flag that holds it), Muted (you muted the
-    PR, or ignored it), Forced (a round you asked for, `magnum review` or a
-    fix loop's re-review, is queued or runs on it: a mute does not stop it,
-    so magnum's wait reads a mute only without it, Muted && !Forced,
-    and so does the screen: mutedOff) and UpdatedAt are magnum's row (prs);
-    Approved that GitHub's review gate says APPROVED. Open is the autofix =
-    "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
-    tells the PR's state (OpenVerdict.Stale: magnum's last tick long ago or its
-    daemon down, another head, a row changed since). Fix is the fix loop that
-    runs (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing
-    in a thread; Attention is why magnum parked the PR in needs_attention (its
-    kind) and AttentionMsg its summary in magnum's words, never the PR's text.
+    Found says the registry has the PR; DaemonUp that magnum's daemon runs
+    (its pidfile names a live process); Watched that a [[watch]] of the config
+    covers the repository, so a PR not found yet will be; OpenWatch that the
+    watch runs autofix = "open", so a PR without a verdict has one still
+    to come. GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State,
+    AuthorLogin, SkipReason (why magnum does not review the PR, in its own
+    words: the watch rule that skips it, or the Codex flag that holds it),
+    Muted (you muted the PR, or ignored it), Forced (a round you asked for,
+    `magnum review` or a fix loop's re-review, is queued or runs on it:
+    a mute does not stop it, so magnum's wait reads a mute only without it,
+    Muted && !Forced, and so does the screen: mutedOff) and UpdatedAt are
+    magnum's row (prs); Approved that GitHub's review gate says APPROVED. Open
+    is the autofix = "open" verdict (engine.KVPROpen) when HasOpen, and Stale
+    says it no longer tells the PR's state (OpenVerdict.Stale: magnum's last
+    tick long ago or its daemon down, another head, a row changed since). Fix is
+    the fix loop that runs (engine.KVPRFix) when Fixing; Stalemate says magnum
+    stopped arguing in a thread, since StalemateSince (engine.Stalemate.Since;
+    zero in a flag written before it was kept); Attention is why magnum
+    parked the PR in needs_attention (its kind) and AttentionMsg its summary
+    in magnum's words, never the PR's text, raised at AttentionSince (its
+    raise's event, store.AttentionRaisedAt; zero when no event records it).
     FixReport is the fixer's report a fix job's attention names (readable under
     magnum's reviews directory, where the factory's fixer writes its report too;
     "" for any other attention), or the held-merge.diff of a merge of the parent
@@ -34978,14 +34985,15 @@ func (g Guard) Check(name string) error
 ```text
 package needyou // import "github.com/zhuravel/magnum/internal/needyou"
 
-Package needyou is the one list of what waits on you, from both daemons: the
-factory daemon's (its needs.json, which its toast's "N need you" counts) and the
-review daemon's (the PRs its registry says wait on you: an attention, magnum's
-approval that needs yours, your own PR's verdict or its staging deploy before
-the merge, a thread magnum stopped arguing in). Merge joins the two, a PR once,
-the oldest wait first; the waits line at the top of the PR board and of the
-factory screen, the factory screen's count, `magnum needs` and `magnum factory
-status --json`'s needs_you all read the same List, so their counts agree.
+Package needyou is the one list of what waits on you, from both daemons:
+the factory daemon's (its needs.json, which its toast's "N need you" counts,
+and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the
+PRs its registry says wait on you: an attention, magnum's approval that needs
+yours, your own PR's verdict or its staging deploy before the merge, a thread
+magnum stopped arguing in). Merge joins the two, one item per PR, the oldest
+wait first; the waits line at the top of the PR board and of the factory screen,
+the factory screen's count, `magnum needs` and `magnum factory status --json`'s
+needs_you all read the same List, so their counts agree.
 
 It imports the standard library only, so the screens, both daemons and the CLI
 can all import it.
@@ -35020,12 +35028,14 @@ func Sort(items []Item)
     Sort orders items oldest wait first, one of no known start last, ties by
     key, as the factory's needs.json is.
 
-func Topic(title string) string
+func Topic(title string, keys ...string) string
     Topic is what a PR's title or a ticket's summary is about, short enough to
-    sit beside a key on one line: the title on one line, its leading tags and
-    tracker keys removed ("[PR-28013] Add Tailwind tokens" is "Add Tailwind
-    tokens"), cut on a word boundary to TopicRunes runes with an ellipsis;
-    "" for a title that says nothing more.
+    sit beside a key on one line: the title on one line, the tracker keys it
+    starts with removed (leadKeyRe: "[PR-28013] Add Tailwind tokens" is "Add
+    Tailwind tokens"), and so are keys, the item's own (a task's Jira key,
+    the issue key a tracker finds in the title), in any case, bracketed, before
+    a colon, a dash or a space; cut on a word boundary to TopicRunes runes with
+    an ellipsis; "" for a title that says nothing more.
 
 
 TYPES
@@ -35043,6 +35053,7 @@ type Item struct {
 	Since  time.Time `json:"since,omitzero"`
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
+	Waits  []string  `json:"waits,omitempty"`
 }
     Item is one thing that waits on you: its stable key (a task's id, "13";
     a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of
@@ -35054,24 +35065,34 @@ type Item struct {
     the report of the fixer whose loop holds a PR for you (Report, none for
     any other), its repository, its task's id and PR number when it has them,
     since when it waits (zero when unknown), the daemon it comes from (Daemon:
-    set by Merge; the factory's needs.json leaves it out), and what it is about
+    set by Merge; the factory's needs.json leaves it out), what it is about
     (Topic: its PR's title or its task's ticket summary as Topic shortens it,
-    "" when neither is known), which every surface shows beside its key, since a
-    key alone does not say which of many tasks it is.
+    "" when neither is known), which every surface shows beside its key,
+    since a key alone does not say which of many tasks it is, and, for an item
+    Merge made of several waits of one PR, each of them with its lane (Waits:
+    "your call (fix)"), which its Wait joins.
 
 func Merge(factory, review []Item) []Item
     Merge is the factory's items and the review daemon's as one list,
-    each marked with its daemon: every factory item as its daemon listed it
-    (its list is already one item per wait), and each review item of a PR no
-    factory item is of (the factory's words of the PR carry the fixer's report),
-    the factory's item then waiting since the older of the two; the oldest wait
-    first, one of no known start last, ties by key.
+    one item per PR (the repository's case aside; an item of no PR is its own),
+    each marked with its daemon. The factory's side (its daemon's list and the
+    factory screen's task rows) keeps one item per key, its first, and joins the
+    items of one PR under different keys (a task's wait, its fix lane's call,
+    its staging QA of an env) into one: the task's when one is among them (its
+    key, name and topic), each wait in Waits with its lane, the words of each,
+    the fixer's report. The review side (its registry's waits, the factory
+    screen's rows of your own PRs) adds a PR the factory side does not name,
+    its first item; a PR both name keeps the factory's words. A PR named more
+    than once waits since the oldest of its starts. The oldest wait comes first,
+    one of no known start last, ties by key.
 
 func (it Item) Lane() string
-    Lane names where the item's wait comes from, for a line that names it
-    beside its own words: "fix" for a PR the factory's fix lane holds for you,
-    "review" for one the review daemon's registry says waits on you; "" for a
-    task or a blocker, whose line names it already.
+    Lane names where the item's wait comes from, for a line that names it beside
+    its own words: "qa" for the factory's staging QA of your own PR (its key
+    names the env: "example/shop#7 QA on void"), "fix" for a PR the factory's
+    fix lane holds for you, "review" for one the review daemon's registry says
+    waits on you; "" for a task or a blocker, whose line names it already,
+    and for an item of several waits (Waits), each of which names its own.
 
 func (it Item) PRKey() string
     PRKey is the PR the item is of, as "owner/name#N" with the repository in
@@ -42629,6 +42650,15 @@ const (
     Who withdrew an automatic approval (auto_approvals.ended_by).
 
 const (
+	EventPRNeedsAttention = "pr.needs_attention"
+	EventFactoryAttention = "fix.factory_attention"
+)
+    The events that raise a PR's needs_attention, at level "warn": magnum's
+    own (the round's or the fix loop's end, engine needsAttentionKeyed) and
+    the factory's raise or replacement of its own (engine fix_factory.go).
+    The factory's lift is the same kind at level "info".
+
+const (
 	DeclineFixed     = "fixed"     // changed the code as the finding asked
 	DeclineDeclined  = "declined"  // will not change it
 	DeclineDeferred  = "deferred"  // agreed, for later (a ticket, a follow-up PR)
@@ -43529,7 +43559,7 @@ type BoardRow struct {
 	GHState            string         `json:"gh_state"`
 	UpdatedAt          time.Time      `json:"updated_at"`  // GitHub's updatedAt (prs.gh_updated_at)
 	ActivityAt         time.Time      `json:"activity_at"` // the last activity (PR.Activity): prs.activity_at, else UpdatedAt
-	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at): when a needs_attention began
+	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at), which any write moves
 	HeadSHA            string         `json:"head_sha"`
 	ReviewedSHA        string         `json:"reviewed_sha"`
 	LastReviewEvent    string         `json:"last_review_event"`
@@ -43544,6 +43574,10 @@ type BoardRow struct {
 	NextEligibleAt     time.Time      `json:"next_eligible_at"`
 	LastError          string         `json:"last_error"`
 	RoundsToday        int            `json:"rounds_today"` // 0 when the stored count is from an earlier day
+	// AttentionSince is when the PR's needs_attention went up: its newest
+	// event that raised one (attentionRaisedSQL), zero in another state or
+	// when no event records it.
+	AttentionSince time.Time `json:"attention_since"`
 	// CIState is the head's check rollup as last seen (prs.ci_state; "" =
 	// none or not seen yet) and CI the last Details' checks (nil until
 	// fetched). CI.SHA differs from HeadSHA until the Details of a new head
@@ -45180,6 +45214,11 @@ func (s *Store) AssignSlot(ctx context.Context, prID, slotID int64, dbNames ...s
 
 func (s *Store) AssignmentsByPR(ctx context.Context, prID int64) ([]Assignment, error)
     AssignmentsByPR returns the PR's assignment history, oldest first.
+
+func (s *Store) AttentionRaisedAt(ctx context.Context, prID int64) (time.Time, error)
+    AttentionRaisedAt is when the attention of the PR prID went up,
+    as BoardRow.AttentionSince: zero when the PR is in another state or no event
+    records the raise.
 
 func (s *Store) AutoApprovalByID(ctx context.Context, id int64) (AutoApproval, error)
     AutoApprovalByID reads one approval.
@@ -48442,6 +48481,19 @@ func DeltaCheckPhrase(lines int) string
     DeltaCheckPhrase names a delta check of lines changed code lines: "delta
     check (4 lines)".
 
+func HomeNeeds(rows []FactoryRow) []needyou.Item
+    HomeNeeds is what the factory screen's home puts in NEEDS YOU, as what waits
+    on you (DECISIONS "A red line at the top of both screens says what waits on
+    you"): every row of rows in GroupNeedsYou, a task's by its id (KindTask,
+    its PR's repository and number with it when it has one), your own PR's by
+    its PR's key ("owner/name#4602", KindPR), each with its first wait in short
+    words (what is yours of a wait that names magnum's side first: "approved,
+    merge is yours" of "nothing open at a1b2c3d · approved, merge is yours")
+    and in whole ("<key>: you: <what>"), since the row's wait began as its
+    WAITED cell counts it (FactoryRow.Waited), about its title without its key
+    (needyou.Topic). The list takes every row the screen's builders put there,
+    so the line never says nothing waits while NEEDS YOU lists something.
+
 func HumanAgo(d time.Duration) string
     HumanAgo renders how long ago something happened: "12s ago". Zero or a
     negative duration means it never happened and renders as "never".
@@ -48489,14 +48541,18 @@ func RenderPRBoard(rows []PRBoardRow, width int, opts PRBoardOptions) string
 
 func ReviewNeeds(rows []PRBoardRow) []needyou.Item
     ReviewNeeds is what the review daemon's registry says waits on you,
-    of the board's rows (all of them: the source's, before any scope), one item
-    per open PR, the first of: an attention no fixer works on (since magnum
-    changed its row), a thread magnum stopped arguing in that no fixer works on
-    (likewise), your own PR's fresh verdict that needs you (since the verdict
-    began), its staging deploy before the merge (DeployNeedsYou: likewise), and
-    magnum's approval that needs yours on GitHub (the state cell's "needs you",
-    needsMeShown: since magnum's review), each about its title (needyou.Topic);
-    a start the row does not know is its last activity.
+    of the board's rows (all of them: the source's, before any scope),
+    one item per open PR for what the board marks on it as needing you
+    (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem holds them together),
+    the first of: an attention no fixer works on or has in line (since magnum
+    raised it), a stalemate the board shows (arguedShown) that no fixer works
+    on or has in line (since magnum flagged it), your own PR's fresh verdict
+    that needs you (since the verdict began), its staging deploy before the
+    merge (DeployNeedsYou: likewise), and magnum's approval that needs yours
+    (the state cell's "needs you", needsMeShown: since magnum's review),
+    each about its title without its tracker key (needyou.Topic, the board's
+    issue key named); a start the row does not know is its last write's or its
+    last activity.
 
 func RunDashboard(ctx context.Context, src DashboardSource, act DashboardActions, opts DashboardOptions) error
     RunDashboard shows the live status dashboard until the user quits or
@@ -50048,11 +50104,16 @@ type PRBoardRow struct {
 	// only.
 	GitHubUpdatedAt time.Time
 	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's):
-	// an attention or a stalemate waits on you since then (ReviewNeeds), as
-	// the factory screen's row of your own PR says it.
-	ChangedAt  time.Time
-	HeadSHA    string
-	LastReview *ReviewInfo // the latest review magnum knows of; nil when none
+	// what waits on you of an attention or a stalemate whose own start is
+	// unknown waits since then (ReviewNeeds).
+	ChangedAt time.Time
+	// AttentionSince is when magnum raised the PR's attention it is in
+	// (store.BoardRow's), StalemateSince when magnum first flagged the
+	// threads where it stopped arguing (engine.Stalemate.Since): what waits
+	// on you of them waits since then; zero when unknown.
+	AttentionSince, StalemateSince time.Time
+	HeadSHA                        string
+	LastReview                     *ReviewInfo // the latest review magnum knows of; nil when none
 	// Replies counts the replies on magnum's review its judge has not
 	// re-decided yet: LAST REVIEW shows "↩N" and r re-decides them now (the
 	// judge alone) while the head is the reviewed one.
@@ -50188,6 +50249,12 @@ type PRBoardRow struct {
 	// loop of a PR it fixes; the screen does not know which.
 	Fixing  string
 	FixLoop bool
+	// FixHeld is when the fix that waits in line for the PR starts: magnum's
+	// held fix (engine.HeldFixStarts: "after the restart") or the factory's
+	// first cycle of its loop in line (factoryread.FixLoop.Starts); "" when
+	// none waits. Its fixer takes the PR's attention or stalemate then, so
+	// they wait on it and not on you (ReviewNeeds).
+	FixHeld string
 	// Fixer is the login the PR's fixer pushes and replies as (its watch's
 	// fix role's identity, or the factory's fixer's for a PR the factory
 	// fixes: a fixer App's bot, or yours), which f's question names; ""
