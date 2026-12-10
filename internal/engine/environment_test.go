@@ -26,7 +26,8 @@ func failure(cmd, err string) map[string]any { return map[string]any{"cmd": cmd,
 // The review machine's failures group by repository and command, a test
 // file's path aside (`bundle exec rspec spec/a_spec.rb` is `bundle exec
 // rspec`): a round counts once per group however often it lists the
-// command, the group keeps its newest error, and the groups come most
+// command, the group keeps its newest error and counts the rounds that said
+// another, and the groups come most
 // rounds first, then newest. A bare string is a failure without a command;
 // other kinds and events without a PR subject are left out.
 func TestMachineGroupsCountRoundsByRepositoryAndCommand(t *testing.T) {
@@ -46,7 +47,7 @@ func TestMachineGroupsCountRoundsByRepositoryAndCommand(t *testing.T) {
 	}
 	got := MachineGroups(evs)
 	want := []MachineGroup{
-		{Repo: "talkable/talkable", Cmd: "bundle exec rspec", Error: "no test database for the worktree", Rounds: 2, First: t0, Last: t0.Add(2 * time.Hour)},
+		{Repo: "talkable/talkable", Cmd: "bundle exec rspec", Error: "no test database for the worktree", Rounds: 2, Others: 1, First: t0, Last: t0.Add(2 * time.Hour)},
 		{Repo: "example/app", Cmd: "RAILS_ENV=test bin/rails db:seed", Error: "seed failed", Rounds: 1, First: t0.Add(3 * time.Hour), Last: t0.Add(3 * time.Hour)},
 		{Repo: "talkable/talkable", Error: "Deadlock found when trying to get lock", Rounds: 1, First: t0.Add(time.Hour), Last: t0.Add(time.Hour)},
 	}
@@ -57,6 +58,28 @@ func TestMachineGroupsCountRoundsByRepositoryAndCommand(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("group %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// A group shows its newest error alone, so it also counts the rounds whose
+// error differs from that one, digits aside (another review's id is the same
+// error): on 2026-12-10 "3 rounds of talkable: `magnum post-review`: read
+// review … back (HTTP 404)" read as three 404s, while two of the three were
+// a failed POST.
+func TestMachineGroupsCountTheRoundsWithAnotherError(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	evs := []store.Event{
+		machineEvent(1, t0, "talkable/talkable#12371", failure("magnum post-review", "post the review: unexpected end of JSON input")),
+		machineEvent(2, t0.Add(5*time.Minute), "talkable/talkable#12363", failure("magnum post-review", "The review POST exited 1")),
+		machineEvent(3, t0.Add(10*time.Minute), "talkable/talkable#12363", failure("magnum post-review", "read review 6284751689 back: HTTP 404")),
+		machineEvent(4, t0.Add(15*time.Minute), "talkable/talkable#12364", failure("magnum post-review", "read review 6284751702 back: HTTP 404")),
+	}
+	got := MachineGroups(evs)
+	if len(got) != 1 || got[0].Rounds != 4 || got[0].Others != 2 || got[0].Error != "read review 6284751702 back: HTTP 404" {
+		t.Fatalf("groups = %+v, want 4 rounds, 2 of them with another error", got)
+	}
+	if !strings.Contains(machineToast("k", got[0], t0.Add(time.Hour)).Body, "(2 with another error)") {
+		t.Errorf("toast = %q", machineToast("k", got[0], t0.Add(time.Hour)).Body)
 	}
 }
 

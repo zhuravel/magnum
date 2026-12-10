@@ -8752,6 +8752,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
   launch line (the pane's shell startup files run after the pane's env, so only an `env -u` prefix on all three
   pane backends would hold, and it would break a deliberate API-key or gateway setup without a config key).
 
+- **The idle park quits hard an agent stuck on a dialog after magnum's own command** (2026-12-10). After a
+  round ended, the early park typed claude-simplify's `/exit` while 6 background tasks it had started still ran.
+  The agent did not quit, a later look found its composer not bare, and 4 minutes later it waited on a dialog
+  (herdr-core: blocked). Nothing ended it for more than 6 hours:
+  - the `/exit`'s delivery record stayed open. A command is proven only by a look at an agent at rest, never by
+    a transcript, and the record belongs to no run, so only the session's end abandons it. `magnum status`
+    said "a command typed at 14:52 is not proven yet; its next prompt waits";
+  - the idle park takes nothing of a PR while an agent works or is blocked (planPark, and Park refuses a
+    blocked agent too), so the PR's other two agents and its slot stayed held;
+  - the "needs you" toast of the blocked agent came back every 30 minutes.
+  Now an agent blocked for an hour (`stuckBlockAfter`) since a command of magnum's own that nothing proved (the
+  session's open record is a command written before the block began) is quit hard and alone
+  (`Agents.QuitHard`: ctrl+c, the exit keys, then the pane closed), under every other condition of the idle
+  park (no round, fix or whiteboard job, no person within human_cooldown, no pinned or held slot), with one
+  `pr.park_stuck` warning. The PR's other agents park at a later tick as usual; a failed quit backs off as a
+  failed park does. parkIdle no longer skips a PR by the tick's `busyPR`: that is the same read of the live
+  sessions that planPark refuses an agent at work or blocked on, so only the exception passes. A person who
+  typed in the PR's panes after the command (`human_active_at` later than the record) refuses it too: their
+  own turn can raise the dialog, and a hard quit's ctrl+c would deny it (review of 2026-12-10).
+  - Why it is safe: such a dialog follows magnum's own key, no run waits for its answer, and the toast asked
+    the operator for an hour. A dialog with no such command before it (a turn's permission prompt with
+    `on_permission_prompt = "wait"`, the agent's own question, a command typed after the dialog came up, a
+    person's input after the command) stays the operator's.
+  - Open: the hour counts from the first dialog of a chain the observe passes saw as one (agent_status_at moves
+    only on a status change), any command counts (not only the exit keys), and no key turns it off.
+  - Rejected: settling the command's record after a bound (a text typed next could follow an `/exit` still in
+    the composer, the very case the record guards); making Park take blocked agents in general.
+  - Tests: TestIdleParkQuitsHardAnAgentBlockedAfterItsOwnCommand and
+    TestIdleParkLeavesAnAgentBlockedWithoutItsOwnCommand (engine), each failing without its guard.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
@@ -25828,6 +25858,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   operator's call: the loop reports it and never edits the operator's files. Rejected: turning the operator's plugins
   off in every launch (a decision for each operator; `[kinds.claude] args` can pass `--settings` already) and a
   `magnum stats` column (the loop is where such a drift is judged).
+
+- **post-review waits out GitHub's late answers before it gives up** (2026-12-10). In one hour three judges'
+  `magnum post-review` ended in `error`, and `magnum status` showed them as one machine line ("3 rounds of
+  talkable"). Two were a review POST that gh ended with "unexpected end of JSON input" (an error answer with an
+  empty body), with no review carrying the marker. Each round ended in error, and the daemon ran the whole round
+  again (reviewers and judge, about 10 minutes of agents each). The third was the read-back: the POST worked, and
+  the GET of that review answered 404, while the daemon's footer read the same review 2 seconds later. Now:
+  - the read-back reads a review (and its comments) that answers 404 again after 2, 4 and 8 seconds before it
+    reports `error`;
+  - after an unclear POST failure with no marker found at once, it looks for the marker again after 3 and 10
+    seconds before it reports `error`. It never posts again. A review GitHub lists later than that would be a
+    second review with every inline comment twice, and GitHub cannot delete a submitted review; the pipeline's
+    own look for the marker after the judge's turn adopts it instead. A refusal (4xx) is still never retried;
+  - a read GitHub did not answer (a 5xx, or no HTTP status at all: a TLS handshake timeout reading the PR, no
+    connection listing its reviews, as two rounds of 2026-11-24 and -25 ended) is read again after 2, 4 and 8
+    seconds: the PR, its files or comparison, the reviews list of the marker check, the read-back. A 4xx read
+    is not.
+  Rejected: retrying in the judge's skill (each judge would spend a turn on it, and some ended the round instead);
+  a retry on every error (a refusal is GitHub's answer, not a lost one); a second POST after the looks (review of
+  2026-12-10: a duplicate cannot be undone). A safe second try needs a pending review created first and then
+  submitted (GitHub keeps one pending review per user and PR), which needs a live probe first.
+
+- **A machine line counts the rounds that said another error** (2026-12-10). `magnum status` groups the judges'
+  machine failures by repository and command and names the newest error alone. "3 rounds of talkable:
+  `magnum post-review`: read review … back (HTTP 404)" read as three 404s, while two of the three were a failed POST.
+  `MachineGroup.Others` now counts the rounds whose error is not the one shown, numbers aside (another review's id is
+  the same error), and the line and the toast say "(2 with another error)" (`others` in the JSON). Rejected: listing
+  every error (the line is one line; the registry's events have them all).
 
 ## The factory (2026-11-03)
 

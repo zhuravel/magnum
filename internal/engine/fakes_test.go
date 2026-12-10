@@ -1745,6 +1745,20 @@ func (f *fakeAgents) Quit(ctx context.Context, s store.Session) error {
 	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
 }
 
+// QuitHard records quithard:<pr>:<role> and closes the session, as
+// agents.Manager.QuitHard does to an agent that will not quit; quitHardErr
+// fails it, the session left live.
+func (f *fakeAgents) QuitHard(ctx context.Context, s store.Session) error {
+	f.record(fmt.Sprintf("quithard:%d:%s", s.PRID, s.Role))
+	f.mu.Lock()
+	hardErr := f.quitHardErr
+	f.mu.Unlock()
+	if hardErr != nil {
+		return hardErr
+	}
+	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionClosed, nil)
+}
+
 // fakeDraftAt is the time in the name of a draft the fake's hard quit
 // saves.
 const fakeDraftAt = "20261209T120000Z"

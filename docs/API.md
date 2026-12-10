@@ -12345,6 +12345,11 @@ func LooksLikeMagnum(comm, args string, sub ...string) bool
     is magnum and the first arguments that are not flags are sub, as in
     LooksLikeMagnum(comm, args, "factory", "daemon").
 
+func MachineOthers(n int) string
+    MachineOthers is " (N with another error)" for a group whose rounds said
+    others errors than the one it shows (MachineGroup.Others), "" for none:
+    the toast's words and the status line's.
+
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
     without ".md". "" under the same conditions as NotesPath.
@@ -12778,6 +12783,11 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
+	// QuitHard quits one session's agent the way ParkHard quits each of a
+	// PR's (ctrl+c, the exit keys, then the pane closed), alone, whatever
+	// its agent shows: the idle park's quit of an agent stuck on a dialog
+	// after a command of magnum's own (park_stuck.go).
+	QuitHard(ctx context.Context, s store.Session) error
 	// QuitOrForce quits one session as Quit does and, when that fails and
 	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
 	// keys, then the pane closed), holding the session's turn throughout
@@ -14427,6 +14437,9 @@ type MachineGroup struct {
 	Error string
 	// Rounds counts the events (one per round) that list the command.
 	Rounds int
+	// Others counts those of Rounds whose error is not Error, digits aside
+	// (sameMachineError): a group shows its newest error alone.
+	Others int
 	// First and Last are the oldest and the newest of those events.
 	First, Last time.Time
 }
@@ -38301,9 +38314,11 @@ type Deps struct {
 	GitHub GitHub
 	Git    Git
 	Dir    string
+	Sleep  func(ctx context.Context, d time.Duration) error
 }
     Deps are Run's GitHub, as the judge's identity, and git in Dir, the checkout
-    ("." = the current directory).
+    ("." = the current directory). Sleep waits between GitHub's looks (nil:
+    the clock, cut short by ctx).
 
 type FixReplyGitHub interface {
 	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)

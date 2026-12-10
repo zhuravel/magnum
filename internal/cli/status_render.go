@@ -195,9 +195,9 @@ func statusPinState(p statusPin, now time.Time) string {
 }
 
 // statusMachineText is a machine line's value: "6 rounds of talkable:
-// `bundle exec rspec`: no test database for the worktree, last 09:24" (the
-// repository without its owner; the command and the error are the judge's
-// text, cleaned and cut).
+// `bundle exec rspec`: no test database for the worktree (2 with another
+// error), last 09:24" (the repository without its owner; the command and
+// the newest error are the judge's text, cleaned and cut).
 func statusMachineText(m statusMachine, now time.Time) string {
 	name := m.Repo
 	if i := strings.LastIndex(name, "/"); i >= 0 {
@@ -210,7 +210,7 @@ func statusMachineText(m statusMachine, now time.Time) string {
 	if msg := strings.TrimSpace(statusSafe(m.Error, 160)); msg != "" {
 		s += ": " + msg
 	}
-	return s + ", last " + inspClock(now, m.Last)
+	return s + engine.MachineOthers(m.Others) + ", last " + inspClock(now, m.Last)
 }
 
 // statusPromptsText is the prompts line's value while a running daemon's

@@ -160,6 +160,11 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
+	// QuitHard quits one session's agent the way ParkHard quits each of a
+	// PR's (ctrl+c, the exit keys, then the pane closed), alone, whatever
+	// its agent shows: the idle park's quit of an agent stuck on a dialog
+	// after a command of magnum's own (park_stuck.go).
+	QuitHard(ctx context.Context, s store.Session) error
 	// QuitOrForce quits one session as Quit does and, when that fails and
 	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
 	// keys, then the pane closed), holding the session's turn throughout

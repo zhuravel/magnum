@@ -475,7 +475,7 @@ func statusGatherMachine(ctx context.Context, d statusDeps, r *statusReport) {
 		return
 	}
 	for _, g := range engine.MachineGroups(evs) {
-		r.Machine = append(r.Machine, statusMachine{Repo: g.Repo, Cmd: g.Cmd, Error: g.Error, Rounds: g.Rounds, Last: g.Last})
+		r.Machine = append(r.Machine, statusMachine{Repo: g.Repo, Cmd: g.Cmd, Error: g.Error, Rounds: g.Rounds, Others: g.Others, Last: g.Last})
 	}
 }
 
