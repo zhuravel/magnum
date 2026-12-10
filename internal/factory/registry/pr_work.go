@@ -290,8 +290,9 @@ func (u *PRWorkUpdate) setJSON(col string, v any) {
 }
 
 // UpdatePRWork changes PR work row id: its phase moves to `to` (with
-// phase_at; "" keeps the phase) only when it is one of from (nil: any), and
-// set's changes apply in the same UPDATE. A row whose phase is not one of
+// phase_at, and a span when it is another phase: pr_work_spans.go; "" keeps
+// the phase) only when it is one of from (nil: any), and set's changes
+// apply in the same UPDATE. A row whose phase is not one of
 // from is ErrConflict, a missing one ErrNotFound. Any phase but idle needs
 // a cycle of 1 or more (the table's check).
 func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to string, set func(*PRWorkUpdate)) error {
@@ -328,11 +329,20 @@ func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to
 		}
 	}
 	return r.tx(ctx, func(tx *sql.Tx) error {
+		var was string // the phase before: a move into another is a span (pr_work_spans.go)
+		if to != "" {
+			if err := tx.QueryRowContext(ctx, "SELECT phase FROM pr_work WHERE id = ?", id).Scan(&was); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("update pr work %d: %w", id, err)
+			}
+		}
 		res, err := tx.ExecContext(ctx, q, args...)
 		if err != nil {
 			return fmt.Errorf("update pr work %d: %w", id, mapErr(err))
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
+			if to != "" && to != was {
+				return insertPhaseSpan(ctx, tx, id, to, now)
+			}
 			return nil
 		}
 		var phase string

@@ -45232,6 +45232,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and
     `TestPluginTalksAboutTheTaskThatWaitsOnMe` in internal/cli. No new export, configuration key or dependency.
 
+- **A PR's fix work keeps its spans** (2026-12-10). The forensics of an own PR's loop that day had to infer from
+  timestamps and code which rule held it, and for how long: `pr_work` keeps only the phase it is in (`phase_at` is
+  overwritten) and the look only its last verdict (`open.json`).
+  - The rule. Migration 0013 adds `pr_work_spans`, one row per span from the moment it began. Kind `phase`: each move
+    of the work's phase, written by `UpdatePRWork` in its own transaction when the phase it enters is another (an
+    update that keeps the phase, or a compare-and-set the row refuses, writes none), with who the work then waits on
+    (a closed word per phase: factory, fixer, local review, magnum, you; none for idle) and the head. Kind `look`: the
+    look's verdict, written by `lookWrite` through `NotePRWorkLook` when its verdict or its why differs from the
+    work's last look span (the same words again write nothing), with who from the verdict (fixer, you, github; a
+    verdict that waits names what in its why), its why and head. A span lasts until the next of its kind of the same
+    work. When the look stops covering a PR (GitHub merged or closed it, or its watch's autofix is no longer open),
+    `dropOpen` ends its last span with an `off` span that says why, once, so a look that begins again starts a span
+    of its own. A verdict a build before the spans wrote, which the look says again unchanged, gets its span at the
+    daemon's first look of the work (`lookNoted`), so a hold that goes on across the upgrade shows. `registry.PRWorkSpans` is that one query (`LEAD(at) OVER (PARTITION BY kind ORDER BY id)`), which
+    `magnum factory spans <owner/name#N>` prints (read only, `--json` too), and the README gives it for `sqlite3`.
+  - Why two kinds in one table: the phase says what the factory does with the PR, the look why it starts nothing;
+    a hold's cause is the look's why (rule 2 names the attention), so one read by the work's id answers both.
+  - Not done: a why for the phase spans (their callers pass none; a loop's end words stay in its record and events),
+    pruning (a verdict span is written only when its words change, a few a day per PR), the spans on a screen.
+  - Tests, failing first: `TestEachPhaseChangeOfAPRsFixWorkIsASpan` and `TestALookVerdictIsASpanWhenItsWordsChange`
+    (internal/factory/registry), `TestTheLooksVerdictsAreSpansOfThePRsWork` (internal/factory),
+    `TestALookThatStopsEndsItsLastSpan`, `TestAVerdictFromBeforeTheSpansGetsItsSpanAtTheFirstLook`,
+    `TestFactorySpansSaysWhatHeldAPRAndForHowLong` (internal/cli). One migration (0013:
+    `bin/magnum factory install --drain` on the new build applies it), no new configuration key, no new dependency;
+    new exports `registry.PRWorkSpan`, `SpanPhase`, `SpanLook`, `NotePRWorkLook`, `PRWorkSpans`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

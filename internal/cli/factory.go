@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	factoryUsage          = "factory [--repo owner/name|name] | factory <daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack>"
+	factoryUsage          = "factory [--repo owner/name|name] | factory <daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack|spans>"
 	factoryInstallUsage   = "install [--now | --drain [--timeout D]] [--dry-run]"
 	factoryUninstallUsage = "uninstall [--dry-run]"
 	factoryStatusUsage    = "status [--json]"
@@ -49,13 +49,13 @@ func newFactoryCmd(c *Context) *cobra.Command {
 				if inspScreen(c) {
 					return runFactoryScreen(c, screen)
 				}
-				return inspUsage(c, "factory", "which factory command?", "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack>")
+				return inspUsage(c, "factory", "which factory command?", "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack|spans>")
 			}
-			return inspUsage(c, "factory", fmt.Sprintf("unknown factory command %q", pos[0]), "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack>")
+			return inspUsage(c, "factory", fmt.Sprintf("unknown factory command %q", pos[0]), "<daemon|install|uninstall|status|start|answer|override|decide|retry|finish-review|talk|let-go|codex-never|stats|baseline|fix|stack|spans>")
 		})
 	cmd.AddCommand(newFactoryDaemonCmd(c), newFactoryInstallCmd(c), newFactoryUninstallCmd(c), newFactoryStatusCmd(c),
 		newFactoryStartCmd(c), newFactoryAnswerCmd(c), newFactoryOverrideCmd(c), newFactoryDecideCmd(c), newFactoryRetryCmd(c), newFactoryFinishCmd(c), newFactoryTalkCmd(c), newFactoryLetGoCmd(c), newFactoryCodexNeverCmd(c), newFactoryStatsCmd(c),
-		newFactoryBaselineCmd(c), newFactoryFixCmd(c), newFactoryStackCmd(c))
+		newFactoryBaselineCmd(c), newFactoryFixCmd(c), newFactoryStackCmd(c), newFactorySpansCmd(c))
 	addFactoryScreenFlags(c, cmd, &screen)
 	return cmd
 }

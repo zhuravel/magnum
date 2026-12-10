@@ -21356,6 +21356,15 @@ const (
     push (PRWorkBusy).
 
 const (
+	// SpanPhase is a move of the work's phase (UpdatePRWork).
+	SpanPhase = "phase"
+	// SpanLook is a verdict of the look that says something new
+	// (NotePRWorkLook).
+	SpanLook = "look"
+)
+    The kinds of a PR work's span (PRWorkSpan.Kind).
+
+const (
 	QuestionOpen     = "open"
 	QuestionAnswered = "answered"
 	QuestionVoided   = "voided"
@@ -21952,6 +21961,21 @@ func (w PRWork) Leased(now time.Time) bool
     holder and its end is after now. A lease that ran out (a daemon that stopped
     while it worked) holds nothing.
 
+type PRWorkSpan struct {
+	ID, WorkID int64
+	Kind       string
+	State      string
+	Who, Why   string
+	Head       string
+	At, Until  time.Time
+}
+    PRWorkSpan is one span of a PR's fix work (pr_work_spans, migration 0013):
+    of Kind (SpanPhase, SpanLook), the State it began (the phase, or the look's
+    verdict) At, who the work then waits on (Who: "" for no one, factory, fixer,
+    local review, magnum, you or github), why in plain words (Why: the look's;
+    "" for a phase), the Head, and when it ended (Until: the next span of its
+    kind of the same work; zero while it lasts).
+
 type PRWorkUpdate struct {
 	// Has unexported fields.
 }
@@ -22342,6 +22366,11 @@ func (r *Registry) NoteEffect(ctx context.Context, key, result string) error
     for). Noting an effect that is not begun is ErrConflict, and an unknown key
     ErrNotFound; a BeginEffect that runs it again clears the note.
 
+func (r *Registry) NotePRWorkLook(ctx context.Context, id int64, v fixwork.OpenVerdict) error
+    NotePRWorkLook writes the look's verdict v of PR work row id as a span
+    (SpanLook, at v.At) when its verdict or its why differs from the look's last
+    span of the work; the same words again write nothing.
+
 func (r *Registry) OpenCycles(ctx context.Context) ([]Cycle, error)
     OpenCycles returns the review rounds that have not ended, a task's and a PR
     work's alike, in the order they began: the local rounds in flight (a round
@@ -22380,6 +22409,10 @@ func (r *Registry) PRWorkIn(ctx context.Context, phases ...string) ([]PRWork, er
 func (r *Registry) PRWorkOf(ctx context.Context, repo string, number int) (PRWork, error)
     PRWorkOf is the PR work row of PR number of repo (any case); ErrNotFound
     when the factory has none.
+
+func (r *Registry) PRWorkSpans(ctx context.Context, id int64) ([]PRWorkSpan, error)
+    PRWorkSpans returns PR work row id's spans oldest first (none for a row with
+    none, or no row).
 
 func (r *Registry) PastOutcomes(ctx context.Context) ([]PastOutcome, error)
     PastOutcomes are the answerer's settled outcomes, newest first: every answer
@@ -22645,11 +22678,12 @@ func (r *Registry) UnmarkedTaskPRs(ctx context.Context) ([]TaskPR, error)
     flag of their PR marks.
 
 func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to string, set func(*PRWorkUpdate)) error
-    UpdatePRWork changes PR work row id: its phase moves to `to` (with phase_at;
-    "" keeps the phase) only when it is one of from (nil: any), and set's
-    changes apply in the same UPDATE. A row whose phase is not one of from is
-    ErrConflict, a missing one ErrNotFound. Any phase but idle needs a cycle of
-    1 or more (the table's check).
+    UpdatePRWork changes PR work row id: its phase moves to `to` (with phase_at,
+    and a span when it is another phase: pr_work_spans.go; "" keeps the phase)
+    only when it is one of from (nil: any), and set's changes apply in the same
+    UPDATE. A row whose phase is not one of from is ErrConflict, a missing one
+    ErrNotFound. Any phase but idle needs a cycle of 1 or more (the table's
+    check).
 
 func (r *Registry) WorkCycles(ctx context.Context, workID int64) ([]Cycle, error)
     WorkCycles returns a PR work's local rounds in order.
