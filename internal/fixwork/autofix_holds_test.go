@@ -11,7 +11,8 @@ import (
 // row, which the backoff doubles on, go on), another head starts both
 // again, and the run's start (Since) and its last alert stay with it. A run
 // of StartFailsOnYou waits on you at its head, and at no other; a record of
-// a build that kept no run counts its failures in a row as the run.
+// a build that kept no run counts its last failure alone as the run's first
+// (its failures in a row may be of several classes).
 func TestAFailedStartsRunCountsOneClassInARowOnOneHead(t *testing.T) {
 	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	var f *StartFail
@@ -39,9 +40,9 @@ func TestAFailedStartsRunCountsOneClassInARowOnOneHead(t *testing.T) {
 	if f.Fails != 1 || f.Run != 1 || f.Head != "h2" || f.Alerted != 0 {
 		t.Fatalf("a failure on another head: %+v, want everything again from 1", f)
 	}
-	old := &StartFail{Head: "h1", Fails: 2, Cause: "reset", At: t0}
-	if got := old.After("h1", "reset", "", t0.Add(time.Hour)); got.Run != 3 || !got.Since.Equal(t0) {
-		t.Fatalf("after a record with no run: %+v, want its failures in a row as the run", got)
+	old := &StartFail{Head: "h1", Fails: 4, Cause: "reset", At: t0} // its four may be of several classes
+	if got := old.After("h1", "reset", "", t0.Add(time.Hour)); got.Fails != 5 || got.Run != 2 || !got.Since.Equal(t0) {
+		t.Fatalf("after a record with no run: %+v, want its last failure alone as the run's first, since its time", got)
 	}
 	var none *StartFail
 	if none.OnYou("h1") || none.AlertDue(t0) {
@@ -86,5 +87,26 @@ func TestTheWordsOfFailedStartsThatWaitOnYou(t *testing.T) {
 	f.Line = ""
 	if got := f.OnYouWords(now); !strings.Contains(got, "(its checkout could not be claimed); autofix tries again") {
 		t.Fatalf("words without a line %q", got)
+	}
+}
+
+// Your ask to recreate the fix copy's databases holds only for a claim at
+// the head it was asked at, and the look's step drops it once the PR's head
+// is another, as it drops the backoff of that head.
+func TestYourAskToRecreateHoldsAtItsHeadAlone(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	ask := &RecreateAsk{At: t0, Head: "h1"}
+	var none *RecreateAsk
+	if !ask.For("h1") || ask.For("h2") || ask.For("") || none.For("h1") || (&RecreateAsk{At: t0}).For("") {
+		t.Fatal("the ask holds at another head than its own, or with no head")
+	}
+	l := Ledger{Recreate: ask, StartFail: &StartFail{Head: "h1", Run: 3}}
+	l.DropStaleHolds("h1", time.Time{})
+	if l.Recreate == nil {
+		t.Fatal("the look dropped the ask at its own head")
+	}
+	l.DropStaleHolds("h2", time.Time{})
+	if l.Recreate != nil || l.StartFail != nil {
+		t.Fatalf("at a new head the ledger keeps the ask %+v and the backoff %+v", l.Recreate, l.StartFail)
 	}
 }

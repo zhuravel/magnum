@@ -6323,7 +6323,11 @@ stages = [
   retries now (`magnum fix`), (2) `D` recreates the databases of the fix copy and retries (`magnum fix
   --recreate-dbs`, only when the cause is a reset of the copy's databases, and then the pick: the claim recreates
   that copy's own databases through its pool's drop guard and loads the schema on them), (3) `F` stops autofix on
-  it (`magnum fix --off`). A turn that goes out, a new head, your fix and fix off end the wait.
+  it (`magnum fix --off`). A turn that goes out, a new head, your fix, fix off, and the PR leaving the factory's
+  autofix (handed back to Magnum, or its watch's autofix no longer `open`) end the wait. The row stays in NEEDS YOU
+  while autofix tries the loop again. `D` is bound to the head the failures wait on you at: a push since refuses
+  it, and only a claim at that head recreates the databases. Your stop, fix off, a turn that goes out and a new
+  head drop the ask before a claim takes it.
   A start the fix lane refuses as
   nothing to fix needs you until the PR changes; any other refusal waits and is asked again 5 minutes later. The
   factory's pause and `[daemon] quiet_hours` hold the look's starts (the pause also holds one queued before it), and

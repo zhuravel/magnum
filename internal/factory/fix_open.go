@@ -297,7 +297,10 @@ func (e *Engine) lookOpen(ctx context.Context) {
 // and the last one it wrote ("needs your attention", a required check
 // that did not run) would say forever that a PR that waits on nobody waits
 // on you (`magnum factory status` lists every work's verdict). A read of
-// magnum's registry that fails gives the PR no look in this tick.
+// magnum's registry that fails gives the PR no look in this tick. A PR the
+// look leaves (autofix not "open", merged or closed, handed back to magnum)
+// leaves autofix's backoff after failed starts too, with the wait on you it
+// may make and your ask to recreate the copy's databases (lookLeaves).
 func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, bool) {
 	if w.ImportedAt.IsZero() {
 		return openCand{}, false
@@ -305,6 +308,7 @@ func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, boo
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
 		e.dropOpen(w)
+		e.lookLeaves(ctx, w)
 		return openCand{}, false
 	}
 	look, err := e.d.Fixes.FixLook(ctx, PRRef{Repo: w.Repo, Number: w.Number})
@@ -314,13 +318,26 @@ func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, boo
 		return openCand{}, false
 	case look.Found && prClosed(look.PR.GHState): // fix_held_merge.go: merged or closed on GitHub
 		e.dropOpen(w)
+		e.lookLeaves(ctx, w)
 		return openCand{}, false
 	case !look.HasOwner || !look.Owner.Factory() || !w.FlippedAt.Equal(look.Owner.At):
+		e.lookLeaves(ctx, w)
 		return openCand{}, false
 	case !look.Found || look.PR.GHState != store.GHOpen:
 		return openCand{}, false
 	}
 	return openCand{in: e.lookInputOf(w), watch: watch, look: look}, true
+}
+
+// lookLeaves ends PR work w's backoff after failed starts and your ask to
+// recreate its fix copy's databases when the look no longer looks at the
+// PR (lookCand): the backoff is autofix's, so its wait on you would stand
+// stale in needs.json and on the screen (the reviewer's P2-2 on W0.5). A
+// ledger with neither costs no read.
+func (e *Engine) lookLeaves(ctx context.Context, w registry.PRWork) {
+	if w.Ledger.StartFail != nil || w.Ledger.Recreate != nil {
+		e.endStartFail(ctx, w) // fix_start_trouble.go
+	}
 }
 
 // lookInputOf reads what the look reads of PR work w's records (lookInput).

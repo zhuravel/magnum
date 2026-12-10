@@ -443,6 +443,10 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 		return waitsWait(waits.ClassDaemonDown, "magnum", "daemon down", "", fmt.Sprintf("magnum's daemon is down: nothing looks at #%d", n))
 	case !st.Found:
 		return waitsWait(waits.ClassLooking, "magnum", looking, "", "")
+	case st.Fixing && !st.FixOff && st.StartFail.OnYou(st.Head) && (!fresh || st.Open.Verdict != engine.OpenOff):
+		// fix_start_trouble.go: autofix tries the loop again (queued, claiming) while its failed starts wait on you: the row
+		// stays in NEEDS YOU, as needs.json keeps it, for the minutes the claim takes
+		return startFailWait(st, n, c)
 	case st.Fixing:
 		w := fixingWait(st, n)
 		w.since = st.Fix.StartedAt

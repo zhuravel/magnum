@@ -101,7 +101,7 @@ func (f *fakeCopies) fixMoves() []string {
 func (f *fakeCopies) ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error) {
 	f.mu.Lock()
 	f.fix.claims++
-	f.fix.recreates = append(f.fix.recreates, w.Ledger.Recreate != nil)
+	f.fix.recreates = append(f.fix.recreates, w.Ledger.Recreate.For(w.Head)) // the claim at the work's head, as GitHub has it
 	block, cloning := f.fix.block, f.fix.cloning
 	f.mu.Unlock()
 	if cloning != "" {

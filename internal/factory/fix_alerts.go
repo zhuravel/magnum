@@ -272,9 +272,9 @@ func (e *Engine) fixAlertStandsOn(ctx context.Context, a fixAlert, ev registry.E
 		return !known || ok && strings.HasPrefix(strings.ToLower(pr.HeadSHA), strings.ToLower(a.head)) && store.Deref(pr.ReviewedSHA) != pr.HeadSHA
 	case fixAlertDialog:
 		return e.dialogStands(ctx, w, a.run)
-	case fixAlertStartFails: // fix_start_trouble.go: until a turn goes out, the head moves, your fix or fix off
-		f := w.Ledger.StartFail
-		return w.FixOff == nil && f != nil && f.OnYou(f.Head) && f.Cause == a.cause && strings.HasPrefix(f.Head, a.head)
+	case fixAlertStartFails: // fix_start_trouble.go: until a turn goes out, the head moves, your fix, fix off, or the PR leaves autofix
+		f := e.startFailWaits(ctx, w)
+		return f != nil && f.Cause == a.cause && strings.HasPrefix(f.Head, a.head)
 	case fixAlertRetake: // retake.go: until a later retake of the PR begins or ends well
 		rec, ok, err := e.readRetake(w)
 		return err != nil || ok && rec.Step == retakeFailed

@@ -26,6 +26,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -298,12 +299,9 @@ func (m *factoryModel) openMagnum(r FactoryRow) tea.Cmd {
 }
 
 // recreateHint is D's hint on a row or card of a PR whose fix failed to
-// start for its fix copy's databases (FactoryPR.RecreateDBs), and
-// recreateAfter how many failures in a row that takes, as the factory
-// counts them (fixwork.StartFailsOnYou).
+// start for its fix copy's databases (FactoryPR.RecreateDBs: after
+// fixwork.StartFailsOnYou failures in a row, as the factory counts them).
 var recreateHint = hint{"D", "recreate dbs"}
-
-const recreateAfter = 3
 
 // prKey is f, F, K, x, P or D on row r (home's, or the card's): on a row
 // whose open PR magnum's registry has (FactoryRow.PR: your PR's, or a
@@ -369,7 +367,7 @@ func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {
 		})
 	case k == "D" && !pr.RecreateDBs:
 		return m.note(fmt.Sprintf("D recreates a fix copy's databases only once the fix of %s failed to start %d times in a row because "+
-			"they could not be reset", key, recreateAfter))
+			"they could not be reset", key, fixwork.StartFailsOnYou))
 	case k == "D":
 		return m.ask(f, onRow(r.ID, "recreate dbs"), "Recreate the databases of the fix copy of "+key+" (that copy's alone), then retry its fix?",
 			func(ctx context.Context) (ActionResult, error) { return act.FixRecreate(ctx, pr.Ref) })

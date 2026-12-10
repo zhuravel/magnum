@@ -23,7 +23,9 @@ package factory
 // (startFailOptions); the run's third failure alerts, then at most one an
 // hour while it lasts (failedStart), each with the count, which no dedupe
 // of the first's swallows. Autofix's backoff goes on meanwhile, and a turn
-// that goes out, a new head, your fix or fix off ends the wait.
+// that goes out, a new head, your fix, fix off, or the PR leaving the
+// factory's autofix (handed back to magnum, autofix no longer "open":
+// startFailWaits, lookLeaves) ends the wait.
 
 import (
 	"context"
@@ -33,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/scrub"
@@ -246,10 +249,12 @@ func startFailCause(why string) string {
 const startFailLineRunes = 240
 
 // The parts of an error line a wait on you leaves out (startFailLine): an
-// absolute or home path, and a variable's value.
+// absolute or home path (a "/" after any character that is no word's and
+// no dot's: a relative path such as bin/rails or ./bin/setup stays), and a
+// variable's value, a quoted assignment ('NAME=a b') as a whole.
 var (
-	startFailPathRe = regexp.MustCompile(`(^|[\s'"(=:,\[])(~?/[^\s'"()\[\],;]+)`)
-	startFailEnvRe  = regexp.MustCompile(`\b([A-Z][A-Z0-9_]+)=("[^"]*"|'[^']*'|[^\s,;()]+)`)
+	startFailPathRe = regexp.MustCompile("(^|[^\\w.])(~?/[^\\s'\"()\\[\\],;:`<>|]+)")
+	startFailEnvRe  = regexp.MustCompile(`'[A-Z][A-Z0-9_]+=[^']*'|"[A-Z][A-Z0-9_]+=[^"]*"|\b[A-Z][A-Z0-9_]+=(?:"[^"]*"|'[^']*'|[^\s,;()]+)`)
 )
 
 // startFailLine is the first line of a failed start's why as its wait on
@@ -262,7 +267,14 @@ func startFailLine(why string) string {
 	for _, lead := range []string{failClaimLead, failStartLead} {
 		line = strings.TrimPrefix(line, lead)
 	}
-	line = startFailEnvRe.ReplaceAllString(line, "$1=…")
+	line = startFailEnvRe.ReplaceAllStringFunc(line, func(m string) string {
+		quote := ""
+		if m[0] == '\'' || m[0] == '"' {
+			quote = m[:1]
+		}
+		name, _, _ := strings.Cut(strings.TrimPrefix(m, quote), "=")
+		return quote + name + "=…" + quote
+	})
 	line = startFailPathRe.ReplaceAllString(line, "$1…")
 	return textx.Clip(scrub.Text(line), startFailLineRunes)
 }
@@ -278,7 +290,9 @@ const (
 // head (the ledger's StartFail, the count in a row going on on the same
 // head, from 1 on another, and the run of its class, from 1 after another
 // class: fixwork.StartFail.After), the failure said once per head and cause
-// (startTrouble), naming the cause and when autofix tries again, and, once
+// (startTrouble), naming the cause, the error's first line as the wait does
+// (startFailLine: no path, no variable's value) and when autofix tries
+// again, and, once
 // the run waits on you, its alert (startFailsText, when
 // fixwork.StartFail.AlertDue: at the run's fixwork.StartFailsOnYou-th
 // failure, then at most once an hour while it lasts), which the record
@@ -300,7 +314,7 @@ func (e *Engine) failedStart(ctx context.Context, w registry.PRWork, why string)
 	if err != nil {
 		e.log.Warn("fix lane: record a failed start's backoff", "work", w.ID, "err", err)
 	}
-	e.startTrouble(ctx, w, w.Head, cause, fmt.Sprintf("%s%s (%s): autofix starts it again at %s", endedEarlyLead, textx.Clip(why, 300),
+	e.startTrouble(ctx, w, w.Head, cause, fmt.Sprintf("%s%s (%s): autofix starts it again at %s", endedEarlyLead, startFailLine(why),
 		cause, fixwork.WaitClock(fail.Next, now)), false)
 	if due && err == nil {
 		e.alert(ctx, w.TaskID, startFailsText(workKey(w), fail, now))
@@ -357,27 +371,58 @@ func startFailPickWhy(cause string) string {
 }
 
 // endStartFail ends PR work w's backoff after failed starts (a turn went
-// out, or you asked a fix), as the look's ledger keeps it.
+// out, or the look no longer looks at the PR: lookCand), as the look's
+// ledger keeps it, and your ask to recreate the fix copy's databases with
+// it (fix_recreate.go): the wait it answered ended.
 func (e *Engine) endStartFail(ctx context.Context, w registry.PRWork) {
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
-	if err != nil || cur.Ledger.StartFail == nil {
+	if err != nil || cur.Ledger.StartFail == nil && cur.Ledger.Recreate == nil {
 		return
 	}
 	l := cur.Ledger
-	l.StartFail = nil
+	l.StartFail, l.Recreate = nil, nil
 	if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
 		e.log.Warn("fix lane: end a failed start's backoff", "work", w.ID, "err", err)
 	}
 }
 
+// startFailWaits is PR work w's failed starts while they wait on you
+// (nil: they do not): fixwork.StartFail.OnYou at the head the ledger keeps,
+// while you did not take the PR out of the factory's fixes, its watch's
+// autofix is "open" (the backoff it says is autofix's), magnum's owner row
+// names the factory with the flip w's records were imported with (a PR
+// handed back to magnum is the factory's no more), and magnum's registry
+// reads the PR open at that head (a push ends the wait before the look
+// sees it). A read of magnum's registry that fails says nothing against the
+// wait, as a fix lane's alert counts then. needs.json (startFailNeeds) and
+// the alert (fixAlertStandsOn) read it alike.
+func (e *Engine) startFailWaits(ctx context.Context, w registry.PRWork) *fixwork.StartFail {
+	f := w.Ledger.StartFail
+	if w.FixOff != nil || f == nil || !f.OnYou(f.Head) {
+		return nil
+	}
+	if watch := e.cfg.WatchFor(w.Repo); watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
+		return nil
+	}
+	if e.d.Fixes == nil {
+		return f
+	}
+	if o, ok, err := e.d.Fixes.FixOwner(ctx, PRRef{Repo: w.Repo, Number: w.Number}); err == nil && (!ok || !o.Factory() ||
+		!o.At.Equal(w.FlippedAt)) {
+		return nil
+	}
+	if pr, open, known := e.fixAlertPR(ctx, w); known && (!open || pr.HeadSHA != f.Head) {
+		return nil
+	}
+	return f
+}
+
 // startFailNeeds are the PRs whose failed starts wait on you
-// (fixwork.StartFail.OnYou at the head the ledger keeps), as what waits on
-// you lists them (needs.go): by the PR's key, in the words of now
-// (startFailsText: the count since when, the class, the error's first
-// line, the next try, your moves), since the run's first failure; while
-// you did not take the PR out of the factory's fixes, and magnum's registry
-// reads it open at that head (or cannot say, as a fix lane's alert counts
-// then). A registry that cannot list the works lists none, logged.
+// (startFailWaits), as what waits on you lists them (needs.go): by the PR's
+// key, in the words of now (startFailsText: the count since when, the
+// class, the error's first line, the next try, your moves), since the
+// run's first failure. A registry that cannot list the works lists none,
+// logged.
 func (e *Engine) startFailNeeds(ctx context.Context) []NeedItem {
 	works, err := e.reg.PRWorkIn(ctx, registry.PRWorkIdle, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview,
 		registry.PRWorkPushing, registry.PRWorkReviewing, registry.PRWorkHeld)
@@ -388,11 +433,8 @@ func (e *Engine) startFailNeeds(ctx context.Context) []NeedItem {
 	now := e.now()
 	var out []NeedItem
 	for _, w := range works {
-		f := w.Ledger.StartFail
-		if w.FixOff != nil || f == nil || !f.OnYou(f.Head) {
-			continue
-		}
-		if pr, open, known := e.fixAlertPR(ctx, w); known && (!open || pr.HeadSHA != f.Head) {
+		f := e.startFailWaits(ctx, w)
+		if f == nil {
 			continue
 		}
 		key := workKey(w)

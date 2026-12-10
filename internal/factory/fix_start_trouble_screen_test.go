@@ -90,3 +90,22 @@ func TestFailedStartsThatWaitOnYouPutTheRowInNeedsYouWithItsMoves(t *testing.T) 
 		t.Errorf("the task's card's options %q, want %q", got, want)
 	}
 }
+
+// While autofix tries the loop again (its fix queued and claiming), the
+// row of failed starts that wait on you stays in NEEDS YOU, as needs.json
+// keeps it (the reviewer's P3 on W0.5): the loop at work does not move it
+// to the fixer's group for the minutes its claim takes.
+func TestFailedStartsThatWaitOnYouKeepTheRowInNeedsYouWhileAutofixRetries(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	backoff := verdict(engine.OpenWaits, "the fix loop's start failed at a1b2c3d (…; 3 failures in a row): autofix starts it again at 09:25")
+	r.own(81, 4610, func(v *PRState) {
+		v.HasOpen, v.Open, v.StartFail = true, backoff, startFailOf(startCauseResetDB, 3)
+		v.Fixing, v.Fix = true, engine.FixState{Cycle: 1, Cap: 3, Phase: "queued", Head: prHead}
+	})
+	d := r.data(time.Time{})
+	if row := rowOf(t, d, "#4610"); row.Group != tui.GroupNeedsYou || row.Class != string(waits.ClassFixStartFails) || row.MoveShort != "D" {
+		t.Errorf("the row while autofix retries: group %v, class %q, move %q; want NEEDS YOU, %s, D", row.Group, row.Class, row.MoveShort,
+			waits.ClassFixStartFails)
+	}
+}

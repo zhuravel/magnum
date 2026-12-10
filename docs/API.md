@@ -28422,8 +28422,9 @@ func (l Ledger) Clone() Ledger
 func (l *Ledger) DropStaleHolds(head string, reviewed time.Time)
     DropStaleHolds drops from the ledger your stop's hold that holds autofix off
     head no more (another head, or a review of magnum's at reviewed after the
-    stop) and the failed starts' backoff of another head: the look's step keeps
-    only what holds the PR's head now.
+    stop), the failed starts' backoff of another head and your ask to recreate
+    the fix copy's databases made at another head: the look's step keeps only
+    what holds the PR's head now.
 
 func (l Ledger) HandedReview(run string) bool
     HandedReview reports whether a loop worked on magnum's review of run.
@@ -29071,15 +29072,23 @@ func (q QuietRules) Login(author string) bool
     Login reports whether author (Account form) is a quiet login.
 
 type RecreateAsk struct {
-	At time.Time `json:"at"`
+	At   time.Time `json:"at"`
+	Head string    `json:"head,omitempty"`
 }
-    RecreateAsk is your ask, at At, that the next claim of the PR's fix
-    recreate its fix copy's databases before it readies them (`magnum fix
+    RecreateAsk is your ask, at At, that the next claim of the PR's fix at
+    Head recreate its fix copy's databases before it readies them (`magnum fix
     --recreate-dbs`, the screen's D), which the factory takes only while failed
-    starts of the reset class wait on you. The claim that carries it recreates
-    only that copy's databases, through its pool's drop guard, then loads the
-    schema; the ask ends when that claim ends, ok or failed, and stays for the
-    next claim after a wait that costs nothing.
+    starts of the reset class wait on you at the PR's head (Head). A claim at
+    that head alone carries it (For): it recreates only that copy's databases,
+    through its pool's drop guard, then loads the schema; the ask ends when that
+    claim ends, ok or failed, and stays for the next claim after a wait that
+    costs nothing. It ends with the wait it answered too: your stop, fix off,
+    a turn that goes out, your fix at another head, a new head (DropStaleHolds),
+    and the look leaving the PR.
+
+func (a *RecreateAsk) For(head string) bool
+    For reports whether the ask holds for a claim at head: one asked at that
+    head. A nil ask, or one of a build that kept no head, holds for none.
 
 type RequiredCI struct {
 	Failed  []store.CheckResult
@@ -29209,8 +29218,9 @@ func (f *StartFail) After(head, cause, line string, now time.Time) StartFail
     it), f being the backoff before it (nil for none): one failure more in a
     row on the same head (from 1 on another), and one more of the run of cause,
     which a failure of another class starts again at 1, with what the run
-    alerted carried. A record of a build that kept no run counts its failures in
-    a row as the run when its cause is the same, from its last one.
+    alerted carried. A record of a build that kept no run, whose failures in a
+    row may be of several classes, counts its last one alone as the run's first
+    when its cause is the same, since its time.
 
 func (f *StartFail) AlertDue(now time.Time) bool
     AlertDue reports whether the failure that made f, its run's last, alerts

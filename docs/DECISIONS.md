@@ -44566,38 +44566,55 @@ skill versions); people add theirs to the sections before it, at the end of the 
   That kept the noise down, but it also hid a cause that never cleared.
   - The run: `fixwork.StartFail` keeps, beside its failures in a row (which the backoff doubles on), the run of
     the last one's class (`Run`, from `Since`) and the last error's first line (`Line`). A failure of another
-    class starts the run again at 1. A new head starts everything again. A record of an older build counts its
-    failures in a row as the run when the class is the same. The classes are `startFailCause`'s fixed words, with
+    class starts the run again at 1. A new head starts everything again. A record of an older build kept no run,
+    and its failures in a row may be of several classes. When its class is the same, it counts only its last
+    failure as the run's first, since that failure's time. The classes are `startFailCause`'s fixed words, with
     a new one for a claim that failed in reset_db: "its copy's databases could not be reset".
   - On you: a run of 3 (`StartFailsOnYou`) at the PR's head waits on you (`StartFail.OnYou`). Autofix still
     starts the loop after each backoff meanwhile. The wait never stops it, because a cause that clears needs no
     word from you. `needs.json` lists the PR by its key (`startFailNeeds`). The line names the class, how many
-    tries since when, the line and when autofix tries again (`StartFail.OnYouWords`). It ends while fix is off,
-    and when magnum's registry reads the PR closed or at another head.
-  - The line: its first line, without the claim and start leads, then each `NAME=value` as `NAME=…` and each
-    absolute path as `…`, then `scrub.Text`, at most 240 runes. The copy's name stays: it says where to look.
+    tries since when, the line and when autofix tries again (`StartFail.OnYouWords`). The wait stands only while
+    the factory's autofix works the PR at that head (`startFailWaits`): fix is on, the watch's autofix is `open`,
+    magnum's owner row names the factory with the flip the work imported, and magnum's registry reads the PR open
+    at the run's head. A registry read that fails says nothing against it. The look that no longer looks at a PR
+    (autofix not `open`, merged or closed, handed back to magnum) also ends its backoff (`lookLeaves`). So a PR
+    that left the factory leaves no stale "fix won't start" in `needs.json`, the toasts' counts or NEEDS YOU.
+  - The line: its first line, without the claim and start leads, then each `NAME=value` as `NAME=…` (a quoted
+    `'NAME=a b'` whole) and each absolute or home path as `…` (a `/` after any character that is not a word
+    character or a dot: `bin/rails` and `./bin/setup` stay), then `scrub.Text`, at most 240 runes. The copy's name
+    stays: it says where to look. The 1st failure's alert names the same line, never the raw error.
   - Alerts: the run alerts at its 1st failure (the backoff's own alert of the head and cause, as before), at its
     3rd (`StartFail.AlertDue`), then at most once an hour while it lasts (`StartFailsAlertEvery`), each with the
     running count. The record keeps the count and the time of its last alert (`Alerted`, `AlertedAt`), so a restart
     does not alert again. The 30-day dedupe of the start trouble does not reach these alerts: they are new events
-    with their own words, read as the fix-lane kind `fixAlertStartFails`. They count while the run waits on you,
-    and a turn that goes out, a new head, your fix and fix off end them with it.
+    with their own words, read as the fix-lane kind `fixAlertStartFails`. Each is an event of its own, and the
+    toasts' dedupe store keys each alert by its event. They count while the run waits on you (`startFailWaits`),
+    and everything that ends the wait ends them with it.
   - The screen: the PR's row moves to NEEDS YOU with the class `fix_start_fails` (actor you). Its blocker is
     "fix of #N failed to start 3 times in a row (<class>)", since the run's first failure. The card's WAITING FOR
     says the run in words, and the card lists your moves and the factory's pick (`TaskCard.Options`): (1) `f`
     retries now, (2) `D` recreates the fix copy's databases and retries (only for the reset class), (3) `F` stops
     autofix on it. The pick is (2) for the reset class, because the same reset failed each time and databases that
     start empty load the schema anew. It is (1) for any other class, because nothing of the copy needs to change
-    for a try. The row's move is the pick's key.
+    for a try. The row's move is the pick's key. The row stays in NEEDS YOU while autofix tries the loop again
+    (queued or claiming), as `needs.json` keeps it.
   - (2) needs no migration: `requests.kind` is free text, and the ask rides on `ReqFix` (`FixPayload.RecreateDBs`;
     `magnum fix --recreate-dbs`, the screen's `D` through `FactoryActions.FixRecreate`). The factory takes it only
-    while a run of the reset class waits on you (`recreateWork`; its dry run too). It records the ask in the look's
-    ledger (`fixwork.Ledger.Recreate`) before it queues your fix, and drops it when nothing was queued. The claim
-    that carries the ask runs one more claim step after the copy's guard (`recreate_dbs_asked`). The step recreates
-    that copy's own databases through its pool's drop guard (`slots.Manager.RecreateDatabasesFor`, with your ask as
-    the event's reason), then loads the schema. The claim's end, ok or failed, ends the ask. A wait for a free copy
-    keeps it. A per-PR checkout has no databases and ignores it. The CLI refuses `--recreate-dbs` on a PR magnum
-    fixes, with nothing sent. It goes without `--off`, `--on`, `--done`, `--ci`, `--decide` and `--drop-push`.
+    while a run of the reset class waits on you, at the head magnum's registry reads the PR at now
+    (`recreateWork`; its dry run too). A push since the failures, or a registry that cannot say the head, refuses
+    it. It records the ask in the look's ledger (`fixwork.Ledger.Recreate`), bound to that head
+    (`RecreateAsk.Head`), before it queues your fix, and drops it when nothing was queued. Only a claim at that head
+    carries it (`RecreateAsk.For`, against the head the claim fetched). The claim that carries the ask runs one more
+    claim step after the copy's guard (`recreate_dbs_asked`). The step recreates that copy's own databases through
+    its pool's drop guard (`slots.Manager.RecreateDatabasesFor`, with your ask as the event's reason), then loads
+    the schema. The claim's end, ok or failed, ends the ask. A wait for a free copy keeps it. A per-PR checkout has
+    no databases and ignores it. The CLI refuses `--recreate-dbs` on a PR magnum fixes, with nothing sent. It goes
+    without `--off`, `--on`, `--done`, `--ci`, `--decide` and `--drop-push`.
+  - The ask lives only as long as the wait it answered (a reviewer's P2 found an ask that outlived it). Your stop
+    (`holdAutofix`, `stopIdle`), fix off, a turn that goes out (`endStartFail`), your fix at another head
+    (`endAutofixHolds`), a new head (`Ledger.DropStaleHolds`) and the look leaving the PR (`lookLeaves`) each drop
+    it. Your fix ends the backoff when it queues, so a claim cannot check that a reset failure still waits. The
+    head and these ends stand for that check: no claim days later, on a new head, recreates the databases.
   - Tests: `TestThreeFailedStartsOfOneClassWaitOnYouInNeeds`, `TestADifferentClassStartsTheRunOfFailedStartsAgain`,
     `TestFailedStartsAlertAtTheFirstAndTheThirdThenHourly`,
     `TestAutofixBackoffGoesOnWhileFailedStartsWaitOnYouAndATurnEndsTheWait`, `TestFixOffEndsTheWaitOfFailedStarts`,
@@ -44608,11 +44625,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAFixLoopReadsTheBackoffOfItsFailedStarts`, `TestAFailedStartsRunCountsOneClassInARowOnOneHead`,
     `TestAFailedStartsRunAlertsAtItsThirdThenHourly`, `TestTheWordsOfFailedStartsThatWaitOnYou`,
     `TestDRecreatesTheFixCopysDatabasesOnlyWhereTheFixFailedToStartForThem`,
-    `TestFixRecreateDBsGoesAloneAndToTheFactoryOnly`.
+    `TestFixRecreateDBsGoesAloneAndToTheFactoryOnly`, `TestYourAskToRecreateEndsWithTheWaitItAnswered`,
+    `TestYourAskToRecreateHoldsAtItsHeadAlone`, `TestTheWaitOfFailedStartsEndsWhenThePRLeavesTheFactorysAutofix`,
+    `TestTheLineOfAFailedStartLeavesOutPathsAndValues`,
+    `TestFailedStartsThatWaitOnYouKeepTheRowInNeedsYouWhileAutofixRetries`.
   - No migration, no new dependency, no new configuration key. New key binding: `D` on the factory screen. New
     flag: `magnum fix --recreate-dbs`. New exports: `fixwork.StartFail`'s `Run`, `Since`, `Line`, `Alerted`,
     `AlertedAt`, `After`, `OnYou`, `AlertDue` and `OnYouWords`, `fixwork.StartFailsOnYou`,
-    `fixwork.StartFailsAlertEvery`, `fixwork.StartFailsLead`, `fixwork.RecreateAsk`, `fixwork.Ledger.Recreate`,
+    `fixwork.StartFailsAlertEvery`, `fixwork.StartFailsLead`, `fixwork.RecreateAsk` (`At`, `Head`, `For`),
+    `fixwork.Ledger.Recreate`,
     `factory.FixPayload.RecreateDBs`, `factory.PRState.StartFail`, `slots.Manager.RecreateDatabasesFor`,
     `tui.TaskCard.Options`, `tui.FactoryPR.RecreateDBs`, `tui.FactoryActions.FixRecreate`,
     `waits.ClassFixStartFails`.

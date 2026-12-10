@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -104,8 +105,9 @@ func TestFailedStartsOfAnotherClassTakeNoAskToRecreateTheDatabases(t *testing.T)
 // its pool's drop guard (another copy's databases stay as they are), each
 // recreation said with your ask as its reason, then reset_db's load on the
 // empty databases, as the claim's step recreate_dbs_asked; the claim goes
-// through with the schema loaded. A claim with no ask, of a copy whose
-// databases read at the code's versions, recreates and loads nothing.
+// through with the schema loaded. A claim with no ask, or with an ask made
+// at another head than the claim's, of a copy whose databases read at the
+// code's versions, recreates and loads nothing.
 func TestAFixClaimThatCarriesYourAskRecreatesItsCopysDatabasesThenLoadsTheSchema(t *testing.T) {
 	r := newFixRig(t, 2, 1)
 	head := r.pushPR(r.origin, 7, "fix.txt", "v1\n")
@@ -123,7 +125,14 @@ func TestAFixClaimThatCarriesYourAskRecreatesItsCopysDatabasesThenLoadsTheSchema
 	}
 	r.releaseFix(w)
 
-	w.Ledger.Recreate = &fixwork.RecreateAsk{At: r.clock.Now()}
+	w.Ledger.Recreate = &fixwork.RecreateAsk{At: r.clock.Now(), Head: headB} // asked at another head
+	r.claimFix(w)
+	if got := r.dbs.recreates(); len(got) != 0 || loads() != before {
+		t.Fatalf("a claim with an ask of another head recreated %v and loaded %d times, want nothing", got, loads()-before)
+	}
+	r.releaseFix(w)
+
+	w.Ledger.Recreate = &fixwork.RecreateAsk{At: r.clock.Now(), Head: head}
 	r.claimFix(w)
 	want := []string{"talkable_development__factory3", "talkable_test__factory3"}
 	if got := r.dbs.recreates(); !slices.Equal(got, want) {
@@ -149,4 +158,76 @@ func TestAFixClaimThatCarriesYourAskRecreatesItsCopysDatabasesThenLoadsTheSchema
 	if evs := r.resetEvents("factory3"); !slices.Contains(evs, "info: "+recreateAskedWhy+": recreate_dbs, then reset_db") {
 		t.Fatalf("reset_db events %q, want the recreation naming your ask", evs)
 	}
+}
+
+// Your ask to recreate the fix copy's databases lives only as long as the
+// wait it answered, at the head it was asked at (the reviewer's P2-1 on
+// W0.5): your stop of the fix it queued, fix off, or a push the look sees
+// drops it, so a later claim, on any head, recreates nothing. An ask after
+// a push (magnum's registry reads the PR at another head than the failed
+// starts') is refused, and nothing is recorded or queued.
+func TestYourAskToRecreateEndsWithTheWaitItAnswered(t *testing.T) {
+	asked := func(t *testing.T) *lookRig {
+		t.Helper()
+		r := newStartFailsRig(t)
+		r.failStarts(errResetFails, 3)
+		if q := r.ask(ReqFix, FixPayload{PRRef: shopPR, RecreateDBs: true}); q.State != registry.RequestDone {
+			t.Fatalf("the ask: %s %q", q.State, q.Result)
+		}
+		if a := r.ledger().Recreate; a == nil || a.Head != headA {
+			t.Fatalf("the ask %+v, want it recorded at %s", a, textx.ShortSHA(headA))
+		}
+		return r
+	}
+	noRecreate := func(t *testing.T, r *lookRig, when string) {
+		t.Helper()
+		if a := r.ledger().Recreate; a != nil {
+			t.Fatalf("%s: the ask %+v stays, want it dropped", when, a)
+		}
+		before := len(r.claimRecreates())
+		r.failingClaims(errResetFails)
+		r.clock.Add(24 * time.Hour)
+		r.fixTick()
+		if got := r.claimRecreates()[before:]; slices.Contains(got, true) {
+			t.Fatalf("%s: later claims carried %v, want no recreation", when, got)
+		}
+	}
+	t.Run("your stop", func(t *testing.T) {
+		r := asked(t)
+		if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			t.Fatalf("the stop: %s %q", q.State, q.Result)
+		}
+		noRecreate(t, r, "after your stop")
+	})
+	t.Run("fix off", func(t *testing.T) {
+		r := asked(t)
+		if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			t.Fatalf("fix off: %s %q", q.State, q.Result)
+		}
+		if q := r.ask(ReqFixOn, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			t.Fatalf("fix on: %s %q", q.State, q.Result)
+		}
+		noRecreate(t, r, "after fix off and on")
+	})
+	t.Run("a push", func(t *testing.T) {
+		r := asked(t)
+		r.edit(shopPR, func(l *FixLook) { l.PR.HeadSHA = headB })
+		r.fixes.setCI(func(c *FixCIPR) { c.PR.HeadSHA = headB })
+		r.fixTick()
+		noRecreate(t, r, "after a push")
+	})
+	t.Run("an ask after a push", func(t *testing.T) {
+		r := newStartFailsRig(t)
+		r.failStarts(errResetFails, 3)
+		r.fixes.setCI(func(c *FixCIPR) { c.PR.HeadSHA = headB })
+		for _, dry := range []bool{true, false} {
+			q := r.ask(ReqFix, FixPayload{PRRef: shopPR, RecreateDBs: true, DryRun: dry})
+			if q.State != registry.RequestFailed || !strings.Contains(q.Result, "moved to bbbbbbb") || !strings.Contains(q.Result, "nothing was queued") {
+				t.Fatalf("dry run %v: %s %q, want refused for the push", dry, q.State, q.Result)
+			}
+		}
+		if w := r.work(r.w.ID); w.Ledger.Recreate != nil || w.Phase != registry.PRWorkIdle {
+			t.Fatalf("the ask %+v, phase %s; want none recorded and nothing queued", w.Ledger.Recreate, w.Phase)
+		}
+	})
 }

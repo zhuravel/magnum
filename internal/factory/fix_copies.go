@@ -303,7 +303,7 @@ func (c *copySet) claimFixCopy(ctx context.Context, w registry.PRWork, owner sto
 	unlock := c.lockCopy(cp.Name)
 	defer unlock()
 	data := func(step claimStep) error {
-		if w.Ledger.Recreate != nil { // you asked (`magnum fix --recreate-dbs`, D): fix_start_trouble.go
+		if w.Ledger.Recreate.For(head) { // you asked at this head (`magnum fix --recreate-dbs`, D): fix_recreate.go
 			if err := c.recreateStep(repo, sl, cp, step); err != nil {
 				return err
 			}

@@ -78,9 +78,9 @@ const (
 // keeps it), f being the backoff before it (nil for none): one failure more
 // in a row on the same head (from 1 on another), and one more of the run of
 // cause, which a failure of another class starts again at 1, with what the
-// run alerted carried. A record of a build that kept no run counts its
-// failures in a row as the run when its cause is the same, from its last
-// one.
+// run alerted carried. A record of a build that kept no run, whose failures
+// in a row may be of several classes, counts its last one alone as the
+// run's first when its cause is the same, since its time.
 func (f *StartFail) After(head, cause, line string, now time.Time) StartFail {
 	next := StartFail{Head: head, Fails: 1, Cause: cause, At: now, Run: 1, Since: now, Line: line}
 	if f != nil && f.Head == head {
@@ -88,7 +88,7 @@ func (f *StartFail) After(head, cause, line string, now time.Time) StartFail {
 		if f.Cause == cause {
 			run, since := f.Run, f.Since
 			if run == 0 { // a record of a build that kept no run
-				run, since = f.Fails, f.At
+				run, since = 1, f.At
 			}
 			next.Run, next.Since = run+1, since
 			next.Alerted, next.AlertedAt = f.Alerted, f.AlertedAt
@@ -120,15 +120,25 @@ func (f *StartFail) AlertDue(now time.Time) bool {
 	return now.Sub(f.AlertedAt) >= StartFailsAlertEvery
 }
 
-// RecreateAsk is your ask, at At, that the next claim of the PR's fix
-// recreate its fix copy's databases before it readies them (`magnum fix
-// --recreate-dbs`, the screen's D), which the factory takes only while
-// failed starts of the reset class wait on you. The claim that carries it
-// recreates only that copy's databases, through its pool's drop guard, then
-// loads the schema; the ask ends when that claim ends, ok or failed, and
-// stays for the next claim after a wait that costs nothing.
+// RecreateAsk is your ask, at At, that the next claim of the PR's fix at
+// Head recreate its fix copy's databases before it readies them (`magnum
+// fix --recreate-dbs`, the screen's D), which the factory takes only while
+// failed starts of the reset class wait on you at the PR's head (Head). A
+// claim at that head alone carries it (For): it recreates only that copy's
+// databases, through its pool's drop guard, then loads the schema; the ask
+// ends when that claim ends, ok or failed, and stays for the next claim
+// after a wait that costs nothing. It ends with the wait it answered too:
+// your stop, fix off, a turn that goes out, your fix at another head, a new
+// head (DropStaleHolds), and the look leaving the PR.
 type RecreateAsk struct {
-	At time.Time `json:"at"`
+	At   time.Time `json:"at"`
+	Head string    `json:"head,omitempty"`
+}
+
+// For reports whether the ask holds for a claim at head: one asked at that
+// head. A nil ask, or one of a build that kept no head, holds for none.
+func (a *RecreateAsk) For(head string) bool {
+	return a != nil && a.Head != "" && a.Head == head
 }
 
 // StartFailsLead starts the words of failed starts that wait on you
@@ -182,7 +192,8 @@ func (f *StartFail) Holds(head string, now time.Time) bool {
 
 // DropStaleHolds drops from the ledger your stop's hold that holds autofix
 // off head no more (another head, or a review of magnum's at reviewed after
-// the stop) and the failed starts' backoff of another head: the look's step
+// the stop), the failed starts' backoff of another head and your ask to
+// recreate the fix copy's databases made at another head: the look's step
 // keeps only what holds the PR's head now.
 func (l *Ledger) DropStaleHolds(head string, reviewed time.Time) {
 	if l.Stopped != nil && !l.Stopped.Holds(head, reviewed) {
@@ -190,6 +201,9 @@ func (l *Ledger) DropStaleHolds(head string, reviewed time.Time) {
 	}
 	if l.StartFail != nil && l.StartFail.Head != head {
 		l.StartFail = nil
+	}
+	if l.Recreate != nil && !l.Recreate.For(head) {
+		l.Recreate = nil
 	}
 }
 

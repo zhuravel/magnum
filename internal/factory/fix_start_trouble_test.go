@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
@@ -366,18 +367,27 @@ func TestADifferentClassStartsTheRunOfFailedStartsAgain(t *testing.T) {
 // third that it waits on you, and then at most one alert an hour while it
 // lasts, each with the count so far: the fourth, 20 minutes after the
 // third, says nothing, and the fifth, an hour after it, alerts again. The
-// first's dedupe swallows none of them.
+// first's mark (once per head and cause: startTrouble) holds back none of
+// them; each is an alert event of its own, which the toasts' dedupe store
+// keys by the event (alertKey), so it holds back none either. The first's
+// alert names the error's first line as the wait does, with no path and no
+// variable's value.
 func TestFailedStartsAlertAtTheFirstAndTheThirdThenHourly(t *testing.T) {
 	r := newStartFailsRig(t)
 	r.failStarts(errResetFails, 2)
-	if evs := r.eventsWith("alert", endedEarlyLead); len(evs) != 1 {
+	evs := r.eventsWith("alert", endedEarlyLead)
+	if len(evs) != 1 {
 		t.Fatalf("alerts %+v after two failures, want the first's", r.events(0, "alert"))
+	}
+	if first := evs[0].Text; !strings.Contains(first, "load of … failed (RAILS_ENV=…)") || strings.Contains(first, "/Volumes") ||
+		strings.Contains(first, "development") {
+		t.Fatalf("the first's alert %q, want the error's line with no path and no value", first)
 	}
 	if evs := r.startFailsAlerts(); len(evs) != 0 {
 		t.Fatalf("waits on you alerted after two failures: %+v", evs)
 	}
 	r.failStarts(errResetFails, 1)
-	evs := r.startFailsAlerts()
+	evs = r.startFailsAlerts()
 	if len(evs) != 1 || !strings.Contains(evs[0].Text, "3 times in a row") || !strings.Contains(evs[0].Text, startCauseResetDB) {
 		t.Fatalf("alerts %+v after the third failure, want one that it waits on you", r.events(0, "alert"))
 	}
@@ -444,5 +454,74 @@ func TestFixOffEndsTheWaitOfFailedStarts(t *testing.T) {
 	}
 	if r.e.alertCounts(r.ctx, nil, alert) {
 		t.Fatalf("the alert %q still counts after fix off", alert.Text)
+	}
+}
+
+// The wait of failed starts stands only while the factory's autofix still
+// works the PR at the head they failed at (the reviewer's P2-2 on W0.5): a
+// PR handed back to magnum, a watch whose autofix is no longer "open", or a
+// push magnum's registry reads before the look does is in neither
+// needs.json nor the alert's count at once, and the look that no longer
+// looks at the PR ends the backoff, so no stale wait comes back.
+func TestTheWaitOfFailedStartsEndsWhenThePRLeavesTheFactorysAutofix(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		leave func(r *lookRig)
+		ends  bool // the next tick's look ends the backoff
+	}{
+		{"handed back to magnum", func(r *lookRig) {
+			r.fixes.mu.Lock()
+			delete(r.fixes.owners, shopPR)
+			r.fixes.mu.Unlock()
+		}, true},
+		{"on its way back to magnum", func(r *lookRig) {
+			r.fixes.mu.Lock()
+			r.fixes.owners[shopPR] = fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: flipAt, Flipped: flipAt}
+			r.fixes.mu.Unlock()
+		}, true},
+		{"autofix no longer open", func(r *lookRig) { r.cfg.Pipeline.Autofix = config.AutofixOwn }, true},
+		{"a push", func(r *lookRig) { r.fixes.setCI(func(c *FixCIPR) { c.PR.HeadSHA = headB }) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newStartFailsRig(t)
+			r.failStarts(errResetFails, 3)
+			alert := r.startFailsAlerts()[0]
+			c.leave(r)
+			if n, ok := r.startFailsNeed(); ok {
+				t.Fatalf("the PR still waits on you: %+v", n)
+			}
+			if r.e.alertCounts(r.ctx, nil, alert) {
+				t.Fatalf("the alert %q still counts", alert.Text)
+			}
+			if !c.ends {
+				return
+			}
+			r.failingClaims(nil)
+			r.fixTick()
+			if w := r.work(r.w.ID); w.Ledger.StartFail != nil {
+				t.Fatalf("the backoff %+v after the look left the PR, want it ended", w.Ledger.StartFail)
+			}
+		})
+	}
+}
+
+// The line a wait on you names leaves out every absolute or home path and
+// every variable's value, wherever they stand in it (the reviewer's P3 on
+// W0.5): after a backtick, an angle bracket, an at sign or a pipe, and a
+// quoted assignment as a whole; a path relative to the copy stays.
+func TestTheLineOfAFailedStartLeavesOutPathsAndValues(t *testing.T) {
+	for _, c := range []struct{ why, want string }{
+		{"load of `/Users/alice/copies/factory4/db/schema.rb` failed", "load of `…` failed"},
+		{"read <~/work/factory4/.env> failed", "read <…> failed"},
+		{"git@/srv/git/shop.git refused", "git@… refused"},
+		{"exit 1|/opt/tools/bin/mysql: refused", "exit 1|…: refused"},
+		{"env 'APP_DIR=a b' was refused", "env 'APP_DIR=…' was refused"},
+		{`env "APP_LABEL=x y z", then it failed`, `env "APP_LABEL=…", then it failed`},
+		{"RAILS_ENV=development bin/rails db:schema:load failed", "RAILS_ENV=… bin/rails db:schema:load failed"},
+		{"./bin/setup and db/schema.rb in factory4", "./bin/setup and db/schema.rb in factory4"},
+	} {
+		if got := startFailLine(c.why); got != c.want {
+			t.Errorf("startFailLine(%q) = %q, want %q", c.why, got, c.want)
+		}
 	}
 }
