@@ -78,6 +78,28 @@ func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool c
 	})
 }
 
+// ResetRecovering3730 runs reset, a run of slot sl's reset_db commands, and
+// recovers from MySQL's 3730: a run that MySQL refused with it
+// (ForeignKeyDropRefused) while ctx is live recreates the slot's databases
+// (RecreateDatabases: its own list, through the pool's drop guard) and runs
+// reset once more, whose failure names 3730 (after3730). Any other failure,
+// or one after ctx ended, is reset's error as it is, and recreates nothing.
+// EnsureSchema runs its reload through it, and so do the factory's copies.
+func (m *Manager) ResetRecovering3730(ctx context.Context, sl store.Slot, pool config.Pool, reset func(context.Context) error) error {
+	err := reset(ctx)
+	if err == nil {
+		return nil
+	}
+	fk, recreateErr := m.recreateAfter3730(ctx, sl, pool, err.Error())
+	if !fk {
+		return err
+	}
+	if err := reset(ctx); err != nil {
+		return after3730(err, recreateErr)
+	}
+	return nil
+}
+
 // recreateAfter3730 is a reset's recovery from its failure (failed, the
 // error's text): when MySQL refused it with 3730 the slot's databases are
 // recreated (RecreateDatabases) and fk is true, the caller runs the reset

@@ -86,6 +86,60 @@ func TestAReleaseResetThatMySQLRefusesWith3730RecreatesTheSlotsDatabases(t *test
 	}
 }
 
+// ResetRecovering3730, the factory's copies' reset (and EnsureSchema's): a
+// reset that MySQL refused with 3730 recreates the slot's own databases and
+// runs once more, and a second refusal names 3730. Another failure, or a
+// 3730 after the caller's context ended, recreates nothing and runs the
+// reset once.
+func TestResetRecovering3730RecreatesOnlyAfterALive3730(t *testing.T) {
+	t.Parallel()
+	cancelled := func(t *testing.T) context.Context {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		return ctx
+	}
+	for _, tc := range []struct {
+		name     string
+		ctx      func(t *testing.T) context.Context
+		failures []string
+		recreate bool
+		runs     int
+		with3730 bool
+	}{
+		{"the reset passes on the empty databases", (*testing.T).Context, []string{fkRefusal}, true, 2, false},
+		{"MySQL refuses it again", (*testing.T).Context, []string{fkRefusal, fkRefusal}, true, 2, true},
+		{"another failure", (*testing.T).Context, []string{"Errno::ECONNREFUSED: Connection refused"}, false, 1, false},
+		{"the caller gave up", cancelled, []string{fkRefusal}, false, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			sl := h.provisioned(1)
+			runs := 0
+			err := h.m.ResetRecovering3730(tc.ctx(t), sl, h.pool, func(context.Context) error {
+				runs++
+				if runs <= len(tc.failures) {
+					return errors.New(tc.failures[runs-1])
+				}
+				return nil
+			})
+			want := h.pool.DBNames(SlotDBSlug(sl))
+			if got := h.my.recreates(); tc.recreate != slices.Equal(got, want) || !tc.recreate && len(got) != 0 {
+				t.Fatalf("recreated %v; want the slot's own %v: %v", got, want, tc.recreate)
+			}
+			if runs != tc.runs {
+				t.Fatalf("the reset ran %d times, want %d", runs, tc.runs)
+			}
+			if passes := len(tc.failures) < tc.runs; passes != (err == nil) {
+				t.Fatalf("ResetRecovering3730 = %v; want it to pass: %v", err, passes)
+			}
+			if err != nil && strings.Contains(err.Error(), "MySQL error 3730") != tc.with3730 {
+				t.Fatalf("ResetRecovering3730 = %v; naming MySQL error 3730 = %v", err, !tc.with3730)
+			}
+		})
+	}
+}
+
 // A recreation drops only the databases the slot's pool lists for its slug,
 // and only through the pool's guard; without a list, a guard or a MySQL
 // that can recreate, it drops nothing and says why.

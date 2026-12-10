@@ -685,8 +685,9 @@ type claimStep func(name string, fn func(ctx context.Context) error) error
 // own migration above the declared version is none), each installs entry
 // whose lockfile differs from the copy's last install, and a flush of the
 // copy's Redis databases, each one that has work to do a step (step): the
-// reset_db of a claim runs once in it, and a read that fails fails the
-// claim, which its next claim runs again.
+// reset_db of a claim runs once in it (a run MySQL refused with 3730
+// recreates the copy's databases and runs once more: runResetDB), and a
+// read that fails fails the claim, which its next claim runs again.
 func (c *copySet) readyData(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy, step claimStep) error {
 	why, err := c.foreignSchema(ctx, repo, sl, cp)
 	if err != nil {
@@ -700,7 +701,7 @@ func (c *copySet) readyData(ctx context.Context, repo config.FactoryRepo, sl sto
 		why = gap.lacks()
 	}
 	if why != "" {
-		if err := step("reset_db", func(ctx context.Context) error { return c.resetDB(ctx, repo, cp, why) }); err != nil {
+		if err := step("reset_db", func(ctx context.Context) error { return c.resetDB(ctx, repo, sl, cp, why) }); err != nil {
 			return err
 		}
 	}
@@ -862,15 +863,31 @@ func (c *copySet) foreignSchema(ctx context.Context, repo config.FactoryRepo, sl
 	return fmt.Sprintf("%s holds migration %s, which the code checked out does not have", db, have), nil
 }
 
-// resetDB runs the repository's reset_db commands in the copy.
-func (c *copySet) resetDB(ctx context.Context, repo config.FactoryRepo, cp Copy, why string) error {
+// resetDB is a claim's reset_db step in copy cp (slot sl): an info event
+// says why, then runResetDB.
+func (c *copySet) resetDB(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy, why string) error {
 	c.event(ctx, cp.Name, "info", kindCopyResetDB, why+": reset_db")
-	for _, s := range repo.ResetDB {
-		if err := c.script(ctx, cp, s, slots.ResetDBTimeout); err != nil {
-			return err
+	return c.runResetDB(ctx, repo, sl, cp)
+}
+
+// runResetDB runs the repository's reset_db commands in copy cp (slot sl),
+// each with slots.ResetDBTimeout. A run that MySQL refused with 3730 (a
+// table an earlier branch's migration added refers to one the load drops,
+// slots.ForeignKeyDropRefused) recreates the copy's own databases through
+// the pool's drop guard (slots.Manager.RecreateDatabases: the step
+// recreate_dbs of subject slot:<copy>:recreate_dbs, with its events) and
+// runs them once more, whose failure names 3730; any other failure, or one
+// after ctx ended, recreates nothing (slots.Manager.ResetRecovering3730).
+// The caller holds the copy's lock and ran its guard.
+func (c *copySet) runResetDB(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) error {
+	return c.slots.ResetRecovering3730(ctx, sl, repo.Pool(), func(ctx context.Context) error {
+		for _, s := range repo.ResetDB {
+			if err := c.script(ctx, cp, s, slots.ResetDBTimeout); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // devDatabase is the database whose schema_migrations a claim reads: the

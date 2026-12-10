@@ -797,11 +797,32 @@ func lstart(t time.Time) string { return t.Local().Format("Mon Jan _2 15:04:05 2
 // schema_migrations, its versions. ins counts the SchemaMigrationsIn reads,
 // and inErr fails each one while it is set.
 type copyDBs struct {
-	mu      sync.Mutex
-	version map[string]map[string]bool
-	down    bool // ListPrefixed fails as a MySQL that is down does
-	ins     int
-	inErr   error
+	mu        sync.Mutex
+	version   map[string]map[string]bool
+	down      bool // ListPrefixed fails as a MySQL that is down does
+	ins       int
+	inErr     error
+	recreated []string // the databases Recreate emptied, in order
+}
+
+// Recreate empties database name after the guard, as *mysqlx.Client's
+// does: it is there, with no migration in it.
+func (d *copyDBs) Recreate(_ context.Context, name string, g mysqlx.Guard) error {
+	if err := g.Check(name); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.version[name] = map[string]bool{}
+	d.recreated = append(d.recreated, name)
+	return nil
+}
+
+// recreates are the databases Recreate emptied, in order.
+func (d *copyDBs) recreates() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.recreated)
 }
 
 // set makes version the one version of each database names holds, as a

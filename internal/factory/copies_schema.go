@@ -28,11 +28,14 @@ import (
 )
 
 // CopyDatabases is what the copies read of their databases: magnum's slot
-// code's MySQL, and which of the code's migration versions a database holds
+// code's MySQL, which of the code's migration versions a database holds
 // (mysqlx.Client.SchemaMigrationsIn, one query of at most
-// mysqlx.SchemaVersionsMax versions).
+// mysqlx.SchemaVersionsMax versions), and the recreation of a copy's own
+// database after MySQL refused its reset_db with 3730 (slots.DBRecreator,
+// which the daemon's slot manager of the copies gets as its MySQL).
 type CopyDatabases interface {
 	slots.MySQL
+	slots.DBRecreator
 	SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
 }
 
@@ -159,9 +162,10 @@ func (c *copySet) SchemaBehind(ctx context.Context, cp Copy) (SchemaGap, error) 
 // own lock, after the copy's guard (guard: no factory pane works in it, and
 // magnum's slot guard lets it go, so a person's agent or process in it holds
 // it), with begin, ok and fail events of kind factory.copy_reset_db in the
-// agents store. Each command has slots.ResetDBTimeout. It returns the copy's
-// databases, which reset_db loads, with its error too (nil for a copy no
-// [[factory.repo]] or slot has).
+// agents store. Each command has slots.ResetDBTimeout, and a run that MySQL
+// refused with 3730 recreates the copy's own databases and runs once more
+// (runResetDB). It returns the copy's databases, which reset_db loads, with
+// its error too (nil for a copy no [[factory.repo]] or slot has).
 func (c *copySet) ResetDB(ctx context.Context, t registry.Task, cp Copy, why string) ([]string, error) {
 	repo, n, ok := c.repoOf(cp.Name)
 	if !ok {
@@ -187,11 +191,9 @@ func (c *copySet) ResetDB(ctx context.Context, t registry.Task, cp Copy, why str
 		return dbs, err
 	}
 	c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseBegin, why)
-	for _, s := range repo.ResetDB {
-		if err := c.script(ctx, cp, s, slots.ResetDBTimeout); err != nil {
-			c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseFail, "reset_db in "+cp.Name+": "+err.Error())
-			return dbs, err
-		}
+	if err := c.runResetDB(ctx, repo, sl, cp); err != nil {
+		c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseFail, "reset_db in "+cp.Name+": "+err.Error())
+		return dbs, err
 	}
 	c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseOK, "reset_db loaded "+strings.Join(dbs, ", ")+" in "+cp.Name)
 	return dbs, nil

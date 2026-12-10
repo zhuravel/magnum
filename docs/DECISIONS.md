@@ -44372,6 +44372,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `CallPR`, `CallURL`, `CallHead` and `CallDir`, `config.FactoryCallLiaisonRole`, `config.CallLiaisonTools`,
     `paths.Layout.FactoryCallDir` and `tui.FactoryActions.TalkPR`.
 
+- **A copy's claim and QA's reload recover from MySQL 3730 too** (2026-12-10). The entry of 2026-11-12 gave the
+  copies the slots package's recovery, but only where the slots package runs `reset_db` (a copy's release). A
+  claim's `reset_db` step and QA's reload before a copy's server starts run it with the factory's own code, which
+  did not recover: from 2026-12-09, the fix claims of two copies failed 33 times with "3730: Cannot drop table
+  … referenced by a foreign key constraint …", since a table an earlier branch's migration added refers to one the
+  load drops, and each autofix retry claimed the same copy and failed the same way. Now both run `reset_db`
+  through `slots.Manager.ResetRecovering3730`, which `EnsureSchema` uses too: a run that MySQL refused with 3730
+  (`slots.ForeignKeyDropRefused`, while the context is live) recreates the copy's own databases
+  (`RecreateDatabases`: the pool's list for the copy's slug, through its drop guard, as the step `recreate_dbs`
+  with its begin, ok or fail event) and runs `reset_db` once more. A second failure fails the claim's step or the
+  reload as before (the claim keeps the copy, and its next claim runs the step again), its error naming "MySQL
+  error 3730". Any other failure, or one after the context ended, recreates nothing. The guard and the copy's
+  lock still come first, and the `factory.copy_reset_db` events are unchanged. `factory.CopyDatabases` now
+  includes `slots.DBRecreator`, so the factory daemon's MySQL for the copies can recreate by its type. Tests,
+  failing first: `TestAClaimWhoseResetMySQLRefusesWith3730RecreatesTheCopysDatabases` (a task's claim and a
+  fix's) and `TestQAsReloadThatMySQLRefusesWith3730RecreatesTheCopysDatabases` in internal/factory,
+  `TestResetRecovering3730RecreatesOnlyAfterALive3730` in internal/slots. No migration, no new configuration.
+  New export: `slots.Manager.ResetRecovering3730`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -6691,7 +6691,12 @@ stages = [
   that does not answer holds the copy; yours with no herdr server running shows only the agents herdr saved
   there, idle in their directories, since it restores them and resumes their conversations when it starts, and a
   saved state it cannot read holds the copy), and no
-  pane of the factory's session in the copy that no session of the factory's is in. Claims of different
+  pane of the factory's session in the copy that no session of the factory's is in. A `reset_db` that MySQL
+  refuses with error 3730 (a table an earlier branch's migration added refers to one the load drops, so every
+  load fails) empties the copy's own databases, dropped and created again through the pool's drop guard as the
+  step `recreate_dbs` of `slot:<copy>:recreate_dbs`, and runs once more, as a review slot's does; QA's reload
+  before a copy's server starts does the same. A second refusal fails the step, its error naming
+  `MySQL error 3730`. Claims of different
   copies run side by side, and a release never waits for another copy's claim. Every claim runs these
   steps, so a stage claims its task's copy once and keeps it until the release: the claim runs off the
   daemon's loop (a setup can take most of an hour), at most `max_active` at once, while the task waits

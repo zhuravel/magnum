@@ -18322,12 +18322,15 @@ type Copy = runtime.Copy
 
 type CopyDatabases interface {
 	slots.MySQL
+	slots.DBRecreator
 	SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
 }
     CopyDatabases is what the copies read of their databases: magnum's
-    slot code's MySQL, and which of the code's migration versions a
-    database holds (mysqlx.Client.SchemaMigrationsIn, one query of at most
-    mysqlx.SchemaVersionsMax versions).
+    slot code's MySQL, which of the code's migration versions a database
+    holds (mysqlx.Client.SchemaMigrationsIn, one query of at most
+    mysqlx.SchemaVersionsMax versions), and the recreation of a copy's own
+    database after MySQL refused its reset_db with 3730 (slots.DBRecreator,
+    which the daemon's slot manager of the copies gets as its MySQL).
 
 type DecidePayload struct {
 	TaskID                                              int64
@@ -40601,7 +40604,7 @@ func (m *Manager) EnsureSchema(ctx context.Context, slot store.Slot, pool config
     runs through mise exec (ResetDBTimeout, the slot's log) and the new
     schema is recorded. It returns what it did for the person. A reload that
     MySQL refused with 3730 recreates the slot's databases and runs once more
-    (RecreateDatabases). A failed reload is an error and leaves the schema
+    (ResetRecovering3730). A failed reload is an error and leaves the schema
     unknown. A pool that is not LazySchema, or a per-PR worktree, runs nothing:
     its released slots carry the base schema.
 
@@ -40831,6 +40834,15 @@ func (m *Manager) ResetFailed(ctx context.Context, slot store.Slot, cause string
     in a row failed it. At BreakAfterResetFailures the slot's release breaks
     it (store.BreakSlot, as the release's own reload failing twice does),
     so `magnum slots repair` takes it; the round itself goes on.
+
+func (m *Manager) ResetRecovering3730(ctx context.Context, sl store.Slot, pool config.Pool, reset func(context.Context) error) error
+    ResetRecovering3730 runs reset, a run of slot sl's reset_db commands,
+    and recovers from MySQL's 3730: a run that MySQL refused with it
+    (ForeignKeyDropRefused) while ctx is live recreates the slot's databases
+    (RecreateDatabases: its own list, through the pool's drop guard) and runs
+    reset once more, whose failure names 3730 (after3730). Any other failure,
+    or one after ctx ended, is reset's error as it is, and recreates nothing.
+    EnsureSchema runs its reload through it, and so do the factory's copies.
 
 func (m *Manager) Resync(ctx context.Context, slot store.Slot, sha string) error
     Resync puts a slot back in order after a run that committed in it (the fix
