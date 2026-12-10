@@ -928,6 +928,40 @@ func TestARaiseMagnumRefusedOnARowNotReviewedIsAskedAgainOnceItIs(t *testing.T) 
 	}
 }
 
+// A row of magnum's that reads reviewed but whose PR is no longer open on
+// GitHub (closed or merged since) is no row to raise an attention on: the
+// factory asks nothing again for it. Mutant: the open check dropped, which
+// asked again on any reviewed row.
+func TestARaiseMagnumRefusedIsNotAskedAgainOnAReviewedRowOfAPRNoLongerOpen(t *testing.T) {
+	const claiming = "example/shop#7 is claiming: the factory raises the attention of a reviewed PR alone"
+	for _, gh := range []string{store.GHClosed, store.GHMerged} {
+		t.Run(gh, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixes.setCI(func(c *FixCIPR) {
+				c.Found, c.PR = true, store.PR{Number: 7, State: store.PRClaiming, GHState: store.GHOpen}
+			})
+			r.reqs.mu.Lock()
+			r.reqs.attention = func(fixwork.AttentionPayload) (string, string) { return store.RequestFailed, claiming }
+			r.reqs.mu.Unlock()
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change")
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			if a := r.loop(w.ID).Attention; a == nil || a.Refused != claiming {
+				t.Fatalf("the loop's record of its attention %+v, want magnum's refusal", a)
+			}
+			r.fixes.setCI(func(c *FixCIPR) { c.PR.State, c.PR.GHState = store.PRReviewed, gh })
+			for range 4 {
+				r.clock.Add(time.Minute)
+				r.fixTick()
+			}
+			if n := len(r.reqs.attentions(t)); n != 1 {
+				t.Fatalf("%d attention requests on a reviewed row of a %s PR, want the end's raise alone", n, gh)
+			}
+		})
+	}
+}
+
 // The factory asks again once per row of magnum's: a raise magnum refuses
 // again on the row the factory read reviewed (it moved on meanwhile) waits
 // for the row to change, and is asked again then.

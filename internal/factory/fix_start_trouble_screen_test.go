@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/tui"
 	"github.com/zhuravel/magnum/internal/waits"
@@ -135,5 +137,43 @@ func TestFailedStartsThatWaitOnYouSayYourStop(t *testing.T) {
 	d := r.data(time.Time{})
 	if card := d.Cards[-81].Task; !strings.Contains(card.WaitingFor, "your stop holds autofix off") || strings.Contains(card.WaitingFor, "tries again at") {
 		t.Errorf("its card waits for %q, want your stop named and no next try", card.WaitingFor)
+	}
+}
+
+// The factory screen reads a PR's failed starts and your stop's hold from the
+// ledger of the factory's registry (PRStates: StartFail, StopHold), which
+// its row and card say; a PR you took out of the factory's fixes (fix off)
+// reads neither (the reviewer's P3-3 on 8ef4cf3f).
+func TestPRStatesReadTheFailedStartsAndYourStopOfAPRTheFactoryFixes(t *testing.T) {
+	l, st := magnumLayout(t)
+	now := time.Now().UTC()
+	head := strings.Repeat("ab", 20)
+	reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+	ledger := fixwork.Ledger{
+		StartFail: &fixwork.StartFail{Head: head, Fails: 3, Cause: startCauseResetDB, At: now, Next: now.Add(20 * time.Minute), Run: 3,
+			Since: now.Add(-40 * time.Minute), Line: "claim factory4: reset_db failed"},
+		Stopped: &fixwork.StopHold{Head: head, At: now},
+	}
+	var refs []PRRef
+	for n := 1; n <= 2; n++ {
+		pr := magnumPR(t, st, n, head, nil)
+		setKV(t, st, fixwork.KVPRFixOwner(pr.ID), fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: now.Add(-time.Hour), By: "magnum fix --handover"})
+		factoryWork(t, reg, n, registry.PRWorkIdle, 0, func(u *registry.PRWorkUpdate) {
+			u.Ledger(ledger)
+			if n == 2 {
+				u.FixOff(&fixwork.FixOff{Since: now, By: "magnum fix --off"})
+			}
+		})
+		refs = append(refs, PRRef{"example/shop", n})
+	}
+	views, err := NewMagnum(l, selfConfig()).PRStates(t.Context(), refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[refs[0]]; v.StartFail == nil || v.StartFail.Run != 3 || v.StopHold == nil || v.StopHold.Head != head {
+		t.Errorf("#1: failed starts %+v, stop %+v; want the ledger's run of 3 and your stop's hold", v.StartFail, v.StopHold)
+	}
+	if v := views[refs[1]]; v.StartFail != nil || v.StopHold != nil {
+		t.Errorf("#2, fix off: failed starts %+v, stop %+v; want none", v.StartFail, v.StopHold)
 	}
 }

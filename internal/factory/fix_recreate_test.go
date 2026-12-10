@@ -9,6 +9,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -264,4 +265,152 @@ func TestYourAskToRecreateEndsWithTheWaitItAnswered(t *testing.T) {
 			t.Fatalf("the ask %+v, phase %s; want none recorded and nothing queued", w.Ledger.Recreate, w.Phase)
 		}
 	})
+}
+
+// Your ask to recreate the fix copy's databases goes with the queued fix that
+// carried it when the fix's start drops it (the reviewer's P3-1 on e6316b30):
+// a head that moved under the queued fix (dropStart), and the PR taken out of
+// the factory's fixes while the fix waits in line (dropQueued). No later claim
+// at the same head recreates the databases unasked.
+func TestYourAskToRecreateGoesWithTheQueuedFixTheStartDrops(t *testing.T) {
+	asked := func(t *testing.T) *lookRig {
+		t.Helper()
+		r := newStartFailsRig(t)
+		r.failStarts(errResetFails, 3)
+		r.busyClaims(true) // the queued fix waits in line, its ask recorded
+		if q := r.ask(ReqFix, FixPayload{PRRef: shopPR, RecreateDBs: true}); q.State != registry.RequestDone {
+			t.Fatalf("the ask: %s %q", q.State, q.Result)
+		}
+		if a := r.ledger().Recreate; a == nil || a.Head != headA {
+			t.Fatalf("the ask %+v, want it recorded at %s", a, textx.ShortSHA(headA))
+		}
+		return r
+	}
+	noRecreate := func(t *testing.T, r *lookRig, when string) {
+		t.Helper()
+		if a := r.ledger().Recreate; a != nil {
+			t.Fatalf("%s: the ask %+v stays, want it dropped", when, a)
+		}
+	}
+	t.Run("a head that moved under the queued fix", func(t *testing.T) {
+		r := asked(t)
+		r.fixes.mu.Lock()
+		fp := r.fixes.prs[shopPR] // magnum's registry reads the PR at a push, which the look has not seen yet
+		fp.Head, fp.Review.SHA = headB, headB
+		r.fixes.prs[shopPR] = fp
+		r.fixes.mu.Unlock()
+		r.busyClaims(false)
+		r.fixTick()
+		if evs := r.eventsWith("fix.dropped", "the head moved to bbbbbbb"); len(evs) == 0 {
+			t.Fatalf("fix.dropped %+v, want the queued fix dropped for the push", r.events(0, "fix.dropped"))
+		}
+		noRecreate(t, r, "after the queued fix was dropped")
+	})
+	t.Run("the PR taken out of the factory's fixes while the fix waits", func(t *testing.T) {
+		r := asked(t)
+		if err := r.reg.UpdatePRWork(r.ctx, r.w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+			u.FixOff(&fixwork.FixOff{Since: r.clock.Now(), By: "magnum fix --off"})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		r.busyClaims(false)
+		r.fixTick()
+		if evs := r.eventsWith("fix.refused", "you took the PR out of the factory's fixes"); len(evs) == 0 {
+			t.Fatalf("fix.refused %+v, want the queued fix dropped for your fix off", r.events(0, "fix.refused"))
+		}
+		noRecreate(t, r, "after the queued fix was dropped")
+	})
+}
+
+// Your ask to recreate the fix copy's databases is bound to the head magnum's
+// registry reads now: a registry that cannot say it, or has the PR no longer
+// open, refuses the ask (its dry run too), and nothing is recorded or queued
+// (the reviewer's P2-1 on W0.5).
+func TestYourAskToRecreateIsRefusedWhenMagnumsRegistryCannotSayTheHeadOrHasThePRClosed(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		edit func(c *FixCIPR)
+		want string
+	}{
+		{"a registry that cannot say", func(c *FixCIPR) { c.NoRegistry = true }, "cannot say the PR's head now"},
+		{"the PR no longer open", func(c *FixCIPR) { c.PR.GHState = store.GHClosed }, "has the PR no longer open"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newStartFailsRig(t)
+			r.failStarts(errResetFails, 3)
+			r.fixes.setCI(c.edit)
+			for _, dry := range []bool{true, false} {
+				q := r.ask(ReqFix, FixPayload{PRRef: shopPR, RecreateDBs: true, DryRun: dry})
+				if q.State != registry.RequestFailed || !strings.Contains(q.Result, c.want) || !strings.Contains(q.Result, "nothing was queued") {
+					t.Fatalf("dry run %v: %s %q, want refused: %s", dry, q.State, q.Result, c.want)
+				}
+			}
+			if w := r.work(r.w.ID); w.Ledger.Recreate != nil || w.Phase != registry.PRWorkIdle {
+				t.Fatalf("the ask %+v, phase %s; want none recorded and nothing queued", w.Ledger.Recreate, w.Phase)
+			}
+		})
+	}
+}
+
+// Your fix off ends your ask to recreate the fix copy's databases at once, and
+// your stop of a work that runs no loop does too, not only the fix on that comes
+// later (the reviewer's P2-1 on W0.5).
+func TestYourFixOffAndYourStopOfAnIdleWorkEndYourAskToRecreate(t *testing.T) {
+	seeded := func(t *testing.T) *lookRig {
+		t.Helper()
+		r := newStartFailsRig(t)
+		r.failStarts(errResetFails, 3)
+		l := r.ledger()
+		l.Recreate = &fixwork.RecreateAsk{At: r.clock.Now().UTC(), Head: headA}
+		r.seedLedger(l)
+		return r
+	}
+	t.Run("fix off", func(t *testing.T) {
+		r := seeded(t)
+		if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			t.Fatalf("fix off: %s %q", q.State, q.Result)
+		}
+		if a := r.ledger().Recreate; a != nil {
+			t.Fatalf("the ask %+v after fix off, want none", a)
+		}
+	})
+	t.Run("a stop of an idle work", func(t *testing.T) {
+		r := seeded(t)
+		if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone || !strings.Contains(q.Result, "no fix loop runs") {
+			t.Fatalf("the stop: %s %q, want no loop to stop", q.State, q.Result)
+		}
+		if a := r.ledger().Recreate; a != nil {
+			t.Fatalf("the ask %+v after the stop, want none", a)
+		}
+	})
+}
+
+// Your fix keeps your ask to recreate the fix copy's databases only at the head
+// it was asked at, and ends the stop's hold and the backoff either way; `--on`
+// (no head) keeps none (the reviewer's P2-1 on W0.5).
+func TestYourFixEndsYourAskToRecreateUnlessItIsQueuedAtTheHeadItWasAskedAt(t *testing.T) {
+	for _, c := range []struct {
+		name, head string
+		kept, only bool // only: the ask alone, with no stop and no backoff beside it
+	}{
+		{"the head it was asked at", headA, true, false}, {"another head", headB, false, false}, {"no head (fix on)", "", false, false},
+		{"the ask alone, at another head", headB, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newStartFailsRig(t)
+			r.failStarts(errResetFails, 3)
+			l := r.ledger()
+			l.Recreate, l.Stopped = &fixwork.RecreateAsk{At: r.clock.Now().UTC(), Head: headA}, &fixwork.StopHold{Head: headA, At: r.clock.Now().UTC()}
+			if c.only {
+				l.Stopped, l.StartFail = nil, nil
+			}
+			r.seedLedger(l)
+			r.e.endAutofixHolds(r.ctx, r.work(r.w.ID), c.head)
+			got := r.ledger()
+			if (got.Recreate != nil) != c.kept || got.StartFail != nil || got.Stopped != nil {
+				t.Fatalf("the ledger after your fix at %q: ask %+v, backoff %+v, stop %+v; want the ask kept %v and the backoff and the stop ended",
+					c.head, got.Recreate, got.StartFail, got.Stopped, c.kept)
+			}
+		})
+	}
 }

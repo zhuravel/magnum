@@ -72,6 +72,27 @@ func TestALoopsEndNamesTheReportThatHoldsItsEntries(t *testing.T) {
 	}
 }
 
+// The report a loop's end names holds what it asks in each of the end's three
+// forms: a call magnum reads (a conflict's), the entries it names, and the
+// counted words; a loop whose cycles left nothing names the last report. Mutants:
+// the last report in the calls' text, in the counted words, or no report when
+// no cycle left anything.
+func TestALoopsEndNamesTheReportThatHoldsItsEntriesInEveryForm(t *testing.T) {
+	const prURL, ref = "https://github.com/example/shop/pull/7", "example/shop#7"
+	const first, last = "/r/cycle-1/fx-fixer.md", "/r/cycle-2/fx-fixer.md"
+	if got := LoopNeedsText([]FixCarry{{Report: first, NeedsYou: []string{itemConflict}}}, nil, nil, last, prURL, ref, true); !strings.HasSuffix(got,
+		"; details: "+first) {
+		t.Errorf("the end of a loop whose first cycle left a conflict: %s, want the first report", got)
+	}
+	if got := LoopNeedsText([]FixCarry{{Report: first, NeedsYou: []string{itemLocal}}}, nil, nil, last, prURL, ref, false); !strings.HasSuffix(got,
+		": "+first) {
+		t.Errorf("the end of a loop whose first cycle left a finding, counted: %s, want the first report", got)
+	}
+	if got := LoopNeedsText([]FixCarry{{Report: first}}, nil, nil, last, prURL, ref, false); !strings.HasSuffix(got, ": "+last) {
+		t.Errorf("the end of a loop whose cycles left nothing: %s, want the last report", got)
+	}
+}
+
 // The PR's description is one item whichever review's id its entry names:
 // each cycle's entry names the review that cycle fixed, so two cycles that
 // left the description leave it once, the newest cycle's entry winning.

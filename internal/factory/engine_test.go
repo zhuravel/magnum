@@ -178,6 +178,7 @@ type fakeRuntime struct {
 	againFixes []askCall
 	fixAtRole  string
 	fixAtYou   bool
+	fixAtErr   error
 	// The hooks (hooks_test.go): hookSocket is UseHookSocket's path, wakes
 	// the Wake calls and wakeCtxs their contexts, observes the Observe
 	// calls, waitWakes the WaitWakes calls; order is the sequence of the
@@ -346,7 +347,7 @@ func (f *fakeRuntime) AskWalk(ctx context.Context, w registry.PRWork, head strin
 func (f *fakeRuntime) FixAtWork(context.Context, int64) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.fixAtRole, f.fixAtYou, nil
+	return f.fixAtRole, f.fixAtYou, f.fixAtErr
 }
 
 // setFixAtWork makes FixAtWork answer role and you.
@@ -354,6 +355,13 @@ func (f *fakeRuntime) setFixAtWork(role string, you bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fixAtRole, f.fixAtYou = role, you
+}
+
+// setFixAtWorkErr makes FixAtWork fail with err (nil: answer again).
+func (f *fakeRuntime) setFixAtWorkErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fixAtErr = err
 }
 
 // setAskFixErr makes AskFix (and AskWalk) answer err.
