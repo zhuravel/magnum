@@ -44694,6 +44694,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `fixwork.JudgedRemark`, `fixwork.DescriptionPlace`, `fixwork.Ledger.Nothing`, `factory.FixerCall.Item` and
     `.Report`, `tui.CardQuestion.Item` and `.Report`, `tui.CardCalls.Unraised`.
 
+- **The author's call is read in any case, and a loop's end names the report that holds what it asks** (2026-12-10,
+  an own PR's loop held for an hour on a default the fixer had taken; amends "Every reader of the author's call takes
+  either apostrophe" and "Every item a fix loop leaves you is on the PR's call card, carried ones too").
+  - Why (the hold). A local round's P2 left the choice to the author inside its Fix, in lower case and before the
+    options ("Users see a different result with each option, so this is the author's call."). The fixer took the
+    safer option and listed it under `## Defaults taken`. `localDefaultOf` read the finding through
+    `fixwork.HasAuthorsCall`, which compared "This is the author's call." with a capital T, so the settle said "F1 of
+    review-<n>.json is no author's call" and held the default as your call. The loop ended needs_you on it, and by
+    rule 2 of the look a colleague's change request that came after waited until `magnum fix --done`.
+  - Why (the report). That end named the last cycle's report, which held nothing, for the first cycle's carried F1:
+    `fixwork.LoopNeedsText` put the last report after the calls and entries it carried. The factory screen's `e`
+    already opened the report that holds them (fixerReport); `magnum status` and the PR's attention did not.
+  - The rule. `HasAuthorsCall` and `EndsAuthorsCall` read the sentence through one normalizer (`callWords`): either
+    apostrophe, any case, anywhere in the text for the first and at the Fix's end for the second. A negation ("This
+    is not the author's call.") or a misspelling is still none. `LoopNeedsText` names the report of the newest cycle
+    that left one of the calls or entries it names (an earlier cycle's when the last one left none), as fixerReport
+    picks it. The proof stays: a local default holds nothing only where a handed round's finding at its place and
+    priority leaves the choice to the author.
+  - Not changed: rule 2 of the look (a PR whose attention is a loop's own calls starts no loop on new work,
+    `fixwork.DecideOpen`) and the restarted daemon's wait for its predecessor's lease (R7, `tendFix`).
+  - Tests, failing first: `TestTheAuthorsCallIsReadInAnyCase` and `TestALoopsEndNamesTheReportThatHoldsItsEntries` in
+    internal/fixwork; `TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing` in
+    internal/factory. No migration, no new configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

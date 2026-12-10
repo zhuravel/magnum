@@ -310,9 +310,20 @@ func CarryOn(carried []FixCarry, report string, needs []string, answered map[str
 // entries magnum cannot read as calls (left). A call is named once, by its
 // comment id: a later cycle's entry for it wins.
 func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string) {
+	calls, left, _ := loopCalls(carried, entries, answered, report, prURL, ref)
+	return calls, left
+}
+
+// loopCalls is LoopCalls with the report of the newest cycle that left one
+// of the calls or entries it names (holder): an earlier cycle's when the
+// last one left none of them, else report.
+func loopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string,
+	string) {
 	if len(carried) == 0 {
-		return NeedsYouCallsOf(entries, answered, report, prURL, ref)
+		calls, left := NeedsYouCallsOf(entries, answered, report, prURL, ref)
+		return calls, left, report
 	}
+	holder := ""
 	groups := append(slices.Clone(carried), FixCarry{Report: report, NeedsYou: entries})
 	seen := map[string]bool{}
 	type part struct {
@@ -340,6 +351,9 @@ func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, r
 				seen[n.ID] = true
 			}
 		}
+		if holder == "" && len(calls)+len(left) > 0 {
+			holder = g.Report
+		}
 		parts[i] = part{calls: calls, left: left}
 	}
 	var calls []attention.FixCall
@@ -347,7 +361,7 @@ func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, r
 	for _, p := range parts {
 		calls, left = append(calls, p.calls...), append(left, p.left...)
 	}
-	return calls, left
+	return calls, left, cmp.Or(holder, report)
 }
 
 // LoopEntry is one entry of "## Needs you" a loop's end leaves the author
@@ -403,20 +417,22 @@ func entryKey(entry string) string {
 }
 
 // LoopNeedsText is NeedsYouText over a loop's calls (LoopCalls): the
-// carried ones and the last cycle's, each once, with the last report as
-// the details.
+// carried ones and the last cycle's, each once, with the report of the
+// newest cycle that left one of them as the details (an earlier cycle's
+// when the last one left none, as the factory screen's e opens it), so the
+// attention never names a report that holds none of what it asks.
 func LoopNeedsText(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string, named bool) string {
 	if len(carried) == 0 {
 		return NeedsYouText(entries, answered, report, prURL, ref, named)
 	}
-	calls, left := LoopCalls(carried, entries, answered, report, prURL, ref)
+	calls, left, holder := loopCalls(carried, entries, answered, report, prURL, ref)
 	switch {
 	case len(calls) > 0:
-		return attention.FixCallsText(calls, moreWords(left), report)
+		return attention.FixCallsText(calls, moreWords(left), holder)
 	case named:
-		return NeedsYourCall(left, report)
+		return NeedsYourCall(left, holder)
 	}
-	return NeedYourCall(left) + ": " + report
+	return NeedYourCall(left) + ": " + holder
 }
 
 // FixCalls are the calls of the findings the fixer of the loop st left to
