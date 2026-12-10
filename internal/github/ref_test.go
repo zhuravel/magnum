@@ -109,6 +109,31 @@ func TestIsBot(t *testing.T) {
 	}
 }
 
+// A login [github] bots lists (SetBots) is a bot wherever IsBot is asked,
+// in any case and with or without "[bot]": a company's service account is
+// a User to GitHub and has no "[bot]". The list is the last one set: an
+// empty one leaves GitHub's own marks alone, and a blank entry names no
+// one.
+func TestAConfiguredBotLoginIsABot(t *testing.T) {
+	t.Cleanup(func() { SetBots(nil) })
+	if IsBot("User", "example-bot") {
+		t.Fatal("a user is a bot before the list names it")
+	}
+	SetBots([]string{"Example-Bot", " ", ""})
+	for _, login := range []string{"example-bot", "EXAMPLE-BOT", "example-bot[bot]"} {
+		if !IsBot("User", login) || !IsBot("", login) {
+			t.Errorf("%q is not a bot with the list naming it", login)
+		}
+	}
+	if IsBot("User", "zhuravel") || IsBot("", "") {
+		t.Error("a login the list does not name is a bot")
+	}
+	SetBots(nil)
+	if IsBot("User", "example-bot") {
+		t.Error("an emptied list still names the login")
+	}
+}
+
 // An author is an account when the name and the kind match: an App's review
 // in GraphQL ("zhuravel", Bot) or REST ("zhuravel[bot]") form is the App's,
 // never the user's of the same name, and the other way round.

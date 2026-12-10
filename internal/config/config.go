@@ -316,6 +316,12 @@ type GitHub struct {
 	// that identity's budget to recover, while running rounds finish and the
 	// poll keeps its own floor of 50. 0 = off; at most 5000.
 	BudgetFloor int `toml:"budget_floor"`
+	// Bots are the logins of accounts that act as bots though GitHub keeps
+	// them as users, with no "[bot]" (a company's deploy or status
+	// account): github.IsBot counts them as bots everywhere, in any case
+	// and with or without "[bot]" (github.SetBots, which the CLI sets as it
+	// loads the config). None by default.
+	Bots []string `toml:"bots"`
 }
 
 type Herdr struct {

@@ -53,10 +53,16 @@ func defaultFollow(ctx context.Context, path string) *exec.Cmd {
 // reportOf is the report e opens on the row or task id ("" for none) and
 // its name: on the ready card the QA run's (summary.md), elsewhere the
 // fixer's ("claude-fix.md"), else the QA run's of a stop on the writer's
-// declines.
+// declines. On a call card's question, the report that holds its call or
+// item (CardQuestion.Report: an earlier cycle's for one the loop carried).
 func (m factoryModel) reportOf(id int64) (path, name string) {
 	cards := m.data.Cards[id]
 	path = cmp.Or(cards.Task.FixReport, cards.Task.QAReport)
+	if c := cards.Question; m.view == fvQuestion && id == m.task && c != nil && c.Calls != nil && !m.q.past {
+		if cur := m.q.cur; cur >= 0 && cur < len(c.Questions) && c.Questions[cur].Report != "" {
+			path = c.Questions[cur].Report // the report that holds the call or the item on the card: its cycle's
+		}
+	}
 	if m.view == fvReady {
 		path = ""
 		if cards.Ready != nil {

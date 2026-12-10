@@ -289,6 +289,35 @@ func TestATalkAboutAPRsCallsWritesItsFolderAndPromptsWithNoPRText(t *testing.T) 
 	}
 }
 
+// An item the fixer left you beside its calls (FixerCall.Item: no decision,
+// no reply) reaches the call liaison marked as one, `"item": true` in
+// calls.json, and its prompt says an item is yours to do and never
+// decided; a call has no mark.
+func TestATalkMarksTheItemsBesideTheCalls(t *testing.T) {
+	g := newCallRig(t)
+	waiting := g.waiting()
+	waiting.Calls = append(waiting.Calls, FixerCall{Item: "description", URL: "https://github.com/example/app/pull/12",
+		Title: "the PR's description", Words: "not fixed. Only the author ticks the checklist."})
+	g.magnum.setPR(PRRef{Repo: "example/app", Number: 12}, &waiting)
+	g.askCallTalk("example/app#12")
+	g.tickAndWait()
+	var calls struct {
+		Calls []map[string]any `json:"calls"`
+	}
+	readJSON(t, g.layout.FactoryCallDir("example/app", 12), callCallsFile, &calls)
+	if len(calls.Calls) != 3 {
+		t.Fatalf("calls.json %+v, want the two calls and the item", calls.Calls)
+	}
+	for i, c := range calls.Calls {
+		if item, _ := c["item"].(bool); item != (i == 2) {
+			t.Errorf("calls.json entry %d %+v: item %v, want it on the item alone", i, c, item)
+		}
+	}
+	if talks := g.rt.talked(); len(talks) != 1 || !strings.Contains(talks[0].Prompt, "is the operator's to do") {
+		t.Errorf("the prompt does not say what an item is: %+v", talks)
+	}
+}
+
 // A file GitHub could not give is left out, never kept from an earlier
 // talk: the liaison says it could not be read.
 func TestATalkLeavesOutWhatItCouldNotRead(t *testing.T) {

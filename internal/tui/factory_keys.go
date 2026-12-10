@@ -1193,7 +1193,7 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 	case c.Calls != nil && m.view == fvQuestion:
 		c.Hints = callHints(c, c.Questions[c.Current])
 	case c.Calls != nil:
-		c.Hints = callRecapHints(len(c.Questions))
+		c.Hints = callRecapHints(c)
 	case m.view == fvQuestion:
 		p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
 		c.Hints = dropHints(p.questionHints(c, c.Questions[c.Current], c.Current), "z")
@@ -1265,8 +1265,7 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		case "T":
 			return m.callTalkKey(*c), true
 		case "d":
-			r, _ := m.row(m.task)
-			return m.doneKey(r, followDone), true
+			return m.callDoneKey(*c), true
 		case filesKey:
 			if drawnDetail(q) == nil {
 				return m.note("files: the fixer named no files for this call"), true
@@ -1283,6 +1282,10 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 				m.q.files, m.q.scroll = false, 0
 			}
 			return nil, k == "esc" || callTakes(k)
+		}
+		if q.Item != "" && k == "enter" { // an item: no option to take, enter goes on
+			m.itemSeen(c, cur)
+			return nil, true
 		}
 	}
 	if q.Past != "" { // an answer from your past answers: its own keys, ahead of the question's
@@ -1399,6 +1402,15 @@ func (m *factoryModel) take(c *QuestionCard, cur, i int) tea.Cmd {
 	return nil
 }
 
+// itemSeen is enter on item cur of call card c (CardQuestion.Item): the
+// batch notes it read, with no reply (callFollow sends nothing for it), and
+// the card moves on to the next question without an answer, else to the
+// recap.
+func (m *factoryModel) itemSeen(c *QuestionCard, cur int) {
+	m.batch(m.task, c).answers[batchKey(c.Questions[cur])] = factoryAnswer{option: -1, at: m.now()}
+	m.advance(c)
+}
+
 // advance moves to the next question without an answer, else to the recap.
 func (m *factoryModel) advance(c *QuestionCard) {
 	next := m.nextOpen(c, m.q.cur)
@@ -1474,8 +1486,7 @@ func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 		}
 		return m.planReplies(shown), true
 	case c.Calls != nil && k == "d":
-		r, _ := m.row(m.task)
-		return m.doneKey(r, followDone), true
+		return m.callDoneKey(*c), true
 	case c.Calls != nil && k == "T":
 		return m.callTalkKey(*c), true
 	}

@@ -231,7 +231,9 @@ type callsDoc struct {
 
 // callItem is a call of calls.json: what its card draws, and each option
 // with the reply the card posts for it (Reply); WontFix starts the reply of
-// a won't fix, your reason after it.
+// a won't fix, your reason after it. Item marks an item the fixer left you
+// (FixerCall.Item): no option, no won't fix and no thread to decide in,
+// yours to do.
 type callItem struct {
 	Thread   int64               `json:"thread"`
 	URL      string              `json:"url"`
@@ -240,8 +242,9 @@ type callItem struct {
 	Title    string              `json:"title"`
 	Words    string              `json:"words,omitempty"`
 	Options  []callChoice        `json:"options"`
-	WontFix  string              `json:"wont_fix_reply_starts"`
+	WontFix  string              `json:"wont_fix_reply_starts,omitempty"`
 	Details  *fixwork.CallDetail `json:"details,omitempty"`
+	Item     bool                `json:"item,omitempty"`
 }
 
 // callChoice is an option of a call: its label on the card and the reply it
@@ -291,6 +294,9 @@ func (e *Engine) writeCallFolder(ctx context.Context, dir, repo string, number i
 		for i, q := range card.Questions {
 			item := callItem{Thread: q.Thread, URL: q.URL, Priority: st.Calls[i].Priority, Place: st.Calls[i].Place, Title: q.Text,
 				Words: st.Calls[i].Words, WontFix: callWontLead, Details: st.Calls[i].Detail}
+			if q.Item != "" { // yours to do: nothing to decide, no reply
+				item.Item, item.WontFix = true, ""
+			}
 			for _, o := range q.Options {
 				if !o.Own {
 					item.Options = append(item.Options, callChoice{Label: o.Label, Reply: cmp.Or(strings.TrimSpace(o.Send), o.Label)})

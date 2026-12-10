@@ -145,7 +145,7 @@ func (m factoryModel) callMenu(c QuestionCard, q CardQuestion, acts bool) []menu
 	return []menuItem{
 		{"take the marked one", "enter", "enter", c.Cursor >= 0 && c.Cursor < len(q.Options) && !c.files}, files,
 		{"open its thread", "b", "b", acts && q.URL != ""}, {"read " + cmp.Or(name, "the fixer's report"), reportKey, reportKey, path != ""},
-		{"mark it done on GitHub", "d", "d", acts}, {"previous call", "backspace", "backspace", c.Current > 0},
+		{"mark it done on GitHub", "d", "d", acts && !unraised(c)}, {"previous call", "backspace", "backspace", c.Current > 0},
 		{"back", "esc", "esc", true},
 	}
 }

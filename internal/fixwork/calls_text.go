@@ -350,6 +350,58 @@ func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, r
 	return calls, left
 }
 
+// LoopEntry is one entry of "## Needs you" a loop's end leaves the author
+// (LoopEntries): the entry, in the fixer's own words (never put in an
+// event or a log), the report of the cycle whose fixer left it, beside
+// which its files place its thread, and that cycle's details of its
+// author's calls by comment id (nil for none).
+type LoopEntry struct {
+	Entry   string
+	Report  string
+	Details map[string]CallDetail
+}
+
+// LoopEntries are the entries of a loop's end, as LoopCalls names its
+// calls: those carried from its earlier cycles (carried, oldest first),
+// then the last cycle's (entries, its report at report with its details),
+// each once and at the place of the newest cycle that left it, whose entry
+// wins (entryKey: by comment id, a local review's finding by its whole
+// name, a conflict by its paths, any other entry by its words).
+func LoopEntries(carried []FixCarry, entries []string, report string, details map[string]CallDetail) []LoopEntry {
+	groups := append(slices.Clone(carried), FixCarry{Report: report, NeedsYou: entries, Details: details})
+	parts := make([][]LoopEntry, len(groups))
+	seen := map[string]bool{}
+	for i, g := range slices.Backward(groups) { // the newest first, so that its entry wins
+		for _, entry := range g.NeedsYou {
+			if k := entryKey(entry); !seen[k] {
+				seen[k] = true
+				parts[i] = append(parts[i], LoopEntry{Entry: entry, Report: g.Report, Details: g.Details})
+			}
+		}
+	}
+	return slices.Concat(parts...)
+}
+
+// entryKey is what names entry once among a loop's entries (LoopEntries):
+// its comment id, a local review's finding's whole name (its local id,
+// priority and place: LocalEntry.Name, as a message names it), a
+// conflict's paths, else its words.
+func entryKey(entry string) string {
+	n, ok := ReadNeedsYouEntry(entry)
+	l, local := ReadLocalEntry(entry)
+	switch {
+	case ok && n.Place == ConflictPlace:
+		return "conflict " + strings.Join(n.Paths, ", ")
+	case ok && n.Place == DescriptionPlace: // each cycle's names its own review: one description all the same
+		return DescriptionPlace
+	case ok && n.ID != "":
+		return "id " + n.ID
+	case local:
+		return "local " + l.Name()
+	}
+	return "entry " + strings.TrimSpace(entry)
+}
+
 // LoopNeedsText is NeedsYouText over a loop's calls (LoopCalls): the
 // carried ones and the last cycle's, each once, with the last report as
 // the details.
