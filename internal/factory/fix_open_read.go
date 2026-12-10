@@ -68,6 +68,9 @@ func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 				f.Calls, s.beside = calls, carry
 			}
 		}
+		if !f.Decided && len(f.Calls) == 0 { // fix_open_left.go: what a held loop left waits beside a person's review work
+			f.Left = loopLeft(s.c.in, msg)
+		}
 	}
 }
 

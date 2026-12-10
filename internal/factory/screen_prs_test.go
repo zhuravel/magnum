@@ -81,6 +81,33 @@ func TestALoopsRowSaysTheCallsItCarries(t *testing.T) {
 	}
 }
 
+// A loop started on a person's review beside what a held loop left you
+// (fix_open_left.go) carries a local review's finding, which has no thread:
+// its row counts it as a finding that waits for you, beside the calls.
+func TestALoopsRowSaysTheFindingsALoopLeftWaitForYou(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.publishedTask("PR-12320", 4530)
+	local := "F1 P2 docs/adr.md:29: took the safer option; the review leaves the choice to you"
+	for _, tc := range []struct {
+		entries []string
+		want    string
+	}{
+		{[]string{local}, "magnum fixes #4530 (cycle 1 of 5); 1 finding waits for you"},
+		{[]string{local, "4400000911 P2 app/models/offer.rb:43: not fixed. The author's call."},
+			"magnum fixes #4530 (cycle 1 of 5); 1 call and 1 finding wait for you"},
+	} {
+		r.pr(4530, func(v *PRState) {
+			v.HasOpen, v.Open = true, verdict(engine.OpenFixing, "fixing, cycle 1 of 5")
+			v.Fixing, v.Fix = true, engine.FixState{Cycle: 1, Cap: 5, Phase: "fixing", Head: prHead,
+				Carried: []fixwork.FixCarry{{Report: "/work/holds/fx-fixer.md", NeedsYou: tc.entries}}}
+		})
+		if w := rowOf(t, r.data(time.Time{}), "PR-12320").WaitsOn[0]; w.What != tc.want {
+			t.Errorf("the row of a loop that carries %v: %q, want %q", tc.entries, w.What, tc.want)
+		}
+	}
+}
+
 // A published task whose PR magnum's fixer works on says so on its row, as
 // an agent at work (the moving mark), with the loop's cycle; before, every
 // published task said "magnum: review of #N".

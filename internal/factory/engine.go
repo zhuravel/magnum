@@ -1567,6 +1567,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// first tick: QA decides from that walk, with no walk more.
 	e.repairQAWalks(ctx, tasks)
 	e.handleRequests(ctx)
+	e.heartbeat(ctx) // heartbeat.go: what holds the fix loops, rechecked before the lane tends them
 	if herdrUp {
 		e.fixLane(ctx)   // fix_lane.go: the fixes of your PRs, after their requests
 		e.parkCalls(ctx) // talk_call.go: the call liaisons whose PR's calls wait on nobody now, or that idled

@@ -44852,6 +44852,119 @@ skill versions); people add theirs to the sections before it, at the end of the 
     internal/fixwork; `TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing` in
     internal/factory. No migration, no new configuration key, no new dependency, no new export.
 
+- **A person's new change request starts a fix loop beside what an earlier loop left you** (2026-12-10, an own
+  PR's change request waited 33 minutes behind a held local default; amends rule 2 of "`autofix = "open"`: a fix
+  loop starts on anything open on your own PR once the reviewers settle" and extends "A decision call left to you
+  holds no start on other work").
+  - Why. An own PR's fix loop ended needs_you on one entry: a local review's finding (F1) whose default the fixer
+    had taken. A colleague's change request came an hour later. Rule 2 of the look (an attention that is a loop's
+    own calls starts no loop on new work) held it. The beside rule (beside.go) passes only decision calls in
+    another reviewer's thread, and a local finding has no thread. The change request waited 33 minutes, until
+    `magnum fix --done`.
+  - The rule (internal/fixwork, left.go; internal/factory, fix_open_left.go). The factory's look reads what the
+    held loop left from the loop's record (`Facts.Left`: its carried calls and last entries, as `fixwork.CarryOn`
+    carries them), but only while the PR's attention is that loop's own end, needs you, not lifted, in the words
+    magnum stores. When every entry waits aside of a new loop and a person's review work that no loop was handed
+    is open (a thread or a review body of another reviewer who is not a bot), rule 2 lets the rules after it
+    decide without the attention. Their verdict stands when it is a loop's start on work or what holds that start
+    (the day's cap, a pause, quiet hours, the settle), and its words name what waits: "starts a fix loop on 1
+    review body of a person; 1 finding a loop left waits for you (local finding F1 P2 docs/adr.md:29)".
+  - What waits aside: a local review's finding (no thread on GitHub), and the PR's description while magnum's
+    review of the head has no `Description: ✗` line. No fixer of the new loop is handed either. What still holds
+    the start, as before: a call in magnum's own thread, the description that magnum's review asks for again, a
+    conflict, an entry magnum cannot read, and work that is no person's review (a bot's thread, magnum's own new
+    review, or a conversation comment alone). magnum's own look records nothing left and keeps rule 2.
+  - The old items stay held and shown. The start carries them in the new loop's record (`fixAsk.Carried`, then
+    `fixLoop.Carried`), so the new loop's end asks them again in the PR's attention, with the loop's words. While
+    the loop runs, the PR's row says they wait ("1 finding waits for you", "1 call and 1 finding wait for you":
+    `carriedWaits` now counts local findings beside the calls). magnum's review is no round due for them
+    (`MagnumDue`, as for the calls beside a loop). `magnum fix --done` on the old attention still lifts it.
+  - Rejected: a start beside any held attention (a bot's thread or magnum's own new findings are the loop's
+    unfinished work, which you decide); lifting the old attention at the start (its items would leave the card
+    while nobody answered them).
+  - Tests, failing first: `TestAPersonsChangeRequestStartsALoopBesideWhatAHeldLoopLeft`,
+    `TestTheDescriptionALoopLeftWaitsBesideANewLoop`, `TestALeftoverANewLoopWouldTakeOrNoPersonsReviewStillHoldsTheStart`
+    and `TestWhatALoopLeftIsNamedWhileThePersonsWorkWaits` in internal/fixwork;
+    `TestAPersonsChangeRequestStartsAtOnceBesideWhatAHeldLoopLeft`, `TestACallInMagnumsThreadStillHoldsAPersonsChangeRequest`
+    and `TestALoopsRowSaysTheFindingsALoopLeftWaitForYou` in internal/factory. No migration, no new configuration key,
+    no new dependency. New exports: `fixwork.Facts.Left` and `fixwork.LeftWords`.
+
+- **The factory's heartbeat rechecks what holds the fix loops each tick** (2026-12-10, holds that each waited on a
+  manual nudge; builds on "Restarts and stale leases" (R7 of T3a) and on "A person's new change request starts a fix
+  loop beside what an earlier loop left you" above).
+  - Why. On 2026-12-09 and 2026-12-10 these holds each needed you, though their cause was gone:
+    - A restart with `magnum factory install --drain` left a loop at work for 5m21s, until the old daemon's lease ran
+      out.
+    - A loop ended "the re-review did not post (error)". magnum's own retry posted that re-review at the same head ten
+      minutes later, and raiseWhenReviewed raised the failed attention again once magnum's row read reviewed. It held
+      the PR until a new head.
+    - Two loops held on a local default that an older build's proof read wrong took `magnum fix --done` each.
+    - A held loop whose PR moved to a new head kept its alert standing while magnum's row had moved on.
+    - A person's two change requests on an own PR started no loop for two hours. The PR's third loop of the day had
+      started (you stopped it with `magnum abort`), and the day's cap (`autofix_max_loops`) held the start. The
+      look's verdict needed you, but the PR's row said "reviewed" and nothing asked you.
+  - The rule (internal/factory, heartbeat.go). A registry of rules (`beatRules`): each has a name, the PR work
+    phases it checks, and a check that says what it does with a PR's work: lift, free, ask, or leave with the reason.
+    The daemon sweeps after the requests and before the fix lane, at each tick, with no agent and no read of GitHub:
+    the factory's registry, the loops' records and magnum's registry alone. A daemon that drains skips the sweep.
+    - `dead_lease` frees the lease of a loop at work when the holder's name reads, the holder is not this process,
+      and its process is gone: no process has its pid (kill 0 says ESRCH), or ps says that pid's process started
+      after the holder did. The fix lane then takes the loop in the same tick.
+    - `rereview_posted` lifts a loop that ended because magnum's re-review did not post or did not come in time
+      (its attention's words, now shared constants), when the loop carries no call and magnum's registry shows that
+      re-review posted (a review id) at the loop's head after the end. magnum lifts the attention, and the look reads
+      the review.
+    - `default_proven` lifts a loop held for you only on local findings, none carried, each listed under the last
+      turn's "## Defaults taken" and not under "## Needs you", when `localDefaultOf` proves each one the author's call
+      now, as the settle does.
+    - `moved_on` lifts a loop held for you when the PR's head changed after the hold and magnum's row no longer holds
+      its attention. The factory lifts it alone: magnum holds nothing to lift. A closed or merged PR stays
+      `healClosedHeld`'s.
+    - `review_waits` asks you once about a person's review work that waits behind a hold, while `[factory] fix` is
+      "on" (with it off no loop starts on the review, as the ask says). Three holds name that work in the look's
+      verdict (`OpenVerdict.Behind`: threads and review bodies of another reviewer who is no bot), and
+      `OpenVerdict.BehindHold` names the hold: rule 2's attention, your stop of a loop (`magnum abort`, until the
+      head moves) and the day's cap of loops. The ask is one fix lane alert per PR, worded as what you do:
+      `magnum fix` starts the loop past each of them, and an answer to the attention lets the look start it.
+      `beat.json` in the PR's folder keeps its words, so a new set of reviews or another hold asks again and the
+      same words do not. The alert stands while the look's verdict names the same set behind the same hold
+      (`fixAlertBehind`).
+    - The stop and the cap stay. A stop is your word, and the cap bounds what autofix spends on one PR. A person's
+      change request does not lift either: the ask tells you, and `magnum fix` is your one step.
+  - Every lift, free and ask writes a `heartbeat.lift`, `heartbeat.free` or `heartbeat.ask` event: the PR, the rule,
+    the facts it checked and what it did. A leave writes nothing, since it would repeat at each tick, and
+    `magnum heartbeat --dry-run` prints it with its reason.
+  - A hold that no rule proves gone stays where it is. Its attention and its alert already ask you, in the loop's own
+    words, so the heartbeat adds no second item and no new channel.
+  - Switches: `[factory.heartbeat] enabled` (default true) and `off` (rules it skips, default none). `magnum heartbeat`
+    asks the daemon for a sweep now (request `heartbeat`), and `--dry-run` for what the next sweep would do.
+  - Left out of v1, because their facts cannot be checked exactly or a path covers them:
+    - A past answer as the proof of a default. No record keeps which local finding you answered with `magnum fix
+      --done`: the next loop's record replaces the loop's, so a match would be a guess.
+    - Asking magnum for the re-review again while it has not posted. That spends a review round, and the failed
+      attention already asks you (`magnum review`).
+    - A rerun of a fixer whose turn failed, or of a CI check. No fact proves that a retry clears the cause.
+    - A PR that closed or merged under a hold. `healClosedHeld` returns its work to idle at each tick already.
+  - Not changed: tendFix still takes a lease that ran out by itself, and `magnum fix --done` keeps its words. Its
+    lift is `liftLoop` now, which the heartbeat shares.
+  - Tests (internal/factory; each fails with its rule taken out of the registry):
+    `TestTheHeartbeatFreesTheLeaseOfADaemonThatIsGone`, `TestTheHeartbeatLeavesALeaseWhoseHolderMayStillRun`,
+    `TestTheHeartbeatLiftsALoopWhoseReReviewPostedAfterAll`, `TestTheHeartbeatLeavesAFailedLoopThatCarriesCalls`,
+    `TestTheHeartbeatLiftsAHoldWhosePRMovedOn`, `TestTheHeartbeatLiftsADefaultTheHandedRoundProves`,
+    `TestTheHeartbeatAsksOnceAboutAPersonsReviewBehindAHold` and `TestTheHeartbeatsSwitchesAndItsDryRun`. Failing
+    first: `TestRule2NamesThePersonsReviewWorkBehindTheAttention` and
+    `TestTheStopAndTheDaysCapNameThePersonsReviewWorkBehindThem` (internal/fixwork),
+    `TestTheHeartbeatAsksAboutAPersonsReviewTheDaysCapHolds` (internal/factory),
+    `TestFactoryHeartbeatIsOnByDefaultAndTakesItsRulesOff` (internal/config) and
+    `TestHeartbeatAsksTheFactoryForASweepOrItsDryRun` (internal/cli). The cut push's test helper (`heldCut`) now
+    names a holder the heartbeat does not read: its fake holder, pid 1 since a test date, read as gone wherever the
+    machine's pid 1 started after that date.
+  - No migration: `beat.json` is a new file in the PR's folder, and the verdict file gains `behind` and
+    `behind_hold`. New configuration table `[factory.heartbeat]`, new command `magnum heartbeat`, no new dependency.
+    New exports: `config.FactoryHeartbeat` and its `On`, `config.Factory.Heartbeat`, `config.HeartbeatRules`, the
+    `config.Beat*` rule names, `factory.ReqHeartbeat`, `factory.HeartbeatPayload`, `fixwork.OpenVerdict.Behind`,
+    `fixwork.OpenVerdict.BehindHold` and the `fixwork.Behind*` hold names.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

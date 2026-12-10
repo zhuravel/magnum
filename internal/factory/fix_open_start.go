@@ -192,6 +192,8 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 		s.v = e.lookQueue(ctx, s, fixAsk{Waits: s.waits, Mode: fixwork.FixModeCI, CIChecks: fixwork.CIEntries(s.f.CI.FailedRuns)})
 	case s.f.Attention != "" && len(s.f.Calls) > 0: // the fixer's calls wait beside the loop, which leaves their threads alone and carries them to its end
 		s.v = e.lookQueue(ctx, s, fixAsk{Waits: slices.Concat(s.waits, fixwork.CallKeys(s.f.Calls)), Carried: s.beside})
+	case s.f.Attention != "" && len(s.f.Left) > 0: // fix_open_left.go: what a held loop left waits beside the loop, which carries it to its end
+		s.v = e.lookQueue(ctx, s, fixAsk{Waits: s.waits, Carried: s.f.Left})
 	default:
 		s.v = e.lookQueue(ctx, s, fixAsk{Waits: s.waits})
 	}
@@ -288,6 +290,9 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	delete(e.fixNotes, w.ID)
 	l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy = "", "", time.Time{}, ""
 	msg := "autofix starts a fix loop on " + fixwork.WorkWords(s.work)
+	if len(ask.Carried) > 0 && len(s.f.Left) > 0 { // fix_open_left.go: beside what a held loop left
+		msg += "; " + fixwork.LeftWords(s.f.Left)
+	}
 	if ci {
 		msg = "autofix " + v.Why // "autofix starts a CI fix of required check Completion at a1b2c3d (CI fix 1 of 3)"
 	}

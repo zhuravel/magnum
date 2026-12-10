@@ -125,6 +125,7 @@ func newRoot(c *Context) *cobra.Command {
 		newPauseCmd(c), newDrainCmd(c), newResumeCmd(c), newRestartSessionsCmd(c), newSettingsCmd(c), newUICmd(c), newPostReviewCmd(c), newDBLockCmd(c), newFixReplyCmd(c), newCommentCmd(c), newFixSyncCmd(c), newPushCmd(c),
 		// Daemon
 		newDaemonCmd(c), newDaemonRestartCmd(c), newDaemonStopCmd(c), newInstallCmd(c), newUninstallCmd(c), newHooksCmd(c), newPanesCmd(c), newFactoryCmd(c),
+		newHeartbeatCmd(c),
 	)
 	noFileCompletionByDefault(root)
 	return root

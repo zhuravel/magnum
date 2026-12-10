@@ -213,7 +213,7 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 	}
 	if late := e.cfg.Pipeline.MagnumLateAfter.Duration; late > 0 && e.now().Sub(rr.Asked) >= late {
 		e.abortReReview(ctx, w, l, fmt.Sprintf("it did not come within %s of its request", textx.DurationWords(late)))
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCalls(fmt.Sprintf("fix loop ended: magnum's re-review of %s "+
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCalls(fmt.Sprintf(rereviewLateLead+"%s "+
 			"did not come within %s of its request ([pipeline] magnum_late_after)", textx.ShortSHA(rr.Ref.Head), textx.DurationWords(late)),
 			l, e.prURLOf(ctx, w), workKey(w))})
 		return
@@ -221,6 +221,14 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 	e.fixNote(ctx, w, "reviewing", fmt.Sprintf("the loop waits for magnum's re-review of %s (request %d)", textx.ShortSHA(rr.Ref.Head),
 		rr.Request))
 }
+
+// The words that start the attention of a loop that ended because magnum's
+// re-review did not post, or did not come in time, which the heartbeat's
+// rereview_posted rule reads (heartbeat.go).
+const (
+	rereviewUnpostedLead = "fix loop ended: the re-review did not post "
+	rereviewLateLead     = "fix loop ended: magnum's re-review of "
+)
 
 // continueLoop takes PR work w's loop l, whose re-review ended (end, as
 // magnum's fix.factory_round says it), to its next step (the port of the
@@ -265,7 +273,7 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 			textx.ShortSHA(head), cmp.Or(end.By, "stopped"))})
 		return
 	default:
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCalls(fmt.Sprintf("fix loop ended: the re-review did not post (%s)",
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCalls(fmt.Sprintf(rereviewUnpostedLead+"(%s)",
 			cmp.Or(end.Outcome, pipeline.OutcomeError)), l, prURL, key)})
 		return
 	}
