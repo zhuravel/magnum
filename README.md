@@ -10323,7 +10323,8 @@ launchd starts it on the landed version; with `restart = "manual"`, or a daemon 
 toast and `magnum status` ask for `magnum daemon-restart --when-idle`. The next start marks the version
 restarted (the newest version, when a crash kept the landing from noting the restart it waits for), which
 starts its measurement window. `magnum status` has a `learn:` line (the newest
-proposal, the held, passed and gating ones, a restart waiting), and the board's and the dashboard's titles
+proposal, the held, passed and gating ones, a restart waiting; for the oldest held one, when it expires and the
+gate's reason, such as replays that could not set up the checkout, a cause only the machine's owner can fix), and the board's and the dashboard's titles
 count the held proposals ("2 skill proposals to review", "skill ×2" when space is short).
 
 With `editor = true` the editor also runs on its own. A retro that stores a `general` miss of P0 to P2 or
@@ -10517,7 +10518,9 @@ symbolic link is refused, never followed), every file kept or added present in `
 every item kept, every miss
 accounted for, no pull request number, branch name or probe file (a file name or path that says probe, not
 an identifier such as `window.PROBE_SELECTOR`), no secret and no home directory path
-(size is not checked). A proposal that changes nothing is invalid, unless it skips every miss it was given:
+(that problem names each such line by its number and quotes the first three masked, so the nudge finds a
+line the curator could not tell leaks, such as gh-ost's `_<table>_gho_chk_1`, and the first prompt names the
+notes' own such lines by number; size is not checked). A proposal that changes nothing is invalid, unless it skips every miss it was given:
 then you confirm the skips. An invalid proposal gets one nudge naming its problems, then is kept as
 invalid; the live notes never change during a curation. One curation runs at a time, none while the retro,
 a notes critique, a skill edit or a skill gate runs (learn jobs run one at a time), and none starts while a round of the
@@ -10601,9 +10604,10 @@ state to write must have the fingerprint it named. When the notes changed since,
 proposal is critiqued again against them, uncounted. A proposal that loses a line cannot be applied by the
 critic either. `reject` and `recurate` (the second keeps the proposal as `superseded` for the next curator to
 read) start a new curation at once (with `[notes] curate` set), trigger `review`, under the daemon's own gates,
-and it reads the critic's reason. After `critic_declines` rejections and re-curations in a row the critic steps back: no new
-curation starts, and the repository's next proposal waits for you, until an apply or a decision of yours
-resets the count. An apply
+and it reads the critic's reason. After `critic_declines` rejections and re-curations in a row the critic steps back for a
+week from the last of them: no review curation starts, and the repository's proposals wait for you. After the week
+it takes the waiting one again, and its next rejection or re-curation steps it back for another week; an apply or a
+decision of yours resets the count. An apply
 that leaves the notes past a limit delays the repository's next curation for size by a week. The critic's
 rejections never dismiss a miss: only yours count. The decision toast ("proposal 12 of talkable/talkable
 applied by the critic (fable): …", "rejected by the critic (fable): …. A new curation runs.") replaces

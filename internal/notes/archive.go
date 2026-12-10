@@ -113,6 +113,22 @@ func lineLeaks(line string) bool {
 	return execx.Redact(line) != line || homePathRe.MatchString(line)
 }
 
+// LeakingLines are the numbers, from 1, of text's lines that the leak rules
+// refuse (lineLeaks): such a line leaves the notes without the archive, and
+// the curator's first prompt names them, since a word that only reads as a
+// token to the rules is no secret to an agent. nil = none.
+func LeakingLines(text []byte) []int {
+	var out []int
+	n := 0
+	for line := range strings.Lines(string(text)) {
+		n++
+		if lineLeaks(strings.TrimRight(line, "\r\n")) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // quoteLines quotes the first few of lines for a problem: the operator's
 // review and the curator's nudge (never an event) say which lines.
 func quoteLines(lines []string) string {

@@ -117,6 +117,17 @@ func (e *Engine) maybeLearnScan(ctx context.Context) {
 // under it (movedWords).
 const movedListed = 6
 
+// LearnProposalExpires is when a held or passed skill proposal expires
+// unless decided (expireLearnProposals): ProposalTTL from when it began to
+// wait so (WaitingSince; its making when later or unknown).
+func LearnProposalExpires(p store.LearnProposal) time.Time {
+	since := p.CreatedAt
+	if p.WaitingSince != nil && p.WaitingSince.After(since) {
+		since = *p.WaitingSince
+	}
+	return since.Add(ProposalTTL)
+}
+
 // expireLearnProposals expires the proposals held for the operator or
 // passed for the landing that nobody can use any more, as a notes proposal
 // expires: learn.expired, the worktree and the branch go, and the inputs
@@ -141,13 +152,9 @@ func (e *Engine) expireLearnProposals(ctx context.Context) {
 	}
 	now := e.now()
 	for _, p := range waiting {
-		since := p.CreatedAt
-		if p.WaitingSince != nil && p.WaitingSince.After(since) {
-			since = *p.WaitingSince
-		}
 		reason, words := "nobody decided it within 7 days", p.State+" for 7 days and nobody decided it"
 		var moved []string
-		if now.Sub(since) < ProposalTTL {
+		if now.Before(LearnProposalExpires(p)) {
 			if moved = e.masterMoved(ctx, p); len(moved) == 0 {
 				continue
 			}

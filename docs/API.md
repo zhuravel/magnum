@@ -11601,6 +11601,12 @@ const ControlsVersion = 1
     the drain for a reboot and its acknowledgement, and the factory's
     pause.json.
 
+const CriticStepBack = 7 * 24 * time.Hour
+    CriticStepBack is how long the critic stays stepped back from a repository
+    after the decline that made it: the repository's proposals wait for the
+    operator that long, then the critic takes the waiting one again, and its
+    next decline steps it back for as long again.
+
 const DrainQuietToastAfter = time.Hour
     DrainQuietToastAfter is how long a daemon stays quiet under a drain for
     a reboot before it says once that the drain still holds: the Mac did not
@@ -12026,8 +12032,12 @@ func CriticDeclines(ctx context.Context, st *store.Store, repoID int64) int
     sent back in a row, newest first: an apply by anyone or a decision of
     the operator ends the run; magnum's own decisions (an expiry, an invalid
     proposal, a stale follow-up) and waiting proposals neither count nor end it.
-    At notes critic_declines the critic steps back: the repository's next
-    proposal waits for the operator.
+    At notes critic_declines the critic steps back (CriticSteppedBack).
+
+func CriticSteppedBack(ctx context.Context, st *store.Store, repoID int64, limit int, now time.Time) bool
+    CriticSteppedBack reports whether the critic is stepped back from repoID
+    at now: limit declines in a row (CriticDeclines), the newest of them within
+    CriticStepBack.
 
 func DaemonPID(layout paths.Layout) (int, error)
     DaemonPID returns the pid of the running daemon from the pidfile, or 0 when
@@ -12306,6 +12316,11 @@ func KickDaemon(layout paths.Layout) (int, error)
 func KnowsControls(v string, pid, want int) bool
     KnowsControls reports whether the KVDaemonControls value v says that the
     daemon pid knows the controls of version want.
+
+func LearnProposalExpires(p store.LearnProposal) time.Time
+    LearnProposalExpires is when a held or passed skill proposal expires unless
+    decided (expireLearnProposals): ProposalTTL from when it began to wait so
+    (WaitingSince; its making when later or unknown).
 
 func LiveAgents(live []store.Session) (n, working int)
     LiveAgents counts the registry's live sessions (starting or live,
@@ -35396,6 +35411,12 @@ func HarnessDelta(before, after []File) (added, removed, changed []string)
 
 func IsArchive(p string) bool
     IsArchive reports whether the harness path p is the archive.
+
+func LeakingLines(text []byte) []int
+    LeakingLines are the numbers, from 1, of text's lines that the leak rules
+    refuse (lineLeaks): such a line leaves the notes without the archive,
+    and the curator's first prompt names them, since a word that only reads as a
+    token to the rules is no secret to an agent. nil = none.
 
 func Leftovers(r Repo, cutoff time.Time) ([]string, error)
     Leftovers lists the directories next to r's harness that a write left behind

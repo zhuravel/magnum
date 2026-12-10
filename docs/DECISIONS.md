@@ -25744,6 +25744,76 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
+- **A leak problem of a curation names its lines** (2026-12-10, amends "A curator proposes curated notes"). Four of
+  the last five curations of the largest repository's notes (about 800 KB) were stored invalid: "proposal.md holds
+  what looks like a secret (a token or a key)", once "harness/ARCHIVE.md" too. The live notes hold three lines the
+  leak rules refuse and nobody would call secret: a gh-ost constraint name `_<table>_gho_chk_1` (`gho_` is a GitHub
+  OAuth token's prefix to `execx.Redact`) and prose about an `Authorization: Basic` header. The curator prompt
+  already says such a line leaves the notes without the archive, but the problem named no line, so the one nudge
+  could not find them in 3,900 lines, and the curator kept them or archived them each time. Meanwhile that
+  repository's misses for its notes have waited since 2026-11-11.
+  - The secret and home-path problems now name each line by its number (the first ten), quote the first three
+    with the match masked (`<redacted>`, a home directory as `~/`), and, for `proposal.md` and the archive, say that
+    such a line leaves the notes without going to the archive. The token itself is never quoted, in the nudge,
+    the stored reason or the review.
+  - The curator's first prompt names those lines too, by number (`notes.LeakingLines` of the notes it copies, the
+    first 30), so the first turn on a large file need not fail on them: "Lines 541, 981 and 982 of current.md hold
+    such a word to magnum's leak rules". When the word is no real secret, the curator keeps the line's fact in a
+    reworded line without it (review finding 4: a gh-ost naming fact is a code fact, and the critic declines a
+    curation that drops one; `lineLeaks` exempts only the original line, so a reworded one passes every check).
+  - Rejected: narrowing `execx.Redact`'s token pattern (it is the last line of defence of every log; a looser
+    pattern there to suit the notes is the wrong trade) and exempting lines the live notes already hold (the design
+    wants such a line out of the notes, `lineLeaks`).
+  - Tests: in notes TestALeakProblemNamesTheLinesMasked and TestLeakingLinesNumbersTheLinesTheLeakRulesRefuse, in
+    engine TestTheCuratorPromptNamesTheLeakingLines (each written first and failed without its change).
+  No migration, no new key.
+- **The critic's step-back lasts a week** (2026-12-10, amends "The notes critic decides curation proposals"). The critic
+  declined two curations of the largest repository's notes on 2026-11-11 and stepped back. A step-back ended only at an
+  apply or a decision of the operator, and none came: in the month since, 22 curations of those notes (about 800 KB)
+  ran and none was decided (17 superseded, 5 invalid). Each waited for the operator, went stale within a day (judges write those notes every
+  hour) and was curated anew, or was stored invalid. The repository's misses for its notes, 20 of them, have waited
+  since that day, among them the same lesson missed twice (a change with no recorded decision, one with no eval
+  case). The operator asked eight times for magnum to "process notes for me" (the critic's entry), so a stall that
+  only he can end defeats the critic.
+  - Now the step-back lasts `CriticStepBack`, a week from the newest decline of the run (`CriticSteppedBack`, which
+    the critic's choice of a proposal, its decision's "stepped back" and `magnum notes`' "the critic stepped back"
+    all read). After it the critic takes the repository's waiting proposal again. A third decline steps it back for
+    another week and still marks no review curation, so a curator and a critic that disagree cost at most one
+    critique a week on the decline path. Undecided critiques (two per proposal) and critiques that end
+    `changed` (retried at the next tick) are bounded only by `critic_per_day`, as for any repository; before this
+    change a stepped-back repository cost no critique at all. An apply or a decision of the operator still resets
+    the count.
+  - A proposal made while the critic was away that no longer merges with the notes when it comes back is not
+    critiqued (the critic could only decline it and step back again for a mere "redo from the notes now"): the
+    next curation scan supersedes it as magnum's own, uncounted decision with a curation of the notes now, and the
+    critic takes that one (`criticBackStale`, review finding 1: judges write the largest notes every hour, so the
+    waiting proposal, under a day old from the daily stale follow-up, conflicts within hours).
+  - This reverses the design's rule (2026-10-10, section 3.4) that the next proposal waits for the operator. It
+    needs his explicit yes before a merge; a `critic_step_back` key ("0" = until you decide) is the way out if he
+    wants one.
+  - Rejected: a new `[notes]` key for the length (nothing asks to tune it), and stopping the daily stale
+    re-curation while the critic is stepped back (it is how a proposal waiting for the operator stays fresh, with the
+    critic off too).
+  - Tests (written first): in engine TestTheCriticComesBackAWeekAfterItSteppedBack (failed while the step-back had no
+    end) and TestTheCriticBackFromAStepBackGetsAFreshProposal (failed: the critic rejected the conflicting proposal); in cli TestTheListShowsTheCriticRunningAndWhatItLeftToYou says the list drops "the critic stepped back" a
+    week after the decline.
+  No migration, no new key.
+- **The learn line says why a skill proposal is held** (2026-12-10). No skill version has landed since 2026-11-14.
+  Proposals 24 to 26 were held one after the other and two of them expired, nobody having decided them in 7 days;
+  the 42 misses and 26 declined findings the retro keeps for the editor wait meanwhile. Two of the three were held for
+  the same cause: three gates in a row stopped because a replay's checkout could not be set up (the machine could not
+  build the Ruby an older head pins). `magnum status` said only "1 held for review", which reads as a review that can
+  wait, not as a machine fault that stops the loop.
+  - The `learn:` line now gives, for the oldest held proposal, when it expires (`engine.ProposalTTL` from when it
+    began to wait: `engine.LearnProposalExpires`, which `expireLearnProposals` uses too) and its reason, the first
+    line clipped to 200 runes. One past its expiry while the daemon is down reads "expired, waiting for the daemon".
+    `--json` has them as `held_why` and `held_expires`.
+  - Rejected: holding the editor while the gate's replays cannot set up (the editor's run is cheap beside the
+    replays, and a held proposal already stops it till it expires); a doctor check of the replay's setup (it would need
+    a checkout of an old head, which is the replay itself).
+  - Test: in cli TestStatusLearnLineSaysWhyAProposalIsHeld (written first; TestStatusLearnLineShowsTheLoop now shows
+    the expiry).
+  No migration, no new key.
 
 - **2026-12-10: the improvement loop's evidence lists the skills and subagents of the Claude agents.** Another
   factory found that its sessions loaded the operator's personal chat setup (a plugin that caps lists at five items,

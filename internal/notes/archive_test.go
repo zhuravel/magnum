@@ -277,3 +277,47 @@ func TestPrepareScratchCopiesTheArchive(t *testing.T) {
 		t.Errorf("harness/ holds %v", slices.Sorted(maps.Keys(byName)))
 	}
 }
+
+// A curator cannot tell which of a large file's lines the leak rules refuse
+// (a gh-ost constraint name such as `_<table>_gho_chk_1` reads as a GitHub
+// token to them): the problem names each such line by its number, with the
+// matched part masked, and says what becomes of it, so the one nudge can fix
+// it. The token itself is never quoted.
+func TestALeakProblemNamesTheLinesMasked(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a", 36)
+	notes := goodNotes + "- gh-ost names the copy's CHECK `_<table>_gho_chk_1`.\n- GH_TOKEN=" + token + " runs it.\n"
+	problems := Validate(proposal(t, baseState(), notes, goodFiles(), goodChanges()), Check{Base: baseState()})
+	var leak string
+	for _, p := range problems {
+		if strings.Contains(p, "proposal.md holds what looks like a secret") {
+			leak = p
+		}
+	}
+	for _, want := range []string{"lines 9 and 10", "_<table>_<redacted>", "GH_TOKEN=<redacted>", "without going to the archive"} {
+		if !strings.Contains(leak, want) {
+			t.Errorf("the leak problem %q lacks %q", leak, want)
+		}
+	}
+	if strings.Contains(strings.Join(problems, "\n"), token) || strings.Contains(leak, "gho_chk") {
+		t.Errorf("a problem quotes what the leak rules refuse: %q", problems)
+	}
+
+	files := goodFiles()
+	files["run_spec.sh"] = "#!/bin/sh\nexport HOME_RUBY=/Users/someone/.rubies\nbin/rspec \"$@\"\n"
+	problems = Validate(proposal(t, baseState(), goodNotes, files, goodChanges()), Check{Base: baseState()})
+	if want := `harness/run_spec.sh names a home directory path (machine-specific) on line 2: "export HOME_RUBY=~/.rubies"`; !hasProblem(problems, want) {
+		t.Errorf("problems %q lack %q", problems, want)
+	}
+}
+
+// LeakingLines numbers the lines of a text that the leak rules refuse (a
+// secret's look or a home directory path), for the curator's first prompt.
+func TestLeakingLinesNumbersTheLinesTheLeakRulesRefuse(t *testing.T) {
+	text := "# Notes\n\n- gh-ost names the copy's CHECK `_<table>_gho_chk_1`.\n- Run bin/rspec.\n- Ruby: /Users/someone/.rubies/bin\n"
+	if got := LeakingLines([]byte(text)); !slices.Equal(got, []int{3, 5}) {
+		t.Errorf("LeakingLines = %v, want [3 5]", got)
+	}
+	if got := LeakingLines([]byte("# Notes\n- Run bin/rspec.\n")); got != nil {
+		t.Errorf("LeakingLines of clean notes = %v", got)
+	}
+}
