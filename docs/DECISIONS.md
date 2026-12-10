@@ -25733,14 +25733,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the critic's choice of a proposal, its decision's "stepped back" and `magnum notes`' "the critic stepped back"
     all read). After it the critic takes the repository's waiting proposal again. A third decline steps it back for
     another week and still marks no review curation, so a curator and a critic that disagree cost at most one
-    critique a week. An apply or a decision of the operator still resets the count. The week is a proposal's
-    `ProposalTTL`: the next proposal of a trigger comes a day after the decline, so it is still waiting when the
-    critic comes back.
+    critique a week on the decline path. Undecided critiques (two per proposal) and critiques that end
+    `changed` (retried at the next tick) are bounded only by `critic_per_day`, as for any repository; before this
+    change a stepped-back repository cost no critique at all. An apply or a decision of the operator still resets
+    the count.
+  - A proposal made while the critic was away that no longer merges with the notes when it comes back is not
+    critiqued (the critic could only decline it and step back again for a mere "redo from the notes now"): the
+    next curation scan supersedes it as magnum's own, uncounted decision with a curation of the notes now, and the
+    critic takes that one (`criticBackStale`, review finding 1: judges write the largest notes every hour, so the
+    waiting proposal, under a day old from the daily stale follow-up, conflicts within hours).
+  - This reverses the design's rule (2026-10-10, section 3.4) that the next proposal waits for the operator. It
+    needs his explicit yes before a merge; a `critic_step_back` key ("0" = until you decide) is the way out if he
+    wants one.
   - Rejected: a new `[notes]` key for the length (nothing asks to tune it), and stopping the daily stale
     re-curation while the critic is stepped back (it is how a proposal waiting for the operator stays fresh, with the
     critic off too).
   - Tests (written first): in engine TestTheCriticComesBackAWeekAfterItSteppedBack (failed while the step-back had no
-    end); in cli TestTheListShowsTheCriticRunningAndWhatItLeftToYou says the list drops "the critic stepped back" a
+    end) and TestTheCriticBackFromAStepBackGetsAFreshProposal (failed: the critic rejected the conflicting proposal); in cli TestTheListShowsTheCriticRunningAndWhatItLeftToYou says the list drops "the critic stepped back" a
     week after the decline.
   No migration, no new key.
 - **The learn line says why a skill proposal is held** (2026-12-10). No skill version has landed since 2026-11-14.

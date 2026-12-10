@@ -371,8 +371,8 @@ func (e *Engine) dueCurations(ctx context.Context, now time.Time) []curateDue {
 			continue
 		}
 		if i := slices.IndexFunc(props, func(p store.NotesProposal) bool { return waiting(p.State) }); i >= 0 {
-			if p := props[i]; p.State == store.ProposalPending && p.Kind == store.ProposalCuration && p.Trigger != CurateTriggerRecover && now.Sub(p.CreatedAt) >= staleRecurateAfter &&
-				e.staleConflicts(ctx, repo, p) {
+			if p := props[i]; p.State == store.ProposalPending && p.Kind == store.ProposalCuration && p.Trigger != CurateTriggerRecover &&
+				(now.Sub(p.CreatedAt) >= staleRecurateAfter && e.staleConflicts(ctx, repo, p) || e.criticBackStale(ctx, repo, p, now)) {
 				out = append(out, curateDue{repo: repo, trigger: CurateTriggerStale, stale: &p})
 			}
 			continue

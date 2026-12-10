@@ -67,8 +67,9 @@ type notesRowChange struct {
 
 // notesRowProposal is a proposal waiting for review; Stale when the notes
 // changed since it was made. With [notes] critic on, CriticSteppedBack: the
-// critic declined critic_declines proposals of the repository in a row
-// (engine.CriticDeclines), and CriticLeft: two critiques of it ended
+// critic declined critic_declines proposals of the repository in a row,
+// the last within a week (engine.CriticSteppedBack), so it waits for the
+// operator till the week ends; and CriticLeft: two critiques of it ended
 // without a decision (engine.CriticAttempts), so it waits for the operator
 // until ExpiresAt.
 type notesRowProposal struct {
