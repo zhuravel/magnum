@@ -18,7 +18,7 @@ type (
 	// prbGotoMsg is the second at which the board asks for a request.
 	prbGotoMsg struct{}
 	// prbGotoTakenMsg is a request taken: the wait to show.
-	prbGotoTakenMsg struct{ it needyou.Item }
+	prbGotoTakenMsg struct{ r GotoRequest }
 )
 
 // gotoTick asks for the next request in a second; none without
@@ -37,8 +37,8 @@ func (m prBoardModel) takeGoto() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		if it, ok := take(); ok {
-			return prbGotoTakenMsg{it: it}
+		if r, ok := take(); ok {
+			return prbGotoTakenMsg{r: r}
 		}
 		return nil
 	}
@@ -59,12 +59,17 @@ func (m prBoardModel) focusedCmd(focused bool) tea.Cmd {
 }
 
 // gotoKept shows the wait kept in gotoPending once the rows loaded and the
-// keyboard is free (gotoBusy); none before.
+// keyboard is free (gotoBusy); none before. One kept longer than GotoKeep
+// is dropped: a click long ago does not move the board now.
 func (m prBoardModel) gotoKept() (prBoardModel, tea.Cmd) {
 	if m.gotoPending == nil || !m.haveData || m.gotoBusy() {
 		return m, nil
 	}
-	return m.gotoWait(*m.gotoPending)
+	if gotoStale(m.gotoPendingAt, m.opts.Now()) {
+		m.gotoPending = nil
+		return m, nil
+	}
+	return m.gotoWait(*m.gotoPending, m.gotoPendingAt)
 }
 
 // gotoBusy reports whether something has the board's keyboard, which a
@@ -82,11 +87,11 @@ func (m prBoardModel) gotoBusy() bool {
 // waits; one of no PR on the board says that. Before the first load the
 // request waits for it. While something has the keyboard (gotoBusy) the
 // board is not moved: the footer says what waits, and the request is kept
-// (gotoPending) until nothing has it, when the next second shows it
-// (gotoKept).
-func (m prBoardModel) gotoWait(want needyou.Item) (prBoardModel, tea.Cmd) {
+// (gotoPending, with at, when goto left it) until nothing has it, when the
+// next second shows it (gotoKept).
+func (m prBoardModel) gotoWait(want needyou.Item, at time.Time) (prBoardModel, tea.Cmd) {
 	if !m.haveData {
-		m.gotoPending = &want
+		m.gotoPending, m.gotoPendingAt = &want, at
 		return m, nil
 	}
 	m.gotoPending = nil
@@ -101,7 +106,7 @@ func (m prBoardModel) gotoWait(want needyou.Item) (prBoardModel, tea.Cmd) {
 	}
 	name := cmp.Or(it.PRKey(), it.Key)
 	if m.gotoBusy() {
-		m.gotoPending = &want
+		m.gotoPending, m.gotoPendingAt = &want, gotoAsked(at, m.opts.Now())
 		cmd := m.note(name + " waits on you: the board moves to it once you are done here")
 		return m, cmd
 	}

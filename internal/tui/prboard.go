@@ -96,7 +96,7 @@ type PRBoardOptions struct {
 	// left this board: the wait whose PR to show (prboard_goto.go).
 	// GotoFirst is the wait `magnum tui --goto` names, shown once the rows
 	// load; nil for none.
-	Goto      func() (needyou.Item, bool)
+	Goto      func() (GotoRequest, bool)
 	GotoFirst *needyou.Item
 	// Focused, when set, hears every report of the board's terminal that it
 	// gained or lost the focus (the board then asks the terminal for them):
@@ -248,8 +248,10 @@ type prBoardModel struct {
 	waitAt string
 	// gotoPending is the wait `magnum goto` asked to show before the rows
 	// loaded (opts.GotoFirst, or a request), or while the keyboard was
-	// taken (gotoBusy): shown once they load and it is not.
-	gotoPending *needyou.Item
+	// taken (gotoBusy): shown once they load and it is not, unless it is
+	// older than GotoKeep by then; gotoPendingAt is when goto left it.
+	gotoPending   *needyou.Item
+	gotoPendingAt time.Time
 	// settingsOpen is true while the settings screen shows over the board.
 	settingsOpen bool
 
@@ -564,7 +566,7 @@ func (m prBoardModel) update(msg tea.Msg) (prBoardModel, tea.Cmd) {
 		m, kept = m.gotoKept()
 		return m, tea.Batch(kept, m.takeGoto(), m.gotoTick())
 	case prbGotoTakenMsg:
-		return m.gotoWait(msg.it)
+		return m.gotoWait(msg.r.Item, gotoAsked(msg.r.At, m.opts.Now()))
 	case settingsShownMsg:
 		m.settingsOpen = msg.open
 		return m, nil

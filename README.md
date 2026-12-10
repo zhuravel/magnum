@@ -9554,10 +9554,10 @@ If a screen of that kind runs, goto shows it where it runs: it focuses the scree
 herdr-core that can be your own Herdr window, and goto selects the space and the tab there. On Rex, a screen on
 Rex for Mac's own server is found there. The screen then takes the wait within a second. If several screens of
 one kind run, goto tries the one you focused last first, then the others, and shows the first one it can. It skips
-a PR board run with `--repo`, `--needs-me` or `--auto-approved` that leaves out the wait's PR. If none runs, goto
-opens a new one on the wait in a tab of its own in magnum's panes (`magnum factory --goto <key>` or `magnum tui
---goto <key>`) and shows it as `magnum open` shows a pane. herdr can focus only agents, so on herdr goto opens a
-new screen, and its line says why.
+a PR board run with `--repo`, `--needs-me` or `--auto-approved` that leaves out the wait's PR, and a board run
+with `--limit`, whose cap can leave it out. If none runs, goto opens a new one on the wait in a tab of its own in
+magnum's panes (`magnum factory --goto <key>` or `magnum tui --goto <key>`) and shows it as `magnum open` shows a
+pane. herdr can focus only agents, so on herdr goto opens a new screen, and its line says why.
 
 goto opens at most one screen for clicks on screens it cannot show. If no screen can be shown, a screen that goto
 opened in magnum's panes takes the wait: on herdr, goto reveals magnum's session. Elsewhere, its line says why that
@@ -9569,7 +9569,8 @@ of its process, its pane as its environment names it (`HC_TERMINAL_ID` and `HC_T
 `REX_BLOCK`, `REX_SESSION` and `REX_SERVER` on Rex, `HERDR_PANE_ID` on herdr), whether goto opened it, and a
 narrowed board's scope. goto removes the record of a screen whose process ended. A screen never takes away what
 you type or what it asks: the filter, an answer, the new task's form, a y/N, a rating that waits for its reason,
-the settings screen. Its footer then says what waits, and the screen shows the wait once you are done.
+the settings screen. Its footer then says what waits, and the screen shows the wait once you are done. If you are
+done more than a minute after the click, the screen drops the wait.
 
 If the wait is gone (you answered it since the alert), goto says so and opens its screen all the same. While the
 factory daemon does not run, goto cannot read its list, so it says that a task's wait may still be there. A key

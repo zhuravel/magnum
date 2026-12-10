@@ -20,6 +20,7 @@ import (
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/screens"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 // screenStart is the start of process pid as the process table says it
@@ -33,8 +34,9 @@ var screenStart = func(ctx context.Context, pid int) (string, error) {
 }
 
 // gotoKeep is how long a screen still takes a request of `magnum goto`: one
-// older than that (the screen was stopped, a laptop slept) is dropped.
-const gotoKeep = time.Minute
+// older than that (the screen was stopped, a laptop slept) is dropped, and
+// so is one the screen kept that long while you were busy (tui.GotoKeep).
+const gotoKeep = tui.GotoKeep
 
 // screenSelf is this process's record as a running screen of one kind; nil
 // (no layout, a process table that does not answer, a folder that cannot be
@@ -101,17 +103,17 @@ func (s *screenSelf) focused(gained bool, at time.Time) {
 }
 
 // take is the request goto left the screen, removed as it is read (the
-// screens' Goto option); ok is false for none, and for one older than
-// gotoKeep.
-func (s *screenSelf) take() (needyou.Item, bool) {
+// screens' Goto option), with when goto left it; ok is false for none, and
+// for one older than gotoKeep.
+func (s *screenSelf) take() (tui.GotoRequest, bool) {
 	if s == nil {
-		return needyou.Item{}, false
+		return tui.GotoRequest{}, false
 	}
 	g, ok, err := screens.TakeGoto(s.dir, s.rec.PID)
 	if err != nil || !ok || inspNow().Sub(g.At) > gotoKeep {
-		return needyou.Item{}, false
+		return tui.GotoRequest{}, false
 	}
-	return needyou.Item{Key: g.Key, Task: g.Task, Repo: g.Repo, PR: g.PR}, true
+	return tui.GotoRequest{Item: needyou.Item{Key: g.Key, Task: g.Task, Repo: g.Repo, PR: g.PR}, At: g.At}, true
 }
 
 // gotoItem is the wait key names as its shape tells it, for a screen that

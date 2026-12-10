@@ -366,10 +366,11 @@ type FactoryOptions struct {
 	DefaultOwner string
 	OwnerChanged func(owner string)
 	// Goto, when set, is asked every second for a request `magnum goto`
-	// left this screen: the wait to show (factory_goto.go). GotoFirst is
+	// left this screen: the wait to show and when it was left
+	// (factory_goto.go). GotoFirst is
 	// the wait `magnum factory --goto` names, shown once home loads; nil
 	// for none.
-	Goto      func() (needyou.Item, bool)
+	Goto      func() (GotoRequest, bool)
 	GotoFirst *needyou.Item
 	// Focused, when set, hears every report of the screen's terminal that
 	// it gained or lost the focus, with the event's time: `magnum goto`
@@ -618,8 +619,11 @@ type factoryModel struct {
 	walked   map[int64]bool
 	// gotoPending is the wait `magnum goto` asked to show before home
 	// loaded (opts.GotoFirst, or a request), or while something was typed
-	// or asked (gotoBusy): shown once home loads and nothing is.
-	gotoPending *needyou.Item
+	// or asked (gotoBusy): shown once home loads and nothing is, unless it
+	// is older than GotoKeep by then; gotoPendingAt is when goto left it
+	// (zero for opts.GotoFirst until the screen holds it).
+	gotoPending   *needyou.Item
+	gotoPendingAt time.Time
 	// settingsOpen is true while the settings screen shows over this one.
 	settingsOpen bool
 	// filter is home's / filter (factoryMatch), which has the keyboard
@@ -783,7 +787,7 @@ func (m *factoryModel) update(msg tea.Msg) tea.Cmd {
 	case settingsShownMsg:
 		m.settingsOpen = msg.open
 	case factoryGotoTakenMsg:
-		return m.gotoWait(msg.it)
+		return m.gotoWait(msg.r.Item, gotoAsked(msg.r.At, m.now()))
 	case factoryAnimMsg:
 		m.animating = false // Update starts the next frame while something moves
 		if m.moving() {

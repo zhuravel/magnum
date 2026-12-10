@@ -118,12 +118,14 @@ type Record struct {
 
 // Scope is what a PR board run with flags that narrow it shows: the PRs of
 // one repository (--repo: owner/name, or a name of any owner), those that
-// need you (--needs-me), those magnum approved as you (--auto-approved). A
-// board that leaves out the PR of a wait is no board goto shows it on.
+// need you (--needs-me), those magnum approved as you (--auto-approved), at
+// most Limit rows (--limit). A board that leaves out the PR of a wait, or
+// may (a capped one), is no board goto shows it on.
 type Scope struct {
 	Repo         string `json:"repo,omitempty"`
 	NeedsMe      bool   `json:"needs_me,omitempty"`
 	AutoApproved bool   `json:"auto_approved,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
 }
 
 // Goto is a request to a screen to show one wait: its key as `magnum

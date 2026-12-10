@@ -430,11 +430,12 @@ func TestTheFactoryScreenTakesTheRequestsOfGoto(t *testing.T) {
 		if _, ok := o.Goto(); ok {
 			t.Error("a request with none written")
 		}
-		if err := screens.SaveGoto(dir, os.Getpid(), screens.Goto{Key: "7", Task: 7, At: time.Now()}); err != nil {
+		asked := time.Now().UTC().Truncate(time.Second)
+		if err := screens.SaveGoto(dir, os.Getpid(), screens.Goto{Key: "7", Task: 7, At: asked}); err != nil {
 			t.Fatal(err)
 		}
-		if it, ok := o.Goto(); !ok || it.Key != "7" || it.Task != 7 {
-			t.Errorf("the request taken: %+v %v", it, ok)
+		if r, ok := o.Goto(); !ok || r.Item.Key != "7" || r.Item.Task != 7 || !r.At.Equal(asked) {
+			t.Errorf("the request taken: %+v %v, want task 7's of %v", r, ok, asked)
 		}
 		if _, ok := o.Goto(); ok {
 			t.Error("a request taken twice")
@@ -483,7 +484,7 @@ func TestTheBoardTakesTheRequestsOfGoto(t *testing.T) {
 		firsts = append(firsts, o.GotoFirst)
 		recs, _ := screens.List(dir)
 		if len(recs) != 1 || recs[0].Kind != screens.KindBoard || o.Goto == nil || o.Focused == nil || recs[0].ByGoto ||
-			recs[0].Scope == nil || *recs[0].Scope != (screens.Scope{Repo: "talkable/talkable", NeedsMe: true}) {
+			recs[0].Scope == nil || *recs[0].Scope != (screens.Scope{Repo: "talkable/talkable", NeedsMe: true, Limit: 30}) {
 			t.Errorf("records while the board runs: %+v", recs)
 		}
 		if len(firsts) == 1 {
@@ -491,7 +492,7 @@ func TestTheBoardTakesTheRequestsOfGoto(t *testing.T) {
 		}
 		return nil
 	}
-	if code := f.run("tui", "--repo", "talkable/talkable", "--needs-me", "--goto", "talkable/talkable#5"); code != 0 {
+	if code := f.run("tui", "--repo", "talkable/talkable", "--needs-me", "--limit", "30", "--goto", "talkable/talkable#5"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err.String())
 	}
 	if len(firsts) != 2 || firsts[0] == nil || firsts[0].Repo != "talkable/talkable" || firsts[0].PR != 5 || firsts[1] != nil {

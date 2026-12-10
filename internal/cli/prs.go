@@ -237,10 +237,10 @@ func (o prsOptions) leaves(r tui.PRBoardRow) bool {
 // scope is what o narrows the board to, as its screen's record keeps it
 // for `magnum goto`; nil when it shows every PR.
 func (o prsOptions) scope() *screens.Scope {
-	if o.Repo == "" && !o.NeedsMe && !o.AutoApproved {
+	if o.Repo == "" && !o.NeedsMe && !o.AutoApproved && o.Limit <= 0 {
 		return nil
 	}
-	return &screens.Scope{Repo: o.Repo, NeedsMe: o.NeedsMe, AutoApproved: o.AutoApproved}
+	return &screens.Scope{Repo: o.Repo, NeedsMe: o.NeedsMe, AutoApproved: o.AutoApproved, Limit: max(o.Limit, 0)}
 }
 
 func runPRs(c *Context, f prsFlags, pos []string) int {

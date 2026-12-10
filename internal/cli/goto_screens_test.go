@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -116,9 +118,9 @@ func TestTwoClicksAtOnceOpenOneScreen(t *testing.T) {
 }
 
 // A board run narrowed to some PRs (--repo, --needs-me, --auto-approved)
-// that leaves out the wait's PR is no board goto shows it on: the next
-// board is, a name of any owner's --repo included; with none left, a new
-// board opens.
+// that leaves out the wait's PR is no board goto shows it on, nor is one
+// capped by --limit, which may: the next board is, a name of any owner's
+// --repo included; with none left, a new board opens.
 func TestGotoSkipsABoardWhoseScopeLeavesOutThePR(t *testing.T) {
 	e := newGotoEnv(t)
 	e.seedPR("talkable/talkable", 5, store.PRNeedsAttention)
@@ -130,6 +132,8 @@ func TestGotoSkipsABoardWhoseScopeLeavesOutThePR(t *testing.T) {
 		Scope: &screens.Scope{Repo: "talkable/website"}})
 	e.record(screens.Record{Kind: screens.KindBoard, PID: 602, Started: at, Focused: at.Add(2 * time.Hour), Pane: pane("t2"),
 		Scope: &screens.Scope{NeedsMe: true}})
+	e.record(screens.Record{Kind: screens.KindBoard, PID: 604, Started: at, Focused: at.Add(90 * time.Minute), Pane: pane("t4"),
+		Scope: &screens.Scope{Limit: 20}})
 	e.record(screens.Record{Kind: screens.KindBoard, PID: 603, Started: at, Focused: at.Add(time.Hour), Pane: pane("t3"),
 		Scope: &screens.Scope{Repo: "talkable"}})
 
@@ -139,12 +143,13 @@ func TestGotoSkipsABoardWhoseScopeLeavesOutThePR(t *testing.T) {
 	if g, ok := e.request(603); !ok || g.PR != 5 || len(e.shown) != 1 || e.shown[0].ID != "t3" {
 		t.Fatalf("the board of talkable's request %+v %v, shown %v: want that board alone", g, ok, e.shown)
 	}
-	for _, pid := range []int{601, 602} {
+	for _, pid := range []int{601, 602, 604} {
 		if _, ok := e.request(pid); ok {
 			t.Fatalf("the board of pid %d, which leaves the PR out, got the request", pid)
 		}
 	}
-	want := "(2 PR boards that run were not shown: pid 601: its --repo talkable/website leaves the PR out; pid 602: its --needs-me leaves the PR out)"
+	want := "(3 PR boards that run were not shown: pid 601: its --repo talkable/website leaves the PR out; " +
+		"pid 602: its --needs-me leaves the PR out; pid 604: its --limit 20 may leave the PR out)"
 	if got := e.line(); !strings.Contains(got, "the PR board shows it at ") || !strings.HasSuffix(got, want) {
 		t.Fatalf("goto said %q, want it to end %q", got, want)
 	}
@@ -194,6 +199,53 @@ func TestGotoLeavesNoBareShellTab(t *testing.T) {
 	}
 	if got := e.line(); !strings.Contains(got, "the pane is gone") || !strings.Contains(got, "its tab was closed") {
 		t.Fatalf("goto said %q", got)
+	}
+}
+
+// A lock goto cannot take (its folder cannot be made or opened) does not
+// stop a click: goto goes on without it and logs why. Only a lock another
+// goto holds past the wait says that one still opens a screen.
+func TestGotoGoesOnWithoutALockItCannotTake(t *testing.T) {
+	e := newGotoEnv(t)
+	if err := os.MkdirAll(e.d.Layout.State(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.d.Layout.Screens(), []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.cmd("goto", "7"); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.errb.String())
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: PR-12345 questions: opened the factory screen") {
+		t.Fatalf("goto said %q, want the screen opened without the lock", got)
+	}
+	log, err := os.ReadFile(filepath.Join(e.d.Layout.Logs(), "goto.log"))
+	if err != nil || !strings.Contains(string(log), "magnum goto: went on without the lock of finding or opening a screen: ") {
+		t.Fatalf("goto.log = %q (%v), want the lock's error", log, err)
+	}
+}
+
+// The close of a tab whose command did not start ends within the click's
+// budget: at most gotoCloseWait from now, and never past the end of the
+// budget, which the work before it leaves gotoCloseWait of.
+func TestGotoClosesATabWithinItsBudget(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	cctx, ccancel := gotoCloseContext(ctx)
+	defer ccancel()
+	if d, ok := cctx.Deadline(); !ok || time.Until(d) > gotoCloseWait {
+		t.Fatalf("a close with time left: deadline in %v, want at most %v", time.Until(d), gotoCloseWait)
+	}
+	done, dcancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer dcancel()
+	end, _ := done.Deadline()
+	cctx, ccancel = gotoCloseContext(done)
+	defer ccancel()
+	if d, ok := cctx.Deadline(); !ok || !d.Equal(end.Add(gotoCloseWait)) {
+		t.Fatalf("a close after the work's deadline: deadline %v, want the budget's end %v", d, end.Add(gotoCloseWait))
+	}
+	if gotoBudget-gotoWorkBudget != gotoCloseWait {
+		t.Fatalf("the work's budget %v and the close's %v do not add up to the click's %v", gotoWorkBudget, gotoCloseWait, gotoBudget)
 	}
 }
 

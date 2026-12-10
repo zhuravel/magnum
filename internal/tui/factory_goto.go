@@ -17,12 +17,37 @@ import (
 // gotoEvery is how often a screen asks for a request of `magnum goto`.
 const gotoEvery = time.Second
 
+// GotoKeep is how long a request of `magnum goto` holds: a screen takes
+// none older, and drops one it kept that long while you were busy.
+const GotoKeep = time.Minute
+
+// GotoRequest is a request of `magnum goto` a screen takes: the wait to
+// show, and when goto left it (zero: when the screen took it).
+type GotoRequest struct {
+	Item needyou.Item
+	At   time.Time
+}
+
 type (
 	// factoryGotoMsg is the second at which the screen asks for a request.
 	factoryGotoMsg struct{}
 	// factoryGotoTakenMsg is a request taken: the wait to show.
-	factoryGotoTakenMsg struct{ it needyou.Item }
+	factoryGotoTakenMsg struct{ r GotoRequest }
 )
+
+// gotoAsked is when a request was left: at, else (no time) now.
+func gotoAsked(at, now time.Time) time.Time {
+	if at.IsZero() {
+		return now
+	}
+	return at
+}
+
+// gotoStale reports whether a request kept since at is older than
+// GotoKeep at now; one kept with no time (before the first load) is not.
+func gotoStale(at, now time.Time) bool {
+	return !at.IsZero() && now.Sub(at) > GotoKeep
+}
 
 // gotoTick asks for the next request in a second; none without
 // opts.Goto.
@@ -41,8 +66,8 @@ func (m factoryModel) takeGoto() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		if it, ok := take(); ok {
-			return factoryGotoTakenMsg{it: it}
+		if r, ok := take(); ok {
+			return factoryGotoTakenMsg{r: r}
 		}
 		return nil
 	}
@@ -63,12 +88,17 @@ func (m factoryModel) focusedCmd(focused bool) tea.Cmd {
 }
 
 // gotoKept shows the wait kept in gotoPending once home loaded and nothing
-// is typed or asked any more; none before.
+// is typed or asked any more; none before. One kept longer than GotoKeep
+// is dropped: a click long ago does not move the screen now.
 func (m *factoryModel) gotoKept() tea.Cmd {
 	if m.gotoPending == nil || !m.haveData || m.gotoBusy() {
 		return nil
 	}
-	return m.gotoWait(*m.gotoPending)
+	if gotoStale(m.gotoPendingAt, m.now()) {
+		m.gotoPending = nil
+		return nil
+	}
+	return m.gotoWait(*m.gotoPending, m.gotoPendingAt)
 }
 
 // gotoWait shows the wait want: its card, on home's row of it (waitRow),
@@ -76,11 +106,11 @@ func (m *factoryModel) gotoKept() tea.Cmd {
 // its row's card when home has one, and the footer says it no longer
 // waits. Before the first load the request waits for it. A screen where
 // something is typed or asked (gotoBusy) is not moved: the footer says
-// what waits, and the request is kept (gotoPending) until nothing is, when
-// the next second shows it (gotoKept).
-func (m *factoryModel) gotoWait(want needyou.Item) tea.Cmd {
+// what waits, and the request is kept (gotoPending, with at, when goto
+// left it) until nothing is, when the next second shows it (gotoKept).
+func (m *factoryModel) gotoWait(want needyou.Item, at time.Time) tea.Cmd {
 	if !m.haveData {
-		m.gotoPending = &want
+		m.gotoPending, m.gotoPendingAt = &want, at
 		return nil
 	}
 	m.gotoPending = nil
@@ -98,7 +128,7 @@ func (m *factoryModel) gotoWait(want needyou.Item) tea.Cmd {
 		name = want.Key
 	}
 	if m.gotoBusy() {
-		m.gotoPending = &want
+		m.gotoPending, m.gotoPendingAt = &want, gotoAsked(at, m.now())
 		return m.note(name + " waits on you: its card opens once you are done here")
 	}
 	id, ok := m.waitRow(it)

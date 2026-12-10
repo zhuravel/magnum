@@ -120,9 +120,29 @@ func TestTheBoardKeepsTheFilterYouType(t *testing.T) {
 	}
 
 	fresh := testPRBoard(context.Background(), &fakeBoardSource{rows: boardRows()}, nil, PRBoardOptions{Now: func() time.Time { return boardNow }})
-	fresh, _ = fresh.gotoWait(needyou.Item{Key: "talkable/talkable#11931"})
+	fresh, _ = fresh.gotoWait(needyou.Item{Key: "talkable/talkable#11931"}, time.Time{})
 	if fresh.gotoPending == nil {
 		t.Fatal("a request before the first load was dropped")
+	}
+}
+
+// A request the board keeps while the filter's line is open is dropped once
+// it is older than GotoKeep.
+func TestTheBoardDropsAGotoKeptLongerThanGotoKeep(t *testing.T) {
+	q := &gotoQueue{}
+	m := boardGoto(t, q, nil, PRBoardOptions{})
+	m, _ = send(t, m, keys("/", "r")...)
+	before, _ := m.selected()
+	q.pushAt(needyou.Item{Key: "talkable/talkable#11931", Repo: "talkable/talkable", PR: 11931}, boardNow)
+	m = gotoBoard(t, m)
+	if m.gotoPending == nil {
+		t.Fatal("the request was not kept under the filter's line")
+	}
+	m.opts.Now = func() time.Time { return boardNow.Add(GotoKeep + time.Second) }
+	m, _ = send(t, m, keyMsg("esc"))
+	m = gotoBoard(t, m)
+	if r, _ := m.selected(); m.gotoPending != nil || r.Ref == "talkable/talkable#11931" && before.Ref != r.Ref {
+		t.Fatalf("pending %+v, the cursor on %s: want a request older than GotoKeep dropped", m.gotoPending, r.Ref)
 	}
 }
 

@@ -9756,7 +9756,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   screen alone: a click changes no saved setting (the owner scope, the view, h), so the next board opens as you
   left it. A screen never takes away what you type: while the filter, an answer, the new task's form, a y/N, a
   rating that waits for its reason or the settings screen has the keyboard, the footer says what waits, and the
-  screen keeps the request and shows it on the first second after you are done.
+  screen keeps the request and shows it on the first second after you are done. A request older than a minute
+  by then is dropped (`tui.GotoKeep`, counted from when goto left it): settings closed an hour later must not
+  jump to a stale wait.
 
   How a running screen is found (the coordinator's decision). focus.json was not used: the factory daemon
   writes it only on a focus or a blur, so it named a pid that had ended. Each screen (`magnum factory`, and the
@@ -9766,12 +9768,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the focus (Bubble Tea's focus reports, `FactoryOptions.Focused` and `PRBoardOptions.Focused`), and its pane as
   its environment names it: `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` on herdr-core, `REX_BLOCK`, `REX_SESSION`
   and `REX_SERVER` on Rex, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` on herdr. A PR board run with `--repo`,
-  `--needs-me` or `--auto-approved` also keeps that scope. goto removes a record whose process ended or whose pid
-  another process took. It tries the screens of the kind in turn, the most recently focused first, then the
-  newest (`screens.Order`), and skips a board whose scope leaves out the wait's PR: such a board said it showed
-  the PR while its footer said the PR was not on it. It shows the first screen whose pane it can, then writes
-  `goto-<pid>.json`. On herdr-core it finds the space by one `terminal.get` of the address (`hcterm.SpaceOf`),
-  then runs hcterm's Focus in the window of that core session. On Rex it runs `session.focus_block` in the
+  `--needs-me`, `--auto-approved` or `--limit` also keeps that scope. goto removes a record whose process ended
+  or whose pid another process took. It tries the screens of the kind in turn, the most recently focused first,
+  then the newest (`screens.Order`), and skips a board whose scope leaves out the wait's PR: such a board said it
+  showed the PR while its footer said the PR was not on it. A board with `--limit` is skipped too, as its cap may
+  cut the PR's row. It shows the first screen whose pane it can, then writes `goto-<pid>.json`. On herdr-core it
+  finds the space by one `terminal.get` of the address (`hcterm.SpaceOf`), then runs hcterm's Focus in the
+  window of that core session. On Rex it runs `session.focus_block` in the
   session its environment names, on Rex for Mac's own server (`rexterm.MacSocket` under home) when `REX_SERVER`
   is not set, as Rex sets it off the default server alone (macOS only). The screen asks for its request every
   second (`Options.Goto`). It first moves the file to a name of its own (`taking-<pid>.json`), then reads and
@@ -9791,12 +9794,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   panes (its backend and socket) takes the request instead: on herdr with magnum's session revealed, elsewhere
   where it is, and the line says why it was not shown (magnum's Herdr window closed, say). One goto at a time
   finds or opens a screen (an flock of `<state>/screens/open.lock`, waited for at most 10 s), and a goto that
-  opened one keeps it until that screen records itself (at most 5 s), so two clicks at once open one screen. A
-  command line no pane takes (`terminal.CheckLine`) opens no tab, and a tab whose command does not start is
-  closed: a click leaves no bare shell.
+  opened one keeps it until that screen records itself (at most 5 s), so two clicks at once open one screen.
+  Only a wait for the lock that runs out says that another goto still opens a screen. A lock goto cannot take
+  at all (its folder or its file fails) is logged, and goto goes on without it. A command line no pane takes
+  (`terminal.CheckLine`) opens no tab, and a tab whose command does not start is closed: a click leaves no bare
+  shell.
 
-  It is safe from a click: no TTY, no y/N, at most 15 s in all (a few hundred ms in the usual case), and for a
-  key it always exits 0 after one line on stderr, which `logs/goto.log` keeps too (redacted, rotated at 1 MB).
+  It is safe from a click: no TTY, no y/N, at most 15 s in all (a few hundred ms in the usual case: 13 s of work,
+  then at most 2 s to close a tab whose command did not start), and for a key it always exits 0 after one line on
+  stderr, which `logs/goto.log` keeps too (redacted, rotated at 1 MB).
   With no key it prints its usage and exits 2, as every command that needs an argument does: no click runs it so.
   It starts, restores and stops no agent, and writes to no registry: its only writes are the request, the lock
   file, the removal of stale records and the new tab.

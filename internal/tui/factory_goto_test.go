@@ -15,26 +15,31 @@ import (
 // takes the file.
 type gotoQueue struct {
 	mu    sync.Mutex
-	items []needyou.Item
+	items []GotoRequest
 	asks  int
 }
 
-func (q *gotoQueue) push(it needyou.Item) {
+// push queues a request of it with no time of its own: the screen counts
+// its age from when it took it.
+func (q *gotoQueue) push(it needyou.Item) { q.pushAt(it, time.Time{}) }
+
+// pushAt queues a request of it that goto left at at.
+func (q *gotoQueue) pushAt(it needyou.Item, at time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.items = append(q.items, it)
+	q.items = append(q.items, GotoRequest{Item: it, At: at})
 }
 
-func (q *gotoQueue) take() (needyou.Item, bool) {
+func (q *gotoQueue) take() (GotoRequest, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.asks++
 	if len(q.items) == 0 {
-		return needyou.Item{}, false
+		return GotoRequest{}, false
 	}
-	it := q.items[0]
+	r := q.items[0]
 	q.items = q.items[1:]
-	return it, true
+	return r, true
 }
 
 // factoryGoto is the factory screen on its fixture with the waits of
@@ -84,7 +89,7 @@ func TestTheFactoryScreenOpenedWithGotoShowsTheWaitOnceHomeLoads(t *testing.T) {
 		t.Fatalf("view %v of task %d, want task 3's ready card:\n%s", h.m.view, h.m.task, h.view())
 	}
 	m := newFactoryModel(t.Context(), &fakeFactorySource{data: fixtureFactoryData()}, nil, FactoryOptions{Now: func() time.Time { return factoryNow }, Tick: instantTick})
-	m.gotoWait(needyou.Item{Key: "2", Task: 2})
+	m.gotoWait(needyou.Item{Key: "2", Task: 2}, time.Time{})
 	if m.gotoPending == nil || m.gotoPending.Key != "2" || m.view != fvHome {
 		t.Fatalf("before the load: pending %+v, view %v; want it kept for the load", m.gotoPending, m.view)
 	}
@@ -138,6 +143,25 @@ func TestAGotoNeverTakesAwayWhatYouType(t *testing.T) {
 	h.feed(factoryGotoMsg{})
 	if h.m.view != fvQuestion || h.m.task != 2 {
 		t.Fatalf("view %v of task %d once the form closed, want task 2's question card", h.m.view, h.m.task)
+	}
+}
+
+// A request kept while you are busy is dropped once it is older than
+// GotoKeep: leaving the form an hour after the click moves nothing.
+func TestAGotoKeptLongerThanGotoKeepIsDropped(t *testing.T) {
+	q := &gotoQueue{}
+	h := factoryGoto(t, q, nil)
+	h.press("n")
+	q.pushAt(needyou.Item{Key: "2", Task: 2}, factoryNow.Add(-10*time.Second))
+	h.feed(factoryGotoMsg{})
+	if h.m.view != fvNew || h.m.gotoPending == nil {
+		t.Fatalf("view %v, pending %+v: want the request kept under the form", h.m.view, h.m.gotoPending)
+	}
+	h.clock.add(GotoKeep)
+	h.press("esc")
+	h.feed(factoryGotoMsg{})
+	if h.m.view != fvHome || h.m.gotoPending != nil {
+		t.Fatalf("view %v of task %d, pending %+v: want a request older than GotoKeep dropped", h.m.view, h.m.task, h.m.gotoPending)
 	}
 }
 

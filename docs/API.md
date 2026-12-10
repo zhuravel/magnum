@@ -39654,11 +39654,13 @@ type Scope struct {
 	Repo         string `json:"repo,omitempty"`
 	NeedsMe      bool   `json:"needs_me,omitempty"`
 	AutoApproved bool   `json:"auto_approved,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
 }
-    Scope is what a PR board run with flags that narrow it shows: the PRs of one
-    repository (--repo: owner/name, or a name of any owner), those that need you
-    (--needs-me), those magnum approved as you (--auto-approved). A board that
-    leaves out the PR of a wait is no board goto shows it on.
+    Scope is what a PR board run with flags that narrow it shows: the PRs of
+    one repository (--repo: owner/name, or a name of any owner), those that
+    need you (--needs-me), those magnum approved as you (--auto-approved),
+    at most Limit rows (--limit). A board that leaves out the PR of a wait,
+    or may (a capped one), is no board goto shows it on.
 
 ```
 
@@ -48562,6 +48564,10 @@ const FactoryReasonKnown = "known"
     with a note the factory writes (factory.ReasonKnown, which a test in the cli
     pins this to). Decide sends it with no note.
 
+const GotoKeep = time.Minute
+    GotoKeep is how long a request of `magnum goto` holds: a screen takes none
+    older, and drops one it kept that long while you were busy.
+
 const LocalCheckPhrase = "local check (the judge alone on the factory's local round)"
     LocalCheckPhrase names a local check (RoundWhy.LocalCheck) in the words the
     engine's round start and dry run call it (local_check.go's localCheckWords),
@@ -49742,10 +49748,11 @@ type FactoryOptions struct {
 	DefaultOwner string
 	OwnerChanged func(owner string)
 	// Goto, when set, is asked every second for a request `magnum goto`
-	// left this screen: the wait to show (factory_goto.go). GotoFirst is
+	// left this screen: the wait to show and when it was left
+	// (factory_goto.go). GotoFirst is
 	// the wait `magnum factory --goto` names, shown once home loads; nil
 	// for none.
-	Goto      func() (needyou.Item, bool)
+	Goto      func() (GotoRequest, bool)
 	GotoFirst *needyou.Item
 	// Focused, when set, hears every report of the screen's terminal that
 	// it gained or lost the focus, with the event's time: `magnum goto`
@@ -50009,6 +50016,13 @@ type GitHubInfo struct {
 }
     GitHubInfo is the GraphQL rate budget; Limit 0 means unknown (no poll yet).
 
+type GotoRequest struct {
+	Item needyou.Item
+	At   time.Time
+}
+    GotoRequest is a request of `magnum goto` a screen takes: the wait to show,
+    and when goto left it (zero: when the screen took it).
+
 type IconMode string
     IconMode is the set of symbols the PR board and the status dashboard draw
     ([terminal] icons). A screen cannot tell which font the terminal uses,
@@ -50207,7 +50221,7 @@ type PRBoardOptions struct {
 	// left this board: the wait whose PR to show (prboard_goto.go).
 	// GotoFirst is the wait `magnum tui --goto` names, shown once the rows
 	// load; nil for none.
-	Goto      func() (needyou.Item, bool)
+	Goto      func() (GotoRequest, bool)
 	GotoFirst *needyou.Item
 	// Focused, when set, hears every report of the board's terminal that it
 	// gained or lost the focus (the board then asks the terminal for them):

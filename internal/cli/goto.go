@@ -62,8 +62,13 @@ import (
 const gotoUsage = "goto <key>"
 
 // gotoBudget bounds a whole goto: a click must never leave a process
-// behind.
-const gotoBudget = 15 * time.Second
+// behind. Its work gets gotoWorkBudget of it, and the close of a tab whose
+// command did not start the rest, gotoCloseWait (gotoCloseContext).
+const (
+	gotoBudget     = 15 * time.Second
+	gotoCloseWait  = 2 * time.Second
+	gotoWorkBudget = gotoBudget - gotoCloseWait
+)
 
 // gotoShellWait bounds the wait for a new tab's shell before the screen's
 // command is typed (typed anyway after it: the shell reads it once its
@@ -124,12 +129,14 @@ func newGotoCmd(c *Context) *cobra.Command {
 			"the factory screen with its card open; any other PR's on the PR board with the PR selected. The first "+
 			"screen of yours that runs and can be shown, the one you focused last first, is shown where it runs (its "+
 			"pane focused, in your own Herdr window too, and the app raised) and takes the wait within a second; a "+
-			"board run with --repo, --needs-me or --auto-approved that leaves out the PR is skipped. With none that "+
-			"can be shown (herdr focuses agents only), a screen goto opened in magnum's panes takes the wait there; "+
-			"with none of those either, a new one opens on the wait (`magnum factory --goto <key>`, `magnum tui "+
-			"--goto <key>`) in a tab of its own in magnum's panes, which is then shown as `magnum open` shows a "+
-			"pane. One goto at a time finds or opens a screen. A wait that is gone says so and opens its screen all "+
-			"the same; a key that names nothing says so. It asks nothing, starts, restores or stops no agent, writes "+
+			"board run with --repo, --needs-me or --auto-approved that leaves out the PR, or with --limit, which may "+
+			"cut it, is skipped. With none that can be shown (herdr focuses agents only), a screen goto opened in "+
+			"magnum's panes takes the wait there; with none of those either, a new one opens on the wait (`magnum "+
+			"factory --goto <key>`, `magnum tui --goto <key>`) in a tab of its own in magnum's panes, which is then "+
+			"shown as `magnum open` shows a pane. One goto at a time finds or opens a screen, and a goto takes 15 s "+
+			"at most. A screen busy with what you type takes the wait once you are done, unless that is more than a "+
+			"minute after the click. A wait that is gone says so and opens its screen all the same; a key that names "+
+			"nothing says so. It asks nothing, starts, restores or stops no agent, writes "+
 			"to no registry, and for a key exits 0 after one line on stderr, which logs/goto.log keeps too.",
 		func(pos []string) int { return runGoto(c, pos) })
 	cmd.ValidArgsFunction = completeFirst(c.completePRs)
@@ -143,7 +150,7 @@ func runGoto(c *Context, pos []string) int {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, gotoBudget)
+	ctx, cancel := context.WithTimeout(ctx, gotoWorkBudget) // the close of a tab has the rest of gotoBudget
 	defer cancel()
 	line := "magnum goto: " + actClean(gotoRun(ctx, c, key))
 	fmt.Fprintln(c.Stderr, line)
@@ -334,10 +341,14 @@ func gotoScreen(ctx context.Context, d *actDeps, kind string, it needyou.Item, r
 	lctx, cancel := context.WithTimeout(ctx, gotoLockWait)
 	unlock, err := screens.Lock(lctx, dir)
 	cancel()
-	if err != nil {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return fmt.Sprintf("%s was not shown: another `magnum goto` still opens a screen (%s)", words, textx.FirstLine(err.Error()))
+	case err != nil: // no folder or file for the lock: a click goes on without it
+		gotoLog(d.Layout, "magnum goto: went on without the lock of finding or opening a screen: "+textx.FirstLine(err.Error()))
+	default:
+		defer unlock()
 	}
-	defer unlock()
 	var misses []gotoMiss
 	var ours *screens.Record
 	oursWhy := ""
@@ -438,15 +449,19 @@ func gotoInPanes(p *screens.Pane, b terminal.Endpoint) bool {
 }
 
 // gotoScopeLeaves says how the PR board of scope s leaves out the PR of it
-// ("" when it shows it): its --repo names another repository, or its
-// --needs-me or --auto-approved leaves out the PR's row of rows (the review
-// daemon's), or a PR rows does not have.
+// ("" when it shows it): its --repo names another repository, its --limit
+// caps its rows (which may leave the PR out), or its --needs-me or
+// --auto-approved leaves out the PR's row of rows (the review daemon's), or
+// a PR rows does not have.
 func gotoScopeLeaves(s *screens.Scope, it needyou.Item, rows []tui.PRBoardRow) string {
 	if s == nil || it.PRKey() == "" {
 		return ""
 	}
 	if repo := strings.TrimSpace(s.Repo); repo != "" && !gotoRepoIn(repo, it.Repo) {
 		return "its --repo " + repo + " leaves the PR out"
+	}
+	if s.Limit > 0 { // the board cuts its rows after its own view, filter and sort
+		return fmt.Sprintf("its --limit %d may leave the PR out", s.Limit)
 	}
 	o := prsOptions{NeedsMe: s.NeedsMe, AutoApproved: s.AutoApproved}
 	if !o.NeedsMe && !o.AutoApproved {
@@ -639,7 +654,7 @@ func gotoNewScreen(ctx context.Context, d *actDeps, kind, key string) (string, e
 	}
 	gotoAwaitShell(ctx, t, pane.ID)
 	if err := t.Run(ctx, pane.ID, line); err != nil {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gotoShellWait)
+		cctx, cancel := gotoCloseContext(ctx)
 		defer cancel()
 		closed := "its tab was closed"
 		if cerr := t.CloseGroup(cctx, grp.ID); cerr != nil {
@@ -665,6 +680,18 @@ func gotoNewScreen(ctx context.Context, d *actDeps, kind, key string) (string, e
 		return fmt.Sprintf("opened %s in a tab of %s (not revealed: %s)", words, b.Where(), textx.FirstLine(err.Error())), nil
 	}
 	return fmt.Sprintf("opened %s in a tab of %s; %s", words, b.Where(), out.String()), nil
+}
+
+// gotoCloseContext is the context of the close of a tab whose command did
+// not start: it holds after ctx (the work's, gotoWorkBudget) ends, for at
+// most gotoCloseWait, and never past ctx's deadline and gotoCloseWait, so
+// a click ends within gotoBudget.
+func gotoCloseContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	end := time.Now().Add(gotoCloseWait)
+	if d, ok := ctx.Deadline(); ok && d.Add(gotoCloseWait).Before(end) {
+		end = d.Add(gotoCloseWait)
+	}
+	return context.WithDeadline(context.WithoutCancel(ctx), end)
 }
 
 // gotoAwaitShell waits, at most gotoShellWait, for the new pane's shell to
