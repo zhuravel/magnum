@@ -8802,8 +8802,10 @@ none): a pass the factory never checked is none, with or without `acceptance.jso
 is refused too, never a silent pass. A verdict the factory refuses gets one nudge in the walker's conversation, then
 needs you; a walk is capped at 50 minutes. A valid verdict that waits for an env status that cannot be read is
 kept at the cap: the browser stops and the walker is parked, the env waits (not on you) and no walk starts, and the
-next tick that reads the env's deployments judges the kept verdict against the run's own head. Your skip or retry
-leaves it unjudged.
+next tick that reads the env's deployments judges the kept verdict against the run's own head. Only a deployment
+dated before the cap disturbs it. One the env does not date is said as a deployment since the walk ended: nothing of
+the verdict counts, and the next walk is a fresh one, not the one walk again after a disturbed walk. A kept verdict
+is judged only while the PR is open at its head, and your skip or retry leaves it unjudged.
 Each walk's ask parks any live walker session of the task first, so a walker always starts fresh, with this walk's browser and denied tools; while you are in the walker's pane, the walk
 ends needing you (`you are in the walker's pane`).
 
@@ -8856,8 +8858,9 @@ you took the PR out of the factory's fixes (`magnum fix --on <owner/name#N>`), t
 kind is off the PR. A bugs file the fix lane cannot read is never handed again: the env needs you, and your retry
 walks it again to write a new one. Its events and alerts are the factory's own, each one
 starting with the PR's key. `magnum factory retry <owner/name#N> --staging <env>` (or the PR's URL) is your word on
-its QA, as for a task's: the daemon refuses an env QA never walked there, and a PR a task carries (the task's
-key takes the word, a failed task's too). A task carries its PR while it is neither done nor stopped, a failed task
+its QA, as for a task's: the daemon refuses an env QA never walked there, and a PR a task carries (a published
+task's key takes the word; a failed task's PR is not walked while the task is failed, and `magnum factory retry
+<task>` retries the task). A task carries its PR while it is neither done nor stopped, a failed task
 included, as the screen shows the PR on the task's row. A walk of a PR that leaves the list (merged, closed, a draft again, carried by
 a task now) is cut and counts toward nothing. While magnum's registry cannot list your PRs, no walk starts or is cut,
 and a walk in flight goes on: its verdict is judged, and its cap ends it (a kept verdict waits until the list

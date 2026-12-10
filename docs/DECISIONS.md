@@ -44299,10 +44299,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
       pauses the kind, and the check sees the pause from then on.
     - Not built: a walker parked by a retake or a fixer that started while the walker was at rest still ends its
       run as before (a failed nudge, or a verdict the cap never sees, is `unavailable` and needs the operator). A
-      walker at work makes them wait (`agents.ErrBusy`), so this window is the one tick between the walker's turn
-      end and the factory's read of its verdict. Telling such a park from one by the operator needs a record of
-      who ended a session, which magnum's agents store does not keep, and a liveness read of the walker on each
-      tick of the wait.
+      walker at work makes them wait (`agents.ErrBusy`), so the window is the time the walker is at rest while its
+      run is open. After a turn that wrote a verdict, that is the one tick until the factory reads it. After a turn
+      that ended with no verdict, the run stays open until the 50-minute cap, and a start can park the walker at
+      any time in it; the run ends `unavailable` at the cap, as it would with the walker live. Telling such a park
+      from one by the operator needs a record of who ended a session, which magnum's agents store does not keep,
+      and a liveness read of the walker on each tick of the wait.
     - Events and alerts are task 0's. The alerts use the words that the fix lane's delivery reads as that PR's news.
     - While magnum's registry cannot list the operator's PRs, no walk starts or is cut. Each walk in flight goes on
       from its record and what the walk keeps (its PR, issue key, title, base and work), with the env's status as
@@ -44311,12 +44313,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
       too, so no browser stays up. It keeps the verdict: the run ends with the cut `unjudged` (uncounted), its
       browser stopped and its walker parked. The env waits, not on the operator, and no walk starts. Once the
       env's deployments read, the next tick judges the kept verdict against the run's own head and tip
-      (`judgeKept`), as the walk's end would have. The operator's skip or retry leaves it unjudged. The first fix
-      round ended such a run `unavailable`, which threw the verdict away and put the PR in NEEDS YOU.
+      (`judgeKept`), as the walk's end would have, and the run keeps the cap as its end. The operator's skip or
+      retry leaves it unjudged. The first fix round ended such a run `unavailable`, which threw the verdict away
+      and put the PR in NEEDS YOU.
+    - A kept verdict is judged against what disturbed the walk itself (`keptDeploy`). A deployment that the env's
+      status dates after the cap saw none of the walk's pages, so it disturbs nothing, and the verdict's bugs are
+      handed. One dated before the cap disturbs it as at a walk's end. The status names the newest deployment
+      alone, so one during the walk that a later one replaced is not seen. A deployment the status does not date
+      is judged with the same care, but said as "a deployment since the walk ended (undated)": nothing of the
+      verdict counts (a pass stands while the head is in the env's tip), and the run ends with the cut `deployed`,
+      uncounted. The next walk is a fresh one, so it does not spend the one walk again after a disturbed run. The
+      second review found that a deployment after the cap was counted as one during the walk, which dropped real
+      bugs and spent that walk again.
+    - A kept verdict is judged only at the PR's open head. One of a head the PR left, or of a PR no longer open,
+      stays unjudged: judged, it could put the PR in NEEDS YOU, with an alert, for a head nobody walks.
     - One rule says which PRs a task carries (`carriesPR`: a PR number and a task neither done nor stopped, a failed
       one included). The screen's rows, the walks of own PRs, `needs.json` and the operator's word on an own PR's QA
       (`taskOfPR`) all use it, so a PR that the screen shows under a failed task is neither walked nor counted nor
-      retried as the operator's own: the word names the task's key.
+      retried as the operator's own. The word's refusal says what moves the PR (`taskPRWord`): a published task's
+      `magnum factory retry <task> --staging <env>`. A failed task has no staging QA, and that word refuses it
+      too, so the refusal says the PR is not walked while its task is failed and names `magnum factory retry
+      <task>`. A task not published yet walks the PR once it is.
   - The operator's answers: bugs go to the PR's fixer like a task's, at most 2 per env. QA runs on void and bastion,
     and bastion is `after` void. Each PR keeps its own site (`magnum-qa-<issue key>`, else `magnum-qa-pr-<n>`), with
     no per-env site key.
@@ -44381,7 +44398,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAFailedTasksPRIsNotWalkedAsYourOwn`, `TestPrintPDFEndsTheProcessGroupOfAChromeThatExitedWell`,
     `TestAWalkerHoldThatLastsBeginsNoWalk`, `TestHeldWalksAtAHeadAreBounded`,
     `TestAVerdictTheCapCannotJudgeIsJudgedOnceTheEnvReads`, `TestARetryOfAFailedTasksPRIsTheTasks`,
-    `TestYourOwnPRsBugsWhoseFileCannotBeReadNeedYou`, the
+    `TestYourOwnPRsBugsWhoseFileCannotBeReadNeedYou`, `TestAKeptVerdictCountsOnlyADeploymentDuringTheWalk`,
+    `TestAKeptVerdictOfAHeadThePRLeftIsNotJudged`, the
     report's tests in `qa_pdf_test.go`, the sign-in check's
     in `staging_qa_signin_check_test.go` and `doctor_staging_test.go`, and the status field's in
     `prstatus_qa_test.go` and `status_comment_factory_qa_test.go`.
