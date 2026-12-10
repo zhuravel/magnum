@@ -10378,7 +10378,8 @@ type Usage struct {
 	// the factory's local review, runs without Codex instead of waiting: the
 	// watch's judge_fallback judges in a Codex judge's place, and the Codex
 	// reviewers (agent and shell roles) sit out. A Codex judge without a
-	// fallback still waits. Default true.
+	// fallback still waits, and such a round never approves. Default false:
+	// rounds wait for the cap until the operator turns it on.
 	CodexHardFallback bool `toml:"codex_hard_fallback"`
 	// CodexHome is the CODEX_HOME whose sessions are read; "" = $CODEX_HOME,
 	// else ~/.codex.

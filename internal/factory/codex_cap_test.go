@@ -13,6 +13,7 @@ import (
 // sit out, and the task's events say so.
 func TestAtTheCodexHardCapALocalRoundRunsWithoutCodex(t *testing.T) {
 	r := newReviewRig(t, result())
+	r.cfg.Usage.CodexHardFallback = true
 	r.used = 97
 	task, _ := r.reviewTask("PR-12381")
 	r.run(6, func() bool { return len(r.rv.calls()) == 1 })
@@ -49,6 +50,7 @@ func TestAtTheCodexHardCapWithTheFallbackOffALocalRoundWaits(t *testing.T) {
 func TestAtTheCodexHardCapALocalRoundWithoutAFallbackJudgeWaits(t *testing.T) {
 	r := newReviewRig(t, result())
 	r.cfg.Pipeline.JudgeFallback = ""
+	r.cfg.Usage.CodexHardFallback = true
 	r.used = 97
 	task, _ := r.reviewTask("PR-12383")
 	r.run(4, nil)
@@ -82,5 +84,26 @@ func TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex(t *testing.T) {
 		if len(evs) != 1 || !strings.Contains(evs[0].Text, "codex at 97%, at or past [usage] codex_hard 95%") {
 			t.Fatalf("%s events %+v", eventFixLocalWithoutCodex, evs)
 		}
+	}
+}
+
+// A round at the hard cap ran with its judge_fallback already, so the
+// factory's second opinion, which that judge would give, does not run: the
+// task says why. A second opinion by another configured role still runs.
+func TestAtTheCodexHardCapARoundGetsNoSecondOpinionFromItsOwnJudge(t *testing.T) {
+	r := newReviewRig(t, result(), result())
+	r.cfg.Usage.CodexHardFallback = true
+	r.used = 97
+	task, _ := r.wideReviewTask("PR-12399")
+	r.run(12, func() bool { return r.reload(task.ID).Stage != "local_review" })
+	if calls := r.rv.calls(); len(calls) != 1 {
+		t.Fatalf("local rounds %d, want one: no second opinion by the judge that ran", len(calls))
+	}
+	var said bool
+	for _, ev := range r.reviewEvents(task.ID, "", "") {
+		said = said || strings.Contains(ev.Text, "no second opinion after round 1 (cycle 1): round 1 ran without Codex")
+	}
+	if !said {
+		t.Fatalf("no event says why the second opinion did not run: %+v", r.reviewEvents(task.ID, "", ""))
 	}
 }

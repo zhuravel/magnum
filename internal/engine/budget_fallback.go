@@ -111,12 +111,38 @@ func (e *Engine) cappedRoles(ctx context.Context, w *config.Watch, roles []confi
 	return out, wc
 }
 
-// noteWithoutCodex records that the round of the PR subject starts without
-// Codex (wc, from its setup's roles): one info event, with the reading.
-func (e *Engine) noteWithoutCodex(ctx context.Context, subject string, wc withoutCodex) {
+// withoutCodexShort is the judge prompt's fixed words for a round that runs
+// without Codex (approvalGatesDue): such a round never approves, as the
+// App or as the operator (withoutCodexRefusal).
+const withoutCodexShort = "Codex did not review it: Codex is at the [usage] codex_hard cap"
+
+// withoutCodexRefusal is why auto-approval refuses the review of a round
+// that ran without Codex (kvPRWithoutCodex).
+const withoutCodexRefusal = "Magnum's review ran without Codex at the [usage] codex_hard cap: approve by hand"
+
+// kvPRWithoutCodex records the head the PR's latest round without Codex
+// reviewed; a later round that runs a Codex role clears it.
+func kvPRWithoutCodex(prID int64) string { return fmt.Sprintf("pr.%d.without_codex_head", prID) }
+
+// withoutCodexHead reports whether the PR's round of head ran without
+// Codex (kvPRWithoutCodex), which auto-approval refuses (autoGateRefusal).
+func (e *Engine) withoutCodexHead(ctx context.Context, prID int64, head string) bool {
+	v, _ := e.getKV(ctx, kvPRWithoutCodex(prID))
+	return v != "" && v == head
+}
+
+// noteWithoutCodex records that the round of pr starts without Codex (wc,
+// from its setup's roles, which run): one info event with the reading, and
+// the head it reviews (kvPRWithoutCodex). A round that runs a Codex role
+// clears that record.
+func (e *Engine) noteWithoutCodex(ctx context.Context, subject string, prID int64, head string, roles []config.Role, wc withoutCodex) {
 	if !wc.changed() {
+		if slices.ContainsFunc(roles, func(r config.Role) bool { return slices.Contains(e.budgetKinds(), r.AgentKind()) }) {
+			e.delKV(ctx, kvPRWithoutCodex(prID))
+		}
 		return
 	}
+	e.setKV(ctx, kvPRWithoutCodex(prID), head)
 	_, snap := e.budgetLevel()
 	msg := fmt.Sprintf("Codex at the hard cap (%.0f%% used, [usage] codex_hard %g%%), so the round runs without it: %s",
 		snap.Used(), e.cfg.Usage.CodexHard, wc.sentence())

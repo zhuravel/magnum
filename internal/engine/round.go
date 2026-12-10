@@ -362,7 +362,12 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	if job.postMerge {
 		what = "post-merge " + what
 	}
-	e.noteWithoutCodex(ctx, prSubject(job.repo, pr.Number), rs.withoutCodex) // budget_fallback.go
+	if rs.withoutCodex.changed() {
+		data["without_codex"] = true
+	}
+	if !dryRun {
+		e.noteWithoutCodex(ctx, prSubject(job.repo, pr.Number), pr.ID, rs.target, rs.roles, rs.withoutCodex) // budget_fallback.go
+	}
 	e.event(ctx, "info", prSubject(job.repo, pr.Number), "engine.round_start",
 		fmt.Sprintf("%s in %s at %s: %s", what, job.slot.Name, textx.ShortSHA(rs.target), strings.Join(names, ", ")), data)
 	return in, ws, nil

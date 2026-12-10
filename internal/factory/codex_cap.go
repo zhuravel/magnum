@@ -15,11 +15,15 @@ package factory
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/usage"
 )
 
@@ -65,4 +69,43 @@ func (e *Engine) cappedRoles(ctx context.Context, w *config.Watch, round int, of
 	}
 	return out, fmt.Sprintf("codex at %.0f%%, at or past [usage] codex_hard %g%%: the round runs without Codex ([usage] codex_hard_fallback): %s",
 		snap.Used(), e.cfg.Usage.CodexHard, strings.Join(out, ", "))
+}
+
+// withoutCodexFile records the latest cycle of a task whose local round ran
+// without Codex at the hard cap, with that round's judge: the second
+// opinion, which that judge would give, does not run after it
+// (ranWithoutCodex).
+const withoutCodexFile = "without-codex.json"
+
+// withoutCodexRound is withoutCodexFile's record.
+type withoutCodexRound struct {
+	Cycle int    `json:"cycle"`
+	Round int    `json:"round"`
+	Judge string `json:"judge"`
+}
+
+// noteWithoutCodex says, when why is set (cappedRoles), that round `round`
+// of task t, in cycle cy, runs without Codex, judged by judge: the task's
+// event, and the record that its second opinion reads.
+func (e *Engine) noteWithoutCodex(ctx context.Context, t registry.Task, cy registry.Cycle, round int, judge, why string) error {
+	if why == "" {
+		return nil
+	}
+	rec := withoutCodexRound{Cycle: cy.N, Round: round, Judge: judge}
+	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), withoutCodexFile), rec); err != nil {
+		return err
+	}
+	e.event(ctx, t.ID, eventReviewWithoutCodex, registry.PhaseInfo, fmt.Sprintf("round %d (cycle %d): %s", round, cy.N, why))
+	return nil
+}
+
+// ranWithoutCodex reports whether the round of cycle n in the task dir ran
+// without Codex at the hard cap, judged by judge.
+func ranWithoutCodex(dir string, n int, judge string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, withoutCodexFile))
+	if err != nil {
+		return false
+	}
+	var rec withoutCodexRound
+	return json.Unmarshal(b, &rec) == nil && rec.Cycle == n && rec.Judge == judge
 }

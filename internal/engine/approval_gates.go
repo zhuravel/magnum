@@ -70,7 +70,8 @@ func (e *Engine) approvalGated(job *roundJob, rs *roundSetup, dryRun bool) bool 
 // let it): a draft or muted PR (prStateRefusal), one its watch would not
 // review on its own (watchRefusal: a forced round's), one that changes
 // what steers the review agents or its own workflows or actions, or whose
-// head's files magnum cannot list (changedFilesRefusal). The CI gate
+// head's files magnum cannot list (changedFilesRefusal), or one that runs
+// without Codex at the hard cap (budget_fallback.go). The CI gate
 // decides later, when the judge's prompt is written (judgeCIGate).
 func (e *Engine) approvalGatesDue(ctx context.Context, job *roundJob, rs *roundSetup, dryRun bool) string {
 	if !e.approvalGated(job, rs, dryRun) {
@@ -83,8 +84,13 @@ func (e *Engine) approvalGatesDue(ctx context.Context, job *roundJob, rs *roundS
 	if why, short := e.watchRefusal(ctx, c); why != "" {
 		return short
 	}
-	_, short := e.changedFilesRefusal(ctx, job.pr)
-	return short
+	if _, short := e.changedFilesRefusal(ctx, job.pr); short != "" {
+		return short
+	}
+	if rs.withoutCodex.changed() {
+		return withoutCodexShort // budget_fallback.go
+	}
+	return ""
 }
 
 // planApprovalGates settles the approval's gates of the round rs sets up

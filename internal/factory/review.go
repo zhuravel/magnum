@@ -686,10 +686,12 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 			return err
 		}
 	}
-	if withoutCodex != "" {
-		e.event(ctx, t.ID, eventReviewWithoutCodex, registry.PhaseInfo, withoutCodex)
+	judge := e.judgeOf(roles, so, second)
+	if err := e.noteWithoutCodex(ctx, t, *cy, round, judge.name, withoutCodex); err != nil { // codex_cap.go
+		release()
+		return err
 	}
-	e.launchRound(ctx, t, *cy, lc, e.judgeOf(roles, so, second), scope, release)
+	e.launchRound(ctx, t, *cy, lc, judge, scope, release)
 	return nil
 }
 

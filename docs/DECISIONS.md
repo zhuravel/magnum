@@ -1571,7 +1571,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   fallback to a wait: a shared launch failure's hold runs the watch's `judge_fallback` instead of holding the
   rounds ("A launch failure shared across PRs holds its kind until a probe launches it", which rejected a tool
   pause because "it holds every round that uses the kind instead of running the fallback"), and the factory's
-  stages yield their Codex roles to Claude at `codex_soft`. Now `[usage] codex_hard_fallback` (default true) runs
+  stages yield their Codex roles to Claude at `codex_soft`. Now `[usage] codex_hard_fallback` (default false: the
+  operator turns it on, and until then nothing changes) runs
   a round without Codex while the hard cap's pause lasts (`cappedRoles`, before the kind holds in `rolesForPR`,
   so dispatch, the setup, the settle and `magnum review`'s answer see the same roles): the watch's
   `judge_fallback` judges in a Codex judge's place, and every other Codex role sits out, codex-review's shell
@@ -1589,14 +1590,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
   info event (`review.without_codex` on the task, `fix.local_without_codex` naming the PR's work); a Codex judge
   no judge of another kind replaces keeps the roles, and the round waits. Not done: the soft cap's hold of full
   re-reviews and the factory's yield between the caps (they save the budget for first reviews and for magnum's
-  rounds; a fallback there would spend Claude on rounds the cap means to defer). Rejected: running Codex's review
+  rounds; a fallback there would spend Claude on rounds the cap means to defer). A round without Codex never
+  approves, as the App or as the operator: its judge gets the fixed words "Codex did not review it" (a clean
+  verdict posts as a comment, with a `round.approval_refused` event and `without_codex` on its round_start), and
+  auto-approval refuses the head that round reviewed (`pr.<id>.without_codex_head`, cleared by a later round
+  that runs a Codex role); its findings and comments still post. The factory's second opinion runs the
+  `judge_fallback` in the Codex judge's place, so after a local round that the same judge already judged at the
+  cap it does not run, and the task says why; a second opinion by another role still runs. Rejected: running Codex's review
   on Claude as a second Claude reviewer (a second reader of the same model adds little and doubles Claude's
   spend). Tests, failing first: TestAtTheHardCapARoundRunsWithoutCodex,
   TestAtTheHardCapWithTheFallbackOffARoundWaits, TestAtTheHardCapAWatchWithoutAJudgeFallbackWaits,
   TestAForcedReviewAtTheHardCapSaysWhetherItWaits, TestStatusNamesTheRoundsThatRanWithoutCodex,
   TestAtTheCodexHardCapALocalRoundRunsWithoutCodex, TestAtTheCodexHardCapWithTheFallbackOffALocalRoundWaits,
   TestAtTheCodexHardCapALocalRoundWithoutAFallbackJudgeWaits,
-  TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex.
+  TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex, TestARoundWithoutCodexNeverApproves,
+  TestAReviewWithoutCodexIsNotApprovedAsTheOperator, TestAtTheCodexHardCapARoundGetsNoSecondOpinionFromItsOwnJudge,
+  TestUsageAndParkIdleDefaults.
 
 ## Agents in panes
 

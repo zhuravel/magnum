@@ -141,7 +141,7 @@ func TestStatusCodexPaceSkipsACapAlreadyReached(t *testing.T) {
 
 	r, now = paceReport(t, "96", 50, "1.10")
 	text = statusCodexText(*r.Codex, now)
-	if strings.Contains(text, "pace") || !strings.HasSuffix(text, "at the hard cap 95%: rounds run without Codex, the judge_fallback judging") {
+	if strings.Contains(text, "pace") || !strings.HasSuffix(text, "at the hard cap 95%: rounds that need Codex pause") {
 		t.Fatalf("text at the hard cap = %q", text)
 	}
 	if r.Codex.SoftAt != nil || r.Codex.HardAt != nil {
