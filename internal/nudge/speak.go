@@ -175,6 +175,14 @@ func clean(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// speakable is a line as a voice may read it: without square brackets.
+// A PR's title and wait are not the operator's, and say reads "[[slnc
+// 59000]]" as a minute of silence and "[[volm 0]]" as silence for the rest
+// of the line; without the brackets they are words.
+func speakable(s string) string {
+	return strings.Join(strings.Fields(strings.NewReplacer("[", " ", "]", " ").Replace(s)), " ")
+}
+
 // spokenTopic is a topic as a voice reads it: without Topic's ellipsis and
 // the punctuation it was cut at.
 func spokenTopic(topic string) string {

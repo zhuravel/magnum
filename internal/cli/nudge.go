@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -124,7 +127,9 @@ func runNudgeRun(c *Context, pos []string) int {
 	log := slog.New(slog.NewTextHandler(c.Stderr, nil))
 	locale.log(log)
 	log.Info("nudge: started", "voice", c.Config.Nudge.Voice, "notifier", c.Config.Nudge.Notifier != "")
-	newNudgeLoop(c, log).loop(ctx)
+	if newNudgeLoop(c, log).loop(ctx) != nil {
+		return 1
+	}
 	return 0
 }
 
@@ -180,7 +185,7 @@ func runNudgeTest(c *Context, pos []string) int {
 	defer stop()
 	run, failed := nudgeSys.runner(), false
 	if n.Notifier != "" {
-		res, err := run.Run(ctx, nudgeNotifyCmd(n.Notifier, c.Layout.Binary(),
+		res, err := run.Run(ctx, nudgeNotifyCmd(n.Notifier, nudgeClickEnv(), c.Layout.Binary(),
 			nudge.Note{Key: "magnum-nudge-test", Title: "magnum nudge", Message: text, Sound: true}))
 		switch {
 		case err == nil:
@@ -236,6 +241,9 @@ func runNudgeStatus(c *Context, pos []string) int {
 		}
 		fmt.Fprintf(w, "last pass: %s by pid %d%s\n", nudgeClock(rec.At, now), rec.PID, hold)
 	}
+	for _, d := range slices.Sorted(maps.Keys(rec.Unread)) {
+		fmt.Fprintf(w, "%s list unread since %s: its waits are kept, and nothing new of it is said\n", d, nudgeClock(rec.Unread[d], now))
+	}
 	if !rec.NotifierDenied.IsZero() {
 		fmt.Fprintf(w, "notifications: macOS refused terminal-notifier at %s; allow it in %s\n", nudgeClock(rec.NotifierDenied, now), nudgeAllow)
 	}
@@ -272,6 +280,30 @@ func nudgeChannels(n config.Nudge) string {
 	return voice + "; " + notes
 }
 
+// restartNudges restarts the nudges' LaunchAgent (launchctl kickstart -k)
+// when [nudge] is on and launchd has it loaded, so that it runs the build
+// cmd (daemon-restart, factory install) just installed: a landing's new
+// build may have migrated magnum's registry, which the old one cannot
+// read. It never fails cmd: a failure is a warning.
+func restartNudges(ctx context.Context, c *Context, run execx.Runner, uid int, cmd string) {
+	if cfg := loadedConfig(c); cfg == nil || !cfg.Nudge.Enabled {
+		return
+	}
+	st, err := launchd.Status(ctx, run, uid, nudgeLabel)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.Stderr, "magnum %s: warning: the nudges' agent: %v\n", cmd, err)
+		return
+	case !st.Loaded():
+		return
+	}
+	if err := launchd.Kickstart(ctx, run, uid, nudgeLabel); err != nil {
+		fmt.Fprintf(c.Stderr, "magnum %s: warning: the nudges were not restarted on this build: %v\nfix: run `magnum nudge install`\n", cmd, err)
+		return
+	}
+	fmt.Fprintf(c.Stdout, "restarted %s on this build\n", nudgeLabel)
+}
+
 // nudgeLaunchdState says whether the nudges' LaunchAgent is loaded and
 // runs.
 func nudgeLaunchdState(ctx context.Context) string {
@@ -289,7 +321,7 @@ func nudgeLaunchdState(ctx context.Context) string {
 // is one; none is a first pass), the snooze and the quiet hours; when it
 // says nothing, why, or when the next reminder falls.
 func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, ok bool, snoozed, now time.Time) string {
-	list := nudgeSys.needs(ctx, c)
+	list, _ := nudgeSys.needs(ctx, c)
 	st := rec.State.Clone()
 	p := nudge.Pass{Now: now, Items: list.Items, First: !ok, Snoozed: snoozed, Unread: nudgeUnread(list)}
 	if hold := set.Hold(p); hold != "" {

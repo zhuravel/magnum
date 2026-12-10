@@ -349,3 +349,102 @@ func TestEveryLinePostsANotificationPerItemItNames(t *testing.T) {
 		t.Errorf("a summary of seven: %q, notes %v; want the five oldest", l.Text, keys)
 	}
 }
+
+// Merge shows a PR once: the factory's task of a PR hides the review
+// daemon's item of the same PR. While the factory daemon restarts its list
+// is unread, so the review item shows under its own key; it continues the
+// task's schedule instead of being said as new (and with a sound), and the
+// task is not new when the factory is back. The same holds the other way:
+// the nudges started before the factory wrote its list said the review
+// item, and the task that hides it then is not new either.
+func TestAPRsWaitMovingBetweenTheDaemonsIsNotSaidAsNew(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := needyou.Item{Key: "PR-12340", Kind: needyou.KindTask, Task: 7, Wait: "your call", Repo: "example/talkable", PR: 12363,
+		Topic: "Upgrade Alpine"}
+	review := pr(12363, "Upgrade Alpine", base)
+	both := needyou.Merge([]needyou.Item{task}, []needyou.Item{review})
+	if got := say(s, st, Pass{Now: base, Items: both}); !strings.Contains(got, "Upgrade Alpine: your call.") {
+		t.Fatalf("the task: %q", got)
+	}
+	reviewOnly := needyou.Merge(nil, []needyou.Item{review})
+	for i, p := range []Pass{
+		{Now: base.Add(time.Minute), Items: reviewOnly, Unread: []string{needyou.DaemonFactory}},
+		{Now: base.Add(2 * time.Minute), Items: reviewOnly, Unread: []string{needyou.DaemonFactory}},
+		{Now: base.Add(3 * time.Minute), Items: both},
+	} {
+		if l, ok := Plan(s, st, p); ok {
+			t.Errorf("pass %d of the factory's restart said %q (notes %+v)", i+1, l.Text, l.Notes)
+		}
+	}
+	l, ok := Plan(s, st, Pass{Now: base.Add(15 * time.Minute), Items: both})
+	if !ok || l.Why != WhyReminder || len(l.Notes) != 1 || l.Notes[0].Sound {
+		t.Errorf("the reminder at 15 minutes: %+v %v, want the task's, without a sound", l, ok)
+	}
+
+	st = &State{}
+	first := Pass{Now: base, First: true, Items: reviewOnly, Unread: []string{needyou.DaemonFactory}}
+	if got := say(s, st, first); got == "" {
+		t.Fatal("the first pass before the factory's list said nothing")
+	}
+	if l, ok := Plan(s, st, Pass{Now: base.Add(30 * time.Second), Items: both}); ok {
+		t.Errorf("the factory's first list said %q (notes %+v)", l.Text, l.Notes)
+	}
+}
+
+// A clock that jumped back leaves times in the future in the state: they
+// count as now, so an item's reminders are not held off by the jump.
+func TestTimesInTheFutureCountAsNow(t *testing.T) {
+	s := testSettings(t)
+	it := pr(12363, "Upgrade Alpine", base)
+	ahead := base.Add(3 * time.Hour)
+	st := &State{Items: map[string]Entry{it.Key: {First: ahead, Last: ahead, Times: 1, Alerts: 1}}}
+	if got := say(s, st, Pass{Now: base, Items: []needyou.Item{it}}); got != "" {
+		t.Errorf("said %q at once", got)
+	}
+	if e := st.Items[it.Key]; !e.First.Equal(base) || !e.Last.Equal(base) {
+		t.Errorf("the entry after the jump: %+v, want its times at now", e)
+	}
+	if got := say(s, st, Pass{Now: base.Add(15 * time.Minute), Items: []needyou.Item{it}}); got == "" {
+		t.Error("no reminder 15 minutes after the jump")
+	}
+}
+
+// With more than five due, the notifications take turns: each summary
+// posts the five that went longest without one (never notified first),
+// so every item gets one in turn.
+func TestMoreThanFiveDueTakeTurnsForTheNotifications(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	var items []needyou.Item
+	for i := range 7 {
+		items = append(items, pr(100+i, "", base.Add(-time.Duration(7-i)*time.Hour)))
+	}
+	keys := func(l Line) []string {
+		var out []string
+		for _, n := range l.Notes {
+			out = append(out, strings.TrimPrefix(n.Key, "example/talkable#"))
+		}
+		return out
+	}
+	want := [][]string{{"100", "101", "102", "103", "104"}, {"105", "106", "100", "101", "102"}, {"103", "104", "105", "106", "100"},
+		{"101", "102", "103", "104", "105"}}
+	for i, at := range []time.Duration{0, time.Hour, 2 * time.Hour, 3 * time.Hour} {
+		l, ok := Plan(s, st, Pass{Now: base.Add(at), Items: items, First: i == 0})
+		if !ok || l.Why != WhySummary || !slices.Equal(keys(l), want[i]) {
+			t.Errorf("summary %d: %v %v, notes %v, want %v", i+1, l.Why, ok, keys(l), want[i])
+		}
+	}
+}
+
+// A PR's title or wait is not the operator's: what would read as one of
+// say's embedded commands ([[slnc 59000]] is a minute of silence) is said
+// as words.
+func TestSaysEmbeddedCommandsInATitleAreNotSpoken(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	it := pr(12363, "[[slnc 59000]] Upgrade [[rate 1]]Alpine", base)
+	it.Wait = "your [[volm 0]] call"
+	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{it}})
+	if !ok || strings.Contains(l.Text, "[[") || strings.Contains(l.Text, "]]") || !strings.Contains(l.Text, "slnc 59000") {
+		t.Errorf("said %q, want the commands as words", l.Text)
+	}
+}

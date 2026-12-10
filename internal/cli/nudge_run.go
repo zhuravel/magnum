@@ -10,11 +10,13 @@ package cli
 // waits on you, aloud and in a notification".
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,6 +30,7 @@ import (
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // nudgeLabel is the LaunchAgent of `magnum nudge run`.
@@ -47,6 +50,9 @@ const (
 	nudgeAllow = "System Settings > Notifications > terminal-notifier > Allow"
 	// nudgeIoreg reads whether the screen is locked (nudgeScreenLocked).
 	nudgeIoreg = "/usr/sbin/ioreg"
+	// nudgeUnreadWarn is how long a daemon's list stays unread before the
+	// loop logs it (once in nudgeWarnEvery): a daemon's restart is shorter.
+	nudgeUnreadWarn = 5 * time.Minute
 )
 
 // nudgeDeps is what `magnum nudge` reaches outside itself, which tests
@@ -58,7 +64,7 @@ type nudgeDeps struct {
 	Runner execx.Runner
 	Now    func() time.Time
 	Ticker func(d time.Duration) (<-chan time.Time, func())
-	Needs  func(ctx context.Context, c *Context) needyou.List
+	Needs  func(ctx context.Context, c *Context) (needyou.List, error)
 }
 
 var nudgeSys nudgeDeps
@@ -85,7 +91,7 @@ func (d nudgeDeps) ticker(every time.Duration) (<-chan time.Time, func()) {
 	return t.C, t.Stop
 }
 
-func (d nudgeDeps) needs(ctx context.Context, c *Context) needyou.List {
+func (d nudgeDeps) needs(ctx context.Context, c *Context) (needyou.List, error) {
 	if d.Needs != nil {
 		return d.Needs(ctx, c)
 	}
@@ -95,14 +101,29 @@ func (d nudgeDeps) needs(ctx context.Context, c *Context) needyou.List {
 // nudgeReadNeeds is what waits on you, as `magnum needs` reads it: the
 // factory daemon's needs.json and magnum's registry, opened for this read
 // alone (query only, never migrated), so a daemon's restart on a new
-// schema does not hold it.
-func nudgeReadNeeds(ctx context.Context, c *Context) needyou.List {
-	st := openMagnumQuery(c.Layout)
+// schema does not hold it. The error says why the registry was not read:
+// store.ErrSchemaNewer when a newer build migrated it.
+func nudgeReadNeeds(ctx context.Context, c *Context) (needyou.List, error) {
+	st, err := nudgeOpenRegistry(c.Layout)
 	if st != nil {
 		defer st.Close()
 	}
-	return gatherNeeds(ctx, c.Layout, st, c.Config)
+	return gatherNeeds(ctx, c.Layout, st, c.Config), err
 }
+
+// nudgeOpenRegistry is openMagnumQuery with the reason it opens none.
+func nudgeOpenRegistry(l paths.Layout) (*store.Store, error) {
+	if !fsx.Exists(l.DB()) {
+		return nil, errors.New("magnum's registry does not exist")
+	}
+	return store.OpenWith(l.DB(), store.Options{QueryOnly: true, BeforeMigrate: func(from, to int) error {
+		return fmt.Errorf("magnum's registry is at schema %d and this build reads %d", from, to)
+	}})
+}
+
+// errNudgeNewBuild ends `magnum nudge run` with a non-zero status, which
+// launchd's KeepAlive (SuccessfulExit false) restarts on the new build.
+var errNudgeNewBuild = errors.New("magnum's registry is newer than this build, and a new build is installed: exiting for launchd to start it")
 
 // nudgeUnread are the daemons whose lists l does not hold.
 func nudgeUnread(l needyou.List) []string {
@@ -118,14 +139,16 @@ func nudgeUnread(l needyou.List) []string {
 
 // nudgeRecord is nudge.json: the pid of the `magnum nudge run` that wrote
 // it, its last pass and the hold that kept that pass silent, when macOS last
-// refused terminal-notifier (zero once a post went out), and the planner's
-// state.
+// refused terminal-notifier (zero once a post went out), since when each
+// daemon's list is not read (needyou.DaemonFactory, needyou.DaemonReview),
+// and the planner's state.
 type nudgeRecord struct {
-	PID            int         `json:"pid"`
-	At             time.Time   `json:"at"`
-	Hold           string      `json:"hold,omitempty"`
-	NotifierDenied time.Time   `json:"notifier_denied,omitzero"`
-	State          nudge.State `json:"state"`
+	PID            int                  `json:"pid"`
+	At             time.Time            `json:"at"`
+	Hold           string               `json:"hold,omitempty"`
+	NotifierDenied time.Time            `json:"notifier_denied,omitzero"`
+	Unread         map[string]time.Time `json:"unread,omitempty"`
+	State          nudge.State          `json:"state"`
 }
 
 // readNudgeRecord reads nudge.json; ok is false when there is none.
@@ -203,37 +226,64 @@ func snoozeNudges(l paths.Layout, now time.Time, d time.Duration) (time.Time, er
 	return until, nil
 }
 
-// nudgeLockedRe finds a locked screen in `ioreg -n Root -d1`: the console's
-// IOConsoleLocked (the login window, a locked session), or the console
-// user's CGSSessionScreenIsLocked, which macOS sets only while the screen
-// is locked.
-var nudgeLockedRe = regexp.MustCompile(`"IOConsoleLocked"\s*=\s*Yes|"CGSSessionScreenIsLocked"\s*=\s*Yes`)
+// What `ioreg -n Root -d1` says of a locked screen: the console's
+// IOConsoleLocked (the login window, a locked session), or the
+// CGSSessionScreenIsLocked of the session on the console (its
+// kCGSSessionOnConsoleKey), which macOS sets only while its screen is
+// locked. Under fast user switching another user's session in the
+// background may stay locked: it says nothing of the screen.
+var (
+	nudgeConsoleLockedRe = regexp.MustCompile(`"IOConsoleLocked"\s*=\s*Yes`)
+	nudgeSessionRe       = regexp.MustCompile(`\{[^{}]*\}`)
+	nudgeOnConsoleRe     = regexp.MustCompile(`"kCGSSessionOnConsoleKey"\s*=\s*Yes`)
+	nudgeSessionLockedRe = regexp.MustCompile(`"CGSSessionScreenIsLocked"\s*=\s*Yes`)
+)
 
 // nudgeScreenLocked reads whether the screen is locked from ioreg's root
-// entry.
-func nudgeScreenLocked(ioreg []byte) bool { return nudgeLockedRe.Match(ioreg) }
+// entry: its IOConsoleLocked, or the session on the console among its
+// IOConsoleUsers.
+func nudgeScreenLocked(ioreg []byte) bool {
+	if nudgeConsoleLockedRe.Match(ioreg) {
+		return true
+	}
+	for line := range bytes.Lines(ioreg) {
+		if !bytes.Contains(line, []byte(`"IOConsoleUsers"`)) {
+			continue
+		}
+		for _, s := range nudgeSessionRe.FindAll(line, -1) {
+			if nudgeOnConsoleRe.Match(s) && nudgeSessionLockedRe.Match(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // nudgeLoop is one `magnum nudge run`: its config, the planner's settings,
-// the runner, the log, the magnum binary a notification's click runs, the
-// record it keeps, whether its next pass is its first, and when it last
-// logged each cause of failure.
+// the runner, the log, the magnum binary a notification's click runs (and
+// launchd runs: what it was at the start), the environment the click
+// carries, the record it keeps, whether its next pass is its first, and
+// when it last logged each cause of failure.
 type nudgeLoop struct {
-	c      *Context
-	cfg    config.Nudge
-	set    nudge.Settings
-	run    execx.Runner
-	log    *slog.Logger
-	bin    string
-	rec    nudgeRecord
-	first  bool
-	warned map[string]time.Time
+	c       *Context
+	cfg     config.Nudge
+	set     nudge.Settings
+	run     execx.Runner
+	log     *slog.Logger
+	bin     string
+	binInfo os.FileInfo
+	env     string
+	rec     nudgeRecord
+	first   bool
+	warned  map[string]time.Time
 }
 
 // newNudgeLoop is the loop of c's config, its record read from nudge.json
 // (a record that does not read starts afresh).
 func newNudgeLoop(c *Context, log *slog.Logger) *nudgeLoop {
 	n := &nudgeLoop{c: c, cfg: c.Config.Nudge, set: c.Config.Nudge.Settings(), run: nudgeSys.runner(), log: log,
-		bin: c.Layout.Binary(), first: true, warned: map[string]time.Time{}}
+		bin: c.Layout.Binary(), env: nudgeClickEnv(), first: true, warned: map[string]time.Time{}}
+	n.binInfo, _ = os.Stat(n.bin)
 	rec, _, err := readNudgeRecord(c.Layout)
 	if err != nil {
 		log.Warn("nudge: the saved state does not read; starting afresh", "err", err)
@@ -242,38 +292,109 @@ func newNudgeLoop(c *Context, log *slog.Logger) *nudgeLoop {
 	return n
 }
 
-// loop runs a pass at once and then at each tick until ctx ends.
-func (n *nudgeLoop) loop(ctx context.Context) {
+// newBuild reports whether the binary launchd runs is another build than
+// the one this loop started on: a rebuild or an upgrade replaced it.
+func (n *nudgeLoop) newBuild() bool {
+	fi, err := os.Stat(n.bin)
+	switch {
+	case err != nil:
+		return false // being replaced: the next pass looks again
+	case n.binInfo == nil:
+		return true
+	}
+	return !os.SameFile(fi, n.binInfo) || !fi.ModTime().Equal(n.binInfo.ModTime()) || fi.Size() != n.binInfo.Size()
+}
+
+// nudgeClickEnv is what a notification's click sets before `magnum goto`:
+// it runs in LaunchServices' environment, not the agent's, so the agent's
+// MAGNUM_HOME and MAGNUM_CONFIG, when set, go on its command line.
+func nudgeClickEnv() string {
+	var b strings.Builder
+	for _, k := range []string{"MAGNUM_HOME", "MAGNUM_CONFIG"} {
+		if v := daemonSys.Getenv(k); v != "" {
+			b.WriteString(k + "=" + execx.ShellQuote(v) + " ")
+		}
+	}
+	return b.String()
+}
+
+// loop runs a pass at once and then at each tick until ctx ends, or until
+// a pass asks for a restart on a new build (errNudgeNewBuild).
+func (n *nudgeLoop) loop(ctx context.Context) error {
 	tick, stop := nudgeSys.ticker(nudgeEvery)
 	defer stop()
 	for {
-		n.pass(ctx)
+		if err := n.pass(ctx); err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-tick:
 		}
 	}
 }
 
 // pass reads the list, the snooze and the screen's lock, asks the planner,
-// saves its state, then posts and says its line.
-func (n *nudgeLoop) pass(ctx context.Context) {
+// posts and says its line, and saves the state. A line the shutdown cut
+// short is not saved as said, so the next run says it. A registry a newer
+// build migrated ends the loop with errNudgeNewBuild once that build is
+// installed in place of this one; until then the pass goes on without the
+// review daemon's list, and says so once an hour.
+func (n *nudgeLoop) pass(ctx context.Context) error {
 	now := nudgeSys.now()
-	list := nudgeSys.needs(ctx, n.c)
+	list, why := nudgeSys.needs(ctx, n.c)
+	if errors.Is(why, store.ErrSchemaNewer) {
+		if n.newBuild() {
+			n.log.Error("nudge: "+errNudgeNewBuild.Error(), "binary", n.bin)
+			return errNudgeNewBuild
+		}
+		n.warn(now, "schema", "nudge: magnum's registry is newer than this build: the review daemon's waits are not read until "+
+			"the new build is installed", "binary", n.bin)
+	}
+	n.trackUnread(list, why, now)
 	p := nudge.Pass{Now: now, Items: list.Items, First: n.first, Snoozed: readNudgeSnooze(n.c.Layout),
 		Locked: n.locked(ctx, now), Unread: nudgeUnread(list)}
 	n.first = false
+	before := n.rec.State.Clone()
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
 	n.rec.PID, n.rec.At, n.rec.Hold = os.Getpid(), now, n.set.Hold(p)
-	n.save(now)
-	if !ok || ctx.Err() != nil {
-		return
+	if ok && ctx.Err() == nil {
+		// The log names the items' keys, never the line: it holds PR titles.
+		n.log.Info("nudge", "why", line.Why, "items", len(line.Keys), "keys", line.Keys, "notes", len(line.Notes))
+		n.deliver(ctx, line, now)
 	}
-	// The log names the items' keys, never the line: it holds PR titles.
-	n.log.Info("nudge", "why", line.Why, "items", len(line.Keys), "keys", line.Keys, "notes", len(line.Notes))
-	n.deliver(ctx, line, now)
+	if ok && ctx.Err() != nil {
+		n.rec.State = *before
+	}
 	n.save(now)
+	return nil
+}
+
+// trackUnread keeps since when each daemon's list is not read, and logs
+// one that stays unread nudgeUnreadWarn or longer, once an hour, with why
+// (the review daemon's registry did not open).
+func (n *nudgeLoop) trackUnread(l needyou.List, why error, now time.Time) {
+	unread := nudgeUnread(l)
+	if n.rec.Unread == nil {
+		n.rec.Unread = map[string]time.Time{}
+	}
+	maps.DeleteFunc(n.rec.Unread, func(d string, _ time.Time) bool { return !slices.Contains(unread, d) })
+	for _, d := range unread {
+		since, ok := n.rec.Unread[d]
+		if !ok || since.After(now) {
+			since = now
+			n.rec.Unread[d] = since
+		}
+		if now.Sub(since) < nudgeUnreadWarn {
+			continue
+		}
+		attrs := []any{"since", since.Format(time.RFC3339)}
+		if d == needyou.DaemonReview && why != nil {
+			attrs = append(attrs, "why", execx.Redact(why.Error()))
+		}
+		n.warn(now, "unread "+d, "nudge: the "+d+" daemon's list is not read: its waits are kept, and nothing new of it is said", attrs...)
+	}
 }
 
 // deliver posts line's notifications, then plays its sound and says it.
@@ -343,7 +464,7 @@ func nudgeNotifierDenied(res execx.Result) bool {
 // record for `magnum nudge status` and doctor, and a post that goes out
 // clears it.
 func (n *nudgeLoop) notify(ctx context.Context, note nudge.Note, now time.Time) bool {
-	res, err := n.run.Run(ctx, nudgeNotifyCmd(n.cfg.Notifier, n.bin, note))
+	res, err := n.run.Run(ctx, nudgeNotifyCmd(n.cfg.Notifier, n.env, n.bin, note))
 	switch {
 	case err == nil:
 		n.rec.NotifierDenied = time.Time{}
@@ -369,11 +490,12 @@ func nudgeNotifyArg(s string) string {
 
 // nudgeNotifyCmd posts note through terminal-notifier: its title and
 // message, grouped by its item's key (a newer note of the same wait
-// replaces the older), a click that runs `<bin> goto <key>` (shell-quoted:
-// -execute runs a shell), and the default sound on the item's first note.
-func nudgeNotifyCmd(notifier, bin string, note nudge.Note) execx.Cmd {
+// replaces the older), a click that runs `<env> <bin> goto -- <key>`
+// (shell-quoted: -execute runs a shell; env is nudgeClickEnv's), and the
+// default sound on the item's first note.
+func nudgeNotifyCmd(notifier, env, bin string, note nudge.Note) execx.Cmd {
 	args := []string{"-title", nudgeNotifyArg(note.Title), "-message", nudgeNotifyArg(note.Message), "-group", note.Key,
-		"-execute", execx.ShellQuote(bin) + " goto " + execx.ShellQuote(note.Key)}
+		"-execute", env + execx.ShellQuote(bin) + " goto -- " + execx.ShellQuote(note.Key)}
 	if note.Sound {
 		args = append(args, "-sound", "default")
 	}

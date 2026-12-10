@@ -84,6 +84,7 @@ func newFactoryInstallCmd(c *Context) *cobra.Command {
 			"5 minutes from that start (three [factory] poll intervals when longer) for it to end (its tick.json, written by a new pid); "+
 			"when either does not come it warns that the new daemon has not ticked (or has not ended its first tick), names a volume other than the boot volume the "+
 			"factory's copies are on (macOS may be waiting for you to allow magnum access to it), keeps the install and exits 3. "+
+			"With [nudge] on, it restarts the nudges' LaunchAgent (`magnum nudge`) on this build too. "+
 			"--dry-run prints the plist and the launchctl calls.",
 		func(pos []string) int { return runFactoryInstallCmd(c, dry, f, pos) })
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "print what would be written and run; change nothing")
@@ -163,6 +164,7 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 		fmt.Fprintf(out, "launchd: %s\n", describeLaunchdState(st))
 	}
 	fmt.Fprintf(out, "logs: %s (launchd's stdout/stderr: %s)\n", c.Layout.FactoryLog(), factoryLaunchdLog(c.Layout))
+	restartNudges(ctx, c, run, uid, "factory install")
 	return awaitFirstTick(ctx, c, "factory install", factoryFirstTick(c, old), began)
 }
 

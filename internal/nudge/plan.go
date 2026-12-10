@@ -21,7 +21,8 @@ import (
 )
 
 // MaxNotes is how many notifications one line posts at most: a summary of
-// more due items posts the oldest ones.
+// more due items posts those that went longest without one, so they take
+// turns.
 const MaxNotes = 5
 
 // Settings are [nudge]'s keys the planner reads.
@@ -43,22 +44,27 @@ type Settings struct {
 // Entry is what the planner knows of one item it heard: when it first
 // heard it, when it last named it in a line (zero while a hold kept it from
 // being said), how many lines named it, how many notifications went out
-// for it, and the daemon whose list names it (needyou.Item.Daemon).
+// for it and the turn of its last one (State.Notes), the daemon whose list
+// names it (needyou.Item.Daemon) and its PR (needyou.Item.PRKey).
 type Entry struct {
 	First  time.Time `json:"first"`
 	Last   time.Time `json:"last,omitzero"`
 	Times  int       `json:"times,omitempty"`
 	Alerts int       `json:"alerts,omitempty"`
+	Noted  int       `json:"noted,omitempty"`
 	Daemon string    `json:"daemon,omitempty"`
+	PR     string    `json:"pr,omitempty"`
 }
 
 // State is what the planner keeps between passes, which `magnum nudge run`
 // saves so that a restart does not say everything again: each listed
-// item's Entry by its key, the next opener's index, and whether a hold
-// kept a pass silent (the next free pass then says one summary).
+// item's Entry by its key, the next opener's index, how many notifications
+// went out (each one's turn, Entry.Noted), and whether a hold kept a pass
+// silent (the next free pass then says one summary).
 type State struct {
 	Items  map[string]Entry `json:"items"`
 	Opener int              `json:"opener,omitempty"`
+	Notes  int              `json:"notes,omitempty"`
 	Held   bool             `json:"held,omitempty"`
 }
 
@@ -169,14 +175,16 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 }
 
 // Plan is what pass p says, at most one line, and the state after it.
-// Every listed item st does not know is heard now, and every item st knows
-// that left the list is forgotten. A hold (Hold) says nothing and marks st
-// held. The first free pass after a hold, or the first pass after the start
-// while some item is new to st, says one summary of everything listed.
+// Every listed item st does not know is heard now (but one that takes over
+// the PR of an item that left the list, which goes on with its schedule),
+// and every item st knows that left the list is forgotten. A hold (Hold)
+// says nothing and marks st held. The first free pass after a hold, or the
+// first pass after the start while some item is new to st, says one summary
+// of everything listed.
 // Otherwise one new item is said at once with its opener, several new ones
 // in one line, and the items whose reminder is due (next) as a reminder of
 // one or a summary of several. Each line notes every item it names and that
-// is due, at most MaxNotes, the oldest first.
+// is due, at most MaxNotes, those that went longest without one first.
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
 	fresh := st.record(items, p.Now, p.Unread)
@@ -229,26 +237,71 @@ func unique(items []needyou.Item) []needyou.Item {
 
 // record forgets the items of st that are not listed, but those of a
 // daemon in unread, and hears the listed ones it does not know at now;
-// fresh are those, in the list's order.
+// fresh are those, in the list's order. A listed item that takes over the
+// PR of an entry that is not listed is not fresh: it goes on with that
+// entry's schedule. needyou.Merge shows a PR once, the factory's task of it
+// hiding the review daemon's item, so a PR's wait moves from one key to the
+// other when the factory's list is unread (its daemon restarts) or read
+// again (the nudges started before it wrote its list). A time of st after
+// now (the clock jumped back) counts as now.
 func (st *State) record(items []needyou.Item, now time.Time, unread []string) (fresh []needyou.Item) {
 	if st.Items == nil {
 		st.Items = map[string]Entry{}
 	}
+	for k, e := range st.Items {
+		if e.First.After(now) {
+			e.First = now
+		}
+		if e.Last.After(now) {
+			e.Last = now
+		}
+		st.Items[k] = e
+	}
 	listed := make(map[string]bool, len(items))
 	for _, it := range items {
 		listed[it.Key] = true
+	}
+	gone := map[string]Entry{}
+	for k, e := range st.Items {
+		if !listed[k] && e.PR != "" {
+			if g, ok := gone[e.PR]; ok {
+				e = joinEntries(g, e)
+			}
+			gone[e.PR] = e
+		}
+	}
+	for _, it := range items {
 		e, ok := st.Items[it.Key]
-		if !ok {
+		g, took := gone[it.PRKey()]
+		switch {
+		case ok && took:
+			e = joinEntries(e, g)
+		case took:
+			e = g
+		case !ok:
 			e = Entry{First: now}
 			fresh = append(fresh, it)
 		}
-		e.Daemon = it.Daemon
+		e.Daemon, e.PR = it.Daemon, it.PRKey()
 		st.Items[it.Key] = e
 	}
 	maps.DeleteFunc(st.Items, func(k string, e Entry) bool {
 		return !listed[k] && (e.Daemon == "" || !slices.Contains(unread, e.Daemon))
 	})
 	return fresh
+}
+
+// joinEntries is one schedule of two entries of a PR: first heard at the
+// earlier, last said and notified at the later.
+func joinEntries(a, b Entry) Entry {
+	if b.First.Before(a.First) {
+		a.First = b.First
+	}
+	if b.Last.After(a.Last) {
+		a.Last = b.Last
+	}
+	a.Times, a.Alerts, a.Noted = max(a.Times, b.Times), max(a.Alerts, b.Alerts), max(a.Noted, b.Noted)
+	return a
 }
 
 // opener is the next opener, in turn; "" without any.
@@ -298,7 +351,7 @@ func (s Settings) one(st *State, it needyou.Item, now time.Time, why string) Lin
 	text = joinOpener(s.opener(st), text+".")
 	notes := s.notes(st, []needyou.Item{it}, now)
 	st.said([]needyou.Item{it}, now)
-	return Line{Text: text, Kind: it.Kind, Why: why, Keys: []string{it.Key}, Notes: notes}
+	return Line{Text: speakable(text), Kind: it.Kind, Why: why, Keys: []string{it.Key}, Notes: notes}
 }
 
 // summary is one line of several items, or of everything that waits after
@@ -306,8 +359,9 @@ func (s Settings) one(st *State, it needyou.Item, now time.Time, why string) Lin
 // things wait on you. The oldest, <what> <topic>, for 2 hours."; of new
 // items (fresh) it takes an opener ("<opener> Two new things wait on you.
 // The oldest, <what> <topic>: <words>."). It notes the items that are due
-// (all of new ones), the oldest first, at most MaxNotes, and marks every
-// one of items said.
+// (all of new ones), at most MaxNotes, those that went longest without a
+// notification first (never: first), then the oldest, so that with more
+// than MaxNotes due they take turns; it marks every one of items said.
 func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh bool) Line {
 	oldest := items[0]
 	for _, it := range items[1:] {
@@ -333,7 +387,8 @@ func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh 
 		}
 	}
 	slices.SortStableFunc(due, func(a, b needyou.Item) int {
-		return since(a, st.Items[a.Key]).Compare(since(b, st.Items[b.Key]))
+		ea, eb := st.Items[a.Key], st.Items[b.Key]
+		return cmp.Or(cmp.Compare(ea.Noted, eb.Noted), since(a, ea).Compare(since(b, eb)))
 	})
 	notes := s.notes(st, due[:min(len(due), MaxNotes)], now)
 	st.said(items, now)
@@ -341,7 +396,7 @@ func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh 
 	for _, it := range items {
 		keys = append(keys, it.Key)
 	}
-	return Line{Text: text, Kind: oldest.Kind, Why: WhySummary, Keys: keys, Notes: notes}
+	return Line{Text: speakable(text), Kind: oldest.Kind, Why: WhySummary, Keys: keys, Notes: notes}
 }
 
 // withAge is ", <age>", or "" for none.
@@ -361,7 +416,7 @@ func joinOpener(opener, text string) string {
 }
 
 // notes are the notifications of items, each with its sound while it is
-// the item's first; it counts them in st.
+// the item's first; it counts them in st, and gives each its turn.
 func (s Settings) notes(st *State, items []needyou.Item, now time.Time) []Note {
 	out := make([]Note, 0, len(items))
 	for _, it := range items {
@@ -375,7 +430,8 @@ func (s Settings) notes(st *State, items []needyou.Item, now time.Time) []Note {
 			msg += " · " + age
 		}
 		out = append(out, Note{Key: it.Key, Title: title, Message: msg, Sound: e.Alerts == 0})
-		e.Alerts++
+		st.Notes++
+		e.Alerts, e.Noted = e.Alerts+1, st.Notes
 		st.Items[it.Key] = e
 	}
 	return out

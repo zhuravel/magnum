@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -12,7 +13,10 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
@@ -53,9 +57,9 @@ func newNudgeHarness(t *testing.T, rules ...execx.Rule) *nudgeHarness {
 	h.ctx.preset = &cfg
 	old := nudgeSys
 	t.Cleanup(func() { nudgeSys = old })
-	nudgeSys = nudgeDeps{Runner: h.fake, Now: func() time.Time { return h.now }, Needs: func(context.Context, *Context) needyou.List {
+	nudgeSys = nudgeDeps{Runner: h.fake, Now: func() time.Time { return h.now }, Needs: func(context.Context, *Context) (needyou.List, error) {
 		h.reads++
-		return needyou.List{At: h.now, Factory: true, Review: true, Items: slices.Clone(h.items)}
+		return needyou.List{At: h.now, Factory: true, Review: true, Items: slices.Clone(h.items)}, nil
 	}}
 	return h
 }
@@ -98,7 +102,7 @@ func TestANudgePassPostsANotificationPerItemThenSaysTheLine(t *testing.T) {
 	notes := h.fake.CallsWithPrefix(testNotifier)
 	bin := h.ctx.Layout.Binary()
 	want := []string{"-title", "talkable #12363 Upgrade Alpine", "-message", "example/talkable#12363 needs you: your call · for 2 hours",
-		"-group", "example/talkable#12363", "-execute", execx.ShellQuote(bin) + " goto 'example/talkable#12363'", "-sound", "default"}
+		"-group", "example/talkable#12363", "-execute", execx.ShellQuote(bin) + " goto -- 'example/talkable#12363'", "-sound", "default"}
 	if len(notes) != 1 || !slices.Equal(notes[0].Args, want) {
 		t.Fatalf("notifications %v, want one with %q", notes, want)
 	}
@@ -127,7 +131,7 @@ func TestAFailingVoiceDoesNotStopTheLoop(t *testing.T) {
 	ticks := make(chan time.Time)
 	nudgeSys.Ticker = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
 	needs := nudgeSys.Needs
-	nudgeSys.Needs = func(ctx context.Context, c *Context) needyou.List {
+	nudgeSys.Needs = func(ctx context.Context, c *Context) (needyou.List, error) {
 		h.now = h.now.Add(30 * time.Second)
 		h.items = append(h.items, talkable(100+len(h.items), "", h.now))
 		return needs(ctx, c)
@@ -237,7 +241,10 @@ func TestNudgeInstallRefusesWhenNotEnabled(t *testing.T) {
 		t.Fatalf("install --dry-run: %d: %s", code, h.stderr)
 	}
 	out := h.stdout.String()
-	for _, want := range []string{nudgeLabel + ".plist", "<string>nudge</string>\n\t\t<string>run</string>", h.ctx.Layout.NudgeLog(), "<string>Interactive</string>"} {
+	// KeepAlive with SuccessfulExit false: a run that exits non-zero for a
+	// new build is started again, on the binary a rebuild replaces.
+	for _, want := range []string{nudgeLabel + ".plist", "<string>" + h.ctx.Layout.Binary() + "</string>\n\t\t<string>nudge</string>\n\t\t<string>run</string>",
+		h.ctx.Layout.NudgeLog(), "<string>Interactive</string>", "<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the plist lacks %q:\n%s", want, out)
 		}
@@ -292,5 +299,231 @@ func TestNudgeScreenLockedReadsIoreg(t *testing.T) {
 	if nudgeScreenLocked([]byte(ioregUnlocked)) || !nudgeScreenLocked([]byte(ioregLocked)) ||
 		!nudgeScreenLocked([]byte(`"IOConsoleLocked" = Yes`)) {
 		t.Error("nudgeScreenLocked misreads ioreg")
+	}
+}
+
+// With fast user switching, another user's session left locked in the
+// background holds nothing: only the session on the console counts.
+func TestNudgeScreenLockedReadsOnlyTheSessionOnTheConsole(t *testing.T) {
+	other := `{"kCGSSessionOnConsoleKey"=No,"CGSSessionScreenIsLocked"=Yes,"kCGSSessionUserNameKey"="bob"}`
+	mine := `{"kCGSSessionOnConsoleKey"=Yes,"kCGSSessionUserNameKey"="alice"}`
+	mineLocked := `{"kCGSSessionOnConsoleKey"=Yes,"CGSSessionScreenIsLocked"=Yes,"kCGSSessionUserNameKey"="alice"}`
+	users := func(sessions ...string) []byte {
+		return []byte("\"IOConsoleLocked\" = No\n\"IOConsoleUsers\" = (" + strings.Join(sessions, ",") + ")\n")
+	}
+	if nudgeScreenLocked(users(other, mine)) || nudgeScreenLocked(users(mine, other)) {
+		t.Error("a background session's lock held the nudges")
+	}
+	if !nudgeScreenLocked(users(other, mineLocked)) {
+		t.Error("the console's locked session did not hold them")
+	}
+}
+
+// A click on a notification runs `magnum goto` in LaunchServices'
+// environment, not the agent's: the command line carries MAGNUM_HOME and
+// MAGNUM_CONFIG when they are set, shell-quoted, and ends its flags before
+// the key.
+func TestAClickRunsGotoWithTheNudgesHomeAndConfig(t *testing.T) {
+	h := newNudgeHarness(t)
+	env := map[string]string{"MAGNUM_HOME": "/Users/alice/magnum checkout", "MAGNUM_CONFIG": "/Users/alice/c.toml"}
+	daemonSys.Getenv = func(k string) string { return env[k] }
+	h.items = []needyou.Item{talkable(12363, "Upgrade Alpine", h.now)}
+	h.loop(t).pass(t.Context())
+	notes := h.fake.CallsWithPrefix(testNotifier)
+	want := "MAGNUM_HOME='/Users/alice/magnum checkout' MAGNUM_CONFIG=" + execx.ShellQuote(env["MAGNUM_CONFIG"]) + " " +
+		execx.ShellQuote(h.ctx.Layout.Binary()) + " goto -- 'example/talkable#12363'"
+	if len(notes) != 1 || !slices.Contains(notes[0].Args, want) {
+		t.Errorf("notifications %v, want the click %q", notes, want)
+	}
+}
+
+// A line that the shutdown cut short was not said: the next run says it.
+func TestALineCutByTheShutdownIsSaidByTheNextRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	h := newNudgeHarness(t, execx.Rule{Prefix: []string{"say"}, Fn: func(execx.Cmd) (execx.Result, error) {
+		cancel()
+		return execx.Result{}, context.Canceled
+	}})
+	h.items = []needyou.Item{talkable(12363, "Upgrade Alpine", h.now)}
+	h.loop(t).pass(ctx)
+	if rec, _, _ := readNudgeRecord(h.ctx.Layout); rec.State.Items[h.items[0].Key].Times != 0 {
+		t.Errorf("the saved state counts the cut line as said: %+v", rec.State.Items)
+	}
+	h.fake.Rules = h.fake.Rules[1:]
+	h.now = h.now.Add(10 * time.Second)
+	h.loop(t).pass(t.Context())
+	if got := h.said(); len(got) != 2 || got[1] != got[0] {
+		t.Errorf("said %q, want the cut line said again", got)
+	}
+}
+
+// A registry that a newer build migrated cannot be read by this one: the
+// review daemon's waits would go silent for good. Once a new build is
+// installed in place of this one, `nudge run` exits non-zero, and launchd
+// (KeepAlive, SuccessfulExit false) starts the new build; while the build
+// on disk is this one, it goes on with the factory's waits and says so
+// once an hour.
+func TestANewerRegistryRestartsTheNudgesOnTheNewBuild(t *testing.T) {
+	h := newNudgeHarness(t)
+	h.writeBinary(t)
+	newer := fmt.Errorf("store: open: %w", store.ErrSchemaNewer)
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		h.reads++
+		return needyou.List{At: h.now, Factory: true, Items: slices.Clone(h.items)}, newer
+	}
+	n := h.loop(t)
+	for range 3 {
+		if err := n.pass(t.Context()); err != nil {
+			t.Fatalf("a pass on the same build: %v", err)
+		}
+		h.now = h.now.Add(30 * time.Second)
+	}
+	if got := strings.Count(h.log.String(), "newer than this build"); got != 1 {
+		t.Errorf("logged %d times, want once:\n%s", got, h.log)
+	}
+	rebuild := func() {
+		bin := h.ctx.Layout.Binary()
+		if err := os.Remove(bin); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n# a new build\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rebuild()
+	if err := n.pass(t.Context()); !errors.Is(err, errNudgeNewBuild) {
+		t.Errorf("a pass after the new build: %v, want errNudgeNewBuild", err)
+	}
+
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		rebuild()
+		return needyou.List{At: h.now, Factory: true}, newer
+	}
+	if code := h.run("nudge", "run"); code != 1 {
+		t.Errorf("nudge run: exit %d, want 1 for launchd to restart it; stderr %s", code, h.stderr)
+	}
+}
+
+// While a daemon's list is not read, its waits are kept and nothing new of
+// it is said: after 5 minutes that is logged, once an hour, with why, and
+// `magnum nudge status` says since when.
+func TestAnUnreadListIsLoggedAndStatusSaysSinceWhen(t *testing.T) {
+	h := newNudgeHarness(t, daemonRuleExit([]string{"launchctl", "print"}, 113, "Could not find service"))
+	why := errors.New("magnum's registry is at schema 3 and this build reads 4")
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		return needyou.List{At: h.now, Factory: true}, why
+	}
+	start, n := h.now, h.loop(t)
+	for range 11 {
+		n.pass(t.Context())
+		h.now = h.now.Add(30 * time.Second)
+	}
+	logged := func() int { return strings.Count(h.log.String(), "the review daemon's list is not read") }
+	if got := logged(); got != 1 || !strings.Contains(h.log.String(), "schema 3") {
+		t.Errorf("logged %d times in 5 minutes:\n%s", got, h.log)
+	}
+	h.now = start.Add(30 * time.Minute)
+	n.pass(t.Context())
+	h.now = start.Add(66 * time.Minute)
+	n.pass(t.Context())
+	if got := logged(); got != 2 {
+		t.Errorf("logged %d times in 66 minutes, want 2", got)
+	}
+	if code := h.run("nudge", "status"); code != 0 {
+		t.Fatalf("status: %d: %s", code, h.stderr)
+	}
+	if out := h.stdout.String(); !strings.Contains(out, "review list unread since "+nudgeClock(start, h.now)) {
+		t.Errorf("status:\n%s", out)
+	}
+}
+
+// The nudges' agent may start before the factory daemon writes its list
+// (needs.json): the review daemon's item of a PR is said then, and the
+// factory's task of the same PR, which hides it once the list is there,
+// goes on with its schedule; it is not said again, nor posted with a
+// sound. A restart of the factory daemon later moves the PR back and forth
+// the same way, and says nothing either.
+func TestAPRsWaitIsNotSaidAgainWhenTheFactorysListComesAndGoes(t *testing.T) {
+	h := newNudgeHarness(t)
+	task := needyou.Item{Key: "PR-12340", Kind: needyou.KindTask, Task: 7, Wait: "your call", Repo: "example/talkable", PR: 12363,
+		Topic: "Upgrade Alpine"}
+	review := talkable(12363, "Upgrade Alpine", h.now)
+	factoryRead := false
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		var fitems []needyou.Item
+		if factoryRead {
+			fitems = []needyou.Item{task}
+		}
+		return needyou.List{At: h.now, Factory: factoryRead, Review: true, Items: needyou.Merge(fitems, []needyou.Item{review})}, nil
+	}
+	n := h.loop(t)
+	n.pass(t.Context())
+	if got := h.said(); len(got) != 1 {
+		t.Fatalf("the first pass said %q, want the review item", got)
+	}
+	for _, read := range []bool{true, false, false, true} {
+		factoryRead = read
+		h.now = h.now.Add(30 * time.Second)
+		n.pass(t.Context())
+	}
+	if got := h.said(); len(got) != 1 || len(h.fake.CallsWithPrefix(testNotifier)) != 1 {
+		t.Errorf("said %q and posted %d while the factory's list came and went, want nothing more", got,
+			len(h.fake.CallsWithPrefix(testNotifier)))
+	}
+}
+
+// nudgeRestartRules answer launchd for the nudges' agent: loaded and
+// running, and its kickstart.
+func nudgeRestartRules() []execx.Rule {
+	return []execx.Rule{
+		daemonRuleOK([]string{"launchctl", "print", "gui/501/" + nudgeLabel}, launchctlPrint("running", 60)),
+		daemonRuleOK([]string{"launchctl", "kickstart", "-k", "gui/501/" + nudgeLabel}, ""),
+	}
+}
+
+// nudgeOn turns [nudge] on in dt's config.
+func nudgeOn(dt *daemonGroupTest) {
+	cfg := *dt.ctx.preset
+	cfg.Nudge.Enabled = true
+	dt.ctx.preset = &cfg
+}
+
+// daemon-restart restarts the nudges' agent too, when [nudge] is on and
+// launchd has it, so that it runs the build just installed (which may have
+// migrated the registry); with [nudge] off it does not look for it.
+func TestDaemonRestartRestartsTheNudges(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		dt := newDaemonGroupTest(t, append(nudgeRestartRules(),
+			launchctlPrintSequence(launchctlPrint("running", 100), launchctlPrint("running", 100), launchctlPrint("running", 200)),
+			daemonRuleOK([]string{"launchctl", "kickstart", "-k", "gui/501/zhuravel.magnum"}, ""))...)
+		if on {
+			nudgeOn(dt)
+		}
+		daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+		if code := dt.run("daemon-restart"); code != 0 {
+			t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+		}
+		kicks := len(dt.fake.CallsWithPrefix("launchctl", "kickstart", "-k", "gui/501/"+nudgeLabel))
+		looked := len(dt.fake.CallsWithPrefix("launchctl", "print", "gui/501/"+nudgeLabel))
+		switch {
+		case on && (kicks != 1 || !strings.Contains(dt.stdout.String(), "restarted "+nudgeLabel)):
+			t.Errorf("nudges on: %d kickstarts, stdout %s", kicks, dt.stdout)
+		case !on && kicks+looked != 0:
+			t.Errorf("nudges off: %d kickstarts, %d looks", kicks, looked)
+		}
+	}
+}
+
+// factory install restarts the nudges' agent too, when [nudge] is on.
+func TestFactoryInstallRestartsTheNudges(t *testing.T) {
+	dt, _ := factoryInstallTest(t)
+	dt.fake.Rules = append(nudgeRestartRules(), dt.fake.Rules...)
+	nudgeOn(dt)
+	writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 250, Work: []factory.WorkItem{}})
+	if code := dt.run("factory", "install"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if kicks := len(dt.fake.CallsWithPrefix("launchctl", "kickstart", "-k", "gui/501/"+nudgeLabel)); kicks != 1 {
+		t.Errorf("%d kickstarts of the nudges, want 1; stdout %s", kicks, dt.stdout)
 	}
 }
