@@ -480,6 +480,10 @@ func statusRetroText(ro statusRetro, now time.Time) string {
 	return s
 }
 
+// statusHeldWhyRunes clips the reason of a held skill proposal on the
+// learn line.
+const statusHeldWhyRunes = 200
+
 // statusLearnText is the learn line's value: the newest skill proposal and
 // what became of it, the proposals the gate holds for review, the passed
 // ones waiting to land, the ones waiting for the gate, and a landed version
@@ -490,7 +494,15 @@ func statusLearnText(l statusLearn, now time.Time) string {
 		parts = append(parts, fmt.Sprintf("last proposal %d %s, made %s", p.ID, p.State, inspAgo(now, &p.Created)))
 	}
 	if l.Held > 0 {
-		parts = append(parts, fmt.Sprintf("%d held for review (`magnum learn --review`)", l.Held))
+		s := fmt.Sprintf("%d held for review (`magnum learn --review`", l.Held)
+		if l.HeldExpires != nil {
+			s += ", expires " + inspAgo(now, l.HeldExpires)
+		}
+		s += ")"
+		if l.HeldWhy != "" {
+			s += ": " + textx.Clip(textx.FirstLine(l.HeldWhy), statusHeldWhyRunes)
+		}
+		parts = append(parts, s)
 	}
 	if l.Passed > 0 {
 		parts = append(parts, fmt.Sprintf("%d passed, waiting to land", l.Passed))

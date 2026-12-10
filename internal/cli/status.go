@@ -441,11 +441,16 @@ type statusRetro struct {
 // still has to restart on (engine.KVLearnRestart). It is left out when no
 // proposal was ever made and no restart waits.
 type statusLearn struct {
-	Last    *statusLearnLast         `json:"last,omitempty"`
-	Held    int                      `json:"held"`
-	Passed  int                      `json:"passed"`
-	Gating  int                      `json:"gating"`
-	Restart *engine.LearnRestartMark `json:"restart,omitempty"`
+	Last *statusLearnLast `json:"last,omitempty"`
+	Held int              `json:"held"`
+	// HeldWhy is why the gate held the oldest held proposal (its reason),
+	// and HeldExpires when it expires unless decided (engine.ProposalTTL
+	// from when it began to wait).
+	HeldWhy     string                   `json:"held_why,omitempty"`
+	HeldExpires *time.Time               `json:"held_expires,omitempty"`
+	Passed      int                      `json:"passed"`
+	Gating      int                      `json:"gating"`
+	Restart     *engine.LearnRestartMark `json:"restart,omitempty"`
 }
 
 // statusLearnLast is the newest skill proposal.

@@ -37,7 +37,7 @@ func TestStatusLearnLineShowsTheLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, out = statusRetroOut(t, d)
-	actContains(t, out, "learn:    last proposal "+itoa(last.ID)+" gating, made 2h ago · 1 held for review (`magnum learn --review`) · "+
+	actContains(t, out, "learn:    last proposal "+itoa(last.ID)+" gating, made 2h ago · 1 held for review (`magnum learn --review`, expires in 6d20h) · "+
 		"1 passed, waiting to land · 1 at the gate · restarts on skill version 2 once nothing is in flight\n")
 	if l := r.Learn; l == nil || l.Held != 1 || l.Passed != 1 || l.Gating != 1 || l.Restart == nil || l.Restart.Version != 2 {
 		t.Fatalf("learn = %+v", r.Learn)
@@ -51,5 +51,26 @@ func TestStatusLearnLineShowsTheLoop(t *testing.T) {
 	actContains(t, out, "restart needed for skill version 2: `magnum daemon-restart --when-idle`\n")
 	if i, j := strings.Index(out, "learn:"), strings.Index(out, "rounds:"); i < 0 || j < i {
 		t.Errorf("learn line out of place:\n%s", out)
+	}
+}
+
+// A held proposal says why the gate held it and when it expires: a gate whose
+// replays cannot set up the checkout holds proposal after proposal for a
+// week each, and "held for review" alone reads as a review nobody needs to
+// hurry, while the cause is the machine's.
+func TestStatusLearnLineSaysWhyAProposalIsHeld(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	why := "3 gates in a row stopped on a replay without a score, the last: the baseline replay of miss-1165 ended environment: " +
+		"setup `bin/worktree-setup` failed: exit 1: mise by @jdx – installing 1 tool"
+	if _, err := st.CreateLearnProposal(ctx, store.LearnProposalInput{Trigger: store.LearnTriggerEvidence, BaseSHA: "b", Branch: "learn/x",
+		State: store.LearnHeld, Reason: why, At: now.Add(-2 * 24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	r, out := statusRetroOut(t, d)
+	actContains(t, out, "1 held for review (`magnum learn --review`, expires in 5d): 3 gates in a row stopped on a replay without a score, "+
+		"the last: the baseline replay of miss-1165 ended environment: setup `bin/worktree-setup` failed")
+	if l := r.Learn; l == nil || l.HeldWhy != why {
+		t.Fatalf("learn = %+v", r.Learn)
 	}
 }

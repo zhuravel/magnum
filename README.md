@@ -10299,7 +10299,8 @@ launchd starts it on the landed version; with `restart = "manual"`, or a daemon 
 toast and `magnum status` ask for `magnum daemon-restart --when-idle`. The next start marks the version
 restarted (the newest version, when a crash kept the landing from noting the restart it waits for), which
 starts its measurement window. `magnum status` has a `learn:` line (the newest
-proposal, the held, passed and gating ones, a restart waiting), and the board's and the dashboard's titles
+proposal, the held, passed and gating ones, a restart waiting; for the oldest held one, when it expires and the
+gate's reason, such as replays that could not set up the checkout, a cause only the machine's owner can fix), and the board's and the dashboard's titles
 count the held proposals ("2 skill proposals to review", "skill ×2" when space is short).
 
 With `editor = true` the editor also runs on its own. A retro that stores a `general` miss of P0 to P2 or

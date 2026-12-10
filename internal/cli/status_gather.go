@@ -410,10 +410,16 @@ func statusGatherLearn(ctx context.Context, d statusDeps, kv statusKV, r *status
 	if len(ps) > 0 {
 		l.Last = &statusLearnLast{ID: ps[0].ID, State: ps[0].State, Created: ps[0].CreatedAt}
 	}
-	for _, p := range ps {
+	for _, p := range ps { // newest first: the last held one seen is the oldest
 		switch p.State {
 		case store.LearnHeld:
 			l.Held++
+			since := p.CreatedAt
+			if p.WaitingSince != nil && p.WaitingSince.After(since) {
+				since = *p.WaitingSince
+			}
+			expires := since.Add(engine.ProposalTTL)
+			l.HeldWhy, l.HeldExpires = p.Reason, &expires
 		case store.LearnPassed:
 			l.Passed++
 		case store.LearnGating:

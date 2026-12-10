@@ -25739,6 +25739,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     end); in cli TestTheListShowsTheCriticRunningAndWhatItLeftToYou says the list drops "the critic stepped back" a
     week after the decline.
   No migration, no new key.
+- **The learn line says why a skill proposal is held** (2026-12-10). No skill version has landed since 2026-11-14.
+  Proposals 24 to 26 were held one after the other and two of them expired, nobody having decided them in 7 days;
+  the 42 misses and 26 declined findings the retro keeps for the editor wait meanwhile. Two of the three were held for
+  the same cause: three gates in a row stopped because a replay's checkout could not be set up (the machine could not
+  build the Ruby an older head pins). `magnum status` said only "1 held for review", which reads as a review that can
+  wait, not as a machine fault that stops the loop.
+  - The `learn:` line now gives, for the oldest held proposal, when it expires (`engine.ProposalTTL` from when it
+    began to wait, as `expireLearnProposals` counts it) and its reason, the first line clipped to 200 runes. `--json`
+    has them as `held_why` and `held_expires`.
+  - Rejected: holding the editor while the gate's replays cannot set up (the editor's run is cheap beside the
+    replays, and a held proposal already stops it till it expires); a doctor check of the replay's setup (it would need
+    a checkout of an old head, which is the replay itself).
+  - Test: in cli TestStatusLearnLineSaysWhyAProposalIsHeld (written first; TestStatusLearnLineShowsTheLoop now shows
+    the expiry).
+  No migration, no new key.
 
 ## The factory (2026-11-03)
 
