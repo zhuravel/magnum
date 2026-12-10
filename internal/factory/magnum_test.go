@@ -1436,11 +1436,11 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 
 	// #9: the factory's; an older head's review, a reply round, then a judge
 	// round that posted, whose result did not read (the last review stays
-	// the older head's).
+	// the older head's), as its run with no result (NoResult).
 	nine := magnumPR(t, st, 9, head, nil)
 	nineReview := posted(nine, older, 901)
 	replied(nine, 2, t0.Add(10*time.Minute))
-	addRun(store.Run{PRID: nine.ID, Round: 3, Role: store.RoleJudge, Kind: store.RunRereview, TargetSHA: head, CreatedAt: t0.Add(30 * time.Minute),
+	nineBare := addRun(store.Run{PRID: nine.ID, Round: 3, Role: store.RoleJudge, Kind: store.RunRereview, TargetSHA: head, CreatedAt: t0.Add(30 * time.Minute),
 		Outcome: new(pipeline.OutcomePosted), ReviewID: new(int64(903))})
 	reviewedAt(nine, head, store.PRReviewed)
 	handOverAt(t, st, 9, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
@@ -1502,8 +1502,9 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	}
 	if g := look(9); g.Review.RunID != nineReview.ID {
 		t.Errorf("#9's last review %+v, want the older head's", g.Review)
-	} else if g.Stands != nil {
-		t.Errorf("#9, a judge round posted after the older head's review: stands %+v, want none", g.Stands)
+	} else if g.Stands != nil || g.NoResult != nineBare.ID {
+		t.Errorf("#9, a judge round posted after the older head's review with no result: stands %+v, no result %q; want none, and its run",
+			g.Stands, g.NoResult)
 	}
 	if g := rowAlone(14); !g.HasOwner || g.Owner.Owner != fixwork.OwnerReturning || g.Owner.Factory() {
 		t.Errorf("#14's owner row: %+v (has %v), want magnum's (returning)", g.Owner, g.HasOwner)
@@ -1517,8 +1518,8 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	if g, err := m.FixLook(ctx, PRRef{"example/shop", 10}); err == nil {
 		t.Errorf("#10, an owner row that does not parse: %+v, want an error", g)
 	}
-	if g := look(11); g.Stands != nil {
-		t.Errorf("#11, magnum has not reviewed the head: stands %+v, want none", g.Stands)
+	if g := look(11); g.Stands != nil || g.NoResult != "" {
+		t.Errorf("#11, magnum has not reviewed the head: stands %+v, no result %q; want none", g.Stands, g.NoResult)
 	}
 	if g, err := m.FixLook(ctx, PRRef{"example/shop", 99}); err != nil || g.Found || g.HasOwner {
 		t.Errorf("#99, a PR magnum does not have: %+v, %v; want not found", g, err)

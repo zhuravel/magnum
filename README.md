@@ -5230,7 +5230,10 @@ starts a loop at once beside what a loop held for you left, when all it left is 
 PR's description that Magnum's review does not ask for. The start names them ("1 finding a loop left waits for
 you (local finding F1 P2 docs/adr.md:29)"), the PR's row says they wait while the loop runs, and the loop's end
 asks them again. Magnum's review of a head later than
-`magnum_late_after` past its due time is toasted once per head (`fix.open_magnum_late`). `[daemon]
+`magnum_late_after` past its due time is toasted once per head (`fix.open_magnum_late`). In the factory, a review
+of Magnum's posted at the head with no result (its judge wrote none) waits for Magnum's forced re-review of the
+head, which the look asks once per head (`fix.open_no_result`), instead of needing you; one that posts with no result
+again, or does not come within `magnum_late_after`, needs you. `[daemon]
 quiet_hours` and `magnum pause` (which holds every round you did not force) move that clock, never the review's
 wait: while they hold, no review is late, so no toast goes out at night or while you paused (the wait says
 "daemon paused: magnum's review of a1b2c3d waits for `magnum resume`"), and a review not late yet when they
@@ -5571,7 +5574,7 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   `fix.capped`, `fix.done`, `fix.failed`, `fix.stopped`, `fix.ended`, `fix.acknowledged` (`magnum fix --done`), `fix.decided`
   (`magnum fix --decide`), `fix.decisions`, `fix.decisions_built` and `fix.optional_lifted` (Your decisions),
   `fix.optional` (the optional calls), and under `autofix = "open"`
-  `autofix.open`, `fix.open_needs_you`, `fix.open_answered`, `fix.open_magnum_late`, `fix.open_ci_dispatch`,
+  `autofix.open`, `fix.open_needs_you`, `fix.open_answered`, `fix.open_magnum_late`, `fix.open_no_result`, `fix.open_ci_dispatch`,
   `fix.open_ci_dispatch_failed`, `fix.open_ci_dispatch_refused`, `fix.open_ci_rerun`, `fix.open_ci_rerun_failed`,
   `fix.open_ci_rerun_refused`, `fix.open_ci_rerun_twice` and `fix.open_ci_runs_error`, and a CI fix's `fix.ci_read`,
   `fix.ci_read_error` and `fix.ci_base_error`; the parent's merge adds `fix.parent_merged`,

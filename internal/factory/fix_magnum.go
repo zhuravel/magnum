@@ -563,9 +563,13 @@ func (m *magnumRegistry) FixCI(ctx context.Context, ref PRRef, configured []stri
 // judge reads them (engine.ReadMergeFacts).
 type FixLook struct {
 	FixCIPR
-	Owner     fixwork.FixOwner
-	HasOwner  bool
-	Stands    *store.ReviewSummary
+	Owner    fixwork.FixOwner
+	HasOwner bool
+	Stands   *store.ReviewSummary
+	// NoResult is the run of magnum's last review posted at the head when
+	// it stored no result and no review stands there (store.PostedNoResult,
+	// fixwork.Facts.NoResult); "" otherwise.
+	NoResult  string
 	Attention string
 	Stalemate []string
 	Former    []string
@@ -664,6 +668,11 @@ func (m *magnumRegistry) lookOf(ctx context.Context, st *store.Store, repo store
 	out.Review, out.HasReview = sums[pr.ID]
 	if out.HasReview {
 		if out.Stands, err = m.standing(ctx, st, pr, out.Review); err != nil {
+			return fail(err)
+		}
+	}
+	if out.Stands == nil {
+		if out.NoResult, err = st.PostedNoResult(ctx, pr.ID, pr.HeadSHA); err != nil {
 			return fail(err)
 		}
 	}

@@ -18952,9 +18952,13 @@ type FixImport struct {
 
 type FixLook struct {
 	FixCIPR
-	Owner     fixwork.FixOwner
-	HasOwner  bool
-	Stands    *store.ReviewSummary
+	Owner    fixwork.FixOwner
+	HasOwner bool
+	Stands   *store.ReviewSummary
+	// NoResult is the run of magnum's last review posted at the head when
+	// it stored no result and no review stands there (store.PostedNoResult,
+	// fixwork.Facts.NoResult); "" otherwise.
+	NoResult  string
 	Attention string
 	Stalemate []string
 	Former    []string
@@ -27938,9 +27942,13 @@ type Facts struct {
 	// HeldWhy is what a queued fix of the factory's waits for (Held
 	// HeldQueued): "when one of 2 fix loops is free (…)"; "" when nothing
 	// holds it.
-	HeldWhy    string
-	Stalemate  []string
-	Sum        *store.ReviewSummary
+	HeldWhy   string
+	Stalemate []string
+	Sum       *store.ReviewSummary
+	// NoResult is the run of the head's last review of magnum's when it
+	// was posted but stored no result (store.PostedNoResult), so no review
+	// stands at the head (Sum nil); "" otherwise.
+	NoResult   string
 	Pending    int
 	Raised     bool // the look's own raise holds it (Ledger.RaisedHere), not a loop's or a round's Needs you
 	Whole      bool
@@ -28613,6 +28621,11 @@ type Ledger struct {
 	// drops them with it (SyncLookCalls); in.Calls takes them
 	// (LookCallTimes), and the factory screen shows each as a call's card.
 	LookCalls []LookCall `json:"look_calls,omitempty"`
+	// NoResult is the factory's look's ask for magnum's forced re-review
+	// of a head whose review of magnum's was posted but stored no result
+	// (Facts.NoResult): the head, the run without a result, and when. Once
+	// per head (DecideOpen's noResultWait). Empty in a ledger of magnum's.
+	NoResult NoResultAsk `json:"no_result,omitzero"`
 	// Stopped is your stop of the PR's fix loop, which holds autofix off the
 	// head it stopped at (autofix_holds.go: StopHold), and StartFail the
 	// backoff after the loops that ended as failed before their first turn
@@ -29038,6 +29051,14 @@ func (n NeedsYouEntry) Name() string
     Name is the entry in the older words: "2101 P1 app/models/offer.rb:42",
     "conflict in app/a.rb, db/schema.rb".
 
+type NoResultAsk struct {
+	Head string    `json:"head"`
+	Run  string    `json:"run"`
+	At   time.Time `json:"at"`
+}
+    NoResultAsk is the look's ask for magnum's forced re-review of Head,
+    whose run Run posted a review with no result, at At (Ledger.NoResult).
+
 type OpenCI struct {
 	Failed     string
 	Pending    bool
@@ -29146,6 +29167,10 @@ type OpenVerdict struct {
 	Rerun         bool `json:"-"`
 	ReadCIBase    bool `json:"-"`
 	RecheckCIRead bool `json:"-"`
+	// ReReview: the head's review of magnum's was posted with no result
+	// (Facts.NoResult), and the look asks magnum's forced re-review of the
+	// head (the factory's lookNoResult). Not stored.
+	ReReview bool `json:"-"`
 }
     OpenVerdict is autofix = "open"'s verdict on a PR at Head (KVPROpen):
     fixing, waits, needs_you, idle, unknown or off, why in plain words (counts,
@@ -46024,6 +46049,13 @@ func (s *Store) PostedFindingPaths(ctx context.Context, prIDs []int64) (map[int6
     PostedFindingPaths returns, per PR of prIDs that has any, how many findings
     magnum posted on each path over all its rounds (findings without a path and
     rejected candidates excluded).
+
+func (s *Store) PostedNoResult(ctx context.Context, prID int64, head string) (string, error)
+    PostedNoResult is the id of PR prID's last run that posted a review at head
+    when that run stored no result (its judge ended its turn without the result
+    file, so LastReviewSummaries skips it and no review of magnum's stands at
+    the head); "" when the head's last posted run has one, or no run posted at
+    the head.
 
 func (s *Store) PostedPromptAt(ctx context.Context, prID int64, target string) (time.Time, bool, error)
     PostedPromptAt is when the judge prompt behind the PR's latest review posted
