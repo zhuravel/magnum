@@ -253,3 +253,51 @@ func TestStepNormalStopIsInfoLevel(t *testing.T) {
 		t.Fatalf("stopped step Done = %v %v, want false", done, err)
 	}
 }
+
+// A step that began and has no ok row since, in the current generation, is
+// unfinished: one that failed, or one cut short before its end (a crash
+// after fn ran). One that never began, one that is done, one that failed
+// and then ran ok, another subject's and one before a new generation are
+// not.
+func TestUnfinishedIsAStepThatBeganAndNeverEndedOk(t *testing.T) {
+	st := newStore(t)
+	ctx := context.Background()
+	unfinished := func(subject string) bool {
+		t.Helper()
+		u, err := Unfinished(ctx, st, subject, "reset_db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	fail := func(context.Context) error { return errors.New("exited 1") }
+	pass := func(context.Context) error { return nil }
+	crash := WithFailpoint(ctx, func(_, _ string, at Point) error {
+		if at == AfterRun {
+			return errors.New("crash")
+		}
+		return nil
+	})
+	if unfinished("pr:1") {
+		t.Fatal("a step that never began is unfinished")
+	}
+	_ = Step(ctx, st, "pr:1", "reset_db", fail)
+	_ = Step(ctx, st, "pr:1", "install", pass) // another step of the subject
+	if !unfinished("pr:1") || unfinished("pr:2") {
+		t.Fatalf("after a failure: pr:1 %v, pr:2 %v; want pr:1 alone unfinished", unfinished("pr:1"), unfinished("pr:2"))
+	}
+	_ = Step(ctx, st, "pr:1", "reset_db", pass)
+	if unfinished("pr:1") {
+		t.Fatal("a step that ran ok after its failure is unfinished")
+	}
+	_ = Step(crash, st, "pr:3", "reset_db", pass)
+	if !unfinished("pr:3") {
+		t.Fatal("a step cut short before its end is not unfinished")
+	}
+	if err := ResetSubject(ctx, st, "pr:3"); err != nil {
+		t.Fatal(err)
+	}
+	if unfinished("pr:3") {
+		t.Fatal("a step of an earlier generation is unfinished")
+	}
+}

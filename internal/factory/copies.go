@@ -671,36 +671,32 @@ func (c *copySet) prepare(ctx context.Context, t registry.Task, pr store.PR, rep
 			return err
 		}
 	}
-	return c.readyData(ctx, repo, sl, cp, step)
+	return c.readyData(ctx, repo, sl, cp, claimStep{subject: subject, run: step})
 }
 
-// claimStep runs one step of a claim protocol (steps.Step of its subject,
-// the copy's guard first).
-type claimStep func(name string, fn func(ctx context.Context) error) error
+// claimStep runs the steps of one claim protocol: run is one step
+// (steps.Step of subject, the copy's guard first), and subject's rows say
+// which of them began and never ended ok (steps.Unfinished).
+type claimStep struct {
+	subject string
+	run     func(name string, fn func(ctx context.Context) error) error
+}
 
 // readyData is the part of a claim protocol that readies copy cp's data
 // for the code checked out, after the checkout, in order: reset_db when the
-// development database holds a migration that code lacks (foreignSchema) or
-// lacks one a load of the code's db/schema.rb records (schemaGap: a task's
-// own migration above the declared version is none), each installs entry
-// whose lockfile differs from the copy's last install, and a flush of the
-// copy's Redis databases, each one that has work to do a step (step): the
-// reset_db of a claim runs once in it, and a read that fails fails the
-// claim, which its next claim runs again.
+// copy needs it (resetWhy), each installs entry whose lockfile differs from
+// the copy's last install, and a flush of the copy's Redis databases, each
+// one that has work to do a step (step): the reset_db of a claim runs once
+// in it (a run MySQL refused with 3730 recreates the copy's databases and
+// runs once more: runResetDB), and a read that fails fails the claim, which
+// its next claim runs again.
 func (c *copySet) readyData(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy, step claimStep) error {
-	why, err := c.foreignSchema(ctx, repo, sl, cp)
+	why, err := c.resetWhy(ctx, repo, sl, cp, step)
 	if err != nil {
 		return err
 	}
-	if why == "" {
-		gap, err := c.schemaGap(ctx, repo, sl, cp)
-		if err != nil {
-			return err
-		}
-		why = gap.lacks()
-	}
 	if why != "" {
-		if err := step("reset_db", func(ctx context.Context) error { return c.resetDB(ctx, repo, cp, why) }); err != nil {
+		if err := c.resetStep(repo, sl, cp, step, why); err != nil {
 			return err
 		}
 	}
@@ -712,14 +708,42 @@ func (c *copySet) readyData(ctx context.Context, repo config.FactoryRepo, sl sto
 		if sum == "" {
 			continue
 		}
-		if err := step("install "+in.Lock, func(ctx context.Context) error { return c.install(ctx, cp, in, sum) }); err != nil {
+		if err := step.run("install "+in.Lock, func(ctx context.Context) error { return c.install(ctx, cp, in, sum) }); err != nil {
 			return err
 		}
 	}
 	if _, ok := cp.Env[RedisOffsetEnv]; ok {
-		return step("flush_redis", func(ctx context.Context) error { return c.flushRedis(ctx, cp) })
+		return step.run("flush_redis", func(ctx context.Context) error { return c.flushRedis(ctx, cp) })
 	}
 	return nil
+}
+
+// resetWhy is why a claim (its steps, step) runs reset_db in copy cp, ""
+// for no need: the development database holds a migration the code checked
+// out lacks or has no schema_migrations (foreignSchema), or lacks one a
+// load of the code's db/schema.rb records (schemaGap: a task's own
+// migration above the declared version is none), or the load of the
+// claim's reset_db began and never ended ok (resetLoadStep, resetUnfinished:
+// a load cut short can leave a database the check does not read, the test
+// database, behind; a reset_db the copy's guard held loaded nothing, and
+// counts for nothing here).
+func (c *copySet) resetWhy(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy, step claimStep) (string, error) {
+	why, err := c.foreignSchema(ctx, repo, sl, cp)
+	if why != "" || err != nil {
+		return why, err
+	}
+	gap, err := c.schemaGap(ctx, repo, sl, cp)
+	if err != nil {
+		return "", err
+	}
+	if why := gap.lacks(); why != "" {
+		return why, nil
+	}
+	unfinished, err := steps.Unfinished(ctx, c.st, step.subject, resetLoadStep)
+	if err != nil || !unfinished {
+		return "", err
+	}
+	return resetUnfinished, nil
 }
 
 // guard is what each claim step of task t (its owner row pr) runs before
@@ -838,9 +862,13 @@ func (c *copySet) createBranch(ctx context.Context, t registry.Task, repo config
 // do not): the development database's newest migration
 // (MAX(schema_migrations.version)) is none the code checked out (a task's,
 // a PR's) has, neither a file of db/migrate nor the version db/schema.rb
-// declares. Another task or PR migrated it. A database at a version the
-// code has is kept here (the task migrates it further itself), unless it
-// lacks one of the code's dumped versions below it (schemaGap).
+// declares. Another task or PR migrated it. A development database with no
+// schema_migrations (no such table or no such database: a recreation whose
+// reset_db failed after it, runResetDB) needs reset_db too, as a review
+// slot's does, when the code's db/schema.rb declares a version to load (as
+// schemaGap reads only then). A database at a version the code has is kept
+// here (the task migrates it further itself), unless it lacks one of the
+// code's dumped versions below it (schemaGap).
 func (c *copySet) foreignSchema(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) (string, error) {
 	db := devDatabase(repo.Pool().DBNames(slots.SlotDBSlug(sl)))
 	if c.my == nil || db == "" || len(repo.ResetDB) == 0 {
@@ -848,8 +876,12 @@ func (c *copySet) foreignSchema(ctx context.Context, repo config.FactoryRepo, sl
 	}
 	have, err := c.my.SchemaMigrationsMax(ctx, db)
 	switch {
-	case errors.Is(err, mysqlx.ErrNotFound):
-		return "", nil
+	case errors.Is(err, mysqlx.ErrNotFound): // a reload for a checkout with a schema to load, as schemaGap reads
+		declared, err := declaredVersion(cp.Path)
+		if err != nil || declared == "" {
+			return "", err
+		}
+		return noSchemaMigrations(db), nil
 	case err != nil:
 		return "", fmt.Errorf("the schema version of %s: %w", db, err)
 	case have == "":
@@ -862,15 +894,52 @@ func (c *copySet) foreignSchema(ctx context.Context, repo config.FactoryRepo, sl
 	return fmt.Sprintf("%s holds migration %s, which the code checked out does not have", db, have), nil
 }
 
-// resetDB runs the repository's reset_db commands in the copy.
-func (c *copySet) resetDB(ctx context.Context, repo config.FactoryRepo, cp Copy, why string) error {
+// resetLoadStep is the step of a claim's reset_db that loads (resetDB), of
+// the claim's subject, begun only once the copy's guard let reset_db go: a
+// reset_db the guard held began no load, and only a load that began and
+// never ended ok makes the claim's next try reload (resetWhy).
+const resetLoadStep = "reset_db_load"
+
+// resetUnfinished is why a claim runs reset_db again after its load began
+// and never ended ok (resetWhy).
+const resetUnfinished = "reset_db's load began in this claim and never ended ok"
+
+// resetStep is a claim's reset_db step (step, on the claim's context) in
+// copy cp, because why: after the copy's guard, the load is a step of its
+// own (resetLoadStep).
+func (c *copySet) resetStep(repo config.FactoryRepo, sl store.Slot, cp Copy, step claimStep, why string) error {
+	return step.run("reset_db", func(ctx context.Context) error {
+		return steps.Step(ctx, c.st, step.subject, resetLoadStep, func(ctx context.Context) error {
+			return c.resetDB(ctx, repo, sl, cp, why)
+		})
+	})
+}
+
+// resetDB is a claim's reset_db load in copy cp (slot sl): an info event
+// says why, then runResetDB.
+func (c *copySet) resetDB(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy, why string) error {
 	c.event(ctx, cp.Name, "info", kindCopyResetDB, why+": reset_db")
-	for _, s := range repo.ResetDB {
-		if err := c.script(ctx, cp, s, slots.ResetDBTimeout); err != nil {
-			return err
+	return c.runResetDB(ctx, repo, sl, cp)
+}
+
+// runResetDB runs the repository's reset_db commands in copy cp (slot sl),
+// each with slots.ResetDBTimeout. A run that MySQL refused with 3730 (a
+// table an earlier branch's migration added refers to one the load drops,
+// slots.ForeignKeyDropRefused) recreates the copy's own databases through
+// the pool's drop guard (slots.Manager.RecreateDatabases: the step
+// recreate_dbs of subject slot:<copy>:recreate_dbs, with its events) and
+// runs them once more, whose failure names 3730; any other failure, or one
+// after ctx ended, recreates nothing (slots.Manager.ResetRecovering3730).
+// The caller holds the copy's lock and ran its guard.
+func (c *copySet) runResetDB(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) error {
+	return c.slots.ResetRecovering3730(ctx, sl, repo.Pool(), func(ctx context.Context) error {
+		for _, s := range repo.ResetDB {
+			if err := c.script(ctx, cp, s, slots.ResetDBTimeout); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // devDatabase is the database whose schema_migrations a claim reads: the

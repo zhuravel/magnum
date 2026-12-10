@@ -28,11 +28,14 @@ import (
 )
 
 // CopyDatabases is what the copies read of their databases: magnum's slot
-// code's MySQL, and which of the code's migration versions a database holds
+// code's MySQL, which of the code's migration versions a database holds
 // (mysqlx.Client.SchemaMigrationsIn, one query of at most
-// mysqlx.SchemaVersionsMax versions).
+// mysqlx.SchemaVersionsMax versions), and the recreation of a copy's own
+// database after MySQL refused its reset_db with 3730 (slots.DBRecreator,
+// which the daemon's slot manager of the copies gets as its MySQL).
 type CopyDatabases interface {
 	slots.MySQL
+	slots.DBRecreator
 	SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
 }
 
@@ -47,23 +50,34 @@ const kindCopyResetDB = "factory.copy_reset_db"
 // SchemaGap is how a copy's development database lacks the code checked out
 // in the copy: the database it read (devDatabase), how many of the versions
 // a load of the code's db/schema.rb records it lacks (dumpedVersions), and
-// the newest of them. Missing is 0 when it lacks none, and when nothing was
-// read: no MySQL, no reset_db, no db/schema.rb that declares a version, or
-// no such database or schema_migrations table.
+// the newest of them. Absent is a database with no schema_migrations (no
+// such table, or no such database: a recreation whose reset_db failed after
+// it), which lacks every one of those versions. Missing is 0 when it lacks
+// none, and when nothing was read: no MySQL, no reset_db, or no db/schema.rb
+// that declares a version.
 type SchemaGap struct {
 	DB      string
 	Missing int
 	Newest  string
+	Absent  bool
 }
 
 // lacks says what gap lacks ("" for nothing), as a claim's reset_db names
-// it: "<db> lacks 3 of the code's migrations (newest <v>)".
+// it: "<db> lacks 3 of the code's migrations (newest <v>)", or "<db> has no
+// schema_migrations".
 func (g SchemaGap) lacks() string {
-	if g.Missing == 0 {
+	switch {
+	case g.Missing == 0:
 		return ""
+	case g.Absent:
+		return noSchemaMigrations(g.DB)
 	}
 	return fmt.Sprintf("%s lacks %d of the code's migrations (newest %s)", g.DB, g.Missing, g.Newest)
 }
+
+// noSchemaMigrations is why database db, which has no schema_migrations
+// (mysqlx.ErrNotFound: no such table or no such database), needs reset_db.
+func noSchemaMigrations(db string) string { return db + " has no schema_migrations" }
 
 // schemaGap is how copy cp's development database lacks the code checked
 // out in it: one query (SchemaMigrationsIn) for the versions a load of the
@@ -71,9 +85,10 @@ func (g SchemaGap) lacks() string {
 // one is a migration not dumped yet (a task's own, which its writer runs
 // and whose migrate dumps db/schema.rb): it is never asked, so it never
 // reloads the database, and since a schema load records every version it
-// asks, one reload meets the check. Only the development database is read:
-// a reload loads every database, and a shard or reporting database that is
-// behind shows in QA's boot (qaPendingMigrations).
+// asks, one reload meets the check. A database with no schema_migrations
+// lacks them all (Absent). Only the development database is read: a reload
+// loads every database, and a shard or reporting database that is behind
+// shows in QA's boot (qaPendingMigrations).
 func (c *copySet) schemaGap(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) (SchemaGap, error) {
 	db := devDatabase(repo.Pool().DBNames(slots.SlotDBSlug(sl)))
 	if c.my == nil || db == "" || len(repo.ResetDB) == 0 {
@@ -86,7 +101,7 @@ func (c *copySet) schemaGap(ctx context.Context, repo config.FactoryRepo, sl sto
 	have, err := c.my.SchemaMigrationsIn(ctx, db, want)
 	switch {
 	case errors.Is(err, mysqlx.ErrNotFound):
-		return SchemaGap{}, nil
+		return SchemaGap{DB: db, Missing: len(want), Newest: want[0], Absent: true}, nil
 	case err != nil:
 		return SchemaGap{}, fmt.Errorf("the migrations of %s: %w", db, err)
 	}
@@ -159,9 +174,10 @@ func (c *copySet) SchemaBehind(ctx context.Context, cp Copy) (SchemaGap, error) 
 // own lock, after the copy's guard (guard: no factory pane works in it, and
 // magnum's slot guard lets it go, so a person's agent or process in it holds
 // it), with begin, ok and fail events of kind factory.copy_reset_db in the
-// agents store. Each command has slots.ResetDBTimeout. It returns the copy's
-// databases, which reset_db loads, with its error too (nil for a copy no
-// [[factory.repo]] or slot has).
+// agents store. Each command has slots.ResetDBTimeout, and a run that MySQL
+// refused with 3730 recreates the copy's own databases and runs once more
+// (runResetDB). It returns the copy's databases, which reset_db loads, with
+// its error too (nil for a copy no [[factory.repo]] or slot has).
 func (c *copySet) ResetDB(ctx context.Context, t registry.Task, cp Copy, why string) ([]string, error) {
 	repo, n, ok := c.repoOf(cp.Name)
 	if !ok {
@@ -187,11 +203,9 @@ func (c *copySet) ResetDB(ctx context.Context, t registry.Task, cp Copy, why str
 		return dbs, err
 	}
 	c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseBegin, why)
-	for _, s := range repo.ResetDB {
-		if err := c.script(ctx, cp, s, slots.ResetDBTimeout); err != nil {
-			c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseFail, "reset_db in "+cp.Name+": "+err.Error())
-			return dbs, err
-		}
+	if err := c.runResetDB(ctx, repo, sl, cp); err != nil {
+		c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseFail, "reset_db in "+cp.Name+": "+err.Error())
+		return dbs, err
 	}
 	c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseOK, "reset_db loaded "+strings.Join(dbs, ", ")+" in "+cp.Name)
 	return dbs, nil

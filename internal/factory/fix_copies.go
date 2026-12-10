@@ -388,7 +388,7 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 			return err
 		}
 		if why != "" {
-			if err := step("reset_db", func(ctx context.Context) error { return c.resetDB(ctx, repo, cp, why) }); err != nil {
+			if err := c.resetStep(repo, sl, cp, step, why); err != nil {
 				return err
 			}
 		}
@@ -420,8 +420,9 @@ func (c *copySet) fixAtWork(w registry.PRWork) ownAtWork {
 // mergedSchema says why fix copy cp's databases need reset_db after a merge
 // of the PR's parent moved it ("" when they do not): the merged code has a
 // migration newer than the development database's newest
-// (MAX(schema_migrations.version)), which the base brought. A database the
-// copy does not have, or no reset_db, loads nothing.
+// (MAX(schema_migrations.version)), which the base brought. A database with
+// no schema_migrations loads nothing here (readyData's check, which runs
+// after it, does), nor does a repository with no reset_db.
 func (c *copySet) mergedSchema(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) (string, error) {
 	db := devDatabase(repo.Pool().DBNames(slots.SlotDBSlug(sl)))
 	if c.my == nil || db == "" || len(repo.ResetDB) == 0 {
@@ -641,17 +642,17 @@ func (c *copySet) prepareFix(ctx context.Context, w registry.PRWork, owner store
 	}
 	subject := fmt.Sprintf("slot:%s:fix:%d:%s", sl.Name, a.ID, textx.ShortSHA(head))
 	guarded := func(guard func(ctx context.Context) error) claimStep {
-		return func(name string, fn func(ctx context.Context) error) error {
+		return claimStep{subject: subject, run: func(name string, fn func(ctx context.Context) error) error {
 			return steps.Step(ctx, c.st, subject, name, func(ctx context.Context) error {
 				if err := guard(ctx); err != nil {
 					return err
 				}
 				return fn(ctx)
 			})
-		}
+		}}
 	}
 	moves := guarded(func(ctx context.Context) error { return c.fixGuard(ctx, w, owner, sl, head, atWork) })
-	if err := moves("switch", func(ctx context.Context) error { return c.switchFix(ctx, sl, a, head) }); err != nil {
+	if err := moves.run("switch", func(ctx context.Context) error { return c.switchFix(ctx, sl, a, head) }); err != nil {
 		return err
 	}
 	if data == nil {

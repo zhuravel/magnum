@@ -44372,6 +44372,50 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `CallPR`, `CallURL`, `CallHead` and `CallDir`, `config.FactoryCallLiaisonRole`, `config.CallLiaisonTools`,
     `paths.Layout.FactoryCallDir` and `tui.FactoryActions.TalkPR`.
 
+- **A copy's claim and QA's reload recover from MySQL 3730 too** (2026-12-10). The entry of 2026-11-12 gave the
+  copies the slots package's recovery, but only where the slots package runs `reset_db` (a copy's release). A
+  claim's `reset_db` step and QA's reload before a copy's server starts run it with the factory's own code, which
+  did not recover: from 2026-12-09, the fix claims of two copies failed 33 times with "3730: Cannot drop table
+  … referenced by a foreign key constraint …", since a table an earlier branch's migration added refers to one the
+  load drops, and each autofix retry claimed the same copy and failed the same way. Now both run `reset_db`
+  through `slots.Manager.ResetRecovering3730`, which `EnsureSchema` uses too: a run that MySQL refused with 3730
+  (`slots.ForeignKeyDropRefused`, while the context is live) recreates the copy's own databases
+  (`RecreateDatabases`: the pool's list for the copy's slug, through its drop guard, as the step `recreate_dbs`
+  with its begin, ok or fail event) and runs `reset_db` once more. A second failure fails the claim's step or the
+  reload as before (the claim keeps the copy, and its next claim runs the step again), its error naming "MySQL
+  error 3730". Any other failure, or one after the context ended, recreates nothing. The guard and the copy's
+  lock still come first, and the `factory.copy_reset_db` events are unchanged.
+  - *Empty databases are never handed on.* Before this, the factory never emptied a copy's databases, and its
+    checks read a development database with no `schema_migrations` (no such table or no such database,
+    `mysqlx.ErrNotFound`) as nothing to do. A second run that fails after a recreation before Rails writes that
+    table (a refused connection, `ResetDBTimeout`, a cancel) leaves such a database, and the next claim or QA run
+    would have handed it on. Now the claim's check (`foreignSchema`) says "<db> has no schema_migrations" and
+    runs `reset_db`, as a review slot's release does, and QA's (`SchemaBehind`) reports it behind, every
+    version of the code's schema missing (`SchemaGap.Absent`), so QA reloads it before the server starts. Both
+    ask only when the code's `db/schema.rb` declares a version, as `schemaGap` and the slots' `resetSchema`
+    read only then: a checkout with no schema to load reloads nothing. Other read errors fail as before.
+  - *A claim's `reset_db` whose load began and never ended ok runs again* at the claim's next try, even when the
+    development database reads at the code's versions ("reset_db's load began in this claim and never ended
+    ok", `steps.Unfinished` over the claim's step rows): a load cut short after the development database can
+    leave the test database behind, which no check reads. The load is a step of its own, `reset_db_load`,
+    begun inside the claim's `reset_db` step once the copy's guard let it go: a `reset_db` the guard held (your
+    agent in the copy, the task's writer at work) loaded nothing, and forces no reload once the database is
+    current, so the copy keeps its data and a task's migration not dumped yet. A fix claim's steps are per
+    head, so this holds for its next try at the same head; a newer head relies on the check above.
+  - `factory.CopyDatabases` now includes `slots.DBRecreator`. `RecreateDatabases` asserts on the dynamic type,
+    and the daemon's value was already a `*mysqlx.Client`, so recreation worked without it; the interface pins
+    it at compile time, so a MySQL for the copies without `Recreate` no longer builds.
+  - Tests, failing first: `TestAClaimWhoseResetMySQLRefusesWith3730RecreatesTheCopysDatabases` (a task's claim
+    and a fix's; a second run that fails on 3730 or another way, after which the next claim runs `reset_db`
+    again), `TestAClaimRunsAResetThatBeganAndNeverEndedOkAgain`,
+    `TestAResetTheGuardHeldForcesNoReloadOnceTheDatabaseIsCurrent`,
+    `TestACopysDatabaseWithNoSchemaMigrationsNeedsResetDB` (with a checkout that declares no schema),
+    `TestQAsReloadThatMySQLRefusesWith3730RecreatesTheCopysDatabases` and
+    `TestACopyWithNoSchemaMigrationsIsReloadedBeforeQA` in internal/factory, whose fake MySQL now leaves a
+    recreated database with no table, as MySQL does; `TestResetRecovering3730RecreatesOnlyAfterALive3730` in
+    internal/slots; `TestUnfinishedIsAStepThatBeganAndNeverEndedOk` in internal/steps. No migration, no new
+    configuration. New exports: `slots.Manager.ResetRecovering3730`, `steps.Unfinished`, `factory.SchemaGap.Absent`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
