@@ -6198,6 +6198,10 @@ const (
 	// BeatReviewWaits asks you once about a person's review work that
 	// waits behind a hold: the PR's attention, your stop, the day's cap.
 	BeatReviewWaits = "review_waits"
+	// BeatRaiseGone clears the look's raise of a PR once magnum's row no
+	// longer holds its attention, the look's verdict at the head is idle
+	// with nothing open, and none of the raised items is open in its read.
+	BeatRaiseGone = "raise_gone"
 )
     The heartbeat's rules ([factory.heartbeat] off takes their names).
 
@@ -6913,7 +6917,7 @@ var FactorySecondJudges = []string{FactorySecondJudgeWide, FactorySecondJudgeAlw
     FactorySecondJudges are the values of [factory.local_review] second_judge,
     in the order the docs give.
 
-var HeartbeatRules = []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits}
+var HeartbeatRules = []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits, BeatRaiseGone}
     HeartbeatRules are the heartbeat's rules, in the order it runs them.
 
 var JiraDoneNames = []string{"Done", "Closed", "Resolved", "Released"}

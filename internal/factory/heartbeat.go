@@ -35,6 +35,12 @@ package factory
 //     attention, your stop of a loop or the day's cap of loops (the look's
 //     verdict: Behind, BehindHold): one alert asks you, once per set of
 //     reviews and hold (beat.json), what to do.
+//   - raise_gone: an idle PR's raise of the look's own (Ledger.Raised)
+//     that outlived its cause: magnum's row no longer holds its attention,
+//     the look's verdict at the head is idle with nothing open, and none of
+//     the raised items is open in the look's latest read at the head. The
+//     look lifts only a raise magnum's row still holds, so such a raise
+//     stayed and every toast counted it: the heartbeat clears it.
 
 import (
 	"context"
@@ -50,6 +56,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -93,6 +100,7 @@ var beatRules = []beatRule{
 	{config.BeatDefaultProven, []string{registry.PRWorkHeld}, (*Engine).beatDefault},
 	{config.BeatMovedOn, []string{registry.PRWorkHeld}, (*Engine).beatMovedOn},
 	{config.BeatReviewWaits, []string{registry.PRWorkIdle, registry.PRWorkHeld}, (*Engine).beatBehind},
+	{config.BeatRaiseGone, []string{registry.PRWorkIdle}, (*Engine).beatRaiseGone},
 }
 
 // beatStep is what a rule finds on PR work w: what it does (act), the
@@ -488,4 +496,97 @@ func (e *Engine) beatBehind(ctx context.Context, w registry.PRWork) (beatStep, b
 func (e *Engine) behindStands(ctx context.Context, w registry.PRWork, ev registry.Event) bool {
 	v, ok := e.behindOf(ctx, w)
 	return ok && scrub.Text(behindWords(w, v)) == ev.Text
+}
+
+// beatRaiseGone is the raise_gone rule on PR work w, idle: the look's own
+// raise (Ledger.Raised) whose attention magnum's row no longer holds, while
+// the look's verdict at the PR's head is idle with nothing open and none of
+// the raised items is open in the look's latest read of that head
+// (raisedOpen). A raise whose lift the look asked magnum for is the look's.
+func (e *Engine) beatRaiseGone(ctx context.Context, w registry.PRWork) (beatStep, bool) {
+	l := w.Ledger
+	if len(l.Raised) == 0 {
+		return beatStep{}, false
+	}
+	s := beatStep{}
+	if l.Asked.Waiting() {
+		return s.leave("the look's request to magnum waits for its answer"), true
+	}
+	pr, open, known := e.fixAlertPR(ctx, w)
+	switch {
+	case !known:
+		return s.leave("magnum's registry cannot be read"), true
+	case !open:
+		return s.leave("the PR is not open in magnum's registry"), true
+	case l.RaisedHere(pr, attention.KindFix):
+		return s.leave("magnum's row still holds the raise's attention"), true
+	}
+	v, ok := readOpenFile(e.openPath(w))
+	r := l.Read
+	switch {
+	case !ok:
+		return s.leave("the look has no verdict on the PR"), true
+	case v.Head != pr.HeadSHA:
+		return s.leave(fmt.Sprintf("the look's verdict is of %s, not of the PR's head %s", textx.ShortSHA(v.Head), textx.ShortSHA(pr.HeadSHA))), true
+	case v.Verdict != fixwork.OpenIdle || v.Open > 0:
+		return s.leave(fmt.Sprintf("the look's verdict on %s is %s with %d open", textx.ShortSHA(v.Head), v.Verdict, v.Open)), true
+	case r.At.IsZero() || r.Head != pr.HeadSHA:
+		return s.leave("the look's latest read is not of the PR's head"), true
+	case r.FailedAt.After(r.At) || len(r.Cut) > 0:
+		return s.leave("the look's latest read failed or was cut"), true
+	}
+	if k := raisedOpen(l, pr.HeadSHA); k != "" {
+		return s.leave(k + " is still open in the look's latest read"), true
+	}
+	s.act = beatLift
+	s.facts = fmt.Sprintf("the look raised %s (%q); magnum's row (%s) no longer holds that attention, the look's verdict on %s is idle with "+
+		"nothing open, and its read of %s at %s shows none of them open", strings.Join(l.Raised, ", "), textx.Clip(l.RaisedMsg, 120), pr.State,
+		textx.ShortSHA(v.Head), textx.ShortSHA(r.Head), r.At.UTC().Format(time.RFC3339))
+	s.do = func(ctx context.Context) (string, error) {
+		cur, err := e.reg.PRWorkByID(ctx, w.ID)
+		if err != nil {
+			return "", err
+		}
+		if !slices.Equal(cur.Ledger.Raised, l.Raised) || cur.Ledger.RaisedMsg != l.RaisedMsg || cur.Ledger.Asked.Waiting() {
+			return "", errors.New("the look changed its raise since the check")
+		}
+		nl := cur.Ledger
+		nl.Raised, nl.RaisedMsg = nil, ""
+		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkIdle}, "", func(u *registry.PRWorkUpdate) { u.Ledger(nl) }); err != nil {
+			return "", err
+		}
+		return "the look's raise is cleared: its alert stops standing and the toasts stop counting it", nil
+	}
+	return s, true
+}
+
+// raisedOpen is the first of l's raised keys that the look's latest read
+// (l.Read) of head shows open, "" for none: another reviewer's item the
+// look counts as work or needs (fixwork.SortOpen: a handed bot's comment
+// or a remark its fixer judged to ask for nothing is not), a thread of
+// magnum's (a rebuttal or a skipped finding) the read shows unanswered, or
+// the head's conflict.
+func raisedOpen(l fixwork.Ledger, head string) string {
+	work, needs := fixwork.SortOpen(l.Read.Others, l)
+	open := map[string]bool{}
+	for _, it := range slices.Concat(work, needs) {
+		open[it.Key] = true
+	}
+	for _, k := range l.Raised {
+		root, mine := fixwork.SkippedRoot(k)
+		if rest, ok := strings.CutPrefix(k, "mthread:"); ok {
+			id, _, _ := strings.Cut(rest, "@")
+			n, err := strconv.ParseInt(id, 10, 64)
+			root, mine = n, err == nil
+		}
+		switch {
+		case open[k]:
+			return k
+		case mine && slices.ContainsFunc(l.Read.Mine, func(mt fixwork.MagnumThread) bool { return mt.RootID == root && !mt.Answered }):
+			return k
+		case strings.HasPrefix(k, "conflict:") && len(openFixConflict(l.Conflict, head).Paths) > 0:
+			return k
+		}
+	}
+	return ""
 }

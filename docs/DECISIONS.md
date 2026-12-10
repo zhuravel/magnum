@@ -45354,6 +45354,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     no new dependency; new exports `store.PostedNoResult`, `fixwork.NoResultAsk`, `Ledger.NoResult`,
     `Facts.NoResult`, `OpenVerdict.ReReview`, `factory.FixLook.NoResult`.
 
+- **The heartbeat clears a look's raise that outlived its cause** (2026-12-10, builds on "The factory's heartbeat
+  rechecks what holds the fix loops each tick" above).
+  - Why. On 2026-12-10 an idle PR kept the look's raise of one item a loop left (a bot's comment) in its ledger for
+    504 minutes: magnum's row no longer held that attention, the look's verdict at the head was idle with nothing
+    open, and every toast still counted the raise. The look lifts only a raise magnum's row still holds
+    (`RaisedHere`), and its prune keeps a key while the read still lists the item, so nothing cleared it. A later
+    change (a remark the fixer judged to ask for nothing no longer holds the PR) stops new raises of this kind, not
+    old ones.
+  - The rule `raise_gone` (heartbeat.go, idle PR works). It clears `Raised` and `RaisedMsg` only when all hold:
+    magnum's row no longer holds the raise's attention; the look's verdict (open.json) at magnum's head is idle with
+    nothing open; the look's latest read is of that head, did not fail and was not cut; and none of the raised keys
+    is open in it (`raisedOpen`: another reviewer's item `fixwork.SortOpen` counts as work or needs, a thread of
+    magnum's the read shows unanswered, or the head's conflict). A raise whose lift the look asked magnum for is the
+    look's. The write re-reads the row and changes nothing if the look changed its raise since. A
+    `heartbeat.lift` event names the keys and the facts.
+  - Rejected: clearing on the verdict alone (it would drop an item you have not handled: a raised key still open in
+    the read keeps the raise); a change to the look's prune (the look is shared with the engine's port, and a
+    heartbeat rule is a switch you can turn off).
+  - Tests, failing first: `TestTheHeartbeatClearsALookRaiseThatOutlivedItsCause` (that PR's shape) and
+    `TestTheHeartbeatKeepsALookRaiseWhileItsCauseMayStand` (one case per fact). New rule name `raise_gone` for
+    `[factory.heartbeat] off`, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
