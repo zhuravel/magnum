@@ -449,7 +449,7 @@ func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool) e
 	if err != nil {
 		return err
 	}
-	lock, err := lockHash(sl.Path, pool.PostCheckout)
+	lock, err := m.postCheckoutLock(ctx, sl.Path, pool)
 	if err != nil {
 		return err
 	}

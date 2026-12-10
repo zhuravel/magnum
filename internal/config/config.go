@@ -706,6 +706,13 @@ type Pool struct {
 	// (unset) is the MySQL when Databases is set, [] none. Its repository's
 	// [[factory.repo]]'s services join them either way.
 	Services []string `toml:"services"`
+	// PostCheckoutPaths are pathspecs (SchemaPaths' rules) whose files at
+	// the checkout's HEAD join the lockfiles PostCheckout reruns on: a
+	// checkout whose matching files differ from the last run's reruns
+	// PostCheckout, so a build the code reads (webpack's manifest of its
+	// entry points) follows a base or a PR that adds an entry. None
+	// matching adds nothing, as a missing lockfile does.
+	PostCheckoutPaths []string `toml:"post_checkout_paths"`
 	// ResetDBOnSchemaChange runs ResetDB before the reviewers of a round
 	// whose checkout's files under SchemaPaths differ from those the slot's
 	// databases were last loaded from (slots.CheckSchema), as the first

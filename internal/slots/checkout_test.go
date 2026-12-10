@@ -228,6 +228,54 @@ func TestAChangedYarnLockRerunsPostCheckout(t *testing.T) {
 	}
 }
 
+// A head whose files under the pool's post_checkout_paths differ from the
+// last run's reruns post_checkout (a build whose output the checkout's code
+// reads, such as a manifest of webpack's entry points, which goes stale when
+// the base adds an entry); a head that changes a file outside them runs
+// nothing, and neither does the same head again.
+func TestAChangeUnderPostCheckoutPathsRerunsPostCheckout(t *testing.T) {
+	h := newHarness(t)
+	h.pool.PostCheckoutPaths = []string{"app/packs/"}
+	h.provisioned(1)
+	h.clearScripts() // the provisioning's own post_checkout run
+	sl, pr := h.claimedCheckout(8, h.shaPR8)
+	deps := h.pool.PostCheckout[0]
+	if n := len(h.scriptCalls(deps)); n != 0 {
+		t.Fatalf("post_checkout ran %d times for a README-only head", n)
+	}
+	work := h.ownOrigin(t)
+	before, head := store.Deref(sl.LockSHA), h.shaPR8
+	for i, step := range []struct{ file, content string }{
+		{"app/packs/application.js", "import './a'\n"},
+		{"app/packs/stylesheets/bundle_new.scss", "body {}\n"},
+		{"app/packs/application.js", "import './b'\n"},
+	} {
+		head = pushPR(t, work, 8, head, step.file, step.content)
+		if err := h.m.Checkout(h.ctx, h.slot(sl.Name), pr, h.pool, head); err != nil {
+			t.Fatalf("Checkout of %s: %v", step.file, err)
+		}
+		if n := len(h.scriptCalls(deps)); n != i+1 {
+			t.Fatalf("%s %q: post_checkout ran %d times, want %d", step.file, step.content, n, i+1)
+		}
+		got := store.Deref(h.slot(sl.Name).LockSHA)
+		if got == before {
+			t.Fatalf("%s %q: lock_sha stayed %s", step.file, step.content, got)
+		}
+		before = got
+	}
+	for _, again := range []string{head, pushPR(t, work, 8, head, "app/other.js", "x\n")} {
+		if err := h.m.Checkout(h.ctx, h.slot(sl.Name), pr, h.pool, again); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(h.scriptCalls(deps)); n != 3 {
+			t.Fatalf("post_checkout ran again (%d) for a head with the same files under post_checkout_paths", n)
+		}
+		if got := store.Deref(h.slot(sl.Name).LockSHA); got != before {
+			t.Fatalf("lock_sha moved to %s with no change under post_checkout_paths, was %s", got, before)
+		}
+	}
+}
+
 // An edit to the pool's post_checkout commands reruns them at the slot's
 // next checkout, of the same head too; the checkout after that, with the
 // commands as they are now, installs nothing.

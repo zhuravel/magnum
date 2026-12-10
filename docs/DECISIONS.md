@@ -931,6 +931,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
   cut), TestWhatNoInterruptedAddLeftStays, TestAWorktreeAddHasItsOwnLongerLimit (mutant: the add on the 5-minute
   limit), TestTheAddsOfOneCloneRunOneAtATime (mutant: no lock) and TestWorktreeDiscardClearsItsDirsInterruptedAdd
   (mutant: the locked entry skipped).
+- **post_checkout_paths: a pool reruns post_checkout when files a build reads change** (2026-12-10). A
+  pool slot's webpack packs were what its setup built on the day the slot was made: post_checkout reran only
+  on a lockfile or a command change, and nothing else rebuilt them. When the base added a pack entry (a new
+  stylesheet bundle), the rounds whose specs rendered a page with it failed on the slot's stale manifest of
+  entry points: `magnum status` listed 6 rounds of one repository on that machine issue and 2 more in other
+  words, the reviewers stubbed the entry to run their specs, and 15 of 18 slots and 3 of 5 factory copies
+  still lacked it. Now a `[[pool]]`'s `post_checkout_paths` (pathspecs, schema_paths' rules) joins lock_sha:
+  the lines `git diff-tree` gives for the files they match at HEAD (gitx.TreeFiles: mode, blob id, path) are
+  hashed after the commands under a name of their own, so a checkout or a release whose matching files
+  differ from the last run's reruns post_checkout, where the operator puts the build after the installs.
+  None matching (or the key unset) adds nothing, so the pinned hash of a pool without the key does not move
+  and no slot reruns anything at the build that brings the key. Kept: one record (lock_sha) and one command
+  list, so a lockfile change also rebuilds (a new package can change the build's output) and a change under
+  the paths reruns the installs, which are no-ops then. Rejected: reading the build's own manifest for a
+  missing entry (it knows one tool's file format), a list of builds each with its own paths and record (a
+  slot column or KV rows per entry for a second command list, while one list covers it), and a build before
+  every round (minutes of webpack per round for a change seen a few times a month). Tests, failing first:
+  TestAChangeUnderPostCheckoutPathsRerunsPostCheckout (mutant: no paths in the hash; post_checkout ran 0
+  times) and TestTheLockHashMovesOnlyWithTheLockfilesAndTheCommands' new half (mutant: the section written
+  for no files too; the pinned hash moves).
 
 ## Scheduling
 

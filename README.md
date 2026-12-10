@@ -2565,7 +2565,12 @@ slot through `mise exec` after a checkout or a release, within 30 minutes, when 
 or the commands themselves differ from those of their last run in that slot: Gemfile.lock,
 pnpm-lock.yaml, yarn.lock, package-lock.json, bun.lock, composer.lock, go.sum, Cargo.lock, poetry.lock
 and uv.lock at the checkout's root, one it lacks counting for nothing. So an edit to the commands reruns
-them at each slot's next checkout. A new slot (and a repaired one) runs them once after its `setup` and the
+them at each slot's next checkout. `post_checkout_paths` (pathspecs, as `schema_paths` takes them, such as
+`["app/javascript/packs/", "config/webpack/"]`) adds the files they match at the checkout's head to those
+lockfiles: a head whose matching files differ from the last run's reruns the commands too, so a build the
+code reads (webpack's manifest of its entry points, put in `post_checkout` after the installs) follows a base
+or a PR that adds an entry instead of staying at what the slot's `setup` built; none matching counts for
+nothing. A new slot (and a repaired one) runs them once after its `setup` and the
 checks of what the setup made, before it is free, logged to `logs/provision-<slot>.log` with the setup: a
 `setup` that installs less than they do (gems but no `node_modules`) leaves no slot without the rest. One that
 fails or runs past its 30 minutes leaves the slot provisioning, and the next try starts at them, not at the

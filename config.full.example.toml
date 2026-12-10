@@ -150,6 +150,9 @@ reset_db = [
   "FAKE_AWS=1 bin/rails db:seed",
 ]
 post_checkout = ["bundle check >/dev/null || bundle install --jobs 4", "pnpm install --frozen-lockfile"]
+# post_checkout_paths = ["app/javascript/packs/", "config/webpack/"]   # their files at the head join the lockfiles
+#                                 # post_checkout reruns on: with a webpack build last in post_checkout, the
+#                                 # slots' manifest of entry points follows a base or a PR that adds an entry
 databases = [
   "talkable_development__{slug}", "talkable_development_reporting__{slug}",
   "talkable_development_shard_1__{slug}", "talkable_development_shard_1001__{slug}",
