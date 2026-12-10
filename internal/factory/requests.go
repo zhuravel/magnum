@@ -122,6 +122,12 @@ type RetryPayload struct {
 	// with Skip ends it skipped. "" for a retry of the task's stage.
 	Staging string `json:",omitempty"`
 	Skip    bool   `json:",omitempty"`
+	// Repo and Number name your own PR that no task carries (owner/name and
+	// its number), with Staging and TaskID 0 alone: your word on that PR's
+	// staging QA there (staging_qa_own_action.go), as for a task's. Both
+	// are left out of a task's retry.
+	Repo   string `json:",omitempty"`
+	Number int    `json:",omitempty"`
 }
 
 // TalkPayload is a ReqTalk: you want to talk with the liaison of task
@@ -556,7 +562,9 @@ func (e *Engine) letGo(ctx context.Context, p LetGoPayload) (string, error) {
 // with no round: a safe one lets the task go on, and its stage passes to
 // the ready card; any other keeps the task with you, your accept recorded
 // and kept, and the answer names what still keeps it. Both accepts in one
-// retry are refused, and so is p.AcceptDeclined with p.Staging. Your
+// retry are refused, and so is p.AcceptDeclined with p.Staging. A retry
+// that names a PR (p.Repo, p.Number) is your word on the staging QA of your
+// own PR that no task carries (stagingQAOwnAction). Your
 // retry's record (an
 // input) is what gives a writer at its cap of fix turns more of them
 // (fixBudgetOf) and starts the runtime's ladders over: a record that fails
@@ -567,6 +575,8 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 	case p.Staging != "" && p.AcceptDeclined:
 		return "", errors.New("--accept-declined accepts the writer's declines at the local review's stop: it takes no --staging, " +
 			"which is your word on a published task's staging QA")
+	case p.Number != 0 || p.Repo != "": // staging_qa_own_action.go: your word on your own PR's staging QA
+		return e.stagingQAOwnAction(ctx, p)
 	case p.Staging != "": // staging_qa.go: your word on a published task's staging QA
 		return e.stagingQAAction(ctx, p)
 	}

@@ -284,31 +284,78 @@ func (l fixLane) Handoff(context.Context, HandoffPayload) (string, error) {
 	return "", errLaterBuild("a hand-off")
 }
 
+// The classes of a fix ask's refusal that only your move clears
+// (fixRefusal): magnum still fixes the PR (`magnum fix --handover`), the PR
+// is someone else's to magnum, you took the PR out of the factory's fixes
+// (`magnum fix --on`), the factory's fix lane is off or no fixer can act as
+// its watch says, the fixer's kind is off the PR (a Codex flag), or
+// staging QA's bugs file of the QA fix cannot be read (fixRefusedBugs: no
+// tick writes it again, only a walk again does; staging QA puts the env on
+// you, stagingQABugs).
+// fixRefusedWait is no refusal's class: staging QA records with it a
+// refusal that clears by itself (fixRefusalClass "": a fix queued or at
+// work, the drain, records not imported yet, a settle due, a read that
+// failed, a flag that cannot be read now), whose bugs it hands again at a
+// next tick.
+const (
+	fixRefusedHandover = "handover"
+	fixRefusedOwner    = "owner"
+	fixRefusedFixOff   = "fix_off"
+	fixRefusedLaneOff  = "lane_off"
+	fixRefusedKindOff  = "kind_off"
+	fixRefusedBugs     = "bugs"
+	fixRefusedWait     = "wait"
+)
+
+// fixRefusal is a fix ask's refusal that only your move clears, of class
+// (fixRefused*), in err's words.
+type fixRefusal struct {
+	class string
+	err   error
+}
+
+func (r *fixRefusal) Error() string { return r.err.Error() }
+func (r *fixRefusal) Unwrap() error { return r.err }
+
+// refusedFix is err as a refusal of class that only your move clears.
+func refusedFix(class string, err error) error { return &fixRefusal{class: class, err: err} }
+
+// fixRefusalClass is the class of err when only your move clears it
+// (fixRefusal), "" for a refusal that clears by itself.
+func fixRefusalClass(err error) string {
+	if r, ok := errors.AsType[*fixRefusal](err); ok {
+		return r.class
+	}
+	return ""
+}
+
 // fixWorkAskable is PR pr's work as a fix or a CI fix of it may be asked
 // (fixAskable, ciFixAsk): magnum's owner row read now names the factory,
 // its records are imported for that handover, its fixer can start as the
 // PR's watch resolves it and its kind may work on the PR (fixerOff: not
 // off it for a Codex flag, and the flag read), you did not take it out of
 // the factory's fixes, and no loop is at work on it; else why not, as the
-// refusal says it.
+// refusal says it, a refusal only your move clears with its class
+// (fixRefusal).
 func (e *Engine) fixWorkAskable(ctx context.Context, pr PRRef) (registry.PRWork, error) {
 	o, ok, err := e.d.Fixes.FixOwner(ctx, pr)
 	switch {
 	case err != nil:
 		return registry.PRWork{}, fmt.Errorf("magnum's owner row of %s cannot be read (%w): nothing was done; ask again", prLabel(pr), err)
 	case !ok:
-		return registry.PRWork{}, fmt.Errorf("magnum fixes %s: hand it over first (`magnum fix --handover %s`)", prLabel(pr), prLabel(pr))
+		return registry.PRWork{}, refusedFix(fixRefusedHandover,
+			fmt.Errorf("magnum fixes %s: hand it over first (`magnum fix --handover %s`)", prLabel(pr), prLabel(pr)))
 	case !o.Factory():
-		return registry.PRWork{}, fmt.Errorf("%s is %s to magnum: the factory starts no fix on it", prLabel(pr), o.Owner)
+		return registry.PRWork{}, refusedFix(fixRefusedOwner, fmt.Errorf("%s is %s to magnum: the factory starts no fix on it", prLabel(pr), o.Owner))
 	}
 	if watch := e.cfg.WatchFor(pr.Repo); watch != nil { // the fixer it would start as, refused before anything is queued
 		role, why := e.fixerRoleOf(watch, pr.Repo)
 		if why != "" {
-			return registry.PRWork{}, errors.New(why)
+			return registry.PRWork{}, refusedFix(fixRefusedLaneOff, errors.New(why))
 		}
 		switch why, hold := e.fixerOff(ctx, pr, role); { // codex_off.go: a fixer of a kind off the PR's work never starts on it
 		case why != "":
-			return registry.PRWork{}, errors.New(why)
+			return registry.PRWork{}, refusedFix(fixRefusedKindOff, errors.New(why))
 		case hold != "":
 			return registry.PRWork{}, errors.New(hold + ": nothing was done; ask again")
 		}
@@ -321,8 +368,8 @@ func (e *Engine) fixWorkAskable(ctx context.Context, pr PRRef) (registry.PRWork,
 	case !w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero():
 		return w, fmt.Errorf("%s's records from magnum are not imported yet: ask again after the factory's next tick", prLabel(pr))
 	case w.FixOff != nil:
-		return w, fmt.Errorf("you took %s out of the factory's fixes (since %s): switch them on first", prLabel(pr),
-			w.FixOff.Since.Local().Format("Jan 2 15:04"))
+		return w, refusedFix(fixRefusedFixOff, fmt.Errorf("you took %s out of the factory's fixes (since %s): switch them on first", prLabel(pr),
+			w.FixOff.Since.Local().Format("Jan 2 15:04")))
 	case registry.PRWorkBusy(w.Phase):
 		return w, fmt.Errorf("a fix loop is at work on %s (%s, cycle %d): ask again after it ends", prLabel(pr), w.Phase, w.Cycle)
 	case w.Phase == registry.PRWorkHeld && e.settleDue(w):

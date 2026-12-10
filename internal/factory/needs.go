@@ -15,6 +15,10 @@ package factory
 //     its key ("example/shop#7"): in its held loop's words when that alert
 //     stands, with the report of the fixer whose loop holds it, since the
 //     oldest of its waits (each from its newest standing alert);
+//   - every env whose staging QA of your own PR without a task waits on you
+//     (it needs you, or the fix lane would not take its bugs), by the PR's
+//     key and the env ("example/shop#7 QA on void"), since its state began,
+//     while the PR is open (ownQANeeds, staging_qa_own_view.go);
 //   - the factory's own blockers, by "factory:" and the hold's key,
 //     scrubbed (blockerKeys).
 //
@@ -59,7 +63,9 @@ const (
 
 // NeedItem is one thing that waits on you, as the toast counts it and
 // needs.json lists it: its stable key (a task's id, "13"; a PR's key,
-// "example/shop#7"; "factory:" and a blocker's hold key, scrubbed), its kind
+// "example/shop#7"; a PR's key and a staging env whose QA of your own PR
+// waits on you, "example/shop#7 QA on void"; "factory:" and a blocker's
+// hold key, scrubbed), its kind
 // (NeedTask, NeedPR, NeedFactory: a blocker, or a PR whose retake of its
 // stale screenshots failed, retake.go), its line in a toast ("PR-12345
 // questions", "example/shop#7 your call"), its short wait ("questions",
@@ -143,6 +149,11 @@ func (e *Engine) needsOf(ctx context.Context, tasks []registry.Task, standing []
 			it.Report = e.heldReport(ctx, it.Repo, it.PR)
 		}
 		out = append(out, *it)
+	}
+	for _, it := range e.ownQANeeds(ctx, tasks) { // staging_qa_own_view.go: your own PRs' staging QA, by PR and env
+		if _, ok := byKey[it.Key]; !ok {
+			out = append(out, it)
+		}
 	}
 	slices.SortFunc(out, func(a, b NeedItem) int { // the oldest wait first, one of no known start last
 		switch az, bz := a.Since.IsZero(), b.Since.IsZero(); {

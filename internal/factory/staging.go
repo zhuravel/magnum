@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -236,9 +237,12 @@ func stagingEnvs(list []config.FactoryStaging) []staging.Env {
 // view of them (followPRs; nil: none read, and a PR's base is its
 // repository's). It writes staging.json when a cell changed,
 // and returns each task's statuses, by task id; none without a staging
-// client.
-func (e *Engine) stagingPass(tasks []registry.Task, refs map[int64]PRRef, states map[PRRef]PRState) map[int64]taskStaging {
-	out := map[int64]taskStaging{}
+// client. own are your own PRs that staging QA walks (ownQAPRs): their
+// statuses come back by PR (ownStagings), and they join their
+// repositories' Refresh.
+func (e *Engine) stagingPass(tasks []registry.Task, refs map[int64]PRRef, states map[PRRef]PRState,
+	own []PRState) (map[int64]taskStaging, map[PRRef]taskStaging) {
+	out, mine := map[int64]taskStaging{}, map[PRRef]taskStaging{}
 	if e.d.Staging != nil {
 		now := e.now()
 		open := map[string][]staging.OpenPR{}
@@ -261,12 +265,18 @@ func (e *Engine) stagingPass(tasks []registry.Task, refs map[int64]PRRef, states
 			envs := e.d.Staging.Status(pr, stagingEnvs(repo.Staging))
 			out[t.ID] = taskStaging{ref: ref, envs: envs, unknown: e.unknownSince(t.ID, ref.Number, envs, now)}
 		}
+		mine = e.ownStagings(own, open)
+		for _, st := range own {
+			if repo, ok := e.cfg.FactoryRepo(st.Ref.Repo); ok && len(repo.Staging) > 0 && !slices.Contains(repos, repo.Repo) {
+				repos = append(repos, repo.Repo)
+			}
+		}
 		for _, repo := range repos {
 			e.startRefresh(repo, open[repo])
 		}
 	}
 	e.saveStagings(tasks, out)
-	return out
+	return out, mine
 }
 
 // publishedRefs are the published tasks' PRs this tick, by task id: as

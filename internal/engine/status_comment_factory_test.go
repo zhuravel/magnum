@@ -372,6 +372,7 @@ func TestEveryFactoryEnumWordHasItsWords(t *testing.T) {
 	check("FixState", stringKeys(factoryFixWords), func(w string) bool { return prstatus.FixState(w).Valid() })
 	check("FixWait", stringKeys(factoryFixWaitWords), func(w string) bool { return prstatus.FixWait(w).Valid() })
 	check("StagingState", stringKeys(factoryStagingWords), func(w string) bool { return prstatus.StagingState(w).Valid() })
+	check("QAState", stringKeys(factoryQAWords), func(w string) bool { return prstatus.QAState(w).Valid() })
 	check("Who", stringKeys(factoryWhoWords), func(w string) bool { return prstatus.Who(w).Valid() })
 	check("JiraStatus", stringKeys(factoryJiraWords), func(w string) bool { return prstatus.JiraStatus(w).Valid() })
 	check("Stage", stringKeys(factoryStageWords), func(w string) bool { return prstatus.Stage(w).Valid() })
@@ -456,7 +457,8 @@ func TestNoFactoryStatusStringReachesTheCommentUnmapped(t *testing.T) {
 		s.LocalReview.Verdict = prstatus.Verdict(h)
 		s.FixLoop.State = prstatus.FixState(h)
 		s.Staging = prstatus.Staging{Env: h, State: prstatus.StagingState(h)}
-		s.Stagings = []prstatus.Staging{s.Staging, {Env: "bart", State: prstatus.StagingState(h)}}
+		s.Stagings = []prstatus.Staging{s.Staging, {Env: "bart", State: prstatus.StagingState(h),
+			QA: &prstatus.StagingQA{State: prstatus.QAState(h), Checks: 9, Pass: 9}}}
 		s.Now = prstatus.Now{Who: prstatus.Who(h), Stage: prstatus.Stage(h)}
 		got := factoryText(s, "", factoryNow)
 		if got == "" {
@@ -468,7 +470,7 @@ func TestNoFactoryStatusStringReachesTheCommentUnmapped(t *testing.T) {
 			}
 		}
 		if !strings.Contains(got, "\n| Code | 6 commits, 3 specs: not known |\n") || !strings.HasPrefix(got, "**Magnum factory**\n") ||
-			!strings.Contains(got, "\n| Staging | not known |\n| Staging · bart | not known |\n") {
+			!strings.Contains(got, "\n| Staging | not known |\n| Staging · bart | not known |\n| QA · bart | not known |\n") {
 			t.Errorf("%q: the unknown words do not read as not known:\n%s", h, got)
 		}
 	}

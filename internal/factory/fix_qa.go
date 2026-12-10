@@ -49,24 +49,31 @@ const qaFixBy = "staging QA"
 // qaFixAsk is a QA-only fix as staging QA hands it and qa-fix.json keeps it
 // until its loop begins: the task whose QA found the bugs, the staging env,
 // the head QA walked, the run that found them, the bugs file in the PR
-// work's folder and when it was handed.
+// work's folder and when it was handed. Your own PR without a task (Task
+// 0) names its PR instead (Repo, Number), whose QA record is in its PR
+// work's folder (staging_qa_own.go).
 type qaFixAsk struct {
-	Task int64     `json:"task"`
-	Env  string    `json:"env"`
-	Head string    `json:"head"`
-	Run  int       `json:"run"`
-	Bugs string    `json:"bugs"`
-	At   time.Time `json:"at"`
+	Task   int64     `json:"task"`
+	Repo   string    `json:"repo,omitempty"`
+	Number int       `json:"number,omitempty"`
+	Env    string    `json:"env"`
+	Head   string    `json:"head"`
+	Run    int       `json:"run"`
+	Bugs   string    `json:"bugs"`
+	At     time.Time `json:"at"`
 }
 
 // qaFixPath is PR work w's QA-only fix ask.
 func (e *Engine) qaFixPath(w registry.PRWork) string { return filepath.Join(e.workDir(w), qaFixFile) }
 
 // queueQAFix hands the bugs of staging QA's run run on env at head (the
-// file bugs, qa-bugs.json in the run's folder) of task id's PR ref to the
+// file bugs, qa-bugs.json in the run's folder) of task id's PR ref (id 0: your own PR without a task) to the
 // PR's fixer: refused as fixWorkAskable refuses a fix ask (its words name
 // the Codex flag that keeps the fixer's kind off the PR, among the rest), by
-// a fix lane switched off or missing, a drain, or a fix already queued;
+// a fix lane switched off or missing, a drain, or a fix already queued (a
+// refusal only your move clears carries its class, fixRefusal: the
+// handover, the owner, your fix off, the lane off, the kind off, a bugs
+// file that cannot be read; the rest clear by themselves);
 // else the ask and its bugs file are written in the PR work's folder and the
 // loop's first cycle is queued at head, which waits in line as any fix does.
 // It returns the words of the queued fix.
@@ -74,9 +81,9 @@ func (e *Engine) queueQAFix(ctx context.Context, id int64, ref PRRef, env, head 
 	label := prLabel(ref)
 	switch {
 	case e.d.Fixes == nil || e.d.Runtime == nil:
-		return "", errors.New("this factory daemon has no fix lane")
+		return "", refusedFix(fixRefusedLaneOff, errors.New("this factory daemon has no fix lane"))
 	case !e.cfg.Factory.Fixes():
-		return "", errors.New(`the factory's fix lane is off ([factory] fix = "off")`)
+		return "", refusedFix(fixRefusedLaneOff, errors.New(`the factory's fix lane is off ([factory] fix = "off")`))
 	case e.drainsHeld():
 		return "", errors.New("the factory daemon drains for a restart: the QA fix is handed after it")
 	}
@@ -88,8 +95,11 @@ func (e *Engine) queueQAFix(ctx context.Context, id int64, ref PRRef, env, head 
 		return "", fmt.Errorf("a fix of %s is queued: the QA fix is handed after it", label)
 	}
 	b, err := os.ReadFile(bugs)
-	if err != nil {
-		return "", fmt.Errorf("staging QA's bugs file cannot be read (%w)", err)
+	if err != nil { // no tick writes it again: only a walk again does (fixRefusedBugs)
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pe.Err // the words name no path
+		}
+		return "", refusedFix(fixRefusedBugs, fmt.Errorf("staging QA's bugs file of run %d cannot be read (%w)", run, err))
 	}
 	dst := filepath.Join(e.workDir(w), "qa", head, QABugsFile)
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
@@ -99,6 +109,9 @@ func (e *Engine) queueQAFix(ctx context.Context, id int64, ref PRRef, env, head 
 		return "", err
 	}
 	ask := qaFixAsk{Task: id, Env: env, Head: head, Run: run, Bugs: dst, At: e.now().UTC()}
+	if id <= 0 { // your own PR without a task: the drop's mark finds its record by the PR
+		ask.Repo, ask.Number = ref.Repo, ref.Number
+	}
 	if err := writeJSON(e.qaFixPath(w), ask); err != nil {
 		return "", fmt.Errorf("the QA fix could not be recorded before its start (%w); nothing started", err)
 	}
@@ -152,7 +165,7 @@ func (e *Engine) dropQAFix(w registry.PRWork) {
 func (e *Engine) qaFixDropped(w registry.PRWork, why string) {
 	if b, err := os.ReadFile(e.qaFixPath(w)); err == nil {
 		var a qaFixAsk
-		if json.Unmarshal(b, &a) == nil && a.Task > 0 && a.Env != "" {
+		if json.Unmarshal(b, &a) == nil && (a.Task > 0 || a.Number > 0) && a.Env != "" {
 			e.markQAFixDropped(a, why)
 		}
 	}

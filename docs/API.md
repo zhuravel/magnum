@@ -8103,6 +8103,11 @@ type Factory struct {
 	// DefaultFactoryBrowsers that exists, else the first of
 	// DefaultFactoryBrowserNames on the daemon's PATH (a Linux server's).
 	Browser string `toml:"browser"`
+	// QAReportsDir is the folder each staging QA walk's PDF report is
+	// copied to (QAReportsPath): an absolute path, or one that starts with
+	// ~/ (the user's home, at use time). "" = no copy; the report stays in
+	// the walk's run folder.
+	QAReportsDir string `toml:"qa_reports_dir"`
 	// DiffPager is the pager of the screen's d, the diff of a ready card
 	// (GIT_PAGER, which git prefers over core.pager), such as "hunk pager";
 	// "" = git's own. The card's file order stays: it is git's diff.
@@ -8238,6 +8243,12 @@ func DefaultFactory() Factory
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
+
+func (f Factory) QAReportsPath(home string) (string, bool)
+    QAReportsPath is the absolute folder the staging QA walks' PDF reports are
+    copied to ([factory] qa_reports_dir), a leading ~/ expanded to home; false
+    for none: the key is empty, or it starts with ~/ and home is not absolute (a
+    path validation refuses is never one either).
 
 type FactoryInstall struct {
 	Lock string `toml:"lock"`
@@ -17381,11 +17392,14 @@ const (
 	QARowBlocked = "BLOCKED"
 	QACauseHarn  = "harness"
 	QACauseApp   = "app"
+	QACauseRole  = "role"
 )
     The results of a staging verdict's row (QARow.Result), and the causes of a
     BLOCKED one (QARow.Cause): the walk's own harness (a sign-in that expired,
-    a selector, the tool), or the app (a page that would not load, a state the
-    app does not let the walker reach).
+    a selector, the tool), the app (a page that would not load, a state the
+    app does not let the walker reach), or a role the walk is not signed in as
+    (a merchant's: the factory signs in once per walk, as its staff account,
+    and the row's why names the role it needs).
 
 const (
 	QAOutcomeClean       = "clean"
@@ -17699,6 +17713,18 @@ func CheckPrompts(cfg *config.Config) error
     or the stage and its file. The fixer's prompt (a fix role's, fix.md: the
     fix job's agents.RoleData, never a task's) is rendered as magnum's daemon
     renders its own fix role's (fixerCheckData).
+
+func CheckSignIn(ctx context.Context, cfg *config.Config, env config.FactoryStaging) (exit int, line string, err error)
+    CheckSignIn runs env's sign-in command once in check mode: its program
+    and arguments, then --check, with the contract of a walk's sign-in (an
+    absolute program, no shell, no PATH search, the daemon's environment less
+    unsetEnv(cfg), the env's URL and name, no standard input, a process group
+    of its own) but no browser, and bounded by 10 seconds. It returns the
+    command's exit status (0: its secret is there) and the first non-empty
+    line of its standard output, trimmed, cleaned of control characters,
+    redacted and clipped to 200 characters; its standard error is dropped.
+    An error is a command that did not start, was stopped or ran past the cap;
+    its words name no path.
 
 func CodexFlagLines(ctx context.Context, cfg *config.Config, reg *registry.Registry, m Magnum) []string
     CodexFlagLines are the PRs whose fix work the factory runs no Codex on,
@@ -19514,15 +19540,16 @@ type NeedItem struct {
 }
     NeedItem is one thing that waits on you, as the toast counts it and
     needs.json lists it: its stable key (a task's id, "13"; a PR's key,
-    "example/shop#7"; "factory:" and a blocker's hold key, scrubbed), its kind
-    (NeedTask, NeedPR, NeedFactory: a blocker, or a PR whose retake of its stale
-    screenshots failed, retake.go), its line in a toast ("PR-12345 questions",
-    "example/shop#7 your call"), its short wait ("questions", "your call"),
-    its full words as its alert's text has them (scrubbed: "PR-12345: you:
-    3 questions before coding", "example/shop#7 needs you: fix: …"), the report
-    of the fixer whose loop holds a PR for you (Report, none for any other),
-    its repository, its task's id and PR number when it has them, and since when
-    it waits (zero when unknown).
+    "example/shop#7"; a PR's key and a staging env whose QA of your own PR waits
+    on you, "example/shop#7 QA on void"; "factory:" and a blocker's hold key,
+    scrubbed), its kind (NeedTask, NeedPR, NeedFactory: a blocker, or a PR
+    whose retake of its stale screenshots failed, retake.go), its line in a
+    toast ("PR-12345 questions", "example/shop#7 your call"), its short wait
+    ("questions", "your call"), its full words as its alert's text has them
+    (scrubbed: "PR-12345: you: 3 questions before coding", "example/shop#7
+    needs you: fix: …"), the report of the fixer whose loop holds a PR for you
+    (Report, none for any other), its repository, its task's id and PR number
+    when it has them, and since when it waits (zero when unknown).
 
 type NeedsRecord struct {
 	PID   int        `json:"pid"`
@@ -20030,6 +20057,12 @@ type PromptData struct {
 	// QAMaxPages and QAMaxShots are the walk's, as the local walker's are.
 	StagingEnv, StagingURL, StagingHead, StagingSite      string
 	StagingData, StagingSkill, StagingNotes, StagingLocal string
+	// StagingPR is set for the walk of your own PR that no task carries
+	// (staging_qa_own.go): the PR (owner/name#N), whose walker writes the
+	// acceptance checks itself (Acceptance, in QARun) from the PR's issue
+	// (Ticket, in QARun, "" when the PR names none or it could not be read)
+	// and the PR's changed files; "" in a task's walk.
+	StagingPR string
 	// Recommend and Recommendations are, in the turn that forms the
 	// recommendations of the local review's product questions
 	// (RecommendPrompt), the questions it gets and the file it writes, in
@@ -20411,6 +20444,12 @@ type RetryPayload struct {
 	// with Skip ends it skipped. "" for a retry of the task's stage.
 	Staging string `json:",omitempty"`
 	Skip    bool   `json:",omitempty"`
+	// Repo and Number name your own PR that no task carries (owner/name and
+	// its number), with Staging and TaskID 0 alone: your word on that PR's
+	// staging QA there (staging_qa_own_action.go), as for a task's. Both
+	// are left out of a task's retry.
+	Repo   string `json:",omitempty"`
+	Number int    `json:",omitempty"`
 }
     RetryPayload is a ReqRetry: task TaskID, which waits on you, goes on at its
     stage. Surface is where you asked, for the record of your input.
@@ -20592,6 +20631,18 @@ type Runtime interface {
 	// as it is (runtime ask_fix.go).
 	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
+	// AskWalk is AskFix for the staging walker of your own PR without a task
+	// (staging_qa_own.go): it makes the work's fix row first when the work
+	// has none (head, the PR's head). AskFixAgain nudges the live session
+	// AskFix or AskWalk started for role (that walker's verdict the factory
+	// refused). FixAtWork is who is at work on PR work work's fix row: the
+	// role whose run is in flight, or, you true, the role whose pane you are
+	// in ("" and false for nobody, and for a work with no row); the walk of
+	// your own PR waits for both, since its ask moves the row's workspace
+	// to the PR's folder (agents.EnsureWorkspace parks the row).
+	AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
+	AskFixAgain(ctx context.Context, w registry.PRWork, role config.Role, text string) error
+	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -23420,11 +23471,28 @@ func (r *Runtime) AskFix(ctx context.Context, w registry.PRWork, role config.Rol
     which waits for every run of the row, the fixer's too (agents.ErrBusy):
     a caller asks between the fixer's turns.
 
+func (r *Runtime) AskFixAgain(ctx context.Context, w registry.PRWork, role config.Role, text string) error
+    AskFixAgain sends text to the live session of role on PR work w's fix
+    row (one AskFix started), as AskAgain does on a task's liaison row:
+    the staging walker's one nudge after a verdict the factory refused. No row,
+    or no live session of role, is an error, and nothing is sent.
+
 func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (string, error)
     AskIn is Ask with env added to the env of the role's pane when Ask starts
     it (the liaison's, env's keys winning): the staging walker's pane gets
     its browser's attachment and the factory's shims first on its PATH there
     (staging_qa.go). A live session keeps the env its pane started with.
+
+func (r *Runtime) AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string,
+	env map[string]string) (string, error)
+    AskWalk is AskFix for the staging walker of your own PR that no task carries
+    (the factory's staging QA, staging_qa_own.go): the work's fix row is made
+    first when the work has none yet (a PR whose fix never claimed a checkout),
+    as the copies' claim makes it (owner factory-fix/fix, number the work's id,
+    URL the PR's page, head the PR's head), so the walker's session hangs on
+    the work's row as the retake's walker does, never on a row of its own.
+    A row that is there is kept as it is: its head is the claim's, and the walk
+    changes nothing of it.
 
 func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
     AtWork names who is at work in task t's copy, "" for nobody: the role whose
@@ -33180,8 +33248,8 @@ is a GET: the package has no write.
 
 A Ticket keeps the issue's key, URL, summary, status, type, priority, labels,
 parent, its description (cut at MaxDescription), the custom fields whose name
-speaks of requirements (cut at MaxField) and the reporter's display name
-(the factory offers to ask them; ticket.md never has it): never a comment,
+speaks of requirements or QA notes (cut at MaxField) and the reporter's display
+name (the factory offers to ask them; ticket.md never has it): never a comment,
 another person (assignee, watchers), an email or an attachment. A failure is an
 *Error of a class, whose message names the class and the status code, never the
 answer's body.
@@ -38216,9 +38284,10 @@ only, in lower case, and a positive number).
   - Who reads: magnum's review daemon, read-only (Read), to render it in the
     status comment it already keeps on the PR. A missing file is no factory
     part; a file Read refuses counts as missing.
-  - Fixed words only: counts, enums, times, the task id, the Jira key and the
-    staging environment's slug, never free text from a PR, a ticket, a question
-    or an agent. Every enum is a string type whose Valid lists its words,
+  - Fixed words only: counts, enums, times, the task id, the Jira key and
+    the staging environment's slug (its QA result is a state and counts),
+    never free text from a PR, a ticket, a question or an agent, and never a
+    link or a path. Every enum is a string type whose Valid lists its words,
     and Read refuses any other word.
   - Version rule: v is Version, and Read refuses any other. A field that changes
     its meaning or its type, or goes away, bumps it. A new field or a new
@@ -38418,6 +38487,23 @@ const (
 func (p Proof) Valid() bool
     Valid reports whether p is one of the proofs.
 
+type QAState string
+    QAState is the staging QA's state at the change's head.
+
+const (
+	QAWaiting  QAState = "waiting"  // QA waits: the head is not settled or live on the environment yet
+	QAWalking  QAState = "walking"  // a walk runs
+	QAPassed   QAState = "passed"   // the newest walk at the head found no bug
+	QAFailed   QAState = "failed"   // the newest walk at the head found bugs
+	QABlocked  QAState = "blocked"  // the environment's QA needs the operator: a walk could not finish, a sign-in failed, or the bugs passed the cap
+	QAAccepted QAState = "accepted" // the operator accepted what QA left at the head
+	QASkipped  QAState = "skipped"  // QA does not run for this change
+)
+    The staging QA's states.
+
+func (s QAState) Valid() bool
+    Valid reports whether s is one of the staging QA's states.
+
 type Stage string
     Stage is the task's stage, in fixed words: the phase its kind's configured
     stage falls in (a kind names its own stages; these words do not change with
@@ -38441,12 +38527,33 @@ func (s Stage) Valid() bool
 type Staging struct {
 	Env   string       `json:"env"`
 	State StagingState `json:"state"`
+	QA    *StagingQA   `json:"qa,omitempty"`
 }
     Staging is the deploy of the change to one staging environment:
     Env is the configured staging environment's name when it is a short slug
     ([a-z0-9-]{1,32}), else "". The config takes any name that is not blank,
     and Write refuses a whole status whose Env is not a slug, so the writer sets
     Env with StagingEnv.
+
+    QA is the environment's staging QA result at the change's head, or nil when
+    QA has nothing to say there (a repository or an environment without QA,
+    or a writer from before it): a field added under v=1, so a reader before it
+    ignores it.
+
+type StagingQA struct {
+	State   QAState `json:"state"`
+	Checks  int     `json:"checks,omitempty"`
+	Pass    int     `json:"pass,omitempty"`
+	Fail    int     `json:"fail,omitempty"`
+	Blocked int     `json:"blocked,omitempty"`
+	Bugs    int     `json:"bugs,omitempty"`
+}
+    StagingQA is the result of the QA of one staging environment: its state and
+    counts only, never a check's name, a bug's text, a link or a path. Checks is
+    the checks the walks planned, Pass, Fail and Blocked the ones that passed,
+    failed or could not run, and Bugs the bugs found. Every count is 0 or more,
+    and a Checks above 0 is at least Pass, Fail and Blocked together (a Checks
+    of 0 says the checks are not counted). A count of 0 is left out of the file.
 
 type StagingState string
     StagingState is the staging deploy's state.
@@ -38493,7 +38600,8 @@ type Status struct {
 	Staging Staging `json:"staging"`
 	// Stagings are the change's deploys to each staging environment of its
 	// repository, in the config's order; none (no key) for a repository
-	// without one. A field added under v=1: a reader before it ignores it.
+	// without one, each with its QA result when it has one. A field added under
+	// v=1: a reader before it ignores it.
 	Stagings []Staging `json:"stagings,omitempty"`
 	// Now is who the PR waits on, and the task's stage.
 	Now Now `json:"now"`
@@ -51900,6 +52008,8 @@ const (
 
 	ClassDeployFirst Class = "deploy_first"
 	ClassDeploying   Class = "deploying"
+
+	ClassStagingQA Class = "staging_qa"
 )
     The classes of a PR's wait: magnum's registry not read, a PR magnum
     has not picked up, closed (on you, or within its grace for a reopen),
@@ -51915,8 +52025,9 @@ const (
     reviewers (no approval read yet, asked, asked again after their changes),
     changes asked of you, no reviewer asked; the look's own waits (settling,
     a step that moves by itself); the merge judge's classes, its block by cause
-    (behind the base, a merge state not read at the head, a draft, a rule magnum
-    cannot read); and the staging deploy before the merge, or under way.
+    (behind the base, a merge state not read at the head, a draft, a rule
+    magnum cannot read); the staging deploy before the merge, or under way;
+    and the factory's staging QA of your own PR that waits on you.
 
 func Classes() []Class
     Classes are every class of the table, in its order.

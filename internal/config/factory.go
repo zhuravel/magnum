@@ -57,6 +57,11 @@ type Factory struct {
 	// DefaultFactoryBrowsers that exists, else the first of
 	// DefaultFactoryBrowserNames on the daemon's PATH (a Linux server's).
 	Browser string `toml:"browser"`
+	// QAReportsDir is the folder each staging QA walk's PDF report is
+	// copied to (QAReportsPath): an absolute path, or one that starts with
+	// ~/ (the user's home, at use time). "" = no copy; the report stays in
+	// the walk's run folder.
+	QAReportsDir string `toml:"qa_reports_dir"`
 	// DiffPager is the pager of the screen's d, the diff of a ready card
 	// (GIT_PAGER, which git prefers over core.pager), such as "hunk pager";
 	// "" = git's own. The card's file order stays: it is git's diff.
@@ -856,6 +861,24 @@ const FactoryRetakeWalkerRole = "fx-qa-retake"
 const stagingWalkerDenied = "mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*)," +
 	"Bash(security:*),Bash(/usr/bin/security:*),Bash(secret-tool:*),Bash(/usr/bin/secret-tool:*)"
 
+// QAReportsPath is the absolute folder the staging QA walks' PDF reports
+// are copied to ([factory] qa_reports_dir), a leading ~/ expanded to home;
+// false for none: the key is empty, or it starts with ~/ and home is not
+// absolute (a path validation refuses is never one either).
+func (f Factory) QAReportsPath(home string) (string, bool) {
+	p := strings.TrimSpace(f.QAReportsDir)
+	switch {
+	case strings.HasPrefix(p, "~/"):
+		if !filepath.IsAbs(home) {
+			return "", false
+		}
+		return filepath.Join(home, p[2:]), true
+	case filepath.IsAbs(p):
+		return filepath.Clean(p), true
+	}
+	return "", false
+}
+
 // Fixes reports whether the factory fixes your own PRs ([factory] fix =
 // "on").
 func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
@@ -1338,6 +1361,9 @@ func (c *Config) validateFactory() []error {
 	if f.Browser != "" && !filepath.IsAbs(f.Browser) {
 		bad("factory.browser must be absolute after expansion (or empty for the first of %s that exists, else of %s on the PATH): %s",
 			strings.Join(DefaultFactoryBrowsers, ", "), strings.Join(DefaultFactoryBrowserNames, ", "), f.Browser)
+	}
+	if p := strings.TrimSpace(f.QAReportsDir); p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") {
+		bad("factory.qa_reports_dir must be an absolute path or start with ~/ (or be empty for no copy of the QA reports): %s", f.QAReportsDir)
 	}
 	if !herdrSessionRe.MatchString(f.HerdrSession) {
 		bad("factory.herdr_session %q must be a session name (letters, digits, . _ -)", f.HerdrSession)

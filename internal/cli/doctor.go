@@ -50,7 +50,10 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"prompts_dir, gh and each identity (and a watch that polls as an App with no gh identity to stand for your login), the Jira token file (when [jira] is on; MAGNUM_LIVE_JIRA=1 also asks Jira whether it "+
 			"accepts it), the Linear key file (when [linear] is on; MAGNUM_LIVE_LINEAR=1 also asks Linear whether it takes it), MySQL (when a [[pool]] declares databases), the Redis databases the factory's copies need (for each "+
 			"[[factory.repo]] whose env uses Redis offsets, CONFIG GET databases on its Redis: a FAIL below the highest copy's "+
-			"offset plus 16, a WARN when that Redis does not answer), the main clones and their SSH "+
+			"offset plus 16, a WARN when that Redis does not answer), the sign-in program of each staging env whose QA is on "+
+			"(`sign_in` of a `[[factory.repo.staging]]` with qa and url: run once with --check as its last argument, no browser, "+
+			"10 s, so that it can name a missing secret itself; a FAIL naming the repository, the env, its exit status and the "+
+			"first line it printed), the main clones and their SSH "+
 			"origins, a pool's reset_db when it names schema_paths, mise (when a pool, the LaunchAgent or your PATH uses it), the login shell "+
 			"(whether the `zsh -lc` shell the agents run their tools in sees mise's shims), each running daemon's PATH from the login "+
 			"shell (`[daemon] shell_path`, as the daemons recorded it: a WARN while a daemon's read failed, with its next try's time), "+
@@ -272,7 +275,7 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 // a fixed order.
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
-		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis,
+		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis, doctorQASignIn,
 		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}

@@ -74,7 +74,7 @@ func TestAnEnvAfterOneWithQAOffGoesOn(t *testing.T) {
 	if v := r.record().find("void"); v != nil {
 		t.Fatalf("void, QA off, has a record: %+v", v)
 	}
-	lines := stagingQALines(r.cfg, r.task, r.record())
+	lines := stagingQALines(r.cfg, r.task.Repo, r.record())
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "bastion · ") || !strings.HasSuffix(lines[0], " · "+note) {
 		t.Fatalf("the card's lines %q, want bastion's with the note", lines)
 	}

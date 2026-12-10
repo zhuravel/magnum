@@ -44416,6 +44416,149 @@ skill versions); people add theirs to the sections before it, at the end of the 
     internal/slots; `TestUnfinishedIsAStepThatBeganAndNeverEndedOk` in internal/steps. No migration, no new
     configuration. New exports: `slots.Manager.ResetRecovering3730`, `steps.Unfinished`, `factory.SchemaGap.Absent`.
 
+- **Staging QA walks your own PRs too, and leaves a PDF report per walk** (2026-12-10, the operator's plan for
+  staging QA of his own PRs, slice 1).
+  - Why: staging QA walked only a published factory task's PR. Most of the operator's PRs have no factory task, so
+    QA on void and bastion was his own work, and a walk left no report to attach to the issue. A team keeps its QA
+    steps in the issue's "QA notes" custom field, which magnum dropped (no requirement word in its name).
+  - Own PRs: each tick the factory reads the operator's open PRs (`Magnum.OwnPRs`: not drafts, his logins, a
+    watched repository) and walks each one that no task carries, in a repository with an env whose QA is on
+    (`staging_qa_own.go`). One code path walks both (`qaSubject`: a task's PR, or a PR with task 0). These are the
+    differences:
+    - The record is in the PR's work folder. A PR gets one only once its head is on a QA env, so a PR that never
+      goes to staging leaves nothing.
+    - The gate is live, settled and no fix loop at work. A red CI or a review's findings are what the operator works
+      on while he looks at the env, so they do not hold the walk.
+    - The walker hangs on the PR work's fix row, as the retake walker does. When the work has no row,
+      `Runtime.AskWalk` makes it as the copies' claim does. The fixer and the retake's walker use that row in the
+      fix copy, and the walker's ask moves the row's workspace to the PR's folder (`agents.EnsureWorkspace` parks
+      the row). So the walk does not start while the PR's retake walks, while another role's turn runs on the row,
+      or while the operator is in a pane of it (`Runtime.FixAtWork`). An ask that still meets the row busy or the
+      operator in a pane (`agents.ErrBusy`, `agents.ErrHumanActive`, or a hold of starts) ends the run interrupted
+      with the cut `held`, uncounted. The next walk at that head starts 5 minutes later. A fixer left live at rest
+      after its loop is parked as before (its save-before-discard applies). A row of the walker's own was not
+      chosen: the runtime maps rows to works by the fix row's node, and the observe pass, the watchdog and the
+      sweeps would each need a new row kind.
+    - A hold that lasts hours (the walker kind's pause on a usage limit, a logout or an overload, or Codex's budget
+      at `codex_soft` for a walker on Codex) is checked before a walk begins (`walkerHold`), as a fixer's start
+      checks it, for a task's walk too. The walk waits with the hold's words and starts no browser, runs no sign-in
+      and adds no run. The re-review of the first fix round found the gap: the runtime's start saw these holds only
+      after the browser and the sign-in, so a held cut every 5 minutes added a run and two events for hours. A held
+      ask is still uncounted, but at most 4 walks at one head may end held (`stagingHeldMax`, counted from the last
+      walk that ended uncut or the operator's retry). The fifth needs him, naming the last hold, and no walk starts
+      again by itself, so the record stops growing. A logout that no preflight found yet holds one ask, which
+      pauses the kind, and the check sees the pause from then on.
+    - Not built: a walker parked by a retake or a fixer that started while the walker was at rest still ends its
+      run as before (a failed nudge, or a verdict the cap never sees, is `unavailable` and needs the operator). A
+      walker at work makes them wait (`agents.ErrBusy`), so the window is the time the walker is at rest while its
+      run is open. After a turn that wrote a verdict, that is the one tick until the factory reads it. After a turn
+      that ended with no verdict, the run stays open until the 50-minute cap, and a start can park the walker at
+      any time in it; the run ends `unavailable` at the cap, as it would with the walker live. Telling such a park
+      from one by the operator needs a record of who ended a session, which magnum's agents store does not keep,
+      and a liveness read of the walker on each tick of the wait.
+    - Events and alerts are task 0's. The alerts use the words that the fix lane's delivery reads as that PR's news.
+    - While magnum's registry cannot list the operator's PRs, no walk starts or is cut. Each walk in flight goes on
+      from its record and what the walk keeps (its PR, issue key, title, base and work), with the env's status as
+      the staging client last read it. Its verdict is judged, and its 50-minute cap ends it.
+    - The cap also ends a walk whose valid verdict waits for an env status that cannot be read, for a task's walk
+      too, so no browser stays up. It keeps the verdict: the run ends with the cut `unjudged` (uncounted), its
+      browser stopped and its walker parked. The env waits, not on the operator, and no walk starts. Once the
+      env's deployments read, the next tick judges the kept verdict against the run's own head and tip
+      (`judgeKept`), as the walk's end would have, and the run keeps the cap as its end. The operator's skip or
+      retry leaves it unjudged. The first fix round ended such a run `unavailable`, which threw the verdict away
+      and put the PR in NEEDS YOU.
+    - A kept verdict is judged against what disturbed the walk itself (`keptDeploy`). A deployment that the env's
+      status dates after the cap saw none of the walk's pages, so it disturbs nothing, and the verdict's bugs are
+      handed. One dated before the cap disturbs it as at a walk's end. The status names the newest deployment
+      alone, so one during the walk that a later one replaced is not seen. A deployment the status does not date
+      is judged with the same care, but said as "a deployment since the walk ended (undated)": nothing of the
+      verdict counts (a pass stands while the head is in the env's tip), and the run ends with the cut `deployed`,
+      uncounted. The next walk is a fresh one, so it does not spend the one walk again after a disturbed run. The
+      second review found that a deployment after the cap was counted as one during the walk, which dropped real
+      bugs and spent that walk again.
+    - A kept verdict is judged only at the PR's open head. One of a head the PR left, or of a PR no longer open,
+      stays unjudged: judged, it could put the PR in NEEDS YOU, with an alert, for a head nobody walks.
+    - One rule says which PRs a task carries (`carriesPR`: a PR number and a task neither done nor stopped, a failed
+      one included). The screen's rows, the walks of own PRs, `needs.json` and the operator's word on an own PR's QA
+      (`taskOfPR`) all use it, so a PR that the screen shows under a failed task is neither walked nor counted nor
+      retried as the operator's own. The word's refusal says what moves the PR (`taskPRWord`): a published task's
+      `magnum factory retry <task> --staging <env>`. A failed task has no staging QA, and that word refuses it
+      too, so the refusal says the PR is not walked while its task is failed and names `magnum factory retry
+      <task>`. A task not published yet walks the PR once it is.
+  - The operator's answers: bugs go to the PR's fixer like a task's, at most 2 per env. QA runs on void and bastion,
+    and bastion is `after` void. Each PR keeps its own site (`magnum-qa-<issue key>`, else `magnum-qa-pr-<n>`), with
+    no per-env site key.
+  - The acceptance checks of a PR without a task: no judge wrote them. After the sign-in, the factory reads the PR's
+    issue into the run's folder. The key comes from the title, else the branch, by the repository's trackers, as a
+    review round finds it. The walker writes the run's `acceptance.json` from the issue. The verdict must cover those
+    checks, as a task's verdict covers the judge's. The walker's own checks are data: the factory still decides from
+    the rows and its own checks of the pages.
+  - The fix lane's refusals carry a class (`fixRefusal`). Only the operator's move clears six of them: magnum still
+    fixes the PR (`handover`), the PR is someone else's (`owner`), the operator took it out of the factory's fixes
+    (`fix_off`), the lane is off or no fixer can act (`lane_off`), the fixer's kind is off the PR (`kind_off`), or
+    staging QA's bugs file cannot be read (`bugs`). No tick writes that file again, so the env needs the operator,
+    the fix lane is not asked again, and his retry walks again to write a new one.
+    Every other refusal clears by itself: a fix queued or at work, the drain, records not imported yet, a settle
+    due, a read that failed, a flag that cannot be read now. Staging QA records the class in the env's `refused`.
+    A refusal that clears by itself is a wait ("the QA fix waits for the fix lane"), and the next tick hands the
+    bugs again. A refusal that needs the operator says "the QA fix is not handed".
+  - Not built: the fix lane refuses a PR that magnum still fixes ("hand it over first"). A handover by the factory
+    is a new write of the factory into magnum's registry (the owner row). So the env shows the bugs with that
+    refusal and waits on the operator: `magnum fix --handover` is his word. The next tick after his handover hands
+    the recorded bugs, with no new walk.
+  - Roles: the factory signs in once per walk with the env's staff account. A check that needs a merchant's role is
+    a BLOCKED row with the new cause `role`, its why naming the role. It is no bug and no reason to walk again:
+    the walk passes on the rest and its words name the count. A walk whose every check needs a role checked
+    nothing, and needs the operator. Slice 2 walks once per role.
+  - The report: Chrome's one-shot `--print-to-pdf` prints `report.html`, a page that embeds the shots as PNG data
+    URIs and loads nothing. No DevTools client exists in the repository, and none is added. A one-shot Chrome with
+    a throwaway profile never touches the walk's signed-in session. `[factory] qa_reports_dir` names where the PDF
+    is copied, through an `os.Root`, never replacing a file. The report never fails a walk. Chrome runs in a process
+    group of its own, and the factory kills that group each time the run returns, before it removes the profile. A
+    Chrome that exits well while a helper still holds its output (exec's `ErrWaitDelay`) printed the report, and
+    the helper does not outlive the print.
+  - The PR status file gets the env's QA result in fixed words and counts (`prstatus.StagingQA`, an optional field
+    under v=1), which the status comment shows as a "QA · <env>" row.
+  - Where an own PR's QA shows: its row and card on the factory screen show it as a task's do, read from its record
+    once per frame. An env whose QA needs the operator, or whose bugs the fix lane refused with a refusal only he
+    clears, puts the row in NEEDS YOU with the new class `staging_qa`, whatever magnum's look says of the PR. QA is
+    the factory's work, not magnum's review. The row's move is the one that clears the wait: `magnum factory retry
+    <owner/name#N> --staging <env>` for an env that needs him, `magnum fix --handover <owner/name#N>` for bugs
+    magnum still fixes, `magnum fix --on <owner/name#N>` for fixes he switched off, and the PR's page for the rest.
+    A retry would only walk the same head again. The same wait is one item per PR and env in `needs.json`
+    (`owner/repo#N QA on <env>`), so the screen, the toast and `factory status --json` agree. It counts while
+    magnum's registry reads the PR open and not a draft. `magnum factory retry <owner/name#N> --staging <env>` is
+    his word on the env. The request carries the PR's repository and number in place of a task.
+  - `magnum doctor` runs each QA-on env's `sign_in` with `--check` appended, so a missing secret shows before a
+    walk needs it. magnum's config still never says where the secret lives: the program reads it and names what is
+    missing.
+  - "QA notes": `internal/jira` keeps a custom field whose name holds "qa notes" with the requirement fields, so a
+    task's ticket, a round's `ticket.md` and an own PR's walk read it. Comments stay unread.
+  - New tests: `TestYourOwnPRWithoutATaskIsWalkedOnItsLiveHead`, `TestYourOwnPRsWalkWaitsForItsFixLoop`,
+    `TestYourOwnPROnNoQAEnvLeavesNoRecord`, `TestATasksPRIsNeverWalkedAsYourOwn`, `TestYourOwnPRsBugsGoToItsFixer`,
+    `TestYourOwnPRsWalkEndsWhenThePRLeaves`, `TestAFailedReadOfYourPRsCutsNoWalk`,
+    `TestYourOwnPRsQASiteIsNamedAfterItsIssue`, `TestARoleBlockedRowPassesTheRestAndSaysSo`,
+    `TestAJudgedWalksReportIsPrintedAndCopied`, `TestAFailedPrintLeavesTheWalksOutcome`,
+    `TestAskWalkMakesTheFixRowAWorkLacks`, `TestAskFixAgainNudgesTheLiveWalkerOnly`,
+    `TestTheTicketKeepsTheQANotesFieldButNoComment`, `TestYourOwnPRsRowShowsItsStagingQAAsATasksDoes`,
+    `TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth`, `TestYourOwnPRsQAWaitCountsWhileYouCanActOnIt`,
+    `TestThePRStatusFileCarriesEachEnvsQA`, `TestYourWordOnYourOwnPRsStagingQA`,
+    `TestFactoryRetryStagingOfYourOwnPRSendsThePR`, `TestAQAFixRefusalSaysWhetherOnlyYouClearIt`,
+    `TestYourOwnPRsQAFixDroppedAtItsStartIsMarkedInItsRecord`, `TestYourOwnPRsQAFixThatWaitsForTheFixLaneIsNotOnYou`,
+    `TestYourOwnPRsWalkWaitsWhileItsFixRowIsInUse`, `TestYourOwnPRsWalkerAskThatMeetsABusyRowWaits`,
+    `TestAFailedTasksPRIsNotWalkedAsYourOwn`, `TestPrintPDFEndsTheProcessGroupOfAChromeThatExitedWell`,
+    `TestAWalkerHoldThatLastsBeginsNoWalk`, `TestHeldWalksAtAHeadAreBounded`,
+    `TestAVerdictTheCapCannotJudgeIsJudgedOnceTheEnvReads`, `TestARetryOfAFailedTasksPRIsTheTasks`,
+    `TestYourOwnPRsBugsWhoseFileCannotBeReadNeedYou`, `TestAKeptVerdictCountsOnlyADeploymentDuringTheWalk`,
+    `TestAKeptVerdictOfAHeadThePRLeftIsNotJudged`, the
+    report's tests in `qa_pdf_test.go`, the sign-in check's
+    in `staging_qa_signin_check_test.go` and `doctor_staging_test.go`, and the status field's in
+    `prstatus_qa_test.go` and `status_comment_factory_qa_test.go`.
+  - No migration, no new dependency. New configuration key: `[factory] qa_reports_dir`. New exports:
+    `config.Factory.QAReportsDir`, `config.Factory.QAReportsPath`, `factory.CheckSignIn`, `factory.QACauseRole`,
+    `prstatus.StagingQA`, `prstatus.QAState` and its states, `factory.RetryPayload.Repo` and `.Number`,
+    `waits.ClassStagingQA`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

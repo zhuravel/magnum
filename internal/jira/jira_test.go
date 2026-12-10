@@ -360,3 +360,29 @@ func TestMyselfChecksTheCredentials(t *testing.T) {
 		t.Errorf("401: err = %v", err)
 	}
 }
+
+// A team keeps its QA steps in a "QA Notes" custom field (Talkable's
+// customfield_11573), not in a comment: the ticket keeps it as a
+// requirement field, any case, and still never a comment, so the factory's
+// staging walker and a review round's ticket.md both read the QA steps.
+func TestTheTicketKeepsTheQANotesFieldButNoComment(t *testing.T) {
+	body := strings.Replace(issueJSON, `"customfield_10040": "  ",`,
+		`"customfield_10040": "  ", "customfield_11573": "Sign in as a Write user and open the dashboard.",`, 1)
+	body = strings.Replace(body, `"customfield_10040": "Requirements"`, `"customfield_10040": "Requirements", "customfield_11573": "QA notes"`, 1)
+	c, _ := answering(t, "200", body)
+	tk, err := c.Ticket(t.Context(), "PS-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(tk.Fields, func(f Field) bool { return f.Name == "QA notes" })
+	if i < 0 || tk.Fields[i].Value != "Sign in as a Write user and open the dashboard." {
+		t.Fatalf("fields = %+v, want the QA notes kept", tk.Fields)
+	}
+	md := string(tk.Markdown())
+	if !strings.Contains(md, "\n## QA notes\n\nSign in as a Write user and open the dashboard.\n") {
+		t.Errorf("ticket.md lacks the QA notes:\n%s", md)
+	}
+	if strings.Contains(md, "Ship it") {
+		t.Errorf("ticket.md carries a comment:\n%s", md)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -328,7 +329,7 @@ func TestStagingQANeverWalksAnOutdatedHead(t *testing.T) {
 	if len(r.copies.startedBrowsers) != 0 || len(r.rt.askCalls()) != 0 {
 		t.Fatalf("an outdated head was walked")
 	}
-	lines := stagingQALines(r.cfg, r.task, r.record())
+	lines := stagingQALines(r.cfg, r.task.Repo, r.record())
 	if len(lines) == 0 || !strings.Contains(lines[0], "E deploys it") {
 		t.Fatalf("the card's lines %q, want void's naming E", lines)
 	}
@@ -413,7 +414,7 @@ func TestTheStagingWalkersPaneCarriesItsBrowserAndTheShims(t *testing.T) {
 		t.Fatalf("asks %+v", asks)
 	}
 	env, shims := asks[0].env, r.e.stagingShims()
-	session := stagingBrowserSession(r.task.ID, "void", run.N)
+	session := stagingBrowserSession(strconv.FormatInt(r.task.ID, 10), "void", run.N)
 	if env[qaEnvCDP] != "http://127.0.0.1:9333" || env[qaEnvSession] != session || env["BROWSER"] != "true" {
 		t.Fatalf("the walker's env %v, want its browser attached (session %s)", env, session)
 	}
@@ -768,7 +769,7 @@ func TestHarnessOnlyBlocksWalkOnceMore(t *testing.T) {
 // counts nothing.
 func TestAppBugsGoToAQAOnlyFixCycle(t *testing.T) {
 	r := newStagingQARig(t)
-	r.handErr = errors.New("fx-fixer runs on Codex, and example/shop#4530 is flagged: Codex never works on it again")
+	r.handErr = refusedFix(fixRefusedKindOff, errors.New("fx-fixer runs on Codex, and example/shop#4530 is flagged: Codex never works on it again"))
 	run := r.toWalk("void")
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
@@ -805,7 +806,7 @@ func TestAppBugsGoToAQAOnlyFixCycle(t *testing.T) {
 // stale, and bastion waits for void again).
 func TestAcceptBindsToTheHead(t *testing.T) {
 	r := newStagingQARig(t)
-	r.handErr = errors.New("the fix lane is off")
+	r.handErr = refusedFix(fixRefusedLaneOff, errors.New("the fix lane is off"))
 	run := r.toWalk("void")
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
@@ -821,7 +822,7 @@ func TestAcceptBindsToTheHead(t *testing.T) {
 		t.Fatalf("bastion after void's accept: %s %q, want it walking", got.State, got.Why)
 	}
 	r = newStagingQARig(t)
-	r.handErr = errors.New("the fix lane is off")
+	r.handErr = refusedFix(fixRefusedLaneOff, errors.New("the fix lane is off"))
 	run = r.toWalk("void")
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
@@ -985,7 +986,7 @@ func TestTheScreenShowsEachEnvsQAInOneLine(t *testing.T) {
 	if got := cellStates(row.Stagings); !slices.Equal(got, []string{"void=qa", "bart=latest", "bastion=qa-wait"}) {
 		t.Fatalf("cells while void walks: %v", got)
 	}
-	r.handErr = errors.New("the fix lane is off")
+	r.handErr = refusedFix(fixRefusedLaneOff, errors.New("the fix lane is off"))
 	r.verdictOf(run, []QARow{failRow}, "", voidPage)
 	r.step()
 	r.step()
@@ -994,7 +995,7 @@ func TestTheScreenShowsEachEnvsQAInOneLine(t *testing.T) {
 		row.Stagings[i].Count != "1" {
 		t.Fatalf("void's cell after its bugs: %+v", row.Stagings)
 	}
-	lines := stagingQALines(r.cfg, r.task, r.record())
+	lines := stagingQALines(r.cfg, r.task.Repo, r.record())
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "void · 1 bug; the QA fix is not handed") || !strings.HasPrefix(lines[1], "bastion · waits for QA on void") {
 		t.Fatalf("the card's lines %q", lines)
 	}

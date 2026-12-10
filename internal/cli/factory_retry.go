@@ -3,19 +3,24 @@ package cli
 // `magnum factory retry`: your retry of a factory task that waits on you,
 // through the factory daemon's requests table as the screen sends it. The
 // task goes on at its stage, whose own checks run again; the daemon refuses
-// a task that does not wait on you.
+// a task that does not wait on you. With --staging, your word on a staging
+// env's QA of a published task's PR, or of your own PR that no task carries
+// (named by owner/name#N or its URL in place of a task).
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/github"
 )
 
-const factoryRetryUsage = "retry <task> [--accept-qa | --accept-declined] [--staging <env> [--accept-qa | --skip]] [--surface cli|liaison]"
+const factoryRetryUsage = "retry <task | owner/name#N> [--accept-qa | --accept-declined] [--staging <env> [--accept-qa | --skip]] " +
+	"[--surface cli|liaison]"
 
 func newFactoryRetryCmd(c *Context) *cobra.Command {
 	var acceptQA, acceptDeclined, skip bool
@@ -67,6 +72,9 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 			"the staging QA of a published task's PR on that env instead (an env with qa, url and sign_in set): it walks the env "+
 			"again once the PR's head is settled and live there, with --accept-qa accepts the bugs its newest walk found at its "+
 			"head (a new head blocks them again), and with --skip ends the env skipped, which lets an env after it go on. "+
+			"In place of a task, owner/name#N (or the PR's URL) names your own PR that no task carries, whose staging QA the "+
+			"factory walks too: it takes --staging alone, as above, and the daemon refuses an env QA never walked there, and a "+
+			"PR a live task carries (the task's key takes the word). "+
 			"--surface liaison says the factory's "+
 			"liaison runs the retry for you, on your word in its chat (the default, cli, is you by hand); the factory "+
 			"records it so, as for answer and decide.",
@@ -75,7 +83,7 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 		})
 	cmd.Flags().BoolVar(&acceptQA, "accept-qa", false, "accept what QA left you at the task's head: the writer's declines, its fixes or declines QA did not walk again, or the states QA could not reach")
 	cmd.Flags().BoolVar(&acceptDeclined, "accept-declined", false, "accept every finding the writer declined in the loop the local review's stop at the round limit or by your end ended, at its head")
-	cmd.Flags().StringVar(&stagingEnv, "staging", "", "a staging env of the task's published PR: walk its staging QA again (with --accept-qa: accept its bugs at the head; with --skip: skip it)")
+	cmd.Flags().StringVar(&stagingEnv, "staging", "", "a staging env of the task's published PR, or of your own PR: walk its staging QA again (with --accept-qa: accept its bugs at the head; with --skip: skip it)")
 	cmd.Flags().BoolVar(&skip, "skip", false, "with --staging: end the env's staging QA skipped")
 	cmd.Flags().StringVar(&where.surface, "surface", cliSurface, "where you give this word: "+cliSurface+" (by hand) or "+runtime.SurfaceLiaison+
 		" (the factory's liaison, which runs it for you)")
@@ -84,9 +92,14 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 
 func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, stagingEnv string, where whereFlags, pos []string) int {
 	if len(pos) != 1 {
-		return inspUsage(c, "factory retry", "which task? its id or its Jira key", factoryRetryUsage)
+		return inspUsage(c, "factory retry", "which task? its id or its Jira key (or your own PR, owner/name#N, with --staging)", factoryRetryUsage)
 	}
+	pr, isPR, err := retryPR(pos[0])
 	switch {
+	case err != nil:
+		return inspUsage(c, "factory retry", err.Error(), factoryRetryUsage)
+	case isPR && stagingEnv == "":
+		return inspUsage(c, "factory retry", "a PR takes --staging <env>: your word on its staging QA (a task's retry names the task)", factoryRetryUsage)
 	case skip && stagingEnv == "":
 		return inspUsage(c, "factory retry", "--skip skips a staging env's QA: name it with --staging", factoryRetryUsage)
 	case skip && acceptQA:
@@ -114,6 +127,10 @@ func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, staging
 	defer reg.Close()
 	ctx, stop := daemonSys.signals()
 	defer stop()
+	if isPR { // your own PR that no task carries: the daemon reads its QA record
+		p := factory.RetryPayload{Surface: surface, AcceptQA: acceptQA, Staging: stagingEnv, Skip: skip, Repo: pr.Repo, Number: pr.Number}
+		return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, p, "it takes your word on the env's staging QA")
+	}
 	t, err := factoryTaskOf(ctx, reg, pos[0])
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "magnum factory retry: %v\n", err)
@@ -128,4 +145,18 @@ func runFactoryRetryCmd(c *Context, acceptQA, acceptDeclined, skip bool, staging
 		p.Head = t.HeadSHA // the head the task has as you run the command: the daemon refuses the accept at a stop or a QA run at another
 	}
 	return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, p, then)
+}
+
+// retryPR reads arg as your own PR (owner/name#N, or its URL on GitHub);
+// isPR is false for a task's id or key, which names no PR. A PR reference
+// that does not parse (no owner, a bad number) is an error.
+func retryPR(arg string) (pr factory.PRRef, isPR bool, err error) {
+	if !strings.Contains(arg, "#") && !strings.Contains(arg, "/pull/") {
+		return factory.PRRef{}, false, nil
+	}
+	owner, name, n, err := github.ParseRef(arg, "")
+	if err != nil {
+		return factory.PRRef{}, true, fmt.Errorf("%s names no PR as owner/name#N or its URL: %w", arg, err)
+	}
+	return factory.PRRef{Repo: owner + "/" + name, Number: n}, true, nil
 }

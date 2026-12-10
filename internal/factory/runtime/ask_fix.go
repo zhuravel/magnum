@@ -9,6 +9,7 @@ package runtime
 // never on a task's.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -168,4 +169,59 @@ func (r *Runtime) EndAskFix(ctx context.Context, w registry.PRWork, role string)
 	}
 	_, err = r.mgr.ParkSessions(ctx, pr, []int64{s.ID})
 	return err
+}
+
+// AskWalk is AskFix for the staging walker of your own PR that no task
+// carries (the factory's staging QA, staging_qa_own.go): the work's fix row
+// is made first when the work has none yet (a PR whose fix never claimed a
+// checkout), as the copies' claim makes it (owner factory-fix/fix, number
+// the work's id, URL the PR's page, head the PR's head), so the walker's
+// session hangs on the work's row as the retake's walker does, never on a
+// row of its own. A row that is there is kept as it is: its head is the
+// claim's, and the walk changes nothing of it.
+func (r *Runtime) AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string,
+	env map[string]string) (string, error) {
+	if _, err := fixRowIn(ctx, r.st, w.ID); errors.Is(err, store.ErrNotFound) {
+		repo, err := r.st.UpsertRepo(ctx, store.Repo{NodeID: FixRowOwner, Owner: FixRowOwner, Name: FixRowName,
+			WatchOwner: FixRowOwner, Mode: store.RepoModePerPR})
+		if err != nil {
+			return "", fmt.Errorf("ask %s of %s: the fix row: %w", role.Name, fixWorkName(w), err)
+		}
+		title := fixWorkName(w)
+		if _, err := r.st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: FixNode(w.ID), Number: int(w.ID),
+			URL: "https://github.com/" + w.Repo + "/pull/" + strconv.Itoa(w.Number), HeadSHA: head, Title: &title,
+			GHState: store.GHOpen, InitialState: store.PRClaiming, Identity: ownerIdentity}); err != nil {
+			return "", fmt.Errorf("ask %s of %s: the fix row: %w", role.Name, fixWorkName(w), err)
+		}
+	} else if err != nil {
+		return "", fmt.Errorf("ask %s of %s: %w", role.Name, fixWorkName(w), err)
+	}
+	return r.AskFix(ctx, w, role, prompt, dir, env)
+}
+
+// AskFixAgain sends text to the live session of role on PR work w's fix row
+// (one AskFix started), as AskAgain does on a task's liaison row: the
+// staging walker's one nudge after a verdict the factory refused. No row,
+// or no live session of role, is an error, and nothing is sent.
+func (r *Runtime) AskFixAgain(ctx context.Context, w registry.PRWork, role config.Role, text string) error {
+	r.talkMu.Lock()
+	defer r.talkMu.Unlock()
+	fl := r.fixAskLock(w.ID)
+	fl.Lock()
+	defer fl.Unlock()
+	if err := r.askFixMay(ctx, w, role); err != nil {
+		return err
+	}
+	pr, err := fixRowIn(ctx, r.st, w.ID)
+	if err != nil {
+		return fmt.Errorf("ask %s of %s again: %w", role.Name, fixWorkName(w), err)
+	}
+	if _, live, err := r.liveLiaison(ctx, pr, role.Name); err != nil || !live {
+		return cmp.Or(err, fmt.Errorf("ask %s of %s again: it has no live session", role.Name, fixWorkName(w)))
+	}
+	if id, err := r.mgr.Prompt(ctx, pr, agents.Role(role.Name), store.RunNudge, text); err != nil {
+		r.refusedSend(ctx, id, err) // refused.go
+		return fmt.Errorf("ask %s of %s again: %w", role.Name, fixWorkName(w), err)
+	}
+	return nil
 }

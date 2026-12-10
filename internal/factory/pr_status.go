@@ -15,7 +15,9 @@ package factory
 // try. An ended task's last write waits for its issue's last read, up to
 // lastReadBound after its end (lastReadPending). The stagings are the PR's staging
 // status this tick (stagingPass: each env of its repository, in the
-// config's order, the first also as the staging row); a repository without
+// config's order, the first also as the staging row), each env whose QA is
+// on with its QA at the PR's head from the task's staging QA record
+// (withStagingQAStatus: a state and counts); a repository without
 // staging envs has none, and its staging row stays none.
 // prstatus.Write writes only what changed, so an unchanged PR costs no
 // write and no edit of the comment. A task that ended (done, stopped,
@@ -204,7 +206,8 @@ func (e *Engine) prStatus(ctx context.Context, j statusTask, st PRState, fix Fix
 	switch {
 	case len(stg.envs) > 0:
 		s.Stagings = prStagings(stg, old.Stagings, now)
-		s.Staging = s.Stagings[0] // the readers from before stagings render the first
+		withStagingQAStatus(s.Stagings, stg, e.cfg, j.t.Repo, dir, st.Head) // staging_qa_own_view.go
+		s.Staging = s.Stagings[0]                                           // the readers from before stagings render the first
 	case ok && (j.t.State != registry.TaskPublished || len(e.cfg.Stagings(j.t.Repo)) > 0):
 		// An ended task's last write, or a tick that read no staging status
 		// of a repository with envs (its PR's link not read), keeps where
