@@ -2,6 +2,7 @@ package fixwork
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,24 @@ func TestLoopEntriesNameEachEntryOnceTheNewestCyclesWinning(t *testing.T) {
 	}
 	if got := LoopEntries(nil, nil, "/r/fx-fixer.md", nil); len(got) != 0 {
 		t.Errorf("a loop that left nothing: %+v", got)
+	}
+}
+
+// A loop's end names the report of the newest cycle that left one of the
+// entries it names, not the last cycle's when that one left none: on
+// 2026-12-10 a loop's end named the second cycle's report, which has no F1,
+// for the first cycle's local finding, and `magnum status` sent you to it.
+// A newer cycle's entry names its own report. Mutant: the last report.
+func TestALoopsEndNamesTheReportThatHoldsItsEntries(t *testing.T) {
+	const prURL, ref = "https://github.com/example/shop/pull/7", "example/shop#7"
+	carried := []FixCarry{{Report: "/r/cycle-1/fx-fixer.md", NeedsYou: []string{itemLocal}}}
+	got := LoopNeedsText(carried, nil, nil, "/r/cycle-2/fx-fixer.md", prURL, ref, true)
+	if want := "1 finding needs your call (local finding F1 P2 deploy/app/values-production.yaml:63): /r/cycle-1/fx-fixer.md"; got != want {
+		t.Errorf("the end of a loop whose last cycle left nothing:\n%s\nwant\n%s", got, want)
+	}
+	if got := LoopNeedsText(carried, []string{itemDesc}, nil, "/r/cycle-2/fx-fixer.md", prURL, ref, true); !strings.HasSuffix(got,
+		": /r/cycle-2/fx-fixer.md") {
+		t.Errorf("the end of a loop whose last cycle left an entry: %s, want the last report", got)
 	}
 }
 
