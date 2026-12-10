@@ -117,8 +117,9 @@ type fakeResolver struct {
 	started   []ResolveRequest
 	results   map[string]ResolveResult // by job
 	cancelled []string
-	// resultErr, when set, fails every Result.
-	resultErr error
+	// resultErr, when set, fails every Result; startErr every Start (each
+	// still counts as a request).
+	resultErr, startErr error
 }
 
 func newFakeResolver() *fakeResolver { return &fakeResolver{results: map[string]ResolveResult{}} }
@@ -127,6 +128,9 @@ func (f *fakeResolver) Start(_ context.Context, r ResolveRequest) (string, error
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, r)
+	if f.startErr != nil {
+		return "", f.startErr
+	}
 	job := fmt.Sprintf("job-%d", len(f.started))
 	f.results[job] = ResolveResult{State: ResolveRunning}
 	return job, nil
@@ -197,7 +201,11 @@ type deployWorld struct {
 	// the engine puts into the registry, the log and the toasts), its step,
 	// phase and words.
 	delivered []string
-	n         int // coworker commits
+	// keys are the events' keys in the registry, as events orders them: the
+	// effect, its Seq, the step and the phase (the engine keeps one event
+	// per key, stagingEvent).
+	keys []string
+	n    int // coworker commits
 }
 
 const botName, botEmail = "magnum-bot", "bot@example.com"
@@ -259,6 +267,7 @@ func newDeployWorld(t *testing.T) *deployWorld {
 				t.Errorf("an event of %s without by: %s %s %s", e.ID, step, phase, text)
 			}
 			w.events = append(w.events, step+" "+phase+" "+text)
+			w.keys = append(w.keys, fmt.Sprintf("%s/%d %s %s", e.ID, e.Seq, step, phase))
 			w.delivered = append(w.delivered, fmt.Sprintf("%+v %s %s %s", e, step, phase, text))
 		},
 	}

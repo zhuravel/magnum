@@ -44,8 +44,9 @@ func ForeignKeyDropRefused(text string) bool {
 // is dropped and created again through the pool's drop guard (DropGuard), as
 // the step recreate_dbs of subject slot:<name>:recreate_dbs with its begin,
 // ok or fail event; the caller then runs the reset once more. A dry run, a
-// pool without databases or a guard, or a MySQL that cannot recreate
-// (DBRecreator) drops nothing and says why.
+// pool without databases or a guard, a listed database the guard refuses,
+// or a MySQL that cannot recreate (DBRecreator) drops nothing and says why
+// (RecreateRefusal).
 func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error {
 	return m.recreateDatabases(ctx, slot, pool, func(names string) string {
 		return Refused3730 + ": recreating " + names + ", then the reset once more"
@@ -64,22 +65,40 @@ func (m *Manager) EmptyDatabases(ctx context.Context, slot store.Slot, pool conf
 	return m.recreateDatabases(ctx, slot, pool, func(names string) string { return why + ": recreating " + names })
 }
 
+// RecreateRefusal is a recreation of slot Slot's databases refused before
+// anything was dropped, for a reason another try meets the same way (Why):
+// a dry run, a slot with no list of databases, a pool without a drop guard
+// or with a listed database its guard refuses, a MySQL that cannot
+// recreate. MySQL's own failure during a recreation is none.
+type RecreateRefusal struct{ Slot, Why string }
+
+func (r RecreateRefusal) Error() string {
+	return "slots: recreate the databases of " + r.Slot + ": " + r.Why
+}
+
 // recreateDatabases is RecreateDatabases and EmptyDatabases: its
-// slot.databases_recreate event says says(the databases' names).
+// slot.databases_recreate event says says(the databases' names). Each name
+// passes the pool's drop guard before any is dropped.
 func (m *Manager) recreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool, says func(names string) string) error {
 	names := pool.DBNames(SlotDBSlug(slot))
 	rc, ok := m.d.MySQL.(DBRecreator)
 	guard := DropGuard(pool)
+	refuse := func(why string) error { return RecreateRefusal{Slot: slot.Name, Why: why} }
 	switch {
 	case m.d.DryRun:
 		m.dryRun("recreate the databases of %s", slot.Name)
-		return fmt.Errorf("slots: recreate the databases of %s: a dry run recreates nothing", slot.Name)
+		return refuse("a dry run recreates nothing")
 	case slot.Kind != store.SlotKindPool || len(names) == 0:
-		return fmt.Errorf("slots: recreate the databases of %s: the slot has no list of databases", slot.Name)
+		return refuse("the slot has no list of databases")
 	case guard.AllowRegexp == nil:
-		return fmt.Errorf("slots: recreate the databases of %s: the pool's databases have no drop guard", slot.Name)
+		return refuse("the pool's databases have no drop guard")
 	case !ok:
-		return fmt.Errorf("slots: recreate the databases of %s: no MySQL that can", slot.Name)
+		return refuse("no MySQL that can")
+	}
+	for _, n := range names { // all of them before any drop: none goes when one may not
+		if err := guard.Check(n); err != nil {
+			return refuse(fmt.Sprintf("the pool's drop guard refuses %s (%v)", n, err))
+		}
 	}
 	subject := "slot:" + slot.Name + ":recreate_dbs"
 	if err := steps.ResetSubject(ctx, m.d.Store, subject); err != nil {

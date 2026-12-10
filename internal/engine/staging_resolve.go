@@ -159,12 +159,17 @@ type resolveJob struct {
 	NoLoad     string `json:"no_load,omitempty"`
 	// EmptyDBs: the load is the pool's reset_db and the pool lists the
 	// slot's databases (resolveEmpties), so the job emptied them, or tried
-	// to, before its agent started (emptyDatabases). Again: its agent gave
-	// up on MySQL's 3730 all the same, on the effect's first try, and the
-	// job asks the deploy for its next one (staging.ResolveResult.Again),
-	// which empties them again first.
-	EmptyDBs bool `json:"empty_dbs,omitempty"`
-	Again    bool `json:"again,omitempty"`
+	// to, before its agent started (emptyDatabases); EmptyFailed is why the
+	// emptying failed, and EmptyRefused why it was refused before anything
+	// was dropped (slots.RecreateRefusal: the slot's configuration or a dry
+	// run), which the next try meets the same way. Again: its agent gave up
+	// on MySQL's 3730 all the same, on the effect's first try, with no such
+	// refusal, and the job asks the deploy for its next one
+	// (staging.ResolveResult.Again), which empties them again first.
+	EmptyDBs     bool   `json:"empty_dbs,omitempty"`
+	EmptyFailed  string `json:"empty_failed,omitempty"`
+	EmptyRefused string `json:"empty_refused,omitempty"`
+	Again        bool   `json:"again,omitempty"`
 	// Cancel: the deploy cancelled it while it ran; the worker ends it.
 	Cancel bool `json:"cancel,omitempty"`
 	// Started is the Start, Began when it took its slot (resolveRunFor

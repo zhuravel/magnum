@@ -2,12 +2,15 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -89,7 +92,7 @@ func TestAResolveThatOffersResetDBEmptiesTheSlotsOwnDatabasesBeforeItsAgentStart
 // repository's prepare commands (which may expect a schema there), a job
 // that offers no load, and a pool that lists no databases (nothing of its
 // own to name) empty nothing.
-func TestAResolveThatOffersNoResetDBEmptiesNoDatabase(t *testing.T) {
+func TestAResolveEmptiesNothingWithoutResetDBOrAList(t *testing.T) {
 	storetest.Parallel(t)
 	for _, tc := range []struct {
 		name string
@@ -218,13 +221,52 @@ func TestAGiveUpOnMySQLs3730AsksTheDeployForTheNextTry(t *testing.T) {
 			}
 		})
 	}
+	// An emptying that failed: one the slot's configuration or the run
+	// refuses (no drop guard, no list, a dry run, no MySQL that can) fails
+	// try 2's emptying the same way, so a 3730 give-up asks for nothing and
+	// its why says that the databases cannot be emptied and why; MySQL's
+	// own failure may pass on try 2, which the job still asks for.
+	for _, tc := range []struct {
+		name    string
+		err     error
+		refused string // the refusal's why the job records ("": none)
+		note    string
+	}{
+		{"an emptying the configuration refuses asks for nothing",
+			fmt.Errorf("empty: %w", slots.RecreateRefusal{Slot: "review1", Why: "the pool's databases have no drop guard"}),
+			"the pool's databases have no drop guard",
+			" (MySQL error 3730; no try 2: the slot's databases cannot be emptied: the pool's databases have no drop guard)"},
+		{"an emptying MySQL failed still asks", errors.New("Error 2013 (HY000): Lost connection to MySQL server during query"), "",
+			" (MySQL error 3730: try 2 empties the slot's databases before its agent starts)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newResolveFixture(t, resetLoad)
+			f.reviewed()
+			f.h.sl.mu.Lock()
+			f.h.sl.emptyErr = tc.err
+			f.h.sl.mu.Unlock()
+			f.agent.onPrompt = gaveUp(f, gaveUpOn3730)
+			id := f.start(1)
+			res := f.await(id)
+			again := tc.refused == ""
+			if res.State != staging.ResolveFailed || res.Again != again ||
+				!strings.HasPrefix(res.Why, "the agent gave up: The first schema-load command") ||
+				!strings.HasSuffix(res.Why, tc.note) || utf8.RuneCountInString(res.Why) > 300 {
+				t.Fatalf("Result = %+v, want failed, asking for try 2: %v, the agent's why ending %q, at most 300 runes", res, again, tc.note)
+			}
+			if j := f.job(id); j.EmptyFailed == "" || j.EmptyRefused != tc.refused {
+				t.Errorf("the job records the failed emptying %q, refused %q; want why, refused %q", j.EmptyFailed, j.EmptyRefused, tc.refused)
+			}
+		})
+	}
 }
 
 // The agent says MySQL's 3730 in its own words, rarely as MySQL prints it:
-// the error's number with the drop it refused or the foreign key, as the
-// live give-ups of 2026-12-09 and 12-10 put it, or MySQL's message. A why
-// with the number alone, or with a foreign key that fails otherwise, is no
-// 3730.
+// the error's number with the drop it refused (of a table, or of a name
+// alone), the foreign key ("FK", "referenced") or MySQL's name of the
+// error, as the live give-ups of 2026-12-09 and 12-10 put it, or MySQL's
+// message. A why with the number alone, with a drop of a column or an index,
+// or with a foreign key that fails otherwise, is no 3730.
 func TestTheResolverReadsMySQLs3730InItsAgentsWords(t *testing.T) {
 	t.Parallel()
 	for why, want := range map[string]bool{
@@ -233,6 +275,14 @@ func TestTheResolverReadsMySQLs3730InItsAgentsWords(t *testing.T) {
 		"The first schema-load command failed with exit status 1: Trilogy::ProtocolError 3730, cannot drop table 'batches' ref…":                       true,
 		"reset_db failed: Cannot drop table 'accounts' referenced by a foreign key constraint 'fk_x' on table 'y'":                                     true,
 		"the load failed with error 3730 on a foreign key":                                                                                             true,
+		"the load failed with 3730 while dropping table x":                                                                                             true,
+		"the load failed: ER_FK_CANNOT_DROP_PARENT (3730)":                                                                                             true,
+		"the load failed with a foreign-key error 3730":                                                                                                true,
+		"MySQL 3730: cannot drop `accounts`":                                                                                                           true,
+		"error 3730: cannot DROP 'accounts'":                                                                                                           true,
+		"3730 (can't drop accounts: referenced by FK)":                                                                                                 true,
+		"issue 3730: drop the column":                                                                                                                  false,
+		"issue 3730: dropped the index":                                                                                                                false,
 		"spec/a_spec.rb fails: 3730 examples, 2 failures":                                                                                              false,
 		"Cannot add or update a child row: a foreign key constraint fails (errno 1452)":                                                                false,
 		"the load failed: cannot drop table x (fk_rails_3730)":                                                                                         false,

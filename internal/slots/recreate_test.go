@@ -142,34 +142,70 @@ func TestResetRecovering3730RecreatesOnlyAfterALive3730(t *testing.T) {
 
 // A recreation drops only the databases the slot's pool lists for its slug,
 // and only through the pool's guard; without a list, a guard or a MySQL
-// that can recreate, it drops nothing and says why. So does an emptying
-// before a load magnum does not run itself (EmptyDatabases).
+// that can recreate, in a dry run, or with a listed database its guard
+// refuses, it drops nothing, not even the databases the guard allows, and
+// says why, as a RecreateRefusal: a refusal another try meets the same
+// way. So does an emptying before a load magnum does not run itself
+// (EmptyDatabases).
 func TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList(t *testing.T) {
 	h := newHarness(t)
 	h.provisioned(1)
 	sl := h.slot(h.pool.Slot(1))
-	for name, pool := range map[string]config.Pool{
-		"no databases": func() config.Pool { p := h.pool; p.Databases = nil; return p }(),
-		"no guard":     func() config.Pool { p := h.pool; p.SlotName = "review"; return p }(),
+	// refused checks that both calls refuse, their Why saying says.
+	refused := func(name string, m *Manager, pool config.Pool, says string) {
+		t.Helper()
+		var r RecreateRefusal
+		if err := m.RecreateDatabases(h.ctx, sl, pool); !errors.As(err, &r) || r.Slot != sl.Name || !strings.Contains(r.Why, says) {
+			t.Errorf("%s: RecreateDatabases = %v, want a refusal that says %q", name, err, says)
+		}
+		if err := m.EmptyDatabases(h.ctx, sl, pool, "an agent loads them next"); !errors.As(err, &r) || r.Slot != sl.Name || !strings.Contains(r.Why, says) {
+			t.Errorf("%s: EmptyDatabases = %v, want a refusal that says %q", name, err, says)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		pool config.Pool
+		says string
+	}{
+		{"no databases", func() config.Pool { p := h.pool; p.Databases = nil; return p }(), "no list of databases"},
+		{"no guard", func() config.Pool { p := h.pool; p.SlotName = "review"; return p }(), "no drop guard"},
+		{"a database its guard refuses", func() config.Pool {
+			p := h.pool
+			p.Databases = append(slices.Clone(p.Databases), "talkable_shared")
+			return p
+		}(), "the pool's drop guard refuses talkable_shared"},
 	} {
-		if err := h.m.RecreateDatabases(h.ctx, sl, pool); err == nil {
-			t.Errorf("%s: recreated", name)
-		}
-		if err := h.m.EmptyDatabases(h.ctx, sl, pool, "an agent loads them next"); err == nil {
-			t.Errorf("%s: emptied", name)
-		}
+		refused(tc.name, h.m, tc.pool, tc.says)
 	}
 	m := h.newManager(Deps{})
 	m.d.MySQL = dropOnlyMySQL{h.my}
-	if err := m.RecreateDatabases(h.ctx, sl, h.pool); err == nil {
-		t.Error("recreated through a MySQL that cannot")
-	}
-	if err := m.EmptyDatabases(h.ctx, sl, h.pool, "an agent loads them next"); err == nil {
-		t.Error("emptied through a MySQL that cannot")
-	}
+	refused("a MySQL that cannot", m, h.pool, "no MySQL that can")
+	refused("a dry run", h.newManager(Deps{DryRun: true}), h.pool, "a dry run")
 	if got := h.my.recreates(); len(got) != 0 {
 		t.Fatalf("recreated %v, want nothing", got)
 	}
+}
+
+// MySQL's own failure to recreate a database (a lost connection) is no
+// refusal: another try may pass.
+func TestARecreationMySQLFailsIsNoRefusal(t *testing.T) {
+	h := newHarness(t)
+	sl := h.provisioned(1)
+	m := h.newManager(Deps{})
+	m.d.MySQL = failingRecreateMySQL{dropOnlyMySQL{h.my}}
+	err := m.EmptyDatabases(h.ctx, sl, h.pool, "an agent loads them next")
+	var r RecreateRefusal
+	if err == nil || errors.As(err, &r) || !strings.Contains(err.Error(), "Lost connection") {
+		t.Fatalf("EmptyDatabases = %v, want MySQL's failure, no refusal", err)
+	}
+}
+
+// failingRecreateMySQL is a MySQL whose Recreate fails as a lost
+// connection does.
+type failingRecreateMySQL struct{ dropOnlyMySQL }
+
+func (failingRecreateMySQL) Recreate(context.Context, string, mysqlx.Guard) error {
+	return errors.New("Error 2013 (HY000): Lost connection to MySQL server during query")
 }
 
 // The staging resolver's agent runs the pool's reset_db itself, so magnum
