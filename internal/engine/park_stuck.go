@@ -18,8 +18,8 @@ package engine
 // flight, no person in its panes within human_cooldown, no pinned or held
 // slot. Such a dialog follows magnum's own key, no run waits for its answer,
 // and the toast asked for an hour. A dialog with no such command before it
-// (a permission prompt of a turn, the agent's own question) stays the
-// operator's.
+// (a permission prompt of a turn, the agent's own question), or after a
+// person typed in the PR's panes since the command, stays the operator's.
 
 import (
 	"context"
@@ -42,11 +42,12 @@ type stuckSession struct {
 	command store.Delivery
 }
 
-// stuckAfterCommand reports whether session s's agent has waited on a dialog
+// stuckAfterCommand reports whether session s of pr has waited on a dialog
 // for stuckBlockAfter at now since a command of magnum's own that nothing
-// proved: its status blocked since then, and its open delivery record a
-// command written before the block began.
-func (e *Engine) stuckAfterCommand(ctx context.Context, s store.Session, now time.Time) (stuckSession, bool) {
+// proved: its status blocked since then, its open delivery record a command
+// written before the block began, and no person active in the PR's panes
+// since that command (their own turn may have raised the dialog).
+func (e *Engine) stuckAfterCommand(ctx context.Context, pr store.PR, s store.Session, now time.Time) (stuckSession, bool) {
 	if herdr.Status(deref(s.AgentStatus)) != herdr.StatusBlocked || s.AgentStatusAt == nil || now.Sub(*s.AgentStatusAt) < stuckBlockAfter {
 		return stuckSession{}, false
 	}
@@ -58,6 +59,8 @@ func (e *Engine) stuckAfterCommand(ctx context.Context, s store.Session, now tim
 		e.warnUnlessStopped(ctx, err, "idle park: the delivery records", "session", s.ID)
 		return stuckSession{}, false
 	case d.What != store.DeliverCommand || d.CreatedAt.After(*s.AgentStatusAt):
+		return stuckSession{}, false
+	case pr.HumanActiveAt != nil && pr.HumanActiveAt.After(d.CreatedAt):
 		return stuckSession{}, false
 	}
 	return stuckSession{s: s, command: d}, true

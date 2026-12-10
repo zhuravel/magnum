@@ -8753,11 +8753,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   park (no round, fix or whiteboard job, no person within human_cooldown, no pinned or held slot), with one
   `pr.park_stuck` warning. The PR's other agents park at a later tick as usual; a failed quit backs off as a
   failed park does. parkIdle no longer skips a PR by the tick's `busyPR`: that is the same read of the live
-  sessions that planPark refuses an agent at work or blocked on, so only the exception passes.
+  sessions that planPark refuses an agent at work or blocked on, so only the exception passes. A person who
+  typed in the PR's panes after the command (`human_active_at` later than the record) refuses it too: their
+  own turn can raise the dialog, and a hard quit's ctrl+c would deny it (review of 2026-12-10).
   - Why it is safe: such a dialog follows magnum's own key, no run waits for its answer, and the toast asked
     the operator for an hour. A dialog with no such command before it (a turn's permission prompt with
-    `on_permission_prompt = "wait"`, the agent's own question, a command typed after the dialog came up) stays
-    the operator's, and the hard quit's own look still refuses the exit keys on a dialog it knows.
+    `on_permission_prompt = "wait"`, the agent's own question, a command typed after the dialog came up, a
+    person's input after the command) stays the operator's.
+  - Open: the hour counts from the first dialog of a chain the observe passes saw as one (agent_status_at moves
+    only on a status change), any command counts (not only the exit keys), and no key turns it off.
   - Rejected: settling the command's record after a bound (a text typed next could follow an `/exit` still in
     the composer, the very case the record guards); making Park take blocked agents in general.
   - Tests: TestIdleParkQuitsHardAnAgentBlockedAfterItsOwnCommand and

@@ -162,7 +162,7 @@ func (e *Engine) planPark(ctx context.Context, prID int64, sessions []store.Sess
 		case herdr.StatusWorking:
 			return plan, false
 		case herdr.StatusBlocked:
-			st, ok := e.stuckAfterCommand(ctx, s, now)
+			st, ok := e.stuckAfterCommand(ctx, pr, s, now)
 			if !ok {
 				return plan, false
 			}

@@ -1985,7 +1985,7 @@ nothing proved (the open delivery record of a command typed before the dialog ca
 typed while the agent's background work still ran) is quit hard, alone, as `magnum` quits a hung turn
 (ctrl+c, its exit keys, then its pane closed), with a `pr.park_stuck` warning that says why; the PR's other
 agents then park as usual. A dialog with no such command before it (a turn's permission prompt, the agent's
-own question) stays yours to answer.
+own question), or one after you typed in the PR's panes since the command, stays yours to answer.
 The fixer's session is parked with the others; the next fix job resumes its conversation. A park closes the
 panes it parked (see below), and a resume starts the conversation in a new pane; `o` and `magnum open` open
 what is live, so a role whose pane is gone focuses a live agent pane of the PR, the judge's first. A park that

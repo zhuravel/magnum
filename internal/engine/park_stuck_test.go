@@ -89,8 +89,10 @@ func TestIdleParkQuitsHardAnAgentBlockedAfterItsOwnCommand(t *testing.T) {
 }
 
 // A dialog that no command of magnum's preceded (an agent's own question,
-// a permission prompt, a command typed after the dialog came up) may be the
-// operator's to answer: the agent stays, and so does the PR's park.
+// a permission prompt, a command typed after the dialog came up), or one
+// that came after a person typed in the PR's panes since the command (their
+// own turn's question), may be the operator's to answer: the agent stays,
+// and so does the PR's park.
 func TestIdleParkLeavesAnAgentBlockedWithoutItsOwnCommand(t *testing.T) {
 	storetest.Parallel(t)
 	for name, set := range map[string]func(h *harness, prID int64){
@@ -102,6 +104,22 @@ func TestIdleParkLeavesAnAgentBlockedWithoutItsOwnCommand(t *testing.T) {
 				Backend: "herdr-core", Pane: "p-simplify", Digest: "exit-digest", Bytes: 5}, true); err != nil {
 				h.t.Fatal(err)
 			}
+		},
+		"a person typed after the command": func(h *harness, prID int64) {
+			s, err := h.st.LiveSessionByPRRole(h.ctx, prID, "claude-simplify")
+			if err != nil {
+				h.t.Fatal(err)
+			}
+			if _, err := h.st.OpenDelivery(h.ctx, store.Delivery{SessionID: s.ID, Generation: s.Generation, What: store.DeliverCommand,
+				Backend: "herdr-core", Pane: "p-simplify", Digest: "exit-digest", Bytes: 5}, true); err != nil {
+				h.t.Fatal(err)
+			}
+			h.advance(30 * time.Second)
+			if err := h.st.UpdatePR(h.ctx, prID, func(u *store.PRUpdate) { u.Set("human_active_at", h.clock.Now()) }); err != nil {
+				h.t.Fatal(err)
+			}
+			h.advance(30 * time.Second)
+			h.blockAfter(prID, false)
 		},
 		"an unproven prompt": func(h *harness, prID int64) {
 			s, err := h.st.LiveSessionByPRRole(h.ctx, prID, "claude-simplify")
