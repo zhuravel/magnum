@@ -707,6 +707,8 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 			"takes its place ([pipeline] judge_fallback, or the watch's): the fixer's commits are not pushed")
 		return
 	}
+	// codex_cap.go: at the Codex hard cap the round runs without Codex, before its waits
+	roles, withoutCodex := e.cappedRoles(ctx, watch, round, off.kinds(), false, roles)
 	if e.runsCodex(roles) && off.held(config.KindCodex) { // the flag fails closed: a read that failed holds Codex's round
 		e.fixNote(ctx, w, "local wait: codex flag unread", "the fix's local round waits: "+heldWords(off))
 		return
@@ -777,6 +779,9 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 				"of the fixer's merge %s cannot be made (%s)", workKey(w), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Merge), textx.Clip(err.Error(), 200)))
 		}
 		c.RemergeDiff = diff
+	}
+	if withoutCodex != "" {
+		e.event(ctx, w.TaskID, eventFixLocalWithoutCodex, registry.PhaseInfo, workKey(w)+": "+withoutCodex)
 	}
 	e.launchFixRound(ctx, w, *p, round, c, release)
 }

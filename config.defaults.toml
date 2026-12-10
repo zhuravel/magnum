@@ -341,8 +341,10 @@ auto_deploy = true                # the review daemon deploys your own PRs to th
 # codex_hard_fallback = true      # at codex_hard a review round runs without Codex instead of waiting: the watch's
                                   # judge_fallback judges in a Codex judge's place and the Codex reviewers (codex-review
                                   # too) sit out; a round event (round.without_codex) and `magnum status` name each such
-                                  # round. A watch with no judge_fallback of another kind still waits. false = every
-                                  # round that needs Codex waits for the cap
+                                  # round. The factory's local review, a task's and a fix cycle's, runs so at the hard
+                                  # cap too (its events review.without_codex, fix.local_without_codex). A watch with no
+                                  # judge_fallback of another kind still waits. false = every round that needs Codex
+                                  # waits for the cap
 # codex_home = ""                 # "" = $CODEX_HOME, else ~/.codex
 
 # Triage: before a round starts its agents, a cheap model reads the round's diff and says which reviewers it

@@ -1582,13 +1582,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   naming the judge that took over and the roles that sat out; `magnum status` lists those rounds since the
   window's reset on the codex line (`hard_fallback` and `without_codex` in the JSON), the line and the codex
   pause's fix say that rounds run without Codex, and the hard cap's toast says the same. A PR flagged for Codex
-  already runs without it and writes no event. Not done: the soft cap's hold of full re-reviews (it saves the
-  budget for first reviews; a fallback there would spend Claude on rounds the cap means to defer), and the
-  factory's local review and the fix loop's local rounds, which still wait at `codex_soft`. Rejected: running
-  Codex's review on Claude as a second Claude reviewer (a second reader of the same model adds little and
-  doubles Claude's spend). Tests, failing first: TestAtTheHardCapARoundRunsWithoutCodex,
+  already runs without it and writes no event. The factory's local review, a task's and a fix cycle's, yields its
+  Codex to magnum's reviews from `codex_soft` on and so waited out the hard cap too, a fixer's commits held until
+  the reset; at the hard cap with the key on it now runs as magnum's rounds do (`cappedRoles` in codex_cap.go:
+  `localRoles` with Codex off, before its waits, on its own reading of the budget and your overrule), with an
+  info event (`review.without_codex` on the task, `fix.local_without_codex` naming the PR's work); a Codex judge
+  no judge of another kind replaces keeps the roles, and the round waits. Not done: the soft cap's hold of full
+  re-reviews and the factory's yield between the caps (they save the budget for first reviews and for magnum's
+  rounds; a fallback there would spend Claude on rounds the cap means to defer). Rejected: running Codex's review
+  on Claude as a second Claude reviewer (a second reader of the same model adds little and doubles Claude's
+  spend). Tests, failing first: TestAtTheHardCapARoundRunsWithoutCodex,
   TestAtTheHardCapWithTheFallbackOffARoundWaits, TestAtTheHardCapAWatchWithoutAJudgeFallbackWaits,
-  TestAForcedReviewAtTheHardCapSaysWhetherItWaits, TestStatusNamesTheRoundsThatRanWithoutCodex.
+  TestAForcedReviewAtTheHardCapSaysWhetherItWaits, TestStatusNamesTheRoundsThatRanWithoutCodex,
+  TestAtTheCodexHardCapALocalRoundRunsWithoutCodex, TestAtTheCodexHardCapWithTheFallbackOffALocalRoundWaits,
+  TestAtTheCodexHardCapALocalRoundWithoutAFallbackJudgeWaits,
+  TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex.
 
 ## Agents in panes
 

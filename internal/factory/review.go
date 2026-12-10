@@ -581,6 +581,7 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 	if err != nil {
 		return e.stageFailed(ctx, t, err)
 	}
+	roles, withoutCodex := e.cappedRoles(ctx, w, round, nil, second, roles) // codex_cap.go: at the hard cap, before the waits (a Codex-never task runs none)
 	roles, narrow := e.narrowRoles(t, cy, roles, second)
 	if roles, narrow, err = e.localRolesClear(ctx, &t, w, cy, round, second, roles, narrow); err != nil { // localgate.go
 		return err
@@ -684,6 +685,9 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 			release()
 			return err
 		}
+	}
+	if withoutCodex != "" {
+		e.event(ctx, t.ID, eventReviewWithoutCodex, registry.PhaseInfo, withoutCodex)
 	}
 	e.launchRound(ctx, t, *cy, lc, e.judgeOf(roles, so, second), scope, release)
 	return nil

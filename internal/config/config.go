@@ -290,10 +290,11 @@ type Usage struct {
 	// CodexHard: at or above this share every kind backed by Codex pauses
 	// until the budget drops below it again. 0 = off.
 	CodexHard float64 `toml:"codex_hard"`
-	// CodexHardFallback: while CodexHard pauses Codex, a review round runs
-	// without Codex instead of waiting: the watch's judge_fallback judges in
-	// a Codex judge's place, and the Codex reviewers (agent and shell roles)
-	// sit out. A Codex judge without a fallback still waits. Default true.
+	// CodexHardFallback: while CodexHard pauses Codex, a review round, and
+	// the factory's local review, runs without Codex instead of waiting: the
+	// watch's judge_fallback judges in a Codex judge's place, and the Codex
+	// reviewers (agent and shell roles) sit out. A Codex judge without a
+	// fallback still waits. Default true.
 	CodexHardFallback bool `toml:"codex_hard_fallback"`
 	// CodexHome is the CODEX_HOME whose sessions are read; "" = $CODEX_HOME,
 	// else ~/.codex.

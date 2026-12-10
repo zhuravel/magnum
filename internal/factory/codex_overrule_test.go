@@ -25,7 +25,7 @@ const overruleRemedy = "; `magnum resume --tool codex` overrules a stale reading
 func TestTheFactorysLocalReviewGoesOnAfterTheOperatorOverrulesCodexsReading(t *testing.T) {
 	t.Run("the local review", func(t *testing.T) {
 		r := newReviewRig(t, result())
-		r.cfg.Usage.CodexSoft = 95
+		r.cfg.Usage.CodexSoft, r.cfg.Usage.CodexHard = 95, 98 // between the caps: at the hard cap the round runs without Codex (codex_cap.go)
 		r.used, r.at = 96, t0.Add(-time.Hour)
 		task, _ := r.reviewTask("PR-12440")
 		r.run(4, nil)

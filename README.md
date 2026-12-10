@@ -1808,7 +1808,9 @@ cap (97% used, [usage] codex_hard 95%), so the round runs without it: claude-jud
 codex-review sits out"), and `magnum status` names them on its codex line since the reset ("2 rounds ran without
 Codex since the reset: talkable/talkable#5 11:00, …"; `hard_fallback` and `without_codex` in the JSON). A watch
 with no `judge_fallback` of another kind, and every round with `codex_hard_fallback = false`, waits for the cap
-instead. The factory reads the same budget (at
+instead. The factory's local review, a task's and a fix cycle's, which yields its Codex to magnum's reviews from
+`codex_soft` on, runs without Codex the same way at the hard cap (the task's `review.without_codex` event, the
+daemon's `fix.local_without_codex`), so a fixer's commits are not held until the reset. The factory reads the same budget (at
 each launch of a stage with a Codex role, and each pass of a local review that runs one): at `codex_soft` its
 local review waits, and its stages' Codex roles yield, each running as its Claude `codex_fallback` (see
 [Factory](#factory-writing-code-from-a-jira-key-or-a-prompt), Roles). `magnum status`
