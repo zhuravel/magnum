@@ -44284,18 +44284,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
       the row). So the walk does not start while the PR's retake walks, while another role's turn runs on the row,
       or while the operator is in a pane of it (`Runtime.FixAtWork`). An ask that still meets the row busy or the
       operator in a pane (`agents.ErrBusy`, `agents.ErrHumanActive`, or a hold of starts) ends the run interrupted
-      with the cut `held`, uncounted. The next walk at that head starts 5 minutes later. It never needs the
-      operator. A fixer left live at rest after its loop is parked as before (its save-before-discard applies). A
-      row of the walker's own was not chosen: the runtime maps rows to works by the fix row's node, and the
-      observe pass, the watchdog and the sweeps would each need a new row kind.
+      with the cut `held`, uncounted. The next walk at that head starts 5 minutes later. A fixer left live at rest
+      after its loop is parked as before (its save-before-discard applies). A row of the walker's own was not
+      chosen: the runtime maps rows to works by the fix row's node, and the observe pass, the watchdog and the
+      sweeps would each need a new row kind.
+    - A hold that lasts hours (the walker kind's pause on a usage limit, a logout or an overload, or Codex's budget
+      at `codex_soft` for a walker on Codex) is checked before a walk begins (`walkerHold`), as a fixer's start
+      checks it, for a task's walk too. The walk waits with the hold's words and starts no browser, runs no sign-in
+      and adds no run. The re-review of the first fix round found the gap: the runtime's start saw these holds only
+      after the browser and the sign-in, so a held cut every 5 minutes added a run and two events for hours. A held
+      ask is still uncounted, but at most 4 walks at one head may end held (`stagingHeldMax`, counted from the last
+      walk that ended uncut or the operator's retry). The fifth needs him, naming the last hold, and no walk starts
+      again by itself, so the record stops growing. A logout that no preflight found yet holds one ask, which
+      pauses the kind, and the check sees the pause from then on.
+    - Not built: a walker parked by a retake or a fixer that started while the walker was at rest still ends its
+      run as before (a failed nudge, or a verdict the cap never sees, is `unavailable` and needs the operator). A
+      walker at work makes them wait (`agents.ErrBusy`), so this window is the one tick between the walker's turn
+      end and the factory's read of its verdict. Telling such a park from one by the operator needs a record of
+      who ended a session, which magnum's agents store does not keep, and a liveness read of the walker on each
+      tick of the wait.
     - Events and alerts are task 0's. The alerts use the words that the fix lane's delivery reads as that PR's news.
     - While magnum's registry cannot list the operator's PRs, no walk starts or is cut. Each walk in flight goes on
       from its record and what the walk keeps (its PR, issue key, title, base and work), with the env's status as
-      the staging client last read it. Its verdict is judged, and its 50-minute cap ends it. The cap also ends a walk
-      whose valid verdict waits for an env status that cannot be read, for a task's walk too, so no browser stays up.
+      the staging client last read it. Its verdict is judged, and its 50-minute cap ends it.
+    - The cap also ends a walk whose valid verdict waits for an env status that cannot be read, for a task's walk
+      too, so no browser stays up. It keeps the verdict: the run ends with the cut `unjudged` (uncounted), its
+      browser stopped and its walker parked. The env waits, not on the operator, and no walk starts. Once the
+      env's deployments read, the next tick judges the kept verdict against the run's own head and tip
+      (`judgeKept`), as the walk's end would have. The operator's skip or retry leaves it unjudged. The first fix
+      round ended such a run `unavailable`, which threw the verdict away and put the PR in NEEDS YOU.
     - One rule says which PRs a task carries (`carriesPR`: a PR number and a task neither done nor stopped, a failed
-      one included). The screen's rows, the walks of own PRs and `needs.json` all use it, so a PR that the screen
-      shows under a failed task is neither walked nor counted as the operator's own.
+      one included). The screen's rows, the walks of own PRs, `needs.json` and the operator's word on an own PR's QA
+      (`taskOfPR`) all use it, so a PR that the screen shows under a failed task is neither walked nor counted nor
+      retried as the operator's own: the word names the task's key.
   - The operator's answers: bugs go to the PR's fixer like a task's, at most 2 per env. QA runs on void and bastion,
     and bastion is `after` void. Each PR keeps its own site (`magnum-qa-<issue key>`, else `magnum-qa-pr-<n>`), with
     no per-env site key.
@@ -44304,9 +44325,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review round finds it. The walker writes the run's `acceptance.json` from the issue. The verdict must cover those
     checks, as a task's verdict covers the judge's. The walker's own checks are data: the factory still decides from
     the rows and its own checks of the pages.
-  - The fix lane's refusals carry a class (`fixRefusal`). Only the operator's move clears five of them: magnum still
+  - The fix lane's refusals carry a class (`fixRefusal`). Only the operator's move clears six of them: magnum still
     fixes the PR (`handover`), the PR is someone else's (`owner`), the operator took it out of the factory's fixes
-    (`fix_off`), the lane is off or no fixer can act (`lane_off`), or the fixer's kind is off the PR (`kind_off`).
+    (`fix_off`), the lane is off or no fixer can act (`lane_off`), the fixer's kind is off the PR (`kind_off`), or
+    staging QA's bugs file cannot be read (`bugs`). No tick writes that file again, so the env needs the operator,
+    the fix lane is not asked again, and his retry walks again to write a new one.
     Every other refusal clears by itself: a fix queued or at work, the drain, records not imported yet, a settle
     due, a read that failed, a flag that cannot be read now. Staging QA records the class in the env's `refused`.
     A refusal that clears by itself is a wait ("the QA fix waits for the fix lane"), and the next tick hands the
@@ -44355,7 +44378,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestFactoryRetryStagingOfYourOwnPRSendsThePR`, `TestAQAFixRefusalSaysWhetherOnlyYouClearIt`,
     `TestYourOwnPRsQAFixDroppedAtItsStartIsMarkedInItsRecord`, `TestYourOwnPRsQAFixThatWaitsForTheFixLaneIsNotOnYou`,
     `TestYourOwnPRsWalkWaitsWhileItsFixRowIsInUse`, `TestYourOwnPRsWalkerAskThatMeetsABusyRowWaits`,
-    `TestAFailedTasksPRIsNotWalkedAsYourOwn`, `TestPrintPDFEndsTheProcessGroupOfAChromeThatExitedWell`, the
+    `TestAFailedTasksPRIsNotWalkedAsYourOwn`, `TestPrintPDFEndsTheProcessGroupOfAChromeThatExitedWell`,
+    `TestAWalkerHoldThatLastsBeginsNoWalk`, `TestHeldWalksAtAHeadAreBounded`,
+    `TestAVerdictTheCapCannotJudgeIsJudgedOnceTheEnvReads`, `TestARetryOfAFailedTasksPRIsTheTasks`,
+    `TestYourOwnPRsBugsWhoseFileCannotBeReadNeedYou`, the
     report's tests in `qa_pdf_test.go`, the sign-in check's
     in `staging_qa_signin_check_test.go` and `doctor_staging_test.go`, and the status field's in
     `prstatus_qa_test.go` and `status_comment_factory_qa_test.go`.

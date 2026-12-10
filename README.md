@@ -8800,7 +8800,10 @@ https alone) and one row per acceptance check, PASS, FAIL or BLOCKED with its ca
 needs at least one page and one row, and a PASS or FAIL row names the page that shows it (a BLOCKED row may name
 none): a pass the factory never checked is none, with or without `acceptance.json`. An acceptance check with no row
 is refused too, never a silent pass. A verdict the factory refuses gets one nudge in the walker's conversation, then
-needs you; a walk is capped at 50 minutes, also one whose verdict waits for an env status that cannot be read.
+needs you; a walk is capped at 50 minutes. A valid verdict that waits for an env status that cannot be read is
+kept at the cap: the browser stops and the walker is parked, the env waits (not on you) and no walk starts, and the
+next tick that reads the env's deployments judges the kept verdict against the run's own head. Your skip or retry
+leaves it unjudged.
 Each walk's ask parks any live walker session of the task first, so a walker always starts fresh, with this walk's browser and denied tools; while you are in the walker's pane, the walk
 ends needing you (`you are in the walker's pane`).
 
@@ -8824,7 +8827,12 @@ the env's QA (`QA` walking, `QA ✓`, `QA ✗ 2` with its bugs, `QA …` waiting
 yours) and the task card one STAGING QA line per env with why. Everything is in `<task>/staging-qa.json`, so a
 restart keeps it: a walk the daemon's stop or a crash cut is walked afresh and counts toward nothing, but after 2
 cut walks at one head the env needs you (`2 walks at a1b2c3d were cut before their verdict`). The daemon's stop
-ends a walk's sign-in or ask first, then parks its walker and stops its browser.
+ends a walk's sign-in or ask first, then parks its walker and stops its browser. A walk waits, with no browser, no
+sign-in and no run, while the walker's kind is paused (a usage limit until its reset, a logout, an overload) or,
+for a walker on Codex, while Codex's budget is at `[usage] codex_soft`. A walker whose start is still held at its
+ask, or whose ask meets its row in use, ends its run uncounted, and the next walk starts 5 minutes later. After 4
+such walks at one head, the env needs you, naming the last hold, and no walk starts again by itself until your
+retry.
 
 Your own PRs are walked too, also a PR that no factory task carries. Each tick the factory reads your open PRs from
 magnum's registry (not drafts, your logins, a watched repository) and walks each one that no task carries, in a
@@ -8836,8 +8844,8 @@ or a red CI do not hold the walk. Its QA site is named after the PR's issue (`ma
 PR's title, else its branch, by the repository's trackers), else after its number (`magnum-qa-pr-77`). Its walker
 runs on the PR work's fix row, in the PR's work folder. The fixer and the retake's walker use that row in the fix
 copy, so the walk does not start while the PR's retake walks, while another role's turn runs on the row, or while
-you are in a pane of it. A walker whose ask still meets the row busy waits: its run ends uncounted, and the next
-walk starts 5 minutes later. The factory reads the PR's issue into the run's folder
+you are in a pane of it. A walker whose ask still meets the row busy waits as a held start does (above). The
+factory reads the PR's issue into the run's folder
 (`ticket.md`, the "QA notes" field included) after the sign-in, and the walker writes the run's `acceptance.json`
 from it: the verdict must have one row per check there. Its bugs go to the PR's fixer as a task's do, at most 2 per
 env. When the fix lane refuses them for a reason that clears by itself (a fix queued or at work, the daemon's drain,
@@ -8845,13 +8853,15 @@ the PR's records not imported yet), the env says `the QA fix waits for the fix l
 again. When only you can clear the refusal, the env says `the QA fix is not handed` and waits on you: magnum still
 fixes the PR (`magnum fix --handover <owner/name#N>`, after which the next tick hands the bugs with no new walk),
 you took the PR out of the factory's fixes (`magnum fix --on <owner/name#N>`), the fix lane is off, or the fixer's
-kind is off the PR. Its events and alerts are the factory's own, each one
+kind is off the PR. A bugs file the fix lane cannot read is never handed again: the env needs you, and your retry
+walks it again to write a new one. Its events and alerts are the factory's own, each one
 starting with the PR's key. `magnum factory retry <owner/name#N> --staging <env>` (or the PR's URL) is your word on
 its QA, as for a task's: the daemon refuses an env QA never walked there, and a PR a task carries (the task's
-key takes the word). A task carries its PR while it is neither done nor stopped, a failed task included, as the
-screen shows the PR on the task's row. A walk of a PR that leaves the list (merged, closed, a draft again, carried by
+key takes the word, a failed task's too). A task carries its PR while it is neither done nor stopped, a failed task
+included, as the screen shows the PR on the task's row. A walk of a PR that leaves the list (merged, closed, a draft again, carried by
 a task now) is cut and counts toward nothing. While magnum's registry cannot list your PRs, no walk starts or is cut,
-and a walk in flight goes on: its verdict is judged, and its cap ends it. The PR's row on the factory screen shows
+and a walk in flight goes on: its verdict is judged, and its cap ends it (a kept verdict waits until the list
+reads). The PR's row on the factory screen shows
 its QA in its staging cells and its card's STAGING QA lines, as a task's does. An env whose QA needs you, or whose
 bugs wait on you, puts the row in NEEDS YOU (`QA on void needs you`, `QA bugs on void not handed`; its why's class
 `staging_qa`), whatever magnum's look says of the PR. Its move is the one that clears the wait: the retry for an env
