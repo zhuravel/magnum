@@ -666,7 +666,9 @@ type heldFix struct {
 // clone the network failed while its tries last (fixClaimWait,
 // fix_clone.go), which the fix keeps until its next claim after
 // claimBackoff, or the fix's failure. Each ends the claim's begin with an
-// ok or a fail event.
+// ok or a fail event. The checkout and the failure end your ask to
+// recreate the fix copy's databases that the claim carried (takeRecreate,
+// fix_recreate.go); a wait keeps it for the next claim.
 func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRun) (FixCheckout, error) {
 	if run.err == nil {
 		e.claimMu.Lock()
@@ -675,6 +677,7 @@ func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRu
 		e.claimMu.Unlock()
 		e.event(ctx, w.TaskID, "fix.claim", registry.PhaseOK, fmt.Sprintf("claimed %s for %s at %s in %s", run.fix.Name, workKey(w),
 			textx.ShortSHA(run.fix.Head), setupAge(e.now().Sub(run.started))))
+		e.takeRecreate(ctx, w.ID, run.work.Ledger.Recreate) // fix_recreate.go: the claim did what you asked
 		return run.fix, nil
 	}
 	wait, err := e.fixClaimWait(run)
@@ -688,6 +691,7 @@ func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRu
 			return FixCheckout{}, serviceWait(*h, e.now())
 		}
 		e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, err.Error())
+		e.takeRecreate(ctx, w.ID, run.work.Ledger.Recreate) // fix_recreate.go: the claim that tried what you asked failed
 		return FixCheckout{}, err
 	}
 	e.claimMu.Lock()

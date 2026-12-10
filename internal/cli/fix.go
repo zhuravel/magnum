@@ -38,7 +38,7 @@ import (
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-const fixUsage = "fix <url|owner/repo#N|repo#N|N> [--off | --on | --done | --ci | --drop-push | --decide <thread>=<reply>...] [--wait] [--timeout <duration>] [--dry-run] [--json] [--yes]" +
+const fixUsage = "fix <url|owner/repo#N|repo#N|N> [--off | --on | --done | --ci | --drop-push | --decide <thread>=<reply>... | --recreate-dbs] [--wait] [--timeout <duration>] [--dry-run] [--json] [--yes]" +
 	" | fix --drained [--json] | fix --handover all|<pr>|back <pr|all> [--dry-run] [--json] [--yes]"
 
 // fixDefaultTimeout is how long --wait follows a loop by default.
@@ -87,6 +87,10 @@ type fixOpts struct {
 	// surface is where the action was asked, as the factory records it
 	// ("screen" from the screens; "" is the CLI).
 	surface string
+	// recreateDBs is --recreate-dbs: on a PR the factory fixes, its fix
+	// whose claim recreates the fix copy's databases first
+	// (factory.FixPayload.RecreateDBs).
+	recreateDBs bool
 }
 
 func newFixCmd(c *Context) *cobra.Command {
@@ -156,7 +160,12 @@ func newFixCmd(c *Context) *cobra.Command {
 			"factory records a loop's end after it parks the fixer and releases the checkout, so --wait waits for that end up "+
 			"to 11 minutes from the rest while a factory daemon runs, and gives up after three polls when none runs (\"…, and "+
 			"no factory daemon runs to record one\"); a shorter --timeout still stops it first. "+
-			"--drop-push, --handover and --drained stay magnum's.\n\n"+
+			"--drop-push, --handover and --drained stay magnum's. "+
+			"--recreate-dbs is the factory's alone: once the factory's fix of the PR failed to start 3 times in a row because its "+
+			"fix copy's databases could not be reset (its NEEDS YOU row says so), it queues the fix and has its claim recreate the "+
+			"databases of the fix copy it takes (that copy's own list, through its pool's drop guard) and load the schema on them "+
+			"first; it goes alone (no --off, --on, --done, --ci, --decide or --drop-push), and the factory refuses it otherwise, "+
+			"as the CLI does for a PR magnum fixes.\n\n"+
 			"The factory takes the fix loop over (the handover): --handover <pr> hands one own PR's fixes to the factory, at "+
 			"once when none of magnum's fix work is in flight on it, else once that ends (magnum starts no new loop on it "+
 			"meanwhile, and a loop in flight ends at its cycle boundary, with no next cycle); --handover all does so for every "+
@@ -183,6 +192,8 @@ func newFixCmd(c *Context) *cobra.Command {
 	fs.BoolVar(&o.drained, "drained", false, "list every PR whose fix work keeps it from handing over to the factory, with your action for each")
 	fs.StringVar(&o.handover, "handover", "", "hand a PR's fixes (`all`, `<pr>`) to the factory, or `back` one (`back <pr|all>`)")
 	fs.BoolVar(&o.dropPush, "drop-push", false, "drop the record of a fixer's push magnum keeps for its late settle")
+	fs.BoolVar(&o.recreateDBs, "recreate-dbs", false, "on a PR the factory fixes whose fix failed to start for its fix copy's databases: "+
+		"recreate them, then fix")
 	cmd.ValidArgsFunction = completeFirst(c.completePRs)
 	return cmd
 }
@@ -232,6 +243,8 @@ func runFix(c *Context, o fixOpts, pos []string) int {
 		return actUsage(c, "fix", "--decide goes without --done, --off and --on", fixUsage)
 	case o.ci && (o.done || o.off || o.on || len(o.decide) > 0):
 		return actUsage(c, "fix", "--ci goes alone, without --off, --on, --done or --decide", fixUsage)
+	case o.recreateDBs && (o.done || o.off || o.on || o.ci || len(o.decide) > 0 || o.dropPush):
+		return actUsage(c, "fix", "--recreate-dbs goes alone, without --off, --on, --done, --ci, --decide or --drop-push", fixUsage)
 	}
 	if len(o.decide) > 0 {
 		decisions, err := parseDecide(o.decide)
@@ -337,6 +350,10 @@ func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts)
 	toFactory, kept, err := fixRouteOf(ctx, d, t, o) // fix_route.go: who fixes the PR, and who raised what --done lifts
 	if err != nil {
 		return fixFail(c, o, out, fmt.Errorf("%s: %w", label, err))
+	}
+	if o.recreateDBs && !toFactory { // the factory's fix copies alone have databases a claim recreates
+		return fixFail(c, o, out, fmt.Errorf("%s: --recreate-dbs is the factory's, for a PR it fixes, and magnum fixes this one: "+
+			"`magnum fix %s` retries; nothing was queued", label, label))
 	}
 	if !o.json {
 		reviewDescribe(ctx, c.Stdout, d, t, label, false, o.dryRun)
@@ -661,6 +678,8 @@ func fixConfirm(ctx context.Context, c *Context, d *actDeps, label, login, quest
 	case o.drop: // the factory's route names its own holder (fix_route.go)
 		question, declined = cmp.Or(question, fmt.Sprintf("Drop the merge of the parent magnum holds for your y on %s (nothing is pushed)?", label)),
 			"nothing changed"
+	case o.recreateDBs:
+		question = fmt.Sprintf("Recreate the databases of the fix copy of %s (that copy's alone), then fix it as %s?", label, login)
 	case len(o.decisions) == 1:
 		question = fmt.Sprintf("Post this reply as you in %s and fix it?", label)
 	case len(o.decisions) > 1:

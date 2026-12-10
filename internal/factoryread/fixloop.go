@@ -92,7 +92,8 @@ type FixAttention struct {
 // not be read ("" when all of it read): the rest still reads. Look is the
 // look's raise of the PR's open ledger (pr_work.ledger_json): its raised
 // keys, the message magnum stores for it and the calls it names
-// (fixwork.Ledger.LookCalls), the rest of the ledger left out; zero when
+// (fixwork.Ledger.LookCalls), and the backoff after its failed starts
+// (fixwork.Ledger.StartFail), the rest of the ledger left out; zero when
 // the ledger does not read. Holds are magnum's own threads the loop holds
 // for you (the reversals it goes on beside: their calls are among Carried),
 // which `magnum fix --decide` takes only once the loop ended
@@ -453,18 +454,20 @@ func scanFixLoop(rows *sql.Rows) (FixLoop, error) {
 }
 
 // lookRaise is the look's raise of raw, a PR work's open ledger
-// (FixLoop.Look): the raised keys, the message and the calls it names, by
+// (FixLoop.Look): the raised keys, the message and the calls it names, and
+// the backoff after failed starts (StartFail, whose run may wait on you), by
 // the ledger's JSON names; zero for none, or one that does not parse.
 func lookRaise(raw string) fixwork.Ledger {
 	var l struct {
 		Raised    []string           `json:"raised"`
 		RaisedMsg string             `json:"raised_msg"`
 		LookCalls []fixwork.LookCall `json:"look_calls"`
+		StartFail *fixwork.StartFail `json:"start_fail"`
 	}
 	if raw == "" || json.Unmarshal([]byte(raw), &l) != nil {
 		return fixwork.Ledger{}
 	}
-	return fixwork.Ledger{Raised: l.Raised, RaisedMsg: l.RaisedMsg, LookCalls: l.LookCalls}
+	return fixwork.Ledger{Raised: l.Raised, RaisedMsg: l.RaisedMsg, LookCalls: l.LookCalls, StartFail: l.StartFail}
 }
 
 // loopFile is what ReadFixLoops reads of a loop's record (the factory's

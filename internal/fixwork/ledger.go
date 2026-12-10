@@ -298,6 +298,9 @@ type Ledger struct {
 	// (decideWork); nil for none, and always in a ledger of magnum's.
 	Stopped   *StopHold  `json:"stopped,omitempty"`
 	StartFail *StartFail `json:"start_fail,omitempty"`
+	// Recreate is your ask that the PR's next fix claim recreate its fix
+	// copy's databases (RecreateAsk); nil for none.
+	Recreate *RecreateAsk `json:"recreate,omitempty"`
 }
 
 // Clone is a copy of l that shares no map, slice or request with it: the
@@ -327,6 +330,10 @@ func (l Ledger) Clone() Ledger {
 	if l.StartFail != nil {
 		f := *l.StartFail
 		l.StartFail = &f
+	}
+	if l.Recreate != nil {
+		r := *l.Recreate
+		l.Recreate = &r
 	}
 	return l
 }

@@ -18901,13 +18901,16 @@ type FixPR struct {
 
 type FixPayload struct {
 	PRRef
-	DryRun  bool   `json:",omitempty"`
-	Surface string `json:",omitempty"`
+	DryRun      bool   `json:",omitempty"`
+	RecreateDBs bool   `json:",omitempty"`
+	Surface     string `json:",omitempty"`
 }
     FixPayload is a ReqFix: start a fix loop on the PR (PRRef), or answer
     what it would do (DryRun). Its y is bound to no plan: it carries none, and
     nothing checks the PR against one. Surface is where you asked (the screen,
-    the CLI).
+    the CLI). RecreateDBs has the fix's claim recreate its fix copy's databases
+    first (`magnum fix --recreate-dbs`, the screen's D), taken only while failed
+    starts of the reset class wait on you (recreateFix).
 
 type FixPlan struct {
 	Ref   string   `json:"ref"`
@@ -19663,6 +19666,12 @@ type PRState struct {
 	// review's findings (factoryread's FixLoop): information the row's long
 	// form names after Defaults, with the fixer's report, no call of yours.
 	LocalDefaults []fixwork.LocalDefault
+	// StartFail is the backoff after the failed starts of the factory's fix
+	// loop on a PR it fixes (factoryread's FixLoop.Look.StartFail), whose
+	// run waits on you at the PR's head once it is long enough
+	// (fixwork.StartFail.OnYou: startFailWait); nil for none, with fix off,
+	// and for a PR magnum fixes.
+	StartFail *fixwork.StartFail
 	// KeptAttention is the attention the factory's loop of a PR it fixes
 	// kept for you itself (factoryread.FixLoop.KeptAttention), when
 	// magnum's row of the PR holds none (an ineligible PR of a manual
@@ -25251,6 +25260,7 @@ type FixLoop struct {
     ("" when all of it read): the rest still reads. Look is the look's raise of
     the PR's open ledger (pr_work.ledger_json): its raised keys, the message
     magnum stores for it and the calls it names (fixwork.Ledger.LookCalls),
+    and the backoff after its failed starts (fixwork.Ledger.StartFail),
     the rest of the ledger left out; zero when the ledger does not read.
     Holds are magnum's own threads the loop holds for you (the reversals it goes
     on beside: their calls are among Carried), which `magnum fix --decide` takes
@@ -25668,6 +25678,14 @@ define (KVPRFix, fixJob, settlePushes) is the engine's.
 CONSTANTS
 
 const (
+	StartFailsOnYou      = 3
+	StartFailsAlertEvery = time.Hour
+)
+    StartFailsOnYou is how many failed starts in a row of one class on one head
+    wait on you (StartFail.OnYou), and StartFailsAlertEvery how often at most
+    such a wait alerts again while it lasts (StartFail.AlertDue).
+
+const (
 	StartBackoffFirst = 5 * time.Minute
 	StartBackoffMax   = time.Hour
 )
@@ -25932,6 +25950,10 @@ const ReqFixAttention = "fix_attention"
     ReqFixAttention raises or lifts a PR's attention for the factory
     (AttentionPayload): silently, with no toast, since the factory alerts you
     itself.
+
+const StartFailsLead = "its fix loop failed to start "
+    StartFailsLead starts the words of failed starts that wait on you
+    (StartFail.OnYouWords), by which the factory reads its alert of them.
 
 const StartingWord = "starting"
     StartingWord is the one word every reader says of a factory's fix loop that
@@ -28371,6 +28393,9 @@ type Ledger struct {
 	// (decideWork); nil for none, and always in a ledger of magnum's.
 	Stopped   *StopHold  `json:"stopped,omitempty"`
 	StartFail *StartFail `json:"start_fail,omitempty"`
+	// Recreate is your ask that the PR's next fix claim recreate its fix
+	// copy's databases (RecreateAsk); nil for none.
+	Recreate *RecreateAsk `json:"recreate,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -29045,6 +29070,17 @@ type QuietRules struct {
 func (q QuietRules) Login(author string) bool
     Login reports whether author (Account form) is a quiet login.
 
+type RecreateAsk struct {
+	At time.Time `json:"at"`
+}
+    RecreateAsk is your ask, at At, that the next claim of the PR's fix
+    recreate its fix copy's databases before it readies them (`magnum fix
+    --recreate-dbs`, the screen's D), which the factory takes only while failed
+    starts of the reset class wait on you. The claim that carries it recreates
+    only that copy's databases, through its pool's drop guard, then loads the
+    schema; the ask ends when that claim ends, ok or failed, and stays for the
+    next claim after a wait that costs nothing.
+
 type RequiredCI struct {
 	Failed  []store.CheckResult
 	Running bool
@@ -29144,20 +29180,59 @@ func ReadStaleShot(entry string) (StaleShot, bool)
     space, and the state and the reason are clipped to a sane length.
 
 type StartFail struct {
-	Head  string    `json:"head"`
-	Fails int       `json:"fails"`
-	Cause string    `json:"cause"`
-	At    time.Time `json:"at"`
-	Next  time.Time `json:"next"`
+	Head      string    `json:"head"`
+	Fails     int       `json:"fails"`
+	Cause     string    `json:"cause"`
+	At        time.Time `json:"at"`
+	Next      time.Time `json:"next"`
+	Run       int       `json:"run,omitempty"`
+	Since     time.Time `json:"since,omitzero"`
+	Line      string    `json:"line,omitempty"`
+	Alerted   int       `json:"alerted,omitempty"`
+	AlertedAt time.Time `json:"alerted_at,omitzero"`
 }
     StartFail is the backoff after the fix loops on a PR that ended as failed
     before their first turn went out: the head they failed at, how many in a
-    row, the last one's cause in fixed words, when it failed and when autofix
-    may start one again (StartBackoff after it). A turn that goes out, a new
-    head and your own fix end it.
+    row, the last one's cause in fixed words (its class), when it failed and
+    when autofix may start one again (StartBackoff after it). Run is how many
+    of those failures in a row, the last ones, are of the last one's cause (a
+    failure of another class starts it again at 1), Since when the first of
+    them failed, and Line the first line of the last one's error as the factory
+    keeps it (scrubbed, no path); a run of StartFailsOnYou waits on you (OnYou).
+    Alerted is the run's count at the factory's last alert that it waits on you
+    (0: none yet), AlertedAt when (AlertDue). A turn that goes out, a new head
+    and your own fix end it.
+
+func (f *StartFail) After(head, cause, line string, now time.Time) StartFail
+    After is the backoff after a start of a loop at head that failed at now for
+    cause (its class) with line (its error's first line, as the factory keeps
+    it), f being the backoff before it (nil for none): one failure more in a
+    row on the same head (from 1 on another), and one more of the run of cause,
+    which a failure of another class starts again at 1, with what the run
+    alerted carried. A record of a build that kept no run counts its failures in
+    a row as the run when its cause is the same, from its last one.
+
+func (f *StartFail) AlertDue(now time.Time) bool
+    AlertDue reports whether the failure that made f, its run's last, alerts
+    you that the run waits on you at now: the run's first failure that does
+    (StartFailsOnYou), then the first StartFailsAlertEvery or more after the
+    run's last such alert.
 
 func (f *StartFail) Holds(head string, now time.Time) bool
     Holds reports whether the backoff holds autofix off head at now.
+
+func (f *StartFail) OnYou(head string) bool
+    OnYou reports whether the failed starts wait on you at head, the PR's
+    head now: StartFailsOnYou of them or more in a row of one class there.
+    Autofix still starts the loop again after each backoff meanwhile: the wait
+    never stops it. A nil backoff waits on nobody.
+
+func (f *StartFail) OnYouWords(now time.Time) string
+    OnYouWords are the failed starts that wait on you, at now, in words:
+    how many in a row at which head since when, their class, the last one's
+    error line, and when autofix tries again ("its fix loop failed to start 3
+    times in a row at a1b2c3d since 14:05 (its checkout could not be claimed):
+    …; autofix tries again at 14:45").
 
 func (f *StartFail) Words(now time.Time) string
     Words are the backoff in the verdict's words, with its end.
@@ -40875,6 +40950,12 @@ func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool c
     a pool without databases or a guard, or a MySQL that cannot recreate
     (DBRecreator) drops nothing and says why.
 
+func (m *Manager) RecreateDatabasesFor(ctx context.Context, slot store.Slot, pool config.Pool, why, then string) error
+    RecreateDatabasesFor is RecreateDatabases for another reason than 3730,
+    why, and then what the caller does after, as its event says them ("<why>:
+    recreating <names>, <then>"): the factory's fix claim whose copy's databases
+    you asked it to recreate.
+
 func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error
     Release hands a claimed or held pool slot back to the pool. Steps (subject
     "slot:<name>:release"): guard (Guard: pins, holds, a human's agent or
@@ -49084,6 +49165,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixRecreate is D on your PR ref whose factory fix failed to start for
+	// its fix copy's databases (FactoryPR.RecreateDBs): `magnum fix
+	// --recreate-dbs`, the factory's fix whose claim recreates that copy's
+	// databases first. The screen asked y/N first.
+	FixRecreate(ctx context.Context, ref string) (ActionResult, error)
 	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
 	// seen, the digest of the attention the screen showed (one that changed
 	// since is refused), through the board's call, which routes it by
@@ -49442,6 +49528,11 @@ type FactoryPR struct {
 	Rereview, ReviewRuns bool
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
+	// RecreateDBs says the factory's fix of it failed to start 3 times in a
+	// row because its fix copy's databases could not be reset: D asks the
+	// factory to recreate them and retry (`magnum fix --recreate-dbs`);
+	// on any other row D says why it does nothing.
+	RecreateDBs bool
 	// KeptAttention is the attention the factory's fix loop of the PR kept
 	// for you itself, which magnum's row of it does not hold (an ineligible
 	// PR of a manual repository), in the words magnum would store, as the
@@ -51262,6 +51353,12 @@ type TaskCard struct {
 	// magnum keeps, "" for none.
 	FixNeeds  []string
 	FixReport string
+	// Options are your moves on what the task or the PR waits on you for,
+	// one a line with its key ("(1) f retry now"), the factory's pick last
+	// ("the factory picks (1): …"), drawn under WAITING FOR after FixNeeds
+	// (a fix loop's start that failed 3 times in a row for one cause); none
+	// for any other wait.
+	Options []string
 	// Findings are the local review's blocking findings of a task its cap
 	// stopped for you ("P2 <title> · <path>"), one each, drawn under WAITING
 	// FOR as FixNeeds are; none for any other task.
@@ -51968,6 +52065,7 @@ const (
 	ClassFactoryFixing    Class = "factory_fixing"
 	ClassRereview         Class = "rereview"
 	ClassFixStarting      Class = "fix_starting"
+	ClassFixStartFails    Class = "fix_start_fails"
 	ClassFixHeld          Class = "fix_held"
 	ClassAttention        Class = "attention"
 	ClassStalemate        Class = "stalemate"
@@ -52017,10 +52115,11 @@ const (
     in a fork, your own PR a watch leaves out, open before magnum's first sync,
     one magnum does not review); magnum's daemon down, its look owed, its round,
     its review to come, its fix loop at work (magnum's, or the factory's on a PR
-    it fixes), re-reviewing its push, starting, or held in line; an attention, a
-    stalemate, the items and the calls the fixer left you; a verdict that needs
-    you by its reason (a check that did not run, a failed one the CI fix may or
-    may not take, threads, a reply of magnum's, magnum's review owed or late,
+    it fixes), re-reviewing its push, starting, its start that failed 3 times in
+    a row for one cause (on you), or held in line; an attention, a stalemate,
+    the items and the calls the fixer left you; a verdict that needs you by
+    its reason (a check that did not run, a failed one the CI fix may or may
+    not take, threads, a reply of magnum's, magnum's review owed or late,
     findings, the loops used, any other); CI that runs or is not read yet; the
     reviewers (no approval read yet, asked, asked again after their changes),
     changes asked of you, no reviewer asked; the look's own waits (settling,

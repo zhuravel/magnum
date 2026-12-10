@@ -47,6 +47,14 @@ func ForeignKeyDropRefused(text string) bool {
 // pool without databases or a guard, or a MySQL that cannot recreate
 // (DBRecreator) drops nothing and says why.
 func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error {
+	return m.RecreateDatabasesFor(ctx, slot, pool, Refused3730, "then the reset once more")
+}
+
+// RecreateDatabasesFor is RecreateDatabases for another reason than 3730,
+// why, and then what the caller does after, as its event says them ("<why>:
+// recreating <names>, <then>"): the factory's fix claim whose copy's
+// databases you asked it to recreate.
+func (m *Manager) RecreateDatabasesFor(ctx context.Context, slot store.Slot, pool config.Pool, why, then string) error {
 	names := pool.DBNames(SlotDBSlug(slot))
 	rc, ok := m.d.MySQL.(DBRecreator)
 	guard := DropGuard(pool)
@@ -65,8 +73,7 @@ func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool c
 	if err := steps.ResetSubject(ctx, m.d.Store, subject); err != nil {
 		return err
 	}
-	m.event(ctx, "slot:"+slot.Name, "info", "slot.databases_recreate",
-		Refused3730+": recreating "+strings.Join(names, ", ")+", then the reset once more")
+	m.event(ctx, "slot:"+slot.Name, "info", "slot.databases_recreate", why+": recreating "+strings.Join(names, ", ")+", "+then)
 	return m.step(ctx, subject, "recreate_dbs", func(ctx context.Context) error {
 		var errs []error
 		for _, n := range names {

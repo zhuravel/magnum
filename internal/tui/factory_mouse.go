@@ -169,6 +169,9 @@ func (m factoryModel) menuItems() []menuItem {
 			{"stop magnum's loop", "K", "K", acts && hasPR && pr.Fixing}, {"merge the parent", "P", "P", acts && hasPR && !pr.Fixing},
 			m.fixCIItem(sel, row), m.stagingItem(sel, row),
 		}
+		if pr.RecreateDBs { // only where the fix failed to start for its copy's databases
+			fixKeys = slices.Insert(fixKeys, 2, menuItem{"recreate the copy's databases", "D", "D", acts})
+		}
 		fixKeys = append(fixKeys, m.prMenu(sel, row, true)...)
 		if row && sel.yourPR() { // your PR: its PR's card, magnum's pane, no pane of the factory's
 			return slices.Concat([]menuItem{{"open its card", "enter", "enter", true}}, fixKeys, []menuItem{

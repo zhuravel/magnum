@@ -112,6 +112,7 @@ type fakeFactoryActions struct {
 	diffCmd   *exec.Cmd
 	fixes     []string        // the PRs Fix was asked for
 	fixOffs   []factoryFixOff // FixOff's calls
+	recreates []string        // the PRs FixRecreate was asked for
 	aborts    []string        // the PRs Abort was asked for
 	openPRs   []string        // the PRs OpenPR stepped into magnum's pane of
 	acceptsQA []string        // the tasks AcceptQA was asked for, each with the head it carried (id@head)
@@ -320,6 +321,13 @@ func (a *fakeFactoryActions) FixOff(_ context.Context, ref string, off bool) (Ac
 	defer a.mu.Unlock()
 	a.fixOffs = append(a.fixOffs, factoryFixOff{ref, off})
 	return ActionResult{Text: "fix switched for " + ref}, nil
+}
+
+func (a *fakeFactoryActions) FixRecreate(_ context.Context, ref string) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.recreates = append(a.recreates, ref)
+	return ActionResult{Text: "fix queued for " + ref + ": its claim recreates the fix copy's databases first"}, nil
 }
 
 func (a *fakeFactoryActions) Abort(_ context.Context, ref string) (ActionResult, error) {

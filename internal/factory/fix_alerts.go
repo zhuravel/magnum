@@ -21,6 +21,10 @@ package factory
 //     magnum's registry, and magnum has no review of it;
 //   - the fixer's dialog: the work is at work on that run, and the runtime
 //     says its fixer's pane is still blocked;
+//   - failed starts that wait on you (fix_start_trouble.go): the work's
+//     ledger still has the run of the alert's class at its head waiting on
+//     you (fixwork.StartFail.OnYou), and you did not take the PR out of the
+//     factory's fixes;
 //   - news (the parent's merge, a loop that ended before its fixer's turn,
 //     the CI fix's end, a held push that dropped the merge, a fix that did
 //     not start): its PR is open in magnum's registry and no loop began on
@@ -43,6 +47,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -88,18 +93,30 @@ const (
 	// fixAlertRetake is a retake that failed (retake.go): the factory's own
 	// wait, never your call.
 	fixAlertRetake
+	// fixAlertStartFails is failed starts of one class that wait on you
+	// (fix_start_trouble.go: startFailsText).
+	fixAlertStartFails
 )
+
+// startFailsShort is the short wait of failed starts that wait on you: a
+// toast's line after the PR's key, and what waits on you.
+const startFailsShort = "fix won't start"
+
+// startFailsRe reads the head and the class of failed starts that wait on
+// you (fixwork.StartFail.OnYouWords), after "needs you: ".
+var startFailsRe = regexp.MustCompile(`^` + regexp.QuoteMeta(fixwork.StartFailsLead) + `\d+ times? in a row at ([0-9a-f]+) since [^(]*\(([^)]*)\)`)
 
 // fixAlert is a fix lane's alert as its words read: its PR (key, repo,
 // number), its kind, its short wait (a toast's line after the key), and
-// what its stand is checked against: a late review's head (short), a
-// dialog's run.
+// what its stand is checked against: a late review's or failed starts'
+// head (short), a dialog's run, failed starts' class (cause).
 type fixAlert struct {
 	key, repo string
 	number    int
 	kind      fixAlertKind
 	short     string
 	head, run string
+	cause     string
 }
 
 // fixAlertRe reads a fix lane's alert: the parent's merge lead, the PR's
@@ -126,6 +143,9 @@ func readFixAlert(text string) (fixAlert, bool) {
 	switch {
 	case m[1] != "":
 		a.short = "merged the parent"
+	case m[4] == fixNeedsYouWords && startFailsRe.MatchString(rest):
+		f := startFailsRe.FindStringSubmatch(rest)
+		a.kind, a.short, a.head, a.cause = fixAlertStartFails, startFailsShort, f[1], f[2]
 	case m[4] == fixNeedsYouWords && strings.HasPrefix(rest, lateLead) && strings.Contains(rest, lateWords):
 		a.kind, a.short = fixAlertLate, "review late"
 		a.head, _, _ = strings.Cut(strings.TrimPrefix(rest, lateLead), lateWords)
@@ -252,6 +272,9 @@ func (e *Engine) fixAlertStandsOn(ctx context.Context, a fixAlert, ev registry.E
 		return !known || ok && strings.HasPrefix(strings.ToLower(pr.HeadSHA), strings.ToLower(a.head)) && store.Deref(pr.ReviewedSHA) != pr.HeadSHA
 	case fixAlertDialog:
 		return e.dialogStands(ctx, w, a.run)
+	case fixAlertStartFails: // fix_start_trouble.go: until a turn goes out, the head moves, your fix or fix off
+		f := w.Ledger.StartFail
+		return w.FixOff == nil && f != nil && f.OnYou(f.Head) && f.Cause == a.cause && strings.HasPrefix(f.Head, a.head)
 	case fixAlertRetake: // retake.go: until a later retake of the PR begins or ends well
 		rec, ok, err := e.readRetake(w)
 		return err != nil || ok && rec.Step == retakeFailed

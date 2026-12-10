@@ -238,8 +238,12 @@ func headMovedWords(head, reviewed string) string {
 	return fmt.Sprintf("the head moved to %s after the re-review of %s", textx.ShortSHA(head), textx.ShortSHA(reviewed))
 }
 
-// Fix queues a fix of the PR (fixQueue).
+// Fix queues a fix of the PR (fixQueue), whose claim recreates its fix
+// copy's databases first when you asked (recreateFix).
 func (l fixLane) Fix(ctx context.Context, p FixPayload) (string, error) {
+	if p.RecreateDBs {
+		return l.e.recreateFix(ctx, p.PRRef)
+	}
 	return l.e.fixQueue(ctx, p.PRRef)
 }
 

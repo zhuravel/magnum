@@ -302,11 +302,42 @@ func (c *copySet) claimFixCopy(ctx context.Context, w registry.PRWork, owner sto
 	cp := copyOf(repo, sl, n)
 	unlock := c.lockCopy(cp.Name)
 	defer unlock()
-	data := func(step claimStep) error { return c.readyData(ctx, repo, sl, cp, step) }
+	data := func(step claimStep) error {
+		if w.Ledger.Recreate != nil { // you asked (`magnum fix --recreate-dbs`, D): fix_start_trouble.go
+			if err := c.recreateStep(repo, sl, cp, step); err != nil {
+				return err
+			}
+		}
+		return c.readyData(ctx, repo, sl, cp, step)
+	}
 	if err := c.prepareFix(ctx, w, owner, sl, head, data, nil); err != nil {
 		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", cp.Name, workKey(w), err)
 	}
 	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
+}
+
+// recreateAskedStep is the claim step that recreates a fix copy's databases
+// you asked for (recreateStep), and recreateAskedWhy why its events say it
+// runs.
+const (
+	recreateAskedStep = "recreate_dbs_asked"
+	recreateAskedWhy  = "you asked to recreate the copy's databases"
+)
+
+// recreateStep is a fix claim's step (step, after the copy's guard) that
+// recreates fix copy cp's databases, which you asked for
+// (fixwork.Ledger.Recreate): the copy's own list alone, through its pool's
+// drop guard (slots.Manager.RecreateDatabasesFor), then reset_db's load on
+// the empty databases (runResetDB). Done once in the claim's steps: a claim
+// cut short after it runs the rest, never it again.
+func (c *copySet) recreateStep(repo config.FactoryRepo, sl store.Slot, cp Copy, step claimStep) error {
+	return step.run(recreateAskedStep, func(ctx context.Context) error {
+		c.event(ctx, cp.Name, "info", kindCopyResetDB, recreateAskedWhy+": recreate_dbs, then reset_db")
+		if err := c.slots.RecreateDatabasesFor(ctx, sl, repo.Pool(), recreateAskedWhy, "then reset_db"); err != nil {
+			return err
+		}
+		return c.runResetDB(ctx, repo, sl, cp)
+	})
 }
 
 // claimPerPR is ClaimFix in PR work w's per-PR checkout of clone.

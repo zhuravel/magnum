@@ -297,12 +297,22 @@ func (m *factoryModel) openMagnum(r FactoryRow) tea.Cmd {
 	return m.bar.start("Open magnum's pane of "+key, run)
 }
 
-// prKey is f, F, K, x or P on row r (home's, or the card's): on a row whose
-// open PR magnum's registry has (FactoryRow.PR: your PR's, or a task's),
-// magnum's fix of what is open (f), its switch out of autofix or back in
-// (F; a PR magnum leaves alone for another reason says why and runs
-// nothing), the stop of its fix loop (K; with no loop it says so) and the
-// merge of its parent (P, home's rows: the daemon's plan first, a dry run,
+// recreateHint is D's hint on a row or card of a PR whose fix failed to
+// start for its fix copy's databases (FactoryPR.RecreateDBs), and
+// recreateAfter how many failures in a row that takes, as the factory
+// counts them (fixwork.StartFailsOnYou).
+var recreateHint = hint{"D", "recreate dbs"}
+
+const recreateAfter = 3
+
+// prKey is f, F, K, x, P or D on row r (home's, or the card's): on a row
+// whose open PR magnum's registry has (FactoryRow.PR: your PR's, or a
+// task's), magnum's fix of what is open (f), its switch out of autofix or
+// back in (F; a PR magnum leaves alone for another reason says why and runs
+// nothing), the factory's fix whose claim recreates its fix copy's
+// databases first (D, only where FactoryPR.RecreateDBs says its start
+// failed for them; elsewhere it says so), the stop of its fix loop (K;
+// with no loop it says so) and the merge of its parent (P, home's rows: the daemon's plan first, a dry run,
 // then its sentence as the y/N), each behind y/N and through the board's
 // own calls, which send it to whoever fixes the PR (the factory daemon for
 // a PR the factory fixes, magnum's for every other; the words stay the
@@ -357,6 +367,12 @@ func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {
 		return m.ask(f, onRow(r.ID, "fix off"), "Switch fix off for "+key+": autofix leaves it to you?", func(ctx context.Context) (ActionResult, error) {
 			return act.FixOff(ctx, pr.Ref, true)
 		})
+	case k == "D" && !pr.RecreateDBs:
+		return m.note(fmt.Sprintf("D recreates a fix copy's databases only once the fix of %s failed to start %d times in a row because "+
+			"they could not be reset", key, recreateAfter))
+	case k == "D":
+		return m.ask(f, onRow(r.ID, "recreate dbs"), "Recreate the databases of the fix copy of "+key+" (that copy's alone), then retry its fix?",
+			func(ctx context.Context) (ActionResult, error) { return act.FixRecreate(ctx, pr.Ref) })
 	case !pr.Fixing:
 		return m.note("no fix loop runs on " + key)
 	}
@@ -699,7 +715,7 @@ func (m *factoryModel) homeKey(k string) (tea.Cmd, bool) {
 		if r, ok := m.selectedRow(); ok {
 			return m.openPage(k, r.ID), true
 		}
-	case "f", "F", "K", "x", "P":
+	case "f", "F", "K", "x", "P", "D":
 		if r, ok := m.selectedRow(); ok {
 			return m.prKey(k, r), true
 		}
@@ -1851,6 +1867,9 @@ func (m factoryModel) prCardHints(r FactoryRow, c TaskCard) []hint {
 		hs = append(hs, hint{"c", rowActDefs[actFixCI].label})
 	}
 	hs = append(hs, hint{"F", prFixOffVerb(*r.PR)})
+	if r.PR.RecreateDBs {
+		hs = append(hs, recreateHint)
+	}
 	if r.PR.Fixing {
 		hs = append(hs, hint{"K", "stop"})
 	}
@@ -1936,9 +1955,9 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		return m.rateKey(v, k), true
 	}
 	switch {
-	case k == "f" || k == "F" || k == "K":
+	case k == "f" || k == "F" || k == "K" || k == "D":
 		if r.ID == 0 {
-			return m.note("f, F and K act on a PR in magnum's registry: " + m.taskKey(task) + " has none there"), true
+			return m.note("f, F, K and D act on a PR in magnum's registry: " + m.taskKey(task) + " has none there"), true
 		}
 		return m.prKey(k, r), true
 	case k == "c":

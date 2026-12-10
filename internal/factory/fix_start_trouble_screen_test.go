@@ -1,0 +1,92 @@
+package factory
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
+)
+
+// startFailOf is a backoff after run failed starts in a row of class cause
+// at prHead, the first 40 minutes before the screen's now, the next try 20
+// minutes after it.
+func startFailOf(cause string, run int) *fixwork.StartFail {
+	return &fixwork.StartFail{Head: prHead, Fails: run, Cause: cause, At: screenNow.Add(-5 * time.Minute), Next: screenNow.Add(20 * time.Minute),
+		Run: run, Since: screenNow.Add(-40 * time.Minute), Line: "claim factory4 for example/talkable#4610: reset_db failed"}
+}
+
+// The factory's fix loop on your PR whose start failed three times in a row
+// for one class puts the PR's row in NEEDS YOU (its verdict still says the
+// backoff, which goes on), its blocker naming the count and the class, its
+// card the run in words (the error's line, since when, the next try) and
+// your moves with their keys and the factory's pick: for a reset of the
+// copy's databases (1) f, (2) D, (3) F and the pick (2), whose key is the
+// row's move; for any other class (1) f and (3) F, the pick (1). A
+// published task's PR says the same on the task's card. Two failures, and
+// fix off, leave the row where its verdict puts it.
+func TestFailedStartsThatWaitOnYouPutTheRowInNeedsYouWithItsMoves(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	backoff := verdict(engine.OpenWaits, "the fix loop's start failed at a1b2c3d (…; 3 failures in a row): autofix starts it again at 09:25")
+	r.own(81, 4610, func(v *PRState) {
+		v.HasOpen, v.Open, v.StartFail = true, backoff, startFailOf(startCauseResetDB, 3)
+	})
+	r.own(82, 4611, func(v *PRState) {
+		v.HasOpen, v.Open, v.StartFail = true, backoff, startFailOf(startCauseResetDB, 2)
+	})
+	r.own(83, 4612, func(v *PRState) {
+		v.HasOpen, v.Open, v.StartFail, v.FixOff = true, backoff, startFailOf(startCauseResetDB, 3), true
+	})
+	task := r.publishedTask("PR-12340", 4613)
+	r.pr(4613, func(v *PRState) {
+		v.HasOpen, v.Open, v.StartFail = true, backoff, startFailOf(startCauseClaim, 4)
+	})
+	d := r.data(time.Time{})
+
+	row := rowOf(t, d, "#4610")
+	switch {
+	case row.Group != tui.GroupNeedsYou || row.Mark != tui.MarkNeedsYou || row.Class != string(waits.ClassFixStartFails):
+		t.Errorf("the row: group %v, mark %v, class %q; want NEEDS YOU, %s", row.Group, row.Mark, row.Class, waits.ClassFixStartFails)
+	case len(row.WaitsOn) != 1 || !row.WaitsOn[0].OnYou ||
+		row.WaitsOn[0].What != "fix of #4610 failed to start 3 times in a row ("+startCauseResetDB+")" || row.WaitsOn[0].Short != startFailsShort:
+		t.Errorf("its blocker %+v", row.WaitsOn)
+	case row.Move != "D recreates the copy's databases and retries" || row.MoveShort != "D":
+		t.Errorf("its move %q (%q), want the pick, D", row.Move, row.MoveShort)
+	case !row.Since.Equal(screenNow.Add(-40 * time.Minute)):
+		t.Errorf("since %v, want the run's first failure", row.Since)
+	case row.PR == nil || !row.PR.RecreateDBs:
+		t.Errorf("its PR %+v, want D to recreate the copy's databases", row.PR)
+	}
+	card := d.Cards[-81].Task
+	f := startFailOf(startCauseResetDB, 3)
+	if card.WaitingFor != f.OnYouWords(screenNow) || !strings.Contains(card.WaitingFor, "reset_db failed") ||
+		!strings.Contains(card.WaitingFor, "autofix tries again at "+fixwork.WaitClock(f.Next, screenNow)) {
+		t.Errorf("its card waits for %q", card.WaitingFor)
+	}
+	want := []string{"(1) f retry now", "(2) D recreate the copy's databases and retry", "(3) F stop autofix on it",
+		"the factory picks (2): " + startFailPickWhy(startCauseResetDB)}
+	if !slices.Equal(card.Options, want) {
+		t.Errorf("its card's options %q, want %q", card.Options, want)
+	}
+
+	for _, key := range []string{"#4611", "#4612"} {
+		if row := rowOf(t, d, key); row.Group == tui.GroupNeedsYou || row.Class == string(waits.ClassFixStartFails) || row.PR != nil && row.PR.RecreateDBs {
+			t.Errorf("%s (two failures, or fix off) is on you: %+v", key, row)
+		}
+	}
+
+	if row := rowOf(t, d, "PR-12340"); row.Group != tui.GroupNeedsYou || row.Move != "f retries now" || row.MoveShort != "f" ||
+		row.PR == nil || row.PR.RecreateDBs {
+		t.Errorf("a published task's PR whose claim failed 4 times: group %v, move %q (%q), PR %+v; want NEEDS YOU, f, no D", row.Group,
+			row.Move, row.MoveShort, row.PR)
+	}
+	want = []string{"(1) f retry now", "(3) F stop autofix on it", "the factory picks (1): " + startFailPickWhy(startCauseClaim)}
+	if got := d.Cards[task.ID].Task.Options; !slices.Equal(got, want) {
+		t.Errorf("the task's card's options %q, want %q", got, want)
+	}
+}

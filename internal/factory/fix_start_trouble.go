@@ -13,16 +13,30 @@ package factory
 // which a restart reads and the next loop carries (nextLoop). The wait's
 // attention lifts when the loop's turn goes out or the loop ends; a turn
 // that goes out also ends the backoff.
+//
+// Failed starts of one class in a row on one head wait on you once they
+// are fixwork.StartFailsOnYou (DECISIONS "Failed starts of a fix loop that
+// keep failing for one cause wait on you"): the PR is in what waits on you
+// (startFailNeeds, needs.go) and in NEEDS YOU on the factory screen
+// (startFailWait), naming the class, the error's first line, the count
+// since when and the next try, with your moves and the factory's pick
+// (startFailOptions); the run's third failure alerts, then at most one an
+// hour while it lasts (failedStart), each with the count, which no dedupe
+// of the first's swallows. Autofix's backoff goes on meanwhile, and a turn
+// that goes out, a new head, your fix or fix off ends the wait.
 
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -189,23 +203,68 @@ func (e *Engine) startWaitTooLong(ctx context.Context, w registry.PRWork, l fixL
 		"says what holds it, and `magnum abort %s` stops the loop", textx.DurationWords(limit), words, workKey(w)), true)
 }
 
+// The classes of a failed start (startFailCause), in fixed words: a
+// refused MySQL, another refused service of the machine, a claim whose
+// reset of the copy's databases failed (reset_db, the schema's load), any
+// other failed claim, a fixer that did not start, and any other failure.
+const (
+	startCauseDBRefuses      = "the machine's database refuses"
+	startCauseServiceRefuses = "a service of the machine refuses"
+	startCauseResetDB        = "its copy's databases could not be reset"
+	startCauseClaim          = "its checkout could not be claimed"
+	startCauseFixer          = "its fixer did not start"
+	startCauseOther          = "its start failed"
+)
+
 // startFailCause is the class of a failed start's why, in fixed words, by
-// which its trouble is said once (startTrouble's cause) and the backoff
-// names it.
+// which its trouble is said once (startTrouble's cause), the backoff names
+// it, and its run in a row waits on you (fixwork.StartFail.Run). A claim
+// that failed in reset_db (its step, the schema's load, or MySQL's 3730) is
+// a reset of the copy's databases, which recreating them may cure
+// (startFailOptions); a refused connection is the machine's, which it
+// never does.
 func startFailCause(why string) string {
 	low := strings.ToLower(why)
 	switch {
 	case strings.Contains(low, "connection refused") && (strings.Contains(low, "3306") || strings.Contains(low, "mysql") ||
 		strings.Contains(low, "schema") || strings.Contains(low, "database")):
-		return "the machine's database refuses"
+		return startCauseDBRefuses
 	case strings.Contains(low, "connection refused"):
-		return "a service of the machine refuses"
+		return startCauseServiceRefuses
+	case strings.HasPrefix(why, failClaimLead) && (strings.Contains(low, "reset_db") || strings.Contains(low, "db:schema:load") ||
+		strings.Contains(why, slots.Refused3730) || slots.ForeignKeyDropRefused(why)):
+		return startCauseResetDB
 	case strings.HasPrefix(why, failClaimLead):
-		return "its checkout could not be claimed"
+		return startCauseClaim
 	case strings.HasPrefix(why, failStartLead):
-		return "its fixer did not start"
+		return startCauseFixer
 	}
-	return "its start failed"
+	return startCauseOther
+}
+
+// startFailLineRunes bounds the error line a wait on you names.
+const startFailLineRunes = 240
+
+// The parts of an error line a wait on you leaves out (startFailLine): an
+// absolute or home path, and a variable's value.
+var (
+	startFailPathRe = regexp.MustCompile(`(^|[\s'"(=:,\[])(~?/[^\s'"()\[\],;]+)`)
+	startFailEnvRe  = regexp.MustCompile(`\b([A-Z][A-Z0-9_]+)=("[^"]*"|'[^']*'|[^\s,;()]+)`)
+)
+
+// startFailLine is the first line of a failed start's why as its wait on
+// you names it, the class's lead left out (the class names it): scrubbed
+// (secrets, emails and hosts: scrub.Text), each path cut to "…" (the copy
+// is named by its name, never its folder) and each variable's value too,
+// clipped to startFailLineRunes.
+func startFailLine(why string) string {
+	line := textx.FirstLine(why)
+	for _, lead := range []string{failClaimLead, failStartLead} {
+		line = strings.TrimPrefix(line, lead)
+	}
+	line = startFailEnvRe.ReplaceAllString(line, "$1=…")
+	line = startFailPathRe.ReplaceAllString(line, "$1…")
+	return textx.Clip(scrub.Text(line), startFailLineRunes)
 }
 
 // The leads of failFix's whys that name a class (startFailCause).
@@ -217,18 +276,24 @@ const (
 // failedStart is a loop of PR work w that ended as failed before its first
 // turn went out (why): the backoff before autofix starts one again on its
 // head (the ledger's StartFail, the count in a row going on on the same
-// head, from 1 on another), and the failure said once per head and cause
-// (startTrouble), naming the cause and when autofix tries again.
+// head, from 1 on another, and the run of its class, from 1 after another
+// class: fixwork.StartFail.After), the failure said once per head and cause
+// (startTrouble), naming the cause and when autofix tries again, and, once
+// the run waits on you, its alert (startFailsText, when
+// fixwork.StartFail.AlertDue: at the run's fixwork.StartFailsOnYou-th
+// failure, then at most once an hour while it lasts), which the record
+// marks before it goes out.
 func (e *Engine) failedStart(ctx context.Context, w registry.PRWork, why string) {
 	cause, now := startFailCause(why), e.now().UTC()
-	fail := fixwork.StartFail{Head: w.Head, Fails: 1, Cause: cause, At: now}
+	fail := fixwork.StartFail{Head: w.Head, Fails: 1, Cause: cause, At: now, Next: now.Add(fixwork.StartBackoff(1))}
+	due := false
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
 	if err == nil {
 		l := cur.Ledger
-		if p := l.StartFail; p != nil && p.Head == w.Head {
-			fail.Fails = p.Fails + 1
+		fail = l.StartFail.After(w.Head, cause, startFailLine(why), now)
+		if due = fail.AlertDue(now); due {
+			fail.Alerted, fail.AlertedAt = fail.Run, now
 		}
-		fail.Next = now.Add(fixwork.StartBackoff(fail.Fails))
 		l.StartFail = &fail
 		err = e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) })
 	}
@@ -237,6 +302,58 @@ func (e *Engine) failedStart(ctx context.Context, w registry.PRWork, why string)
 	}
 	e.startTrouble(ctx, w, w.Head, cause, fmt.Sprintf("%s%s (%s): autofix starts it again at %s", endedEarlyLead, textx.Clip(why, 300),
 		cause, fixwork.WaitClock(fail.Next, now)), false)
+	if due && err == nil {
+		e.alert(ctx, w.TaskID, startFailsText(workKey(w), fail, now))
+	}
+}
+
+// startFailsText is the wait on you of PR key's failed starts f at now
+// (fixwork.StartFail.OnYou), as its alert and what waits on you say it:
+// "<key> needs you: " and the run in words (fixwork.StartFail.OnYouWords),
+// then your moves, the one the factory picks first (startFailOptions).
+func startFailsText(key string, f fixwork.StartFail, now time.Time) string {
+	opts, pick := startFailOptions(f.Cause)
+	moves := make([]string, 0, len(opts))
+	for _, o := range opts {
+		moves = append(moves, fmt.Sprintf("(%d) %s: `%s`", o.n, o.what, fmt.Sprintf(o.command, key)))
+	}
+	return key + fixNeedsYouWords + f.OnYouWords(now) + fmt.Sprintf("; the factory picks (%d); ", pick) + strings.Join(moves, ", ")
+}
+
+// startFailOption is one of your moves on failed starts that wait on you:
+// its number on the card, what it is and what it does (a row's move after
+// its key), the screen's key that does it, and the command, of the PR's
+// key (%s).
+type startFailOption struct {
+	n                        int
+	what, does, key, command string
+}
+
+// startFailOptions are your moves on failed starts of class cause that wait
+// on you, and the number of the one the factory picks: (1) retry now (your
+// fix, which ends the backoff and starts at once: f, `magnum fix`), for a
+// reset of the copy's databases (2) recreate them and retry (D, `magnum fix
+// --recreate-dbs`: the claim recreates the databases of the copy it claims,
+// its own list through its pool's drop guard, before reset_db), and (3)
+// stop autofix on the PR (fix off: F, `magnum fix --off`). The pick is (2)
+// for a reset of the databases, (1) for any other class.
+func startFailOptions(cause string) (opts []startFailOption, pick int) {
+	retry := startFailOption{n: 1, what: "retry now", does: "retries now", key: "f", command: "magnum fix %s"}
+	off := startFailOption{n: 3, what: "stop autofix on it", does: "stops autofix on it", key: "F", command: "magnum fix --off %s"}
+	if cause == startCauseResetDB {
+		return []startFailOption{retry, {n: 2, what: "recreate the copy's databases and retry", does: "recreates the copy's databases and retries",
+			key: "D", command: "magnum fix --recreate-dbs %s"}, off}, 2
+	}
+	return []startFailOption{retry, off}, 1
+}
+
+// startFailPickWhy is why the factory picks its move on failed starts of
+// class cause that wait on you (startFailOptions).
+func startFailPickWhy(cause string) string {
+	if cause == startCauseResetDB {
+		return "the same reset of the copy's databases failed each time, and databases that start empty load the schema anew"
+	}
+	return "nothing of the copy needs to change for a try, and your fix tries at once"
 }
 
 // endStartFail ends PR work w's backoff after failed starts (a turn went
@@ -251,4 +368,36 @@ func (e *Engine) endStartFail(ctx context.Context, w registry.PRWork) {
 	if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
 		e.log.Warn("fix lane: end a failed start's backoff", "work", w.ID, "err", err)
 	}
+}
+
+// startFailNeeds are the PRs whose failed starts wait on you
+// (fixwork.StartFail.OnYou at the head the ledger keeps), as what waits on
+// you lists them (needs.go): by the PR's key, in the words of now
+// (startFailsText: the count since when, the class, the error's first
+// line, the next try, your moves), since the run's first failure; while
+// you did not take the PR out of the factory's fixes, and magnum's registry
+// reads it open at that head (or cannot say, as a fix lane's alert counts
+// then). A registry that cannot list the works lists none, logged.
+func (e *Engine) startFailNeeds(ctx context.Context) []NeedItem {
+	works, err := e.reg.PRWorkIn(ctx, registry.PRWorkIdle, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview,
+		registry.PRWorkPushing, registry.PRWorkReviewing, registry.PRWorkHeld)
+	if err != nil {
+		e.log.Warn("what waits on you: read the fix lane's works for failed starts", "err", err)
+		return nil
+	}
+	now := e.now()
+	var out []NeedItem
+	for _, w := range works {
+		f := w.Ledger.StartFail
+		if w.FixOff != nil || f == nil || !f.OnYou(f.Head) {
+			continue
+		}
+		if pr, open, known := e.fixAlertPR(ctx, w); known && (!open || pr.HeadSHA != f.Head) {
+			continue
+		}
+		key := workKey(w)
+		out = append(out, NeedItem{Key: key, Kind: NeedPR, Line: key + " " + startFailsShort, Wait: startFailsShort,
+			Words: scrub.Text(startFailsText(key, *f, now)), Repo: w.Repo, PR: w.Number, Since: f.Since.UTC()})
+	}
+	return out
 }

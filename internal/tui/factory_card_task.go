@@ -43,6 +43,7 @@ func (p *cardPainter) task(c TaskCard, height, scroll int) (string, int) {
 		head = append(head, p.waitingRows(p.waitingText(c), c.mark)...)
 		head = append(head, p.followRows(c.Follow)...)
 		head = append(head, p.fixNeedRows(c.FixNeeds)...)
+		head = append(head, p.itemRows(c.Options, len(c.Options), "")...) // your moves and the factory's pick, every one
 		head = append(head, p.findingRows(c.Findings)...)
 		head = append(head, p.waitLinkRows(c.Links)...)
 		head = append(head, "")

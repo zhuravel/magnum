@@ -83,6 +83,11 @@ type prWait struct {
 	needs      []string
 	help, card string
 	calls      *tui.QuestionCard
+	// options are your moves on the wait, one a line with its key, and
+	// the factory's pick last, which the card lists under WAITING FOR
+	// (tui.TaskCard.Options: failed starts that wait on you,
+	// startFailWait); none for any other wait.
+	options []string
 	// cells are the PR's CI, FINDINGS and APPR cells (prCells).
 	cells prCells
 	// pr is the PR as the row's f, F and K act on it (screenPR), and info
@@ -379,7 +384,9 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // off (magnum still reviews the PR: what magnum's row says, rowWait, with
 // fix off named), a fresh verdict of your mute that offOf does not leave
 // alone (your merge: mutedWait, judged without the review magnum will not
-// do; a round you forced, a fix you asked for: rowWait), its fresh verdict
+// do; a round you forced, a fix you asked for: rowWait), the factory's
+// failed starts that wait on you while fix is on (startFailWait: its
+// verdict still says the backoff, which goes on), its fresh verdict
 // (verdictWait), its attention or stalemate (attentionWait), your merge of
 // a PR your mute holds without a fresh verdict (mutedWait), a verdict the
 // look owes (a stale one, or one still to come: magnum looking at the PR,
@@ -459,6 +466,10 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 			return mutedWait(st, n, c)
 		}
 		return rowWait(st, n, c) // a round you forced or a fix you asked for (offOf): magnum's row says it
+	case !st.FixOff && st.StartFail.OnYou(st.Head):
+		// fix_start_trouble.go: the factory's loop failed to start 3 times in a row for one cause; its verdict still
+		// says the backoff, which goes on
+		return startFailWait(st, n, c)
 	case st.HasOpen && !st.Stale:
 		w := verdictWait(st, n, c)
 		// an idle verdict's words stay while you ask a reviewer: the PR waits
@@ -1224,6 +1235,32 @@ func rereviewAt(st PRState) string { return cmp.Or(st.Fix.Head, st.Head) }
 // verifying) at the loop's head.
 func rereviewRuns(st PRState) bool {
 	return slices.Contains(store.InFlightStates, st.State) && st.Head == rereviewAt(st)
+}
+
+// startFailWait is the wait on you of open PR #n (st) whose factory loop
+// failed to start fixwork.StartFailsOnYou times in a row for one class at
+// its head (st.StartFail, fix_start_trouble.go): in NEEDS YOU, its blocker
+// the count and the class, its long form and card the run in words (since
+// when, the error's first line, autofix's next try: the backoff goes on),
+// since the run's first failure; its move the factory's pick
+// (startFailOptions: D recreates the copy's databases for a reset of them
+// that failed, else f retries now), and its card your moves with their keys
+// and the pick (options).
+func startFailWait(st PRState, n int, c prClock) prWait {
+	f := st.StartFail
+	what := fmt.Sprintf("fix of #%d failed to start %s in a row (%s)", n, textx.Count(f.Run, "time", "times"), f.Cause)
+	long := f.OnYouWords(c.now)
+	w := youWait(waits.ClassFixStartFails, what, startFailsShort, long)
+	w.card, w.since = long, f.Since
+	opts, pick := startFailOptions(f.Cause)
+	for _, o := range opts {
+		w.options = append(w.options, fmt.Sprintf("(%d) %s %s", o.n, o.key, o.what))
+		if o.n == pick {
+			w.move, w.moveShort = o.key+" "+o.does, o.key
+		}
+	}
+	w.options = append(w.options, fmt.Sprintf("the factory picks (%d): %s", pick, startFailPickWhy(f.Cause)))
+	return w
 }
 
 // heldFixWait is PR #n that needs your attention, or where magnum stopped

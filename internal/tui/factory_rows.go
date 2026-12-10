@@ -242,6 +242,11 @@ type FactoryPR struct {
 	Rereview, ReviewRuns bool
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
+	// RecreateDBs says the factory's fix of it failed to start 3 times in a
+	// row because its fix copy's databases could not be reset: D asks the
+	// factory to recreate them and retry (`magnum fix --recreate-dbs`);
+	// on any other row D says why it does nothing.
+	RecreateDBs bool
 	// KeptAttention is the attention the factory's fix loop of the PR kept
 	// for you itself, which magnum's row of it does not hold (an ineligible
 	// PR of a manual repository), in the words magnum would store, as the
@@ -839,6 +844,12 @@ type TaskCard struct {
 	// magnum keeps, "" for none.
 	FixNeeds  []string
 	FixReport string
+	// Options are your moves on what the task or the PR waits on you for,
+	// one a line with its key ("(1) f retry now"), the factory's pick last
+	// ("the factory picks (1): …"), drawn under WAITING FOR after FixNeeds
+	// (a fix loop's start that failed 3 times in a row for one cause); none
+	// for any other wait.
+	Options []string
 	// Findings are the local review's blocking findings of a task its cap
 	// stopped for you ("P2 <title> · <path>"), one each, drawn under WAITING
 	// FOR as FixNeeds are; none for any other task.
