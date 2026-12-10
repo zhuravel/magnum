@@ -36,7 +36,9 @@ package factory
 // security and secret-tool first on its PATH. Its verdict (qa_verdict.go:
 // rows, at least one page, a page for each PASS or FAIL row, the env's
 // host, the factory's probe) gets one nudge when the factory refuses it
-// (Runtime.AskAgain); the walk is capped at 50 minutes. The factory decides
+// (Runtime.AskAgain); the walk is capped at 50 minutes (a valid verdict
+// the cap cannot judge, the env's deployments unread, is kept and judged
+// once they read: judgeKept). The factory decides
 // (judgeWalk), from the rows and its own checks of the saved pages, never
 // the walker's summary: a FAIL row, a defect of a blocking class or of P1 or
 // P2, or a 5xx (server_error, P1, one bug a page) is a bug. A deployment of
@@ -50,7 +52,8 @@ package factory
 // counts toward none); the fixer's push is a new head, which needs a new
 // deploy and a new walk. What needs you (bugs past the cap, a QA fix
 // dropped, a second harness or disturbed run, a check the app blocked, a
-// sign-in that failed, a verdict refused after its nudge, two cut walks)
+// sign-in that failed, a verdict refused after its nudge, two cut walks,
+// stagingHeldMax held ones, a bugs file the fix lane cannot read)
 // raises one alert, and `magnum factory retry <task> --staging <env>` walks
 // again, with --accept-qa accepts the bugs at the head (a new head blocks
 // them again), with --skip ends the env skipped.
@@ -58,7 +61,10 @@ package factory
 // Everything is in staging-qa.json in the task's folder, so a restart keeps
 // it: a walk the daemon's stop cut (stopStagingWalks) or a crash left is
 // interrupted, counts toward nothing, and starts afresh, stagingCutMax of
-// them at a head at most. The screen draws each env's state on the PR's row
+// them at a head at most. A walk does not begin while its walker's start
+// is held for hours (walkerHold: its kind paused, Codex's budget); an ask
+// held all the same ends its run held, uncounted, stagingHeldMax of them at
+// a head at most. The screen draws each env's state on the PR's row
 // (its staging cell) and one line per env on the task's card.
 
 import (
@@ -113,14 +119,24 @@ const (
 	stagingCutWait = 10 * time.Second
 	// stagingHeldWait is how long a walk whose walker's ask met its row in
 	// use (stagingCutHeld: a turn at work, you in a pane, a hold of starts)
-	// waits before the next walk at its head starts.
+	// waits before the next walk at its head starts; stagingHeldMax is how
+	// many such walks at one head may end held, each uncounted, before the
+	// env needs you.
 	stagingHeldWait = 5 * time.Minute
+	stagingHeldMax  = 4
 )
 
-// stagingCutHeld is the cut of a run whose walker's ask met its row in use
+// The cuts of staging QA's own (stagingQARun.Cut), beside qaCutCrash and
+// qaCutDrain: stagingCutHeld, a run whose walker's ask met its row in use
 // or a hold of starts (walkAskWaits): uncounted, a wait of the next tick's,
-// never a walk that needs you.
-const stagingCutHeld = "held"
+// at most stagingHeldMax at a head; stagingCutUnjudged, a run whose valid
+// verdict the walk's cap could not judge (the env's deployments unread):
+// its browser and its walker gone, its verdict kept in its folder and
+// judged once the deployments read (judgeKept), never walked again for it.
+const (
+	stagingCutHeld     = "held"
+	stagingCutUnjudged = "unjudged"
+)
 
 // The states of an env's staging QA (stagingQAEnv.State).
 const (
@@ -402,13 +418,13 @@ func (v *stagingQAEnv) rewalks(head, again string, since time.Time) int {
 	return n
 }
 
-// cutsSince counts the env's walks at head that a crash or the daemon's
-// stop cut, started after since (the last walk that ended uncut, or your
-// ask of a walk again).
-func (v *stagingQAEnv) cutsSince(head string, since time.Time) int {
+// cutsSince counts the env's walks at head that one of cuts cut (a crash
+// or the daemon's stop; a held ask), started after since (the last walk
+// that ended uncut, or your ask of a walk again).
+func (v *stagingQAEnv) cutsSince(head string, since time.Time, cuts ...string) int {
 	n := 0
 	for _, r := range v.Runs {
-		if r.Head == head && r.Outcome == walkInterrupted && (r.Cut == qaCutCrash || r.Cut == qaCutDrain) && r.Started.After(since) {
+		if r.Head == head && r.Outcome == walkInterrupted && slices.Contains(cuts, r.Cut) && r.Started.After(since) {
 			n++
 		}
 	}
@@ -592,6 +608,10 @@ func (e *Engine) stagingQAEnvStep(ctx context.Context, q *qaSubject, st PRState,
 		e.tendWalk(ctx, q, s, sok, env, rec, run)
 		return
 	}
+	if run := rec.keptRun(); run != nil && !rec.Skipped && !rec.WalkAsked.After(run.Started) { // your skip or retry leaves it unjudged
+		e.judgeKept(ctx, q, s, sok, env, rec, run)
+		return
+	}
 	switch {
 	case !st.Found || st.GHState != store.GHOpen || head == "":
 		rec.set(StagingQAWaiting, rec.Head, q.noOpenPR(), "", now)
@@ -631,9 +651,14 @@ func (e *Engine) stagingQAEnvStep(ctx context.Context, q *qaSubject, st PRState,
 			return
 		}
 	}
-	if n := rec.cutsSince(head, since); n >= stagingCutMax {
+	if n := rec.cutsSince(head, since, qaCutCrash, qaCutDrain); n >= stagingCutMax {
 		e.stagingQAYou(ctx, q, env, rec, head, fmt.Sprintf("%d walks at %s were cut before their verdict (a crash or the daemon's stop): no walk starts again by itself",
 			n, textx.ShortSHA(head)))
+		return
+	}
+	if n := rec.cutsSince(head, since, stagingCutHeld); n >= stagingHeldMax { // a hold no check before the walk sees: bounded
+		e.stagingQAYou(ctx, q, env, rec, head, fmt.Sprintf("%d walks at %s ended held, their walker's start held or its row in use (the last: %s): "+
+			"no walk starts again by itself", n, textx.ShortSHA(head), rec.heldWhy(head)))
 		return
 	}
 	if why, move := e.stagingQAWait(ctx, q, st, s, sok, env, f); why != "" {
@@ -850,7 +875,63 @@ func (e *Engine) stagingQAWait(ctx context.Context, q *qaSubject, st PRState, s 
 	if who, what, ok := e.mayLaunch(); !ok {
 		return "the walk waits: " + cmp.Or(what, who), ""
 	}
+	if why := e.walkerHold(ctx, q); why != "" {
+		return why, ""
+	}
 	return e.walkRowWhy(ctx, q, f.env(env.Name), head), ""
+}
+
+// walkerHold is why the staging walker of subject q cannot start now, ""
+// when it may: its kind, as q runs it, paused (a usage limit until its
+// reset, a logout preflight found, an overload: Runtime.Paused), or, for a
+// walker on Codex, Codex's budget at or past [usage] codex_soft
+// (codexYield), as a fixer's start waits for them (startFix). The
+// runtime's start holds both too, but only once the walk's browser started
+// and its sign-in ran: a hold of hours would begin a walk, and end it held,
+// every stagingHeldWait. A logout no preflight found yet holds the first
+// ask, which pauses the kind; the role's absence, or a kind off q, is
+// askWalker's to say.
+func (e *Engine) walkerHold(ctx context.Context, q *qaSubject) string {
+	role, ok := e.cfg.FactoryRole(config.FactoryStagingWalkerRole)
+	if !ok || e.d.Runtime == nil {
+		return ""
+	}
+	if !q.taskless() {
+		if r, err := e.d.Runtime.RunsAs(q.t, role); err == nil {
+			role = r
+		}
+	}
+	kind := role.AgentKind()
+	if p := e.d.Runtime.Paused(kind); p != nil {
+		return "the walk waits out " + kind + "'s pause: " + p.Error()
+	}
+	if kind == config.KindCodex {
+		if why, _ := e.codexYield(ctx); why != "" {
+			return "the walk waits: " + why
+		}
+	}
+	return ""
+}
+
+// heldAskWords are the words of a walk whose walker's ask err held
+// (walkAskWaits): the row in use, or a hold of starts.
+func heldAskWords(q *qaSubject, err error) string {
+	cause := textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200)
+	if errors.Is(err, agents.ErrBusy) || errors.Is(err, agents.ErrHumanActive) {
+		return "the walker's ask met " + q.rowWords() + " in use (" + cause + ")"
+	}
+	return "the walker's start was held (" + cause + ")"
+}
+
+// heldWhy is why the env's newest held walk at head ended (stagingCutHeld),
+// "" for none.
+func (v *stagingQAEnv) heldWhy(head string) string {
+	for _, r := range slices.Backward(v.Runs) {
+		if r.Head == head && r.Cut == stagingCutHeld {
+			return r.Why
+		}
+	}
+	return ""
 }
 
 // walkRowWhy is why the walk of env rec at head waits for its walker's row,
@@ -865,7 +946,7 @@ func (e *Engine) walkRowWhy(ctx context.Context, q *qaSubject, rec *stagingQAEnv
 			continue
 		}
 		if at := r.Ended.Add(stagingHeldWait); r.Cut == stagingCutHeld && e.now().Before(at) {
-			return fmt.Sprintf("the walker's ask met %s in use at %s; QA walks again at %s", q.rowWords(), clock(r.Ended), clock(at))
+			return fmt.Sprintf("the walker's last ask was held at %s; QA walks again at %s", clock(r.Ended), clock(at))
 		}
 		break
 	}
@@ -1138,9 +1219,10 @@ func (e *Engine) tendWalk(ctx context.Context, q *qaSubject, s staging.EnvStatus
 		return
 	case w.phase == phaseAsk && w.err != nil && walkAskWaits(w.err):
 		// The row in use (a turn at work, you in a pane: the ask parked
-		// nothing) or a hold of starts: a wait, uncounted, never yours.
-		e.endRun(ctx, q, env, rec, run, walkInterrupted, "the walker's ask met "+q.rowWords()+" in use ("+
-			textx.Clip(textx.FirstLine(execx.Redact(w.err.Error())), 200)+")", stagingCutHeld)
+		// nothing) or a hold of starts the check before the walk did not
+		// see (walkerHold): a wait, uncounted, at most stagingHeldMax at a
+		// head.
+		e.endRun(ctx, q, env, rec, run, walkInterrupted, heldAskWords(q, w.err), stagingCutHeld)
 		return
 	case w.phase == phaseAsk && w.err != nil:
 		e.endRun(ctx, q, env, rec, run, walkUnavailable, "the walker did not start: "+textx.Clip(textx.FirstLine(execx.Redact(w.err.Error())), 200), "")
@@ -1384,9 +1466,9 @@ func (e *Engine) checkWalk(ctx context.Context, q *qaSubject, s staging.EnvStatu
 		return
 	}
 	if !sok || s.State == staging.StateUnknown { // the disturbed rule reads the env's newest deployment at the end
-		if e.now().Sub(run.Started) >= stagingWalkCap { // the cap holds for a verdict it cannot judge too: the browser goes
-			e.endRun(ctx, q, env, rec, run, walkUnavailable, "the env's deployments could not be read to judge the walker's verdict within "+
-				shortAge(stagingWalkCap), "")
+		if e.now().Sub(run.Started) >= stagingWalkCap { // the browser and the walker go at the cap; the verdict stays (judgeKept)
+			e.endRun(ctx, q, env, rec, run, walkInterrupted, "the env's deployments could not be read to judge the walker's verdict within "+
+				shortAge(stagingWalkCap)+": it is judged once they read", stagingCutUnjudged)
 		}
 		return
 	}
@@ -1573,6 +1655,14 @@ func (e *Engine) endRun(ctx context.Context, q *qaSubject, env config.FactorySta
 			e.log.Warn("staging QA: stop the factory's browser", "task", q.t.ID, "pr", prLabel(q.pr), "env", env.Name, "err", err)
 		}
 	}
+	e.runEnds(ctx, q, env, rec, run, outcome, why, cut)
+}
+
+// runEnds records env's run ended with outcome, for why (cut: what cut an
+// interrupted one), its event, and the env's state as the next tick
+// decides it (an end that needs you says so at once): endRun's record,
+// once the walk's goroutine, walker and browser are gone, and judgeKept's.
+func (e *Engine) runEnds(ctx context.Context, q *qaSubject, env config.FactoryStaging, rec *stagingQAEnv, run *stagingQARun, outcome, why, cut string) {
 	run.Ended, run.Outcome, run.Why, run.Cut = e.now(), outcome, why, cut
 	phase := registry.PhaseOK
 	switch outcome {
@@ -1583,16 +1673,52 @@ func (e *Engine) endRun(ctx context.Context, q *qaSubject, env config.FactorySta
 	}
 	e.qaEvent(ctx, q, phase, fmt.Sprintf("QA on %s, run %d at %s: %s: %s", env.Name, run.N, textx.ShortSHA(run.Head), outcome, why))
 	now := e.now()
-	switch outcome { // the next tick decides the rest: the hand of the bugs, a walk again
-	case walkUnavailable:
+	switch { // the next tick decides the rest: the hand of the bugs, a walk again
+	case outcome == walkUnavailable:
 		e.stagingQAYou(ctx, q, env, rec, run.Head, why)
-	case walkPassed:
+	case outcome == walkPassed:
 		rec.set(StagingQAPassed, run.Head, passedWords(*run), "", now)
-	case walkBugs:
+	case outcome == walkBugs:
 		rec.set(StagingQABugs, run.Head, why, "", now)
+	case cut == stagingCutUnjudged:
+		rec.set(StagingQAWaiting, run.Head, why, "", now)
 	default:
 		rec.set(StagingQAWaiting, run.Head, why+": QA walks again", "", now)
 	}
+}
+
+// keptRun is the env's newest run when the cap ended it with a valid
+// verdict it could not judge (stagingCutUnjudged), nil for none: once a
+// later run began, it is left as it was.
+func (v *stagingQAEnv) keptRun() *stagingQARun {
+	if n := len(v.Runs); n > 0 && v.Runs[n-1].Cut == stagingCutUnjudged {
+		return &v.Runs[n-1]
+	}
+	return nil
+}
+
+// judgeKept judges run's kept verdict (keptRun) against its own head and
+// tip once the env's deployments read (s), as checkWalk would have at its
+// end: its outcome replaces the cut, with its event and its report; while
+// they cannot be read, the env waits and no walk starts. A verdict that no
+// longer reads (its files moved since) needs you, as one refused after
+// its nudge does.
+func (e *Engine) judgeKept(ctx context.Context, q *qaSubject, s staging.EnvStatus, sok bool, env config.FactoryStaging, rec *stagingQAEnv,
+	run *stagingQARun) {
+	if !sok || s.State == staging.StateUnknown {
+		rec.set(StagingQAWaiting, run.Head, fmt.Sprintf("the walker's verdict of run %d at %s is judged once the env's deployments read",
+			run.N, textx.ShortSHA(run.Head)), "", e.now())
+		return
+	}
+	dir := e.qaDir(q)
+	v, p := e.readStagingVerdict(dir, e.checksDir(q, *run), env, *run)
+	if p != nil {
+		e.runEnds(ctx, q, env, rec, run, walkUnavailable, "the walker's kept verdict no longer reads: "+p.String(), "")
+		return
+	}
+	outcome, why := e.judgeWalk(dir, env, run, v, s)
+	e.runEnds(ctx, q, env, rec, run, outcome, why, "")
+	e.reportWalk(q, env, *run, v)
 }
 
 // stopStagingWalks ends every walk in flight as the daemon stops

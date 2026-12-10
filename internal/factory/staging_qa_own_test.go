@@ -306,7 +306,8 @@ func TestYourOwnPRsWalkEndsWhenThePRLeaves(t *testing.T) {
 // A list of your PRs that cannot be read cuts no walk of them, and leaves
 // none alone: a walk in flight is tended from its record, its PR and its
 // work (tendOwnWalks), so its verdict is judged and its cap ends a walker
-// that wrote none, its browser stopped.
+// that wrote none, its browser stopped; a valid verdict the cap cannot
+// judge is kept and judged once the PRs and the env's deployments read.
 func TestAFailedReadOfYourPRsCutsNoWalk(t *testing.T) {
 	unread := func(r *ownQARig) {
 		r.magnum.mu.Lock()
@@ -342,7 +343,7 @@ func TestAFailedReadOfYourPRsCutsNoWalk(t *testing.T) {
 			t.Fatalf("stopped browsers %v, want your PR's void browser", b)
 		}
 	})
-	t.Run("its cap ends a verdict it cannot judge", func(t *testing.T) {
+	t.Run("its cap keeps a verdict it cannot judge", func(t *testing.T) {
 		r := newOwnQARig(t)
 		run := r.ownToWalk("void")
 		unread(r)
@@ -355,8 +356,21 @@ func TestAFailedReadOfYourPRsCutsNoWalk(t *testing.T) {
 		r.clock.Add(stagingWalkCap)
 		r.step()
 		got := r.ownEnv("void")
-		if got.Runs[0].Outcome != walkUnavailable || !strings.Contains(got.Runs[0].Why, "could not be read to judge the walker's verdict") {
-			t.Fatalf("void past the cap with its env unread: %+v", got.Runs)
+		if got.Runs[0].Outcome != walkInterrupted || got.Runs[0].Cut != stagingCutUnjudged ||
+			!strings.Contains(got.Runs[0].Why, "could not be read to judge the walker's verdict") {
+			t.Fatalf("void past the cap with its env unread: %+v, want its verdict kept, unjudged", got.Runs)
+		}
+		q := &qaSubject{pr: ownRef}
+		if b := r.copies.log().stoppedBrowsers; !slices.Contains(b, stagingBrowser(q.name(), "void").Name) {
+			t.Fatalf("stopped browsers %v, want your PR's void browser", b)
+		}
+		r.magnum.mu.Lock()
+		r.magnum.ownErr = nil
+		r.magnum.mu.Unlock()
+		r.live("void", prHead, run.TipAt)
+		r.step()
+		if got := r.ownEnv("void"); got.State != StagingQAPassed || len(got.Runs) != 1 || got.Runs[0].Outcome != walkPassed {
+			t.Fatalf("void once your PRs and its env read: %s %q, runs %+v; want its kept verdict passed", got.State, got.Why, got.Runs)
 		}
 	})
 }
