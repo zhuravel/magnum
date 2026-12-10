@@ -32,8 +32,9 @@ package factory
 //     and whose attention magnum's row no longer holds: the factory lifts
 //     it, with no request (magnum holds nothing to lift).
 //   - review_waits: a person's review work that waits behind the PR's
-//     attention (the look's verdict, fixwork's rule 2: Behind): one alert
-//     asks you, once per set of reviews (beat.json), what to do.
+//     attention, your stop of a loop or the day's cap of loops (the look's
+//     verdict: Behind, BehindHold): one alert asks you, once per set of
+//     reviews and hold (beat.json), what to do.
 
 import (
 	"context"
@@ -411,23 +412,28 @@ func (e *Engine) readBeat(w registry.PRWork) beatRecord {
 }
 
 // behindLead starts, after "needs you: ", the heartbeat's ask about a
-// person's review work behind the PR's attention (review_waits).
-const behindLead = "a person's review work waits behind the PR's attention: "
+// person's review work behind a hold (review_waits).
+const behindLead = "a person's review work waits behind "
 
 // behindWords are the alert of PR work w whose look's verdict v names a
-// person's review work behind the PR's attention, worded as what you do.
+// person's review work behind a hold (v.BehindHold), worded as what you
+// do: `magnum fix` starts the loop past any of them, and an answer to the
+// PR's attention lets the look start it.
 func behindWords(w registry.PRWork, v fixwork.OpenVerdict) string {
 	key := workKey(w)
-	return key + fixNeedsYouWords + behindLead + strings.Join(v.Behind, ", ") + "; answer the attention (`magnum status " + key +
-		"` says what it asks) and the look starts a loop on the review, or `magnum fix " + key + "` starts one now"
+	move := "`magnum fix " + key + "` starts one now"
+	if v.BehindHold == fixwork.BehindAttention {
+		move = "answer the attention (`magnum status " + key + "` says what it asks) and the look starts a loop on the review, or " + move
+	}
+	return key + fixNeedsYouWords + behindLead + v.BehindHold + ": " + strings.Join(v.Behind, ", ") + "; " + move
 }
 
 // behindOf is the look's verdict of PR work w while it names a person's
-// review work behind the PR's attention (fixwork's rule 2), of the head
+// review work behind a hold (fixwork's OpenVerdict.Behind), of the head
 // magnum's registry has for the open PR.
 func (e *Engine) behindOf(ctx context.Context, w registry.PRWork) (fixwork.OpenVerdict, bool) {
 	v, ok := readOpenFile(e.openPath(w))
-	if !ok || v.Verdict != fixwork.OpenNeedsYou || len(v.Behind) == 0 {
+	if !ok || len(v.Behind) == 0 || v.BehindHold == "" {
 		return fixwork.OpenVerdict{}, false
 	}
 	pr, open, known := e.fixAlertPR(ctx, w)
@@ -438,9 +444,10 @@ func (e *Engine) behindOf(ctx context.Context, w registry.PRWork) (fixwork.OpenV
 }
 
 // beatBehind is the review_waits rule on PR work w: the look's verdict
-// holds the start of a person's review work behind the PR's attention,
-// which one alert asks you about, once per set of reviews, while [factory]
-// fix is "on" (with it off no loop starts on the review, as the ask says).
+// holds the start of a person's review work behind a hold (the PR's
+// attention, your stop of a loop, the day's cap of loops), which one alert
+// asks you about, once per set of reviews and hold, while [factory] fix is
+// "on" (with it off no loop starts on the review, as the ask says).
 func (e *Engine) beatBehind(ctx context.Context, w registry.PRWork) (beatStep, bool) {
 	if !e.cfg.Factory.Fixes() {
 		return beatStep{}, false
@@ -454,8 +461,8 @@ func (e *Engine) beatBehind(ctx context.Context, w registry.PRWork) (beatStep, b
 		return s.leave(fmt.Sprintf("asked you at %s already", r.At.UTC().Format(time.RFC3339))), true
 	}
 	s.act = beatAsk
-	s.facts = fmt.Sprintf("the look's verdict on %s (%s) holds the start of %s behind the PR's attention: %s", textx.ShortSHA(v.Head), v.Why,
-		textx.Count(len(v.Behind), "review item of a person", "review items of a person"), strings.Join(v.Behind, ", "))
+	s.facts = fmt.Sprintf("the look's verdict on %s (%s) holds the start of %s behind %s: %s", textx.ShortSHA(v.Head), v.Why,
+		textx.Count(len(v.Behind), "review item of a person", "review items of a person"), v.BehindHold, strings.Join(v.Behind, ", "))
 	s.do = func(ctx context.Context) (string, error) {
 		b, err := json.MarshalIndent(beatRecord{Asked: text, At: e.now().UTC()}, "", "  ")
 		if err == nil {
@@ -475,7 +482,7 @@ func (e *Engine) beatBehind(ctx context.Context, w registry.PRWork) (beatStep, b
 
 // behindStands reports whether the heartbeat's ask ev about PR work w
 // stands: the look's verdict still names the same review work behind the
-// PR's attention.
+// same hold.
 func (e *Engine) behindStands(ctx context.Context, w registry.PRWork, ev registry.Event) bool {
 	v, ok := e.behindOf(ctx, w)
 	return ok && scrub.Text(behindWords(w, v)) == ev.Text

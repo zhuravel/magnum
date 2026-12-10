@@ -207,7 +207,7 @@ const (
 	// whose attention magnum's row no longer holds.
 	BeatMovedOn = "moved_on"
 	// BeatReviewWaits asks you once about a person's review work that
-	// waits behind the PR's attention.
+	// waits behind a hold: the PR's attention, your stop, the day's cap.
 	BeatReviewWaits = "review_waits"
 )
 

@@ -143,11 +143,50 @@ func TestRule2NamesThePersonsReviewWorkBehindTheAttention(t *testing.T) {
 	f := leftFacts([]string{"4400000911 P2 app/models/offer.rb:43: not fixed. The author's call."}, review, botThread(4100))
 	v, _, _ := DecideOpen(f)
 	wantVerdict(t, v, OpenNeedsYou, "needs your attention (fix)")
-	if len(v.Behind) != 1 || v.Behind[0] != review.URL {
-		t.Errorf("Behind = %v, want the person's review alone", v.Behind)
+	if len(v.Behind) != 1 || v.Behind[0] != review.URL || v.BehindHold != BehindAttention {
+		t.Errorf("Behind = %v (%q), want the person's review alone behind the attention", v.Behind, v.BehindHold)
 	}
 	f.Items = []Item{botThread(4100)}
-	if v, _, _ := DecideOpen(f); len(v.Behind) != 0 {
-		t.Errorf("Behind = %v behind a bot's thread alone", v.Behind)
+	if v, _, _ := DecideOpen(f); len(v.Behind) != 0 || v.BehindHold != "" {
+		t.Errorf("Behind = %v (%q) behind a bot's thread alone", v.Behind, v.BehindHold)
+	}
+}
+
+// On 2026-12-10 a person's two change requests on an own PR started no loop
+// for two hours: the PR's third loop of the day had started, and the day's
+// cap held the start. Your stop of a loop (`magnum abort`) holds the head the
+// same way. Both verdicts name the person's review work behind them, which
+// the factory's heartbeat asks you about, and a bot's thread alone is no
+// person's review.
+func TestTheStopAndTheDaysCapNameThePersonsReviewWorkBehindThem(t *testing.T) {
+	review := colleagueReview(9001)
+	holds := map[string]struct {
+		hold    func(*Facts)
+		verdict string
+		why     string
+		named   string
+	}{
+		"the day's cap": {func(f *Facts) {
+			f.Ledger.Starts = []time.Time{openNow.Add(-5 * time.Hour), openNow.Add(-3 * time.Hour), openNow.Add(-time.Hour)}
+		}, OpenNeedsYou, "3 loops today: f starts another", BehindCap},
+		"your stop": {func(f *Facts) {
+			f.Ledger.Stopped = &StopHold{Head: f.PR.HeadSHA, At: openNow.Add(-20 * time.Minute)}
+		}, OpenWaits, "you stopped its fix loop", BehindStop},
+	}
+	for name, c := range holds {
+		t.Run(name, func(t *testing.T) {
+			f := idleFacts()
+			f.Items = []Item{review, botThread(4100)}
+			c.hold(&f)
+			v, _, _ := DecideOpen(f)
+			wantVerdict(t, v, c.verdict, c.why)
+			if len(v.Behind) != 1 || v.Behind[0] != review.URL || v.BehindHold != c.named {
+				t.Errorf("Behind = %v (%q), want the person's review alone behind %q", v.Behind, v.BehindHold, c.named)
+			}
+			f.Items = []Item{botThread(4100)}
+			if v, _, _ := DecideOpen(f); len(v.Behind) != 0 || v.BehindHold != "" {
+				t.Errorf("Behind = %v (%q) behind a bot's thread alone", v.Behind, v.BehindHold)
+			}
+		})
 	}
 }

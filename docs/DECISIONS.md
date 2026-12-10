@@ -44900,6 +44900,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
       the PR until a new head.
     - Two loops held on a local default that an older build's proof read wrong took `magnum fix --done` each.
     - A held loop whose PR moved to a new head kept its alert standing while magnum's row had moved on.
+    - A person's two change requests on an own PR started no loop for two hours. The PR's third loop of the day had
+      started (you stopped it with `magnum abort`), and the day's cap (`autofix_max_loops`) held the start. The
+      look's verdict needed you, but the PR's row said "reviewed" and nothing asked you.
   - The rule (internal/factory, heartbeat.go). A registry of rules (`beatRules`): each has a name, the PR work
     phases it checks, and a check that says what it does with a PR's work: lift, free, ask, or leave with the reason.
     The daemon sweeps after the requests and before the fix lane, at each tick, with no agent and no read of GitHub:
@@ -44917,12 +44920,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - `moved_on` lifts a loop held for you when the PR's head changed after the hold and magnum's row no longer holds
       its attention. The factory lifts it alone: magnum holds nothing to lift. A closed or merged PR stays
       `healClosedHeld`'s.
-    - `review_waits` asks you once about a person's review work that waits behind the PR's attention, while
-      `[factory] fix` is "on" (with it off no loop starts on the review, as the ask says). fixwork's
-      rule 2 now names that work in its verdict (`OpenVerdict.Behind`: threads and review bodies of another reviewer
-      who is no bot). The ask is one fix lane alert per PR, worded as what you do. `beat.json` in the PR's folder
-      keeps its words, so a new set of reviews asks again and the same set does not. The alert stands while the
-      look's verdict names the same set (`fixAlertBehind`).
+    - `review_waits` asks you once about a person's review work that waits behind a hold, while `[factory] fix` is
+      "on" (with it off no loop starts on the review, as the ask says). Three holds name that work in the look's
+      verdict (`OpenVerdict.Behind`: threads and review bodies of another reviewer who is no bot), and
+      `OpenVerdict.BehindHold` names the hold: rule 2's attention, your stop of a loop (`magnum abort`, until the
+      head moves) and the day's cap of loops. The ask is one fix lane alert per PR, worded as what you do:
+      `magnum fix` starts the loop past each of them, and an answer to the attention lets the look start it.
+      `beat.json` in the PR's folder keeps its words, so a new set of reviews or another hold asks again and the
+      same words do not. The alert stands while the look's verdict names the same set behind the same hold
+      (`fixAlertBehind`).
+    - The stop and the cap stay. A stop is your word, and the cap bounds what autofix spends on one PR. A person's
+      change request does not lift either: the ask tells you, and `magnum fix` is your one step.
   - Every lift, free and ask writes a `heartbeat.lift`, `heartbeat.free` or `heartbeat.ask` event: the PR, the rule,
     the facts it checked and what it did. A leave writes nothing, since it would repeat at each tick, and
     `magnum heartbeat --dry-run` prints it with its reason.
@@ -44944,15 +44952,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestTheHeartbeatLiftsALoopWhoseReReviewPostedAfterAll`, `TestTheHeartbeatLeavesAFailedLoopThatCarriesCalls`,
     `TestTheHeartbeatLiftsAHoldWhosePRMovedOn`, `TestTheHeartbeatLiftsADefaultTheHandedRoundProves`,
     `TestTheHeartbeatAsksOnceAboutAPersonsReviewBehindAHold` and `TestTheHeartbeatsSwitchesAndItsDryRun`. Failing
-    first: `TestRule2NamesThePersonsReviewWorkBehindTheAttention` (internal/fixwork),
+    first: `TestRule2NamesThePersonsReviewWorkBehindTheAttention` and
+    `TestTheStopAndTheDaysCapNameThePersonsReviewWorkBehindThem` (internal/fixwork),
+    `TestTheHeartbeatAsksAboutAPersonsReviewTheDaysCapHolds` (internal/factory),
     `TestFactoryHeartbeatIsOnByDefaultAndTakesItsRulesOff` (internal/config) and
     `TestHeartbeatAsksTheFactoryForASweepOrItsDryRun` (internal/cli). The cut push's test helper (`heldCut`) now
     names a holder the heartbeat does not read: its fake holder, pid 1 since a test date, read as gone wherever the
     machine's pid 1 started after that date.
-  - No migration: `beat.json` is a new file in the PR's folder, and the verdict file gains `behind`. New
-    configuration table `[factory.heartbeat]`, new command `magnum heartbeat`, no new dependency. New exports:
-    `config.FactoryHeartbeat` and its `On`, `config.Factory.Heartbeat`, `config.HeartbeatRules`, the `config.Beat*`
-    rule names, `factory.ReqHeartbeat`, `factory.HeartbeatPayload` and `fixwork.OpenVerdict.Behind`.
+  - No migration: `beat.json` is a new file in the PR's folder, and the verdict file gains `behind` and
+    `behind_hold`. New configuration table `[factory.heartbeat]`, new command `magnum heartbeat`, no new dependency.
+    New exports: `config.FactoryHeartbeat` and its `On`, `config.Factory.Heartbeat`, `config.HeartbeatRules`, the
+    `config.Beat*` rule names, `factory.ReqHeartbeat`, `factory.HeartbeatPayload`, `fixwork.OpenVerdict.Behind`,
+    `fixwork.OpenVerdict.BehindHold` and the `fixwork.Behind*` hold names.
 
 ## Learned rules
 

@@ -58,6 +58,8 @@ package fixwork
 //     autofix_max_loops a day, never under `magnum pause` or inside
 //     [daemon] quiet_hours (the work waits for their end, spending no
 //     start), never within hands_off_after_push of the operator's own push;
+//     your stop of a loop and the day's cap name a person's review work
+//     they hold (Behind, which the factory's heartbeat asks you about);
 //  10. a head the reviewers have not settled on waits;
 //  11. red required CI starts a CI fix on rule 9's terms where the failed
 //     check passes on the base (ci_fix.go: findings first, at most 3 a PR,
@@ -260,11 +262,7 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 		work, needs := openWorkOf(f)
 		v.Open, v.Needs = len(work)+len(needs), openNeeds(needs)
 		v.Verdict, v.Why = OpenNeedsYou, AttentionWhy(f.Attention)
-		for _, it := range work { // a person's review work waits behind the attention
-			if personsReview(it) {
-				v.Behind = append(v.Behind, it.URL)
-			}
-		}
+		holdBehind(&v, work, BehindAttention) // a person's review work waits behind the attention
 		return v, nil, needs
 	}
 	v, work, needs, _ := decideOn(f, v)
@@ -494,11 +492,13 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 		v.Needs = append(v.Needs, openNeeds(work)...)
 		return say(OpenNeedsYou, "magnum's reply waits for your answer: "+work[0].URL), nil, work, onNothing
 	case f.Ledger.Stopped.Holds(head, reviewed): // your stop holds autofix off the head (a stopped CI fix's item is yours: no work)
+		holdBehind(&v, work, BehindStop)
 		return say(OpenWaits, waiting(f.Ledger.Stopped.Words())), nil, needs, on
 	case f.Ledger.StartFail.Holds(head, f.Now): // the backoff after loops that failed before their first turn
 		v.Until = f.Ledger.StartFail.Next
 		return say(OpenWaits, waiting(f.Ledger.StartFail.Words(f.Now))), nil, needs, on
 	case f.Ledger.StartsSince(f.Now.Add(-24*time.Hour)) >= f.Settle.MaxLoops:
+		holdBehind(&v, work, BehindCap)
 		if len(needs) > 0 { // no loop starts today: rule 8, as with no work beside them
 			v.Leftovers = true
 			return say(OpenNeedsYou, needsWords(needs)), nil, needs, on

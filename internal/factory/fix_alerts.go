@@ -25,9 +25,9 @@ package factory
 //     ledger still has the run of the alert's class at its head waiting on
 //     you (fixwork.StartFail.OnYou), and you did not take the PR out of the
 //     factory's fixes;
-//   - the heartbeat's ask about a person's review work behind the PR's
-//     attention (heartbeat.go): the look's verdict still names the same
-//     review work behind it;
+//   - the heartbeat's ask about a person's review work behind a hold (the
+//     PR's attention, your stop, the day's cap: heartbeat.go): the look's
+//     verdict still names the same review work behind the same hold;
 //   - news (the parent's merge, a loop that ended before its fixer's turn,
 //     the CI fix's end, a held push that dropped the merge, a fix that did
 //     not start): its PR is open in magnum's registry and no loop began on
@@ -100,7 +100,8 @@ const (
 	// (fix_start_trouble.go: startFailsText).
 	fixAlertStartFails
 	// fixAlertBehind is the heartbeat's ask about a person's review work
-	// behind the PR's attention (heartbeat.go).
+	// behind a hold: the PR's attention, your stop, the day's cap
+	// (heartbeat.go).
 	fixAlertBehind
 )
 

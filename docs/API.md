@@ -6196,7 +6196,7 @@ const (
 	// whose attention magnum's row no longer holds.
 	BeatMovedOn = "moved_on"
 	// BeatReviewWaits asks you once about a person's review work that
-	// waits behind the PR's attention.
+	// waits behind a hold: the PR's attention, your stop, the day's cap.
 	BeatReviewWaits = "review_waits"
 )
     The heartbeat's rules ([factory.heartbeat] off takes their names).
@@ -25858,6 +25858,14 @@ const (
     Kinds of an open item (Item.Kind).
 
 const (
+	BehindAttention = "the PR's attention"
+	BehindStop      = "your stop of its fix loop"
+	BehindCap       = "the day's cap of fix loops"
+)
+    The holds that keep a person's review work from a loop's start, in the words
+    of the factory heartbeat's ask (OpenVerdict.BehindHold).
+
+const (
 	LookCallRunEnd   = "run_end"
 	LookCallFileTime = "report_file"
 )
@@ -29015,9 +29023,12 @@ type OpenVerdict struct {
 	// the operator, which hold nothing and wait for them at the merge.
 	Optional []string `json:"optional,omitempty"`
 	// Behind are the links of a person's review work (threads and review
-	// bodies of another reviewer who is no bot) that rule 2's attention
-	// holds the start of, which the factory's heartbeat asks you about.
-	Behind []string `json:"behind,omitempty"`
+	// bodies of another reviewer who is no bot) whose start a hold keeps,
+	// which the factory's heartbeat asks you about; BehindHold names the
+	// hold: rule 2's attention (BehindAttention), your stop of a loop
+	// (BehindStop) or the day's cap of loops (BehindCap).
+	Behind     []string `json:"behind,omitempty"`
+	BehindHold string   `json:"behind_hold,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required

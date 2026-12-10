@@ -304,15 +304,9 @@ func TestTheHeartbeatAsksOnceAboutAPersonsReviewBehindAHold(t *testing.T) {
 	}
 	r.cfg.Factory.Fix = config.FactoryFixOn
 	r.e.heartbeat(r.ctx)
-	asks := r.events(0, "alert")
-	var ask []registry.Event
-	for _, ev := range asks {
-		if strings.Contains(ev.Text, behindLead) {
-			ask = append(ask, ev)
-		}
-	}
-	if len(ask) != 1 || !strings.HasPrefix(ask[0].Text, scrub.Text("example/shop#7 needs you: "+behindLead+v.Behind[0])) ||
-		!strings.Contains(ask[0].Text, "`magnum fix example/shop#7` starts one now") {
+	ask := r.eventsWith("alert", behindLead)
+	if len(ask) != 1 || !strings.HasPrefix(ask[0].Text, scrub.Text("example/shop#7 needs you: "+behindLead+"the PR's attention: "+v.Behind[0])) ||
+		!strings.Contains(ask[0].Text, "answer the attention") || !strings.Contains(ask[0].Text, "`magnum fix example/shop#7` starts one now") {
 		t.Fatalf("the asks %+v, want one naming the review and what you do", ask)
 	}
 	a, ok := readFixAlert(ask[0].Text)
@@ -325,6 +319,36 @@ func TestTheHeartbeatAsksOnceAboutAPersonsReviewBehindAHold(t *testing.T) {
 	r.e.heartbeat(r.ctx)
 	if evs := r.heartbeatEvents("ask", "example/shop#7: review_waits: "); len(evs) != 1 {
 		t.Errorf("heartbeat.ask %+v, want one ask", r.events(0, "heartbeat.ask"))
+	}
+}
+
+// On 2026-12-10 a person's two change requests on an own PR started no loop
+// for two hours: the PR's third loop of the day had started, and the day's
+// cap held the start. The look's verdict needed you, but nothing asked you.
+// The heartbeat now asks once, names the cap, and says that `magnum fix`
+// starts the loop (no attention waits for an answer).
+func TestTheHeartbeatAsksAboutAPersonsReviewTheDaysCapHolds(t *testing.T) {
+	r, look := newLookSettle(t)
+	r.cfg.Pipeline.AutofixMaxLoops = 1
+	l := look.ledger()
+	l.Starts = []time.Time{r.clock.Now().Add(-time.Hour)}
+	look.seedLedger(l)
+	look.reviewsAre(lookChangeRequest(9001, r.clock.Now().Add(-20*time.Minute)))
+	look.mirrorCI()
+	r.fixTick()
+	v := look.wantOpen(fixwork.OpenNeedsYou, "1 loop today: f starts another")
+	look.wantNothingQueued()
+	if len(v.Behind) != 1 {
+		t.Fatalf("the verdict names %v behind the cap, want the change request", v.Behind)
+	}
+	r.e.heartbeat(r.ctx)
+	ask := r.eventsWith("alert", behindLead)
+	if len(ask) != 1 || !strings.HasPrefix(ask[0].Text, scrub.Text("example/shop#7 needs you: "+behindLead+"the day's cap of fix loops: "+v.Behind[0])) ||
+		!strings.HasSuffix(ask[0].Text, "; `magnum fix example/shop#7` starts one now") {
+		t.Fatalf("the asks %+v, want one naming the cap and `magnum fix`", ask)
+	}
+	if a, ok := readFixAlert(ask[0].Text); !ok || !r.e.fixAlertStandsOn(r.ctx, a, ask[0], look.work(look.w.ID)) {
+		t.Errorf("the ask reads as %+v, %v, or does not stand while the review waits", a, ok)
 	}
 }
 

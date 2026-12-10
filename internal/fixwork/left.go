@@ -58,6 +58,28 @@ func personsReview(it Item) bool {
 	return it.Class == ClassPerson && (it.Kind == ItemThread || it.Kind == ItemReview)
 }
 
+// The holds that keep a person's review work from a loop's start, in the
+// words of the factory heartbeat's ask (OpenVerdict.BehindHold).
+const (
+	BehindAttention = "the PR's attention"
+	BehindStop      = "your stop of its fix loop"
+	BehindCap       = "the day's cap of fix loops"
+)
+
+// holdBehind names in v the person's review work in work (personsReview)
+// whose start the hold keeps: Behind and BehindHold, which the factory's
+// heartbeat asks you about. Work with no person's review names nothing.
+func holdBehind(v *OpenVerdict, work []Item, hold string) {
+	for _, it := range work {
+		if personsReview(it) {
+			v.Behind = append(v.Behind, it.URL)
+		}
+	}
+	if len(v.Behind) > 0 {
+		v.BehindHold = hold
+	}
+}
+
 // leftAside reports whether every entry left (at least one) waits aside of
 // a new loop: a local review's finding, or the PR's description while
 // magnum's review of the head does not ask for it (described false).
