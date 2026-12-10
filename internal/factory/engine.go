@@ -783,6 +783,10 @@ type Engine struct {
 	// read and PR work (ciNote).
 	ciErrs    map[string]string
 	fixHolder string
+	// lookNoted are the PR works whose look span this daemon wrote or
+	// checked since its start (lookWrite: an unchanged verdict gets its span
+	// once after an upgrade).
+	lookNoted map[int64]bool
 	// fixReadBound bounds one of the fix lane's reads of GitHub (0:
 	// fixThreadsReadFor; fix_threads.go), which a test shortens.
 	fixReadBound time.Duration

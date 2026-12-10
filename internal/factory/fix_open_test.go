@@ -832,3 +832,69 @@ func TestTheLooksVerdictsAreSpansOfThePRsWork(t *testing.T) {
 		t.Errorf("the spans end at %s and %s, want the second verdict's time and none", looks[0].Until, looks[1].Until)
 	}
 }
+
+// A PR GitHub merged or closed ends the look's last span with an off span
+// that says why, once: `magnum factory spans` never shows a merged PR's
+// needs_you as lasting, and a look that begins again after a reopen with
+// the same words starts a span of its own.
+func TestALookThatStopsEndsItsLastSpan(t *testing.T) {
+	r := newLookRig(t)
+	call := "fix: fix run failed: the fixer wrote no report at /state/fx-fixer.md"
+	r.edit(shopPR, func(l *FixLook) {
+		l.PR.State, l.PR.LastError, l.Attention = store.PRNeedsAttention, new(call), attention.KindFix
+	})
+	r.look()
+	r.wantOpen(fixwork.OpenNeedsYou, "needs your attention (fix)")
+	r.clock.Add(time.Minute)
+	r.edit(shopPR, func(l *FixLook) { l.PR.GHState = store.GHMerged })
+	r.look()
+	r.look()
+	r.clock.Add(time.Minute)
+	r.edit(shopPR, func(l *FixLook) { l.PR.GHState = store.GHOpen })
+	r.look()
+	looks := r.lookSpans()
+	if len(looks) != 3 || looks[1].State != fixwork.OpenOff || !strings.Contains(looks[1].Why, "GitHub merged or closed it") ||
+		looks[0].Until.IsZero() || looks[2].State != fixwork.OpenNeedsYou {
+		t.Fatalf("the look's spans %+v, want needs_you ended by one off span, then needs_you again", looks)
+	}
+}
+
+// lookSpans are the shop PR's look spans, oldest first.
+func (r *lookRig) lookSpans() []registry.PRWorkSpan {
+	r.t.Helper()
+	spans, err := r.reg.PRWorkSpans(r.ctx, r.w.ID)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	var out []registry.PRWorkSpan
+	for _, s := range spans {
+		if s.Kind == registry.SpanLook {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// A verdict a build before the spans wrote, which the look then says again
+// unchanged (a hold that goes on across the upgrade), gets its span at the
+// daemon's first look, once.
+func TestAVerdictFromBeforeTheSpansGetsItsSpanAtTheFirstLook(t *testing.T) {
+	old := newLookRig(t)
+	old.look()
+	b, err := os.ReadFile(old.e.openPath(old.w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newLookRig(t)
+	if err := os.MkdirAll(filepath.Dir(r.e.openPath(r.w)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.e.openPath(r.w), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.look()
+	r.look()
+	if looks := r.lookSpans(); len(looks) != 1 || looks[0].State != fixwork.OpenIdle {
+		t.Fatalf("the look's spans %+v, want the unchanged verdict's one", looks)
+	}
+}

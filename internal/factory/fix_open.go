@@ -314,7 +314,7 @@ func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, boo
 	}
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
-		e.dropOpen(w)
+		e.dropOpen(ctx, w, "the look no longer covers the PR: its watch's autofix is not open")
 		e.lookLeaves(ctx, w)
 		return openCand{}, false
 	}
@@ -324,7 +324,7 @@ func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, boo
 		e.log.Info("fix lane: the look: no look at the PR in this tick", "work", w.ID, "err", err)
 		return openCand{}, false
 	case look.Found && prClosed(look.PR.GHState): // fix_held_merge.go: merged or closed on GitHub
-		e.dropOpen(w)
+		e.dropOpen(ctx, w, "the look no longer covers the PR: GitHub merged or closed it")
 		e.lookLeaves(ctx, w)
 		return openCand{}, false
 	case !look.HasOwner || !look.Owner.Factory() || !w.FlippedAt.Equal(look.Owner.At):
@@ -649,10 +649,19 @@ func (e *Engine) openPath(w registry.PRWork) string {
 }
 
 // dropOpen removes PR work w's verdict, so a watch switched back from
-// "open" leaves no stale one.
-func (e *Engine) dropOpen(w registry.PRWork) {
-	if err := os.Remove(e.openPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+// "open" leaves no stale one, and ends the look's last span of the work with
+// an off span that says why (registry.NotePRWorkLook), once, when it removed
+// a verdict: a look that begins again later starts a span of its own.
+func (e *Engine) dropOpen(ctx context.Context, w registry.PRWork, why string) {
+	err := os.Remove(e.openPath(w))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
 		e.log.Warn("fix lane: the look: remove a verdict", "work", w.ID, "err", err)
+	default:
+		if err := e.reg.NotePRWorkLook(ctx, w.ID, fixwork.OpenVerdict{Verdict: fixwork.OpenOff, Why: why, At: e.now()}); err != nil {
+			e.log.Warn("fix lane: the look: end the verdict's span", "work", w.ID, "err", err)
+		}
 	}
 }
 
@@ -697,12 +706,13 @@ func (e *Engine) lookWrite(ctx context.Context, s *lookStep) {
 			v.Since = cmp.Or(prev.Since, prev.At)
 		}
 		if prev.SameAs(v) && !pr.UpdatedAt.After(prev.At) {
+			if !e.lookNoted[w.ID] { // the first look since the start: a verdict a build before the spans wrote gets its span
+				e.noteLookSpan(ctx, w, prev)
+			}
 			return
 		}
 	}
-	if err := e.reg.NotePRWorkLook(ctx, w.ID, v); err != nil { // a span when it says something new: what held the PR, and how long
-		e.log.Warn("fix lane: the look: write the verdict's span", "work", w.ID, "err", err)
-	}
+	e.noteLookSpan(ctx, w, v)
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(path), 0o700)
@@ -713,6 +723,20 @@ func (e *Engine) lookWrite(ctx context.Context, s *lookStep) {
 	if err != nil {
 		e.log.Warn("fix lane: the look: write the verdict", "work", w.ID, "err", err)
 	}
+}
+
+// noteLookSpan writes verdict v of PR work w as a span when it says
+// something new (registry.NotePRWorkLook: what held the PR, and how long),
+// and notes that this daemon did (lookNoted).
+func (e *Engine) noteLookSpan(ctx context.Context, w registry.PRWork, v fixwork.OpenVerdict) {
+	if err := e.reg.NotePRWorkLook(ctx, w.ID, v); err != nil {
+		e.log.Warn("fix lane: the look: write the verdict's span", "work", w.ID, "err", err)
+		return
+	}
+	if e.lookNoted == nil {
+		e.lookNoted = map[int64]bool{}
+	}
+	e.lookNoted[w.ID] = true
 }
 
 // ledgerWorked reports whether the ledger's change from before to after is

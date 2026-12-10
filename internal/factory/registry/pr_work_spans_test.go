@@ -78,6 +78,9 @@ func TestALookVerdictIsASpanWhenItsWordsChange(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := r.NotePRWorkLook(ctx, w.ID, fixwork.OpenVerdict{Verdict: fixwork.OpenIdle, Why: "a verdict with no time"}); err == nil {
+		t.Fatal("a verdict with no time was taken: its span would read as 2,000 years long")
+	}
 	note(fixwork.OpenNeedsYou, "the loop's call F1 needs you")
 	clk.Add(time.Minute)
 	note(fixwork.OpenNeedsYou, "the loop's call F1 needs you")

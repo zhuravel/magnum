@@ -50,8 +50,8 @@ func TestFactorySpansSaysWhatHeldAPRAndForHowLong(t *testing.T) {
 	}
 	out := dt.stdout.String()
 	start := time.Date(2026, 12, 10, 15, 40, 0, 0, time.UTC)
-	line := func(at time.Time, kind, state, who, lasted, why string) string {
-		return strings.TrimRight(fmt.Sprintf("  %s  %-5s  %-9s  %-12s  %-10s  %s", at.Local().Format("Jan 2 15:04"), kind, state, who, lasted, why), " ")
+	line := func(at time.Time, kind, state, who, lasted, why string) string { // lasted's column is as wide as its longest, "32 minutes"
+		return strings.TrimRight(fmt.Sprintf("  %s  %-5s  %-12s  %-12s  %-10s  %s", at.Local().Format("Jan 2 15:04"), kind, state, who, lasted, why), " ")
 	}
 	moved := start.Add(32*time.Minute + 48*time.Second)
 	for _, want := range []string{

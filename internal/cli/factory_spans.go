@@ -89,13 +89,18 @@ func runFactorySpansCmd(c *Context, asJSON bool, pos []string) int {
 		return 0
 	}
 	fmt.Fprintf(c.Stdout, "%s: %s, oldest first\n", ref, textx.Count(len(spans), "span", "spans"))
-	for _, s := range spans {
-		lasted := "lasts"
+	lasted := make([]string, len(spans))
+	width := 0
+	for i, s := range spans {
+		lasted[i] = "lasts"
 		if !s.Until.IsZero() {
-			lasted = textx.DurationWords(s.Until.Sub(s.At))
+			lasted[i] = textx.DurationWords(s.Until.Sub(s.At))
 		}
-		fmt.Fprintln(c.Stdout, strings.TrimRight(fmt.Sprintf("  %s  %-5s  %-9s  %-12s  %-10s  %s", s.At.Local().Format("Jan 2 15:04"), s.Kind,
-			s.State, s.Who, lasted, s.Why), " "))
+		width = max(width, len(lasted[i]))
+	}
+	for i, s := range spans {
+		fmt.Fprintln(c.Stdout, strings.TrimRight(fmt.Sprintf("  %s  %-5s  %-12s  %-12s  %-*s  %s", s.At.Local().Format("Jan 2 15:04"), s.Kind,
+			s.State, s.Who, width, lasted[i], s.Why), " "))
 	}
 	return 0
 }
