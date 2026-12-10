@@ -44885,6 +44885,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestTOnADoneTaskTalksAboutHowItEnded` in internal/tui. No migration, no new configuration key, no new
     dependency; one new exported field (`factory.PromptData.Ended`).
 
+- **One herdr action talks about the task that waits on you longest** (2026-12-10, the comparison with another
+  factory, whose "open in Herdr" and "discuss" run from its CLI as well as its screen).
+  - Why. The herdr palette could jump to a review that needs you, but nothing in herdr reached the factory: to talk
+    about a task that waited on you, you opened the factory screen and found its row first.
+  - The rule. `magnum factory talk --needs-me` takes the first task of what waits on you, oldest first, as the
+    running factory daemon last listed it (needs.json, only while that pid runs, as `factory status --json` reads
+    it); a PR or a blocker before it is passed over, since the liaison is a task's. It prints which one it took,
+    then talks as `talk <task>` does. No daemon, a list another pid wrote, or no task in it, exits 1 saying so and
+    sends nothing. The plugin's action "Magnum: talk about the task that waits on me" (`talk-needs`, every context)
+    runs it out of sight and toasts its last line, as `attention` does.
+  - Not done: a PR's item (a call the fixer left you) is not taken, though `talk <owner/name#N>` would reach its
+    call liaison; the toast of an alert opens nothing yet (goto's work, in flight).
+  - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and
+    `TestPluginTalksAboutTheTaskThatWaitsOnMe` in internal/cli. No new export, configuration key or dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

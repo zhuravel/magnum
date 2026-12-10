@@ -164,3 +164,35 @@ func TestPluginActionFailuresToastTheirLastLine(t *testing.T) {
 		t.Fatalf("temporary files left: %v", left)
 	}
 }
+
+// The palette's "Magnum: talk about the task that waits on me" runs `magnum
+// factory talk --needs-me` out of sight and toasts its last line: the step
+// into the liaison's pane, or why no talk started (no task waits, no
+// daemon). The manifest offers it everywhere, as the review's attention.
+func TestPluginTalksAboutTheTaskThatWaitsOnMe(t *testing.T) {
+	p := newPluginScript(t)
+	got := p.run([]string{"OUT_factory=waits on you longest: PR-12344: you: 2 questions before coding\\n" +
+		"you're in the pane of the liaison; brought the terminal to the front"}, "talk-needs")
+	if len(got) != 1 || got[0] != "you're in the pane of the liaison; brought the terminal to the front" {
+		t.Fatalf("success toasts = %q", got)
+	}
+	if b, _ := os.ReadFile(p.calls); !strings.Contains(string(b), "factory talk --needs-me\n") {
+		t.Fatalf("calls = %q", b)
+	}
+	got = p.run([]string{"RC_factory=1", "ERR_factory=magnum factory talk: no task waits on you (`magnum factory status` lists the tasks)"}, "talk-needs")
+	if len(got) != 1 || got[0] != "magnum factory talk: no task waits on you (`magnum factory status` lists the tasks)" {
+		t.Fatalf("failure toasts = %q", got)
+	}
+	manifest := string(magnum.PluginManifest)
+	i := strings.Index(manifest, `id = "talk-needs"`)
+	if i < 0 {
+		t.Fatal(`the manifest has no action "talk-needs"`)
+	}
+	action, _, _ := strings.Cut(manifest[i:], "\n\n")
+	for _, want := range []string{`title = "Magnum: talk about the task that waits on me"`, `contexts = ["global", "workspace", "pane"]`,
+		`command = ["bash", "scripts/magnum-ctl.sh", "talk-needs"]`} {
+		if !strings.Contains(action, want) {
+			t.Errorf("the talk-needs action lacks %s:\n%s", want, action)
+		}
+	}
+}
