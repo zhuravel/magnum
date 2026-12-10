@@ -122,9 +122,13 @@ type Facts struct {
 	// HeldWhy is what a queued fix of the factory's waits for (Held
 	// HeldQueued): "when one of 2 fix loops is free (…)"; "" when nothing
 	// holds it.
-	HeldWhy    string
-	Stalemate  []string
-	Sum        *store.ReviewSummary
+	HeldWhy   string
+	Stalemate []string
+	Sum       *store.ReviewSummary
+	// NoResult is the run of the head's last review of magnum's when it
+	// was posted but stored no result (store.PostedNoResult), so no review
+	// stands at the head (Sum nil); "" otherwise.
+	NoResult   string
 	Pending    int
 	Raised     bool // the look's own raise holds it (Ledger.RaisedHere), not a loop's or a round's Needs you
 	Whole      bool
@@ -384,6 +388,12 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 		v.Until = until
 		return say(OpenWaits, why), nil, needs, onNothing
 	}
+	if f.Sum == nil && !f.Manual && f.NoResult != "" {
+		if ask, wait := noResultWait(f); wait {
+			v.ReReview = ask
+			return say(OpenWaits, "magnum re-reviews "+short+": its posted review of it carries no result"), nil, needs, onNothing
+		}
+	}
 	if f.Sum == nil && !f.Manual { // a manual repository's other reviewers wait for no review of magnum's
 		v.Needs = append(v.Needs, OpenNeed{Kind: "magnum", Reason: ReasonNoReview, URL: f.PR.URL})
 		return say(OpenNeedsYou, "no review of magnum's stands at "+short+": `magnum review` reviews it"), nil, needs, onNothing
@@ -639,6 +649,25 @@ func offWords(off string) string {
 			"reviewers without magnum's review"
 	}
 	return "magnum does not review it"
+}
+
+// noResultWait is the look's wait on a head whose review of magnum's was
+// posted but stored no result (Facts.NoResult): such a review has unknown
+// findings, so it is neither "no review stands" (needs you) nor clean, and
+// magnum's forced re-review of the head decides it. The look asks it once
+// per head (ask, Ledger.NoResult), and waits while that re-review has not
+// posted (the same run has no result, within magnum_late_after of the
+// ask; 0: no bound); a re-review that posted with no result again, or
+// never came, needs you as before (wait false).
+func noResultWait(f Facts) (ask, wait bool) {
+	a := f.Ledger.NoResult
+	switch {
+	case a.Head != f.PR.HeadSHA:
+		return true, true
+	case a.Run == f.NoResult && (f.Settle.Late <= 0 || f.Now.Before(a.At.Add(f.Settle.Late))):
+		return false, true
+	}
+	return false, false
 }
 
 // MagnumDue is rule 5: magnum has not reviewed the head (its reviewed head

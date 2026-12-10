@@ -45258,6 +45258,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `bin/magnum factory install --drain` on the new build applies it), no new configuration key, no new dependency;
     new exports `registry.PRWorkSpan`, `SpanPhase`, `SpanLook`, `NotePRWorkLook`, `PRWorkSpans`.
 
+- **A posted review with no result is re-reviewed, not handed to you** (2026-12-10, a PR that waited 21 hours on "no
+  review of magnum's stands").
+  - Cause. A recovery round's judge posted its review (GitHub showed it with the round's marker) and ended its turn
+    without its result file or a `MAGNUM_RESULT` line. GitHub is the oracle, so the round ended posted and its run
+    stored no `result_json`. The summary reader skips such a run, so the factory's look found no review standing
+    at the head and asked you to run `magnum review`. 4 of about 2,900 posted runs since 2026-10-01 have no result.
+    The round's write is not the gap: it stores a result whenever the judge gave one. A result rebuilt from the
+    posted review file would have no severities, so it would be a guess.
+  - The rule. The factory's look reads the head's last posted run of magnum's (`store.PostedNoResult`). When that run
+    has no result and no review stands at the head, the verdict waits ("magnum re-reviews <head>: its posted review
+    of it carries no result"). It never needs you and is never clean, since the review's findings are unknown. The
+    look asks magnum's forced re-review of the head once per head (a plain review request, as `magnum review` sends;
+    the ledger's `no_result`, event `fix.open_no_result`). It waits while that re-review has not posted, at most
+    `magnum_late_after` after the ask. A re-review that posts with no result again, or never comes, needs you as
+    before: a second forced round could loop on the same judge.
+  - Not done: magnum's own look of the PRs it fixes keeps its verdict (no `NoResult` there), so `factory fix
+    --compare` can show the two differing on such a PR; no heartbeat rule (in flight elsewhere); no nudge that asks the
+    judge for its missing result.
+  - Tests, failing first: `TestPostedNoResultNamesTheHeadsLastPostedRunWithoutAResult` (internal/store),
+    `TestAPostedReviewWithNoResultIsReReviewedOncePerHead` (internal/fixwork),
+    `TestTheLookReReviewsAPostedReviewWithNoResultOncePerHead` and #9 of
+    `TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes` (internal/factory). No migration, no new configuration key,
+    no new dependency; new exports `store.PostedNoResult`, `fixwork.NoResultAsk`, `Ledger.NoResult`,
+    `Facts.NoResult`, `OpenVerdict.ReReview`, `factory.FixLook.NoResult`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

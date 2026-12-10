@@ -408,6 +408,9 @@ func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, rea
 	case s.v.Dispatch && e.lookDispatch(ctx, s): // fix_open_runs.go
 		s.decide()
 	}
+	if s.v.ReReview {
+		e.lookNoResult(ctx, s) // fix_open_no_result.go
+	}
 	s.endActs() // fix_open_runs.go: the batch's token is released before a fixer starts
 	s.waits = s.l.LoopWaits(s.f.Items, s.needs)
 	e.lookStart(ctx, s) // fix_open_start.go
@@ -484,7 +487,7 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 		e.lookAnswer(ctx, s) // fix_open_needs.go: magnum's answer to the look's raise or lift
 	}
 	f.Raised = s.l.RaisedHere(pr, f.Attention) // fix_open_needs.go
-	f.Sum = look.Stands
+	f.Sum, f.NoResult = look.Stands, look.NoResult
 	if p := e.ctl.pause.Load(); p != nil { // the factory's own pause holds its starts (rule 9)
 		f.Pause, f.PauseUntil = p.Words(), p.Until
 	}

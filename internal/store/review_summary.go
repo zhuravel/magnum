@@ -110,6 +110,28 @@ func (s ReviewSummary) VerdictWords() string {
 	return words
 }
 
+// PostedNoResult is the id of PR prID's last run that posted a review at
+// head when that run stored no result (its judge ended its turn without
+// the result file, so LastReviewSummaries skips it and no review of
+// magnum's stands at the head); "" when the head's last posted run has
+// one, or no run posted at the head.
+func (s *Store) PostedNoResult(ctx context.Context, prID int64, head string) (string, error) {
+	var id string
+	var bare bool
+	err := s.db.QueryRowContext(ctx, `SELECT id, result_json IS NULL FROM runs
+WHERE pr_id = ? AND target_sha = ? AND outcome = 'posted' AND review_id IS NOT NULL
+ORDER BY created_at DESC, rowid DESC LIMIT 1`, prID, head).Scan(&id, &bare)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("posted run with no result: %w", err)
+	case !bare:
+		return "", nil
+	}
+	return id, nil
+}
+
 // LastReviewSummaries returns the ReviewSummary of each PR's latest posted
 // round, for the PRs that have one. A result file that does not parse is
 // skipped (the round still counts as posted elsewhere).

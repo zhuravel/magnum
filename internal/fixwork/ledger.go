@@ -115,6 +115,18 @@ type OpenVerdict struct {
 	Rerun         bool `json:"-"`
 	ReadCIBase    bool `json:"-"`
 	RecheckCIRead bool `json:"-"`
+	// ReReview: the head's review of magnum's was posted with no result
+	// (Facts.NoResult), and the look asks magnum's forced re-review of the
+	// head (the factory's lookNoResult). Not stored.
+	ReReview bool `json:"-"`
+}
+
+// NoResultAsk is the look's ask for magnum's forced re-review of Head,
+// whose run Run posted a review with no result, at At (Ledger.NoResult).
+type NoResultAsk struct {
+	Head string    `json:"head"`
+	Run  string    `json:"run"`
+	At   time.Time `json:"at"`
 }
 
 // OpenNeed is one thing that needs the operator: its kind (thread, review,
@@ -298,6 +310,11 @@ type Ledger struct {
 	// drops them with it (SyncLookCalls); in.Calls takes them
 	// (LookCallTimes), and the factory screen shows each as a call's card.
 	LookCalls []LookCall `json:"look_calls,omitempty"`
+	// NoResult is the factory's look's ask for magnum's forced re-review
+	// of a head whose review of magnum's was posted but stored no result
+	// (Facts.NoResult): the head, the run without a result, and when. Once
+	// per head (DecideOpen's noResultWait). Empty in a ledger of magnum's.
+	NoResult NoResultAsk `json:"no_result,omitzero"`
 	// Stopped is your stop of the PR's fix loop, which holds autofix off the
 	// head it stopped at (autofix_holds.go: StopHold), and StartFail the
 	// backoff after the loops that ended as failed before their first turn
