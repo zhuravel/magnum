@@ -572,8 +572,11 @@ func (w *tailWriter) Write(p []byte) (int, error) {
 }
 
 // runChrome is the chromeRunner the factory prints with: bin runs in a
-// process group of its own, which is ended with SIGKILL when ctx ends, so
-// no helper of the Chrome outlives its print.
+// process group of its own, which is ended with SIGKILL when ctx ends and
+// again whenever the run returns (a Chrome that exited well while a helper
+// still held its output, exec's ErrWaitDelay, included), so no helper of
+// the Chrome outlives its print or works in its profile once printFile
+// removes it.
 func runChrome(ctx context.Context, bin string, args, env []string) ([]byte, error) {
 	out := &tailWriter{max: 4 << 10}
 	cmd := exec.CommandContext(ctx, bin, args...)
@@ -583,5 +586,8 @@ func runChrome(ctx context.Context, bin string, args, env []string) ([]byte, err
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 3 * time.Second
 	err := cmd.Run()
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // the group's helpers; a group already gone is ESRCH
+	}
 	return out.buf, err
 }

@@ -664,3 +664,43 @@ func TestPrintPDFEndsTheWholeProcessGroupAtItsCap(t *testing.T) {
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	t.Errorf("the helper (pid %d) outlived the print", pid)
 }
+
+// A Chrome that exits well while a helper of its still holds its output
+// (exec's ErrWaitDelay) printed the report, and its whole process group
+// ends after it, before its profile is removed: no helper outlives the
+// print or works in a removed profile.
+func TestPrintPDFEndsTheProcessGroupOfAChromeThatExitedWell(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	pidfile := filepath.Join(dir, "helper.pid")
+	bin := filepath.Join(dir, "fake-chrome")
+	writeTestFile(t, bin, "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in --print-to-pdf=*) out=\"${a#--print-to-pdf=}\";; esac; done\n"+
+		"printf '%%PDF-1.4\\n%%%%EOF\\n' > \"$out\"\nsleep 60 &\necho $! > "+pidfile+"\nexit 0\n")
+	if err := os.Chmod(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	html, pdf := filepath.Join(dir, "report.html"), filepath.Join(dir, "report.pdf")
+	writeTestFile(t, html, "<html></html>")
+	if err := (pdfPrinter{Bin: bin, Env: []string{"PATH=/usr/bin:/bin"}, Run: runChrome, Cap: 30 * time.Second}).printFile(t.Context(), html, pdf); err != nil {
+		t.Fatalf("a Chrome that exited well with its PDF: %v", err)
+	}
+	b, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatalf("the helper never started: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profiles, _ := filepath.Glob(filepath.Join(dir, "pdf-profile-*")); len(profiles) != 0 {
+		t.Errorf("profiles %v left after the print", profiles)
+	}
+	for range 100 {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+	t.Errorf("the helper (pid %d) outlived a print whose Chrome exited well", pid)
+}
