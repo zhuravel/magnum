@@ -97,7 +97,7 @@ func TestAMoveParksEveryRowAndTheNewPanesResumeEachConversationOnce(t *testing.T
 	g.restart()
 	g.send("fx-repro", "go on")
 	g.send("fx-repro", "and on") // live now: no second start
-	if _, err := g.r.Talk(g.ctx, g.task, talkPrompt); err != nil {
+	if _, err := g.r.Talk(g.ctx, g.task, talkPrompt, ""); err != nil {
 		t.Fatalf("Talk on the new panes: %v", err)
 	}
 	if _, err := g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, nil, g.fixerRole("fixer-app"))); err != nil {

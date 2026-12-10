@@ -44890,12 +44890,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     lines, the waits. Those are in the registry's events, which no agent reads.
   - The rule. A talk about a task that ended starts (or finds) its liaison as any talk does, with the prompt's ended
     variant (`PromptData.Ended`, its state): it explains why the task ended and what it left, and offers no `answer`,
-    `decide` or `retry`, which the factory refuses for such a task; for the work done after all it names `factory
+    `decide` or `retry`, so the liaison records nothing for such a task; for the work done after all it names `factory
     start` and never runs it. The daemon parks nothing after such a talk: the observe pass parks the liaison of a
     task that ended once it idled past `human_cooldown`, as before. A task that ends while its talk runs is still
     parked after it and the talk fails, as before. Before each talk the daemon writes the task's newest 60 events
-    into its folder as `timeline.md` (oldest first, UTC, one line each, the text on one line; the events were
-    scrubbed when written), and the prompt lists it first. A write that fails is logged and the talk goes on.
+    into its folder as `timeline.md` (oldest first, UTC, one line each, the text on one line and scrubbed, as the
+    alerts scrub it), and the prompt lists it first. A write that fails is logged and the talk goes on. A liaison
+    that you talked with before the task ended resumes a conversation that knew the task as live and gets no first
+    prompt again, so the talk sends it a short note in a turn of its own: the task ended, in which state, read
+    `timeline.md` again, explain, and record nothing.
   - T keeps its y/N on a done task (every action key asks; T starts an agent), with a question that says the talk is
     about how the task ended and that the liaison records nothing.
   - Tests, failing first: `TestTalkAboutAnEndedTask` and `TestTalkWritesTheTasksTimeline` in internal/factory;
@@ -44911,7 +44914,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     it); a PR or a blocker before it is passed over, since the liaison is a task's. It prints which one it took,
     then talks as `talk <task>` does. No daemon, a list another pid wrote, or no task in it, exits 1 saying so and
     sends nothing. The plugin's action "Magnum: talk about the task that waits on me" (`talk-needs`, every context)
-    runs it out of sight and toasts its last line, as `attention` does.
+    toasts that it began (a liaison's start takes minutes), runs it out of sight and toasts its last line, as
+    `attention` does.
   - Not done: a PR's item (a call the fixer left you) is not taken, though `talk <owner/name#N>` would reach its
     call liaison; the toast of an alert opens nothing yet (goto's work, in flight).
   - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and

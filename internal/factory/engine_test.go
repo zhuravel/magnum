@@ -232,15 +232,17 @@ func (f *fakeRuntime) setPaused(kind string, w *runtime.WaitError) {
 	f.pauses[kind] = w
 }
 
-// talkCall is a Talk the engine made: the task and the prompt it rendered.
+// talkCall is a Talk the engine made: the task, the prompt it rendered and
+// its note.
 type talkCall struct {
 	task   int64
 	prompt string
+	note   string
 }
 
-func (f *fakeRuntime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error) {
+func (f *fakeRuntime) Talk(ctx context.Context, t registry.Task, prompt, note string) (string, error) {
 	f.mu.Lock()
-	f.talks = append(f.talks, talkCall{task: t.ID, prompt: prompt})
+	f.talks = append(f.talks, talkCall{task: t.ID, prompt: prompt, note: note})
 	fn := f.talk
 	f.mu.Unlock()
 	if fn != nil {

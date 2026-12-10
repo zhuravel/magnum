@@ -157,7 +157,14 @@ func (e *Engine) talkTask(ctx context.Context, p TalkPayload) (string, error) {
 		return "", err
 	}
 	e.log.Info("a task's liaison is asked for", "task", t.ID, "surface", p.Surface)
-	pane, talkErr := e.d.Runtime.Talk(ctx, t, prompt)
+	note := ""
+	if ended { // a liaison you talked with before resumes a conversation that knew the task as live
+		note = fmt.Sprintf("%s ended: it is %s, and the factory runs nothing more for it. "+
+			"The factory wrote its newest events into `%s` again for this talk: read it and the task's folder again, "+
+			"then tell the operator in three short lines at most why the task ended and what it left. "+
+			"Record nothing: no answer, decision or retry.", key, t.State, timelineFile)
+	}
+	pane, talkErr := e.d.Runtime.Talk(ctx, t, prompt, note)
 	// A drain may have cut the Talk: the re-read, the park and its event
 	// still run.
 	bg := context.WithoutCancel(ctx)
@@ -218,8 +225,8 @@ const (
 
 // writeTimeline writes task t's newest events into its folder as
 // timelineFile, oldest first, one line each: the time in UTC, the kind, the
-// phase and the text on one line. The events' text was scrubbed when it
-// was written (AppendEvent).
+// phase and the text on one line, scrubbed (scrub.Text): AppendEvent stores
+// what its callers give it, and the file is read by an agent.
 func (e *Engine) writeTimeline(ctx context.Context, t registry.Task) error {
 	evs, err := e.reg.Events(ctx, t.ID, timelineEvents)
 	if err != nil {
@@ -229,7 +236,7 @@ func (e *Engine) writeTimeline(ctx context.Context, t registry.Task) error {
 	fmt.Fprintf(&b, "# What happened to %s\n\nThe factory's newest %d events of the task, oldest first, times in UTC.\n\n",
 		TaskKey(t), timelineEvents)
 	for _, ev := range evs {
-		fmt.Fprintf(&b, "- %s  %s %s  %s\n", ev.At.UTC().Format(time.RFC3339), ev.Kind, ev.Phase, strings.Join(strings.Fields(ev.Text), " "))
+		fmt.Fprintf(&b, "- %s  %s %s  %s\n", ev.At.UTC().Format(time.RFC3339), ev.Kind, ev.Phase, strings.Join(strings.Fields(scrub.Text(ev.Text)), " "))
 	}
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -829,8 +829,8 @@ func (r *Runtime) Launch(ctx context.Context, t registry.Task, a registry.Attemp
 // Either way the conversation gets prompt, once, as its first
 // (store.RunInitial), while no prompt of it ever went out (firstPromptDue):
 // a fresh one, or one whose first prompt was refused or rejected before it
-// was sent; a conversation that had one gets nothing, and the talk is you
-// in the liaison's pane (its row's human_active_at, which operatorOn reads:
+// was sent; a conversation that had one gets only note, when set, and
+// otherwise the talk is you in the liaison's pane (its row's human_active_at, which operatorOn reads:
 // a park leaves it for the human cooldown). When that prompt
 // fails, the liaison is live in its pane all the same: Talk returns the
 // pane with the error (you may step in; agents.ErrHumanActive while you
@@ -839,7 +839,11 @@ func (r *Runtime) Launch(ctx context.Context, t registry.Task, a registry.Attemp
 // leaves its liaison alone (parkLiaison; the engine parks it again when the
 // task ended while Talk ran, and an observe pass once it may:
 // parkLeftLiaisons).
-func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error) {
+//
+// note, when set, goes to a liaison whose first prompt went out before, in
+// a turn of its own: the engine's word that the task ended since, which the
+// conversation it resumes does not know.
+func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt, note string) (string, error) {
 	r.talkMu.Lock()
 	defer r.talkMu.Unlock()
 	tl := r.talkLock(t.ID)
@@ -880,6 +884,13 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 		if id, err := r.mgr.Prompt(ctx, pr, agents.Role(role.Name), store.RunInitial, prompt); err != nil {
 			r.refusedSend(ctx, id, err) // refused.go
 			return pane, fmt.Errorf("the liaison of %s: its first prompt: %w", taskKey(t), err)
+		}
+		return pane, nil
+	}
+	if note != "" {
+		if id, err := r.mgr.Prompt(ctx, pr, agents.Role(role.Name), store.RunContinue, note); err != nil {
+			r.refusedSend(ctx, id, err) // refused.go
+			return pane, fmt.Errorf("the liaison of %s: the note that the task ended: %w", taskKey(t), err)
 		}
 		return pane, nil
 	}

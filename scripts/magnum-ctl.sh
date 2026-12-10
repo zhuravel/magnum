@@ -66,7 +66,8 @@ case "${1:-}" in
   _picker)        rc=0; "$M" pick --query "${MAGNUM_PICK_QUERY:-}" || rc=$?; hold "$rc" ;;
   attention)      capture "$M" attention || failed attention ;;
   # The factory's task that waits on you longest: its liaison started or found, then focused; the last line is toasted.
-  talk-needs)     if capture "$M" factory talk --needs-me; then toast "${OUT:-magnum factory talk: done}"; else failed "factory talk"; fi ;;
+  talk-needs)     toast "magnum: talking about the task that waits on you longest..."
+                  if capture "$M" factory talk --needs-me; then toast "${OUT:-magnum factory talk: done}"; else failed "factory talk"; fi ;;
   here)           verb="${2:?verb}"
                   if capture "$M" "$verb" --workspace "$(ctx .workspace_id)" --cwd "$(ctx '.workspace_cwd // .focused_pane_cwd')"; then
                     toast "${OUT:-${ERR:-magnum $verb: done}}"

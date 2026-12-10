@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"maps"
 	"testing"
 
@@ -78,5 +79,23 @@ func TestSavedAnswersOfQuestionsNoLongerShownAreDropped(t *testing.T) {
 	h.press("j")
 	if _, ok := d.saved[99]; ok || d.saves == 0 {
 		t.Fatalf("drafts after the read %+v (%d saves), want task 99's dropped", d.saved, d.saves)
+	}
+}
+
+// A screen whose read of the factory fails (a registry it may not migrate
+// under a running daemon, say) does not know which cards stand: it saves
+// nothing, so the saved answers outlive it, even after a key.
+func TestAScreenThatCouldNotReadTheFactoryKeepsTheSavedAnswers(t *testing.T) {
+	kept := FactoryDraft{Rev: 1, Answers: map[string]FactoryDraftAnswer{"When?": {Option: 0, Text: "Now"}}}
+	d := &memDrafts{saved: map[int64]FactoryDraft{2: kept}}
+	clk := &testClock{at: factoryNow}
+	src := &fakeFactorySource{err: errors.New("the registry needs a migration")}
+	h := &factoryHarness{t: t, src: src, act: &fakeFactoryActions{}, clock: clk,
+		m: newFactoryModel(t.Context(), src, &fakeFactoryActions{}, FactoryOptions{Now: clk.now, Tick: instantTick, Drafts: d})}
+	h.feed(tea.WindowSizeMsg{Width: 100, Height: 40})
+	h.run(h.m.Init())
+	h.press("j")
+	if _, ok := d.saved[2]; !ok || d.saves != 0 {
+		t.Fatalf("drafts %+v after %d saves, want task 2's kept and nothing saved", d.saved, d.saves)
 	}
 }
