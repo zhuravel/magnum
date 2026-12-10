@@ -500,6 +500,8 @@ func TestAStopOfTheLoopEndsItsLocalRound(t *testing.T) {
 	r.report(run, []string{headB[:7]})
 	r.rt.endFixer(run, store.RunEnded, "", false)
 	r.tick() // the round launches, and waits
+	// the stop cuts a running round, never one it drains before its start
+	waitFor(t, "the round's review call", func() bool { return len(r.review.calls()) == 1 })
 	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil {
 		t.Fatal(err)
 	}
@@ -538,6 +540,11 @@ func TestAStopOfTheLoopKeepsItsRoundsRefusal(t *testing.T) {
 	r.report(run, []string{headB[:7]})
 	r.rt.endFixer(run, store.RunEnded, "", false)
 	r.tick() // the round launches, and waits
+	// The round runs off the loop: a stop before it reaches the reviewer
+	// drains it unrun (launchFixRound: its last check meets the cancelled
+	// context), so no refusal is written. The stop this test makes cuts a
+	// running round.
+	waitFor(t, "the round's review call", func() bool { return len(r.review.calls()) == 1 })
 	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil {
 		t.Fatal(err)
 	}
