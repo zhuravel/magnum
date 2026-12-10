@@ -37,8 +37,8 @@ func (m prBoardModel) tableLayout(p *prbPainter, w int) prbLayout {
 // -1 off the body. A screen too short for the frame loses its top lines,
 // as render cuts them.
 func (m prBoardModel) bodyLine(y int) int {
-	cut := max(prbChrome+m.bodyHeight()-m.viewHeight(), 0)
-	l := y + cut - 2 // the title bar and the summary line
+	cut := max(m.chrome()+m.bodyHeight()-m.viewHeight(), 0)
+	l := y + cut - 2 - needsLines(m.needs) // the title bar, the waits line and the summary line
 	if l < 0 || l >= m.bodyHeight() {
 		return -1
 	}

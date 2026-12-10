@@ -1794,6 +1794,7 @@ func (e *Engine) startup(ctx context.Context) {
 	e.retryAgentFaults(ctx, true) // agent_fault_retry.go: a failed round's agent fault gets one more round after a restart
 	e.reclassifyIneligible(ctx)
 	e.healTrivialSkips(ctx) // delta_open.go: the pushes an earlier build let stand on a review with something to fix
+	e.dateStalemates(ctx)   // stalemate.go: the flags an earlier build wrote without their time
 	e.recoverWhiteboards(ctx)
 	// whiteboard_pending.go: the whiteboards the drain this start ended skipped.
 	e.startPendingWhiteboards(ctx, "after the restart")

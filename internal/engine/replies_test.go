@@ -565,6 +565,111 @@ func TestAThreadMagnumStoppedArguingInFlagsThePRUntilTheOperatorActs(t *testing.
 	}
 }
 
+// A stalemate waits on the operator since the round that raised it
+// (Stalemate.Since, which the screens and the list of what waits on you
+// show): a later round that flags another thread too keeps that time, and
+// any other write of the PR leaves it; once the flag is gone, the next one
+// starts at its own round. Before, the screens took magnum's last write of
+// the PR row, which every poll moves.
+func TestAStalemateKeepsTheTimeItWasRaised(t *testing.T) {
+	h := newHarness(t)
+	h.reviewedPR(2, "b1")
+	a := pipeline.StopThread{ID: "PRRT_A", URL: "https://github.com/talkable/talkable/pull/2#discussion_r1", LastReply: 206}
+	b := pipeline.StopThread{ID: "PRRT_B", URL: "https://github.com/talkable/talkable/pull/2#discussion_r2", LastReply: 306}
+	round := func(stops ...pipeline.StopThread) (Stalemate, time.Time) {
+		t.Helper()
+		repliedRounds(h, stops...)
+		h.advance(3 * time.Hour)
+		reqPoll(h, prSpec{n: 2, head: "b1", remarks: []github.Remark{threadReply(h, "alice")}})
+		h.advance(3 * time.Minute)
+		at := h.clock.Now()
+		h.tick()
+		pr := h.wantState(2, store.PRReviewed)
+		v, _ := kvValue(h, KVPRStalemate(pr.ID))
+		st, _ := ParseStalemate(v)
+		return st, at
+	}
+	first, raised := round(a)
+	if len(first.Threads) != 1 || first.Since.Before(raised) || first.Since.After(h.clock.Now()) {
+		t.Fatalf("the first flag %+v: want its round's time (%v)", first, raised)
+	}
+	grown, _ := round(a, b)
+	if len(grown.Threads) != 2 || !grown.Since.Equal(first.Since) {
+		t.Fatalf("a second thread: flag %+v, want the first's time %v", grown, first.Since)
+	}
+	if cleared, _ := round(); len(cleared.Threads) != 0 {
+		t.Fatalf("the judge settled both: flag %+v", cleared)
+	}
+	again, at := round(a)
+	if len(again.Threads) != 1 || again.Since.Before(at) {
+		t.Fatalf("a flag after none: %+v, want its own round's time (%v)", again, at)
+	}
+}
+
+// A stalemate flagged by a build that kept no time for it (Stalemate.Since
+// zero) takes, at the daemon's start, the oldest time the registry proves
+// it stood: of each of its threads, the newest pr.stalemate event that
+// names it (the flag holds that answer since), the oldest of those; with no
+// such event left (a prune took them), the start itself. That time then
+// stays, at a later start too. Before, such a flag kept no time until it
+// cleared, and both screens counted it from magnum's last write of the PR's
+// row, which every poll moves.
+func TestAStalemateFlaggedBeforeItsTimeWasKeptTakesTheTimeItsEventsProve(t *testing.T) {
+	h := newHarness(t)
+	h.reviewedPR(2, "b1")
+	a := StalemateThread{ID: "PRRT_A", URL: "https://github.com/talkable/talkable/pull/2#discussion_r1", LastReply: 206}
+	b := StalemateThread{ID: "PRRT_B", URL: "https://github.com/talkable/talkable/pull/2#discussion_r2", LastReply: 306}
+	c := StalemateThread{ID: "PRRT_C", URL: "https://github.com/talkable/talkable/pull/1#discussion_r3", LastReply: 406}
+	now := h.clock.Now()
+	flagged := now.Add(-50 * time.Hour)
+	for _, ev := range []struct {
+		at  time.Time
+		url string
+	}{
+		{now.Add(-200 * time.Hour), a.URL}, // an earlier flag of thread A, which the operator saw
+		{flagged, a.URL},                   // A's answer the flag holds
+		{now.Add(-20 * time.Hour), b.URL},  // B joined later
+	} {
+		data, _ := json.Marshal(map[string]any{"threads": []string{ev.url}})
+		if _, err := h.st.AppendEvent(h.ctx, store.Event{At: ev.at, Level: "warn", Subject: new("pr:talkable/talkable#2"),
+			Kind: "pr.stalemate", Message: "magnum stopped arguing", Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := func(n int, threads ...StalemateThread) int64 {
+		t.Helper()
+		v, _ := json.Marshal(map[string]any{"threads": threads}) // a build before Since
+		id := h.pr(n).ID
+		if err := h.st.SetKV(h.ctx, KVPRStalemate(id), string(v)); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	two, one := old(2, a, b), old(1, c)
+	h.advance(time.Minute)
+	started := h.clock.Now()
+	h.startup()
+	since := func(id int64) time.Time {
+		t.Helper()
+		st, ok := ParseStalemate(mustKV(t, h, KVPRStalemate(id)))
+		if !ok {
+			t.Fatalf("the flag of %d is gone", id)
+		}
+		return st.Since
+	}
+	if got := since(two); !got.Equal(flagged) {
+		t.Errorf("#2's flag since %v, want %v: the newest event of A, older than B's", got, flagged)
+	}
+	if got := since(one); !got.Equal(started) {
+		t.Errorf("#1's flag since %v, want the start %v: no event names its thread", got, started)
+	}
+	h.advance(time.Hour)
+	h.startup()
+	if got := since(one); !got.Equal(started) {
+		t.Errorf("#1's flag since %v after a later start, want %v kept", got, started)
+	}
+}
+
 // A round whose judge settles a stopped thread (pipeline.RoundResult.Stops
 // leaves it out: the judge accepted the answer) clears the flag an earlier
 // round raised, and marks nothing seen: when a later round's judge holds the

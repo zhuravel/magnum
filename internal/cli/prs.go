@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prview"
@@ -61,7 +62,8 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"PR in the browser and t its issue in the tracker; every one of them but o, p, u, *, b and t asks y/N "+
 			"first, and only y confirms. Starred PRs (✪ before the title) lead their section, the open PRs or the "+
 			"recently closed ones, newest update first whatever the sort. a jumps to "+
-			"what needs you, ! shows the action log, ctrl+r or F5 refreshes now, tab switches to the status "+
+			"the pane that needs you, n to the oldest wait on you the view shows (again: the next one, oldest first), "+
+			"! shows the action log, ctrl+r or F5 refreshes now, tab switches to the status "+
 			"dashboard (and back), `,` opens the settings screen (esc comes back), ? lists every key and q quits. With the mouse ([terminal] mouse, on by default; "+
 			"m toggles it) the wheel scrolls, a "+
 			"click selects and a double click opens the card, a click on a heading sorts by it (again reverses), "+
@@ -80,6 +82,9 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"first, the title counts them and --needs-me shows only them, and your own PRs whose merge is yours but must "+
 			"wait for a staging deploy (deploy-first in the printed rows; deploy_before_merge and open.deploy in the JSON), "+
 			"and the PRs where magnum stopped arguing after two rebuttals that you have not decided yet (stalemate). "+
+			"A red line under the title counts what waits on you from both daemons (the same list as `magnum needs`: the "+
+			"factory's tasks, fix calls and blockers, and the PRs above, attentions and your own PRs' verdicts that need you "+
+			"too) and names the oldest with what it is about; dim, it says nothing waits. "+
 			"Your own open PRs carry autofix = \"open\"'s verdict as a tag before the title (open: needs you, open: waits, "+
 			"open: none for nothing open, open: looking while the verdict no longer tells the PR's state) and on the card "+
 			"(verdict: ...; open in the JSON); with [board] own_prs = \"factory\" they are left out (your drafts and closed PRs "+
@@ -160,6 +165,16 @@ func prsRows(ctx context.Context, st *store.Store, cfg *config.Config, o prsOpti
 	return rows, nil
 }
 
+// ownBoardRow reports whether a board row is one of your own open PRs,
+// which [board] own_prs = "factory" leaves to the factory screen: open, no
+// draft, yours ([identity] logins) and under a watch.
+func ownBoardRow(cfg *config.Config) func(r tui.PRBoardRow) bool {
+	self := cfg.SelfMatch()
+	return func(r tui.PRBoardRow) bool {
+		return !r.Draft && strings.EqualFold(r.GHState, store.GHOpen) && self(r.Author) && cfg.WatchFor(r.Owner+"/"+r.Repo) != nil
+	}
+}
+
 // ownPRsSource is src without your own open PRs when the factory screen
 // lists them ([board] own_prs = "factory": cfg.OwnPRsOnFactory): every row
 // GitHub has open, not a draft (the factory screen lists no drafts), whose
@@ -172,7 +187,7 @@ func ownPRsSource(cfg *config.Config, src tui.PRBoardSourceFunc, hidden *atomic.
 	if !cfg.OwnPRsOnFactory() {
 		return src
 	}
-	self := cfg.SelfMatch()
+	mine := ownBoardRow(cfg)
 	return func(ctx context.Context) ([]tui.PRBoardRow, error) {
 		rows, err := src(ctx)
 		if err != nil {
@@ -180,7 +195,7 @@ func ownPRsSource(cfg *config.Config, src tui.PRBoardSourceFunc, hidden *atomic.
 		}
 		n := 0
 		rows = slices.DeleteFunc(rows, func(r tui.PRBoardRow) bool {
-			own := !r.Draft && strings.EqualFold(r.GHState, store.GHOpen) && self(r.Author) && cfg.WatchFor(r.Owner+"/"+r.Repo) != nil
+			own := mine(r)
 			if own {
 				n++
 			}
@@ -292,7 +307,15 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 	// One source: its timings cache survives tab. ownHidden counts your
 	// open PRs it leaves to the factory screen (own_prs).
 	var ownHidden atomic.Int64
-	src := ownPRsSource(d.Config, po.source(prsSource(d.Store, d.Config, po.filter(), prsSelfLogins(d.Config), c.Layout)), &ownHidden)
+	base := prsSource(d.Store, d.Config, po.filter(), prsSelfLogins(d.Config), c.Layout)
+	var tap *rowsTap // needs.go: a board of every repository reads what waits on you from its own load's rows
+	if po.Repo == "" {
+		tap = &rowsTap{}
+		base = tap.wrap(base)
+	}
+	src := ownPRsSource(d.Config, po.source(base), &ownHidden)
+	needs := newBoardNeeds(c, d, tap) // one reader of what waits on you for every visit of the board
+	defer needs.close()
 	hide := false // h: kept in the registry, so the board opens the way it was left
 	if d.Store != nil {
 		if v, ok, err := d.Store.GetKV(ctx, kvBoardHideSkipped); err == nil && ok {
@@ -306,6 +329,7 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 		o := prsBoardOptions(d.Config, po)
 		o.NoMouse, o.MouseToggled, o.Widths, o.Log, o.Settings = !mouse, toggled, widths, log, settings
 		o.Facts = func(ctx context.Context) tui.DaemonFacts { return screenFacts(ctx, d) }
+		o.Needs = needs.list // needs.go: the waits line
 		o.ViewChanged = func(v tui.PRView) { po.View = v }
 		o.OwnerChanged = func(owner string) {
 			po.Owner = owner // the tab round-trip's, whatever the registry keeps
@@ -314,6 +338,7 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 		o.HideSkipped = hide
 		if d.Config.OwnPRsOnFactory() {
 			o.OwnElsewhere = func() int { return int(ownHidden.Load()) }
+			o.OwnOnFactory = needs.ownOnFactory // needs.go: a wait of your own PR is on the factory screen
 		}
 		o.HideToggled = func(h bool) {
 			hide = h
@@ -519,6 +544,9 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			if r.GHState != store.GHMerged && r.GHState != store.GHClosed { // nothing to decide on a PR that is over
 				if v, ok, err := st.GetKV(ctx, engine.KVPRStalemate(r.PRID)); err == nil && ok {
 					row.Stalemate = prsStalemate(v)
+					if flag, ok := engine.ParseStalemate(v); ok {
+						row.StalemateSince = flag.Since
+					}
 				}
 			}
 			row.ProjectNote = agents.ProjectSentences(ctx, st, r.PRID, r.HeadSHA)
@@ -674,7 +702,7 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 			continue
 		}
 		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
-		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head,
+		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head, Since: cmp.Or(v.Since, v.At),
 			Stale:    v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
 			Merge:    v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now)),
 			Approved: v.Verdict == engine.OpenIdle && engine.OpenApproved(pr.ReviewGate)}
@@ -885,7 +913,9 @@ func readStagingRecord(ctx context.Context, st *store.Store, prID int64) (engine
 // yours (panes, fixer_panes.go: the owner's fixer role alone) says
 // "fixing · <role>"; the row keeps its state and its attention. Manual says
 // the PR's repository is in its watch's manual_repos, where f leaves your
-// own PR with no review of magnum's at its head to the daemon.
+// own PR with no review of magnum's at its head to the daemon. FixHeld is
+// when a fix that waits in line starts: the factory's first cycle it holds
+// queued (factoryread.FixLoop.Starts), magnum's held fix (boardFixHeld).
 func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout, owners fixOwners, panes fixerPanes,
 	held map[int64]bool, r store.BoardRow, row *tui.PRBoardRow) {
 	full := r.Owner + "/" + r.Name
@@ -896,7 +926,7 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 	}
 	if loop, factory, unread := owners.of(r.PRID, full, r.Number); factory {
 		role, login := factoryFixer(cfg, full)
-		row.Fixing, row.FixLoop, row.FixOff = loop.Short(role), loop.Running(), loop.Off != nil
+		row.Fixing, row.FixLoop, row.FixOff, row.FixHeld = loop.Short(role), loop.Running(), loop.Off != nil, loop.Starts()
 		if row.Fixing == "" && panes.byFactory(loop.Work, role) {
 			row.Fixing = fixerAtWork(role)
 		}
@@ -907,6 +937,7 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 		return
 	}
 	row.Fixing, row.FixLoop, row.FixOff = boardFix(ctx, st, r.PRID)
+	row.FixHeld = boardFixHeld(ctx, st, r)
 	if role := magnumFixer(cfg, full); row.Fixing == "" && panes.byMagnum(r.PRID, role) {
 		row.Fixing = fixerAtWork(role)
 	}
@@ -932,6 +963,22 @@ func boardFix(ctx context.Context, st *store.Store, prID int64) (fixing string, 
 	}
 	_, off, err := st.GetKV(ctx, engine.KVPRFixOff(prID))
 	return fixing, loop, off && err == nil
+}
+
+// boardFixHeld is when the fix magnum holds for the board's PR r starts
+// (engine.KVPRFixHeld, in engine.HeldFixStarts' words), "" when none is
+// held, for an autofix held on a PR you muted since (its start drops it),
+// and when the registry cannot say: the factory's PRState.FixHeld.
+func boardFixHeld(ctx context.Context, st *store.Store, r store.BoardRow) string {
+	raw, ok, err := st.GetKV(ctx, engine.KVPRFixHeld(r.PRID))
+	if err != nil || !ok {
+		return ""
+	}
+	var h fixwork.HeldFix
+	if r.Muted && json.Unmarshal([]byte(raw), &h) == nil && h.By == engine.AutofixBy {
+		return ""
+	}
+	return engine.HeldFixStarts(raw)
 }
 
 // boardWhiteboard is the PR's whiteboard as the board shows it (its
@@ -1060,8 +1107,8 @@ func prsBoardRow(b store.BoardRow, self []string) tui.PRBoardRow {
 		Ref: b.Ref, Owner: b.Owner, Repo: b.Name, Number: b.Number,
 		Title: b.Title, Author: b.Author, URL: b.URL, Draft: b.Draft,
 		Labels: b.Labels, Assignees: b.Assignees,
-		State: prsRowState(b), GHState: b.GHState, ActivityAt: b.ActivityAt, GitHubUpdatedAt: b.UpdatedAt, HeadSHA: b.HeadSHA,
-		Slot: b.Slot, SlotHold: b.SlotHold, Pinned: b.Pinned, Muted: b.Muted, NextEligibleAt: b.NextEligibleAt,
+		State: prsRowState(b), GHState: b.GHState, ActivityAt: b.ActivityAt, GitHubUpdatedAt: b.UpdatedAt, ChangedAt: b.ChangedAt, HeadSHA: b.HeadSHA,
+		AttentionSince: b.AttentionSince, Slot: b.Slot, SlotHold: b.SlotHold, Pinned: b.Pinned, Muted: b.Muted, NextEligibleAt: b.NextEligibleAt,
 		LastError: b.LastError, RoundsToday: b.RoundsToday, SkipReason: b.SkipReason,
 		ClosedAt: cmp.Or(b.MergedAt, b.ClosedAt), MergedUnreviewed: b.MergedUnreviewed, FlagDismissed: b.FlagDismissed,
 		Replies: b.PendingReplies, ReleaseAfter: b.ReleaseAfter,

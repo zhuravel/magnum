@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 	"github.com/zhuravel/magnum/internal/waits"
@@ -128,13 +129,18 @@ type factoryRowStagingJSON struct {
 // no digest stands for a done row. The config, the agents store and the read
 // that fail are warnings on stderr: the status goes on without the rows
 // (nil), or, for the agents store, without the agents, as the screen draws.
-func factoryStatusRows(c *Context, reg *registry.Registry, pid int, now time.Time) []factoryRowJSON {
+// home is what the rows put in NEEDS YOU (tui.HomeNeeds), for needs_you,
+// and homeOK whether they were read in full: false when the rows were not
+// read, or when the read of your own PRs in magnum's registry failed
+// (ScreenData then leaves them out and returns no error, as a frame of the
+// screen does: ownReadWatch).
+func factoryStatusRows(c *Context, reg *registry.Registry, pid int, now time.Time) (rows []factoryRowJSON, home []needyou.Item, homeOK bool) {
 	warn := func(format string, a ...any) {
 		fmt.Fprintf(c.Stderr, "magnum factory status: warning: "+format+"\n", a...)
 	}
 	if err := c.LoadConfig(); err != nil {
 		warn("the screen's rows not read: %v", err)
-		return nil
+		return nil, nil, false
 	}
 	var agents *store.Store
 	if fsx.Exists(c.Layout.FactoryAgentsDB()) {
@@ -146,17 +152,23 @@ func factoryStatusRows(c *Context, reg *registry.Registry, pid int, now time.Tim
 			defer st.Close()
 		}
 	}
+	var magnum factory.Magnum
+	var own *ownReadWatch
+	if m := factoryStatusMagnum(c.Layout, c.Config); m != nil {
+		own = &ownReadWatch{Magnum: m}
+		magnum = own
+	}
 	d, err := factory.ScreenData(context.Background(), reg, agents, now, time.Time{}, factory.ScreenOptions{Config: c.Config,
-		Layout: c.Layout, DaemonDown: pid == 0, DaemonPID: pid, Magnum: factoryStatusMagnum(c.Layout, c.Config)})
+		Layout: c.Layout, DaemonDown: pid == 0, DaemonPID: pid, Magnum: magnum})
 	if err != nil {
 		warn("the screen's rows not read: %v", err)
-		return nil
+		return nil, nil, false
 	}
-	rows := []factoryRowJSON{}
+	rows = []factoryRowJSON{}
 	for _, r := range tui.HomeRows(d) {
 		rows = append(rows, factoryRowOf(r, d.Cards[r.ID].Task.PRURL))
 	}
-	return rows
+	return rows, tui.HomeNeeds(d.Rows), own == nil || !own.failed
 }
 
 // factoryRowOf is home's row r as the status JSON says it, url its PR's

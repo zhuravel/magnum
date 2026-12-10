@@ -153,7 +153,7 @@ func (e *Engine) needsAttentionKeyed(ctx context.Context, job *roundJob, pr stor
 	}
 	label := fmt.Sprintf("%s#%d", job.repo.Name, pr.Number)
 	reason := attention.Explain(why, msg, label)
-	e.event(ctx, "warn", prSubject(job.repo, pr.Number), "pr.needs_attention", attentionEventMsg(why, msg),
+	e.event(ctx, "warn", prSubject(job.repo, pr.Number), store.EventPRNeedsAttention, attentionEventMsg(why, msg),
 		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix})
 	e.urgent(key, "magnum: "+label+" needs attention", attentionToast(reason), window)
 	e.revealAttention(ctx, pr.ID, nil, why, key)

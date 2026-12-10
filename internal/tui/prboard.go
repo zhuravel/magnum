@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -83,9 +84,19 @@ type PRBoardOptions struct {
 	// as of its last load: the status rule says so while it has nothing
 	// else to say.
 	OwnElsewhere func() int
+	// OwnOnFactory, when set, reports whether the PR of a wait on you
+	// ("owner/name#N", needyou.PRKey) is one of your own the board leaves to
+	// the factory screen ([board] own_prs = "factory"): the waits line and n
+	// say that it is there.
+	OwnOnFactory func(pr string) bool
 	// Settings, when set, lets `,` open the settings screen over the board;
 	// esc there comes back to the board as it was left.
 	Settings *SettingsScreen
+	// Needs, when set, reads what waits on you from both daemons
+	// (needyou.List) with every load, after the rows: the waits line under
+	// the title says it, and n jumps to the oldest of it on the board. nil
+	// draws no waits line.
+	Needs func(ctx context.Context) needyou.List
 }
 
 // RunPRBoard shows the live PR board until the user quits or ctx ends. act
@@ -117,6 +128,8 @@ type (
 		// ownElsewhere counts your own open PRs the load left out for the
 		// factory screen (PRBoardOptions.OwnElsewhere).
 		ownElsewhere int
+		// needs is what waits on you (PRBoardOptions.Needs); nil without it.
+		needs *needyou.List
 	}
 	prbTickMsg    struct{}
 	prbAnimMsg    struct{} // the next frame of the reviewing pills' spinner
@@ -222,6 +235,12 @@ type prBoardModel struct {
 	// ownElsewhere counts your own open PRs the last load left out, which
 	// the factory screen lists ([board] own_prs = "factory").
 	ownElsewhere int
+	// needs is what waits on you as the last load read it (opts.Needs): the
+	// waits line under the title; nil draws none.
+	needs *needyou.List
+	// waitAt is the PR the last n put the cursor on (needyou.PRKey): n on
+	// it goes on to the next wait.
+	waitAt string
 
 	gen   int64     // stamps all and view; a new stamp on every rebuild
 	cache *prbCache // shared by every copy of the model
@@ -289,9 +308,10 @@ type prbFrameKey struct {
 	flashErr, flashInfo      bool
 	mouseOn                  bool
 	menu                     ctxMenu
-	shimmer                  int // the shimmer's frame while a needs-you cell is on screen, else 0
-	anim                     int // the reviewing spinner's frame; 0 while nothing spins
-	ownElsewhere             int // your PRs the factory screen lists, said on the status rule
+	shimmer                  int    // the shimmer's frame while a needs-you cell is on screen, else 0
+	anim                     int    // the reviewing spinner's frame; 0 while nothing spins
+	ownElsewhere             int    // your PRs the factory screen lists, said on the status rule
+	waits                    string // the waits line as drawn (needs.go)
 }
 
 func (m prBoardModel) rowsKey(w int) prbRowsKey {
@@ -309,6 +329,7 @@ func (m prBoardModel) frameKey() prbFrameKey {
 		busy: m.busy, leaving: m.leaving, switching: m.switching,
 		flash: m.flash, flashErr: m.flashErr, flashInfo: m.flashInfo,
 		mouseOn: m.mouseOn, menu: m.menu, shimmer: m.shimmerFrame(), anim: m.animFrame(), ownElsewhere: m.ownElsewhere,
+		waits: m.waitsLine(m.viewWidth()),
 	}
 	if m.loading || m.busy != "" || !m.haveData { // the spinner shows (drawing its frame costs)
 		k.spin = m.spin.View()
@@ -385,7 +406,7 @@ func (m prBoardModel) Init() tea.Cmd {
 }
 
 func (m prBoardModel) loadCmd() tea.Cmd {
-	ctx, src, facts, elsewhere := m.ctx, m.src, m.opts.Facts, m.opts.OwnElsewhere
+	ctx, src, facts, elsewhere, needs := m.ctx, m.src, m.opts.Facts, m.opts.OwnElsewhere, m.opts.Needs
 	return func() tea.Msg {
 		ctx, cancel := loadContext(ctx)
 		defer cancel()
@@ -396,6 +417,10 @@ func (m prBoardModel) loadCmd() tea.Cmd {
 		}
 		if elsewhere != nil && err == nil {
 			msg.ownElsewhere = elsewhere()
+		}
+		if needs != nil && err == nil {
+			l := needs(ctx)
+			msg.needs = &l
 		}
 		return msg
 	}
@@ -508,6 +533,7 @@ func (m prBoardModel) update(msg tea.Msg) (prBoardModel, tea.Cmd) {
 		m.loaded = scopeRows(msg.rows, m.opts.Repo)
 		m.haveData, m.loadErr, m.refreshedAt, m.facts = true, nil, m.opts.Now(), msg.facts
 		m.ownElsewhere = msg.ownElsewhere
+		m.needs = msg.needs
 		var cmd tea.Cmd
 		if m.owner != "" && len(ownedBy(m.loaded, m.owner)) == 0 { // its last PR left: back to every owner
 			cmd = m.note("owner: all (" + m.owner + " has no pull requests now)")
@@ -865,6 +891,8 @@ func (m prBoardModel) tableKey(k string) (prBoardModel, tea.Cmd) {
 		return m, cmd
 	case "a":
 		return m.run("attention", func(ctx context.Context, a DashboardActions) (ActionResult, error) { return a.Attention(ctx) })
+	case boardWaitsKey: // prboard_needs.go: the oldest wait on you in view, then the next
+		return m.jumpWait()
 	case heldMergeKey: // held_merge.go: the merge magnum holds for your y, in the pager
 		r, _ := m.selected()
 		cmd := m.openHeldMerge(m.questionLabel(r, prRef(r)), r.HeldMerge)
@@ -1004,7 +1032,12 @@ const (
 )
 
 // bodyHeight is the room between the summary line and the footer.
-func (m prBoardModel) bodyHeight() int { return max(m.viewHeight()-prbChrome, 3) }
+func (m prBoardModel) bodyHeight() int { return max(m.viewHeight()-m.chrome(), 3) }
+
+// chrome is how many lines the board's frame takes besides its body: the
+// title, the summary, the rule and the hints, and the waits line when the
+// board has it.
+func (m prBoardModel) chrome() int { return prbChrome + needsLines(m.needs) }
 
 // askRoom is how many lines a pending question that wraps may take: the
 // rule's, and half the body's above it.
@@ -1105,8 +1138,11 @@ func (m prBoardModel) render() string {
 	out := []string{
 		p.titleLine(w, m.opts.Title, m.opts.Repo, m.owner, m.boardView, m.inView, m.filter.Value(), len(m.view), m.hidden,
 			spin, clock, m.facts.list(m.opts.Now())),
-		m.cache.summaryFor(m.rowsKey(w), p.frame, func() string { return p.summaryLine(w) }),
 	}
+	if m.needs != nil { // what waits on you, right under the title on every view (needs.go)
+		out = append(out, m.waitsLine(w))
+	}
+	out = append(out, m.cache.summaryFor(m.rowsKey(w), p.frame, func() string { return p.summaryLine(w) }))
 
 	var body []string
 	below := 0

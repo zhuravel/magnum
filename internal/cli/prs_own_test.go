@@ -173,8 +173,8 @@ func TestTheBoardMarksOwnPRsWithTheVerdict(t *testing.T) {
 		by[r.Number] = r
 	}
 	want := tui.PROpen{Verdict: engine.OpenNeedsYou, Why: "1 item needs you: 1 thread of a person", Head: pr20.HeadSHA}
-	if o := by[20].Open; o == nil || *o != want {
-		t.Errorf("#20's verdict %+v, want %+v", o, want)
+	if o := by[20].Open; o == nil || o.Since.IsZero() || openSansSince(*o) != want {
+		t.Errorf("#20's verdict %+v, want %+v since its record", o, want)
 	}
 	if o := by[24].Open; o == nil || !o.Stale || o.Verdict != engine.OpenIdle {
 		t.Errorf("#24's verdict of another head %+v, want it stale", o)
@@ -254,21 +254,22 @@ func TestTheBoardsVerdictOfAPRTheFactoryFixesIsTheFactorys(t *testing.T) {
 			}
 		}
 		want := tui.PROpen{Verdict: fixwork.OpenIdle, Why: "nothing open at abcdef0", Head: both.HeadSHA, Stale: tc.factoryStale}
-		if o := by[1].Open; o == nil || *o != want {
+		if o := by[1].Open; o == nil || o.Since.IsZero() || openSansSince(*o) != want {
 			t.Errorf("%s: the factory's PR with both verdicts shows %+v, want the factory's %+v", tc.name, o, want)
 		}
 		if o := by[2].Open; o != nil {
 			t.Errorf("%s: the factory's PR with magnum's verdict alone shows %+v, want none", tc.name, o)
 		}
 		want = tui.PROpen{Verdict: engine.OpenWaits, Why: "settling until 21:13", Head: magnums.HeadSHA, Stale: tc.magnumOld}
-		if o := by[3].Open; o == nil || *o != want {
+		if o := by[3].Open; o == nil || o.Since.IsZero() || openSansSince(*o) != want {
 			t.Errorf("%s: magnum's PR shows %+v, want magnum's %+v", tc.name, o, want)
 		}
 	}
 }
 
 // magnum prs --json gains each PR's verdict as "open" (verdict, why, head,
-// stale), null for a PR without one; the existing keys stay.
+// stale, and since when it says so: its record's time when it names no
+// since of its own), null for a PR without one; the existing keys stay.
 func TestPrsJSONCarriesTheVerdict(t *testing.T) {
 	f := newInspFixture(t)
 	st := prsSeedOwn(t, f)
@@ -281,7 +282,8 @@ func TestPrsJSONCarriesTheVerdict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(engine.OpenVerdict{Verdict: engine.OpenWaits, Why: "settling until 21:13", Head: pr20.HeadSHA, At: time.Now().Add(time.Minute)})
+	at := time.Now().Add(time.Minute)
+	b, _ := json.Marshal(engine.OpenVerdict{Verdict: engine.OpenWaits, Why: "settling until 21:13", Head: pr20.HeadSHA, At: at})
 	if err := st.SetKV(ctx, engine.KVPROpen(pr20.ID), string(b)); err != nil {
 		t.Fatal(err)
 	}
@@ -310,8 +312,12 @@ func TestPrsJSONCarriesTheVerdict(t *testing.T) {
 			seen++
 			want := map[string]any{"verdict": "waits", "why": "settling until 21:13", "head": pr20.HeadSHA, "stale": false, "approved": false, "deploy": false}
 			got, _ := open.(map[string]any)
-			if len(got) != len(want) {
-				t.Errorf("#20's open = %v, want %v", open, want)
+			if len(got) != len(want)+1 {
+				t.Errorf("#20's open = %v, want %v and since", open, want)
+			}
+			raw, _ := got["since"].(string)
+			if since, err := time.Parse(time.RFC3339Nano, raw); err != nil || !since.Equal(at) {
+				t.Errorf("#20's open.since = %v (%v), want the record's %v", got["since"], err, at)
 			}
 			for k, v := range want {
 				if got[k] != v {
@@ -349,4 +355,11 @@ func TestThePrintedBoardHidesOwnPRsUnderOwnPRsFactory(t *testing.T) {
 	if strings.Contains(out, "talkable#20 ") || !strings.Contains(out, "talkable#23") || !strings.Contains(out, "talkable#21") {
 		t.Errorf("own_prs = factory printed:\n%s", out)
 	}
+}
+
+// openSansSince is o without its Since, which these tests check apart: the
+// verdict record's time, so not a literal.
+func openSansSince(o tui.PROpen) tui.PROpen {
+	o.Since = time.Time{}
+	return o
 }

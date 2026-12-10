@@ -73,6 +73,11 @@ type prWait struct {
 	links           []string
 	move, moveShort string
 	since           time.Time
+	// sinceKept says since is the wait's record's alone (an attention's
+	// raise, a stalemate's flag): zero when no record keeps it, which the row
+	// never fills in from the PR's activity or its row's last write
+	// (rowSince).
+	sinceKept bool
 	// began is the onset of the wait (spec 5.4: the time of the fact that
 	// made it true, which a restart cannot move) and beganWhat that fact
 	// ("rev-ann approved"); zero and "" for a wait without one (the merge
@@ -1002,19 +1007,23 @@ func later(a, b time.Time) time.Time {
 }
 
 // attentionWait is the wait on you of PR #n that magnum's row (st) says
-// needs you: its attention, in magnum's words, else its stalemate (magnum
-// stopped arguing in a thread), since the row last changed; its move is the
+// needs you: its attention, in magnum's words, since it went up, else its
+// stalemate (magnum stopped arguing in a thread), since magnum flagged it;
+// with no start when no record says when either began (sinceKept), never
+// since the row last changed, which every poll moves. Its move is the
 // reason's (reasonMove).
 func attentionWait(st PRState, n int) prWait {
 	var w prWait
 	if st.State == store.PRNeedsAttention {
 		msg := cmp.Or(st.AttentionMsg, st.Attention, "needs attention")
 		w = fixerWait(st, youWait(waits.ClassAttention, "magnum: "+msg, "magnum: "+firstClause(msg), ""))
+		w.since = st.AttentionSince
 	} else {
 		what := fmt.Sprintf("magnum stopped arguing on #%d: the thread is yours", n)
 		w = youWait(waits.ClassStalemate, what, clauseShort(what), "")
+		w.since = st.StalemateSince
 	}
-	w.since = st.UpdatedAt
+	w.sinceKept = true
 	return reasonWait(st, w)
 }
 
@@ -1027,6 +1036,17 @@ func loopNeedsWait(st PRState, n int) prWait {
 	w := fixerWait(st, youWait(waits.ClassAttention, what, firstClause(what), ""))
 	w.since = st.loopNeedsAt
 	return reasonWait(st, w)
+}
+
+// rowSince is the Since of your own PR st's row that waits as w: w's since,
+// else the PR's last activity, else its row's last write, but for a wait
+// whose start only its record keeps (prWait.sinceKept), which has none
+// without it.
+func rowSince(w prWait, st PRState) time.Time {
+	if w.sinceKept {
+		return w.since
+	}
+	return cmp.Or(w.since, st.ActivityAt, st.UpdatedAt)
 }
 
 // The runes of the fixer's first item a row draws, by its form (100, 140
@@ -1371,6 +1391,7 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 			w := youWait(waits.MergeWaitClass(v, false), o.Why, short, "")
 			if _, merge, ok := strings.Cut(o.Why, " · "); ok { // the merge's words, without magnum's side
 				w.cause = merge
+				w.on.Short = firstClause(merge) // what is yours, as mergeWait's: "approved, merge is yours"
 			}
 			if v.Class == waits.MergePast { // the block you can merge past is the cause; the move says the merge
 				w.cause = v.Why

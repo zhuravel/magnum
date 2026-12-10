@@ -111,7 +111,7 @@ var factoryKeyHelp = []struct {
 	keys  []hint
 }{
 	{"Home", []hint{{"j k g G", "move"}, {"enter", "the row's card: its decision when it needs you, else its task card; your PR's card on its row"},
-		{"a", "the oldest card that needs you, then the next: a task's decision, a PR's card (a on a card goes on)"},
+		{"a", "the oldest card that needs you, then the next: the red line's oldest first, a task's decision, a PR's card (a on a card goes on)"},
 		{"o", "step into the pane the row waits on (asks nothing); magnum's pane on your PR's row and while magnum fixes the PR (y/N to restore a parked one; " +
 			"a PR the factory fixes is never restored): the fixer's while it works, the pane of magnum's review while the fix loop waits on magnum's " +
 			"re-review of its push (the fixer rests then; with no pane of the review live, o says so and what the review waits for); " +

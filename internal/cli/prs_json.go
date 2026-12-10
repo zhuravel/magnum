@@ -36,6 +36,9 @@ type prsJSONRow struct {
 	GHState          string            `json:"gh_state"`                   // GitHub's: OPEN, CLOSED, MERGED
 	ActivityAt       time.Time         `json:"activity_at,omitzero"`       // the last activity (UPDATED); GitHub's updatedAt until magnum read it
 	GitHubUpdatedAt  time.Time         `json:"github_updated_at,omitzero"` // GitHub's updatedAt, which also moves for what a reviewer never sees
+	ChangedAt        time.Time         `json:"changed_at,omitzero"`        // magnum's last write of the PR's row, which any write moves
+	AttentionSince   time.Time         `json:"attention_since,omitzero"`   // when magnum raised the attention the PR is in (its event); left out when unknown
+	StalemateSince   time.Time         `json:"stalemate_since,omitzero"`   // when magnum first flagged the threads it stopped arguing in; left out when unknown
 	HeadSHA          string            `json:"head_sha"`
 	LastReview       *prsJSONReview    `json:"last_review"`
 	PendingReplies   int               `json:"pending_replies"`   // replies on magnum's review its judge has not re-decided yet
@@ -82,6 +85,7 @@ type prsJSONRow struct {
 	Fixing           string            `json:"fixing"`                 // "fixing 1/3 · claude-fix" while its fixer works (magnum fix, autofix; the factory's loop also "fixing 1/3 · local review", "· pushing"); "" otherwise
 	FixLoop          bool              `json:"fix_loop"`               // has a fix loop in either phase, the fixer at work or waiting for its re-review (magnum abort ends it)
 	FixOff           bool              `json:"fix_off"`                // switched out of autofix (magnum fix --off)
+	FixHeld          string            `json:"fix_held,omitempty"`     // when the fix that waits in line for it starts ("after the restart"; the factory's "when one of 2 fix loops is free"), which then takes its attention
 	Fixer            string            `json:"fixer,omitempty"`        // the login its fixer pushes and replies as (a fixer App's bot, or yours; the factory's fixer for a PR it fixes)
 	FixUnread        string            `json:"fix_unread,omitempty"`   // why its fix loop cannot be read (the factory's registry of a PR it fixes); the fields above then say nothing of it
 	HeldMerge        string            `json:"held_merge,omitempty"`   // held-merge.diff of the merge of the parent held for your y (magnum's, or the factory's for a PR it fixes)
@@ -233,12 +237,13 @@ func prsJSONStagingOf(s tui.StagingInfo) prsJSONStaging {
 // verdict whose merge is yours, tui.PROpen.Merge, on a PR whose
 // deploy_before_merge says the deploy comes first).
 type prsJSONOpen struct {
-	Verdict  string `json:"verdict"`
-	Why      string `json:"why"`
-	Head     string `json:"head"`
-	Stale    bool   `json:"stale"`
-	Approved bool   `json:"approved"` // idle at the merge step: GitHub's review gate allows the merge, whatever the merge judge says
-	Deploy   bool   `json:"deploy"`
+	Verdict  string    `json:"verdict"`
+	Why      string    `json:"why"`
+	Head     string    `json:"head"`
+	Stale    bool      `json:"stale"`
+	Approved bool      `json:"approved"` // idle at the merge step: GitHub's review gate allows the merge, whatever the merge judge says
+	Deploy   bool      `json:"deploy"`
+	Since    time.Time `json:"since,omitzero"` // since when the verdict says what it says (the review daemon's since, else its write)
 }
 
 type prsJSONApproveAs struct {
@@ -443,7 +448,8 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		Ref: r.Ref, Owner: r.Owner, Repo: r.Repo, Number: r.Number, Title: r.Title, Author: r.Author, URL: r.URL,
 		Issue: r.Issue, IssueURL: r.IssueURL, Draft: r.Draft, Labels: listOf(r.Labels), Assignees: listOf(r.Assignees),
 		State: r.State, SkipReason: r.SkipReason, Manual: r.Manual, Badges: mapList(r.Badges, prsJSONBadgeOf), GHState: r.GHState,
-		ActivityAt: r.ActivityAt, GitHubUpdatedAt: r.GitHubUpdatedAt, HeadSHA: r.HeadSHA, LastReview: mapPtr(r.LastReview, prsJSONReviewOf),
+		ActivityAt: r.ActivityAt, GitHubUpdatedAt: r.GitHubUpdatedAt, ChangedAt: r.ChangedAt, AttentionSince: r.AttentionSince,
+		StalemateSince: r.StalemateSince, HeadSHA: r.HeadSHA, LastReview: mapPtr(r.LastReview, prsJSONReviewOf),
 		PendingReplies: r.Replies, StalemateThreads: listOf(r.Stalemate),
 		Findings: mapPtr(r.Findings, prsJSONFindingsOf), CI: mapPtr(r.CI, prsJSONCIOf),
 		Reviewers: mapList(r.Reviewers, prsJSONReviewerOf), SinceReview: mapPtr(r.SinceReview, prsJSONDeltaOf),
@@ -454,7 +460,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		WaitNarrow: r.WaitNarrow, PinWait: r.PinWait, PinnedBy: r.PinnedBy, HeldUntil: r.HeldUntil,
 		OpenRestores: r.OpenRestores, OpenHoldSeconds: wholeSeconds(r.OpenHold), ReleaseAfter: r.ReleaseAfter, DeltaCheck: r.DeltaCheck, Note: r.Note, ProjectNote: r.ProjectNote,
 		SnoozedUntil: r.SnoozedUntil, SnoozedAt: r.SnoozedAt, SnoozedBy: r.SnoozedBy,
-		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, Fixer: r.Fixer,
+		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, FixHeld: r.FixHeld, Fixer: r.Fixer,
 		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge, KeptAttention: r.KeptAttention,
 		Whiteboard:    mapPtr(r.Whiteboard, func(w tui.PRWhiteboard) prsJSONWhiteboard { return prsJSONWhiteboard{Session: w.Session, Head: w.Head} }),
 		RequestedToMe: mapPtr(r.RequestedToMe, prsJSONRequestOf), LastRequest: mapPtr(r.LastRequest, prsJSONRequestOf),
@@ -467,7 +473,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 			return prsJSONApproveAs{Identity: a.Identity, Login: a.Login, Refusal: a.Refusal}
 		}),
 		Open: mapPtr(r.Open, func(o tui.PROpen) prsJSONOpen {
-			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Approved: o.Approved, Deploy: r.DeployNeedsYou()}
+			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Approved: o.Approved, Deploy: r.DeployNeedsYou(), Since: o.Since}
 		}),
 		Stagings:          mapList(r.Stagings, prsJSONStagingOf),
 		StagingDeploys:    mapList(r.StagingDeploys, prsJSONStagingDeployOf),

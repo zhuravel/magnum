@@ -109,7 +109,11 @@ func (m factoryModel) rowAt(y int) (int64, bool) {
 		return 0, false
 	}
 	_, lines := renderFactory(m.homeFrame(), m.viewWidth(), m.viewHeight(), m.st, m.g, m.now())
+	under := needsLines(m.data.Needs) // the waits line render puts under the title
 	for id, l := range lines {
+		if l >= 1 {
+			l += under
+		}
 		if l == y {
 			return id, true
 		}
@@ -306,7 +310,7 @@ func (m *factoryModel) menuKey(k string) tea.Cmd {
 // click, closes it.
 func (m *factoryModel) menuClick(ev tea.Mouse) tea.Cmd {
 	items := m.menuItems()
-	l := placeMenu(items, m.menu.sel, m.menu.x, m.menu.y, m.viewWidth(), m.viewHeight())
+	l := placeMenu(items, m.menu.sel, m.menu.x, m.menu.y, m.viewWidth(), m.screenHeight())
 	switch i := l.item(ev.X, ev.Y); {
 	case ev.Button != tea.MouseLeft || i == -2:
 		m.menu = ctxMenu{}

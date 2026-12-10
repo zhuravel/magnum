@@ -846,8 +846,17 @@ func (m *factoryModel) openCard(id int64) {
 // as the chip counts them: a task's decision card (its questions, its ready
 // card), else its task card (a PR magnum never picked up, one closed
 // without a merge, a task that stopped), and the card of a PR that needs
-// you, yours or a published task's.
+// you, yours or a published task's. With the list of what waits on you
+// (FactoryData.Needs), the rows of its items come first, in its order
+// (oldest first, as the waits line names its oldest), then the rest.
 func (m factoryModel) nextDecision() (int64, bool) {
+	if l := m.data.Needs; l != nil {
+		for _, it := range l.Items {
+			if id, ok := m.waitRow(it); ok && !m.walked[id] {
+				return id, true
+			}
+		}
+	}
 	var rows []FactoryRow
 	for _, r := range m.data.Rows {
 		if r.Group == GroupNeedsYou && r.ID != 0 && !m.walked[r.ID] {

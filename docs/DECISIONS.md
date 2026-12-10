@@ -9821,6 +9821,138 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestUnsentAnswersOutliveTheScreen` and `TestSavedAnswersOfQuestionsNoLongerShownAreDropped`
     in internal/tui; `TestTheFactoryScreensDraftsLiveInAFile` in internal/cli. New exports: `tui.FactoryDraft`,
     `tui.FactoryDraftAnswer`, `tui.FactoryDrafts`, `FactoryOptions.Drafts`, `paths.Layout.FactoryDrafts`.
+- **A red line at the top of both screens says what waits on you** (2026-12-10). The operator missed the
+  decisions that waited on him: he did not see them, so he did not pick them. The PR board and the factory
+  screen now draw one line right under their title, on every view, the cards and the help included. While
+  anything waits, the line is bold red: `▲ 11 WAIT ON YOU · oldest 7h12m: example/shop#7 Upgrade Alpine 3.25
+  and nginx… · your call (fix) · n jumps to it`. The count, the age and the name come first. The hint goes
+  first on a narrow screen, then the topic is cut, then the end. The line never wraps.
+
+  One list feeds every count. Before, each surface had its own source: the board showed its `needs you`
+  cells and gave no count, the factory screen counted its NEEDS YOU rows, and the factory's toast and
+  `factory status --json` read `needs.json`, which knows nothing of the review daemon's waits. So the counts
+  did not agree. `internal/needyou` (stdlib only) now holds the item, the merge and the topic. The list joins
+  the factory daemon's `needs.json` (read only while its pid runs, as the screens check it) with what magnum's
+  registry says of the open PRs, as the board's rows show it (`tui.ReviewNeeds`: an attention no fixer works
+  on, a stalemate, your own PR's verdict or staging deploy, magnum's approval that needs yours). It needs no
+  migration: the board's query now also reads the PR row's `updated_at` as the time an attention or a
+  stalemate began. A PR that both daemons name shows once, as the factory's item with the older time. Both
+  waits lines, the factory screen's window title, `magnum needs [--json]` and `magnum factory status --json`'s
+  `needs_you` read this list. The factory screen's chips drop their own NEEDS YOU count while the line shows,
+  so the screen shows one count. `needs_you` stays absent while no factory daemon runs, as before, so the
+  inbox keeps its own fallback.
+
+  Each item carries a `topic`: its PR's title or its task's summary, without a leading tracker key or
+  bracketed tag, cut at a word to about 40 characters with `…`. The operator works on many tasks at once and
+  a key alone did not tell him which one it was. The rule is deterministic, so every surface shows the same
+  words. An item without a title shows its key alone.
+
+  The line stays when nothing waits, dim (`nothing waits on you`), and says which list was not read. A line
+  that came and went would move every row and every mouse target by one line when a wait came or went. A
+  screen whose source gives no list (the tests' fixtures, the status dashboard) draws no line, so their frames
+  are as before. The line's text is part of each screen's frame fingerprint.
+
+  The keys. The board's `a` keeps its meaning (the pane that needs you), and `w` is the whiteboard, so the
+  board's new key is `n`: the oldest wait that the view shows, then the next one, wrapping. The factory
+  screen's `a` already walked NEEDS YOU, and now walks the list's order first. The line names the screen's
+  own key, or where the oldest wait is (`on the factory screen`, `on the PR board`, `not in this view`).
+
+  Not done. The status dashboard has no line. The factory screen reads the review part through the board's
+  source at each frame (every 3 s), with no throttle of its own.
+
+  Tests: TestMergeListsEachPROnceOldestFirst, TestTopicIsTheTitleWithoutItsKeysCutOnAWord,
+  TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou, TestBoardWaitsLineSaysWhatWaitsOnYouInRedUnderTheTitle,
+  TestBoardWaitsLineFitsANarrowScreen, TestWaitsLineShowsTheTopicBesideTheKey, TestBoardNJumpsToTheOldestWait,
+  TestBoardClickHitsTheRowUnderTheWaitsLine, TestBoardFrameFollowsTheWaitsLine,
+  TestFactoryWaitsLineSaysWhatWaitsOnYouOnEveryView, TestFactoryWaitsLineFitsANarrowScreen,
+  TestFactoryAJumpsToTheOldestWait, TestFactoryClickHitsTheRowUnderTheWaitsLine,
+  TestNeedsListsWhatWaitsOnYouFromBothDaemons and TestBoardNeedsReadTheBoardsOwnRows.
+
+- **What waits on you lists every NEEDS YOU row, from the time each wait began** (2026-12-10). A fresh review
+  of the red line found that the list missed rows. Home put your own PR in NEEDS YOU when its merge was yours,
+  its CI failed, its reviewers asked for changes or nobody was asked to review it, and the list had no item for
+  it. So the line could say that nothing waited while NEEDS YOU listed a row. The list now takes home's rows
+  themselves (`tui.HomeNeeds` of `factory.ScreenData`): a task's row goes with the factory daemon's items, and
+  your own PR's row goes with the review daemon's. We did not copy the factory's wait rules into the board's
+  `reviewWait`, because two copies of the rules drift apart. Two invariant tests hold the sources together
+  instead: every row that home's builders put in NEEDS YOU has an item, and every board row that the painter
+  marks as needing you has one. To make the second one true, the board's part now follows the painter: an
+  attention or a stalemate counts only where its pill shows, and a draft is no longer left out.
+
+  The start of a wait was wrong. The board took magnum's last write of the PR's row, which every poll moves,
+  so a colleague's comment made a three-day attention read `2m`. An attention now waits since magnum raised
+  it: its newest `pr.needs_attention` or `fix.factory_attention` event at level warn (the factory's lift is
+  the same kind at level info). The events table already held these, so this needs no migration
+  (`store.AttentionRaisedAt`, and a subquery of the board's query for a PR in needs_attention). A stalemate
+  waits since magnum first flagged its threads: `engine.Stalemate.Since`, which later rounds keep. Neither
+  time ever falls back to the row's last write. A second review found two gaps. First, `store.Prune` removed
+  the raise event after `[daemon] keep_events`, so an attention older than 30 days lost its start. The prune
+  now keeps the newest raise event of every PR that is still in needs_attention, as it keeps the step rows. This
+  needs no migration and also covers every attention raised within the window before this build. Second, a
+  flag that an earlier build wrote has no `Since`. At its start, the review daemon gives such a flag the oldest
+  time that the registry proves (`dateStalemates`). Each of its threads holds its answer since the newest
+  `pr.stalemate` event that names it, so the flag stood since the oldest of those. With no such event left,
+  the time is the start itself, and the flag keeps it. An attention whose raise event a prune of an earlier
+  build removed has no provable start. It shows no age and comes last, which is honest, and that set only
+  shrinks.
+
+  An attention that a fix waiting in line will take is not yours yet. The board's row now carries `FixHeld`
+  (magnum's held fix, `engine.KVPRFixHeld`, and the factory's first cycle in line, `FixLoop.Starts`), and
+  the list leaves such a PR out, as the factory screen's home does.
+
+  The smaller points. The factory daemon's list can name a PR more than once (its fix lane and its staging
+  QA), so the list now gives one item per PR whose wait lists each wait with its lane (`waits` in JSON). The
+  staging QA of your own PR has its own lane word, `qa`, in place of `fix`. A topic loses only a leading
+  tracker key (`[ABC-123]`, `ABC-123:`) and the issue key that the title names: `UTF-8 export`, `CVE-2024-1234
+  fix` and `(Re)write…` keep their words. The cut counts runes, so a title that is not ASCII is cut where it
+  should be. Each screen reads the part that its frame does not read at most every 5 seconds, with one reader
+  for its life: the factory screen keeps one board source on one read-only opening of magnum's registry, and
+  the board keeps one reader of home. This replaces the "not done" note of the entry above. The board and
+  `magnum needs` read home without migrating the factory's registry, and only the factory's own commands
+  migrate it.
+
+  A part of the list that was not read must never look like nothing waits. A factory registry of another
+  schema (a new factory migration, while the factory daemon still runs the build before) first dropped all of
+  home's rows, your own PRs too. Now home reads your own PRs from magnum's registry without the factory's, and
+  the list says that home was not read in full (`needyou.List.HomeUnread`, `home_unread` in JSON). A failed read
+  of your own PRs sets it too. The red line says `the factory's home not read` right after the count, or beside
+  `nothing waits on you`, and `magnum needs` says it in its note. We made the flag negative so that a zero
+  `List`, as every older test and caller builds it, still reads as complete. `magnum needs` also opens magnum's
+  registry for a query only (`openMagnumQuery`): it no longer creates a missing registry or migrates an old one.
+  A third review found the same gap on the other side and in `factory status --json`. The red line said that
+  magnum's registry was not read only beside `nothing waits on you`, so a count that missed every wait of the
+  review daemon gave no sign. It now says `magnum's registry not read` right after the count too, beside the
+  note of home when neither part read. `factory status --json`'s `needs_you` gave only `at`, `count` and
+  `items`, and its read of home did not notice a failed read of your own PRs. It now carries `factory`,
+  `review` and `home_unread` as `magnum needs --json` does, and its read of home watches the read of your PRs
+  as the screen's frame does (`ownReadWatch`). Its `at` stays the time that the daemon wrote its list.
+
+  The short wait of home's item is the row's own `Short`, which each wait's builder writes as what is yours.
+  Before, the list cut the row's words at the first ` · ` to drop magnum's side (`nothing open at a1b2c3d ·
+  approved, merge is yours`). But a PR that must go to a staging env before its merge puts the deploy first
+  (`deploy to a staging before the merge (it changes …) · nothing open at …`), so its item read as your merge,
+  and a fixer's items read `2 more`. The list now cuts the words only when the row has no `Short`. The look's
+  idle merge (`verdictWait`) had magnum's side as its `Short` (`nothing open at a1b2c3d`), while the same merge
+  read by `mergeWait` had `approved, merge is yours`. Both now say what is yours, on a narrow factory screen too.
+
+  Two smaller points. A muted PR in needs_attention keeps its attention pill on the board, and home keeps your
+  own such PR in NEEDS YOU (`offOf` reads the attention before the mute), so the list keeps it too. The second
+  review thought that home put it in LEFT ALONE, but the code and a test case show NEEDS YOU. With `[board]
+  own_prs = "factory"`, the board's hint for a wait of your own PR says `on the factory screen`, not `not in
+  this view` (`PRBoardOptions.OwnOnFactory`, from home's own PRs and the rows that the board leaves out).
+
+  Tests: TestEveryHomeRowInNeedsYouHasAnItem, TestEveryRowTheBoardMarksAsNeedingYouHasAnItem,
+  TestEveryListHasWhatHomePutsInNeedsYou, TestAnAttentionWaitsSinceItWasRaised,
+  TestAStalemateKeepsTheTimeItWasRaised, TestPRStatesReadWhenTheAttentionAndTheStalemateBegan,
+  TestAnOwnPRsAttentionAndStalemateWaitSinceTheyWentUp, TestTheBoardsRowsSayWhenTheAttentionAndTheStalemateBegan,
+  TestAnAttentionAFixInLineTakesIsNotListed, TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds,
+  TestAnUnreadableHomeStillListsYourPRsAndSaysSo, TestTheWaitsLineSaysWhenHomeWasNotRead,
+  TestNeedsCreatesNoRegistryAndMigratesNone, TestPruneKeepsTheRaiseOfAnAttentionThatStillWaits,
+  TestAStalemateFlaggedBeforeItsTimeWasKeptTakesTheTimeItsEventsProve,
+  TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen, TestTheBoardKnowsWhichWaitsAreYourOwnPRsOnTheFactoryScreen,
+  TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestTheWaitsLineSaysWhenMagnumsRegistryWasNotRead,
+  TestFactoryStatusNeedsYouSaysWhatItDidNotRead, TestAnIdleApprovedPRWaitsOnYouToMerge,
+  TestMergeListsEachPROnceOldestFirst and TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
 
 ## Operations
 

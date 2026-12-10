@@ -318,7 +318,8 @@ func TestAPublishedTaskInNeedsAttentionNeedsYouWithoutAFreshVerdict(t *testing.T
 }
 
 // An idle PR a person approved needs only your merge: NEEDS YOU, the
-// merge your move, and the commits pushed after the approval named.
+// merge your move (its short wait the merge's words, never magnum's side),
+// and the commits pushed after the approval named.
 func TestAnIdleApprovedPRWaitsOnYouToMerge(t *testing.T) {
 	r := newScreenRig(t)
 	r.withMagnum()
@@ -326,7 +327,7 @@ func TestAnIdleApprovedPRWaitsOnYouToMerge(t *testing.T) {
 	why := "nothing open at a1b2c3d · approved, merge is yours · 2 commits after the approval"
 	r.pr(4534, func(v *PRState) { v.HasOpen, v.Approved, v.Open = true, true, verdict(engine.OpenIdle, why) })
 	row := rowOf(t, r.data(time.Time{}), "PR-12324")
-	want := tui.WaitsOn{Who: tui.WaitsOnYou, What: why, Short: "nothing open at a1b2c3d", OnYou: true}
+	want := tui.WaitsOn{Who: tui.WaitsOnYou, What: why, Short: "approved, merge is yours", OnYou: true}
 	if row.Group != tui.GroupNeedsYou || row.Mark != tui.MarkNeedsYou || row.WaitsOn[0] != want {
 		t.Fatalf("an idle approved PR: %+v, want NEEDS YOU with %+v", row, want)
 	}
@@ -488,8 +489,9 @@ func TestScreenDataReadsMagnumOncePerFrame(t *testing.T) {
 // A published row waited since its PR began to wait as it does, not since
 // the task was published: a verdict's Since (its At in a row of an older
 // build), a loop's start, a close's time and the grace's end, the attention's
-// row change; a reopen after it is the later start. A row that needs you
-// since you were last seen is new for you in the digest.
+// raise (never the row's last change); a reopen after it is the later
+// start. A row that needs you since you were last seen is new for you in
+// the digest.
 func TestAPublishedRowWaitedSinceItsPRBeganToWaitSo(t *testing.T) {
 	since, at := screenNow.Add(-2*time.Hour), screenNow.Add(-5*time.Minute)
 	closed := screenNow.Add(-time.Hour)
@@ -520,7 +522,7 @@ func TestAPublishedRowWaitedSinceItsPRBeganToWaitSo(t *testing.T) {
 			v.OpenWatch, v.Fixing, v.Fix = false, true, engine.FixState{Cycle: 1, Cap: 3, Phase: "fixing", Head: prHead, StartedAt: since}
 		}, false, since},
 		"no verdict, attention": {func(v *PRState) {
-			v.OpenWatch, v.State, v.Attention, v.UpdatedAt = false, store.PRNeedsAttention, "blocked", since
+			v.OpenWatch, v.State, v.Attention, v.AttentionSince, v.UpdatedAt = false, store.PRNeedsAttention, "blocked", since, at
 		}, false, since},
 		"closed within the grace": {func(v *PRState) {
 			closedNow := screenNow.Add(-2 * time.Minute)
