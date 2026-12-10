@@ -45258,6 +45258,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and
     `TestPluginTalksAboutTheTaskThatWaitsOnMe` in internal/cli. No new export, configuration key or dependency.
 
+- **One retry for every task of a repository that waits on you for the same reason** (2026-12-10, the comparison
+  with another factory, whose screen retries all the tickets that stopped for one reason).
+  - Why. A cause outside the task (GitHub that did not answer, the copies' volume that macOS denied, a check's key
+    that the configuration lacked) stops several tasks of one repository at once. After you fix it, you ran
+    `magnum factory retry` once per task.
+  - The rule. `magnum factory retry <task> --same-reason` reads the reason of the task's wait on you: the words of
+    the because that last moved it to you (`factory.OnYouReason`, the rule that the why panel's class already used).
+    It retries that task and each other task of the same repository in `needs_you` with the same words, oldest
+    first, one retry request each, as the plain retry sends it. It names them first and prints each answer. The
+    daemon checks each retry alone, so a task whose questions wait for your answers is still refused. The command
+    sends nothing for a task that does not wait on you, or that waits for words this build does not declare.
+  - Why the words and not the class: a class groups several causes (three becauses share "setup"), and one fix
+    clears one cause.
+  - Not done: a key on the factory screen, a y/N before the batch, and tasks of other repositories.
+  - Tests, failing first: `TestFactoryRetrySameReasonRetriesTheReposTasksThatWaitForIt` (internal/cli). No
+    migration, no new configuration key, no new dependency; one new export (`factory.OnYouReason`).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

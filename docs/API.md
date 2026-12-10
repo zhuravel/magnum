@@ -18003,6 +18003,15 @@ func NextQueued(tasks []registry.Task) string
     or the oldest waits on something a copy does not free, such as memory:
     no queued task jumps another).
 
+func OnYouReason(spans []registry.Span) string
+    OnYouReason is the words of the because that last moved a task with spans
+    to you: the newest of its spans on you whose reason a because declares,
+    within the run of them that ends the list. A span of the run with other
+    words (a stay that marks Codex never, a wait a hold set) does not change it;
+    a run with no declared words, or a task that does not wait on you, has none
+    (""). `magnum factory retry --same-reason` retries the tasks of a repository
+    that wait on you for the same words.
+
 func OperatorReadEnv(ctx context.Context, id config.Identity, run execx.Runner) (map[string]string, error)
     OperatorReadEnv is the env of a read as you, gh identity id, for a caller
     that can only set variables (internal/staging's fetch, a GitHub client's

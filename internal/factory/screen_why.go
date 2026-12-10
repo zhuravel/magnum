@@ -77,18 +77,26 @@ func (s *screen) taskWhy(v *taskView, row *tui.FactoryRow) {
 }
 
 // onYouClass is the class of the wait on you of a task with spans: the
-// class of the because that last moved it to you, the newest of its spans
-// on you whose reason a because declares, within the run of them that ends
-// the list. A span of the run with other words (a stay that marks Codex
-// never, a wait a hold set) does not change it, and a run with no declared
-// words reads as the generic class (operatorClass).
+// class of the because that last moved it to you (OnYouReason), and the
+// generic class for a run with no declared words (operatorClass).
 func onYouClass(spans []registry.Span) waits.Class {
+	return operatorClass(OnYouReason(spans))
+}
+
+// OnYouReason is the words of the because that last moved a task with
+// spans to you: the newest of its spans on you whose reason a because
+// declares, within the run of them that ends the list. A span of the run
+// with other words (a stay that marks Codex never, a wait a hold set) does
+// not change it; a run with no declared words, or a task that does not wait
+// on you, has none (""). `magnum factory retry --same-reason` retries the
+// tasks of a repository that wait on you for the same words.
+func OnYouReason(spans []registry.Span) string {
 	for i := len(spans) - 1; i >= 0 && spans[i].OnYou; i-- {
-		if c, ok := classOfWords[spans[i].Reason]; ok {
-			return c
+		if _, ok := classOfWords[spans[i].Reason]; ok {
+			return spans[i].Reason
 		}
 	}
-	return operatorClass("")
+	return ""
 }
 
 // taskClass is the class of task v's own wait (a published task's PR has
