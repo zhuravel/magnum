@@ -267,8 +267,12 @@ type Slots interface {
 	ResetFailed(ctx context.Context, slot store.Slot, cause string) (int, error)
 	EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
 	// RecreateDatabases empties the slot's databases when MySQL refused the
-	// round's reload with 3730 (the readiness plan's Recreate).
+	// round's reload with 3730 (the readiness plan's Recreate);
+	// EmptyDatabases empties them the same way before a load magnum does
+	// not run itself, its event saying why (the staging resolver's agent's
+	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
+	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
 }
 
 // Git is the part of *gitx.Client the engine reads (round context, clone

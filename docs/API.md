@@ -15066,8 +15066,12 @@ type Slots interface {
 	ResetFailed(ctx context.Context, slot store.Slot, cause string) (int, error)
 	EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
 	// RecreateDatabases empties the slot's databases when MySQL refused the
-	// round's reload with 3730 (the readiness plan's Recreate).
+	// round's reload with 3730 (the readiness plan's Recreate);
+	// EmptyDatabases empties them the same way before a load magnum does
+	// not run itself, its event saying why (the staging resolver's agent's
+	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
+	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
 }
     Slots is the part of *slots.Manager the engine drives.
 
@@ -40708,6 +40712,16 @@ func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo
     a removed row with nothing on disk there, whose path moves to FreedPath,
     and refused otherwise, naming that slot and its state.
 
+func (m *Manager) EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
+    EmptyDatabases empties the slot's databases before a load that starts
+    them from nothing and that magnum does not run itself (the staging
+    resolver's agent runs the pool's reset_db), so that no table another load
+    left there refers to one the load drops, which MySQL refuses with 3730:
+    as RecreateDatabases does (the slot's own list, through the pool's drop
+    guard, the step recreate_dbs with its events; a dry run, a pool without
+    databases or a guard, or a MySQL that cannot drops nothing and says why),
+    its slot.databases_recreate event saying why in the caller's words.
+
 func (m *Manager) EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
     EnsureSchema gives a pool slot handed to a person (magnum open)
     the databases of its checkout, as a round's readiness step does:
@@ -42130,14 +42144,21 @@ type ResolveRequest struct {
     TargetTip, as [TargetTip, Head]: Ref is owner/repo#N, Effect the effect's
     id, Try 1 or 2.
 
-type ResolveResult struct{ State, MergeSHA, Why, Dir string }
+type ResolveResult struct {
+	State, MergeSHA, Why, Dir string
+	Again                     bool
+}
     ResolveResult is a job's state. Done: MergeSHA is the merge, a commit in the
     local repository at Dir (an absolute path, its git dir or its work tree),
     which Deploy only reads: it writes the merge's blobs at the conflicted paths
     and its commit into the mirror once merge-tree's tree with those blobs is
     the commit's, never fetching from Dir. The resolver keeps the commit there
     until the effect is past verify or cancelled. Why also carries what the
-    resolver checked.
+    resolver checked. Failed with Again: the job asks for the effect's next try,
+    which the deploy starts on the same tip and head while it has one left
+    (maxResolves), instead of ending: its agent gave up on what the next try
+    does not meet (MySQL's 3730 in its schema load, which the next try's emptied
+    databases cannot meet).
 
 type Resolver interface {
 	// Start starts a job and returns at once.

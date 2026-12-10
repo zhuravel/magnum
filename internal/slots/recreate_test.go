@@ -142,7 +142,8 @@ func TestResetRecovering3730RecreatesOnlyAfterALive3730(t *testing.T) {
 
 // A recreation drops only the databases the slot's pool lists for its slug,
 // and only through the pool's guard; without a list, a guard or a MySQL
-// that can recreate, it drops nothing and says why.
+// that can recreate, it drops nothing and says why. So does an emptying
+// before a load magnum does not run itself (EmptyDatabases).
 func TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList(t *testing.T) {
 	h := newHarness(t)
 	h.provisioned(1)
@@ -154,14 +155,59 @@ func TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList(t *testing.T) {
 		if err := h.m.RecreateDatabases(h.ctx, sl, pool); err == nil {
 			t.Errorf("%s: recreated", name)
 		}
+		if err := h.m.EmptyDatabases(h.ctx, sl, pool, "an agent loads them next"); err == nil {
+			t.Errorf("%s: emptied", name)
+		}
 	}
 	m := h.newManager(Deps{})
 	m.d.MySQL = dropOnlyMySQL{h.my}
 	if err := m.RecreateDatabases(h.ctx, sl, h.pool); err == nil {
 		t.Error("recreated through a MySQL that cannot")
 	}
+	if err := m.EmptyDatabases(h.ctx, sl, h.pool, "an agent loads them next"); err == nil {
+		t.Error("emptied through a MySQL that cannot")
+	}
 	if got := h.my.recreates(); len(got) != 0 {
 		t.Fatalf("recreated %v, want nothing", got)
+	}
+}
+
+// The staging resolver's agent runs the pool's reset_db itself, so magnum
+// empties the slot's databases before it starts (EmptyDatabases): the
+// databases of the slot's own list, and none other, are dropped and created
+// again through the pool's drop guard, as the step recreate_dbs with its
+// begin and ok events, and the slot.databases_recreate event says why in
+// the caller's words, naming no MySQL error 3730 that nothing met.
+func TestEmptyDatabasesRecreatesOnlyTheSlotsOwnDatabasesAndSaysWhy(t *testing.T) {
+	h := newHarness(t)
+	sl := h.provisioned(1)
+	h.my.add("1", "talkable_development__review2", "other_development__review1") // not the slot's
+	const why = "the staging resolver's agent loads the merge's schema with the pool's reset_db next"
+	if err := h.m.EmptyDatabases(h.ctx, sl, h.pool, why); err != nil {
+		t.Fatal(err)
+	}
+	want := h.pool.DBNames(SlotDBSlug(sl))
+	if got := h.my.recreates(); !slices.Equal(got, want) {
+		t.Fatalf("recreated %v, want the slot's own databases %v", got, want)
+	}
+	if !h.my.has("talkable_development__review2") || !h.my.has("other_development__review1") {
+		t.Fatal("a database outside the slot's list was touched")
+	}
+	if phases := h.stepPhases("slot:"+sl.Name+":recreate_dbs", "recreate_dbs"); !slices.Equal(phases, []string{store.PhaseBegin, store.PhaseOK}) {
+		t.Fatalf("recreate_dbs phases = %v, want begin and ok", phases)
+	}
+	evs, err := h.st.EventsBySubject(h.ctx, "slot:"+sl.Name, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, e := range evs {
+		if e.Kind == "slot.databases_recreate" {
+			said = append(said, e.Message)
+		}
+	}
+	if wantSaid := why + ": recreating " + strings.Join(want, ", "); len(said) != 1 || said[0] != wantSaid {
+		t.Fatalf("slot.databases_recreate = %q, want %q alone", said, wantSaid)
 	}
 }
 

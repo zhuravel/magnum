@@ -47,6 +47,26 @@ func ForeignKeyDropRefused(text string) bool {
 // pool without databases or a guard, or a MySQL that cannot recreate
 // (DBRecreator) drops nothing and says why.
 func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error {
+	return m.recreateDatabases(ctx, slot, pool, func(names string) string {
+		return Refused3730 + ": recreating " + names + ", then the reset once more"
+	})
+}
+
+// EmptyDatabases empties the slot's databases before a load that starts
+// them from nothing and that magnum does not run itself (the staging
+// resolver's agent runs the pool's reset_db), so that no table another load
+// left there refers to one the load drops, which MySQL refuses with 3730:
+// as RecreateDatabases does (the slot's own list, through the pool's drop
+// guard, the step recreate_dbs with its events; a dry run, a pool without
+// databases or a guard, or a MySQL that cannot drops nothing and says
+// why), its slot.databases_recreate event saying why in the caller's words.
+func (m *Manager) EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error {
+	return m.recreateDatabases(ctx, slot, pool, func(names string) string { return why + ": recreating " + names })
+}
+
+// recreateDatabases is RecreateDatabases and EmptyDatabases: its
+// slot.databases_recreate event says says(the databases' names).
+func (m *Manager) recreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool, says func(names string) string) error {
 	names := pool.DBNames(SlotDBSlug(slot))
 	rc, ok := m.d.MySQL.(DBRecreator)
 	guard := DropGuard(pool)
@@ -65,8 +85,7 @@ func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool c
 	if err := steps.ResetSubject(ctx, m.d.Store, subject); err != nil {
 		return err
 	}
-	m.event(ctx, "slot:"+slot.Name, "info", "slot.databases_recreate",
-		Refused3730+": recreating "+strings.Join(names, ", ")+", then the reset once more")
+	m.event(ctx, "slot:"+slot.Name, "info", "slot.databases_recreate", says(strings.Join(names, ", ")))
 	return m.step(ctx, subject, "recreate_dbs", func(ctx context.Context) error {
 		var errs []error
 		for _, n := range names {

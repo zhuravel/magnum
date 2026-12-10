@@ -9099,7 +9099,13 @@ for a repository with none, its pool's `reset_db`, each through the db-lock line
 it with the longest time limit its shell allows, and run again with a longer limit, or in the background until it
 finishes, never work around, one that a time limit cut short. A command that fails makes the agent give up, naming
 it and its exit status; it never works around one, never migrates on its own (a `prepare` command may migrate) and
-never loads a database outside the slot. Before the agent starts, the slot's
+never loads a database outside the slot. When the load is the pool's `reset_db` and the pool lists its
+`databases`, magnum empties the slot's own databases before the agent starts (each dropped and created again
+through the pool's drop guard, the step `recreate_dbs`, as after a reload MySQL refused with 3730), so the load
+starts from nothing and no table another schema left there can make MySQL refuse it with error 3730; an emptying
+that fails ends nothing (the agent loads into the databases as they are, and a `slot.databases_recreate_failed`
+warning says why), and an agent that gives up on 3730 all the same on the deploy's first try makes the deploy
+start its second, which empties them again. Before the agent starts, the slot's
 recorded schema is forgotten and `dirty_schema` set (a `slot.schema_forgotten` event), however the job ends
 (resolved, given up, cut by its deadline, cancelled, restarted), so whatever the commands left there, a migration
 of a `prepare` that migrates or the development database `reset_db` loads and seeds, is safe: the slot's next round
