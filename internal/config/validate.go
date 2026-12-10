@@ -299,6 +299,7 @@ func (c *Config) Validate() error {
 	if f := c.GitHub.BudgetFloor; f < 0 || f > MaxBudgetFloor {
 		errs = append(errs, fmt.Errorf("github.budget_floor must be between 0 (off) and %d points, got %d", MaxBudgetFloor, f))
 	}
+	errs = append(errs, validateLogins("", "github.bots", c.GitHub.Bots)...)
 	switch c.Terminal.Icons {
 	case "", "unicode", "nerd", "ascii":
 	default:

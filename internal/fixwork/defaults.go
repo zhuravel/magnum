@@ -198,6 +198,32 @@ const (
 	answeredAlready = "no reply: answered"
 )
 
+// remarkJudgedRe reads a fixer's "## Other reviewers" line of a review body
+// or a conversation comment: its id (group 1) and what it did (group 2),
+// after its author and its place, "review" or "comment"
+// (skills/magnum-fix/SKILL.md, section 7).
+var remarkJudgedRe = regexp.MustCompile(`^(\d{1,20}) +\S+ +(?:review|comment): +(.+)$`)
+
+// RemarksNothing reads lines, a fixer's "## Other reviewers" (its
+// FixReport.Others), for the review bodies and conversation comments it
+// judged to ask for nothing (`no reply: asks for nothing`: a bot's status or
+// summary, a thanks, a body whose asks are all in its review's threads), by
+// id. A thread, and an item it replied to, left waiting or found answered,
+// is none.
+func RemarksNothing(lines []string) []int64 {
+	var out []int64
+	for _, line := range lines {
+		m := remarkJudgedRe.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(m[2])), asksForNothing) {
+			continue
+		}
+		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // JudgedReviews reads lines, a fixer's "## Other reviewers" (its
 // FixReport.Others), for its judgment of review bodies: nothing are those
 // it judged to ask for nothing (`no reply: asks for nothing`: all the body

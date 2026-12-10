@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -35,13 +36,16 @@ type Context struct {
 	layoutErr error // paths.Resolve failed; commands refuse to run
 }
 
-// LoadConfig loads config.toml once.
+// LoadConfig loads config.toml once, and hands its [github] bots to
+// github's bot check (github.SetBots), so every command, both daemons and
+// the screens among them, counts them as bots.
 func (c *Context) LoadConfig() error {
 	if c.Config != nil {
 		return nil
 	}
 	if c.preset != nil {
 		c.Config = c.preset
+		github.SetBots(c.Config.GitHub.Bots)
 		return nil
 	}
 	cfg, err := config.Load(c.Layout, c.cfgPath)
@@ -49,6 +53,7 @@ func (c *Context) LoadConfig() error {
 		return err
 	}
 	c.Config = cfg
+	github.SetBots(cfg.GitHub.Bots)
 	return nil
 }
 

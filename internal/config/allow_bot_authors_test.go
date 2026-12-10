@@ -27,6 +27,26 @@ func TestAllowBotAuthorsRefusesAnEmptyOrSpacedLogin(t *testing.T) {
 	}
 }
 
+// [github] bots lists the logins of accounts that act as bots though GitHub
+// keeps them as users (a company's deploy or status account): none by
+// default, loaded from the user's config.toml, and validated as the other
+// login lists: an empty, spaced or "app/<name>" entry is refused, naming
+// the key.
+func TestGitHubBotsListsLoginsAndRefusesAnythingElse(t *testing.T) {
+	if got := mustLoad(t, map[string]string{"config.toml": minimalConfig}).GitHub.Bots; len(got) != 0 {
+		t.Errorf("[github] bots by default: %q, want none", got)
+	}
+	cfg := mustLoad(t, map[string]string{"config.toml": minimalConfig + "\n[github]\nbots = [\"example-bot\", \"Other[bot]\"]\n"})
+	if got := cfg.GitHub.Bots; len(got) != 2 || got[0] != "example-bot" || got[1] != "Other[bot]" {
+		t.Fatalf("[github] bots = %q", got)
+	}
+	for _, bad := range []string{"", "example bot", "app/example-bot"} {
+		cfg := autoApproveConfig()
+		cfg.GitHub.Bots = []string{"example-bot", bad}
+		wantError(t, cfg.Validate(), fmt.Sprintf("github.bots entry %q must be a GitHub login", bad))
+	}
+}
+
 // AllowsBotAuthor matches a PR's author against the watch's allow_bot_authors
 // and its repository's [[repo]] addition the way the other login lists match
 // (github.SameLogin): any case, with or without "[bot]", so a bot's GraphQL

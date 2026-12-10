@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,8 +29,12 @@ import (
 )
 
 // batchKey is what a batch keeps the answer of question q by: its text, or
-// on a call card its thread (two calls can have one text).
+// on a call card its thread (two calls can have one text), or an item's key
+// (read, with no reply: itemSeen).
 func batchKey(q CardQuestion) string {
+	if q.Item != "" {
+		return "item " + q.Item
+	}
 	if q.Thread != 0 {
 		return "thread " + strconv.FormatInt(q.Thread, 10)
 	}
@@ -83,16 +88,22 @@ func (m *factoryModel) openThread(q CardQuestion) tea.Cmd {
 // callHints are the key hints of call card c's question q: the options,
 // the mark, the files view of a call drawn in parts, the thread, the
 // fixer's report (its name, the fixer's), the talk, done on GitHub and
-// back.
+// back. An item (CardQuestion.Item) has no option and no mark: enter goes
+// on to the next.
 func callHints(c QuestionCard, q CardQuestion) []hint {
 	var hs []hint
 	switch n := len(q.Options); {
+	case q.Item != "":
 	case n == 1:
 		hs = append(hs, hint{"1", "pick"})
 	case n > 1:
 		hs = append(hs, hint{fmt.Sprintf("1-%d", n), "pick"})
 	}
-	hs = append(hs, hint{"j k", "move"}, hint{"enter", "take"})
+	if q.Item != "" {
+		hs = append(hs, hint{"enter", "next"})
+	} else {
+		hs = append(hs, hint{"j k", "move"}, hint{"enter", "take"})
+	}
 	if drawnDetail(q) != nil {
 		hs = append(hs, hint{filesKey, "files"})
 	}
@@ -105,11 +116,16 @@ func callHints(c QuestionCard, q CardQuestion) []hint {
 	return append(hs, hint{"T", "talk"}, hint{"d", "done on GitHub"}, hint{"esc", "back"})
 }
 
-// callRecapHints are the key hints of a call card's recap of n calls.
-func callRecapHints(n int) []hint {
+// callRecapHints are the key hints of call card c's recap: of items alone
+// (onlyItems), with no reply to post, a digit reads one again.
+func callRecapHints(c QuestionCard) []hint {
+	n := len(c.Questions)
 	pick := "1"
 	if n > 1 {
 		pick = fmt.Sprintf("1-%d", n)
+	}
+	if onlyItems(c) {
+		return []hint{{pick, "read one again"}, {"T", "talk"}, {"d", "done on GitHub"}, {"esc", "back"}}
 	}
 	return []hint{{"enter", "plans the post"}, {pick, "change a reply"}, {"T", "talk"}, {"d", "done on GitHub"}, {"esc", "back"}}
 }
@@ -142,11 +158,28 @@ func (m *factoryModel) callTalkKey(c QuestionCard) tea.Cmd {
 // alone, or its place among them. The call's priority and place are the
 // card's, under its question.
 func callWhere(c QuestionCard, cur int) string {
+	noun := "call"
+	if c.Questions[cur].Item != "" {
+		noun = "item"
+	}
 	if n := len(c.Questions); n > 1 {
-		return fmt.Sprintf("call %d of %d", cur+1, n)
+		return fmt.Sprintf("%s %d of %d", noun, cur+1, n)
+	}
+	if noun == "item" {
+		return "the fixer left you an item"
 	}
 	return "the fixer left you a call"
 }
+
+// onlyItems reports whether call card c holds items alone
+// (CardQuestion.Item): no reply of yours goes out from it.
+func onlyItems(c QuestionCard) bool {
+	return !slices.ContainsFunc(c.Questions, func(q CardQuestion) bool { return q.Item == "" })
+}
+
+// itemsNote is the footer's words on a call card of items alone, whose
+// recap has no reply to post.
+const itemsNote = "no reply goes out for the fixer's items: do them on GitHub or in the code, then d marks what the fixer left done"
 
 // callRecapSummary is the paragraph under a call card's replies: what goes
 // out when you send them, as you, and who builds them.
@@ -188,6 +221,9 @@ func (p *cardPainter) callFacts(c QuestionCard) string {
 	if c.Calls.Fixer != "" {
 		fixer = c.Calls.Fixer
 	}
+	if onlyItems(c) {
+		return p.factsLine(c.Title, left, "yours to do: no reply goes out")
+	}
 	return p.factsLine(c.Title, left, fixer+" starts after your y")
 }
 
@@ -224,13 +260,14 @@ type DecideAsked struct {
 // after: its replies, in the card's order, each reply of the batch that
 // the factory does not have, and their follow (followAnswer: the posted
 // replies leave the batch and the card leaves, as a task's answers do),
-// whose sent are the replies by their batch key.
+// whose sent are the replies by their batch key. An item you read
+// (itemSeen) sends nothing: no reply answers it.
 func (m factoryModel) callFollow(c QuestionCard) ([]CallReply, *factoryFollow) {
 	answers, _ := m.batchOf(c)
 	f := &factoryFollow{kind: followAnswer, task: m.task, rev: c.Revision, sent: map[string]string{}, sentNeedless: map[string]string{}}
 	var replies []CallReply
 	for i, q := range c.Questions {
-		if text, ok := answers[i]; ok {
+		if text, ok := answers[i]; ok && q.Item == "" {
 			replies = append(replies, CallReply{Thread: q.Thread, Text: text})
 			f.sent[batchKey(q)] = text
 		}
@@ -267,7 +304,10 @@ func (m factoryModel) repliesStand(q *factoryQuestion) bool {
 func (m *factoryModel) planReplies(c QuestionCard) tea.Cmd {
 	replies, f := m.callFollow(c)
 	task, ref, key := m.task, c.Calls.Ref, cleanText(c.TaskKey)
-	if len(replies) == 0 {
+	switch {
+	case len(replies) == 0 && onlyItems(c):
+		return m.note(itemsNote)
+	case len(replies) == 0:
 		return m.note("no reply to post: answer a call first")
 	}
 	if i := m.bar.heldOf(&planOf{row: task, key: "enter"}); i >= 0 && !maps.Equal(m.bar.held[i].q.follow.sent, f.sent) {

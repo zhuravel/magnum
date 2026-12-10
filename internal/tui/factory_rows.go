@@ -598,6 +598,14 @@ type CardQuestion struct {
 	// draws the call from the fixer's words (Context) and options alone,
 	// and invents nothing.
 	Detail *CallDetail
+	// Item is a call card's item that is no decision call (a local
+	// review's finding, the PR's description, a conflict: its key, "" for
+	// a call): the card draws its words, or its details, and no option, as
+	// yours to do; enter moves on, no reply goes out for it, and d marks
+	// what the fixer left done. Report is the fixer's report that holds the
+	// call or the item (its cycle's), which e opens on its question; "" for
+	// the card's own (FactoryTask.FixReport).
+	Item, Report string
 
 	// Past is where the answer came from when the answerer gave it from
 	// your past answers ("from your answer in task 11 (revision 1,

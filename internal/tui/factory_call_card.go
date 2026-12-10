@@ -103,12 +103,27 @@ func (p *cardPainter) callParts(c QuestionCard, cur int) questionParts {
 		parts.text = p.callHead(cs, pri, d.Question, basePlace(place), c.Calls.Fixer, status)
 		parts.context = p.detailBody(cs, c, q)
 		parts.choice = p.pickList(cs, c, q)
+		if q.Item != "" {
+			parts.choice = p.itemChoice(cs)
+		}
 		return parts
 	}
 	parts.text = p.callHead(cs, pri, q.Text, place, c.Calls.Fixer, r.status)
 	parts.context = p.wordsBody(cs, r, len(fixerOptions(q)))
 	parts.choice = p.callOptions(cs, c, q, r)
+	if q.Item != "" {
+		parts.choice = p.itemChoice(cs)
+	}
 	return parts
+}
+
+// itemChoice is the choice part of an item (CardQuestion.Item), which has
+// no option: its heading, and that no reply goes out, that it is yours to
+// do, and that d marks what the fixer left done.
+func (p *cardPainter) itemChoice(cs callStyles) []string {
+	out := p.headingLine(cs, "YOURS TO DO", "no reply goes out")
+	words := "Do it on GitHub or in the code; enter shows the next, and d marks what the fixer left done once you did it all."
+	return append(out, p.rows(3, wrapSegs([]seg{{words, cs.quiet}}, p.proseW(3)))...)
 }
 
 // callReadingLen is how many lines of call card c's call cur scroll (its
@@ -1043,8 +1058,14 @@ func cleanCallDetail(d *CallDetail, options int) *CallDetail {
 
 // drawnDetail is the details call question q draws, cleaned
 // (cleanCallDetail): nil when it draws from its words, so no key, hint or
-// mark offers parts the card does not draw.
-func drawnDetail(q CardQuestion) *CallDetail { return cleanCallDetail(q.Detail, len(fixerOptions(q))) }
+// mark offers parts the card does not draw. An item (CardQuestion.Item)
+// has no option of its own to tie them to: its details draw whole.
+func drawnDetail(q CardQuestion) *CallDetail {
+	if q.Item != "" && q.Detail != nil {
+		return cleanCallDetail(q.Detail, len(q.Detail.Options))
+	}
+	return cleanCallDetail(q.Detail, len(fixerOptions(q)))
+}
 
 // filesKey opens a call's files view and closes it (f): free on the call
 // card, where f fixes nothing (home's and the task card's f).

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 var (
@@ -87,10 +88,41 @@ func SameLogin(a, b string) bool {
 	return a != "" && b != "" && strings.EqualFold(NormalizeLogin(a), NormalizeLogin(b))
 }
 
-// IsBot reports whether an author is a bot: GraphQL __typename "Bot" or a
-// REST login ending in "[bot]".
+// IsBot reports whether an author is a bot: GraphQL __typename "Bot", a
+// REST login ending in "[bot]", or a login [github] bots lists (SetBots: a
+// service account GitHub keeps as a User, with no "[bot]").
 func IsBot(typename, login string) bool {
-	return typename == "Bot" || strings.HasSuffix(login, "[bot]")
+	return typename == "Bot" || strings.HasSuffix(login, "[bot]") || listedBot(login)
+}
+
+// bots are the logins SetBots set, lower case and without "[bot]"; nil for
+// none.
+var bots atomic.Pointer[map[string]bool]
+
+// SetBots sets the logins IsBot counts as bots beside GitHub's own marks
+// ([github] bots): accounts that act as bots but that GitHub keeps as
+// users, such as a company's deploy or status account. Each is matched in
+// any case, with or without "[bot]" (NormalizeLogin); a blank entry names no
+// one. It replaces the list set before; none clears it. The CLI sets it as
+// it loads the config, so both daemons and every screen read the same list.
+func SetBots(logins []string) {
+	set := map[string]bool{}
+	for _, l := range logins {
+		if l = strings.ToLower(NormalizeLogin(strings.TrimSpace(l))); l != "" {
+			set[l] = true
+		}
+	}
+	if len(set) == 0 {
+		bots.Store(nil)
+		return
+	}
+	bots.Store(&set)
+}
+
+// listedBot reports whether SetBots' list names login.
+func listedBot(login string) bool {
+	set := bots.Load()
+	return set != nil && login != "" && (*set)[strings.ToLower(NormalizeLogin(login))]
 }
 
 // IsAccount reports whether an author (its login in either form and its

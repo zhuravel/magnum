@@ -44559,6 +44559,78 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `prstatus.StagingQA`, `prstatus.QAState` and its states, `factory.RetryPayload.Repo` and `.Number`,
     `waits.ClassStagingQA`.
 
+- **Every item a fix loop leaves you is on the PR's call card, carried ones too** (2026-12-10, W0.3 and W0.4 of the
+  operator's plan). This entry supersedes one rule of "The fixer's calls are cards on the factory screen"
+  (2026-11-17): that only decision calls are cards, and that the other items stay in WAITING FOR. The live case: an
+  own PR's factory loop ran two cycles. Cycle 1's report listed two `## Needs you` entries. One was a local
+  review's finding (`F1 P2 <path:line>: not fixed. ... this run cannot push to another repository`, no comment id).
+  The other was the PR's description (`<review id> description: not fixed. ... only the author ticks`). Cycle 2's
+  report said none. The loop carried cycle 1's entries (fixwork.CarriedLeft) and ended needs_you, and magnum's
+  attention named both. The factory screen read only cycle 2's report, so it drew no card. Its row said "you:
+  needs your attention (fix)" and linked an unrelated bot comment. Its footer said "needs of several kinds", and
+  `e` opened cycle 2's report.
+  - The entries (fixerReport). The screen reads the loop's entries, not only the last report's. fixwork.LoopEntries
+    gives the carried groups' entries and the last report's. Each entry comes once, by its id or its whole place,
+    and the newest cycle's entry wins, as in fixwork.LoopCalls. Each entry keeps the report that holds it and that
+    report's call details. engine.FixNeedsAsked then keeps the entries that the message still names.
+  - The cards (fixerCalls). The decision calls stay as they were, first and with their options. Every other kept
+    entry is a card question too (FixerCall.Item, tui.CardQuestion.Item). The kinds are these:
+    - A local review's finding, "the local review's F1 at <path:line>", with no link (no thread carries it).
+    - The PR's description, at the PR's page.
+    - A review body and a comment, at their anchors.
+    - A thread's step, by its call's words.
+    - A CI check, a conflict, and an entry magnum cannot read (its words whole).
+  - An item has no option, because `magnum fix --decide` cannot answer it. With a `## Call details` block, it
+    draws the detail form. Without one, it draws the words form. Its choice part says "YOURS TO DO · no reply goes
+    out". Enter notes it read and goes on. The recap names it as yours to do, and the post of the replies sends
+    nothing for it. A card of items alone plans no post. Enter on its recap says to do them, and that d marks what
+    the fixer left done.
+  - The row of a card of items alone has the class `fixer_items` and the move "enter shows the N items it left
+    you". So its footer says that the fixer left these items to you, never "needs of several kinds". A card with
+    calls keeps `fixer_calls` and "enter answers its N calls".
+  - Which report `e` opens. Each question keeps the report that holds it (CardQuestion.Report), and `e` on a call
+    card's question opens that one. The row's and the card's report (PRState.FixReport) is the newest report that
+    holds a kept entry: cycle 1's in the live case, since cycle 2 left none. The screen never opens a report outside
+    magnum's reviews directory: the message's report stands in for it.
+  - Cards while magnum's row holds no attention (fillLoopNeeds). The engine raises the factory's attention only on
+    a reviewed row (fixwork.RaiseNeedsReviewed). The factory asks again once the row reads reviewed, and until
+    then the board showed nothing of what the loop held for you. Now the factory's own loop record gives the card
+    on four conditions:
+    - The loop is held and ended needs_you.
+    - Its attention is not lifted.
+    - Magnum did not answer the raise yet (a raise in flight, or an attention that the factory keeps itself), or
+      refused it only because the row was not reviewed.
+    - The loop's head is the PR's head.
+  - The gate's safety stays. If someone pushed since the loop's head, the screen shows nothing. If magnum refused
+    the raise for another reason, or took it and its row then moved on, the screen shows nothing. The row waits on
+    you with the class `attention`, since the loop's raise.
+  - Bot accounts without `[bot]`. A company bot that posts as a user account counted as a person, so its comment
+    was a remark need. `[github] bots` (default empty) lists such logins. github.IsBot counts them as bots
+    everywhere. When the CLI loads the configuration, it hands the list to github.SetBots, so both daemons and every
+    command read it. The list is personal configuration: the repository names no login in it.
+  - Remarks the fixer judged to ask for nothing. A fixer's `## Other reviewers` line `<id> <author>
+    comment|review: no reply: asks for nothing` is read by fixwork.RemarksNothing. If the final cycle handed the
+    item, that line now drops it out of the look's needs. A handed bot's receipt drops out in the same way. At a
+    final end, endFixCycle records the keys in the cycle's entry (lookCycle.Nothing, from the report's Others).
+    lookLoopsEnded copies them into the ledger (fixwork.Ledger.Nothing), and openPrune drops them with Handed. A
+    remark's key names its last edit (fixwork.RemarkKey), so an edit after the judgment is new work. Magnum's own
+    loop does not record these yet.
+  - New tests:
+    - `TestALoopWhoseNewestReportSaysNoneShowsTheItemsItCarries`, `TestCarriedItemsWithNoThreadAreCardsBesideACall`,
+      `TestAHeldLoopsItemsShowWhileMagnumsRowIsNotReviewed` and `TestEachItemKindHasItsTitleAndLink`.
+    - `TestACommentItsFixerJudgedToAskForNothingDoesNotHoldThePR` and
+      `TestACommentItsFixerJudgedOtherwiseStillHoldsThePR`.
+    - `TestAnItemOnACallCardIsYoursToDoAndSendsNoReply` and `TestACardOfItemsAloneWalksThemAndPostsNothing`.
+    - `TestLoopEntriesNameEachEntryOnceTheNewestCyclesWinning`,
+      `TestRemarksNothingReadsTheItemsTheFixerJudgedToAskForNothing`,
+      `TestARemarkItsFixerJudgedToAskForNothingHoldsNothing` and `TestAConfiguredBotsCommentIsNoPersonsRemark`.
+    - `TestAConfiguredBotLoginIsABot`, `TestGitHubBotsListsLoginsAndRefusesAnythingElse` and
+      `TestLoadingTheConfigSetsTheBotsItLists`.
+  - No migration: the new fields are JSON fields of files (cycles.json's `nothing`, the ledger's `nothing`). No new
+    dependency. New configuration key: `[github] bots`. New exports: `github.SetBots`, `config.GitHub.Bots`,
+    `fixwork.LoopEntry`, `fixwork.LoopEntries`, `fixwork.RemarksNothing`, `fixwork.Ledger.Nothing`,
+    `factory.FixerCall.Item` and `.Report`, `tui.CardQuestion.Item` and `.Report`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

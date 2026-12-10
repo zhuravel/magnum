@@ -5974,7 +5974,9 @@ type Context struct {
     Context carries what every command needs.
 
 func (c *Context) LoadConfig() error
-    LoadConfig loads config.toml once.
+    LoadConfig loads config.toml once, and hands its github bots to github's bot
+    check (github.SetBots), so every command, both daemons and the screens among
+    them, counts them as bots.
 
 ```
 
@@ -8693,6 +8695,12 @@ type GitHub struct {
 	// that identity's budget to recover, while running rounds finish and the
 	// poll keeps its own floor of 50. 0 = off; at most 5000.
 	BudgetFloor int `toml:"budget_floor"`
+	// Bots are the logins of accounts that act as bots though GitHub keeps
+	// them as users, with no "[bot]" (a company's deploy or status
+	// account): github.IsBot counts them as bots everywhere, in any case
+	// and with or without "[bot]" (github.SetBots, which the CLI sets as it
+	// loads the config). None by default.
+	Bots []string `toml:"bots"`
 }
     GitHub tunes how magnum reaches the GitHub REST API itself (App JWT and
     installation-token calls; everything else already runs through gh), and how
@@ -19040,6 +19048,7 @@ type FixerCall struct {
 	Options         []string
 	Detail          *fixwork.CallDetail
 	At              time.Time
+	Item, Report    string
 }
     FixerCall is a decision call the fixer of a PR left you, as the factory
     screen's call card draws it: its thread (the id of the thread's first
@@ -19055,6 +19064,15 @@ type FixerCall struct {
     on a PR magnum fixes; the factory's raise of them, its loop's Attention.At,
     on one the factory fixes; zero when neither says). All of it but the thread
     is data the screen only draws.
+
+    An item the fixer left you that is no decision call (fixerItem: a local
+    review's finding, the PR's description, a review body or a comment, a
+    thread's step, a conflict, an entry magnum cannot read) is a FixerCall too,
+    with Item its key (no thread, no options: no reply answers it, and its card
+    draws its words, or its details, for you to do on GitHub or in the code).
+    Report is the fixer's report whose "## Needs you" holds the call or the item
+    (its cycle's, fixwork.LoopEntry.Report), which e opens on its question;
+    "" for the card's (PRState.FixReport).
 
 type Flags struct {
 	Migrations                         []MigrationFlag
@@ -26738,6 +26756,13 @@ func RemarkState(state string) bool
     could answer (a loop on a clean review that pushed nothing, then a leftover
     that needed the operator).
 
+func RemarksNothing(lines []string) []int64
+    RemarksNothing reads lines, a fixer's "## Other reviewers" (its
+    FixReport.Others), for the review bodies and conversation comments it judged
+    to ask for nothing (`no reply: asks for nothing`: a bot's status or summary,
+    a thanks, a body whose asks are all in its review's threads), by id. A
+    thread, and an item it replied to, left waiting or found answered, is none.
+
 func RepairText(path, runID, defect string) string
     RepairText is what the settle tells the fixer of run runID, within its run,
     when its report at path does not fit the skill's format (defect,
@@ -28274,7 +28299,8 @@ func SortOpen(items []Item, l Ledger) (work, needs []Item)
     the fixer's file leaves resolved threads out) and every thread a fixer
     answered twice whose reviewer answered again (never work again). A handed
     bot's review body or comment is seen: a receipt, a summary or a note,
-    it drops out.
+    it drops out; so does a handed review body or comment whose loop's fixer
+    judged it to ask for nothing (Ledger.Nothing).
 
 type ItemsInput struct {
 	Read      LookRead
@@ -28371,6 +28397,16 @@ type Ledger struct {
 	// (decideWork); nil for none, and always in a ledger of magnum's.
 	Stopped   *StopHold  `json:"stopped,omitempty"`
 	StartFail *StartFail `json:"start_fail,omitempty"`
+	// Nothing are the keys of other reviewers' review bodies and comments
+	// a loop's final cycle handed that its fixer judged to ask for nothing
+	// (`no reply: asks for nothing` under its "## Other reviewers":
+	// RemarksNothing), with when the look saw that loop end: seen, they hold
+	// nothing (SortOpen), as a handed bot's receipt does. A remark's key
+	// names its last edit (RemarkKey), so an edit after the judgment is an
+	// item of its own. The factory's look records them (its
+	// fix_open_loops.go) and prunes them with Handed; empty in a ledger of
+	// magnum's.
+	Nothing map[string]time.Time `json:"nothing,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -28647,6 +28683,25 @@ type LookRead struct {
 
 func LookReadOf(in ExternalInput) LookRead
     LookReadOf is the look's read of in (LookRead).
+
+type LoopEntry struct {
+	Entry   string
+	Report  string
+	Details map[string]CallDetail
+}
+    LoopEntry is one entry of "## Needs you" a loop's end leaves the author
+    (LoopEntries): the entry, in the fixer's own words (never put in an event or
+    a log), the report of the cycle whose fixer left it, beside which its files
+    place its thread, and that cycle's details of its author's calls by comment
+    id (nil for none).
+
+func LoopEntries(carried []FixCarry, entries []string, report string, details map[string]CallDetail) []LoopEntry
+    LoopEntries are the entries of a loop's end, as LoopCalls names its calls:
+    those carried from its earlier cycles (carried, oldest first), then the last
+    cycle's (entries, its report at report with its details), each once and at
+    the place of the newest cycle that left it, whose entry wins (entryKey:
+    by comment id, a local review's finding by its whole name, a conflict by its
+    paths, any other entry by its words).
 
 type MagnumThread struct {
 	RootID     int64     `json:"root_id"`
@@ -29447,8 +29502,9 @@ func IsAccount(author, typename, login string, bot bool) bool
     "zhuravel" is never the App "zhuravel[bot]".
 
 func IsBot(typename, login string) bool
-    IsBot reports whether an author is a bot: GraphQL __typename "Bot" or a REST
-    login ending in "[bot]".
+    IsBot reports whether an author is a bot: GraphQL __typename "Bot",
+    a REST login ending in "[bot]", or a login github bots lists (SetBots:
+    a service account GitHub keeps as a User, with no "[bot]").
 
 func NetworkCause(msg string) string
     NetworkCause names the failure of the network itself that msg reports (""
@@ -29484,6 +29540,14 @@ func SameLogin(a, b string) bool
     the same name whether or not either is a bot, so an App and a user of the
     same name match. Use it only next to a check of the kind (IsAccount);
     SameAccount otherwise.
+
+func SetBots(logins []string)
+    SetBots sets the logins IsBot counts as bots beside GitHub's own marks
+    (github bots): accounts that act as bots but that GitHub keeps as users,
+    such as a company's deploy or status account. Each is matched in any case,
+    with or without "[bot]" (NormalizeLogin); a blank entry names no one.
+    It replaces the list set before; none clears it. The CLI sets it as it loads
+    the config, so both daemons and every screen read the same list.
 
 func ValidLogin(s string) bool
     ValidLogin reports whether s is a GitHub user's login as GitHub allows it:
@@ -48751,6 +48815,14 @@ type CardQuestion struct {
 	// draws the call from the fixer's words (Context) and options alone,
 	// and invents nothing.
 	Detail *CallDetail
+	// Item is a call card's item that is no decision call (a local
+	// review's finding, the PR's description, a conflict: its key, "" for
+	// a call): the card draws its words, or its details, and no option, as
+	// yours to do; enter moves on, no reply goes out for it, and d marks
+	// what the fixer left done. Report is the fixer's report that holds the
+	// call or the item (its cycle's), which e opens on its question; "" for
+	// the card's own (FactoryTask.FixReport).
+	Item, Report string
 
 	// Past is where the answer came from when the answerer gave it from
 	// your past answers ("from your answer in task 11 (revision 1,

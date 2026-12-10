@@ -459,6 +459,10 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 			return mutedWait(st, n, c)
 		}
 		return rowWait(st, n, c) // a round you forced or a fix you asked for (offOf): magnum's row says it
+	case st.loopNeeds && (!fresh || st.Open.Verdict != engine.OpenNeedsYou):
+		// the factory's loop held for you left you calls or items that magnum's row does not hold yet (fillLoopNeeds); a
+		// fresh verdict that needs you says them below, with its own words
+		return loopNeedsWait(st, n)
 	case st.HasOpen && !st.Stale:
 		w := verdictWait(st, n, c)
 		// an idle verdict's words stay while you ask a reviewer: the PR waits
@@ -999,6 +1003,17 @@ func attentionWait(st PRState, n int) prWait {
 	return reasonWait(st, w)
 }
 
+// loopNeedsWait is the wait on you of PR #n whose factory loop held for
+// you left you calls or items that magnum's row does not hold yet
+// (PRState.loopNeeds): the fixer's, as an attention's (fixerWait), since
+// the loop's raise.
+func loopNeedsWait(st PRState, n int) prWait {
+	what := fmt.Sprintf("the factory's fixer left you what it could not do on #%d", n)
+	w := fixerWait(st, youWait(waits.ClassAttention, what, firstClause(what), ""))
+	w.since = st.loopNeedsAt
+	return reasonWait(st, w)
+}
+
 // The runes of the fixer's first item a row draws, by its form (100, 140
 // and 200 columns): the wide form names the fixer before it.
 const (
@@ -1018,26 +1033,23 @@ var fixerItemRe = regexp.MustCompile(`^\d{1,20}\s+`)
 // its comment id (cut to fit the row's form; the wide form names the fixer
 // before it, and " · 1 more" counts the rest), every one on the help line
 // and the card's list, and on the card's WAITING FOR who left how many and
-// that e opens the report. The decision calls the fixer left you
-// (PRState.Calls) are its call card (callCard), whose move is enter: none
+// that e opens the report. The decision calls and the other items the
+// fixer left you (PRState.Calls, its own words of the loop held for you
+// too while magnum's row holds none: loopNeeds) are its call card
+// (callCard), whose class and move say which (cardMove): none
 // while a fix runs on the PR or waits in line (Fixing, FixHeld: the fixer
 // takes them, and the PR waits on it, magnumWaitOf). Any other attention,
 // and a fix attention without a report, keep w; its links and since stay,
 // and its move without a call card.
 func fixerWait(st PRState, w prWait) prWait {
-	if st.State != store.PRNeedsAttention || st.FixReport == "" {
+	if st.State != store.PRNeedsAttention && !st.loopNeeds || st.FixReport == "" {
 		return w
 	}
 	w.report = st.FixReport
 	fixer := strings.TrimSuffix(filepath.Base(st.FixReport), ".md")
 	if !st.Fixing && st.FixHeld == "" {
 		if w.calls = callCard(st, fixer); w.calls != nil {
-			n := len(w.calls.Questions)
-			w.class = waits.ClassFixerCalls
-			w.move, w.moveShort = "enter answers its call", "enter call"
-			if n > 1 {
-				w.move, w.moveShort = fmt.Sprintf("enter answers its %d calls", n), "enter calls"
-			}
+			w.class, w.move, w.moveShort = cardMove(w.calls)
 		}
 	}
 	if len(st.FixNeeds) == 0 {
@@ -1063,6 +1075,28 @@ func fixerWait(st PRState, w prWait) prWait {
 		w.on, w.help, w.class = look, look.What+": "+attention.LookLift+"; "+w.help, class
 	}
 	return w
+}
+
+// cardMove is the class and the move of call card c: its decision calls
+// to answer (enter answers them), else, a card of items alone
+// (CardQuestion.Item), the items the fixer left you to read and do, so the
+// footer says the fixer left them to you, never "needs of several kinds".
+func cardMove(c *tui.QuestionCard) (class waits.Class, move, short string) {
+	calls := 0
+	for _, q := range c.Questions {
+		if q.Item == "" {
+			calls++
+		}
+	}
+	switch items := len(c.Questions) - calls; {
+	case calls == 1:
+		return waits.ClassFixerCalls, "enter answers its call", "enter call"
+	case calls > 1:
+		return waits.ClassFixerCalls, fmt.Sprintf("enter answers its %d calls", calls), "enter calls"
+	case items == 1:
+		return waits.ClassFixerItems, "enter shows the item it left you", "enter item"
+	}
+	return waits.ClassFixerItems, fmt.Sprintf("enter shows the %d items it left you", len(c.Questions)), "enter items"
 }
 
 // waitsWait is a wait of class c on others: who, and what in its three

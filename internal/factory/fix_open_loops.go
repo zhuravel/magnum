@@ -84,6 +84,12 @@ type lookCycle struct {
 	Marked bool     `json:"marked,omitempty"`
 	End    string   `json:"end,omitempty"`
 	Hands  []string `json:"hands,omitempty"`
+	// Nothing are the keys of Hands that are other reviewers' review
+	// bodies and comments the cycle's fixer judged to ask for nothing (its
+	// "## Other reviewers": fixwork.RemarksNothing), recorded with Hands at a
+	// final end: the look keeps them in the ledger's Nothing, so that they
+	// hold the PR no more than a bot's receipt does.
+	Nothing []string `json:"nothing,omitempty"`
 }
 
 // The ends of a cycle (lookCycle.End). A final end: the fixer's last turn of
@@ -277,8 +283,10 @@ func saveCycles(path string, rec lookCycles) error {
 // record that does not read record nothing: the first hands as before, the
 // others nothing. open counts the other reviewers' items the cycle's file
 // gave its fixer open (unanswered, waiting for no one), which a cause end's
-// words say stay the fixer's (othersStayWords).
-func (e *Engine) endFixCycle(w registry.PRWork, t fixerTurn, end string) (open int) {
+// words say stay the fixer's (othersStayWords). others, the report's
+// "## Other reviewers" (nil for none), gives a final end the remarks its
+// fixer judged to ask for nothing (lookCycle.Nothing).
+func (e *Engine) endFixCycle(w registry.PRWork, t fixerTurn, end string, others []string) (open int) {
 	x, handed := readCycleFile(t.Report)
 	if handed {
 		open = openOthers(x)
@@ -296,9 +304,9 @@ func (e *Engine) endFixCycle(w registry.PRWork, t fixerTurn, end string) (open i
 			if c.End != "" && (end != cycleEndFinal || c.End != cycleEndUnconfirmed) {
 				return false
 			}
-			c.End, c.Hands = end, nil
+			c.End, c.Hands, c.Nothing = end, nil, nil
 			if end == cycleEndFinal && handed {
-				c.Hands = handsOf(x)
+				c.Hands, c.Nothing = handsOf(x), nothingOf(x, others)
 			}
 			return true
 		}
@@ -369,6 +377,21 @@ func handsOf(x fixwork.ExternalItems) []string {
 	}
 	for _, r := range x.Conversation {
 		if !r.Answered {
+			keys = append(keys, fixwork.RemarkKey(r))
+		}
+	}
+	return keys
+}
+
+// nothingOf are the keys of the review bodies and comments of x, a cycle's
+// external file, that its fixer left unanswered and judged to ask for
+// nothing in others, its report's "## Other reviewers"
+// (fixwork.RemarksNothing): a subset of what a final end hands (handsOf).
+func nothingOf(x fixwork.ExternalItems, others []string) []string {
+	ids := fixwork.RemarksNothing(others)
+	var keys []string
+	for _, r := range x.Conversation {
+		if !r.Answered && slices.Contains(ids, r.ID) {
 			keys = append(keys, fixwork.RemarkKey(r))
 		}
 	}
@@ -480,7 +503,9 @@ func lookFixState(in lookInput) *fixwork.FixState {
 // record alone: a final end hands the keys it recorded (Hands) and its
 // review, and counts toward magnum's threads and the conflict; an end for a
 // cause, or none recorded, hands nothing and counts for nothing, so the
-// other reviewers' items it had stay work. The cursor moves past each.
+// other reviewers' items it had stay work. The keys a final end recorded as
+// asking for nothing (Nothing) go in the ledger's Nothing too. The cursor
+// moves past each.
 func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 	w, l := s.c.in.w, &s.l
 	rec, err := readCycles(e.cyclesPath(w))
@@ -524,6 +549,14 @@ func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 		}
 		for _, k := range keys {
 			hand(k)
+		}
+		for _, k := range c.Nothing { // handed above: the fixer judged them to ask for nothing
+			if l.Nothing == nil {
+				l.Nothing = map[string]time.Time{}
+			}
+			if _, ok := l.Nothing[k]; !ok {
+				l.Nothing[k] = now
+			}
 		}
 	}
 	if loops > 0 {

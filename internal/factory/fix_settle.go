@@ -241,7 +241,7 @@ func (e *Engine) unconfirmed(ctx context.Context, w registry.PRWork, t fixerTurn
 // and its settle the final end), its words saying that the other
 // reviewers' items stay the fixer's.
 func (e *Engine) unconfirmedEnd(ctx context.Context, w registry.PRWork, t fixerTurn) {
-	why := t.Why + othersStay(e.endFixCycle(w, t, cycleEndUnconfirmed))
+	why := t.Why + othersStay(e.endFixCycle(w, t, cycleEndUnconfirmed, nil))
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(why, e.loopOf(w), e.prURLOf(ctx, w), workKey(w))})
 }
 
@@ -367,7 +367,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	if notAtHead(rep) {
 		t.End = cycleEndHead
 	}
-	e.endFixCycle(w, t, t.End)
+	e.endFixCycle(w, t, t.End, rep.Others)
 	l.countSettle(t.Run, rep, pushed)
 	if err := e.writeLoop(w, l); err != nil {
 		e.fixNote(ctx, w, "loop record", "the loop's record cannot be written ("+err.Error()+"): the settle waits")
@@ -528,11 +528,11 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 	prURL, key := e.prURLOf(ctx, w), workKey(w)
 	switch t.Outcome {
 	case settledHandRefused, settledMergeHeld: // the fixer judged nothing: its merge was all it pushed
-		e.endFixCycle(w, t, cycleEndMerge)
+		e.endFixCycle(w, t, cycleEndMerge, nil)
 	case settledLocalStop:
-		t.Why += causeWords(t, e.endFixCycle(w, t, cycleEndLocal))
+		t.Why += causeWords(t, e.endFixCycle(w, t, cycleEndLocal, nil))
 	case settledFailed:
-		t.Why += causeWords(t, e.endFixCycle(w, t, cycleEndFailed))
+		t.Why += causeWords(t, e.endFixCycle(w, t, cycleEndFailed, nil))
 	}
 	switch t.Outcome {
 	case settledPushed:

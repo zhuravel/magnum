@@ -233,6 +233,13 @@ budget_floor = 500                # GraphQL points left of an identity's hourly 
                                   # for the budget's reset (shown as "github budget" on the board and in `magnum
                                   # status`). Running rounds finish; the poll keeps its own floor of 50. 0 = off
                                   # (0 to 5000). `magnum status` shows each identity's budget and its spenders.
+# bots = []                       # logins of accounts that act as bots but that GitHub keeps as users, with no
+                                  # "[bot]" (a company's deploy or status account), e.g. ["example-bot"]: magnum
+                                  # counts them as bots everywhere it asks (their comments are no person's remark
+                                  # that holds a PR, skip_bot_authors skips their PRs), in any case, with or without
+                                  # "[bot]". Never list your own login or one magnum posts as.
+                                  # The CLI and both daemons read it at their start (`magnum daemon-restart --drain`,
+                                  # `magnum factory install --drain`).
 
 # Webhooks: magnum-relay receives the GitHub App's webhook deliveries and keeps their ids and routing (repository,
 # PR numbers, head SHA, never a title, body or comment). In shadow mode the daemon reads them, notes which PR or

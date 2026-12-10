@@ -1114,6 +1114,10 @@ func (p *cardPainter) recap(c QuestionCard, height int) (string, cardWindow) {
 	var body []string
 	for i, q := range qs {
 		body = append(body, p.line(at(1, numW, seg{strconv.Itoa(i + 1), noStyle}), at(textX, p.width-textX-1, seg{q.Text, noStyle})))
+		if calls && q.Item != "" { // an item: yours to do, and no reply of yours answers it
+			body = append(body, p.line(at(textX, p.width-textX-1, seg{"yours to do: no reply goes out", p.st.Dim})))
+			continue
+		}
 		if q.Answer == "" {
 			body = append(body, p.line(at(textX, p.width-textX-1, seg{"not answered yet", p.st.Dim})))
 			continue
@@ -1167,7 +1171,7 @@ func (p *cardPainter) recap(c QuestionCard, height int) (string, cardWindow) {
 	}
 	own := []hint{{"esc", "back"}}
 	if calls {
-		own = callRecapHints(len(qs))
+		own = callRecapHints(c)
 	}
 	hints := orHints(c.Hints, own)
 	foot, keys := []string{p.hintsLine(hints)}, true // keys: the footer is the hints line
