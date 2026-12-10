@@ -112,15 +112,17 @@ func TestTheSignInCheckKillsAProgramThatRunsPastItsCap(t *testing.T) {
 	env := config.FactoryStaging{Name: "void", URL: "https://void.example.com", QA: "qa", SignIn: []string{script, pidFile}}
 
 	start := time.Now()
-	exit, line, err := checkSignIn(t.Context(), &config.Config{}, env, 300*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "ran past 300ms and was stopped") || exit != 0 || line != "" {
+	// The cap leaves the shell time to start its child on a loaded machine
+	// (under -race, beside another gate): the pid file is written first.
+	exit, line, err := checkSignIn(t.Context(), &config.Config{}, env, 2*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "ran past 2s and was stopped") || exit != 0 || line != "" {
 		t.Fatalf("checkSignIn = %d, %q, %v; want an error that says it ran past its cap and was stopped", exit, line, err)
 	}
 	if strings.Contains(err.Error(), script) {
 		t.Fatalf("the error %q names the program's path", err)
 	}
-	if took := time.Since(start); took > 4*time.Second {
-		t.Fatalf("the check took %s past a 300ms cap", took)
+	if took := time.Since(start); took > 6*time.Second {
+		t.Fatalf("the check took %s past a 2s cap", took)
 	}
 	raw, rerr := os.ReadFile(pidFile)
 	if rerr != nil {
