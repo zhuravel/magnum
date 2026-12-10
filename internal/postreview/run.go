@@ -324,12 +324,13 @@ func (r *run) sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// again runs read, and again after each of readBackWaits while GitHub
-// answers it 404 (github.ErrNotFound): a review created a moment ago.
-func (r *run) again(ctx context.Context, read func() error) error {
+// again runs read, and again after each of readBackWaits while it fails
+// with no answer GitHub gave (unanswered) or, with lag, GitHub answers it
+// 404 (github.ErrNotFound): a review created a moment ago.
+func (r *run) again(ctx context.Context, lag bool, read func() error) error {
 	err := read()
 	for _, d := range readBackWaits {
-		if !errors.Is(err, github.ErrNotFound) {
+		if err == nil || !(unanswered(ctx, err) || lag && errors.Is(err, github.ErrNotFound)) {
 			return err
 		}
 		if serr := r.sleep(ctx, d); serr != nil {
@@ -338,6 +339,18 @@ func (r *run) again(ctx context.Context, read func() error) error {
 		err = read()
 	}
 	return err
+}
+
+// unanswered reports whether a read failed with err without an answer from
+// GitHub it could act on, so that reading again may work: a 5xx, or no
+// HTTP status at all (a dropped connection, a TLS handshake timeout, an
+// empty body), never a 4xx, nor a read the caller's ctx ended.
+func unanswered(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var apiErr *github.APIError
+	return !errors.As(err, &apiErr) || apiErr.Status >= 500
 }
 
 // selfVerdict reports whether err is GitHub refusing an APPROVE or
@@ -365,7 +378,12 @@ func refused(err error) bool {
 // reviews cut at the client's page limit without one is an error: the
 // review may be among the ones left out, and posting would post it twice.
 func (r *run) findPosted(ctx context.Context) (*github.Review, error) {
-	reviews, complete, err := r.d.GitHub.AllReviews(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+	var reviews []github.Review
+	var complete bool
+	err := r.again(ctx, false, func() (err error) {
+		reviews, complete, err = r.d.GitHub.AllReviews(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +444,7 @@ func (r *run) readBack(ctx context.Context, id int64, url string, sent *github.R
 		out.Event = sent.Event
 	}
 	var rest github.RESTReview
-	err := r.again(ctx, func() (err error) {
+	err := r.again(ctx, true, func() (err error) {
 		rest, err = r.d.GitHub.ReviewREST(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
 		return err
 	})
@@ -435,7 +453,7 @@ func (r *run) readBack(ctx context.Context, id int64, url string, sent *github.R
 		return out
 	}
 	var comments []github.ReviewComment
-	err = r.again(ctx, func() (err error) {
+	err = r.again(ctx, true, func() (err error) {
 		comments, err = r.d.GitHub.ReviewComments(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
 		return err
 	})
@@ -538,7 +556,11 @@ func (r *run) diffs(ctx context.Context, comments []github.DraftComment) (map[st
 // moved on while the judge worked) the comparison of its base with
 // HeadSHA. complete is false when the list may lack files.
 func (r *run) prFiles(ctx context.Context) (map[string]github.FileDelta, bool, error) {
-	base, head, err := r.d.GitHub.PullSHAs(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+	var base, head string
+	err := r.again(ctx, false, func() (err error) {
+		base, head, err = r.d.GitHub.PullSHAs(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+		return err
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -546,9 +568,15 @@ func (r *run) prFiles(ctx context.Context) (map[string]github.FileDelta, bool, e
 	var files []github.FileDelta
 	complete := true
 	if strings.EqualFold(head, r.o.HeadSHA) || base == "" {
-		files, complete, err = r.d.GitHub.PullFiles(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+		err = r.again(ctx, false, func() (err error) {
+			files, complete, err = r.d.GitHub.PullFiles(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+			return err
+		})
 	} else {
-		files, err = r.d.GitHub.CompareFiles(ctx, r.o.Owner, r.o.Repo, base, r.o.HeadSHA)
+		err = r.again(ctx, false, func() (err error) {
+			files, err = r.d.GitHub.CompareFiles(ctx, r.o.Owner, r.o.Repo, base, r.o.HeadSHA)
+			return err
+		})
 		complete = len(files) < github.CompareFileLimit
 	}
 	if err != nil {

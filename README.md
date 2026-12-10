@@ -4061,6 +4061,9 @@ there and runs the line, which:
    GitHub answers 404 for (it can, for one it created a moment ago) is read again after 2, 4 and 8
    seconds before that is an `error`.
 
+A read GitHub did not answer (a 5xx, a dropped connection, a TLS timeout) is read again after 2, 4 and 8
+seconds, at every step; a refused one (4xx) is not.
+
 It prints one JSON object on stdout (`posted`, `already_posted`, `dry_run` with the `planned_review`,
 `invalid`, `invalid_anchors`, `rejected`, `error`, `readback_mismatch`) and one line on stderr; exit 0
 is posted, already posted or a dry run, 2 is the judge's file to fix, 1 anything else. It loads no

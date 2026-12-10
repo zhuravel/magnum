@@ -400,6 +400,34 @@ func TestRunReadsBackAReviewGitHubShowsLate(t *testing.T) {
 	}
 }
 
+// A read that GitHub did not answer (a TLS handshake timeout reading the PR,
+// no connection listing its reviews: two rounds of 2026-11-24 and -25 ended
+// in error so, and ran whole again) is read again after a wait; a refusal
+// (4xx) is not.
+func TestRunReadsAgainAReadGitHubDidNotAnswer(t *testing.T) {
+	w := newWorld(t)
+	w.prFails, w.listFails = 1, 1
+	out := w.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusPosted || w.postCount() != 1 || len(w.slept) != 2 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, w.postCount(), w.slept)
+	}
+
+	refused := newWorld(t)
+	refused.prRefusals = 1
+	out = refused.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusError || refused.postCount() != 0 || len(refused.slept) != 0 {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, refused.postCount(), refused.slept)
+	}
+
+	down := newWorld(t)
+	down.listFails = 100
+	out = down.run(opts(), review("COMMENT", "x"))
+	if out.Status != StatusError || down.postCount() != 0 || len(down.slept) != len(readBackWaits) ||
+		!strings.Contains(out.Message, "error connecting") {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, down.postCount(), down.slept)
+	}
+}
+
 // The read-back must show the review as sent: the reviewer login, the head,
 // the event's state, the marker and every comment.
 func TestRunReportsReadBackMismatches(t *testing.T) {

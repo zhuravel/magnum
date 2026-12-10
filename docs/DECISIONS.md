@@ -25738,7 +25738,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - after an unclear POST failure with no marker found at once, it looks for the marker again after 3 and 10
     seconds, and with none it posts once more (two POSTs at most). Each POST still follows a look that found no
     review carrying the marker, as the judge's own second run of the tool did before (a 502 on 2026-11-25 was
-    posted at the judge's third try). A refusal (4xx) is still never retried.
+    posted at the judge's third try). A refusal (4xx) is still never retried;
+  - a read GitHub did not answer (a 5xx, or no HTTP status at all: a TLS handshake timeout reading the PR, no
+    connection listing its reviews, as two rounds of 2026-11-24 and -25 ended) is read again after 2, 4 and 8
+    seconds: the PR, its files or comparison, the reviews list of the marker check, the read-back. A 4xx read
+    is not.
   Rejected: retrying in the judge's skill (each judge would spend a turn on it, and some ended the round instead);
   a retry on every error (a refusal is GitHub's answer, not a lost one).
 

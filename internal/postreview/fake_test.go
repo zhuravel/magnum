@@ -3,6 +3,7 @@ package postreview
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -78,7 +79,11 @@ type world struct {
 	lateNodes []node
 	lateAt    int
 	lists     int // the reviews lists read
-	slept     []time.Duration
+	// prFails and listFails: the next prFails reads of the PR, and the next
+	// listFails reads of its reviews, fail with no answer (a TLS handshake
+	// timeout, a dropped connection); prRefusals answer the PR's read 403.
+	prFails, listFails, prRefusals int
+	slept                          []time.Duration
 
 	gitDiffs map[string]string // path → git diff output
 	missing  map[string]bool   // commits git does not have
@@ -158,6 +163,10 @@ func (w *world) gh(c execx.Cmd) (execx.Result, error) {
 		if w.listErr != nil {
 			return execx.Result{}, w.listErr
 		}
+		if w.listFails > 0 {
+			w.listFails--
+			return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("error connecting to api.github.com")}
+		}
 		if w.lists++; w.lists == w.lateAt {
 			w.nodes = append(w.nodes, w.lateNodes...)
 		}
@@ -196,6 +205,12 @@ func (w *world) gh(c execx.Cmd) (execx.Result, error) {
 	}
 	path := args[1]
 	switch {
+	case path == "repos/talkable/talkable/pulls/5" && w.prRefusals > 0:
+		w.prRefusals--
+		return apiFail(c, 403, "Resource not accessible by integration")
+	case path == "repos/talkable/talkable/pulls/5" && w.prFails > 0:
+		w.prFails--
+		return execx.Result{}, &execx.RunError{Cmd: c, Err: errors.New("net/http: TLS handshake timeout")}
 	case path == "repos/talkable/talkable/pulls/5":
 		return ok(map[string]any{"base": map[string]any{"sha": w.prBase}, "head": map[string]any{"sha": w.prHead}})
 	case strings.HasPrefix(path, "repos/talkable/talkable/pulls/5/files?per_page=100&page="):
