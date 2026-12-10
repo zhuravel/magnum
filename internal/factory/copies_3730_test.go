@@ -138,10 +138,39 @@ func TestAClaimRunsAResetThatBeganAndNeverEndedOkAgain(t *testing.T) {
 	}
 }
 
+// A claim's reset_db that the copy's guard held (your agent in the copy)
+// loaded nothing: once the development database reads at the code's
+// versions, the claim's next try reloads nothing, so the copy keeps its
+// data (and a task's migration not dumped yet). Only a load that began and
+// never ended ok runs again. (A fix claim's switch step, before its data
+// steps, is held the same way, so its reset_db never begins under you.)
+func TestAResetTheGuardHeldForcesNoReloadOnceTheDatabaseIsCurrent(t *testing.T) {
+	cr := taskCopyToReset(t) // in parallel (newCopiesRig)
+	r, name, claim := cr.r, cr.name, cr.claim
+	path := r.slot(name).Path
+	r.yourHerdr.pane("w1", "w1:p1", path, "claude")
+	if h, ok := slots.AsHold(claim()); !ok || h.Reason != slots.HoldForeignAgent {
+		t.Fatalf("claim with your agent in the copy = %v, want the guard's foreign agent hold", h)
+	}
+	if got := r.stepPhases(cr.subject())["reset_db"]; !slices.Equal(got, []string{"begin", "fail"}) {
+		t.Fatalf("reset_db under your agent = %v, want begun and held", got)
+	}
+	r.dbs.load(path, "talkable_development__"+name, "talkable_test__"+name) // the code's schema, by hand
+	r.yourHerdr.clear()
+	if err := claim(); err != nil {
+		t.Fatalf("the next claim = %v", err)
+	}
+	if n := len(r.calls("bin/rails db:schema:load", "")); n != 0 {
+		t.Fatalf("reset_db ran %d times, want none: the held step loaded nothing, and the database is current", n)
+	}
+}
+
 // A copy's development database with no schema_migrations, a database a
 // recreation left with no table or one that is not there, needs reset_db: a
 // claim's check says so (foreignSchema), and so does QA's (SchemaBehind,
-// every version of the code's schema missing).
+// every version of the code's schema missing). A checkout whose
+// db/schema.rb declares no version has no schema to load: neither check
+// asks for reset_db there.
 func TestACopysDatabaseWithNoSchemaMigrationsNeedsResetDB(t *testing.T) {
 	t.Parallel()
 	for _, noTable := range []bool{true, false} {
@@ -164,6 +193,16 @@ func TestACopysDatabaseWithNoSchemaMigrationsNeedsResetDB(t *testing.T) {
 			gap, err := r.c.SchemaBehind(r.ctx, Copy{Name: c.Name})
 			if err != nil || !gap.Absent || gap.Missing == 0 || gap.lacks() != dev+" has no schema_migrations" {
 				t.Fatalf("SchemaBehind = %+v, %v; want the database with no schema_migrations behind", gap, err)
+			}
+
+			noSchema := c
+			noSchema.Path = t.TempDir() // no db/schema.rb
+			why, err = r.c.foreignSchema(r.ctx, repo, r.slot(c.Name), noSchema)
+			if err != nil || why != "" {
+				t.Fatalf("foreignSchema of a checkout that declares no schema = %q, %v; want nothing to load", why, err)
+			}
+			if gap, err := r.c.schemaGap(r.ctx, repo, r.slot(c.Name), noSchema); err != nil || gap.Missing != 0 {
+				t.Fatalf("schemaGap of a checkout that declares no schema = %+v, %v; want nothing to load", gap, err)
 			}
 		})
 	}

@@ -388,7 +388,7 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 			return err
 		}
 		if why != "" {
-			if err := step.run("reset_db", func(ctx context.Context) error { return c.resetDB(ctx, repo, sl, cp, why) }); err != nil {
+			if err := c.resetStep(repo, sl, cp, step, why); err != nil {
 				return err
 			}
 		}

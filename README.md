@@ -6697,7 +6697,9 @@ stages = [
   step `recreate_dbs` of `slot:<copy>:recreate_dbs`, and runs once more, as a review slot's does; QA's reload
   before a copy's server starts does the same. When that second run fails too, the step fails, its error
   naming `MySQL error 3730`. A development database with no `schema_migrations` (no such table or no such database)
-  gets `reset_db` at the next claim or QA run, and so does a claim whose `reset_db` began and never ended ok.
+  gets `reset_db` at the next claim or QA run when the code's `db/schema.rb` declares a version, and so does a
+  claim whose `reset_db` load began and never ended ok (a `reset_db` the copy's guard held loaded nothing, and
+  forces no reload).
   Claims of different
   copies run side by side, and a release never waits for another copy's claim. Every claim runs these
   steps, so a stage claims its task's copy once and keeps it until the release: the claim runs off the
