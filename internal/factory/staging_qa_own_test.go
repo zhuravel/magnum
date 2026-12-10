@@ -241,8 +241,10 @@ func TestAFailedTasksPRIsNotWalkedAsYourOwn(t *testing.T) {
 
 // Your word on the staging QA of a failed task's PR is the task's, as the
 // screen shows the PR on the task's row (carriesPR): `retry
-// owner/name#N --staging` is refused, naming the task's key, and never
-// acts on the PR as your own; once the task is done, it does.
+// owner/name#N --staging` is refused, and never acts on the PR as your own.
+// Its words say the PR is not walked while its task is failed and name the
+// task's own retry, not a `--staging` word the task's state refuses too;
+// once the task is done, the word acts.
 func TestARetryOfAFailedTasksPRIsTheTasks(t *testing.T) {
 	r := newOwnQARig(t)
 	r.ownToWalk("void")
@@ -251,8 +253,10 @@ func TestARetryOfAFailedTasksPRIsTheTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	word := RetryPayload{Repo: ownRef.Repo, Number: ownRef.Number, Staging: "void", Skip: true}
-	if _, err := r.e.retryTask(r.ctx, word); err == nil || !strings.Contains(err.Error(), "PR-12398") {
-		t.Fatalf("a word on a failed task's PR: %v, want it refused as the task's", err)
+	_, err := r.e.retryTask(r.ctx, word)
+	if err == nil || !strings.Contains(err.Error(), "is not walked while PR-12398 is failed") ||
+		!strings.Contains(err.Error(), "`magnum factory retry PR-12398`") || strings.Contains(err.Error(), "--staging") {
+		t.Fatalf("a word on a failed task's PR: %v, want it refused, naming the task's own retry", err)
 	}
 	if got := r.ownEnv("void"); got.Skipped {
 		t.Fatal("the refused word skipped the env of your PR's record")

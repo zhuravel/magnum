@@ -44,7 +44,7 @@ func (e *Engine) stagingQAOwnAction(ctx context.Context, p RetryPayload) (string
 	if t, ok, err := e.taskOfPR(ctx, pr); err != nil {
 		return "", err
 	} else if ok {
-		return "", fmt.Errorf("%s is %s's PR: its staging QA is the task's (`magnum factory retry %s --staging %s`)", key, TaskKey(t), TaskKey(t), p.Staging)
+		return "", taskPRWord(t, key, p.Staging)
 	}
 	if _, ok := e.stagingEnvOf(pr.Repo, p.Staging); !ok {
 		return "", fmt.Errorf("%s's repository has no staging env %q with QA on (qa, url and sign_in)", key, p.Staging)
@@ -86,6 +86,24 @@ func (e *Engine) stagingQAOwnAction(ctx context.Context, p RetryPayload) (string
 	e.event(ctx, 0, "staging_qa", registry.PhaseInfo, key+": "+words+" (your word)")
 	e.Kick()
 	return key + ": " + words, nil
+}
+
+// taskPRWord is the refusal of your word on env's staging QA of PR key,
+// which task t carries: a published task's word is the task's own
+// (`magnum factory retry <task> --staging <env>`); a task that is not
+// published has no staging QA (stagingQAAction refuses that word too), so
+// the PR is not walked while it is failed (`magnum factory retry <task>`
+// retries the task) or until it is published.
+func taskPRWord(t registry.Task, key, env string) error {
+	tk := TaskKey(t)
+	switch t.State {
+	case registry.TaskPublished:
+		return fmt.Errorf("%s is %s's PR: its staging QA is the task's (`magnum factory retry %s --staging %s`)", key, tk, tk, env)
+	case registry.TaskFailed:
+		return fmt.Errorf("%s is %s's PR, and it is not walked while %s is failed: `magnum factory retry %s` retries the task, "+
+			"whose staging QA walks it once the task is published", key, tk, tk, tk)
+	}
+	return fmt.Errorf("%s is %s's PR, and it is not walked until %s is published: its staging QA is the task's then", key, tk, tk)
 }
 
 // taskOfPR is the task that carries PR pr (carriesPR: neither done nor
