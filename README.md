@@ -10578,9 +10578,10 @@ state to write must have the fingerprint it named. When the notes changed since,
 proposal is critiqued again against them, uncounted. A proposal that loses a line cannot be applied by the
 critic either. `reject` and `recurate` (the second keeps the proposal as `superseded` for the next curator to
 read) start a new curation at once (with `[notes] curate` set), trigger `review`, under the daemon's own gates,
-and it reads the critic's reason. After `critic_declines` rejections and re-curations in a row the critic steps back: no new
-curation starts, and the repository's next proposal waits for you, until an apply or a decision of yours
-resets the count. An apply
+and it reads the critic's reason. After `critic_declines` rejections and re-curations in a row the critic steps back for a
+week from the last of them: no review curation starts, and the repository's proposals wait for you. After the week
+it takes the waiting one again, and its next rejection or re-curation steps it back for another week; an apply or a
+decision of yours resets the count. An apply
 that leaves the notes past a limit delays the repository's next curation for size by a week. The critic's
 rejections never dismiss a miss: only yours count. The decision toast ("proposal 12 of talkable/talkable
 applied by the critic (fable): …", "rejected by the critic (fable): …. A new curation runs.") replaces

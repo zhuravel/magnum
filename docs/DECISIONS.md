@@ -25717,6 +25717,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     wants such a line out of the notes, `lineLeaks`).
   - Test: in notes TestALeakProblemNamesTheLinesMasked (written first, failed on the bare problem).
   No migration, no new key.
+- **The critic's step-back lasts a week** (2026-12-10, amends "The notes critic decides curation proposals"). The critic
+  declined two curations of the largest repository's notes on 2026-11-11 and stepped back. A step-back ended only at an
+  apply or a decision of the operator, and none came: in the month since, 26 curations of those notes (about 800 KB)
+  ran and none was decided. Each waited for the operator, went stale within a day (judges write those notes every
+  hour) and was curated anew, or was stored invalid. The repository's misses for its notes, 20 of them, have waited
+  since that day, among them the same lesson missed twice (a change with no recorded decision, one with no eval
+  case). The operator asked eight times for magnum to "process notes for me" (the critic's entry), so a stall that
+  only he can end defeats the critic.
+  - Now the step-back lasts `CriticStepBack`, a week from the newest decline of the run (`CriticSteppedBack`, which
+    the critic's choice of a proposal, its decision's "stepped back" and `magnum notes`' "the critic stepped back"
+    all read). After it the critic takes the repository's waiting proposal again. A third decline steps it back for
+    another week and still marks no review curation, so a curator and a critic that disagree cost at most one
+    critique a week. An apply or a decision of the operator still resets the count. The week is a proposal's
+    `ProposalTTL`: the next proposal of a trigger comes a day after the decline, so it is still waiting when the
+    critic comes back.
+  - Rejected: a new `[notes]` key for the length (nothing asks to tune it), and stopping the daily stale
+    re-curation while the critic is stepped back (it is how a proposal waiting for the operator stays fresh, with the
+    critic off too).
+  - Tests (written first): in engine TestTheCriticComesBackAWeekAfterItSteppedBack (failed while the step-back had no
+    end); in cli TestTheListShowsTheCriticRunningAndWhatItLeftToYou says the list drops "the critic stepped back" a
+    week after the decline.
+  No migration, no new key.
 
 ## The factory (2026-11-03)
 

@@ -196,7 +196,7 @@ func notesOverview(ctx context.Context, l paths.Layout, st *store.Store, n confi
 				if n.Critic && p.Kind == store.ProposalCuration && p.Trigger != engine.CurateTriggerRecover {
 					attempts, _ := engine.CriticAttempts(ctx, st, p.ID)
 					row.Proposal.CriticLeft = attempts >= engine.CriticMaxAttempts
-					row.Proposal.CriticSteppedBack = engine.CriticDeclines(ctx, st, repo.ID) >= n.CriticDeclines
+					row.Proposal.CriticSteppedBack = engine.CriticSteppedBack(ctx, st, repo.ID, n.CriticDeclines, inspNow())
 				}
 			}
 		}
