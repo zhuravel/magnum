@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/zhuravel/magnum/internal/needyou"
 )
@@ -389,6 +390,109 @@ func TestAPRsWaitMovingBetweenTheDaemonsIsNotSaidAsNew(t *testing.T) {
 	}
 	if l, ok := Plan(s, st, Pass{Now: base.Add(30 * time.Second), Items: both}); ok {
 		t.Errorf("the factory's first list said %q (notes %+v)", l.Text, l.Notes)
+	}
+}
+
+// prItem is an item of the factory (factory true) or the review daemon on
+// example/talkable#12363, with its key and wait.
+func prItem(factory bool, key, wait string) needyou.Item {
+	it := needyou.Item{Key: key, Kind: needyou.KindPR, Wait: wait, Repo: "example/talkable", PR: 12363, Topic: "Upgrade Alpine",
+		Daemon: needyou.DaemonReview}
+	if factory {
+		it.Daemon = needyou.DaemonFactory
+	}
+	return it
+}
+
+// A new wait of the factory on a PR the review daemon's wait is reminded
+// of (Merge hides that one behind it) is a new wait while the factory's
+// list is read: it is said at once, with its sound.
+func TestANewFactoryWaitOnAPRThatWaitsForReviewIsSaid(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	review := prItem(false, "example/talkable#12363", "your call")
+	say(s, st, Pass{Now: base, Items: []needyou.Item{review}})
+	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void, your call")
+	for d := time.Duration(30) * time.Second; d < 20*time.Minute; d += 30 * time.Second {
+		Plan(s, st, Pass{Now: base.Add(d), Items: needyou.Merge(nil, []needyou.Item{review})})
+	}
+	l, ok := Plan(s, st, Pass{Now: base.Add(20 * time.Minute), Items: needyou.Merge([]needyou.Item{qa}, []needyou.Item{review})})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound || !strings.Contains(l.Text, "QA on void") {
+		t.Errorf("the factory's new wait: %+v %v, want it said as new, with a sound", l, ok)
+	}
+}
+
+// When a task is answered, the review daemon's wait on its PR that it hid
+// shows again: a wait of its own, said at once.
+func TestAReviewWaitThatATaskHidIsSaidWhenTheTaskIsAnswered(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := prItem(true, "PR-12340", "questions")
+	review := prItem(false, "example/talkable#12363", "your call")
+	say(s, st, Pass{Now: base, Items: needyou.Merge([]needyou.Item{task}, []needyou.Item{review})})
+	l, ok := Plan(s, st, Pass{Now: base.Add(5 * time.Minute), Items: needyou.Merge(nil, []needyou.Item{review})})
+	if !ok || l.Why != WhyNew || len(l.Keys) != 1 || l.Keys[0] != review.Key {
+		t.Errorf("the review wait after the task's answer: %+v %v, want it said as new", l, ok)
+	}
+}
+
+// Two items of one daemon on one PR never take over from each other: one
+// that leaves as the other comes, in one pass, leaves a new wait.
+func TestTwoItemsOfOneDaemonNeverTakeOverFromEachOther(t *testing.T) {
+	for _, factory := range []bool{true, false} {
+		s, st := testSettings(t), &State{}
+		say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+		say(s, st, Pass{Now: base, Items: []needyou.Item{prItem(factory, "one", "your call")}})
+		l, ok := Plan(s, st, Pass{Now: base.Add(5 * time.Minute), Items: []needyou.Item{prItem(factory, "two", "CI red")}})
+		if !ok || l.Why != WhyNew {
+			t.Errorf("factory %v: %+v %v, want the new item said as new", factory, l, ok)
+		}
+	}
+}
+
+// A line the shutdown cut short is not said: Unsay puts its items back as
+// they were, but keeps the notifications that went out, so the item's
+// next one has no sound; an item that was new and got none is new again.
+func TestUnsayKeepsTheNotificationsThatWentOut(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	a, b := pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base)
+	before := st.Clone()
+	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{a, b}})
+	if !ok || len(l.Notes) != 2 {
+		t.Fatalf("the line: %+v %v", l, ok)
+	}
+	Unsay(st, before, l, []string{a.Key})
+	if e, ok := st.Items[a.Key]; !ok || e.Times != 0 || !e.Last.IsZero() || e.Alerts != 1 {
+		t.Errorf("the item whose note went out: %+v %v, want it unsaid with its note", e, ok)
+	}
+	if _, ok := st.Items[b.Key]; ok {
+		t.Errorf("the new item with no note kept an entry: %+v", st.Items[b.Key])
+	}
+	l, ok = Plan(s, st, Pass{Now: base.Add(30 * time.Second), Items: []needyou.Item{a, b}})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || l.Notes[0].Key != b.Key || !l.Notes[0].Sound {
+		t.Errorf("the next line: %q, notes %+v; want b new again, with a sound", l.Text, l.Notes)
+	}
+	l, ok = Plan(s, st, Pass{Now: base.Add(time.Minute), Items: []needyou.Item{a, b}})
+	if !ok || len(l.Notes) != 1 || l.Notes[0].Key != a.Key || l.Notes[0].Sound {
+		t.Errorf("the line after: %q, notes %+v; want a said, its note without a sound", l.Text, l.Notes)
+	}
+}
+
+// Unicode's format characters (a right-to-left override, a zero-width
+// joiner) in a title or a wait are neither said nor posted.
+func TestFormatCharactersAreNeitherSpokenNorPosted(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	it := pr(12363, "Upgrade \u202eenipla\u202c Alpine\u200d", base)
+	it.Wait, it.Words = "your\u2066 call", "example/talkable#12363 needs you:\u200b your call"
+	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{it}})
+	if !ok || len(l.Notes) != 1 {
+		t.Fatalf("the line: %+v %v", l, ok)
+	}
+	for _, text := range []string{l.Text, l.Notes[0].Title, l.Notes[0].Message} {
+		if strings.ContainsFunc(text, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) {
+			t.Errorf("%q holds a format character", text)
+		}
 	}
 }
 

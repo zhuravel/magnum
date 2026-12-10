@@ -9561,17 +9561,24 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   sixty-three Upgrade Alpine, for 2 hours.` A line about one item, or about new items, starts with the next
   word of `openers`, in turn.
 - Nothing is said or posted in the quiet hours (`quiet_hours`, local time, `22:00-08:00` by default), on a quiet
-  day (`quiet_days`), while the nudges are snoozed, or while the screen is locked (macOS's `ioreg`:
-  `IOConsoleLocked`, or `CGSSessionScreenIsLocked` of the session on the console; another user's session in the
-  background does not count). Nothing piles up: when such a hold ends, one summary line says what still waits.
+  day (`quiet_days`), while the nudges are snoozed, or unless your own session is on the console and unlocked
+  (macOS's `ioreg`: `IOConsoleLocked`, and the session of your uid in `IOConsoleUsers`, its
+  `kCGSSessionOnConsoleKey` and `CGSSessionScreenIsLocked`). With fast user switching, another user's session on
+  the console holds them too, so your PR titles are not read to it. Nothing piles up: when such a hold ends, one
+  summary line says what still waits.
 - The first pass after a start says one summary of what is new since the last run. What it said is kept in
   `nudge.json` in the state directory, so a restart does not say everything again, and a line that a shutdown cut
-  short is said by the next run. While a daemon's list is not read (the factory daemon restarts), its items are
-  kept, so they are not new again when it is back. The factory's task of a PR hides the review daemon's item of
-  the same PR, so a PR's wait moves between the two while the factory's list comes and goes: it goes on with its
-  schedule and is not said again.
+  short is said by the next run (its notifications that went out still count). While a daemon's list is not read
+  (the factory daemon restarts), its items are kept, so they are not new again when it is back. The factory's item
+  of a PR hides the review daemon's item of the same PR, so a PR's wait moves between the two when the factory's
+  list goes (to the review item, while it is unread) and comes back (to the factory's item, on the first pass that
+  reads it): then it goes on with its schedule and is not said again. Any other change is a new wait, said at
+  once: a new wait of the factory on a PR that waits for review, the review wait that shows when a task is
+  answered, and an item that leaves as another item of the same daemon comes.
 - A daemon's list that stays unread for 5 minutes is logged once an hour, and `magnum nudge status` says since
-  when (`review list unread since 14:02`). A registry that a newer build migrated cannot be read by this one:
+  when (`review list unread since 14:02`). A factory daemon that does not run is logged once. A start after a
+  downtime (the last pass more than a minute ago) counts these from the start. A registry that a newer build
+  migrated cannot be read by this one:
   once the new build is installed in place of this one, `magnum nudge run` exits with status 1 and launchd starts
   it on the new build. `magnum daemon-restart` and `magnum factory install` restart its LaunchAgent too, when
   `[nudge]` is on.
@@ -9583,7 +9590,8 @@ notification of the same wait replaces the older one (`-group <key>`), the first
 sound, and a click on it runs `magnum goto -- <key>`, which opens the pane where you act on it. The click runs in
 the environment of macOS's LaunchServices, so its command line sets the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`
 when they are set. A title or a wait may hold `say`'s embedded commands (`[[slnc 59000]]`): the voice gets the
-line without square brackets. The notifications go out first, then the voice speaks. With `voice = false` only the
+line without square brackets. The voice and the notifications drop Unicode's format characters (such as the
+right-to-left override, U+202E), which can make a title read as other words. The notifications go out first, then the voice speaks. With `voice = false` only the
 notifications go out. A `sounds` entry plays a sound file of yours (with `player`, `afplay` by default) before a
 line about an item of that kind (`pr`, `task`, `factory`); none ships with magnum.
 

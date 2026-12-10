@@ -164,23 +164,30 @@ func Age(d time.Duration) string {
 	return unit(max(1, int(d.Round(24*time.Hour)/(24*time.Hour))), "day")
 }
 
-// clean is text for a line: on one line, without control characters.
+// clean is text for a line: on one line, without control characters and
+// without Unicode's format characters (a right-to-left override, a
+// zero-width joiner), which a title may hold to show or say other words
+// than it seems to.
 func clean(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		switch {
+		case unicode.IsControl(r):
 			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
 		}
 		return r
 	}, s)
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// speakable is a line as a voice may read it: without square brackets.
+// speakable is a line as a voice may read it: clean, and without square
+// brackets.
 // A PR's title and wait are not the operator's, and say reads "[[slnc
 // 59000]]" as a minute of silence and "[[volm 0]]" as silence for the rest
 // of the line; without the brackets they are words.
 func speakable(s string) string {
-	return strings.Join(strings.Fields(strings.NewReplacer("[", " ", "]", " ").Replace(s)), " ")
+	return clean(strings.NewReplacer("[", " ", "]", " ").Replace(s))
 }
 
 // spokenTopic is a topic as a voice reads it: without Topic's ellipsis and

@@ -9823,6 +9823,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAPRsWaitIsNotSaidAgainWhenTheFactorysListComesAndGoes, TestDaemonRestartRestartsTheNudges and
   TestFactoryInstallRestartsTheNudges.
 
+- **A PR's wait passes between the daemons only while the factory's list comes or goes** (2026-12-10). The
+  re-review found the takeover of the entry above too wide: it ran on every pass, so a new wait of the factory on
+  a PR (QA on a staging, your call) whose review wait was in its hourly reminders was swallowed, said nothing for
+  most of an hour and then came without a sound. The same held for the review wait that shows when a task is
+  answered, and for one factory item of a PR that leaves as another comes. The state now keeps the daemons the
+  last pass did not read (`State.Unread`). A factory entry passes to a review item only while the factory's list
+  is unread now, and a review entry passes to a factory item only when the factory's list was unread on the pass
+  before. Two items of one daemon never take over from each other.
+
+  Smaller fixes from the same review: the nudges hold unless the operator's own session (his uid) is on the
+  console and unlocked, so another user's session on the console never hears his PR titles; a start after a
+  downtime (the record's last pass more than two passes old) counts the unread lists from the start, and a factory
+  daemon that does not run is logged once, not every hour; a line cut by the shutdown is undone by `nudge.Unsay`,
+  which keeps the notifications that went out, so the item's next one has no sound; `nudge run` takes the binary's
+  file info before its config loads, so a rebuild in that window still ends it; and the spoken and posted text
+  drops Unicode's format characters (category Cf, such as U+202E). Tests:
+  TestANewFactoryWaitOnAPRThatWaitsForReviewIsSaid, TestAReviewWaitThatATaskHidIsSaidWhenTheTaskIsAnswered,
+  TestTwoItemsOfOneDaemonNeverTakeOverFromEachOther, TestUnsayKeepsTheNotificationsThatWentOut,
+  TestFormatCharactersAreNeitherSpokenNorPosted, TestNudgeScreenLockedHoldsUnlessTheOperatorsSessionIsOnTheConsole,
+  TestARebuildWhileNudgeRunStartsStillEndsIt and
+  TestARestartStartsTheUnreadListsAfreshAndAFactoryThatIsOffIsSaidOnce.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

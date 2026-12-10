@@ -59,13 +59,15 @@ type Entry struct {
 // State is what the planner keeps between passes, which `magnum nudge run`
 // saves so that a restart does not say everything again: each listed
 // item's Entry by its key, the next opener's index, how many notifications
-// went out (each one's turn, Entry.Noted), and whether a hold kept a pass
-// silent (the next free pass then says one summary).
+// went out (each one's turn, Entry.Noted), whether a hold kept a pass
+// silent (the next free pass then says one summary), and the daemons whose
+// lists the last pass did not read (Pass.Unread).
 type State struct {
 	Items  map[string]Entry `json:"items"`
 	Opener int              `json:"opener,omitempty"`
 	Notes  int              `json:"notes,omitempty"`
 	Held   bool             `json:"held,omitempty"`
+	Unread []string         `json:"unread,omitempty"`
 }
 
 // Clone is a copy of st that shares nothing with it.
@@ -75,6 +77,7 @@ func (st *State) Clone() *State {
 	}
 	c := *st
 	c.Items = maps.Clone(st.Items)
+	c.Unread = slices.Clone(st.Unread)
 	return &c
 }
 
@@ -176,8 +179,9 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 
 // Plan is what pass p says, at most one line, and the state after it.
 // Every listed item st does not know is heard now (but one that takes over
-// the PR of an item that left the list, which goes on with its schedule),
-// and every item st knows that left the list is forgotten. A hold (Hold)
+// the wait of its PR from the other daemon while the factory's list comes
+// or goes, which goes on with its schedule: takesOver), and every item st
+// knows that left the list is forgotten. A hold (Hold)
 // says nothing and marks st held. The first free pass after a hold, or the
 // first pass after the start while some item is new to st, says one summary
 // of everything listed.
@@ -238,13 +242,12 @@ func unique(items []needyou.Item) []needyou.Item {
 // record forgets the items of st that are not listed, but those of a
 // daemon in unread, and hears the listed ones it does not know at now;
 // fresh are those, in the list's order. A listed item that takes over the
-// PR of an entry that is not listed is not fresh: it goes on with that
-// entry's schedule. needyou.Merge shows a PR once, the factory's task of it
-// hiding the review daemon's item, so a PR's wait moves from one key to the
-// other when the factory's list is unread (its daemon restarts) or read
-// again (the nudges started before it wrote its list). A time of st after
-// now (the clock jumped back) counts as now.
+// wait of its PR from an entry that is not listed (takesOver) is not
+// fresh: it goes on with that entry's schedule. A time of st after now (the
+// clock jumped back) counts as now. It keeps unread for the next pass.
 func (st *State) record(items []needyou.Item, now time.Time, unread []string) (fresh []needyou.Item) {
+	before := st.Unread
+	st.Unread = slices.Clone(unread)
 	if st.Items == nil {
 		st.Items = map[string]Entry{}
 	}
@@ -261,18 +264,25 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 	for _, it := range items {
 		listed[it.Key] = true
 	}
-	gone := map[string]Entry{}
+	gone := map[string][]Entry{}
 	for k, e := range st.Items {
 		if !listed[k] && e.PR != "" {
-			if g, ok := gone[e.PR]; ok {
-				e = joinEntries(g, e)
-			}
-			gone[e.PR] = e
+			gone[e.PR] = append(gone[e.PR], e)
 		}
 	}
 	for _, it := range items {
 		e, ok := st.Items[it.Key]
-		g, took := gone[it.PRKey()]
+		var g Entry
+		took := false
+		for _, from := range gone[it.PRKey()] {
+			switch {
+			case !takesOver(from.Daemon, it.Daemon, unread, before):
+			case took:
+				g = joinEntries(g, from)
+			default:
+				g, took = from, true
+			}
+		}
 		switch {
 		case ok && took:
 			e = joinEntries(e, g)
@@ -289,6 +299,53 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 		return !listed[k] && (e.Daemon == "" || !slices.Contains(unread, e.Daemon))
 	})
 	return fresh
+}
+
+// takesOver reports whether an item of daemon to takes over the wait of
+// its PR from an entry of daemon from that left the list, given the
+// daemons unread now and on the pass before. needyou.Merge shows a PR
+// once, the factory's item of it hiding the review daemon's, so the PR's
+// wait moves to the review daemon's key while the factory's list is unread
+// (its daemon restarts) and back to the factory's when that list is read
+// again (also when the nudges started before it was written). Any other
+// change is a wait of its own: the factory's new wait on a PR (QA on a
+// staging) while the review daemon's is reminded of, the review daemon's
+// wait that shows when the factory's task is answered, and two items of
+// one daemon.
+func takesOver(from, to string, unread, before []string) bool {
+	switch {
+	case from == needyou.DaemonFactory && to == needyou.DaemonReview:
+		return slices.Contains(unread, needyou.DaemonFactory)
+	case from == needyou.DaemonReview && to == needyou.DaemonFactory:
+		return slices.Contains(before, needyou.DaemonFactory)
+	}
+	return false
+}
+
+// Unsay undoes what Plan recorded in st for line when line was not said
+// (the shutdown cut it short; before is st as it was before Plan): its
+// items are not said, and their notifications count only when they went
+// out (posted, by key), so an item's next one has no sound. An item that
+// was new and got none is forgotten, to be new again.
+func Unsay(st, before *State, line Line, posted []string) {
+	st.Held = before.Held
+	for _, k := range line.Keys {
+		e, ok := st.Items[k]
+		if !ok {
+			continue
+		}
+		b, was := before.Items[k]
+		sent := slices.Contains(posted, k)
+		if !was && !sent {
+			delete(st.Items, k)
+			continue
+		}
+		e.Last, e.Times = b.Last, b.Times
+		if !sent {
+			e.Alerts, e.Noted = b.Alerts, b.Noted
+		}
+		st.Items[k] = e
+	}
 }
 
 // joinEntries is one schedule of two entries of a PR: first heard at the
@@ -421,7 +478,7 @@ func (s Settings) notes(st *State, items []needyou.Item, now time.Time) []Note {
 	out := make([]Note, 0, len(items))
 	for _, it := range items {
 		e := st.Items[it.Key]
-		title := Written(it, s.Names)
+		title := clean(Written(it, s.Names))
 		if t := clean(it.Topic); t != "" {
 			title += " " + t
 		}

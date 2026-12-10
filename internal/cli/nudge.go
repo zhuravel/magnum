@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -100,6 +101,9 @@ func runNudgeRun(c *Context, pos []string) int {
 	if !daemonGroupNoArgs(c, "nudge run", "nudge run", pos) {
 		return 2
 	}
+	// The build this run compares with (nudgeLoop.newBuild) is the one on
+	// disk now, before the config loads: a rebuild in between still ends it.
+	started, _ := os.Stat(c.Layout.Binary())
 	if !loadDaemonGroupConfig(c, "nudge run") {
 		return 1
 	}
@@ -127,7 +131,9 @@ func runNudgeRun(c *Context, pos []string) int {
 	log := slog.New(slog.NewTextHandler(c.Stderr, nil))
 	locale.log(log)
 	log.Info("nudge: started", "voice", c.Config.Nudge.Voice, "notifier", c.Config.Nudge.Notifier != "")
-	if newNudgeLoop(c, log).loop(ctx) != nil {
+	n := newNudgeLoop(c, log)
+	n.binInfo = started
+	if n.loop(ctx) != nil {
 		return 1
 	}
 	return 0

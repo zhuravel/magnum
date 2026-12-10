@@ -23,9 +23,9 @@ import (
 // The ioreg root entry of an unlocked and of a locked screen.
 const (
 	ioregUnlocked = `"IOConsoleLocked" = No
-"IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes,"kCGSSessionUserNameKey"="alice"})`
+"IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes,"kCGSSessionUserNameKey"="alice","kCGSSessionUserIDKey"=501})`
 	ioregLocked = `"IOConsoleLocked" = No
-"IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes,"CGSSessionScreenIsLocked"=Yes,"kCGSSessionUserNameKey"="alice"})`
+"IOConsoleUsers" = ({"kCGSSessionOnConsoleKey"=Yes,"CGSSessionScreenIsLocked"=Yes,"kCGSSessionUserNameKey"="alice","kCGSSessionUserIDKey"=501})`
 	testNotifier = "/opt/bin/terminal-notifier"
 )
 
@@ -296,26 +296,43 @@ func TestNudgeTestSaysOneLineAndPostsIt(t *testing.T) {
 // ioreg says a screen is locked by the console user's
 // CGSSessionScreenIsLocked or the console's IOConsoleLocked.
 func TestNudgeScreenLockedReadsIoreg(t *testing.T) {
-	if nudgeScreenLocked([]byte(ioregUnlocked)) || !nudgeScreenLocked([]byte(ioregLocked)) ||
-		!nudgeScreenLocked([]byte(`"IOConsoleLocked" = Yes`)) {
+	if nudgeScreenLocked([]byte(ioregUnlocked), 501) || !nudgeScreenLocked([]byte(ioregLocked), 501) ||
+		!nudgeScreenLocked([]byte(`"IOConsoleLocked" = Yes`), 501) {
 		t.Error("nudgeScreenLocked misreads ioreg")
 	}
 }
 
-// With fast user switching, another user's session left locked in the
-// background holds nothing: only the session on the console counts.
-func TestNudgeScreenLockedReadsOnlyTheSessionOnTheConsole(t *testing.T) {
-	other := `{"kCGSSessionOnConsoleKey"=No,"CGSSessionScreenIsLocked"=Yes,"kCGSSessionUserNameKey"="bob"}`
-	mine := `{"kCGSSessionOnConsoleKey"=Yes,"kCGSSessionUserNameKey"="alice"}`
-	mineLocked := `{"kCGSSessionOnConsoleKey"=Yes,"CGSSessionScreenIsLocked"=Yes,"kCGSSessionUserNameKey"="alice"}`
+// With fast user switching, the nudges speak only to the operator: they
+// hold unless the session of his own uid is on the console and unlocked.
+// Another user's session on the console holds them (his PR titles are not
+// read to it), and another user's locked session in the background does
+// not.
+func TestNudgeScreenLockedHoldsUnlessTheOperatorsSessionIsOnTheConsole(t *testing.T) {
+	session := func(uid int, onConsole, locked bool) string {
+		yes := map[bool]string{true: "Yes", false: "No"}
+		s := fmt.Sprintf(`{"kCGSSessionOnConsoleKey"=%s,"kCGSSessionUserIDKey"=%d`, yes[onConsole], uid)
+		if locked {
+			s += `,"CGSSessionScreenIsLocked"=Yes`
+		}
+		return s + "}"
+	}
 	users := func(sessions ...string) []byte {
 		return []byte("\"IOConsoleLocked\" = No\n\"IOConsoleUsers\" = (" + strings.Join(sessions, ",") + ")\n")
 	}
-	if nudgeScreenLocked(users(other, mine)) || nudgeScreenLocked(users(mine, other)) {
-		t.Error("a background session's lock held the nudges")
-	}
-	if !nudgeScreenLocked(users(other, mineLocked)) {
-		t.Error("the console's locked session did not hold them")
+	for _, tc := range []struct {
+		name   string
+		ioreg  []byte
+		locked bool
+	}{
+		{"mine on the console, another locked behind", users(session(502, false, true), session(501, true, false)), false},
+		{"mine on the console and locked", users(session(502, false, false), session(501, true, true)), true},
+		{"another user's on the console", users(session(502, true, false), session(501, false, false)), true},
+		{"no session of mine", users(session(502, true, false)), true},
+		{"no console users at all", []byte(`"IOConsoleLocked" = No`), true},
+	} {
+		if got := nudgeScreenLocked(tc.ioreg, 501); got != tc.locked {
+			t.Errorf("%s: locked %v, want %v", tc.name, got, tc.locked)
+		}
 	}
 }
 
@@ -338,6 +355,7 @@ func TestAClickRunsGotoWithTheNudgesHomeAndConfig(t *testing.T) {
 }
 
 // A line that the shutdown cut short was not said: the next run says it.
+// Its notification went out, though: the next one has no sound.
 func TestALineCutByTheShutdownIsSaidByTheNextRun(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	h := newNudgeHarness(t, execx.Rule{Prefix: []string{"say"}, Fn: func(execx.Cmd) (execx.Result, error) {
@@ -352,8 +370,80 @@ func TestALineCutByTheShutdownIsSaidByTheNextRun(t *testing.T) {
 	h.fake.Rules = h.fake.Rules[1:]
 	h.now = h.now.Add(10 * time.Second)
 	h.loop(t).pass(t.Context())
-	if got := h.said(); len(got) != 2 || got[1] != got[0] {
-		t.Errorf("said %q, want the cut line said again", got)
+	if got := h.said(); len(got) != 2 || !strings.Contains(got[1], "talkable twelve three sixty-three Upgrade Alpine") {
+		t.Errorf("said %q, want the cut line's item said again", got)
+	}
+	notes := h.fake.CallsWithPrefix(testNotifier)
+	if len(notes) != 2 || !slices.Contains(notes[0].Args, "-sound") || slices.Contains(notes[1].Args, "-sound") {
+		t.Errorf("notifications %v, want the second without a sound", notes)
+	}
+}
+
+// A rebuild while `nudge run` starts (its config loads, it takes its lock)
+// still ends it: the build it compares with is the one on disk when it
+// started.
+func TestARebuildWhileNudgeRunStartsStillEndsIt(t *testing.T) {
+	h := newNudgeHarness(t)
+	h.writeBinary(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	daemonSys.Signals = func() (context.Context, context.CancelFunc) {
+		bin := h.ctx.Layout.Binary()
+		if err := os.Remove(bin); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n# a new build\n"), 0o755); err != nil {
+			t.Error(err)
+		}
+		return ctx, cancel
+	}
+	ticks := make(chan time.Time, 3)
+	for range 3 {
+		ticks <- time.Time{}
+	}
+	nudgeSys.Ticker = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	passes := 0
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		if passes++; passes == 3 {
+			cancel()
+		}
+		return needyou.List{At: h.now, Factory: true}, fmt.Errorf("store: open: %w", store.ErrSchemaNewer)
+	}
+	if code := h.run("nudge", "run"); code != 1 || passes != 1 {
+		t.Errorf("nudge run: exit %d after %d passes, want 1 after the first; stderr %s", code, passes, h.stderr)
+	}
+}
+
+// After a downtime the saved record's unread lists are stale: a restart
+// starts them afresh, so it does not warn at once with an old since. A
+// factory daemon that does not run is said once, not every hour.
+func TestARestartStartsTheUnreadListsAfreshAndAFactoryThatIsOffIsSaidOnce(t *testing.T) {
+	h := newNudgeHarness(t)
+	old := h.now.Add(-3 * time.Hour)
+	if err := writeNudgeRecord(h.ctx.Layout, nudgeRecord{At: h.now.Add(-time.Hour),
+		Unread: map[string]time.Time{needyou.DaemonReview: old, needyou.DaemonFactory: old}}); err != nil {
+		t.Fatal(err)
+	}
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		return needyou.List{At: h.now}, errors.New("magnum's registry is at schema 3 and this build reads 4")
+	}
+	start, n := h.now, h.loop(t)
+	n.pass(t.Context())
+	if rec, _, _ := readNudgeRecord(h.ctx.Layout); !rec.Unread[needyou.DaemonReview].Equal(start) {
+		t.Errorf("unread since %v after the restart, want %v", rec.Unread, start)
+	}
+	if strings.Contains(h.log.String(), "not read") || strings.Contains(h.log.String(), "does not run") {
+		t.Errorf("the first pass after the restart warned:\n%s", h.log)
+	}
+	for _, at := range []time.Duration{5 * time.Minute, 66 * time.Minute, 127 * time.Minute} {
+		h.now = start.Add(at)
+		n.pass(t.Context())
+	}
+	if got := strings.Count(h.log.String(), "the factory daemon does not run"); got != 1 {
+		t.Errorf("the factory being off was said %d times, want once:\n%s", got, h.log)
+	}
+	if got := strings.Count(h.log.String(), "the review daemon's list is not read"); got != 3 {
+		t.Errorf("the review list was logged %d times, want once an hour:\n%s", got, h.log)
 	}
 }
 
