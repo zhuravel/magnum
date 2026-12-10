@@ -444,8 +444,8 @@ type statusLearn struct {
 	Last *statusLearnLast `json:"last,omitempty"`
 	Held int              `json:"held"`
 	// HeldWhy is why the gate held the oldest held proposal (its reason),
-	// and HeldExpires when it expires unless decided (engine.ProposalTTL
-	// from when it began to wait).
+	// and HeldExpires when it expires unless decided
+	// (engine.LearnProposalExpires).
 	HeldWhy     string                   `json:"held_why,omitempty"`
 	HeldExpires *time.Time               `json:"held_expires,omitempty"`
 	Passed      int                      `json:"passed"`

@@ -414,11 +414,7 @@ func statusGatherLearn(ctx context.Context, d statusDeps, kv statusKV, r *status
 		switch p.State {
 		case store.LearnHeld:
 			l.Held++
-			since := p.CreatedAt
-			if p.WaitingSince != nil && p.WaitingSince.After(since) {
-				since = *p.WaitingSince
-			}
-			expires := since.Add(engine.ProposalTTL)
+			expires := engine.LearnProposalExpires(p)
 			l.HeldWhy, l.HeldExpires = p.Reason, &expires
 		case store.LearnPassed:
 			l.Passed++

@@ -25713,8 +25713,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     such a line leaves the notes without going to the archive. The token itself is never quoted, in the nudge,
     the stored reason or the review.
   - The curator's first prompt names those lines too, by number (`notes.LeakingLines` of the notes it copies, the
-    first 30), so the first turn on a large file need not fail on them: "Lines 541, 981 and 982 of current.md are
-    such lines to magnum's leak rules, even where a word only looks like a token".
+    first 30), so the first turn on a large file need not fail on them: "Lines 541, 981 and 982 of current.md hold
+    such a word to magnum's leak rules". When the word is no real secret, the curator keeps the line's fact in a
+    reworded line without it (review finding 4: a gh-ost naming fact is a code fact, and the critic declines a
+    curation that drops one; `lineLeaks` exempts only the original line, so a reworded one passes every check).
   - Rejected: narrowing `execx.Redact`'s token pattern (it is the last line of defence of every log; a looser
     pattern there to suit the notes is the wrong trade) and exempting lines the live notes already hold (the design
     wants such a line out of the notes, `lineLeaks`).
@@ -25759,8 +25761,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   build the Ruby an older head pins). `magnum status` said only "1 held for review", which reads as a review that can
   wait, not as a machine fault that stops the loop.
   - The `learn:` line now gives, for the oldest held proposal, when it expires (`engine.ProposalTTL` from when it
-    began to wait, as `expireLearnProposals` counts it) and its reason, the first line clipped to 200 runes. `--json`
-    has them as `held_why` and `held_expires`.
+    began to wait: `engine.LearnProposalExpires`, which `expireLearnProposals` uses too) and its reason, the first
+    line clipped to 200 runes. One past its expiry while the daemon is down reads "expired, waiting for the daemon".
+    `--json` has them as `held_why` and `held_expires`.
   - Rejected: holding the editor while the gate's replays cannot set up (the editor's run is cheap beside the
     replays, and a held proposal already stops it till it expires); a doctor check of the replay's setup (it would need
     a checkout of an old head, which is the replay itself).

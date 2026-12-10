@@ -151,11 +151,17 @@ func TestTheCuratorPromptNamesTheLeakingLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "Lines 541, 981 and 982 of `" + scratch.Current() + "` are such lines"; !strings.Contains(text, want) {
-		t.Errorf("the prompt lacks %q:\n%s", want, text)
+	for _, want := range []string{"Lines 541, 981 and 982 of `" + scratch.Current() + "` hold such a word",
+		"keep the line's fact in a reworded line without it"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, text)
+		}
+	}
+	if text, _, _ = h.e.curatePrompt(scratch, nr, nil, 0, 0, []int{541}); !strings.Contains(text, "Line 541 of `") {
+		t.Errorf("one line is not named as one:\n%s", text)
 	}
 	text, _, err = h.e.curatePrompt(scratch, nr, nil, 0, 0, nil)
-	if err != nil || strings.Contains(text, "are such lines") {
+	if err != nil || strings.Contains(text, "hold such a word") {
 		t.Errorf("notes without such lines: %v\n%s", err, text)
 	}
 }

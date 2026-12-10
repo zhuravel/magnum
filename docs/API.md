@@ -12277,6 +12277,11 @@ func KnowsControls(v string, pid, want int) bool
     KnowsControls reports whether the KVDaemonControls value v says that the
     daemon pid knows the controls of version want.
 
+func LearnProposalExpires(p store.LearnProposal) time.Time
+    LearnProposalExpires is when a held or passed skill proposal expires unless
+    decided (expireLearnProposals): ProposalTTL from when it began to wait so
+    (WaitingSince; its making when later or unknown).
+
 func LiveAgents(live []store.Session) (n, working int)
     LiveAgents counts the registry's live sessions (starting or live,
     as Store.LiveSessions lists them) and those of them herdr last saw working;

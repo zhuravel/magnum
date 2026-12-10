@@ -62,7 +62,7 @@ func TestStatusLearnLineSaysWhyAProposalIsHeld(t *testing.T) {
 	_, st, d, now := statusFixture(t)
 	ctx := context.Background()
 	why := "3 gates in a row stopped on a replay without a score, the last: the baseline replay of miss-1165 ended environment: " +
-		"setup `bin/worktree-setup` failed: exit 1: mise by @jdx – installing 1 tool"
+		"setup `bin/worktree-setup` failed: exit 1"
 	if _, err := st.CreateLearnProposal(ctx, store.LearnProposalInput{Trigger: store.LearnTriggerEvidence, BaseSHA: "b", Branch: "learn/x",
 		State: store.LearnHeld, Reason: why, At: now.Add(-2 * 24 * time.Hour)}); err != nil {
 		t.Fatal(err)
@@ -73,4 +73,16 @@ func TestStatusLearnLineSaysWhyAProposalIsHeld(t *testing.T) {
 	if l := r.Learn; l == nil || l.HeldWhy != why {
 		t.Fatalf("learn = %+v", r.Learn)
 	}
+}
+
+// A held proposal past its expiry while the daemon is down says so, never
+// "expires 3h ago".
+func TestStatusLearnLineSaysAHeldProposalPastItsExpiryWaitsForTheDaemon(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	if _, err := st.CreateLearnProposal(context.Background(), store.LearnProposalInput{Trigger: store.LearnTriggerEvidence, BaseSHA: "b",
+		Branch: "learn/y", State: store.LearnHeld, Reason: "only declined findings improved", At: now.Add(-10 * 24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	_, out := statusRetroOut(t, d)
+	actContains(t, out, "1 held for review (`magnum learn --review`, expired, waiting for the daemon): only declined findings improved")
 }

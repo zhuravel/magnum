@@ -955,8 +955,9 @@ func (e *Engine) curatePrompt(scratch notes.Scratch, nr notes.Repo, over []strin
 	return text, hex.EncodeToString(sum[:]), nil
 }
 
-// lineNumbers says line numbers as a list: "981", "981 and 982", "541, 981
-// and 982", the first curateLeaksNamed and how many more. "" for none.
+// lineNumbers names lines by number: "Line 981", "Lines 981 and 982",
+// "Lines 541, 981 and 982", the first curateLeaksNamed and how many more.
+// "" for none.
 func lineNumbers(nums []int) string {
 	if len(nums) == 0 {
 		return ""
@@ -966,12 +967,12 @@ func lineNumbers(nums []int) string {
 		words = append(words, strconv.Itoa(n))
 	}
 	if more := len(nums) - len(words); more > 0 {
-		return strings.Join(words, ", ") + fmt.Sprintf(" and %d more", more)
+		return "Lines " + strings.Join(words, ", ") + fmt.Sprintf(" and %d more", more)
 	}
 	if len(words) == 1 {
-		return words[0]
+		return "Line " + words[0]
 	}
-	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+	return "Lines " + strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 // supersededPath is the superseded proposal's directory when the curation

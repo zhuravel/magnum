@@ -25,7 +25,7 @@ How a line may leave the notes:
 - Merge duplicates into one line, and name in the archive where each one went.
 - Retire a line only when it is proven obsolete or superseded, with the evidence in what you write for it: a line about one pull request (its number, branch, code, findings or probes), a workaround or a machine-specific path that no longer applies, a line a later one contradicts.
 - Standing decisions and the authors' answers stay in full. Age, rarity, low use and size are no reasons to retire a line.
-- A line that holds a secret or a home directory path leaves the notes without going to the archive.{{if .Leaks}} Lines {{.Leaks}} of `{{.Current}}` are such lines to magnum's leak rules, even where a word only looks like a token: leave each out of your notes and the archive.{{end}}
+- A line that holds a secret or a home directory path leaves the notes without going to the archive.{{if .Leaks}} {{.Leaks}} of `{{.Current}}` hold such a word to magnum's leak rules: leave each line out of your notes and the archive, and when the word is no real secret (a name that only looks like a token), keep the line's fact in a reworded line without it.{{end}}
 
 A line that a doc on the repository's base branch covers becomes a pointer to that doc: the topic in a few words, the doc's path and its heading when the notes give one. You cannot read the repository here, so point only to a doc the notes name by its path and say it covers that topic. Method-level pitfalls and standing decisions stay in the notes in full.
 

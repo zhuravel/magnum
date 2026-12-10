@@ -495,8 +495,12 @@ func statusLearnText(l statusLearn, now time.Time) string {
 	}
 	if l.Held > 0 {
 		s := fmt.Sprintf("%d held for review (`magnum learn --review`", l.Held)
-		if l.HeldExpires != nil {
+		switch {
+		case l.HeldExpires == nil:
+		case l.HeldExpires.After(now):
 			s += ", expires " + inspAgo(now, l.HeldExpires)
+		default: // the daemon's scan expires it
+			s += ", expired, waiting for the daemon"
 		}
 		s += ")"
 		if l.HeldWhy != "" {
