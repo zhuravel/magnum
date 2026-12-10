@@ -112,10 +112,17 @@ func configSum(cfg *config.Config) string {
 	return hex.EncodeToString(s[:])[:12]
 }
 
+// attentionRun is what kvPRAttentionRun holds: the run that parked the PR
+// and when (retryAgentFaults waits from it; zero before it was recorded).
+type attentionRun struct {
+	runFingerprint
+	At time.Time `json:"at,omitzero"`
+}
+
 // recordAttentionRun records this daemon's fingerprint with the PR's
-// attention (needsAttentionKeyed).
+// attention (needsAttentionKeyed), and the time.
 func (e *Engine) recordAttentionRun(ctx context.Context, prID int64, run runFingerprint) {
-	raw, err := json.Marshal(run)
+	raw, err := json.Marshal(attentionRun{runFingerprint: run, At: e.now().UTC()})
 	if err != nil {
 		return
 	}
@@ -174,20 +181,11 @@ func (e *Engine) retryParked(ctx context.Context) {
 		if w == nil || !e.classify(ctx, *w, pr, now).Eligible {
 			continue
 		}
-		to := claimableState(pr)
-		td := e.throttle(ctx, *w, pr, e.factsFor(ctx, pr, *w, now), now)
-		err = e.st.TransitionPR(ctx, pr.ID, []string{store.PRNeedsAttention}, to, func(u *store.PRUpdate) {
-			u.Set("attempts", 0)
-			u.Set("next_attempt_at", nil)
-			u.Set("next_eligible_at", td.NextEligibleAt)
-			u.Set("skip_reason", nil)
-			u.Set("last_error", nil)
-		})
+		to, err := e.requeueParked(ctx, pr, *w, now, 0)
 		if err != nil {
 			e.warnUnlessStopped(ctx, err, "retry a parked PR", "pr", pr.ID)
 			continue
 		}
-		e.delKV(ctx, KVPRAttention(pr.ID), kvPRAttentionRun(pr.ID))
 		e.event(ctx, "info", prSubject(repo, pr.Number), "pr.retried_after_restart",
 			fmt.Sprintf("retried after the restart on %s: the failure's %s (%s → %s)", on, differs(changed), store.PRNeedsAttention, to),
 			map[string]any{"to": to, "changed": changed, "build": cur.Build})
@@ -202,4 +200,24 @@ func (e *Engine) retryParked(ctx context.Context) {
 	}
 	e.info(notify.Item{Key: "retried-after-restart:" + store.FormatTime(now), Title: title,
 		Body: strings.Join(lines, "\n"), Line: strings.TrimPrefix(title, "magnum: "), Kind: kindRetriedAfterRestart})
+}
+
+// requeueParked moves pr from needs_attention back where it waits for a
+// round (claimableState) with attempts charged, not forced, under the
+// throttle, and clears its attention; it returns that state.
+func (e *Engine) requeueParked(ctx context.Context, pr store.PR, w config.Watch, now time.Time, attempts int) (string, error) {
+	to := claimableState(pr)
+	td := e.throttle(ctx, w, pr, e.factsFor(ctx, pr, w, now), now)
+	err := e.st.TransitionPR(ctx, pr.ID, []string{store.PRNeedsAttention}, to, func(u *store.PRUpdate) {
+		u.Set("attempts", attempts)
+		u.Set("next_attempt_at", nil)
+		u.Set("next_eligible_at", td.NextEligibleAt)
+		u.Set("skip_reason", nil)
+		u.Set("last_error", nil)
+	})
+	if err != nil {
+		return "", err
+	}
+	e.delKV(ctx, KVPRAttention(pr.ID), kvPRAttentionRun(pr.ID))
+	return to, nil
 }

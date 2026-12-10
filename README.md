@@ -1752,6 +1752,10 @@ restart on e7ad419: the failure's build differs") and one toast names them all (
 parked by failed rounds before this build"). A PR that fails again on the same build, config and prompts
 stays parked (and its attention toasts again), as does every other cause: a fix loop that needs your call,
 a blocked judge, an identity failure, an API that stayed overloaded, a Codex flag.
+One cause is retried without a restart on a new build: a fault of the agent rather than of the PR (herdr's
+`agent_not_ready`, an agent, pane or session that is gone). Once the daemon restarted, or 30 minutes after the
+park, such a PR runs one more round in fresh sessions, with one attempt left, at most once per head; a
+`pr.retried_agent_fault` event says why.
 
 An agent API that answers overloaded (a 5xx, a 429, "stream disconnected before completion" in the judge's
 pane) pauses the PR's round, never the kind: the round continues after 1 minute, then after 2, and the

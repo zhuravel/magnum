@@ -1687,6 +1687,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.handleRequests(ctx)
 	e.closeGrace(ctx)
 	e.stagings(ctx) // staging_status.go: the open PRs' staging status; each Refresh runs off the tick
+	// agent_fault_retry.go: a failed round's agent fault gets one more
+	// round 30 minutes after its park, before dispatch.
+	e.retryAgentFaults(ctx, false)
 	// github_floor.go: the work the GitHub budget held, once it recovered,
 	// before dispatch gives the PR to another round.
 	e.continueBudgetHeld(ctx)
@@ -1788,6 +1791,7 @@ func (e *Engine) startup(ctx context.Context) {
 	e.recoverStagingResolves(ctx) // staging_resolve.go: a resolver's job holds its PR again before any round
 	e.startHeldFixes(ctx)         // fix_held.go: the `magnum fix` requests a drain held for this start
 	e.retryParked(ctx)            // retry_parked.go: what failed rounds parked under another build, config or prompts
+	e.retryAgentFaults(ctx, true) // agent_fault_retry.go: a failed round's agent fault gets one more round after a restart
 	e.reclassifyIneligible(ctx)
 	e.healTrivialSkips(ctx) // delta_open.go: the pushes an earlier build let stand on a review with something to fix
 	e.recoverWhiteboards(ctx)
