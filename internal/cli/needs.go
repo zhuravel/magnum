@@ -149,16 +149,44 @@ func newNeedsCmd(c *Context) *cobra.Command {
 			"--json prints the list: at, whether the factory daemon's list was read (factory: false while it does not run) "+
 			"and magnum's registry (review), count, and items, each with its key, kind (task, pr, factory), daemon (factory, "+
 			"review), line, short wait, words, topic, the fixer's report of a PR held for you, its repository, task and PR, "+
-			"and since when it waits.",
+			"since when it waits, and goto, the command that shows where it is acted on (this binary's path, goto and its "+
+			"key: `magnum goto`).",
 		func(pos []string) int { return runNeeds(c, asJSON, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
 }
 
-// needsJSON is `magnum needs --json`: the list and its count.
+// needsJSON is `magnum needs --json`: the list, each item with the command
+// that shows where it is acted on, and its count.
 type needsJSON struct {
-	needyou.List
-	Count int `json:"count"`
+	At      time.Time       `json:"at"`
+	Factory bool            `json:"factory"`
+	Review  bool            `json:"review"`
+	Items   []needsJSONItem `json:"items"`
+	Count   int             `json:"count"`
+}
+
+// needsJSONItem is one item of `magnum needs --json`: the item, and Goto,
+// the argv of `magnum goto` of its key (this binary by its absolute path),
+// which a click on an alert or a Needs you row runs; none when the
+// binary's path is not known.
+type needsJSONItem struct {
+	needyou.Item
+	Goto []string `json:"goto,omitempty"`
+}
+
+// needsJSONOf is l as `magnum needs --json` prints it.
+func needsJSONOf(l needyou.List) needsJSON {
+	self, err := gotoSelf()
+	out := needsJSON{At: l.At, Factory: l.Factory, Review: l.Review, Items: make([]needsJSONItem, 0, len(l.Items)), Count: l.Len()}
+	for _, it := range l.Items {
+		x := needsJSONItem{Item: it}
+		if err == nil && self != "" {
+			x.Goto = []string{self, "goto", it.Key}
+		}
+		out.Items = append(out.Items, x)
+	}
+	return out
 }
 
 func runNeeds(c *Context, asJSON bool, pos []string) int {
@@ -174,11 +202,8 @@ func runNeeds(c *Context, asJSON bool, pos []string) int {
 	defer cancel()
 	d := newStatusDeps(a, c.Version)
 	l := gatherNeeds(ctx, c.Layout, d.Store, d.Config)
-	if l.Items == nil {
-		l.Items = []needyou.Item{}
-	}
 	if asJSON {
-		if err := writeJSON(c.Stdout, needsJSON{List: l, Count: l.Len()}); err != nil {
+		if err := writeJSON(c.Stdout, needsJSONOf(l)); err != nil {
 			return cmdFail(c, "needs", err)
 		}
 		return 0

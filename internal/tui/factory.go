@@ -365,6 +365,16 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// Goto, when set, is asked every second for a request `magnum goto`
+	// left this screen: the wait to show (factory_goto.go). GotoFirst is
+	// the wait `magnum factory --goto` names, shown once home loads; nil
+	// for none.
+	Goto      func() (needyou.Item, bool)
+	GotoFirst *needyou.Item
+	// Focused, when set, hears every report of the screen's terminal that
+	// it gained or lost the focus, with the event's time: `magnum goto`
+	// shows the screen focused last.
+	Focused func(focused bool, at time.Time)
 }
 
 // RunFactory shows the factory screen until the operator quits or ctx ends.
@@ -606,6 +616,9 @@ type factoryModel struct {
 	cardName string
 	walk     bool // a: a decision leads to the next oldest
 	walked   map[int64]bool
+	// gotoPending is the wait `magnum goto` asked to show before home
+	// loaded (opts.GotoFirst, or a request): shown once it does.
+	gotoPending *needyou.Item
 	// filter is home's / filter (factoryMatch), which has the keyboard
 	// while filtering, and does not outlive the screen; owner is the owner
 	// scope O cycles, the board's ("" = every owner), which the cli keeps
@@ -664,7 +677,7 @@ func newFactoryModel(ctx context.Context, src FactorySource, act FactoryActions,
 		walked: map[int64]bool{}, batches: map[int64]*factoryBatch{}, readies: map[int64]*factoryReady{}, cursors: map[int64]int{},
 		diffs: map[int64]diffState{},
 		input: in, filter: filter, form: factoryDraft{area: area}, editor: defaultEditor, pager: defaultPager, follow: defaultFollow, cache: &frameCache[factoryFrameKey]{},
-		owner: strings.TrimSpace(opts.DefaultOwner),
+		owner: strings.TrimSpace(opts.DefaultOwner), gotoPending: opts.GotoFirst,
 	}
 	m.mouseOn = !opts.NoMouse
 	m.applyStyles(defaultStyles)
@@ -692,7 +705,7 @@ func (m *factoryModel) applyStyles(st styles) {
 }
 
 func (m factoryModel) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.loadCmd(), m.tickCmd())
+	return tea.Batch(tea.RequestBackgroundColor, m.loadCmd(), m.tickCmd(), m.gotoTick())
 }
 
 func (m factoryModel) now() time.Time { return m.opts.Now() }
@@ -755,13 +768,17 @@ func (m *factoryModel) update(msg tea.Msg) tea.Cmd {
 	case tea.BackgroundColorMsg:
 		m.applyStyles(newStyles(msg.IsDark()))
 	case tea.FocusMsg:
-		return m.focusCmd(true)
+		return tea.Batch(m.focusCmd(true), m.focusedCmd(true))
 	case tea.BlurMsg:
-		return m.focusCmd(false)
+		return tea.Batch(m.focusCmd(false), m.focusedCmd(false))
 	case factoryDataMsg:
 		return m.loaded(msg)
 	case factoryTickMsg:
 		return tea.Batch(m.reload(), m.tickCmd())
+	case factoryGotoMsg:
+		return tea.Batch(m.takeGoto(), m.gotoTick())
+	case factoryGotoTakenMsg:
+		return m.gotoWait(msg.it)
 	case factoryAnimMsg:
 		m.animating = false // Update starts the next frame while something moves
 		if m.moving() {
@@ -835,7 +852,11 @@ func (m *factoryModel) loaded(msg factoryDataMsg) tea.Cmd {
 			m.fixCursor()
 		}
 	}
-	return tea.Batch(cmd, m.cardGone())
+	cmd = tea.Batch(cmd, m.cardGone())
+	if it := m.gotoPending; it != nil { // factory_goto.go: `magnum goto` asked before home loaded
+		cmd = tea.Batch(cmd, m.gotoWait(*it))
+	}
+	return cmd
 }
 
 // rebind keeps the answers not sent yet of a task whose questions changed

@@ -26,8 +26,10 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prview"
+	"github.com/zhuravel/magnum/internal/screens"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -35,7 +37,7 @@ import (
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
-const prsUsage = "[--repo owner/name|name] [--view all|magnum|mine|ready] [--sort updated|last-review|reviewer-activity|requested|changes|state] [--desc] [--all] [--needs-me] [--auto-approved] [--json] [--limit N]"
+const prsUsage = "[--repo owner/name|name] [--view all|magnum|mine|ready] [--sort updated|last-review|reviewer-activity|requested|changes|state] [--desc] [--all] [--needs-me] [--auto-approved] [--json] [--limit N] [--goto key]"
 
 func newPRsCmd(c *Context) *cobra.Command {
 	var f prsFlags
@@ -93,7 +95,9 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"order (updated, last-review, reviewer-activity, requested, changes, state); --desc (the default) puts the "+
 			"newest, latest, most recently requested, most changed or most urgent first and --desc=false reverses the "+
 			"printed rows. REQUESTED is when a review was last requested of you (marked ★ on the board), else of "+
-			"anyone; requested sorts by it, PRs with no request last.",
+			"anyone; requested sorts by it, PRs with no request last. --goto <key> opens the live board on the PR of "+
+			"that wait on you, widened to every PR of every owner when its view hides it (`magnum goto` runs it so when "+
+			"no board of yours runs).",
 		func(pos []string) int { return runPRs(c, f, pos) })
 	cmd.Aliases = []string{"prs"} // the board's name until 2026-10-15: scripts and the gh shim keep working
 	fs := cmd.Flags()
@@ -108,6 +112,7 @@ func newPRsCmd(c *Context) *cobra.Command {
 	fs.BoolVar(&f.autoApproved, "auto-approved", false, "only the PRs magnum approved as you ([[watch]] auto_approve) whose approval stands")
 	fs.BoolVar(&f.json, "json", false, "print JSON")
 	fs.IntVar(&f.limit, "limit", 0, "show at most N PRs (0 = all)")
+	fs.StringVar(&f.gotoAt, "goto", "", "open the live board on the PR of the wait of this key, as `magnum needs` prints it (`magnum goto` passes it)")
 	_ = cmd.RegisterFlagCompletionFunc("repo", completeFlag(c.completeRepos))
 	_ = cmd.RegisterFlagCompletionFunc("sort", completeFlag(completeSorts))
 	_ = cmd.RegisterFlagCompletionFunc("view", completeFlag(completeViews))
@@ -116,7 +121,7 @@ func newPRsCmd(c *Context) *cobra.Command {
 
 // prsFlags are the parsed `magnum tui` flags.
 type prsFlags struct {
-	repo, sort, view                       string
+	repo, sort, view, gotoAt               string
 	desc, all, json, needsMe, autoApproved bool
 	limit                                  int
 }
@@ -139,6 +144,9 @@ type prsOptions struct {
 	// AutoApproved lists only the PRs magnum approved as the operator whose
 	// approval stands (tui.PRBoardRow.AutoApproved): --auto-approved.
 	AutoApproved bool
+	// Goto is the wait the board first opens on (--goto, which `magnum goto`
+	// passes): its PR selected once the rows load. nil for none.
+	Goto *needyou.Item
 }
 
 // filter is the registry query of o. It never caps the rows: the registry
@@ -184,7 +192,7 @@ func ownPRsSource(cfg *config.Config, src tui.PRBoardSourceFunc, hidden *atomic.
 		}
 		n := 0
 		rows = slices.DeleteFunc(rows, func(r tui.PRBoardRow) bool {
-			own := !r.Draft && strings.EqualFold(r.GHState, store.GHOpen) && self(r.Author) && cfg.WatchFor(r.Owner+"/"+r.Repo) != nil
+			own := ownOnFactory(cfg, self, r)
 			if own {
 				n++
 			}
@@ -195,6 +203,13 @@ func ownPRsSource(cfg *config.Config, src tui.PRBoardSourceFunc, hidden *atomic.
 		}
 		return rows, nil
 	}
+}
+
+// ownOnFactory reports whether row r is one of your own open PRs that the
+// factory screen lists in the board's place (ownPRsSource; self is
+// cfg.SelfMatch()), whatever [board] own_prs says.
+func ownOnFactory(cfg *config.Config, self func(string) bool, r tui.PRBoardRow) bool {
+	return !r.Draft && strings.EqualFold(r.GHState, store.GHOpen) && self(r.Author) && cfg.WatchFor(r.Owner+"/"+r.Repo) != nil
 }
 
 // source is src narrowed to what o shows beyond the registry query: with
@@ -234,7 +249,8 @@ func runPRs(c *Context, f prsFlags, pos []string) int {
 	if err != nil {
 		return inspUsage(c, "tui", err.Error(), prsUsage)
 	}
-	o := prsOptions{Repo: repo, View: view, Sort: by, Desc: f.desc, All: f.all, Limit: f.limit, NeedsMe: f.needsMe, AutoApproved: f.autoApproved}
+	o := prsOptions{Repo: repo, View: view, Sort: by, Desc: f.desc, All: f.all, Limit: f.limit, NeedsMe: f.needsMe, AutoApproved: f.autoApproved,
+		Goto: gotoFirst(f.gotoAt)}
 
 	a, err := inspOpenApp(c, false)
 	if err != nil {
@@ -314,6 +330,15 @@ func runInspScreens(ctx context.Context, c *Context, d statusDeps, so statusOpti
 			po.Owner = owner
 		}
 		o := prsBoardOptions(d.Config, po)
+		// `magnum goto` finds the board by its record while it runs (the
+		// dashboard, behind tab, takes no request), and --goto's wait is
+		// the first board's alone.
+		self := openScreenSelf(ctx, c.Layout, screens.KindBoard)
+		defer self.close()
+		if self != nil {
+			o.Goto, o.Focused = self.take, self.focused
+		}
+		o.GotoFirst, po.Goto = po.Goto, nil
 		o.NoMouse, o.MouseToggled, o.Widths, o.Log, o.Settings = !mouse, toggled, widths, log, settings
 		o.Facts = func(ctx context.Context) tui.DaemonFacts { return screenFacts(ctx, d) }
 		o.Needs = boardNeeds(c, d, tap) // needs.go: the waits line

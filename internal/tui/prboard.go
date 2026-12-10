@@ -92,6 +92,16 @@ type PRBoardOptions struct {
 	// the title says it, and n jumps to the oldest of it on the board. nil
 	// draws no waits line.
 	Needs func(ctx context.Context) needyou.List
+	// Goto, when set, is asked every second for a request `magnum goto`
+	// left this board: the wait whose PR to show (prboard_goto.go).
+	// GotoFirst is the wait `magnum tui --goto` names, shown once the rows
+	// load; nil for none.
+	Goto      func() (needyou.Item, bool)
+	GotoFirst *needyou.Item
+	// Focused, when set, hears every report of the board's terminal that it
+	// gained or lost the focus (the board then asks the terminal for them):
+	// `magnum goto` shows the board focused last.
+	Focused func(focused bool, at time.Time)
 }
 
 // RunPRBoard shows the live PR board until the user quits or ctx ends. act
@@ -236,6 +246,9 @@ type prBoardModel struct {
 	// waitAt is the PR the last n put the cursor on (needyou.PRKey): n on
 	// it goes on to the next wait.
 	waitAt string
+	// gotoPending is the wait `magnum goto` asked to show before the rows
+	// loaded (opts.GotoFirst, or a request): shown once they do.
+	gotoPending *needyou.Item
 
 	gen   int64     // stamps all and view; a new stamp on every rebuild
 	cache *prbCache // shared by every copy of the model
@@ -369,7 +382,7 @@ func newPRBoardModel(ctx context.Context, src PRBoardSource, act DashboardAction
 		self: selfSet(opts.SelfLogins), sort: opts.DefaultSort, desc: true, boardView: opts.DefaultView,
 		owner: strings.TrimSpace(opts.DefaultOwner), hide: opts.HideSkipped, section: -1,
 		loading: true, spinning: true, // Init starts the first load and the spinner
-		saver: newWidthSaver(opts.Widths, widthsBoard),
+		saver: newWidthSaver(opts.Widths, widthsBoard), gotoPending: opts.GotoFirst,
 	}
 	m.mouseOn = !opts.NoMouse
 	m.applyStyles(defaultStyles)
@@ -397,7 +410,7 @@ func (m *prBoardModel) applyStyles(st styles) {
 }
 
 func (m prBoardModel) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.loadCmd(), m.spin.Tick, m.tickCmd(), m.saver.load(m.ctx))
+	return tea.Batch(tea.RequestBackgroundColor, m.loadCmd(), m.spin.Tick, m.tickCmd(), m.saver.load(m.ctx), m.gotoTick())
 }
 
 func (m prBoardModel) loadCmd() tea.Cmd {
@@ -536,10 +549,24 @@ func (m prBoardModel) update(msg tea.Msg) (prBoardModel, tea.Cmd) {
 		}
 		m.rebuild()
 		anim := m.startAnim() // before m is returned: it marks the chain started
+		// prboard_goto.go: what `magnum goto` asked before the rows loaded.
+		if it := m.gotoPending; it != nil {
+			var gcmd tea.Cmd
+			m, gcmd = m.gotoWait(*it)
+			cmd = tea.Batch(cmd, gcmd)
+		}
 		return m, tea.Batch(cmd, anim)
 	case prbTickMsg:
 		cmd := tea.Batch(m.startLoad(), m.follow(), m.tickCmd())
 		return m, cmd
+	case prbGotoMsg:
+		return m, tea.Batch(m.takeGoto(), m.gotoTick())
+	case prbGotoTakenMsg:
+		return m.gotoWait(msg.it)
+	case tea.FocusMsg:
+		return m, m.focusedCmd(true)
+	case tea.BlurMsg:
+		return m, m.focusedCmd(false)
 	case requestsMsg:
 		cmd, settled := m.followed(msg)
 		if settled { // the rows show what the daemon did
@@ -1110,7 +1137,9 @@ func (m *prBoardModel) fixScroll() {
 // View draws the board, or returns the last frame when nothing it shows
 // changed (a key storm at the bottom of the list changes nothing).
 func (m prBoardModel) View() tea.View {
-	return withMouse(newView(m.cache.frameFor(m.frameKey(), m.render)), m.mouseOn)
+	v := newView(m.cache.frameFor(m.frameKey(), m.render))
+	v.ReportFocus = m.opts.Focused != nil // prboard_goto.go: goto shows the board focused last
+	return withMouse(v, m.mouseOn)
 }
 
 func (m prBoardModel) painter() prbPainter {
