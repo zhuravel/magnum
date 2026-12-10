@@ -44975,15 +44975,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     look's verdict, written by `lookWrite` through `NotePRWorkLook` when its verdict or its why differs from the
     work's last look span (the same words again write nothing), with who from the verdict (fixer, you, github; a
     verdict that waits names what in its why), its why and head. A span lasts until the next of its kind of the same
-    work: `registry.PRWorkSpans` is that one query (`LEAD(at) OVER (PARTITION BY kind ORDER BY id)`), and the README
-    gives it for `sqlite3`.
+    work: `registry.PRWorkSpans` is that one query (`LEAD(at) OVER (PARTITION BY kind ORDER BY id)`), which
+    `magnum factory spans <owner/name#N>` prints (read only, `--json` too), and the README gives it for `sqlite3`.
   - Why two kinds in one table: the phase says what the factory does with the PR, the look why it starts nothing;
     a hold's cause is the look's why (rule 2 names the attention), so one read by the work's id answers both.
   - Not done: a why for the phase spans (their callers pass none; a loop's end words stay in its record and events),
-    pruning (a verdict span is written only when its words change, a few a day per PR), a screen or command over the
-    spans.
+    pruning (a verdict span is written only when its words change, a few a day per PR), the spans on a screen.
   - Tests, failing first: `TestEachPhaseChangeOfAPRsFixWorkIsASpan` and `TestALookVerdictIsASpanWhenItsWordsChange`
-    (internal/factory/registry), `TestTheLooksVerdictsAreSpansOfThePRsWork` (internal/factory). One migration (0013:
+    (internal/factory/registry), `TestTheLooksVerdictsAreSpansOfThePRsWork` (internal/factory),
+    `TestFactorySpansSaysWhatHeldAPRAndForHowLong` (internal/cli). One migration (0013:
     `bin/magnum factory install --drain` on the new build applies it), no new configuration key, no new dependency;
     new exports `registry.PRWorkSpan`, `SpanPhase`, `SpanLook`, `NotePRWorkLook`, `PRWorkSpans`.
 ## Learned rules
