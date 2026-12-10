@@ -1333,7 +1333,13 @@ for path in registries():
         con.close()
     except sqlite3.Error:
         unreadable += 1
+# A resumed or relaunched session keeps its id, and its turns go on in the same transcript, so a session counts once:
+# its newest row, whose role it keeps.
 sessions.sort(key=lambda s: s[4], reverse=True)
+newest = {}
+for row in sessions:
+    newest.setdefault(row[1], row)
+sessions = list(newest.values())
 capped = max(0, len(sessions) - MAX_SESSIONS)
 sessions = sessions[:MAX_SESSIONS]
 
@@ -1389,7 +1395,11 @@ magnum_text = named_by_magnum()
 
 
 def magnum_names(skill):
-    return re.search(r"(?<![\w:-])/?" + re.escape(skill) + r"(?![\w-])", magnum_text) is not None
+    """Whether magnum invokes the skill: as a slash command (/name, not inside a path) or next to the word "skill"
+    (the name skill, skill name). A name that is only a word of magnum's prose (a fix loop, a plan) is not magnum's."""
+    name = r"`?%s`?" % re.escape(skill)
+    return re.search(r"(?<![\w:./-])/%s(?![\w/-])|(?<![\w:/-])%s\s+skill\b|\bskill\s+%s(?![\w-])" % (
+        re.escape(skill), name, name), magnum_text, re.I) is not None
 
 
 read, missing = Counter(), Counter()
@@ -1449,11 +1459,11 @@ else:
     print("\n| role | sessions read | skills loaded (sessions; * = magnum names it) | subagent calls by model (sessions) |")
     print("|---|---|---|---|")
     for role in roles:
-        sk = skill_sessions[role].most_common()
+        sk = sorted(skill_sessions[role].items(), key=lambda kv: (-kv[1], kv[0]))
         shown = ", ".join("%s%s %d" % (s, "*" if magnum_names(s) else "", n) for s, n in sk[:MAX_SKILLS]) or "-"
         if len(sk) > MAX_SKILLS:
             shown += ", %d more" % (len(sk) - MAX_SKILLS)
-        subs = ", ".join("%s %d" % (m, n) for m, n in sub_models[role].most_common()) or "-"
+        subs = ", ".join("%s %d" % (m, n) for m, n in sorted(sub_models[role].items(), key=lambda kv: (-kv[1], kv[0]))) or "-"
         if sub_sessions[role]:
             subs += " (%d)" % sub_sessions[role]
         print("| %s | %d | %s | %s |" % (role, read[role], shown, subs))

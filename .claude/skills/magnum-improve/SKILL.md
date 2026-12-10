@@ -35,6 +35,8 @@ PR" and "never a second CODEX_HOME".
    `factory-reports.txt` lists the local review rounds' report directories since then. A factory PR's comments by
    people are misses of its local review (lens 0), and the factory's costs are lens 13's. A run whose lens 13 did not
    run leaves `factory since` where it was, so the next run reads the factory's evidence this one left.
+   Before them, the skills and subagents of the Claude agents (lens 11): per role, the skills the Claude sessions
+   loaded since `since` (starred where magnum invokes them) and their subagent calls by model.
    It ends with the crashes since `since` (lens 5): crash reports of panes, agents and magnum grouped with the roles at
    work then, and launchd's sandbox denials (a `log show` of up to two minutes).
    Read the summary yourself; it is the shared input of every analyst. Lens 13 runs whenever the factory's tables

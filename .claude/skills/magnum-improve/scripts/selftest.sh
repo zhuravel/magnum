@@ -1422,11 +1422,21 @@ run env "${crash_env[@]}" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux
 [[ $rc == 0 ]] && grep -Fxq '(crash reports were not read: this machine runs Linux and coredumpctl is not on PATH)' "$cr/linux-none/evidence.md" ||
     fail "on Linux without coredumpctl evidence.sh says it read no crash report (rc $rc): $(csect "$cr/linux-none/evidence.md" | tr '\n' ';')"
 ok "evidence.sh lists coredumpctl's core dumps on Linux, and says it read none without coredumpctl"
+# 32. evidence.sh runs on Linux too (the server move): no BSD date (-j, -v, -r), touch -t or stat -f, whose flags GNU
+#     coreutils reads otherwise or refuses. Python reads and writes its times.
+bsd='(^|[^[:alnum:]_-])(date([[:space:]]+-[[:alnum:]]+)*[[:space:]]+-[[:alnum:]]*[jvr]|touch[[:space:]]+-t|stat[[:space:]]+-f)'
+! grep -nE "$bsd" "$scripts/evidence.sh" | grep -vE '^[0-9]+:[[:space:]]*#' ||
+    fail "evidence.sh uses a macOS-only flag of date, touch or stat: $(grep -nE "$bsd" "$scripts/evidence.sh" | head -3 | tr '\n' ';')"
+printf 'x=$(date -u -v-3d +%%s)\nTZ=UTC touch -t 202601010000 f\nstat -f %%m f\n' | grep -cE "$bsd" | grep -qx 3 ||
+    fail "the check of macOS-only flags finds date -v, touch -t and stat -f"
+ok "evidence.sh uses no flag of date, touch or stat that only macOS has"
+
 # 33. evidence.sh's skills and subagents of the Claude agents: per role, from the transcripts of the Claude sessions the
 #     review registry and the factory's agents store started since the since, the skills they loaded (a star where
 #     magnum's prompts, skills or default config name one) and their subagent calls by model; a Codex session, one
 #     started before the since, one without a transcript and a registry without the columns are left out, and no
-#     prompt text, path or session id is printed.
+#     prompt text, path or session id is printed. A resumed session's second row reads its transcript once, and a
+#     skill whose name is only a word of magnum's prose (a fix "loop") gets no star.
 sk=$tmp/skills
 mkdir -p "$sk/projects/-w-review1" "$sk/projects/-w-factory-1" "$sk/projects/-w-review2"
 cp "$ev/magnum.db" "$sk/magnum.db"
@@ -1435,6 +1445,7 @@ sqlite3 "$sk/magnum.db" "create table sessions (id integer primary key, role tex
   insert into sessions (role, agent_kind, session_id, cwd, started_at) values
   ('claude-simplify', 'claude', 'aaaaaaaa-0001', '/w/review1', '2026-12-08T10:00:00Z'),
   ('claude-simplify', 'claude', 'aaaaaaaa-0002', '/w/review1', '2026-12-08T11:00:00Z'),
+  ('claude-simplify', 'claude', 'aaaaaaaa-0001', '/w/review1', '2026-12-08T10:30:00Z'),
   ('claude-review', 'claude', 'aaaaaaaa-0003', '/w/review2', '2026-12-08T12:00:00Z'),
   ('claude-review', 'claude', 'aaaaaaaa-0004', '/w/review2', '2026-12-08T12:30:00Z'),
   ('claude-review', 'claude', 'aaaaaaaa-0005', '/w/review2', '2026-11-01T12:00:00Z'),
@@ -1453,12 +1464,12 @@ tool() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"
 } >"$sk/projects/-w-review1/aaaaaaaa-0001.jsonl"
 { tool Skill '{"skill":"delegate-cheaply"}'; tool Skill '{"skill":"status-block"}'; tool Agent '{"model":"sonnet"}'; } \
     >"$sk/projects/-w-review1/aaaaaaaa-0002.jsonl"
-{ tool Skill '{"skill":"code-review"}'; printf 'not json\n'; } >"$sk/projects/-w-review2/aaaaaaaa-0003.jsonl"
+{ tool Skill '{"skill":"loop"}'; tool Skill '{"skill":"code-review"}'; printf 'not json\n'; } >"$sk/projects/-w-review2/aaaaaaaa-0003.jsonl"
 tool Skill '{"skill":"team:qa"}' >"$sk/projects/-w-factory-1/bbbbbbbb-0001.jsonl"
 tool Skill '{"skill":"status-block"}' >"$sk/projects/-w-review2/aaaaaaaa-0005.jsonl"
 # magnum names code-review in a prompt of the throwaway repository, which the script's checkout is; the file goes after.
 mkdir -p "$repo/prompts"
-printf 'Run /code-review on the diff.\n' >"$repo/prompts/claude-review.md"
+printf 'Run /code-review on the diff. When the fix loop ends, stop.\n' >"$repo/prompts/claude-review.md"
 skill_env=(MAGNUM_DB="$sk/magnum.db" MAGNUM_REVIEWS="$ev/reviews" MAGNUM_FACTORY_DB="$sk/none.db" MAGNUM_FACTORY_AGENTS_DB="$sk/agents.db"
     MAGNUM_FACTORY_TASKS="$sk/tasks" MAGNUM_CLAUDE_PROJECTS="$sk/projects")
 ssect() { sed -n '/^## Skills and subagents of the Claude agents$/,/^## /p' "$1"; }
@@ -1466,7 +1477,7 @@ run env "${skill_env[@]}" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$sk/out"
 got=$(ssect "$sk/out/evidence.md")
 rows_ok=1
 for row in '| claude-simplify | 2 | delegate-cheaply 2, status-block 1 | sonnet 3, the session'"'"'s 1 (2) |' \
-    '| claude-review | 1 | code-review* 1 | - |' '| fx-fixer | 1 | team:qa 1 | - |'; do
+    '| claude-review | 1 | code-review* 1, loop 1 | - |' '| fx-fixer | 1 | team:qa 1 | - |'; do
     grep -Fxq -- "$row" <<<"$got" || rows_ok=0
 done
 [[ $rc == 0 && $rows_ok == 1 && $(grep -c '^| ' <<<"$got") == 4 ]] &&
@@ -1481,14 +1492,5 @@ run env "${skill_env[@]}" MAGNUM_DB="$ev/magnum.db" MAGNUM_FACTORY_AGENTS_DB="$s
 rm "$repo/prompts/claude-review.md"
 rmdir "$repo/prompts"
 ok "evidence.sh lists the skills the Claude agents loaded and their subagents by model, per role, with no prompt, path or id"
-
-# 32. evidence.sh runs on Linux too (the server move): no BSD date (-j, -v, -r), touch -t or stat -f, whose flags GNU
-#     coreutils reads otherwise or refuses. Python reads and writes its times.
-bsd='(^|[^[:alnum:]_-])(date([[:space:]]+-[[:alnum:]]+)*[[:space:]]+-[[:alnum:]]*[jvr]|touch[[:space:]]+-t|stat[[:space:]]+-f)'
-! grep -nE "$bsd" "$scripts/evidence.sh" | grep -vE '^[0-9]+:[[:space:]]*#' ||
-    fail "evidence.sh uses a macOS-only flag of date, touch or stat: $(grep -nE "$bsd" "$scripts/evidence.sh" | head -3 | tr '\n' ';')"
-printf 'x=$(date -u -v-3d +%%s)\nTZ=UTC touch -t 202601010000 f\nstat -f %%m f\n' | grep -cE "$bsd" | grep -qx 3 ||
-    fail "the check of macOS-only flags finds date -v, touch -t and stat -f"
-ok "evidence.sh uses no flag of date, touch or stat that only macOS has"
 
 echo "selftest: $checks checks passed"
