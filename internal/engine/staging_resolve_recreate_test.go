@@ -262,11 +262,11 @@ func TestAGiveUpOnMySQLs3730AsksTheDeployForTheNextTry(t *testing.T) {
 }
 
 // The agent says MySQL's 3730 in its own words, rarely as MySQL prints it:
-// the error's number with the table drop it refused, the foreign key or
-// MySQL's name of the error, as the live give-ups of 2026-12-09 and 12-10
-// put it, or MySQL's message. A why with the number alone, with a drop of
-// something other than a table, or with a foreign key that fails otherwise,
-// is no 3730.
+// the error's number with the drop it refused (of a table, or of a name
+// alone), the foreign key ("FK", "referenced") or MySQL's name of the
+// error, as the live give-ups of 2026-12-09 and 12-10 put it, or MySQL's
+// message. A why with the number alone, with a drop of a column or an index,
+// or with a foreign key that fails otherwise, is no 3730.
 func TestTheResolverReadsMySQLs3730InItsAgentsWords(t *testing.T) {
 	t.Parallel()
 	for why, want := range map[string]bool{
@@ -278,7 +278,11 @@ func TestTheResolverReadsMySQLs3730InItsAgentsWords(t *testing.T) {
 		"the load failed with 3730 while dropping table x":                                                                                             true,
 		"the load failed: ER_FK_CANNOT_DROP_PARENT (3730)":                                                                                             true,
 		"the load failed with a foreign-key error 3730":                                                                                                true,
+		"MySQL 3730: cannot drop `accounts`":                                                                                                           true,
+		"error 3730: cannot DROP 'accounts'":                                                                                                           true,
+		"3730 (can't drop accounts: referenced by FK)":                                                                                                 true,
 		"issue 3730: drop the column":                                                                                                                  false,
+		"issue 3730: dropped the index":                                                                                                                false,
 		"spec/a_spec.rb fails: 3730 examples, 2 failures":                                                                                              false,
 		"Cannot add or update a child row: a foreign key constraint fails (errno 1452)":                                                                false,
 		"the load failed: cannot drop table x (fk_rails_3730)":                                                                                         false,

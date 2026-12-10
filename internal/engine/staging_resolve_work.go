@@ -588,22 +588,43 @@ func (w *resolveWork) again3730(why string) string {
 }
 
 // named3730Number is MySQL's error number 3730 as a word, and
-// named3730Refusal what an agent's why says of the refusal with it: a table
-// drop ("cannot drop table x", "while dropping table x"), the foreign key,
-// or MySQL's name of the error (ER_FK_CANNOT_DROP_PARENT).
+// named3730Refusal what an agent's why says of the refusal with it, in any
+// case: a drop ("cannot drop table x", "cannot DROP 'x'", "while dropping
+// table x"; the word after it, an article aside, is group 1), the foreign
+// key ("FK", "foreign key", "foreign-key", "referenced") or MySQL's name of
+// the error (ER_FK_CANNOT_DROP_PARENT). A word too many costs at most one
+// harmless extra try.
 var (
 	named3730Number  = regexp.MustCompile(`\b3730\b`)
-	named3730Refusal = regexp.MustCompile(`(?i)\bdrop\w*\s+(?:\w+\s+)?tables?\b|\bforeign[- ]key\b|FK_CANNOT_DROP`)
+	named3730Refusal = regexp.MustCompile(`(?i)\bdrop\w*(?:\s+(?:the|a|an)\b)?(?:\s+(\w+))?|\bfk\b|referenced|foreign[- ]key|FK_CANNOT_DROP`)
 )
+
+// named3730NotTable are the objects of a drop that MySQL's 3730 never
+// refuses (it refuses a table's drop alone): "issue 3730: drop the column"
+// is no 3730.
+var named3730NotTable = map[string]bool{"column": true, "columns": true, "index": true, "indexes": true, "indices": true,
+	"constraint": true, "constraints": true, "trigger": true, "triggers": true, "view": true, "views": true}
 
 // named3730 reports whether an agent's why says that MySQL refused a load
 // with 3730: its message as MySQL prints it (slots.ForeignKeyDropRefused),
 // which an agent rarely quotes whole, or the number with the refusal in
-// the agent's words ("MySQL error 3730, it cannot drop table x because
-// foreign key y refers to it"; "Trilogy 3730: cannot drop table x"), not
-// the number with another drop ("issue 3730: drop the column").
+// the agent's words (named3730Refusal: "MySQL error 3730, it cannot drop
+// table x because foreign key y refers to it"; "Trilogy 3730: cannot drop
+// table x"; "3730 (can't drop x: referenced by FK)"), not with a drop of
+// something other than a table alone (named3730NotTable).
 func named3730(why string) bool {
-	return slots.ForeignKeyDropRefused(why) || named3730Number.MatchString(why) && named3730Refusal.MatchString(why)
+	if slots.ForeignKeyDropRefused(why) {
+		return true
+	}
+	if !named3730Number.MatchString(why) {
+		return false
+	}
+	for _, m := range named3730Refusal.FindAllStringSubmatch(why, -1) {
+		if !named3730NotTable[strings.ToLower(m[1])] {
+			return true
+		}
+	}
+	return false
 }
 
 // refuseConflicts fails the job on a conflict whose rules say give up,

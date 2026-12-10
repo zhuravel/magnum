@@ -151,31 +151,36 @@ func TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList(t *testing.T) {
 	h := newHarness(t)
 	h.provisioned(1)
 	sl := h.slot(h.pool.Slot(1))
-	refused := func(name string, m *Manager, pool config.Pool) {
+	// refused checks that both calls refuse, their Why saying says.
+	refused := func(name string, m *Manager, pool config.Pool, says string) {
 		t.Helper()
 		var r RecreateRefusal
-		if err := m.RecreateDatabases(h.ctx, sl, pool); !errors.As(err, &r) || r.Slot != sl.Name || r.Why == "" {
-			t.Errorf("%s: RecreateDatabases = %v, want a refusal that says why", name, err)
+		if err := m.RecreateDatabases(h.ctx, sl, pool); !errors.As(err, &r) || r.Slot != sl.Name || !strings.Contains(r.Why, says) {
+			t.Errorf("%s: RecreateDatabases = %v, want a refusal that says %q", name, err, says)
 		}
-		if err := m.EmptyDatabases(h.ctx, sl, pool, "an agent loads them next"); !errors.As(err, &r) || r.Slot != sl.Name || r.Why == "" {
-			t.Errorf("%s: EmptyDatabases = %v, want a refusal that says why", name, err)
+		if err := m.EmptyDatabases(h.ctx, sl, pool, "an agent loads them next"); !errors.As(err, &r) || r.Slot != sl.Name || !strings.Contains(r.Why, says) {
+			t.Errorf("%s: EmptyDatabases = %v, want a refusal that says %q", name, err, says)
 		}
 	}
-	for name, pool := range map[string]config.Pool{
-		"no databases": func() config.Pool { p := h.pool; p.Databases = nil; return p }(),
-		"no guard":     func() config.Pool { p := h.pool; p.SlotName = "review"; return p }(),
-		"a database its guard refuses": func() config.Pool {
+	for _, tc := range []struct {
+		name string
+		pool config.Pool
+		says string
+	}{
+		{"no databases", func() config.Pool { p := h.pool; p.Databases = nil; return p }(), "no list of databases"},
+		{"no guard", func() config.Pool { p := h.pool; p.SlotName = "review"; return p }(), "no drop guard"},
+		{"a database its guard refuses", func() config.Pool {
 			p := h.pool
 			p.Databases = append(slices.Clone(p.Databases), "talkable_shared")
 			return p
-		}(),
+		}(), "the pool's drop guard refuses talkable_shared"},
 	} {
-		refused(name, h.m, pool)
+		refused(tc.name, h.m, tc.pool, tc.says)
 	}
 	m := h.newManager(Deps{})
 	m.d.MySQL = dropOnlyMySQL{h.my}
-	refused("a MySQL that cannot", m, h.pool)
-	refused("a dry run", h.newManager(Deps{DryRun: true}), h.pool)
+	refused("a MySQL that cannot", m, h.pool, "no MySQL that can")
+	refused("a dry run", h.newManager(Deps{DryRun: true}), h.pool, "a dry run")
 	if got := h.my.recreates(); len(got) != 0 {
 		t.Fatalf("recreated %v, want nothing", got)
 	}

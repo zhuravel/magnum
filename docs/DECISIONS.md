@@ -44615,9 +44615,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     refusal's why (`EmptyRefused`). `again3730` asks for no try 2 after a refusal, and the job's why ends
     "(MySQL error 3730; no try 2: the slot's databases cannot be emptied: <why>)". A MySQL error during the
     emptying (a lost connection) is no refusal and still asks for try 2.
-  - `named3730` takes the number 3730 as a word together with a table drop ("cannot drop table x", "while dropping
-    table x"), "foreign key" or "foreign-key", or MySQL's name of the error (`ER_FK_CANNOT_DROP_PARENT`). The number
-    with a drop of something other than a table ("issue 3730: drop the column") is none.
+  - `named3730` takes the number 3730 as a word together with, in any case, a drop ("cannot drop table x", "while
+    dropping table x", "cannot DROP 'x'", "cannot drop \`x\`"), "FK", "referenced", "foreign key" or "foreign-key",
+    or MySQL's name of the error (`ER_FK_CANNOT_DROP_PARENT`). A drop of a column, an index, a constraint, a trigger
+    or a view ("issue 3730: drop the column") is none, because MySQL's 3730 refuses only a table's drop. A word too
+    many costs at most one harmless extra try, and a word too few loses the deploy's second try.
   - The deploy writes try 1's end as a `merge` `fail` event with its why ("the resolver's try 1 failed: …; try 2
     follows"), then try 2's own begin, as every try does. Before, it wrote a second begin and no fail. The fail is a
     journal write of its own: the engine keeps one event per effect, Seq, step and phase, so a try 2 that does not
