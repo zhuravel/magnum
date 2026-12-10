@@ -134,6 +134,39 @@ func TestADefaultOnALocalFindingIsInformationNamedByItsPlace(t *testing.T) {
 	}
 }
 
+// A message that names the finding at app/a.rb:190 before the one at
+// app/a.rb:19 still names both: the scan goes on past a longer place, and a name
+// that ends the line is whole. Mutants: only the first mention is read; an
+// empty rest reads past the line's end.
+func TestALocalFindingNamedAfterALongerPlaceOrAtTheLineEndIsStillNamed(t *testing.T) {
+	short, long := "F1 P2 app/a.rb:19: took the cap", "F1 P2 app/a.rb:190: took the floor"
+	both := "fix: 2 findings need your call (local finding F1 P2 app/a.rb:190, local finding F1 P2 app/a.rb:19): /r.md"
+	if kept := FixNeedsAsked(both, []string{short, long}); !slices.Equal(kept, []string{short, long}) {
+		t.Errorf("FixNeedsAsked(%q) keeps %q, want both", both, kept)
+	}
+	if kept := FixNeedsAsked("fix: 1 finding needs your call (local finding F1 P2 app/a.rb:19", []string{short}); len(kept) != 1 {
+		t.Errorf("FixNeedsAsked over a name that ends the line keeps %q, want it kept", kept)
+	}
+}
+
+// A local review's finding the fixer names with no priority ("F2 app/a.rb:4")
+// is still read as one: named by its id and place alone ("local finding F2
+// app/a.rb:4", no gap where the priority would be), and kept by that name.
+// Mutants: a priority the entry must have, a name that always holds one.
+func TestALocalFindingWithoutAPriorityIsNamedByItsIdAndPlace(t *testing.T) {
+	entry := "F2 app/a.rb:4: took the cap before the discount"
+	l, ok := ReadLocalEntry(entry)
+	if !ok || l.ID != "F2" || l.Priority != "" || l.Place != "app/a.rb:4" {
+		t.Fatalf("ReadLocalEntry(%q) = %+v, %v; want F2 at app/a.rb:4 with no priority", entry, l, ok)
+	}
+	if want := []string{"local finding F2 app/a.rb:4"}; !slices.Equal(NeedsYouNames([]string{entry}), want) {
+		t.Errorf("NeedsYouNames = %q, want %q", NeedsYouNames([]string{entry}), want)
+	}
+	if kept := FixNeedsAsked("fix: 1 finding needs your call (local finding F2 app/a.rb:4): /r.md", []string{entry}); len(kept) != 1 {
+		t.Errorf("FixNeedsAsked over the message that names it keeps %q, want it kept", kept)
+	}
+}
+
 // A message names a local review's finding by its whole place: one that
 // names app/a.rb:190 does not name the finding at app/a.rb:19, as a
 // comment id is not named by a longer one (namesNeedsYouID).
