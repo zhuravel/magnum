@@ -541,7 +541,7 @@ func (e *Engine) requestReview(ctx context.Context, p ReviewPayload) (string, er
 	}
 	if reason := e.holdReason(ctx); reason != "" { // a forced review passes `magnum pause`
 		res += "; waiting: " + reason
-	} else if reason := e.kindPauseReason(ctx, agentKinds(e.cfg.RolesFor(w))); reason != "" {
+	} else if reason := e.kindPauseReason(ctx, agentKinds(e.rolesForPR(ctx, w, pr.ID))); reason != "" { // the roles it runs: without Codex at the hard cap (budget_fallback.go)
 		res += "; waiting: " + reason
 	}
 	if low, ok := e.githubLow(w.PollIdentity, posting); ok { // github_floor.go: a forced round waits for the budget too

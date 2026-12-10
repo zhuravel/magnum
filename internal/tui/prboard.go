@@ -84,6 +84,11 @@ type PRBoardOptions struct {
 	// as of its last load: the status rule says so while it has nothing
 	// else to say.
 	OwnElsewhere func() int
+	// OwnOnFactory, when set, reports whether the PR of a wait on you
+	// ("owner/name#N", needyou.PRKey) is one of your own the board leaves to
+	// the factory screen ([board] own_prs = "factory"): the waits line and n
+	// say that it is there.
+	OwnOnFactory func(pr string) bool
 	// Settings, when set, lets `,` open the settings screen over the board;
 	// esc there comes back to the board as it was left.
 	Settings *SettingsScreen

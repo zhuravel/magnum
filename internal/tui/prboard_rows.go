@@ -202,12 +202,18 @@ type PRBoardRow struct {
 	// reviewer never sees (a project field, a resolved thread); tui --json
 	// only.
 	GitHubUpdatedAt time.Time
-	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's):
-	// an attention or a stalemate waits on you since then (ReviewNeeds), as
-	// the factory screen's row of your own PR says it.
-	ChangedAt  time.Time
-	HeadSHA    string
-	LastReview *ReviewInfo // the latest review magnum knows of; nil when none
+	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's),
+	// for tui --json only: a later write (a colleague's comment) moves it,
+	// so it is never the start of a wait (ReviewNeeds takes AttentionSince
+	// and StalemateSince, and a wait whose start is unknown has none).
+	ChangedAt time.Time
+	// AttentionSince is when magnum raised the PR's attention it is in
+	// (store.BoardRow's), StalemateSince when magnum first flagged the
+	// threads where it stopped arguing (engine.Stalemate.Since): what waits
+	// on you of them waits since then; zero when unknown.
+	AttentionSince, StalemateSince time.Time
+	HeadSHA                        string
+	LastReview                     *ReviewInfo // the latest review magnum knows of; nil when none
 	// Replies counts the replies on magnum's review its judge has not
 	// re-decided yet: LAST REVIEW shows "↩N" and r re-decides them now (the
 	// judge alone) while the head is the reviewed one.
@@ -343,6 +349,12 @@ type PRBoardRow struct {
 	// loop of a PR it fixes; the screen does not know which.
 	Fixing  string
 	FixLoop bool
+	// FixHeld is when the fix that waits in line for the PR starts: magnum's
+	// held fix (engine.HeldFixStarts: "after the restart") or the factory's
+	// first cycle of its loop in line (factoryread.FixLoop.Starts); "" when
+	// none waits. Its fixer takes the PR's attention or stalemate then, so
+	// they wait on it and not on you (ReviewNeeds).
+	FixHeld string
 	// Fixer is the login the PR's fixer pushes and replies as (its watch's
 	// fix role's identity, or the factory's fixer's for a PR the factory
 	// fixes: a fixer App's bot, or yours), which f's question names; ""
@@ -1091,6 +1103,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	r.CodexFlag, r.CodexFlagSentence, r.MuteReason = cleanText(r.CodexFlag), cleanText(r.CodexFlagSentence), cleanText(r.MuteReason)
 	r.Fixing, r.AttentionSum, r.Fixer = cleanText(r.Fixing), cleanText(r.AttentionSum), cleanText(r.Fixer)
 	r.HeldMerge, r.FixUnread, r.KeptAttention = cleanText(r.HeldMerge), cleanText(r.FixUnread), cleanText(r.KeptAttention)
+	r.FixHeld = cleanText(r.FixHeld)
 	if r.Open != nil {
 		o := *r.Open
 		o.Verdict, o.Why, o.Head = cleanText(o.Verdict), cleanText(o.Why), cleanText(o.Head)

@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -29,7 +30,7 @@ import (
 	"github.com/zhuravel/magnum/internal/terminal"
 )
 
-const factoryTalkUsage = "talk <task|owner/name#N|PR url>"
+const factoryTalkUsage = "talk <task|owner/name#N|PR url> | --needs-me"
 
 // factoryTalkWait is how long the command waits for the daemon's answer to a
 // talk: it starts an agent and prompts it, which takes longer than the other
@@ -38,7 +39,8 @@ const factoryTalkUsage = "talk <task|owner/name#N|PR url>"
 const factoryTalkWait = 3 * time.Minute
 
 func newFactoryTalkCmd(c *Context) *cobra.Command {
-	return newCommand("", factoryTalkUsage, "talk with a factory task's liaison, or about the calls a PR's fixer left you",
+	var needsMe bool
+	cmd := newCommand("", factoryTalkUsage, "talk with a factory task's liaison, or about the calls a PR's fixer left you",
 		"Start the liaison of a factory task, or find it, and step into its pane: <task> is the task's id or its "+
 			"Jira key, and the command waits for the daemon's answer as `start` does, longer, since the daemon "+
 			"starts an agent. The liaison is one Claude agent per task, in a herdr workspace of its own in the "+
@@ -47,7 +49,9 @@ func newFactoryTalkCmd(c *Context) *cobra.Command {
 			"`decide` and `retry`. Talking again finds the same liaison and its conversation, resumed if it was "+
 			"parked. When you typed into its pane a moment before, its first prompt waits and the next talk sends "+
 			"it. Then herdr focuses its pane and the terminal on the factory's session comes to the front. A task "+
-			"that is done, stopped or failed is refused.\n\n"+
+			"that is done, stopped or failed is talked about too: its liaison explains why it ended and what it left, "+
+			"and records nothing. Each talk first writes the task's newest events into its folder as timeline.md, "+
+			"for the liaison to say what happened.\n\n"+
 			"Given a PR (owner/name#N or its link), it talks about the decision calls the PR's fixer left you, as T "+
 			"on the factory screen's call card does: the call liaison is one Claude agent per PR, in a folder of its "+
 			"own, never the PR's copy, where the daemon writes the calls, the fixer's report, the calls' threads and "+
@@ -56,8 +60,57 @@ func newFactoryTalkCmd(c *Context) *cobra.Command {
 			"other command, reads outside its folder, and a post unless you picked \"Post it\" in its last question, "+
 			"which showed each reply. A PR with no open call, or that closed or merged, is "+
 			"refused. The factory parks it once the PR's calls are all answered, the PR closes or merges, or it "+
-			"idled for its role's timeout.",
-		func(pos []string) int { return runFactoryTalkCmd(c, pos) })
+			"idled for its role's timeout.\n\n"+
+			"With --needs-me it talks about the task that waits on you longest, as the running factory daemon last listed "+
+			"what waits on you (needs.json, the list of `magnum factory status --json`'s needs_you): it says which task it "+
+			"took, then talks as `talk <task>` does. The herdr plugin's \"Magnum: talk about the task that waits on me\" runs it.",
+		func(pos []string) int {
+			if needsMe {
+				return runFactoryTalkNeedsMe(c, pos)
+			}
+			return runFactoryTalkCmd(c, pos)
+		})
+	cmd.Flags().BoolVar(&needsMe, "needs-me", false, "talk about the task that waits on you longest")
+	return cmd
+}
+
+// runFactoryTalkNeedsMe is `factory talk --needs-me`: the talk about the
+// task that waits on you longest (neediestTask), named on stdout first.
+func runFactoryTalkNeedsMe(c *Context, pos []string) int {
+	if len(pos) != 0 {
+		return inspUsage(c, "factory talk", "--needs-me picks the task itself: name none", factoryTalkUsage)
+	}
+	item, err := neediestTask(c)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum factory talk: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(c.Stdout, "waits on you longest: %s\n", cmp.Or(item.Words, item.Line))
+	return runFactoryTalkCmd(c, []string{strconv.FormatInt(item.Task, 10)})
+}
+
+// neediestTask is the first task of what waits on you, oldest first, as
+// the running factory daemon last listed it (factory.ReadNeeds): a PR or a
+// blocker before it is passed over, since its liaison is a task's. No
+// daemon running, a list another daemon wrote, and a list with no task in
+// it are errors that say so.
+func neediestTask(c *Context) (factory.NeedItem, error) {
+	pid, err := factoryDaemonPID(context.Background(), c, daemonSys.runner(false, nil))
+	if err != nil || pid <= 0 {
+		return factory.NeedItem{}, errors.New("no factory daemon runs: nothing lists what waits on you (`magnum factory install` loads it)")
+	}
+	rec, ok, err := factory.ReadNeeds(c.Layout)
+	if err != nil {
+		return factory.NeedItem{}, err
+	}
+	if ok && rec.PID == pid {
+		for _, it := range rec.Items {
+			if it.Kind == factory.NeedTask && it.Task > 0 {
+				return it, nil
+			}
+		}
+	}
+	return factory.NeedItem{}, errors.New("no task waits on you (`magnum factory status` lists the tasks)")
 }
 
 // liaisonOf is whose liaison a talk is about: a task's (task), or the call

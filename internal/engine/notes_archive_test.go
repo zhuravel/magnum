@@ -139,6 +139,33 @@ func mustContent(t *testing.T, h *harness, id int64) store.NotesContent {
 	return c
 }
 
+// The curator is told up front which lines of the notes the leak rules
+// refuse, by number: it cannot tell that a gh-ost constraint name reads as a
+// GitHub token to them, and a proposal that keeps such a line, or archives
+// it, is invalid.
+func TestTheCuratorPromptNamesTheLeakingLines(t *testing.T) {
+	h := newHarness(t)
+	nr := notesOf(t, h)
+	scratch := notes.Scratch{Dir: filepath.Join(nr.Curate(), "20261022-120000")}
+	text, _, err := h.e.curatePrompt(scratch, nr, nil, 0, 0, []int{541, 981, 982})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Lines 541, 981 and 982 of `" + scratch.Current() + "` hold such a word",
+		"keep the line's fact in a reworded line without it"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the prompt lacks %q:\n%s", want, text)
+		}
+	}
+	if text, _, _ = h.e.curatePrompt(scratch, nr, nil, 0, 0, []int{541}); !strings.Contains(text, "Line 541 of `") {
+		t.Errorf("one line is not named as one:\n%s", text)
+	}
+	text, _, err = h.e.curatePrompt(scratch, nr, nil, 0, 0, nil)
+	if err != nil || strings.Contains(text, "hold such a word") {
+		t.Errorf("notes without such lines: %v\n%s", err, text)
+	}
+}
+
 // The curator's prompt asks for organized notes that lose nothing: no
 // sentence that pushes toward the limits, the no-loss rules, and the
 // archive's path in the proposed harness.
@@ -146,7 +173,7 @@ func TestTheCuratorPromptKeepsEveryLine(t *testing.T) {
 	h := newHarness(t)
 	nr := notesOf(t, h)
 	scratch := notes.Scratch{Dir: filepath.Join(nr.Curate(), "20261022-120000")}
-	text, _, err := h.e.curatePrompt(scratch, nr, []string{notes.LimitBytes}, 0, 0)
+	text, _, err := h.e.curatePrompt(scratch, nr, []string{notes.LimitBytes}, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -34,7 +34,9 @@ package engine
 // schema change), which the agent runs to load the merge's schema into the
 // slot's databases, the slot's recorded schema is forgotten and
 // dirty_schema set before the agent starts (forgetSchema), so the slot's
-// next round, or a fix job before it, reloads its databases; otherwise the
+// next round, or a fix job before it, reloads its databases, and when the
+// load is the pool's reset_db the slot's databases are emptied then too
+// (emptyDatabases), so that MySQL cannot refuse it with 3730; otherwise the
 // job notes why none is offered (noLoadWhy).
 //
 // The commit: the daemon's, never the agent's. The tree is merge-tree's
@@ -66,6 +68,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -456,16 +459,66 @@ func (w *resolveWork) prepare(ctx context.Context) error {
 	case !slices.Equal(conflicts, want):
 		return resolveFail("the checkout's merge conflicts in %s, merge-tree's in %s", listedPaths(conflicts), listedPaths(want))
 	}
-	if commands, _ := e.resolveLoads(job.Repo, slot); len(commands) > 0 {
-		if err := w.forgetSchema(ctx, slot); err != nil {
-			return err
-		}
-		job.SchemaLoad = true
-	} else {
-		job.NoLoad = e.noLoadWhy(job.Repo, slot)
+	if err := w.offerLoad(ctx, slot); err != nil {
+		return err
 	}
 	job.MergeTree, job.Conflicts, job.Phase = tree, want, resolvePhaseAgent
 	return w.say(ctx, fmt.Sprintf("the merge conflicts in %s in slot %s; its agent starts", textx.Count(len(want), "path", "paths"), slot.Name))
+}
+
+// offerLoad readies slot, the job's, for its agent's load of the merge's
+// schema when resolveLoads gives the slot load commands (SchemaLoad): its
+// schema is forgotten (forgetSchema) and, when the load is the pool's
+// reset_db (resolveEmpties: EmptyDBs), its databases are emptied
+// (emptyDatabases). Otherwise the job notes why none is offered (NoLoad).
+func (w *resolveWork) offerLoad(ctx context.Context, slot store.Slot) error {
+	e, job := w.e, w.job
+	if commands, _ := e.resolveLoads(job.Repo, slot); len(commands) == 0 {
+		job.NoLoad = e.noLoadWhy(job.Repo, slot)
+		return nil
+	}
+	if err := w.forgetSchema(ctx, slot); err != nil {
+		return err
+	}
+	job.SchemaLoad, job.EmptyDBs = true, e.resolveEmpties(job.Repo, slot)
+	if job.EmptyDBs {
+		w.emptyDatabases(ctx, slot)
+	}
+	return nil
+}
+
+// emptyDatabases empties slot's databases before the job's agent runs the
+// pool's reset_db in it (a job that resolveEmpties): its load then starts
+// from nothing, as the release's and a round's reload after MySQL's 3730
+// do, so no table another load left there (another PR's schema) refers to
+// one the load drops, which MySQL refuses with 3730, and the agent gives up
+// on a failed load. On 2026-12-10 that ended a deploy. Through
+// Slots.EmptyDatabases with the slot's own pool: its list of the slot's
+// databases and its drop guard, the step recreate_dbs. The slot's schema is
+// forgotten already (forgetSchema), so nothing takes the empty databases
+// for loaded ones: its next round reloads them. An emptying that fails ends
+// nothing: the agent loads into the databases as they are, as before, a
+// slot.databases_recreate_failed warning says why, and the job records it
+// (EmptyFailed, and EmptyRefused for a refusal the next try meets the same
+// way); none of it when the job's context ended: the job ends with it.
+func (w *resolveWork) emptyDatabases(ctx context.Context, slot store.Slot) {
+	e, job := w.e, w.job
+	pool := e.cfg.PoolFor(job.Repo)
+	if pool == nil {
+		return
+	}
+	err := e.d.Slots.EmptyDatabases(ctx, slot, *pool, "the staging resolver's agent loads the schema of "+job.label()+
+		" merged into "+job.Target+" with the pool's reset_db next")
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	job.EmptyFailed = oneLine(err.Error(), 200)
+	if r, ok := errors.AsType[slots.RecreateRefusal](err); ok {
+		job.EmptyRefused = cmp.Or(oneLine(r.Why, 120), "refused")
+	}
+	e.event(ctx, "warn", "slot:"+slot.Name, "slot.databases_recreate_failed",
+		"the slot's databases were not emptied before the staging resolver's agent loads the merge's schema into them as they are: "+
+			oneLine(err.Error(), 200), map[string]any{"job": job.ID, "pr": job.label(), "target": job.Target})
 }
 
 // forgetSchema readies slot for its agent's load of the merge's schema
@@ -494,17 +547,84 @@ func (w *resolveWork) forgetSchema(ctx context.Context, slot store.Slot) error {
 }
 
 // gaveUp is the failure of a job whose agent gave up (res): its why, and,
-// when the job offered no load of the merge's schema and the specs did not
-// pass, that nothing loaded it and why (resolveJob.NoLoad: the slot no
+// when the job asks the deploy for its next try (again3730), that it does;
+// or, when the job offered no load of the merge's schema and the specs did
+// not pass, that nothing loaded it and why (resolveJob.NoLoad: the slot no
 // round reloads, or the keys that would give it a load), the agent's why
 // cut so that this fits the job's Why.
 func (w *resolveWork) gaveUp(res resolveResultFile) error {
 	const lead = "the agent gave up: "
+	if note := w.again3730(res.Why); note != "" {
+		return resolveFail("%s%s%s", lead, oneLine(res.Why, max(300-len(lead)-len(note), 40)), note)
+	}
 	if w.job.NoLoad == "" || res.SpecsResult == resolveSpecsPassed {
 		return resolveFail("%s%s", lead, res.Why)
 	}
 	note := " (nothing loaded the merge's schema: " + w.job.NoLoad + ")"
 	return resolveFail("%s%s%s", lead, oneLine(res.Why, max(300-len(lead)-len(note), 40)), note)
+}
+
+// again3730 is the backstop of emptyDatabases: an agent that gave up (why)
+// on MySQL's 3730 (named3730) in a job that empties its slot's databases
+// (EmptyDBs; the emptying failed, or a later load met it) on the effect's
+// first try asks the deploy for its next try (Again), which empties them
+// again before its agent starts; the note says so after the agent's why.
+// An emptying refused before anything was dropped (EmptyRefused: no drop
+// guard, no list, a dry run, no MySQL that can) refuses the next try's the
+// same way, so such a job asks for nothing (a try 2 would spend an agent's
+// run and the deploy's last try on the same failure), and the note says
+// that the databases cannot be emptied and why. "" for any other give-up,
+// and on the last try.
+func (w *resolveWork) again3730(why string) string {
+	job := w.job
+	switch {
+	case !job.EmptyDBs || job.Try >= maxResolveTry || !named3730(why):
+		return ""
+	case job.EmptyRefused != "":
+		return fmt.Sprintf(" (MySQL error 3730; no try %d: the slot's databases cannot be emptied: %s)", job.Try+1, job.EmptyRefused)
+	}
+	job.Again = true
+	return fmt.Sprintf(" (MySQL error 3730: try %d empties the slot's databases before its agent starts)", job.Try+1)
+}
+
+// named3730Number is MySQL's error number 3730 as a word, and
+// named3730Refusal what an agent's why says of the refusal with it, in any
+// case: a drop ("cannot drop table x", "cannot DROP 'x'", "while dropping
+// table x"; the word after it, an article aside, is group 1), the foreign
+// key ("FK", "foreign key", "foreign-key", "referenced") or MySQL's name of
+// the error (ER_FK_CANNOT_DROP_PARENT). A word too many costs at most one
+// harmless extra try.
+var (
+	named3730Number  = regexp.MustCompile(`\b3730\b`)
+	named3730Refusal = regexp.MustCompile(`(?i)\bdrop\w*(?:\s+(?:the|a|an)\b)?(?:\s+(\w+))?|\bfk\b|referenced|foreign[- ]key|FK_CANNOT_DROP`)
+)
+
+// named3730NotTable are the objects of a drop that MySQL's 3730 never
+// refuses (it refuses a table's drop alone): "issue 3730: drop the column"
+// is no 3730.
+var named3730NotTable = map[string]bool{"column": true, "columns": true, "index": true, "indexes": true, "indices": true,
+	"constraint": true, "constraints": true, "trigger": true, "triggers": true, "view": true, "views": true}
+
+// named3730 reports whether an agent's why says that MySQL refused a load
+// with 3730: its message as MySQL prints it (slots.ForeignKeyDropRefused),
+// which an agent rarely quotes whole, or the number with the refusal in
+// the agent's words (named3730Refusal: "MySQL error 3730, it cannot drop
+// table x because foreign key y refers to it"; "Trilogy 3730: cannot drop
+// table x"; "3730 (can't drop x: referenced by FK)"), not with a drop of
+// something other than a table alone (named3730NotTable).
+func named3730(why string) bool {
+	if slots.ForeignKeyDropRefused(why) {
+		return true
+	}
+	if !named3730Number.MatchString(why) {
+		return false
+	}
+	for _, m := range named3730Refusal.FindAllStringSubmatch(why, -1) {
+		if !named3730NotTable[strings.ToLower(m[1])] {
+			return true
+		}
+	}
+	return false
 }
 
 // refuseConflicts fails the job on a conflict whose rules say give up,

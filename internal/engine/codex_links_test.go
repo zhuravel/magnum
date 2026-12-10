@@ -335,7 +335,7 @@ func (h *harness) wantLinksWait(n int, what string) {
 		!slices.Contains(roleNames(roles), "claude-judge") {
 		h.t.Fatalf("rolesForPR while unread = %v, want no Codex role and the fallback judge", roleNames(roles))
 	}
-	if _, serr := h.e.setupRoles(h.ctx, &h.cfg.Watches[0], pr.ID); serr == nil || !strings.Contains(serr.Error(), what) {
+	if _, _, serr := h.e.setupRoles(h.ctx, &h.cfg.Watches[0], pr.ID); serr == nil || !strings.Contains(serr.Error(), what) {
 		h.t.Fatalf("setupRoles while unread = %v, want the setup refused naming %q", serr, what)
 	}
 	codex := config.Role{Name: "codex-fixer", Kind: config.KindCodex}

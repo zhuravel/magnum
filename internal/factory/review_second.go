@@ -455,6 +455,8 @@ func (e *Engine) decideSecond(ctx context.Context, t registry.Task, c Copy, cy r
 		return skip(e.secondHeld(dir, cy))
 	case t.CodexNever:
 		return skip(fmt.Sprintf("Codex never works on %s again, so its rounds ran with %s already", TaskKey(t), fb.Name))
+	case ranWithoutCodex(dir, cy.N, fb.Name):
+		return skip(fmt.Sprintf("round %d ran without Codex at the [usage] codex_hard cap, so %s judged it already", round, fb.Name))
 	}
 	so = secondOpinion{After: cy.N, Round: round, Head: cy.HeadBefore, Because: because, Again: unfinished.N, AgainExit: unfinished.Exit,
 		Judge: fb.Name, Kind: fb.AgentKind(), Replaces: judge.Name, ReplacesKind: judge.AgentKind(), Summary: sum}

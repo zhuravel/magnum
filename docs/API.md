@@ -67,7 +67,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [learn](#learn) | Package learn is the deterministic half of the retro (DECISIONS "Learning loop: daily retro"): after a pull request magnum reviewed closes, Build turns what other reviewers said about it into candidates for a classifier, after dropping what cannot be a miss (the author's and magnum's own comments, short approvals, comments on code magnum never saw, findings magnum already posted or dropped as a duplicate of the comment), and ParseOutput reads the classifier's answer back, refusing anything off schema and any lesson that retells the pull request instead of teaching (ScrubLesson). |
 | [linear](#linear) | Package linear reads the Linear issue a key names, as internal/jira reads a Jira ticket: the factory's start of a key of a Linear tracker and a review round's ticket.md (DECISIONS "Magnum reads Linear issues"). |
 | [mysqlx](#mysqlx) | Package mysqlx inventories and drops the per-worktree MySQL databases that Talkable's bin/worktree-setup creates (talkable_<env>[_<role>]__<slug>) on the local DBngin server. |
-| [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
+| [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
@@ -5981,7 +5981,9 @@ type Context struct {
     Context carries what every command needs.
 
 func (c *Context) LoadConfig() error
-    LoadConfig loads config.toml once.
+    LoadConfig loads config.toml once, and hands its github bots to github's bot
+    check (github.SetBots), so every command, both daemons and the screens among
+    them, counts them as bots.
 
 ```
 
@@ -6185,6 +6187,30 @@ const (
 	DefaultCriticPerDay   = 4
 )
     Built-in critic values.
+
+const (
+	// BeatDeadLease frees the lease of a fix loop at work that a factory
+	// daemon which no longer runs holds.
+	BeatDeadLease = "dead_lease"
+	// BeatRereviewPosted lifts the hold of a loop that ended because
+	// magnum's re-review did not post, once that re-review posted.
+	BeatRereviewPosted = "rereview_posted"
+	// BeatDefaultProven lifts the hold of a loop held for you only on
+	// defaults the fixer took on a local review's findings, once the round
+	// it was handed proves them the author's call.
+	BeatDefaultProven = "default_proven"
+	// BeatMovedOn lifts the hold of a loop whose PR's head moved on and
+	// whose attention magnum's row no longer holds.
+	BeatMovedOn = "moved_on"
+	// BeatReviewWaits asks you once about a person's review work that
+	// waits behind a hold: the PR's attention, your stop, the day's cap.
+	BeatReviewWaits = "review_waits"
+	// BeatRaiseGone clears the look's raise of a PR once magnum's row no
+	// longer holds its attention, the look's verdict at the head is idle
+	// with nothing open, and none of the raised items is open in its read.
+	BeatRaiseGone = "raise_gone"
+)
+    The heartbeat's rules ([factory.heartbeat] off takes their names).
 
 const (
 	JiraOff    = "off"
@@ -6897,6 +6923,9 @@ var ErrSharedPrompt = errors.New("holds the blocks its prompts share and is not 
 var FactorySecondJudges = []string{FactorySecondJudgeWide, FactorySecondJudgeAlways, FactorySecondJudgeNever}
     FactorySecondJudges are the values of [factory.local_review] second_judge,
     in the order the docs give.
+
+var HeartbeatRules = []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits, BeatRaiseGone}
+    HeartbeatRules are the heartbeat's rules, in the order it runs them.
 
 var JiraDoneNames = []string{"Done", "Closed", "Resolved", "Released"}
     JiraDoneNames are the status names a move's target may never have: the ones
@@ -8199,6 +8228,9 @@ type Factory struct {
 
 	// LocalReview is magnum's review loop on the change before the PR.
 	LocalReview FactoryLocalReview `toml:"local_review"`
+	// Heartbeat is the daemon's recheck, each tick, of what holds the fix
+	// loops ([factory.heartbeat]).
+	Heartbeat FactoryHeartbeat `toml:"heartbeat"`
 	// Repos are the repositories the factory writes code in
 	// ([[factory.repo]]), appended from every layer. A repository needs a
 	// [[watch]] that covers it: the first local round runs the review roles
@@ -8257,12 +8289,34 @@ func (f Factory) QAReportsPath(home string) (string, bool)
     for none: the key is empty, or it starts with ~/ and home is not absolute (a
     path validation refuses is never one either).
 
+type FactoryHeartbeat struct {
+	// Enabled runs the heartbeat (on by default).
+	Enabled bool `toml:"enabled"`
+	// Off names the rules it skips (HeartbeatRules).
+	Off []string `toml:"off"`
+}
+    FactoryHeartbeat is [factory.heartbeat]: each tick the factory's daemon
+    rechecks what holds its fix loops by the rules of a registry (the factory's
+    heartbeat.go), with no agent, and lifts a hold whose cause is gone, frees
+    what it can, or asks you once.
+
+func (h FactoryHeartbeat) On(rule string) bool
+    On reports whether the heartbeat runs rule.
+
 type FactoryInstall struct {
-	Lock string `toml:"lock"`
-	Run  string `toml:"run"`
+	Lock  string   `toml:"lock"`
+	Paths []string `toml:"paths"`
+	Run   string   `toml:"run"`
 }
     FactoryInstall is an `installs` entry of a repository: Run runs when the
-    file Lock differs from the copy's last install.
+    file Lock differs from the copy's last install, or, for an entry with Paths
+    instead (pathspecs, a pool's schema_paths' rules), when the files they match
+    at the copy's HEAD differ from its last run's: a build the code reads,
+    such as webpack's manifest of its entry points.
+
+func (in FactoryInstall) Name() string
+    Name is how the entry is known in its record and its step: its Lock,
+    or "paths " and its Paths joined by commas.
 
 type FactoryJiraMove struct {
 	To   string   `toml:"to"`
@@ -8477,7 +8531,7 @@ type FactoryRepo struct {
 	PostCheckout []string `toml:"post_checkout"`
 	ResetDB      []string `toml:"reset_db"`
 	// Installs run Run when Lock differs from the one the copy last
-	// installed.
+	// installed, or when the files Paths match differ from its last run's.
 	Installs []FactoryInstall `toml:"installs"`
 	// Server is the command that starts a copy's local server.
 	Server string `toml:"server"`
@@ -8700,6 +8754,12 @@ type GitHub struct {
 	// that identity's budget to recover, while running rounds finish and the
 	// poll keeps its own floor of 50. 0 = off; at most 5000.
 	BudgetFloor int `toml:"budget_floor"`
+	// Bots are the logins of accounts that act as bots though GitHub keeps
+	// them as users, with no "[bot]" (a company's deploy or status
+	// account): github.IsBot counts them as bots everywhere, in any case
+	// and with or without "[bot]" (github.SetBots, which the CLI sets as it
+	// loads the config). None by default.
+	Bots []string `toml:"bots"`
 }
     GitHub tunes how magnum reaches the GitHub REST API itself (App JWT and
     installation-token calls; everything else already runs through gh), and how
@@ -9646,6 +9706,13 @@ type Pool struct {
 	// (unset) is the MySQL when Databases is set, [] none. Its repository's
 	// [[factory.repo]]'s services join them either way.
 	Services []string `toml:"services"`
+	// PostCheckoutPaths are pathspecs (SchemaPaths' rules) whose files at
+	// the checkout's HEAD join the lockfiles PostCheckout reruns on: a
+	// checkout whose matching files differ from the last run's reruns
+	// PostCheckout, so a build the code reads (webpack's manifest of its
+	// entry points) follows a base or a PR that adds an entry. None
+	// matching adds nothing, as a missing lockfile does.
+	PostCheckoutPaths []string `toml:"post_checkout_paths"`
 	// ResetDBOnSchemaChange runs ResetDB before the reviewers of a round
 	// whose checkout's files under SchemaPaths differ from those the slot's
 	// databases were last loaded from (slots.CheckSchema), as the first
@@ -10373,6 +10440,13 @@ type Usage struct {
 	// CodexHard: at or above this share every kind backed by Codex pauses
 	// until the budget drops below it again. 0 = off.
 	CodexHard float64 `toml:"codex_hard"`
+	// CodexHardFallback: while CodexHard pauses Codex, a review round, and
+	// the factory's local review, runs without Codex instead of waiting: the
+	// watch's judge_fallback judges in a Codex judge's place, and the Codex
+	// reviewers (agent and shell roles) sit out. A Codex judge without a
+	// fallback still waits, and such a round never approves. Default false:
+	// rounds wait for the cap until the operator turns it on.
+	CodexHardFallback bool `toml:"codex_hard_fallback"`
 	// CodexHome is the CODEX_HOME whose sessions are read; "" = $CODEX_HOME,
 	// else ~/.codex.
 	CodexHome string `toml:"codex_home"`
@@ -11560,6 +11634,12 @@ const ControlsVersion = 1
     the drain for a reboot and its acknowledgement, and the factory's
     pause.json.
 
+const CriticStepBack = 7 * 24 * time.Hour
+    CriticStepBack is how long the critic stays stepped back from a repository
+    after the decline that made it: the repository's proposals wait for the
+    operator that long, then the critic takes the waiting one again, and its
+    next decline steps it back for as long again.
+
 const DrainQuietToastAfter = time.Hour
     DrainQuietToastAfter is how long a daemon stays quiet under a drain for
     a reboot before it says once that the drain still holds: the Mac did not
@@ -11600,6 +11680,11 @@ const EventReportCap = "round.report_cap"
     EventReportCap is the warning of a round whose report folder passed
     scratch.ReportCap at its end: it names the agents' folders the round's end
     removes, with their sizes.
+
+const EventRoundWithoutCodex = "round.without_codex"
+    EventRoundWithoutCodex is the info event on a PR whose round started without
+    Codex at the hard cap: what ran in the Codex roles' place and what sat out
+    (cappedRoles), with {"judge", "fallback", "skipped"}.
 
 const EventSharedFailure = "agents.shared_failure"
     EventSharedFailure is recorded (warn) when two or more PRs' agent launches
@@ -11985,8 +12070,12 @@ func CriticDeclines(ctx context.Context, st *store.Store, repoID int64) int
     sent back in a row, newest first: an apply by anyone or a decision of
     the operator ends the run; magnum's own decisions (an expiry, an invalid
     proposal, a stale follow-up) and waiting proposals neither count nor end it.
-    At notes critic_declines the critic steps back: the repository's next
-    proposal waits for the operator.
+    At notes critic_declines the critic steps back (CriticSteppedBack).
+
+func CriticSteppedBack(ctx context.Context, st *store.Store, repoID int64, limit int, now time.Time) bool
+    CriticSteppedBack reports whether the critic is stepped back from repoID
+    at now: limit declines in a row (CriticDeclines), the newest of them within
+    CriticStepBack.
 
 func DaemonPID(layout paths.Layout) (int, error)
     DaemonPID returns the pid of the running daemon from the pidfile, or 0 when
@@ -12266,6 +12355,11 @@ func KnowsControls(v string, pid, want int) bool
     KnowsControls reports whether the KVDaemonControls value v says that the
     daemon pid knows the controls of version want.
 
+func LearnProposalExpires(p store.LearnProposal) time.Time
+    LearnProposalExpires is when a held or passed skill proposal expires unless
+    decided (expireLearnProposals): ProposalTTL from when it began to wait so
+    (WaitingSince; its making when later or unknown).
+
 func LiveAgents(live []store.Session) (n, working int)
     LiveAgents counts the registry's live sessions (starting or live,
     as Store.LiveSessions lists them) and those of them herdr last saw working;
@@ -12288,6 +12382,11 @@ func LooksLikeMagnum(comm, args string, sub ...string) bool
     LooksLikeMagnum is LooksLikeDaemon for any subcommand path: the executable
     is magnum and the first arguments that are not flags are sub, as in
     LooksLikeMagnum(comm, args, "factory", "daemon").
+
+func MachineOthers(n int) string
+    MachineOthers is " (N with another error)" for a group whose rounds said
+    others errors than the one it shows (MachineGroup.Others), "" for none:
+    the toast's words and the status line's.
 
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
@@ -12722,6 +12821,11 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
+	// QuitHard quits one session's agent the way ParkHard quits each of a
+	// PR's (ctrl+c, the exit keys, then the pane closed), alone, whatever
+	// its agent shows: the idle park's quit of an agent stuck on a dialog
+	// after a command of magnum's own (park_stuck.go).
+	QuitHard(ctx context.Context, s store.Session) error
 	// QuitOrForce quits one session as Quit does and, when that fails and
 	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
 	// keys, then the pane closed), holding the session's turn throughout
@@ -14371,6 +14475,9 @@ type MachineGroup struct {
 	Error string
 	// Rounds counts the events (one per round) that list the command.
 	Rounds int
+	// Others counts those of Rounds whose error is not Error, digits aside
+	// (sameMachineError): a group shows its newest error alone.
+	Others int
 	// First and Last are the oldest and the newest of those events.
 	First, Last time.Time
 }
@@ -15073,8 +15180,12 @@ type Slots interface {
 	ResetFailed(ctx context.Context, slot store.Slot, cause string) (int, error)
 	EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
 	// RecreateDatabases empties the slot's databases when MySQL refused the
-	// round's reload with 3730 (the readiness plan's Recreate).
+	// round's reload with 3730 (the readiness plan's Recreate);
+	// EmptyDatabases empties them the same way before a load magnum does
+	// not run itself, its event saying why (the staging resolver's agent's
+	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
+	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
 }
     Slots is the part of *slots.Manager the engine drives.
 
@@ -15428,8 +15539,13 @@ func CheckStale(ctx context.Context, st *store.Store, nr notes.Repo, p store.Not
 
 type Stalemate struct {
 	Threads []StalemateThread `json:"threads"`
+	Since   time.Time         `json:"since,omitzero"`
 }
     Stalemate is the threads where magnum stopped arguing (KVPRStalemate).
+    Since is when the flag went up: the round that raised it, which later rounds
+    that flag more threads keep. A flag that a build before it wrote gets,
+    at the daemon's start or at its next round, the time its events prove
+    (stalemateSince).
 
 func ParseStalemate(s string) (Stalemate, bool)
     ParseStalemate reads a KVPRStalemate value; ok is false for "" or a value it
@@ -17571,6 +17687,10 @@ const ReqFinishReview = "finish_review"
     ReqFinishReview is your request to end a task's local review now
     (FinishReviewPayload).
 
+const ReqHeartbeat = "heartbeat"
+    ReqHeartbeat asks the daemon for a sweep of the heartbeat now: what it does,
+    or with DryRun what it would do.
+
 const ReqOverride = "override"
     ReqOverride is the request of your override (OverridePayload).
 
@@ -17913,6 +18033,15 @@ func NextQueued(tasks []registry.Task) string
     the oldest queued task, when it waits for a copy ("" when none waits,
     or the oldest waits on something a copy does not free, such as memory:
     no queued task jumps another).
+
+func OnYouReason(spans []registry.Span) string
+    OnYouReason is the words of the because that last moved a task with spans
+    to you: the newest of its spans on you whose reason a because declares,
+    within the run of them that ends the list. A span of the run with other
+    words (a stay that marks Codex never, a wait a hold set) does not change it;
+    a run with no declared words, or a task that does not wait on you, has none
+    (""). `magnum factory retry --same-reason` retries the tasks of a repository
+    that wait on you for the same words.
 
 func OperatorReadEnv(ctx context.Context, id config.Identity, run execx.Runner) (map[string]string, error)
     OperatorReadEnv is the env of a read as you, gh identity id, for a caller
@@ -18848,9 +18977,13 @@ type FixImport struct {
 
 type FixLook struct {
 	FixCIPR
-	Owner     fixwork.FixOwner
-	HasOwner  bool
-	Stands    *store.ReviewSummary
+	Owner    fixwork.FixOwner
+	HasOwner bool
+	Stands   *store.ReviewSummary
+	// NoResult is the run of magnum's last review posted at the head when
+	// it stored no result and no review stands there (store.PostedNoResult,
+	// fixwork.Facts.NoResult); "" otherwise.
+	NoResult  string
 	Attention string
 	Stalemate []string
 	Former    []string
@@ -18908,13 +19041,16 @@ type FixPR struct {
 
 type FixPayload struct {
 	PRRef
-	DryRun  bool   `json:",omitempty"`
-	Surface string `json:",omitempty"`
+	DryRun      bool   `json:",omitempty"`
+	RecreateDBs bool   `json:",omitempty"`
+	Surface     string `json:",omitempty"`
 }
     FixPayload is a ReqFix: start a fix loop on the PR (PRRef), or answer
     what it would do (DryRun). Its y is bound to no plan: it carries none, and
     nothing checks the PR against one. Surface is where you asked (the screen,
-    the CLI).
+    the CLI). RecreateDBs has the fix's claim recreate its fix copy's databases
+    first (`magnum fix --recreate-dbs`, the screen's D), taken only while failed
+    starts of the reset class wait on you (recreateFix).
 
 type FixPlan struct {
 	Ref   string   `json:"ref"`
@@ -19047,6 +19183,7 @@ type FixerCall struct {
 	Options         []string
 	Detail          *fixwork.CallDetail
 	At              time.Time
+	Item, Report    string
 }
     FixerCall is a decision call the fixer of a PR left you, as the factory
     screen's call card draws it: its thread (the id of the thread's first
@@ -19062,6 +19199,15 @@ type FixerCall struct {
     on a PR magnum fixes; the factory's raise of them, its loop's Attention.At,
     on one the factory fixes; zero when neither says). All of it but the thread
     is data the screen only draws.
+
+    An item the fixer left you that is no decision call (fixerItem: a local
+    review's finding, the PR's description, a review body or a comment, a
+    thread's step, a conflict, an entry magnum cannot read) is a FixerCall too,
+    with Item its key (no thread, no options: no reply answers it, and its card
+    draws its words, or its details, for you to do on GitHub or in the code).
+    Report is the fixer's report whose "## Needs you" holds the call or the item
+    (its cycle's, fixwork.LoopEntry.Report), which e opens on its question;
+    "" for the card's (PRState.FixReport).
 
 type Flags struct {
 	Migrations                         []MigrationFlag
@@ -19145,6 +19291,12 @@ type HandoffPayload struct {
     HandoffPayload is a ReqHandoff: hand the PR to its reviewer, answer the
     brief and who it goes to (DryRun), or assign it bound to what its y/N asked
     about (Asked, which a hand-off needs: it assigns a person).
+
+type HeartbeatPayload struct {
+	DryRun  bool
+	Surface string
+}
+    HeartbeatPayload is a ReqHeartbeat. Surface is where you asked.
 
 type Hold struct {
 	Kind, Reason string
@@ -19637,6 +19789,7 @@ type PRState struct {
 	Fixing, Stalemate, FixOff             bool
 	FixHeld                               string
 	Attention, AttentionMsg               string
+	AttentionSince, StalemateSince        time.Time
 	FixReport                             string
 	FixNeeds                              []string
 	// Calls are the decision calls the fixer left you (FixerCall,
@@ -19654,6 +19807,18 @@ type PRState struct {
 	// review's findings (factoryread's FixLoop): information the row's long
 	// form names after Defaults, with the fixer's report, no call of yours.
 	LocalDefaults []fixwork.LocalDefault
+	// StartFail is the backoff after the failed starts of the factory's fix
+	// loop on a PR it fixes (factoryread's FixLoop.Look.StartFail), whose
+	// run waits on you at the PR's head once it is long enough
+	// (fixwork.StartFail.OnYou: startFailWait); nil for none, with fix off,
+	// and for a PR magnum fixes.
+	StartFail *fixwork.StartFail
+	// StopHold is your stop of the factory's fix loop on a PR it fixes
+	// (factoryread's FixLoop.Look.Stopped), which holds autofix off the
+	// head it was made at: the wait of failed starts says it in place of
+	// a next try (fixwork.StartFail.OnYouWords); nil for none, with fix off,
+	// and for a PR magnum fixes.
+	StopHold *fixwork.StopHold
 	// KeptAttention is the attention the factory's loop of a PR it fixes
 	// kept for you itself (factoryread.FixLoop.KeptAttention), when
 	// magnum's row of the PR holds none (an ineligible PR of a manual
@@ -19739,24 +19904,27 @@ type PRState struct {
 	// Has unexported fields.
 }
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
-    Found says the registry has the PR; DaemonUp that magnum's daemon runs (its
-    pidfile names a live process); Watched that a [[watch]] of the config covers
-    the repository, so a PR not found yet will be; OpenWatch that the watch
-    runs autofix = "open", so a PR without a verdict has one still to come.
-    GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State, AuthorLogin,
-    SkipReason (why magnum does not review the PR, in its own words: the watch
-    rule that skips it, or the Codex flag that holds it), Muted (you muted the
-    PR, or ignored it), Forced (a round you asked for, `magnum review` or a
-    fix loop's re-review, is queued or runs on it: a mute does not stop it,
-    so magnum's wait reads a mute only without it, Muted && !Forced,
-    and so does the screen: mutedOff) and UpdatedAt are magnum's row (prs);
-    Approved that GitHub's review gate says APPROVED. Open is the autofix =
-    "open" verdict (engine.KVPROpen) when HasOpen, and Stale says it no longer
-    tells the PR's state (OpenVerdict.Stale: magnum's last tick long ago or its
-    daemon down, another head, a row changed since). Fix is the fix loop that
-    runs (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing
-    in a thread; Attention is why magnum parked the PR in needs_attention (its
-    kind) and AttentionMsg its summary in magnum's words, never the PR's text.
+    Found says the registry has the PR; DaemonUp that magnum's daemon runs
+    (its pidfile names a live process); Watched that a [[watch]] of the config
+    covers the repository, so a PR not found yet will be; OpenWatch that the
+    watch runs autofix = "open", so a PR without a verdict has one still
+    to come. GHState, MergedAt, ClosedAt, Draft, Head, ReviewedSHA, State,
+    AuthorLogin, SkipReason (why magnum does not review the PR, in its own
+    words: the watch rule that skips it, or the Codex flag that holds it),
+    Muted (you muted the PR, or ignored it), Forced (a round you asked for,
+    `magnum review` or a fix loop's re-review, is queued or runs on it:
+    a mute does not stop it, so magnum's wait reads a mute only without it,
+    Muted && !Forced, and so does the screen: mutedOff) and UpdatedAt are
+    magnum's row (prs); Approved that GitHub's review gate says APPROVED. Open
+    is the autofix = "open" verdict (engine.KVPROpen) when HasOpen, and Stale
+    says it no longer tells the PR's state (OpenVerdict.Stale: magnum's last
+    tick long ago or its daemon down, another head, a row changed since). Fix is
+    the fix loop that runs (engine.KVPRFix) when Fixing; Stalemate says magnum
+    stopped arguing in a thread, since StalemateSince (engine.Stalemate.Since;
+    zero in a flag written before it was kept); Attention is why magnum
+    parked the PR in needs_attention (its kind) and AttentionMsg its summary
+    in magnum's words, never the PR's text, raised at AttentionSince (its
+    raise's event, store.AttentionRaisedAt; zero when no event records it).
     FixReport is the fixer's report a fix job's attention names (readable under
     magnum's reviews directory, where the factory's fixer writes its report too;
     "" for any other attention), or the held-merge.diff of a merge of the parent
@@ -19970,6 +20138,11 @@ type PromptData struct {
 	// `magnum factory` commands with it, so they reach the daemon's build,
 	// never whatever magnum the PATH finds first.
 	Magnum string
+	// Ended is, in the liaison's prompt of a task that ended, its state
+	// (done, stopped, failed): the liaison explains what happened and
+	// records nothing: its prompt offers no answer, decision or retry. Empty
+	// for a task that goes on, and in every other role's prompt.
+	Ended string
 	// Tracker names the tracker of Key when it is not Jira's ("linear.app"):
 	// the prompts call the key the issue of that tracker, never a Jira
 	// issue. Empty for a Jira key, and for a task of a free prompt.
@@ -20602,7 +20775,7 @@ type Runtime interface {
 	Proving(entry int64) bool
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
-	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	Talk(ctx context.Context, t registry.Task, prompt, note string) (pane string, err error)
 	// Ask starts a role for one turn beside the task's liaison and sends it
 	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
 	// parks nothing and says so (agents.ErrHumanActive).
@@ -21215,6 +21388,15 @@ const (
     push (PRWorkBusy).
 
 const (
+	// SpanPhase is a move of the work's phase (UpdatePRWork).
+	SpanPhase = "phase"
+	// SpanLook is a verdict of the look that says something new
+	// (NotePRWorkLook).
+	SpanLook = "look"
+)
+    The kinds of a PR work's span (PRWorkSpan.Kind).
+
+const (
 	QuestionOpen     = "open"
 	QuestionAnswered = "answered"
 	QuestionVoided   = "voided"
@@ -21811,6 +21993,21 @@ func (w PRWork) Leased(now time.Time) bool
     holder and its end is after now. A lease that ran out (a daemon that stopped
     while it worked) holds nothing.
 
+type PRWorkSpan struct {
+	ID, WorkID int64
+	Kind       string
+	State      string
+	Who, Why   string
+	Head       string
+	At, Until  time.Time
+}
+    PRWorkSpan is one span of a PR's fix work (pr_work_spans, migration 0013):
+    of Kind (SpanPhase, SpanLook), the State it began (the phase, or the look's
+    verdict) At, who the work then waits on (Who: "" for no one, factory, fixer,
+    local review, magnum, you or github), why in plain words (Why: the look's;
+    "" for a phase), the Head, and when it ended (Until: the next span of its
+    kind of the same work; zero while it lasts).
+
 type PRWorkUpdate struct {
 	// Has unexported fields.
 }
@@ -22201,6 +22398,11 @@ func (r *Registry) NoteEffect(ctx context.Context, key, result string) error
     for). Noting an effect that is not begun is ErrConflict, and an unknown key
     ErrNotFound; a BeginEffect that runs it again clears the note.
 
+func (r *Registry) NotePRWorkLook(ctx context.Context, id int64, v fixwork.OpenVerdict) error
+    NotePRWorkLook writes the look's verdict v of PR work row id as a span
+    (SpanLook, at v.At) when its verdict or its why differs from the look's last
+    span of the work; the same words again write nothing.
+
 func (r *Registry) OpenCycles(ctx context.Context) ([]Cycle, error)
     OpenCycles returns the review rounds that have not ended, a task's and a PR
     work's alike, in the order they began: the local rounds in flight (a round
@@ -22239,6 +22441,10 @@ func (r *Registry) PRWorkIn(ctx context.Context, phases ...string) ([]PRWork, er
 func (r *Registry) PRWorkOf(ctx context.Context, repo string, number int) (PRWork, error)
     PRWorkOf is the PR work row of PR number of repo (any case); ErrNotFound
     when the factory has none.
+
+func (r *Registry) PRWorkSpans(ctx context.Context, id int64) ([]PRWorkSpan, error)
+    PRWorkSpans returns PR work row id's spans oldest first (none for a row with
+    none, or no row).
 
 func (r *Registry) PastOutcomes(ctx context.Context) ([]PastOutcome, error)
     PastOutcomes are the answerer's settled outcomes, newest first: every answer
@@ -22504,11 +22710,12 @@ func (r *Registry) UnmarkedTaskPRs(ctx context.Context) ([]TaskPR, error)
     flag of their PR marks.
 
 func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to string, set func(*PRWorkUpdate)) error
-    UpdatePRWork changes PR work row id: its phase moves to `to` (with phase_at;
-    "" keeps the phase) only when it is one of from (nil: any), and set's
-    changes apply in the same UPDATE. A row whose phase is not one of from is
-    ErrConflict, a missing one ErrNotFound. Any phase but idle needs a cycle of
-    1 or more (the table's check).
+    UpdatePRWork changes PR work row id: its phase moves to `to` (with phase_at,
+    and a span when it is another phase: pr_work_spans.go; "" keeps the phase)
+    only when it is one of from (nil: any), and set's changes apply in the same
+    UPDATE. A row whose phase is not one of from is ErrConflict, a missing one
+    ErrNotFound. Any phase but idle needs a cycle of 1 or more (the table's
+    check).
 
 func (r *Registry) WorkCycles(ctx context.Context, workID int64) ([]Cycle, error)
     WorkCycles returns a PR work's local rounds in order.
@@ -23956,7 +24163,7 @@ func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error
     and those of its live sessions' folders. Its local review rounds' folders
     are held by the same space while their round runs.
 
-func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error)
+func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt, note string) (string, error)
     Talk starts or finds task t's liaison (LiaisonRole, on a row of its own:
     liaisonRow) and returns its pane. A live liaison whose agent herdr shows
     in its pane is kept as it is. A starting or live row herdr does not show so
@@ -23971,17 +24178,22 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
     once a push or a drop freed the copy, and whose env names the daemon's
     MAGNUM_HOME (liaisonEnv). Its agent resumes the role's newest parked or
     lost conversation (ResumeID). Either way the conversation gets prompt,
-    once, as its first (store.RunInitial), while no prompt of it ever went
-    out (firstPromptDue): a fresh one, or one whose first prompt was refused
-    or rejected before it was sent; a conversation that had one gets nothing,
-    and the talk is you in the liaison's pane (its row's human_active_at,
-    which operatorOn reads: a park leaves it for the human cooldown). When that
-    prompt fails, the liaison is live in its pane all the same: Talk returns the
-    pane with the error (you may step in; agents.ErrHumanActive while you typed
-    into it), and the next Talk sends the prompt. Talks take turns, so two never
-    start two liaisons, and a park of the task that comes meanwhile leaves its
-    liaison alone (parkLiaison; the engine parks it again when the task ended
-    while Talk ran, and an observe pass once it may: parkLeftLiaisons).
+    once, as its first (store.RunInitial), while no prompt of it ever went out
+    (firstPromptDue): a fresh one, or one whose first prompt was refused or
+    rejected before it was sent; a conversation that had one gets only note,
+    when set, and otherwise the talk is you in the liaison's pane (its row's
+    human_active_at, which operatorOn reads: a park leaves it for the human
+    cooldown). When that prompt fails, the liaison is live in its pane
+    all the same: Talk returns the pane with the error (you may step in;
+    agents.ErrHumanActive while you typed into it), and the next Talk sends
+    the prompt. Talks take turns, so two never start two liaisons, and a park
+    of the task that comes meanwhile leaves its liaison alone (parkLiaison;
+    the engine parks it again when the task ended while Talk ran, and an observe
+    pass once it may: parkLeftLiaisons).
+
+    note, when set, goes to a liaison whose first prompt went out before,
+    in a turn of its own: the engine's word that the task ended since, which the
+    conversation it resumes does not know.
 
 func (r *Runtime) TalkCall(ctx context.Context, c CallTalk) (string, error)
     TalkCall starts or finds the call liaison of PR c (CallLiaisonRole, on a row
@@ -25242,14 +25454,16 @@ type FixLoop struct {
     ("" when all of it read): the rest still reads. Look is the look's raise of
     the PR's open ledger (pr_work.ledger_json): its raised keys, the message
     magnum stores for it and the calls it names (fixwork.Ledger.LookCalls),
-    the rest of the ledger left out; zero when the ledger does not read.
-    Holds are magnum's own threads the loop holds for you (the reversals it goes
-    on beside: their calls are among Carried), which `magnum fix --decide` takes
-    only once the loop ended (fixwork.WhileHeld says so while it runs). Defaults
-    are the author's calls whose safer option the PR's fixers took by default:
-    information, no call, whose threads `magnum fix --decide` takes once the
-    loop ended. LocalDefaults are the defaults the fixers took on the local
-    review's findings, information as well, which no thread carries.
+    the backoff after its failed starts (fixwork.Ledger.StartFail) and your
+    stop's hold of autofix (fixwork.Ledger.Stopped), the rest of the ledger
+    left out; zero when the ledger does not read. Holds are magnum's own threads
+    the loop holds for you (the reversals it goes on beside: their calls are
+    among Carried), which `magnum fix --decide` takes only once the loop ended
+    (fixwork.WhileHeld says so while it runs). Defaults are the author's calls
+    whose safer option the PR's fixers took by default: information, no call,
+    whose threads `magnum fix --decide` takes once the loop ended. LocalDefaults
+    are the defaults the fixers took on the local review's findings, information
+    as well, which no thread carries.
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -25659,6 +25873,14 @@ define (KVPRFix, fixJob, settlePushes) is the engine's.
 CONSTANTS
 
 const (
+	StartFailsOnYou      = 3
+	StartFailsAlertEvery = time.Hour
+)
+    StartFailsOnYou is how many failed starts in a row of one class on one head
+    wait on you (StartFail.OnYou), and StartFailsAlertEvery how often at most
+    such a wait alerts again while it lasts (StartFail.AlertDue).
+
+const (
 	StartBackoffFirst = 5 * time.Minute
 	StartBackoffMax   = time.Hour
 )
@@ -25750,6 +25972,14 @@ const (
 	ItemConflict = "conflict"
 )
     Kinds of an open item (Item.Kind).
+
+const (
+	BehindAttention = "the PR's attention"
+	BehindStop      = "your stop of its fix loop"
+	BehindCap       = "the day's cap of fix loops"
+)
+    The holds that keep a person's review work from a loop's start, in the words
+    of the factory heartbeat's ask (OpenVerdict.BehindHold).
 
 const (
 	LookCallRunEnd   = "run_end"
@@ -25862,6 +26092,10 @@ const ConflictPlace = "conflict"
     ConflictPlace is the place of a "## Needs you" entry for a conflict of the
     base merge (needsYouEntryRe), which has no comment id.
 
+const DescriptionPlace = "description"
+    DescriptionPlace is the place of a "## Needs you" entry for the PR's
+    description (its `Description: ✗` finding), whose id is the review's.
+
 const ExternalFile = "external-threads.json"
     ExternalFile is the file of the other reviewers' open items beside a
     fixer's report (the engine's fix_external.go writes it), whose threads
@@ -25923,6 +26157,10 @@ const ReqFixAttention = "fix_attention"
     ReqFixAttention raises or lifts a PR's attention for the factory
     (AttentionPayload): silently, with no toast, since the factory alerts you
     itself.
+
+const StartFailsLead = "its fix loop failed to start "
+    StartFailsLead starts the words of failed starts that wait on you
+    (StartFail.OnYouWords), by which the factory reads its alert of them.
 
 const StartingWord = "starting"
     StartingWord is the one word every reader says of a factory's fix loop that
@@ -26258,8 +26496,8 @@ func DropAttached(body string, tokens []string) string
 
 func EndsAuthorsCall(fix string) bool
     EndsAuthorsCall reports whether fix, a finding's Fix, ends with the author's
-    call, its apostrophe typed or typographic: the factory's local review reads
-    a judge's Fix so (review_question.go's fixRecommendation).
+    call, its apostrophe typed or typographic, in any case: the factory's local
+    review reads a judge's Fix so (review_question.go's fixRecommendation).
 
 func EnforcedMissing(pr store.PR, g store.GitHubRequiredChecks) []string
     EnforcedMissing are the checks g, GitHub's list of what its rulesets or
@@ -26401,7 +26639,7 @@ func HandedMergeOf(commits []gitx.CommitIdentity, head, email string) (string, b
 
 func HasAuthorsCall(text string) bool
     HasAuthorsCall reports whether text holds the author's call ("This is the
-    author's call."), its apostrophe typed or typographic.
+    author's call."), its apostrophe typed or typographic, in any case.
 
 func HeadRead(pr store.PR) bool
     HeadRead reports whether pr's stored checks are its head's, every one
@@ -26480,6 +26718,11 @@ func KeepDecisions(old, msg string, open func(thread string) bool) string
     fixer's last word on them (the decisions it did not build went back under
     them), and stays as it is.
 
+func LeftWords(left []FixCarry) string
+    LeftWords name what a fix loop held for you left, which waits beside a loop
+    on a person's review work: "1 finding a loop left waits for you (local
+    finding F1 P2 app/a.rb:19)".
+
 func LocalDefaultsWords(defaults []LocalDefault) string
     LocalDefaultsWords names defaults, the defaults fixers took on local
     findings, as information, with the reports that say the other options:
@@ -26502,7 +26745,10 @@ func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, r
 
 func LoopNeedsText(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string, named bool) string
     LoopNeedsText is NeedsYouText over a loop's calls (LoopCalls): the carried
-    ones and the last cycle's, each once, with the last report as the details.
+    ones and the last cycle's, each once, with the report of the newest cycle
+    that left one of them as the details (an earlier cycle's when the last one
+    left none, as the factory screen's e opens it), so the attention never names
+    a report that holds none of what it asks.
 
 func MagnumDue(f Facts) (why string, late bool, until time.Time)
     MagnumDue is rule 5: magnum has not reviewed the head (its reviewed head
@@ -27709,9 +27955,13 @@ type Facts struct {
 	// HeldWhy is what a queued fix of the factory's waits for (Held
 	// HeldQueued): "when one of 2 fix loops is free (…)"; "" when nothing
 	// holds it.
-	HeldWhy    string
-	Stalemate  []string
-	Sum        *store.ReviewSummary
+	HeldWhy   string
+	Stalemate []string
+	Sum       *store.ReviewSummary
+	// NoResult is the run of the head's last review of magnum's when it
+	// was posted but stored no result (store.PostedNoResult), so no review
+	// stands at the head (Sum nil); "" otherwise.
+	NoResult   string
 	Pending    int
 	Raised     bool // the look's own raise holds it (Ledger.RaisedHere), not a loop's or a round's Needs you
 	Whole      bool
@@ -27757,6 +28007,12 @@ type Facts struct {
 	// wait beside a loop on other work (rule 2), which the engine carries
 	// them through to its end.
 	Calls []attention.FixCall
+	// Left is what the fix loop held for you left (its calls and entries,
+	// as its record carries them), when the attention is that loop's end
+	// (the factory's look sets it; magnum's own look never does): beside a
+	// person's review work no loop was handed it waits aside of a loop on
+	// that work, which carries it to its end (rule 2, decideLeft, left.go).
+	Left []FixCarry
 	// Optional are the operator's optional calls the whole read shows open
 	// (openOptional, fix_optional.go): no work, and named at the merge;
 	// OptionalP3 counts them against Sum's P3s (OptionalSplit).
@@ -28265,7 +28521,8 @@ func SortOpen(items []Item, l Ledger) (work, needs []Item)
     the fixer's file leaves resolved threads out) and every thread a fixer
     answered twice whose reviewer answered again (never work again). A handed
     bot's review body or comment is seen: a receipt, a summary or a note,
-    it drops out.
+    it drops out; so does a handed review body or comment whose loop's fixer
+    judged it to ask for nothing (Ledger.Nothing).
 
 type ItemsInput struct {
 	Read      LookRead
@@ -28283,6 +28540,28 @@ type ItemsInput struct {
     its base (zero: none), the quiet rules, the threads of the operator's open
     optional calls (Optional, MagnumItemsOf) and whether the review's body has a
     `Description: ✗` line (Described, ReviewDescribes).
+
+type JudgedRemark struct {
+	ID     int64
+	Author string
+	Kind   string
+}
+    JudgedRemark is a fixer's "## Other reviewers" line of a review body or
+    a conversation comment: the id, the author and the place (ItemReview or
+    ItemComment) that the line names.
+
+func RemarksNothing(lines []string) []JudgedRemark
+    RemarksNothing reads lines, a fixer's "## Other reviewers" (its
+    FixReport.Others), for the review bodies and conversation comments it judged
+    to ask for nothing (`no reply: asks for nothing`: a bot's status or summary,
+    a thanks, a body whose asks are all in its review's threads), each with the
+    author and place its line names (JudgedRemark.Names). A thread, and an item
+    it replied to, left waiting or found answered, is none.
+
+func (j JudgedRemark) Names(r ExternalRemark) bool
+    Names reports whether j is the line of r: the same id, the same place and
+    the same author (github.SameLogin, an "@" before it dropped). A line whose
+    author or place is not r's names nothing.
 
 type LaterWork struct{ Description, Base bool }
     LaterWork is what a later cycle's job was handed again of what an earlier
@@ -28355,6 +28634,11 @@ type Ledger struct {
 	// drops them with it (SyncLookCalls); in.Calls takes them
 	// (LookCallTimes), and the factory screen shows each as a call's card.
 	LookCalls []LookCall `json:"look_calls,omitempty"`
+	// NoResult is the factory's look's ask for magnum's forced re-review
+	// of a head whose review of magnum's was posted but stored no result
+	// (Facts.NoResult): the head, the run without a result, and when. Once
+	// per head (DecideOpen's noResultWait). Empty in a ledger of magnum's.
+	NoResult NoResultAsk `json:"no_result,omitzero"`
 	// Stopped is your stop of the PR's fix loop, which holds autofix off the
 	// head it stopped at (autofix_holds.go: StopHold), and StartFail the
 	// backoff after the loops that ended as failed before their first turn
@@ -28362,6 +28646,19 @@ type Ledger struct {
 	// (decideWork); nil for none, and always in a ledger of magnum's.
 	Stopped   *StopHold  `json:"stopped,omitempty"`
 	StartFail *StartFail `json:"start_fail,omitempty"`
+	// Nothing are the keys of other reviewers' review bodies and comments
+	// a loop's final cycle handed that its fixer judged to ask for nothing
+	// (`no reply: asks for nothing` under its "## Other reviewers":
+	// RemarksNothing), with when the look saw that loop end: seen, they hold
+	// nothing (SortOpen), as a handed bot's receipt does. A remark's key
+	// names its last edit (RemarkKey), so an edit after the judgment is an
+	// item of its own. The factory's look records them (its
+	// fix_open_loops.go), drops one a later final cycle handed without that
+	// judgment, and prunes them with Handed; empty in a ledger of magnum's.
+	Nothing map[string]time.Time `json:"nothing,omitempty"`
+	// Recreate is your ask that the PR's next fix claim recreate its fix
+	// copy's databases (RecreateAsk); nil for none.
+	Recreate *RecreateAsk `json:"recreate,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -28388,8 +28685,9 @@ func (l Ledger) Clone() Ledger
 func (l *Ledger) DropStaleHolds(head string, reviewed time.Time)
     DropStaleHolds drops from the ledger your stop's hold that holds autofix off
     head no more (another head, or a review of magnum's at reviewed after the
-    stop) and the failed starts' backoff of another head: the look's step keeps
-    only what holds the PR's head now.
+    stop), the failed starts' backoff of another head and your ask to recreate
+    the fix copy's databases made at another head: the look's step keeps only
+    what holds the PR's head now.
 
 func (l Ledger) HandedReview(run string) bool
     HandedReview reports whether a loop worked on magnum's review of run.
@@ -28639,6 +28937,25 @@ type LookRead struct {
 func LookReadOf(in ExternalInput) LookRead
     LookReadOf is the look's read of in (LookRead).
 
+type LoopEntry struct {
+	Entry   string
+	Report  string
+	Details map[string]CallDetail
+}
+    LoopEntry is one entry of "## Needs you" a loop's end leaves the author
+    (LoopEntries): the entry, in the fixer's own words (never put in an event or
+    a log), the report of the cycle whose fixer left it, beside which its files
+    place its thread, and that cycle's details of its author's calls by comment
+    id (nil for none).
+
+func LoopEntries(carried []FixCarry, entries []string, report string, details map[string]CallDetail) []LoopEntry
+    LoopEntries are the entries of a loop's end, as LoopCalls names its calls:
+    those carried from its earlier cycles (carried, oldest first), then the last
+    cycle's (entries, its report at report with its details), each once and at
+    the place of the newest cycle that left it, whose entry wins (entryKey:
+    by comment id, a local review's finding by its whole name, a conflict by its
+    paths, any other entry by its words).
+
 type MagnumThread struct {
 	RootID     int64     `json:"root_id"`
 	URL        string    `json:"url,omitempty"`
@@ -28747,6 +29064,14 @@ func (n NeedsYouEntry) Name() string
     Name is the entry in the older words: "2101 P1 app/models/offer.rb:42",
     "conflict in app/a.rb, db/schema.rb".
 
+type NoResultAsk struct {
+	Head string    `json:"head"`
+	Run  string    `json:"run"`
+	At   time.Time `json:"at"`
+}
+    NoResultAsk is the look's ask for magnum's forced re-review of Head,
+    whose run Run posted a review with no result, at At (Ledger.NoResult).
+
 type OpenCI struct {
 	Failed     string
 	Pending    bool
@@ -28830,6 +29155,13 @@ type OpenVerdict struct {
 	// verdict names (fix_optional.go): P3s whose Fix leaves the choice to
 	// the operator, which hold nothing and wait for them at the merge.
 	Optional []string `json:"optional,omitempty"`
+	// Behind are the links of a person's review work (threads and review
+	// bodies of another reviewer who is no bot) whose start a hold keeps,
+	// which the factory's heartbeat asks you about; BehindHold names the
+	// hold: rule 2's attention (BehindAttention), your stop of a loop
+	// (BehindStop) or the day's cap of loops (BehindCap).
+	Behind     []string `json:"behind,omitempty"`
+	BehindHold string   `json:"behind_hold,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required
@@ -28848,6 +29180,10 @@ type OpenVerdict struct {
 	Rerun         bool `json:"-"`
 	ReadCIBase    bool `json:"-"`
 	RecheckCIRead bool `json:"-"`
+	// ReReview: the head's review of magnum's was posted with no result
+	// (Facts.NoResult), and the look asks magnum's forced re-review of the
+	// head (the factory's lookNoResult). Not stored.
+	ReReview bool `json:"-"`
 }
     OpenVerdict is autofix = "open"'s verdict on a PR at Head (KVPROpen):
     fixing, waits, needs_you, idle, unknown or off, why in plain words (counts,
@@ -29036,6 +29372,25 @@ type QuietRules struct {
 func (q QuietRules) Login(author string) bool
     Login reports whether author (Account form) is a quiet login.
 
+type RecreateAsk struct {
+	At   time.Time `json:"at"`
+	Head string    `json:"head,omitempty"`
+}
+    RecreateAsk is your ask, at At, that the next claim of the PR's fix at
+    Head recreate its fix copy's databases before it readies them (`magnum fix
+    --recreate-dbs`, the screen's D), which the factory takes only while failed
+    starts of the reset class wait on you at the PR's head (Head). A claim at
+    that head alone carries it (For): it recreates only that copy's databases,
+    through its pool's drop guard, then loads the schema; the ask ends when that
+    claim ends, ok or failed, and stays for the next claim after a wait that
+    costs nothing. It ends with the wait it answered too: your stop, fix off,
+    a turn that goes out, your fix at another head, a new head (DropStaleHolds),
+    and the look leaving the PR.
+
+func (a *RecreateAsk) For(head string) bool
+    For reports whether the ask holds for a claim at head: one asked at that
+    head. A nil ask, or one of a build that kept no head, holds for none.
+
 type RequiredCI struct {
 	Failed  []store.CheckResult
 	Running bool
@@ -29135,20 +29490,63 @@ func ReadStaleShot(entry string) (StaleShot, bool)
     space, and the state and the reason are clipped to a sane length.
 
 type StartFail struct {
-	Head  string    `json:"head"`
-	Fails int       `json:"fails"`
-	Cause string    `json:"cause"`
-	At    time.Time `json:"at"`
-	Next  time.Time `json:"next"`
+	Head      string    `json:"head"`
+	Fails     int       `json:"fails"`
+	Cause     string    `json:"cause"`
+	At        time.Time `json:"at"`
+	Next      time.Time `json:"next"`
+	Run       int       `json:"run,omitempty"`
+	Since     time.Time `json:"since,omitzero"`
+	Line      string    `json:"line,omitempty"`
+	Alerted   int       `json:"alerted,omitempty"`
+	AlertedAt time.Time `json:"alerted_at,omitzero"`
 }
     StartFail is the backoff after the fix loops on a PR that ended as failed
     before their first turn went out: the head they failed at, how many in a
-    row, the last one's cause in fixed words, when it failed and when autofix
-    may start one again (StartBackoff after it). A turn that goes out, a new
-    head and your own fix end it.
+    row, the last one's cause in fixed words (its class), when it failed and
+    when autofix may start one again (StartBackoff after it). Run is how many
+    of those failures in a row, the last ones, are of the last one's cause (a
+    failure of another class starts it again at 1), Since when the first of
+    them failed, and Line the first line of the last one's error as the factory
+    keeps it (scrubbed, no path); a run of StartFailsOnYou waits on you (OnYou).
+    Alerted is the run's count at the factory's last alert that it waits on you
+    (0: none yet), AlertedAt when (AlertDue). A turn that goes out, a new head
+    and your own fix end it.
+
+func (f *StartFail) After(head, cause, line string, now time.Time) StartFail
+    After is the backoff after a start of a loop at head that failed at now for
+    cause (its class) with line (its error's first line, as the factory keeps
+    it), f being the backoff before it (nil for none): one failure more in a
+    row on the same head (from 1 on another), and one more of the run of cause,
+    which a failure of another class starts again at 1, with what the run
+    alerted carried. A record of a build that kept no run, whose failures in a
+    row may be of several classes, counts its last one alone as the run's first
+    when its cause is the same, since its time.
+
+func (f *StartFail) AlertDue(now time.Time) bool
+    AlertDue reports whether the failure that made f, its run's last, alerts
+    you that the run waits on you at now: the run's first failure that does
+    (StartFailsOnYou), then the first StartFailsAlertEvery or more after the
+    run's last such alert.
 
 func (f *StartFail) Holds(head string, now time.Time) bool
     Holds reports whether the backoff holds autofix off head at now.
+
+func (f *StartFail) OnYou(head string) bool
+    OnYou reports whether the failed starts wait on you at head, the PR's
+    head now: StartFailsOnYou of them or more in a row of one class there.
+    Autofix still starts the loop again after each backoff meanwhile: the wait
+    never stops it. A nil backoff waits on nobody.
+
+func (f *StartFail) OnYouWords(now time.Time, stop *StopHold) string
+    OnYouWords are the failed starts that wait on you, at now, in words: how
+    many in a row at which head since when, their class, the last one's error
+    line, and when autofix tries again ("its fix loop failed to start 3 times in
+    a row at a1b2c3d since 14:05 (its checkout could not be claimed): …; autofix
+    tries again at 14:45"). While your stop holds autofix off the run's head
+    (stop, the ledger's; the look drops it once magnum reviews the PR again),
+    autofix tries it on no clock, so they say your stop and its ends in place of
+    the next try.
 
 func (f *StartFail) Words(now time.Time) string
     Words are the backoff in the verdict's words, with its end.
@@ -29406,6 +29804,11 @@ var (
 )
     Errors matched by *APIError through errors.Is.
 
+var ErrAnswerTooLarge = fmt.Errorf("github: the answer passed the %d MiB a call keeps", execx.MaxOutput>>20)
+    ErrAnswerTooLarge is a GraphQL answer longer than the execx.MaxOutput a call
+    keeps of gh's stdout: it came back cut, and reading the rest needs a smaller
+    question (fewer nodes on a page).
+
 var ErrFileTooLarge = errors.New("github: file too large")
     ErrFileTooLarge matches FileAt's error for a file above FileAtLimit; callers
     skip such a file.
@@ -29438,8 +29841,9 @@ func IsAccount(author, typename, login string, bot bool) bool
     "zhuravel" is never the App "zhuravel[bot]".
 
 func IsBot(typename, login string) bool
-    IsBot reports whether an author is a bot: GraphQL __typename "Bot" or a REST
-    login ending in "[bot]".
+    IsBot reports whether an author is a bot: GraphQL __typename "Bot",
+    a REST login ending in "[bot]", or a login github bots lists (SetBots:
+    a service account GitHub keeps as a User, with no "[bot]").
 
 func NetworkCause(msg string) string
     NetworkCause names the failure of the network itself that msg reports (""
@@ -29475,6 +29879,14 @@ func SameLogin(a, b string) bool
     the same name whether or not either is a bot, so an App and a user of the
     same name match. Use it only next to a check of the kind (IsAccount);
     SameAccount otherwise.
+
+func SetBots(logins []string)
+    SetBots sets the logins IsBot counts as bots beside GitHub's own marks
+    (github bots): accounts that act as bots but that GitHub keeps as users,
+    such as a company's deploy or status account. Each is matched in any case,
+    with or without "[bot]" (NormalizeLogin); a blank entry names no one.
+    It replaces the list set before; none clears it. The CLI sets it as it loads
+    the config, so both daemons and every screen read the same list.
 
 func ValidLogin(s string) bool
     ValidLogin reports whether s is a GitHub user's login as GitHub allows it:
@@ -30079,8 +30491,10 @@ func (c *Client) ReviewREST(ctx context.Context, owner, repo string, number int,
 
 func (c *Client) ReviewThreads(ctx context.Context, owner, repo string, number int) ([]Thread, error)
     ReviewThreads lists the inline review threads of a pull request with
-    their comments, oldest thread first (at most threadsMaxPages pages of
-    threadsPageSize threads, threadCommentsMax comments each, and the newest
+    their comments, oldest thread first (at most MaxReviewThreads, in pages of
+    threadsPageSize threads; a page whose answer was cut, ErrAnswerTooLarge,
+    is asked again at half the size, down to one thread, and the pages after
+    it keep the smaller size; threadCommentsMax comments each, and the newest
     threadTailMax of a longer thread as its Tail, read in one more query per
     threadTailBatch such threads). The diff hunk and the original commit are
     read once per thread, for its first comment only (see ThreadComment),
@@ -34984,14 +35398,15 @@ func (g Guard) Check(name string) error
 ```text
 package needyou // import "github.com/zhuravel/magnum/internal/needyou"
 
-Package needyou is the one list of what waits on you, from both daemons: the
-factory daemon's (its needs.json, which its toast's "N need you" counts) and the
-review daemon's (the PRs its registry says wait on you: an attention, magnum's
-approval that needs yours, your own PR's verdict or its staging deploy before
-the merge, a thread magnum stopped arguing in). Merge joins the two, a PR once,
-the oldest wait first; the waits line at the top of the PR board and of the
-factory screen, the factory screen's count, `magnum needs` and `magnum factory
-status --json`'s needs_you all read the same List, so their counts agree.
+Package needyou is the one list of what waits on you, from both daemons:
+the factory daemon's (its needs.json, which its toast's "N need you" counts,
+and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the
+PRs its registry says wait on you: an attention, magnum's approval that needs
+yours, your own PR's verdict or its staging deploy before the merge, a thread
+magnum stopped arguing in). Merge joins the two, one item per PR, the oldest
+wait first; the waits line at the top of the PR board and of the factory screen,
+the factory screen's count, `magnum needs` and `magnum factory status --json`'s
+needs_you all read the same List, so their counts agree.
 
 It imports the standard library only, so the screens, both daemons and the CLI
 can all import it.
@@ -35026,12 +35441,14 @@ func Sort(items []Item)
     Sort orders items oldest wait first, one of no known start last, ties by
     key, as the factory's needs.json is.
 
-func Topic(title string) string
+func Topic(title string, keys ...string) string
     Topic is what a PR's title or a ticket's summary is about, short enough to
-    sit beside a key on one line: the title on one line, its leading tags and
-    tracker keys removed ("[PR-28013] Add Tailwind tokens" is "Add Tailwind
-    tokens"), cut on a word boundary to TopicRunes runes with an ellipsis;
-    "" for a title that says nothing more.
+    sit beside a key on one line: the title on one line, the tracker keys it
+    starts with removed (leadKeyRe: "[PR-28013] Add Tailwind tokens" is "Add
+    Tailwind tokens"), and so are keys, the item's own (a task's Jira key,
+    the issue key a tracker finds in the title), in any case, bracketed, before
+    a colon, a dash or a space; cut on a word boundary to TopicRunes runes with
+    an ellipsis; "" for a title that says nothing more.
 
 
 TYPES
@@ -35049,6 +35466,7 @@ type Item struct {
 	Since  time.Time `json:"since,omitzero"`
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
+	Waits  []string  `json:"waits,omitempty"`
 }
     Item is one thing that waits on you: its stable key (a task's id, "13";
     a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of
@@ -35060,24 +35478,34 @@ type Item struct {
     the report of the fixer whose loop holds a PR for you (Report, none for
     any other), its repository, its task's id and PR number when it has them,
     since when it waits (zero when unknown), the daemon it comes from (Daemon:
-    set by Merge; the factory's needs.json leaves it out), and what it is about
+    set by Merge; the factory's needs.json leaves it out), what it is about
     (Topic: its PR's title or its task's ticket summary as Topic shortens it,
-    "" when neither is known), which every surface shows beside its key, since a
-    key alone does not say which of many tasks it is.
+    "" when neither is known), which every surface shows beside its key,
+    since a key alone does not say which of many tasks it is, and, for an item
+    Merge made of several waits of one PR, each of them with its lane (Waits:
+    "your call (fix)"), which its Wait joins.
 
 func Merge(factory, review []Item) []Item
     Merge is the factory's items and the review daemon's as one list,
-    each marked with its daemon: every factory item as its daemon listed it
-    (its list is already one item per wait), and each review item of a PR no
-    factory item is of (the factory's words of the PR carry the fixer's report),
-    the factory's item then waiting since the older of the two; the oldest wait
-    first, one of no known start last, ties by key.
+    one item per PR (the repository's case aside; an item of no PR is its own),
+    each marked with its daemon. The factory's side (its daemon's list and the
+    factory screen's task rows) keeps one item per key, its first, and joins the
+    items of one PR under different keys (a task's wait, its fix lane's call,
+    its staging QA of an env) into one: the task's when one is among them (its
+    key, name and topic), each wait in Waits with its lane, the words of each,
+    the fixer's report. The review side (its registry's waits, the factory
+    screen's rows of your own PRs) adds a PR the factory side does not name,
+    its first item; a PR both name keeps the factory's words. A PR named more
+    than once waits since the oldest of its starts. The oldest wait comes first,
+    one of no known start last, ties by key.
 
 func (it Item) Lane() string
-    Lane names where the item's wait comes from, for a line that names it
-    beside its own words: "fix" for a PR the factory's fix lane holds for you,
-    "review" for one the review daemon's registry says waits on you; "" for a
-    task or a blocker, whose line names it already.
+    Lane names where the item's wait comes from, for a line that names it beside
+    its own words: "qa" for the factory's staging QA of your own PR (its key
+    names the env: "example/shop#7 QA on void"), "fix" for a PR the factory's
+    fix lane holds for you, "review" for one the review daemon's registry says
+    waits on you; "" for a task or a blocker, whose line names it already,
+    and for an item of several waits (Waits), each of which names its own.
 
 func (it Item) PRKey() string
     PRKey is the PR the item is of, as "owner/name#N" with the repository in
@@ -35091,15 +35519,18 @@ func (it Item) Parts() (name, wait string)
     the line does not end in its wait (the key when it has no line).
 
 type List struct {
-	At      time.Time `json:"at"`
-	Factory bool      `json:"factory"`
-	Review  bool      `json:"review"`
-	Items   []Item    `json:"items"`
+	At         time.Time `json:"at"`
+	Factory    bool      `json:"factory"`
+	Review     bool      `json:"review"`
+	HomeUnread bool      `json:"home_unread"`
+	Items      []Item    `json:"items"`
 }
     List is what waits on you at At, oldest first (Merge). Factory says the
     running factory daemon's list was read: false while no factory daemon runs
     (its waits are then not in Items); Review says the review daemon's registry
-    was read.
+    was read. HomeUnread says the rows the factory screen's home puts in NEEDS
+    YOU were not read in full (its registry or your own PRs could not be read),
+    so Items may miss some of them.
 
 func (l List) Len() int
     Len is how many things wait on you: the count every surface shows.
@@ -35247,6 +35678,12 @@ func HarnessDelta(before, after []File) (added, removed, changed []string)
 
 func IsArchive(p string) bool
     IsArchive reports whether the harness path p is the archive.
+
+func LeakingLines(text []byte) []int
+    LeakingLines are the numbers, from 1, of text's lines that the leak rules
+    refuse (lineLeaks): such a line leaves the notes without the archive,
+    and the curator's first prompt names them, since a word that only reads as a
+    token to the rules is no secret to an agent. nil = none.
 
 func Leftovers(r Repo, cutoff time.Time) ([]string, error)
     Leftovers lists the directories next to r's harness that a write left behind
@@ -36212,6 +36649,10 @@ func (l Layout) FactoryCheckouts() string
 func (l Layout) FactoryDB() string
     FactoryDB is the factory's own registry (factory.db in the factory directory
     of the data directory), separate from the review registry.
+
+func (l Layout) FactoryDrafts() string
+    FactoryDrafts is answer-drafts.json, the factory screen's answers not sent
+    yet by task, which the next screen opens with, beside FactoryDB.
 
 func (l Layout) FactoryDrain() string
     FactoryDrain is drain.json, the drain `magnum factory install --drain`
@@ -38133,9 +38574,11 @@ type Deps struct {
 	GitHub GitHub
 	Git    Git
 	Dir    string
+	Sleep  func(ctx context.Context, d time.Duration) error
 }
     Deps are Run's GitHub, as the judge's identity, and git in Dir, the checkout
-    ("." = the current directory).
+    ("." = the current directory). Sleep waits between GitHub's looks (nil:
+    the clock, cut short by ctx).
 
 type FixReplyGitHub interface {
 	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)
@@ -40996,6 +41439,16 @@ func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo
     a removed row with nothing on disk there, whose path moves to FreedPath,
     and refused otherwise, naming that slot and its state.
 
+func (m *Manager) EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
+    EmptyDatabases empties the slot's databases before a load that starts
+    them from nothing and that magnum does not run itself (the staging
+    resolver's agent runs the pool's reset_db), so that no table another load
+    left there refers to one the load drops, which MySQL refuses with 3730:
+    as RecreateDatabases does (the slot's own list, through the pool's drop
+    guard, the step recreate_dbs with its events; a dry run, a pool without
+    databases or a guard, or a MySQL that cannot drops nothing and says why),
+    its slot.databases_recreate event saying why in the caller's words.
+
 func (m *Manager) EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
     EnsureSchema gives a pool slot handed to a person (magnum open)
     the databases of its checkout, as a round's readiness step does:
@@ -41160,8 +41613,15 @@ func (m *Manager) RecreateDatabases(ctx context.Context, slot store.Slot, pool c
     is dropped and created again through the pool's drop guard (DropGuard),
     as the step recreate_dbs of subject slot:<name>:recreate_dbs with its begin,
     ok or fail event; the caller then runs the reset once more. A dry run,
-    a pool without databases or a guard, or a MySQL that cannot recreate
-    (DBRecreator) drops nothing and says why.
+    a pool without databases or a guard, a listed database the guard refuses,
+    or a MySQL that cannot recreate (DBRecreator) drops nothing and says why
+    (RecreateRefusal).
+
+func (m *Manager) RecreateDatabasesFor(ctx context.Context, slot store.Slot, pool config.Pool, why, then string) error
+    RecreateDatabasesFor is RecreateDatabases for another reason than 3730,
+    why, and then what the caller does after, as its event says them ("<why>:
+    recreating <names>, <then>"): the factory's fix claim whose copy's databases
+    you asked it to recreate.
 
 func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error
     Release hands a claimed or held pool slot back to the pool. Steps (subject
@@ -41362,6 +41822,15 @@ func PlanPerPR(rc *config.Repo, repo, slug, path, clone, base string) (PerPRPlan
     (PRSlug of the number for a PR's own worktree; the env is WorktreeEnv's,
     and wt.toml's {{ branch }} is slug) for a PR based on base. A wt.toml that
     cannot be read, parsed or templated is ErrHook.
+
+type RecreateRefusal struct{ Slot, Why string }
+    RecreateRefusal is a recreation of slot Slot's databases refused before
+    anything was dropped, for a reason another try meets the same way (Why):
+    a dry run, a slot with no list of databases, a pool without a drop guard
+    or with a listed database its guard refuses, a MySQL that cannot recreate.
+    MySQL's own failure during a recreation is none.
+
+func (r RecreateRefusal) Error() string
 
 type SaveFailure struct {
 	Slot  string    `json:"slot"`
@@ -42418,14 +42887,21 @@ type ResolveRequest struct {
     TargetTip, as [TargetTip, Head]: Ref is owner/repo#N, Effect the effect's
     id, Try 1 or 2.
 
-type ResolveResult struct{ State, MergeSHA, Why, Dir string }
+type ResolveResult struct {
+	State, MergeSHA, Why, Dir string
+	Again                     bool
+}
     ResolveResult is a job's state. Done: MergeSHA is the merge, a commit in the
     local repository at Dir (an absolute path, its git dir or its work tree),
     which Deploy only reads: it writes the merge's blobs at the conflicted paths
     and its commit into the mirror once merge-tree's tree with those blobs is
     the commit's, never fetching from Dir. The resolver keeps the commit there
     until the effect is past verify or cancelled. Why also carries what the
-    resolver checked.
+    resolver checked. Failed with Again: the job asks for the effect's next try,
+    which the deploy starts on the same tip and head while it has one left
+    (maxResolves), instead of ending: its agent gave up on what the next try
+    does not meet (MySQL's 3730 in its schema load, which the next try's emptied
+    databases cannot meet).
 
 type Resolver interface {
 	// Start starts a job and returns at once.
@@ -42799,6 +43275,15 @@ const (
 	AutoEndedClosed   = "closed"   // the PR was merged or closed: the approval is history, nothing to follow
 )
     Who withdrew an automatic approval (auto_approvals.ended_by).
+
+const (
+	EventPRNeedsAttention = "pr.needs_attention"
+	EventFactoryAttention = "fix.factory_attention"
+)
+    The events that raise a PR's needs_attention, at level "warn": magnum's
+    own (the round's or the fix loop's end, engine needsAttentionKeyed) and
+    the factory's raise or replacement of its own (engine fix_factory.go).
+    The factory's lift is the same kind at level "info".
 
 const (
 	DeclineFixed     = "fixed"     // changed the code as the finding asked
@@ -43701,7 +44186,7 @@ type BoardRow struct {
 	GHState            string         `json:"gh_state"`
 	UpdatedAt          time.Time      `json:"updated_at"`  // GitHub's updatedAt (prs.gh_updated_at)
 	ActivityAt         time.Time      `json:"activity_at"` // the last activity (PR.Activity): prs.activity_at, else UpdatedAt
-	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at): when a needs_attention began
+	ChangedAt          time.Time      `json:"changed_at"`  // magnum's last write of the row (prs.updated_at), which any write moves
 	HeadSHA            string         `json:"head_sha"`
 	ReviewedSHA        string         `json:"reviewed_sha"`
 	LastReviewEvent    string         `json:"last_review_event"`
@@ -43716,6 +44201,11 @@ type BoardRow struct {
 	NextEligibleAt     time.Time      `json:"next_eligible_at"`
 	LastError          string         `json:"last_error"`
 	RoundsToday        int            `json:"rounds_today"` // 0 when the stored count is from an earlier day
+	// AttentionSince is when the PR's needs_attention went up: its newest
+	// event that raised one (attentionRaisedSQL), which Prune keeps while the
+	// PR stays there; zero in another state, or when no event records it (a
+	// prune of a build before that took it).
+	AttentionSince time.Time `json:"attention_since"`
 	// CIState is the head's check rollup as last seen (prs.ci_state; "" =
 	// none or not seen yet) and CI the last Details' checks (nil until
 	// fetched). CI.SHA differs from HeadSHA until the Details of a new head
@@ -45353,6 +45843,11 @@ func (s *Store) AssignSlot(ctx context.Context, prID, slotID int64, dbNames ...s
 func (s *Store) AssignmentsByPR(ctx context.Context, prID int64) ([]Assignment, error)
     AssignmentsByPR returns the PR's assignment history, oldest first.
 
+func (s *Store) AttentionRaisedAt(ctx context.Context, prID int64) (time.Time, error)
+    AttentionRaisedAt is when the attention of the PR prID went up,
+    as BoardRow.AttentionSince: zero when the PR is in another state or no event
+    records the raise.
+
 func (s *Store) AutoApprovalByID(ctx context.Context, id int64) (AutoApproval, error)
     AutoApprovalByID reads one approval.
 
@@ -45902,6 +46397,13 @@ func (s *Store) PostedFindingPaths(ctx context.Context, prIDs []int64) (map[int6
     magnum posted on each path over all its rounds (findings without a path and
     rejected candidates excluded).
 
+func (s *Store) PostedNoResult(ctx context.Context, prID int64, head string) (string, error)
+    PostedNoResult is the id of PR prID's last run that posted a review at head
+    when that run stored no result (its judge ended its turn without the result
+    file, so LastReviewSummaries skips it and no review of magnum's stands at
+    the head); "" when the head's last posted run has one, or no run posted at
+    the head.
+
 func (s *Store) PostedPromptAt(ctx context.Context, prID int64, target string) (time.Time, bool, error)
     PostedPromptAt is when the judge prompt behind the PR's latest review posted
     on target went out (runs.submitted_at): that of the first run of its round
@@ -45935,6 +46437,11 @@ func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duratio
     like any other; a sequence that did run again would repeat its steps, which
     package steps already requires to be idempotent. Superseded generations are
     pruned by age as before.
+
+    A second kind is kept: the event that raised the attention of a PR still in
+    needs_attention (attentionRaiseKept), however old, since the board and the
+    factory count the wait on you from it (BoardRow.AttentionSince). An earlier
+    raise of the PR, and the raise of a PR in another state, go by age.
 
     The settled delivery records (yes, no, abandoned) go with the events,
     by keepEvents from their creation: they are the history of what was typed,
@@ -48631,6 +49138,21 @@ func DeltaCheckPhrase(lines int) string
     DeltaCheckPhrase names a delta check of lines changed code lines: "delta
     check (4 lines)".
 
+func HomeNeeds(rows []FactoryRow) []needyou.Item
+    HomeNeeds is what the factory screen's home puts in NEEDS YOU, as what waits
+    on you (DECISIONS "A red line at the top of both screens says what waits on
+    you"): every row of rows in GroupNeedsYou, a task's by its id (KindTask,
+    its PR's repository and number with it when it has one), your own PR's by
+    its PR's key ("owner/name#4602", KindPR), each with its first wait in short
+    words (the wait's own Short, which its builder writes: "approved, merge is
+    yours", "deploy to a staging before the merge", a fixer's first item; with
+    none, what is yours of a wait that names magnum's side first: "approved,
+    merge is yours" of "nothing open at a1b2c3d · approved, merge is yours")
+    and in whole ("<key>: you: <what>"), since the row's wait began as its
+    WAITED cell counts it (FactoryRow.Waited), about its title without its key
+    (needyou.Topic). The list takes every row the screen's builders put there,
+    so the line never says nothing waits while NEEDS YOU lists something.
+
 func HumanAgo(d time.Duration) string
     HumanAgo renders how long ago something happened: "12s ago". Zero or a
     negative duration means it never happened and renders as "never".
@@ -48678,14 +49200,19 @@ func RenderPRBoard(rows []PRBoardRow, width int, opts PRBoardOptions) string
 
 func ReviewNeeds(rows []PRBoardRow) []needyou.Item
     ReviewNeeds is what the review daemon's registry says waits on you,
-    of the board's rows (all of them: the source's, before any scope), one item
-    per open PR, the first of: an attention no fixer works on (since magnum
-    changed its row), a thread magnum stopped arguing in that no fixer works on
-    (likewise), your own PR's fresh verdict that needs you (since the verdict
-    began), its staging deploy before the merge (DeployNeedsYou: likewise), and
-    magnum's approval that needs yours on GitHub (the state cell's "needs you",
-    needsMeShown: since magnum's review), each about its title (needyou.Topic);
-    a start the row does not know is its last activity.
+    of the board's rows (all of them: the source's, before any scope),
+    one item per open PR for what the board marks on it as needing you
+    (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem holds them together),
+    the first of: an attention no fixer works on or has in line (since magnum
+    raised it), a stalemate the board shows (arguedShown) that no fixer works
+    on or has in line (since magnum flagged it), your own PR's fresh verdict
+    that needs you (since the verdict began), its staging deploy before the
+    merge (DeployNeedsYou: likewise), and magnum's approval that needs yours
+    (the state cell's "needs you", needsMeShown: since magnum's review), each
+    about its title without its tracker key (needyou.Topic, the board's issue
+    key named); a start the row does not know is its last activity, but for an
+    attention or a stalemate, which has none then (never the row's last write,
+    which every poll moves).
 
 func RunDashboard(ctx context.Context, src DashboardSource, act DashboardActions, opts DashboardOptions) error
     RunDashboard shows the live status dashboard until the user quits or
@@ -48974,11 +49501,15 @@ type CardAgent struct {
 type CardCalls struct {
 	Ref, Fixer string
 	Optional   bool
+	Unraised   bool
 }
     CardCalls is what a call card is of (QuestionCard.Calls): the PR whose
     fixer left the calls ("owner/name#4512", as magnum's commands name it),
     the fixer's name (its report's: "claude-fix", "fx-fixer"), and Optional,
-    calls that hold nothing (a later slice's: never in NEEDS YOU).
+    calls that hold nothing (a later slice's: never in NEEDS YOU). Unraised says
+    the factory drew the card from its loop's own record while magnum's row does
+    not hold the fixer's attention yet: magnum refuses d and T on it until the
+    raise lands, so the card offers neither.
 
 type CardFile struct {
 	Path           string
@@ -49068,6 +49599,14 @@ type CardQuestion struct {
 	// draws the call from the fixer's words (Context) and options alone,
 	// and invents nothing.
 	Detail *CallDetail
+	// Item is a call card's item that is no decision call (a local
+	// review's finding, the PR's description, a conflict: its key, "" for
+	// a call): the card draws its words, or its details, and no option, as
+	// yours to do; enter moves on, no reply goes out for it, and d marks
+	// what the fixer left done. Report is the fixer's report that holds the
+	// call or the item (its cycle's), which e opens on its question; "" for
+	// the card's own (FactoryTask.FixReport).
+	Item, Report string
 
 	// Past is where the answer came from when the answerer gave it from
 	// your past answers ("from your answer in task 11 (revision 1,
@@ -49401,6 +49940,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixRecreate is D on your PR ref whose factory fix failed to start for
+	// its fix copy's databases (FactoryPR.RecreateDBs): `magnum fix
+	// --recreate-dbs`, the factory's fix whose claim recreates that copy's
+	// databases first. The screen asked y/N first.
+	FixRecreate(ctx context.Context, ref string) (ActionResult, error)
 	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
 	// seen, the digest of the attention the screen showed (one that changed
 	// since is refused), through the board's call, which routes it by
@@ -49638,6 +50182,31 @@ type FactoryData struct {
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
     by task id (FactoryRow.ID).
 
+type FactoryDraft struct {
+	Rev      int                           `json:"rev"`
+	Answers  map[string]FactoryDraftAnswer `json:"answers,omitempty"`
+	Needless map[string]string             `json:"needless,omitempty"`
+}
+    FactoryDraft is a task's answers not sent yet, as the factory screen
+    keeps them across its restarts: for the questions of revision Rev,
+    by the question's text, each answer (the option picked, -1 for typed words,
+    and what it sends) and each needless flag (its reason's key).
+
+type FactoryDraftAnswer struct {
+	Option int       `json:"option"`
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+}
+    FactoryDraftAnswer is one answer of a FactoryDraft, and when it was given.
+
+type FactoryDrafts interface {
+	Load() (map[int64]FactoryDraft, error)
+	Save(map[int64]FactoryDraft) error
+}
+    FactoryDrafts keeps the factory screen's answers not sent yet, by task:
+    Load gives what the last screen saved (none on a first run), Save replaces
+    it all (an empty map: nothing waits to be sent).
+
 type FactoryGroup int
     FactoryGroup is the band of the home list a task sits in, by who it waits
     on.
@@ -49758,6 +50327,10 @@ type FactoryOptions struct {
 	// it gained or lost the focus, with the event's time: `magnum goto`
 	// shows the screen focused last.
 	Focused func(focused bool, at time.Time)
+	// Drafts, when set, keeps the question card's answers not sent yet
+	// across the screen's restarts: the screen opens with what it holds and
+	// saves each change of them.
+	Drafts FactoryDrafts
 }
     FactoryOptions tune the factory screen.
 
@@ -49776,6 +50349,12 @@ type FactoryPR struct {
 	Rereview, ReviewRuns bool
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
+	// RecreateDBs says the factory's fix of it failed to start 3 times in a
+	// row because its fix copy's databases could not be reset, and no
+	// claim of its fix runs now: D asks the factory to recreate them and
+	// retry (`magnum fix --recreate-dbs`); on any other row D says why it
+	// does nothing.
+	RecreateDBs bool
 	// KeptAttention is the attention the factory's fix loop of the PR kept
 	// for you itself, which magnum's row of it does not hold (an ineligible
 	// PR of a manual repository), in the words magnum would store, as the
@@ -50209,6 +50788,11 @@ type PRBoardOptions struct {
 	// as of its last load: the status rule says so while it has nothing
 	// else to say.
 	OwnElsewhere func() int
+	// OwnOnFactory, when set, reports whether the PR of a wait on you
+	// ("owner/name#N", needyou.PRKey) is one of your own the board leaves to
+	// the factory screen ([board] own_prs = "factory"): the waits line and n
+	// say that it is there.
+	OwnOnFactory func(pr string) bool
 	// Settings, when set, lets `,` open the settings screen over the board;
 	// esc there comes back to the board as it was left.
 	Settings *SettingsScreen
@@ -50264,12 +50848,18 @@ type PRBoardRow struct {
 	// reviewer never sees (a project field, a resolved thread); tui --json
 	// only.
 	GitHubUpdatedAt time.Time
-	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's):
-	// an attention or a stalemate waits on you since then (ReviewNeeds), as
-	// the factory screen's row of your own PR says it.
-	ChangedAt  time.Time
-	HeadSHA    string
-	LastReview *ReviewInfo // the latest review magnum knows of; nil when none
+	// ChangedAt is magnum's last write of the PR's row (store.BoardRow's),
+	// for tui --json only: a later write (a colleague's comment) moves it,
+	// so it is never the start of a wait (ReviewNeeds takes AttentionSince
+	// and StalemateSince, and a wait whose start is unknown has none).
+	ChangedAt time.Time
+	// AttentionSince is when magnum raised the PR's attention it is in
+	// (store.BoardRow's), StalemateSince when magnum first flagged the
+	// threads where it stopped arguing (engine.Stalemate.Since): what waits
+	// on you of them waits since then; zero when unknown.
+	AttentionSince, StalemateSince time.Time
+	HeadSHA                        string
+	LastReview                     *ReviewInfo // the latest review magnum knows of; nil when none
 	// Replies counts the replies on magnum's review its judge has not
 	// re-decided yet: LAST REVIEW shows "↩N" and r re-decides them now (the
 	// judge alone) while the head is the reviewed one.
@@ -50405,6 +50995,12 @@ type PRBoardRow struct {
 	// loop of a PR it fixes; the screen does not know which.
 	Fixing  string
 	FixLoop bool
+	// FixHeld is when the fix that waits in line for the PR starts: magnum's
+	// held fix (engine.HeldFixStarts: "after the restart") or the factory's
+	// first cycle of its loop in line (factoryread.FixLoop.Starts); "" when
+	// none waits. Its fixer takes the PR's attention or stalemate then, so
+	// they wait on it and not on you (ReviewNeeds).
+	FixHeld string
 	// Fixer is the login the PR's fixer pushes and replies as (its watch's
 	// fix role's identity, or the factory's fixer's for a PR the factory
 	// fixes: a fixer App's bot, or yours), which f's question names; ""
@@ -51625,6 +52221,12 @@ type TaskCard struct {
 	// magnum keeps, "" for none.
 	FixNeeds  []string
 	FixReport string
+	// Options are your moves on what the task or the PR waits on you for,
+	// one a line with its key ("(1) f retry now"), the factory's pick last
+	// ("the factory picks (1): …"), drawn under WAITING FOR after FixNeeds
+	// (a fix loop's start that failed 3 times in a row for one cause); none
+	// for any other wait.
+	Options []string
 	// Findings are the local review's blocking findings of a task its cap
 	// stopped for you ("P2 <title> · <path>"), one each, drawn under WAITING
 	// FOR as FixNeeds are; none for any other task.
@@ -52331,6 +52933,7 @@ const (
 	ClassFactoryFixing    Class = "factory_fixing"
 	ClassRereview         Class = "rereview"
 	ClassFixStarting      Class = "fix_starting"
+	ClassFixStartFails    Class = "fix_start_fails"
 	ClassFixHeld          Class = "fix_held"
 	ClassAttention        Class = "attention"
 	ClassStalemate        Class = "stalemate"
@@ -52380,10 +52983,11 @@ const (
     in a fork, your own PR a watch leaves out, open before magnum's first sync,
     one magnum does not review); magnum's daemon down, its look owed, its round,
     its review to come, its fix loop at work (magnum's, or the factory's on a PR
-    it fixes), re-reviewing its push, starting, or held in line; an attention, a
-    stalemate, the items and the calls the fixer left you; a verdict that needs
-    you by its reason (a check that did not run, a failed one the CI fix may or
-    may not take, threads, a reply of magnum's, magnum's review owed or late,
+    it fixes), re-reviewing its push, starting, its start that failed 3 times in
+    a row for one cause (on you), or held in line; an attention, a stalemate,
+    the items and the calls the fixer left you; a verdict that needs you by
+    its reason (a check that did not run, a failed one the CI fix may or may
+    not take, threads, a reply of magnum's, magnum's review owed or late,
     findings, the loops used, any other); CI that runs or is not read yet; the
     reviewers (no approval read yet, asked, asked again after their changes),
     changes asked of you, no reviewer asked; the look's own waits (settling,

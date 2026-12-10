@@ -201,6 +201,17 @@ func TestParseFixReportKeepsAnEmptyNeedsYouPartialUntilTheReportIsFinished(t *te
 	}
 }
 
+// An empty "## Needs you" stays partial when only the defaults taken are left
+// out of the later headings: a fixer that did not write them did not finish.
+// Mutant: the defaults not among the headings a whole report needs.
+func TestParseFixReportKeepsAnEmptyNeedsYouPartialWhenTheDefaultsTakenAreLeftOut(t *testing.T) {
+	text := agents.ReportMarker(fixRun) + "\n## Pushed\nnothing\n## Replied\n0 threads\n## Needs you\n\n" +
+		"## Optional calls\nnone\n## Other reviewers\nnone\n"
+	if _, err := ParseFixReport(text, fixRun); !errors.Is(err, ErrFixReportPartial) {
+		t.Errorf("err = %v, want ErrFixReportPartial", err)
+	}
+}
+
 func TestParseFixReportRefusesAReportOfAnotherRun(t *testing.T) {
 	body := "\n## Pushed\nnothing\n## Replied\n0 threads\n## Needs you\nnone\n"
 	cases := map[string]string{

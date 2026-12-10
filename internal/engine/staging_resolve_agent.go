@@ -244,6 +244,19 @@ func (e *Engine) resolveLoads(repo string, slot store.Slot) (commands []string, 
 	return pool.ResetDB, true
 }
 
+// resolveEmpties reports whether a job in slot, a slot of repo, empties the
+// slot's databases before its agent starts (emptyDatabases): its load is
+// the pool's reset_db (resolveLoads), which loads them from nothing as the
+// release and a round's reload after MySQL's 3730 do, and the pool lists
+// them (Databases), so the emptying names the slot's own. The repository's
+// prepare commands may expect a schema there already: a job that offers
+// them empties nothing.
+func (e *Engine) resolveEmpties(repo string, slot store.Slot) bool {
+	commands, reset := e.resolveLoads(repo, slot)
+	pool := e.cfg.PoolFor(repo)
+	return len(commands) > 0 && reset && pool != nil && len(pool.Databases) > 0
+}
+
 // noLoadWhy says why resolveLoads gives a job in slot, a slot of repo, no
 // command, for the Why of a job whose agent gave up on red specs: the slot
 // that no round reloads, else the keys that would give it one.

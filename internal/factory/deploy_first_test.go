@@ -168,7 +168,7 @@ func TestAStagingThatMayHoldTheHeadKeepsTheMergeWords(t *testing.T) {
 // wantMerge checks that row waits on your merge of #4534 as before.
 func wantMerge(t *testing.T, row tui.FactoryRow) {
 	t.Helper()
-	want := tui.WaitsOn{Who: tui.WaitsOnYou, What: approvedWhy, Short: "nothing open at a1b2c3d", OnYou: true}
+	want := tui.WaitsOn{Who: tui.WaitsOnYou, What: approvedWhy, Short: "approved, merge is yours", OnYou: true}
 	if row.Group != tui.GroupNeedsYou || len(row.WaitsOn) != 1 || row.WaitsOn[0] != want {
 		t.Errorf("the row: %+v, want NEEDS YOU with %+v", row, want)
 	}

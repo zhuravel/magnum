@@ -50,6 +50,10 @@
 #     shown beyond app, signal, frames and times, launchd's denials counted from a fake log show cut at a day and at
 #     its time limit, and coredumpctl's core dumps on Linux, or a line without coredumpctl. No run reads the machine's
 #     crash reports, eval replays or unified log. evidence.sh uses no flag of date, touch or stat that only macOS has.
+#   - evidence.sh's skills and subagents of the Claude agents, from synthetic transcripts: per role, the skills its
+#     sessions loaded (starred where the checkout's prompts name one) and its subagent calls by model, a Codex session,
+#     an old one and one without a transcript left out, no prompt, path or id printed, and a registry without the
+#     columns. No run reads the machine's transcripts.
 # git, make and sqlite3 are real. mise, go, log and bin/magnum are fakes on PATH.
 # It prints one line per check and stops at the first failure.
 set -euo pipefail
@@ -142,6 +146,9 @@ export MAGNUM_DB=$tmp/no-registry.db
 # is unset) or sleeps $FAKE_LOG_SLEEP seconds.
 mkdir -p "$tmp/no-crashes"
 export MAGNUM_CRASH_DIRS=$tmp/no-crashes MAGNUM_EVAL_DIR=$tmp/no-eval
+# Nor the machine's Claude transcripts: the projects folder is empty.
+mkdir -p "$tmp/no-projects"
+export MAGNUM_CLAUDE_PROJECTS=$tmp/no-projects
 cat >"$tmp/bin/log" <<'EOF'
 #!/bin/sh
 [ -z "${FAKE_LOG_ARGS:-}" ] || printf '%s\n' "$@" >"$FAKE_LOG_ARGS"
@@ -1423,5 +1430,67 @@ bsd='(^|[^[:alnum:]_-])(date([[:space:]]+-[[:alnum:]]+)*[[:space:]]+-[[:alnum:]]
 printf 'x=$(date -u -v-3d +%%s)\nTZ=UTC touch -t 202601010000 f\nstat -f %%m f\n' | grep -cE "$bsd" | grep -qx 3 ||
     fail "the check of macOS-only flags finds date -v, touch -t and stat -f"
 ok "evidence.sh uses no flag of date, touch or stat that only macOS has"
+
+# 33. evidence.sh's skills and subagents of the Claude agents: per role, from the transcripts of the Claude sessions the
+#     review registry and the factory's agents store started since the since, the skills they loaded (a star where
+#     magnum's prompts, skills or default config name one) and their subagent calls by model; a Codex session, one
+#     started before the since, one without a transcript and a registry without the columns are left out, and no
+#     prompt text, path or session id is printed. A resumed session's second row reads its transcript once, and a
+#     skill whose name is only a word of magnum's prose (a fix "loop") gets no star.
+sk=$tmp/skills
+mkdir -p "$sk/projects/-w-review1" "$sk/projects/-w-factory-1" "$sk/projects/-w-review2"
+cp "$ev/magnum.db" "$sk/magnum.db"
+sqlite3 "$sk/magnum.db" "create table sessions (id integer primary key, role text, agent_kind text, session_id text, cwd text,
+  env_json text not null default '{}', started_at text);
+  insert into sessions (role, agent_kind, session_id, cwd, started_at) values
+  ('claude-simplify', 'claude', 'aaaaaaaa-0001', '/w/review1', '2026-12-08T10:00:00Z'),
+  ('claude-simplify', 'claude', 'aaaaaaaa-0002', '/w/review1', '2026-12-08T11:00:00Z'),
+  ('claude-simplify', 'claude', 'aaaaaaaa-0001', '/w/review1', '2026-12-08T10:30:00Z'),
+  ('claude-review', 'claude', 'aaaaaaaa-0003', '/w/review2', '2026-12-08T12:00:00Z'),
+  ('claude-review', 'claude', 'aaaaaaaa-0004', '/w/review2', '2026-12-08T12:30:00Z'),
+  ('claude-review', 'claude', 'aaaaaaaa-0005', '/w/review2', '2026-11-01T12:00:00Z'),
+  ('codex-judge', 'codex', 'aaaaaaaa-0006', '/w/review2', '2026-12-08T13:00:00Z');"
+sqlite3 "$sk/agents.db" "create table sessions (id integer primary key, role text, agent_kind text, session_id text, cwd text,
+  started_at text); insert into sessions (role, agent_kind, session_id, cwd, started_at) values
+  ('fx-fixer', 'claude', 'bbbbbbbb-0001', '/w/factory.1', '2026-12-09T09:00:00Z');"
+tool() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"%s","input":%s}]}}\n' "$1" "$2"; }
+{
+    printf '{"type":"user","message":{"role":"user","content":"SECRET-PROMPT-TEXT review this"}}\n'
+    tool Skill '{"skill":"delegate-cheaply"}'
+    tool Skill '{"skill":"delegate-cheaply"}'
+    tool Agent '{"model":"sonnet","prompt":"SECRET-PROMPT-TEXT"}'
+    tool Agent '{"model":"sonnet"}'
+    tool Task '{"description":"x"}'
+} >"$sk/projects/-w-review1/aaaaaaaa-0001.jsonl"
+{ tool Skill '{"skill":"delegate-cheaply"}'; tool Skill '{"skill":"status-block"}'; tool Agent '{"model":"sonnet"}'; } \
+    >"$sk/projects/-w-review1/aaaaaaaa-0002.jsonl"
+{ tool Skill '{"skill":"loop"}'; tool Skill '{"skill":"code-review"}'; printf 'not json\n'; } >"$sk/projects/-w-review2/aaaaaaaa-0003.jsonl"
+tool Skill '{"skill":"team:qa"}' >"$sk/projects/-w-factory-1/bbbbbbbb-0001.jsonl"
+tool Skill '{"skill":"status-block"}' >"$sk/projects/-w-review2/aaaaaaaa-0005.jsonl"
+# magnum names code-review in a prompt of the throwaway repository, which the script's checkout is; the file goes after.
+mkdir -p "$repo/prompts"
+printf 'Run /code-review on the diff. When the fix loop ends, stop.\n' >"$repo/prompts/claude-review.md"
+skill_env=(MAGNUM_DB="$sk/magnum.db" MAGNUM_REVIEWS="$ev/reviews" MAGNUM_FACTORY_DB="$sk/none.db" MAGNUM_FACTORY_AGENTS_DB="$sk/agents.db"
+    MAGNUM_FACTORY_TASKS="$sk/tasks" MAGNUM_CLAUDE_PROJECTS="$sk/projects")
+ssect() { sed -n '/^## Skills and subagents of the Claude agents$/,/^## /p' "$1"; }
+run env "${skill_env[@]}" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$sk/out"
+got=$(ssect "$sk/out/evidence.md")
+rows_ok=1
+for row in '| claude-simplify | 2 | delegate-cheaply 2, status-block 1 | sonnet 3, the session'"'"'s 1 (2) |' \
+    '| claude-review | 1 | code-review* 1, loop 1 | - |' '| fx-fixer | 1 | team:qa 1 | - |'; do
+    grep -Fxq -- "$row" <<<"$got" || rows_ok=0
+done
+[[ $rc == 0 && $rows_ok == 1 && $(grep -c '^| ' <<<"$got") == 4 ]] &&
+    grep -Fxq '4 sessions read, 1 whose transcript was not found (another CLAUDE_CONFIG_DIR, or deleted).' <<<"$got" &&
+    ! grep -q 'codex-judge\|SECRET-PROMPT-TEXT\|aaaaaaaa\|bbbbbbbb\|/w/' <<<"$got" ||
+    fail "evidence.sh lists the Claude agents' skills and subagents per role (rc $rc): $(tr '\n' ';' <<<"$got" | cut -c1-900)"
+# A registry without a sessions table and one whose sessions table lacks the columns leave the section empty but there.
+sqlite3 "$sk/bare.db" "create table sessions (id integer primary key, agent_kind text); insert into sessions values (1, 'claude');"
+run env "${skill_env[@]}" MAGNUM_DB="$ev/magnum.db" MAGNUM_FACTORY_AGENTS_DB="$sk/bare.db" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$sk/bare"
+[[ $rc == 0 ]] && ssect "$sk/bare/evidence.md" | grep -Fxq 'No Claude session started in the window.' ||
+    fail "evidence.sh says no Claude session started when no registry has the columns (rc $rc): $(ssect "$sk/bare/evidence.md" | tr '\n' ';')"
+rm "$repo/prompts/claude-review.md"
+rmdir "$repo/prompts"
+ok "evidence.sh lists the skills the Claude agents loaded and their subagents by model, per role, with no prompt, path or id"
 
 echo "selftest: $checks checks passed"

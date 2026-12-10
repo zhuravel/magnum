@@ -178,6 +178,7 @@ type curateFixture struct {
 	UnusedRounds int
 	Misses       string
 	MissCount    int
+	Leaks        string
 	Superseded   string
 	SupersededID int64
 }

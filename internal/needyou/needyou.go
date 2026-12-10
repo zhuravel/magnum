@@ -1,9 +1,10 @@
 // Package needyou is the one list of what waits on you, from both daemons:
 // the factory daemon's (its needs.json, which its toast's "N need you"
-// counts) and the review daemon's (the PRs its registry says wait on you:
-// an attention, magnum's approval that needs yours, your own PR's verdict or
-// its staging deploy before the merge, a thread magnum stopped arguing in).
-// Merge joins the two, a PR once, the oldest wait first; the waits line at
+// counts, and the rows its screen's home puts in NEEDS YOU) and the review
+// daemon's (the PRs its registry says wait on you: an attention, magnum's
+// approval that needs yours, your own PR's verdict or its staging deploy
+// before the merge, a thread magnum stopped arguing in). Merge joins the
+// two, one item per PR, the oldest wait first; the waits line at
 // the top of the PR board and of the factory screen, the factory screen's
 // count, `magnum needs` and `magnum factory status --json`'s needs_you all
 // read the same List, so their counts agree.
@@ -45,10 +46,12 @@ const (
 // report of the fixer whose loop holds a PR for you (Report, none for any
 // other), its repository, its task's id and PR number when it has them,
 // since when it waits (zero when unknown), the daemon it comes from
-// (Daemon: set by Merge; the factory's needs.json leaves it out), and what
-// it is about (Topic: its PR's title or its task's ticket summary as Topic
+// (Daemon: set by Merge; the factory's needs.json leaves it out), what it
+// is about (Topic: its PR's title or its task's ticket summary as Topic
 // shortens it, "" when neither is known), which every surface shows beside
-// its key, since a key alone does not say which of many tasks it is.
+// its key, since a key alone does not say which of many tasks it is, and,
+// for an item Merge made of several waits of one PR, each of them with its
+// lane (Waits: "your call (fix)"), which its Wait joins.
 type Item struct {
 	Key    string    `json:"key"`
 	Kind   string    `json:"kind"`
@@ -62,6 +65,7 @@ type Item struct {
 	Since  time.Time `json:"since,omitzero"`
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
+	Waits  []string  `json:"waits,omitempty"`
 }
 
 // Parts are the item's name and its short wait as a line shows them apart:
@@ -86,34 +90,85 @@ func (it Item) Parts() (name, wait string) {
 // word boundary at or before it.
 const TopicRunes = 40
 
-// leadRe is what a title may start with that says nothing of its topic: a
-// bracketed or parenthesized tag ("[PR-28013]", "(wip)"), or a tracker key
-// ("PR-28013", "ABC-7") with the separator after it.
-var leadRe = regexp.MustCompile(`^\s*(?:\[[^\]]*\]|\([^)]*\)|[A-Z][A-Z0-9]*-\d+\b)\s*[:|·—–-]?\s*`)
+// leadKeyRe is a tracker key a title may start with that says nothing of
+// its topic: bracketed ("[PR-28013]") or followed by a colon ("PR-28013:").
+// A bare key before a space is the title's own words unless the caller
+// names it (Topic's keys): "UTF-8 export" and "CVE-2024-1234 fix" keep
+// theirs.
+var leadKeyRe = regexp.MustCompile(`^(?:\[[A-Z][A-Z0-9]*-\d+\]\s*:?|[A-Z][A-Z0-9]*-\d+\s*:)\s*`)
 
 // Topic is what a PR's title or a ticket's summary is about, short enough
-// to sit beside a key on one line: the title on one line, its leading
-// tags and tracker keys removed ("[PR-28013] Add Tailwind tokens" is "Add
-// Tailwind tokens"), cut on a word boundary to TopicRunes runes with an
-// ellipsis; "" for a title that says nothing more.
-func Topic(title string) string {
+// to sit beside a key on one line: the title on one line, the tracker keys
+// it starts with removed (leadKeyRe: "[PR-28013] Add Tailwind tokens" is
+// "Add Tailwind tokens"), and so are keys, the item's own (a task's Jira
+// key, the issue key a tracker finds in the title), in any case, bracketed,
+// before a colon, a dash or a space; cut on a word boundary to TopicRunes
+// runes with an ellipsis; "" for a title that says nothing more.
+func Topic(title string, keys ...string) string {
 	t := strings.Join(strings.Fields(title), " ")
 	for {
-		loc := leadRe.FindStringIndex(t)
-		if loc == nil || loc[1] == 0 {
+		rest := stripLead(t, keys)
+		if rest == t {
 			break
 		}
-		t = t[loc[1]:]
+		t = rest
 	}
 	r := []rune(t)
 	if len(r) <= TopicRunes {
 		return t
 	}
-	cut := string(r[:TopicRunes])
-	if i := strings.LastIndexByte(cut, ' '); i > TopicRunes/2 {
+	cut := r[:TopicRunes]
+	if i := lastSpace(cut); i > TopicRunes/2 {
 		cut = cut[:i]
 	}
-	return strings.TrimRight(cut, " ,;:.-") + "…"
+	return strings.TrimRight(string(cut), " ,;:.-") + "…"
+}
+
+// lastSpace is the rune index of r's last space, -1 for none.
+func lastSpace(r []rune) int {
+	for i, c := range slices.Backward(r) {
+		if c == ' ' {
+			return i
+		}
+	}
+	return -1
+}
+
+// stripLead is t without the one key it starts with (leadKeyRe's, or one
+// of keys in any case: bracketed, or before a colon, a dash, a space or
+// the end); t itself when it starts with none.
+func stripLead(t string, keys []string) string {
+	if loc := leadKeyRe.FindStringIndex(t); loc != nil && loc[1] > 0 {
+		return t[loc[1]:]
+	}
+	for _, k := range keys {
+		k = strings.TrimSpace(k)
+		if k == "" {
+			continue
+		}
+		rest := t
+		bracket := strings.HasPrefix(rest, "[")
+		if bracket {
+			rest = rest[1:]
+		}
+		if len(rest) < len(k) || !strings.EqualFold(rest[:len(k)], k) {
+			continue
+		}
+		rest = rest[len(k):]
+		if bracket {
+			var ok bool
+			if rest, ok = strings.CutPrefix(rest, "]"); !ok {
+				continue
+			}
+		}
+		switch {
+		case rest == "":
+			return ""
+		case strings.HasPrefix(rest, " "), strings.HasPrefix(rest, ":"), strings.HasPrefix(rest, "-"), bracket:
+			return strings.TrimLeft(rest, " :-–—|·")
+		}
+	}
+	return t
 }
 
 // PRKey is the PR the item is of, as "owner/name#N" with the repository
@@ -132,11 +187,18 @@ func PRKey(repo string, number int) string {
 }
 
 // Lane names where the item's wait comes from, for a line that names it
-// beside its own words: "fix" for a PR the factory's fix lane holds for
-// you, "review" for one the review daemon's registry says waits on you; ""
-// for a task or a blocker, whose line names it already.
+// beside its own words: "qa" for the factory's staging QA of your own PR
+// (its key names the env: "example/shop#7 QA on void"), "fix" for a PR the
+// factory's fix lane holds for you, "review" for one the review daemon's
+// registry says waits on you; "" for a task or a blocker, whose line names
+// it already, and for an item of several waits (Waits), each of which
+// names its own.
 func (it Item) Lane() string {
 	switch {
+	case len(it.Waits) > 1:
+		return ""
+	case strings.Contains(it.Key, qaKeyWord):
+		return "qa"
 	case it.Daemon == DaemonReview:
 		return "review"
 	case it.Kind == KindPR:
@@ -145,15 +207,22 @@ func (it Item) Lane() string {
 	return ""
 }
 
+// qaKeyWord is what the key of an item of the factory's staging QA of your
+// own PR has between the PR and the env.
+const qaKeyWord = " QA on "
+
 // List is what waits on you at At, oldest first (Merge). Factory says the
 // running factory daemon's list was read: false while no factory daemon
 // runs (its waits are then not in Items); Review says the review daemon's
-// registry was read.
+// registry was read. HomeUnread says the rows the factory screen's home
+// puts in NEEDS YOU were not read in full (its registry or your own PRs
+// could not be read), so Items may miss some of them.
 type List struct {
-	At      time.Time `json:"at"`
-	Factory bool      `json:"factory"`
-	Review  bool      `json:"review"`
-	Items   []Item    `json:"items"`
+	At         time.Time `json:"at"`
+	Factory    bool      `json:"factory"`
+	Review     bool      `json:"review"`
+	HomeUnread bool      `json:"home_unread"`
+	Items      []Item    `json:"items"`
 }
 
 // Len is how many things wait on you: the count every surface shows.
@@ -168,42 +237,93 @@ func (l List) Oldest() (Item, bool) {
 	return l.Items[0], true
 }
 
-// Merge is the factory's items and the review daemon's as one list, each
-// marked with its daemon: every factory item as its daemon listed it (its
-// list is already one item per wait), and each review item of a PR no
-// factory item is of (the factory's words of the PR carry the fixer's
-// report), the factory's item then waiting since the older of the two; the
-// oldest wait first, one of no known start last, ties by key.
+// Merge is the factory's items and the review daemon's as one list, one
+// item per PR (the repository's case aside; an item of no PR is its own),
+// each marked with its daemon. The factory's side (its daemon's list and
+// the factory screen's task rows) keeps one item per key, its first, and
+// joins the items of one PR under different keys (a task's wait, its fix
+// lane's call, its staging QA of an env) into one: the task's when one is
+// among them (its key, name and topic), each wait in Waits with its lane,
+// the words of each, the fixer's report. The review side (its registry's
+// waits, the factory screen's rows of your own PRs) adds a PR the factory
+// side does not name, its first item; a PR both name keeps the factory's
+// words. A PR named more than once waits since the oldest of its starts.
+// The oldest wait comes first, one of no known start last, ties by key.
 func Merge(factory, review []Item) []Item {
-	out := make([]Item, 0, len(factory)+len(review))
-	byPR := map[string]int{}
+	var groups [][]Item
+	at := map[string]int{} // a subject's group
+	subject := func(it Item) string { return cmp.Or(it.PRKey(), it.Key) }
 	for _, it := range factory {
 		it.Daemon = DaemonFactory
-		if k := it.PRKey(); k != "" {
-			if _, ok := byPR[k]; !ok {
-				byPR[k] = len(out)
-			}
+		k := subject(it)
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(groups)
+			groups = append(groups, []Item{it})
+			continue
 		}
-		out = append(out, it)
+		if j := slices.IndexFunc(groups[i], func(o Item) bool { return o.Key == it.Key }); j >= 0 {
+			groups[i][j].Since = older(groups[i][j].Since, it.Since)
+			continue
+		}
+		groups[i] = append(groups[i], it)
 	}
-	seen := map[string]bool{}
 	for _, it := range review {
 		it.Daemon = DaemonReview
-		k := cmp.Or(it.PRKey(), it.Key)
-		if i, ok := byPR[k]; ok {
-			if !it.Since.IsZero() && (out[i].Since.IsZero() || it.Since.Before(out[i].Since)) {
-				out[i].Since = it.Since
-			}
+		k := subject(it)
+		if i, ok := at[k]; ok { // the factory's words, or the review side's first
+			groups[i][0].Since = older(groups[i][0].Since, it.Since)
 			continue
 		}
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, it)
+		at[k] = len(groups)
+		groups = append(groups, []Item{it})
+	}
+	out := make([]Item, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, joined(g))
 	}
 	Sort(out)
 	return out
+}
+
+// joined is the one item of a PR's waits g (Merge): g's own item when it
+// is one; else the task's among them (the first otherwise) with each
+// wait and its lane in Waits, joined as its Wait and its line's, the
+// words of each, the first report, task and topic, since the oldest.
+func joined(g []Item) Item {
+	if len(g) == 1 {
+		return g[0]
+	}
+	lead := max(slices.IndexFunc(g, func(it Item) bool { return it.Kind == KindTask }), 0)
+	parts := append([]Item{g[lead]}, slices.Delete(slices.Clone(g), lead, lead+1)...)
+	out := parts[0]
+	name, _ := out.Parts()
+	out.Waits, out.Words = nil, ""
+	var words []string
+	for _, p := range parts {
+		_, wait := p.Parts()
+		wait = cmp.Or(wait, p.Wait, p.Line, p.Key)
+		if lane := p.Lane(); lane != "" {
+			wait += " (" + lane + ")"
+		}
+		out.Waits = append(out.Waits, wait)
+		if p.Words != "" {
+			words = append(words, p.Words)
+		}
+		out.Report, out.Task, out.Topic = cmp.Or(out.Report, p.Report), cmp.Or(out.Task, p.Task), cmp.Or(out.Topic, p.Topic)
+		out.Since = older(out.Since, p.Since)
+	}
+	out.Wait, out.Words = strings.Join(out.Waits, ", "), strings.Join(words, "; ")
+	out.Line = name + " " + out.Wait
+	return out
+}
+
+// older is the older of two starts, a known one over none.
+func older(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
 }
 
 // Sort orders items oldest wait first, one of no known start last, ties by

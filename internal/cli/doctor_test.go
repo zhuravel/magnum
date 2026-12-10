@@ -162,6 +162,91 @@ func doctorByName(cs []doctorCheck) map[string]doctorCheck {
 	return m
 }
 
+// Doctor warns when a logged-in agent CLI bills an API key or a cloud
+// provider rather than the subscription whose usage limit pauses the kind:
+// Claude Code takes ANTHROPIC_API_KEY (or an apiKeyHelper) before its
+// claude.ai login, so a key left in the environment the panes start with
+// bills every review per token with no limit to stop it. A subscription login, and a login
+// check whose output says nothing of it, get no such line.
+func TestDoctorWarnsWhenAnAgentBillsAnAPIKey(t *testing.T) {
+	_, d, _, _ := doctorFixture(t)
+	fake := d.Run.(*execx.Fake)
+	status := func(s string) {
+		fake.Rules = slices.DeleteFunc(fake.Rules, func(r execx.Rule) bool { return slices.Equal(r.Prefix, []string{"claude", "auth", "status"}) })
+		fake.Rules = append([]execx.Rule{{Prefix: []string{"claude", "auth", "status"}, Result: execx.Result{Stdout: []byte(s)}}}, fake.Rules...)
+	}
+	m := doctorByName(doctorAgentChecks(context.Background(), d))
+	if c, ok := m["claude billing"]; ok {
+		t.Fatalf("claude billing under a claude.ai login = %+v, want no line", c)
+	}
+	if c := m["claude login"]; c.Status != doctorPass {
+		t.Fatalf("claude login = %+v", c)
+	}
+
+	status(`{"loggedIn": true, "authMethod": "api_key", "apiProvider": "firstParty", "apiKeySource": "ANTHROPIC_API_KEY"}`)
+	m = doctorByName(doctorAgentChecks(context.Background(), d))
+	c := m["claude billing"]
+	if c.Status != doctorWarn || !strings.Contains(c.Detail, "claude bills an API key (ANTHROPIC_API_KEY)") ||
+		!strings.Contains(c.Detail, "usage limit") || !strings.Contains(c.Fix, "ANTHROPIC_API_KEY") {
+		t.Fatalf("claude billing under ANTHROPIC_API_KEY = %+v", c)
+	}
+	if c := m["claude login"]; c.Status != doctorPass {
+		t.Fatalf("claude login under ANTHROPIC_API_KEY = %+v, want it still logged in", c)
+	}
+
+	status(`{"loggedIn": true, "authMethod": "api_key", "apiKeySource": "apiKeyHelper"}`)
+	if c := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; c.Status != doctorWarn ||
+		!strings.Contains(c.Detail, "(apiKeyHelper)") || !strings.Contains(c.Fix, "apiKeyHelper") {
+		t.Fatalf("claude billing under an apiKeyHelper = %+v", c)
+	}
+
+	// A key /login made with an Anthropic Console account bills per token too,
+	// and no environment variable holds it: the fix is a new login.
+	status(`{"loggedIn": true, "authMethod": "api_key", "apiKeySource": "/login managed key"}`)
+	if c := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; c.Status != doctorWarn ||
+		!strings.Contains(c.Detail, "(/login managed key)") || strings.Contains(c.Fix, "environment") ||
+		!strings.Contains(c.Fix, "/logout") || !strings.Contains(c.Fix, "claude.ai subscription") {
+		t.Fatalf("claude billing under a Console login's key = %+v", c)
+	}
+
+	status(`{"loggedIn": true, "authMethod": "third_party", "apiProvider": "bedrock"}`)
+	if c := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; c.Status != doctorWarn ||
+		!strings.Contains(c.Detail, "claude bills the bedrock provider") {
+		t.Fatalf("claude billing on bedrock = %+v", c)
+	}
+
+	// An OAuth token is a subscription's (CLAUDE_CODE_OAUTH_TOKEN) or a
+	// gateway's bearer token (ANTHROPIC_AUTH_TOKEN, which Claude Code takes
+	// first); the output cannot tell them apart, so doctor's environment does.
+	status(`{"loggedIn": true, "authMethod": "oauth_token", "apiProvider": "firstParty"}`)
+	if c, ok := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; ok {
+		t.Fatalf("claude billing under a subscription's OAuth token = %+v, want no line", c)
+	}
+	d.Getenv = func(k string) string {
+		if k == "ANTHROPIC_AUTH_TOKEN" {
+			return "made-up"
+		}
+		return ""
+	}
+	if c := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; c.Status != doctorWarn ||
+		!strings.Contains(c.Detail, "claude bills a bearer token (ANTHROPIC_AUTH_TOKEN)") || strings.Contains(c.Detail, "made-up") ||
+		!strings.Contains(c.Fix, "ANTHROPIC_AUTH_TOKEN") {
+		t.Fatalf("claude billing under ANTHROPIC_AUTH_TOKEN = %+v", c)
+	}
+	d.Getenv = func(string) string { return "" }
+
+	// A logged-out CLI says nothing of its billing: the login line is the
+	// one to fix.
+	status(`{"loggedIn": false, "authMethod": "api_key", "apiKeySource": "ANTHROPIC_API_KEY"}`)
+	if c, ok := doctorByName(doctorAgentChecks(context.Background(), d))["claude billing"]; ok {
+		t.Fatalf("claude billing while logged out = %+v, want no line", c)
+	}
+	// Codex's text check has no JSON: no billing line.
+	if c, ok := m["codex billing"]; ok {
+		t.Fatalf("codex billing = %+v, want no line", c)
+	}
+}
+
 // The shell probes run detached from the terminal (NoTTY): from a CLI in a
 // terminal an interactive zsh shares it from a background process group,
 // where shell startup that touches it stops zsh until the timeout.

@@ -238,8 +238,12 @@ func headMovedWords(head, reviewed string) string {
 	return fmt.Sprintf("the head moved to %s after the re-review of %s", textx.ShortSHA(head), textx.ShortSHA(reviewed))
 }
 
-// Fix queues a fix of the PR (fixQueue).
+// Fix queues a fix of the PR (fixQueue), whose claim recreates its fix
+// copy's databases first when you asked (recreateFix).
 func (l fixLane) Fix(ctx context.Context, p FixPayload) (string, error) {
+	if p.RecreateDBs {
+		return l.e.recreateFix(ctx, p.PRRef)
+	}
 	return l.e.fixQueue(ctx, p.PRRef)
 }
 
@@ -506,7 +510,7 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if err := e.noteAsk(w, fp.Head, a.others > 0 || a.low, a.alone.unreviewed); err != nil {
 		return "", fmt.Errorf("%s: the fix's ask could not be recorded before its start (%w); nothing was queued", prLabel(pr), err)
 	}
-	e.endAutofixHolds(ctx, w) // fix_autofix_holds.go: your fix ends your stop's hold and the backoff, and is held by neither
+	e.endAutofixHolds(ctx, w, fp.Head) // fix_autofix_holds.go: your fix ends your stop's hold and the backoff, and is held by neither
 	if w.Phase == registry.PRWorkQueued {
 		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, "", func(u *registry.PRWorkUpdate) { u.Set("head", fp.Head) }); err != nil {
 			return "", err
@@ -597,7 +601,7 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.FixOff(nil) }); err != nil {
 			return "", err
 		}
-		e.endAutofixHolds(ctx, w) // fix_autofix_holds.go: --on ends your stop's hold and the backoff
+		e.endAutofixHolds(ctx, w, "") // fix_autofix_holds.go: --on ends your stop's hold and the backoff
 		e.event(ctx, w.TaskID, "fix.on", registry.PhaseInfo, workKey(w)+": your fixes of the PR are on again")
 		return fmt.Sprintf("the factory fixes %s again", prLabel(p.PRRef)), nil
 	}
@@ -624,6 +628,7 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 	if to == registry.PRWorkIdle {
 		e.ciUnstarted(ctx, w) // fix_ci.go: the queued CI fix's turn never went out
 	}
+	e.dropRecreate(ctx, w.ID) // fix_recreate.go: your ask to recreate the copy's databases ends with fix off
 	e.event(ctx, w.TaskID, "fix.off", registry.PhaseInfo, workKey(w)+": you took the PR out of the factory's fixes")
 	if next {
 		e.cycleNotStarted(ctx, w, "you took the PR out of the factory's fixes")
@@ -762,9 +767,11 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 // stopIdle is your stop of PR work w that no loop runs on (idle): nothing
 // stops, and only a loop record that does not read is cleared
 // (clearUnreadLoop), as fix.stopped says; one that reads, or none, is left
-// as it is, and the answer is that no fix loop runs.
+// as it is, and the answer is that no fix loop runs. Your ask to recreate
+// the fix copy's databases ends with the stop (fix_recreate.go).
 func (e *Engine) stopIdle(ctx context.Context, w registry.PRWork) (string, error) {
 	none := "no fix loop runs on " + workKey(w)
+	e.dropRecreate(ctx, w.ID)
 	if _, _, err := e.readLoop(w); err == nil {
 		return none, nil
 	}

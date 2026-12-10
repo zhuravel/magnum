@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -93,11 +94,11 @@ const MaxReviewThreads = threadsPageSize * threadsMaxPages
 // (threadCommentJSON).
 const threadCommentFields = "databaseId body url createdAt authorAssociation author { login __typename } pullRequestReview { databaseId }"
 
-var threadsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+var threadsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $number: Int!, $first: Int!, $cursor: String) {
   `+rateLimitFields+`
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: %d, after: $cursor) {
+      reviewThreads(first: $first, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {
           id isResolved isOutdated path line originalLine startLine originalStartLine diffSide
@@ -111,7 +112,7 @@ var threadsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $number: 
       }
     }
   }
-}`, threadsPageSize, threadCommentsMax)
+}`, threadCommentsMax)
 
 // threadCommentJSON is one comment of a review thread as
 // threadCommentFields reads it.
@@ -147,8 +148,10 @@ var threadTailsQuery = fmt.Sprintf(`query($ids: [ID!]!) {
 }`, threadTailMax)
 
 // ReviewThreads lists the inline review threads of a pull request with their
-// comments, oldest thread first (at most threadsMaxPages pages of
-// threadsPageSize threads, threadCommentsMax comments each, and the newest
+// comments, oldest thread first (at most MaxReviewThreads, in pages of
+// threadsPageSize threads; a page whose answer was cut, ErrAnswerTooLarge,
+// is asked again at half the size, down to one thread, and the pages after
+// it keep the smaller size; threadCommentsMax comments each, and the newest
 // threadTailMax of a longer thread as its Tail, read in one more query per
 // threadTailBatch such threads). The diff hunk and the original commit are
 // read once per thread, for its first comment only (see ThreadComment), so
@@ -174,7 +177,12 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 	out := []Thread{}
 	complete := false
 	var cursor any // nil: the first page
-	for range threadsMaxPages {
+	// budget is how many threads the pages may still ask for, so pages made
+	// smaller for an answer that was cut (ErrAnswerTooLarge) still read up
+	// to MaxReviewThreads.
+	first := threadsPageSize
+	for budget := MaxReviewThreads; budget > 0; budget -= first {
+		first = min(first, budget)
 		var data struct {
 			Repository *struct {
 				PullRequest *struct {
@@ -213,8 +221,13 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 				} `json:"pullRequest"`
 			} `json:"repository"`
 		}
-		vars := map[string]any{"owner": owner, "name": repo, "number": number, "cursor": cursor}
+		vars := map[string]any{"owner": owner, "name": repo, "number": number, "first": first, "cursor": cursor}
 		_, notFound, err := c.graphql(ctx, op, threadsQuery, vars, &data)
+		for errors.Is(err, ErrAnswerTooLarge) && first > 1 {
+			first /= 2 // the same cursor again, at half the size; the pages after it keep it
+			vars["first"] = first
+			_, notFound, err = c.graphql(ctx, op, threadsQuery, vars, &data)
+		}
 		if err != nil {
 			return nil, false, err
 		}

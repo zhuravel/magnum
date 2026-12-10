@@ -85,6 +85,9 @@ const (
 	curateReasonRunes = 2000
 	// curateRejections is how many earlier rejections the curator is shown.
 	curateRejections = 5
+	// curateLeaksNamed is how many of the notes' leaking lines the curator's
+	// prompt names by number.
+	curateLeaksNamed = 30
 )
 
 // KVNotesMisses marks a repository whose retro recorded misses for its
@@ -233,6 +236,9 @@ type curateData struct {
 	UnusedRounds   int
 	Misses         string
 	MissCount      int
+	// Leaks names the lines of Current the leak rules refuse ("541, 981 and
+	// 982", notes.LeakingLines), "" when none does.
+	Leaks string
 	// Superseded is the directory holding the stale proposal this curation
 	// follows up on (notes.WriteSuperseded), "" when there is none, and
 	// SupersededID its id.
@@ -365,8 +371,8 @@ func (e *Engine) dueCurations(ctx context.Context, now time.Time) []curateDue {
 			continue
 		}
 		if i := slices.IndexFunc(props, func(p store.NotesProposal) bool { return waiting(p.State) }); i >= 0 {
-			if p := props[i]; p.State == store.ProposalPending && p.Kind == store.ProposalCuration && p.Trigger != CurateTriggerRecover && now.Sub(p.CreatedAt) >= staleRecurateAfter &&
-				e.staleConflicts(ctx, repo, p) {
+			if p := props[i]; p.State == store.ProposalPending && p.Kind == store.ProposalCuration && p.Trigger != CurateTriggerRecover &&
+				(now.Sub(p.CreatedAt) >= staleRecurateAfter && e.staleConflicts(ctx, repo, p) || e.criticBackStale(ctx, repo, p, now)) {
 				out = append(out, curateDue{repo: repo, trigger: CurateTriggerStale, stale: &p})
 			}
 			continue
@@ -681,7 +687,7 @@ func (e *Engine) runCurate(ctx context.Context, repo store.Repo, trigger string)
 		stop("the superseded proposal: " + oneLine(err.Error(), retroWhyRunes))
 		return
 	}
-	prompt, promptSHA, err := e.curatePrompt(scratch, nr, over, len(misses), superseded)
+	prompt, promptSHA, err := e.curatePrompt(scratch, nr, over, len(misses), superseded, notes.LeakingLines(state.Notes))
 	if err != nil {
 		stop(oneLine(err.Error(), retroWhyRunes))
 		return
@@ -929,9 +935,10 @@ func (e *Engine) curateSuperseded(ctx context.Context, repo store.Repo, scratch 
 }
 
 // curatePrompt renders the curator's prompt for scratch (with misses.json
-// when it was given misses, and the superseded proposal it follows up on),
-// and the SHA-256 of its template (kept with the proposal).
-func (e *Engine) curatePrompt(scratch notes.Scratch, nr notes.Repo, over []string, misses int, superseded int64) (string, string, error) {
+// when it was given misses, the superseded proposal it follows up on, and
+// the numbers of the notes' lines the leak rules refuse), and the SHA-256 of
+// its template (kept with the proposal).
+func (e *Engine) curatePrompt(scratch notes.Scratch, nr notes.Repo, over []string, misses int, superseded int64, leaks []int) (string, string, error) {
 	p, err := e.cfg.ResolvePrompt(e.cfg.Notes.Prompt)
 	if err != nil {
 		return "", "", fmt.Errorf("the curator's prompt cannot be read: %w", err)
@@ -939,12 +946,33 @@ func (e *Engine) curatePrompt(scratch notes.Scratch, nr notes.Repo, over []strin
 	text, err := agents.RenderPrompt(p, curateData{Repo: nr.FullName(), Dir: scratch.Dir, Current: scratch.Current(),
 		CurrentHarness: scratch.CurrentHarness(), Usage: scratch.Usage(), Proposal: scratch.Proposal(), Harness: scratch.Harness(),
 		Changes: scratch.Changes(), Limits: e.notesLimits(), Over: over, UnusedRounds: store.NotesUnusedRounds,
-		Misses: missesPath(scratch, misses), MissCount: misses, Superseded: supersededPath(scratch, superseded), SupersededID: superseded})
+		Misses: missesPath(scratch, misses), MissCount: misses, Leaks: lineNumbers(leaks), Superseded: supersededPath(scratch, superseded),
+		SupersededID: superseded})
 	if err != nil {
 		return "", "", fmt.Errorf("the curator's prompt does not render: %w", err)
 	}
 	sum := sha256.Sum256([]byte(p.Text))
 	return text, hex.EncodeToString(sum[:]), nil
+}
+
+// lineNumbers names lines by number: "Line 981", "Lines 981 and 982",
+// "Lines 541, 981 and 982", the first curateLeaksNamed and how many more.
+// "" for none.
+func lineNumbers(nums []int) string {
+	if len(nums) == 0 {
+		return ""
+	}
+	words := make([]string, 0, min(len(nums), curateLeaksNamed))
+	for _, n := range nums[:min(len(nums), curateLeaksNamed)] {
+		words = append(words, strconv.Itoa(n))
+	}
+	if more := len(nums) - len(words); more > 0 {
+		return "Lines " + strings.Join(words, ", ") + fmt.Sprintf(" and %d more", more)
+	}
+	if len(words) == 1 {
+		return "Line " + words[0]
+	}
+	return "Lines " + strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 // supersededPath is the superseded proposal's directory when the curation

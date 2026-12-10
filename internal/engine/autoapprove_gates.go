@@ -227,6 +227,9 @@ func (e *Engine) autoGateRefusal(ctx context.Context, c store.RepoPR, sum store.
 	if _, held := e.heldReviewOf(ctx, pr.ID, sum.ReviewID); held {
 		return autoRefusal{why: approvalHoldRefusal, waits: true} // approval_hold.go: the full pass after it decides
 	}
+	if e.withoutCodexHead(ctx, pr.ID, sum.SHA) {
+		return autoRefusal{why: withoutCodexRefusal} // budget_fallback.go: a Codex round of the head decides
+	}
 	if r := e.missingReports(ctx, pr.ID, sum); r.why != "" {
 		if f, _ := e.changedFilesRefusal(ctx, pr); refusesForGood(f.public) {
 			return f // the head is refused for good: its words, and no completion of the review (complete.go)

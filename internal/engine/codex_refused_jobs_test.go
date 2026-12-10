@@ -46,6 +46,7 @@ func wantPRFlaggedBy(t *testing.T, h *harness, n int, role, by, head string) {
 	if !h.hasEvent(fmt.Sprintf("pr:talkable/talkable#%d", n), "pr.codex_flagged") {
 		t.Error("no pr.codex_flagged event")
 	}
+	h.e.toastWG.Wait() // the flag's urgent toast runs in a goroutine: a caller that waited for its job alone (the staging resolver's await) may be ahead of it
 	h.wantToasts(flagToast, 1)
 }
 

@@ -195,9 +195,9 @@ func statusPinState(p statusPin, now time.Time) string {
 }
 
 // statusMachineText is a machine line's value: "6 rounds of talkable:
-// `bundle exec rspec`: no test database for the worktree, last 09:24" (the
-// repository without its owner; the command and the error are the judge's
-// text, cleaned and cut).
+// `bundle exec rspec`: no test database for the worktree (2 with another
+// error), last 09:24" (the repository without its owner; the command and
+// the newest error are the judge's text, cleaned and cut).
 func statusMachineText(m statusMachine, now time.Time) string {
 	name := m.Repo
 	if i := strings.LastIndex(name, "/"); i >= 0 {
@@ -210,7 +210,7 @@ func statusMachineText(m statusMachine, now time.Time) string {
 	if msg := strings.TrimSpace(statusSafe(m.Error, 160)); msg != "" {
 		s += ": " + msg
 	}
-	return s + ", last " + inspClock(now, m.Last)
+	return s + engine.MachineOthers(m.Others) + ", last " + inspClock(now, m.Last)
 }
 
 // statusPromptsText is the prompts line's value while a running daemon's
@@ -397,6 +397,8 @@ func statusCodexText(u statusCodexUsage, now time.Time) string {
 	switch {
 	case u.OverruledAt != nil:
 		s += "; lifted by magnum resume " + inspClock(now, *u.OverruledAt) + ": the caps wait for Codex's next reading"
+	case u.Hard > 0 && pct >= u.Hard && u.HardFallback:
+		s += fmt.Sprintf("; at the hard cap %g%%: rounds run without Codex, the judge_fallback judging", u.Hard)
 	case u.Hard > 0 && pct >= u.Hard:
 		s += fmt.Sprintf("; at the hard cap %g%%: rounds that need Codex pause", u.Hard)
 	case u.Soft > 0 && pct >= u.Soft:
@@ -423,7 +425,33 @@ func statusCodexText(u statusCodexUsage, now time.Time) string {
 			s += ": within the window"
 		}
 	}
-	return s
+	return s + statusWithoutCodexText(u.WithoutCodex, now)
+}
+
+// statusWithoutCodexShown is how many of the rounds that ran without Codex
+// the codex line names; the JSON has them all.
+const statusWithoutCodexShown = 5
+
+// statusWithoutCodexText names the rounds that ran without Codex at the
+// hard cap since the reset, newest first: "; 2 rounds ran without Codex
+// since the reset: talkable/talkable#5 11:00, talkable/talkable#2 10:00"
+// ("" for none).
+func statusWithoutCodexText(rounds []statusWithoutCodex, now time.Time) string {
+	if len(rounds) == 0 {
+		return ""
+	}
+	what := "1 round ran"
+	if len(rounds) > 1 {
+		what = strconv.Itoa(len(rounds)) + " rounds ran"
+	}
+	var names []string
+	for _, r := range rounds[:min(len(rounds), statusWithoutCodexShown)] {
+		names = append(names, statusSafe(r.PR, 80)+" "+inspClock(now, r.At))
+	}
+	if more := len(rounds) - len(names); more > 0 {
+		names = append(names, fmt.Sprintf("%d more", more))
+	}
+	return "; " + what + " without Codex since the reset: " + strings.Join(names, ", ")
 }
 
 // statusRetroText is the retro line's value: when the last retro finished
@@ -480,6 +508,10 @@ func statusRetroText(ro statusRetro, now time.Time) string {
 	return s
 }
 
+// statusHeldWhyRunes clips the reason of a held skill proposal on the
+// learn line.
+const statusHeldWhyRunes = 200
+
 // statusLearnText is the learn line's value: the newest skill proposal and
 // what became of it, the proposals the gate holds for review, the passed
 // ones waiting to land, the ones waiting for the gate, and a landed version
@@ -490,7 +522,19 @@ func statusLearnText(l statusLearn, now time.Time) string {
 		parts = append(parts, fmt.Sprintf("last proposal %d %s, made %s", p.ID, p.State, inspAgo(now, &p.Created)))
 	}
 	if l.Held > 0 {
-		parts = append(parts, fmt.Sprintf("%d held for review (`magnum learn --review`)", l.Held))
+		s := fmt.Sprintf("%d held for review (`magnum learn --review`", l.Held)
+		switch {
+		case l.HeldExpires == nil:
+		case l.HeldExpires.After(now):
+			s += ", expires " + inspAgo(now, l.HeldExpires)
+		default: // the daemon's scan expires it
+			s += ", expired, waiting for the daemon"
+		}
+		s += ")"
+		if l.HeldWhy != "" {
+			s += ": " + textx.Clip(textx.FirstLine(l.HeldWhy), statusHeldWhyRunes)
+		}
+		parts = append(parts, s)
 	}
 	if l.Passed > 0 {
 		parts = append(parts, fmt.Sprintf("%d passed, waiting to land", l.Passed))

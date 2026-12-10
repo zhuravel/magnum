@@ -36,6 +36,7 @@ func TestStatusListsTheReviewMachinesFailures(t *testing.T) {
 			map[string]any{"cmd": "bundle exec rspec spec/models/x" + strconv.Itoa(i) + "_spec.rb", "error": "no test database for the worktree"})
 	}
 	env(now.Add(-2*time.Hour), "example/app#3", "Deadlock found "+statusNoise)
+	env(now.Add(-3*time.Hour), "example/app#4", "Deadlock found in another table")
 	env(now.Add(-25*time.Hour), "example/old#1", map[string]any{"cmd": "yarn test", "error": "too old to list"})
 
 	r, err := statusGather(ctx, d, statusOptions{})
@@ -47,8 +48,8 @@ func TestStatusListsTheReviewMachinesFailures(t *testing.T) {
 	out := b.String()
 	for _, want := range []string{
 		"machine:  6 rounds of talkable: `bundle exec rspec`: no test database for the worktree, last " + inspClock(now, now) + "\n",
-		"machine:  1 round of app: Deadlock found ",
-		"next, last " + inspClock(now, now.Add(-2*time.Hour)) + "\n",
+		"machine:  2 rounds of app: Deadlock found ",
+		"next (1 with another error), last " + inspClock(now, now.Add(-2*time.Hour)) + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
@@ -76,7 +77,7 @@ func TestStatusListsTheReviewMachinesFailures(t *testing.T) {
 		m.Error != "no test database for the worktree" || !m.Last.Equal(now) {
 		t.Errorf("first group = %+v", m)
 	}
-	if m := got.Machine[1]; m.Repo != "example/app" || m.Cmd != "" || m.Rounds != 1 || !m.Last.Equal(now.Add(-2*time.Hour)) {
+	if m := got.Machine[1]; m.Repo != "example/app" || m.Cmd != "" || m.Rounds != 2 || m.Others != 1 || !m.Last.Equal(now.Add(-2*time.Hour)) {
 		t.Errorf("second group = %+v", m)
 	}
 

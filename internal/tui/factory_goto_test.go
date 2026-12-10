@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,6 +119,19 @@ func TestAGotoOfAWaitThatIsGoneSaysSo(t *testing.T) {
 	h.feed(factoryGotoMsg{})
 	if h.m.view != fvHome {
 		t.Fatalf("the blocker: view %v, want home", h.m.view)
+	}
+}
+
+// A PR's waits are one item of the list, under the key of one of them
+// (needyou.Merge): a request of the key of another of its waits shows that
+// item, and says nothing of it no longer waiting.
+func TestAGotoOfAnotherWaitOfAPRShowsItsItem(t *testing.T) {
+	q := &gotoQueue{}
+	h := factoryGoto(t, q, nil)
+	q.push(needyou.Item{Key: "example/shop#7 QA on void", Repo: "example/shop", PR: 7})
+	h.feed(factoryGotoMsg{})
+	if v := h.view(); strings.Contains(v, "no longer waits") {
+		t.Fatalf("a wait of the PR's item said to be gone:\n%s", v)
 	}
 }
 

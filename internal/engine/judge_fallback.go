@@ -69,10 +69,23 @@ func (e *Engine) rolesForPR(ctx context.Context, w *config.Watch, prID int64) []
 
 // rolesFlagged is rolesForPR for the PR's flag f (flagged: it has one).
 func (e *Engine) rolesFlagged(ctx context.Context, w *config.Watch, prID int64, f CodexFlag, flagged bool) []config.Role {
+	roles, _ := e.rolesNoted(ctx, w, prID, f, flagged)
+	return roles
+}
+
+// rolesNoted is rolesFlagged with what the Codex hard cap changed in a PR
+// without a flag (budget_fallback.go: cappedRoles, before the holds).
+func (e *Engine) rolesNoted(ctx context.Context, w *config.Watch, prID int64, f CodexFlag, flagged bool) ([]config.Role, withoutCodex) {
 	roles := e.cfg.RolesFor(w)
 	if !flagged {
-		return e.heldRoles(ctx, w, prID, roles) // kind_hold.go: a shared launch failure's hold of a kind
+		capped, wc := e.cappedRoles(ctx, w, roles)
+		return e.heldRoles(ctx, w, prID, capped), wc // kind_hold.go: a shared launch failure's hold of a kind
 	}
+	return e.rolesOfFlag(w, roles, f), withoutCodex{}
+}
+
+// rolesOfFlag is roles for a PR whose flag is f (rolesFlagged).
+func (e *Engine) rolesOfFlag(w *config.Watch, roles []config.Role, f CodexFlag) []config.Role {
 	fb, ok := e.fallbackRole(f)
 	if f.unread {
 		fb, ok = e.fallbackRole(CodexFlag{Kind: f.Kind, Fallback: e.refusalFallback(w, f.Kind)})
@@ -102,19 +115,21 @@ func withoutKind(roles []config.Role, kind string, fb config.Role, has bool) []c
 }
 
 // setupRoles is the roles a round's setup starts (rolesForPR, its flag and
-// the factory's stack links read now: codexFlagNow), or why the round may
-// not start now: a flag that cannot be read (the PR's Codex work waits, its
-// words naming what cannot be read), or one with no fallback judge to take
-// the round (dispatch then holds the PR, holdFlagged). Either way the
-// setup is no attempt of the PR's and is tried again a minute later.
-func (e *Engine) setupRoles(ctx context.Context, w *config.Watch, prID int64) ([]config.Role, *setupError) {
+// the factory's stack links read now: codexFlagNow), with what the Codex
+// hard cap changed in them (cappedRoles), or why the round may not start
+// now: a flag that cannot be read (the PR's Codex work waits, its words
+// naming what cannot be read), or one with no fallback judge to take the
+// round (dispatch then holds the PR, holdFlagged). Either way the setup is
+// no attempt of the PR's and is tried again a minute later.
+func (e *Engine) setupRoles(ctx context.Context, w *config.Watch, prID int64) ([]config.Role, withoutCodex, *setupError) {
 	f, flagged := e.codexFlagNow(ctx, prID)
 	if flagged {
 		if _, ok := e.fallbackRole(f); !ok {
-			return nil, &setupError{err: errors.New(f.SkipReason()), noCharge: true, retryAt: e.now().Add(busyRetry)}
+			return nil, withoutCodex{}, &setupError{err: errors.New(f.SkipReason()), noCharge: true, retryAt: e.now().Add(busyRetry)}
 		}
 	}
-	return e.rolesFlagged(ctx, w, prID, f, flagged), nil
+	roles, wc := e.rolesNoted(ctx, w, prID, f, flagged)
+	return roles, wc, nil
 }
 
 // judgeForPR is the judge a round of the PR runs (rolesForPR); the zero

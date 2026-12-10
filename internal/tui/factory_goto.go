@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -41,6 +42,24 @@ func gotoAsked(at, now time.Time) time.Time {
 		return now
 	}
 	return at
+}
+
+// gotoIn is the item of l that a request of want shows: the one of its
+// key, else the one of its PR, whose waits are one item under the key of
+// one of them (needyou.Merge); ok is false for none.
+func gotoIn(l *needyou.List, want needyou.Item) (needyou.Item, bool) {
+	if l == nil {
+		return needyou.Item{}, false
+	}
+	if i := slices.IndexFunc(l.Items, func(x needyou.Item) bool { return x.Key == want.Key }); i >= 0 {
+		return l.Items[i], true
+	}
+	if pr := want.PRKey(); pr != "" {
+		if i := slices.IndexFunc(l.Items, func(x needyou.Item) bool { return x.PRKey() == pr }); i >= 0 {
+			return l.Items[i], true
+		}
+	}
+	return needyou.Item{}, false
 }
 
 // gotoStale reports whether a request kept since at is older than
@@ -114,14 +133,9 @@ func (m *factoryModel) gotoWait(want needyou.Item, at time.Time) tea.Cmd {
 		return nil
 	}
 	m.gotoPending = nil
-	it, waits := want, false
-	if l := m.data.Needs; l != nil {
-		for _, x := range l.Items {
-			if x.Key == want.Key {
-				it, waits = x, true
-				break
-			}
-		}
+	it, waits := gotoIn(m.data.Needs, want)
+	if !waits {
+		it = want
 	}
 	name, _ := it.Parts()
 	if !waits {

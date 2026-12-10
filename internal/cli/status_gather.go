@@ -65,6 +65,7 @@ func statusGather(ctx context.Context, d statusDeps, o statusOptions) (statusRep
 	statusGatherGitHub(kv, now, &r) // before the pauses: the budget pause comes first
 	statusGatherWebhooks(ctx, d, &r)
 	statusGatherUsage(d, kv, &r)
+	statusGatherWithoutCodex(ctx, d, &r)
 	statusGatherRetro(ctx, d, kv, &r)
 	statusGatherLearn(ctx, d, kv, &r)
 	statusGatherNotes(ctx, d, &r)
@@ -336,7 +337,7 @@ func statusGatherUsage(d statusDeps, kv statusKV, r *statusReport) {
 	}
 	u.Plan, _ = kv.get(engine.KVUsageCodexPlan)
 	if d.Config != nil {
-		u.Soft, u.Hard = d.Config.Usage.CodexSoft, d.Config.Usage.CodexHard
+		u.Soft, u.Hard, u.HardFallback = d.Config.Usage.CodexSoft, d.Config.Usage.CodexHard, d.Config.Usage.CodexHardFallback
 	}
 	if u.ResetsAt != nil {
 		if p, ok := usage.PaceOf(float64(u.Percent), u.WindowMinutes, *u.ResetsAt, r.GeneratedAt); ok && p.Used > 0 {
@@ -410,10 +411,12 @@ func statusGatherLearn(ctx context.Context, d statusDeps, kv statusKV, r *status
 	if len(ps) > 0 {
 		l.Last = &statusLearnLast{ID: ps[0].ID, State: ps[0].State, Created: ps[0].CreatedAt}
 	}
-	for _, p := range ps {
+	for _, p := range ps { // newest first: the last held one seen is the oldest
 		switch p.State {
 		case store.LearnHeld:
 			l.Held++
+			expires := engine.LearnProposalExpires(p)
+			l.HeldWhy, l.HeldExpires = p.Reason, &expires
 		case store.LearnPassed:
 			l.Passed++
 		case store.LearnGating:
@@ -463,6 +466,37 @@ func statusGatherAutoApproved(ctx context.Context, d statusDeps, r *statusReport
 	}
 }
 
+// statusGatherWithoutCodex lists the rounds that started without Codex at
+// the hard cap (engine.EventRoundWithoutCodex) since the Codex window began
+// (the last 7 days when its length or reset is unknown), newest first; only
+// while the daemon recorded a reading.
+func statusGatherWithoutCodex(ctx context.Context, d statusDeps, r *statusReport) {
+	u := r.Codex
+	if u == nil {
+		return
+	}
+	since := r.GeneratedAt.Add(-7 * 24 * time.Hour)
+	if u.ResetsAt != nil && u.WindowMinutes > 0 {
+		since = u.ResetsAt.Add(-time.Duration(u.WindowMinutes) * time.Minute)
+	}
+	evs, err := d.Store.EventsOfKindsSince(ctx, since, engine.EventRoundWithoutCodex)
+	if err != nil {
+		r.Warnings = append(r.Warnings, "rounds without Codex: "+err.Error())
+		return
+	}
+	for _, ev := range slices.Backward(evs) {
+		if ev.Subject == nil {
+			continue
+		}
+		pr, ok := strings.CutPrefix(*ev.Subject, "pr:")
+		if !ok {
+			continue
+		}
+		u.WithoutCodex = append(u.WithoutCodex, statusWithoutCodex{PR: pr, At: ev.At, Message: ev.Message})
+	}
+	slices.SortStableFunc(u.WithoutCodex, func(a, b statusWithoutCodex) int { return b.At.Compare(a.At) })
+}
+
 // statusGatherMachine groups the review machine's failures the judges
 // reported (round.environment) in the last engine.MachineWindow by
 // repository and command.
@@ -473,7 +507,7 @@ func statusGatherMachine(ctx context.Context, d statusDeps, r *statusReport) {
 		return
 	}
 	for _, g := range engine.MachineGroups(evs) {
-		r.Machine = append(r.Machine, statusMachine{Repo: g.Repo, Cmd: g.Cmd, Error: g.Error, Rounds: g.Rounds, Last: g.Last})
+		r.Machine = append(r.Machine, statusMachine{Repo: g.Repo, Cmd: g.Cmd, Error: g.Error, Rounds: g.Rounds, Others: g.Others, Last: g.Last})
 	}
 }
 
@@ -620,6 +654,9 @@ func statusGatherPauses(d statusDeps, kv statusKV, r *statusReport) {
 		switch {
 		case reason == string(agents.HealthLoginRequired):
 			p.Fix = rolesLoginCommand(tool) + " (magnum re-checks every minute)"
+		case reason == engine.BudgetPauseReason && d.Config != nil && d.Config.Usage.CodexHardFallback:
+			p.Fix = "rounds run without Codex while it lasts ([usage] codex_hard_fallback): the judge_fallback judges in a Codex judge's place and the Codex reviewers sit out; " +
+				"a watch without a judge_fallback waits, and Codex's roles run again once the Codex budget is below [usage] codex_hard; `magnum resume --tool " + tool + "` lifts it when Codex's reading is stale, as after a switch to another Codex account"
 		case reason == engine.BudgetPauseReason:
 			p.Fix = "rounds that need " + tool + " resume by themselves once the Codex budget is below [usage] codex_hard (raise it, or set it to 0, to go on); `magnum resume --tool " + tool + "` lifts it when Codex's reading is stale, as after a switch to another Codex account"
 		case reason == engine.HooksReviewPauseReason:

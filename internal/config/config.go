@@ -290,6 +290,13 @@ type Usage struct {
 	// CodexHard: at or above this share every kind backed by Codex pauses
 	// until the budget drops below it again. 0 = off.
 	CodexHard float64 `toml:"codex_hard"`
+	// CodexHardFallback: while CodexHard pauses Codex, a review round, and
+	// the factory's local review, runs without Codex instead of waiting: the
+	// watch's judge_fallback judges in a Codex judge's place, and the Codex
+	// reviewers (agent and shell roles) sit out. A Codex judge without a
+	// fallback still waits, and such a round never approves. Default false:
+	// rounds wait for the cap until the operator turns it on.
+	CodexHardFallback bool `toml:"codex_hard_fallback"`
 	// CodexHome is the CODEX_HOME whose sessions are read; "" = $CODEX_HOME,
 	// else ~/.codex.
 	CodexHome string `toml:"codex_home"`
@@ -316,6 +323,12 @@ type GitHub struct {
 	// that identity's budget to recover, while running rounds finish and the
 	// poll keeps its own floor of 50. 0 = off; at most 5000.
 	BudgetFloor int `toml:"budget_floor"`
+	// Bots are the logins of accounts that act as bots though GitHub keeps
+	// them as users, with no "[bot]" (a company's deploy or status
+	// account): github.IsBot counts them as bots everywhere, in any case
+	// and with or without "[bot]" (github.SetBots, which the CLI sets as it
+	// loads the config). None by default.
+	Bots []string `toml:"bots"`
 }
 
 type Herdr struct {
@@ -700,6 +713,13 @@ type Pool struct {
 	// (unset) is the MySQL when Databases is set, [] none. Its repository's
 	// [[factory.repo]]'s services join them either way.
 	Services []string `toml:"services"`
+	// PostCheckoutPaths are pathspecs (SchemaPaths' rules) whose files at
+	// the checkout's HEAD join the lockfiles PostCheckout reruns on: a
+	// checkout whose matching files differ from the last run's reruns
+	// PostCheckout, so a build the code reads (webpack's manifest of its
+	// entry points) follows a base or a PR that adds an entry. None
+	// matching adds nothing, as a missing lockfile does.
+	PostCheckoutPaths []string `toml:"post_checkout_paths"`
 	// ResetDBOnSchemaChange runs ResetDB before the reviewers of a round
 	// whose checkout's files under SchemaPaths differ from those the slot's
 	// databases were last loaded from (slots.CheckSchema), as the first

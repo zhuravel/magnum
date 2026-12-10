@@ -120,8 +120,9 @@ var (
 func newGotoCmd(c *Context) *cobra.Command {
 	cmd := newCommand(groupAct, gotoUsage, "show where a wait on you is acted on: its card, its PR's row or its agent's pane",
 		"Show the place where you act on one wait on you, the one of this key in `magnum needs` (a task's number, a PR's "+
-			"owner/repo#N, or the whole key, such as \"example/shop#7 QA on void\" or \"factory:disk\"; a task's number or a "+
-			"PR's key that names exactly one wait is that wait). A click on an alert or on a Needs you row runs it, and "+
+			"owner/repo#N, or the whole key, such as \"example/shop#7 QA on void\" or \"factory:disk\"; a PR's waits are one "+
+			"item, which its key and the key of each of its waits name, and a task's number that names exactly one item "+
+			"is that item). A click on an alert or on a Needs you row runs it, and "+
 			"`magnum needs --json` gives each item's command as goto. A live agent of the wait's PR that is blocked on a "+
 			"dialog, or the live agent pane of a PR that needs attention, is focused as `magnum attention` focuses it; a "+
 			"parked session is never restored. A wait of the factory daemon (a task's questions or ready card, a fixer's "+
@@ -160,17 +161,22 @@ func runGoto(c *Context, pos []string) int {
 
 // gotoRun is goto of key, in its one line.
 func gotoRun(ctx context.Context, c *Context, key string) string {
+	if err := c.LoadConfig(); err != nil { // what waits on you reads it (gatherNeedsRows)
+		return key + ": " + textx.FirstLine(err.Error())
+	}
 	d, err := actNewDeps(c, actFull)
 	if err != nil {
 		return key + ": " + textx.FirstLine(err.Error())
 	}
 	defer d.Close()
-	return gotoMain(ctx, d, key)
+	return gotoMain(ctx, c, d, key)
 }
 
-// gotoMain shows the place of the wait key names, and says what it did.
-func gotoMain(ctx context.Context, d *actDeps, key string) string {
-	l, rows := gotoNeeds(ctx, d)
+// gotoMain shows the place of the wait key names, and says what it did:
+// what waits on you is read as `magnum needs` reads it, the review
+// daemon's rows from d's registry.
+func gotoMain(ctx context.Context, c *Context, d *actDeps, key string) string {
+	l, rows := gatherNeedsRows(ctx, c, d.Store)
 	it, found, many := gotoFind(l, key)
 	switch {
 	case len(many) > 1:
@@ -212,18 +218,12 @@ func gotoGone(l needyou.List, kind string) string {
 	return " no longer waits on you"
 }
 
-// gotoNeeds is what waits on you now, as `magnum needs` reads it, and the
-// review daemon's rows it read.
-func gotoNeeds(ctx context.Context, d *actDeps) (needyou.List, []tui.PRBoardRow) {
-	fitems, fok := readFactoryNeeds(d.Layout, controlSys.FactoryAlive(d.Layout))
-	rows, rok := reviewRows(ctx, d.Store, d.Cfg, d.Layout)
-	return needsOf(fitems, fok, rows, rok, inspNow()), rows
-}
-
 // gotoFind is the wait of l that key names: the one of that key, else the
-// one wait of the task or of the PR (owner/repo#N alone) key names; found
-// is false for none, and many are the keys of the waits it names when it
-// names several.
+// one wait of the task or of the PR key names. A PR's waits are one item
+// of l (needyou.Merge), under the key of one of them, so the key of
+// another of its waits ("example/shop#7 QA on bart") names that item too.
+// found is false for none, and many are the keys of the waits it names
+// when it names several (a task's PRs).
 func gotoFind(l needyou.List, key string) (it needyou.Item, found bool, many []string) {
 	for _, x := range l.Items {
 		if strings.EqualFold(x.Key, key) {
@@ -233,7 +233,7 @@ func gotoFind(l needyou.List, key string) (it needyou.Item, found bool, many []s
 	want := gotoItem(key)
 	var hits []needyou.Item
 	for _, x := range l.Items {
-		if want.Task > 0 && x.Task == want.Task || want.PR > 0 && !strings.Contains(key, " ") && x.PRKey() == want.PRKey() {
+		if want.Task > 0 && x.Task == want.Task || want.PR > 0 && x.PRKey() == want.PRKey() {
 			hits = append(hits, x)
 		}
 	}
@@ -257,9 +257,9 @@ func gotoKind(cfg *config.Config, it needyou.Item, found bool, rows []tui.PRBoar
 		strings.HasPrefix(it.Key, needyou.KindFactory+":"), strings.Contains(it.Key, " QA on "):
 		return screens.KindFactory
 	case cfg.OwnPRsOnFactory() && it.PRKey() != "":
-		self := cfg.SelfMatch()
+		mine := ownBoardRow(cfg)
 		for _, r := range rows {
-			if needyou.PRKey(r.Owner+"/"+r.Repo, r.Number) == it.PRKey() && ownOnFactory(cfg, self, r) {
+			if needyou.PRKey(r.Owner+"/"+r.Repo, r.Number) == it.PRKey() && mine(r) {
 				return screens.KindFactory
 			}
 		}

@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -94,5 +97,37 @@ func TestAFixReportThatDoesNotFitIsRewrittenOnceInTheFixersRun(t *testing.T) {
 				t.Errorf("fix run %s", r.State)
 			}
 		})
+	}
+}
+
+// A fixer told to rewrite its report that does not end its turn within the
+// grace fails the job, naming the place and the grace, never the line: the
+// wait for the rewrite is bounded by pipeline.TimeUpGrace. Mutant: the
+// timeout of that wait returned as it is, or not waited for.
+func TestAFixerThatDoesNotEndItsReportsRewriteFailsTheJobAfterItsGrace(t *testing.T) {
+	h, git := fixHarness(t)
+	pr := fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+	fixer(h, git, "", strayFixReport)
+	h.e.d.Sleep = func(ctx context.Context, d time.Duration) error { h.clock.Add(d); return ctx.Err() }
+	var told time.Time
+	h.ag.mu.Lock()
+	h.ag.onRetell = func(store.Run, string) { told = h.clock.Now() } // the run is back at work and stays so
+	h.ag.mu.Unlock()
+	id := h.fix(FixPayload{})
+	h.handle()
+	h.wantDone(id)
+	if told.IsZero() {
+		t.Fatal("the fixer was not told to rewrite its report")
+	}
+	failed, ok := h.fixEvent("fix.failed")
+	if !ok || !strings.Contains(failed.Message, "was asked to rewrite its report ("+strayPlace+") and did not end its turn in ") ||
+		strings.Contains(failed.Message, "Specs passed.") {
+		t.Errorf("fix.failed %q, %v; want the place and the grace named, not the line", failed.Message, ok)
+	}
+	if waited := h.clock.Now().Sub(told); waited < pipeline.TimeUpGrace || waited > pipeline.TimeUpGrace+fixPoll {
+		t.Errorf("the job failed %s after the fixer was told, want its grace, %s", waited, pipeline.TimeUpGrace)
+	}
+	if r := h.fixRuns(pr.ID)[0]; r.State == store.RunEnded || r.State == store.RunVerified {
+		t.Errorf("fix run %s, want it failed or abandoned", r.State)
 	}
 }

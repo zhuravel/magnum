@@ -255,6 +255,48 @@ func openWatchConfig() *config.Config {
 	return cfg
 }
 
+// A PR's attention and stalemate wait on you since they went up (the event
+// that raised the attention, the stalemate's own Since), which a later
+// write of magnum's row leaves where they were: the screens count their
+// wait from there, never from the row's last write.
+func TestPRStatesReadWhenTheAttentionAndTheStalemateBegan(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	head := strings.Repeat("ab", 20)
+	argued := magnumPR(t, st, 7, head, nil)
+	attn := magnumPR(t, st, 9, head, nil)
+	if err := st.TransitionPR(ctx, attn.ID, nil, store.PRNeedsAttention, func(u *store.PRUpdate) {
+		u.Set("last_error", "judge reported a blocker: the slot's database is gone")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	raised, flagged := now.Add(-72*time.Hour), now.Add(-30*time.Hour)
+	if _, err := st.AppendEvent(ctx, store.Event{At: raised, Level: "warn", Subject: new("pr:example/shop#9"), Kind: store.EventPRNeedsAttention,
+		Message: "needs attention"}); err != nil {
+		t.Fatal(err)
+	}
+	setKV(t, st, engine.KVPRAttention(attn.ID), "blocked")
+	setKV(t, st, engine.KVPRStalemate(argued.ID), engine.Stalemate{Since: flagged,
+		Threads: []engine.StalemateThread{{ID: "T1", URL: "https://github.com/example/shop/pull/7#r1"}}})
+	for _, pr := range []store.PR{argued, attn} { // a later poll's write of the rows
+		if err := st.UpdatePR(ctx, pr.ID, func(u *store.PRUpdate) { u.Set("activity_at", now) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refs := []PRRef{{"example/shop", 7}, {"example/shop", 9}}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[refs[0]]; !v.Stalemate || !v.StalemateSince.Equal(flagged) {
+		t.Errorf("#7's stalemate %v since %v, want since %v", v.Stalemate, v.StalemateSince, flagged)
+	}
+	if v := views[refs[1]]; v.State != store.PRNeedsAttention || !v.AttentionSince.Equal(raised) {
+		t.Errorf("#9's attention since %v (row written %v), want %v", v.AttentionSince, v.UpdatedAt, raised)
+	}
+}
+
 // The factory reads magnum's registry for its PRs and never migrates it:
 // one a migration behind this build (magnum's daemon still runs the build
 // before) or one ahead of it (a newer magnum) is an error, and the file is
@@ -1436,11 +1478,11 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 
 	// #9: the factory's; an older head's review, a reply round, then a judge
 	// round that posted, whose result did not read (the last review stays
-	// the older head's).
+	// the older head's), as its run with no result (NoResult).
 	nine := magnumPR(t, st, 9, head, nil)
 	nineReview := posted(nine, older, 901)
 	replied(nine, 2, t0.Add(10*time.Minute))
-	addRun(store.Run{PRID: nine.ID, Round: 3, Role: store.RoleJudge, Kind: store.RunRereview, TargetSHA: head, CreatedAt: t0.Add(30 * time.Minute),
+	nineBare := addRun(store.Run{PRID: nine.ID, Round: 3, Role: store.RoleJudge, Kind: store.RunRereview, TargetSHA: head, CreatedAt: t0.Add(30 * time.Minute),
 		Outcome: new(pipeline.OutcomePosted), ReviewID: new(int64(903))})
 	reviewedAt(nine, head, store.PRReviewed)
 	handOverAt(t, st, 9, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
@@ -1502,8 +1544,9 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	}
 	if g := look(9); g.Review.RunID != nineReview.ID {
 		t.Errorf("#9's last review %+v, want the older head's", g.Review)
-	} else if g.Stands != nil {
-		t.Errorf("#9, a judge round posted after the older head's review: stands %+v, want none", g.Stands)
+	} else if g.Stands != nil || g.NoResult != nineBare.ID {
+		t.Errorf("#9, a judge round posted after the older head's review with no result: stands %+v, no result %q; want none, and its run",
+			g.Stands, g.NoResult)
 	}
 	if g := rowAlone(14); !g.HasOwner || g.Owner.Owner != fixwork.OwnerReturning || g.Owner.Factory() {
 		t.Errorf("#14's owner row: %+v (has %v), want magnum's (returning)", g.Owner, g.HasOwner)
@@ -1517,8 +1560,8 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	if g, err := m.FixLook(ctx, PRRef{"example/shop", 10}); err == nil {
 		t.Errorf("#10, an owner row that does not parse: %+v, want an error", g)
 	}
-	if g := look(11); g.Stands != nil {
-		t.Errorf("#11, magnum has not reviewed the head: stands %+v, want none", g.Stands)
+	if g := look(11); g.Stands != nil || g.NoResult != "" {
+		t.Errorf("#11, magnum has not reviewed the head: stands %+v, no result %q; want none", g.Stands, g.NoResult)
 	}
 	if g, err := m.FixLook(ctx, PRRef{"example/shop", 99}); err != nil || g.Found || g.HasOwner {
 		t.Errorf("#99, a PR magnum does not have: %+v, %v; want not found", g, err)

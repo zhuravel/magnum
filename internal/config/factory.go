@@ -146,6 +146,9 @@ type Factory struct {
 
 	// LocalReview is magnum's review loop on the change before the PR.
 	LocalReview FactoryLocalReview `toml:"local_review"`
+	// Heartbeat is the daemon's recheck, each tick, of what holds the fix
+	// loops ([factory.heartbeat]).
+	Heartbeat FactoryHeartbeat `toml:"heartbeat"`
 	// Repos are the repositories the factory writes code in
 	// ([[factory.repo]]), appended from every layer. A repository needs a
 	// [[watch]] that covers it: the first local round runs the review roles
@@ -175,6 +178,62 @@ type Factory struct {
 	// kind of task to the words of a free prompt that suggest it.
 	KindByJiraType map[string]string   `toml:"kind_by_jira_type"`
 	KindWords      map[string][]string `toml:"kind_words"`
+}
+
+// FactoryHeartbeat is [factory.heartbeat]: each tick the factory's daemon
+// rechecks what holds its fix loops by the rules of a registry (the
+// factory's heartbeat.go), with no agent, and lifts a hold whose cause is
+// gone, frees what it can, or asks you once.
+type FactoryHeartbeat struct {
+	// Enabled runs the heartbeat (on by default).
+	Enabled bool `toml:"enabled"`
+	// Off names the rules it skips (HeartbeatRules).
+	Off []string `toml:"off"`
+}
+
+// The heartbeat's rules ([factory.heartbeat] off takes their names).
+const (
+	// BeatDeadLease frees the lease of a fix loop at work that a factory
+	// daemon which no longer runs holds.
+	BeatDeadLease = "dead_lease"
+	// BeatRereviewPosted lifts the hold of a loop that ended because
+	// magnum's re-review did not post, once that re-review posted.
+	BeatRereviewPosted = "rereview_posted"
+	// BeatDefaultProven lifts the hold of a loop held for you only on
+	// defaults the fixer took on a local review's findings, once the round
+	// it was handed proves them the author's call.
+	BeatDefaultProven = "default_proven"
+	// BeatMovedOn lifts the hold of a loop whose PR's head moved on and
+	// whose attention magnum's row no longer holds.
+	BeatMovedOn = "moved_on"
+	// BeatReviewWaits asks you once about a person's review work that
+	// waits behind a hold: the PR's attention, your stop, the day's cap.
+	BeatReviewWaits = "review_waits"
+	// BeatRaiseGone clears the look's raise of a PR once magnum's row no
+	// longer holds its attention, the look's verdict at the head is idle
+	// with nothing open, and none of the raised items is open in its read.
+	BeatRaiseGone = "raise_gone"
+)
+
+// HeartbeatRules are the heartbeat's rules, in the order it runs them.
+var HeartbeatRules = []string{BeatDeadLease, BeatRereviewPosted, BeatDefaultProven, BeatMovedOn, BeatReviewWaits, BeatRaiseGone}
+
+// On reports whether the heartbeat runs rule.
+func (h FactoryHeartbeat) On(rule string) bool { return h.Enabled && !slices.Contains(h.Off, rule) }
+
+func (h FactoryHeartbeat) validate() []error {
+	var errs []error
+	seen := map[string]bool{}
+	for _, rule := range h.Off {
+		switch {
+		case !slices.Contains(HeartbeatRules, rule):
+			errs = append(errs, fmt.Errorf("factory.heartbeat.off entry %q must be one of %s", rule, strings.Join(HeartbeatRules, ", ")))
+		case seen[rule]:
+			errs = append(errs, fmt.Errorf("factory.heartbeat.off lists %q twice", rule))
+		}
+		seen[rule] = true
+	}
+	return errs
 }
 
 // FactoryLocalReview is [factory.local_review]. Round 1 runs the review
@@ -252,7 +311,7 @@ type FactoryRepo struct {
 	PostCheckout []string `toml:"post_checkout"`
 	ResetDB      []string `toml:"reset_db"`
 	// Installs run Run when Lock differs from the one the copy last
-	// installed.
+	// installed, or when the files Paths match differ from its last run's.
 	Installs []FactoryInstall `toml:"installs"`
 	// Server is the command that starts a copy's local server.
 	Server string `toml:"server"`
@@ -541,10 +600,23 @@ func LocalHost(host string) bool {
 }
 
 // FactoryInstall is an `installs` entry of a repository: Run runs when the
-// file Lock differs from the copy's last install.
+// file Lock differs from the copy's last install, or, for an entry with
+// Paths instead (pathspecs, a pool's schema_paths' rules), when the files
+// they match at the copy's HEAD differ from its last run's: a build the
+// code reads, such as webpack's manifest of its entry points.
 type FactoryInstall struct {
-	Lock string `toml:"lock"`
-	Run  string `toml:"run"`
+	Lock  string   `toml:"lock"`
+	Paths []string `toml:"paths"`
+	Run   string   `toml:"run"`
+}
+
+// Name is how the entry is known in its record and its step: its Lock, or
+// "paths " and its Paths joined by commas.
+func (in FactoryInstall) Name() string {
+	if len(in.Paths) > 0 {
+		return "paths " + strings.Join(in.Paths, ",")
+	}
+	return in.Lock
 }
 
 // FactoryPrecheck is [factory.repo.precheck]: what runs after the writer's
@@ -930,6 +1002,7 @@ func DefaultFactory() Factory {
 		HumanCooldown:  Duration{15 * time.Minute},
 		Sensitive:      []string{"Gemfile.lock", ".github/workflows/**", "config/**"},
 		LocalReview:    FactoryLocalReview{Cycles: 3, ExtraCycles: 2, CapGoOn: 2, MaxRounds: 8, LaterWithout: []string{RoleClaudeSimplify}, SecondJudge: FactorySecondJudgeWide},
+		Heartbeat:      FactoryHeartbeat{Enabled: true},
 		Roles:          DefaultFactoryRoles(),
 		CodexFallback: map[string]string{"fx-cause": "fx-cause-claude", "fx-critic": "fx-critic-claude", "fx-critic-narrow": "fx-critic-claude",
 			"fx-points-codex": "fx-points"},
@@ -1218,6 +1291,10 @@ func (c *Config) mergeFactory(md toml.MetaData, prev, src Factory, rawRoles []ma
 	mergeDefined(reflect.ValueOf(&f.LocalReview).Elem(), reflect.ValueOf(src.LocalReview), nil, func(p []string) bool {
 		return md.IsDefined(append([]string{"factory", "local_review"}, p...)...)
 	})
+	f.Heartbeat = prev.Heartbeat
+	mergeDefined(reflect.ValueOf(&f.Heartbeat).Elem(), reflect.ValueOf(src.Heartbeat), nil, func(p []string) bool {
+		return md.IsDefined(append([]string{"factory", "heartbeat"}, p...)...)
+	})
 }
 
 // mergedMap is base with the entries of over set on top, in a new map.
@@ -1385,6 +1462,7 @@ func (c *Config) validateFactory() []error {
 		}
 	}
 	errs = append(errs, f.LocalReview.validate()...)
+	errs = append(errs, f.Heartbeat.validate()...)
 	errs = append(errs, c.validateFactoryRoles()...)
 	errs = append(errs, c.validateFactoryKinds()...)
 	errs = append(errs, c.validateFactoryPickers()...)
@@ -1905,8 +1983,11 @@ func (c *Config) validateFactoryRepos() []error {
 			}
 		}
 		for _, in := range r.Installs {
-			if strings.TrimSpace(in.Lock) == "" || strings.TrimSpace(in.Run) == "" {
-				bad("an installs entry needs lock and run, got %+v", in)
+			if (strings.TrimSpace(in.Lock) == "") == (len(in.Paths) == 0) || strings.TrimSpace(in.Run) == "" {
+				bad("an installs entry needs run and either lock or paths, got %+v", in)
+			}
+			if slices.ContainsFunc(in.Paths, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+				bad("an installs entry's paths has a blank entry, got %+v", in)
 			}
 		}
 		if r.Reviewer != "" {

@@ -122,7 +122,7 @@ type Runtime interface {
 	Proving(entry int64) bool
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
-	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	Talk(ctx context.Context, t registry.Task, prompt, note string) (pane string, err error)
 	// Ask starts a role for one turn beside the task's liaison and sends it
 	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
 	// parks nothing and says so (agents.ErrHumanActive).
@@ -783,6 +783,10 @@ type Engine struct {
 	// read and PR work (ciNote).
 	ciErrs    map[string]string
 	fixHolder string
+	// lookNoted are the PR works whose look span this daemon wrote or
+	// checked since its start (lookWrite: an unchanged verdict gets its span
+	// once after an upgrade).
+	lookNoted map[int64]bool
 	// fixReadBound bounds one of the fix lane's reads of GitHub (0:
 	// fixThreadsReadFor; fix_threads.go), which a test shortens.
 	fixReadBound time.Duration
@@ -1567,6 +1571,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// first tick: QA decides from that walk, with no walk more.
 	e.repairQAWalks(ctx, tasks)
 	e.handleRequests(ctx)
+	e.heartbeat(ctx) // heartbeat.go: what holds the fix loops, rechecked before the lane tends them
 	if herdrUp {
 		e.fixLane(ctx)   // fix_lane.go: the fixes of your PRs, after their requests
 		e.parkCalls(ctx) // talk_call.go: the call liaisons whose PR's calls wait on nobody now, or that idled

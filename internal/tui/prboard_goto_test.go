@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,6 +93,22 @@ func TestTheBoardOpenedWithGotoSelectsThePROnceItsRowsLoad(t *testing.T) {
 	q.push(needyou.Item{Key: "acme/none#1", Repo: "acme/none", PR: 1})
 	m = gotoBoard(t, m)
 	mustContain(t, viewOf(m), "acme/none#1 is not on the board")
+}
+
+// A PR's waits are one item of the list, under the key of one of them
+// (needyou.Merge): a request of the key of another of its waits selects
+// the PR and says nothing of it no longer waiting.
+func TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits(t *testing.T) {
+	q := &gotoQueue{}
+	m := boardGoto(t, q, nil, PRBoardOptions{})
+	q.push(needyou.Item{Key: "talkable/talkable#11931 QA on void", Repo: "talkable/talkable", PR: 11931})
+	m = gotoBoard(t, m)
+	if r, _ := m.selected(); r.Ref != "talkable/talkable#11931" {
+		t.Fatalf("the cursor on %s, want talkable/talkable#11931", r.Ref)
+	}
+	if v := viewOf(m); strings.Contains(v, "no longer waits") {
+		t.Fatalf("a wait of the PR's item said to be gone:\n%s", v)
+	}
 }
 
 // The filter's line is never taken away: the board stays, its footer says

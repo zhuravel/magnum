@@ -95,14 +95,9 @@ func (m prBoardModel) gotoWait(want needyou.Item, at time.Time) (prBoardModel, t
 		return m, nil
 	}
 	m.gotoPending = nil
-	it, waits := want, false
-	if m.needs != nil {
-		for _, x := range m.needs.Items {
-			if x.Key == want.Key {
-				it, waits = x, true
-				break
-			}
-		}
+	it, waits := gotoIn(m.needs, want)
+	if !waits {
+		it = want
 	}
 	name := cmp.Or(it.PRKey(), it.Key)
 	if m.gotoBusy() {

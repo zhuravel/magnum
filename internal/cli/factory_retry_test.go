@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -263,5 +264,83 @@ func TestFactoryRetryRecordsTheLiaisonsSurface(t *testing.T) {
 	}
 	if code := dt.run("factory", "retry", "PR-12373", "--surface", "board"); code == 0 || sent != 1 {
 		t.Fatalf("--surface board: exit %d, %d requests sent", code, sent)
+	}
+}
+
+// `magnum factory retry <task> --same-reason` retries the task and every
+// other task of its repository that waits on you for the same reason (the
+// words of the because that moved it to you), oldest first, one request
+// each, and prints each answer. A task of another repository, one that
+// waits on you for another reason and one that does not wait on you are
+// left. A task that waits on you for no reason this build declares, or
+// that does not wait on you, is refused before anything is sent, and the
+// flag takes no accept, no --staging and no PR.
+func TestFactoryRetrySameReasonRetriesTheReposTasksThatWaitForIt(t *testing.T) {
+	storetest.Serial(t)
+	var sent []int64
+	dt := newFactoryStartTest(t, 250, func(q registry.Request) (string, string) {
+		var p factory.RetryPayload
+		if err := json.Unmarshal(q.Payload, &p); err != nil {
+			t.Error(err)
+		}
+		sent = append(sent, p.TaskID)
+		if p.TaskID == 0 || p.Surface != "cli" || p.AcceptQA || p.AcceptDeclined || p.Staging != "" {
+			t.Errorf("payload %+v", p)
+		}
+		return registry.RequestDone, fmt.Sprintf("task %d goes on at code", p.TaskID)
+	})
+	reg, err := registry.Open(dt.ctx.Layout.FactoryDB(), registry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const gh, failing = "GitHub does not answer", "a stage that keeps failing"
+	task := func(key, repo, state, because string) int64 {
+		t.Helper()
+		tk, err := reg.CreateTask(ctx, registry.Task{JiraKey: key, Kind: "bug", Repo: repo, State: registry.TaskActive, Stage: "code"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if because != "" {
+			if err := reg.TransitionTask(ctx, tk.ID, []string{registry.TaskActive}, state, func(u *registry.TaskUpdate) {
+				u.Set("waits_who", "you")
+				u.Set("waits_what", "the push did not get an answer")
+				u.Because(because)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return tk.ID
+	}
+	first := task("PR-1", "acme/app", registry.TaskNeedsYou, gh)
+	task("PR-2", "acme/app", registry.TaskNeedsYou, failing)
+	task("PR-3", "acme/other", registry.TaskNeedsYou, gh)
+	task("PR-4", "acme/app", registry.TaskWaiting, gh)
+	second := task("PR-5", "acme/app", registry.TaskNeedsYou, gh)
+	task("PR-6", "acme/app", registry.TaskNeedsYou, "an older build's words")
+	task("PR-7", "acme/app", registry.TaskActive, "")
+	reg.Close()
+
+	if code := dt.run("factory", "retry", "PR-5", "--same-reason"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	if len(sent) != 2 || sent[0] != first || sent[1] != second ||
+		!strings.Contains(out, "Retry 2 tasks of acme/app that wait on you because "+gh+": PR-1, PR-5") ||
+		!strings.Contains(out, fmt.Sprintf("task %d goes on at code", first)) || !strings.Contains(out, fmt.Sprintf("task %d goes on at code", second)) {
+		t.Fatalf("sent %v, stdout %q", sent, out)
+	}
+
+	sent = nil
+	for key, says := range map[string]string{"PR-6": "a reason this build does not declare", "PR-7": "PR-7 is active, not waiting on you"} {
+		dt.stderr.Reset()
+		if code := dt.run("factory", "retry", "--same-reason", key); code != 1 || len(sent) != 0 || !strings.Contains(dt.stderr.String(), says) {
+			t.Errorf("retry --same-reason %s: exit %d, sent %v, stderr %s", key, code, sent, dt.stderr)
+		}
+	}
+	for _, bad := range [][]string{{"PR-1", "--accept-qa"}, {"PR-1", "--accept-declined"}, {"PR-1", "--staging", "void"}, {"acme/app#5", "--staging", "void"}} {
+		if code := dt.run("factory", append([]string{"retry", "--same-reason"}, bad...)...); code != 2 || len(sent) != 0 {
+			t.Errorf("retry --same-reason %v: exit %d, sent %v", bad, code, sent)
+		}
 	}
 }

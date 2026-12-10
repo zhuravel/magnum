@@ -43,6 +43,7 @@ default_repo = ""                 # "owner/name": lets `magnum review 123` omit 
 min_free_disk_gb = 15                # a slot or worktree needs this much free disk (0 = no check)
 keep_events = "30d"               # audit events older than this are pruned on every reconcile ("0" keeps all); the step
                                   # rows a checkout resumes from are kept only while their subject has an event inside it,
+                                  # the event that raised the attention of a PR still in needs_attention is kept,
                                   # and the delivery records that settled go with them (by when they were written)
 keep_requests = "7d"              # handled CLI requests older than this are pruned the same way
 max_round_restarts = 2            # a push while the reviewers run restarts them on the new head (0 = never)
@@ -233,6 +234,13 @@ budget_floor = 500                # GraphQL points left of an identity's hourly 
                                   # for the budget's reset (shown as "github budget" on the board and in `magnum
                                   # status`). Running rounds finish; the poll keeps its own floor of 50. 0 = off
                                   # (0 to 5000). `magnum status` shows each identity's budget and its spenders.
+# bots = []                       # logins of accounts that act as bots but that GitHub keeps as users, with no
+                                  # "[bot]" (a company's deploy or status account), e.g. ["example-bot"]: magnum
+                                  # counts them as bots everywhere it asks (their comments are no person's remark
+                                  # that holds a PR, skip_bot_authors skips their PRs), in any case, with or without
+                                  # "[bot]". The check refuses your own login and any identity's login.
+                                  # The CLI and both daemons read it at their start (`magnum daemon-restart --drain`,
+                                  # `magnum factory install --drain`).
 
 # Webhooks: magnum-relay receives the GitHub App's webhook deliveries and keeps their ids and routing (repository,
 # PR numbers, head SHA, never a title, body or comment). In shadow mode the daemon reads them, notes which PR or
@@ -329,7 +337,15 @@ auto_deploy = true                # the review daemon deploys your own PRs to th
                                   # review requests and `magnum review` still run; 0 = off); the factory's local
                                   # review waits, and its stages' Codex roles run as their codex_fallback (the twin
                                   # fx-points-codex sits out)
-# codex_hard = 95                 # at this % used, rounds that need Codex wait until it is below again (0 = off)
+# codex_hard = 95                 # at this % used, Codex pauses until it is below again (0 = off): rounds that need it
+                                  # run without it (codex_hard_fallback) or wait
+# codex_hard_fallback = false     # true: at codex_hard a review round runs without Codex instead of waiting: the watch's
+                                  # judge_fallback judges in a Codex judge's place and the Codex reviewers (codex-review
+                                  # too) sit out; a round event (round.without_codex) and `magnum status` name each such
+                                  # round. The factory's local review, a task's and a fix cycle's, runs so at the hard
+                                  # cap too (its events review.without_codex, fix.local_without_codex). A watch with no
+                                  # judge_fallback of another kind still waits. Such a round never approves, as the
+                                  # App or as you. false = every round that needs Codex waits for the cap
 # codex_home = ""                 # "" = $CODEX_HOME, else ~/.codex
 
 # Triage: before a round starts its agents, a cheap model reads the round's diff and says which reviewers it
@@ -460,8 +476,8 @@ critic_prompt = "notes-critic.md" # in prompts_dir; the embedded copy when absen
 critic_timeout = "30m"            # a critic turn that takes longer is abandoned
 critic_fallback_models = ["opus"] # when critic_model hits its own limit, the critique restarts on these, in order
                                   # ([] = the kind's fallback_models)
-critic_declines = 2               # proposals of a repository the critic may reject or re-curate in a row; the next
-                                  # one waits for you (`magnum notes <repo> --review`)
+critic_declines = 2               # proposals of a repository the critic may reject or re-curate in a row; then they
+                                  # wait for you (`magnum notes <repo> --review`) for a week, and the critic comes back
 critic_per_day = 4                # critiques started per local day, over every repository
 
 # The review pipeline ("a Procfile of agents"): [kinds.<name>] says how to drive an agent CLI, each
@@ -1168,6 +1184,12 @@ left_blocks = false               # true: the P3 defects a round leaves open (no
                                   # P3s left for the card. false: they are listed under KNOWN on the ready card, and its
                                   # w sends them to the writer. Must be true or false
 
+[factory.heartbeat]               # each tick the daemon rechecks what holds its fix loops, with no agent: it lifts a
+                                  # hold whose cause is gone, frees a dead daemon's lease, or asks you once
+enabled = true                    # false turns it off; `magnum heartbeat --dry-run` says what its next sweep would do
+# off = ["moved_on"]              # rules it skips (none by default): "dead_lease", "rereview_posted", "default_proven",
+                                  # "moved_on", "review_waits", "raise_gone"
+
 [factory.kind_words]              # the words of a free prompt that suggest a kind of task (you can change it before the start)
 bug = ["bug", "fix", "broken", "crash", "error", "regression", "fails"]
 feature = ["add", "feature", "implement", "support", "new"]
@@ -1666,6 +1688,12 @@ stages = [
 #                                         # one the checkout lacks counts for nothing), so an edit here reruns
 #                                         # them at each slot's next checkout; a new slot runs them once after its
 #                                         # setup and its checks, before it is free
+# post_checkout_paths = ["app/javascript/packs/", "config/webpack/"]   # pathspecs (schema_paths' rules) whose
+#                                         # files at the checkout's head join those lockfiles: a head whose
+#                                         # matching files differ from the last run's reruns post_checkout, so a
+#                                         # build the code reads (webpack's manifest of its entry points, a
+#                                         # post_checkout command after the installs) follows a base or a PR
+#                                         # that adds an entry; none matching counts for nothing
 # databases = ["your_app_development__{slug}", "your_app_test__{slug}"]   # each must end in __{slug}
 # services = ["mysql", "redis"]           # the machine services the slots need (mysql, redis, postgres), each checked
 #                                         # with a connect once a minute: a round waits while one is down. Unset: the

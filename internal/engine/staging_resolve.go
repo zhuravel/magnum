@@ -157,6 +157,19 @@ type resolveJob struct {
 	// is not, is why (noLoadWhy), which a give-up on red specs says.
 	SchemaLoad bool   `json:"schema_load,omitempty"`
 	NoLoad     string `json:"no_load,omitempty"`
+	// EmptyDBs: the load is the pool's reset_db and the pool lists the
+	// slot's databases (resolveEmpties), so the job emptied them, or tried
+	// to, before its agent started (emptyDatabases); EmptyFailed is why the
+	// emptying failed, and EmptyRefused why it was refused before anything
+	// was dropped (slots.RecreateRefusal: the slot's configuration or a dry
+	// run), which the next try meets the same way. Again: its agent gave up
+	// on MySQL's 3730 all the same, on the effect's first try, with no such
+	// refusal, and the job asks the deploy for its next one
+	// (staging.ResolveResult.Again), which empties them again first.
+	EmptyDBs     bool   `json:"empty_dbs,omitempty"`
+	EmptyFailed  string `json:"empty_failed,omitempty"`
+	EmptyRefused string `json:"empty_refused,omitempty"`
+	Again        bool   `json:"again,omitempty"`
 	// Cancel: the deploy cancelled it while it ran; the worker ends it.
 	Cancel bool `json:"cancel,omitempty"`
 	// Started is the Start, Began when it took its slot (resolveRunFor
@@ -259,7 +272,8 @@ func (r *stagingResolver) Start(ctx context.Context, req staging.ResolveRequest)
 
 // Result is job's state as the journal holds it: queued and running answer
 // running (with why it waits, or what it does and where), done the merge
-// and its repository, failed why; a job it does not hold, unknown job.
+// and its repository, failed why (and Again, when the job asks for the
+// effect's next try); a job it does not hold, unknown job.
 func (r *stagingResolver) Result(ctx context.Context, job string) (staging.ResolveResult, error) {
 	e, err := r.engine()
 	if err != nil {
@@ -278,7 +292,7 @@ func (r *stagingResolver) Result(ctx context.Context, job string) (staging.Resol
 	case resolveDone:
 		return staging.ResolveResult{State: staging.ResolveDone, MergeSHA: j.Merge, Why: j.Why, Dir: j.Dir}, nil
 	}
-	return staging.ResolveResult{State: staging.ResolveFailed, Why: j.Why}, nil
+	return staging.ResolveResult{State: staging.ResolveFailed, Why: j.Why, Again: j.Again}, nil
 }
 
 // Cancel stops job: a queued one fails "cancelled" at once; a running one

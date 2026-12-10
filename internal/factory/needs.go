@@ -11,6 +11,12 @@ package factory
 //     the same wait (an older one stands again when the wait came back);
 //   - every task whose alert stands though it waits on nothing (an ended
 //     task's leftovers: a copy's release refused, a server left), by its id;
+//   - every PR whose fix loop's start failed fixwork.StartFailsOnYou times
+//     in a row for one class at its head, by its key, in the words of now
+//     (the count since when, the class, the error's first line, the next
+//     try and your moves), since the run's first failure, while the PR is
+//     open at that head and not out of the factory's fixes
+//     (startFailNeeds, fix_start_trouble.go), alerted or not;
 //   - every PR the fix lane alerted on whose alert stands, news aside, by
 //     its key ("example/shop#7"): in its held loop's words when that alert
 //     stands, with the report of the fixer whose loop holds it, since the
@@ -111,6 +117,9 @@ func (e *Engine) needsOf(ctx context.Context, tasks []registry.Task, standing []
 			byKey[it.Key] = &it
 		}
 	}
+	for _, it := range e.startFailNeeds(ctx) { // fix_start_trouble.go: failed starts that wait on you, in the words of now
+		byKey[it.Key] = &it
+	}
 	newest := e.needAlerts(standing, tasksByID(tasks), byKey)
 	for _, b := range e.blockerNeeds() {
 		if _, ok := byKey[b.Key]; !ok {
@@ -204,7 +213,7 @@ func (e *Engine) blockerNeeds() []NeedItem {
 // its title (needyou.Topic: its ticket's summary, or its prompt's title).
 func taskNeed(t registry.Task, words, line string, since time.Time) NeedItem {
 	return NeedItem{Key: strconv.FormatInt(t.ID, 10), Kind: NeedTask, Line: line, Wait: needWait(words),
-		Words: words, Repo: t.Repo, Task: t.ID, PR: t.PRNumber, Since: since.UTC(), Topic: needyou.Topic(scrub.Text(t.Title))}
+		Words: words, Repo: t.Repo, Task: t.ID, PR: t.PRNumber, Since: since.UTC(), Topic: needyou.Topic(scrub.Text(t.Title), t.JiraKey)}
 }
 
 // needWait is the short wait of an alert's words (scrubbed, as Engine.event

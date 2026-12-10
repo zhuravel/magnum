@@ -385,7 +385,7 @@ func factoryFixRequest(pr factory.PRRef, o fixOpts, seen string) factoryFixReq {
 	case o.done:
 		return factoryFixReq{kind: factory.ReqFixDone, payload: &factory.FixDonePayload{PRRef: pr, Seen: seen, DryRun: o.dryRun, Surface: surface}}
 	}
-	return factoryFixReq{kind: factory.ReqFix, payload: &factory.FixPayload{PRRef: pr, DryRun: o.dryRun, Surface: surface}}
+	return factoryFixReq{kind: factory.ReqFix, payload: &factory.FixPayload{PRRef: pr, DryRun: o.dryRun, RecreateDBs: o.recreateDBs, Surface: surface}}
 }
 
 // factoryMergeDry is how the words of the factory's plan of a merge of the

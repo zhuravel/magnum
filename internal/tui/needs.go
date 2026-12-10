@@ -21,17 +21,22 @@ import (
 
 // ReviewNeeds is what the review daemon's registry says waits on you, of
 // the board's rows (all of them: the source's, before any scope), one item
-// per open PR, the first of: an attention no fixer works on (since magnum
-// changed its row), a thread magnum stopped arguing in that no fixer works
-// on (likewise), your own PR's fresh verdict that needs you (since the
-// verdict began), its staging deploy before the merge (DeployNeedsYou:
-// likewise), and magnum's approval that needs yours on GitHub (the state
-// cell's "needs you", needsMeShown: since magnum's review), each about its
-// title (needyou.Topic); a start the row does not know is its last activity.
+// per open PR for what the board marks on it as needing you
+// (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem holds them together), the
+// first of: an attention no fixer works on or has in line (since magnum
+// raised it), a stalemate the board shows (arguedShown) that no fixer works
+// on or has in line (since magnum flagged it), your own PR's fresh verdict
+// that needs you (since the verdict began), its staging deploy before the
+// merge (DeployNeedsYou: likewise), and magnum's approval that needs yours
+// (the state cell's "needs you", needsMeShown: since magnum's review), each
+// about its title without its tracker key (needyou.Topic, the board's
+// issue key named); a start the row does not know is its last activity,
+// but for an attention or a stalemate, which has none then (never the
+// row's last write, which every poll moves).
 func ReviewNeeds(rows []PRBoardRow) []needyou.Item {
 	var out []needyou.Item
 	for _, r := range rows {
-		if !strings.EqualFold(r.GHState, "OPEN") || r.Draft {
+		if !strings.EqualFold(r.GHState, "OPEN") {
 			continue
 		}
 		wait, words, since, ok := reviewWait(r)
@@ -44,8 +49,7 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item {
 		}
 		key := fmt.Sprintf("%s#%d", repo, r.Number)
 		out = append(out, needyou.Item{Key: key, Kind: needyou.KindPR, Line: key + " " + wait, Wait: wait,
-			Words: key + " needs you: " + words, Repo: repo, PR: r.Number, Since: cmp.Or(since, r.ActivityAt).UTC(),
-			Topic: needyou.Topic(r.Title)})
+			Words: key + " needs you: " + words, Repo: repo, PR: r.Number, Since: since.UTC(), Topic: needyou.Topic(r.Title, r.Issue)})
 	}
 	return out
 }
@@ -55,23 +59,30 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item {
 // attention is acted on, before its row.
 const WaitNeedsAttention = "needs attention"
 
-// reviewWait is what of row r waits on you (ReviewNeeds): its short wait,
-// its words and since when; ok is false when nothing does.
+// reviewWait is what of row r waits on you (ReviewNeeds), as the board's
+// state cell and its open tag mark it: its short wait, its words and since
+// when (ReviewNeeds's doc); ok is false when nothing does. A fixer at work
+// shows its pill in place of the state's, and one in line takes the
+// attention or the stalemate (the factory screen's heldFixWait), so
+// neither waits on you. A mute leaves the attention pill, and the wait, as
+// home leaves your own muted PR's in NEEDS YOU.
 func reviewWait(r PRBoardRow) (wait, words string, since time.Time, ok bool) {
 	fresh := r.Open != nil && !r.Open.Stale
+	taken := fixingShown(r) || r.FixHeld != ""
+	pill := !fixingShown(r) && !flagShown(r) // the state cell shows the PR's own state or needs-you pill
 	switch {
-	case normState(r.State) == "needs_attention" && r.Fixing == "":
-		return WaitNeedsAttention, "magnum: " + cmp.Or(r.LastError, "needs attention"), r.ChangedAt, true
-	case len(r.Stalemate) > 0 && r.Fixing == "":
-		return "stalemate", StalemateWhat(r.Stalemate), r.ChangedAt, true
+	case pill && normState(rowState(r)) == "needs_attention" && !taken:
+		return WaitNeedsAttention, "magnum: " + cmp.Or(r.LastError, "needs attention"), r.AttentionSince, true
+	case pill && arguedShown(r) && !needsMeShown(r) && !taken:
+		return "stalemate", StalemateWhat(r.Stalemate), r.StalemateSince, true
 	case fresh && r.Open.Verdict == "needs_you":
-		return "your move", cmp.Or(r.Open.Why, "your own PR needs you"), r.Open.Since, true
+		return "your move", cmp.Or(r.Open.Why, "your own PR needs you"), cmp.Or(r.Open.Since, r.ActivityAt), true
 	case r.DeployNeedsYou():
-		return "deploy first", r.DeployFirst, r.Open.Since, true
-	case needsMeShown(r) && r.NeedsMe == NeedsMeLift:
-		return "lift your ✗", "magnum approved; only your changes request blocks it", reviewedAt(r), true
-	case needsMeShown(r):
-		return "your approval", cmp.Or(r.NeedsMeReason, "magnum approved; GitHub needs your approval"), reviewedAt(r), true
+		return "deploy first", r.DeployFirst, cmp.Or(r.Open.Since, r.ActivityAt), true
+	case pill && needsMeShown(r) && r.NeedsMe == NeedsMeLift:
+		return "lift your ✗", "magnum approved; only your changes request blocks it", cmp.Or(reviewedAt(r), r.ActivityAt), true
+	case pill && needsMeShown(r):
+		return "your approval", cmp.Or(r.NeedsMeReason, "magnum approved; GitHub needs your approval"), cmp.Or(reviewedAt(r), r.ActivityAt), true
 	}
 	return "", "", time.Time{}, false
 }
@@ -101,14 +112,24 @@ func waitsMark(g glyphs) string {
 	return g.up
 }
 
+// homeUnreadNote is what the waits line says of a list whose home was not
+// read in full (needyou.List.HomeUnread), reviewUnreadNote of one whose
+// review daemon's rows were not read (needyou.List.Review false).
+const (
+	homeUnreadNote   = "the factory's home not read"
+	reviewUnreadNote = "magnum's registry not read"
+)
+
 // waitsLine is the line under the title that says what waits on you (the
 // file's doc), width cells wide at most: the count and how long the oldest
 // has waited first, then its name (its key, or its task's), what it is
 // about, its short wait with its lane, and hint (what the screen's key does
 // with it, or where it is) last; what does not fit goes in that order from
-// the end, the topic cut before it goes, and the line never wraps. Its
-// text is cleaned (it names PR titles and the daemons' words). Nothing
-// waits: one dim line, which says too which daemon's list was not read.
+// the end, the topic cut before it goes, and the line never wraps. A count
+// that may miss the review daemon's waits or home's says so right after
+// it. Its text is cleaned
+// (it names PR titles and the daemons' words). Nothing waits: one dim line,
+// which says too which part of the list was not read.
 func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hint string) string {
 	oldest, ok := l.Oldest()
 	if !ok {
@@ -118,7 +139,10 @@ func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hi
 			unread = append(unread, "the factory daemon's list not read")
 		}
 		if !l.Review {
-			unread = append(unread, "magnum's registry not read")
+			unread = append(unread, reviewUnreadNote)
+		}
+		if l.HomeUnread {
+			unread = append(unread, homeUnreadNote)
 		}
 		if len(unread) > 0 {
 			text += g.sep + strings.Join(unread, g.sep)
@@ -129,6 +153,16 @@ func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hi
 	head := " " + waitsMark(g) + " " + fmt.Sprintf("%d WAIT ON YOU", n)
 	if n == 1 {
 		head = " " + waitsMark(g) + " 1 WAITS ON YOU"
+	}
+	var unread []string // the parts the count may miss
+	if !l.Review {
+		unread = append(unread, reviewUnreadNote)
+	}
+	if l.HomeUnread {
+		unread = append(unread, homeUnreadNote)
+	}
+	if len(unread) > 0 {
+		head += " (" + strings.Join(unread, ", ") + ")"
 	}
 	age := ""
 	if !oldest.Since.IsZero() {

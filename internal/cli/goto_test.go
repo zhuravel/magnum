@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -366,16 +367,16 @@ func TestGotoOfAWaitThatIsGoneSaysSoAndOpensItsScreen(t *testing.T) {
 	}
 }
 
-// A key that names nothing and a PR's key that names two waits each say so
-// in their line, exit 0 and open nothing; with no key at all (no click
-// runs it so) the command prints its usage.
+// A key that names nothing and a task's number that names two waits (its
+// two PRs') each say so in their line, exit 0 and open nothing; with no
+// key at all (no click runs it so) the command prints its usage.
 func TestGotoOfAKeyThatNamesNothingSaysSo(t *testing.T) {
 	now := time.Now().UTC()
 	e := newGotoEnv(t,
-		factory.NeedItem{Key: "talkable/talkable#11960 QA on void", Kind: factory.NeedPR, Line: "talkable/talkable#11960 QA on void", Wait: "QA",
-			Repo: "talkable/talkable", PR: 11960, Since: now.Add(-time.Hour)},
-		factory.NeedItem{Key: "talkable/talkable#11960 QA on bart", Kind: factory.NeedPR, Line: "talkable/talkable#11960 QA on bart", Wait: "QA",
-			Repo: "talkable/talkable", PR: 11960, Since: now.Add(-2 * time.Hour)})
+		factory.NeedItem{Key: "talkable/talkable#11960 your call", Kind: factory.NeedPR, Line: "talkable/talkable#11960 your call", Wait: "your call",
+			Repo: "talkable/talkable", PR: 11960, Task: 9, Since: now.Add(-time.Hour)},
+		factory.NeedItem{Key: "talkable/talkable#11961 your call", Kind: factory.NeedPR, Line: "talkable/talkable#11961 your call", Wait: "your call",
+			Repo: "talkable/talkable", PR: 11961, Task: 9, Since: now.Add(-2 * time.Hour)})
 	if code := e.cmd("goto"); code != 2 || !strings.Contains(e.errb.String(), "usage: magnum goto <key>") {
 		t.Fatalf("no key: exit %d, %q", code, e.errb.String())
 	}
@@ -384,8 +385,8 @@ func TestGotoOfAKeyThatNamesNothingSaysSo(t *testing.T) {
 		want string
 	}{
 		{[]string{"hello"}, "magnum goto: hello names nothing that waits on you (`magnum needs` lists what does)"},
-		{[]string{"talkable/talkable#11960"}, "magnum goto: talkable/talkable#11960 names 2 waits on you (talkable/talkable#11960 QA on bart, " +
-			"talkable/talkable#11960 QA on void): `magnum goto` one of them by its key"},
+		{[]string{"9"}, "magnum goto: 9 names 2 waits on you (talkable/talkable#11961 your call, " +
+			"talkable/talkable#11960 your call): `magnum goto` one of them by its key"},
 	} {
 		e.errb.Reset()
 		if code := e.cmd("goto", tc.args...); code != 0 {
@@ -503,6 +504,29 @@ func TestTheBoardTakesTheRequestsOfGoto(t *testing.T) {
 	}
 }
 
+// A PR's waits are one item of what waits on you, under the key of one of
+// them: its PR's key and the key of each of its waits show that item, its
+// card on the factory screen. Before the waits of one PR were one item,
+// the key of the one not leading it said that it no longer waited.
+func TestGotoShowsThePRsOneItemByTheKeyOfAnyOfItsWaits(t *testing.T) {
+	now := time.Now().UTC()
+	e := newGotoEnv(t,
+		factory.NeedItem{Key: "talkable/talkable#11960 QA on void", Kind: factory.NeedPR, Line: "talkable/talkable#11960 QA on void", Wait: "QA",
+			Repo: "talkable/talkable", PR: 11960, Since: now.Add(-time.Hour)},
+		factory.NeedItem{Key: "talkable/talkable#11960 QA on bart", Kind: factory.NeedPR, Line: "talkable/talkable#11960 QA on bart", Wait: "QA",
+			Repo: "talkable/talkable", PR: 11960, Since: now.Add(-2 * time.Hour)})
+	for _, key := range []string{"talkable/talkable#11960", "talkable/talkable#11960 QA on bart", "talkable/talkable#11960 QA on void"} {
+		e.errb.Reset()
+		if code := e.cmd("goto", key); code != 0 {
+			t.Fatalf("%s: exit %d", key, code)
+		}
+		if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#11960 QA on void QA (qa), QA (qa): ") ||
+			strings.Contains(got, "no longer waits") || strings.Contains(got, "names 2 waits") {
+			t.Errorf("%s: goto said %q, want the PR's one item shown", key, got)
+		}
+	}
+}
+
 // A screen's --goto takes a task's number, a PR's key with or without what
 // of it waits, and any other key alone.
 func TestGotoItemReadsTheKeysShape(t *testing.T) {
@@ -514,7 +538,7 @@ func TestGotoItemReadsTheKeysShape(t *testing.T) {
 		"shop#7":                    {Key: "shop#7"},
 		"example/shop#x":            {Key: "example/shop#x"},
 	} {
-		if got := gotoItem(key); got != want {
+		if got := gotoItem(key); !reflect.DeepEqual(got, want) {
 			t.Errorf("%q: %+v, want %+v", key, got, want)
 		}
 	}

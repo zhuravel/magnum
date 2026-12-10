@@ -355,6 +355,7 @@ func TestValidatePools(t *testing.T) {
 		"dotdot mid": {func(c *Config) { c.Pools[0].CopyFiles = []string{"a/../../x"} }, "must be relative"},
 		"bare dots":  {func(c *Config) { c.Pools[0].CopyFiles = []string{".."} }, "must be relative"},
 		"empty":      {func(c *Config) { c.Pools[0].CopyFiles = []string{"a", " "} }, "pool acme/big: empty copy_files entry"},
+		"blank path": {func(c *Config) { c.Pools[0].PostCheckoutPaths = []string{"app/packs/", " "} }, "pool acme/big: post_checkout_paths has a blank entry"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

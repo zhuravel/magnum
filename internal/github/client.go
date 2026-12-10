@@ -149,6 +149,11 @@ var (
 	ErrRateLimited  = errors.New("github: rate limited")
 )
 
+// ErrAnswerTooLarge is a GraphQL answer longer than the execx.MaxOutput a
+// call keeps of gh's stdout: it came back cut, and reading the rest needs a
+// smaller question (fewer nodes on a page).
+var ErrAnswerTooLarge = fmt.Errorf("github: the answer passed the %d MiB a call keeps", execx.MaxOutput>>20)
+
 // GraphQLError is one entry of a GraphQL response's "errors" array.
 type GraphQLError struct {
 	Type    string   // NOT_FOUND, FORBIDDEN, RATE_LIMIT, ...; "" for validation errors
@@ -359,6 +364,9 @@ func (c *Client) graphqlOnce(ctx context.Context, op, query string, vars map[str
 	var exitErr *execx.ExitError
 	if runErr != nil && !errors.As(runErr, &exitErr) {
 		return RateLimit{}, nil, fmt.Errorf("github %s: %w", op, runErr)
+	}
+	if res.Truncated {
+		return RateLimit{}, nil, fmt.Errorf("github %s: %w", op, ErrAnswerTooLarge)
 	}
 	var env struct {
 		Data   json.RawMessage `json:"data"`

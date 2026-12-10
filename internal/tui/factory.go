@@ -273,6 +273,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixRecreate is D on your PR ref whose factory fix failed to start for
+	// its fix copy's databases (FactoryPR.RecreateDBs): `magnum fix
+	// --recreate-dbs`, the factory's fix whose claim recreates that copy's
+	// databases first. The screen asked y/N first.
+	FixRecreate(ctx context.Context, ref string) (ActionResult, error)
 	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
 	// seen, the digest of the attention the screen showed (one that changed
 	// since is refused), through the board's call, which routes it by
@@ -376,6 +381,10 @@ type FactoryOptions struct {
 	// it gained or lost the focus, with the event's time: `magnum goto`
 	// shows the screen focused last.
 	Focused func(focused bool, at time.Time)
+	// Drafts, when set, keeps the question card's answers not sent yet
+	// across the screen's restarts: the screen opens with what it holds and
+	// saves each change of them.
+	Drafts FactoryDrafts
 }
 
 // RunFactory shows the factory screen until the operator quits or ctx ends.
@@ -636,8 +645,11 @@ type factoryModel struct {
 	owner     string
 
 	batches map[int64]*factoryBatch
-	readies map[int64]*factoryReady
-	cursors map[int64]int // the task card's mark, by task
+	// draftsSaved is the batches as last saved or loaded (opts.Drafts), as
+	// JSON: saveDrafts saves only a change.
+	draftsSaved string
+	readies     map[int64]*factoryReady
+	cursors     map[int64]int // the task card's mark, by task
 	// diffs is where the operator is with each task's diff in this run of
 	// the screen (d, on the task card or the ready card): the pager
 	// opening, or its end read; a rating says whether it was read first.
@@ -688,6 +700,7 @@ func newFactoryModel(ctx context.Context, src FactorySource, act FactoryActions,
 	}
 	m.mouseOn = !opts.NoMouse
 	m.applyStyles(defaultStyles)
+	m.loadDrafts()
 	return m
 }
 
@@ -746,6 +759,9 @@ func (m factoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := tea.Batch(gone, m.update(msg))
 	m.keepRecapAsking()
 	cmd = tea.Batch(cmd, m.dropHeld()) // after new data: a row gone, a PR merged
+	if s := m.saveDrafts(); s != nil {
+		cmd = tea.Batch(cmd, s)
+	}
 	if a := m.startAnim(); a != nil {
 		cmd = tea.Batch(cmd, a)
 	}
@@ -1620,7 +1636,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 }
 
 // homeHints are home's key hints for the row under the cursor: on your
-// PR's row its card and its PR's keys, O while the rows span several
+// PR's row its card and its PR's keys, T on a task's row, O while the rows span several
 // owners, and E on a row it deploys (dropped first on a narrow line);
 // while the filter is typed, its own.
 func (m factoryModel) homeHints() []hint {
@@ -1636,6 +1652,9 @@ func (m factoryModel) homeHints() []hint {
 			enter = "answer"
 		}
 		hs = append(hs, hint{"enter", enter}, hint{"f", "fix"}, hint{"F", prFixOffVerb(*r.PR)})
+		if r.PR.RecreateDBs {
+			hs = append(hs, recreateHint)
+		}
 		if r.PR.Fixing {
 			hs = append(hs, hint{"K", "stop"})
 		}
@@ -1658,6 +1677,9 @@ func (m factoryModel) homeHints() []hint {
 		hs = append(hs, hint{"o", follow})
 	} else if pane := m.paneHint(r); ok && m.act != nil && pane != "" {
 		hs = append(hs, hint{"o", pane})
+	}
+	if ok && m.act != nil && !r.yourPR() { // the task's liaison (talkKey); your PR has no task
+		hs = append(hs, hint{"T", "talk"})
 	}
 	if m.act != nil {
 		hs = append(hs, hint{"n", "new task"})

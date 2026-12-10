@@ -14,7 +14,7 @@ import (
 // and in config.defaults.toml loaded alone.
 func TestUsageAndParkIdleDefaults(t *testing.T) {
 	cfg := Defaults()
-	if cfg.Usage.CodexSoft != 80 || cfg.Usage.CodexHard != 95 || cfg.Usage.CodexHome != "" {
+	if cfg.Usage.CodexSoft != 80 || cfg.Usage.CodexHard != 95 || cfg.Usage.CodexHardFallback || cfg.Usage.CodexHome != "" {
 		t.Fatalf("usage defaults: %+v", cfg.Usage)
 	}
 	if cfg.Daemon.ParkIdleAfter.Duration != 15*time.Minute {
@@ -27,6 +27,9 @@ func TestUsageAndParkIdleDefaults(t *testing.T) {
 	}
 	if got := standalone.Daemon.ParkIdleAfter.Duration; got != 15*time.Minute {
 		t.Fatalf("config.defaults.toml alone parks after %v, want 15m", got)
+	}
+	if standalone.Usage.CodexHardFallback {
+		t.Fatal("config.defaults.toml alone runs rounds without Codex at the hard cap: the operator turns it on")
 	}
 }
 
@@ -67,8 +70,15 @@ func TestUsageOverlayAndHomeExpansion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Usage.CodexSoft != 60 || cfg.Usage.CodexHard != 95 {
-		t.Fatalf("overlay keeps codex_hard and overrides codex_soft: %+v", cfg.Usage)
+	if cfg.Usage.CodexSoft != 60 || cfg.Usage.CodexHard != 95 || cfg.Usage.CodexHardFallback {
+		t.Fatalf("overlay keeps codex_hard and codex_hard_fallback and overrides codex_soft: %+v", cfg.Usage)
+	}
+	on, err := loadCommittedWithLocal(t, testLocalConfig+"\n[usage]\ncodex_hard_fallback = true\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !on.Usage.CodexHardFallback || on.Usage.CodexHard != 95 {
+		t.Fatalf("codex_hard_fallback = true in the user config: %+v", on.Usage)
 	}
 	if strings.HasPrefix(cfg.Usage.CodexHome, "~") || !strings.HasSuffix(cfg.Usage.CodexHome, "/.codex-work") {
 		t.Fatalf("codex_home not expanded: %q", cfg.Usage.CodexHome)

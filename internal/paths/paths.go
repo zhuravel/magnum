@@ -300,6 +300,10 @@ func (l Layout) FactoryHolds() string { return filepath.Join(l.factoryDir(), "ho
 // reads it as needs_you), beside FactoryDB.
 func (l Layout) FactoryNeeds() string { return filepath.Join(l.factoryDir(), "needs.json") }
 
+// FactoryDrafts is answer-drafts.json, the factory screen's answers not
+// sent yet by task, which the next screen opens with, beside FactoryDB.
+func (l Layout) FactoryDrafts() string { return filepath.Join(l.factoryDir(), "answer-drafts.json") }
+
 // FactoryTick is tick.json, the factory daemon's last tick (its pid and
 // when the tick began), which `magnum status`, `factory status` and
 // `factory install` read the factory's loop by, beside FactoryHolds.
