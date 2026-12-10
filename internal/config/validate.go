@@ -236,6 +236,10 @@ func (c *Config) Validate() error {
 					"(magnum lists, and drops, a slot's databases by that suffix)", p.Repo, d, DatabaseSuffix))
 			}
 		}
+		if slices.ContainsFunc(p.PostCheckoutPaths, func(s string) bool { return strings.TrimSpace(s) == "" }) {
+			// git refuses an empty pathspec: every checkout and release would fail at deps
+			errs = append(errs, fmt.Errorf("pool %s: post_checkout_paths has a blank entry", p.Repo))
+		}
 		errs = append(errs, validateCopyFiles("pool "+p.Repo, p.CopyFiles)...)
 		errs = append(errs, validateReadiness("pool "+p.Repo, p.Prepare, p.Ready, p.ReadyTimeout)...)
 		errs = append(errs, c.validatePoolServices(p)...)

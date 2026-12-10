@@ -946,11 +946,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
   list, so a lockfile change also rebuilds (a new package can change the build's output) and a change under
   the paths reruns the installs, which are no-ops then. Rejected: reading the build's own manifest for a
   missing entry (it knows one tool's file format), a list of builds each with its own paths and record (a
-  slot column or KV rows per entry for a second command list, while one list covers it), and a build before
-  every round (minutes of webpack per round for a change seen a few times a month). Tests, failing first:
+  slot column or KV rows per entry for a second command list, while one list covers it). The rate: the hash
+  reads the files at the slot's HEAD, a PR's head and not its merge with the base, and PR heads lag the base,
+  so most slot handovers build twice, about a minute each: once at the release (back to the base) and once at
+  the next PR's checkout (on 2026-12-10, 38 of 47 recently updated open PRs differed from the base under the two
+  paths, 5 of them by their own change). A round that reuses its slot for the same head builds nothing. Tests,
+  failing first:
   TestAChangeUnderPostCheckoutPathsRerunsPostCheckout (mutant: no paths in the hash; post_checkout ran 0
-  times) and TestTheLockHashMovesOnlyWithTheLockfilesAndTheCommands' new half (mutant: the section written
-  for no files too; the pinned hash moves).
+  times), TestTheLockHashMovesOnlyWithTheLockfilesAndTheCommands' new half (mutant: the section written for
+  no files too; the pinned hash moves) and TestValidatePools' blank path (git refuses an empty pathspec, so a
+  blank entry would fail every checkout and release; mutant: no check, the config loads).
 
 ## Scheduling
 
