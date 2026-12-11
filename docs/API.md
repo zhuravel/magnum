@@ -9484,10 +9484,12 @@ type Nudge struct {
 	VoiceCommand []string `toml:"voice_command"`
 	// OnCallCommand is the argv that tells whether a call is on (~ expands
 	// in its first word; no shell; empty for none): it exits 0 while one is,
-	// 1 when none is; any other exit, a failed start or no end within 5 s
-	// counts as none. While a call is on nothing is said aloud, and the
-	// notifications still go out. `magnum nudge run` runs it only on a pass
-	// that would say a line.
+	// 1 when none is; any other exit, a failed start or a run past about
+	// 5 s (a SIGTERM then, a SIGKILL 5 s later: 10 s at most) counts as
+	// none. While a call is on nothing plays aloud (no voice, no sound, no
+	// notification chime), and the notifications still go out. `magnum
+	// nudge run` runs it only on a pass that would say a line, and only
+	// while Voice is on.
 	OnCallCommand []string `toml:"on_call_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
@@ -36610,12 +36612,13 @@ func Unnote(st, before *State, line Line, posted []string)
     that shows plays the sound, and it keeps its turn.
 
 func Unsay(st, before *State, line Line, posted []string)
-    Unsay undoes what Plan recorded in st for line when line was not said
-    (the shutdown cut it short; before is st as it was before Plan):
-    its items are not said (nor held back by a call: Entry.Muted, State.Call),
-    and their notifications count only when they went out (posted, by key:
-    Unnote), so an item's next one has no sound. An item that was new and got
-    none is forgotten, to be new again, and the entry it set aside under its
+    Unsay undoes what Plan recorded in st for line when line was not said (the
+    shutdown cut it short; before is st as it was before Plan): its items are
+    not said (nor held back by a call: Entry.Muted, State.Call, but for an item
+    of a held line whose notification went out, so its banner is not posted
+    again), and their notifications count only when they went out (posted, by
+    key: Unnote), so an item's next one has no sound. An item that was new and
+    got none is forgotten, to be new again, and the entry it set aside under its
     key (State.Aside) is put back. An item a wait joined that got none is put
     back as it was, so the wait is new again; one that went on with the entry of
     another of its PR's waits keeps that entry's schedule under its own key.
@@ -36665,10 +36668,11 @@ type Line struct {
 }
     Line is what one pass says: its words, the kind of the item it names (the
     sound played before it), why (WhyNew, WhyReminder, WhySummary), the keys of
-    the items it speaks of, and its notifications. A line whose VoiceHold is set
-    (HoldOnCall) is held back: it has no words, it must not be said and no sound
-    plays, and only its notifications go out; its Kind, Why and Keys are those
-    of the line the pass would have said.
+    the items it speaks of, and its notifications. A line whose VoiceHold is
+    set (HoldOnCall) is held back: it has no words, it must not be said and no
+    sound plays, and only its notifications go out, none with its sound (a call
+    silences everything audible); its Kind, Why and Keys are those of the line
+    the pass would have said.
 
 func Plan(s Settings, st *State, p Pass) (Line, bool)
     Plan is what pass p says, at most one line, and the state after it. Every
@@ -36681,16 +36685,17 @@ func Plan(s Settings, st *State, p Pass) (Line, bool)
     lasted the first reminder's step (FirstStep) or longer says one summary of
     everything listed, while it lists an item said before (the summary stands
     for those: summary); after a shorter hold it is any pass, which says what
-    the hold held back as it would have been said without it. Any pass says the
-    items never said (Entry.Last zero: new now, or in a hold) as new, one at
-    once with its opener and several in one line, else the items whose reminder
-    is due (next) as a reminder of one or a summary of several; the first pass
-    after a start is no other, so it says what is new since the last run. Each
-    line notes every item it names and that is due, at most MaxNotes, those that
-    went longest without one first. A pass on a call (VoiceHold) says nothing,
-    but posts the notifications the pass would post without the call (onCall);
-    the first pass free of the call is the end of a hold of the voice as above,
-    whose notifications leave out those the call posted (noteDue).
+    the hold held back as it would have been said without it. Any pass says
+    the items never said (Entry.Last zero: new now, or in a hold) as new,
+    one at once with its opener and several in one line, else the items whose
+    reminder is due (next) as a reminder of one or a summary of several; the
+    first pass after a start is no other, so it says what is new since the last
+    run. Each line notes every item it names and that is due, at most MaxNotes,
+    those that went longest without one first. A pass on a call (VoiceHold) says
+    nothing, but posts the notifications the pass would post without the call,
+    with no sound (onCall); the first pass free of the call is the end of a hold
+    of the voice as above, whose notifications leave out those the call posted
+    (noteDue).
 
 type Note struct {
 	Key     string
@@ -36701,7 +36706,8 @@ type Note struct {
     Note is one notification a line posts, for one item: the item's key (its
     group: a newer note of the same wait replaces the older), its title (what
     the item is and what about), its message (its words and how long it has
-    waited) and whether it plays a sound (the item's first note only).
+    waited) and whether it plays a sound (the item's first note only, and never
+    on a call: Line.VoiceHold).
 
 type Pass struct {
 	Now     time.Time

@@ -4,7 +4,8 @@ package cli
 // `magnum needs`), asks the planner (internal/nudge) what to say, and says
 // it through [nudge] voice_command and posts its notifications through
 // terminal-notifier, whose click runs `magnum goto <key>`; while [nudge]
-// on_call_command finds a call on, it posts them and says nothing aloud.
+// on_call_command finds a call on, it posts them with no chime and plays
+// nothing aloud.
 // Nothing it runs stops the loop: a voice, a player, a notifier or a call
 // check that fails or hangs is logged once an hour. What it said is kept
 // in nudge.json (State), so a restart does not say it all again. DECISIONS
@@ -49,7 +50,9 @@ const (
 	nudgeSoundTimeout  = 30 * time.Second
 	nudgeNotifyTimeout = 10 * time.Second
 	// nudgeCallTimeout bounds [nudge] on_call_command: one that does not
-	// end in time counts as no call.
+	// end in time counts as no call. execx sends SIGTERM at the timeout and
+	// SIGKILL killGrace (5 s) later, so a hung check holds a pass about
+	// 10 s at most.
 	nudgeCallTimeout = 5 * time.Second
 	// nudgeWarnEvery is how often one cause of failure is logged at most.
 	nudgeWarnEvery = time.Hour

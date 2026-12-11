@@ -57,8 +57,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"remind_after (15m, 30m, 1h after it was first heard) and every remind_every (1h); several due at once are one line "+
 			"(\"Three things wait on you. The oldest, …, for 2 hours.\") and one notification per due item, at most 5. Nothing is "+
 			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked. While [nudge] "+
-			"on_call_command finds a call (it exits 0), nothing is said aloud and the notifications still go out, as they "+
-			"would without the call. The end of such a "+
+			"on_call_command finds a call (it exits 0), nothing plays aloud (no voice, no sound, no chime) and the "+
+			"notifications still go out, as they would without the call. The end of such a "+
 			"hold of remind_after's first step (15m) or longer says one summary line: how many wait and the oldest; it stands "+
 			"for the reminder of each wait said before, and a wait that came in the hold gets its notification with it and "+
 			"is said next, as new. A shorter "+
@@ -76,7 +76,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"the last run, as any pass does. While the screen is locked (ioreg's IOConsoleLocked or CGSSessionScreenIsLocked) "+
 			"nothing is said, and the first pass after the unlock says one summary when the lock lasted remind_after's first "+
 			"step (15m) or longer, else what it held back. On a pass that would say a line, it runs [nudge] on_call_command "+
-			"(when set, at most 5s): exit 0 is a call, during which the pass posts its notifications and says nothing; any "+
+			"(when set, and while the voice is on; about 5s, 10s at most): exit 0 is a call, during which the pass posts its "+
+			"notifications with no chime and plays nothing aloud; any "+
 			"other answer is no call, and a failure is logged once an hour. It exits at once while [nudge] enabled is false. While another "+
 			"`magnum nudge run` runs (one by hand, or the LaunchAgent's), it says so once and waits, then takes over when that "+
 			"one ends.",

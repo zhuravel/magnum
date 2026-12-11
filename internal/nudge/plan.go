@@ -156,7 +156,8 @@ const (
 // Note is one notification a line posts, for one item: the item's key
 // (its group: a newer note of the same wait replaces the older), its title
 // (what the item is and what about), its message (its words and how long it
-// has waited) and whether it plays a sound (the item's first note only).
+// has waited) and whether it plays a sound (the item's first note only, and
+// never on a call: Line.VoiceHold).
 type Note struct {
 	Key     string
 	Title   string
@@ -168,8 +169,9 @@ type Note struct {
 // (the sound played before it), why (WhyNew, WhyReminder, WhySummary), the
 // keys of the items it speaks of, and its notifications. A line whose
 // VoiceHold is set (HoldOnCall) is held back: it has no words, it must not
-// be said and no sound plays, and only its notifications go out; its Kind,
-// Why and Keys are those of the line the pass would have said.
+// be said and no sound plays, and only its notifications go out, none with
+// its sound (a call silences everything audible); its Kind, Why and Keys
+// are those of the line the pass would have said.
 type Line struct {
 	Text      string
 	Kind      string
@@ -268,9 +270,9 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 // what is new since the last run. Each line notes every item it names and
 // that is due, at most MaxNotes, those that went longest without one first.
 // A pass on a call (VoiceHold) says nothing, but posts the notifications the
-// pass would post without the call (onCall); the first pass free of the
-// call is the end of a hold of the voice as above, whose notifications leave
-// out those the call posted (noteDue).
+// pass would post without the call, with no sound (onCall); the first pass
+// free of the call is the end of a hold of the voice as above, whose
+// notifications leave out those the call posted (noteDue).
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
 	st.record(items, p.Now, p.Unread)
@@ -341,14 +343,17 @@ func (st *State) voiceHeld() (bool, time.Time) {
 }
 
 // onCall is a pass on a call: it says nothing and posts the notifications
-// the pass would post without the call. It plans the pass on a copy of st
+// the pass would post without the call, none with its sound (a first note
+// still counts as the item's first). It plans the pass on a copy of st
 // with no call, whose entries were last named when the call last held back
 // a line that named them (heard): an entry that copy names keeps the time
 // as its Muted, and its notifications count in st. The entries' own Last
 // and Times, what the voice said, stay as they were, so the call's end says
 // what it held back (free). st keeps that a call holds the voice since its
-// first pass, or since the start of the full hold that pass ends. The line
-// is held (VoiceHold), with no words; ok is false when it posts nothing.
+// first pass, or since the start of the full hold that pass ends (`magnum
+// nudge run` asks for a call only on a pass that would say a line, so only
+// when that pass has one). The line is held (VoiceHold), with no words; ok
+// is false when it posts nothing.
 func (s Settings) onCall(st *State, items []needyou.Item, now time.Time) (Line, bool) {
 	if !st.Call {
 		st.Call, st.CallSince = true, now
@@ -374,6 +379,9 @@ func (s Settings) onCall(st *State, items []needyou.Item, now time.Time) (Line, 
 	}
 	if !ok || len(line.Notes) == 0 {
 		return Line{}, false
+	}
+	for i := range line.Notes {
+		line.Notes[i].Sound = false
 	}
 	return Line{Kind: line.Kind, Why: line.Why, Keys: line.Keys, Notes: line.Notes, VoiceHold: HoldOnCall}, true
 }
@@ -683,8 +691,8 @@ func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, pr
 // caughtUp is e, the own entry of factory item it, on the factory's list
 // back after it was unread, moved on by what the review item that stood
 // for its PR said meanwhile: the factory's entry of the PR left off the
-// list (that stand-in) that was said since the list became unread joins
-// it, its first heard kept, so a reminder that fell due in the restart is
+// list (that stand-in) that was said since the list became unread, or held
+// back by a call (heard), joins it, its first heard kept, so a reminder that fell due in the restart is
 // not said again.
 func (st *State) caughtUp(e Entry, it needyou.Item, gone []string, prev lists) Entry {
 	since, back := prev.unread[needyou.DaemonFactory]
@@ -692,7 +700,7 @@ func (st *State) caughtUp(e Entry, it needyou.Item, gone []string, prev lists) E
 		return e
 	}
 	for _, k := range gone {
-		if g := st.Items[k]; g.Daemon == needyou.DaemonFactory && !g.Last.Before(since) {
+		if g := st.Items[k]; g.Daemon == needyou.DaemonFactory && !g.heard().Before(since) {
 			first := e.First
 			e = joinEntries(e, g)
 			e.First = first
@@ -731,9 +739,10 @@ func (st *State) before(before *State, k string) (Entry, bool) {
 
 // Unsay undoes what Plan recorded in st for line when line was not said
 // (the shutdown cut it short; before is st as it was before Plan): its
-// items are not said (nor held back by a call: Entry.Muted, State.Call),
-// and their notifications count only when they went out (posted, by key:
-// Unnote), so an item's next one has no sound. An
+// items are not said (nor held back by a call: Entry.Muted, State.Call,
+// but for an item of a held line whose notification went out, so its banner
+// is not posted again), and their notifications count only when they went
+// out (posted, by key: Unnote), so an item's next one has no sound. An
 // item that was new and got none is forgotten, to be new again, and the
 // entry it set aside under its key (State.Aside) is put back. An item a
 // wait joined that got none is put back as it was, so the wait is new
@@ -770,7 +779,10 @@ func Unsay(st, before *State, line Line, posted []string) {
 			delete(st.Items, k)
 			continue
 		}
-		e.Last, e.Times, e.Muted = b.Last, b.Times, b.Muted
+		e.Last, e.Times = b.Last, b.Times
+		if line.VoiceHold == "" || !sent {
+			e.Muted = b.Muted
+		}
 		st.Items[k] = e
 	}
 }

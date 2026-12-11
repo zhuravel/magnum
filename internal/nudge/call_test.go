@@ -11,10 +11,10 @@ import (
 	"github.com/zhuravel/magnum/internal/needyou"
 )
 
-// heard is a line as the call tests list it: the pass's time from base, why,
-// its words (or "(held)" for a line a call held back) and its notes, each
-// with its sound.
-func heard(now time.Time, l Line) string {
+// listen is a line as the call tests list it: the pass's time from base,
+// why, its words (or "(on a call)" for a line a call held back) and its
+// notes, each with its sound.
+func listen(now time.Time, l Line) string {
 	words := fmt.Sprintf("%q", l.Text)
 	if l.VoiceHold != "" {
 		words = "(" + l.VoiceHold + ")"
@@ -24,6 +24,34 @@ func heard(now time.Time, l Line) string {
 		notes = append(notes, fmt.Sprintf("%s sound=%v", n.Key, n.Sound))
 	}
 	return fmt.Sprintf("%v %s %s %v", now.Sub(base), l.Why, words, notes)
+}
+
+// onCallPlan is Plan as `magnum nudge run` calls it: it asks whether a
+// call is on only for a pass that would say a line (Plan on a copy of the
+// state, with no call), so p.OnCall holds only on such a pass.
+func onCallPlan(s Settings, st *State, p Pass) (Line, bool) {
+	if p.OnCall {
+		free := p
+		free.OnCall = false
+		if _, says := Plan(s, st.Clone(), free); !says {
+			p.OnCall = false
+		}
+	}
+	return Plan(s, st, p)
+}
+
+// callPasses is passes with a call asked for as the runner asks
+// (onCallPlan), listing each line as listen does.
+func callPasses(s Settings, st *State, from, to time.Duration, at func(d time.Duration) Pass) []string {
+	var out []string
+	for d := from; d < to; d += 30 * time.Second {
+		p := at(d)
+		p.Now = base.Add(d)
+		if l, ok := onCallPlan(s, st, p); ok {
+			out = append(out, listen(p.Now, l))
+		}
+	}
+	return out
 }
 
 // Hold names the full holds alone, which hold the notifications too; a
@@ -45,19 +73,19 @@ func TestAFullHoldWinsOverACallWhichHoldsTheVoiceAlone(t *testing.T) {
 }
 
 // A new item on a call is not said, but its notification goes out at once,
-// its first, with the sound; the passes after on the call post nothing
-// more until its reminder falls due.
+// its first, with no sound (a call silences everything audible); the
+// passes after on the call post nothing more until its reminder falls due.
 func TestANewItemOnACallPostsItsNotificationAndSaysNothing(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	a := pr(12363, "Upgrade Alpine", base)
 	items := []needyou.Item{a}
-	l, ok := Plan(s, st, Pass{Now: base, Items: items, OnCall: true})
-	if !ok || l.Text != "" || l.VoiceHold != HoldOnCall || l.Why != WhyNew || len(l.Notes) != 1 || l.Notes[0].Key != a.Key || !l.Notes[0].Sound {
-		t.Fatalf("the new item on a call: %+v %v; want no words, held %q, its note with the sound", l, ok, HoldOnCall)
+	l, ok := onCallPlan(s, st, Pass{Now: base, Items: items, OnCall: true})
+	if !ok || l.Text != "" || l.VoiceHold != HoldOnCall || l.Why != WhyNew || len(l.Notes) != 1 || l.Notes[0].Key != a.Key || l.Notes[0].Sound {
+		t.Fatalf("the new item on a call: %+v %v; want no words, held %q, its note with no sound", l, ok, HoldOnCall)
 	}
 	for now := base.Add(30 * time.Second); now.Before(base.Add(15 * time.Minute)); now = now.Add(30 * time.Second) {
-		if l, ok := Plan(s, st, Pass{Now: now, Items: items, OnCall: true}); ok {
+		if l, ok := onCallPlan(s, st, Pass{Now: now, Items: items, OnCall: true}); ok {
 			t.Fatalf("%v on the call: %+v, want nothing", now.Sub(base), l)
 		}
 	}
@@ -67,9 +95,9 @@ func TestANewItemOnACallPostsItsNotificationAndSaysNothing(t *testing.T) {
 }
 
 // On a call each pass posts exactly the notifications it would post
-// without the call: the same items, at the same passes, the same sound,
-// titles and messages, for a wait said before and for two new ones that
-// come in one pass; and it says nothing.
+// without the call: the same items, at the same passes, the same titles
+// and messages, for a wait said before and for two new ones that come in
+// one pass; but none plays a sound, and it says nothing.
 func TestACallPostsTheNotificationsThePassWouldPostWithoutIt(t *testing.T) {
 	s := testSettings(t)
 	free, call := &State{}, &State{}
@@ -78,24 +106,36 @@ func TestACallPostsTheNotificationsThePassWouldPostWithoutIt(t *testing.T) {
 	}
 	a := pr(12363, "Upgrade Alpine", base)
 	b, c := pr(346, "Fix the footer", base.Add(20*time.Minute)), pr(11, "Rename a column", base.Add(20*time.Minute))
-	posted := 0
+	silent := func(notes []Note) []Note {
+		out := slices.Clone(notes)
+		for i := range out {
+			out[i].Sound = false
+		}
+		return out
+	}
+	posted, sounds := 0, 0
 	for now := base; now.Before(base.Add(3 * time.Hour)); now = now.Add(30 * time.Second) {
 		items := []needyou.Item{a}
 		if !now.Before(b.Since) {
 			items = append(items, b, c)
 		}
 		want, _ := Plan(s, free, Pass{Now: now, Items: items})
-		got, ok := Plan(s, call, Pass{Now: now, Items: items, OnCall: true})
+		got, ok := onCallPlan(s, call, Pass{Now: now, Items: items, OnCall: true})
 		if ok && (got.Text != "" || got.VoiceHold != HoldOnCall) {
 			t.Fatalf("%v: the call's line %+v, want no words and held %q", now.Sub(base), got, HoldOnCall)
 		}
-		if fmt.Sprint(got.Notes) != fmt.Sprint(want.Notes) {
+		if fmt.Sprint(got.Notes) != fmt.Sprint(silent(want.Notes)) {
 			t.Errorf("%v: on the call posted %+v, without it %+v", now.Sub(base), got.Notes, want.Notes)
 		}
 		posted += len(got.Notes)
+		for _, n := range want.Notes {
+			if n.Sound {
+				sounds++
+			}
+		}
 	}
-	if posted < 12 { // the steps must post, not silently match two empty runs
-		t.Fatalf("the call posted only %d notifications", posted)
+	if posted < 12 || sounds != 3 { // the steps must post, not silently match two empty runs
+		t.Fatalf("the call posted %d notifications, and without it %d had the sound; want 12 or more, and 3", posted, sounds)
 	}
 }
 
@@ -117,13 +157,13 @@ func TestTheEndOfALongCallSaysOneSummaryAndPostsNoBannerTwice(t *testing.T) {
 			items = append(items, b)
 		}
 		onCall := now.After(base) && now.Before(end)
-		if l, ok := Plan(s, st, Pass{Now: now, Items: items, OnCall: onCall}); ok {
-			said = append(said, heard(now, l))
+		if l, ok := onCallPlan(s, st, Pass{Now: now, Items: items, OnCall: onCall}); ok {
+			said = append(said, listen(now, l))
 		}
 	}
 	want := []string{
 		fmt.Sprintf("0s new %q [%s sound=true]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.", a.Key),
-		fmt.Sprintf("12m0s new (on a call) [%s sound=true]", b.Key),
+		fmt.Sprintf("12m0s new (on a call) [%s sound=false]", b.Key),
 		fmt.Sprintf("15m0s reminder (on a call) [%s sound=false]", a.Key),
 		fmt.Sprintf("27m0s reminder (on a call) [%s sound=false]", b.Key),
 		fmt.Sprintf("30m0s reminder (on a call) [%s sound=false]", a.Key),
@@ -155,12 +195,12 @@ func TestTheEndOfAShortCallSaysWhatItHeldBackWithoutPostingAgain(t *testing.T) {
 		if !now.Before(fresh.Since) {
 			items = append(items, fresh)
 		}
-		if l, ok := Plan(s, st, Pass{Now: now, Items: items, OnCall: now.Before(end)}); ok {
-			said = append(said, heard(now, l))
+		if l, ok := onCallPlan(s, st, Pass{Now: now, Items: items, OnCall: now.Before(end)}); ok {
+			said = append(said, listen(now, l))
 		}
 	}
 	want := []string{
-		fmt.Sprintf("1m0s new (on a call) [%s sound=true]", fresh.Key),
+		fmt.Sprintf("1m0s new (on a call) [%s sound=false]", fresh.Key),
 		fmt.Sprintf("3m0s reminder (on a call) [%s sound=false]", old.Key),
 		fmt.Sprintf("5m0s new %q []", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call."),
 		fmt.Sprintf("5m30s reminder %q []", "Heads up. talkable three forty-six Fix the footer: your call, for 17 minutes."),
@@ -188,13 +228,13 @@ func TestALockDuringACallHoldsTheNotificationsToo(t *testing.T) {
 			items = append(items, b)
 		}
 		p := Pass{Now: now, Items: items, OnCall: now.Before(end), Locked: !now.Before(lock) && now.Before(unlock)}
-		if l, ok := Plan(s, st, p); ok {
-			said = append(said, heard(now, l))
+		if l, ok := onCallPlan(s, st, p); ok {
+			said = append(said, listen(now, l))
 		}
 	}
 	want := []string{
-		fmt.Sprintf("0s new (on a call) [%s sound=true]", a.Key),
-		fmt.Sprintf("4m0s new (on a call) [%s sound=true]", b.Key),
+		fmt.Sprintf("0s new (on a call) [%s sound=false]", a.Key),
+		fmt.Sprintf("4m0s new (on a call) [%s sound=false]", b.Key),
 		fmt.Sprintf("6m0s summary %q []", "Heads up. Two new things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine: your call."),
 	}
 	if !slices.Equal(said, want) {
@@ -202,28 +242,46 @@ func TestALockDuringACallHoldsTheNotificationsToo(t *testing.T) {
 	}
 }
 
-// A call that follows a full hold at once holds the voice from that hold's
-// start: a lock of 10 minutes and a call of 10 after it end with one
-// summary, as a 20-minute lock would, where the end of a 10-minute call
-// alone would say the reminder it held back.
+// A call found on the pass that ends a lock (the runner asks there only
+// when that pass has a line to say: here a wait that came in the lock)
+// holds the voice from the lock's start: a 10-minute lock and a 10-minute
+// call end with one summary, as a 20-minute lock would. When the unlock
+// has nothing to say, the call is first asked about at the next line, and
+// counts from there: its end says the reminder it held back.
 func TestACallRightAfterALockCountsFromTheLocksStart(t *testing.T) {
-	s, st := testSettings(t), &State{}
-	a := pr(12363, "Upgrade Alpine", base)
-	items := []needyou.Item{a}
-	say(s, st, Pass{Now: base, Items: items})
-	var said []string
-	for now := base.Add(30 * time.Second); !now.After(base.Add(20 * time.Minute)); now = now.Add(30 * time.Second) {
-		p := Pass{Now: now, Items: items, Locked: now.Before(base.Add(10 * time.Minute)), OnCall: now.Before(base.Add(20 * time.Minute))}
-		if l, ok := Plan(s, st, p); ok {
-			said = append(said, heard(now, l))
+	s := testSettings(t)
+	a, b := pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base.Add(6*time.Minute))
+	run := func(withB bool) []string {
+		st := &State{}
+		say(s, st, Pass{Now: base, Items: []needyou.Item{a}})
+		var said []string
+		for now := base.Add(30 * time.Second); !now.After(base.Add(20*time.Minute + 30*time.Second)); now = now.Add(30 * time.Second) {
+			items := []needyou.Item{a}
+			if withB && !now.Before(b.Since) {
+				items = append(items, b)
+			}
+			p := Pass{Now: now, Items: items, Locked: now.Before(base.Add(10 * time.Minute)), OnCall: now.Before(base.Add(20 * time.Minute))}
+			if l, ok := onCallPlan(s, st, p); ok {
+				said = append(said, listen(now, l))
+			}
 		}
+		return said
 	}
 	want := []string{
+		fmt.Sprintf("10m0s new (on a call) [%s sound=false]", b.Key),
 		fmt.Sprintf("15m0s reminder (on a call) [%s sound=false]", a.Key),
-		fmt.Sprintf("20m0s summary %q []", "One thing waits on you: talkable twelve three sixty-three Upgrade Alpine, for 20 minutes."),
+		fmt.Sprintf("20m0s summary %q []", "Two things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 20 minutes."),
+		fmt.Sprintf("20m30s new %q []", "Heads up. talkable three forty-six Fix the footer: your call."),
 	}
-	if !slices.Equal(said, want) {
-		t.Errorf("said\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
+	if said := run(true); !slices.Equal(said, want) {
+		t.Errorf("an unlock with a line to say:\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
+	}
+	want = []string{
+		fmt.Sprintf("15m0s reminder (on a call) [%s sound=false]", a.Key),
+		fmt.Sprintf("20m0s reminder %q []", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call, for 20 minutes."),
+	}
+	if said := run(false); !slices.Equal(said, want) {
+		t.Errorf("an unlock with nothing to say:\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -234,7 +292,7 @@ func TestACallsHeldBackLineSurvivesARestart(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	a := pr(12363, "Upgrade Alpine", base)
-	if _, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{a}, OnCall: true}); !ok {
+	if _, ok := onCallPlan(s, st, Pass{Now: base, Items: []needyou.Item{a}, OnCall: true}); !ok {
 		t.Fatal("the call posted nothing")
 	}
 	b, err := json.Marshal(st)
@@ -258,5 +316,60 @@ func TestACallsHeldBackLineSurvivesARestart(t *testing.T) {
 	}
 	if old.Call || !old.Items["example/talkable#1"].Muted.IsZero() {
 		t.Errorf("an old state loads with a call: %+v", old)
+	}
+}
+
+// A reminder that falls due on a call while the factory restarts is
+// posted once: the review wait that stands for the PR posts it, and the
+// task back on the factory's list goes on from that held-back line, so it
+// does not post the same step's banner again.
+func TestAReminderDueOnACallDuringAFactoryRestartIsPostedOnce(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	task := prItem(true, "PR-12340", "questions")
+	review := prItem(false, "example/talkable#12363", "your move")
+	onCall := func(at func(time.Duration) Pass) func(time.Duration) Pass {
+		return func(d time.Duration) Pass {
+			p := at(d)
+			p.OnCall = true
+			return p
+		}
+	}
+	passes(s, st, 0, 14*time.Minute+30*time.Second, listed([]needyou.Item{task}, review))
+	got := callPasses(s, st, 14*time.Minute+30*time.Second, 15*time.Minute+30*time.Second, onCall(factoryUnread(review)))
+	got = append(got, callPasses(s, st, 15*time.Minute+30*time.Second, 31*time.Minute, onCall(listed([]needyou.Item{task}, review)))...)
+	want := []string{
+		fmt.Sprintf("15m0s reminder (on a call) [%s sound=false]", review.Key),
+		fmt.Sprintf("30m0s reminder (on a call) [%s sound=false]", task.Key),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines around the restart:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A held line that a shutdown cut short keeps the call's mark on the items
+// whose notification went out, so the next pass on the call does not post
+// that banner again; an item new in it whose notification did not go out
+// is forgotten, and its banner goes out at the next pass.
+func TestUnsayOfAHeldLineKeepsTheBannersThatWentOut(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	a, b := pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base)
+	items := []needyou.Item{a, b}
+	before := st.Clone()
+	l, ok := Plan(s, st, Pass{Now: base, Items: items, OnCall: true})
+	if !ok || l.VoiceHold != HoldOnCall || len(l.Notes) != 2 {
+		t.Fatalf("the held line: %+v %v", l, ok)
+	}
+	Unsay(st, before, l, []string{a.Key})
+	if e, ok := st.Items[a.Key]; !ok || !e.Muted.Equal(base) || e.Alerts != 1 || !e.Last.IsZero() {
+		t.Errorf("the item whose note went out: %+v %v, want it unsaid, its note and the call's mark kept", e, ok)
+	}
+	if _, ok := st.Items[b.Key]; ok {
+		t.Errorf("the new item with no note kept an entry: %+v", st.Items[b.Key])
+	}
+	l, ok = onCallPlan(s, st, Pass{Now: base.Add(30 * time.Second), Items: items, OnCall: true})
+	if !ok || len(l.Notes) != 1 || l.Notes[0].Key != b.Key {
+		t.Errorf("the next pass on the call: %+v %v, want b's banner alone, never a's again", l, ok)
 	}
 }

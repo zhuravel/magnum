@@ -9736,7 +9736,7 @@ you act. It is off by default:
 enabled = true
 notifier = "/opt/homebrew/bin/terminal-notifier"   # brew install terminal-notifier; "" = no notification
 # voice_command = ["~/bin/my-voice"]               # your own voice; magnum writes the line to its stdin
-# on_call_command = ["~/bin/on-call"]              # exits 0 while you are on a call: the voice waits
+# on_call_command = ["~/bin/on-call"]              # exits 0 while you are on a call: nothing plays aloud
 ```
 
 Then run `magnum nudge test` to hear a line and to see a notification, and `magnum nudge install` to load its own
@@ -9780,19 +9780,25 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   shorter hold (a screen you lock for a minute) ends with an ordinary pass: what it held back is said as it would
   have been said without the hold, a new wait as new and a reminder that fell due as that reminder, and nothing
   else.
-- During a call the voice waits and the notifications go out. Set `on_call_command` to a command of your own that
-  exits 0 while a call is on (such as a script that exits 0 while an app records from the microphone) and 1 when none
-  is. It runs with no shell, `~` expands in its first word, and any other exit, a start that fails or no end within
-  5 seconds counts as no call (the log says how it failed, once an hour). `magnum nudge run` runs it only on a pass
-  that would say a line, so a pass with nothing to say starts no process. During a call each pass posts exactly the
-  notifications it would post without the call, at the same times and with the same sound, and says nothing. The
-  first pass after the call ends that hold of the voice as a lock's end does: one summary line when the call lasted
-  the first step of `remind_after` (15 minutes) or longer, else an ordinary pass that says what the call held back.
-  Neither posts a notification the call posted already for the same wait and step, so no banner shows twice. A call
-  that follows a lock or another hold at once counts from that hold's start. The holds above win over a call: while
-  the screen is locked, nothing is posted either. `magnum nudge status` runs the command and says whether a call is
-  on now, `magnum nudge test` is not held by a call, and `magnum doctor` warns when the command's program is not an
-  executable file (or, a bare name, is on no directory of `PATH`).
+- During a call nothing plays aloud and the notifications go out. Set `on_call_command` to a command of your own
+  that exits 0 while a call is on (such as a script that exits 0 while an app records from the microphone) and 1 when
+  none is. It runs with no shell, `~` expands in its first word, and any other exit, a start that fails or a run that
+  does not end in time counts as no call (the log says how it failed, once an hour). A run gets about 5 seconds: then
+  it gets a stop signal, and 5 seconds later it is killed, so a check that hangs holds a pass 10 seconds at most.
+  `magnum nudge run` runs it only on a pass that would say a line, so a pass with nothing to say starts no process.
+  During a call each pass posts the notifications it would post without the call, at the same times, and says
+  nothing: no voice, no sound of `sounds` and no notification chime. A notification posted during a call counts as
+  the item's first, so the item's later notifications have no chime either. The first pass after the call ends that
+  hold of the voice as a lock's end does: one summary line when the call lasted the first step of `remind_after` (15
+  minutes) or longer, else an ordinary pass that says what the call held back. Neither posts a notification the call
+  posted already for the same wait and step, so no banner shows twice. A call that starts right as a lock or another
+  hold ends counts from that hold's start only when the pass that ends the hold has a line to say, since only such a
+  pass runs the command: a 10-minute lock and a 10-minute call then end with one summary, as a 20-minute lock would.
+  Otherwise the call counts from the first pass that finds it. The holds above win over a call: while the screen is
+  locked, nothing is posted either. `magnum nudge status` runs the command and says whether a call is on now,
+  `magnum nudge test` is not held by a call, and while the voice is on `magnum doctor` warns in a check of its own
+  (`nudge call`) when the command's program is not an executable file (or, a bare name, is on no directory of
+  doctor's own `PATH`).
 - The first pass after a start says what is new since the last run, as any pass does: one new item at once, several
   in one line (with no saved state, all that waits is new). A wait that came while the run was down is said at
   once, and the waits it already knew keep their reminders. What it
@@ -9838,7 +9844,7 @@ Each line posts one notification per item it names (at most 5 for a summary, and
 those that went longest without one go first, so with more than 5 they take turns): the title is the item's
 name and topic (`talkable #12363 Upgrade Alpine`), the message its words and how long it has waited. A newer
 notification of the same wait replaces the older one (`-group <key>`), the first one of an item that goes out plays
-the default sound (one that macOS refused or that failed does not count), and a click on it runs the item's
+the default sound unless a call is on (one that macOS refused or that failed does not count), and a click on it runs the item's
 `goto` command as `magnum needs --json` gives it (`magnum goto <key>`), which shows where you act on it ([Going to
 a wait](#going-to-a-wait)). The click runs in the environment of macOS's LaunchServices, so its command line sets the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`
 when they are set. A title or a wait may hold `say`'s embedded commands (`[[slnc 59000]]`): the voice gets the

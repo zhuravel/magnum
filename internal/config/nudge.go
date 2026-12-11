@@ -27,10 +27,12 @@ type Nudge struct {
 	VoiceCommand []string `toml:"voice_command"`
 	// OnCallCommand is the argv that tells whether a call is on (~ expands
 	// in its first word; no shell; empty for none): it exits 0 while one is,
-	// 1 when none is; any other exit, a failed start or no end within 5 s
-	// counts as none. While a call is on nothing is said aloud, and the
-	// notifications still go out. `magnum nudge run` runs it only on a pass
-	// that would say a line.
+	// 1 when none is; any other exit, a failed start or a run past about
+	// 5 s (a SIGTERM then, a SIGKILL 5 s later: 10 s at most) counts as
+	// none. While a call is on nothing plays aloud (no voice, no sound, no
+	// notification chime), and the notifications still go out. `magnum
+	// nudge run` runs it only on a pass that would say a line, and only
+	// while Voice is on.
 	OnCallCommand []string `toml:"on_call_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
