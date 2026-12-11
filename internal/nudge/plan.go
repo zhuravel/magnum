@@ -2,8 +2,9 @@
 // that something waits on you (needyou's list), and what it says: a new
 // item at once, then reminders on a schedule until it leaves the list,
 // several at once as one line, nothing in quiet hours, on quiet days, while
-// snoozed or while the screen is locked, and one summary line when such a
-// hold ends that lasted a reminder's step. `magnum nudge run` runs the
+// snoozed or while the screen is locked, nothing aloud while a call is on
+// (its notifications still go out), and one summary line when such a hold
+// ends that lasted a reminder's step. `magnum nudge run` runs the
 // planner every pass and speaks and posts what it returns; the voice and
 // the notifier are the operator's commands, never this package's.
 //
@@ -45,9 +46,12 @@ type Settings struct {
 // heard it, when it last named it in a line (zero while a hold kept it from
 // being said), how many lines named it, how many notifications went out
 // for it and the turn of its last one (State.Notes), the daemon whose list
-// names it (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and the keys
+// names it (needyou.Item.Daemon), its PR (needyou.Item.PRKey), the keys
 // of its item's waits it heard (waitKeys: a PR's waits are one item; nil
-// while not known, as in a state saved before it kept them).
+// while not known, as in a state saved before it kept them), and when a
+// call last held back a line that named it, after it was last said (Muted:
+// zero once a line says it): its notifications keep the schedule of the
+// lines the call held back (noteDue), so none goes out twice for a step.
 type Entry struct {
 	First  time.Time `json:"first"`
 	Last   time.Time `json:"last,omitzero"`
@@ -57,6 +61,7 @@ type Entry struct {
 	Daemon string    `json:"daemon,omitempty"`
 	PR     string    `json:"pr,omitempty"`
 	Keys   []string  `json:"keys,omitempty"`
+	Muted  time.Time `json:"muted,omitzero"`
 }
 
 // KeepUnread is how long the planner keeps the items of a daemon whose
@@ -77,7 +82,10 @@ const KeepUnread = 15 * time.Minute
 // entries set aside by key (Aside): an unread list's entry whose key a new
 // item of the other daemon took (the fix lane's waits share the review
 // daemon's key of a PR), kept for its item back as long as that list is
-// kept.
+// kept. While a call holds the voice (Pass.OnCall), Call is set since the
+// call's first pass (or the start of the full hold that pass ended): the
+// first pass free of both ends the hold of the voice, as a full hold's end
+// does (Plan).
 type State struct {
 	Items     map[string]Entry     `json:"items"`
 	Opener    int                  `json:"opener,omitempty"`
@@ -87,6 +95,8 @@ type State struct {
 	Unread    map[string]time.Time `json:"unread_since,omitempty"`
 	Known     []string             `json:"known,omitempty"`
 	Aside     map[string]Entry     `json:"aside,omitempty"`
+	Call      bool                 `json:"call,omitempty"`
+	CallSince time.Time            `json:"call_since,omitzero"`
 
 	// What the last Plan did, for Unsay (never saved): the items that went
 	// on with the entry of another of their PR's waits, by key (the key of
@@ -111,7 +121,8 @@ func (st *State) Clone() *State {
 // Pass is one look at the list: its time (in local time: quiet hours are
 // local), the items that wait (oldest first, needyou.List's order), until
 // when the nudges are snoozed (zero: not snoozed), whether the screen is
-// locked,
+// locked, whether a call is on (OnCall: [nudge] on_call_command found one,
+// which holds the voice alone: VoiceHold),
 // and the daemons whose lists were not read (needyou.DaemonFactory while
 // the factory daemon does not run): the items st heard from those are kept
 // for KeepUnread, not forgotten, so a daemon's restart does not make its
@@ -121,14 +132,18 @@ type Pass struct {
 	Items   []needyou.Item
 	Snoozed time.Time
 	Locked  bool
+	OnCall  bool
 	Unread  []string
 }
 
-// The holds that keep a pass silent (Settings.Hold).
+// The holds that keep a pass silent (Settings.Hold), its words and its
+// notifications, and the one that keeps only its words from being said
+// (HoldOnCall: Settings.VoiceHold).
 const (
 	HoldLocked  = "screen locked"
 	HoldSnoozed = "snoozed"
 	HoldQuiet   = "quiet hours"
+	HoldOnCall  = "on a call"
 )
 
 // Why a line is said (Line.Why).
@@ -151,17 +166,22 @@ type Note struct {
 
 // Line is what one pass says: its words, the kind of the item it names
 // (the sound played before it), why (WhyNew, WhyReminder, WhySummary), the
-// keys of the items it speaks of, and its notifications.
+// keys of the items it speaks of, and its notifications. A line whose
+// VoiceHold is set (HoldOnCall) is held back: it has no words, it must not
+// be said and no sound plays, and only its notifications go out; its Kind,
+// Why and Keys are those of the line the pass would have said.
 type Line struct {
-	Text  string
-	Kind  string
-	Why   string
-	Keys  []string
-	Notes []Note
+	Text      string
+	Kind      string
+	Why       string
+	Keys      []string
+	Notes     []Note
+	VoiceHold string
 }
 
-// Hold is why pass p must say nothing: the screen is locked, the nudges are
-// snoozed, or it is in the quiet hours or on a quiet day; "" when it may.
+// Hold is why pass p must say and post nothing: the screen is locked, the
+// nudges are snoozed, or it is in the quiet hours or on a quiet day; "" when
+// it may. A call is no such hold: it holds the voice alone (VoiceHold).
 func (s Settings) Hold(p Pass) string {
 	switch {
 	case p.Locked:
@@ -170,6 +190,17 @@ func (s Settings) Hold(p Pass) string {
 		return HoldSnoozed
 	case s.Quiet.In(p.Now):
 		return HoldQuiet
+	}
+	return ""
+}
+
+// VoiceHold is why pass p must say nothing aloud while it still posts the
+// notifications it would post: a call is on (HoldOnCall). It is "" in a full
+// hold (Hold), which wins and holds the notifications too, and while the
+// voice is free.
+func (s Settings) VoiceHold(p Pass) string {
+	if p.OnCall && s.Hold(p) == "" {
+		return HoldOnCall
 	}
 	return ""
 }
@@ -236,6 +267,10 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 // summary of several; the first pass after a start is no other, so it says
 // what is new since the last run. Each line notes every item it names and
 // that is due, at most MaxNotes, those that went longest without one first.
+// A pass on a call (VoiceHold) says nothing, but posts the notifications the
+// pass would post without the call (onCall); the first pass free of the
+// call is the end of a hold of the voice as above, whose notifications leave
+// out those the call posted (noteDue).
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
 	st.record(items, p.Now, p.Unread)
@@ -245,8 +280,19 @@ func Plan(s Settings, st *State, p Pass) (Line, bool) {
 		}
 		return Line{}, false
 	}
-	held, heldFor := st.Held, p.Now.Sub(st.HeldSince)
-	st.Held, st.HeldSince = false, time.Time{}
+	if s.VoiceHold(p) != "" {
+		return s.onCall(st, items, p.Now)
+	}
+	return s.free(st, items, p.Now)
+}
+
+// free is a pass whose line is said: it ends a hold of the voice (a full
+// hold, a call, or one right after the other) as Plan says, its length
+// counted from the earlier start (voiceHeld).
+func (s Settings) free(st *State, items []needyou.Item, now time.Time) (Line, bool) {
+	held, since := st.voiceHeld()
+	heldFor := now.Sub(since)
+	st.Held, st.HeldSince, st.Call, st.CallSince = false, time.Time{}, false, time.Time{}
 	if len(items) == 0 {
 		return Line{}, false
 	}
@@ -255,27 +301,98 @@ func Plan(s Settings, st *State, p Pass) (Line, bool) {
 		switch e := st.Items[it.Key]; {
 		case e.Last.IsZero():
 			unsaid = append(unsaid, it)
-		case !s.next(e).After(p.Now):
+		case !s.next(e).After(now):
 			due = append(due, it)
 		}
 	}
 	if held && heldFor >= s.FirstStep() && len(unsaid) < len(items) {
-		return s.summary(st, items, p.Now, false), true
+		return s.summary(st, items, now, false), true
 	}
 	switch len(unsaid) {
 	case 0:
 	case 1:
-		return s.one(st, unsaid[0], p.Now, WhyNew), true
+		return s.one(st, unsaid[0], now, WhyNew), true
 	default:
-		return s.summary(st, unsaid, p.Now, true), true
+		return s.summary(st, unsaid, now, true), true
 	}
 	switch len(due) {
 	case 0:
 		return Line{}, false
 	case 1:
-		return s.one(st, due[0], p.Now, WhyReminder), true
+		return s.one(st, due[0], now, WhyReminder), true
 	}
-	return s.summary(st, items, p.Now, false), true
+	return s.summary(st, items, now, false), true
+}
+
+// voiceHeld reports whether a hold kept the voice silent before this pass,
+// a full hold (Held) or a call (Call), and since when: the earlier start of
+// the two, so a call that follows a lock at once counts from the lock's
+// start.
+func (st *State) voiceHeld() (bool, time.Time) {
+	switch {
+	case st.Held && st.Call && st.CallSince.Before(st.HeldSince):
+		return true, st.CallSince
+	case st.Held:
+		return true, st.HeldSince
+	case st.Call:
+		return true, st.CallSince
+	}
+	return false, time.Time{}
+}
+
+// onCall is a pass on a call: it says nothing and posts the notifications
+// the pass would post without the call. It plans the pass on a copy of st
+// with no call, whose entries were last named when the call last held back
+// a line that named them (heard): an entry that copy names keeps the time
+// as its Muted, and its notifications count in st. The entries' own Last
+// and Times, what the voice said, stay as they were, so the call's end says
+// what it held back (free). st keeps that a call holds the voice since its
+// first pass, or since the start of the full hold that pass ends. The line
+// is held (VoiceHold), with no words; ok is false when it posts nothing.
+func (s Settings) onCall(st *State, items []needyou.Item, now time.Time) (Line, bool) {
+	if !st.Call {
+		st.Call, st.CallSince = true, now
+		if st.Held {
+			st.CallSince = st.HeldSince
+		}
+	}
+	v := st.Clone()
+	v.Call, v.CallSince = false, time.Time{}
+	for k, e := range v.Items {
+		e.Last = e.heard()
+		v.Items[k] = e
+	}
+	line, ok := s.free(v, items, now)
+	st.Held, st.HeldSince, st.Notes = v.Held, v.HeldSince, v.Notes
+	for k, e := range st.Items {
+		ve := v.Items[k]
+		if ve.Last.After(e.heard()) {
+			e.Muted = ve.Last
+		}
+		e.Alerts, e.Noted = ve.Alerts, ve.Noted
+		st.Items[k] = e
+	}
+	if !ok || len(line.Notes) == 0 {
+		return Line{}, false
+	}
+	return Line{Kind: line.Kind, Why: line.Why, Keys: line.Keys, Notes: line.Notes, VoiceHold: HoldOnCall}, true
+}
+
+// heard is when e was last named in a line: said, or held back by a call
+// (Muted), whichever is later.
+func (e Entry) heard() time.Time {
+	if e.Muted.After(e.Last) {
+		return e.Muted
+	}
+	return e.Last
+}
+
+// noteDue reports whether e's notification is due at now: on the schedule
+// of the lines that named it, those a call held back included (heard), so a
+// line said after a call posts none for a step the call posted already.
+func (s Settings) noteDue(e Entry, now time.Time) bool {
+	e.Last = e.heard()
+	return !s.next(e).After(now)
 }
 
 // unique is items without a key listed before (the first one stays).
@@ -307,7 +424,7 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) {
 	}
 	for _, m := range []map[string]Entry{st.Items, st.Aside} {
 		for k, e := range m {
-			e.First, e.Last = notAfter(e.First, now), notAfter(e.Last, now)
+			e.First, e.Last, e.Muted = notAfter(e.First, now), notAfter(e.Last, now), notAfter(e.Muted, now)
 			m[k] = e
 		}
 	}
@@ -614,8 +731,9 @@ func (st *State) before(before *State, k string) (Entry, bool) {
 
 // Unsay undoes what Plan recorded in st for line when line was not said
 // (the shutdown cut it short; before is st as it was before Plan): its
-// items are not said, and their notifications count only when they went
-// out (posted, by key: Unnote), so an item's next one has no sound. An
+// items are not said (nor held back by a call: Entry.Muted, State.Call),
+// and their notifications count only when they went out (posted, by key:
+// Unnote), so an item's next one has no sound. An
 // item that was new and got none is forgotten, to be new again, and the
 // entry it set aside under its key (State.Aside) is put back. An item a
 // wait joined that got none is put back as it was, so the wait is new
@@ -624,6 +742,7 @@ func (st *State) before(before *State, k string) (Entry, bool) {
 func Unsay(st, before *State, line Line, posted []string) {
 	Unnote(st, before, line, posted)
 	st.Held, st.HeldSince = before.Held, before.HeldSince
+	st.Call, st.CallSince = before.Call, before.CallSince
 	for _, k := range line.Keys {
 		e, ok := st.Items[k]
 		if !ok {
@@ -651,19 +770,23 @@ func Unsay(st, before *State, line Line, posted []string) {
 			delete(st.Items, k)
 			continue
 		}
-		e.Last, e.Times = b.Last, b.Times
+		e.Last, e.Times, e.Muted = b.Last, b.Times, b.Muted
 		st.Items[k] = e
 	}
 }
 
 // joinEntries is one schedule of two entries of a PR: first heard at the
-// earlier, last said and notified at the later, with the waits of both.
+// earlier, last said, held back by a call and notified at the later, with
+// the waits of both.
 func joinEntries(a, b Entry) Entry {
 	if b.First.Before(a.First) {
 		a.First = b.First
 	}
 	if b.Last.After(a.Last) {
 		a.Last = b.Last
+	}
+	if b.Muted.After(a.Muted) {
+		a.Muted = b.Muted
 	}
 	a.Times, a.Alerts, a.Noted = max(a.Times, b.Times), max(a.Alerts, b.Alerts), max(a.Noted, b.Noted)
 	a.Keys = unionKeys(a.Keys, b.Keys)
@@ -760,7 +883,7 @@ func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh 
 	}
 	var due []needyou.Item
 	for _, it := range items {
-		if !s.next(st.Items[it.Key]).After(now) {
+		if s.noteDue(st.Items[it.Key], now) {
 			due = append(due, it)
 		}
 	}
@@ -793,12 +916,16 @@ func joinOpener(opener, text string) string {
 	return opener + " " + text
 }
 
-// notes are the notifications of items, each with its sound while it is
-// the item's first; it counts them in st, and gives each its turn.
+// notes are the notifications of items whose own is due (noteDue: never one
+// a call posted for the same step), each with its sound while it is the
+// item's first; it counts them in st, and gives each its turn.
 func (s Settings) notes(st *State, items []needyou.Item, now time.Time) []Note {
 	out := make([]Note, 0, len(items))
 	for _, it := range items {
 		e := st.Items[it.Key]
+		if !s.noteDue(e, now) {
+			continue
+		}
 		title := clean(Written(it, s.Names))
 		if t := clean(it.Topic); t != "" {
 			title += " " + t
@@ -815,11 +942,11 @@ func (s Settings) notes(st *State, items []needyou.Item, now time.Time) []Note {
 	return out
 }
 
-// said marks items said at now.
+// said marks items said at now, which ends what a call held back of them.
 func (st *State) said(items []needyou.Item, now time.Time) {
 	for _, it := range items {
 		e := st.Items[it.Key]
-		e.Last = now
+		e.Last, e.Muted = now, time.Time{}
 		e.Times++
 		st.Items[it.Key] = e
 	}

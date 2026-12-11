@@ -56,11 +56,14 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"item), is said at once (\"Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.\"), then again at each of "+
 			"remind_after (15m, 30m, 1h after it was first heard) and every remind_every (1h); several due at once are one line "+
 			"(\"Three things wait on you. The oldest, …, for 2 hours.\") and one notification per due item, at most 5. Nothing is "+
-			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked. The end of such a "+
+			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked. While [nudge] "+
+			"on_call_command finds a call (it exits 0), nothing is said aloud and the notifications still go out, as they "+
+			"would without the call. The end of such a "+
 			"hold of remind_after's first step (15m) or longer says one summary line: how many wait and the oldest; it stands "+
 			"for the reminder of each wait said before, and a wait that came in the hold gets its notification with it and "+
 			"is said next, as new. A shorter "+
-			"hold ends with an ordinary pass, which says what it held back. Off by default ([nudge] enabled). With no "+
+			"hold ends with an ordinary pass, which says what it held back. A call's end does the same, and posts no "+
+			"notification the call posted already. Off by default ([nudge] enabled). With no "+
 			"subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	run := newCommand("", "run", "the nudges' loop, in the foreground (the LaunchAgent runs it)",
@@ -72,7 +75,9 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"state directory, so a restart does not say it all again; the first pass after a start says what is new since "+
 			"the last run, as any pass does. While the screen is locked (ioreg's IOConsoleLocked or CGSSessionScreenIsLocked) "+
 			"nothing is said, and the first pass after the unlock says one summary when the lock lasted remind_after's first "+
-			"step (15m) or longer, else what it held back. It exits at once while [nudge] enabled is false. While another "+
+			"step (15m) or longer, else what it held back. On a pass that would say a line, it runs [nudge] on_call_command "+
+			"(when set, at most 5s): exit 0 is a call, during which the pass posts its notifications and says nothing; any "+
+			"other answer is no call, and a failure is logged once an hour. It exits at once while [nudge] enabled is false. While another "+
 			"`magnum nudge run` runs (one by hand, or the LaunchAgent's), it says so once and waits, then takes over when that "+
 			"one ends.",
 		func(pos []string) int { return runNudgeRun(c, pos) })
@@ -87,11 +92,12 @@ func newNudgeCmd(c *Context) *cobra.Command {
 	test := newCommand("", strings.TrimPrefix(nudgeTestUsage, "nudge "), "say one line now and post one notification, to try them",
 		"Say text (or a line of its own) now through [nudge] voice_command, and post it as a notification through [nudge] "+
 			"notifier, to try a voice or to let macOS ask whether terminal-notifier may post. It runs while [nudge] enabled is "+
-			"false too, and ignores the quiet hours and the snooze.",
+			"false too, and ignores the quiet hours, the snooze and a call (it does not run on_call_command).",
 		func(pos []string) int { return runNudgeTest(c, pos) })
 	status := newCommand("", "status", "whether the nudges are on, snoozed or quiet, and what they would say next",
 		"Print whether [nudge] is on, its voice and notifier, its LaunchAgent, its last pass, whether it is snoozed (till "+
-			"when) or quiet now, whether macOS refused terminal-notifier (and where to allow it: "+nudgeAllow+"), and what it "+
+			"when) or quiet now, whether a call is on now (it runs [nudge] on_call_command, when set: the voice waits during "+
+			"one), whether macOS refused terminal-notifier (and where to allow it: "+nudgeAllow+"), and what it "+
 			"would say next: the line of a pass now, or when the next reminder falls.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	var dry bool
@@ -324,8 +330,11 @@ func runNudgeStatus(c *Context, pos []string) int {
 		fmt.Fprintln(w, "last pass: none yet")
 	default:
 		hold := ""
-		if rec.Hold != "" {
+		switch {
+		case rec.Hold != "":
 			hold = " (" + rec.Hold + ": nothing said)"
+		case rec.OnCall:
+			hold = " (" + nudge.HoldOnCall + ": nothing said aloud)"
 		}
 		fmt.Fprintf(w, "last pass: %s by pid %d%s\n", nudgeClock(rec.At, now), rec.PID, hold)
 	}
@@ -355,8 +364,32 @@ func runNudgeStatus(c *Context, pos []string) int {
 		quiet = "yes (quiet hours " + n.QuietHours + ")"
 	}
 	fmt.Fprintf(w, "quiet now: %s\n", quiet)
-	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, snoozed, now))
+	onCall := false
+	if len(n.OnCallCommand) > 0 {
+		var said string
+		onCall, said = nudgeCallNow(ctx, n)
+		fmt.Fprintf(w, "on a call now: %s\n", said)
+	}
+	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, snoozed, now, onCall))
 	return 0
+}
+
+// nudgeCallNow asks [nudge] on_call_command whether a call is on now, for
+// `magnum nudge status`, and says so: the voice waits during one, while the
+// notifications still go out. With the voice off it asks nothing: a call
+// holds the voice alone.
+func nudgeCallNow(ctx context.Context, n config.Nudge) (onCall bool, said string) {
+	if !n.Voice {
+		return false, "not asked (the voice is off, and a call holds the voice alone)"
+	}
+	on, err := nudgeOnCall(ctx, nudgeSys.runner(), n.OnCallCommand)
+	switch {
+	case err != nil:
+		return false, "no: on_call_command failed (" + err.Error() + "), which counts as no call"
+	case on:
+		return true, "yes: the voice waits till it ends; the notifications still go out"
+	}
+	return false, "no (the voice waits while on_call_command finds a call)"
 }
 
 // nudgeChannels says how the nudges tell you: the voice's argv and the
@@ -365,6 +398,9 @@ func nudgeChannels(n config.Nudge) string {
 	voice := "voice off"
 	if n.Voice {
 		voice = "voice: " + strings.Join(n.VoiceCommand, " ")
+		if len(n.OnCallCommand) > 0 {
+			voice += ", held while on_call_command finds a call"
+		}
 	}
 	notes := "notifications off (no notifier)"
 	if n.Notifier != "" {
@@ -410,20 +446,29 @@ func nudgeLaunchdState(ctx context.Context) string {
 	return nudgeLabel + " " + describeLaunchdState(st)
 }
 
-// nudgeNext is what a pass now would say, from the saved state, the snooze
-// and the quiet hours; when it says nothing, why, or when the next reminder
-// falls.
-func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, snoozed, now time.Time) string {
+// nudgeNext is what a pass now would say, from the saved state, the snooze,
+// the quiet hours and whether a call is on (onCall: its notifications
+// alone); when it says nothing, why, or when the next reminder falls.
+func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, snoozed, now time.Time, onCall bool) string {
 	list, _ := nudgeSys.needs(ctx, c)
 	st := rec.State.Clone()
-	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: snoozed, Unread: nudgeUnread(list)}
+	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: snoozed, OnCall: onCall, Unread: nudgeUnread(list)}
 	if hold := set.Hold(p); hold != "" {
 		step := cmp.Or(strings.TrimPrefix(nudge.Age(set.FirstStep()), "for "), set.FirstStep().String())
 		return fmt.Sprintf("nothing while %s; its end says one summary of the %d that wait if it lasted %s or more, "+
 			"else what it held back", hold, list.Len(), step)
 	}
-	if line, said := nudge.Plan(set, st, p); said {
+	line, said := nudge.Plan(set, st, p)
+	switch {
+	case said && line.VoiceHold != "":
+		return fmt.Sprintf("nothing aloud while %s; %d notification(s)", line.VoiceHold, len(line.Notes))
+	case said:
 		return fmt.Sprintf("%q (%d notification(s))", line.Text, len(line.Notes))
+	case onCall:
+		p.OnCall = false
+		if _, held := nudge.Plan(set, rec.State.Clone(), p); held {
+			return "nothing aloud while " + nudge.HoldOnCall + ", which holds a line back; no notification now"
+		}
 	}
 	if list.Len() == 0 {
 		return "nothing: nothing waits on you"

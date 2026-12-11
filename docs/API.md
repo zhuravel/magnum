@@ -70,7 +70,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
-| [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, and one summary line when such a hold ends that lasted a reminder's step. |
+| [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, nothing aloud while a call is on (its notifications still go out), and one summary line when such a hold ends that lasted a reminder's step. |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
 | [pipeline](#pipeline) | Package pipeline runs one review round for a PR inside its herdr workspace: a readiness step in the checkout (the repository's prepare commands and ready probes and a Ruby check, readiness.go; failures only inform the judge), then the round's configured roles (config.Role: agent sessions on any configured kind, or shell commands) in stages (config.Config.Stages: the roles of a stage in parallel, then a check that they left HEAD and the tree as they found them, restoring both when not: no role may edit the checkout), then the judge, then verification on GitHub (the oracle for "review posted") and the optional dismissal of the identity's own stale CHANGES_REQUESTED. |
 | [postreview](#postreview) | Package postreview is `magnum post-review`, the judge's posting tool. |
@@ -9482,6 +9482,13 @@ type Nudge struct {
 	// VoiceCommand is the argv that speaks: magnum writes the line to its
 	// stdin and waits for it to exit (at most a minute). No shell.
 	VoiceCommand []string `toml:"voice_command"`
+	// OnCallCommand is the argv that tells whether a call is on (~ expands
+	// in its first word; no shell; empty for none): it exits 0 while one is,
+	// 1 when none is; any other exit, a failed start or no end within 5 s
+	// counts as none. While a call is on nothing is said aloud, and the
+	// notifications still go out. `magnum nudge run` runs it only on a pass
+	// that would say a line.
+	OnCallCommand []string `toml:"on_call_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
 	Notifier string `toml:"notifier"`
@@ -36543,9 +36550,10 @@ Package nudge decides when magnum tells you, aloud and in a notification, that
 something waits on you (needyou's list), and what it says: a new item at once,
 then reminders on a schedule until it leaves the list, several at once as one
 line, nothing in quiet hours, on quiet days, while snoozed or while the screen
-is locked, and one summary line when such a hold ends that lasted a reminder's
-step. `magnum nudge run` runs the planner every pass and speaks and posts what
-it returns; the voice and the notifier are the operator's commands, never this
+is locked, nothing aloud while a call is on (its notifications still go out),
+and one summary line when such a hold ends that lasted a reminder's step.
+`magnum nudge run` runs the planner every pass and speaks and posts what it
+returns; the voice and the notifier are the operator's commands, never this
 package's.
 
 It imports the standard library and needyou only: the planner is pure.
@@ -36556,8 +36564,11 @@ const (
 	HoldLocked  = "screen locked"
 	HoldSnoozed = "snoozed"
 	HoldQuiet   = "quiet hours"
+	HoldOnCall  = "on a call"
 )
-    The holds that keep a pass silent (Settings.Hold).
+    The holds that keep a pass silent (Settings.Hold), its words and its
+    notifications, and the one that keeps only its words from being said
+    (HoldOnCall: Settings.VoiceHold).
 
 const (
 	WhyNew      = "new"
@@ -36599,11 +36610,12 @@ func Unnote(st, before *State, line Line, posted []string)
     that shows plays the sound, and it keeps its turn.
 
 func Unsay(st, before *State, line Line, posted []string)
-    Unsay undoes what Plan recorded in st for line when line was not said (the
-    shutdown cut it short; before is st as it was before Plan): its items are
-    not said, and their notifications count only when they went out (posted, by
-    key: Unnote), so an item's next one has no sound. An item that was new and
-    got none is forgotten, to be new again, and the entry it set aside under its
+    Unsay undoes what Plan recorded in st for line when line was not said
+    (the shutdown cut it short; before is st as it was before Plan):
+    its items are not said (nor held back by a call: Entry.Muted, State.Call),
+    and their notifications count only when they went out (posted, by key:
+    Unnote), so an item's next one has no sound. An item that was new and got
+    none is forgotten, to be new again, and the entry it set aside under its
     key (State.Aside) is put back. An item a wait joined that got none is put
     back as it was, so the wait is new again; one that went on with the entry of
     another of its PR's waits keeps that entry's schedule under its own key.
@@ -36630,44 +36642,55 @@ type Entry struct {
 	Daemon string    `json:"daemon,omitempty"`
 	PR     string    `json:"pr,omitempty"`
 	Keys   []string  `json:"keys,omitempty"`
+	Muted  time.Time `json:"muted,omitzero"`
 }
     Entry is what the planner knows of one item it heard: when it first heard
     it, when it last named it in a line (zero while a hold kept it from being
     said), how many lines named it, how many notifications went out for it
-    and the turn of its last one (State.Notes), the daemon whose list names
-    it (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and the keys of its
-    item's waits it heard (waitKeys: a PR's waits are one item; nil while not
-    known, as in a state saved before it kept them).
+    and the turn of its last one (State.Notes), the daemon whose list names it
+    (needyou.Item.Daemon), its PR (needyou.Item.PRKey), the keys of its item's
+    waits it heard (waitKeys: a PR's waits are one item; nil while not known, as
+    in a state saved before it kept them), and when a call last held back a line
+    that named it, after it was last said (Muted: zero once a line says it): its
+    notifications keep the schedule of the lines the call held back (noteDue),
+    so none goes out twice for a step.
 
 type Line struct {
-	Text  string
-	Kind  string
-	Why   string
-	Keys  []string
-	Notes []Note
+	Text      string
+	Kind      string
+	Why       string
+	Keys      []string
+	Notes     []Note
+	VoiceHold string
 }
     Line is what one pass says: its words, the kind of the item it names (the
     sound played before it), why (WhyNew, WhyReminder, WhySummary), the keys of
-    the items it speaks of, and its notifications.
+    the items it speaks of, and its notifications. A line whose VoiceHold is set
+    (HoldOnCall) is held back: it has no words, it must not be said and no sound
+    plays, and only its notifications go out; its Kind, Why and Keys are those
+    of the line the pass would have said.
 
 func Plan(s Settings, st *State, p Pass) (Line, bool)
-    Plan is what pass p says, at most one line, and the state after it.
-    Every listed item st does not know is heard now (but one that goes on with
-    the wait of its PR the other daemon's item had while the factory's list
-    comes or goes, or another of its PR's waits had: carry), and so is one a
-    wait of its PR joined (record); every item st knows that left the list is
-    forgotten (those of an unread list after KeepUnread). A hold (Hold) says
-    nothing and marks st held, since its first pass. The first free pass after
-    a hold that lasted the first reminder's step (FirstStep) or longer says
-    one summary of everything listed, while it lists an item said before (the
-    summary stands for those: summary); after a shorter hold it is any pass,
-    which says what the hold held back as it would have been said without it.
-    Any pass says the items never said (Entry.Last zero: new now, or in a hold)
-    as new, one at once with its opener and several in one line, else the items
-    whose reminder is due (next) as a reminder of one or a summary of several;
-    the first pass after a start is no other, so it says what is new since
-    the last run. Each line notes every item it names and that is due, at most
-    MaxNotes, those that went longest without one first.
+    Plan is what pass p says, at most one line, and the state after it. Every
+    listed item st does not know is heard now (but one that goes on with the
+    wait of its PR the other daemon's item had while the factory's list comes
+    or goes, or another of its PR's waits had: carry), and so is one a wait of
+    its PR joined (record); every item st knows that left the list is forgotten
+    (those of an unread list after KeepUnread). A hold (Hold) says nothing and
+    marks st held, since its first pass. The first free pass after a hold that
+    lasted the first reminder's step (FirstStep) or longer says one summary of
+    everything listed, while it lists an item said before (the summary stands
+    for those: summary); after a shorter hold it is any pass, which says what
+    the hold held back as it would have been said without it. Any pass says the
+    items never said (Entry.Last zero: new now, or in a hold) as new, one at
+    once with its opener and several in one line, else the items whose reminder
+    is due (next) as a reminder of one or a summary of several; the first pass
+    after a start is no other, so it says what is new since the last run. Each
+    line notes every item it names and that is due, at most MaxNotes, those that
+    went longest without one first. A pass on a call (VoiceHold) says nothing,
+    but posts the notifications the pass would post without the call (onCall);
+    the first pass free of the call is the end of a hold of the voice as above,
+    whose notifications leave out those the call posted (noteDue).
 
 type Note struct {
 	Key     string
@@ -36685,15 +36708,17 @@ type Pass struct {
 	Items   []needyou.Item
 	Snoozed time.Time
 	Locked  bool
+	OnCall  bool
 	Unread  []string
 }
-    Pass is one look at the list: its time (in local time: quiet hours are
-    local), the items that wait (oldest first, needyou.List's order), until when
-    the nudges are snoozed (zero: not snoozed), whether the screen is locked,
-    and the daemons whose lists were not read (needyou.DaemonFactory while the
-    factory daemon does not run): the items st heard from those are kept for
-    KeepUnread, not forgotten, so a daemon's restart does not make its items new
-    again.
+    Pass is one look at the list: its time (in local time: quiet hours
+    are local), the items that wait (oldest first, needyou.List's order),
+    until when the nudges are snoozed (zero: not snoozed), whether the screen
+    is locked, whether a call is on (OnCall: nudge on_call_command found one,
+    which holds the voice alone: VoiceHold), and the daemons whose lists were
+    not read (needyou.DaemonFactory while the factory daemon does not run):
+    the items st heard from those are kept for KeepUnread, not forgotten,
+    so a daemon's restart does not make its items new again.
 
 type Quiet struct {
 	// From and To are minutes after midnight; equal means no quiet hours.
@@ -36734,12 +36759,19 @@ func (s Settings) FirstStep() time.Duration
     A hold this long or longer ends with a summary.
 
 func (s Settings) Hold(p Pass) string
-    Hold is why pass p must say nothing: the screen is locked, the nudges are
-    snoozed, or it is in the quiet hours or on a quiet day; "" when it may.
+    Hold is why pass p must say and post nothing: the screen is locked,
+    the nudges are snoozed, or it is in the quiet hours or on a quiet day; ""
+    when it may. A call is no such hold: it holds the voice alone (VoiceHold).
 
 func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
     NextDue is when the next reminder of st's items falls, and the key of its
     item; ok is false when the state holds none.
+
+func (s Settings) VoiceHold(p Pass) string
+    VoiceHold is why pass p must say nothing aloud while it still posts the
+    notifications it would post: a call is on (HoldOnCall). It is "" in a full
+    hold (Hold), which wins and holds the notifications too, and while the voice
+    is free.
 
 type State struct {
 	Items     map[string]Entry     `json:"items"`
@@ -36750,6 +36782,8 @@ type State struct {
 	Unread    map[string]time.Time `json:"unread_since,omitempty"`
 	Known     []string             `json:"known,omitempty"`
 	Aside     map[string]Entry     `json:"aside,omitempty"`
+	Call      bool                 `json:"call,omitempty"`
+	CallSince time.Time            `json:"call_since,omitzero"`
 
 	// Has unexported fields.
 }
@@ -36764,7 +36798,10 @@ type State struct {
     a list unread KeepUnread is forgotten), and the entries set aside by key
     (Aside): an unread list's entry whose key a new item of the other daemon
     took (the fix lane's waits share the review daemon's key of a PR), kept for
-    its item back as long as that list is kept.
+    its item back as long as that list is kept. While a call holds the voice
+    (Pass.OnCall), Call is set since the call's first pass (or the start of the
+    full hold that pass ended): the first pass free of both ends the hold of the
+    voice, as a full hold's end does (Plan).
 
 func (st *State) Clone() *State
     Clone is a copy of st that shares nothing with it.

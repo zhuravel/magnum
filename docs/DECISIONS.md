@@ -10382,6 +10382,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAWaitThatCameInALongHoldGetsItsNotificationAtEachEndUntilItIsSaid (three unlocks of one pass between locks of
   about 20 minutes), failing first; TestQuietHoursSayNothingAndEndWithOneSummary changed with it (the 08:00 summary
   posts the 07:52 wait's note, with the sound, before the old wait's).
+- **A call holds the nudges' voice, not their notifications** (2026-12-11). The voice distracts during a video call.
+  `[nudge] on_call_command` (empty by default: off) is an argv of the operator's own that exits 0 while a call is on
+  and 1 when none is; any other exit, a start that fails or a run past 5 s counts as no call, so a broken check never
+  silences the voice for good. `magnum nudge run` runs it only on a pass that would say a line: it plans the pass on
+  a copy of the state first, so a pass with nothing to say starts no process. A pass that would say what the call
+  held back asks again, and that is how the call's end is seen. A call is a hold of the voice alone and stays apart
+  from the full holds in the API: `Settings.Hold` still names only the screen lock, the snooze and the quiet hours,
+  which win and hold the notifications too, and `Settings.VoiceHold` names the call (`HoldOnCall`). A held line
+  carries `Line.VoiceHold`, has no words, and the runner neither speaks it nor plays its sound. To post exactly the
+  notifications the pass would post without the call, the planner plans the pass on a copy of the state with no
+  call, whose entries were last named when the call last held back a line that named them (`Entry.Muted`, `muted`
+  in `nudge.json`), and keeps the copy's notification counts and that time. The entries' own `Last` and `Times`
+  stay what the voice said, so the call's end is the end of a hold as for a lock: one summary after a call of the
+  first step of `remind_after` or longer, else an ordinary pass that says what the call held back. A line notes an
+  item only when its notification is due on the schedule that counts the lines a call held back (`noteDue`), so no
+  banner goes out twice for one step; outside a call the two schedules are one and nothing changes. The state keeps
+  the call (`call`, `call_since`), so a restart during a call still says what it held back, and a state saved before
+  loads with no call. A call that follows a full hold at once counts from that hold's start: a 10-minute lock and a
+  10-minute call end with one summary, as a 20-minute lock would. `magnum nudge status` runs the command and says
+  whether a call is on now, `magnum nudge test` does not run it, and doctor warns when its program is not an
+  executable file (or, a bare name, is on no directory of `PATH`). The screens' waits line does not say the call:
+  it reads the snooze file, not `nudge.json`, and saying it needs a reader of `nudge.json` and new fields on both
+  screens, more than this change takes on. Tests: TestAFullHoldWinsOverACallWhichHoldsTheVoiceAlone,
+  TestANewItemOnACallPostsItsNotificationAndSaysNothing, TestACallPostsTheNotificationsThePassWouldPostWithoutIt,
+  TestTheEndOfALongCallSaysOneSummaryAndPostsNoBannerTwice, TestTheEndOfAShortCallSaysWhatItHeldBackWithoutPostingAgain,
+  TestALockDuringACallHoldsTheNotificationsToo, TestACallRightAfterALockCountsFromTheLocksStart,
+  TestACallsHeldBackLineSurvivesARestart, and the cli's TestTheCallCheckRunsOnlyOnAPassThatWouldSayALine,
+  TestTheCallChecksExitsMapToACallOrNone, TestNudgeStatusSaysWhetherACallIsOn, TestNudgeTestIsNotHeldByACall and
+  TestDoctorChecksTheCallCommandsProgram, each failing first.
 
 ## Operations
 

@@ -246,6 +246,13 @@ voice = true                      # say each line through voice_command; false p
 voice_command = ["say"]           # the argv that speaks, no shell (~ expands in its first word): magnum writes the
                                   # line to its stdin and waits for it to exit, at most 60s; your own voice's
                                   # script: ["~/bin/my-voice"]
+# on_call_command = []            # the argv that tells whether you are on a call, no shell (~ expands in its first
+                                  # word); [] = no check. It exits 0 while a call is on, such as a script of your own
+                                  # that exits 0 while an app records from the microphone, and 1 when none is; any
+                                  # other exit, a start that fails or no end within 5s counts as no call. During a
+                                  # call nothing is said aloud and the notifications still go out; its end says what
+                                  # it held back (one summary after a call of remind_after's first step or longer),
+                                  # and posts no notification again. Run only on a pass that would say a line
 notifier = ""                     # terminal-notifier's path (~ expands; a bare name is looked up on PATH), such as
                                   # "/opt/homebrew/bin/terminal-notifier"; "" = no notification. macOS must allow
                                   # it: System Settings > Notifications > terminal-notifier > Allow
