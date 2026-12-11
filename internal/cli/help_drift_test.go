@@ -124,7 +124,7 @@ var doctorHelpEntries = []doctorHelpEntry{
 	{"skill", "judge skill"}, {"fix role", "the fix role"}, {"learn editor", "skill editor"},
 	{"whiteboard", "Whiteboard CLI and server"},
 	{"prompt", "role prompts and prompts_dir"}, {"prompts", "role prompts and prompts_dir"},
-	{"gh", "gh and each identity"}, {"identity", "gh and each identity"}, {"jira", "Jira token file"}, {"linear", "Linear key file"},
+	{"gh", "gh and each identity"}, {"identity", "gh and each identity"}, {"jira", "Jira token file"}, {"linear", "Linear key file"}, {"nudge", "the nudges (when [nudge] is on"},
 	{"mysql", "MySQL"}, {"redis", "Redis databases the factory's copies need"},
 	{"staging sign-in", "sign-in program of each staging env"},
 	{"clone", "main clones and their SSH origins"}, {"origin", "main clones and their SSH origins"},

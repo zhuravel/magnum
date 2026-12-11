@@ -240,6 +240,8 @@ func (m *factoryModel) commonKey(k string) tea.Cmd {
 		return m.note(mouseNote(m.mouseOn))
 	case "ctrl+r", "f5":
 		return m.reload()
+	case nudgeSnoozeKey: // nudge_key.go: snooze the nudges for an hour, after y/N
+		return m.snoozeNudges()
 	case reportKey:
 		return m.openReport()
 	case "T": // a task's decision cards (a call card's T is its call liaison's, questionKey); home and the task card have their own

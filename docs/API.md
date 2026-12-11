@@ -70,6 +70,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
+| [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, and one summary line when such a hold ends that lasted a reminder's step. |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
 | [pipeline](#pipeline) | Package pipeline runs one review round for a PR inside its herdr workspace: a readiness step in the checkout (the repository's prepare commands and ready probes and a Ruby check, readiness.go; failures only inform the judge), then the round's configured roles (config.Role: agent sessions on any configured kind, or shell commands) in stages (config.Config.Stages: the roles of a stage in parallel, then a check that they left HEAD and the tree as they found them, restoring both when not: no role may edit the checkout), then the judge, then verification on GitHub (the oracle for "review posted") and the optional dismissal of the identity's own stale CHANGES_REQUESTED. |
 | [postreview](#postreview) | Package postreview is `magnum post-review`, the judge's posting tool. |
@@ -7253,6 +7254,7 @@ type Config struct {
 	Learn      Learn      `toml:"learn"`
 	Notes      Notes      `toml:"notes"`
 	Board      Board      `toml:"board"`
+	Nudge      Nudge      `toml:"nudge"`
 	Webhooks   Webhooks   `toml:"webhooks"`
 	Jira       Jira       `toml:"jira"`
 	Linear     Linear     `toml:"linear"`
@@ -9469,6 +9471,47 @@ type Notes struct {
 
 func DefaultNotes() Notes
     DefaultNotes returns the built-in [notes] values.
+
+type Nudge struct {
+	// Enabled lets `magnum nudge run` and `magnum nudge install` run; off
+	// by default.
+	Enabled bool `toml:"enabled"`
+	// Voice says each line through VoiceCommand; false posts the
+	// notifications alone.
+	Voice bool `toml:"voice"`
+	// VoiceCommand is the argv that speaks: magnum writes the line to its
+	// stdin and waits for it to exit (at most a minute). No shell.
+	VoiceCommand []string `toml:"voice_command"`
+	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
+	// up on PATH); "" posts no notification.
+	Notifier string `toml:"notifier"`
+	// QuietHours is "HH:MM-HH:MM" in local time ("" for none) and QuietDays
+	// whole days ("sat", "sun"): nothing is said nor posted then.
+	QuietHours string   `toml:"quiet_hours"`
+	QuietDays  []string `toml:"quiet_days"`
+	// RemindAfter are the reminders after an item is first heard, rising;
+	// RemindEvery the reminders after the last of them.
+	RemindAfter []Duration `toml:"remind_after"`
+	RemindEvery Duration   `toml:"remind_every"`
+	// Openers are said, in turn, before a line about one item or new items.
+	Openers []string `toml:"openers"`
+	// Names rename a repository aloud and in a notification, by its
+	// "owner/name" or its name, in any case.
+	Names map[string]string `toml:"names"`
+	// Sounds are sound files played with Player before a line, by the kind
+	// of the item it names (pr, task, factory); none by default.
+	Sounds map[string]string `toml:"sounds"`
+	Player []string          `toml:"player"`
+}
+    Nudge is the nudge table: `magnum nudge run`, which tells you aloud and
+    in a Mac notification when something new waits on you (needyou's list) and
+    reminds you until you act (internal/nudge plans what and when).
+
+func DefaultNudge() Nudge
+    DefaultNudge is nudge as the built-in defaults set it.
+
+func (n Nudge) Settings() nudge.Settings
+    Settings are the planner's settings of n (Validate has checked them).
 
 type Panes struct {
 	// Backend is the program that runs them: "herdr" ("" too), Rex ("rex",
@@ -36491,6 +36534,243 @@ func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, win
 
 ```
 
+## nudge
+
+```text
+package nudge // import "github.com/zhuravel/magnum/internal/nudge"
+
+Package nudge decides when magnum tells you, aloud and in a notification, that
+something waits on you (needyou's list), and what it says: a new item at once,
+then reminders on a schedule until it leaves the list, several at once as one
+line, nothing in quiet hours, on quiet days, while snoozed or while the screen
+is locked, and one summary line when such a hold ends that lasted a reminder's
+step. `magnum nudge run` runs the planner every pass and speaks and posts what
+it returns; the voice and the notifier are the operator's commands, never this
+package's.
+
+It imports the standard library and needyou only: the planner is pure.
+
+CONSTANTS
+
+const (
+	HoldLocked  = "screen locked"
+	HoldSnoozed = "snoozed"
+	HoldQuiet   = "quiet hours"
+)
+    The holds that keep a pass silent (Settings.Hold).
+
+const (
+	WhyNew      = "new"
+	WhyReminder = "reminder"
+	WhySummary  = "summary"
+)
+    Why a line is said (Line.Why).
+
+const KeepUnread = 15 * time.Minute
+    KeepUnread is how long the planner keeps the items of a daemon whose list is
+    not read (Pass.Unread): longer than a daemon's restart. A list unread longer
+    is forgotten with its items, so that they, and the other daemon's new waits
+    on their PRs, are new when they show.
+
+const MaxNotes = 5
+    MaxNotes is how many notifications one line posts at most: a summary of more
+    due items posts those that went longest without one, so they take turns.
+
+
+FUNCTIONS
+
+func Age(d time.Duration) string
+    Age says how long something has waited in words: "for 40 minutes", "for 2
+    hours", "for 3 days" (rounded to the nearest); "" under a minute.
+
+func SpellNumber(n int) string
+    SpellNumber says n as a person says a PR's or a task's number: two digits in
+    one word ("forty-two"), three as a digit and a pair ("three sixty-three",
+    "one oh five", "three hundred"), four as two pairs ("twelve thirty-four",
+    "ten oh five", "twelve hundred", "two thousand"), five as a pair and three
+    ("twelve one oh four", "twelve thousand"), and a longer one as its leading
+    digits and the last three.
+
+func Unnote(st, before *State, line Line, posted []string)
+    Unnote undoes what Plan counted in st for line's notifications that did not
+    go out (posted are the keys of those that did; before is st as it was before
+    Plan): macOS refused them, they failed, or the shutdown cut them short.
+    Each one's item has the count and the turn it had, so its first notification
+    that shows plays the sound, and it keeps its turn.
+
+func Unsay(st, before *State, line Line, posted []string)
+    Unsay undoes what Plan recorded in st for line when line was not said (the
+    shutdown cut it short; before is st as it was before Plan): its items are
+    not said, and their notifications count only when they went out (posted, by
+    key: Unnote), so an item's next one has no sound. An item that was new and
+    got none is forgotten, to be new again, and the entry it set aside under its
+    key (State.Aside) is put back. An item a wait joined that got none is put
+    back as it was, so the wait is new again; one that went on with the entry of
+    another of its PR's waits keeps that entry's schedule under its own key.
+
+func What(it needyou.Item, names map[string]string) string
+    What names item it aloud: a task by its id ("task eleven"), a PR by its
+    repository's name (repoName, names renaming it) and its number ("talkable
+    twelve three sixty-three"), the factory's own blocker as "the factory";
+    "something" for an item none of those fit.
+
+func Written(it needyou.Item, names map[string]string) string
+    Written names item it as a notification shows it: "talkable #12363",
+    "task 11", "the factory".
+
+
+TYPES
+
+type Entry struct {
+	First  time.Time `json:"first"`
+	Last   time.Time `json:"last,omitzero"`
+	Times  int       `json:"times,omitempty"`
+	Alerts int       `json:"alerts,omitempty"`
+	Noted  int       `json:"noted,omitempty"`
+	Daemon string    `json:"daemon,omitempty"`
+	PR     string    `json:"pr,omitempty"`
+	Keys   []string  `json:"keys,omitempty"`
+}
+    Entry is what the planner knows of one item it heard: when it first heard
+    it, when it last named it in a line (zero while a hold kept it from being
+    said), how many lines named it, how many notifications went out for it
+    and the turn of its last one (State.Notes), the daemon whose list names
+    it (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and the keys of its
+    item's waits it heard (waitKeys: a PR's waits are one item; nil while not
+    known, as in a state saved before it kept them).
+
+type Line struct {
+	Text  string
+	Kind  string
+	Why   string
+	Keys  []string
+	Notes []Note
+}
+    Line is what one pass says: its words, the kind of the item it names (the
+    sound played before it), why (WhyNew, WhyReminder, WhySummary), the keys of
+    the items it speaks of, and its notifications.
+
+func Plan(s Settings, st *State, p Pass) (Line, bool)
+    Plan is what pass p says, at most one line, and the state after it.
+    Every listed item st does not know is heard now (but one that goes on with
+    the wait of its PR the other daemon's item had while the factory's list
+    comes or goes, or another of its PR's waits had: carry), and so is one a
+    wait of its PR joined (record); every item st knows that left the list is
+    forgotten (those of an unread list after KeepUnread). A hold (Hold) says
+    nothing and marks st held, since its first pass. The first free pass after
+    a hold that lasted the first reminder's step (FirstStep) or longer says
+    one summary of everything listed, while it lists an item said before (the
+    summary stands for those: summary); after a shorter hold it is any pass,
+    which says what the hold held back as it would have been said without it.
+    Any pass says the items never said (Entry.Last zero: new now, or in a hold)
+    as new, one at once with its opener and several in one line, else the items
+    whose reminder is due (next) as a reminder of one or a summary of several;
+    the first pass after a start is no other, so it says what is new since
+    the last run. Each line notes every item it names and that is due, at most
+    MaxNotes, those that went longest without one first.
+
+type Note struct {
+	Key     string
+	Title   string
+	Message string
+	Sound   bool
+}
+    Note is one notification a line posts, for one item: the item's key (its
+    group: a newer note of the same wait replaces the older), its title (what
+    the item is and what about), its message (its words and how long it has
+    waited) and whether it plays a sound (the item's first note only).
+
+type Pass struct {
+	Now     time.Time
+	Items   []needyou.Item
+	Snoozed time.Time
+	Locked  bool
+	Unread  []string
+}
+    Pass is one look at the list: its time (in local time: quiet hours are
+    local), the items that wait (oldest first, needyou.List's order), until when
+    the nudges are snoozed (zero: not snoozed), whether the screen is locked,
+    and the daemons whose lists were not read (needyou.DaemonFactory while the
+    factory daemon does not run): the items st heard from those are kept for
+    KeepUnread, not forgotten, so a daemon's restart does not make its items new
+    again.
+
+type Quiet struct {
+	// From and To are minutes after midnight; equal means no quiet hours.
+	From, To int
+	// Days are the quiet days, by time.Weekday.
+	Days [7]bool
+}
+    Quiet is when nothing is said nor shown (nudge quiet_hours and quiet_days),
+    in the local time of the moment asked about: a span of the day, which may
+    run across midnight, and whole days of the week.
+
+func ParseQuiet(hours string, days []string) (Quiet, error)
+    ParseQuiet reads quiet_hours ("22:00-08:00"; "" for none) and quiet_days
+    (["sat", "sun"]).
+
+func (q Quiet) In(t time.Time) bool
+    In reports whether t, in its own location, falls in the quiet hours or on a
+    quiet day.
+
+type Settings struct {
+	// RemindAfter are the reminders after an item is first heard, in
+	// rising order (15m, 30m, 1h); RemindEvery the reminders after the last
+	// of them, from the last time the item was said (an hour when unset).
+	RemindAfter []time.Duration
+	RemindEvery time.Duration
+	// Openers are said before a line about one item or new items, in turn.
+	Openers []string
+	// Names rename a repository aloud and in a notification, by its
+	// "owner/name" or its name (repoName).
+	Names map[string]string
+	// Quiet are the quiet hours and days.
+	Quiet Quiet
+}
+    Settings are nudge's keys the planner reads.
+
+func (s Settings) FirstStep() time.Duration
+    FirstStep is the first reminder's step: RemindAfter's first, else every.
+    A hold this long or longer ends with a summary.
+
+func (s Settings) Hold(p Pass) string
+    Hold is why pass p must say nothing: the screen is locked, the nudges are
+    snoozed, or it is in the quiet hours or on a quiet day; "" when it may.
+
+func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
+    NextDue is when the next reminder of st's items falls, and the key of its
+    item; ok is false when the state holds none.
+
+type State struct {
+	Items     map[string]Entry     `json:"items"`
+	Opener    int                  `json:"opener,omitempty"`
+	Notes     int                  `json:"notes,omitempty"`
+	Held      bool                 `json:"held,omitempty"`
+	HeldSince time.Time            `json:"held_since,omitzero"`
+	Unread    map[string]time.Time `json:"unread_since,omitempty"`
+	Known     []string             `json:"known,omitempty"`
+	Aside     map[string]Entry     `json:"aside,omitempty"`
+
+	// Has unexported fields.
+}
+    State is what the planner keeps between passes, which `magnum nudge run`
+    saves so that a restart does not say everything again: each listed item's
+    Entry by its key, the next opener's index, how many notifications went out
+    (each one's turn, Entry.Noted), whether a hold keeps the passes silent and
+    since its first pass (zero in a state saved before it was kept: the hold
+    counts as a long one; the first free pass then may say one summary: Plan),
+    since when each daemon's list is not read (the first pass of Pass.Unread
+    that named it), the daemons whose lists it read and still keeps (Known:
+    a list unread KeepUnread is forgotten), and the entries set aside by key
+    (Aside): an unread list's entry whose key a new item of the other daemon
+    took (the fix lane's waits share the review daemon's key of a PR), kept for
+    its item back as long as that list is kept.
+
+func (st *State) Clone() *State
+    Clone is a copy of st that shares nothing with it.
+
+```
+
 ## paths
 
 ```text
@@ -36841,6 +37121,18 @@ func (l Layout) Logs() string
 
 func (l Layout) Notes() string
     Notes is the root of the repository notes in the data directory.
+
+func (l Layout) NudgeLog() string
+    NudgeLog is `magnum nudge run`'s log file in Logs.
+
+func (l Layout) NudgeSnooze() string
+    NudgeSnooze is until when the nudges are snoozed (`magnum nudge snooze`,
+    Z on the PR board and the factory screen), under State.
+
+func (l Layout) NudgeState() string
+    NudgeState is what `magnum nudge run` keeps between its passes, under State:
+    what it said of each thing that waits on you, and when, so a restart does
+    not say it all again.
 
 func (l Layout) OpsLock() string
     OpsLock is the lock a CLI command takes before Lock for in-process work,
@@ -43812,6 +44104,11 @@ var ErrNoRegistry = errors.New("the registry does not exist")
 var ErrNotFound = errors.New("store: not found")
     ErrNotFound is returned (wrapped) when a looked-up row does not exist.
 
+var ErrSchemaNewer = errors.New("store: schema newer than this binary")
+    ErrSchemaNewer is in the error of an open of a database whose schema is
+    newer than this binary knows: a newer build migrated it, so a long-lived
+    reader of an older build must run on that build to read it again.
+
 var InFlightStates = []string{PRClaiming, PRReviewing, PRVerifying}
     InFlightStates are the PR states of a review round being prepared or
     running. The daemon owns a PR in them: CLI writes refuse, recovery
@@ -49089,6 +49386,9 @@ const LocalCheckPhrase = "local check (the judge alone on the factory's local ro
     engine's round start and dry run call it (local_check.go's localCheckWords),
     on the board's card and in `magnum status`.
 
+const NudgeSnoozeFor = time.Hour
+    NudgeSnoozeFor is how long Z snoozes the nudges.
+
 const StagingByAuto = "auto"
     StagingByAuto is staging.ByAuto, StagingDeploy.By of a deploy the review
     daemon started by itself (the screens say "by magnum").
@@ -50189,6 +50489,9 @@ type FactoryData struct {
 	// oldest first. nil (a source that reads none) draws no waits line and
 	// counts the rows in NEEDS YOU.
 	Needs *needyou.List
+	// NudgeSnoozed is until when the nudges (`magnum nudge`) are snoozed,
+	// zero when they are not: the waits line says till when.
+	NudgeSnoozed time.Time
 }
     FactoryData is one read of the factory: home's rows and chips and every
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
@@ -50328,6 +50631,10 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// SnoozeNudges, when set, is Z on every view: after y/N it snoozes the
+	// nudges (`magnum nudge`) for NudgeSnoozeFor and says till when; nil
+	// says Z is not available.
+	SnoozeNudges func(ctx context.Context) (time.Time, error)
 	// Goto, when set, is asked every second for a request `magnum goto`
 	// left this screen: the wait to show and when it was left
 	// (factory_goto.go). GotoFirst is
@@ -50818,6 +51125,13 @@ type PRBoardOptions struct {
 	// the title says it, and n jumps to the oldest of it on the board. nil
 	// draws no waits line.
 	Needs func(ctx context.Context) needyou.List
+	// NudgeSnoozed, when set, reads until when the nudges (`magnum nudge`)
+	// are snoozed with every load, zero when they are not: the waits line
+	// says till when. SnoozeNudges, when set, is Z: after y/N it snoozes
+	// them for NudgeSnoozeFor and says till when; nil says Z is not
+	// available.
+	NudgeSnoozed func() time.Time
+	SnoozeNudges func(ctx context.Context) (time.Time, error)
 	// Goto, when set, is asked every second for a request `magnum goto`
 	// left this board: the wait whose PR to show (prboard_goto.go).
 	// GotoFirst is the wait `magnum tui --goto` names, shown once the rows

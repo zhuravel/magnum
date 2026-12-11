@@ -97,6 +97,13 @@ type PRBoardOptions struct {
 	// the title says it, and n jumps to the oldest of it on the board. nil
 	// draws no waits line.
 	Needs func(ctx context.Context) needyou.List
+	// NudgeSnoozed, when set, reads until when the nudges (`magnum nudge`)
+	// are snoozed with every load, zero when they are not: the waits line
+	// says till when. SnoozeNudges, when set, is Z: after y/N it snoozes
+	// them for NudgeSnoozeFor and says till when; nil says Z is not
+	// available.
+	NudgeSnoozed func() time.Time
+	SnoozeNudges func(ctx context.Context) (time.Time, error)
 	// Goto, when set, is asked every second for a request `magnum goto`
 	// left this board: the wait whose PR to show (prboard_goto.go).
 	// GotoFirst is the wait `magnum tui --goto` names, shown once the rows
@@ -140,6 +147,9 @@ type (
 		ownElsewhere int
 		// needs is what waits on you (PRBoardOptions.Needs); nil without it.
 		needs *needyou.List
+		// snoozed is until when the nudges are snoozed
+		// (PRBoardOptions.NudgeSnoozed); zero when they are not.
+		snoozed time.Time
 	}
 	prbTickMsg    struct{}
 	prbAnimMsg    struct{} // the next frame of the reviewing pills' spinner
@@ -251,6 +261,9 @@ type prBoardModel struct {
 	// waitAt is the PR the last n put the cursor on (needyou.PRKey): n on
 	// it goes on to the next wait.
 	waitAt string
+	// nudgeSnoozed is until when the nudges are snoozed as the last load
+	// read it (opts.NudgeSnoozed; nudge_key.go): the waits line says so.
+	nudgeSnoozed time.Time
 	// gotoPending is the wait `magnum goto` asked to show before the rows
 	// loaded (opts.GotoFirst, or a request), or while the keyboard was
 	// taken (gotoBusy): shown once they load and it is not, unless it is
@@ -424,7 +437,7 @@ func (m prBoardModel) Init() tea.Cmd {
 }
 
 func (m prBoardModel) loadCmd() tea.Cmd {
-	ctx, src, facts, elsewhere, needs := m.ctx, m.src, m.opts.Facts, m.opts.OwnElsewhere, m.opts.Needs
+	ctx, src, facts, elsewhere, needs, snoozed := m.ctx, m.src, m.opts.Facts, m.opts.OwnElsewhere, m.opts.Needs, m.opts.NudgeSnoozed
 	return func() tea.Msg {
 		ctx, cancel := loadContext(ctx)
 		defer cancel()
@@ -439,6 +452,9 @@ func (m prBoardModel) loadCmd() tea.Cmd {
 		if needs != nil && err == nil {
 			l := needs(ctx)
 			msg.needs = &l
+		}
+		if snoozed != nil && err == nil {
+			msg.snoozed = snoozed()
 		}
 		return msg
 	}
@@ -551,7 +567,7 @@ func (m prBoardModel) update(msg tea.Msg) (prBoardModel, tea.Cmd) {
 		m.loaded = scopeRows(msg.rows, m.opts.Repo)
 		m.haveData, m.loadErr, m.refreshedAt, m.facts = true, nil, m.opts.Now(), msg.facts
 		m.ownElsewhere = msg.ownElsewhere
-		m.needs = msg.needs
+		m.needs, m.nudgeSnoozed = msg.needs, msg.snoozed
 		var cmd tea.Cmd
 		if m.owner != "" && len(ownedBy(m.loaded, m.owner)) == 0 { // its last PR left: back to every owner
 			cmd = m.note("owner: all (" + m.owner + " has no pull requests now)")
@@ -927,6 +943,8 @@ func (m prBoardModel) tableKey(k string) (prBoardModel, tea.Cmd) {
 		return m.run("attention", func(ctx context.Context, a DashboardActions) (ActionResult, error) { return a.Attention(ctx) })
 	case boardWaitsKey: // prboard_needs.go: the oldest wait on you in view, then the next
 		return m.jumpWait()
+	case nudgeSnoozeKey: // nudge_key.go: snooze the nudges for an hour, after y/N
+		return m.askSnoozeNudges()
 	case heldMergeKey: // held_merge.go: the merge magnum holds for your y, in the pager
 		r, _ := m.selected()
 		cmd := m.openHeldMerge(m.questionLabel(r, prRef(r)), r.HeldMerge)

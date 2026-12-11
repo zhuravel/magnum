@@ -1,7 +1,7 @@
 # magnum's built-in configuration: embedded in the binary (rebuild after editing), every key documented.
 # Your settings do not go here: put them in ~/.config/magnum/config.toml ($XDG_CONFIG_HOME/magnum/config.toml
 # when that is set; `magnum init` writes one). Its [[watch]], [[identity]], [[pool]] and [[repo]] blocks are
-# appended, any key it sets under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core], [board], [github], [pipeline], [usage], [triage],
+# appended, any key it sets under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core], [board], [nudge], [github], [pipeline], [usage], [triage],
 # [learn], [notes], [webhooks], [jira], [linear], [staging], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
 # kinds merge by name, see its section), its [[role]] blocks override the role of the same
 # name key by key (other names are appended), and its [spend.<level>] tables merge by level, role and key. App private keys are PEM files ([[identity]] private_key_file, by
@@ -225,6 +225,40 @@ own_prs = "board"                 # where your own open PRs are listed: "board" 
                                   # "verdict:" line); "factory" lists them on the factory screen alone (beside
                                   # its tasks, with f, F, K, r, R, z, M and U) and the board's open PRs leave them out (drafts, closed ones
                                   # and those of a repository no [[watch]] covers stay), its footer counting them
+
+# Nudges: `magnum nudge run` (its own LaunchAgent: `magnum nudge install`) tells you when something new waits on you
+# (what `magnum needs` lists, the red line at the top of both screens) and reminds you until you act: aloud through
+# voice_command, and in a Mac notification through terminal-notifier, whose click runs `magnum goto <key>` (the pane
+# where you act on it). A new item at once, then a reminder at each of remind_after and every remind_every after;
+# several due at once are one line ("Three things wait on you. The oldest, talkable twelve three sixty-three
+# Upgrade Alpine, for 2 hours.") and one notification per due item, at most 5. Nothing is said or posted in the
+# quiet hours, on a quiet day, while snoozed (`magnum nudge snooze 1h`, Z on either screen) or while the screen is
+# locked. The end of such a hold of remind_after's first step or longer says one summary line of what still waits
+# (a wait that came in the hold is said next, as new); a shorter hold's end says what it held back, as it would
+# have been said without the hold. The running agent reads this section again at each pass: an
+# edit applies within 30 seconds, with no `magnum nudge install` (enabled = false ends it), and a file that does not
+# load keeps the settings it has.
+
+[nudge]
+enabled = false                   # true lets `magnum nudge run` and `magnum nudge install` run
+voice = true                      # say each line through voice_command; false posts the notifications alone
+voice_command = ["say"]           # the argv that speaks, no shell (~ expands in its first word): magnum writes the
+                                  # line to its stdin and waits for it to exit, at most 60s; your own voice's
+                                  # script: ["~/bin/my-voice"]
+notifier = ""                     # terminal-notifier's path (~ expands; a bare name is looked up on PATH), such as
+                                  # "/opt/homebrew/bin/terminal-notifier"; "" = no notification. macOS must allow
+                                  # it: System Settings > Notifications > terminal-notifier > Allow
+quiet_hours = "22:00-08:00"       # HH:MM-HH:MM in local time, across midnight too; "" = none
+# quiet_days = []                 # whole quiet days: ["sat", "sun"] (mon, tue, wed, thu, fri, sat, sun)
+remind_after = ["15m", "30m", "1h"]   # the reminders after an item is first heard, rising
+remind_every = "1h"               # then one every this long, until it no longer waits on you
+openers = ["Heads up.", "Hey there.", "Quick one.", "Excuse me.", "Psst."]   # said in turn before a line
+                                  # about one item or about new items
+# names = {}                      # a repository's spoken and shown name, by "owner/name" or its name, in any case:
+                                  # { "example/helm-charts" = "helm" }; else the part after the slash
+# sounds = {}                     # a sound file played before a line, by the kind of the item it names (pr, task,
+                                  # factory): { pr = "~/Sounds/pr.aiff" }; none ships with magnum
+player = ["afplay"]               # the argv that plays a sound file, which follows it (~ expands in its first word)
 
 [github]
 transport = "gh"                  # App JWT/token calls run as `gh api` (gh | direct); direct = Go net/http,

@@ -310,9 +310,10 @@ func launchdPATH(userHome string) string {
 }
 
 // magnumPlistOptions describes the LaunchAgent of the job label: the review
-// daemon's (launchd.DefaultLabel), `<prefix> <binary> daemon`, or the
+// daemon's (launchd.DefaultLabel), `<prefix> <binary> daemon`, the
 // factory daemon's (factory.LaunchLabel), `<prefix> <binary> factory
-// daemon` (prefix: launchPrefix), restarted only after an abnormal exit.
+// daemon` (prefix: launchPrefix), or the nudges' (nudgeLabel), `<binary>
+// nudge run`, its log logs/nudge.log, restarted only after an abnormal exit.
 // Each daemon writes and rotates its own log (logs/daemon.log,
 // logs/factory.log); launchd's capture of a job's stdout/stderr (crashes,
 // output before the logger exists) goes to a file of its own
@@ -354,8 +355,11 @@ func magnumPlistOptions(label string, layout paths.Layout, userHome string, pref
 		env["SSH_AUTH_SOCK"] = sock
 	}
 	args, capture := []string{"daemon"}, launchd.LogPath(layout.Logs())
-	if label == factory.LaunchLabel {
+	switch label {
+	case factory.LaunchLabel:
 		args, capture = []string{"factory", "daemon"}, factoryLaunchdLog(layout)
+	case nudgeLabel:
+		args, capture = []string{"nudge", "run"}, layout.NudgeLog()
 	}
 	return launchd.Options{
 		Label:            label,

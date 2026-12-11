@@ -218,6 +218,29 @@ func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hi
 	return st.Err.Render(truncate(text, width))
 }
 
+// waitsLineWith is waitsLine with snooze ("nudges snoozed till 14:30",
+// nudgeSnoozeText; "" for none) after its hint: the hint goes first when
+// the line does not fit, then the snooze, then as waitsLine cuts. Nothing
+// waits: the dim line ends with it.
+func waitsLineWith(st styles, g glyphs, l needyou.List, now time.Time, width int, hint, snooze string) string {
+	if snooze == "" {
+		return waitsLine(st, g, l, now, width, hint)
+	}
+	if _, ok := l.Oldest(); !ok {
+		return st.Dim.Render(truncate(ansi.Strip(waitsLine(st, g, l, now, 0, ""))+g.sep+snooze, width))
+	}
+	tries := []string{snooze}
+	if h := strings.TrimSpace(hint); h != "" {
+		tries = []string{h + g.sep + snooze, snooze}
+	}
+	for _, h := range tries {
+		if width <= 0 || ansi.StringWidth(ansi.Strip(waitsLine(st, g, l, now, 0, h))) <= width {
+			return waitsLine(st, g, l, now, width, h)
+		}
+	}
+	return waitsLine(st, g, l, now, width, hint)
+}
+
 // needsPRKey is the PR of a ref ("owner/name#4512") as needyou.PRKey says
 // it; "" for a ref that names none.
 func needsPRKey(ref string) string {

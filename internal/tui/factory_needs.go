@@ -33,7 +33,7 @@ func (m factoryModel) waitsLine(w int) string {
 	if m.data.Needs == nil {
 		return ""
 	}
-	return waitsLine(m.st, m.g, *m.data.Needs, m.now(), w, m.waitsHint())
+	return waitsLineWith(m.st, m.g, *m.data.Needs, m.now(), w, m.waitsHint(), nudgeSnoozeText(m.data.NudgeSnoozed, m.now()))
 }
 
 // waitsHint is what the waits line says of the oldest wait: that a jumps

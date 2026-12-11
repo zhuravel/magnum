@@ -319,11 +319,26 @@ func ApplyMigrations(ctx context.Context, db *sql.DB, set []Migration, before fu
 	return v, len(set), nil
 }
 
+// ErrSchemaNewer is in the error of an open of a database whose schema is
+// newer than this binary knows: a newer build migrated it, so a long-lived
+// reader of an older build must run on that build to read it again.
+var ErrSchemaNewer = errors.New("store: schema newer than this binary")
+
+// schemaNewerError is checkSchemaVersion's refusal: its own words, and
+// ErrSchemaNewer to errors.Is.
+type schemaNewerError struct{ v, latest int }
+
+func (e schemaNewerError) Error() string {
+	return fmt.Sprintf("database schema version %d is newer than this binary supports (%d); upgrade magnum", e.v, e.latest)
+}
+
+func (e schemaNewerError) Is(target error) bool { return target == ErrSchemaNewer }
+
 // checkSchemaVersion refuses a database newer than this binary (latest is the
 // last version it knows).
 func checkSchemaVersion(v, latest int) error {
 	if v > latest {
-		return fmt.Errorf("database schema version %d is newer than this binary supports (%d); upgrade magnum", v, latest)
+		return schemaNewerError{v: v, latest: latest}
 	}
 	return nil
 }

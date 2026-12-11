@@ -48,7 +48,7 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"(whether [learn] editor can run, and why it is off), the Whiteboard "+
 			"CLI and server (when a watch has whiteboards on), the role prompts and "+
 			"prompts_dir, gh and each identity (and a watch that polls as an App with no gh identity to stand for your login), the Jira token file (when [jira] is on; MAGNUM_LIVE_JIRA=1 also asks Jira whether it "+
-			"accepts it), the Linear key file (when [linear] is on; MAGNUM_LIVE_LINEAR=1 also asks Linear whether it takes it), MySQL (when a [[pool]] declares databases), the Redis databases the factory's copies need (for each "+
+			"accepts it), the Linear key file (when [linear] is on; MAGNUM_LIVE_LINEAR=1 also asks Linear whether it takes it), the nudges (when [nudge] is on: the notifier is an executable file, macOS did not refuse its last notification, else a WARN saying where to allow it: "+nudgeAllow+", and the voice names a program), MySQL (when a [[pool]] declares databases), the Redis databases the factory's copies need (for each "+
 			"[[factory.repo]] whose env uses Redis offsets, CONFIG GET databases on its Redis: a FAIL below the highest copy's "+
 			"offset plus 16, a WARN when that Redis does not answer), the sign-in program of each staging env whose QA is on "+
 			"(`sign_in` of a `[[factory.repo.staging]]` with qa and url: run once with --check as its last argument, no browser, "+
@@ -275,7 +275,7 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 // a fixed order.
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
-		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis, doctorQASignIn,
+		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorNudge, doctorMySQLCheck, doctorRedis, doctorQASignIn,
 		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}

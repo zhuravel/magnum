@@ -10108,6 +10108,267 @@ skill versions); people add theirs to the sections before it, at the end of the 
   goto's `gotoAttention` matches, not a copy of it. The `--json` help of `magnum needs` and `factory status` names
   `lane`. Test, failing first: TestEveryHomeRowInNeedsYouHasAnItem (factory), with both cases.
 
+- **magnum nudges you about what waits on you, aloud and in a notification** (2026-12-10). The red line helps
+  only while the operator looks at a screen; he works on many tasks at once and missed what waited on him. He
+  asked magnum to speak now and then, to say what each thing is about and not only a number, and to remind him
+  until he acts; then, that every spoken line also post a clickable Mac notification that opens the pane where
+  he acts on that wait. `magnum nudge run` does both, from the list `magnum needs` prints, every 30 s.
+
+  What to say and when is a pure planner, `internal/nudge` (stdlib and needyou): a new item at once, reminders
+  15, 30 and 60 minutes after it was first heard, then hourly (`remind_after`, `remind_every`); several due in
+  one pass are one summary line, so a busy afternoon is not a stream of voices; at most one line per pass. Holds
+  (quiet hours, quiet days, a snooze, a locked screen) say nothing and pile nothing up: their end says one
+  summary of what still waits, and that summary counts as a reminder of every item, so their reminders do not
+  all fall due a pass later. The schedule is anchored at when an item was first heard, so the 15/30/60 steps do
+  not drift with the 30 s passes. The first pass after a start sums up only what is new since the last run:
+  the state (when each item was first heard, last said, how many times) is kept in `nudge.json`, so a restart
+  says nothing again. An item of a daemon whose list was not read in a pass (the factory daemon restarts) is
+  kept: forgetting it would make it new, and said again, a minute later.
+
+  Words: an item is named as a person says it, the repository's short name (or its `names` entry) and the
+  number in pairs (`talkable twelve one oh four`, `twelve hundred`, `three forty-six`), `task eleven`, `the
+  factory`; then its topic (Item.Topic, its ellipsis dropped) and its short wait, not its full words, which
+  repeat the key in a form a voice reads badly. An item without a topic has no colon. The openers are plain
+  words in turn; none quotes a game.
+
+  Notifications: one per item a line names, for a summary only the due items, at most 5, never one combined
+  card, since a click must open one wait's pane. Title the written name and topic (`talkable #12363 Upgrade
+  Alpine`: digits read better than the spoken number), message the item's words and age, `-group <key>` so a
+  newer card replaces the older, the default sound on an item's first card only, and `-execute` running this
+  binary's `goto <key>` shell-quoted (`magnum goto` is another builder's; magnum calls it by argv). A value that
+  opens with a character terminal-notifier would read as a property list or a flag gets a zero-width space.
+  terminal-notifier exits 3 while macOS has not allowed it: the voice goes on, the refusal is logged once an
+  hour and kept in `nudge.json`, and `magnum nudge status` and `magnum doctor` say where to allow it.
+
+  The voice is the operator's own command (`voice_command`, `say` by default; his Kokoro voice is a script
+  outside this repository): the line goes to its stdin, never argv, with no shell, at most 60 s. A voice, a
+  player or a notifier that fails or hangs is logged once an hour per cause and never stops the loop, and the
+  log names keys and counts, never the words, which hold PR titles. The lock is read with `ioreg -n Root -d1`:
+  `IOConsoleLocked` and the console user's `CGSSessionScreenIsLocked` (present only while locked on this
+  macOS); a read that fails counts as unlocked, so a broken ioreg cannot silence the nudges for good.
+
+  It runs as a LaunchAgent of its own (`zhuravel.magnum.nudge`), built by `magnumPlistOptions` like the
+  daemons' (the same PATH, `MAGNUM_HOME` and config override, Interactive), and applies the daemons' locale
+  and `[daemon] shell_path` login-shell PATH at its start, so a voice script installed with mise runs; it takes
+  no mise prefix, since it reads no App key. Install is refused while `[nudge] enabled` is false, and `nudge
+  run` exits 0 then, which launchd does not restart. A second `nudge run` exits at once (a flock beside
+  `nudge.json`). The snooze is its own file (`nudge-snooze.json`), written by `magnum nudge snooze` and by `Z`
+  on both screens (y/N, one hour; Z was free on both, and pairs with z, a PR's snooze), so the loop's writes
+  never race it; the red line ends with `nudges snoozed till 14:30` while it holds.
+
+  Not done: no sounds ship with magnum, and the status dashboard has no Z.
+
+  Tests: TestSpellNumberSaysANumberAsAPersonDoes, TestWhatSaysTheRepositoryAndTheNumber,
+  TestAgeSaysHowLongInWords, TestANewItemIsSaidAtOnceWithItsTopic,
+  TestRemindersComeAt15And30And60MinutesThenHourly, TestSeveralDueBecomeOneSummaryLine,
+  TestQuietHoursSayNothingAndEndWithOneSummary, TestASnoozeSaysNothingAndEndsWithOneSummary,
+  TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary, TestTheFirstPassAfterTheStartSaysOneSummary,
+  TestAnItemThatLeavesTheListIsForgotten, TestAnUnreadDaemonsItemsAreKeptNotForgotten,
+  TestSeveralNewItemsAreOneLineAndOpenersTakeTurns, TestQuietHoursSpanMidnightAndQuietDaysAreWhole,
+  TestEveryLinePostsANotificationPerItemItNames, TestANudgePassPostsANotificationPerItemThenSaysTheLine,
+  TestAFailingVoiceDoesNotStopTheLoop, TestALockedScreenHoldsTheLinesAndTheUnlockGivesOneSummary,
+  TestARefusedNotifierIsLoggedOnceAndTheVoiceGoesOn, TestNudgeInstallRefusesWhenNotEnabled,
+  TestNudgeSnoozeHoldsThePassesAndOffEndsIt, TestNudgeTestSaysOneLineAndPostsIt, TestNudgeScreenLockedReadsIoreg,
+  TestDoctorSaysWhereToAllowARefusedNotifier, TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt,
+  TestNudgeValidateRefusesWhatItCannotRun, TestBoardZSnoozesTheNudgesAfterYes, TestFactoryZSnoozesTheNudgesAfterYes
+  and TestWaitsLineSaysTheNudgesSnoozeAfterTheHint.
+
+- **The nudges follow a new build, and a PR's wait that moves between the daemons is not said again**
+  (2026-12-10). A review of the nudges found two faults. First, after a landing with a migration, the long-lived
+  `magnum nudge run` of the old build could not read the registry (its schema newer than the build), so the
+  review daemon's waits went silent for good, and nothing said so. The store now marks that refusal
+  (`store.ErrSchemaNewer`). When the binary launchd runs is another build than the one the loop started on, the
+  loop exits with status 1, and launchd's KeepAlive (SuccessfulExit false) starts the new build. While the build on
+  disk is the old one, it goes on with the factory's waits and logs the cause once an hour: exiting then would
+  only restart the same build every 10 s. `daemon-restart` and `factory install` kickstart the nudges' agent too
+  (only with `[nudge]` on, so the restarts look up no other job otherwise). A daemon's list unread for 5 minutes
+  is logged once an hour, and `nudge status` says since when. Second, needyou.Merge shows a PR once, the
+  factory's task of it hiding the review daemon's item. While the factory daemon restarts, its kept task hid
+  nothing, and the review item was said as new, with a sound, several times a day. An entry now keeps its PR, and
+  a listed item that takes over the PR of an entry that left the list, or that is kept for an unread daemon, goes
+  on with that entry's schedule. That also covers the nudges starting before the factory writes needs.json.
+
+  Smaller fixes from the same review: a click runs in LaunchServices' environment, so its command line sets
+  `MAGNUM_HOME` and `MAGNUM_CONFIG` when the agent has them and ends the flags with `--`; the spoken line drops
+  square brackets, since `say` reads `[[slnc 59000]]` in a PR title as a minute of silence; a line that the
+  shutdown cut short is not saved as said; only the session on the console counts for a locked screen (fast user
+  switching); a time in the state after now (the clock jumped back) counts as now; and with more than 5 due the
+  notifications take turns, each entry keeping the turn of its last one (`Entry.Noted`, from `State.Notes`), so
+  every item gets one. Tests: TestOpenRefusesNewerSchema, TestAPRsWaitMovingBetweenTheDaemonsIsNotSaidAsNew,
+  TestTimesInTheFutureCountAsNow, TestMoreThanFiveDueTakeTurnsForTheNotifications,
+  TestSaysEmbeddedCommandsInATitleAreNotSpoken, TestNudgeScreenLockedReadsOnlyTheSessionOnTheConsole,
+  TestAClickRunsGotoWithTheNudgesHomeAndConfig, TestALineCutByTheShutdownIsSaidByTheNextRun,
+  TestANewerRegistryRestartsTheNudgesOnTheNewBuild, TestAnUnreadListIsLoggedAndStatusSaysSinceWhen,
+  TestAPRsWaitIsNotSaidAgainWhenTheFactorysListComesAndGoes, TestDaemonRestartRestartsTheNudges and
+  TestFactoryInstallRestartsTheNudges.
+
+- **A PR's wait passes between the daemons only while the factory's list comes or goes** (2026-12-10). The
+  re-review found the takeover of the entry above too wide: it ran on every pass, so a new wait of the factory on
+  a PR (QA on a staging, your call) whose review wait was in its hourly reminders was swallowed, said nothing for
+  most of an hour and then came without a sound. The same held for the review wait that shows when a task is
+  answered, and for one factory item of a PR that leaves as another comes. The state now keeps the daemons the
+  last pass did not read (`State.Unread`). A factory entry passes to a review item only while the factory's list
+  is unread now, and a review entry passes to a factory item only when the factory's list was unread on the pass
+  before. Two items of one daemon never take over from each other.
+
+  Smaller fixes from the same review: the nudges hold unless the operator's own session (his uid) is on the
+  console and unlocked, so another user's session on the console never hears his PR titles; a start after a
+  downtime (the record's last pass more than two passes old) counts the unread lists from the start, and a factory
+  daemon that does not run is logged once, not every hour; a line cut by the shutdown is undone by `nudge.Unsay`,
+  which keeps the notifications that went out, so the item's next one has no sound; `nudge run` takes the binary's
+  file info before its config loads, so a rebuild in that window still ends it; and the spoken and posted text
+  drops Unicode's format characters (category Cf, such as U+202E). Tests:
+  TestANewFactoryWaitOnAPRThatWaitsForReviewIsSaid, TestAReviewWaitThatATaskHidIsSaidWhenTheTaskIsAnswered,
+  TestTwoItemsOfOneDaemonNeverTakeOverFromEachOther, TestUnsayKeepsTheNotificationsThatWentOut,
+  TestFormatCharactersAreNeitherSpokenNorPosted, TestNudgeScreenLockedHoldsUnlessTheOperatorsSessionIsOnTheConsole,
+  TestARebuildWhileNudgeRunStartsStillEndsIt and
+  TestARestartStartsTheUnreadListsAfreshAndAFactoryThatIsOffIsSaidOnce.
+
+- **A PR's wait passes between the daemons by entry, not by PR, and an unread list is kept for 15 minutes**
+  (2026-12-10). A third review found two holes in the entry above. The fix lane's wait ("your call") has the
+  review daemon's key of the PR (`owner/name#N`), so a new call on a PR in its review reminders found an entry
+  under its own key and went on with it: no line for about 50 minutes, then a reminder without a sound. And a
+  factory restart joined the schedules of two factory items of one PR (a task and its staging QA) through the
+  review item that stood for the PR while the list was unread, so the QA wait lost its 15- and 30-minute
+  reminders. The planner (`State.carry`) now asks the same question of an entry of the other daemon under the
+  item's own key as of one under another key. A review item goes on with the factory's entries of its PR only
+  while the factory's list is unread, and only if its own wait began before that (`Item.Since`). Under the item's
+  own key, the entry stays the factory's for its item back. A factory item goes on with the review entry of its PR
+  only when it has no entry of its own and the state did not know the factory's list (the nudges started before
+  the factory wrote it, or forgot it): one item only, so two factory items never share a schedule. A factory back
+  from a restart with a new wait says it as new, because the state knew its list before. `State.Unread` keeps
+  since when each list is unread, and an unread list's items are kept for `nudge.KeepUnread` (15 minutes, longer
+  than a restart). After that they are forgotten, so a factory that stays down does not make a new review wait on
+  its PR read as an old reminder. The log and `magnum nudge status` say till when the waits are kept.
+
+  Smaller fixes from the same review: a notification that did not go out (macOS refused it, it failed) does not
+  count (`nudge.Unnote`), so the first one that shows plays the sound; a program that did not start is logged as
+  "it did not start" with its cause, never as "exited with status -1", and the words never carry the command line,
+  which holds a PR's title; an `ioreg` whose sessions do not read counts as unlocked and is logged once an hour
+  instead of holding the nudges for good, while no session on the console (the login window) still holds them;
+  `Z` is not available while `[nudge] enabled` is false, and keeps a longer snooze already set; and `nudge run`
+  reads the login shell's PATH again in the background after a timeout at its start, as the daemons do. A click
+  that fails runs in terminal-notifier's shell, so nothing of it reaches `nudge.log`, and its command line holds
+  only paths and the item's key. Tests: TestAFixLaneWaitUnderTheReviewKeyIsSaidAsNewAndSoIsTheReviewWaitAfterIt,
+  TestAFactoryRestartKeepsAFixLaneWaitUnderTheReviewKey, TestAFactoryRestartKeepsTwoFactoryItemsOfAPRApart,
+  TestANewFactoryWaitRightAfterARestartIsSaidAsNew, TestAReviewWaitThatBeginsWhileTheFactorysListIsUnreadIsNew,
+  TestAnUnreadDaemonsItemsAreKeptForKeepUnreadOnly, TestUnnoteForgetsTheNotificationsThatDidNotGoOut,
+  TestARefusedNotificationLeavesTheSoundToTheFirstThatShows,
+  TestANudgeCommandThatDidNotStartIsSaidSoWithoutItsCommandLine,
+  TestAnIoregLayoutThatDoesNotReadCountsAsUnlockedAndIsLogged,
+  TestTheScreensSnoozeIsOffWithTheNudgesAndKeepsALongerOne and
+  TestTheNudgesReadTheLoginShellsPATHAgainAfterATimeout.
+
+- **The review item stands for the factory's entries without taking them, and the config can stop the nudges**
+  (2026-12-10). A fourth review found three gaps in the entry above, all inside one factory restart, and one in
+  the agent's life. First, the review item that stood for a PR said a reminder that fell due in the restart, and the
+  task back on the list said it again, because its own entry had not moved: the factory item back now joins its
+  own entry with the factory's entry of its PR that was said since the list became unread (`State.caughtUp`), its
+  first heard kept. Second, the joined stand-in was stored as the review daemon's entry, so a task answered in the
+  restart left the review wait it hid going on with the task's schedule, silent: the stand-in now stays the
+  factory's while the list is kept (as the entry under the item's own key already did), so a list back without the
+  task makes the review wait new. Third, a review wait that began in the restart under the key of the fixer's
+  call wrote over the call's kept entry, and the call back was said as new: the entry it displaces now waits in
+  `State.Aside` for its item back, for as long as its list is kept, and `nudge.Unsay` puts it back when the line
+  that displaced it was not said. Last, `[nudge] enabled = false` left a running agent speaking (daemon-restart
+  and factory install skip a disabled agent) while `Z` already said the nudges were not available: each pass now
+  reads `enabled` from the config and exits 0 when it is false, which launchd does not restart. A config that
+  does not load leaves the nudges on and is logged once an hour. Tests: TestAReminderDueDuringAFactoryRestartIsSaidOnce,
+  TestAReviewWaitATaskHidIsSaidWhenTheTaskIsAnsweredInARestart,
+  TestANewReviewWaitInARestartLeavesTheFixLaneCallItsSchedule, TestUnsayPutsBackAnEntryANewItemSetAside and
+  TestTurningTheNudgesOffEndsTheRunningAgent.
+
+- **The nudges read the landed waits list: a PR's waits are one item, and a click runs the item's goto**
+  (2026-12-11). The merge of master brought `needyou.Merge` that lists every wait of a PR as one item, under the key
+  of one of them (the task's, else the first), with each wait and its lane in `Waits`. It also brought home's
+  NEEDS YOU rows into the list and `magnum needs --json`'s `goto`. The nudges read the same list as `magnum needs`
+  (`gatherNeeds`), and say each item's topic. Their planner kept one entry per key, so three things changed.
+  First, a wait that joined a PR's item kept the item's key and was not said until the next reminder. Second, the
+  item took another key when the wait whose key it had ended, and was said as new with its sound. Third, a home not
+  read in full (the factory's registry at another schema while its daemon restarts on a new build) dropped home's
+  tasks, which came back as new. Now each entry counts the item's waits by lane (`fix`, `qa`, `review`, and `task`
+  for one that names none: a lane is all `Waits` keeps of each wait). One more of a lane is a new wait: the item is
+  heard anew, said at once with its sound, and its reminders start again. A word that changes (`QA on void needs
+  you` to `QA bugs on void not handed`) is the same wait. An item under a new key goes on with the entry of its
+  daemon and PR that left the list and heard more waits. While a daemon's list is unread, the entry keeps the waits
+  it heard, so the fixer's call that a factory restart hides is not new when it is back. A list whose home is not
+  read in full keeps the items of both daemons for 15 minutes, as an unread list does, since home holds waits of
+  both, and the log says so in its own words. Unsay puts back an item a wait joined, so the wait is new again, and
+  gives an item under a new key the schedule it had. A notification's click ran `<bin> goto -- <key>`, which the
+  branch built itself; it now runs the item's `goto` as `magnum needs --json` gives it (one builder, `gotoArgv`),
+  after the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`. TestAFactoryRestartKeepsTwoFactoryItemsOfAPRApart became
+  TestAFactoryRestartKeepsAPRsJoinedWaitsOnOneSchedule. Tests: TestAWaitThatJoinsAPRsItemIsSaidAsNew,
+  TestAPRsItemUnderTheKeyOfAnotherOfItsWaitsKeepsItsSchedule, TestAFactoryRestartKeepsTheWaitsOfAPRsItemItDoesNotList,
+  TestAWaitThatJoinsInARestartLeavesTheOthersOld, TestUnsayOfAJoinedOrMovedItemKeepsItsWaitsAndSchedule,
+  TestAHomeNotReadInFullKeepsItsWaits and TestAClickRunsTheItemsGotoCommandAsMagnumNeedsGivesIt.
+
+- **The nudges know a wait by its key, so a lane that changes is the same wait** (2026-12-11). The next merge of
+  master brought `needyou.Item.Keys`, the key of each wait of a PR's item, and `Item.From`: home's item of your own
+  PR now names the factory's lane (`qa`, `fix`) where it named `review`. The planner counted an item's waits by
+  lane, so that item said its same wait again as new, with its sound, and a state saved with the old lane did the
+  same at the first run after the install. Each entry now keeps the keys of its item's waits (`keys` in
+  `nudge.json`, `Item.Keys` or the item's own key) in place of the lane counts. A key it did not hear is a new wait;
+  a wait whose words or lane change keeps its key and is the same wait. An item under a new key goes on with the
+  entry of its daemon and PR that heard that key among its waits, which is also what keeps two single items of one
+  PR apart. A new item of a PR (a task that home lists in a restart of the factory daemon) starts with the waits of
+  the PR's entries that an unread list keeps, so those waits back on it are not new. A state saved with the lane
+  counts loads: its entries hear their waits anew and say none of them. What the nudges say of a wait is the list's
+  words, so they say the waits line's new words of an attention and a stalemate (`needs attention: fix`, `the
+  thread is yours`) with no change of their own. Tests: TestALaneChangeOfTheSameWaitIsNotANewWait and
+  TestAStateSavedWithLaneCountsSaysNoWaitAgain (failing first), TestANudgeSaysWhatIsYoursInTheWaitsLinesWords.
+
+- **A hold's end sums up only what it held back, a summary counts as the reminder, and the agent follows its config**
+  (2026-12-11). A review of the nudges found five faults, each confirmed by a probe test. First, every hold's end said
+  a summary of all that waits, even when it held nothing back: two waits in the hourly stage and a screen locked for
+  30 seconds every 5 minutes gave a summary every 5 minutes. Now the state keeps when the hold began (`held_since` in
+  `nudge.json`), and its end says the summary only when the hold lasted the first step of `remind_after` (15 minutes)
+  or longer, or an item is new or due now (it fell due in the hold). Otherwise the pass goes on as any pass. A state
+  saved before has no start of the hold and counts as a long one. Second, the summary did not count as a reminder in
+  an item's first hour, against the first entry's words: the steps were anchored at when the item was first heard, so
+  a summary at 10:14:30 was followed by the 15-minute reminder at 10:15, with its notification. Now a step that falls
+  within half its gap (from the step before, or from first heard) after the item was last said is done: that summary
+  counts as the 15-minute reminder, and the next comes at 10:30. The normal steps do not move, since a reminder said
+  at its step is always within half its gap. Third, the first pass after a start said a summary of everything while
+  anything was new, where the help and the first entry say it names what is new since. A wait that came during a
+  restart (daemon-restart and factory install restart the agent) was buried in that summary. Now the first pass is
+  any pass: one new item at once, several in one line, and `nudge.Pass.First` is gone. Fourth, a `nudge run` that
+  found the lock held exited 0, so the LaunchAgent's run that a run by hand kept out was down until the next install
+  or login (launchd restarts only a failed run). Now the run says so once on its log and waits, trying the lock at
+  each tick, and takes over when the other ends. Waiting was chosen over an exit that launchd retries: a retry every
+  10 seconds logs a line each time, and a wait takes over at the next tick with one line. A run by hand that finds the
+  agent's run waits too, and ctrl-c ends it. Fifth, the running agent read only `enabled` again: every other key needed
+  `nudge install`. Each pass already loads the config, so it now takes the whole `[nudge]` section from it: a change
+  applies from that pass and is logged (never the values). A config that does not load keeps the settings the run
+  has, logged once until it loads again, where it was logged once an hour. No key is unsafe to change while it runs:
+  the schedule is computed from the saved times at each pass. Tests: TestAShortHoldWithNothingDueEndsWithoutASummary,
+  TestASummaryJustBeforeAReminderCountsAsIt, TestTheFirstPassAfterTheStartSaysWhatIsNew (it replaces
+  TestTheFirstPassAfterTheStartSaysOneSummary), TestASecondRunWaitsForTheFirstAndTakesOverWhenItEnds and
+  TestTheNudgesFollowTheirSettingsInTheConfigFile, each failing first, and the restart case added to
+  TestANudgePassPostsANotificationPerItemThenSaysTheLine.
+
+- **A short hold ends with an ordinary pass, and a summary never stands for a wait it did not say** (2026-12-11).
+  The re-review of the entry above found that any hold that held back something new or due ended with the summary of
+  all that waits. That summary names only the oldest wait, yet it marked every wait as said, and with the half-gap
+  rule that mark counted as the next step's reminder. So a new wait that came during a one-minute lock was first
+  named 15 minutes later (10:35:30 for a wait at 10:20:30), and 30 minutes later after a 9-minute lock. A wait that
+  came at 07:52, before the quiet hours ended, was first named at 08:22. A reminder that fell due in a one-minute
+  lock was replaced by a summary that named another wait, reminded 15 minutes before. Now a hold shorter than the
+  first step of `remind_after` ends with an ordinary pass, which says what it held back as it would have been said
+  without the hold. Any pass says the waits never said (`Entry.Last` zero: new now or during a hold) as new, one at
+  once or several in one line, before any reminder; the planner no longer needs its list of the waits heard in the
+  pass. A hold of that step or longer still ends with one summary while a wait said before is listed. That summary
+  marks as said, and notifies, only the waits said before and the oldest it names: a wait never said that it does
+  not name keeps its first notification and sound, and the next pass says it as new. So a quiet-hours end says the
+  summary at 08:00 and the wait that came at 07:52 at 08:00:30, two lines at most. When every listed wait came during
+  the hold, its end says them as new things, with no summary. A line that a shutdown cut short leaves its waits
+  never said, so the next run says them as new, in one line (it said the new one, then the other as a reminder).
+  Tests: TestANewWaitInAShortHoldIsSaidAsNewAtItsEnd (a lock of one minute and of nine),
+  TestAReminderDueInAShortHoldIsSaidAloneAtItsEnd and TestQuietHoursSayNothingAndEndWithOneSummary (now with the new
+  wait and the notes), each failing first. TestASnoozeSaysNothingAndEndsWithOneSummary,
+  TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary, TestASummaryJustBeforeAReminderCountsAsIt (now over a
+  24-minute hold), TestUnsayKeepsTheNotificationsThatWentOut and the cli's
+  TestALockedScreenHoldsTheLinesAndTheUnlockGivesOneSummary changed with it.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

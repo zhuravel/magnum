@@ -100,7 +100,8 @@ func newDaemonRestartCmd(c *Context) *cobra.Command {
 			"to 5 minutes from that start (three poll intervals when longer) for it to end (daemon.last_tick and daemon.tick_ended in "+
 			"the registry, after the new daemon's start under a new pid); when either does not come it warns that the new daemon "+
 			"has not ticked (or has not ended its first tick), names a volume other than the boot volume the slots are on (macOS "+
-			"may be waiting for you to allow magnum access to it), keeps the restart and exits 3.",
+			"may be waiting for you to allow magnum access to it), keeps the restart and exits 3. With [nudge] on, it restarts "+
+			"the nudges' LaunchAgent (`magnum nudge`) on this build too, before that wait.",
 			launchdStartWait, launchdThrottle),
 		func(pos []string) int { return runDaemonRestartCmd(c, pos, f) })
 	addRestartFlags(cmd, &f)
@@ -168,6 +169,7 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 	began := daemonSys.now()
 	awaitTick := func() int {
 		endDrain()
+		restartNudges(step, c, run, uid, "daemon-restart")
 		return awaitFirstTick(ctx, c, "daemon-restart", reviewFirstTick(c, pid, st.PID), began)
 	}
 	if st.Loaded() {

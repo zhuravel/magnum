@@ -138,6 +138,8 @@ var factoryKeyHelp = []struct {
 		{reportKey, "the fixer's report (claude-fix.md) in the pager, on a row whose fix loop left you items, else QA's summary.md (asks nothing); " +
 			heldMergeName + " first while magnum holds a merge of the parent for your y, which P then pushes"},
 		{"n", "new task"},
+		{nudgeSnoozeKey, "on every view: snooze the nudges (magnum nudge: the voice and the notifications of what waits on you) for 1h (y/N); " +
+			"the red line says till when"},
 		{logKey, "the action log and the alerts"}, {"?", "this help"}, {settingsKey, "settings"},
 		{"m", "mouse on / off"}, {"ctrl+r", "refresh"}, {"q", "quit"}}},
 	{"Question card", []hint{{"j k", "move the mark"}, {"1-9", "answer and move on (nothing is sent yet)"},

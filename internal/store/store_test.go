@@ -197,6 +197,12 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 	if _, err := Open(path); err == nil {
 		t.Fatal("Open accepted a schema newer than this binary knows")
 	}
+	// A reader tells a registry a newer build migrated (ErrSchemaNewer: it
+	// must run on that build) from one it cannot read for another reason.
+	_, err = OpenWith(path, Options{QueryOnly: true})
+	if !errors.Is(err, ErrSchemaNewer) || !strings.Contains(err.Error(), "newer than this binary supports (") {
+		t.Fatalf("OpenWith = %v, want ErrSchemaNewer in its own words", err)
+	}
 }
 
 // TestBeforeMigrateRefusalLeavesTheFileAlone: BeforeMigrate sees the file's
