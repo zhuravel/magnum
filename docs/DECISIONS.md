@@ -46018,6 +46018,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestFactoryRetrySameReasonRetriesTheReposTasksThatWaitForIt` (internal/cli). No
     migration, no new configuration key, no new dependency; one new export (`factory.OnYouReason`).
 
+- **`magnum push` sends the carry's merge of the PR's own new head** (2026-12-11, amends "A push to the PR while
+  the factory holds the fixer's commits is merged into them" above).
+  - Why. On 2026-12-11 the factory held a fixer's commit for its local review while GitHub's "Update branch" moved
+    the PR's branch. The carry merged the new head into the held commit, the held head first, as designed, and the
+    fixer's `magnum push` refused the merge: "merges a branch other than master: magnum push pushes a merge of the
+    base alone". `pushOwnCommits` took a merge's other parent only when it was on `refs/remotes/origin/<base>`, and
+    the new head is the PR's own, not the base's. So every carry of someone else's push ended in a refused push and
+    the PR needing you, and the factory started nothing more on it (a later conflict with master waited more than 3
+    hours).
+  - The rule (internal/cli/push.go, `pushMergesGitHubs`). A merge's other parent may also be the branch's head on
+    GitHub that the push read and leases on, or one of its ancestors: those commits are on the PR's branch already,
+    so the merge publishes nothing of anyone else's as the bot's. That covers the factory's carry and the fixer's own
+    carry merge after a conflict. The base rule is unchanged.
+  - What stays refused: a merge of a commit the branch on GitHub lacks, a branch off the PR's branch included (its
+    tip descends from the head, it is not in its history), with the same words; a commit on the first-parent chain
+    not by the pane's email, the carry's merge too; the fixer's own workflow change beside a carried merge (refused
+    as a workflow change). A carry's merge is never read as the base merge alone (`pushLoneMerge`): its first parent
+    is the held head, so the handover to the daemon (exit 4) never takes it, and a carried "Update branch" that
+    brought the base's workflow files changes none against GitHub's head, so the push goes.
+  - Tests, failing first: `TestPushSendsTheCarrysMergeOfThePRsOwnNewHead` (an Update branch, a colleague's commit,
+    an Update branch that brought main's workflows, with and without `--ci`) and
+    `TestPushStillRefusesWhatACarryDoesNotBring` (internal/cli). No factory change, no new export, configuration
+    key or dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

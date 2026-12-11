@@ -224,6 +224,145 @@ func TestPushRefusesAMergeOfABranchOtherThanTheBase(t *testing.T) {
 	}
 }
 
+// alice runs git in dir as alice, author and committer: someone else's
+// commit, never the bot's.
+func (p *pushRepo) alice(dir string, args ...string) string {
+	p.t.Helper()
+	res, err := p.r.Run(context.Background(), execx.Cmd{Name: "git", Args: append([]string{"-C", dir}, args...), Env: map[string]string{
+		"GIT_AUTHOR_NAME": "alice", "GIT_AUTHOR_EMAIL": "alice@example.com", "GIT_COMMITTER_NAME": "alice", "GIT_COMMITTER_EMAIL": "alice@example.com",
+	}})
+	if err != nil {
+		p.t.Fatalf("git %v in %s as alice: %v", args, dir, err)
+	}
+	return res.Out()
+}
+
+// aliceUpdatesBranch moves main on with content at path and has alice merge
+// it into the PR's branch on GitHub, as GitHub's "Update branch" button
+// does; it returns the branch's new head.
+func (p *pushRepo) aliceUpdatesBranch(path, content string) string {
+	p.t.Helper()
+	p.commit(p.origin, path, content, "main moves on")
+	return p.onFeature(func() { p.alice(p.origin, "merge", "--quiet", "--no-edit", "main") })
+}
+
+// carryMerge fetches the PR's branch and main into the slot and has the bot
+// merge head, the branch's new head on GitHub, into the fixer's held
+// commits: the held head first and the new head second, the shape of the
+// factory's carry (internal/factory/fix_carry.go) and of the fixer's own
+// carry merge after a conflict. It returns the merge.
+func (p *pushRepo) carryMerge(head string) string {
+	p.t.Helper()
+	p.git(p.slot, "fetch", "--quiet", p.origin, "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/feature:refs/remotes/origin/feature")
+	held := p.git(p.slot, "rev-parse", "HEAD")
+	p.git(p.slot, "merge", "--quiet", "--no-edit", head)
+	merge := p.git(p.slot, "rev-parse", "HEAD")
+	if got := p.git(p.slot, "log", "-1", "--format=%P", merge); got != held+" "+head {
+		p.t.Fatalf("the merge's parents = %q, want the held head %s then the new head %s", got, held, head)
+	}
+	return merge
+}
+
+// The live bug of 2026-12-11: the factory held the fixer's commit for its
+// local review, someone pushed to the PR's branch meanwhile (GitHub's
+// "Update branch"), and the carry merged that new head into the held fix,
+// the fix first. magnum push refused the merge as one of "a branch other
+// than master", so every carry of someone else's push ended in a refused
+// push and the PR needing you. The merge's other parent is the branch's
+// head on GitHub that the push leases on: it brings nothing GitHub lacks,
+// so the push goes, someone else's commits under it unchecked as they are
+// GitHub's already. A carried Update branch that brought main's workflow
+// files is no workflow change of the fixer's (the push's change from
+// GitHub's head is the fix alone) and no base merge to hand to magnum:
+// it goes too, a CI fix's push as well.
+func TestPushSendsTheCarrysMergeOfThePRsOwnNewHead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		move func(p *pushRepo) string
+		args []string
+	}{
+		"GitHub's Update branch": {move: func(p *pushRepo) string { return p.aliceUpdatesBranch("docs/main.md", "main moves\n") }},
+		"a colleague's commit": {move: func(p *pushRepo) string {
+			return p.onFeature(func() {
+				p.write(p.origin, "docs/colleague.md", "a colleague's change\n")
+				p.git(p.origin, "add", "--", "docs/colleague.md")
+				p.alice(p.origin, "commit", "--quiet", "-m", "a colleague's commit")
+			})
+		}},
+		"an Update branch that brings main's workflows": {move: func(p *pushRepo) string {
+			return p.aliceUpdatesBranch(ciWorkflow, "on: [push, workflow_dispatch]\n")
+		}},
+		"a CI fix's push after an Update branch that brings main's workflows": {move: func(p *pushRepo) string {
+			return p.aliceUpdatesBranch(ciWorkflow, "on: [push, workflow_dispatch]\n")
+		}, args: []string{"--ci"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPushRepo(t)
+			p.fix()
+			head := tc.move(p)
+			merge := p.carryMerge(head)
+			code, o, errb := push(t, append([]string{"--checkout", p.slot}, tc.args...)...)
+			if code != 0 || o.Status != pushStatusPushed || o.SHA != merge || o.Expect != head {
+				t.Fatalf("exit %d, %+v (%s); want the carry's merge %s pushed over %s", code, o, errb, merge, head)
+			}
+			if got := p.feature(); got != merge {
+				t.Errorf("origin's feature = %s, want the merge %s", got, merge)
+			}
+		})
+	}
+}
+
+// What the carry's rule does not open stays refused (exit 2), nothing
+// pushed: a merge of commits GitHub's branch lacks (a branch off the PR's
+// branch: its tip descends from the head the push leases on, it is not in
+// that head's history), the carry's shape merged by someone else, and the
+// fixer's own workflow change beside a carried Update branch (refused as a
+// workflow change, never handed to magnum as a base merge).
+func TestPushStillRefusesWhatACarryDoesNotBring(t *testing.T) {
+	for name, tc := range map[string]struct {
+		build func(p *pushRepo)
+		want  []string
+	}{
+		"a branch off the PR's branch": {build: func(p *pushRepo) {
+			p.fix()
+			p.git(p.origin, "switch", "--quiet", "-c", "other", "feature")
+			p.write(p.origin, "docs/other.md", "other\n")
+			p.git(p.origin, "add", "--", "docs/other.md")
+			p.alice(p.origin, "commit", "--quiet", "-m", "a branch off the PR's")
+			p.git(p.origin, "switch", "--quiet", "main")
+			p.git(p.slot, "fetch", "--quiet", p.origin, "+refs/heads/other:refs/remotes/origin/other")
+			p.git(p.slot, "merge", "--quiet", "--no-edit", "origin/other")
+		}, want: []string{"merges a branch other than main"}},
+		"the carry's merge by someone else": {build: func(p *pushRepo) {
+			p.fix()
+			head := p.aliceUpdatesBranch("docs/main.md", "main moves\n")
+			p.git(p.slot, "fetch", "--quiet", p.origin, "+refs/heads/feature:refs/remotes/origin/feature")
+			p.alice(p.slot, "merge", "--quiet", "--no-edit", head)
+		}, want: []string{"is not by " + botName}},
+		"the fixer's workflow change beside a carried Update branch": {build: func(p *pushRepo) {
+			p.commit(p.slot, ".github/workflows/own.yml", "on: push\n", "Add a workflow")
+			p.carryMerge(p.aliceUpdatesBranch("docs/main.md", "main moves\n"))
+		}, want: []string{"the push changes .github/workflows/own.yml", "Needs you"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPushRepo(t)
+			tc.build(p)
+			before := p.feature()
+			code, o, errb := push(t, "--checkout", p.slot)
+			if code != pushRefused || o.Status != pushStatusRefused {
+				t.Fatalf("exit %d, %+v (%s); want it refused", code, o, errb)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(o.Message, want) {
+					t.Errorf("message = %q, want it to say %q", o.Message, want)
+				}
+			}
+			if got := p.feature(); got != before {
+				t.Errorf("origin's feature moved to %s", got)
+			}
+		})
+	}
+}
+
 // A PR retargeted while its fixer's pane stays live (a stacked PR whose
 // base merged) keeps the old base in the pane's MAGNUM_BASE_BRANCH, made
 // with the pane: the push line names the PR's base each cycle (--base),
