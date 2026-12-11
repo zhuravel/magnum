@@ -10099,6 +10099,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (factory); TestYourOwnPRWaitsInHomesWordsNotTheBoards, TestGotoFocusesTheJudgeOfYourOwnPRThatNeedsAttentionInHomesWords
     and TestGotoSendsHomesFactoryWaitOfYourPRToTheFactoryScreen (cli); TestAJoinedItemNamesEachWaitsLaneBesideItsKey
     and TestLaneNamesWhereAPRWaitComesFrom (needyou); TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen (tui).
+- **Home's attention reads as yours whatever its row's class, and one thread is the thread** (2026-12-11). The
+  review of the entry above found two gaps in `tui.yoursOf`. It rewrote `magnum: <cause>` only for a row of the
+  attention class, but a fix attention whose fixer left a decision call and no item takes the call's class
+  (`fixerWait`), so the line still said `magnum: fix`. It now rewrites every wait that starts with `magnum: `,
+  which only an attention gives. A verdict of one thread (`magnum stopped arguing in 1 thread`) read `the threads
+  are yours`. It now reads `the thread is yours`. The words start with `tui.WaitNeedsAttention`, the constant that
+  goto's `gotoAttention` matches, not a copy of it. The `--json` help of `magnum needs` and `factory status` names
+  `lane`. Test, failing first: TestEveryHomeRowInNeedsYouHasAnItem (factory), with both cases.
 
 - **magnum nudges you about what waits on you, aloud and in a notification** (2026-12-10). The red line helps
   only while the operator looks at a screen; he works on many tasks at once and missed what waited on him. He

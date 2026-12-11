@@ -24,14 +24,16 @@ import (
 // mute of a PR in needs_attention, which stays in NEEDS YOU, an attention
 // whose fixer left you items, the factory's fixer's on a PR it fixes, a
 // judge's block, failed reviews, a verdict of threads magnum stopped
-// arguing in) and of tasks (questions, a ready card, a task at work, a
-// published task whose PR waits on your merge, on a staging deploy before
-// it or on its reviewers). Each item's short wait is the row's own short
-// words: never magnum's side, never the fixer's count of more items, and
-// the deploy before the merge stays; an attention or a stalemate in
-// magnum's words says what is yours ("needs attention: judge blocked",
-// "the thread is yours"), never "magnum: fix", which reads as if magnum
-// fixes it. Your own PR's item names the lane its wait is of: "fix" for
+// arguing in, of one thread, an attention whose fixer's report names a
+// decision call and no item) and of tasks (questions, a ready card, a task
+// at work, a published task whose PR waits on your merge, on a staging
+// deploy before it or on its reviewers). Each item's short wait is the
+// row's own short words: never magnum's side, never the fixer's count of
+// more items, and the deploy before the merge stays; an attention or a
+// stalemate in magnum's words says what is yours ("needs attention: judge
+// blocked", "the thread is yours"), whatever class the row has (a fixer's
+// call gives it ClassFixerCalls), never "magnum: fix", which reads as if
+// magnum fixes it. Your own PR's item names the lane its wait is of: "fix" for
 // what the factory's fix lane left you, else "review". Before, the line
 // counted the factory daemon's list and the board's rows alone, so an own
 // PR whose merge was yours sat in NEEDS YOU while the line said nothing
@@ -115,6 +117,16 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 			attn(v)
 			v.owned, v.FixReport, v.FixNeeds = true, "/reports/fx-fixer.md", []string{"2103 P1 app/c.rb:9: keep the old column?"}
 		},
+		func(v *PRState) { // its fixer's report names a decision call and no item: the row's class is the call's
+			v.OpenWatch = false
+			attn(v)
+			v.FixReport = "/reports/claude-fix.md"
+			v.Calls = []FixerCall{{Thread: 4322458360, Place: "app/models/merger.rb:287", Priority: "P2", Title: "Colliding records"}}
+		},
+		func(v *PRState) {
+			v.HasOpen, v.Open = true, verdict(engine.OpenNeedsYou, "magnum stopped arguing in 1 thread")
+			v.Open.Needs = []fixwork.OpenNeed{{Reason: fixwork.ReasonThread}}
+		},
 	}
 	for i, edit := range cases {
 		r.own(int64(100+i), 4800+i, edit)
@@ -160,7 +172,8 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 		"example/talkable#4812": "P1 app/a.rb:42: pick a rounding", "example/talkable#4806": "needs attention: fix",
 		"example/talkable#4809": "the thread is yours", "example/talkable#4816": "needs attention: judge blocked",
 		"example/talkable#4817": "needs attention: review failed 3× on a1b2c3d", "example/talkable#4818": "the threads are yours",
-		"example/talkable#4819": "P1 app/c.rb:9: keep the old"} {
+		"example/talkable#4819": "P1 app/c.rb:9: keep the old", "example/talkable#4820": "needs attention: fix",
+		"example/talkable#4821": "the thread is yours"} {
 		if it := listed[key]; !strings.HasPrefix(it.Wait, want) {
 			t.Errorf("%s waits as %q, want %q first", key, it.Wait, want)
 		}
@@ -174,7 +187,7 @@ func TestEveryHomeRowInNeedsYouHasAnItem(t *testing.T) {
 			t.Errorf("%s's lane %q, want %q", it.Key, it.Lane(), want)
 		}
 	}
-	if needs < 16 || len(items) != needs {
+	if needs < 18 || len(items) != needs {
 		t.Errorf("%d rows in NEEDS YOU, %d items: want every wait above that is yours", needs, len(items))
 	}
 }

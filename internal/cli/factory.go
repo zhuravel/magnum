@@ -219,8 +219,9 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 			"read as `magnum needs --json` says them (factory, review, home_unread: true when the screen's home was not read "+
 			"in full, its registry or your own PRs), each with "+
 			"its key (a task's id, a PR's owner/repo#N, owner/repo#N QA on <env> for your own PR's staging QA that waits on "+
-			"you, factory: and a blocker's), its kind, daemon, line and short wait (each wait of a PR in waits), its words, "+
-			"its topic, the fixer's report of a PR held for you, its repository, task and PR, and since when it waits. It "+
+			"you, factory: and a blocker's), its kind, daemon, line and short wait (each wait of a PR in waits, the key of "+
+			"each in keys), its words, its topic, the fixer's report of a PR held for you, its repository, task and PR, since "+
+			"when it waits, and the lane (qa or fix) of home's item of your own PR whose wait is the factory's. It "+
 			"never creates the factory's registry, and it refuses to migrate one while a factory daemon of an older build "+
 			"runs on it.",
 		func(pos []string) int { return runFactoryStatusCmd(c, asJSON, pos) })

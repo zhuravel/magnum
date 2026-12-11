@@ -352,7 +352,8 @@ func newNeedsCmd(c *Context) *cobra.Command {
 			"and magnum's registry (review), whether home was not read in full (home_unread: the factory's registry or your "+
 			"own PRs could not be read), count, and items, each with its key, kind (task, pr, factory), daemon (factory, "+
 			"review), line, short wait, each wait of a PR with its lane (waits) and its key (keys), words, topic, the fixer's "+
-			"report of a PR held for you, its repository, task and PR, since when it waits, and goto, the command that "+
+			"report of a PR held for you, its repository, task and PR, since when it waits, the lane (qa or fix) of home's "+
+			"item of your own PR whose wait is the factory's (its staging QA, what its fix lane left you), and goto, the command that "+
 			"shows where it is acted on (this binary's path, goto and its key: `magnum goto`).",
 		func(pos []string) int { return runNeeds(c, asJSON, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")

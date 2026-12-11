@@ -9631,7 +9631,8 @@ The list joins three sources and gives each PR one item:
   short words: `deploy to a staging before the merge` for a PR that must go to a staging env first, the first
   item that magnum's fixer left you, and `approved, merge is yours` for a merge, never magnum's side of the PR.
   An attention in magnum's words reads as the board says it, with its cause (`needs attention: judge blocked`,
-  not `magnum: judge blocked`), and threads that magnum stopped arguing in read `the thread is yours`. An item
+  not `magnum: judge blocked`), also when its fixer left you a decision call, and threads that magnum stopped
+  arguing in read `the thread is yours` (`the threads are yours` for several). An item
   of your own PR names its lane: `(qa)` for the factory's staging QA and `(fix)` for what the factory's fix lane
   left you, also while the factory daemon does not run, else `(review)`.
 - The open PRs that magnum's registry says wait on you, where the board's row shows it. Each PR takes the first of

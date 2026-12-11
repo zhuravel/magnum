@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/needyou"
-	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // factoryWaitsKey is the factory screen's key to the oldest wait on you:
@@ -110,7 +109,7 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item {
 			if _, next, ok := strings.Cut(w.What, " · "); ok && next != "" && w.Short == "" { // magnum's side, then what is yours
 				wait = next
 			}
-			wait = yoursOf(r.Class, wait, w.What)
+			wait = yoursOf(wait, w.What)
 		}
 		repo, n := r.Repo, rowPRNumber(r)
 		if r.PR != nil {
@@ -139,36 +138,33 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item {
 	return out
 }
 
-// yoursOf is wait, the short words of a row of class whose words are what,
-// as the waits line says what is yours: an attention in magnum's words
-// ("magnum: judge blocked", whose "magnum: fix" reads as if magnum fixes
-// it) is the board's "needs attention" with its cause ("needs attention:
-// judge blocked"), and threads magnum stopped arguing in (a stalemate's
-// "magnum stopped arguing on #4809", a verdict's "magnum stopped arguing
-// in 2 threads") are yours (the stalemate's own words after its ": ", "the
-// thread is yours"). Any other wait is its own words.
-func yoursOf(class, wait, what string) string {
-	switch {
-	case class == string(waits.ClassAttention):
-		cause, ok := strings.CutPrefix(wait, "magnum: ")
-		switch {
-		case !ok:
-			return wait
-		case cause == "" || cause == attentionWait:
-			return attentionWait
+// yoursOf is wait, the short words of a row whose words are what, as the
+// waits line says what is yours: an attention in magnum's words ("magnum:
+// judge blocked", whose "magnum: fix" reads as if magnum fixes it), of any
+// class (a fixer's decision calls give the row theirs), is the board's
+// WaitNeedsAttention with its cause ("needs attention: judge blocked"),
+// and threads magnum stopped arguing in (a stalemate's "magnum stopped
+// arguing on #4809", a verdict's "magnum stopped arguing in 2 threads")
+// are yours (the stalemate's own words after its ": ", "the thread is
+// yours" for one). Any other wait is its own words.
+func yoursOf(wait, what string) string {
+	if cause, ok := strings.CutPrefix(wait, "magnum: "); ok {
+		if cause == "" || cause == WaitNeedsAttention {
+			return WaitNeedsAttention
 		}
-		return attentionWait + ": " + cause
-	case strings.HasPrefix(wait, "magnum stopped arguing"):
-		if _, yours, ok := strings.Cut(what, ": "); ok && strings.HasSuffix(yours, " yours") {
-			return yours
-		}
-		return "the threads are yours"
+		return WaitNeedsAttention + ": " + cause
 	}
-	return wait
+	if !strings.HasPrefix(wait, "magnum stopped arguing") {
+		return wait
+	}
+	if _, yours, ok := strings.Cut(what, ": "); ok && strings.HasSuffix(yours, " yours") {
+		return yours
+	}
+	if slices.ContainsFunc([]string{wait, what}, func(s string) bool { return strings.Contains(s+" ", " in 1 thread ") }) {
+		return "the thread is yours"
+	}
+	return "the threads are yours"
 }
-
-// attentionWait is the board's words of an attention that waits on you.
-const attentionWait = "needs attention"
 
 // rowPRNumber is the number of the PR row r names in its GitHub cell
 // ("#4602"), 0 for none.
