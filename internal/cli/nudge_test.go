@@ -41,6 +41,9 @@ type nudgeHarness struct {
 	log    *bytes.Buffer
 	locked bool
 	reads  int
+	// homeUnread is the list's HomeUnread: the factory screen's home was
+	// not read in full.
+	homeUnread bool
 }
 
 func newNudgeHarness(t *testing.T, rules ...execx.Rule) *nudgeHarness {
@@ -61,7 +64,7 @@ func newNudgeHarness(t *testing.T, rules ...execx.Rule) *nudgeHarness {
 	t.Cleanup(func() { nudgeSys = old })
 	nudgeSys = nudgeDeps{Runner: h.fake, Now: func() time.Time { return h.now }, Needs: func(context.Context, *Context) (needyou.List, error) {
 		h.reads++
-		return needyou.List{At: h.now, Factory: true, Review: true, Items: slices.Clone(h.items)}, nil
+		return needyou.List{At: h.now, Factory: true, Review: true, HomeUnread: h.homeUnread, Items: slices.Clone(h.items)}, nil
 	}}
 	return h
 }
@@ -617,6 +620,33 @@ func TestAnUnreadListIsLoggedAndStatusSaysSinceWhen(t *testing.T) {
 	if out := h.stdout.String(); !strings.Contains(out, "review list unread since "+nudgeClock(start, h.now)) ||
 		!strings.Contains(out, "its waits are forgotten") {
 		t.Errorf("status:\n%s", out)
+	}
+}
+
+// A list that did not read the factory screen's home in full (its registry
+// at another schema, or your own PRs) may miss home's waits of both
+// daemons: they are kept as an unread list's are, and that is logged after
+// 5 minutes in its own words. A task home lists again is not new.
+func TestAHomeNotReadInFullKeepsItsWaits(t *testing.T) {
+	h := newNudgeHarness(t)
+	h.items = []needyou.Item{{Key: "13", Kind: needyou.KindTask, Line: "13 questions", Wait: "questions", Task: 13,
+		Topic: "Upgrade Alpine", Daemon: needyou.DaemonFactory}}
+	task, n := h.items, h.loop(t)
+	n.pass(t.Context())
+	h.items, h.homeUnread = nil, true
+	for range 12 {
+		h.now = h.now.Add(30 * time.Second)
+		n.pass(t.Context())
+	}
+	h.now = h.now.Add(30 * time.Second)
+	h.items, h.homeUnread = task, false
+	n.pass(t.Context())
+	if got := h.said(); len(got) != 1 {
+		t.Errorf("said %q, want the first pass's summary alone", got)
+	}
+	if !strings.Contains(h.log.String(), "the factory's home is not read in full") ||
+		strings.Contains(h.log.String(), "daemon's list is not read") {
+		t.Errorf("log, want home not read in full, and no daemon's list unread:\n%s", h.log)
 	}
 }
 

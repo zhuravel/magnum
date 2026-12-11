@@ -50,8 +50,9 @@ func newNudgeCmd(c *Context) *cobra.Command {
 	cmd := newCommand(groupDaemon, "nudge", "say aloud and post a notification when something waits on you, and remind you",
 		"Tell you when something new waits on you (what `magnum needs` lists) and remind you until you act: aloud through "+
 			"[nudge] voice_command (say by default; magnum writes the line to its stdin), and in a Mac notification through "+
-			"terminal-notifier ([nudge] notifier), whose click runs `magnum goto <key>`, the pane where you act on it. A new item "+
-			"is said at once (\"Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.\"), then again at each of "+
+			"terminal-notifier ([nudge] notifier), whose click runs the item's goto as `magnum needs --json` gives it (`magnum "+
+			"goto <key>`), which shows where you act on it. A new item, or a PR's item a new wait joined (a PR's waits are one "+
+			"item), is said at once (\"Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.\"), then again at each of "+
 			"remind_after (15m, 30m, 1h after it was first heard) and every remind_every (1h); several due at once are one line "+
 			"(\"Three things wait on you. The oldest, …, for 2 hours.\") and one notification per due item, at most 5. Nothing is "+
 			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked; their end says one "+

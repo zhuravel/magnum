@@ -10228,6 +10228,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestANewReviewWaitInARestartLeavesTheFixLaneCallItsSchedule, TestUnsayPutsBackAnEntryANewItemSetAside and
   TestTurningTheNudgesOffEndsTheRunningAgent.
 
+- **The nudges read the landed waits list: a PR's waits are one item, and a click runs the item's goto**
+  (2026-12-11). The merge of master brought `needyou.Merge` that lists every wait of a PR as one item, under the key
+  of one of them (the task's, else the first), with each wait and its lane in `Waits`. It also brought home's
+  NEEDS YOU rows into the list and `magnum needs --json`'s `goto`. The nudges read the same list as `magnum needs`
+  (`gatherNeeds`), and say each item's topic. Their planner kept one entry per key, so three things changed.
+  First, a wait that joined a PR's item kept the item's key and was not said until the next reminder. Second, the
+  item took another key when the wait whose key it had ended, and was said as new with its sound. Third, a home not
+  read in full (the factory's registry at another schema while its daemon restarts on a new build) dropped home's
+  tasks, which came back as new. Now each entry counts the item's waits by lane (`fix`, `qa`, `review`, and `task`
+  for one that names none: a lane is all `Waits` keeps of each wait). One more of a lane is a new wait: the item is
+  heard anew, said at once with its sound, and its reminders start again. A word that changes (`QA on void needs
+  you` to `QA bugs on void not handed`) is the same wait. An item under a new key goes on with the entry of its
+  daemon and PR that left the list and heard more waits. While a daemon's list is unread, the entry keeps the waits
+  it heard, so the fixer's call that a factory restart hides is not new when it is back. A list whose home is not
+  read in full keeps the items of both daemons for 15 minutes, as an unread list does, since home holds waits of
+  both, and the log says so in its own words. Unsay puts back an item a wait joined, so the wait is new again, and
+  gives an item under a new key the schedule it had. A notification's click ran `<bin> goto -- <key>`, which the
+  branch built itself; it now runs the item's `goto` as `magnum needs --json` gives it (one builder, `gotoArgv`),
+  after the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`. TestAFactoryRestartKeepsTwoFactoryItemsOfAPRApart became
+  TestAFactoryRestartKeepsAPRsJoinedWaitsOnOneSchedule. Tests: TestAWaitThatJoinsAPRsItemIsSaidAsNew,
+  TestAPRsItemUnderTheKeyOfAnotherOfItsWaitsKeepsItsSchedule, TestAFactoryRestartKeepsTheWaitsOfAPRsItemItDoesNotList,
+  TestAWaitThatJoinsInARestartLeavesTheOthersOld, TestUnsayOfAJoinedOrMovedItemKeepsItsWaitsAndSchedule,
+  TestAHomeNotReadInFullKeepsItsWaits and TestAClickRunsTheItemsGotoCommandAsMagnumNeedsGivesIt.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

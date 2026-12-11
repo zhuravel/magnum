@@ -156,13 +156,16 @@ func nudgeEnabledNow(c *Context) (bool, error) {
 	return cfg.Nudge.Enabled, nil
 }
 
-// nudgeUnread are the daemons whose lists l does not hold.
+// nudgeUnread are the daemons whose lists l does not hold in full: each
+// whose own part was not read, and both when the factory screen's home was
+// not (l.HomeUnread), whose rows hold waits of both (a task's, your own
+// PR's).
 func nudgeUnread(l needyou.List) []string {
 	var out []string
-	if !l.Factory {
+	if !l.Factory || l.HomeUnread {
 		out = append(out, needyou.DaemonFactory)
 	}
-	if !l.Review {
+	if !l.Review || l.HomeUnread {
 		out = append(out, needyou.DaemonReview)
 	}
 	return out
@@ -417,7 +420,7 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	n.first = false
 	before := n.rec.State.Clone()
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
-	n.trackUnread(why, now)
+	n.trackUnread(list, why, now)
 	n.rec.PID, n.rec.At, n.rec.Hold = os.Getpid(), now, n.set.Hold(p)
 	var posted []string
 	if ok && ctx.Err() == nil {
@@ -435,14 +438,20 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	return nil
 }
 
-// nudgeKept is what the log and status say of an unread list's waits.
-var nudgeKept = fmt.Sprintf("nothing new of it is said, and its waits are kept for %d minutes", int(nudge.KeepUnread.Minutes()))
+// nudgeKept is what the log and status say of an unread list's waits, and
+// nudgeKeptFor how long they are kept.
+var (
+	nudgeKeptFor = fmt.Sprintf("%d minutes", int(nudge.KeepUnread.Minutes()))
+	nudgeKept    = "nothing new of it is said, and its waits are kept for " + nudgeKeptFor
+)
 
 // trackUnread logs a daemon's list that stays unread nudgeUnreadWarn or
 // longer (since when: the planner's nudge.State.Unread), once an hour,
 // with why (the review daemon's registry did not open); a factory daemon
-// that does not run, once.
-func (n *nudgeLoop) trackUnread(why error, now time.Time) {
+// that does not run, once; a list whose daemons' own parts were read but
+// not the factory screen's home (list.HomeUnread), once an hour in words
+// of its own.
+func (n *nudgeLoop) trackUnread(list needyou.List, why error, now time.Time) {
 	unread := n.rec.State.Unread
 	if _, ok := unread[needyou.DaemonFactory]; !ok {
 		n.factoryOff = false
@@ -450,6 +459,11 @@ func (n *nudgeLoop) trackUnread(why error, now time.Time) {
 	for _, d := range slices.Sorted(maps.Keys(unread)) {
 		since := unread[d]
 		if now.Sub(since) < nudgeUnreadWarn {
+			continue
+		}
+		if d == needyou.DaemonFactory && list.Factory || d == needyou.DaemonReview && list.Review { // home alone
+			n.warn(now, "unread home", "nudge: the factory's home is not read in full (the factory's registry or your own PRs): "+
+				"its waits are kept for "+nudgeKeptFor, "since", since.Format(time.RFC3339))
 			continue
 		}
 		if d == needyou.DaemonFactory && !nudgeSys.factoryRuns(n.c) {

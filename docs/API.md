@@ -36591,10 +36591,12 @@ func Unnote(st, before *State, line Line, posted []string)
 func Unsay(st, before *State, line Line, posted []string)
     Unsay undoes what Plan recorded in st for line when line was not said (the
     shutdown cut it short; before is st as it was before Plan): its items are
-    not said, and their notifications count only when they went out (posted,
-    by key: Unnote), so an item's next one has no sound. An item that was new
-    and got none is forgotten, to be new again, and the entry it set aside under
-    its key (State.Aside) is put back.
+    not said, and their notifications count only when they went out (posted, by
+    key: Unnote), so an item's next one has no sound. An item that was new and
+    got none is forgotten, to be new again, and the entry it set aside under its
+    key (State.Aside) is put back. An item a wait joined that got none is put
+    back as it was, so the wait is new again; one that went on with the entry of
+    another of its PR's waits keeps that entry's schedule under its own key.
 
 func What(it needyou.Item, names map[string]string) string
     What names item it aloud: a task by its id ("task eleven"), a PR by its
@@ -36610,19 +36612,21 @@ func Written(it needyou.Item, names map[string]string) string
 TYPES
 
 type Entry struct {
-	First  time.Time `json:"first"`
-	Last   time.Time `json:"last,omitzero"`
-	Times  int       `json:"times,omitempty"`
-	Alerts int       `json:"alerts,omitempty"`
-	Noted  int       `json:"noted,omitempty"`
-	Daemon string    `json:"daemon,omitempty"`
-	PR     string    `json:"pr,omitempty"`
+	First  time.Time      `json:"first"`
+	Last   time.Time      `json:"last,omitzero"`
+	Times  int            `json:"times,omitempty"`
+	Alerts int            `json:"alerts,omitempty"`
+	Noted  int            `json:"noted,omitempty"`
+	Daemon string         `json:"daemon,omitempty"`
+	PR     string         `json:"pr,omitempty"`
+	Waits  map[string]int `json:"waits,omitempty"`
 }
     Entry is what the planner knows of one item it heard: when it first heard
     it, when it last named it in a line (zero while a hold kept it from being
     said), how many lines named it, how many notifications went out for it
     and the turn of its last one (State.Notes), the daemon whose list names it
-    (needyou.Item.Daemon) and its PR (needyou.Item.PRKey).
+    (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and how many of its waits
+    it heard by lane (lanes: a PR's waits are one item; nil while not known).
 
 type Line struct {
 	Text  string
@@ -36639,7 +36643,8 @@ func Plan(s Settings, st *State, p Pass) (Line, bool)
     Plan is what pass p says, at most one line, and the state after it. Every
     listed item st does not know is heard now (but one that goes on with the
     wait of its PR the other daemon's item had while the factory's list comes
-    or goes: carry), and every item st knows that left the list is forgotten
+    or goes, or another of its PR's waits had: carry), and so is one a wait of
+    its PR joined (record); every item st knows that left the list is forgotten
     (those of an unread list after KeepUnread). A hold (Hold) says nothing and
     marks st held. The first free pass after a hold, or the first pass after the
     start while some item is new to st, says one summary of everything listed.
@@ -36725,6 +36730,8 @@ type State struct {
 	Unread map[string]time.Time `json:"unread_since,omitempty"`
 	Known  []string             `json:"known,omitempty"`
 	Aside  map[string]Entry     `json:"aside,omitempty"`
+
+	// Has unexported fields.
 }
     State is what the planner keeps between passes, which `magnum nudge run`
     saves so that a restart does not say everything again: each listed item's

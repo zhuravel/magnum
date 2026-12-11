@@ -3,6 +3,7 @@ package nudge
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -627,10 +628,12 @@ func TestAFactoryRestartKeepsAFixLaneWaitUnderTheReviewKey(t *testing.T) {
 	}
 }
 
-// Two factory items on one PR (a task and the QA of its PR on a staging)
-// keep their own schedules through a factory restart, although the review
-// wait they hide stands for the PR while the factory's list is unread.
-func TestAFactoryRestartKeepsTwoFactoryItemsOfAPRApart(t *testing.T) {
+// Two factory waits on one PR (a task's and the QA of its PR on a staging)
+// are one item (needyou.Merge): the QA that joins the task's item is said
+// as new, and the item keeps its schedule through a factory restart,
+// although the review wait it hides stands for the PR while the factory's
+// list is unread.
+func TestAFactoryRestartKeepsAPRsJoinedWaitsOnOneSchedule(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
 	task := prItem(true, "PR-12340", "questions")
@@ -643,9 +646,126 @@ func TestAFactoryRestartKeepsTwoFactoryItemsOfAPRApart(t *testing.T) {
 		}
 		return listed([]needyou.Item{task, qa}, review)(d)
 	})
-	want := []string{"2h40m0s new " + qa.Key, "2h55m0s reminder " + qa.Key, "3h0m0s reminder PR-12340", "3h10m0s reminder " + qa.Key}
+	want := []string{"2h40m0s new PR-12340", "2h55m0s reminder PR-12340", "3h10m0s reminder PR-12340"}
 	if !slices.Equal(got, want) {
 		t.Errorf("the lines around the restart:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A PR's waits are one item (needyou.Merge). A wait that joins the item is
+// a new wait: the item is said at once as new, with its sound, and its
+// reminders start again from it.
+func TestAWaitThatJoinsAPRsItemIsSaidAsNew(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	call := prItem(true, "example/talkable#12363", "your call")
+	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void")
+	passes(s, st, 0, 20*time.Minute, listed([]needyou.Item{call}))
+	l, ok := Plan(s, st, Pass{Now: base.Add(20 * time.Minute), Items: needyou.Merge([]needyou.Item{call, qa}, nil)})
+	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound || !strings.Contains(l.Text, "QA on void") {
+		t.Fatalf("the QA that joined the call: %+v %v, want the item said as new, with a sound", l, ok)
+	}
+	got := passes(s, st, 20*time.Minute+30*time.Second, 51*time.Minute, listed([]needyou.Item{call, qa}))
+	if want := []string{"35m0s reminder " + call.Key, "50m0s reminder " + call.Key}; !slices.Equal(got, want) {
+		t.Errorf("the reminders after the QA joined:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A PR's item goes on under the key of another of its waits once the wait
+// whose key it had ends (needyou.Merge names the item by its first wait),
+// and a wait whose words change is the same wait: the item keeps its
+// schedule, and nothing new is said.
+func TestAPRsItemUnderTheKeyOfAnotherOfItsWaitsKeepsItsSchedule(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	call := prItem(true, "example/talkable#12363", "your call")
+	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void needs you")
+	bugs := qa
+	bugs.Wait = "QA bugs on void not handed"
+	got := passes(s, st, 0, 10*time.Minute, listed([]needyou.Item{call, qa}))
+	got = append(got, passes(s, st, 10*time.Minute, 20*time.Minute, listed([]needyou.Item{qa}))...)
+	got = append(got, passes(s, st, 20*time.Minute, 31*time.Minute, listed([]needyou.Item{bugs}))...)
+	if want := []string{"0s new " + call.Key, "15m0s reminder " + qa.Key, "30m0s reminder " + qa.Key}; !slices.Equal(got, want) {
+		t.Errorf("the lines:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A task's wait the factory screen's home lists stays on the PR's item
+// while the factory daemon restarts, without the fix lane's call it joins:
+// the call back after the restart is not a new wait.
+func TestAFactoryRestartKeepsTheWaitsOfAPRsItemItDoesNotList(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := needyou.Item{Key: "13", Kind: needyou.KindTask, Line: "13 questions", Wait: "questions", Repo: "example/talkable",
+		PR: 12363, Task: 13, Topic: "Upgrade Alpine"}
+	call := prItem(true, "example/talkable#12363", "your call")
+	review := prItem(false, "example/talkable#12363", "your move")
+	got := passes(s, st, 0, 40*time.Minute, func(d time.Duration) Pass {
+		if d >= 5*time.Minute && d < 8*time.Minute {
+			return Pass{Items: needyou.Merge([]needyou.Item{task}, []needyou.Item{review}), Unread: []string{needyou.DaemonFactory}}
+		}
+		return listed([]needyou.Item{task, call}, review)(d)
+	})
+	if want := []string{"0s new 13", "15m0s reminder 13", "30m0s reminder 13"}; !slices.Equal(got, want) {
+		t.Errorf("the lines around the restart:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A task that joins a PR's item while the factory daemon restarts (the
+// factory screen's home lists it) is a new wait, said at once; the waits
+// of the item that are back after the restart are not.
+func TestAWaitThatJoinsInARestartLeavesTheOthersOld(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	task := needyou.Item{Key: "13", Kind: needyou.KindTask, Line: "13 questions", Wait: "questions", Repo: "example/talkable",
+		PR: 12363, Task: 13}
+	call := prItem(true, "example/talkable#12363", "your call")
+	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void needs you")
+	got := passes(s, st, 0, 40*time.Minute, func(d time.Duration) Pass {
+		switch {
+		case d < 5*time.Minute:
+			return listed([]needyou.Item{call, qa})(d)
+		case d < 8*time.Minute:
+			return Pass{Items: needyou.Merge([]needyou.Item{task}, nil), Unread: []string{needyou.DaemonFactory}}
+		}
+		return listed([]needyou.Item{task, call, qa})(d)
+	})
+	if want := []string{"0s new " + call.Key, "5m0s new 13", "20m0s reminder 13", "35m0s reminder 13"}; !slices.Equal(got, want) {
+		t.Errorf("the lines around the restart:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A line about a wait that joined a PR's item, or about the item under the
+// key of another of its waits, that the shutdown cut short (Unsay): the
+// joined wait is new again, and the item keeps the schedule it had.
+func TestUnsayOfAJoinedOrMovedItemKeepsItsWaitsAndSchedule(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	call := prItem(true, "example/talkable#12363", "your call")
+	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void needs you")
+	passes(s, st, 0, 20*time.Minute, listed([]needyou.Item{call}))
+	joined := Pass{Now: base.Add(20 * time.Minute), Items: needyou.Merge([]needyou.Item{call, qa}, nil)}
+	before := st.Clone()
+	l, ok := Plan(s, st, joined)
+	if !ok || l.Why != WhyNew {
+		t.Fatalf("the QA that joined: %+v %v", l, ok)
+	}
+	Unsay(st, before, l, nil)
+	joined.Now = joined.Now.Add(30 * time.Second)
+	if l, ok := Plan(s, st, joined); !ok || l.Why != WhyNew || !l.Notes[0].Sound {
+		t.Fatalf("the joined wait after the cut line: %+v %v, want it said as new again, with a sound", l, ok)
+	}
+
+	moved := Pass{Now: base.Add(36 * time.Minute), Items: needyou.Merge([]needyou.Item{qa}, nil)}
+	before = st.Clone()
+	l, ok = Plan(s, st, moved)
+	if !ok || l.Why != WhyReminder || l.Keys[0] != qa.Key {
+		t.Fatalf("the item under the QA's key at its reminder: %+v %v", l, ok)
+	}
+	Unsay(st, before, l, nil)
+	moved.Now = moved.Now.Add(30 * time.Second)
+	if l, ok := Plan(s, st, moved); !ok || l.Why != WhyReminder || l.Notes[0].Sound {
+		t.Errorf("the cut reminder: %+v %v, want it said again as a reminder, without a sound", l, ok)
 	}
 }
 
@@ -784,7 +904,7 @@ func TestUnsayPutsBackAnEntryANewItemSetAside(t *testing.T) {
 		t.Fatalf("the new review wait: %+v %v, aside %v", l, ok, st.Aside)
 	}
 	Unsay(st, before, l, nil)
-	if e := st.Items[call.Key]; len(st.Aside) != 0 || e != before.Items[call.Key] {
+	if e := st.Items[call.Key]; len(st.Aside) != 0 || !reflect.DeepEqual(e, before.Items[call.Key]) {
 		t.Errorf("after Unsay: %+v, aside %v; want the call's entry back under its key", e, st.Aside)
 	}
 }
