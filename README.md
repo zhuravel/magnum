@@ -9772,9 +9772,10 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   things wait and names the oldest. It stands for the reminder of every wait it counts that was said before, and
   posts their notifications that are due: a reminder of one of them that falls due in the next minutes (within half
   its step) is not said again, and the next one comes at its own time. A wait that came during the hold was never
-  said, so the summary does not stand for it (unless it is the oldest): the next pass says it as new, with its own
-  notification and sound. When every wait came during the hold, the hold's end says them all as new, with no
-  summary. A
+  said, so the summary does not stand for it (unless it is the oldest). The summary posts its notification, its
+  first, with the sound, and the next pass says it as new. If the screen locks again before that pass, the end of
+  each long hold posts it again, with no sound, until a pass says it. When every wait came during the hold, the
+  hold's end says them all as new, with no summary. A
   shorter hold (a screen you lock for a minute) ends with an ordinary pass: what it held back is said as it would
   have been said without the hold, a new wait as new and a reminder that fell due as that reminder, and nothing
   else.

@@ -727,11 +727,13 @@ func (s Settings) one(st *State, it needyou.Item, now time.Time, why string) Lin
 // The oldest, <what> <topic>: <words>."). It notes the items that are due
 // (all of new ones), at most MaxNotes, those that went longest without a
 // notification first (never: first), then the oldest, so that with more
-// than MaxNotes due they take turns; it marks them said (Keys), which
-// counts as their reminder (next). A line of what waits, not of new things,
-// stands for the items said before and the oldest alone: another item never
-// said (one that came in a hold) gets neither its note nor the mark, so the
-// next pass says it as new (Plan).
+// than MaxNotes due they take turns. It marks said (Keys), which counts as
+// their reminder (next), the items it stands for: a line of new things
+// stands for all, a line of what waits for the items said before and the
+// oldest alone. Another item never said (one that came in a hold) is not
+// marked, so the next pass says it as new (Plan), but it is due, so it
+// gets its notification here: a hold that comes back before that pass
+// does not keep it from you.
 func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh bool) Line {
 	oldest := items[0]
 	for _, it := range items[1:] {
@@ -757,7 +759,7 @@ func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh 
 		text = countWord(len(items)) + " things wait on you. The oldest, " + name + withAge(age) + "."
 	}
 	var due []needyou.Item
-	for _, it := range told {
+	for _, it := range items {
 		if !s.next(st.Items[it.Key]).After(now) {
 			due = append(due, it)
 		}

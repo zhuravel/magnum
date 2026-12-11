@@ -121,10 +121,11 @@ func TestSeveralDueBecomeOneSummaryLine(t *testing.T) {
 }
 
 // Quiet hours say nothing, neither a new item nor a reminder, and their end
-// says one summary line of what still waits, with a notification of the
-// waits it was said before; a wait that came in the quiet hours was never
-// said, so the summary does not stand for it: the next pass says it as new,
-// with its own notification and sound. The reminders go on from them.
+// says one summary line of what still waits, with a notification of each:
+// the wait that came in the quiet hours gets its first, with the sound. It
+// was never said, so the summary does not stand for it: the next pass says
+// it as new (its notification again, with no sound). The reminders go on
+// from them.
 func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	evening := time.Date(2026, 12, 10, 21, 40, 0, 0, time.Local)
@@ -149,13 +150,15 @@ func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
 	}
 	l, ok := Plan(s, st, Pass{Now: morning, Items: items})
 	want := "Two things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 10 hours."
-	if !ok || l.Text != want || len(l.Notes) != 1 || l.Notes[0].Key != items[0].Key {
-		t.Errorf("the end of the quiet hours: %q, notes %+v; want %q with the old wait's note alone", l.Text, l.Notes, want)
+	if !ok || l.Text != want || !slices.Equal(l.Keys, []string{items[0].Key}) || len(l.Notes) != 2 ||
+		l.Notes[0].Key != items[1].Key || !l.Notes[0].Sound || l.Notes[1].Key != items[0].Key || l.Notes[1].Sound {
+		t.Errorf("the end of the quiet hours: %q %v, notes %+v; want %q for the old wait, the new wait's note first with the sound, then the old one's",
+			l.Text, l.Keys, l.Notes, want)
 	}
 	l, ok = Plan(s, st, Pass{Now: morning.Add(30 * time.Second), Items: items})
 	want = "Heads up. talkable three forty-six Fix the footer: your call."
-	if !ok || l.Text != want || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound {
-		t.Errorf("the pass after: %q (%s), notes %+v; want the new wait said as new, its note with a sound: %q", l.Text, l.Why, l.Notes, want)
+	if !ok || l.Text != want || l.Why != WhyNew || len(l.Notes) != 1 || l.Notes[0].Key != items[1].Key || l.Notes[0].Sound {
+		t.Errorf("the pass after: %q (%s), notes %+v; want the new wait said as new, its note with no sound: %q", l.Text, l.Why, l.Notes, want)
 	}
 	// Each goes on with its own schedule: the new wait's from when it was
 	// first heard (its 15-minute step counts as done by the line at 08:00:30),
@@ -267,6 +270,50 @@ func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
 	say(s, st2, Pass{Now: base, Snoozed: until})
 	if got := say(s, st2, Pass{Now: until}); got != "" || st2.Held {
 		t.Errorf("a snooze that ends with nothing waiting: %q, held %v", got, st2.Held)
+	}
+}
+
+// A wait that came in a long hold is not named by the summary at its end,
+// but gets its notification there (its first, with the sound), without
+// being marked said: when the screen locks again before the next pass,
+// for a long lock each time, every unlock's summary posts it again (no
+// sound), and the first pass that is free says it as new.
+func TestAWaitThatCameInALongHoldGetsItsNotificationAtEachEndUntilItIsSaid(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	a, b := pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base.Add(5*time.Minute))
+	if got := say(s, st, Pass{Now: base, Items: []needyou.Item{a}}); got == "" {
+		t.Fatal("the wait before the lock was not said")
+	}
+	free := []time.Time{base.Add(20 * time.Minute), base.Add(40 * time.Minute)}
+	var said []string
+	for now := base.Add(30 * time.Second); !now.After(base.Add(61 * time.Minute)); now = now.Add(30 * time.Second) {
+		items := []needyou.Item{a}
+		if !now.Before(b.Since) {
+			items = append(items, b)
+		}
+		locked := now.Before(base.Add(time.Hour)) && !slices.Contains(free, now)
+		l, ok := Plan(s, st, Pass{Now: now, Items: items, Locked: locked})
+		if !ok {
+			continue
+		}
+		var notes []string
+		for _, n := range l.Notes {
+			notes = append(notes, fmt.Sprintf("%s sound=%v", n.Key, n.Sound))
+		}
+		said = append(said, fmt.Sprintf("%s %s %v %q", now.Format("15:04:05"), l.Why, l.Keys, notes))
+	}
+	both := func(sound bool) string {
+		return fmt.Sprintf("%q", []string{fmt.Sprintf("%s sound=%v", b.Key, sound), a.Key + " sound=false"})
+	}
+	want := []string{
+		fmt.Sprintf("10:20:00 summary [%s] %s", a.Key, both(true)),
+		fmt.Sprintf("10:40:00 summary [%s] %s", a.Key, both(false)),
+		fmt.Sprintf("11:00:00 summary [%s] %s", a.Key, both(false)),
+		fmt.Sprintf("11:00:30 new [%s] %q", b.Key, []string{b.Key + " sound=false"}),
+	}
+	if !slices.Equal(said, want) {
+		t.Errorf("said\n%s\nwant\n%s", strings.Join(said, "\n"), strings.Join(want, "\n"))
 	}
 }
 

@@ -58,7 +58,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"(\"Three things wait on you. The oldest, …, for 2 hours.\") and one notification per due item, at most 5. Nothing is "+
 			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked. The end of such a "+
 			"hold of remind_after's first step (15m) or longer says one summary line: how many wait and the oldest; it stands "+
-			"for the reminder of each wait said before, and a wait that came in the hold is said next, as new. A shorter "+
+			"for the reminder of each wait said before, and a wait that came in the hold gets its notification with it and "+
+			"is said next, as new. A shorter "+
 			"hold ends with an ordinary pass, which says what it held back. Off by default ([nudge] enabled). With no "+
 			"subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
@@ -78,7 +79,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 	snooze := newCommand("", strings.TrimPrefix(nudgeSnoozeUsage, "nudge "), "say and post nothing for a while",
 		"Snooze the nudges, the voice and the notifications, for a duration (\"1h\", \"30m\", at most 7d) from now; `off` "+
 			"ends the snooze. The end of a snooze of remind_after's first step (15m) or longer says one summary line of what "+
-			"still waits, and a wait that came in it is said next, as new; a shorter one's end says what it held back. Z on "+
+			"still waits, and a wait that came in it gets its notification with it and is said next, as new; a shorter "+
+			"one's end says what it held back. Z on "+
 			"the PR board and on the factory screen snoozes for 1h; the waits line at the top of both says \"nudges snoozed "+
 			"till 14:30\".",
 		func(pos []string) int { return runNudgeSnooze(c, pos) })
