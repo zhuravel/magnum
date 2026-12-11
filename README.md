@@ -9771,12 +9771,15 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   it is back. A list that stays unread longer is forgotten with its items. While the factory screen's home is not
   read in full (its registry at another schema, or your own PRs), the items of both daemons are kept the same way,
   since home's rows hold waits of both.
-- A PR's waits are one item, under the key of one of them ([What waits on you](#what-waits-on-you)). A wait that
-  joins the item is a new wait: the item is said at once as new, with its sound, and its reminders start again
-  from it. When the wait whose key the item has ends, the item goes on under the key of another of its waits, with
-  its schedule. A wait whose words change is the same wait (the fixer's `your call`, `QA on void needs you` that
-  becomes `QA bugs on void not handed`), and so is a wait of the item that a restart of the factory daemon hides
-  for a while (the fixer's `your call` while home still lists the task of its PR).
+- A PR's waits are one item, under the key of one of them ([What waits on you](#what-waits-on-you)). The nudges
+  know each wait by its key (`keys` in `magnum needs --json`). A wait that joins the item is a new wait: the item is
+  said at once as new, with its sound, and its reminders start again from it. When the wait whose key the item has
+  ends, the item goes on under the key of another of its waits, with its schedule. A wait whose words or lane
+  change is the same wait: `QA on void needs you` that becomes `QA bugs on void not handed`, or home's item of your
+  own PR that names the factory's lane (`qa`, `fix`) where it named `review`. So is a wait of the item that a
+  restart of the factory daemon hides for a while (the fixer's `your call` while home still lists the task of its
+  PR). What the nudges say of a wait is the waits line's words of it (`needs attention: fix`, `the thread is
+  yours`).
 - The factory's item of a PR hides the review daemon's item of the same PR. So a PR's wait moves between the two
   when the factory's list goes and comes back, and then it goes on with its schedule and is not said again. While
   the factory's list is unread, the review item goes on with the schedule of the factory's items of its PR, if its
@@ -9787,9 +9790,9 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   a new wait of the factory on a PR that waits for review (also the fixer's `your call`, whose key is the review
   daemon's, and one that comes as the factory is back from a restart), the review wait that shows when a task is
   answered (also while the factory's list was unread) or that began while the factory's list was unread, and an item
-  that leaves as another item of the same daemon and PR comes with as many waits. A review wait that begins during a
-  restart under the key of the fixer's `your call` does not take the call's schedule away: the call back on the
-  factory's list goes on with it.
+  that leaves as another item of the same daemon and PR comes that was not one of its waits. A review wait that
+  begins during a restart under the key of the fixer's `your call` does not take the call's schedule away: the call
+  back on the factory's list goes on with it.
 - A daemon's list that stays unread for 5 minutes is logged once an hour, and `magnum nudge status` says since
   when, and till when its waits are kept (`review list unread since 14:02: nothing new of it is said, and its waits
   are kept till 14:17`). A home not read in full for 5 minutes is logged once an hour in its own words. A factory

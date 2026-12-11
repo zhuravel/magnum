@@ -20,6 +20,8 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // The ioreg root entry of an unlocked and of a locked screen.
@@ -620,6 +622,27 @@ func TestAnUnreadListIsLoggedAndStatusSaysSinceWhen(t *testing.T) {
 	if out := h.stdout.String(); !strings.Contains(out, "review list unread since "+nudgeClock(start, h.now)) ||
 		!strings.Contains(out, "its waits are forgotten") {
 		t.Errorf("status:\n%s", out)
+	}
+}
+
+// What a nudge says of a wait is the waits line's words of it: home's
+// attention of your own PR in magnum's words ("magnum: fix", which reads as
+// if magnum fixes it) is said as what is yours, as the line says it.
+func TestANudgeSaysWhatIsYoursInTheWaitsLinesWords(t *testing.T) {
+	h := newNudgeHarness(t)
+	n := h.loop(t)
+	n.pass(t.Context())
+	rows := []tui.FactoryRow{{ID: -4806, Group: tui.GroupNeedsYou, Class: string(waits.ClassAttention), Repo: "example/talkable",
+		GitHub: "#12363", Title: "Upgrade Alpine", Began: h.now.Add(-time.Hour),
+		WaitsOn: []tui.WaitsOn{{Who: "you", What: "magnum: fix", OnYou: true}}}}
+	h.items = needyou.Merge(nil, tui.HomeNeeds(rows))
+	if len(h.items) != 1 || strings.HasPrefix(h.items[0].Wait, "magnum") {
+		t.Fatalf("home's items %+v, want one in the waits line's words", h.items)
+	}
+	h.now = h.now.Add(30 * time.Second)
+	n.pass(t.Context())
+	if said := h.said(); len(said) != 1 || !strings.Contains(said[0], ": "+h.items[0].Wait+".") || strings.Contains(said[0], "magnum") {
+		t.Errorf("said %q, want the waits line's words %q", said, h.items[0].Wait)
 	}
 }
 

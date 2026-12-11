@@ -45,18 +45,18 @@ type Settings struct {
 // heard it, when it last named it in a line (zero while a hold kept it from
 // being said), how many lines named it, how many notifications went out
 // for it and the turn of its last one (State.Notes), the daemon whose list
-// names it (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and how many
-// of its waits it heard by lane (lanes: a PR's waits are one item; nil
-// while not known).
+// names it (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and the keys
+// of its item's waits it heard (waitKeys: a PR's waits are one item; nil
+// while not known, as in a state saved before it kept them).
 type Entry struct {
-	First  time.Time      `json:"first"`
-	Last   time.Time      `json:"last,omitzero"`
-	Times  int            `json:"times,omitempty"`
-	Alerts int            `json:"alerts,omitempty"`
-	Noted  int            `json:"noted,omitempty"`
-	Daemon string         `json:"daemon,omitempty"`
-	PR     string         `json:"pr,omitempty"`
-	Waits  map[string]int `json:"waits,omitempty"`
+	First  time.Time `json:"first"`
+	Last   time.Time `json:"last,omitzero"`
+	Times  int       `json:"times,omitempty"`
+	Alerts int       `json:"alerts,omitempty"`
+	Noted  int       `json:"noted,omitempty"`
+	Daemon string    `json:"daemon,omitempty"`
+	PR     string    `json:"pr,omitempty"`
+	Keys   []string  `json:"keys,omitempty"`
 }
 
 // KeepUnread is how long the planner keeps the items of a daemon whose
@@ -269,9 +269,9 @@ func unique(items []needyou.Item) []needyou.Item {
 // daemon whose list is unread for less than KeepUnread, and hears the
 // listed ones it does not know at now; fresh are those, in the list's
 // order. A listed item that goes on with an entry (carry) is not fresh,
-// unless a wait joined it (needyou.Merge lists a PR's waits as one item:
-// one more of a lane than its entry heard, lanes): it is heard anew, its
-// reminders from now. A time of st after now (the clock jumped back)
+// unless a wait joined it (needyou.Merge lists a PR's waits as one item: a
+// key of its waits its entry did not hear, waitKeys): it is heard anew,
+// its reminders from now. A time of st after now (the clock jumped back)
 // counts as now. It keeps since when each list of unread is not read, and
 // the lists it knows, for the next pass.
 func (st *State) record(items []needyou.Item, now time.Time, unread []string) (fresh []needyou.Item) {
@@ -298,20 +298,20 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 	taken := map[string]bool{}
 	st.moved, st.joined = map[string]string{}, map[string]bool{}
 	for _, it := range items {
-		heard := lanes(it)
+		heard := waitKeys(it)
 		e, ok := st.carry(it, gone[it.PRKey()], taken, prev, now)
 		switch {
 		case !ok:
 			st.setAside(it.Key, now)
-			e = Entry{First: now, Daemon: it.Daemon}
+			e = Entry{First: now, Daemon: it.Daemon, Keys: st.keptKeys(gone[it.PRKey()], it.Daemon, now)}
 			fresh = append(fresh, it)
-		case e.Daemon == it.Daemon && grew(e.Waits, heard): // a wait joined the PR's item: a new wait
+		case e.Daemon == it.Daemon && grew(e.Keys, heard): // a wait joined the PR's item: a new wait
 			st.joined[it.Key] = true
-			e = Entry{First: now, Daemon: it.Daemon, Waits: e.Waits}
+			e = Entry{First: now, Daemon: it.Daemon, Keys: e.Keys}
 			fresh = append(fresh, it)
 		}
 		if e.Daemon == it.Daemon {
-			e.Waits = st.waitsHeard(e.Waits, heard, it.Daemon)
+			e.Keys = st.keysHeard(e.Keys, heard, it.Daemon)
 		}
 		e.PR = it.PRKey()
 		st.Items[it.Key] = e
@@ -329,82 +329,70 @@ func notAfter(t, now time.Time) time.Time {
 	return t
 }
 
-// laneTask is the lane of a wait that names none: a task's, or a
-// blocker's (needyou.Item.Lane).
-const laneTask = "task"
-
-// itemLanes are the lanes a wait of an item of several ends in
-// (needyou.Merge: "your call (fix)", "QA on void needs you (qa)").
-var itemLanes = []string{"fix", "qa", "review"}
-
-// lanes counts the waits of it by lane (Entry.Waits): each wait
-// needyou.Merge joined in it (Item.Waits) by the lane it ends in, else its
-// own (Item.Lane); one that names none counts as laneTask. A wait whose
-// words change stays the same wait; one more of a lane is a new one.
-func lanes(it needyou.Item) map[string]int {
-	out := map[string]int{}
-	if len(it.Waits) == 0 {
-		out[cmp.Or(it.Lane(), laneTask)]++
-		return out
+// waitKeys are the keys of it's waits (Entry.Keys): of each wait
+// needyou.Merge joined in it (Item.Keys), else its own key. A wait is
+// known by its key, so its words or its lane (Item.From: home's item of
+// your own PR names the factory's) can change while it stays the same.
+func waitKeys(it needyou.Item) []string {
+	if len(it.Keys) > 0 {
+		return it.Keys
 	}
-	for _, w := range it.Waits {
-		lane := laneTask
-		for _, l := range itemLanes {
-			if strings.HasSuffix(w, " ("+l+")") {
-				lane = l
-			}
-		}
-		out[lane]++
-	}
-	return out
+	return []string{it.Key}
 }
 
-// total is how many waits w counts.
-func total(w map[string]int) int {
-	n := 0
-	for _, c := range w {
-		n += c
-	}
-	return n
-}
-
-// grew reports whether heard holds a wait that was not in was: more of
-// a lane. An entry whose waits are not known (nil) never grows.
-func grew(was, heard map[string]int) bool {
+// grew reports whether heard holds the key of a wait that was not in was.
+// An entry whose waits are not known (nil) never grows.
+func grew(was, heard []string) bool {
 	if was == nil {
 		return false
 	}
-	for l, n := range heard {
-		if n > was[l] {
+	for _, k := range heard {
+		if !slices.Contains(was, k) {
 			return true
 		}
 	}
 	return false
 }
 
-// waitsHeard is what an entry of daemon d keeps of its item's waits after
+// keysHeard is what an entry of daemon d keeps of its item's waits after
 // a pass that heard heard of them: those, and while d's list is unread
-// also those it had (the item's waits on that list are not listed meanwhile,
-// and are not new when they are back).
-func (st *State) waitsHeard(had, heard map[string]int, d string) map[string]int {
+// also those it had (the item's waits on that list are not listed
+// meanwhile, and are not new when they are back).
+func (st *State) keysHeard(had, heard []string, d string) []string {
 	if _, unread := st.Unread[d]; unread {
-		return unionWaits(had, heard)
+		return unionKeys(had, heard)
 	}
-	return heard
+	return slices.Clone(heard)
 }
 
-// unionWaits is the most waits of each lane of a and b, in a new map; nil
+// keptKeys are the waits of daemon d's entries of a PR that are not listed
+// (gone) but kept while d's list is unread: a new item of the PR (a task
+// home lists in a restart of the factory daemon) is not their item, but
+// their waits back on it are not new.
+func (st *State) keptKeys(gone []string, d string, now time.Time) []string {
+	if !st.keeps(d, now) {
+		return nil
+	}
+	var out []string
+	for _, k := range gone {
+		if e := st.Items[k]; e.Daemon == d {
+			out = unionKeys(out, e.Keys)
+		}
+	}
+	return out
+}
+
+// unionKeys is a's keys and those of b's it lacks, in a new slice; nil
 // when neither is known.
-func unionWaits(a, b map[string]int) map[string]int {
+func unionKeys(a, b []string) []string {
 	if a == nil && b == nil {
 		return nil
 	}
-	out := maps.Clone(a)
-	if out == nil {
-		out = map[string]int{}
-	}
-	for l, n := range b {
-		out[l] = max(out[l], n)
+	out := append([]string{}, a...)
+	for _, k := range b {
+		if !slices.Contains(out, k) {
+			out = append(out, k)
+		}
 	}
 	return out
 }
@@ -464,9 +452,10 @@ func (st *State) keeps(d string, now time.Time) bool {
 
 // carry is the entry listed item it goes on with: its own, or of no
 // daemon, or the one set aside under its key for it (State.Aside), or the
-// entry of its daemon and PR that is not listed and heard more waits than
-// it has: needyou.Merge lists a PR's waits as one item under the key of
-// one of them, which moves to another when that wait ends (State.moved);
+// entry of its daemon and PR that is not listed and heard its key among
+// its waits (Entry.Keys): needyou.Merge lists a PR's waits as one item
+// under the key of one of them, which moves to another when that wait
+// ends (State.moved);
 // ok is false when it is new. Merge shows a PR once, the factory's item
 // of it hiding the review daemon's, so while the factory's list comes or
 // goes the PR's wait moves between the daemons (an entry that passes to
@@ -487,8 +476,8 @@ func (st *State) keeps(d string, now time.Time) bool {
 // also on its list back from a restart, the review daemon's wait that
 // shows when the factory's is answered or that began while the factory's
 // list was unread, and an item that leaves as another of its daemon and
-// PR comes with as many waits. taken are the entries an item went on
-// with in this pass.
+// PR comes that was not one of its waits. taken are the entries an item
+// went on with in this pass.
 func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, prev lists, now time.Time) (e Entry, ok bool) {
 	e, ok = st.Items[it.Key]
 	if ok && (e.Daemon == "" || it.Daemon == "" || e.Daemon == it.Daemon) {
@@ -499,9 +488,8 @@ func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, pr
 		delete(st.Aside, it.Key)
 		return a, true
 	}
-	left := total(lanes(it))
-	for _, k := range gone { // the PR's item under the key of another of its waits, some of which ended
-		if from := st.Items[k]; it.Daemon != "" && from.Daemon == it.Daemon && !taken[k] && total(from.Waits) > left {
+	for _, k := range gone { // the PR's item under the key of another of its waits, which ended
+		if from := st.Items[k]; it.Daemon != "" && from.Daemon == it.Daemon && !taken[k] && slices.Contains(from.Keys, it.Key) {
 			taken[k], st.moved[it.Key] = true, k
 			return st.caughtUp(from, it, gone, prev), true
 		}
@@ -515,7 +503,7 @@ func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, pr
 		kept := st.keeps(needyou.DaemonFactory, now)
 		if ok { // the factory's entry under the item's key
 			if !kept { // the factory's list is forgotten: the wait is the review daemon's now
-				e.Daemon, e.Waits = it.Daemon, nil
+				e.Daemon, e.Keys = it.Daemon, nil
 			}
 			return e, true
 		}
@@ -538,13 +526,13 @@ func (st *State) carry(it needyou.Item, gone []string, taken map[string]bool, pr
 			return Entry{}, false
 		}
 		if ok {
-			e.Daemon, e.Waits = it.Daemon, nil
+			e.Daemon, e.Keys = it.Daemon, nil
 			return e, true
 		}
 		for _, k := range gone {
 			if from := st.Items[k]; from.Daemon == needyou.DaemonReview && !taken[k] {
 				taken[k] = true
-				from.Daemon, from.Waits = it.Daemon, nil
+				from.Daemon, from.Keys = it.Daemon, nil
 				return from, true
 			}
 		}
@@ -655,7 +643,7 @@ func joinEntries(a, b Entry) Entry {
 		a.Last = b.Last
 	}
 	a.Times, a.Alerts, a.Noted = max(a.Times, b.Times), max(a.Alerts, b.Alerts), max(a.Noted, b.Noted)
-	a.Waits = unionWaits(a.Waits, b.Waits)
+	a.Keys = unionKeys(a.Keys, b.Keys)
 	return a
 }
 

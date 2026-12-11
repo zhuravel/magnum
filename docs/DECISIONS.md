@@ -10294,6 +10294,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAWaitThatJoinsInARestartLeavesTheOthersOld, TestUnsayOfAJoinedOrMovedItemKeepsItsWaitsAndSchedule,
   TestAHomeNotReadInFullKeepsItsWaits and TestAClickRunsTheItemsGotoCommandAsMagnumNeedsGivesIt.
 
+- **The nudges know a wait by its key, so a lane that changes is the same wait** (2026-12-11). The next merge of
+  master brought `needyou.Item.Keys`, the key of each wait of a PR's item, and `Item.From`: home's item of your own
+  PR now names the factory's lane (`qa`, `fix`) where it named `review`. The planner counted an item's waits by
+  lane, so that item said its same wait again as new, with its sound, and a state saved with the old lane did the
+  same at the first run after the install. Each entry now keeps the keys of its item's waits (`keys` in
+  `nudge.json`, `Item.Keys` or the item's own key) in place of the lane counts. A key it did not hear is a new wait;
+  a wait whose words or lane change keeps its key and is the same wait. An item under a new key goes on with the
+  entry of its daemon and PR that heard that key among its waits, which is also what keeps two single items of one
+  PR apart. A new item of a PR (a task that home lists in a restart of the factory daemon) starts with the waits of
+  the PR's entries that an unread list keeps, so those waits back on it are not new. A state saved with the lane
+  counts loads: its entries hear their waits anew and say none of them. What the nudges say of a wait is the list's
+  words, so they say the waits line's new words of an attention and a stalemate (`needs attention: fix`, `the
+  thread is yours`) with no change of their own. Tests: TestALaneChangeOfTheSameWaitIsNotANewWait and
+  TestAStateSavedWithLaneCountsSaysNoWaitAgain (failing first), TestANudgeSaysWhatIsYoursInTheWaitsLinesWords.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

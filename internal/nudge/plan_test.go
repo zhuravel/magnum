@@ -1,6 +1,7 @@
 package nudge
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -732,6 +733,42 @@ func TestAWaitThatJoinsInARestartLeavesTheOthersOld(t *testing.T) {
 	})
 	if want := []string{"0s new " + call.Key, "5m0s new 13", "20m0s reminder 13", "35m0s reminder 13"}; !slices.Equal(got, want) {
 		t.Errorf("the lines around the restart:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// The lane of a wait can change while it waits: home's item of your own PR
+// names the factory's lane (needyou.Item.From, "qa" or "fix") where the
+// review daemon's lane stood before. The same wait under the same key is
+// not new: it is not said again, and it keeps its schedule.
+func TestALaneChangeOfTheSameWaitIsNotANewWait(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	own := prItem(false, "example/talkable#12363", "QA on void needs you")
+	qa := own
+	qa.From = "qa"
+	got := passes(s, st, 0, 5*time.Minute, listed(nil, own))
+	got = append(got, passes(s, st, 5*time.Minute, 31*time.Minute, listed(nil, qa))...)
+	if want := []string{"0s new " + own.Key, "15m0s reminder " + own.Key, "30m0s reminder " + own.Key}; !slices.Equal(got, want) {
+		t.Errorf("the lines:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// A state saved by the build that counted an item's waits by lane (its
+// "waits") loads; its entries hear their waits anew without saying them,
+// so a wait heard under the review lane is not new under the factory's.
+func TestAStateSavedWithLaneCountsSaysNoWaitAgain(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	saved := `{"items":{"example/talkable#12363":{"first":"` + base.Format(time.RFC3339) + `","last":"` +
+		base.Format(time.RFC3339) + `","times":1,"alerts":1,"noted":1,"daemon":"review","pr":"example/talkable#12363",` +
+		`"waits":{"review":1}}},"notes":1}`
+	if err := json.Unmarshal([]byte(saved), st); err != nil {
+		t.Fatal(err)
+	}
+	own := prItem(false, "example/talkable#12363", "your move")
+	own.From = "fix"
+	got := passes(s, st, time.Minute, 16*time.Minute, listed(nil, own))
+	if want := []string{"15m0s reminder " + own.Key}; !slices.Equal(got, want) {
+		t.Errorf("the lines after the load:\n%q\nwant\n%q", got, want)
 	}
 }
 

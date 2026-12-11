@@ -36621,21 +36621,22 @@ func Written(it needyou.Item, names map[string]string) string
 TYPES
 
 type Entry struct {
-	First  time.Time      `json:"first"`
-	Last   time.Time      `json:"last,omitzero"`
-	Times  int            `json:"times,omitempty"`
-	Alerts int            `json:"alerts,omitempty"`
-	Noted  int            `json:"noted,omitempty"`
-	Daemon string         `json:"daemon,omitempty"`
-	PR     string         `json:"pr,omitempty"`
-	Waits  map[string]int `json:"waits,omitempty"`
+	First  time.Time `json:"first"`
+	Last   time.Time `json:"last,omitzero"`
+	Times  int       `json:"times,omitempty"`
+	Alerts int       `json:"alerts,omitempty"`
+	Noted  int       `json:"noted,omitempty"`
+	Daemon string    `json:"daemon,omitempty"`
+	PR     string    `json:"pr,omitempty"`
+	Keys   []string  `json:"keys,omitempty"`
 }
     Entry is what the planner knows of one item it heard: when it first heard
     it, when it last named it in a line (zero while a hold kept it from being
     said), how many lines named it, how many notifications went out for it
-    and the turn of its last one (State.Notes), the daemon whose list names it
-    (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and how many of its waits
-    it heard by lane (lanes: a PR's waits are one item; nil while not known).
+    and the turn of its last one (State.Notes), the daemon whose list names
+    it (needyou.Item.Daemon), its PR (needyou.Item.PRKey) and the keys of its
+    item's waits it heard (waitKeys: a PR's waits are one item; nil while not
+    known, as in a state saved before it kept them).
 
 type Line struct {
 	Text  string
