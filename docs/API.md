@@ -35467,6 +35467,7 @@ type Item struct {
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
 	Waits  []string  `json:"waits,omitempty"`
+	Keys   []string  `json:"keys,omitempty"`
 }
     Item is one thing that waits on you: its stable key (a task's id, "13";
     a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of
@@ -35483,7 +35484,8 @@ type Item struct {
     "" when neither is known), which every surface shows beside its key,
     since a key alone does not say which of many tasks it is, and, for an item
     Merge made of several waits of one PR, each of them with its lane (Waits:
-    "your call (fix)"), which its Wait joins.
+    "your call (fix)"), which its Wait joins, and its key (Keys, its own first:
+    `magnum goto` finds the item by any of them).
 
 func Merge(factory, review []Item) []Item
     Merge is the factory's items and the review daemon's as one list,

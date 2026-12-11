@@ -95,12 +95,17 @@ func TestTheBoardOpenedWithGotoSelectsThePROnceItsRowsLoad(t *testing.T) {
 	mustContain(t, viewOf(m), "acme/none#1 is not on the board")
 }
 
-// A PR's waits are one item of the list, under the key of one of them
-// (needyou.Merge): a request of the key of another of its waits selects
-// the PR and says nothing of it no longer waiting.
+// A PR's waits are one item of the list, under the key of one of them,
+// which keeps the key of each (needyou.Merge): a request of the key of
+// another of its waits selects the PR and says nothing of it no longer
+// waiting; the key of a wait that is gone selects the PR and says that it
+// no longer waits, though the PR still waits on something else.
 func TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits(t *testing.T) {
 	q := &gotoQueue{}
-	m := boardGoto(t, q, nil, PRBoardOptions{})
+	l := waitsList(boardNow, 4)
+	l.Items[2].Keys = []string{"talkable/talkable#11931", "talkable/talkable#11931 QA on void"}
+	m, _, _ := newBoard(t, 200, 24, PRBoardOptions{Goto: q.take, Needs: func(context.Context) needyou.List { return l }})
+	m, _ = send(t, m, m.loadCmd()())
 	q.push(needyou.Item{Key: "talkable/talkable#11931 QA on void", Repo: "talkable/talkable", PR: 11931})
 	m = gotoBoard(t, m)
 	if r, _ := m.selected(); r.Ref != "talkable/talkable#11931" {
@@ -109,6 +114,12 @@ func TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits(t *testing.T) {
 	if v := viewOf(m); strings.Contains(v, "no longer waits") {
 		t.Fatalf("a wait of the PR's item said to be gone:\n%s", v)
 	}
+	q.push(needyou.Item{Key: "talkable/talkable#11931 QA on bart", Repo: "talkable/talkable", PR: 11931})
+	m = gotoBoard(t, m)
+	if r, _ := m.selected(); r.Ref != "talkable/talkable#11931" {
+		t.Fatalf("the cursor on %s, want talkable/talkable#11931", r.Ref)
+	}
+	mustContain(t, viewOf(m), "talkable/talkable#11931 QA on bart no longer waits on you")
 }
 
 // The filter's line is never taken away: the board stays, its footer says

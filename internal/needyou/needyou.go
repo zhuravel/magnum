@@ -51,7 +51,8 @@ const (
 // shortens it, "" when neither is known), which every surface shows beside
 // its key, since a key alone does not say which of many tasks it is, and,
 // for an item Merge made of several waits of one PR, each of them with its
-// lane (Waits: "your call (fix)"), which its Wait joins.
+// lane (Waits: "your call (fix)"), which its Wait joins, and its key (Keys,
+// its own first: `magnum goto` finds the item by any of them).
 type Item struct {
 	Key    string    `json:"key"`
 	Kind   string    `json:"kind"`
@@ -66,6 +67,7 @@ type Item struct {
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
 	Waits  []string  `json:"waits,omitempty"`
+	Keys   []string  `json:"keys,omitempty"`
 }
 
 // Parts are the item's name and its short wait as a line shows them apart:
@@ -288,8 +290,9 @@ func Merge(factory, review []Item) []Item {
 
 // joined is the one item of a PR's waits g (Merge): g's own item when it
 // is one; else the task's among them (the first otherwise) with each
-// wait and its lane in Waits, joined as its Wait and its line's, the
-// words of each, the first report, task and topic, since the oldest.
+// wait and its lane in Waits, joined as its Wait and its line's, the key
+// of each in Keys, the words of each, the first report, task and topic,
+// since the oldest.
 func joined(g []Item) Item {
 	if len(g) == 1 {
 		return g[0]
@@ -306,7 +309,7 @@ func joined(g []Item) Item {
 		if lane := p.Lane(); lane != "" {
 			wait += " (" + lane + ")"
 		}
-		out.Waits = append(out.Waits, wait)
+		out.Waits, out.Keys = append(out.Waits, wait), append(out.Keys, p.Key)
 		if p.Words != "" {
 			words = append(words, p.Words)
 		}

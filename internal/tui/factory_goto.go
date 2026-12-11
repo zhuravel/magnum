@@ -2,6 +2,7 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -45,16 +46,19 @@ func gotoAsked(at, now time.Time) time.Time {
 }
 
 // gotoIn is the item of l that a request of want shows: the one of its
-// key, else the one of its PR, whose waits are one item under the key of
-// one of them (needyou.Merge); ok is false for none.
+// key or that joins a wait of its key (needyou.Item.Keys: a PR's waits are
+// one item under the key of one of them), else, for a bare PR key
+// (owner/repo#N), the one of its PR; ok is false for none, so the whole
+// key of a wait that is gone names none while its PR waits on something
+// else.
 func gotoIn(l *needyou.List, want needyou.Item) (needyou.Item, bool) {
 	if l == nil {
 		return needyou.Item{}, false
 	}
-	if i := slices.IndexFunc(l.Items, func(x needyou.Item) bool { return x.Key == want.Key }); i >= 0 {
+	if i := slices.IndexFunc(l.Items, func(x needyou.Item) bool { return x.Key == want.Key || slices.Contains(x.Keys, want.Key) }); i >= 0 {
 		return l.Items[i], true
 	}
-	if pr := want.PRKey(); pr != "" {
+	if pr := want.PRKey(); pr != "" && !strings.Contains(want.Key, " ") {
 		if i := slices.IndexFunc(l.Items, func(x needyou.Item) bool { return x.PRKey() == pr }); i >= 0 {
 			return l.Items[i], true
 		}
