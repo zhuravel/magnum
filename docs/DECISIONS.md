@@ -10368,6 +10368,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary, TestASummaryJustBeforeAReminderCountsAsIt (now over a
   24-minute hold), TestUnsayKeepsTheNotificationsThatWentOut and the cli's
   TestALockedScreenHoldsTheLinesAndTheUnlockGivesOneSummary changed with it.
+- **A summary posts the notification of a wait it does not name** (2026-12-11). The review of the entry above found
+  that a wait that came during a hold of the first step or longer got neither a line nor a notification from the
+  summary at the hold's end. The next pass was to say it, but when the screen locked again before that pass (an
+  unlock shorter than one 30-second pass between long locks), it got nothing again, through every such unlock. The
+  two fixes on the table were to post its notification in the summary without marking it said, or to name the
+  waits never said in the summary line. We post the notification: a long hold's end stays at two lines at most (the
+  summary, then the new waits in one line), the summary's words stay short however many waits came, and a
+  notification stays in Notification Center when the screen locks again. The summary's notes now take every due
+  item it lists, and a wait never said is always due, with its first notification first (the turns' order), still
+  at most five. It marks said only the waits it stands for, as before. The next pass that says the wait as new
+  posts its notification again, under the same group, so it replaces the first one, with no sound. Tests:
+  TestAWaitThatCameInALongHoldGetsItsNotificationAtEachEndUntilItIsSaid (three unlocks of one pass between locks of
+  about 20 minutes), failing first; TestQuietHoursSayNothingAndEndWithOneSummary changed with it (the 08:00 summary
+  posts the 07:52 wait's note, with the sound, before the old wait's).
 
 ## Operations
 
