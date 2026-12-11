@@ -223,6 +223,13 @@ func (h *homeNeedsRows) close() { h.src.close() }
 // (its pid by the screens' cheap check), home's rows and the review
 // daemon's registry st.
 func gatherNeeds(ctx context.Context, c *Context, st *store.Store) needyou.List {
+	l, _ := gatherNeedsRows(ctx, c, st)
+	return l
+}
+
+// gatherNeedsRows is gatherNeeds and the review daemon's rows it read,
+// which `magnum goto` routes a PR's wait by.
+func gatherNeedsRows(ctx context.Context, c *Context, st *store.Store) (needyou.List, []tui.PRBoardRow) {
 	pid := controlSys.FactoryAlive(c.Layout)
 	fitems, fok := readFactoryNeeds(c.Layout, pid)
 	home := newHomeNeedsRows(c)
@@ -231,7 +238,7 @@ func gatherNeeds(ctx context.Context, c *Context, st *store.Store) needyou.List 
 	defer review.close()
 	rows, rok := review.read(ctx, inspNow())
 	hitems, hok := home.read(ctx, pid)
-	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow())
+	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow()), rows
 }
 
 // rowsTap keeps the rows of a board source's last load, before any filter
@@ -344,17 +351,45 @@ func newNeedsCmd(c *Context) *cobra.Command {
 			"--json prints the list: at, whether the factory daemon's list was read (factory: false while it does not run) "+
 			"and magnum's registry (review), whether home was not read in full (home_unread: the factory's registry or your "+
 			"own PRs could not be read), count, and items, each with its key, kind (task, pr, factory), daemon (factory, "+
-			"review), line, short wait, each wait of a PR with its lane (waits), words, topic, the fixer's report of a PR "+
-			"held for you, its repository, task and PR, and since when it waits.",
+			"review), line, short wait, each wait of a PR with its lane (waits) and its key (keys), words, topic, the fixer's "+
+			"report of a PR held for you, its repository, task and PR, since when it waits, and goto, the command that "+
+			"shows where it is acted on (this binary's path, goto and its key: `magnum goto`).",
 		func(pos []string) int { return runNeeds(c, asJSON, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd
 }
 
-// needsJSON is `magnum needs --json`: the list and its count.
+// needsJSON is `magnum needs --json`: the list, its items each with the
+// command that shows where it is acted on (Items, which JSON prints in
+// place of the list's own), and its count.
 type needsJSON struct {
 	needyou.List
-	Count int `json:"count"`
+	Items []needsJSONItem `json:"items"`
+	Count int             `json:"count"`
+}
+
+// needsJSONItem is one item of `magnum needs --json`: the item, and Goto,
+// the argv of `magnum goto` of its key (this binary by its absolute path),
+// which a click on an alert or a Needs you row runs; none when the
+// binary's path is not known.
+type needsJSONItem struct {
+	needyou.Item
+	Goto []string `json:"goto,omitempty"`
+}
+
+// needsJSONOf is l as `magnum needs --json` prints it.
+func needsJSONOf(l needyou.List) needsJSON {
+	self, err := gotoSelf()
+	out := needsJSON{List: l, Items: make([]needsJSONItem, 0, len(l.Items)), Count: l.Len()}
+	out.List.Items = nil // printed as Items, each with its goto
+	for _, it := range l.Items {
+		x := needsJSONItem{Item: it}
+		if err == nil && self != "" {
+			x.Goto = []string{self, "goto", it.Key}
+		}
+		out.Items = append(out.Items, x)
+	}
+	return out
 }
 
 // runNeeds prints what waits on you. It only reads: magnum's registry
@@ -374,11 +409,8 @@ func runNeeds(c *Context, asJSON bool, pos []string) int {
 		defer st.Close()
 	}
 	l := gatherNeeds(ctx, c, st)
-	if l.Items == nil {
-		l.Items = []needyou.Item{}
-	}
 	if asJSON {
-		if err := writeJSON(c.Stdout, needsJSON{List: l, Count: l.Len()}); err != nil {
+		if err := writeJSON(c.Stdout, needsJSONOf(l)); err != nil {
 			return cmdFail(c, "needs", err)
 		}
 		return 0

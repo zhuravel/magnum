@@ -178,6 +178,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/attention`, `notify` | why a PR needs the user; toasts and herdr sidebar tokens |
 | `internal/needyou` | the one list of what waits on you (stdlib only): the item both daemons' waits share, their merge (a PR once, the oldest wait first) and the topic of a title; the red line of both screens, the factory screen's count, `magnum needs` and `factory status --json`'s `needs_you` read it (the CLI builds it in `internal/cli/needs.go`) |
 | `internal/waits` | the factory screen's closed sets of words (stdlib only): a staging env's facts as the review daemon records them, its word, the one reason it is not current and its card line |
+| `internal/screens` | the records of your running screens (stdlib and fsx only): the factory screen's and the PR board's pid, process start, last focus, pane as its environment names it, whether goto opened it and a narrowed board's scope, one file per pid under the state's `screens/`; the order goto tries them in, its lock (one goto at a time finds or opens a screen), and the requests it leaves a screen to show a wait |
 | `internal/usage` | how much of an agent CLI's budget is used, and its pace |
 | `internal/github`, `identity`, `herdr`, `gitx`, `mysqlx`, `execx` | the outside world, each behind a fake |
 | `internal/webhooks` | magnum-relay's journal of the GitHub App's deliveries, read with curl (the token on stdin): `[webhooks]` shadow mode's source |

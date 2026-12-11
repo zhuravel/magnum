@@ -83,6 +83,34 @@ func (b *Backend) Focus(ctx context.Context, id string) error {
 	return nil
 }
 
+// SpaceOf is the space the live terminal address is in on the core at
+// socket, whatever space that is: its herdr.space label, read by one
+// terminal.get, which types nothing and binds nothing. `magnum goto` finds
+// a screen of yours there by the address its environment gave it, and
+// Focus of a backend on that space then shows it. An address the core does
+// not have (or that names a terminal by its name), a finished terminal and
+// one of no space are ErrGone.
+func SpaceOf(ctx context.Context, socket, address string) (string, error) {
+	if address == "" {
+		return "", gone("terminal.get", `""`, "names no terminal")
+	}
+	b := &Backend{ep: terminal.Endpoint{Backend: BackendName, Socket: socket}}
+	var r record
+	if err := b.call(ctx, "terminal.get", map[string]any{"terminal": address}, &r); err != nil {
+		return "", err
+	}
+	switch space := r.Labels[labelSpace]; {
+	case r.Address != address:
+		return "", gone("terminal.get", address, "is not a terminal's address")
+	case r.State != "live":
+		return "", gone("terminal.get", address, "has finished")
+	case space == "":
+		return "", gone("terminal.get", address, "is in no space")
+	default:
+		return space, nil
+	}
+}
+
 // appDo runs `herdr-app do cmd <args as JSON>` against the App's window.
 func (b *Backend) appDo(ctx context.Context, cmd string, args map[string]string) error {
 	raw, err := json.Marshal(args)

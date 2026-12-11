@@ -78,6 +78,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [relay](#relay) | Package relay is magnum-relay, the small service that receives a GitHub App's webhook deliveries and keeps them for magnum's daemon, which sleeps behind NAT and cannot receive them itself. |
 | [reveal](#reveal) | Package reveal brings the herdr client to the front of the user's terminal: focus the existing client when there is one, otherwise open a new tab or window running `herdr --session <name>`. |
 | [scratch](#scratch) | Package scratch keeps the agents' scratch work (scratch packages and worktrees, probes' builds, copies of the repository, installs, caches and Claude Code's per-session scratchpads) on the volume of the checkout each agent works in, in a folder magnum empties after each round and removes once no live session owns it (DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that magnum removes"). |
+| [screens](#screens) | Package screens keeps a record of each screen of yours that runs (the factory screen, `magnum factory`; the PR board, `magnum tui`), one file per screen's pid under paths.Layout.Screens, and the requests `magnum goto` leaves a screen to show what waits on you. |
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
 | [services](#services) | Package services is the check of the machine's services that both daemons' work needs: the MySQL the review slots and the factory's copies use, the Redis of a repository whose copies use Redis, and any service a [[pool]] or a [[factory.repo]] lists (Postgres among them). |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
@@ -4639,6 +4640,11 @@ func BindPanes(ctx context.Context, cfg *config.Config, b terminal.Endpoint, ope
     herdr binds nothing, and nothing is opened for it. The review daemon's move
     records the place it gives (engine's Deps.BindPanes), so its ids are good
     only there.
+
+func CoreSession(sock string) string
+    CoreSession is the herdr-core session whose core's socket is sock
+    (coreSession): `magnum goto` tells by it which Herdr window shows a screen
+    of yours.
 
 func FactoryPRSessions(ctx context.Context, l paths.Layout, repo string, number int, cleared time.Time) ([]agents.WorkSession, []stacklink.PR, error)
     FactoryPRSessions are the factory's Codex sessions of PR number of repo's
@@ -35461,6 +35467,7 @@ type Item struct {
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
 	Waits  []string  `json:"waits,omitempty"`
+	Keys   []string  `json:"keys,omitempty"`
 	From   string    `json:"lane,omitempty"`
 }
     Item is one thing that waits on you: its stable key (a task's id, "13";
@@ -35475,14 +35482,16 @@ type Item struct {
     since when it waits (zero when unknown), the daemon it comes from (Daemon:
     set by Merge; the factory's needs.json leaves it out), what it is about
     (Topic: its PR's title or its task's ticket summary as Topic shortens it,
-    "" when neither is known), which every surface shows beside its key, since
-    a key alone does not say which of many tasks it is, and, for an item Merge
-    made of several waits of one PR, each of them with its lane (Waits: "your
-    call (fix)"), which its Wait joins. From is the lane of its wait when its
-    source knows it better than its key and daemon tell, which Lane gives first:
-    home's row of your own PR whose wait is the factory's ("qa" for its staging
-    QA, "fix" for what its fix lane left you), on the review side of the list;
-    "" for any other.
+    "" when neither is known), which every surface shows beside its key,
+    since a key alone does not say which of many tasks it is, and, for an item
+    Merge made of several waits of one PR, each of them with its lane (Waits:
+    "your call (fix)"), which its Wait joins, and its key (Keys, its own first:
+    `magnum goto` finds the item by any of them). From is the lane of its wait
+    when its source knows it better than its key and daemon tell, which Lane
+    gives first: home's row of your own PR whose wait is the factory's ("qa" for
+    its staging QA, "fix" for what its fix lane left you), on the review side of
+    the list; "" for any other, and for an item of several waits, whose Waits
+    name each one's.
 
 func Merge(factory, review []Item) []Item
     Merge is the factory's items and the review daemon's as one list,
@@ -36877,6 +36886,12 @@ func (l Layout) ReviewSaveFolders() []string
 
 func (l Layout) Reviews() string
     Reviews is the root of the review reports in the data directory.
+
+func (l Layout) Screens() string
+    Screens is where your running screens (the factory screen, the PR board)
+    keep a record of themselves, one file per screen's pid, and where `magnum
+    goto` leaves each a request to show what waits on you (internal/screens),
+    under State.
 
 func (l Layout) Skill() string
     Skill is the checkout's judge skill; "" without a checkout (the binary's
@@ -39938,6 +39953,166 @@ type Work func(what, path string) (end func(), ok bool)
     agents managers share (SetWork) and to their own removals of report folders
     (RemoveReportFolder), so every removal counts the same way. nil lets every
     removal go, uncounted.
+
+```
+
+## screens
+
+```text
+package screens // import "github.com/zhuravel/magnum/internal/screens"
+
+Package screens keeps a record of each screen of yours that runs (the factory
+screen, `magnum factory`; the PR board, `magnum tui`), one file per screen's pid
+under paths.Layout.Screens, and the requests `magnum goto` leaves a screen to
+show what waits on you.
+
+A screen writes its record when it starts and removes it when it ends: its kind,
+its pid, its process's start (which tells it from a later process that got its
+pid), when it started, the last time its terminal reported the focus, and its
+own pane as its environment names it (PaneFromEnv): herdr-core's HC_TERMINAL_ID
+on the core at HC_TERMINAL_SOCKET, Rex's REX_BLOCK of REX_SESSION on REX_SERVER,
+herdr's HERDR_PANE_ID on HERDR_SOCKET_PATH; whether `magnum goto` opened it;
+a narrowed PR board's scope. `magnum goto`, one at a time (Lock), reads the
+records of a kind, drops a record whose process is gone, tries the screens in
+turn, the most recently focused first (Order), shows the first whose pane it can
+and leaves it a request (SaveGoto), which the screen takes on its next second
+(TakeGoto: moved, read and removed). Every file is written atomically.
+
+It imports the standard library and fsx alone.
+
+CONSTANTS
+
+const (
+	KindFactory = "factory" // `magnum factory`, the factory screen
+	KindBoard   = "board"   // `magnum tui`, the PR board
+)
+    The kinds of screen (Record.Kind).
+
+const (
+	BackendHerdr     = "herdr"
+	BackendRex       = "rex"
+	BackendHerdrCore = "herdr-core"
+)
+    The backends a screen's pane may be in (Pane.Backend): the terminal
+    package's names.
+
+const (
+	EnvHCTerminal  = "HC_TERMINAL_ID"     // herdr-core: the terminal's address (t12)
+	EnvHCSocket    = "HC_TERMINAL_SOCKET" // herdr-core: its core's socket
+	EnvRexBlock    = "REX_BLOCK"          // Rex: the block's full id
+	EnvRexServer   = "REX_SERVER"         // Rex: the server, when it is not the default one
+	EnvRexSession  = "REX_SESSION"        // Rex: the session's full id
+	EnvHerdrPane   = "HERDR_PANE_ID"      // herdr: the pane's id
+	EnvHerdrSocket = "HERDR_SOCKET_PATH"  // herdr: its session's socket
+)
+    The environment a screen reads its pane from (PaneFromEnv), as each backend
+    sets it in the terminals it starts.
+
+const (
+	EnvOpenedBy  = "MAGNUM_SCREEN_OPENED_BY"
+	OpenedByGoto = "goto"
+)
+    EnvOpenedBy is set to OpenedByGoto in the environment of the tab `magnum
+    goto` opens a screen in, so the screen's record says goto opened it
+    (Record.ByGoto).
+
+
+FUNCTIONS
+
+func Lock(ctx context.Context, dir string) (func(), error)
+    Lock is the lock of finding or opening a screen in dir (made private when
+    missing): an flock of its file open.lock, which one goto at a time holds,
+    so two clicks open one screen. It waits while another holds it, and gives up
+    with ctx's error when ctx ends; the func it returns lets it go.
+
+func Remove(dir string, pid int) error
+    Remove removes the record of pid and its request from dir, also one it was
+    taking; none is no error.
+
+func Save(dir string, r Record) error
+    Save writes r in dir (made private when missing), atomically, over the
+    record of its pid.
+
+func SaveGoto(dir string, pid int, g Goto) error
+    SaveGoto leaves the screen of pid the request g in dir, atomically, over any
+    it has not taken yet.
+
+
+TYPES
+
+type Goto struct {
+	Key  string    `json:"key"`
+	Task int64     `json:"task,omitempty"`
+	Repo string    `json:"repo,omitempty"`
+	PR   int       `json:"pr,omitempty"`
+	At   time.Time `json:"at"`
+}
+    Goto is a request to a screen to show one wait: its key as `magnum needs`
+    prints it, and its task, repository and PR when it has them, so the screen
+    finds its row though the wait is gone; At is when it was asked.
+
+func TakeGoto(dir string, pid int) (Goto, bool, error)
+    TakeGoto is the request dir holds for the screen of pid; ok is false for
+    none. It first moves the request to a name of the screen's own (takingFile),
+    then reads and removes it there: a request goto leaves meanwhile is a new
+    file, kept for the next take, and of two left before a take the newer is the
+    one there. A request that does not read is removed too, and is an error.
+
+type Pane struct {
+	Backend string `json:"backend"`
+	ID      string `json:"id"`
+	Socket  string `json:"socket,omitempty"`
+	Session string `json:"session,omitempty"`
+}
+    Pane is the terminal a screen runs in, as its environment names it: the
+    backend, the pane's id there, the server's socket ("" when the environment
+    names none: Rex's default server) and, on Rex, the session's id.
+
+func PaneFromEnv(getenv func(string) string) (Pane, bool)
+    PaneFromEnv is the pane getenv names, herdr-core's first, then Rex's, then
+    herdr's; ok is false outside every one of them (a terminal app's own tab).
+
+type Record struct {
+	Kind    string    `json:"kind"`
+	PID     int       `json:"pid"`
+	Start   string    `json:"start"`
+	Started time.Time `json:"started"`
+	Focused time.Time `json:"focused,omitzero"`
+	Pane    *Pane     `json:"pane,omitempty"`
+	ByGoto  bool      `json:"by_goto,omitempty"`
+	Scope   *Scope    `json:"scope,omitempty"`
+}
+    Record is one running screen: its kind, its pid, its process's start as
+    the process table says it (Start: the pid's lifetime identity, compared as
+    text), when it started, when its terminal last reported the focus (zero when
+    it never did), its pane (nil outside a known backend), whether `magnum goto`
+    opened it (its environment's EnvOpenedBy), and, for a PR board run narrowed
+    to some PRs, its scope.
+
+func List(dir string) ([]Record, error)
+    List is every record in dir, oldest first; a file that does not read is
+    skipped, and no dir is none.
+
+func Order(recs []Record, kind string) []Record
+    Order is the screens of kind among recs in the order goto tries them:
+    the one whose terminal reported the focus last first, then the others the
+    same way, those that never reported it last; the newest first among equals.
+
+func Pick(recs []Record, kind string) (Record, bool)
+    Pick is the screen of kind among recs that goto tries first (Order);
+    ok is false for none.
+
+type Scope struct {
+	Repo         string `json:"repo,omitempty"`
+	NeedsMe      bool   `json:"needs_me,omitempty"`
+	AutoApproved bool   `json:"auto_approved,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+}
+    Scope is what a PR board run with flags that narrow it shows: the PRs of
+    one repository (--repo: owner/name, or a name of any owner), those that
+    need you (--needs-me), those magnum approved as you (--auto-approved),
+    at most Limit rows (--limit). A board that leaves out the PR of a wait,
+    or may (a capped one), is no board goto shows it on.
 
 ```
 
@@ -47464,6 +47639,14 @@ func Methods() []string
     one cannot run magnum's panes. A test reads the package's code and fails
     when it calls a method this leaves out.
 
+func SpaceOf(ctx context.Context, socket, address string) (string, error)
+    SpaceOf is the space the live terminal address is in on the core at socket,
+    whatever space that is: its herdr.space label, read by one terminal.get,
+    which types nothing and binds nothing. `magnum goto` finds a screen of yours
+    there by the address its environment gave it, and Focus of a backend on
+    that space then shows it. An address the core does not have (or that names a
+    terminal by its name), a finished terminal and one of no space are ErrGone.
+
 
 TYPES
 
@@ -48897,6 +49080,10 @@ const FactoryReasonKnown = "known"
     with a note the factory writes (factory.ReasonKnown, which a test in the cli
     pins this to). Decide sends it with no note.
 
+const GotoKeep = time.Minute
+    GotoKeep is how long a request of `magnum goto` holds: a screen takes none
+    older, and drops one it kept that long while you were busy.
+
 const LocalCheckPhrase = "local check (the judge alone on the factory's local round)"
     LocalCheckPhrase names a local check (RoundWhy.LocalCheck) in the words the
     engine's round start and dry run call it (local_check.go's localCheckWords),
@@ -48905,6 +49092,11 @@ const LocalCheckPhrase = "local check (the judge alone on the factory's local ro
 const StagingByAuto = "auto"
     StagingByAuto is staging.ByAuto, StagingDeploy.By of a deploy the review
     daemon started by itself (the screens say "by magnum").
+
+const WaitNeedsAttention = "needs attention"
+    WaitNeedsAttention is the short wait of a PR in needs_attention
+    (ReviewNeeds): `magnum goto` shows such a PR's live agent pane, where the
+    attention is acted on, before its row.
 
 const WaitsOnYou = "you"
     WaitsOnYou is the Who of a blocker that is the operator: the one word the
@@ -50135,6 +50327,17 @@ type FactoryOptions struct {
 	// leaving), so the next screen can open in it.
 	DefaultOwner string
 	OwnerChanged func(owner string)
+	// Goto, when set, is asked every second for a request `magnum goto`
+	// left this screen: the wait to show and when it was left
+	// (factory_goto.go). GotoFirst is
+	// the wait `magnum factory --goto` names, shown once home loads; nil
+	// for none.
+	Goto      func() (GotoRequest, bool)
+	GotoFirst *needyou.Item
+	// Focused, when set, hears every report of the screen's terminal that
+	// it gained or lost the focus, with the event's time: `magnum goto`
+	// shows the screen focused last.
+	Focused func(focused bool, at time.Time)
 	// Drafts, when set, keeps the question card's answers not sent yet
 	// across the screen's restarts: the screen opens with what it holds and
 	// saves each change of them.
@@ -50408,6 +50611,13 @@ type GitHubInfo struct {
 }
     GitHubInfo is the GraphQL rate budget; Limit 0 means unknown (no poll yet).
 
+type GotoRequest struct {
+	Item needyou.Item
+	At   time.Time
+}
+    GotoRequest is a request of `magnum goto` a screen takes: the wait to show,
+    and when goto left it (zero: when the screen took it).
+
 type IconMode string
     IconMode is the set of symbols the PR board and the status dashboard draw
     ([terminal] icons). A screen cannot tell which font the terminal uses,
@@ -50607,6 +50817,16 @@ type PRBoardOptions struct {
 	// the title says it, and n jumps to the oldest of it on the board. nil
 	// draws no waits line.
 	Needs func(ctx context.Context) needyou.List
+	// Goto, when set, is asked every second for a request `magnum goto`
+	// left this board: the wait whose PR to show (prboard_goto.go).
+	// GotoFirst is the wait `magnum tui --goto` names, shown once the rows
+	// load; nil for none.
+	Goto      func() (GotoRequest, bool)
+	GotoFirst *needyou.Item
+	// Focused, when set, hears every report of the board's terminal that it
+	// gained or lost the focus (the board then asks the terminal for them):
+	// `magnum goto` shows the board focused last.
+	Focused func(focused bool, at time.Time)
 }
     PRBoardOptions tune the PR board.
 

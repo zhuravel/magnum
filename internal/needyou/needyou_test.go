@@ -78,7 +78,9 @@ func TestMergeListsEachPROnceOldestFirst(t *testing.T) {
 }
 
 // An item's lane names the daemon's side of a PR's wait: the factory's fix
-// lane, the review daemon's registry; a task or a blocker names none.
+// lane, the review daemon's registry, or the lane its source names (From:
+// home's row of your own PR whose wait is the factory's QA); a task or a
+// blocker names none, nor does an item of several waits.
 func TestLaneNamesWhereAPRWaitComesFrom(t *testing.T) {
 	for _, c := range []struct {
 		it   Item
@@ -87,6 +89,8 @@ func TestLaneNamesWhereAPRWaitComesFrom(t *testing.T) {
 		{Item{Kind: KindPR, Daemon: DaemonFactory}, "fix"},
 		{Item{Key: "example/shop#7 QA on void", Kind: KindPR, Daemon: DaemonFactory}, "qa"},
 		{Item{Kind: KindPR, Daemon: DaemonReview}, "review"},
+		{Item{Kind: KindPR, Daemon: DaemonReview, From: "qa"}, "qa"},
+		{Item{Kind: KindPR, Daemon: DaemonFactory, From: "fix", Waits: []string{"a (qa)", "b (fix)"}}, ""},
 		{Item{Kind: KindTask, Daemon: DaemonFactory}, ""},
 		{Item{Kind: KindFactory, Daemon: DaemonFactory}, ""},
 	} {
@@ -157,5 +161,49 @@ func TestPartsSplitTheLineIntoNameAndWait(t *testing.T) {
 		if name, wait := c.it.Parts(); name != c.name || wait != c.wait {
 			t.Errorf("%+v: parts %q %q, want %q %q", c.it, name, wait, c.name, c.wait)
 		}
+	}
+}
+
+// The one item of a PR's waits keeps the key of each wait it joins, its
+// own first, so a key the factory gave one of them still names the item
+// (`magnum goto`), and a key no wait has any more names none. An item of
+// one wait keeps its key alone.
+func TestMergeKeepsTheKeyOfEachWaitItJoins(t *testing.T) {
+	got := Merge([]Item{
+		{Key: "example/shop#7 your call", Kind: KindPR, Line: "example/shop#7 your call", Wait: "your call", Repo: "example/shop", PR: 7,
+			Since: t0.Add(-2 * time.Hour)},
+		{Key: "example/shop#7 QA on void", Kind: KindPR, Line: "example/shop#7 QA on void", Wait: "QA", Repo: "example/shop", PR: 7,
+			Since: t0.Add(-time.Hour)},
+		{Key: "13", Kind: KindTask, Line: "PR-12345 questions", Wait: "questions", Task: 13},
+	}, nil)
+	if len(got) != 2 || !slices.Equal(got[0].Keys, []string{"example/shop#7 your call", "example/shop#7 QA on void"}) {
+		t.Fatalf("Merge = %+v, want the PR's item with the key of each of its waits", got)
+	}
+	if got[1].Keys != nil {
+		t.Errorf("an item of one wait has keys %v", got[1].Keys)
+	}
+}
+
+// The one item of a PR's waits names the lane of each wait beside the key
+// of that wait, in step (Waits[i] and Keys[i] are one wait's), a lane its
+// source named (From) too, and keeps no lane of its own, since each wait
+// names its own: its JSON gives no lane that one of its waits alone had.
+func TestAJoinedItemNamesEachWaitsLaneBesideItsKey(t *testing.T) {
+	got := Merge([]Item{
+		{Key: "example/shop#7", Kind: KindPR, Line: "example/shop#7 QA bugs on void", Wait: "QA bugs on void", Repo: "example/shop", PR: 7,
+			Since: t0.Add(-2 * time.Hour), From: "qa"},
+		{Key: "example/shop#7 your call", Kind: KindPR, Line: "example/shop#7 your call", Wait: "your call", Repo: "example/shop", PR: 7,
+			Since: t0.Add(-time.Hour)},
+	}, nil)
+	if len(got) != 1 {
+		t.Fatalf("Merge = %+v, want one item of the PR", got)
+	}
+	it := got[0]
+	if !slices.Equal(it.Waits, []string{"QA bugs on void (qa)", "your call (fix)"}) ||
+		!slices.Equal(it.Keys, []string{"example/shop#7", "example/shop#7 your call"}) {
+		t.Errorf("waits %q, keys %q: want each wait's lane beside its key, in step", it.Waits, it.Keys)
+	}
+	if it.From != "" || it.Lane() != "" {
+		t.Errorf("the joined item's own lane %q (from %q), want none", it.Lane(), it.From)
 	}
 }

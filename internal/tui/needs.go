@@ -54,6 +54,11 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item {
 	return out
 }
 
+// WaitNeedsAttention is the short wait of a PR in needs_attention
+// (ReviewNeeds): `magnum goto` shows such a PR's live agent pane, where the
+// attention is acted on, before its row.
+const WaitNeedsAttention = "needs attention"
+
 // reviewWait is what of row r waits on you (ReviewNeeds), as the board's
 // state cell and its open tag mark it: its short wait, its words and since
 // when (ReviewNeeds's doc); ok is false when nothing does. A fixer at work
@@ -67,7 +72,7 @@ func reviewWait(r PRBoardRow) (wait, words string, since time.Time, ok bool) {
 	pill := !fixingShown(r) && !flagShown(r) // the state cell shows the PR's own state or needs-you pill
 	switch {
 	case pill && normState(rowState(r)) == "needs_attention" && !taken:
-		return "needs attention", "magnum: " + cmp.Or(r.LastError, "needs attention"), r.AttentionSince, true
+		return WaitNeedsAttention, "magnum: " + cmp.Or(r.LastError, "needs attention"), r.AttentionSince, true
 	case pill && arguedShown(r) && !needsMeShown(r) && !taken:
 		return "stalemate", StalemateWhat(r.Stalemate), r.StalemateSince, true
 	case fresh && r.Open.Verdict == "needs_you":

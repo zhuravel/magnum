@@ -8848,6 +8848,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests: TestIdleParkQuitsHardAnAgentBlockedAfterItsOwnCommand and
     TestIdleParkLeavesAnAgentBlockedWithoutItsOwnCommand (engine), each failing without its guard.
 
+- **A click on a wait may show your own Herdr window** (2026-12-10). The operator asked on 2026-12-10: "I should
+  get a clickable alert in Herdr or on Mac that would open correct herdr pane". His factory screen and PR board run
+  in his own Herdr window, on his own core session (`default`), not in magnum's. So the click must reach that window.
+  `magnum goto` (Screens and commands) is the one exception to the rule of S12 and its review that magnum never
+  switches the space or the tab of his window. When he clicks an alert or a Needs you row, goto may select the
+  space and the tab of a screen of his in his own core session, focus its pane there (`herdr-app do` with
+  `HERDR_APP_HOME` set to his window's home: `$XDG_CONFIG_HOME/herdr-app` when that is set, else
+  `~/.config/herdr-app`), and raise the Herdr app. Nothing else changes. The daemons, `magnum open`,
+  `reveal_on_attention` and every other automatic path still never touch his window, and `CheckHerdrAppHome` still
+  refuses his home as `[herdr_core] app_home` for magnum's own panes. goto never creates a terminal in his core: a
+  new screen opens in magnum's panes. S12 itself is unchanged.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
@@ -9935,18 +9947,6 @@ skill versions); people add theirs to the sections before it, at the end of the 
   idle merge (`verdictWait`) had magnum's side as its `Short` (`nothing open at a1b2c3d`), while the same merge
   read by `mergeWait` had `approved, merge is yours`. Both now say what is yours, on a narrow factory screen too.
 
-  The review of the landing found three smaller gaps. First, home's attention and stalemate rows kept magnum's
-  words as their short wait: `magnum: fix` reads as if magnum fixes the PR. On the line, an attention in
-  magnum's words now reads as the board says it, with its cause (`needs attention: judge blocked`), and threads
-  that magnum stopped arguing in read `the thread is yours` (`tui.yoursOf`). The rows on the screen keep their
-  words, which follow `you:` there. Second, for your own PR that the board marks too, the board's general words
-  (`needs attention`) won over home's own (the fixer's first item), because the board's items came first in
-  the review side. Home's items now come first. Third, home's item of your own PR always named the lane
-  `review`, also when its wait is the factory's staging QA or what the factory's fix lane left you. The row now
-  carries that lane (`tui.FactoryRow.Lane`), and the item names it (`needyou.Item.From`, `lane` in JSON), which
-  `Lane` reads first. This matters while the factory daemon does not run, because its own item of the same PR
-  names the lane otherwise.
-
   Two smaller points. A muted PR in needs_attention keeps its attention pill on the board, and home keeps your
   own such PR in NEEDS YOU (`offOf` reads the attention before the mute), so the list keeps it too. The second
   review thought that home put it in LEFT ALONE, but the code and a test case show NEEDS YOU. With `[board]
@@ -9964,8 +9964,141 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen, TestTheBoardKnowsWhichWaitsAreYourOwnPRsOnTheFactoryScreen,
   TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestTheWaitsLineSaysWhenMagnumsRegistryWasNotRead,
   TestFactoryStatusNeedsYouSaysWhatItDidNotRead, TestAnIdleApprovedPRWaitsOnYouToMerge,
-  TestYourOwnPRWaitsInHomesWordsNotTheBoards, TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth,
   TestMergeListsEachPROnceOldestFirst and TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
+
+- **`magnum goto <key>` shows where you act on a wait** (2026-12-10). The operator's words: "I should get a
+  clickable alert in Herdr or on Mac that would open correct herdr pane". goto is what that click runs. It reads
+  the list as `magnum needs` reads it (`gatherNeedsRows`: home's rows too) and finds the wait in it by its key,
+  or by a task's number that names exactly one item. A PR's waits are one item under the key of one of them (the
+  entry above), so the PR's key and the key of any of its waits name that item: an alert of the staging QA of
+  one env must not say that its wait is gone because the item took the other env's key. The screens find a
+  request's item the same way (`tui.gotoIn`). `magnum needs --json` gives each item `goto`, the argv of this
+  binary's goto of its key, so an alert and a Needs you row run it without a shell.
+
+  Where it goes. An agent of the wait's PR blocked on a dialog, and the live agent pane of a PR that needs
+  attention, are focused as `magnum attention` focuses them (actDeps.focus). A parked session is never restored:
+  a restore claims a slot and holds the PR, which a click must never do. A wait of the factory daemon (questions,
+  a ready card, a fixer's call, your own PR's staging QA, a blocker), and your own PR's while `[board] own_prs =
+  "factory"`, goes to the factory screen, its card open. Any other PR's goes to the PR board, the PR selected,
+  and the board widens to every PR of every owner when its view hides it. That widening is for the board on
+  screen alone: a click changes no saved setting (the owner scope, the view, h), so the next board opens as you
+  left it. A screen never takes away what you type: while the filter, an answer, the new task's form, a y/N, a
+  rating that waits for its reason or the settings screen has the keyboard, the footer says what waits, and the
+  screen keeps the request and shows it on the first second after you are done. A request older than a minute
+  by then is dropped (`tui.GotoKeep`, counted from when goto left it): settings closed an hour later must not
+  jump to a stale wait.
+
+  How a running screen is found (the coordinator's decision). focus.json was not used: the factory daemon
+  writes it only on a focus or a blur, so it named a pid that had ended. Each screen (`magnum factory`, and the
+  board while it runs, since the dashboard behind tab takes no request) now writes a record of itself in
+  `<state>/screens/screen-<pid>.json` (`internal/screens`, stdlib and fsx only): its pid, its process's start
+  (`ps lstart`, which tells it from a later process with its pid), when it started, when its terminal last gained
+  the focus (Bubble Tea's focus reports, `FactoryOptions.Focused` and `PRBoardOptions.Focused`), and its pane as
+  its environment names it: `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` on herdr-core, `REX_BLOCK`, `REX_SESSION`
+  and `REX_SERVER` on Rex, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` on herdr. A PR board run with `--repo`,
+  `--needs-me`, `--auto-approved` or `--limit` also keeps that scope. goto removes a record whose process ended
+  or whose pid another process took. It tries the screens of the kind in turn, the most recently focused first,
+  then the newest (`screens.Order`), and skips a board whose scope leaves out the wait's PR: such a board said it
+  showed the PR while its footer said the PR was not on it. A board with `--limit` is skipped too, as its cap may
+  cut the PR's row. It shows the first screen whose pane it can, then writes `goto-<pid>.json`. On herdr-core it
+  finds the space by one `terminal.get` of the address (`hcterm.SpaceOf`), then runs hcterm's Focus in the
+  window of that core session. On Rex it runs `session.focus_block` in the
+  session its environment names, on Rex for Mac's own server (`rexterm.MacSocket` under home) when `REX_SERVER`
+  is not set, as Rex sets it off the default server alone (macOS only). The screen asks for its request every
+  second (`Options.Goto`). It first moves the file to a name of its own (`taking-<pid>.json`), then reads and
+  removes it there, so a request goto leaves meanwhile is kept for the next take, and of two left before a take
+  the newer is the one there. A request older than a minute is dropped. Every file is written atomically, and a
+  screen that ended writes no record again on a late focus report.
+
+  When none runs, or the one that runs cannot be shown, goto opens a new screen in a tab of its own
+  (`magnum-factory`, `magnum-tui`) in magnum's panes (the binding where `magnum open` shows panes), running
+  `magnum factory --goto <key>` or `magnum tui --goto <key>` (new flags: the screen opens on that wait once its
+  rows load), and shows it as open does. herdr focuses agents only, so on herdr a running screen is never shown:
+  goto opens the new one and its line says why.
+
+  A screen goto cannot show must not make every click open another, each of which reads the factory every second
+  (the first review's P2). The new tab's environment holds `MAGNUM_SCREEN_OPENED_BY=goto`, which the screen's
+  record keeps (`by_goto`). When no screen of the kind can be shown, the first one that goto opened in magnum's
+  panes (its backend and socket) takes the request instead: on herdr with magnum's session revealed, elsewhere
+  where it is, and the line says why it was not shown (magnum's Herdr window closed, say). One goto at a time
+  finds or opens a screen (an flock of `<state>/screens/open.lock`, waited for at most 10 s), and a goto that
+  opened one keeps it until that screen records itself (at most 5 s), so two clicks at once open one screen.
+  Only a wait for the lock that runs out says that another goto still opens a screen. A lock goto cannot take
+  at all (its folder or its file fails) is logged, and goto goes on without it. A command line no pane takes
+  (`terminal.CheckLine`) opens no tab, and a tab whose command does not start is closed: a click leaves no bare
+  shell.
+
+  It is safe from a click: no TTY, no y/N, at most 15 s in all (a few hundred ms in the usual case: 13 s of work,
+  then at most 2 s to close a tab whose command did not start), and for a key it always exits 0 after one line on
+  stderr, which `logs/goto.log` keeps too (redacted, rotated at 1 MB).
+  With no key it prints its usage and exits 2, as every command that needs an argument does: no click runs it so.
+  It starts, restores and stops no agent, and writes to no registry: its only writes are the request, the lock
+  file, the removal of stale records and the new tab.
+
+  Not done. Rex's focus of a screen is not probed: the variable names come from the rex binary's strings, and a
+  value of another shape is refused and falls back to a new screen. With two Herdr windows open, macOS picks the
+  one `open -a Herdr` raises (as S12 said). The dashboard does not take a request.
+
+  Tests: TestAScreensPaneIsTheOneItsEnvironmentNames, TestAScreensRecordIsOneFileOfItsPid,
+  TestGotoPicksTheLastFocusedScreenElseTheNewest, TestARequestIsTakenOnceByItsScreen,
+  TestGotoTriesEveryScreenOfItsKindInOrder, TestARequestLeftWhileOneIsTakenIsKept,
+  TestOneGotoAtATimeFindsOrOpensAScreen (screens); TestSpaceOfIsTheSpaceOfATerminalOfTheCore (hcterm);
+  TestTheFactoryScreenOpensTheCardOfAGotoRequest, TestTheFactoryScreenOpenedWithGotoShowsTheWaitOnceHomeLoads,
+  TestAGotoOfAWaitThatIsGoneSaysSo, TestAGotoNeverTakesAwayWhatYouType, TestAGotoWaitsForARatingsReason,
+  TestAGotoWaitsForTheSettingsScreen, TestTheFactoryScreenTellsItsFocus, TestTheBoardSelectsThePRofAGotoRequest,
+  TestTheBoardOpenedWithGotoSelectsThePROnceItsRowsLoad, TestTheBoardKeepsTheFilterYouType,
+  TestTheBoardWaitsForTheSettingsScreen, TestTheBoardTellsItsFocus, TestAGotoOfAnotherWaitOfAPRShowsItsItem,
+  TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits (tui); TestGotoShowsThePRsOneItemByTheKeyOfAnyOfItsWaits,
+  TestThreeClicksWithAScreenGotoCannotShowOpenOneScreen, TestTwoClicksAtOnceOpenOneScreen,
+  TestGotoSkipsABoardWhoseScopeLeavesOutThePR, TestGotoLeavesNoBareShellTab, TestGotoFindsAScreenOnRexsDefaultServer,
+  TestAScreenThatEndedNeverComesBackOnAFocus, TestGotoShowsAFactoryWaitOnTheFactoryScreenThatRuns,
+  TestGotoOpensAScreenInMagnumsPanesWhenNoneRuns, TestGotoOnHerdrOpensANewScreenAndSaysWhy,
+  TestGotoSelectsThePROnTheBoardAndNeverRestoresAParkedOne, TestGotoFocusesTheAgentBlockedOnADialog,
+  TestGotoOfAWaitThatIsGoneSaysSoAndOpensItsScreen, TestGotoOfAKeyThatNamesNothingSaysSo,
+  TestTheFactoryScreenTakesTheRequestsOfGoto, TestTheBoardTakesTheRequestsOfGoto, TestGotoItemReadsTheKeysShape,
+  TestGotoKnowsTheHerdrWindowOfACoreSession and the goto rows of TestNeedsListsWhatWaitsOnYouFromBothDaemons (cli).
+
+- **goto says that a gone wait is gone while its PR still waits, and what it did not read** (2026-12-11). The
+  review of goto's merge found two gaps.
+  - The whole key of a wait found its PR's item by its PR part alone. `example/shop#7 QA on void` found the
+    item of the PR's approval, so a click on the toast of a QA you had accepted showed the approval and never
+    said that the QA was gone. The README says: "If the wait is gone, goto says so". Now the one item of a PR's
+    waits keeps the key of each wait it joins (`needyou.Item.Keys`, `keys` in `magnum needs --json`). A key with
+    a space matches only an item's key or one of its keys. Only a bare key (`owner/repo#N`, a task's number)
+    still finds its PR's or its task's item. goto (`gotoFind`) and both screens (`tui.gotoIn`) follow this rule,
+    and the board's note names a gone wait by its own key, not by its PR's.
+  - `gotoGone` ignored `needyou.List.HomeUnread`, so a wait that goto did not find while home was not read in
+    full read "no longer waits on you". The line now says that the wait may still wait on you because the
+    factory's home was not read in full, as every surface says what it did not read (the entry of the waits
+    line above).
+  - Tests, failing first: TestMergeKeepsTheKeyOfEachWaitItJoins (needyou); TestAGotoOfAnotherWaitOfAPRShowsItsItem
+    and TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits (tui); TestGotoOfAGoneWaitOfAPRThatStillWaitsSaysItIsGone
+    and TestGotoSaysAWaitMayStillWaitWhenHomeWasNotRead (cli). TestGotoShowsAWaitOnlyHomeLists (cli) covers a
+    wait that only home lists.
+
+- **Home's waits of your own PRs say what is yours, lead the board's words and name the factory's lane**
+  (2026-12-11). The review of the waits line's landing found three gaps, and goto, which landed beside it,
+  needed two changes to keep its behavior.
+  - Home's attention and stalemate rows gave the line magnum's words: `magnum: fix` reads as if magnum fixes
+    the PR. On the line, an attention in magnum's words now reads as the board says it, with its cause
+    (`needs attention: judge blocked`), and threads that magnum stopped arguing in read `the thread is yours`
+    (`tui.yoursOf`). The rows on the screen keep their words, which follow `you:` there.
+  - For your own PR that the board marks too, the board's general words (`needs attention`) won over home's
+    own (the fixer's first item), because the board's items came first in the review side. Home's items now
+    come first (`needsOf`, which every list and goto read).
+  - Home's item of your own PR always named the lane `review`, also when its wait is the factory's staging QA
+    or what the factory's fix lane left you. The row now carries that lane (`tui.FactoryRow.Lane`), and the
+    item names it (`needyou.Item.From`, `lane` in JSON), which `Lane` reads first. This matters while the
+    factory daemon does not run, because its own item of the same PR names the lane otherwise. The one item
+    of several waits keeps no lane of its own: each of its waits names its lane beside its key (`Keys`).
+  - goto knew an attention by the board's words alone (`needs attention`), which home's words now replace for
+    your own PRs, so it would stop focusing such a PR's judge pane. It now reads the attention from the review
+    daemon's rows (`gotoAttention`). goto and the board's hint send home's wait of your PR that is the
+    factory's (`From`) to the factory screen, as they send the factory daemon's own item of it.
+  - Tests, failing first: TestEveryHomeRowInNeedsYouHasAnItem and TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth
+    (factory); TestYourOwnPRWaitsInHomesWordsNotTheBoards, TestGotoFocusesTheJudgeOfYourOwnPRThatNeedsAttentionInHomesWords
+    and TestGotoSendsHomesFactoryWaitOfYourPRToTheFactoryScreen (cli); TestAJoinedItemNamesEachWaitsLaneBesideItsKey
+    and TestLaneNamesWhereAPRWaitComesFrom (needyou); TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen (tui).
 
 ## Operations
 

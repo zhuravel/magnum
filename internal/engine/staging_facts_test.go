@@ -191,11 +191,18 @@ func TestTheStagingRecordKeepsWhatAnOutdatedEnvHolds(t *testing.T) {
 
 // lastHarness is deployHarness on envA, envB and envC whose PR #2 deployed
 // its head to envA by E (`you`), done at the clock's now, which it
-// returns, and whose statuses say envA holds that head live.
+// returns, and whose statuses say envA holds that head live. The first
+// tick's Refresh has returned, so the caller's next tick writes the PR's
+// staging record.
 func lastHarness(t *testing.T) (*harness, *fakeStaging, time.Time) {
 	t.Helper()
 	f := &fakeStaging{}
 	h := deployHarness(t, f, withFactsEnvs)
+	// The first tick starts the Refresh off the tick, and a tick tells the
+	// statuses only once a Refresh returned in this daemon (tellStagings):
+	// a next tick that runs before it ends, as on a loaded machine, leaves
+	// the record unwritten.
+	h.e.stagingWG.Wait()
 	at := h.clock.Now()
 	end := factsEffect(9, staging.StepConfirm, staging.EffectDone)
 	end.Updated = at
