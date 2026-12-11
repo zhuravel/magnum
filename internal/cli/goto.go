@@ -207,28 +207,36 @@ func gotoMain(ctx context.Context, c *Context, d *actDeps, key string) string {
 
 // gotoGone says of a wait l does not hold, which the screen of kind shows,
 // that it no longer waits, or that it may when the part of l it would be in
-// was not read.
+// was not read, or the factory's home was not read in full (its tasks or
+// your own PRs, which either screen's waits can be).
 func gotoGone(l needyou.List, kind string) string {
 	switch {
 	case kind == screens.KindFactory && !l.Factory:
 		return " may still wait on you (the factory daemon does not run, so its list was not read)"
 	case kind == screens.KindBoard && !l.Review:
 		return " may still wait on you (magnum's registry was not read)"
+	case l.HomeUnread:
+		return " may still wait on you (the factory's home was not read in full: its tasks or your own PRs)"
 	}
 	return " no longer waits on you"
 }
 
 // gotoFind is the wait of l that key names: the one of that key, else the
-// one wait of the task or of the PR key names. A PR's waits are one item
-// of l (needyou.Merge), under the key of one of them, so the key of
-// another of its waits ("example/shop#7 QA on bart") names that item too.
-// found is false for none, and many are the keys of the waits it names
-// when it names several (a task's PRs).
+// one wait of the task or of the PR that a bare key (a task's number,
+// owner/repo#N) names. A PR's waits are one item of l under the key of one
+// of them (needyou.Merge), which keeps the key of each (Keys), so the key
+// of another of its waits ("example/shop#7 QA on bart") names that item
+// too, and the whole key of a wait that is gone names none, even while its
+// PR still waits on something else. found is false for none, and many are
+// the keys of the waits it names when it names several (a task's PRs).
 func gotoFind(l needyou.List, key string) (it needyou.Item, found bool, many []string) {
 	for _, x := range l.Items {
-		if strings.EqualFold(x.Key, key) {
+		if gotoKeyOf(x, key) {
 			return x, true, nil
 		}
+	}
+	if strings.Contains(key, " ") { // a whole key is a wait's own
+		return needyou.Item{}, false, nil
 	}
 	want := gotoItem(key)
 	var hits []needyou.Item
@@ -244,6 +252,12 @@ func gotoFind(l needyou.List, key string) (it needyou.Item, found bool, many []s
 		many = append(many, x.Key)
 	}
 	return needyou.Item{}, false, many
+}
+
+// gotoKeyOf reports whether key is item x's key or the key of a wait it
+// joins (needyou.Item.Keys), the case aside.
+func gotoKeyOf(x needyou.Item, key string) bool {
+	return strings.EqualFold(x.Key, key) || slices.ContainsFunc(x.Keys, func(k string) bool { return strings.EqualFold(k, key) })
 }
 
 // gotoKind is the screen where you act on it: the factory screen for a

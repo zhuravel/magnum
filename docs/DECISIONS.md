@@ -10058,6 +10058,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheFactoryScreenTakesTheRequestsOfGoto, TestTheBoardTakesTheRequestsOfGoto, TestGotoItemReadsTheKeysShape,
   TestGotoKnowsTheHerdrWindowOfACoreSession and the goto rows of TestNeedsListsWhatWaitsOnYouFromBothDaemons (cli).
 
+- **goto says that a gone wait is gone while its PR still waits, and what it did not read** (2026-12-11). The
+  review of goto's merge found two gaps.
+  - The whole key of a wait found its PR's item by its PR part alone. `example/shop#7 QA on void` found the
+    item of the PR's approval, so a click on the toast of a QA you had accepted showed the approval and never
+    said that the QA was gone. The README says: "If the wait is gone, goto says so". Now the one item of a PR's
+    waits keeps the key of each wait it joins (`needyou.Item.Keys`, `keys` in `magnum needs --json`). A key with
+    a space matches only an item's key or one of its keys. Only a bare key (`owner/repo#N`, a task's number)
+    still finds its PR's or its task's item. goto (`gotoFind`) and both screens (`tui.gotoIn`) follow this rule,
+    and the board's note names a gone wait by its own key, not by its PR's.
+  - `gotoGone` ignored `needyou.List.HomeUnread`, so a wait that goto did not find while home was not read in
+    full read "no longer waits on you". The line now says that the wait may still wait on you because the
+    factory's home was not read in full, as every surface says what it did not read (the entry of the waits
+    line above).
+  - Tests, failing first: TestMergeKeepsTheKeyOfEachWaitItJoins (needyou); TestAGotoOfAnotherWaitOfAPRShowsItsItem
+    and TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits (tui); TestGotoOfAGoneWaitOfAPRThatStillWaitsSaysItIsGone
+    and TestGotoSaysAWaitMayStillWaitWhenHomeWasNotRead (cli). TestGotoShowsAWaitOnlyHomeLists (cli) covers a
+    wait that only home lists.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

@@ -159,3 +159,23 @@ func TestPartsSplitTheLineIntoNameAndWait(t *testing.T) {
 		}
 	}
 }
+
+// The one item of a PR's waits keeps the key of each wait it joins, its
+// own first, so a key the factory gave one of them still names the item
+// (`magnum goto`), and a key no wait has any more names none. An item of
+// one wait keeps its key alone.
+func TestMergeKeepsTheKeyOfEachWaitItJoins(t *testing.T) {
+	got := Merge([]Item{
+		{Key: "example/shop#7 your call", Kind: KindPR, Line: "example/shop#7 your call", Wait: "your call", Repo: "example/shop", PR: 7,
+			Since: t0.Add(-2 * time.Hour)},
+		{Key: "example/shop#7 QA on void", Kind: KindPR, Line: "example/shop#7 QA on void", Wait: "QA", Repo: "example/shop", PR: 7,
+			Since: t0.Add(-time.Hour)},
+		{Key: "13", Kind: KindTask, Line: "PR-12345 questions", Wait: "questions", Task: 13},
+	}, nil)
+	if len(got) != 2 || !slices.Equal(got[0].Keys, []string{"example/shop#7 your call", "example/shop#7 QA on void"}) {
+		t.Fatalf("Merge = %+v, want the PR's item with the key of each of its waits", got)
+	}
+	if got[1].Keys != nil {
+		t.Errorf("an item of one wait has keys %v", got[1].Keys)
+	}
+}

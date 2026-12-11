@@ -106,6 +106,8 @@ func newGotoEnv(t *testing.T, factoryItems ...factory.NeedItem) *gotoEnv {
 	// A screen goto types records itself at once here, or never.
 	gotoOpenWait = 0
 	controlSys.FactoryAlive = func(paths.Layout) int { return needsPID } // newActHarness restores controlSys
+	// Home reads in full: no own PR of yours waits.
+	withStatusMagnum(t, ownOnlyMagnum{})
 	now := time.Now().UTC().Truncate(time.Second)
 	if factoryItems == nil {
 		factoryItems = []factory.NeedItem{
@@ -524,6 +526,59 @@ func TestGotoShowsThePRsOneItemByTheKeyOfAnyOfItsWaits(t *testing.T) {
 			strings.Contains(got, "no longer waits") || strings.Contains(got, "names 2 waits") {
 			t.Errorf("%s: goto said %q, want the PR's one item shown", key, got)
 		}
+	}
+}
+
+// The key of a wait that is gone says so even while its PR still waits on
+// you for something else: the PR's item names its waits' keys, and a
+// whole key matches only those. The PR's key alone still names the item.
+// Before, a click on the toast of a staging QA you had accepted showed the
+// PR's approval and never said that the QA no longer waited.
+func TestGotoOfAGoneWaitOfAPRThatStillWaitsSaysItIsGone(t *testing.T) {
+	now := time.Now().UTC()
+	e := newGotoEnv(t, factory.NeedItem{Key: "talkable/talkable#11960 your call", Kind: factory.NeedPR, Line: "talkable/talkable#11960 your call",
+		Wait: "your call", Repo: "talkable/talkable", PR: 11960, Since: now.Add(-time.Hour)})
+	if code := e.cmd("goto", "talkable/talkable#11960 QA on void"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#11960 QA on void no longer waits on you; ") {
+		t.Errorf("goto said %q, want that the QA no longer waits", got)
+	}
+	e.errb.Reset()
+	if code := e.cmd("goto", "talkable/talkable#11960"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#11960 your call: ") {
+		t.Errorf("goto of the PR's key said %q, want its item", got)
+	}
+}
+
+// When the factory's home was not read in full, a wait goto does not find
+// may still be there, and its line says so, as every surface says what it
+// did not read. Before, it said that the wait no longer waited.
+func TestGotoSaysAWaitMayStillWaitWhenHomeWasNotRead(t *testing.T) {
+	e := newGotoEnv(t)
+	withStatusMagnum(t, ownFailsMagnum{})
+	if code := e.cmd("goto", "talkable/talkable#11960 QA on void"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	want := "magnum goto: talkable/talkable#11960 QA on void may still wait on you (the factory's home was not read in full: its tasks or your own PRs); "
+	if got := e.line(); !strings.HasPrefix(got, want) {
+		t.Errorf("goto said %q, want %q…", got, want)
+	}
+}
+
+// A wait only the factory's home lists (your own PR whose merge is yours,
+// which magnum's registry tells and no daemon's list names) is one goto
+// finds and shows.
+func TestGotoShowsAWaitOnlyHomeLists(t *testing.T) {
+	e := newGotoEnv(t)
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{mergeIsYours(time.Now())}})
+	if code := e.cmd("goto", "example/widget#12"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: example/widget#12 approved, merge is yours: ") {
+		t.Errorf("goto said %q, want your PR's wait shown", got)
 	}
 }
 

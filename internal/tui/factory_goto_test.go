@@ -122,17 +122,26 @@ func TestAGotoOfAWaitThatIsGoneSaysSo(t *testing.T) {
 	}
 }
 
-// A PR's waits are one item of the list, under the key of one of them
-// (needyou.Merge): a request of the key of another of its waits shows that
-// item, and says nothing of it no longer waiting.
+// A PR's waits are one item of the list, under the key of one of them,
+// which keeps the key of each (needyou.Merge): a request of the key of
+// another of its waits shows that item, and says nothing of it no longer
+// waiting; the key of a wait that is gone says that it no longer waits,
+// though its PR still waits on something else.
 func TestAGotoOfAnotherWaitOfAPRShowsItsItem(t *testing.T) {
 	q := &gotoQueue{}
-	h := factoryGoto(t, q, nil)
+	d := fixtureFactoryData()
+	l := factoryWaits(factoryNow)
+	l.Items[2].Keys = []string{"example/shop#7", "example/shop#7 QA on void"}
+	d.Needs = &l
+	h := testFactoryWith(t, 140, 40, FactoryOptions{Goto: q.take}, d)
 	q.push(needyou.Item{Key: "example/shop#7 QA on void", Repo: "example/shop", PR: 7})
 	h.feed(factoryGotoMsg{})
 	if v := h.view(); strings.Contains(v, "no longer waits") {
 		t.Fatalf("a wait of the PR's item said to be gone:\n%s", v)
 	}
+	q.push(needyou.Item{Key: "example/shop#7 QA on bart", Repo: "example/shop", PR: 7})
+	h.feed(factoryGotoMsg{})
+	mustContain(t, h.view(), "example/shop#7 QA on bart no longer waits on you")
 }
 
 // What you type is never taken away: with the new task's form open the
