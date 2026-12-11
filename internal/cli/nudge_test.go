@@ -625,24 +625,34 @@ func TestAnUnreadListIsLoggedAndStatusSaysSinceWhen(t *testing.T) {
 	}
 }
 
-// What a nudge says of a wait is the waits line's words of it: home's
-// attention of your own PR in magnum's words ("magnum: fix", which reads as
-// if magnum fixes it) is said as what is yours, as the line says it.
+// What a nudge says of a wait is the waits line's words of it, what is
+// yours: home's wait of your own PR in magnum's words ("magnum: fix", which
+// reads as if magnum fixes it), of any class (a fixer's decision call gives
+// the row its own), is said as needs attention with its cause, and a
+// verdict of one thread magnum stopped arguing in as "the thread is yours".
 func TestANudgeSaysWhatIsYoursInTheWaitsLinesWords(t *testing.T) {
 	h := newNudgeHarness(t)
 	n := h.loop(t)
 	n.pass(t.Context())
-	rows := []tui.FactoryRow{{ID: -4806, Group: tui.GroupNeedsYou, Class: string(waits.ClassAttention), Repo: "example/talkable",
-		GitHub: "#12363", Title: "Upgrade Alpine", Began: h.now.Add(-time.Hour),
-		WaitsOn: []tui.WaitsOn{{Who: "you", What: "magnum: fix", OnYou: true}}}}
-	h.items = needyou.Merge(nil, tui.HomeNeeds(rows))
-	if len(h.items) != 1 || strings.HasPrefix(h.items[0].Wait, "magnum") {
-		t.Fatalf("home's items %+v, want one in the waits line's words", h.items)
-	}
-	h.now = h.now.Add(30 * time.Second)
-	n.pass(t.Context())
-	if said := h.said(); len(said) != 1 || !strings.Contains(said[0], ": "+h.items[0].Wait+".") || strings.Contains(said[0], "magnum") {
-		t.Errorf("said %q, want the waits line's words %q", said, h.items[0].Wait)
+	for i, tc := range []struct {
+		class waits.Class
+		short string
+		want  string
+	}{
+		{waits.ClassAttention, "magnum: fix", tui.WaitNeedsAttention + ": fix"},
+		{waits.ClassFixerCalls, "magnum: judge blocked", tui.WaitNeedsAttention + ": judge blocked"},
+		{waits.ClassVerdictYou, "magnum stopped arguing in 1 thread", "the thread is yours"},
+	} {
+		row := tui.FactoryRow{ID: int64(-4806 - i), Group: tui.GroupNeedsYou, Class: string(tc.class), Repo: "example/talkable",
+			GitHub: fmt.Sprintf("#%d", 12363+i), Title: "Upgrade Alpine", Began: h.now.Add(-time.Hour),
+			WaitsOn: []tui.WaitsOn{{Who: "you", What: tc.short, Short: tc.short, OnYou: true}}}
+		h.items = append(h.items, tui.HomeNeeds([]tui.FactoryRow{row})...)
+		h.now = h.now.Add(30 * time.Second)
+		n.pass(t.Context())
+		said := h.said()
+		if len(said) != i+1 || !strings.HasSuffix(said[i], ": "+tc.want+".") || strings.Contains(said[i], "magnum") {
+			t.Errorf("%s: said %q, want the waits line's words %q", tc.short, said, tc.want)
+		}
 	}
 }
 
