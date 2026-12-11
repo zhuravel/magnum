@@ -9,17 +9,18 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 )
 
-// [nudge] is off by default, speaks through say with no notifier, keeps
-// quiet from 22:00 to 08:00 and reminds 15, 30 and 60 minutes in, then
-// hourly; a user's keys override it, ~ expanding in its paths.
+// [nudge] is off by default, speaks through say with no notifier and no
+// on_call_command, keeps quiet from 22:00 to 08:00 and reminds 15, 30 and
+// 60 minutes in, then hourly; a user's keys override it, ~ expanding in its
+// paths and in the first word of its commands.
 func TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt(t *testing.T) {
 	cfg, err := loadCommittedWithLocal(t, testLocalConfig+"\n[nudge]\nenabled = true\nnotifier = \"~/bin/terminal-notifier\"\n"+
-		"voice_command = [\"~/bin/my-voice\", \"--fast\"]\nquiet_days = [\"sat\", \"sun\"]\nnames = { \"example/helm-charts\" = \"helm\" }\n")
+		"voice_command = [\"~/bin/my-voice\", \"--fast\"]\non_call_command = [\"~/bin/on-call\", \"~/x\"]\nquiet_days = [\"sat\", \"sun\"]\nnames = { \"example/helm-charts\" = \"helm\" }\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := Defaults().Nudge
-	if d.Enabled || !d.Voice || !slices.Equal(d.VoiceCommand, []string{"say"}) || d.Notifier != "" || d.QuietHours != "22:00-08:00" ||
+	if d.Enabled || !d.Voice || !slices.Equal(d.VoiceCommand, []string{"say"}) || d.Notifier != "" || len(d.OnCallCommand) != 0 || d.QuietHours != "22:00-08:00" ||
 		d.RemindEvery.Duration != time.Hour || len(d.RemindAfter) != 3 {
 		t.Errorf("the defaults: %+v", d)
 	}
@@ -28,6 +29,9 @@ func TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt(t *testing.T) {
 		n.VoiceCommand[0] != paths.Expand("~/bin/my-voice") || n.VoiceCommand[1] != "--fast" || n.QuietHours != "22:00-08:00" {
 		t.Errorf("the user's [nudge]: %+v", n)
 	}
+	if !slices.Equal(n.OnCallCommand, []string{paths.Expand("~/bin/on-call"), "~/x"}) {
+		t.Errorf("on_call_command = %q, want ~ expanded in its first word alone", n.OnCallCommand)
+	}
 	s := n.Settings()
 	if !s.Quiet.Days[time.Saturday] || s.Names["example/helm-charts"] != "helm" || s.RemindAfter[2] != time.Hour {
 		t.Errorf("the planner's settings: %+v", s)
@@ -35,8 +39,9 @@ func TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt(t *testing.T) {
 }
 
 // Validate refuses quiet hours or days it cannot read, reminders that do
-// not rise, a voice with no command, an enabled nudge with nothing to tell
-// you with, and sounds of no kind or with no player.
+// not rise, a voice with no command, an on_call_command that names no
+// program, an enabled nudge with nothing to tell you with, and sounds of no
+// kind or with no player.
 func TestNudgeValidateRefusesWhatItCannotRun(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -49,6 +54,7 @@ func TestNudgeValidateRefusesWhatItCannotRun(t *testing.T) {
 		{"zero reminder", func(n *Nudge) { n.RemindAfter = []Duration{{0}} }, "must be positive"},
 		{"remind_every", func(n *Nudge) { n.RemindEvery = Duration{time.Second} }, "remind_every"},
 		{"no voice command", func(n *Nudge) { n.VoiceCommand = nil }, "voice_command"},
+		{"on_call_command with no program", func(n *Nudge) { n.OnCallCommand = []string{" ", "--mic"} }, "on_call_command"},
 		{"nothing to tell", func(n *Nudge) { n.Enabled, n.Voice = true, false }, "nothing would tell you"},
 		{"sound kind", func(n *Nudge) { n.Sounds = map[string]string{"bell": "/x.aiff"} }, "no kind"},
 		{"no player", func(n *Nudge) { n.Sounds, n.Player = map[string]string{"pr": "/x.aiff"}, nil }, "player"},

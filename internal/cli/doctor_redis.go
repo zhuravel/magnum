@@ -215,14 +215,7 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 	if isExec == nil {
 		isExec = isExecutableFile
 	}
-	lookIn := func(path string) string {
-		for dir := range strings.SplitSeq(path, ":") {
-			if p := filepath.Join(dir, file); filepath.IsAbs(dir) && isExec(p) {
-				return p
-			}
-		}
-		return ""
-	}
+	lookIn := func(path string) string { return lookInPATH(path, file, isExec) }
 	if path, ok := doctorRecordedDaemonPATH(ctx, d); ok {
 		return daemonLook{at: lookIn(path), known: true, recorded: true, path: path}
 	}
@@ -251,6 +244,17 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 func doctorRecordedDaemonPATH(ctx context.Context, d doctorDeps) (string, bool) {
 	rec, ok := doctorFactoryRecord(ctx, d) // doctor_shell_path.go
 	return rec.Path, ok
+}
+
+// lookInPATH is where path, a PATH, finds file: the first absolute
+// directory of it holding file as isExec reads it; "" for none.
+func lookInPATH(path, file string, isExec func(string) bool) string {
+	for dir := range strings.SplitSeq(path, ":") {
+		if p := filepath.Join(dir, file); filepath.IsAbs(dir) && isExec(p) {
+			return p
+		}
+	}
+	return ""
 }
 
 // isExecutableFile reports whether p is a regular file someone may run.

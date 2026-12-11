@@ -25,6 +25,15 @@ type Nudge struct {
 	// VoiceCommand is the argv that speaks: magnum writes the line to its
 	// stdin and waits for it to exit (at most a minute). No shell.
 	VoiceCommand []string `toml:"voice_command"`
+	// OnCallCommand is the argv that tells whether a call is on (~ expands
+	// in its first word; no shell; empty for none): it exits 0 while one is,
+	// 1 when none is; any other exit, a failed start or a run past about
+	// 5 s (a SIGTERM then, a SIGKILL 5 s later: 10 s at most) counts as
+	// none. While a call is on nothing plays aloud (no voice, no sound, no
+	// notification chime), and the notifications still go out. `magnum
+	// nudge run` runs it only on a pass that would say a line, and only
+	// while Voice is on.
+	OnCallCommand []string `toml:"on_call_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
 	Notifier string `toml:"notifier"`
@@ -74,14 +83,14 @@ func (n Nudge) Settings() nudge.Settings {
 var nudgeSoundKinds = []string{needyou.KindPR, needyou.KindTask, needyou.KindFactory}
 
 // expandNudge expands ~ in the notifier's and the sounds' paths, and in the
-// first word of the voice's and the player's argv.
+// first word of the voice's, the call check's and the player's argv.
 func (c *Config) expandNudge() {
 	n := &c.Nudge
 	n.Notifier = paths.Expand(n.Notifier)
 	for k, v := range n.Sounds {
 		n.Sounds[k] = paths.Expand(v)
 	}
-	for _, argv := range [][]string{n.VoiceCommand, n.Player} {
+	for _, argv := range [][]string{n.VoiceCommand, n.OnCallCommand, n.Player} {
 		if len(argv) > 0 {
 			argv[0] = paths.Expand(argv[0])
 		}
@@ -90,8 +99,8 @@ func (c *Config) expandNudge() {
 
 // validateNudge checks [nudge]: the quiet hours and days, rising positive
 // reminders and a positive remind_every, a voice command while the voice is
-// on, something to tell you with while it is enabled, and sounds of known
-// kinds with a player.
+// on, a program in a call check that is set, something to tell you with
+// while it is enabled, and sounds of known kinds with a player.
 func (c *Config) validateNudge() []error {
 	n := c.Nudge
 	var errs []error
@@ -112,6 +121,9 @@ func (c *Config) validateNudge() []error {
 	}
 	if n.Voice && (len(n.VoiceCommand) == 0 || strings.TrimSpace(n.VoiceCommand[0]) == "") {
 		bad(`voice_command must name a program while voice is on, such as ["say"]`)
+	}
+	if len(n.OnCallCommand) > 0 && strings.TrimSpace(n.OnCallCommand[0]) == "" {
+		bad(`on_call_command must name a program, such as ["~/bin/on-call"], or be empty for none`)
 	}
 	if n.Enabled && !n.Voice && n.Notifier == "" {
 		errs = append(errs, errors.New("nudge: voice is off and no notifier is set, so nothing would tell you: set voice = true or notifier"))
