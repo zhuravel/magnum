@@ -55,7 +55,9 @@ package fixwork
 //  9. work (an item never handed, magnum's review no loop worked on) starts
 //     a loop once settle allows, a person's handed items waiting or not:
 //     never on magnum's rebuttals alone with no review work, at most
-//     autofix_max_loops a day, never under `magnum pause` or inside
+//     autofix_max_loops a day (but for the merge of the base alone, on a
+//     conflict of the head with it: once a head, FreeConflict), never
+//     under `magnum pause` or inside
 //     [daemon] quiet_hours (the work waits for their end, spending no
 //     start), never within hands_off_after_push of the operator's own push;
 //     your stop of a loop and the day's cap name a person's review work
@@ -463,7 +465,9 @@ func openWorkOf(f Facts) (work, needs []Item) {
 
 // decideWork is DecideOpen's verdict on open work, v as DecideOpen made it
 // so far (rule 9 and what holds its start, in this order): magnum's
-// replies alone wait for your answer, then the day's cap of loops, `magnum
+// replies alone wait for your answer, then your stop, the backoff after
+// failed starts, the day's cap of loops (not on a conflict of the head
+// with its base alone, once a head: FreeConflict), `magnum
 // pause`, quiet hours, the hands off after your push and the settle
 // (settled and until are settleDone's) hold the start; else a CI fix or a
 // loop starts on work. A person's handed items (needs) wait beside the
@@ -507,7 +511,7 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 	case f.Ledger.StartFail.Holds(head, f.Now): // the backoff after loops that failed before their first turn
 		v.Until = f.Ledger.StartFail.Next
 		return say(OpenWaits, waiting(f.Ledger.StartFail.Words(f.Now))), nil, needs, on
-	case f.Ledger.StartsSince(f.Now.Add(-24*time.Hour)) >= f.Settle.MaxLoops:
+	case f.Ledger.StartsSince(f.Now.Add(-24*time.Hour)) >= f.Settle.MaxLoops && !FreeConflict(f, work, needs):
 		holdBehind(&v, work, BehindCap)
 		if len(needs) > 0 { // no loop starts today: rule 8, as with no work beside them
 			v.Leftovers = true
@@ -541,6 +545,26 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 		return say(OpenFixing, fmt.Sprintf("starts a CI fix of %s at %s (CI fix %d of %d)", f.CI.Failed, short, f.CIFix.Starts+1, CIFixMax)), work, needs, on
 	}
 	return say(OpenFixing, waiting("starts a fix loop on "+WorkWords(work))), work, needs, on // the loop leaves the person's items alone
+}
+
+// FreeConflict reports whether the look's start of a loop on work, with
+// needs beside it (DecideOpen's), is free of the day's cap of loops
+// (autofix_max_loops): its whole work is a conflict of the head with its
+// base, nothing waits for you beside it, magnum's review at the head (none:
+// a manual repository's head) leaves the fixer nothing, so the start is the
+// merge alone (the factory's ForMerge loop, the engine's forMerge job, which
+// both start by the same test: ReviewWork with no calls), and no such loop
+// started at the head yet (Ledger.ConflictLoop). A conflict comes from the
+// base moving, not from a fixer that goes round in circles, and the bound is
+// the head: a loop that ended final at the head was handed its conflict
+// (rule 8: it needs you), and one that ended for a cause leaves the next
+// loop on it to the cap. Such a start waits for every other hold of rule 9
+// and counts in place of one of the day's starts as the head of
+// Ledger.ConflictLoop.
+func FreeConflict(f Facts, work, needs []Item) bool {
+	alone := len(work) > 0 && !slices.ContainsFunc(work, func(it Item) bool { return it.Kind != ItemConflict })
+	merge := f.Sum == nil || !ReviewWork(*f.Sum, P3Calls{}, f.Described)
+	return alone && merge && len(needs) == 0 && f.Ledger.ConflictLoop != f.PR.HeadSHA
 }
 
 // idleWords are rule 12's words on a PR with nothing open: the head, who

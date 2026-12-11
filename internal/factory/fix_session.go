@@ -449,8 +449,8 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			} else {
 				l.Counts.ByHand++
 			}
-			if l.Look { // fix_open_start.go: one of the look's starts of the day, at the loop's start
-				e.noteLookStart(ctx, w, l.StartedAt)
+			if l.Look { // fix_open_start.go: one of the look's starts of the day, at the loop's start (a free conflict's: its head)
+				e.noteLookStart(ctx, w, l.StartedAt, l.Free)
 			}
 			e.dropAsk(w)
 		}

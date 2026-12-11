@@ -5041,7 +5041,8 @@ settle_max = "20m"         # ... and the settle_checks done, waited for at most 
                            # (on an older head, after the PR's current spell of activity began)
 settle_checks = []         # check names the settle waits for at the head, e.g. ["pronto"]
 magnum_late_after = "2h"   # open: magnum's review of a head this late past due needs you ("0" = never)
-autofix_max_loops = 3      # open: loops it starts on one PR in 24 hours (1 to 20); f does not count
+autofix_max_loops = 3      # open: loops it starts on one PR in 24 hours (1 to 20); f does not count,
+                           # nor a merge of the base alone on a conflict (once a head)
 hands_off_after_push = "30m"   # open: no loop on a head you pushed until this long after it (0 to 24h)
 quiet_logins = []          # open: review bodies and comments by these logins ask nothing, e.g. ["example-bot"]
 quiet_markers = []         # open: nor do review bodies and comments that hold one of these texts
@@ -5088,7 +5089,12 @@ on a head two days old start one loop after the third, not one after the first).
 lint bot that posts notices as comments and findings as threads still starts loops for its findings. At
 most `autofix_max_loops` loops start on one PR in 24 hours (one whose first cycle found no slot, a round having
 taken the free one first, started no fixer and does not count; a person's review work that the cap holds is the
-heartbeat's ask, `review_waits`), none on a head you pushed until
+heartbeat's ask, `review_waits`). A loop whose only work is a conflict of the head with its base (Magnum's review
+found nothing, nothing else is open and nothing waits for you) neither waits for the cap nor counts toward it: the
+base moved, the fixer did not go round in circles. It is free once a head: a second loop on the conflict at the
+same head (the first one's fixer failed, so it handed nothing) waits for the cap as any other, and a loop that
+finished its work with the conflict still there handed the conflict to you: it needs you. None starts on a head
+you pushed until
 `hands_off_after_push` passed, and none on a draft, a fork, a muted PR (a mute stops every automatic round:
 `off`, "muted") or a PR you took out of autofix (`F`). `magnum pause` and `[daemon] quiet_hours` hold its
 starts as they hold Magnum's rounds: the PR waits ("daemon paused: 1 thread of a person waits for `magnum
@@ -6369,7 +6375,8 @@ stages = [
   fetch of its own). What it carries (`ask.json` in the PR's folder) is written before the queue moves. The queued
   fix starts only while its work stands: at its start it decides the verdict again from the look's last read, its own
   queued fix left out, with no GitHub read, and is dropped quietly (`fix.dropped`, the verdict's words) when it no
-  longer says fixing. A start counts toward `autofix_max_loops` once its fixer's turn went out; a fix that waits
+  longer says fixing. A start counts toward `autofix_max_loops` once its fixer's turn went out (a merge of the base
+  alone on a conflict, free of the cap once a head, records its head instead); a fix that waits
   (`fix_max_active`, a fix copy, a drain, the fixer's pause, the GitHub budget) spends none, and the verdict says
   what the queue waits for ("a fix is queued: it starts when one of 2 fix loops is free (…)"; a loop whose claim
   waits for a fix copy is at work, and its `fix.waits` names the copy's wait; until its first turn goes out every

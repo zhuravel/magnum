@@ -155,7 +155,8 @@ type Pipeline struct {
 	// AutofixMaxLoops caps the fix loops autofix = "open" starts on one PR
 	// in 24 hours, after which the PR needs the operator (default
 	// DefaultAutofixMaxLoops; 1 to 20); a loop asked for by hand is not
-	// counted.
+	// counted, nor one whose only work is a conflict of the head with its
+	// base, which the cap never holds, once a head (fixwork.FreeConflict).
 	AutofixMaxLoops int `toml:"autofix_max_loops"`
 	// HandsOffAfterPush: under autofix = "open", no loop starts on a head
 	// the fixer did not push (the operator's own push) until this long

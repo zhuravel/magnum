@@ -1076,7 +1076,7 @@ func (e *Engine) endFixUnclaimed(ctx context.Context, job *fixJob, why string, n
 	e.endFixState(ctx, job)
 	data := job.eventData()
 	if noSlot && job.state.Cycle == 1 {
-		data["no_slot"], data["started_at"] = true, job.state.StartedAt
+		data["no_slot"], data["started_at"], data["head"] = true, job.state.StartedAt, job.head // the look takes back its start (openLoopsEnded)
 	}
 	e.event(ctx, "info", job.subject(), "fix.ended", "the fix loop ends: "+why, data)
 	title := fmt.Sprintf("magnum: fix not started: %s#%d", job.repo.Name, job.pr.Number)

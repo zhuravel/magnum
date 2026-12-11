@@ -335,6 +335,12 @@ type Ledger struct {
 	// Recreate is your ask that the PR's next fix claim recreate its fix
 	// copy's databases (RecreateAsk); nil for none.
 	Recreate *RecreateAsk `json:"recreate,omitempty"`
+	// ConflictLoop is the head at which the look last started a loop on a
+	// conflict of the head with its base alone that the day's cap left free
+	// (FreeConflict), in place of one of the day's Starts, once its fixer's
+	// turn went out (the engine's: at the loop's start): one such loop a
+	// head. "" for none.
+	ConflictLoop string `json:"conflict_loop,omitempty"`
 }
 
 // Clone is a copy of l that shares no map, slice or request with it: the
