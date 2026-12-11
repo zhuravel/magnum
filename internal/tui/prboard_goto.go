@@ -96,10 +96,10 @@ func (m prBoardModel) gotoWait(want needyou.Item, at time.Time) (prBoardModel, t
 	}
 	m.gotoPending = nil
 	it, waits := gotoIn(m.needs, want)
-	if !waits {
-		it = want
-	}
 	name := cmp.Or(it.PRKey(), it.Key)
+	if !waits {
+		it, name = want, want.Key // a wait that is gone by its own key, not its PR's
+	}
 	if m.gotoBusy() {
 		m.gotoPending, m.gotoPendingAt = &want, gotoAsked(at, m.opts.Now())
 		cmd := m.note(name + " waits on you: the board moves to it once you are done here")

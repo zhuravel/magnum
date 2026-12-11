@@ -352,6 +352,36 @@ func TestEveryListHasWhatHomePutsInNeedsYou(t *testing.T) {
 	}
 }
 
+// Your own PR that home and the board both say waits on you waits in
+// home's words, which say what is yours (the fixer's first item, a QA's
+// env), not the board's general ones ("needs attention"), and since the
+// older of the two starts; the board still adds the PRs home does not
+// list. Before, the board's item came first in the review side, so its
+// words won and home's were dropped.
+func TestYourOwnPRWaitsInHomesWordsNotTheBoards(t *testing.T) {
+	f, now := needsFixture(t)
+	c := loaded(t, f.Ctx)
+	review := newReviewNeedsRows(c, nil)
+	defer review.close()
+	rows, ok := review.read(context.Background(), now)
+	if !ok {
+		t.Fatal("the board's rows did not read")
+	}
+	home := []needyou.Item{{Key: "talkable/talkable#11970", Kind: needyou.KindPR, Line: "talkable/talkable#11970 P1 app/a.rb:42: pick a rounding…",
+		Wait: "P1 app/a.rb:42: pick a rounding…", Repo: "talkable/talkable", PR: 11970, Since: now.Add(-10 * time.Minute)}}
+	l := needsOf(nil, true, home, true, rows, true, now)
+	i := slices.IndexFunc(l.Items, func(it needyou.Item) bool { return it.Key == "talkable/talkable#11970" })
+	if i < 0 {
+		t.Fatalf("the list %v lacks your PR", needKeys(l.Items))
+	}
+	if it := l.Items[i]; it.Wait != "P1 app/a.rb:42: pick a rounding…" || it.Since.After(now.Add(-time.Hour)) {
+		t.Errorf("your PR's item %+v: want home's words, since the board's older start", it)
+	}
+	if !slices.Contains(needKeys(l.Items), "talkable/talkable#11963") {
+		t.Errorf("the list %v lacks the board's PR that home does not list", needKeys(l.Items))
+	}
+}
+
 // The parts of what waits on you a screen's own frame does not read are
 // read at most once per needsRefresh, with one board source on one opening
 // of magnum's registry for the screen's life (the factory screen's review

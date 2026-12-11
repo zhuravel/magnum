@@ -12,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/prstatus"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -108,7 +109,8 @@ func TestYourOwnPRsRowShowsItsStagingQAAsATasksDoes(t *testing.T) {
 // clear (magnum still fixes the PR) is in NEEDS YOU on the screen, with QA
 // as its blocker and the handover as its move, and in what waits on you
 // (needs.json, the toast's count) once per env, by the PR's key and the
-// env: the two say the same. The record keeps the refusal's class. Once you
+// env: the two say the same. Home's item of the row names the lane qa, as
+// needs.json's does, never review. The record keeps the refusal's class. Once you
 // hand the PR over, the next tick hands the recorded bugs, with no new walk,
 // and nothing of it waits on you.
 func TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth(t *testing.T) {
@@ -136,6 +138,10 @@ func TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth(t *testing.T) {
 	}
 	if i := slices.IndexFunc(row.Stagings, func(c tui.StagingCell) bool { return c.Name == "void" }); i < 0 || row.Stagings[i].State != "qa-fail" {
 		t.Errorf("void's cell %+v, want its bugs", row.Stagings)
+	}
+	home := needyou.Merge(nil, tui.HomeNeeds(d.Rows)) // home's row, as the review side of what waits on you
+	if i := slices.IndexFunc(home, func(it needyou.Item) bool { return it.Key == key }); i < 0 || home[i].Lane() != "qa" {
+		t.Errorf("home's items %+v: want your PR's in the lane qa, the factory's staging QA", home)
 	}
 	needs := r.ownNeeds()
 	i := slices.IndexFunc(needs, func(n NeedItem) bool { return n.Key == key+" QA on void" })

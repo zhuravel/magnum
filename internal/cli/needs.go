@@ -66,12 +66,12 @@ func openMagnumQuery(l paths.Layout) *store.Store {
 // (home's KindTask items, which the factory's registry gives with or
 // without its daemon), and what the review daemon's rows say waits on you
 // (reviewOK: they were read) with home's own PRs in NEEDS YOU (its KindPR
-// items, from magnum's registry), merged; homeOK says home was read in
-// full. An item without a topic (the fix lane names a PR by its key alone)
-// takes its PR's title from the rows.
+// items, from magnum's registry, whose words lead the board's), merged;
+// homeOK says home was read in full. An item without a topic (the fix
+// lane names a PR by its key alone) takes its PR's title from the rows.
 func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, homeOK bool, rows []tui.PRBoardRow, reviewOK bool,
 	now time.Time) needyou.List {
-	fside, rside := slices.Clone(factoryItems), tui.ReviewNeeds(rows)
+	fside, rside := slices.Clone(factoryItems), []needyou.Item(nil)
 	for _, it := range home {
 		if it.Kind == needyou.KindPR {
 			rside = append(rside, it)
@@ -79,6 +79,7 @@ func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, h
 			fside = append(fside, it)
 		}
 	}
+	rside = append(rside, tui.ReviewNeeds(rows)...) // after home's: its words of your own PR lead the board's
 	items := needyou.Merge(fside, rside)
 	byPR := make(map[string]tui.PRBoardRow, len(rows))
 	for _, r := range rows {
@@ -350,9 +351,9 @@ func newNeedsCmd(c *Context) *cobra.Command {
 			"--json prints the list: at, whether the factory daemon's list was read (factory: false while it does not run) "+
 			"and magnum's registry (review), whether home was not read in full (home_unread: the factory's registry or your "+
 			"own PRs could not be read), count, and items, each with its key, kind (task, pr, factory), daemon (factory, "+
-			"review), line, short wait, each wait of a PR with its lane (waits), words, topic, the fixer's report of a PR "+
-			"held for you, its repository, task and PR, since when it waits, and goto, the command that shows where it is "+
-			"acted on (this binary's path, goto and its key: `magnum goto`).",
+			"review), line, short wait, each wait of a PR with its lane (waits) and its key (keys), words, topic, the fixer's "+
+			"report of a PR held for you, its repository, task and PR, since when it waits, and goto, the command that "+
+			"shows where it is acted on (this binary's path, goto and its key: `magnum goto`).",
 		func(pos []string) int { return runNeeds(c, asJSON, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	return cmd

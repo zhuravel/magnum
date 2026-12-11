@@ -310,7 +310,9 @@ func TestTheWaitsLineSaysWhenMagnumsRegistryWasNotRead(t *testing.T) {
 // factory screen (PRBoardOptions.OwnOnFactory): when the oldest wait is
 // one of them, the line says that it is on the factory screen, and so does
 // n, never that it is not in this view. A board that shows your PRs says
-// that one it does not show is not in this view.
+// that one it does not show is not in this view, but for home's wait of
+// your PR that is the factory's (needyou.Item.From), which is on the
+// factory screen.
 func TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen(t *testing.T) {
 	own := needyou.Item{Key: "example/widget#12", Kind: needyou.KindPR, Line: "example/widget#12 merge is yours", Wait: "merge is yours",
 		Repo: "example/widget", PR: 12, Since: boardNow.Add(-9 * time.Hour), Daemon: needyou.DaemonReview, Topic: "Coupon rounding"}
@@ -324,6 +326,13 @@ func TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen(t *testing.T) {
 
 	plain := boardWithNeeds(t, 200, 24, l)
 	mustContain(t, frameLine(viewOf(plain), 1), "Coupon rounding · merge is yours (review) · not in this view")
+
+	// home's wait of your PR that is the factory's (its staging QA) is
+	// acted on there, as `magnum goto` sends it, on any board
+	qa := own
+	qa.Line, qa.Wait, qa.From = "example/widget#12 QA bugs on void not handed", "QA bugs on void not handed", "qa"
+	plain = boardWithNeeds(t, 200, 24, needyou.List{Factory: true, Review: true, Items: []needyou.Item{qa}})
+	mustContain(t, frameLine(viewOf(plain), 1), "Coupon rounding · QA bugs on void not handed (qa) · on the factory screen")
 }
 
 // A narrow board cuts the waits line to its width, never onto a second

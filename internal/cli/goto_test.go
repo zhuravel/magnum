@@ -106,6 +106,8 @@ func newGotoEnv(t *testing.T, factoryItems ...factory.NeedItem) *gotoEnv {
 	// A screen goto types records itself at once here, or never.
 	gotoOpenWait = 0
 	controlSys.FactoryAlive = func(paths.Layout) int { return needsPID } // newActHarness restores controlSys
+	// Home reads in full: no own PR of yours waits.
+	withStatusMagnum(t, ownOnlyMagnum{})
 	now := time.Now().UTC().Truncate(time.Second)
 	if factoryItems == nil {
 		factoryItems = []factory.NeedItem{
@@ -333,6 +335,34 @@ func TestGotoFocusesTheAgentBlockedOnADialog(t *testing.T) {
 	}
 }
 
+// Your own PR that needs attention is the review daemon's attention
+// whatever words the list gives it: home's own words of the PR lead the
+// board's ("needs attention: fix", the fixer's first item), and goto still
+// focuses its judge's live pane, as for any PR that needs attention, by
+// the review daemon's rows. Before, goto knew an attention by the board's
+// words alone, which home's now replace for your own PRs.
+func TestGotoFocusesTheJudgeOfYourOwnPRThatNeedsAttentionInHomesWords(t *testing.T) {
+	e := newGotoEnv(t)
+	pr := e.seedPR("talkable/talkable", 8, store.PRNeedsAttention)
+	e.session(pr.ID, "codex-judge", store.SessionLive, "mg-talkable-8-judge", "w1:p1", "w1")
+	now := time.Now().UTC()
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{{Ref: factory.PRRef{Repo: "talkable/talkable", Number: 8}, ID: pr.ID,
+		Title: "Coupon rounding", Found: true, DaemonUp: true, Watched: true, GHState: store.GHOpen, State: store.PRNeedsAttention,
+		Attention: "fix", AttentionMsg: "fix: 2 findings need you", AttentionSince: now.Add(-2 * time.Hour), AuthorLogin: "zhuravel",
+		Head: strings.Repeat("a1", 20), UpdatedAt: now.Add(-time.Hour)}}})
+
+	if code := e.cmd("goto", "talkable/talkable#8"); code != 0 {
+		t.Fatalf("exit %d: %s", code, e.errb.String())
+	}
+	if !slices.Equal(e.hd.focused, []string{"mg-talkable-8-judge"}) {
+		t.Fatalf("focused %v, want the judge's pane of your PR that needs attention", e.hd.focused)
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#8 needs attention: fix: ") ||
+		!strings.Contains(got, "focused mg-talkable-8-judge") {
+		t.Fatalf("goto said %q, want home's words and the judge's pane", got)
+	}
+}
+
 // A wait that is gone (answered since the alert) says so and still opens
 // the screen where it lived: a task's the factory screen, a PR's the board.
 // While the factory daemon does not run, its list is not read, and a
@@ -523,6 +553,76 @@ func TestGotoShowsThePRsOneItemByTheKeyOfAnyOfItsWaits(t *testing.T) {
 		if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#11960 QA on void QA (qa), QA (qa): ") ||
 			strings.Contains(got, "no longer waits") || strings.Contains(got, "names 2 waits") {
 			t.Errorf("%s: goto said %q, want the PR's one item shown", key, got)
+		}
+	}
+}
+
+// The key of a wait that is gone says so even while its PR still waits on
+// you for something else: the PR's item names its waits' keys, and a
+// whole key matches only those. The PR's key alone still names the item.
+// Before, a click on the toast of a staging QA you had accepted showed the
+// PR's approval and never said that the QA no longer waited.
+func TestGotoOfAGoneWaitOfAPRThatStillWaitsSaysItIsGone(t *testing.T) {
+	now := time.Now().UTC()
+	e := newGotoEnv(t, factory.NeedItem{Key: "talkable/talkable#11960 your call", Kind: factory.NeedPR, Line: "talkable/talkable#11960 your call",
+		Wait: "your call", Repo: "talkable/talkable", PR: 11960, Since: now.Add(-time.Hour)})
+	if code := e.cmd("goto", "talkable/talkable#11960 QA on void"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#11960 QA on void no longer waits on you; ") {
+		t.Errorf("goto said %q, want that the QA no longer waits", got)
+	}
+	e.errb.Reset()
+	if code := e.cmd("goto", "talkable/talkable#11960"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#11960 your call: ") {
+		t.Errorf("goto of the PR's key said %q, want its item", got)
+	}
+}
+
+// When the factory's home was not read in full, a wait goto does not find
+// may still be there, and its line says so, as every surface says what it
+// did not read. Before, it said that the wait no longer waited.
+func TestGotoSaysAWaitMayStillWaitWhenHomeWasNotRead(t *testing.T) {
+	e := newGotoEnv(t)
+	withStatusMagnum(t, ownFailsMagnum{})
+	if code := e.cmd("goto", "talkable/talkable#11960 QA on void"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	want := "magnum goto: talkable/talkable#11960 QA on void may still wait on you (the factory's home was not read in full: its tasks or your own PRs); "
+	if got := e.line(); !strings.HasPrefix(got, want) {
+		t.Errorf("goto said %q, want %q…", got, want)
+	}
+}
+
+// A wait only the factory's home lists (your own PR whose merge is yours,
+// which magnum's registry tells and no daemon's list names) is one goto
+// finds and shows.
+func TestGotoShowsAWaitOnlyHomeLists(t *testing.T) {
+	e := newGotoEnv(t)
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{mergeIsYours(time.Now())}})
+	if code := e.cmd("goto", "example/widget#12"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: example/widget#12 approved, merge is yours: ") {
+		t.Errorf("goto said %q, want your PR's wait shown", got)
+	}
+}
+
+// Home's wait of your own PR that is the factory's (its staging QA, what
+// its fix lane left you: needyou.Item.From) is acted on in the factory
+// screen, as the factory daemon's own item of it is, while magnum's
+// registry's waits of a PR are the PR board's. Before, an item of the
+// review side went to the board whatever its lane.
+func TestGotoSendsHomesFactoryWaitOfYourPRToTheFactoryScreen(t *testing.T) {
+	cfg := config.Defaults()
+	pr := needyou.Item{Key: "example/shop#7", Kind: needyou.KindPR, Repo: "example/shop", PR: 7, Daemon: needyou.DaemonReview}
+	for lane, want := range map[string]string{"qa": screens.KindFactory, "fix": screens.KindFactory, "": screens.KindBoard} {
+		it := pr
+		it.From = lane
+		if got := gotoKind(cfg, it, true, nil); got != want {
+			t.Errorf("lane %q: %s, want %s", lane, got, want)
 		}
 	}
 }

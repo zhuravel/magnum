@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // factoryWaitsKey is the factory screen's key to the oldest wait on you:
@@ -89,12 +90,13 @@ func (m factoryModel) waitRow(it needyou.Item) (int64, bool) {
 // "approved, merge is yours", "deploy to a staging before the merge", a
 // fixer's first item; with none, what is yours of a wait that names
 // magnum's side first: "approved, merge is yours" of "nothing open at
-// a1b2c3d · approved, merge is yours") and in whole ("<key>: you:
-// <what>"), since the row's
+// a1b2c3d · approved, merge is yours"; a wait in magnum's words says what
+// is yours: yoursOf) and in whole ("<key>: you: <what>"), since the row's
 // wait began as its WAITED cell counts it (FactoryRow.Waited), about its
-// title without its key (needyou.Topic). The list
-// takes every row the screen's builders put there, so the line never says
-// nothing waits while NEEDS YOU lists something.
+// title without its key (needyou.Topic), your own PR's in the lane of its
+// row's wait (FactoryRow.Lane: the factory's staging QA or fix lane). The
+// list takes every row the screen's builders put there, so the line never
+// says nothing waits while NEEDS YOU lists something.
 func HomeNeeds(rows []FactoryRow) []needyou.Item {
 	var out []needyou.Item
 	for _, r := range rows {
@@ -108,6 +110,7 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item {
 			if _, next, ok := strings.Cut(w.What, " · "); ok && next != "" && w.Short == "" { // magnum's side, then what is yours
 				wait = next
 			}
+			wait = yoursOf(r.Class, wait, w.What)
 		}
 		repo, n := r.Repo, rowPRNumber(r)
 		if r.PR != nil {
@@ -128,13 +131,44 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item {
 				continue
 			}
 			name = fmt.Sprintf("%s#%d", repo, n)
-			it.Key, it.Kind = name, needyou.KindPR
+			it.Key, it.Kind, it.From = name, needyou.KindPR, r.Lane
 		}
 		it.Line, it.Words = name+" "+wait, name+": "+WaitsOnYou+": "+what
 		out = append(out, it)
 	}
 	return out
 }
+
+// yoursOf is wait, the short words of a row of class whose words are what,
+// as the waits line says what is yours: an attention in magnum's words
+// ("magnum: judge blocked", whose "magnum: fix" reads as if magnum fixes
+// it) is the board's "needs attention" with its cause ("needs attention:
+// judge blocked"), and threads magnum stopped arguing in (a stalemate's
+// "magnum stopped arguing on #4809", a verdict's "magnum stopped arguing
+// in 2 threads") are yours (the stalemate's own words after its ": ", "the
+// thread is yours"). Any other wait is its own words.
+func yoursOf(class, wait, what string) string {
+	switch {
+	case class == string(waits.ClassAttention):
+		cause, ok := strings.CutPrefix(wait, "magnum: ")
+		switch {
+		case !ok:
+			return wait
+		case cause == "" || cause == attentionWait:
+			return attentionWait
+		}
+		return attentionWait + ": " + cause
+	case strings.HasPrefix(wait, "magnum stopped arguing"):
+		if _, yours, ok := strings.Cut(what, ": "); ok && strings.HasSuffix(yours, " yours") {
+			return yours
+		}
+		return "the threads are yours"
+	}
+	return wait
+}
+
+// attentionWait is the board's words of an attention that waits on you.
+const attentionWait = "needs attention"
 
 // rowPRNumber is the number of the PR row r names in its GitHub cell
 // ("#4602"), 0 for none.

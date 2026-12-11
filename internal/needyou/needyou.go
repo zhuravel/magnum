@@ -51,7 +51,13 @@ const (
 // shortens it, "" when neither is known), which every surface shows beside
 // its key, since a key alone does not say which of many tasks it is, and,
 // for an item Merge made of several waits of one PR, each of them with its
-// lane (Waits: "your call (fix)"), which its Wait joins.
+// lane (Waits: "your call (fix)"), which its Wait joins, and its key (Keys,
+// its own first: `magnum goto` finds the item by any of them). From is the
+// lane of its wait when its source knows it better than its key and daemon
+// tell, which Lane gives first: home's row of your own PR whose wait is the
+// factory's ("qa" for its staging QA, "fix" for what its fix lane left
+// you), on the review side of the list; "" for any other, and for an item
+// of several waits, whose Waits name each one's.
 type Item struct {
 	Key    string    `json:"key"`
 	Kind   string    `json:"kind"`
@@ -66,6 +72,8 @@ type Item struct {
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
 	Waits  []string  `json:"waits,omitempty"`
+	Keys   []string  `json:"keys,omitempty"`
+	From   string    `json:"lane,omitempty"`
 }
 
 // Parts are the item's name and its short wait as a line shows them apart:
@@ -187,16 +195,18 @@ func PRKey(repo string, number int) string {
 }
 
 // Lane names where the item's wait comes from, for a line that names it
-// beside its own words: "qa" for the factory's staging QA of your own PR
-// (its key names the env: "example/shop#7 QA on void"), "fix" for a PR the
-// factory's fix lane holds for you, "review" for one the review daemon's
-// registry says waits on you; "" for a task or a blocker, whose line names
-// it already, and for an item of several waits (Waits), each of which
-// names its own.
+// beside its own words: the lane its source names (From), else "qa" for
+// the factory's staging QA of your own PR (its key names the env:
+// "example/shop#7 QA on void"), "fix" for a PR the factory's fix lane
+// holds for you, "review" for one the review daemon's registry says waits
+// on you; "" for a task or a blocker, whose line names it already, and for
+// an item of several waits (Waits), each of which names its own.
 func (it Item) Lane() string {
 	switch {
 	case len(it.Waits) > 1:
 		return ""
+	case it.From != "":
+		return it.From
 	case strings.Contains(it.Key, qaKeyWord):
 		return "qa"
 	case it.Daemon == DaemonReview:
@@ -288,8 +298,9 @@ func Merge(factory, review []Item) []Item {
 
 // joined is the one item of a PR's waits g (Merge): g's own item when it
 // is one; else the task's among them (the first otherwise) with each
-// wait and its lane in Waits, joined as its Wait and its line's, the
-// words of each, the first report, task and topic, since the oldest.
+// wait and its lane in Waits, joined as its Wait and its line's, the key
+// of each in Keys (in step with Waits), the words of each, the first
+// report, task and topic, since the oldest; no lane of its own (From).
 func joined(g []Item) Item {
 	if len(g) == 1 {
 		return g[0]
@@ -298,7 +309,7 @@ func joined(g []Item) Item {
 	parts := append([]Item{g[lead]}, slices.Delete(slices.Clone(g), lead, lead+1)...)
 	out := parts[0]
 	name, _ := out.Parts()
-	out.Waits, out.Words = nil, ""
+	out.Waits, out.Words, out.From = nil, "", "" // each wait names its own lane
 	var words []string
 	for _, p := range parts {
 		_, wait := p.Parts()
@@ -306,7 +317,7 @@ func joined(g []Item) Item {
 		if lane := p.Lane(); lane != "" {
 			wait += " (" + lane + ")"
 		}
-		out.Waits = append(out.Waits, wait)
+		out.Waits, out.Keys = append(out.Waits, wait), append(out.Keys, p.Key)
 		if p.Words != "" {
 			words = append(words, p.Words)
 		}
