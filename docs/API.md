@@ -49095,8 +49095,9 @@ const StagingByAuto = "auto"
 
 const WaitNeedsAttention = "needs attention"
     WaitNeedsAttention is the short wait of a PR in needs_attention
-    (ReviewNeeds): `magnum goto` shows such a PR's live agent pane, where the
-    attention is acted on, before its row.
+    (ReviewNeeds), and the start of home's words of one (yoursOf): `magnum
+    goto` shows such a PR's live agent pane, where the attention is acted on,
+    before its row.
 
 const WaitsOnYou = "you"
     WaitsOnYou is the Who of a blocker that is the operator: the one word the
