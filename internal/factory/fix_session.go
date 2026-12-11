@@ -943,11 +943,12 @@ func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, rel
 	if release {
 		e.releaseFix(ctx, w, "", "its fix loop failed before its fixer's turn")
 	}
-	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, workKey(w)+": "+endedEarlyLead+why)
+	// fix_start_trouble.go: the event and the alert name no path and no variable's value, as the wait of failed starts does
+	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, workKey(w)+": "+endedEarlyLead+startFailRedact(why))
 	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go: the wait's attention lifts at the loop's end
 	if unstarted {                    // its backoff, and the failure said once per head and cause
 		e.failedStart(ctx, w, why)
 		return
 	}
-	e.alert(ctx, w.TaskID, workKey(w)+": "+endedEarlyLead+why)
+	e.alert(ctx, w.TaskID, workKey(w)+": "+endedEarlyLead+startFailRedact(why))
 }

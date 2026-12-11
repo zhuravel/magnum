@@ -23,6 +23,10 @@ type openSettingsMsg struct{}
 // screen says it cannot.
 func openSettings() tea.Msg { return openSettingsMsg{} }
 
+// settingsShownMsg tells the screen under settings that settings opened
+// over it, or closed: a request of `magnum goto` waits while they show.
+type settingsShownMsg struct{ open bool }
+
 // settingsHost runs a screen with the settings screen over it on demand.
 type settingsHost struct {
 	inner    tea.Model
@@ -74,10 +78,14 @@ func (h settingsHost) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		h.settings = &s
-		return h, s.Init()
+		inner, cmd := h.inner.Update(settingsShownMsg{open: true})
+		h.inner = inner
+		return h, tea.Batch(s.Init(), cmd)
 	case settingsClosedMsg:
 		h.settings = nil
-		return h, nil
+		inner, cmd := h.inner.Update(settingsShownMsg{open: false})
+		h.inner = inner
+		return h, cmd
 	}
 	if h.settings == nil {
 		next, cmd := h.inner.Update(msg)

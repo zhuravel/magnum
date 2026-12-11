@@ -242,6 +242,12 @@ type FactoryPR struct {
 	Rereview, ReviewRuns bool
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
+	// RecreateDBs says the factory's fix of it failed to start 3 times in a
+	// row because its fix copy's databases could not be reset, and no
+	// claim of its fix runs now: D asks the factory to recreate them and
+	// retry (`magnum fix --recreate-dbs`); on any other row D says why it
+	// does nothing.
+	RecreateDBs bool
 	// KeptAttention is the attention the factory's fix loop of the PR kept
 	// for you itself, which magnum's row of it does not hold (an ineligible
 	// PR of a manual repository), in the words magnum would store, as the
@@ -548,10 +554,14 @@ type recapChange struct {
 // CardCalls is what a call card is of (QuestionCard.Calls): the PR whose
 // fixer left the calls ("owner/name#4512", as magnum's commands name it),
 // the fixer's name (its report's: "claude-fix", "fx-fixer"), and Optional,
-// calls that hold nothing (a later slice's: never in NEEDS YOU).
+// calls that hold nothing (a later slice's: never in NEEDS YOU). Unraised
+// says the factory drew the card from its loop's own record while magnum's
+// row does not hold the fixer's attention yet: magnum refuses d and T on
+// it until the raise lands, so the card offers neither.
 type CardCalls struct {
 	Ref, Fixer string
 	Optional   bool
+	Unraised   bool
 }
 
 // CardQuestion is one question with its options and, once answered, its answer.
@@ -598,6 +608,14 @@ type CardQuestion struct {
 	// draws the call from the fixer's words (Context) and options alone,
 	// and invents nothing.
 	Detail *CallDetail
+	// Item is a call card's item that is no decision call (a local
+	// review's finding, the PR's description, a conflict: its key, "" for
+	// a call): the card draws its words, or its details, and no option, as
+	// yours to do; enter moves on, no reply goes out for it, and d marks
+	// what the fixer left done. Report is the fixer's report that holds the
+	// call or the item (its cycle's), which e opens on its question; "" for
+	// the card's own (FactoryTask.FixReport).
+	Item, Report string
 
 	// Past is where the answer came from when the answerer gave it from
 	// your past answers ("from your answer in task 11 (revision 1,
@@ -839,6 +857,12 @@ type TaskCard struct {
 	// magnum keeps, "" for none.
 	FixNeeds  []string
 	FixReport string
+	// Options are your moves on what the task or the PR waits on you for,
+	// one a line with its key ("(1) f retry now"), the factory's pick last
+	// ("the factory picks (1): …"), drawn under WAITING FOR after FixNeeds
+	// (a fix loop's start that failed 3 times in a row for one cause); none
+	// for any other wait.
+	Options []string
 	// Findings are the local review's blocking findings of a task its cap
 	// stopped for you ("P2 <title> · <path>"), one each, drawn under WAITING
 	// FOR as FixNeeds are; none for any other task.

@@ -93,6 +93,31 @@ func TestEndsAuthorsCallReadsEitherApostrophe(t *testing.T) {
 	}
 }
 
+// A judge may write the author's call in lower case inside its Fix, before
+// the options: a local review's P2 of 2026-12-10 said "Users see a
+// different result with each option, so this is the author's call." and
+// then named both, and the default the fixer took on it held the PR as your
+// call ("F1 of review-40.json is no author's call"). Every reader of the
+// sentence takes it in any case; a negation or a misspelling is still none.
+func TestTheAuthorsCallIsReadInAnyCase(t *testing.T) {
+	const live = "**Fix**\n\nUsers see a different result with each option, so this is the author's call.\n\n" +
+		"- Hide the link, as for loyalty.\n- Show the draft: route the keyed id."
+	for text, want := range map[string]bool{
+		live: true,
+		"(a) hide it, or (b) show it, so this is the author’s call.": true,
+		"THIS IS THE AUTHOR'S CALL.":                                 true,
+		"This is not the author's call.":                             false,
+		"so this is the authors call.":                               false,
+	} {
+		if got := HasAuthorsCall(text); got != want {
+			t.Errorf("HasAuthorsCall(%q) = %v, want %v", text, got, want)
+		}
+	}
+	if !EndsAuthorsCall("(a) hide it, or (b) show it, so this is the author's call.") {
+		t.Error("EndsAuthorsCall reads the sentence in lower case at the Fix's end as none")
+	}
+}
+
 // A default the fixer took in magnum's thread is placed only on a comment
 // of magnum's whose Fix ends with the author's call, its apostrophe typed or
 // typographic: one ending "author’s call." stayed your call.

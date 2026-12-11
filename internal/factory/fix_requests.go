@@ -69,11 +69,14 @@ var FixKinds = []string{ReqFix, ReqFixOff, ReqFixOn, ReqFixDone, ReqFixDecide, R
 // FixPayload is a ReqFix: start a fix loop on the PR (PRRef), or answer
 // what it would do (DryRun). Its y is bound to no plan: it carries none,
 // and nothing checks the PR against one. Surface is where you asked (the
-// screen, the CLI).
+// screen, the CLI). RecreateDBs has the fix's claim recreate its fix copy's
+// databases first (`magnum fix --recreate-dbs`, the screen's D), taken only
+// while failed starts of the reset class wait on you (recreateFix).
 type FixPayload struct {
 	PRRef
-	DryRun  bool   `json:",omitempty"`
-	Surface string `json:",omitempty"`
+	DryRun      bool   `json:",omitempty"`
+	RecreateDBs bool   `json:",omitempty"`
+	Surface     string `json:",omitempty"`
 }
 
 // FixSwitchPayload is a ReqFixOff or a ReqFixOn: take the PR out of the
@@ -342,8 +345,13 @@ func threadList(ids []int64) string {
 	return strings.Join(out, ", ")
 }
 
-// fixRequest answers a ReqFix: its plan on a dry run, else the start.
+// fixRequest answers a ReqFix: its plan on a dry run, else the start. A
+// dry run of a fix that recreates the copy's databases first answers what
+// it would do, after the same refusals (recreatePlan).
 func (e *Engine) fixRequest(ctx context.Context, p FixPayload) (string, error) {
+	if p.RecreateDBs && p.DryRun {
+		return prDo(e, p.PRRef, nil, func(PRWorker) (string, error) { return e.recreatePlan(ctx, p.PRRef) })
+	}
 	return e.boundRequest(ctx, ReqFix, p.PRRef, p.DryRun, nil, false, func(w PRWorker) (string, error) { return w.Fix(ctx, p) })
 }
 

@@ -286,3 +286,32 @@ func TestFindAppIsTheCLIOnPathElseTheAppsLink(t *testing.T) {
 		t.Fatalf("with no home: %q, want %q", got, path)
 	}
 }
+
+// A terminal of the core is found by its address in whatever space it is
+// (SpaceOf: one terminal.get, which types nothing): the space its labels
+// put it in, the one Focus then shows it in. An address the core does not
+// have, a finished terminal and no address are gone.
+func TestSpaceOfIsTheSpaceOfATerminalOfTheCore(t *testing.T) {
+	f := newFakeCore(t)
+	ctx := t.Context()
+	_, yours, err := f.backend("main").Open(ctx, terminal.GroupSpec{Label: "magnum factory", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, done, err := f.backend("main").Open(ctx, terminal.GroupSpec{Label: "done", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exit(done.ID)
+	if space, err := hcterm.SpaceOf(ctx, f.path, yours.ID); err != nil || space != "main" {
+		t.Fatalf("SpaceOf: %q %v, want main", space, err)
+	}
+	for name, id := range map[string]string{"an unknown address": "t999", "a finished terminal": done.ID, "no address": ""} {
+		if _, err := hcterm.SpaceOf(ctx, f.path, id); !errors.Is(err, terminal.ErrGone) {
+			t.Errorf("SpaceOf of %s: %v, want ErrGone", name, err)
+		}
+	}
+	if typed := f.typed(yours.ID); len(typed) != 0 {
+		t.Fatalf("SpaceOf typed %q", typed)
+	}
+}

@@ -121,7 +121,7 @@ func nudgeReadNeeds(ctx context.Context, c *Context) (needyou.List, error) {
 	if st != nil {
 		defer st.Close()
 	}
-	return gatherNeeds(ctx, c.Layout, st, c.Config), err
+	return gatherNeeds(ctx, c, st), err
 }
 
 // nudgeOpenRegistry is openMagnumQuery with the reason it opens none.

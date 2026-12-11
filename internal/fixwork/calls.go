@@ -44,6 +44,10 @@ const CIPlace = "ci"
 // base merge (needsYouEntryRe), which has no comment id.
 const ConflictPlace = "conflict"
 
+// DescriptionPlace is the place of a "## Needs you" entry for the PR's
+// description (its `Description: ✗` finding), whose id is the review's.
+const DescriptionPlace = "description"
+
 // NeedsYouEntry is what magnum reads of a "## Needs you" entry
 // (needsYouEntryRe): the finding's comment id (the review's for the
 // description finding), its priority ("" when it has none), its place
@@ -130,7 +134,7 @@ func (l LocalEntry) Name() string {
 // merge).
 func (n NeedsYouEntry) Asks() bool {
 	switch n.Place {
-	case "description", ItemReview, ItemComment, ConflictPlace:
+	case DescriptionPlace, ItemReview, ItemComment, ConflictPlace:
 		return false
 	}
 	return n.FixedIn != "" || n.NotFixed

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -38,12 +39,28 @@ type Git interface {
 }
 
 // Deps are Run's GitHub, as the judge's identity, and git in Dir, the
-// checkout ("." = the current directory).
+// checkout ("." = the current directory). Sleep waits between GitHub's
+// looks (nil: the clock, cut short by ctx).
 type Deps struct {
 	GitHub GitHub
 	Git    Git
 	Dir    string
+	Sleep  func(ctx context.Context, d time.Duration) error
 }
+
+// readBackWaits are the waits before each read of a review again that
+// GitHub answered 404 for: it can answer so for a review it created a
+// moment ago (a round of 2026-12-10 read its review back 404, and the
+// daemon read it 2 s later).
+var readBackWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+// lateLookWaits are the waits before each look again for the run's marker
+// after a POST whose outcome is unclear found none at once: GitHub may list
+// a review whose answer was lost a few seconds late. With none after them
+// the run is an error, and the review is never posted again: GitHub may list
+// it later still, and the pipeline's own look for the marker after the
+// judge's turn adopts it then.
+var lateLookWaits = []time.Duration{3 * time.Second, 10 * time.Second}
 
 // Options are the run's facts, from the judge's <magnum> block.
 type Options struct {
@@ -248,7 +265,12 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 			continue
 		}
 		// Refused or unclear: a review carrying the marker counts as posted.
+		// It is never posted again: GitHub can list a review it made seconds
+		// late, and a submitted review cannot be deleted.
 		found, lerr := r.findPosted(ctx)
+		if lerr == nil && found == nil && !refused(err) {
+			found, lerr = r.lookLate(ctx)
+		}
 		if lerr == nil && found != nil {
 			return r.readBack(ctx, found.DatabaseID, found.URL, &req, downgraded)
 		}
@@ -263,6 +285,64 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 		}
 		return Outcome{Status: StatusError, Message: msg, Event: req.Event, EventDowngraded: downgraded}
 	}
+}
+
+// lookLate looks for a review carrying the run's marker again after each
+// of lateLookWaits, and returns the first it finds (nil: none).
+func (r *run) lookLate(ctx context.Context) (*github.Review, error) {
+	for _, d := range lateLookWaits {
+		if err := r.sleep(ctx, d); err != nil {
+			return nil, err
+		}
+		if found, err := r.findPosted(ctx); err != nil || found != nil {
+			return found, err
+		}
+	}
+	return nil, nil
+}
+
+// sleep waits d (Deps.Sleep), or until ctx ends.
+func (r *run) sleep(ctx context.Context, d time.Duration) error {
+	if r.d.Sleep != nil {
+		return r.d.Sleep(ctx, d)
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// again runs read, and again after each of readBackWaits while it fails
+// with no answer GitHub gave (unanswered) or, with lag, GitHub answers it
+// 404 (github.ErrNotFound): a review created a moment ago.
+func (r *run) again(ctx context.Context, lag bool, read func() error) error {
+	err := read()
+	for _, d := range readBackWaits {
+		if err == nil || !(unanswered(ctx, err) || lag && errors.Is(err, github.ErrNotFound)) {
+			return err
+		}
+		if serr := r.sleep(ctx, d); serr != nil {
+			return err
+		}
+		err = read()
+	}
+	return err
+}
+
+// unanswered reports whether a read failed with err without an answer from
+// GitHub it could act on, so that reading again may work: a 5xx, or no
+// HTTP status at all (a dropped connection, a TLS handshake timeout, an
+// empty body), never a 4xx, nor a read the caller's ctx ended.
+func unanswered(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var apiErr *github.APIError
+	return !errors.As(err, &apiErr) || apiErr.Status >= 500
 }
 
 // selfVerdict reports whether err is GitHub refusing an APPROVE or
@@ -290,7 +370,12 @@ func refused(err error) bool {
 // reviews cut at the client's page limit without one is an error: the
 // review may be among the ones left out, and posting would post it twice.
 func (r *run) findPosted(ctx context.Context) (*github.Review, error) {
-	reviews, complete, err := r.d.GitHub.AllReviews(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+	var reviews []github.Review
+	var complete bool
+	err := r.again(ctx, false, func() (err error) {
+		reviews, complete, err = r.d.GitHub.AllReviews(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -350,12 +435,20 @@ func (r *run) readBack(ctx context.Context, id int64, url string, sent *github.R
 	} else {
 		out.Event = sent.Event
 	}
-	rest, err := r.d.GitHub.ReviewREST(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+	var rest github.RESTReview
+	err := r.again(ctx, true, func() (err error) {
+		rest, err = r.d.GitHub.ReviewREST(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+		return err
+	})
 	if err != nil {
 		out.Status, out.Message = StatusError, fmt.Sprintf("read review %d back: %v", id, err)
 		return out
 	}
-	comments, err := r.d.GitHub.ReviewComments(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+	var comments []github.ReviewComment
+	err = r.again(ctx, true, func() (err error) {
+		comments, err = r.d.GitHub.ReviewComments(ctx, r.o.Owner, r.o.Repo, r.o.Number, id)
+		return err
+	})
 	if err != nil {
 		out.Status, out.Message = StatusError, fmt.Sprintf("read the comments of review %d back: %v", id, err)
 		return out
@@ -455,7 +548,11 @@ func (r *run) diffs(ctx context.Context, comments []github.DraftComment) (map[st
 // moved on while the judge worked) the comparison of its base with
 // HeadSHA. complete is false when the list may lack files.
 func (r *run) prFiles(ctx context.Context) (map[string]github.FileDelta, bool, error) {
-	base, head, err := r.d.GitHub.PullSHAs(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+	var base, head string
+	err := r.again(ctx, false, func() (err error) {
+		base, head, err = r.d.GitHub.PullSHAs(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+		return err
+	})
 	if err != nil {
 		return nil, false, err
 	}
@@ -463,9 +560,15 @@ func (r *run) prFiles(ctx context.Context) (map[string]github.FileDelta, bool, e
 	var files []github.FileDelta
 	complete := true
 	if strings.EqualFold(head, r.o.HeadSHA) || base == "" {
-		files, complete, err = r.d.GitHub.PullFiles(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+		err = r.again(ctx, false, func() (err error) {
+			files, complete, err = r.d.GitHub.PullFiles(ctx, r.o.Owner, r.o.Repo, r.o.Number)
+			return err
+		})
 	} else {
-		files, err = r.d.GitHub.CompareFiles(ctx, r.o.Owner, r.o.Repo, base, r.o.HeadSHA)
+		err = r.again(ctx, false, func() (err error) {
+			files, err = r.d.GitHub.CompareFiles(ctx, r.o.Owner, r.o.Repo, base, r.o.HeadSHA)
+			return err
+		})
 		complete = len(files) < github.CompareFileLimit
 	}
 	if err != nil {

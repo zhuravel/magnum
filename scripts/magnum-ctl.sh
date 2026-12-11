@@ -65,6 +65,9 @@ case "${1:-}" in
   picker-link)    MAGNUM_PICK_QUERY="${HERDR_PLUGIN_CLICKED_URL:-}" popup picker ;;
   _picker)        rc=0; "$M" pick --query "${MAGNUM_PICK_QUERY:-}" || rc=$?; hold "$rc" ;;
   attention)      capture "$M" attention || failed attention ;;
+  # The factory's task that waits on you longest: its liaison started or found, then focused; the last line is toasted.
+  talk-needs)     toast "magnum: talking about the task that waits on you longest..."
+                  if capture "$M" factory talk --needs-me; then toast "${OUT:-magnum factory talk: done}"; else failed "factory talk"; fi ;;
   here)           verb="${2:?verb}"
                   if capture "$M" "$verb" --workspace "$(ctx .workspace_id)" --cwd "$(ctx '.workspace_cwd // .focused_pane_cwd')"; then
                     toast "${OUT:-${ERR:-magnum $verb: done}}"
@@ -88,5 +91,5 @@ case "${1:-}" in
                   else
                     failed build
                   fi ;;
-  *) echo "usage: magnum-ctl.sh {on-startup|picker|picker-link|attention|here <verb>|popup <pane>|daemon-restart|build}" >&2; exit 2 ;;
+  *) echo "usage: magnum-ctl.sh {on-startup|picker|picker-link|attention|talk-needs|here <verb>|popup <pane>|daemon-restart|build}" >&2; exit 2 ;;
 esac

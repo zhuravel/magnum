@@ -160,6 +160,11 @@ type Agents interface {
 	// rotateSessions; a session parkReloading takes out of the checkout's
 	// way).
 	Quit(ctx context.Context, s store.Session) error
+	// QuitHard quits one session's agent the way ParkHard quits each of a
+	// PR's (ctrl+c, the exit keys, then the pane closed), alone, whatever
+	// its agent shows: the idle park's quit of an agent stuck on a dialog
+	// after a command of magnum's own (park_stuck.go).
+	QuitHard(ctx context.Context, s store.Session) error
 	// QuitOrForce quits one session as Quit does and, when that fails and
 	// decide lets it, the way ParkHard quits each agent (ctrl+c, the exit
 	// keys, then the pane closed), holding the session's turn throughout
@@ -267,8 +272,12 @@ type Slots interface {
 	ResetFailed(ctx context.Context, slot store.Slot, cause string) (int, error)
 	EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
 	// RecreateDatabases empties the slot's databases when MySQL refused the
-	// round's reload with 3730 (the readiness plan's Recreate).
+	// round's reload with 3730 (the readiness plan's Recreate);
+	// EmptyDatabases empties them the same way before a load magnum does
+	// not run itself, its event saying why (the staging resolver's agent's
+	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
+	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
 }
 
 // Git is the part of *gitx.Client the engine reads (round context, clone
@@ -1678,6 +1687,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.handleRequests(ctx)
 	e.closeGrace(ctx)
 	e.stagings(ctx) // staging_status.go: the open PRs' staging status; each Refresh runs off the tick
+	// agent_fault_retry.go: a failed round's agent fault gets one more
+	// round 30 minutes after its park, before dispatch.
+	e.retryAgentFaults(ctx, false)
 	// github_floor.go: the work the GitHub budget held, once it recovered,
 	// before dispatch gives the PR to another round.
 	e.continueBudgetHeld(ctx)
@@ -1779,8 +1791,10 @@ func (e *Engine) startup(ctx context.Context) {
 	e.recoverStagingResolves(ctx) // staging_resolve.go: a resolver's job holds its PR again before any round
 	e.startHeldFixes(ctx)         // fix_held.go: the `magnum fix` requests a drain held for this start
 	e.retryParked(ctx)            // retry_parked.go: what failed rounds parked under another build, config or prompts
+	e.retryAgentFaults(ctx, true) // agent_fault_retry.go: a failed round's agent fault gets one more round after a restart
 	e.reclassifyIneligible(ctx)
 	e.healTrivialSkips(ctx) // delta_open.go: the pushes an earlier build let stand on a review with something to fix
+	e.dateStalemates(ctx)   // stalemate.go: the flags an earlier build wrote without their time
 	e.recoverWhiteboards(ctx)
 	// whiteboard_pending.go: the whiteboards the drain this start ended skipped.
 	e.startPendingWhiteboards(ctx, "after the restart")

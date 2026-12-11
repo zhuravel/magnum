@@ -26,6 +26,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -243,6 +244,10 @@ func (m *factoryModel) commonKey(k string) tea.Cmd {
 		return m.snoozeNudges()
 	case reportKey:
 		return m.openReport()
+	case "T": // a task's decision cards (a call card's T is its call liaison's, questionKey); home and the task card have their own
+		if m.view == fvQuestion || m.view == fvReady {
+			return m.talkKey(m.task)
+		}
 	case "o":
 		r, ok := m.row(m.task)
 		if m.view == fvHome {
@@ -299,12 +304,19 @@ func (m *factoryModel) openMagnum(r FactoryRow) tea.Cmd {
 	return m.bar.start("Open magnum's pane of "+key, run)
 }
 
-// prKey is f, F, K, x or P on row r (home's, or the card's): on a row whose
-// open PR magnum's registry has (FactoryRow.PR: your PR's, or a task's),
-// magnum's fix of what is open (f), its switch out of autofix or back in
-// (F; a PR magnum leaves alone for another reason says why and runs
-// nothing), the stop of its fix loop (K; with no loop it says so) and the
-// merge of its parent (P, home's rows: the daemon's plan first, a dry run,
+// recreateHint is D's hint on a row or card of a PR whose fix failed to
+// start for its fix copy's databases (FactoryPR.RecreateDBs: after
+// fixwork.StartFailsOnYou failures in a row, as the factory counts them).
+var recreateHint = hint{"D", "recreate dbs"}
+
+// prKey is f, F, K, x, P or D on row r (home's, or the card's): on a row
+// whose open PR magnum's registry has (FactoryRow.PR: your PR's, or a
+// task's), magnum's fix of what is open (f), its switch out of autofix or
+// back in (F; a PR magnum leaves alone for another reason says why and runs
+// nothing), the factory's fix whose claim recreates its fix copy's
+// databases first (D, only where FactoryPR.RecreateDBs says its start
+// failed for them; elsewhere it says so), the stop of its fix loop (K;
+// with no loop it says so) and the merge of its parent (P, home's rows: the daemon's plan first, a dry run,
 // then its sentence as the y/N), each behind y/N and through the board's
 // own calls, which send it to whoever fixes the PR (the factory daemon for
 // a PR the factory fixes, magnum's for every other; the words stay the
@@ -359,6 +371,12 @@ func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {
 		return m.ask(f, onRow(r.ID, "fix off"), "Switch fix off for "+key+": autofix leaves it to you?", func(ctx context.Context) (ActionResult, error) {
 			return act.FixOff(ctx, pr.Ref, true)
 		})
+	case k == "D" && !pr.RecreateDBs:
+		return m.note(fmt.Sprintf("D recreates a fix copy's databases only once the fix of %s failed to start %d times in a row because "+
+			"they could not be reset, and while no claim of its fix runs", key, fixwork.StartFailsOnYou))
+	case k == "D":
+		return m.ask(f, onRow(r.ID, "recreate dbs"), "Recreate the databases of the fix copy of "+key+" (that copy's alone), then retry its fix?",
+			func(ctx context.Context) (ActionResult, error) { return act.FixRecreate(ctx, pr.Ref) })
 	case !pr.Fixing:
 		return m.note("no fix loop runs on " + key)
 	}
@@ -628,24 +646,27 @@ func prFixOffVerb(pr FactoryPR) string {
 // talkKey is T on task id's row (home's) or its task card: its liaison, as
 // `magnum factory talk <task>` (FactoryActions.Talk: the daemon starts the
 // liaison or finds it, then the screen steps into its pane), behind y/N.
-// A done task is refused with the command's words before anything is
-// asked (the daemon refuses a stopped or failed one, which home does not
-// tell apart); a row of your PR has no task, and no liaison.
+// A done task's question says the talk is about how it ended: its liaison
+// explains and records nothing (the daemon gives a stopped or failed one,
+// which home does not tell apart, the same liaison); a row of your PR has
+// no task, and no liaison.
 func (m *factoryModel) talkKey(id int64) tea.Cmd {
 	r, onHome := m.row(id)
 	key := m.taskKey(id)
 	switch {
 	case id <= 0 || r.yourPR():
 		return m.note("T talks with a task's liaison: " + key + " is a PR with no task")
-	case onHome && r.Group == GroupDone:
-		return m.note(key + " is done: a task that ended has no liaison to talk with")
 	case m.act == nil:
 		return m.note(noActions)
 	}
+	ask := "Talk with " + key + "'s liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there"
+	if onHome && r.Group == GroupDone {
+		ask = "Talk with " + key + "'s liaison about how it ended? It starts one Claude agent for this task in the factory's session, " +
+			"or finds the one already there; it explains and records nothing"
+	}
 	act := m.act
 	was := m.bar.asking
-	cmd := m.ask(&factoryFollow{kind: followTask, task: id}, onRow(id, "talk"),
-		"Talk with "+key+"'s liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there",
+	cmd := m.ask(&factoryFollow{kind: followTask, task: id}, onRow(id, "talk"), ask,
 		func(ctx context.Context) (ActionResult, error) { return act.Talk(ctx, id) })
 	if q := m.bar.asking; was == nil && q != nil {
 		q.label, q.wrap = "Talk with "+key+"'s liaison", true
@@ -701,7 +722,7 @@ func (m *factoryModel) homeKey(k string) (tea.Cmd, bool) {
 		if r, ok := m.selectedRow(); ok {
 			return m.openPage(k, r.ID), true
 		}
-	case "f", "F", "K", "x", "P":
+	case "f", "F", "K", "x", "P", "D":
 		if r, ok := m.selectedRow(); ok {
 			return m.prKey(k, r), true
 		}
@@ -1204,10 +1225,10 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 	case c.Calls != nil && m.view == fvQuestion:
 		c.Hints = callHints(c, c.Questions[c.Current])
 	case c.Calls != nil:
-		c.Hints = callRecapHints(len(c.Questions))
+		c.Hints = callRecapHints(c)
 	case m.view == fvQuestion:
 		p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
-		c.Hints = dropHints(p.questionHints(c, c.Questions[c.Current], c.Current), "z")
+		c.Hints = m.talkHint(dropHints(p.questionHints(c, c.Questions[c.Current], c.Current), "z"))
 	}
 	return c, true
 }
@@ -1276,8 +1297,7 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		case "T":
 			return m.callTalkKey(*c), true
 		case "d":
-			r, _ := m.row(m.task)
-			return m.doneKey(r, followDone), true
+			return m.callDoneKey(*c), true
 		case filesKey:
 			if drawnDetail(q) == nil {
 				return m.note("files: the fixer named no files for this call"), true
@@ -1294,6 +1314,10 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 				m.q.files, m.q.scroll = false, 0
 			}
 			return nil, k == "esc" || callTakes(k)
+		}
+		if q.Item != "" && k == "enter" { // an item: no option to take, enter goes on
+			m.itemSeen(c, cur)
+			return nil, true
 		}
 	}
 	if q.Past != "" { // an answer from your past answers: its own keys, ahead of the question's
@@ -1410,6 +1434,15 @@ func (m *factoryModel) take(c *QuestionCard, cur, i int) tea.Cmd {
 	return nil
 }
 
+// itemSeen is enter on item cur of call card c (CardQuestion.Item): the
+// batch notes it read, with no reply (callFollow sends nothing for it), and
+// the card moves on to the next question without an answer, else to the
+// recap.
+func (m *factoryModel) itemSeen(c *QuestionCard, cur int) {
+	m.batch(m.task, c).answers[batchKey(c.Questions[cur])] = factoryAnswer{option: -1, at: m.now()}
+	m.advance(c)
+}
+
 // advance moves to the next question without an answer, else to the recap.
 func (m *factoryModel) advance(c *QuestionCard) {
 	next := m.nextOpen(c, m.q.cur)
@@ -1485,8 +1518,7 @@ func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 		}
 		return m.planReplies(shown), true
 	case c.Calls != nil && k == "d":
-		r, _ := m.row(m.task)
-		return m.doneKey(r, followDone), true
+		return m.callDoneKey(*c), true
 	case c.Calls != nil && k == "T":
 		return m.callTalkKey(*c), true
 	}
@@ -1603,8 +1635,18 @@ func (m factoryModel) readyCard() (ReadyCard, bool) {
 		c.input = &cardInput{label: "Your note to the writer · enter asks y/N · esc drops it", text: t.text, after: t.after}
 	}
 	c.rule = m.rule()
-	c.Hints = newCardPainter(m.viewWidth(), m.st, m.g, m.now()).readyHints(c)
+	c.Hints = m.talkHint(newCardPainter(m.viewWidth(), m.st, m.g, m.now()).readyHints(c))
 	return c, true
+}
+
+// talkHint is a task's decision card's hints hs with T's talk before the
+// last one (esc), where the screen runs actions: T talks with the task's
+// liaison there as on home (commonKey).
+func (m factoryModel) talkHint(hs []hint) []hint {
+	if m.act == nil || len(hs) == 0 {
+		return hs
+	}
+	return slices.Insert(hs, len(hs)-1, hint{"T", "talk"})
 }
 
 func (m *factoryModel) readyKey(k string) (tea.Cmd, bool) {
@@ -1832,8 +1874,14 @@ func (m factoryModel) taskCard() TaskCard {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"K", "stop magnum"})
 	}
 	c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), m.undoHints(r, !c.Retry)...) // before esc and ?
-	// T talks with the task's liaison, which a task that ended has none of (talkKey).
-	if m.act != nil && r.Group != GroupDone {
+	// o in home's words (the pane it steps into, the output it follows), then T, which talks with the task's
+	// liaison, about how it ended on a done task's card (talkKey).
+	if follow := m.followHint(r); follow != "" {
+		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"o", follow})
+	} else if pane := m.paneHint(r); m.act != nil && pane != "" {
+		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"o", pane})
+	}
+	if m.act != nil {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"T", "talk"})
 	}
 	if deployFirst {
@@ -1862,6 +1910,9 @@ func (m factoryModel) prCardHints(r FactoryRow, c TaskCard) []hint {
 		hs = append(hs, hint{"c", rowActDefs[actFixCI].label})
 	}
 	hs = append(hs, hint{"F", prFixOffVerb(*r.PR)})
+	if r.PR.RecreateDBs {
+		hs = append(hs, recreateHint)
+	}
 	if r.PR.Fixing {
 		hs = append(hs, hint{"K", "stop"})
 	}
@@ -1947,9 +1998,9 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		return m.rateKey(v, k), true
 	}
 	switch {
-	case k == "f" || k == "F" || k == "K":
+	case k == "f" || k == "F" || k == "K" || k == "D":
 		if r.ID == 0 {
-			return m.note("f, F and K act on a PR in magnum's registry: " + m.taskKey(task) + " has none there"), true
+			return m.note("f, F, K and D act on a PR in magnum's registry: " + m.taskKey(task) + " has none there"), true
 		}
 		return m.prKey(k, r), true
 	case k == "c":

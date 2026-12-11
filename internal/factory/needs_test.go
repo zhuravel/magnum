@@ -183,6 +183,27 @@ func TestARestartTakesAgainAStandingAlertBeforeManyOthers(t *testing.T) {
 	r.wantNeeds("after the restart", "example/shop#7")
 }
 
+// Of alerts of one task in the same words, a restart takes again the newest
+// alone: they count alike, and the newest says when the wait last began.
+// Mutant: every one of them taken, which kept the older alerts of the same
+// words in the delivery's shown list beside the newest.
+func TestARestartTakesAgainTheNewestOfAlertsInTheSameWordsAlone(t *testing.T) {
+	r := newFixAlertRig(t)
+	r.e.raiseAgain(r.ctx, r.shop(), shopCall)
+	r.tick()
+	r.after(2 * time.Minute)
+	r.e.raiseAgain(r.ctx, r.shop(), shopCall)
+	r.tick()
+	r.after(2 * time.Minute)
+	r.wantNeeds("before the restart", "example/shop#7")
+	r.restart()
+	r.tick()
+	r.wantNeeds("after the restart", "example/shop#7")
+	if n := len(r.e.alerts.shown); n != 1 {
+		t.Fatalf("a restart took again %d alerts of the call in the same words, want the newest alone", n)
+	}
+}
+
 // A read of the alerts after a start that fails is tried again at a later
 // tick: what stood before the restart still counts.
 func TestARestartsReadOfTheStandingAlertsThatFailsIsTriedAgain(t *testing.T) {

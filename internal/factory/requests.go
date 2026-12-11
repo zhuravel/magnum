@@ -232,6 +232,8 @@ func (e *Engine) handleRequest(ctx context.Context, q registry.Request) {
 		e.prRequest(ctx, q) // fix_requests.go
 	case ReqFixFault:
 		respond(e, ctx, q, e.faultRequest) // fix_fault.go
+	case ReqHeartbeat:
+		respond(e, ctx, q, e.heartbeatRequest) // heartbeat.go
 	default:
 		e.complete(ctx, q, fmt.Errorf("unknown request kind %q", q.Kind), "")
 	}

@@ -90,6 +90,13 @@ type OpenVerdict struct {
 	// verdict names (fix_optional.go): P3s whose Fix leaves the choice to
 	// the operator, which hold nothing and wait for them at the merge.
 	Optional []string `json:"optional,omitempty"`
+	// Behind are the links of a person's review work (threads and review
+	// bodies of another reviewer who is no bot) whose start a hold keeps,
+	// which the factory's heartbeat asks you about; BehindHold names the
+	// hold: rule 2's attention (BehindAttention), your stop of a loop
+	// (BehindStop) or the day's cap of loops (BehindCap).
+	Behind     []string `json:"behind,omitempty"`
+	BehindHold string   `json:"behind_hold,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required
@@ -108,6 +115,18 @@ type OpenVerdict struct {
 	Rerun         bool `json:"-"`
 	ReadCIBase    bool `json:"-"`
 	RecheckCIRead bool `json:"-"`
+	// ReReview: the head's review of magnum's was posted with no result
+	// (Facts.NoResult), and the look asks magnum's forced re-review of the
+	// head (the factory's lookNoResult). Not stored.
+	ReReview bool `json:"-"`
+}
+
+// NoResultAsk is the look's ask for magnum's forced re-review of Head,
+// whose run Run posted a review with no result, at At (Ledger.NoResult).
+type NoResultAsk struct {
+	Head string    `json:"head"`
+	Run  string    `json:"run"`
+	At   time.Time `json:"at"`
 }
 
 // OpenNeed is one thing that needs the operator: its kind (thread, review,
@@ -291,6 +310,11 @@ type Ledger struct {
 	// drops them with it (SyncLookCalls); in.Calls takes them
 	// (LookCallTimes), and the factory screen shows each as a call's card.
 	LookCalls []LookCall `json:"look_calls,omitempty"`
+	// NoResult is the factory's look's ask for magnum's forced re-review
+	// of a head whose review of magnum's was posted but stored no result
+	// (Facts.NoResult): the head, the run without a result, and when. Once
+	// per head (DecideOpen's noResultWait). Empty in a ledger of magnum's.
+	NoResult NoResultAsk `json:"no_result,omitzero"`
 	// Stopped is your stop of the PR's fix loop, which holds autofix off the
 	// head it stopped at (autofix_holds.go: StopHold), and StartFail the
 	// backoff after the loops that ended as failed before their first turn
@@ -298,13 +322,26 @@ type Ledger struct {
 	// (decideWork); nil for none, and always in a ledger of magnum's.
 	Stopped   *StopHold  `json:"stopped,omitempty"`
 	StartFail *StartFail `json:"start_fail,omitempty"`
+	// Nothing are the keys of other reviewers' review bodies and comments
+	// a loop's final cycle handed that its fixer judged to ask for nothing
+	// (`no reply: asks for nothing` under its "## Other reviewers":
+	// RemarksNothing), with when the look saw that loop end: seen, they hold
+	// nothing (SortOpen), as a handed bot's receipt does. A remark's key
+	// names its last edit (RemarkKey), so an edit after the judgment is an
+	// item of its own. The factory's look records them (its
+	// fix_open_loops.go), drops one a later final cycle handed without that
+	// judgment, and prunes them with Handed; empty in a ledger of magnum's.
+	Nothing map[string]time.Time `json:"nothing,omitempty"`
+	// Recreate is your ask that the PR's next fix claim recreate its fix
+	// copy's databases (RecreateAsk); nil for none.
+	Recreate *RecreateAsk `json:"recreate,omitempty"`
 }
 
 // Clone is a copy of l that shares no map, slice or request with it: the
 // factory's look changes its step's ledger in place (a prune, a seed, a
 // request's answer) and compares it with the one it read before it writes.
 func (l Ledger) Clone() Ledger {
-	l.Handed, l.Waited, l.Alerted = maps.Clone(l.Handed), maps.Clone(l.Waited), maps.Clone(l.Alerted)
+	l.Handed, l.Waited, l.Alerted, l.Nothing = maps.Clone(l.Handed), maps.Clone(l.Waited), maps.Clone(l.Alerted), maps.Clone(l.Nothing)
 	l.Reviews, l.FixerHeads, l.Raised, l.Starts = slices.Clone(l.Reviews), slices.Clone(l.FixerHeads), slices.Clone(l.Raised), slices.Clone(l.Starts)
 	l.Read.Cut, l.Read.Others, l.Read.Mine = slices.Clone(l.Read.Cut), slices.Clone(l.Read.Others), slices.Clone(l.Read.Mine)
 	l.Conflict.Paths, l.LookCalls = slices.Clone(l.Conflict.Paths), slices.Clone(l.LookCalls)
@@ -327,6 +364,10 @@ func (l Ledger) Clone() Ledger {
 	if l.StartFail != nil {
 		f := *l.StartFail
 		l.StartFail = &f
+	}
+	if l.Recreate != nil {
+		r := *l.Recreate
+		l.Recreate = &r
 	}
 	return l
 }
@@ -652,7 +693,8 @@ func acceptedWaits(items []Item, l Ledger) []Item {
 // can be handed it: the fixer's file leaves resolved threads out) and every
 // thread a fixer answered twice whose reviewer answered again (never work
 // again). A handed bot's review body or comment is seen: a receipt, a
-// summary or a note, it drops out.
+// summary or a note, it drops out; so does a handed review body or comment
+// whose loop's fixer judged it to ask for nothing (Ledger.Nothing).
 func SortOpen(items []Item, l Ledger) (work, needs []Item) {
 	for _, it := range items {
 		handed := l.leftToAuthor(it) // fix_open_needs.go: handed to a loop, or a reviewer's pushback
@@ -667,6 +709,7 @@ func SortOpen(items []Item, l Ledger) (work, needs []Item) {
 		case it.Kind == ItemThread && it.FixerReplies >= 2:
 			needs = append(needs, it)
 		case handed && it.Class == ClassBot && it.Kind != ItemThread:
+		case handed && l.saidNothing(it): // the fixer judged it to ask for nothing
 		case handed:
 			needs = append(needs, it)
 		default:
@@ -674,6 +717,13 @@ func SortOpen(items []Item, l Ledger) (work, needs []Item) {
 		}
 	}
 	return work, needs
+}
+
+// saidNothing reports whether it is another reviewer's review body or
+// comment a loop's fixer judged to ask for nothing (Ledger.Nothing).
+func (l Ledger) saidNothing(it Item) bool {
+	_, ok := l.Nothing[it.Key]
+	return ok && (it.Kind == ItemReview || it.Kind == ItemComment)
 }
 
 // waitsOf are the keys of the items of needs that a fixer's external file

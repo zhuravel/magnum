@@ -345,3 +345,123 @@ func TestBoardRowCarriesTheSlotsHold(t *testing.T) {
 		t.Fatalf("slot holds by PR = %v (slots %v), want head_drift for #1 only", got, slotOf)
 	}
 }
+
+// A PR's attention waits since magnum raised it (BoardRow.AttentionSince,
+// AttentionRaisedAt): its newest event that raised one, magnum's or the
+// factory's, which any later write of the row leaves where it was; the
+// factory's lift of its own attention is no raise. A PR in another state
+// has none, and so has an attention no event records (its start unknown).
+// Before, the board took magnum's last write of the row, so a colleague's
+// comment made a three-day attention read "2m".
+func TestAnAttentionWaitsSinceItWasRaised(t *testing.T) {
+	st, c := newStore(t)
+	ctx := context.Background()
+	repo := mustRepo(t, st)
+	pr := func(n int, state string) PR {
+		t.Helper()
+		res, err := st.UpsertPRFromGitHub(ctx, GitHubPR{RepoID: repo.ID, NodeID: "PR_" + itoa(int64(n)), Number: n, URL: "u" + itoa(int64(n)),
+			HeadSHA: "h", GHState: GHOpen, GHUpdatedAt: new(t0), InitialState: state, Identity: "talkable-app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.PR
+	}
+	event := func(n int, at time.Time, level, kind string) {
+		t.Helper()
+		if _, err := st.AppendEvent(ctx, Event{At: at, Level: level, Subject: new("pr:talkable/talkable#" + itoa(int64(n))), Kind: kind, Message: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raised := t0.Add(-72 * time.Hour)
+	byMagnum, byFactory, unknown, reviewed := pr(1, PRNeedsAttention), pr(2, PRNeedsAttention), pr(3, PRNeedsAttention), pr(4, PRReviewed)
+	event(1, raised.Add(-24*time.Hour), "warn", EventPRNeedsAttention) // an earlier attention, lifted since
+	event(1, raised, "warn", EventPRNeedsAttention)
+	event(1, raised.Add(time.Hour), "info", "pr.status_comment")
+	event(2, raised, "warn", EventFactoryAttention)
+	event(2, raised.Add(time.Hour), "info", EventFactoryAttention) // a lift's: no raise
+	event(4, raised, "warn", EventPRNeedsAttention)
+	c.Set(t0.Add(time.Hour))
+	for _, p := range []PR{byMagnum, byFactory, unknown, reviewed} {
+		if err := st.UpdatePR(ctx, p.ID, func(u *PRUpdate) { u.Set("activity_at", t0.Add(time.Hour)) }); err != nil { // a colleague's comment
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.Board(ctx, BoardFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]time.Time{1: raised, 2: raised, 3: {}, 4: {}}
+	for _, r := range rows {
+		if !r.AttentionSince.Equal(want[r.Number]) || !r.ChangedAt.Equal(t0.Add(time.Hour)) {
+			t.Errorf("#%d: attention since %v (row changed %v), want %v", r.Number, r.AttentionSince, r.ChangedAt, want[r.Number])
+		}
+	}
+	for n, p := range map[int]PR{1: byMagnum, 2: byFactory, 3: unknown} {
+		at, err := st.AttentionRaisedAt(ctx, p.ID)
+		if err != nil || !at.Equal(want[n]) {
+			t.Errorf("AttentionRaisedAt(#%d) = %v, %v; want %v", n, at, err, want[n])
+		}
+	}
+}
+
+// Prune keeps the event that raised the attention of a PR still in
+// needs_attention, however old: the newest raise of such a PR, which the
+// board's and the factory's AttentionSince read. It prunes by age, as
+// before, an earlier raise of the same PR, a lift's event and the raise of
+// a PR no longer in needs_attention. Before, an attention older than
+// keep_events lost its start, and both screens counted it from magnum's
+// last write of the row, which every poll moves.
+func TestPruneKeepsTheRaiseOfAnAttentionThatStillWaits(t *testing.T) {
+	st, c := newStore(t)
+	ctx := context.Background()
+	repo := mustRepo(t, st)
+	pr := func(n int, state string) PR {
+		t.Helper()
+		res, err := st.UpsertPRFromGitHub(ctx, GitHubPR{RepoID: repo.ID, NodeID: "PR_" + itoa(int64(n)), Number: n, URL: "u" + itoa(int64(n)),
+			HeadSHA: "h", GHState: GHOpen, GHUpdatedAt: new(t0), InitialState: state, Identity: "talkable-app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.PR
+	}
+	event := func(n int, at time.Time, level, kind string) int64 {
+		t.Helper()
+		id, err := st.AppendEvent(ctx, Event{At: at, Level: level, Subject: new("pr:talkable/talkable#" + itoa(int64(n))), Kind: kind, Message: "m"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	raised := t0.Add(-60 * day)
+	byMagnum, byFactory := pr(1, PRNeedsAttention), pr(2, PRNeedsAttention)
+	pr(3, PRReviewed)
+	earlier := event(1, raised.Add(-day), "warn", EventPRNeedsAttention) // an earlier attention, lifted since
+	kept1 := event(1, raised, "warn", EventPRNeedsAttention)
+	kept2 := event(2, raised, "warn", EventFactoryAttention)
+	lift := event(2, raised.Add(time.Hour), "info", EventFactoryAttention) // a lift's: no raise
+	gone := event(3, raised, "warn", EventPRNeedsAttention)
+	c.Set(t0)
+	if _, err := st.Prune(ctx, 30*day, 0); err != nil {
+		t.Fatal(err)
+	}
+	left := map[int64]bool{}
+	for _, n := range []int{1, 2, 3} {
+		evs, err := st.EventsBySubject(ctx, "pr:talkable/talkable#"+itoa(int64(n)), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range evs {
+			left[e.ID] = true
+		}
+	}
+	for id, want := range map[int64]bool{earlier: false, kept1: true, kept2: true, lift: false, gone: false} {
+		if left[id] != want {
+			t.Errorf("event %d kept = %v, want %v", id, left[id], want)
+		}
+	}
+	for _, p := range []PR{byMagnum, byFactory} {
+		if at, err := st.AttentionRaisedAt(ctx, p.ID); err != nil || !at.Equal(raised) {
+			t.Errorf("AttentionRaisedAt(#%d) = %v, %v after the prune; want %v", p.Number, at, err, raised)
+		}
+	}
+}

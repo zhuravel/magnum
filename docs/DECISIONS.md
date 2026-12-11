@@ -931,6 +931,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   cut), TestWhatNoInterruptedAddLeftStays, TestAWorktreeAddHasItsOwnLongerLimit (mutant: the add on the 5-minute
   limit), TestTheAddsOfOneCloneRunOneAtATime (mutant: no lock) and TestWorktreeDiscardClearsItsDirsInterruptedAdd
   (mutant: the locked entry skipped).
+- **post_checkout_paths: a pool reruns post_checkout when files a build reads change** (2026-12-10). A
+  pool slot's webpack packs were what its setup built on the day the slot was made: post_checkout reran only
+  on a lockfile or a command change, and nothing else rebuilt them. When the base added a pack entry (a new
+  stylesheet bundle), the rounds whose specs rendered a page with it failed on the slot's stale manifest of
+  entry points: `magnum status` listed 6 rounds of one repository on that machine issue and 2 more in other
+  words, the reviewers stubbed the entry to run their specs, and 15 of 18 slots and 3 of 5 factory copies
+  still lacked it. Now a `[[pool]]`'s `post_checkout_paths` (pathspecs, schema_paths' rules) joins lock_sha:
+  the lines `git diff-tree` gives for the files they match at HEAD (gitx.TreeFiles: mode, blob id, path) are
+  hashed after the commands under a name of their own, so a checkout or a release whose matching files
+  differ from the last run's reruns post_checkout, where the operator puts the build after the installs.
+  None matching (or the key unset) adds nothing, so the pinned hash of a pool without the key does not move
+  and no slot reruns anything at the build that brings the key. Kept: one record (lock_sha) and one command
+  list, so a lockfile change also rebuilds (a new package can change the build's output) and a change under
+  the paths reruns the installs, which are no-ops then. Rejected: reading the build's own manifest for a
+  missing entry (it knows one tool's file format), a list of builds each with its own paths and record (a
+  slot column or KV rows per entry for a second command list, while one list covers it). The rate: the hash
+  reads the files at the slot's HEAD, a PR's head and not its merge with the base, and PR heads lag the base,
+  so most slot handovers build twice, about a minute each: once at the release (back to the base) and once at
+  the next PR's checkout (on 2026-12-10, 38 of 47 recently updated open PRs differed from the base under the two
+  paths, 5 of them by their own change). A round that reuses its slot for the same head builds nothing. Tests,
+  failing first:
+  TestAChangeUnderPostCheckoutPathsRerunsPostCheckout (mutant: no paths in the hash; post_checkout ran 0
+  times), TestTheLockHashMovesOnlyWithTheLockfilesAndTheCommands' new half (mutant: the section written for
+  no files too; the pinned hash moves) and TestValidatePools' blank path (git refuses an empty pathspec, so a
+  blank entry would fail every checkout and release; mutant: no check, the config loads).
 
 ## Scheduling
 
@@ -1565,6 +1590,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
   that the head is a commit of the PR's own after the merge, the full pass). Mutants, each killed: the key
   without the head, the pending guess kept, a failed measure kept as "no", an own diff not read counted as
   measured.
+- **At the Codex hard cap a round runs without Codex** (2026-12-10; amends "The Codex budget gates dispatch").
+  On 2026-12-10 Codex sat at 98% of its weekly limit with four days to the reset, and the hard cap's pause held
+  every review round that needed Codex for those days while Claude had room. The design already prefers a
+  fallback to a wait: a shared launch failure's hold runs the watch's `judge_fallback` instead of holding the
+  rounds ("A launch failure shared across PRs holds its kind until a probe launches it", which rejected a tool
+  pause because "it holds every round that uses the kind instead of running the fallback"), and the factory's
+  stages yield their Codex roles to Claude at `codex_soft`. Now `[usage] codex_hard_fallback` (default false: the
+  operator turns it on, and until then nothing changes) runs
+  a round without Codex while the hard cap's pause lasts (`cappedRoles`, before the kind holds in `rolesForPR`,
+  so dispatch, the setup, the settle and `magnum review`'s answer see the same roles): the watch's
+  `judge_fallback` judges in a Codex judge's place, and every other Codex role sits out, codex-review's shell
+  `codex review` too, since unlike a kind hold's TUI failure the cap is about the budget the shell role spends.
+  The pause, not the reading, decides, so `magnum resume --tool codex` gives rounds their Codex roles back. A
+  Codex judge without a `judge_fallback` of another kind keeps its roles and the round waits, as before. Each
+  round that starts so writes an info `round.without_codex` event on its PR before its `engine.round_start`,
+  naming the judge that took over and the roles that sat out; `magnum status` lists those rounds since the
+  window's reset on the codex line (`hard_fallback` and `without_codex` in the JSON), the line and the codex
+  pause's fix say that rounds run without Codex, and the hard cap's toast says the same. A PR flagged for Codex
+  already runs without it and writes no event. The factory's local review, a task's and a fix cycle's, yields its
+  Codex to magnum's reviews from `codex_soft` on and so waited out the hard cap too, a fixer's commits held until
+  the reset; at the hard cap with the key on it now runs as magnum's rounds do (`cappedRoles` in codex_cap.go:
+  `localRoles` with Codex off, before its waits, on its own reading of the budget and your overrule), with an
+  info event (`review.without_codex` on the task, `fix.local_without_codex` naming the PR's work); a Codex judge
+  no judge of another kind replaces keeps the roles, and the round waits. Not done: the soft cap's hold of full
+  re-reviews and the factory's yield between the caps (they save the budget for first reviews and for magnum's
+  rounds; a fallback there would spend Claude on rounds the cap means to defer). A round without Codex never
+  approves, as the App or as the operator: its judge gets the fixed words "Codex did not review it" (a clean
+  verdict posts as a comment, with a `round.approval_refused` event and `without_codex` on its round_start), and
+  auto-approval refuses the head that round reviewed (`pr.<id>.without_codex_head`, cleared by a later round
+  that runs a Codex role); its findings and comments still post. The factory's second opinion runs the
+  `judge_fallback` in the Codex judge's place, so after a local round that the same judge already judged at the
+  cap it does not run, and the task says why; a second opinion by another role still runs. Rejected: running Codex's review
+  on Claude as a second Claude reviewer (a second reader of the same model adds little and doubles Claude's
+  spend). Tests, failing first: TestAtTheHardCapARoundRunsWithoutCodex,
+  TestAtTheHardCapWithTheFallbackOffARoundWaits, TestAtTheHardCapAWatchWithoutAJudgeFallbackWaits,
+  TestAForcedReviewAtTheHardCapSaysWhetherItWaits, TestStatusNamesTheRoundsThatRanWithoutCodex,
+  TestAtTheCodexHardCapALocalRoundRunsWithoutCodex, TestAtTheCodexHardCapWithTheFallbackOffALocalRoundWaits,
+  TestAtTheCodexHardCapALocalRoundWithoutAFallbackJudgeWaits,
+  TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex, TestARoundWithoutCodexNeverApproves,
+  TestAReviewWithoutCodexIsNotApprovedAsTheOperator, TestAtTheCodexHardCapARoundGetsNoSecondOpinionFromItsOwnJudge,
+  TestUsageAndParkIdleDefaults.
 
 ## Agents in panes
 
@@ -8737,6 +8803,63 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and the cause in TestAHardQuitClosesAPaneWhoseSavedTextACtrlCLeaves (agents), TestAReusedDraftIsToastedOnce
     (engine). TestAHardQuitWithNoTextToClearRefusesAScreenWithNoComposer (agents) fails without the guard.
 
+- **2026-12-10: doctor warns when Claude Code bills an API key or a cloud provider.** Claude Code's
+  authentication order puts `ANTHROPIC_API_KEY` and an `apiKeyHelper` (and the Bedrock and Vertex switches) before
+  the claude.ai login, and `claude auth status` says so (`authMethod: api_key` with `apiKeySource`, or an
+  `apiProvider` other than `firstParty`). Magnum's one brake on Claude's spend is the subscription's usage limit,
+  which pauses the kind; a key has none, so it would bill every review per token unchecked, or block each
+  interactive start on the key's approval dialog, which magnum never answers. Another factory strips both variables from every session for this reason. Magnum warns instead
+  (`claude billing` in `magnum doctor`, after a passing login line, parsed from the login check's own output, so
+  no extra process): a user who pays per token or uses a gateway on purpose keeps working. `authMethod:
+  oauth_token` is shared by a subscription's `CLAUDE_CODE_OAUTH_TOKEN` and a gateway's `ANTHROPIC_AUTH_TOKEN`
+  (which Claude Code takes first), so for it doctor reads whether `ANTHROPIC_AUTH_TOKEN` is set in its own
+  environment, never its value. A key that `/login` made with a Console account (`apiKeySource: /login managed
+  key`) lives in no variable, so its fix is a new login with the subscription account. Rejected: unsetting the variables in every
+  launch line (the pane's shell startup files run after the pane's env, so only an `env -u` prefix on all three
+  pane backends would hold, and it would break a deliberate API-key or gateway setup without a config key).
+
+- **The idle park quits hard an agent stuck on a dialog after magnum's own command** (2026-12-10). After a
+  round ended, the early park typed claude-simplify's `/exit` while 6 background tasks it had started still ran.
+  The agent did not quit, a later look found its composer not bare, and 4 minutes later it waited on a dialog
+  (herdr-core: blocked). Nothing ended it for more than 6 hours:
+  - the `/exit`'s delivery record stayed open. A command is proven only by a look at an agent at rest, never by
+    a transcript, and the record belongs to no run, so only the session's end abandons it. `magnum status`
+    said "a command typed at 14:52 is not proven yet; its next prompt waits";
+  - the idle park takes nothing of a PR while an agent works or is blocked (planPark, and Park refuses a
+    blocked agent too), so the PR's other two agents and its slot stayed held;
+  - the "needs you" toast of the blocked agent came back every 30 minutes.
+  Now an agent blocked for an hour (`stuckBlockAfter`) since a command of magnum's own that nothing proved (the
+  session's open record is a command written before the block began) is quit hard and alone
+  (`Agents.QuitHard`: ctrl+c, the exit keys, then the pane closed), under every other condition of the idle
+  park (no round, fix or whiteboard job, no person within human_cooldown, no pinned or held slot), with one
+  `pr.park_stuck` warning. The PR's other agents park at a later tick as usual; a failed quit backs off as a
+  failed park does. parkIdle no longer skips a PR by the tick's `busyPR`: that is the same read of the live
+  sessions that planPark refuses an agent at work or blocked on, so only the exception passes. A person who
+  typed in the PR's panes after the command (`human_active_at` later than the record) refuses it too: their
+  own turn can raise the dialog, and a hard quit's ctrl+c would deny it (review of 2026-12-10).
+  - Why it is safe: such a dialog follows magnum's own key, no run waits for its answer, and the toast asked
+    the operator for an hour. A dialog with no such command before it (a turn's permission prompt with
+    `on_permission_prompt = "wait"`, the agent's own question, a command typed after the dialog came up, a
+    person's input after the command) stays the operator's.
+  - Open: the hour counts from the first dialog of a chain the observe passes saw as one (agent_status_at moves
+    only on a status change), any command counts (not only the exit keys), and no key turns it off.
+  - Rejected: settling the command's record after a bound (a text typed next could follow an `/exit` still in
+    the composer, the very case the record guards); making Park take blocked agents in general.
+  - Tests: TestIdleParkQuitsHardAnAgentBlockedAfterItsOwnCommand and
+    TestIdleParkLeavesAnAgentBlockedWithoutItsOwnCommand (engine), each failing without its guard.
+
+- **A click on a wait may show your own Herdr window** (2026-12-10). The operator asked on 2026-12-10: "I should
+  get a clickable alert in Herdr or on Mac that would open correct herdr pane". His factory screen and PR board run
+  in his own Herdr window, on his own core session (`default`), not in magnum's. So the click must reach that window.
+  `magnum goto` (Screens and commands) is the one exception to the rule of S12 and its review that magnum never
+  switches the space or the tab of his window. When he clicks an alert or a Needs you row, goto may select the
+  space and the tab of a screen of his in his own core session, focus its pane there (`herdr-app do` with
+  `HERDR_APP_HOME` set to his window's home: `$XDG_CONFIG_HOME/herdr-app` when that is set, else
+  `~/.config/herdr-app`), and raise the Herdr app. Nothing else changes. The daemons, `magnum open`,
+  `reveal_on_attention` and every other automatic path still never touch his window, and `CheckHerdrAppHome` still
+  refuses his home as `[herdr_core] app_home` for magnum's own panes. goto never creates a terminal in his core: a
+  new screen opens in magnum's panes. S12 itself is unchanged.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
@@ -9682,6 +9805,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the load of `factory start`, its test panics, and the old setup passed it. If a run keeps a loaded config,
   `TestTheHarnessesLeaveTheConfigToTheCommand` fails. AGENTS.md says it.
 
+- **T is offered wherever a task shows** (2026-12-10, the comparison with another factory, whose every card names its
+  "discuss with Claude" key and says what it does; amends "Home's hints speak the approved frames' words").
+  - Why. T opens the one agent that knows the task, and the operator found it only in `?`: home's hint line and every
+    right-click menu left it out, and the question card and the ready card, the two cards where you decide, did not
+    take it at all.
+  - The rule. Home's hints offer `T talk` after `o` on a task's row (never on your PR's row, which has no task), and
+    its menu `talk with its liaison`. The question card and the ready card take `T` (the y/N and the talk of home's),
+    offer it before `esc`, and list it in their menus; the task card's menu lists it too. A call card's `T` stays its
+    call liaison's. The task card's hints also offer `o` in home's words (`o pane finding the cause`, `o follow
+    live.log`), which the card took but did not name.
+  - Tests, failing first: `TestTIsOfferedWhereverATaskShows`, `TestHomesMenuOffersNoTalkOnYourPR` and
+    `TestTheTaskCardOffersO` in internal/tui;
+    the approved frames' hints and `held-140.txt` gain `T talk`.
+
+- **The factory screen's answers not sent yet outlive it** (2026-12-10, the comparison with another factory, which
+  writes each draft to a file as it changes).
+  - Why. The question card's answers waited in the screen's memory until the recap's `y`: a quit, a crash or a
+    rebuild of the screen lost every answer you had given and not sent, and the questions are the factory's slowest
+    wait on you.
+  - The rule. The screen saves its batches after each message that changed them (`FactoryOptions.Drafts`; the CLI's
+    is `answer-drafts.json` beside the factory's registry, 0600, written atomically, removed when empty), only once
+    the factory was read, and without the batches of tasks whose question card it no longer shows (answered through
+    the liaison, ended). A new screen opens with them; `rebind` binds them to the questions it reads, as it binds a
+    batch whose card changed revision. A file that does not read starts the screen with none; a failed save is said
+    in the footer and the next change tries again. Two screens open at once keep the last one's drafts.
+  - Tests, failing first: `TestUnsentAnswersOutliveTheScreen` and `TestSavedAnswersOfQuestionsNoLongerShownAreDropped`
+    in internal/tui; `TestTheFactoryScreensDraftsLiveInAFile` in internal/cli. New exports: `tui.FactoryDraft`,
+    `tui.FactoryDraftAnswer`, `tui.FactoryDrafts`, `FactoryOptions.Drafts`, `paths.Layout.FactoryDrafts`.
 - **A red line at the top of both screens says what waits on you** (2026-12-10). The operator missed the
   decisions that waited on him: he did not see them, so he did not pick them. The PR board and the factory
   screen now draw one line right under their title, on every view, the cards and the help included. While
@@ -9728,6 +9879,184 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestFactoryWaitsLineSaysWhatWaitsOnYouOnEveryView, TestFactoryWaitsLineFitsANarrowScreen,
   TestFactoryAJumpsToTheOldestWait, TestFactoryClickHitsTheRowUnderTheWaitsLine,
   TestNeedsListsWhatWaitsOnYouFromBothDaemons and TestBoardNeedsReadTheBoardsOwnRows.
+
+- **What waits on you lists every NEEDS YOU row, from the time each wait began** (2026-12-10). A fresh review
+  of the red line found that the list missed rows. Home put your own PR in NEEDS YOU when its merge was yours,
+  its CI failed, its reviewers asked for changes or nobody was asked to review it, and the list had no item for
+  it. So the line could say that nothing waited while NEEDS YOU listed a row. The list now takes home's rows
+  themselves (`tui.HomeNeeds` of `factory.ScreenData`): a task's row goes with the factory daemon's items, and
+  your own PR's row goes with the review daemon's. We did not copy the factory's wait rules into the board's
+  `reviewWait`, because two copies of the rules drift apart. Two invariant tests hold the sources together
+  instead: every row that home's builders put in NEEDS YOU has an item, and every board row that the painter
+  marks as needing you has one. To make the second one true, the board's part now follows the painter: an
+  attention or a stalemate counts only where its pill shows, and a draft is no longer left out.
+
+  The start of a wait was wrong. The board took magnum's last write of the PR's row, which every poll moves,
+  so a colleague's comment made a three-day attention read `2m`. An attention now waits since magnum raised
+  it: its newest `pr.needs_attention` or `fix.factory_attention` event at level warn (the factory's lift is
+  the same kind at level info). The events table already held these, so this needs no migration
+  (`store.AttentionRaisedAt`, and a subquery of the board's query for a PR in needs_attention). A stalemate
+  waits since magnum first flagged its threads: `engine.Stalemate.Since`, which later rounds keep. Neither
+  time ever falls back to the row's last write. A second review found two gaps. First, `store.Prune` removed
+  the raise event after `[daemon] keep_events`, so an attention older than 30 days lost its start. The prune
+  now keeps the newest raise event of every PR that is still in needs_attention, as it keeps the step rows. This
+  needs no migration and also covers every attention raised within the window before this build. Second, a
+  flag that an earlier build wrote has no `Since`. At its start, the review daemon gives such a flag the oldest
+  time that the registry proves (`dateStalemates`). Each of its threads holds its answer since the newest
+  `pr.stalemate` event that names it, so the flag stood since the oldest of those. With no such event left,
+  the time is the start itself, and the flag keeps it. An attention whose raise event a prune of an earlier
+  build removed has no provable start. It shows no age and comes last, which is honest, and that set only
+  shrinks.
+
+  An attention that a fix waiting in line will take is not yours yet. The board's row now carries `FixHeld`
+  (magnum's held fix, `engine.KVPRFixHeld`, and the factory's first cycle in line, `FixLoop.Starts`), and
+  the list leaves such a PR out, as the factory screen's home does.
+
+  The smaller points. The factory daemon's list can name a PR more than once (its fix lane and its staging
+  QA), so the list now gives one item per PR whose wait lists each wait with its lane (`waits` in JSON). The
+  staging QA of your own PR has its own lane word, `qa`, in place of `fix`. A topic loses only a leading
+  tracker key (`[ABC-123]`, `ABC-123:`) and the issue key that the title names: `UTF-8 export`, `CVE-2024-1234
+  fix` and `(Re)write…` keep their words. The cut counts runes, so a title that is not ASCII is cut where it
+  should be. Each screen reads the part that its frame does not read at most every 5 seconds, with one reader
+  for its life: the factory screen keeps one board source on one read-only opening of magnum's registry, and
+  the board keeps one reader of home. This replaces the "not done" note of the entry above. The board and
+  `magnum needs` read home without migrating the factory's registry, and only the factory's own commands
+  migrate it.
+
+  A part of the list that was not read must never look like nothing waits. A factory registry of another
+  schema (a new factory migration, while the factory daemon still runs the build before) first dropped all of
+  home's rows, your own PRs too. Now home reads your own PRs from magnum's registry without the factory's, and
+  the list says that home was not read in full (`needyou.List.HomeUnread`, `home_unread` in JSON). A failed read
+  of your own PRs sets it too. The red line says `the factory's home not read` right after the count, or beside
+  `nothing waits on you`, and `magnum needs` says it in its note. We made the flag negative so that a zero
+  `List`, as every older test and caller builds it, still reads as complete. `magnum needs` also opens magnum's
+  registry for a query only (`openMagnumQuery`): it no longer creates a missing registry or migrates an old one.
+  A third review found the same gap on the other side and in `factory status --json`. The red line said that
+  magnum's registry was not read only beside `nothing waits on you`, so a count that missed every wait of the
+  review daemon gave no sign. It now says `magnum's registry not read` right after the count too, beside the
+  note of home when neither part read. `factory status --json`'s `needs_you` gave only `at`, `count` and
+  `items`, and its read of home did not notice a failed read of your own PRs. It now carries `factory`,
+  `review` and `home_unread` as `magnum needs --json` does, and its read of home watches the read of your PRs
+  as the screen's frame does (`ownReadWatch`). Its `at` stays the time that the daemon wrote its list.
+
+  The short wait of home's item is the row's own `Short`, which each wait's builder writes as what is yours.
+  Before, the list cut the row's words at the first ` · ` to drop magnum's side (`nothing open at a1b2c3d ·
+  approved, merge is yours`). But a PR that must go to a staging env before its merge puts the deploy first
+  (`deploy to a staging before the merge (it changes …) · nothing open at …`), so its item read as your merge,
+  and a fixer's items read `2 more`. The list now cuts the words only when the row has no `Short`. The look's
+  idle merge (`verdictWait`) had magnum's side as its `Short` (`nothing open at a1b2c3d`), while the same merge
+  read by `mergeWait` had `approved, merge is yours`. Both now say what is yours, on a narrow factory screen too.
+
+  Two smaller points. A muted PR in needs_attention keeps its attention pill on the board, and home keeps your
+  own such PR in NEEDS YOU (`offOf` reads the attention before the mute), so the list keeps it too. The second
+  review thought that home put it in LEFT ALONE, but the code and a test case show NEEDS YOU. With `[board]
+  own_prs = "factory"`, the board's hint for a wait of your own PR says `on the factory screen`, not `not in
+  this view` (`PRBoardOptions.OwnOnFactory`, from home's own PRs and the rows that the board leaves out).
+
+  Tests: TestEveryHomeRowInNeedsYouHasAnItem, TestEveryRowTheBoardMarksAsNeedingYouHasAnItem,
+  TestEveryListHasWhatHomePutsInNeedsYou, TestAnAttentionWaitsSinceItWasRaised,
+  TestAStalemateKeepsTheTimeItWasRaised, TestPRStatesReadWhenTheAttentionAndTheStalemateBegan,
+  TestAnOwnPRsAttentionAndStalemateWaitSinceTheyWentUp, TestTheBoardsRowsSayWhenTheAttentionAndTheStalemateBegan,
+  TestAnAttentionAFixInLineTakesIsNotListed, TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds,
+  TestAnUnreadableHomeStillListsYourPRsAndSaysSo, TestTheWaitsLineSaysWhenHomeWasNotRead,
+  TestNeedsCreatesNoRegistryAndMigratesNone, TestPruneKeepsTheRaiseOfAnAttentionThatStillWaits,
+  TestAStalemateFlaggedBeforeItsTimeWasKeptTakesTheTimeItsEventsProve,
+  TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen, TestTheBoardKnowsWhichWaitsAreYourOwnPRsOnTheFactoryScreen,
+  TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestTheWaitsLineSaysWhenMagnumsRegistryWasNotRead,
+  TestFactoryStatusNeedsYouSaysWhatItDidNotRead, TestAnIdleApprovedPRWaitsOnYouToMerge,
+  TestMergeListsEachPROnceOldestFirst and TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
+
+- **`magnum goto <key>` shows where you act on a wait** (2026-12-10). The operator's words: "I should get a
+  clickable alert in Herdr or on Mac that would open correct herdr pane". goto is what that click runs. It reads
+  the list as `magnum needs` reads it (`gatherNeedsRows`: home's rows too) and finds the wait in it by its key,
+  or by a task's number that names exactly one item. A PR's waits are one item under the key of one of them (the
+  entry above), so the PR's key and the key of any of its waits name that item: an alert of the staging QA of
+  one env must not say that its wait is gone because the item took the other env's key. The screens find a
+  request's item the same way (`tui.gotoIn`). `magnum needs --json` gives each item `goto`, the argv of this
+  binary's goto of its key, so an alert and a Needs you row run it without a shell.
+
+  Where it goes. An agent of the wait's PR blocked on a dialog, and the live agent pane of a PR that needs
+  attention, are focused as `magnum attention` focuses them (actDeps.focus). A parked session is never restored:
+  a restore claims a slot and holds the PR, which a click must never do. A wait of the factory daemon (questions,
+  a ready card, a fixer's call, your own PR's staging QA, a blocker), and your own PR's while `[board] own_prs =
+  "factory"`, goes to the factory screen, its card open. Any other PR's goes to the PR board, the PR selected,
+  and the board widens to every PR of every owner when its view hides it. That widening is for the board on
+  screen alone: a click changes no saved setting (the owner scope, the view, h), so the next board opens as you
+  left it. A screen never takes away what you type: while the filter, an answer, the new task's form, a y/N, a
+  rating that waits for its reason or the settings screen has the keyboard, the footer says what waits, and the
+  screen keeps the request and shows it on the first second after you are done. A request older than a minute
+  by then is dropped (`tui.GotoKeep`, counted from when goto left it): settings closed an hour later must not
+  jump to a stale wait.
+
+  How a running screen is found (the coordinator's decision). focus.json was not used: the factory daemon
+  writes it only on a focus or a blur, so it named a pid that had ended. Each screen (`magnum factory`, and the
+  board while it runs, since the dashboard behind tab takes no request) now writes a record of itself in
+  `<state>/screens/screen-<pid>.json` (`internal/screens`, stdlib and fsx only): its pid, its process's start
+  (`ps lstart`, which tells it from a later process with its pid), when it started, when its terminal last gained
+  the focus (Bubble Tea's focus reports, `FactoryOptions.Focused` and `PRBoardOptions.Focused`), and its pane as
+  its environment names it: `HC_TERMINAL_ID` and `HC_TERMINAL_SOCKET` on herdr-core, `REX_BLOCK`, `REX_SESSION`
+  and `REX_SERVER` on Rex, `HERDR_PANE_ID` and `HERDR_SOCKET_PATH` on herdr. A PR board run with `--repo`,
+  `--needs-me`, `--auto-approved` or `--limit` also keeps that scope. goto removes a record whose process ended
+  or whose pid another process took. It tries the screens of the kind in turn, the most recently focused first,
+  then the newest (`screens.Order`), and skips a board whose scope leaves out the wait's PR: such a board said it
+  showed the PR while its footer said the PR was not on it. A board with `--limit` is skipped too, as its cap may
+  cut the PR's row. It shows the first screen whose pane it can, then writes `goto-<pid>.json`. On herdr-core it
+  finds the space by one `terminal.get` of the address (`hcterm.SpaceOf`), then runs hcterm's Focus in the
+  window of that core session. On Rex it runs `session.focus_block` in the
+  session its environment names, on Rex for Mac's own server (`rexterm.MacSocket` under home) when `REX_SERVER`
+  is not set, as Rex sets it off the default server alone (macOS only). The screen asks for its request every
+  second (`Options.Goto`). It first moves the file to a name of its own (`taking-<pid>.json`), then reads and
+  removes it there, so a request goto leaves meanwhile is kept for the next take, and of two left before a take
+  the newer is the one there. A request older than a minute is dropped. Every file is written atomically, and a
+  screen that ended writes no record again on a late focus report.
+
+  When none runs, or the one that runs cannot be shown, goto opens a new screen in a tab of its own
+  (`magnum-factory`, `magnum-tui`) in magnum's panes (the binding where `magnum open` shows panes), running
+  `magnum factory --goto <key>` or `magnum tui --goto <key>` (new flags: the screen opens on that wait once its
+  rows load), and shows it as open does. herdr focuses agents only, so on herdr a running screen is never shown:
+  goto opens the new one and its line says why.
+
+  A screen goto cannot show must not make every click open another, each of which reads the factory every second
+  (the first review's P2). The new tab's environment holds `MAGNUM_SCREEN_OPENED_BY=goto`, which the screen's
+  record keeps (`by_goto`). When no screen of the kind can be shown, the first one that goto opened in magnum's
+  panes (its backend and socket) takes the request instead: on herdr with magnum's session revealed, elsewhere
+  where it is, and the line says why it was not shown (magnum's Herdr window closed, say). One goto at a time
+  finds or opens a screen (an flock of `<state>/screens/open.lock`, waited for at most 10 s), and a goto that
+  opened one keeps it until that screen records itself (at most 5 s), so two clicks at once open one screen.
+  Only a wait for the lock that runs out says that another goto still opens a screen. A lock goto cannot take
+  at all (its folder or its file fails) is logged, and goto goes on without it. A command line no pane takes
+  (`terminal.CheckLine`) opens no tab, and a tab whose command does not start is closed: a click leaves no bare
+  shell.
+
+  It is safe from a click: no TTY, no y/N, at most 15 s in all (a few hundred ms in the usual case: 13 s of work,
+  then at most 2 s to close a tab whose command did not start), and for a key it always exits 0 after one line on
+  stderr, which `logs/goto.log` keeps too (redacted, rotated at 1 MB).
+  With no key it prints its usage and exits 2, as every command that needs an argument does: no click runs it so.
+  It starts, restores and stops no agent, and writes to no registry: its only writes are the request, the lock
+  file, the removal of stale records and the new tab.
+
+  Not done. Rex's focus of a screen is not probed: the variable names come from the rex binary's strings, and a
+  value of another shape is refused and falls back to a new screen. With two Herdr windows open, macOS picks the
+  one `open -a Herdr` raises (as S12 said). The dashboard does not take a request.
+
+  Tests: TestAScreensPaneIsTheOneItsEnvironmentNames, TestAScreensRecordIsOneFileOfItsPid,
+  TestGotoPicksTheLastFocusedScreenElseTheNewest, TestARequestIsTakenOnceByItsScreen,
+  TestGotoTriesEveryScreenOfItsKindInOrder, TestARequestLeftWhileOneIsTakenIsKept,
+  TestOneGotoAtATimeFindsOrOpensAScreen (screens); TestSpaceOfIsTheSpaceOfATerminalOfTheCore (hcterm);
+  TestTheFactoryScreenOpensTheCardOfAGotoRequest, TestTheFactoryScreenOpenedWithGotoShowsTheWaitOnceHomeLoads,
+  TestAGotoOfAWaitThatIsGoneSaysSo, TestAGotoNeverTakesAwayWhatYouType, TestAGotoWaitsForARatingsReason,
+  TestAGotoWaitsForTheSettingsScreen, TestTheFactoryScreenTellsItsFocus, TestTheBoardSelectsThePRofAGotoRequest,
+  TestTheBoardOpenedWithGotoSelectsThePROnceItsRowsLoad, TestTheBoardKeepsTheFilterYouType,
+  TestTheBoardWaitsForTheSettingsScreen, TestTheBoardTellsItsFocus, TestAGotoOfAnotherWaitOfAPRShowsItsItem,
+  TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits (tui); TestGotoShowsThePRsOneItemByTheKeyOfAnyOfItsWaits,
+  TestThreeClicksWithAScreenGotoCannotShowOpenOneScreen, TestTwoClicksAtOnceOpenOneScreen,
+  TestGotoSkipsABoardWhoseScopeLeavesOutThePR, TestGotoLeavesNoBareShellTab, TestGotoFindsAScreenOnRexsDefaultServer,
+  TestAScreenThatEndedNeverComesBackOnAFocus, TestGotoShowsAFactoryWaitOnTheFactoryScreenThatRuns,
+  TestGotoOpensAScreenInMagnumsPanesWhenNoneRuns, TestGotoOnHerdrOpensANewScreenAndSaysWhy,
+  TestGotoSelectsThePROnTheBoardAndNeverRestoresAParkedOne, TestGotoFocusesTheAgentBlockedOnADialog,
+  TestGotoOfAWaitThatIsGoneSaysSoAndOpensItsScreen, TestGotoOfAKeyThatNamesNothingSaysSo,
+  TestTheFactoryScreenTakesTheRequestsOfGoto, TestTheBoardTakesTheRequestsOfGoto, TestGotoItemReadsTheKeysShape,
+  TestGotoKnowsTheHerdrWindowOfACoreSession and the goto rows of TestNeedsListsWhatWaitsOnYouFromBothDaemons (cli).
 
 - **magnum nudges you about what waits on you, aloud and in a notification** (2026-12-10). The red line helps
   only while the operator looks at a screen; he works on many tasks at once and missed what waited on him. He
@@ -25917,6 +26246,152 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holds it for its whole review, and without Codex's sandbox since this day that hold may grow past the other
     roles' 20-minute wait.
   No migration, no new key, no new dependencies.
+- **A leak problem of a curation names its lines** (2026-12-10, amends "A curator proposes curated notes"). Four of
+  the last five curations of the largest repository's notes (about 800 KB) were stored invalid: "proposal.md holds
+  what looks like a secret (a token or a key)", once "harness/ARCHIVE.md" too. The live notes hold three lines the
+  leak rules refuse and nobody would call secret: a gh-ost constraint name `_<table>_gho_chk_1` (`gho_` is a GitHub
+  OAuth token's prefix to `execx.Redact`) and prose about an `Authorization: Basic` header. The curator prompt
+  already says such a line leaves the notes without the archive, but the problem named no line, so the one nudge
+  could not find them in 3,900 lines, and the curator kept them or archived them each time. Meanwhile that
+  repository's misses for its notes have waited since 2026-11-11.
+  - The secret and home-path problems now name each line by its number (the first ten), quote the first three
+    with the match masked (`<redacted>`, a home directory as `~/`), and, for `proposal.md` and the archive, say that
+    such a line leaves the notes without going to the archive. The token itself is never quoted, in the nudge,
+    the stored reason or the review.
+  - The curator's first prompt names those lines too, by number (`notes.LeakingLines` of the notes it copies, the
+    first 30), so the first turn on a large file need not fail on them: "Lines 541, 981 and 982 of current.md hold
+    such a word to magnum's leak rules". When the word is no real secret, the curator keeps the line's fact in a
+    reworded line without it (review finding 4: a gh-ost naming fact is a code fact, and the critic declines a
+    curation that drops one; `lineLeaks` exempts only the original line, so a reworded one passes every check).
+  - Rejected: narrowing `execx.Redact`'s token pattern (it is the last line of defence of every log; a looser
+    pattern there to suit the notes is the wrong trade) and exempting lines the live notes already hold (the design
+    wants such a line out of the notes, `lineLeaks`).
+  - Tests: in notes TestALeakProblemNamesTheLinesMasked and TestLeakingLinesNumbersTheLinesTheLeakRulesRefuse, in
+    engine TestTheCuratorPromptNamesTheLeakingLines (each written first and failed without its change).
+  No migration, no new key.
+- **The critic's step-back lasts a week** (2026-12-10, amends "The notes critic decides curation proposals"). The critic
+  declined two curations of the largest repository's notes on 2026-11-11 and stepped back. A step-back ended only at an
+  apply or a decision of the operator, and none came: in the month since, 22 curations of those notes (about 800 KB)
+  ran and none was decided (17 superseded, 5 invalid). Each waited for the operator, went stale within a day (judges write those notes every
+  hour) and was curated anew, or was stored invalid. The repository's misses for its notes, 20 of them, have waited
+  since that day, among them the same lesson missed twice (a change with no recorded decision, one with no eval
+  case). The operator asked eight times for magnum to "process notes for me" (the critic's entry), so a stall that
+  only he can end defeats the critic.
+  - Now the step-back lasts `CriticStepBack`, a week from the newest decline of the run (`CriticSteppedBack`, which
+    the critic's choice of a proposal, its decision's "stepped back" and `magnum notes`' "the critic stepped back"
+    all read). After it the critic takes the repository's waiting proposal again. A third decline steps it back for
+    another week and still marks no review curation, so a curator and a critic that disagree cost at most one
+    critique a week on the decline path. Undecided critiques (two per proposal) and critiques that end
+    `changed` (retried at the next tick) are bounded only by `critic_per_day`, as for any repository; before this
+    change a stepped-back repository cost no critique at all. An apply or a decision of the operator still resets
+    the count.
+  - A proposal made while the critic was away that no longer merges with the notes when it comes back is not
+    critiqued (the critic could only decline it and step back again for a mere "redo from the notes now"): the
+    next curation scan supersedes it as magnum's own, uncounted decision with a curation of the notes now, and the
+    critic takes that one (`criticBackStale`, review finding 1: judges write the largest notes every hour, so the
+    waiting proposal, under a day old from the daily stale follow-up, conflicts within hours).
+  - This reverses the design's rule (2026-10-10, section 3.4) that the next proposal waits for the operator. It
+    needs his explicit yes before a merge; a `critic_step_back` key ("0" = until you decide) is the way out if he
+    wants one.
+  - Rejected: a new `[notes]` key for the length (nothing asks to tune it), and stopping the daily stale
+    re-curation while the critic is stepped back (it is how a proposal waiting for the operator stays fresh, with the
+    critic off too).
+  - Tests (written first): in engine TestTheCriticComesBackAWeekAfterItSteppedBack (failed while the step-back had no
+    end) and TestTheCriticBackFromAStepBackGetsAFreshProposal (failed: the critic rejected the conflicting proposal); in cli TestTheListShowsTheCriticRunningAndWhatItLeftToYou says the list drops "the critic stepped back" a
+    week after the decline.
+  No migration, no new key.
+- **The learn line says why a skill proposal is held** (2026-12-10). No skill version has landed since 2026-11-14.
+  Proposals 24 to 26 were held one after the other and two of them expired, nobody having decided them in 7 days;
+  the 42 misses and 26 declined findings the retro keeps for the editor wait meanwhile. Two of the three were held for
+  the same cause: three gates in a row stopped because a replay's checkout could not be set up (the machine could not
+  build the Ruby an older head pins). `magnum status` said only "1 held for review", which reads as a review that can
+  wait, not as a machine fault that stops the loop.
+  - The `learn:` line now gives, for the oldest held proposal, when it expires (`engine.ProposalTTL` from when it
+    began to wait: `engine.LearnProposalExpires`, which `expireLearnProposals` uses too) and its reason, the first
+    line clipped to 200 runes. One past its expiry while the daemon is down reads "expired, waiting for the daemon".
+    `--json` has them as `held_why` and `held_expires`.
+  - Rejected: holding the editor while the gate's replays cannot set up (the editor's run is cheap beside the
+    replays, and a held proposal already stops it till it expires); a doctor check of the replay's setup (it would need
+    a checkout of an old head, which is the replay itself).
+  - Test: in cli TestStatusLearnLineSaysWhyAProposalIsHeld (written first; TestStatusLearnLineShowsTheLoop now shows
+    the expiry).
+  No migration, no new key.
+
+- **2026-12-10: the improvement loop's evidence lists the skills and subagents of the Claude agents.** Another
+  factory found that its sessions loaded the operator's personal chat setup (a plugin that caps lists at five items,
+  a short output style) and turned it off for its steps, whose reader is no person in a chat. Magnum's Claude roles
+  load the operator's user settings and CLAUDE.md too. Over 14 days of this machine's transcripts, 193 of 194
+  claude-simplify sessions loaded a personal "delegate to cheaper subagents" skill and started 2,018 Sonnet subagents,
+  and status-block and QA skills of the operator's own loaded in the reviewers, the fixer and the staging walker; no
+  evidence showed it. `evidence.sh` now prints, per role, the skills the sessions loaded (starred where magnum's
+  prompts, skills or default config invoke them: a slash command, or the name next to the word "skill") and the
+  subagent calls by model, from the transcripts of the sessions the registries started since the run's since; lens
+  11 reads it. A resumed session keeps its id and its transcript, so it counts once, under its newest row's role. Whether a role should load such a skill stays the
+  operator's call: the loop reports it and never edits the operator's files. Rejected: turning the operator's plugins
+  off in every launch (a decision for each operator; `[kinds.claude] args` can pass `--settings` already) and a
+  `magnum stats` column (the loop is where such a drift is judged).
+
+- **post-review waits out GitHub's late answers before it gives up** (2026-12-10). In one hour three judges'
+  `magnum post-review` ended in `error`, and `magnum status` showed them as one machine line ("3 rounds of
+  talkable"). Two were a review POST that gh ended with "unexpected end of JSON input" (an error answer with an
+  empty body), with no review carrying the marker. Each round ended in error, and the daemon ran the whole round
+  again (reviewers and judge, about 10 minutes of agents each). The third was the read-back: the POST worked, and
+  the GET of that review answered 404, while the daemon's footer read the same review 2 seconds later. Now:
+  - the read-back reads a review (and its comments) that answers 404 again after 2, 4 and 8 seconds before it
+    reports `error`;
+  - after an unclear POST failure with no marker found at once, it looks for the marker again after 3 and 10
+    seconds before it reports `error`. It never posts again. A review GitHub lists later than that would be a
+    second review with every inline comment twice, and GitHub cannot delete a submitted review; the pipeline's
+    own look for the marker after the judge's turn adopts it instead. A refusal (4xx) is still never retried;
+  - a read GitHub did not answer (a 5xx, or no HTTP status at all: a TLS handshake timeout reading the PR, no
+    connection listing its reviews, as two rounds of 2026-11-24 and -25 ended) is read again after 2, 4 and 8
+    seconds: the PR, its files or comparison, the reviews list of the marker check, the read-back. A 4xx read
+    is not.
+  Rejected: retrying in the judge's skill (each judge would spend a turn on it, and some ended the round instead);
+  a retry on every error (a refusal is GitHub's answer, not a lost one); a second POST after the looks (review of
+  2026-12-10: a duplicate cannot be undone). A safe second try needs a pending review created first and then
+  submitted (GitHub keeps one pending review per user and PR), which needs a live probe first.
+
+- **A machine line counts the rounds that said another error** (2026-12-10). `magnum status` groups the judges'
+  machine failures by repository and command and names the newest error alone. "3 rounds of talkable:
+  `magnum post-review`: read review … back (HTTP 404)" read as three 404s, while two of the three were a failed POST.
+  `MachineGroup.Others` now counts the rounds whose error is not the one shown, numbers aside (another review's id is
+  the same error), and the line and the toast say "(2 with another error)" (`others` in the JSON). Rejected: listing
+  every error (the line is one line; the registry's events have them all).
+
+- **A page of review threads whose answer is cut is asked again at half the size** (2026-12-10). execx
+  keeps at most 8 MiB of a command's stdout and appends a marker that starts with a newline. One pull request's
+  first page of 100 review threads was 17 MB (each thread's diff hunk, up to 260 KB on generated files), so
+  the decode failed on the marker ("decode response: invalid character '\n' in string") at every read of its
+  threads: two judge rounds could not read them to post their replies, and every other read of them (the
+  engine's, the factory's) fails the same way. Now a GraphQL answer cut at the cap is
+  github.ErrAnswerTooLarge, which names the cap, and AllReviewThreads asks the same cursor again at half the
+  page size (`first` is a variable of the query now), down to one thread; the pages after it keep the smaller
+  size, and the pages ask for MaxReviewThreads threads in all, as before. One thread that alone passes the
+  cap is that error. Rejected: a larger cap (memory for every call, and one hunk can still pass it) and
+  dropping the diff hunk from the page (the learn loop's candidates read it). Tests, failing first:
+  TestReviewThreadsAskSmallerPagesWhenAnAnswerIsCut (mutants: no truncation check in graphqlOnce, which
+  fails with the live error's words; no smaller page; no cap of the last page, which asks for 1008 threads).
+
+- **A round parked on an agent fault runs once more** (2026-12-10). On 2026-12-09 talkable#12230's rounds failed
+  three times on one head with "judge prompt refused, also after a restart of the judge: … agent_not_ready", the PR
+  parked in needs_attention as `failed` at 23:14, and it waited 456 minutes until a push moved its head: the
+  daemon ran the same build, config and prompts, so `retryParked` left it, and nothing else tries again. Such a
+  fault is the agent's, not the PR's: herdr never registered the agent a start launched, or the agent, its pane or
+  its session went away. Now the attention record (`pr.<id>.attention_run`) also holds when the PR parked, and
+  `retryAgentFaults` runs at the start (after `retryParked`) and at each tick before dispatch: an open PR in
+  needs_attention as `failed` whose park message names its current head ("3 attempts on <head>: …") and one of
+  herdr's `agent_not_ready`, `agent_not_found`, `pane_not_found`, "no live agent session" or "terminal pane or
+  group gone" goes back to its claimable state, not forced, under the throttle, once the daemon restarted or 30
+  minutes passed since the park. It goes back with 2 of its 3 attempts used and `pr.<id>.fresh` set, so it runs one
+  more round in fresh sessions, as `magnum review --fresh` does, and a second failure parks it again. One retry
+  per head (`pr.<id>.agent_fault_retry` holds the head), and one `pr.retried_agent_fault` event says why ("one
+  more round in fresh sessions on 4d23a69: its rounds failed on an agent fault (agent_not_ready), and 31 minutes
+  passed since the last attempt"). Any other failure, a park on another head, a Codex flag and a PR the watch no
+  longer accepts stay parked as before. Rejected: a full new retry budget (three more rounds of a broken agent);
+  retrying at every restart or every half hour (a really broken agent fails each time, and the cap of one per head
+  bounds the rounds it spends); reading each attempt's error (the park message is the last attempt's, and the
+  earlier attempts' errors live only in events).
 
 ## The factory (2026-11-03)
 
@@ -44775,6 +45250,574 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `config.Factory.QAReportsDir`, `config.Factory.QAReportsPath`, `factory.CheckSignIn`, `factory.QACauseRole`,
     `prstatus.StagingQA`, `prstatus.QAState` and its states, `factory.RetryPayload.Repo` and `.Number`,
     `waits.ClassStagingQA`.
+- **Failed starts of a fix loop that keep failing for one cause wait on you** (2026-12-10, W0.5). From 12-01 to
+  12-10 the factory's fix loops on four of the operator's own PRs failed to start about 100 times. Each claim
+  failed in the fix copy's reset_db (`db:schema:load`, MySQL 3730). Autofix's backoff retried them every 5 minutes
+  to every hour for each head, without end. About 11 alerts went out, and nothing was in `needs.json` or in NEEDS
+  YOU. The backoff of 2026-11-20 ("A fix loop that cannot start says so once…") said each head and cause once.
+  That kept the noise down, but it also hid a cause that never cleared.
+  - The run: `fixwork.StartFail` keeps, beside its failures in a row (which the backoff doubles on), the run of
+    the last one's class (`Run`, from `Since`) and the last error's first line (`Line`). A failure of another
+    class starts the run again at 1. A new head starts everything again. A record of an older build kept no run,
+    and its failures in a row may be of several classes. When its class is the same, it counts only its last
+    failure as the run's first, since that failure's time. The classes are `startFailCause`'s fixed words, with
+    a new one for a claim that failed in reset_db: "its copy's databases could not be reset". The claim's step that
+    failed decides it (`startFailResetStepRe`: `step <subject> reset_db`, `reset_db_load`, `recreate_dbs` or
+    `recreate_dbs_asked`, whatever script reset_db runs), or MySQL's 3730. The words `reset_db` or `db:schema:load`
+    in the error of another step do not (a reviewer's P3). A MySQL that refuses or cannot be reached ("connection
+    refused" with a database word, "Can't connect to MySQL server", its socket, "Access denied for user") is "the
+    machine's database refuses", in reset_db too: a recreate of the copy's databases never cures it.
+  - On you: a run of 3 (`StartFailsOnYou`) at the PR's head waits on you (`StartFail.OnYou`). Autofix still
+    starts the loop after each backoff meanwhile. The wait never stops it, because a cause that clears needs no
+    word from you. `needs.json` lists the PR by its key (`startFailNeeds`). The line names the class, how many
+    tries since when, the line and when autofix tries again (`StartFail.OnYouWords`). While your stop (`K`,
+    `magnum abort`) holds autofix off the run's head (`Ledger.Stopped`), no next try comes, so the words say your
+    stop and what ends it in place of the next try (a reviewer's P3). The screen reads the stop through
+    factoryread's ledger read (`FixLoop.Look.Stopped`, `PRState.StopHold`). The wait stands only while the
+    factory's autofix works the PR at that head (`startFailWaits`): the factory's `[factory] fix` key is on, fix
+    is on for the PR, the watch's autofix is `open`, magnum's owner row names the factory with the flip the work
+    imported, and magnum's registry reads the PR open at the run's head. A registry read that fails says nothing
+    against it. The look that no longer looks at a PR (autofix not `open`, merged or closed, handed back to magnum)
+    also ends its backoff (`lookLeaves`), and so does the look of every PR while the key is off, because the
+    factory refuses each move of the card then. So a PR that left the factory leaves no stale "fix won't start" in
+    `needs.json`, the toasts' counts or NEEDS YOU.
+  - The line: its first line, without the claim and start leads, then `scrub.Text`, then each `NAME=value` as
+    `NAME=…` (a quoted `'NAME=a b'` whole) and each absolute or home path as `…` (a `/` after any character that is
+    not a word character or a dot: `bin/rails` and `./bin/setup` stay), at most 240 runes. The scrub goes first
+    because it reads a URL whole: a path pass before it cut `mysql2://root:pw@host` at its `://`, and the scrub then
+    left the password (a reviewer's P2). After the scrub, `startFailRedact` cuts to `<redacted>` the credentials
+    the scrub does not read (a reviewer's P3): a URL password with a `#` or a `/`, a `//user:pw@` with no scheme
+    (`url=//root:pw@host`), a `user:pw@host` with no `//` (`root:pw@localhost`, a Go DSN's `root:pw@tcp(…)`),
+    `--password pw` without `=`, and the value of a name of any case that holds secret, password, passwd, pwd,
+    token, api_key or credential (`my_secret_value=…`). These passes stay in the factory, not in `internal/scrub`,
+    so `scrub.py`'s mirror of the scrub is unchanged. The copy's name stays: it says where to look. The 1st
+    failure's alert names the same line, never the raw error. The `fix.failed` event and alert of a loop that
+    failed before its turn (`failFix`) and the `fix.claim` event of a failed claim keep the whole error, but
+    redacted alike (`startFailRedact`, a reviewer's P3): `magnum logs` and the screens show them.
+  - Alerts: the run alerts at its 1st failure (the backoff's own alert of the head and cause, as before), at its
+    3rd (`StartFail.AlertDue`), then at most once an hour while it lasts (`StartFailsAlertEvery`), each with the
+    running count. The record keeps the count and the time of its last alert (`Alerted`, `AlertedAt`), so a restart
+    does not alert again. The 30-day dedupe of the start trouble does not reach these alerts: they are new events
+    with their own words, read as the fix-lane kind `fixAlertStartFails`. Each is an event of its own, and the
+    toasts' dedupe store keys each alert by its event. They count while the run waits on you (`startFailWaits`),
+    and everything that ends the wait ends them with it.
+  - The screen: the PR's row moves to NEEDS YOU with the class `fix_start_fails` (actor you). Its blocker is
+    "fix of #N failed to start 3 times in a row (<class>)", since the run's first failure. The card's WAITING FOR
+    says the run in words, and the card lists your moves and the factory's pick (`TaskCard.Options`): (1) `f`
+    retries now, (2) `D` recreates the fix copy's databases and retries (only for the reset class), (3) `F` stops
+    autofix on it. The pick is (2) for the reset class, because the same reset failed each time and databases that
+    start empty load the schema anew. It is (1) for any other class, because nothing of the copy needs to change
+    for a try. The row's move is the pick's key. The row stays in NEEDS YOU while autofix tries the loop again
+    (queued or claiming), as `needs.json` keeps it. The factory refuses `D` while that claim runs, and your fix
+    waits for it, so the row then offers no `D` (`recreateDBs`), its move is the pick "after the claim autofix runs
+    now" (short "wait"), and the card's first option says that `f` and `D` wait until the claim ends while `F` and
+    `K` act at once (`startFailClaimRuns`, a reviewer's P3).
+  - (2) needs no migration: `requests.kind` is free text, and the ask rides on `ReqFix` (`FixPayload.RecreateDBs`;
+    `magnum fix --recreate-dbs`, the screen's `D` through `FactoryActions.FixRecreate`). The factory takes it only
+    while a run of the reset class waits on you, at the head magnum's registry reads the PR at now
+    (`recreateWork`; its dry run too). A push since the failures, or a registry that cannot say the head, refuses
+    it. It records the ask in the look's ledger (`fixwork.Ledger.Recreate`), bound to that head
+    (`RecreateAsk.Head`), before it queues your fix, and drops it when nothing was queued. Only a claim at that head
+    carries it (`RecreateAsk.For`, against the head the claim fetched). The claim that carries the ask runs one more
+    claim step after the copy's guard (`recreate_dbs_asked`). The step recreates that copy's own databases through
+    its pool's drop guard (`slots.Manager.RecreateDatabasesFor`, with your ask as the event's reason), then loads
+    the schema. The claim's end, ok or failed, ends the ask. A wait for a free copy keeps it. A per-PR checkout has
+    no databases and ignores it. The CLI refuses `--recreate-dbs` on a PR magnum fixes, with nothing sent. It goes
+    without `--off`, `--on`, `--done`, `--ci`, `--decide` and `--drop-push`. Without a terminal to ask y/N on (an
+    agent's shell, a script) it needs `--yes`, as `--ci` does, and exits 2 with nothing sent otherwise (a
+    reviewer's P3): it never recreates databases on nobody's word.
+  - The ask lives only as long as the wait it answered (a reviewer's P2 found an ask that outlived it). Your stop
+    (`holdAutofix`, `stopIdle`), fix off, a turn that goes out (`endStartFail`), your fix at another head
+    (`endAutofixHolds`), a new head (`Ledger.DropStaleHolds`), the look leaving the PR (`lookLeaves`), and the fix
+    it queued refused or dropped for good (`refuseStart` without retry, `dropStart`, `dropQueued`) each drop it.
+    Your fix ends the backoff when it queues, so a claim cannot check that a reset failure still waits. The head
+    and these ends stand for that check: no claim days later, on a new head, recreates the databases, and no
+    autofix claim at the same head after your fix was refused does either. The answer says that the claim
+    recreates only while the queued fix's head still carries the ask: `fixQueue` reads magnum's head again, and a
+    push between the two reads queues the fix at the new head, so the answer says that the ask is dropped.
+  - Tests: `TestThreeFailedStartsOfOneClassWaitOnYouInNeeds`, `TestADifferentClassStartsTheRunOfFailedStartsAgain`,
+    `TestFailedStartsAlertAtTheFirstAndTheThirdThenHourly`,
+    `TestAutofixBackoffGoesOnWhileFailedStartsWaitOnYouAndATurnEndsTheWait`, `TestFixOffEndsTheWaitOfFailedStarts`,
+    `TestFailedStartsThatWaitOnYouPutTheRowInNeedsYouWithItsMoves`,
+    `TestYourAskToRecreateTheCopysDatabasesIsTakenOnlyWhileResetFailuresWaitOnYou`,
+    `TestFailedStartsOfAnotherClassTakeNoAskToRecreateTheDatabases`,
+    `TestAFixClaimThatCarriesYourAskRecreatesItsCopysDatabasesThenLoadsTheSchema`,
+    `TestAFixLoopReadsTheBackoffOfItsFailedStarts`, `TestAFailedStartsRunCountsOneClassInARowOnOneHead`,
+    `TestAFailedStartsRunAlertsAtItsThirdThenHourly`, `TestTheWordsOfFailedStartsThatWaitOnYou`,
+    `TestDRecreatesTheFixCopysDatabasesOnlyWhereTheFixFailedToStartForThem`,
+    `TestFixRecreateDBsGoesAloneAndToTheFactoryOnly`, `TestYourAskToRecreateEndsWithTheWaitItAnswered`,
+    `TestYourAskToRecreateHoldsAtItsHeadAlone`, `TestTheWaitOfFailedStartsEndsWhenThePRLeavesTheFactorysAutofix`,
+    `TestTheLineOfAFailedStartLeavesOutPathsAndValues`,
+    `TestFailedStartsThatWaitOnYouKeepTheRowInNeedsYouWhileAutofixRetries`,
+    `TestTheWaitOfFailedStartsSaysYourStopInPlaceOfANextTry`, `TestFailedStartsThatWaitOnYouSayYourStop`,
+    `TestTheClassOfAFailedStartComesFromItsStep`, `TestTheEventsOfAFailedStartLeaveOutPathsAndValues`.
+  - No migration, no new dependency, no new configuration key. New key binding: `D` on the factory screen. New
+    flag: `magnum fix --recreate-dbs`. New exports: `fixwork.StartFail`'s `Run`, `Since`, `Line`, `Alerted`,
+    `AlertedAt`, `After`, `OnYou`, `AlertDue` and `OnYouWords`, `fixwork.StartFailsOnYou`,
+    `fixwork.StartFailsAlertEvery`, `fixwork.StartFailsLead`, `fixwork.RecreateAsk` (`At`, `Head`, `For`),
+    `fixwork.Ledger.Recreate`,
+    `factory.FixPayload.RecreateDBs`, `factory.PRState.StartFail`, `factory.PRState.StopHold`,
+    `slots.Manager.RecreateDatabasesFor`,
+    `tui.TaskCard.Options`, `tui.FactoryPR.RecreateDBs`, `tui.FactoryActions.FixRecreate`,
+    `waits.ClassFixStartFails`.
+
+- **The staging resolver empties the slot's databases before its agent loads the pool's reset_db, and a give-up on
+  MySQL 3730 starts the deploy's second try** (2026-12-10).
+  - The failure: on 2026-12-09 and 12-10 three staging deploys ended after try 1 with "the agent gave up: The first
+    schema-load command (… db:schema:load …) failed with exit status 1: MySQL error 3730, it cannot drop table …".
+    The slot's databases held a table of an earlier load of another schema that refers to one the load drops. Magnum
+    heals 3730 where it runs a reset itself (`ResetRecovering3730`, a round's `Recreate`, the factory's copies);
+    the resolver is the one path where the agent runs the load, and its prompt rightly makes a failed load a
+    give-up, never a workaround (kept).
+  - The fix: a job that offers its agent the pool's `reset_db` (resolveLoads' fallback, `resolveEmpties`) in a pool
+    that lists its `databases` empties the slot's databases right after `forgetSchema` and before its agent starts
+    (`emptyDatabases`), through the new `slots.Manager.EmptyDatabases`: the same code as `RecreateDatabases` (the
+    slot's own list, the pool's drop guard, the step `recreate_dbs` with its events), its `slot.databases_recreate`
+    event saying why in the caller's words, since no 3730 was met yet (`RecreateDatabases`' event names 3730 and
+    "then the reset once more", which would have been false here). The load then starts from nothing, as the
+    release's and a round's reload after 3730 do. The slot's schema is forgotten and `dirty_schema` set already, so
+    nothing takes the empty databases for loaded ones: the next round reloads ("the schema its databases carry is
+    unknown"), a fix job reloads first (fixSchema), and a release of a pool that reloads on a schema change keeps
+    them as "schema unknown" (keptSchemaDrifted checks only a recorded schema).
+  - Not with `prepare` commands: a repository's `prepare` may expect databases that hold a schema (a round runs it
+    after `reset_db`, never on empty databases), and a migrate-style `prepare` would run every migration from zero.
+    Nor in a pool that lists no `databases`: there is nothing of the slot's own to name, and a warning each job
+    would only say so.
+  - An emptying that fails (a dry run, no drop guard, MySQL) ends nothing: the agent starts as before, on the
+    databases as they are, and one `slot.databases_recreate_failed` warning on `slot:<name>` says why, one line
+    through `oneLine` (redacted). A cancelled job writes none.
+  - The backstop: the agent's why paraphrases MySQL ("MySQL error 3730, it cannot drop table x because foreign key
+    …", "Trilogy 3730: cannot drop table …"), which `slots.ForeignKeyDropRefused` (MySQL's own "referenced by a
+    foreign key constraint") does not match: `named3730` takes that or the number 3730 as a word with "drop" or
+    "foreign key" ("3730 examples" is none). A give-up that names it, in a job that empties its slot's databases, on
+    the effect's first try, asks the deploy for its next try: the job records `Again`, `Result` answers
+    `staging.ResolveResult.Again` (a new field), and the job's why ends "(MySQL error 3730: try 2 empties the slot's
+    databases before its agent starts)". The deploy (`resolution`) starts try 2 on the same tip and head while
+    `Resolves < maxResolves`, its begin event saying "the resolver's try 1 failed: …; it works on it again (try 2)";
+    try 2's job empties the databases again and its prompt carries try 1's why (lastWhy). The last try, a job that
+    empties nothing and a give-up for any other reason ask for nothing and end the deploy as before. This reuses
+    the deploy's own two tries (no new counter, no migration: the job's row is JSON in kv).
+  - The prompt is unchanged: a sentence that the databases were emptied would be false when the emptying failed or
+    the load is `prepare`'s, and the agent needs none to run the load.
+  - Tests, failing first: `TestAResolveThatOffersResetDBEmptiesTheSlotsOwnDatabasesBeforeItsAgentStarts`,
+    `TestAResolveThatOffersNoResetDBEmptiesNoDatabase`, `TestAResolveWhoseEmptyingFailsStillStartsItsAgentAndWarns`,
+    `TestAGiveUpOnMySQLs3730AsksTheDeployForTheNextTry` and `TestTheResolverReadsMySQLs3730InItsAgentsWords` (the
+    live whys) in internal/engine; `TestEmptyDatabasesRecreatesOnlyTheSlotsOwnDatabasesAndSaysWhy` and the
+    `EmptyDatabases` rows of `TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList` in internal/slots;
+    `TestAResolverFailureThatAsksForAnotherTryStartsTheNextOne` in internal/staging. No migration, no new
+    configuration, no prompt change. New exports: `slots.Manager.EmptyDatabases`, `staging.ResolveResult.Again`.
+
+- **Every item a fix loop leaves you is on the PR's call card, carried ones too** (2026-12-10, W0.3 and W0.4 of the
+  operator's plan). This entry supersedes one rule of "The fixer's calls are cards on the factory screen"
+  (2026-11-17): that only decision calls are cards, and that the other items stay in WAITING FOR. The live case: an
+  own PR's factory loop ran two cycles. Cycle 1's report listed two `## Needs you` entries. One was a local
+  review's finding (`F1 P2 <path:line>: not fixed. ... this run cannot push to another repository`, no comment id).
+  The other was the PR's description (`<review id> description: not fixed. ... only the author ticks`). Cycle 2's
+  report said none. The loop carried cycle 1's entries (fixwork.CarriedLeft) and ended needs_you, and magnum's
+  attention named both. The factory screen read only cycle 2's report, so it drew no card. Its row said "you:
+  needs your attention (fix)" and linked an unrelated bot comment. Its footer said "needs of several kinds", and
+  `e` opened cycle 2's report.
+  - The entries (fixerReport). The screen reads the loop's entries, not only the last report's. fixwork.LoopEntries
+    gives the carried groups' entries and the last report's. Each entry comes once, by its id or its whole place,
+    and the newest cycle's entry wins, as in fixwork.LoopCalls. The PR's description is one entry, whichever
+    review's id each cycle's entry names. Each entry keeps the report that holds it and that report's call details.
+    engine.FixNeedsAsked then keeps the entries that the message still names.
+  - The cards (fixerCalls). The decision calls stay as they were, first and with their options. Every other kept
+    entry is a card question too (FixerCall.Item, tui.CardQuestion.Item). The kinds are these:
+    - A local review's finding, "the local review's F1 at <path:line>", with no link (no thread carries it).
+    - The PR's description, at the PR's page.
+    - A review body and a comment, at their anchors.
+    - A thread's step, by its call's words.
+    - A CI check, a conflict, and an entry magnum cannot read (its words whole).
+  - One thread is one question. If the loop left a thread as an item and the look's raise names it as a call too,
+    the item stays and the call adds nothing (callKey compares an item's comment id with a call's thread).
+  - An item has no option, because `magnum fix --decide` cannot answer it. With a `## Call details` block, it
+    draws the detail form. Without one, it draws the words form. Its choice part says "YOURS TO DO · no reply goes
+    out". Enter notes it read and goes on. The recap names it as yours to do, and the post of the replies sends
+    nothing for it. A card of items alone plans no post. Enter on its recap says to do them, and that d marks what
+    the fixer left done. The call liaison's calls.json marks an item `"item": true`, and its prompt says that an
+    item is the operator's to do and is never decided.
+  - The row of a card of items alone has the class `fixer_items` and the move "enter shows the N items it left
+    you". So its footer says that the fixer left these items to you, never "needs of several kinds". A card with
+    calls keeps `fixer_calls` and "enter answers its N calls".
+  - Which report `e` opens. Each question keeps the report that holds it (CardQuestion.Report), and `e` on a call
+    card's question opens that one. The row's and the card's report (PRState.FixReport) is the newest report that
+    holds a kept entry: cycle 1's in the live case, since cycle 2 left none. The screen never opens a report outside
+    magnum's reviews directory: the message's report stands in for it.
+  - Cards while magnum's row holds no attention (fillLoopNeeds). The engine raises the factory's attention only on
+    a reviewed row (fixwork.RaiseNeedsReviewed). The factory asks again once the row reads reviewed, and until
+    then the board showed nothing of what the loop held for you. Now the factory's own loop record gives the card
+    on four conditions:
+    - The loop is held and ended needs_you.
+    - Its attention is not lifted.
+    - Magnum did not answer the raise yet (a raise in flight, or an attention that the factory keeps itself), or
+      refused it only because the row was not reviewed.
+    - The loop's head is the PR's head.
+  - The gate's safety stays. If someone pushed since the loop's head, the screen shows nothing. If magnum refused
+    the raise for another reason, or took it and its row then moved on, the screen shows nothing. The row waits on
+    you since the loop's raise, with the class that cardMove gives: `fixer_items` for items alone, else
+    `fixer_calls`.
+  - Magnum refuses d and T on such a card until the raise lands (its row is not needs_attention). So the card is
+    unraised (tui.CardCalls.Unraised) and offers neither key in its hints, its words, its menu or its recap. If you
+    press d or T, the footer says that both wait until magnum holds the fixer's attention.
+  - Bot accounts without `[bot]`. A company bot that posts as a user account counted as a person, so its comment
+    was a remark need. `[github] bots` (default empty) lists such logins. github.IsBot counts them as bots
+    everywhere. When the CLI loads the configuration, it hands the list to github.SetBots, so both daemons and every
+    command read it. The list is personal configuration: the repository names no login in it. The check of the
+    configuration refuses an entry that is your own login or an identity's login (github.SameLogin). Such an entry
+    would break github.IsAccount and the pipeline's reviewer check, which must find magnum's own reviews.
+  - Remarks the fixer judged to ask for nothing. A fixer's `## Other reviewers` line `<id> <author>
+    comment|review: no reply: asks for nothing` is read by fixwork.RemarksNothing. If the final cycle handed the
+    item, that line now drops it out of the look's needs. A handed bot's receipt drops out in the same way. At a
+    final end, endFixCycle records the keys in the cycle's entry (lookCycle.Nothing, from the report's Others).
+    lookLoopsEnded copies them into the ledger (fixwork.Ledger.Nothing), and openPrune drops them with Handed. A
+    remark's key names its last edit (fixwork.RemarkKey), so an edit after the judgment is new work. A line counts
+    only when its id, its author and its place (`comment` or `review`) are the remark's (fixwork.JudgedRemark.Names).
+    A later final cycle that hands the same remark without that judgment drops its key from the ledger's Nothing
+    (noteNothing), so the newest judgment stands. Magnum's own loop does not record these yet.
+  - New tests:
+    - `TestALoopWhoseNewestReportSaysNoneShowsTheItemsItCarries`, `TestCarriedItemsWithNoThreadAreCardsBesideACall`,
+      `TestAHeldLoopsItemsShowWhileMagnumsRowIsNotReviewed` and `TestEachItemKindHasItsTitleAndLink`.
+    - `TestACommentItsFixerJudgedToAskForNothingDoesNotHoldThePR` and
+      `TestACommentItsFixerJudgedOtherwiseStillHoldsThePR`.
+    - `TestAnItemOnACallCardIsYoursToDoAndSendsNoReply` and `TestACardOfItemsAloneWalksThemAndPostsNothing`.
+    - `TestLoopEntriesNameEachEntryOnceTheNewestCyclesWinning`,
+      `TestRemarksNothingReadsTheItemsTheFixerJudgedToAskForNothing`,
+      `TestARemarkItsFixerJudgedToAskForNothingHoldsNothing` and `TestAConfiguredBotsCommentIsNoPersonsRemark`.
+    - `TestAConfiguredBotLoginIsABot`, `TestGitHubBotsListsLoginsAndRefusesAnythingElse`,
+      `TestGitHubBotsRefusesMagnumsOwnLogins` and `TestLoadingTheConfigSetsTheBotsItLists`.
+    - `TestAJudgedLineNamesOnlyTheRemarkOfItsAuthorAndPlace`,
+      `TestALaterCycleThatHandsARemarkWithoutTheJudgmentTakesItBack`, `TestLoopEntriesNameThePRsDescriptionOnce`,
+      `TestAThreadLeftAsAnItemAndRaisedAsACallShowsOnce`, `TestATalkMarksTheItemsBesideTheCalls` and
+      `TestACardMagnumHasNotRaisedOffersNoDoneAndNoTalk`.
+  - No migration: the new fields are JSON fields of files (cycles.json's `nothing`, the ledger's `nothing`, the
+    call liaison's `item`). No new dependency. New configuration key: `[github] bots`. New exports:
+    `github.SetBots`, `config.GitHub.Bots`, `fixwork.LoopEntry`, `fixwork.LoopEntries`, `fixwork.RemarksNothing`,
+    `fixwork.JudgedRemark`, `fixwork.DescriptionPlace`, `fixwork.Ledger.Nothing`, `factory.FixerCall.Item` and
+    `.Report`, `tui.CardQuestion.Item` and `.Report`, `tui.CardCalls.Unraised`.
+- **A 3730 give-up asks for no try 2 when the slot's databases cannot be emptied, and try 1's end is a fail
+  event of its own** (2026-12-10, the review of "The staging resolver empties the slot's databases" above).
+  - A refused emptying: a dry run, no list of databases, no drop guard, a listed database the guard refuses, or a
+    MySQL that cannot recreate. Try 2's emptying meets the same refusal, so try 2 would spend a full agent run and
+    the deploy's last try on the same failure. `slots` now returns these as the typed error
+    `slots.RecreateRefusal{Slot, Why}`, before anything is dropped. The guard now checks every listed name before
+    the first drop, so one refused name drops none. The job records why the emptying failed (`EmptyFailed`) and the
+    refusal's why (`EmptyRefused`). `again3730` asks for no try 2 after a refusal, and the job's why ends
+    "(MySQL error 3730; no try 2: the slot's databases cannot be emptied: <why>)". A MySQL error during the
+    emptying (a lost connection) is no refusal and still asks for try 2.
+  - `named3730` takes the number 3730 as a word together with, in any case, a drop ("cannot drop table x", "while
+    dropping table x", "cannot DROP 'x'", "cannot drop \`x\`"), "FK", "referenced", "foreign key" or "foreign-key",
+    or MySQL's name of the error (`ER_FK_CANNOT_DROP_PARENT`). A drop of a column, an index, a constraint, a trigger
+    or a view ("issue 3730: drop the column") is none, because MySQL's 3730 refuses only a table's drop. A word too
+    many costs at most one harmless extra try, and a word too few loses the deploy's second try.
+  - The deploy writes try 1's end as a `merge` `fail` event with its why ("the resolver's try 1 failed: …; try 2
+    follows"), then try 2's own begin, as every try does. Before, it wrote a second begin and no fail. The fail is a
+    journal write of its own: the engine keeps one event per effect, Seq, step and phase, so a try 2 that does not
+    start would otherwise lose its end's fail event.
+  - Tests, failing first: the refusal rows of `TestAGiveUpOnMySQLs3730AsksTheDeployForTheNextTry` and the new rows
+    of `TestTheResolverReadsMySQLs3730InItsAgentsWords` in internal/engine (the test of a resolve without reset_db is
+    renamed `TestAResolveEmptiesNothingWithoutResetDBOrAList`); `TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList`
+    and `TestARecreationMySQLFailsIsNoRefusal` in internal/slots; `TestAResolverFailureThatAsksForAnotherTryStartsTheNextOne`
+    and `TestATryThatDoesNotStartAfterAFailedOneKeepsBothFails` in internal/staging. New export: `slots.RecreateRefusal`.
+
+- **The author's call is read in any case, and a loop's end names the report that holds what it asks** (2026-12-10,
+  an own PR's loop held for an hour on a default the fixer had taken; amends "Every reader of the author's call takes
+  either apostrophe" and "Every item a fix loop leaves you is on the PR's call card, carried ones too").
+  - Why (the hold). A local round's P2 left the choice to the author inside its Fix, in lower case and before the
+    options ("Users see a different result with each option, so this is the author's call."). The fixer took the
+    safer option and listed it under `## Defaults taken`. `localDefaultOf` read the finding through
+    `fixwork.HasAuthorsCall`, which compared "This is the author's call." with a capital T, so the settle said "F1 of
+    review-<n>.json is no author's call" and held the default as your call. The loop ended needs_you on it, and by
+    rule 2 of the look a colleague's change request that came after waited until `magnum fix --done`.
+  - Why (the report). That end named the last cycle's report, which held nothing, for the first cycle's carried F1:
+    `fixwork.LoopNeedsText` put the last report after the calls and entries it carried. The factory screen's `e`
+    already opened the report that holds them (fixerReport); `magnum status` and the PR's attention did not.
+  - The rule. `HasAuthorsCall` and `EndsAuthorsCall` read the sentence through one normalizer (`callWords`): either
+    apostrophe, any case, anywhere in the text for the first and at the Fix's end for the second. A negation ("This
+    is not the author's call.") or a misspelling is still none. `LoopNeedsText` names the report of the newest cycle
+    that left one of the calls or entries it names (an earlier cycle's when the last one left none), as fixerReport
+    picks it. The proof stays: a local default holds nothing only where a handed round's finding at its place and
+    priority leaves the choice to the author.
+  - Not changed: rule 2 of the look (a PR whose attention is a loop's own calls starts no loop on new work,
+    `fixwork.DecideOpen`) and the restarted daemon's wait for its predecessor's lease (R7, `tendFix`).
+  - Tests, failing first: `TestTheAuthorsCallIsReadInAnyCase` and `TestALoopsEndNamesTheReportThatHoldsItsEntries` in
+    internal/fixwork; `TestADefaultOnALocalFindingWhoseFixSaysTheAuthorsCallInLowerCaseHoldsNothing` in
+    internal/factory. No migration, no new configuration key, no new dependency, no new export.
+- **A factory installs entry may name paths instead of a lock** (2026-12-10). A copy's webpack packs were
+  what its setup or its last QA boot built, and its specs read their manifest of entry points: after the base
+  added a pack entry, 3 of the 5 copies lacked it, and a fix loop's local review ran into the same
+  missing entry the review slots did ("post_checkout_paths" above). `installs` ran a command only when a
+  lockfile changed. Now an entry may give `paths` (pathspecs) instead of `lock`: its `run` runs at a claim
+  when the files they match at the copy's HEAD (gitx.TreeFiles' lines, hashed) differ from its last run's,
+  recorded under FactoryInstall.Name ("paths " and the pathspecs), so a lock entry keeps its key and no copy
+  reruns an install at the build that brings this. None matching runs nothing. The precheck's heal runs it
+  with the other installs, so a spec that failed on a stale build runs again after the build. Validation
+  wants run and exactly one of lock or paths, and no blank path. Rejected: the pool's post_checkout_paths
+  shape here (the factory runs no post_checkout at a claim; installs are its per-claim commands). Tests,
+  failing first: TestClaimRunsAPathsInstallOnlyWhenItsFilesDiffer (an entry with paths was refused as a lock
+  of ""; mutant: an empty match hashed, and the entry whose paths match nothing runs) and
+  TestFactoryChecksTheRepositoryBlock's three install cases (mutants: lock and paths both allowed, a blank path
+  allowed).
+
+- **A person's new change request starts a fix loop beside what an earlier loop left you** (2026-12-10, an own
+  PR's change request waited 33 minutes behind a held local default; amends rule 2 of "`autofix = "open"`: a fix
+  loop starts on anything open on your own PR once the reviewers settle" and extends "A decision call left to you
+  holds no start on other work").
+  - Why. An own PR's fix loop ended needs_you on one entry: a local review's finding (F1) whose default the fixer
+    had taken. A colleague's change request came an hour later. Rule 2 of the look (an attention that is a loop's
+    own calls starts no loop on new work) held it. The beside rule (beside.go) passes only decision calls in
+    another reviewer's thread, and a local finding has no thread. The change request waited 33 minutes, until
+    `magnum fix --done`.
+  - The rule (internal/fixwork, left.go; internal/factory, fix_open_left.go). The factory's look reads what the
+    held loop left from the loop's record (`Facts.Left`: its carried calls and last entries, as `fixwork.CarryOn`
+    carries them), but only while the PR's attention is that loop's own end, needs you, not lifted, in the words
+    magnum stores. When every entry waits aside of a new loop and a person's review work that no loop was handed
+    is open (a thread or a review body of another reviewer who is not a bot), rule 2 lets the rules after it
+    decide without the attention. Their verdict stands when it is a loop's start on work or what holds that start
+    (the day's cap, a pause, quiet hours, the settle), and its words name what waits: "starts a fix loop on 1
+    review body of a person; 1 finding a loop left waits for you (local finding F1 P2 docs/adr.md:29)".
+  - What waits aside: a local review's finding (no thread on GitHub), and the PR's description while magnum's
+    review of the head has no `Description: ✗` line. No fixer of the new loop is handed either. What still holds
+    the start, as before: a call in magnum's own thread, the description that magnum's review asks for again, a
+    conflict, an entry magnum cannot read, and work that is no person's review (a bot's thread, magnum's own new
+    review, or a conversation comment alone). magnum's own look records nothing left and keeps rule 2.
+  - The old items stay held and shown. The start carries them in the new loop's record (`fixAsk.Carried`, then
+    `fixLoop.Carried`), so the new loop's end asks them again in the PR's attention, with the loop's words. While
+    the loop runs, the PR's row says they wait ("1 finding waits for you", "1 call and 1 finding wait for you":
+    `carriedWaits` now counts local findings beside the calls). magnum's review is no round due for them
+    (`MagnumDue`, as for the calls beside a loop). `magnum fix --done` on the old attention still lifts it.
+  - Rejected: a start beside any held attention (a bot's thread or magnum's own new findings are the loop's
+    unfinished work, which you decide); lifting the old attention at the start (its items would leave the card
+    while nobody answered them).
+  - Tests, failing first: `TestAPersonsChangeRequestStartsALoopBesideWhatAHeldLoopLeft`,
+    `TestTheDescriptionALoopLeftWaitsBesideANewLoop`, `TestALeftoverANewLoopWouldTakeOrNoPersonsReviewStillHoldsTheStart`
+    and `TestWhatALoopLeftIsNamedWhileThePersonsWorkWaits` in internal/fixwork;
+    `TestAPersonsChangeRequestStartsAtOnceBesideWhatAHeldLoopLeft`, `TestACallInMagnumsThreadStillHoldsAPersonsChangeRequest`
+    and `TestALoopsRowSaysTheFindingsALoopLeftWaitForYou` in internal/factory. No migration, no new configuration key,
+    no new dependency. New exports: `fixwork.Facts.Left` and `fixwork.LeftWords`.
+
+- **The factory's heartbeat rechecks what holds the fix loops each tick** (2026-12-10, holds that each waited on a
+  manual nudge; builds on "Restarts and stale leases" (R7 of T3a) and on "A person's new change request starts a fix
+  loop beside what an earlier loop left you" above).
+  - Why. On 2026-12-09 and 2026-12-10 these holds each needed you, though their cause was gone:
+    - A restart with `magnum factory install --drain` left a loop at work for 5m21s, until the old daemon's lease ran
+      out.
+    - A loop ended "the re-review did not post (error)". magnum's own retry posted that re-review at the same head ten
+      minutes later, and raiseWhenReviewed raised the failed attention again once magnum's row read reviewed. It held
+      the PR until a new head.
+    - Two loops held on a local default that an older build's proof read wrong took `magnum fix --done` each.
+    - A held loop whose PR moved to a new head kept its alert standing while magnum's row had moved on.
+    - A person's two change requests on an own PR started no loop for two hours. The PR's third loop of the day had
+      started (you stopped it with `magnum abort`), and the day's cap (`autofix_max_loops`) held the start. The
+      look's verdict needed you, but the PR's row said "reviewed" and nothing asked you.
+  - The rule (internal/factory, heartbeat.go). A registry of rules (`beatRules`): each has a name, the PR work
+    phases it checks, and a check that says what it does with a PR's work: lift, free, ask, or leave with the reason.
+    The daemon sweeps after the requests and before the fix lane, at each tick, with no agent and no read of GitHub:
+    the factory's registry, the loops' records and magnum's registry alone. A daemon that drains skips the sweep.
+    - `dead_lease` frees the lease of a loop at work when the holder's name reads, the holder is not this process,
+      and its process is gone: no process has its pid (kill 0 says ESRCH), or ps says that pid's process started
+      after the holder did. The fix lane then takes the loop in the same tick.
+    - `rereview_posted` lifts a loop that ended because magnum's re-review did not post or did not come in time
+      (its attention's words, now shared constants), when the loop carries no call and magnum's registry shows that
+      re-review posted (a review id) at the loop's head after the end. magnum lifts the attention, and the look reads
+      the review.
+    - `default_proven` lifts a loop held for you only on local findings, none carried, each listed under the last
+      turn's "## Defaults taken" and not under "## Needs you", when `localDefaultOf` proves each one the author's call
+      now, as the settle does.
+    - `moved_on` lifts a loop held for you when the PR's head changed after the hold and magnum's row no longer holds
+      its attention. The factory lifts it alone: magnum holds nothing to lift. A closed or merged PR stays
+      `healClosedHeld`'s.
+    - `review_waits` asks you once about a person's review work that waits behind a hold, while `[factory] fix` is
+      "on" (with it off no loop starts on the review, as the ask says). Three holds name that work in the look's
+      verdict (`OpenVerdict.Behind`: threads and review bodies of another reviewer who is no bot), and
+      `OpenVerdict.BehindHold` names the hold: rule 2's attention, your stop of a loop (`magnum abort`, until the
+      head moves) and the day's cap of loops. The ask is one fix lane alert per PR, worded as what you do:
+      `magnum fix` starts the loop past each of them, and an answer to the attention lets the look start it.
+      `beat.json` in the PR's folder keeps its words, so a new set of reviews or another hold asks again and the
+      same words do not. The alert stands while the look's verdict names the same set behind the same hold
+      (`fixAlertBehind`).
+    - The stop and the cap stay. A stop is your word, and the cap bounds what autofix spends on one PR. A person's
+      change request does not lift either: the ask tells you, and `magnum fix` is your one step.
+  - Every lift, free and ask writes a `heartbeat.lift`, `heartbeat.free` or `heartbeat.ask` event: the PR, the rule,
+    the facts it checked and what it did. A leave writes nothing, since it would repeat at each tick, and
+    `magnum heartbeat --dry-run` prints it with its reason.
+  - A hold that no rule proves gone stays where it is. Its attention and its alert already ask you, in the loop's own
+    words, so the heartbeat adds no second item and no new channel.
+  - Switches: `[factory.heartbeat] enabled` (default true) and `off` (rules it skips, default none). `magnum heartbeat`
+    asks the daemon for a sweep now (request `heartbeat`), and `--dry-run` for what the next sweep would do.
+  - Left out of v1, because their facts cannot be checked exactly or a path covers them:
+    - A past answer as the proof of a default. No record keeps which local finding you answered with `magnum fix
+      --done`: the next loop's record replaces the loop's, so a match would be a guess.
+    - Asking magnum for the re-review again while it has not posted. That spends a review round, and the failed
+      attention already asks you (`magnum review`).
+    - A rerun of a fixer whose turn failed, or of a CI check. No fact proves that a retry clears the cause.
+    - A PR that closed or merged under a hold. `healClosedHeld` returns its work to idle at each tick already.
+  - Not changed: tendFix still takes a lease that ran out by itself, and `magnum fix --done` keeps its words. Its
+    lift is `liftLoop` now, which the heartbeat shares.
+  - Tests (internal/factory; each fails with its rule taken out of the registry):
+    `TestTheHeartbeatFreesTheLeaseOfADaemonThatIsGone`, `TestTheHeartbeatLeavesALeaseWhoseHolderMayStillRun`,
+    `TestTheHeartbeatLiftsALoopWhoseReReviewPostedAfterAll`, `TestTheHeartbeatLeavesAFailedLoopThatCarriesCalls`,
+    `TestTheHeartbeatLiftsAHoldWhosePRMovedOn`, `TestTheHeartbeatLiftsADefaultTheHandedRoundProves`,
+    `TestTheHeartbeatAsksOnceAboutAPersonsReviewBehindAHold` and `TestTheHeartbeatsSwitchesAndItsDryRun`. Failing
+    first: `TestRule2NamesThePersonsReviewWorkBehindTheAttention` and
+    `TestTheStopAndTheDaysCapNameThePersonsReviewWorkBehindThem` (internal/fixwork),
+    `TestTheHeartbeatAsksAboutAPersonsReviewTheDaysCapHolds` (internal/factory),
+    `TestFactoryHeartbeatIsOnByDefaultAndTakesItsRulesOff` (internal/config) and
+    `TestHeartbeatAsksTheFactoryForASweepOrItsDryRun` (internal/cli). The cut push's test helper (`heldCut`) now
+    names a holder the heartbeat does not read: its fake holder, pid 1 since a test date, read as gone wherever the
+    machine's pid 1 started after that date.
+  - No migration: `beat.json` is a new file in the PR's folder, and the verdict file gains `behind` and
+    `behind_hold`. New configuration table `[factory.heartbeat]`, new command `magnum heartbeat`, no new dependency.
+    New exports: `config.FactoryHeartbeat` and its `On`, `config.Factory.Heartbeat`, `config.HeartbeatRules`, the
+    `config.Beat*` rule names, `factory.ReqHeartbeat`, `factory.HeartbeatPayload`, `fixwork.OpenVerdict.Behind`,
+    `fixwork.OpenVerdict.BehindHold` and the `fixwork.Behind*` hold names.
+  - Review fix (2026-12-10, the review of the merged heartbeat, B1 and B2). Many ends need you with words of another
+    cause and the last cycle's calls after them: the re-review's unmatched defaults, a merge by hand, a local stop,
+    the parent's note. `default_proven` read the cause alone, so a proven local default lifted the unmatched defaults
+    too, and the start beside a person's review ("A person's new change request …" above, `loopLeft`)
+    read the record's entries alone, so a new loop started beside such a hold and was handed the findings it waits on
+    you for. Now the end records one fact, `calls` in the loop's attention: its words ask the loop's calls alone
+    (the ends of `settledNeedsYou`, the re-review's calls-only ends, and a manual repository's push with calls alone),
+    and nothing was added to them after (a parent's note or the unread items clear it). `heldOnCalls` reads it, and
+    both `beatDefault` and `loopLeft` use it, so the two sides cannot drift. Chosen over matching the attention's
+    words against `fixwork.LoopNeedsText`: those words depend on the PR's URL source, the `named` flag (each end
+    passes its own), the answered set and the text's format, so a rebuilt text can miss a true hold or drift with
+    a later wording change; the fact is written where the end is decided. A hold written before this build has no
+    `calls`, so neither rule acts on it: `magnum fix --done` as before. Tests:
+    `TestTheHeartbeatLeavesAHoldOnTheUnmatchedDefaultsWhenItsDefaultIsProven` and
+    `TestAHoldOnTheUnmatchedDefaultsStillHoldsAPersonsChangeRequest` (each fails with its side reading the cause
+    alone), and the unmatched end's record is pinned in `TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou`.
+    `TestTheHeartbeatLiftsADefaultTheHandedRoundProves` fails if the re-review's calls-only end records no `calls`.
+
+- **You talk about a task that ended too, and every talk gives the liaison the task's timeline** (2026-12-10, the
+  comparison with another factory's "discuss with Claude", which opens on any ticket in any state; amends
+  "`magnum factory talk <task>` starts the task's liaison", which refused a task that is done, stopped or failed).
+  - Why. The talk you need most is "why did this fail?", and T refused exactly that task: the screen before anything
+    was asked, the daemon for a stopped or failed one. The liaison also read only the folder's files, which say what
+    the agents found and planned, never what the factory did with them: the stage that failed, the checks' fail
+    lines, the waits. Those are in the registry's events, which no agent reads.
+  - The rule. A talk about a task that ended starts (or finds) its liaison as any talk does, with the prompt's ended
+    variant (`PromptData.Ended`, its state): it explains why the task ended and what it left, and offers no `answer`,
+    `decide` or `retry`, so the liaison records nothing for such a task; for the work done after all it names `factory
+    start` and never runs it. The daemon parks nothing after such a talk: the observe pass parks the liaison of a
+    task that ended once it idled past `human_cooldown`, as before. A task that ends while its talk runs is still
+    parked after it and the talk fails, as before. Before each talk the daemon writes the task's newest 60 events
+    into its folder as `timeline.md` (oldest first, UTC, one line each, the text on one line and scrubbed, as the
+    alerts scrub it), and the prompt lists it first. A write that fails is logged and the talk goes on. A liaison
+    that you talked with before the task ended resumes a conversation that knew the task as live and gets no first
+    prompt again, so the talk sends it a short note in a turn of its own: the task ended, in which state, read
+    `timeline.md` again, explain, and record nothing.
+  - T keeps its y/N on a done task (every action key asks; T starts an agent), with a question that says the talk is
+    about how the task ended and that the liaison records nothing.
+  - Tests, failing first: `TestTalkAboutAnEndedTask` and `TestTalkWritesTheTasksTimeline` in internal/factory;
+    `TestTOnADoneTaskTalksAboutHowItEnded` in internal/tui. No migration, no new configuration key, no new
+    dependency; one new exported field (`factory.PromptData.Ended`).
+
+- **One herdr action talks about the task that waits on you longest** (2026-12-10, the comparison with another
+  factory, whose "open in Herdr" and "discuss" run from its CLI as well as its screen).
+  - Why. The herdr palette could jump to a review that needs you, but nothing in herdr reached the factory: to talk
+    about a task that waited on you, you opened the factory screen and found its row first.
+  - The rule. `magnum factory talk --needs-me` takes the first task of what waits on you, oldest first, as the
+    running factory daemon last listed it (needs.json, only while that pid runs, as `factory status --json` reads
+    it); a PR or a blocker before it is passed over, since the liaison is a task's. It prints which one it took,
+    then talks as `talk <task>` does. No daemon, a list another pid wrote, or no task in it, exits 1 saying so and
+    sends nothing. The plugin's action "Magnum: talk about the task that waits on me" (`talk-needs`, every context)
+    toasts that it began (a liaison's start takes minutes), runs it out of sight and toasts its last line, as
+    `attention` does.
+  - Not done: a PR's item (a call the fixer left you) is not taken, though `talk <owner/name#N>` would reach its
+    call liaison; the toast of an alert opens nothing yet (goto's work, in flight).
+  - Tests, failing first: `TestFactoryTalkNeedsMeTalksAboutTheTaskThatWaitsLongest` and
+    `TestPluginTalksAboutTheTaskThatWaitsOnMe` in internal/cli. No new export, configuration key or dependency.
+
+- **A PR's fix work keeps its spans** (2026-12-10). The forensics of an own PR's loop that day had to infer from
+  timestamps and code which rule held it, and for how long: `pr_work` keeps only the phase it is in (`phase_at` is
+  overwritten) and the look only its last verdict (`open.json`).
+  - The rule. Migration 0013 adds `pr_work_spans`, one row per span from the moment it began. Kind `phase`: each move
+    of the work's phase, written by `UpdatePRWork` in its own transaction when the phase it enters is another (an
+    update that keeps the phase, or a compare-and-set the row refuses, writes none), with who the work then waits on
+    (a closed word per phase: factory, fixer, local review, magnum, you; none for idle) and the head. Kind `look`: the
+    look's verdict, written by `lookWrite` through `NotePRWorkLook` when its verdict or its why differs from the
+    work's last look span (the same words again write nothing), with who from the verdict (fixer, you, github; a
+    verdict that waits names what in its why), its why and head. A span lasts until the next of its kind of the same
+    work. When the look stops covering a PR (GitHub merged or closed it, or its watch's autofix is no longer open),
+    `dropOpen` ends its last span with an `off` span that says why, once, so a look that begins again starts a span
+    of its own. A verdict a build before the spans wrote, which the look says again unchanged, gets its span at the
+    daemon's first look of the work (`lookNoted`), so a hold that goes on across the upgrade shows. `registry.PRWorkSpans` is that one query (`LEAD(at) OVER (PARTITION BY kind ORDER BY id)`), which
+    `magnum factory spans <owner/name#N>` prints (read only, `--json` too), and the README gives it for `sqlite3`.
+  - Why two kinds in one table: the phase says what the factory does with the PR, the look why it starts nothing;
+    a hold's cause is the look's why (rule 2 names the attention), so one read by the work's id answers both.
+  - Not done: a why for the phase spans (their callers pass none; a loop's end words stay in its record and events),
+    pruning (a verdict span is written only when its words change, a few a day per PR), the spans on a screen.
+  - Tests, failing first: `TestEachPhaseChangeOfAPRsFixWorkIsASpan` and `TestALookVerdictIsASpanWhenItsWordsChange`
+    (internal/factory/registry), `TestTheLooksVerdictsAreSpansOfThePRsWork` (internal/factory),
+    `TestALookThatStopsEndsItsLastSpan`, `TestAVerdictFromBeforeTheSpansGetsItsSpanAtTheFirstLook`,
+    `TestFactorySpansSaysWhatHeldAPRAndForHowLong` (internal/cli). One migration (0013:
+    `bin/magnum factory install --drain` on the new build applies it), no new configuration key, no new dependency;
+    new exports `registry.PRWorkSpan`, `SpanPhase`, `SpanLook`, `NotePRWorkLook`, `PRWorkSpans`.
+
+- **A posted review with no result is re-reviewed, not handed to you** (2026-12-10, a PR that waited 21 hours on "no
+  review of magnum's stands").
+  - Cause. A recovery round's judge posted its review (GitHub showed it with the round's marker) and ended its turn
+    without its result file or a `MAGNUM_RESULT` line. GitHub is the oracle, so the round ended posted and its run
+    stored no `result_json`. The summary reader skips such a run, so the factory's look found no review standing
+    at the head and asked you to run `magnum review`. 4 of about 2,900 posted runs since 2026-10-01 have no result.
+    The round's write is not the gap: it stores a result whenever the judge gave one. A result rebuilt from the
+    posted review file would have no severities, so it would be a guess.
+  - The rule. The factory's look reads the head's last posted run of magnum's (`store.PostedNoResult`). When that run
+    has no result and no review stands at the head, the verdict waits ("magnum re-reviews <head>: its posted review
+    of it carries no result"). It never needs you and is never clean, since the review's findings are unknown. The
+    look asks magnum's forced re-review of the head once per head (a plain review request, as `magnum review` sends;
+    the ledger's `no_result`, event `fix.open_no_result`). It waits while that re-review has not posted, at most
+    `magnum_late_after` after the ask. A re-review that posts with no result again, or never comes, needs you as
+    before: a second forced round could loop on the same judge.
+  - Not done: magnum's own look of the PRs it fixes keeps its verdict (no `NoResult` there), so `factory fix
+    --compare` can show the two differing on such a PR; no heartbeat rule (in flight elsewhere); no nudge that asks the
+    judge for its missing result.
+  - Tests, failing first: `TestPostedNoResultNamesTheHeadsLastPostedRunWithoutAResult` (internal/store),
+    `TestAPostedReviewWithNoResultIsReReviewedOncePerHead` (internal/fixwork),
+    `TestTheLookReReviewsAPostedReviewWithNoResultOncePerHead` and #9 of
+    `TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes` (internal/factory). No migration, no new configuration key,
+    no new dependency; new exports `store.PostedNoResult`, `fixwork.NoResultAsk`, `Ledger.NoResult`,
+    `Facts.NoResult`, `OpenVerdict.ReReview`, `factory.FixLook.NoResult`.
+
+- **The heartbeat clears a look's raise that outlived its cause** (2026-12-10, builds on "The factory's heartbeat
+  rechecks what holds the fix loops each tick" above).
+  - Why. On 2026-12-10 an idle PR kept the look's raise of one item a loop left (a bot's comment) in its ledger for
+    504 minutes: magnum's row no longer held that attention, the look's verdict at the head was idle with nothing
+    open, and every toast still counted the raise. The look lifts only a raise magnum's row still holds
+    (`RaisedHere`), and its prune keeps a key while the read still lists the item, so nothing cleared it. A later
+    change (a remark the fixer judged to ask for nothing no longer holds the PR) stops new raises of this kind, not
+    old ones.
+  - The rule `raise_gone` (heartbeat.go, idle PR works). It clears `Raised` and `RaisedMsg` only when all hold:
+    magnum's row no longer holds the raise's attention; the look's verdict (open.json) at magnum's head is idle with
+    nothing open; the look's latest read is of that head, did not fail and was not cut; and none of the raised keys
+    is open in it (`raisedOpen`: another reviewer's item `fixwork.SortOpen` counts as work or needs, a thread of
+    magnum's the read shows unanswered, or the head's conflict). A raise whose lift the look asked magnum for is the
+    look's. The write re-reads the row and changes nothing if the look changed its raise since. A
+    `heartbeat.lift` event names the keys and the facts.
+  - Rejected: clearing on the verdict alone (it would drop an item you have not handled: a raised key still open in
+    the read keeps the raise); a change to the look's prune (the look is shared with the engine's port, and a
+    heartbeat rule is a switch you can turn off).
+  - Tests, failing first: `TestTheHeartbeatClearsALookRaiseThatOutlivedItsCause` (that PR's shape) and
+    `TestTheHeartbeatKeepsALookRaiseWhileItsCauseMayStand` (one case per fact). New rule name `raise_gone` for
+    `[factory.heartbeat] off`, no new dependency.
+
+- **One retry for every task of a repository that waits on you for the same reason** (2026-12-10, the comparison
+  with another factory, whose screen retries all the tickets that stopped for one reason).
+  - Why. A cause outside the task (GitHub that did not answer, the copies' volume that macOS denied, a check's key
+    that the configuration lacked) stops several tasks of one repository at once. After you fix it, you ran
+    `magnum factory retry` once per task.
+  - The rule. `magnum factory retry <task> --same-reason` reads the reason of the task's wait on you: the words of
+    the because that last moved it to you (`factory.OnYouReason`, the rule that the why panel's class already used).
+    It retries that task and each other task of the same repository in `needs_you` with the same words, oldest
+    first, one retry request each, as the plain retry sends it. It names them first and prints each answer. The
+    daemon checks each retry alone, so a task whose questions wait for your answers is still refused. The command
+    sends nothing for a task that does not wait on you, or that waits for words this build does not declare.
+  - Why the words and not the class: a class groups several causes (three becauses share "setup"), and one fix
+    clears one cause.
+  - Not done: a key on the factory screen, a y/N before the batch, and tasks of other repositories.
+  - Tests, failing first: `TestFactoryRetrySameReasonRetriesTheReposTasksThatWaitForIt` (internal/cli). No
+    migration, no new configuration key, no new dependency; one new export (`factory.OnYouReason`).
 
 ## Learned rules
 

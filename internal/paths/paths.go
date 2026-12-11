@@ -232,6 +232,12 @@ func (l Layout) State() string {
 	return filepath.Join(l.Home, "state")
 }
 
+// Screens is where your running screens (the factory screen, the PR
+// board) keep a record of themselves, one file per screen's pid, and where
+// `magnum goto` leaves each a request to show what waits on you
+// (internal/screens), under State.
+func (l Layout) Screens() string { return filepath.Join(l.State(), "screens") }
+
 // DB is the SQLite registry, magnum.db in the data directory.
 func (l Layout) DB() string { return filepath.Join(l.data(), "magnum.db") }
 
@@ -305,6 +311,10 @@ func (l Layout) FactoryHolds() string { return filepath.Join(l.factoryDir(), "ho
 // listed it (its pid, the time, each item: `magnum factory status --json`
 // reads it as needs_you), beside FactoryDB.
 func (l Layout) FactoryNeeds() string { return filepath.Join(l.factoryDir(), "needs.json") }
+
+// FactoryDrafts is answer-drafts.json, the factory screen's answers not
+// sent yet by task, which the next screen opens with, beside FactoryDB.
+func (l Layout) FactoryDrafts() string { return filepath.Join(l.factoryDir(), "answer-drafts.json") }
 
 // FactoryTick is tick.json, the factory daemon's last tick (its pid and
 // when the tick began), which `magnum status`, `factory status` and

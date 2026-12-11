@@ -31,6 +31,13 @@ title = "Magnum: jump to the review that needs me"
 contexts = ["global", "workspace", "pane"]
 command = ["bash", "scripts/magnum-ctl.sh", "attention"]
 
+# The factory's task that waits on you longest: its liaison (`magnum factory talk --needs-me`), focused.
+[[actions]]
+id = "talk-needs"
+title = "Magnum: talk about the task that waits on me"
+contexts = ["global", "workspace", "pane"]
+command = ["bash", "scripts/magnum-ctl.sh", "talk-needs"]
+
 [[actions]]
 id = "rereview"
 title = "Magnum: re-review this workspace's PR now"

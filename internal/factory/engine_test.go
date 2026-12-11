@@ -178,6 +178,7 @@ type fakeRuntime struct {
 	againFixes []askCall
 	fixAtRole  string
 	fixAtYou   bool
+	fixAtErr   error
 	// The hooks (hooks_test.go): hookSocket is UseHookSocket's path, wakes
 	// the Wake calls and wakeCtxs their contexts, observes the Observe
 	// calls, waitWakes the WaitWakes calls; order is the sequence of the
@@ -232,15 +233,17 @@ func (f *fakeRuntime) setPaused(kind string, w *runtime.WaitError) {
 	f.pauses[kind] = w
 }
 
-// talkCall is a Talk the engine made: the task and the prompt it rendered.
+// talkCall is a Talk the engine made: the task, the prompt it rendered and
+// its note.
 type talkCall struct {
 	task   int64
 	prompt string
+	note   string
 }
 
-func (f *fakeRuntime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error) {
+func (f *fakeRuntime) Talk(ctx context.Context, t registry.Task, prompt, note string) (string, error) {
 	f.mu.Lock()
-	f.talks = append(f.talks, talkCall{task: t.ID, prompt: prompt})
+	f.talks = append(f.talks, talkCall{task: t.ID, prompt: prompt, note: note})
 	fn := f.talk
 	f.mu.Unlock()
 	if fn != nil {
@@ -344,7 +347,7 @@ func (f *fakeRuntime) AskWalk(ctx context.Context, w registry.PRWork, head strin
 func (f *fakeRuntime) FixAtWork(context.Context, int64) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.fixAtRole, f.fixAtYou, nil
+	return f.fixAtRole, f.fixAtYou, f.fixAtErr
 }
 
 // setFixAtWork makes FixAtWork answer role and you.
@@ -352,6 +355,13 @@ func (f *fakeRuntime) setFixAtWork(role string, you bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fixAtRole, f.fixAtYou = role, you
+}
+
+// setFixAtWorkErr makes FixAtWork fail with err (nil: answer again).
+func (f *fakeRuntime) setFixAtWorkErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fixAtErr = err
 }
 
 // setAskFixErr makes AskFix (and AskWalk) answer err.

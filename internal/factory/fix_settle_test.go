@@ -265,11 +265,11 @@ func (r *settleRig) pushedTurn(needs ...string) (registry.PRWork, string) {
 }
 
 // loop is PR work id's loop record.
-func (r *settleRig) loop(id int64) fixLoop {
-	r.t.Helper()
-	l, ok, err := r.e.readLoop(r.work(id))
+func (h *harness) loop(id int64) fixLoop {
+	h.t.Helper()
+	l, ok, err := h.e.readLoop(h.work(id))
 	if err != nil || !ok {
-		r.t.Fatalf("PR work %d has no loop record: %v, %v", id, ok, err)
+		h.t.Fatalf("PR work %d has no loop record: %v, %v", id, ok, err)
 	}
 	return l
 }
@@ -923,6 +923,40 @@ func TestARaiseMagnumRefusedOnARowNotReviewedIsAskedAgainOnceItIs(t *testing.T) 
 			}
 			if evs := r.eventsWith("alert", "example/shop#7 needs you"); len(evs) != 1 {
 				t.Errorf("alerts %+v, want the end's alone", r.events(0, "alert"))
+			}
+		})
+	}
+}
+
+// A row of magnum's that reads reviewed but whose PR is no longer open on
+// GitHub (closed or merged since) is no row to raise an attention on: the
+// factory asks nothing again for it. Mutant: the open check dropped, which
+// asked again on any reviewed row.
+func TestARaiseMagnumRefusedIsNotAskedAgainOnAReviewedRowOfAPRNoLongerOpen(t *testing.T) {
+	const claiming = "example/shop#7 is claiming: the factory raises the attention of a reviewed PR alone"
+	for _, gh := range []string{store.GHClosed, store.GHMerged} {
+		t.Run(gh, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixes.setCI(func(c *FixCIPR) {
+				c.Found, c.PR = true, store.PR{Number: 7, State: store.PRClaiming, GHState: store.GHOpen}
+			})
+			r.reqs.mu.Lock()
+			r.reqs.attention = func(fixwork.AttentionPayload) (string, string) { return store.RequestFailed, claiming }
+			r.reqs.mu.Unlock()
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change")
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			if a := r.loop(w.ID).Attention; a == nil || a.Refused != claiming {
+				t.Fatalf("the loop's record of its attention %+v, want magnum's refusal", a)
+			}
+			r.fixes.setCI(func(c *FixCIPR) { c.PR.State, c.PR.GHState = store.PRReviewed, gh })
+			for range 4 {
+				r.clock.Add(time.Minute)
+				r.fixTick()
+			}
+			if n := len(r.reqs.attentions(t)); n != 1 {
+				t.Fatalf("%d attention requests on a reviewed row of a %s PR, want the end's raise alone", n, gh)
 			}
 		})
 	}

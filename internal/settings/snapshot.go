@@ -559,6 +559,8 @@ func (s *Snapshot) effective(f Field, t Target, v Value) string {
 		return floatText(c.Usage.CodexSoft)
 	case "usage.codex_hard":
 		return floatText(c.Usage.CodexHard)
+	case "usage.codex_hard_fallback":
+		return strconv.FormatBool(c.Usage.CodexHardFallback)
 	case "daemon.quiet_hours":
 		return cmp.Or(d.QuietHours, "none")
 	case "daemon.push_quiet_period":

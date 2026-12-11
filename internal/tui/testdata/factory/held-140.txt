@@ -21,4 +21,4 @@
 
 ── plan of PR-12345 ready: E on its row asks ───────────────────────────────────────────────────────────────────────────────────────────────
  alice on #4512: "Do we need the deploy list for archived campaigns too?" · reply drafted · also: agent fixing 2 conflicts in bart, 10m
- enter task card · a oldest ask · o pane fixing bart · n new task · ? more
+ enter task card · a oldest ask · o pane fixing bart · T talk · n new task · ? more

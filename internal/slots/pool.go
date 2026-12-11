@@ -248,7 +248,7 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 	// the hash is that of the commands this run ran: a command added before a
 	// failed mark_free resumes is not in it, and the first checkout runs it.
 	if err := m.step(ctx, subject, "post_checkout", func(ctx context.Context) error {
-		lock, err := lockHash(sl.Path, pool.PostCheckout)
+		lock, err := m.postCheckoutLock(ctx, sl.Path, pool)
 		if err != nil {
 			return err
 		}
@@ -489,7 +489,7 @@ func (m *Manager) Adopt(ctx context.Context, pool config.Pool, path string) (sto
 	if err != nil {
 		return store.Slot{}, err
 	}
-	lock, err := lockHash(path, pool.PostCheckout)
+	lock, err := m.postCheckoutLock(ctx, path, pool)
 	if err != nil {
 		return store.Slot{}, err
 	}

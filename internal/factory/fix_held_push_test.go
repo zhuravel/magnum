@@ -130,11 +130,15 @@ func TestThePollLeavesTheHeldMergeOfAPushAtWork(t *testing.T) {
 }
 
 // heldCut leaves the shop PR work as a daemon restart cuts the push of its
-// held merge: phase pushing under the stopped daemon's lease, no job.
+// held merge: phase pushing under the stopped daemon's lease, no job. The
+// holder's name is one the heartbeat does not read (dead_lease frees the
+// lease of a holder it proves gone: TestTheHeartbeatFreesTheLeaseOfADaemonThatIsGone),
+// so the lease runs out here, as it did before the heartbeat, whatever the
+// machine's pid 1 started.
 func (r *parentRig) heldCut() {
 	r.t.Helper()
 	w := r.shopWork()
-	if err := r.reg.TakePRWorkLease(r.ctx, w.ID, "factory pid 1 #1 since 2026-11-04T08:00:00Z", r.clock.Now().Add(fixLeaseSpan)); err != nil {
+	if err := r.reg.TakePRWorkLease(r.ctx, w.ID, "factory pid 1 #1 since earlier", r.clock.Now().Add(fixLeaseSpan)); err != nil {
 		r.t.Fatal(err)
 	}
 	if err := r.reg.UpdatePRWork(r.ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkPushing, nil); err != nil {

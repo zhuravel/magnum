@@ -462,7 +462,7 @@ func TestOnlyTheDecisionCallsOfAnAttentionAreCards(t *testing.T) {
 		attention.AuthorsCall(authorsThread, url+"#discussion_r"+authorsThread, "P2", "app/models/merger.rb:287", "shop#9", true),
 	}
 	msg := "fix: " + attention.FixCallsText(calls, "", "/reviews/example/shop/9/abab/claude-fix.md")
-	got := fixerCalls(msg, []string{authorsEntry}, nil, nil)
+	got := fixerCalls(msg, "", []fixwork.LoopEntry{{Entry: authorsEntry}}, nil)
 	if len(got) != 1 || got[0].Thread != 4322458360 || got[0].Words != authorsWords || !got[0].Magnums || got[0].Priority != "P2" ||
 		got[0].Place != "app/models/merger.rb:287" {
 		t.Fatalf("the calls %+v, want the decision alone", got)

@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -35,13 +36,16 @@ type Context struct {
 	layoutErr error // paths.Resolve failed; commands refuse to run
 }
 
-// LoadConfig loads config.toml once.
+// LoadConfig loads config.toml once, and hands its [github] bots to
+// github's bot check (github.SetBots), so every command, both daemons and
+// the screens among them, counts them as bots.
 func (c *Context) LoadConfig() error {
 	if c.Config != nil {
 		return nil
 	}
 	if c.preset != nil {
 		c.Config = c.preset
+		github.SetBots(c.Config.GitHub.Bots)
 		return nil
 	}
 	cfg, err := config.Load(c.Layout, c.cfgPath)
@@ -49,6 +53,7 @@ func (c *Context) LoadConfig() error {
 		return err
 	}
 	c.Config = cfg
+	github.SetBots(cfg.GitHub.Bots)
 	return nil
 }
 
@@ -109,7 +114,7 @@ func newRoot(c *Context) *cobra.Command {
 		newStatusCmd(c), newPRsCmd(c), newNeedsCmd(c), newWhereCmd(c), newStagingCmd(c), newSlotsCmd(c), newLogsCmd(c), newDoctorCmd(c),
 		newIdentitiesCmd(c), newRolesCmd(c), newNotesCmd(c), newStatsCmd(c), newMissesCmd(c), newLearnCmd(c), newDebtCmd(c), newConfigCmd(c), newVersionCmd(c),
 		// Act
-		newInitCmd(c), newReviewCmd(c), newFixCmd(c), newMergeParentCmd(c), newWhiteboardCmd(c), newOpenCmd(c), newWatchCmd(c), newEvalCmd(c), newRetroCmd(c),
+		newInitCmd(c), newReviewCmd(c), newFixCmd(c), newMergeParentCmd(c), newWhiteboardCmd(c), newOpenCmd(c), newGotoCmd(c), newWatchCmd(c), newEvalCmd(c), newRetroCmd(c),
 	)
 	for _, k := range targetKinds {
 		root.AddCommand(newTargetCmd(c, k))
@@ -120,6 +125,7 @@ func newRoot(c *Context) *cobra.Command {
 		newPauseCmd(c), newDrainCmd(c), newResumeCmd(c), newRestartSessionsCmd(c), newSettingsCmd(c), newUICmd(c), newPostReviewCmd(c), newDBLockCmd(c), newFixReplyCmd(c), newCommentCmd(c), newFixSyncCmd(c), newPushCmd(c),
 		// Daemon
 		newDaemonCmd(c), newDaemonRestartCmd(c), newDaemonStopCmd(c), newInstallCmd(c), newUninstallCmd(c), newHooksCmd(c), newPanesCmd(c), newFactoryCmd(c), newNudgeCmd(c),
+		newHeartbeatCmd(c),
 	)
 	noFileCompletionByDefault(root)
 	return root

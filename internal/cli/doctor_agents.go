@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,7 +159,7 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 			}
 			out = append(out, doctorOK(kind, fmt.Sprintf("%s is on PATH (zsh %s; used by %s)", label, what, users)))
 		}
-		out = append(out, doctorLogin(ctx, d, kind, k, skipLogin))
+		out = append(out, doctorLogin(ctx, d, kind, k, skipLogin)...)
 
 		mode := k.Wrapper
 		section := "[kinds." + kind + "]"
@@ -226,23 +227,25 @@ func doctorNamesFlag(s, flag string) bool {
 
 // doctorLogin runs a kind's login check (config.Kind.LoginArgv, read by
 // config.Kind.LoggedIn); skip says why a check that runs kind itself cannot
-// run ("" = it can).
-func doctorLogin(ctx context.Context, d doctorDeps, kind string, k config.Kind, skip string) doctorCheck {
+// run ("" = it can). A check that passes is followed by the kind's billing
+// line when its output says the CLI bills an API key or a cloud provider
+// (doctorBilling).
+func doctorLogin(ctx context.Context, d doctorDeps, kind string, k config.Kind, skip string) []doctorCheck {
 	name := kind + " login"
 	argv := k.LoginArgv()
 	check := strings.Join(argv, " ")
 	switch {
 	case len(argv) == 0:
-		return doctorSkipped(name, fmt.Sprintf("%s has no login check ([kinds.%s] login_check)", kind, kind))
+		return []doctorCheck{doctorSkipped(name, fmt.Sprintf("%s has no login check ([kinds.%s] login_check)", kind, kind))}
 	case skip != "" && argv[0] == kind:
-		return doctorSkipped(name, fmt.Sprintf("`%s` not run: %s", check, skip))
+		return []doctorCheck{doctorSkipped(name, fmt.Sprintf("`%s` not run: %s", check, skip))}
 	case d.Run == nil:
-		return doctorSkipped(name, fmt.Sprintf("`%s` not run: no runner", check))
+		return []doctorCheck{doctorSkipped(name, fmt.Sprintf("`%s` not run: no runner", check))}
 	}
 	res, err := d.Run.Run(ctx, execx.Cmd{Name: argv[0], Args: argv[1:], Timeout: 15 * time.Second, Label: "doctor"})
 	var ee *execx.ExitError
 	if err != nil && !errors.As(err, &ee) {
-		return doctorFailed(name, fmt.Sprintf("cannot run `%s`: %s", check, err.Error()), doctorInstall(argv[0]))
+		return []doctorCheck{doctorFailed(name, fmt.Sprintf("cannot run `%s`: %s", check, err.Error()), doctorInstall(argv[0]))}
 	}
 	stdout, stderr := string(res.Stdout), string(res.Stderr)
 	if ee != nil && stderr == "" {
@@ -251,12 +254,71 @@ func doctorLogin(ctx context.Context, d doctorDeps, kind string, k config.Kind, 
 	loggedIn, readable := k.LoggedIn(stdout, stderr, err == nil)
 	switch {
 	case !readable:
-		return doctorWarned(name, fmt.Sprintf("cannot read the output of `%s` with login_ok %q: %s", check, k.LoginOK, textx.FirstLine(execx.Redact(stdout+"\n"+stderr))),
-			"fix [kinds."+kind+"] login_check or login_ok in config.toml (magnum assumes logged in meanwhile)")
+		return []doctorCheck{doctorWarned(name, fmt.Sprintf("cannot read the output of `%s` with login_ok %q: %s", check, k.LoginOK, textx.FirstLine(execx.Redact(stdout+"\n"+stderr))),
+			"fix [kinds."+kind+"] login_check or login_ok in config.toml (magnum assumes logged in meanwhile)")}
 	case !loggedIn:
-		return doctorFailed(name, fmt.Sprintf("%s is logged out (`%s`)", kind, check), "run `"+rolesLoginCommand(kind)+"` (reviews pause until it passes)")
+		return []doctorCheck{doctorFailed(name, fmt.Sprintf("%s is logged out (`%s`)", kind, check), "run `"+rolesLoginCommand(kind)+"` (reviews pause until it passes)")}
 	}
-	return doctorOK(name, fmt.Sprintf("%s is logged in (`%s`)", kind, check))
+	out := []doctorCheck{doctorOK(name, fmt.Sprintf("%s is logged in (`%s`)", kind, check))}
+	if c, ok := doctorBilling(kind, check, stdout, d.Getenv); ok {
+		out = append(out, c)
+	}
+	return out
+}
+
+// doctorBilling is the "<kind> billing" warning of a login check whose
+// output, Claude Code's `auth status` JSON, says Claude Code bills an API key
+// (authMethod api_key, apiKeySource naming ANTHROPIC_API_KEY, an
+// apiKeyHelper, or the "/login managed key" of a Console account) or a provider other than Anthropic's own (apiProvider, such
+// as bedrock or vertex), rather than the subscription login whose usage
+// limit pauses the kind. Claude Code takes such a key before its claude.ai
+// login, so a key in the environment the panes start with bills every agent
+// per token with no limit to pause the kind (or asks at each start whether
+// to use it, a dialog magnum never answers). ok is false for any other output (a
+// subscription login, text, no JSON). An OAuth token (authMethod
+// oauth_token) is a subscription's CLAUDE_CODE_OAUTH_TOKEN or a gateway's
+// ANTHROPIC_AUTH_TOKEN, which Claude Code takes first and the output does
+// not tell apart, so getenv (doctor's environment; nil reads none) says
+// whether the latter is set; its value is never read into a line. The check
+// runs in doctor's environment, not a pane's, so the line says so.
+func doctorBilling(kind, check, stdout string, getenv func(string) string) (doctorCheck, bool) {
+	i := strings.IndexByte(stdout, '{')
+	if i < 0 {
+		return doctorCheck{}, false
+	}
+	var st struct {
+		AuthMethod   string `json:"authMethod"`
+		APIProvider  string `json:"apiProvider"`
+		APIKeySource string `json:"apiKeySource"`
+	}
+	if json.NewDecoder(strings.NewReader(stdout[i:])).Decode(&st) != nil {
+		return doctorCheck{}, false
+	}
+	name := kind + " billing"
+	why := "magnum's one brake on that spend is the subscription's usage limit, which pauses the kind, and a key or a cloud account has none"
+	switch {
+	case st.AuthMethod == "api_key":
+		source := cmp.Or(st.APIKeySource, "a key")
+		fix := "remove " + source + " from the environment your panes start with (your shell's startup files, herdr's environment), " +
+			"or ignore this when you mean to pay per token"
+		switch source {
+		case "apiKeyHelper":
+			fix = "remove apiKeyHelper from your Claude Code settings, or ignore this when you mean to pay per token"
+		case "/login managed key":
+			fix = "run `claude /logout`, then `/login` with your claude.ai subscription account, or ignore this when you mean to pay per token"
+		}
+		return doctorWarned(name, fmt.Sprintf("%s bills an API key (%s), not your subscription (`%s` in doctor's environment): %s",
+			kind, source, check, why), fix), true
+	case st.AuthMethod == "oauth_token" && getenv != nil && getenv("ANTHROPIC_AUTH_TOKEN") != "":
+		return doctorWarned(name, fmt.Sprintf("%s bills a bearer token (ANTHROPIC_AUTH_TOKEN), not your subscription (`%s` in doctor's environment): %s",
+			kind, check, why), "remove ANTHROPIC_AUTH_TOKEN from the environment your panes start with (your shell's startup files, herdr's "+
+			"environment), or ignore this when you mean to go through that gateway"), true
+	case st.APIProvider != "" && st.APIProvider != "firstParty":
+		return doctorWarned(name, fmt.Sprintf("%s bills the %s provider, not your subscription (`%s` in doctor's environment): %s",
+			kind, st.APIProvider, check, why), "unset the provider's switch (CLAUDE_CODE_USE_*) in the environment your panes start with, "+
+			"or ignore this when you mean to"), true
+	}
+	return doctorCheck{}, false
 }
 
 // doctorSessionIDWait is how old a Codex session must be for doctor to

@@ -1447,6 +1447,11 @@ func TestFactoryChecksTheRepositoryBlock(t *testing.T) {
 		"bad database":     {func(r *FactoryRepo) { r.Databases = []string{"app_development"} }, []string{"database template", DatabaseSuffix}},
 		"bad env key":      {func(r *FactoryRepo) { r.Env = map[string]string{"1X": "y"} }, []string{"env key", "1X"}},
 		"empty install":    {func(r *FactoryRepo) { r.Installs = []FactoryInstall{{Lock: "Gemfile.lock"}} }, []string{"installs", "run"}},
+		"install, no lock": {func(r *FactoryRepo) { r.Installs = []FactoryInstall{{Run: "pnpm build"}} }, []string{"installs", "lock or paths"}},
+		"lock and paths": {func(r *FactoryRepo) {
+			r.Installs = []FactoryInstall{{Lock: "Gemfile.lock", Paths: []string{"app/packs/"}, Run: "pnpm build"}}
+		}, []string{"installs", "lock or paths"}},
+		"blank paths":      {func(r *FactoryRepo) { r.Installs = []FactoryInstall{{Paths: []string{" "}, Run: "pnpm build"}} }, []string{"installs", "paths", "blank"}},
 		"blank setup":      {func(r *FactoryRepo) { r.Setup = []string{" "} }, []string{"setup"}},
 		"negative rows":    {func(r *FactoryRepo) { r.LargeTableRows = -5 }, []string{"large_table_rows"}},
 		"blank console":    {func(r *FactoryRepo) { r.Consoles = []string{""} }, []string{"consoles"}},

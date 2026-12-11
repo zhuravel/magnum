@@ -276,6 +276,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixRecreate is D on your PR ref whose factory fix failed to start for
+	// its fix copy's databases (FactoryPR.RecreateDBs): `magnum fix
+	// --recreate-dbs`, the factory's fix whose claim recreates that copy's
+	// databases first. The screen asked y/N first.
+	FixRecreate(ctx context.Context, ref string) (ActionResult, error)
 	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
 	// seen, the digest of the attention the screen showed (one that changed
 	// since is refused), through the board's call, which routes it by
@@ -372,6 +377,21 @@ type FactoryOptions struct {
 	// nudges (`magnum nudge`) for NudgeSnoozeFor and says till when; nil
 	// says Z is not available.
 	SnoozeNudges func(ctx context.Context) (time.Time, error)
+	// Goto, when set, is asked every second for a request `magnum goto`
+	// left this screen: the wait to show and when it was left
+	// (factory_goto.go). GotoFirst is
+	// the wait `magnum factory --goto` names, shown once home loads; nil
+	// for none.
+	Goto      func() (GotoRequest, bool)
+	GotoFirst *needyou.Item
+	// Focused, when set, hears every report of the screen's terminal that
+	// it gained or lost the focus, with the event's time: `magnum goto`
+	// shows the screen focused last.
+	Focused func(focused bool, at time.Time)
+	// Drafts, when set, keeps the question card's answers not sent yet
+	// across the screen's restarts: the screen opens with what it holds and
+	// saves each change of them.
+	Drafts FactoryDrafts
 }
 
 // RunFactory shows the factory screen until the operator quits or ctx ends.
@@ -613,6 +633,15 @@ type factoryModel struct {
 	cardName string
 	walk     bool // a: a decision leads to the next oldest
 	walked   map[int64]bool
+	// gotoPending is the wait `magnum goto` asked to show before home
+	// loaded (opts.GotoFirst, or a request), or while something was typed
+	// or asked (gotoBusy): shown once home loads and nothing is, unless it
+	// is older than GotoKeep by then; gotoPendingAt is when goto left it
+	// (zero for opts.GotoFirst until the screen holds it).
+	gotoPending   *needyou.Item
+	gotoPendingAt time.Time
+	// settingsOpen is true while the settings screen shows over this one.
+	settingsOpen bool
 	// filter is home's / filter (factoryMatch), which has the keyboard
 	// while filtering, and does not outlive the screen; owner is the owner
 	// scope O cycles, the board's ("" = every owner), which the cli keeps
@@ -623,8 +652,11 @@ type factoryModel struct {
 	owner     string
 
 	batches map[int64]*factoryBatch
-	readies map[int64]*factoryReady
-	cursors map[int64]int // the task card's mark, by task
+	// draftsSaved is the batches as last saved or loaded (opts.Drafts), as
+	// JSON: saveDrafts saves only a change.
+	draftsSaved string
+	readies     map[int64]*factoryReady
+	cursors     map[int64]int // the task card's mark, by task
 	// diffs is where the operator is with each task's diff in this run of
 	// the screen (d, on the task card or the ready card): the pager
 	// opening, or its end read; a rating says whether it was read first.
@@ -671,10 +703,11 @@ func newFactoryModel(ctx context.Context, src FactorySource, act FactoryActions,
 		walked: map[int64]bool{}, batches: map[int64]*factoryBatch{}, readies: map[int64]*factoryReady{}, cursors: map[int64]int{},
 		diffs: map[int64]diffState{},
 		input: in, filter: filter, form: factoryDraft{area: area}, editor: defaultEditor, pager: defaultPager, follow: defaultFollow, cache: &frameCache[factoryFrameKey]{},
-		owner: strings.TrimSpace(opts.DefaultOwner),
+		owner: strings.TrimSpace(opts.DefaultOwner), gotoPending: opts.GotoFirst,
 	}
 	m.mouseOn = !opts.NoMouse
 	m.applyStyles(defaultStyles)
+	m.loadDrafts()
 	return m
 }
 
@@ -699,7 +732,7 @@ func (m *factoryModel) applyStyles(st styles) {
 }
 
 func (m factoryModel) Init() tea.Cmd {
-	return tea.Batch(tea.RequestBackgroundColor, m.loadCmd(), m.tickCmd())
+	return tea.Batch(tea.RequestBackgroundColor, m.loadCmd(), m.tickCmd(), m.gotoTick())
 }
 
 func (m factoryModel) now() time.Time { return m.opts.Now() }
@@ -733,6 +766,9 @@ func (m factoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd := tea.Batch(gone, m.update(msg))
 	m.keepRecapAsking()
 	cmd = tea.Batch(cmd, m.dropHeld()) // after new data: a row gone, a PR merged
+	if s := m.saveDrafts(); s != nil {
+		cmd = tea.Batch(cmd, s)
+	}
 	if a := m.startAnim(); a != nil {
 		cmd = tea.Batch(cmd, a)
 	}
@@ -762,13 +798,19 @@ func (m *factoryModel) update(msg tea.Msg) tea.Cmd {
 	case tea.BackgroundColorMsg:
 		m.applyStyles(newStyles(msg.IsDark()))
 	case tea.FocusMsg:
-		return m.focusCmd(true)
+		return tea.Batch(m.focusCmd(true), m.focusedCmd(true))
 	case tea.BlurMsg:
-		return m.focusCmd(false)
+		return tea.Batch(m.focusCmd(false), m.focusedCmd(false))
 	case factoryDataMsg:
 		return m.loaded(msg)
 	case factoryTickMsg:
 		return tea.Batch(m.reload(), m.tickCmd())
+	case factoryGotoMsg:
+		return tea.Batch(m.gotoKept(), m.takeGoto(), m.gotoTick())
+	case settingsShownMsg:
+		m.settingsOpen = msg.open
+	case factoryGotoTakenMsg:
+		return m.gotoWait(msg.r.Item, gotoAsked(msg.r.At, m.now()))
 	case factoryAnimMsg:
 		m.animating = false // Update starts the next frame while something moves
 		if m.moving() {
@@ -842,7 +884,8 @@ func (m *factoryModel) loaded(msg factoryDataMsg) tea.Cmd {
 			m.fixCursor()
 		}
 	}
-	return tea.Batch(cmd, m.cardGone())
+	cmd = tea.Batch(cmd, m.cardGone())
+	return tea.Batch(cmd, m.gotoKept()) // factory_goto.go: what `magnum goto` asked before home loaded
 }
 
 // rebind keeps the answers not sent yet of a task whose questions changed
@@ -1600,7 +1643,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 }
 
 // homeHints are home's key hints for the row under the cursor: on your
-// PR's row its card and its PR's keys, O while the rows span several
+// PR's row its card and its PR's keys, T on a task's row, O while the rows span several
 // owners, and E on a row it deploys (dropped first on a narrow line);
 // while the filter is typed, its own.
 func (m factoryModel) homeHints() []hint {
@@ -1616,6 +1659,9 @@ func (m factoryModel) homeHints() []hint {
 			enter = "answer"
 		}
 		hs = append(hs, hint{"enter", enter}, hint{"f", "fix"}, hint{"F", prFixOffVerb(*r.PR)})
+		if r.PR.RecreateDBs {
+			hs = append(hs, recreateHint)
+		}
 		if r.PR.Fixing {
 			hs = append(hs, hint{"K", "stop"})
 		}
@@ -1638,6 +1684,9 @@ func (m factoryModel) homeHints() []hint {
 		hs = append(hs, hint{"o", follow})
 	} else if pane := m.paneHint(r); ok && m.act != nil && pane != "" {
 		hs = append(hs, hint{"o", pane})
+	}
+	if ok && m.act != nil && !r.yourPR() { // the task's liaison (talkKey); your PR has no task
+		hs = append(hs, hint{"T", "talk"})
 	}
 	if m.act != nil {
 		hs = append(hs, hint{"n", "new task"})

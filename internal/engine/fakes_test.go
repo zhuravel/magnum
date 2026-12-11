@@ -1745,6 +1745,20 @@ func (f *fakeAgents) Quit(ctx context.Context, s store.Session) error {
 	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
 }
 
+// QuitHard records quithard:<pr>:<role> and closes the session, as
+// agents.Manager.QuitHard does to an agent that will not quit; quitHardErr
+// fails it, the session left live.
+func (f *fakeAgents) QuitHard(ctx context.Context, s store.Session) error {
+	f.record(fmt.Sprintf("quithard:%d:%s", s.PRID, s.Role))
+	f.mu.Lock()
+	hardErr := f.quitHardErr
+	f.mu.Unlock()
+	if hardErr != nil {
+		return hardErr
+	}
+	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionClosed, nil)
+}
+
 // fakeDraftAt is the time in the name of a draft the fake's hard quit
 // saves.
 const fakeDraftAt = "20261209T120000Z"
@@ -2219,6 +2233,8 @@ type fakeSlots struct {
 	// onRelease runs inside Release, after it recorded the call (the moment a
 	// release is under way).
 	onRelease func(slot store.Slot)
+	// emptyErr is what EmptyDatabases fails with, after recording the call.
+	emptyErr error
 }
 
 func (f *fakeSlots) record(s string) {
@@ -2472,6 +2488,17 @@ func (f *fakeSlots) ResetFailed(_ context.Context, slot store.Slot, cause string
 func (f *fakeSlots) RecreateDatabases(_ context.Context, slot store.Slot, pool config.Pool) error {
 	f.record("recreate_dbs:" + slot.Name + ":" + pool.Repo)
 	return nil
+}
+
+// EmptyDatabases records the emptying of the slot's databases before a load
+// magnum does not run itself (the staging resolver's agent's reset_db): the
+// names its pool lists for the slot's slug, as slots.EmptyDatabases
+// recreates them; it fails with emptyErr.
+func (f *fakeSlots) EmptyDatabases(_ context.Context, slot store.Slot, pool config.Pool, _ string) error {
+	f.record("empty_dbs:" + slot.Name + ":" + strings.Join(pool.DBNames(slots.SlotDBSlug(slot)), ","))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.emptyErr
 }
 
 // setSchema records fp loaded from sha on slot id ("" = unknown).

@@ -192,6 +192,13 @@ each other or the prompts, rules no evidence supports any more, wording that cou
 and sections a role never needs. Propose a shorter structure with the bytes saved per change and list every rule that
 must survive (the format tests pin many); do not write the new skill.
 
+The operator's own setup is the other source of instructions. evidence.md's "Skills and subagents of the Claude agents"
+table lists, per role, the skills the Claude sessions loaded and the subagents they started by model. A skill with no
+star is not magnum's: a CLAUDE.md rule or a plugin of the operator loaded it into an unattended role. A role whose
+sessions load one in most runs, or hand most of their work to subagents of another model than the role's, works
+otherwise than its prompt says and than the eval measured it: report it with the counts, and the place to turn it off
+(the operator's CLAUDE.md rule, a plugin in a kind's `--settings`), never a change to the operator's files.
+
 ## 12. Docs accuracy
 
 Compare README.md, AGENTS.md, prompts/README.md, the comments of config.defaults.toml, the cobra help in

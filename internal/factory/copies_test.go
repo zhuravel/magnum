@@ -1216,6 +1216,59 @@ func TestClaimInstallsOnlyWhenALockfileDiffers(t *testing.T) {
 	}
 }
 
+// An installs entry with paths instead of a lock runs when the files its
+// pathspecs match at the copy's HEAD differ from its last run's: once for a
+// copy that never ran it, never for the same files (a change outside them
+// included), and again for a task whose branch adds one, so a build the
+// code reads (webpack's manifest of its entry points) follows a new entry.
+func TestClaimRunsAPathsInstallOnlyWhenItsFilesDiffer(t *testing.T) {
+	r := newCopiesRig(t, 1)
+	r.cfg.Factory.Repos[0].Installs = append(r.cfg.Factory.Repos[0].Installs,
+		config.FactoryInstall{Paths: []string{"app/packs/"}, Run: "pnpm build"},
+		config.FactoryInstall{Paths: []string{"vendor/packs/"}, Run: "make vendor"})
+	r.write(filepath.Join(r.main, "app", "packs", "application.js"), "import './a'\n")
+	r.gitIn(r.main, "add", "app")
+	r.gitIn(r.main, "commit", "--quiet", "-m", "a pack")
+	r.gitIn(r.main, "push", "--quiet", "origin", "master")
+	r.gitIn(r.main, "fetch", "--quiet", "origin")
+	a := r.task("PR-1")
+	c := r.claim(a)
+	if got := len(r.calls("pnpm build", c.Path)); got != 1 {
+		t.Fatalf("the build ran %d times in a copy that never ran it, want 1", got)
+	}
+	r.release(a)
+	branch := func(key, file, content string) registry.Task {
+		t.Helper()
+		r.gitIn(r.main, "switch", "--quiet", "-c", "task-"+key, "origin/master")
+		r.write(filepath.Join(r.main, file), content)
+		r.gitIn(r.main, "add", "--", file)
+		r.gitIn(r.main, "commit", "--quiet", "-m", "change "+file)
+		r.gitIn(r.main, "switch", "--quiet", "master")
+		task := r.task(key)
+		if err := r.reg.TransitionTask(r.ctx, task.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("branch", "task-"+key) }); err != nil {
+			t.Fatal(err)
+		}
+		return r.reload(task.ID)
+	}
+	b := branch("PR-2", "README", "no pack\n")
+	r.claim(b)
+	if got := len(r.calls("pnpm build", c.Path)); got != 1 {
+		t.Fatalf("the build ran %d times, want no second run for the same files under app/packs/", got)
+	}
+	r.release(r.reload(b.ID))
+	d := branch("PR-3", "app/packs/stylesheets/bundle_new.scss", "body {}\n")
+	r.claim(d)
+	if got := len(r.calls("pnpm build", c.Path)); got != 2 {
+		t.Fatalf("the build ran %d times, want a second run for the branch's new entry", got)
+	}
+	if got := len(r.calls("bundle install", c.Path)); got != 1 {
+		t.Fatalf("bundle install ran %d times, want its lock's one run", got)
+	}
+	if got := len(r.calls("make vendor", c.Path)); got != 0 {
+		t.Fatalf("an entry whose paths match no file ran %d times, want none", got)
+	}
+}
+
 // A task that has a branch name and no branch yet gets it at its claim,
 // from origin/<base>, as a step of the claim with its guard and events: the
 // copy is on the task's branch when the claim hands it over. A later claim

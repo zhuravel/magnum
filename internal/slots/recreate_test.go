@@ -10,6 +10,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // fkRefusal is what db:schema:load printed when a table the base schema
@@ -140,28 +141,153 @@ func TestResetRecovering3730RecreatesOnlyAfterALive3730(t *testing.T) {
 	}
 }
 
+// magnum open's EnsureSchema recovers from 3730 as a release does: a reload
+// that MySQL refuses with it recreates the slot's own databases and loads
+// once more, and the schema is recorded. A second refusal fails the reload,
+// naming 3730, and leaves the schema unknown.
+func TestEnsureSchemaRecreatesTheSlotsDatabasesWhenMySQLRefusesWith3730(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		failures int
+		fails    bool
+	}{
+		{"the load passes on the empty databases", 1, false},
+		{"the load fails again", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			sl, _ := h.claimedCheckout(7, h.shaPR7)
+			h.my.add("1", "talkable_development__review2", "other_development__review1") // not the slot's
+			h.failStderr = fkRefusal
+			h.failScript[h.pool.ResetDB[0]] = tc.failures
+			h.clearScripts()
+			note, err := h.m.EnsureSchema(h.ctx, sl, h.pool)
+			want := h.pool.DBNames(SlotDBSlug(sl))
+			if got := h.my.recreates(); !slices.Equal(got, want) {
+				t.Fatalf("recreated %v, want the slot's own databases %v", got, want)
+			}
+			if n := len(h.scriptCalls(h.pool.ResetDB[0])); n != 2 {
+				t.Fatalf("schema loads = %d, want the first and one more", n)
+			}
+			got := h.slot(sl.Name)
+			if !tc.fails {
+				if err != nil || !strings.HasPrefix(note, "loaded the schema of "+textx.ShortSHA(h.shaPR7)) || store.Deref(got.SchemaSHA) != h.shaPR7 {
+					t.Fatalf("EnsureSchema = %q, %v; recorded schema of %s; want the schema loaded and recorded", note, err, store.Deref(got.SchemaSHA))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "MySQL error 3730") || got.SchemaFP != nil {
+				t.Fatalf("EnsureSchema = %v, schema %v; want an error naming MySQL error 3730 and an unknown schema", err, store.Deref(got.SchemaSHA))
+			}
+		})
+	}
+}
+
 // A recreation drops only the databases the slot's pool lists for its slug,
 // and only through the pool's guard; without a list, a guard or a MySQL
-// that can recreate, it drops nothing and says why.
+// that can recreate, in a dry run, or with a listed database its guard
+// refuses, it drops nothing, not even the databases the guard allows, and
+// says why, as a RecreateRefusal: a refusal another try meets the same
+// way. So does an emptying before a load magnum does not run itself
+// (EmptyDatabases).
 func TestRecreateDatabasesNeverDropsADatabaseOutsideTheSlotsList(t *testing.T) {
 	h := newHarness(t)
 	h.provisioned(1)
 	sl := h.slot(h.pool.Slot(1))
-	for name, pool := range map[string]config.Pool{
-		"no databases": func() config.Pool { p := h.pool; p.Databases = nil; return p }(),
-		"no guard":     func() config.Pool { p := h.pool; p.SlotName = "review"; return p }(),
-	} {
-		if err := h.m.RecreateDatabases(h.ctx, sl, pool); err == nil {
-			t.Errorf("%s: recreated", name)
+	// refused checks that both calls refuse, their Why saying says.
+	refused := func(name string, m *Manager, pool config.Pool, says string) {
+		t.Helper()
+		var r RecreateRefusal
+		if err := m.RecreateDatabases(h.ctx, sl, pool); !errors.As(err, &r) || r.Slot != sl.Name || !strings.Contains(r.Why, says) {
+			t.Errorf("%s: RecreateDatabases = %v, want a refusal that says %q", name, err, says)
 		}
+		if err := m.EmptyDatabases(h.ctx, sl, pool, "an agent loads them next"); !errors.As(err, &r) || r.Slot != sl.Name || !strings.Contains(r.Why, says) {
+			t.Errorf("%s: EmptyDatabases = %v, want a refusal that says %q", name, err, says)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		pool config.Pool
+		says string
+	}{
+		{"no databases", func() config.Pool { p := h.pool; p.Databases = nil; return p }(), "no list of databases"},
+		{"no guard", func() config.Pool { p := h.pool; p.SlotName = "review"; return p }(), "no drop guard"},
+		{"a database its guard refuses", func() config.Pool {
+			p := h.pool
+			p.Databases = append(slices.Clone(p.Databases), "talkable_shared")
+			return p
+		}(), "the pool's drop guard refuses talkable_shared"},
+	} {
+		refused(tc.name, h.m, tc.pool, tc.says)
 	}
 	m := h.newManager(Deps{})
 	m.d.MySQL = dropOnlyMySQL{h.my}
-	if err := m.RecreateDatabases(h.ctx, sl, h.pool); err == nil {
-		t.Error("recreated through a MySQL that cannot")
-	}
+	refused("a MySQL that cannot", m, h.pool, "no MySQL that can")
+	refused("a dry run", h.newManager(Deps{DryRun: true}), h.pool, "a dry run")
 	if got := h.my.recreates(); len(got) != 0 {
 		t.Fatalf("recreated %v, want nothing", got)
+	}
+}
+
+// MySQL's own failure to recreate a database (a lost connection) is no
+// refusal: another try may pass.
+func TestARecreationMySQLFailsIsNoRefusal(t *testing.T) {
+	h := newHarness(t)
+	sl := h.provisioned(1)
+	m := h.newManager(Deps{})
+	m.d.MySQL = failingRecreateMySQL{dropOnlyMySQL{h.my}}
+	err := m.EmptyDatabases(h.ctx, sl, h.pool, "an agent loads them next")
+	var r RecreateRefusal
+	if err == nil || errors.As(err, &r) || !strings.Contains(err.Error(), "Lost connection") {
+		t.Fatalf("EmptyDatabases = %v, want MySQL's failure, no refusal", err)
+	}
+}
+
+// failingRecreateMySQL is a MySQL whose Recreate fails as a lost
+// connection does.
+type failingRecreateMySQL struct{ dropOnlyMySQL }
+
+func (failingRecreateMySQL) Recreate(context.Context, string, mysqlx.Guard) error {
+	return errors.New("Error 2013 (HY000): Lost connection to MySQL server during query")
+}
+
+// The staging resolver's agent runs the pool's reset_db itself, so magnum
+// empties the slot's databases before it starts (EmptyDatabases): the
+// databases of the slot's own list, and none other, are dropped and created
+// again through the pool's drop guard, as the step recreate_dbs with its
+// begin and ok events, and the slot.databases_recreate event says why in
+// the caller's words, naming no MySQL error 3730 that nothing met.
+func TestEmptyDatabasesRecreatesOnlyTheSlotsOwnDatabasesAndSaysWhy(t *testing.T) {
+	h := newHarness(t)
+	sl := h.provisioned(1)
+	h.my.add("1", "talkable_development__review2", "other_development__review1") // not the slot's
+	const why = "the staging resolver's agent loads the merge's schema with the pool's reset_db next"
+	if err := h.m.EmptyDatabases(h.ctx, sl, h.pool, why); err != nil {
+		t.Fatal(err)
+	}
+	want := h.pool.DBNames(SlotDBSlug(sl))
+	if got := h.my.recreates(); !slices.Equal(got, want) {
+		t.Fatalf("recreated %v, want the slot's own databases %v", got, want)
+	}
+	if !h.my.has("talkable_development__review2") || !h.my.has("other_development__review1") {
+		t.Fatal("a database outside the slot's list was touched")
+	}
+	if phases := h.stepPhases("slot:"+sl.Name+":recreate_dbs", "recreate_dbs"); !slices.Equal(phases, []string{store.PhaseBegin, store.PhaseOK}) {
+		t.Fatalf("recreate_dbs phases = %v, want begin and ok", phases)
+	}
+	evs, err := h.st.EventsBySubject(h.ctx, "slot:"+sl.Name, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, e := range evs {
+		if e.Kind == "slot.databases_recreate" {
+			said = append(said, e.Message)
+		}
+	}
+	if wantSaid := why + ": recreating " + strings.Join(want, ", "); len(said) != 1 || said[0] != wantSaid {
+		t.Fatalf("slot.databases_recreate = %q, want %q alone", said, wantSaid)
 	}
 }
 

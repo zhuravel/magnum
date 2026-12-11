@@ -73,6 +73,11 @@ type prWait struct {
 	links           []string
 	move, moveShort string
 	since           time.Time
+	// sinceKept says since is the wait's record's alone (an attention's
+	// raise, a stalemate's flag): zero when no record keeps it, which the row
+	// never fills in from the PR's activity or its row's last write
+	// (rowSince).
+	sinceKept bool
 	// began is the onset of the wait (spec 5.4: the time of the fact that
 	// made it true, which a restart cannot move) and beganWhat that fact
 	// ("rev-ann approved"); zero and "" for a wait without one (the merge
@@ -83,6 +88,11 @@ type prWait struct {
 	needs      []string
 	help, card string
 	calls      *tui.QuestionCard
+	// options are your moves on the wait, one a line with its key, and
+	// the factory's pick last, which the card lists under WAITING FOR
+	// (tui.TaskCard.Options: failed starts that wait on you,
+	// startFailWait); none for any other wait.
+	options []string
 	// cells are the PR's CI, FINDINGS and APPR cells (prCells).
 	cells prCells
 	// pr is the PR as the row's f, F and K act on it (screenPR), and info
@@ -379,7 +389,9 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // off (magnum still reviews the PR: what magnum's row says, rowWait, with
 // fix off named), a fresh verdict of your mute that offOf does not leave
 // alone (your merge: mutedWait, judged without the review magnum will not
-// do; a round you forced, a fix you asked for: rowWait), its fresh verdict
+// do; a round you forced, a fix you asked for: rowWait), the factory's
+// failed starts that wait on you while fix is on (startFailWait: its
+// verdict still says the backoff, which goes on), its fresh verdict
 // (verdictWait), its attention or stalemate (attentionWait), your merge of
 // a PR your mute holds without a fresh verdict (mutedWait), a verdict the
 // look owes (a stale one, or one still to come: magnum looking at the PR,
@@ -436,6 +448,10 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 		return waitsWait(waits.ClassDaemonDown, "magnum", "daemon down", "", fmt.Sprintf("magnum's daemon is down: nothing looks at #%d", n))
 	case !st.Found:
 		return waitsWait(waits.ClassLooking, "magnum", looking, "", "")
+	case st.Fixing && !st.FixOff && st.StartFail.OnYou(st.Head) && (!fresh || st.Open.Verdict != engine.OpenOff):
+		// fix_start_trouble.go: autofix tries the loop again (queued, claiming) while its failed starts wait on you: the row
+		// stays in NEEDS YOU, as needs.json keeps it, for the minutes the claim takes
+		return startFailWait(st, n, c)
 	case st.Fixing:
 		w := fixingWait(st, n)
 		w.since = st.Fix.StartedAt
@@ -459,6 +475,14 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 			return mutedWait(st, n, c)
 		}
 		return rowWait(st, n, c) // a round you forced or a fix you asked for (offOf): magnum's row says it
+	case st.loopNeeds && (!fresh || st.Open.Verdict != engine.OpenNeedsYou):
+		// the factory's loop held for you left you calls or items that magnum's row does not hold yet (fillLoopNeeds); a
+		// fresh verdict that needs you says them below, with its own words
+		return loopNeedsWait(st, n)
+	case !st.FixOff && st.StartFail.OnYou(st.Head):
+		// fix_start_trouble.go: the factory's loop failed to start 3 times in a row for one cause; its verdict still
+		// says the backoff, which goes on
+		return startFailWait(st, n, c)
 	case st.HasOpen && !st.Stale:
 		w := verdictWait(st, n, c)
 		// an idle verdict's words stay while you ask a reviewer: the PR waits
@@ -983,20 +1007,46 @@ func later(a, b time.Time) time.Time {
 }
 
 // attentionWait is the wait on you of PR #n that magnum's row (st) says
-// needs you: its attention, in magnum's words, else its stalemate (magnum
-// stopped arguing in a thread), since the row last changed; its move is the
+// needs you: its attention, in magnum's words, since it went up, else its
+// stalemate (magnum stopped arguing in a thread), since magnum flagged it;
+// with no start when no record says when either began (sinceKept), never
+// since the row last changed, which every poll moves. Its move is the
 // reason's (reasonMove).
 func attentionWait(st PRState, n int) prWait {
 	var w prWait
 	if st.State == store.PRNeedsAttention {
 		msg := cmp.Or(st.AttentionMsg, st.Attention, "needs attention")
 		w = fixerWait(st, youWait(waits.ClassAttention, "magnum: "+msg, "magnum: "+firstClause(msg), ""))
+		w.since = st.AttentionSince
 	} else {
 		what := fmt.Sprintf("magnum stopped arguing on #%d: the thread is yours", n)
 		w = youWait(waits.ClassStalemate, what, clauseShort(what), "")
+		w.since = st.StalemateSince
 	}
-	w.since = st.UpdatedAt
+	w.sinceKept = true
 	return reasonWait(st, w)
+}
+
+// loopNeedsWait is the wait on you of PR #n whose factory loop held for
+// you left you calls or items that magnum's row does not hold yet
+// (PRState.loopNeeds): the fixer's, as an attention's (fixerWait), since
+// the loop's raise.
+func loopNeedsWait(st PRState, n int) prWait {
+	what := fmt.Sprintf("the factory's fixer left you what it could not do on #%d", n)
+	w := fixerWait(st, youWait(waits.ClassAttention, what, firstClause(what), ""))
+	w.since = st.loopNeedsAt
+	return reasonWait(st, w)
+}
+
+// rowSince is the Since of your own PR st's row that waits as w: w's since,
+// else the PR's last activity, else its row's last write, but for a wait
+// whose start only its record keeps (prWait.sinceKept), which has none
+// without it.
+func rowSince(w prWait, st PRState) time.Time {
+	if w.sinceKept {
+		return w.since
+	}
+	return cmp.Or(w.since, st.ActivityAt, st.UpdatedAt)
 }
 
 // The runes of the fixer's first item a row draws, by its form (100, 140
@@ -1018,26 +1068,23 @@ var fixerItemRe = regexp.MustCompile(`^\d{1,20}\s+`)
 // its comment id (cut to fit the row's form; the wide form names the fixer
 // before it, and " · 1 more" counts the rest), every one on the help line
 // and the card's list, and on the card's WAITING FOR who left how many and
-// that e opens the report. The decision calls the fixer left you
-// (PRState.Calls) are its call card (callCard), whose move is enter: none
+// that e opens the report. The decision calls and the other items the
+// fixer left you (PRState.Calls, its own words of the loop held for you
+// too while magnum's row holds none: loopNeeds) are its call card
+// (callCard), whose class and move say which (cardMove): none
 // while a fix runs on the PR or waits in line (Fixing, FixHeld: the fixer
 // takes them, and the PR waits on it, magnumWaitOf). Any other attention,
 // and a fix attention without a report, keep w; its links and since stay,
 // and its move without a call card.
 func fixerWait(st PRState, w prWait) prWait {
-	if st.State != store.PRNeedsAttention || st.FixReport == "" {
+	if st.State != store.PRNeedsAttention && !st.loopNeeds || st.FixReport == "" {
 		return w
 	}
 	w.report = st.FixReport
 	fixer := strings.TrimSuffix(filepath.Base(st.FixReport), ".md")
 	if !st.Fixing && st.FixHeld == "" {
 		if w.calls = callCard(st, fixer); w.calls != nil {
-			n := len(w.calls.Questions)
-			w.class = waits.ClassFixerCalls
-			w.move, w.moveShort = "enter answers its call", "enter call"
-			if n > 1 {
-				w.move, w.moveShort = fmt.Sprintf("enter answers its %d calls", n), "enter calls"
-			}
+			w.class, w.move, w.moveShort = cardMove(w.calls)
 		}
 	}
 	if len(st.FixNeeds) == 0 {
@@ -1063,6 +1110,28 @@ func fixerWait(st PRState, w prWait) prWait {
 		w.on, w.help, w.class = look, look.What+": "+attention.LookLift+"; "+w.help, class
 	}
 	return w
+}
+
+// cardMove is the class and the move of call card c: its decision calls
+// to answer (enter answers them), else, a card of items alone
+// (CardQuestion.Item), the items the fixer left you to read and do, so the
+// footer says the fixer left them to you, never "needs of several kinds".
+func cardMove(c *tui.QuestionCard) (class waits.Class, move, short string) {
+	calls := 0
+	for _, q := range c.Questions {
+		if q.Item == "" {
+			calls++
+		}
+	}
+	switch items := len(c.Questions) - calls; {
+	case calls == 1:
+		return waits.ClassFixerCalls, "enter answers its call", "enter call"
+	case calls > 1:
+		return waits.ClassFixerCalls, fmt.Sprintf("enter answers its %d calls", calls), "enter calls"
+	case items == 1:
+		return waits.ClassFixerItems, "enter shows the item it left you", "enter item"
+	}
+	return waits.ClassFixerItems, fmt.Sprintf("enter shows the %d items it left you", len(c.Questions)), "enter items"
 }
 
 // waitsWait is a wait of class c on others: who, and what in its three
@@ -1199,20 +1268,31 @@ func FixItemsLeft(v fixwork.OpenVerdict, fresh bool) string {
 // carriedWaits says, after the words of PR st's fix loop at work, the calls
 // the loop carries while it runs ("; 1 call waits for you": a reversal it
 // goes on beside, fix_reversal.go, or the calls of its earlier cycles),
-// counted by their threads; "" for none.
+// counted by their threads, and the local review's findings it carries,
+// which have no thread (what a held loop left beside a person's review,
+// fix_open_left.go: "; 1 call and 1 finding wait for you"); "" for none.
 func carriedWaits(st PRState) string {
-	threads := map[string]bool{}
+	threads, findings := map[string]bool{}, map[string]bool{}
 	for _, c := range st.Fix.Carried {
 		for _, entry := range c.NeedsYou {
-			if n, ok := fixwork.ReadNeedsYouEntry(entry); ok && n.ID != "" {
+			if f, ok := fixwork.ReadLocalEntry(entry); ok {
+				findings[f.ID] = true
+			} else if n, ok := fixwork.ReadNeedsYouEntry(entry); ok && n.ID != "" {
 				threads[n.ID] = true
 			}
 		}
 	}
-	if len(threads) == 0 {
+	var parts []string
+	if len(threads) > 0 {
+		parts = append(parts, textx.Count(len(threads), "call", "calls"))
+	}
+	if len(findings) > 0 {
+		parts = append(parts, textx.Count(len(findings), "finding", "findings"))
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	return "; " + textx.Count(len(threads), "call waits", "calls wait") + " for you"
+	return "; " + strings.Join(parts, " and ") + " " + textx.Plural(len(threads)+len(findings), "waits", "wait") + " for you"
 }
 
 // rereviewAt is the head PR st's fix loop waits on magnum's re-review of:
@@ -1225,6 +1305,47 @@ func rereviewAt(st PRState) string { return cmp.Or(st.Fix.Head, st.Head) }
 func rereviewRuns(st PRState) bool {
 	return slices.Contains(store.InFlightStates, st.State) && st.Head == rereviewAt(st)
 }
+
+// startFailWait is the wait on you of open PR #n (st) whose factory loop
+// failed to start fixwork.StartFailsOnYou times in a row for one class at
+// its head (st.StartFail, fix_start_trouble.go): in NEEDS YOU, its blocker
+// the count and the class, its long form and card the run in words (since
+// when, the error's first line, autofix's next try: the backoff goes on),
+// since the run's first failure; its move the factory's pick
+// (startFailOptions: D recreates the copy's databases for a reset of them
+// that failed, else f retries now), and its card your moves with their keys
+// and the pick (options). Your stop's hold of autofix off the run's head
+// (st.StopHold) takes the next try's place in the words. While autofix's
+// own claim of the loop runs (st.Fixing: queued, claiming), the factory
+// refuses D and your fix waits for that claim, so the move is the pick
+// after it (moveShort "wait") and the card's first option says so
+// (startFailClaimRuns); recreateDBs offers no D then.
+func startFailWait(st PRState, n int, c prClock) prWait {
+	f := st.StartFail
+	what := fmt.Sprintf("fix of #%d failed to start %s in a row (%s)", n, textx.Count(f.Run, "time", "times"), f.Cause)
+	long := f.OnYouWords(c.now, st.StopHold)
+	w := youWait(waits.ClassFixStartFails, what, startFailsShort, long)
+	w.card, w.since = long, f.Since
+	if st.Fixing {
+		w.options = append(w.options, startFailClaimRuns)
+	}
+	opts, pick := startFailOptions(f.Cause)
+	for _, o := range opts {
+		w.options = append(w.options, fmt.Sprintf("(%d) %s %s", o.n, o.key, o.what))
+		if o.n == pick {
+			w.move, w.moveShort = o.key+" "+o.does, o.key
+		}
+	}
+	if st.Fixing {
+		w.move, w.moveShort = w.move+" after the claim autofix runs now", "wait"
+	}
+	w.options = append(w.options, fmt.Sprintf("the factory picks (%d): %s", pick, startFailPickWhy(f.Cause)))
+	return w
+}
+
+// startFailClaimRuns is the first option on the card of failed starts that
+// wait on you while autofix's own claim of the loop runs (startFailWait).
+const startFailClaimRuns = "autofix's claim runs now: f and D wait until it ends, F and K act at once"
 
 // heldFixWait is PR #n that needs your attention, or where magnum stopped
 // arguing, while the fix asked of it waits in line (st.FixHeld: magnum's
@@ -1270,6 +1391,7 @@ func verdictWait(st PRState, n int, c prClock) prWait {
 			w := youWait(waits.MergeWaitClass(v, false), o.Why, short, "")
 			if _, merge, ok := strings.Cut(o.Why, " · "); ok { // the merge's words, without magnum's side
 				w.cause = merge
+				w.on.Short = firstClause(merge) // what is yours, as mergeWait's: "approved, merge is yours"
 			}
 			if v.Class == waits.MergePast { // the block you can merge past is the cause; the move says the merge
 				w.cause = v.Why

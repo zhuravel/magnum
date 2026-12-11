@@ -541,8 +541,10 @@ func (r *stepRun) resolve(ctx context.Context) error {
 }
 
 // resolution reads the resolver's job: running waits (at most
-// resolveWait), failed fails, done hands its merge off into the mirror
-// (handOver) for verify; a merge handOver refuses fails at once.
+// resolveWait), failed fails (a job that asks for another try, Again,
+// starts the effect's next one while it has one left), done hands its merge
+// off into the mirror (handOver) for verify; a merge handOver refuses fails
+// at once.
 func (r *stepRun) resolution(ctx context.Context) error {
 	if r.c.d.Resolver == nil {
 		return r.end(ctx, EffectFailed, "conflict: resolver not configured: "+listed(r.j.Conflicts))
@@ -558,6 +560,21 @@ func (r *stepRun) resolution(ctx context.Context) error {
 		}
 		return r.wait(fmt.Sprintf("%s: the resolver works on it (try %d)", r.conflict(), r.j.Resolves))
 	case ResolveFailed:
+		if res.Again && r.j.Resolves < maxResolves {
+			// The try's end is a fail of the step, with its why, in a write
+			// of its own: the registry keeps one event per Seq, step and
+			// phase, and a next try that does not start ends the effect
+			// with a fail of its own. The next try's job takes its place,
+			// with the begin it writes (a run that stops in between merges
+			// again and starts it).
+			r.event(StepMerge, PhaseFail, fmt.Sprintf("%s: the resolver's try %d failed: %s; try %d follows", r.conflict(), r.j.Resolves,
+				oneLine(res.Why), r.j.Resolves+1))
+			r.j.Job = ""
+			if err := r.save(); err != nil {
+				return err
+			}
+			return r.resolve(ctx)
+		}
 		return r.end(ctx, EffectFailed, ResolverGaveUp+" failed: "+oneLine(res.Why))
 	case ResolveDone:
 	default:

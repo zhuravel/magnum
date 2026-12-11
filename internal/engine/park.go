@@ -95,7 +95,9 @@ func (e *Engine) parkIdle(ctx context.Context, ts tickState) {
 	now := e.now()
 	e.forgetParkFails(byPR)
 	for _, prID := range slices.Sorted(maps.Keys(byPR)) {
-		if ts.busyPR[prID] || e.roundActive(prID) {
+		// ts.busyPR (an agent at work or blocked) is planPark's own refusal,
+		// which lets a blocked agent stuck after magnum's command through.
+		if e.roundActive(prID) {
 			continue
 		}
 		plan, ok := e.planPark(ctx, prID, byPR[prID], now)
@@ -125,12 +127,18 @@ type parkPlan struct {
 	wait  []store.Session
 	keep  []store.Session
 	idle  time.Time
+	// stuck are the sessions blocked on a dialog after a command of
+	// magnum's own (stuckAfterCommand): a plan with any takes them alone,
+	// hard (quitStuck), and nothing else.
+	stuck []stuckSession
 }
 
 // planPark is what the idle park may take of the PR's live sessions at now,
 // the one rule parkIdle and parkJob share; ok is false when it takes
 // nothing. The PR must be parkable (parkablePR) and no session's agent at
-// work or blocked. A session is past its threshold when it has idled its
+// work or blocked, except an agent blocked on a dialog after a command of
+// magnum's own past stuckBlockAfter: those are the whole plan (stuck), and
+// the rest waits for the next tick. A session is past its threshold when it has idled its
 // role's parkAfter since its idleClock (its own last activity, or the end
 // of the PR's last round, fix job or whiteboard job if later). Every live
 // session past its own: the whole PR. Else the sessions past theirs that
@@ -151,14 +159,24 @@ func (e *Engine) planPark(ctx context.Context, prID int64, sessions []store.Sess
 	var past []store.Session
 	for _, s := range sessions {
 		switch herdr.Status(deref(s.AgentStatus)) {
-		case herdr.StatusWorking, herdr.StatusBlocked:
+		case herdr.StatusWorking:
 			return plan, false
+		case herdr.StatusBlocked:
+			st, ok := e.stuckAfterCommand(ctx, pr, s, now)
+			if !ok {
+				return plan, false
+			}
+			plan.stuck = append(plan.stuck, st)
+			continue
 		}
 		if now.Sub(idleClock(s, ended)) < e.parkAfter(s.Role) {
 			plan.wait = append(plan.wait, s)
 		} else {
 			past = append(past, s)
 		}
+	}
+	if len(plan.stuck) > 0 {
+		return plan, true
 	}
 	plan.whole = len(plan.wait) == 0
 	for _, s := range past {
@@ -339,10 +357,13 @@ func (e *Engine) parkJob(prID int64, at time.Time) func(ctx context.Context) err
 			return err
 		}
 		plan, ok := e.planPark(ctx, prID, sessionsOf(live, prID), e.now())
-		if !ok {
+		switch {
+		case !ok:
 			return nil
-		}
-		if !plan.whole {
+		case len(plan.stuck) > 0:
+			e.quitStuck(ctx, plan, at)
+			return nil
+		case !plan.whole:
 			e.parkEarly(ctx, plan, at)
 			return nil
 		}
@@ -424,8 +445,15 @@ func (e *Engine) parkedThresholds(sessions []store.Session) string {
 
 // parkPlanned is what a dry run records of plan: how many agents the PR's
 // park takes and since when they idle, or the roles an early park takes
-// and the agents that stay.
+// and the agents that stay, or why it quits a stuck agent hard.
 func (e *Engine) parkPlanned(plan parkPlan) string {
+	if len(plan.stuck) > 0 {
+		words := make([]string, len(plan.stuck))
+		for i, st := range plan.stuck {
+			words[i] = stuckWords(st, e.now())
+		}
+		return strings.Join(words, "; ")
+	}
 	since := plan.idle.Local().Format("15:04")
 	if plan.whole {
 		return fmt.Sprintf("%d agents idle since %s", len(plan.take), since)

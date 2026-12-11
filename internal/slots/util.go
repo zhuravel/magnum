@@ -1,6 +1,7 @@
 package slots
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -51,18 +52,21 @@ const (
 	markerMax     = 4 << 10
 )
 
-// lockHash hashes the LockFiles that dir holds and the pool's post_checkout
-// commands in their order, so a change of either reruns the commands. A
-// missing lockfile adds nothing: a checkout whose files and commands stay as
+// lockHash hashes the LockFiles that dir holds, the pool's post_checkout
+// commands in their order and files, the lines git lists for the files of
+// the pool's post_checkout_paths at the checkout's HEAD (pathsFiles), so a
+// change of any of them reruns the commands. A missing lockfile adds
+// nothing, and so do no files: a checkout whose files and commands stay as
 // they are keeps its hash, also when a name joins LockFiles. A file adds its
-// name, length and bytes, and the commands come last under a name no
-// lockfile has, each with its length, so no two inputs hash alike.
+// name, length and bytes, the commands come after them under a name no
+// lockfile has, each with its length, and the lines last under a name of
+// their own, so no two inputs hash alike.
 // A lockfile that is a symlink or a special file (fsx.ErrNotRegular) or past
 // lockFileMax (fsx.ErrTooLarge) is an error, never a hash: deps would
 // otherwise skip post_checkout for the next checkout refused the same way,
 // or run it against a file magnum would not read, and lock_sha would record
 // a hash of nothing the checkout holds.
-func lockHash(dir string, postCheckout []string) (string, error) {
+func lockHash(dir string, postCheckout []string, files ...string) (string, error) {
 	h := sha256.New()
 	for _, name := range LockFiles {
 		b, err := fsx.ReadRegular(filepath.Join(dir, name), lockFileMax)
@@ -79,7 +83,28 @@ func lockHash(dir string, postCheckout []string) (string, error) {
 	for _, c := range postCheckout {
 		fmt.Fprintf(h, "%d\x00%s", len(c), c)
 	}
+	if len(files) > 0 {
+		fmt.Fprintf(h, "post_checkout_paths\x00%d\x00", len(files))
+		for _, f := range files {
+			fmt.Fprintf(h, "%d\x00%s", len(f), f)
+		}
+	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// postCheckoutLock is lockHash of the checkout at dir for pool: its
+// lockfiles, the pool's post_checkout commands and the files its
+// post_checkout_paths match at HEAD (gitx.TreeFiles: mode, blob id and path
+// of each), which git reads only when the pool names some.
+func (m *Manager) postCheckoutLock(ctx context.Context, dir string, pool config.Pool) (string, error) {
+	var files []string
+	if len(pool.PostCheckoutPaths) > 0 {
+		var err error
+		if files, err = m.git.TreeFiles(ctx, dir, "HEAD", pool.PostCheckoutPaths...); err != nil {
+			return "", fmt.Errorf("slots: files of post_checkout_paths: %w", err)
+		}
+	}
+	return lockHash(dir, pool.PostCheckout, files...)
 }
 
 // under reports whether p is root or inside it (both canonical).

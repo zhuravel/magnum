@@ -13,8 +13,15 @@ package fixwork
 //     thread, wait beside other work (Calls, beside.go): the rules below
 //     then decide without their threads, and a loop's start on that work,
 //     what holds it (the day's cap of loops among them) or a loop that runs
-//     beside the calls stands, naming them; any other verdict is this
-//     rule's;
+//     beside the calls stands, naming them; or unless the attention is the
+//     end of a fix loop held for you and a person's review work no loop was
+//     handed is open, while nothing that loop left (Left: a local review's
+//     finding, the description magnum's review does not ask for) is handed
+//     to a new loop's fixer again (left.go): the rules below then decide
+//     without the attention, and a loop's start on the work or what holds
+//     it stands, naming what the held loop left; any other verdict is this
+//     rule's, and names the person's review work open behind the attention
+//     (Behind, which the factory's heartbeat asks you about);
 //  3. a running fix loop is fixing; a held one waits; an unreadable one
 //     needs you (`magnum abort` clears it);
 //  4. a stalemate needs you;
@@ -51,6 +58,8 @@ package fixwork
 //     autofix_max_loops a day, never under `magnum pause` or inside
 //     [daemon] quiet_hours (the work waits for their end, spending no
 //     start), never within hands_off_after_push of the operator's own push;
+//     your stop of a loop and the day's cap name a person's review work
+//     they hold (Behind, which the factory's heartbeat asks you about);
 //  10. a head the reviewers have not settled on waits;
 //  11. red required CI starts a CI fix on rule 9's terms where the failed
 //     check passes on the base (ci_fix.go: findings first, at most 3 a PR,
@@ -113,9 +122,13 @@ type Facts struct {
 	// HeldWhy is what a queued fix of the factory's waits for (Held
 	// HeldQueued): "when one of 2 fix loops is free (…)"; "" when nothing
 	// holds it.
-	HeldWhy    string
-	Stalemate  []string
-	Sum        *store.ReviewSummary
+	HeldWhy   string
+	Stalemate []string
+	Sum       *store.ReviewSummary
+	// NoResult is the run of the head's last review of magnum's when it
+	// was posted but stored no result (store.PostedNoResult), so no review
+	// stands at the head (Sum nil); "" otherwise.
+	NoResult   string
 	Pending    int
 	Raised     bool // the look's own raise holds it (Ledger.RaisedHere), not a loop's or a round's Needs you
 	Whole      bool
@@ -161,6 +174,12 @@ type Facts struct {
 	// wait beside a loop on other work (rule 2), which the engine carries
 	// them through to its end.
 	Calls []attention.FixCall
+	// Left is what the fix loop held for you left (its calls and entries,
+	// as its record carries them), when the attention is that loop's end
+	// (the factory's look sets it; magnum's own look never does): beside a
+	// person's review work no loop was handed it waits aside of a loop on
+	// that work, which carries it to its end (rule 2, decideLeft, left.go).
+	Left []FixCarry
 	// Optional are the operator's optional calls the whole read shows open
 	// (openOptional, fix_optional.go): no work, and named at the merge;
 	// OptionalP3 counts them against Sum's P3s (OptionalSplit).
@@ -241,9 +260,13 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 		if bv, work, needs, ok := decideBeside(f, v); ok {
 			return bv, work, needs
 		}
+		if bv, work, needs, ok := decideLeft(f, v); ok { // left.go: a person's review starts beside what a held loop left
+			return bv, work, needs
+		}
 		work, needs := openWorkOf(f)
 		v.Open, v.Needs = len(work)+len(needs), openNeeds(needs)
 		v.Verdict, v.Why = OpenNeedsYou, AttentionWhy(f.Attention)
+		holdBehind(&v, work, BehindAttention) // a person's review work waits behind the attention
 		return v, nil, needs
 	}
 	v, work, needs, _ := decideOn(f, v)
@@ -365,6 +388,12 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 		v.Until = until
 		return say(OpenWaits, why), nil, needs, onNothing
 	}
+	if f.Sum == nil && !f.Manual && f.NoResult != "" {
+		if ask, wait := noResultWait(f); wait {
+			v.ReReview = ask
+			return say(OpenWaits, "magnum re-reviews "+short+": its posted review of it carries no result"), nil, needs, onNothing
+		}
+	}
 	if f.Sum == nil && !f.Manual { // a manual repository's other reviewers wait for no review of magnum's
 		v.Needs = append(v.Needs, OpenNeed{Kind: "magnum", Reason: ReasonNoReview, URL: f.PR.URL})
 		return say(OpenNeedsYou, "no review of magnum's stands at "+short+": `magnum review` reviews it"), nil, needs, onNothing
@@ -473,11 +502,13 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 		v.Needs = append(v.Needs, openNeeds(work)...)
 		return say(OpenNeedsYou, "magnum's reply waits for your answer: "+work[0].URL), nil, work, onNothing
 	case f.Ledger.Stopped.Holds(head, reviewed): // your stop holds autofix off the head (a stopped CI fix's item is yours: no work)
+		holdBehind(&v, work, BehindStop)
 		return say(OpenWaits, waiting(f.Ledger.Stopped.Words())), nil, needs, on
 	case f.Ledger.StartFail.Holds(head, f.Now): // the backoff after loops that failed before their first turn
 		v.Until = f.Ledger.StartFail.Next
 		return say(OpenWaits, waiting(f.Ledger.StartFail.Words(f.Now))), nil, needs, on
 	case f.Ledger.StartsSince(f.Now.Add(-24*time.Hour)) >= f.Settle.MaxLoops:
+		holdBehind(&v, work, BehindCap)
 		if len(needs) > 0 { // no loop starts today: rule 8, as with no work beside them
 			v.Leftovers = true
 			return say(OpenNeedsYou, needsWords(needs)), nil, needs, on
@@ -620,6 +651,25 @@ func offWords(off string) string {
 	return "magnum does not review it"
 }
 
+// noResultWait is the look's wait on a head whose review of magnum's was
+// posted but stored no result (Facts.NoResult): such a review has unknown
+// findings, so it is neither "no review stands" (needs you) nor clean, and
+// magnum's forced re-review of the head decides it. The look asks it once
+// per head (ask, Ledger.NoResult), and waits while that re-review has not
+// posted (the same run has no result, within magnum_late_after of the
+// ask; 0: no bound); a re-review that posted with no result again, or
+// never came, needs you as before (wait false).
+func noResultWait(f Facts) (ask, wait bool) {
+	a := f.Ledger.NoResult
+	switch {
+	case a.Head != f.PR.HeadSHA:
+		return true, true
+	case a.Run == f.NoResult && (f.Settle.Late <= 0 || f.Now.Before(a.At.Add(f.Settle.Late))):
+		return false, true
+	}
+	return false, false
+}
+
 // MagnumDue is rule 5: magnum has not reviewed the head (its reviewed head
 // is another, or a round is due or running): the wait's words, whether it
 // is late (needs_you) and when it ends where known. "" when magnum is done
@@ -638,7 +688,7 @@ func MagnumDue(f Facts) (why string, late bool, until time.Time) {
 	}
 	pr := f.PR
 	due, running := slices.Contains(store.DueStates, pr.State), slices.Contains(store.InFlightStates, pr.State)
-	if f.Decided || len(f.Calls) > 0 { // needs attention for the fixer's calls alone, which you decided or which wait beside work: no round is due (rule 2)
+	if f.Decided || len(f.Calls) > 0 || len(f.Left) > 0 { // needs attention for the fixer's calls alone, which you decided or which wait beside work, or for what a held loop left: no round is due (rule 2)
 		due = false
 	}
 	if store.Deref(pr.ReviewedSHA) == pr.HeadSHA && !due && !running {

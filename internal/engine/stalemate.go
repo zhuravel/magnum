@@ -19,7 +19,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -35,9 +37,18 @@ func KVPRStalemate(prID int64) string { return fmt.Sprintf("pr.%d.stalemate", pr
 // not flag the PR again.
 func kvPRStalemateSeen(prID int64) string { return fmt.Sprintf("pr.%d.stalemate_seen", prID) }
 
+// eventStalemate is the event of a round that flagged threads, which names
+// them by URL in its data ("threads").
+const eventStalemate = "pr.stalemate"
+
 // Stalemate is the threads where magnum stopped arguing (KVPRStalemate).
+// Since is when the flag went up: the round that raised it, which later
+// rounds that flag more threads keep. A flag that a build before it wrote
+// gets, at the daemon's start or at its next round, the time its events
+// prove (stalemateSince).
 type Stalemate struct {
 	Threads []StalemateThread `json:"threads"`
+	Since   time.Time         `json:"since,omitzero"`
 }
 
 // StalemateThread is one of them.
@@ -82,10 +93,16 @@ func (e *Engine) noteStalemates(ctx context.Context, repo store.Repo, pr store.P
 		}
 	}
 	prevRaw, _ := e.getKV(ctx, KVPRStalemate(pr.ID))
-	prev, _ := ParseStalemate(prevRaw)
+	prev, flagged := ParseStalemate(prevRaw)
 	if len(cur.Threads) == 0 {
 		e.delKV(ctx, KVPRStalemate(pr.ID))
 		return
+	}
+	switch cur.Since = prev.Since; {
+	case !flagged:
+		cur.Since = e.now()
+	case cur.Since.IsZero(): // a build before Since wrote it
+		cur.Since = e.stalemateSince(ctx, prSubject(repo, pr.Number), prev)
 	}
 	b, err := json.Marshal(cur)
 	if err != nil || string(b) == prevRaw {
@@ -99,7 +116,7 @@ func (e *Engine) noteStalemates(ctx context.Context, repo store.Repo, pr store.P
 		}
 	}
 	if len(added) > 0 {
-		e.event(ctx, "warn", prSubject(repo, pr.Number), "pr.stalemate",
+		e.event(ctx, "warn", prSubject(repo, pr.Number), eventStalemate,
 			fmt.Sprintf("magnum stopped arguing in %s after two rebuttals and an answer; the operator decides", stalemateWord(len(cur.Threads))),
 			map[string]any{"threads": added})
 	}
@@ -148,4 +165,74 @@ func (e *Engine) seeStalemates(ctx context.Context, prID int64) {
 		e.setKV(ctx, kvPRStalemateSeen(prID), string(b))
 	}
 	e.delKV(ctx, KVPRStalemate(prID))
+}
+
+// dateStalemates gives each flag a build before Stalemate.Since wrote the
+// time it provably stood (stalemateSince), at the daemon's start, so both
+// screens count the wait from there and never from the PR row's last write.
+func (e *Engine) dateStalemates(ctx context.Context) {
+	vals, err := e.st.KVValues(ctx, "pr.*.stalemate")
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "read the stalemates")
+		return
+	}
+	for _, key := range slices.Sorted(maps.Keys(vals)) {
+		var id int64
+		if _, err := fmt.Sscanf(key, "pr.%d.stalemate", &id); err != nil || KVPRStalemate(id) != key {
+			continue
+		}
+		st, ok := ParseStalemate(vals[key])
+		if !ok || !st.Since.IsZero() {
+			continue
+		}
+		pr, err := e.st.PRByID(ctx, id)
+		if err != nil {
+			continue
+		}
+		repo, err := e.st.RepoByID(ctx, pr.RepoID)
+		if err != nil {
+			continue
+		}
+		st.Since = e.stalemateSince(ctx, prSubject(repo, pr.Number), st)
+		if b, err := json.Marshal(st); err == nil {
+			e.setKV(ctx, key, string(b))
+		}
+	}
+}
+
+// stalemateSince is since when flag st of the PR whose audit subject is
+// subject provably stood, for a flag written without its time. A round
+// that adds a thread, or a newer answer in it, names its URL in an event
+// (eventStalemate), so each thread holds its answer since the newest event
+// that names it, and the flag stood since the oldest of those. A thread no
+// event names joined before every kept one (a prune took its event); when
+// none is named, the time is now, and the flag keeps it.
+func (e *Engine) stalemateSince(ctx context.Context, subject string, st Stalemate) time.Time {
+	evs, err := e.st.EventsBySubject(ctx, subject, 0)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "read a stalemate's events", "subject", subject)
+		return e.now()
+	}
+	joined := map[string]time.Time{}
+	for _, ev := range evs { // oldest first: a thread's newer event wins
+		var d struct {
+			Threads []string `json:"threads"`
+		}
+		if ev.Kind != eventStalemate || json.Unmarshal(ev.Data, &d) != nil {
+			continue
+		}
+		for _, u := range d.Threads {
+			joined[u] = ev.At
+		}
+	}
+	var since time.Time
+	for _, t := range st.Threads {
+		if at, ok := joined[t.URL]; ok && (since.IsZero() || at.Before(since)) {
+			since = at
+		}
+	}
+	if since.IsZero() {
+		return e.now()
+	}
+	return since
 }

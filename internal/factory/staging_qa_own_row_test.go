@@ -1,12 +1,14 @@
 package factory
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -68,6 +70,31 @@ func TestYourOwnPRsWalkWaitsWhileItsFixRowIsInUse(t *testing.T) {
 		t.Errorf("your PR's row while the row is in use: %+v, want it out of NEEDS YOU", row.WaitsOn)
 	}
 	r.rt.setFixAtWork("", false)
+	r.ownToWalk("void")
+}
+
+// A fix row that cannot be read holds the walk too, as a row in use does:
+// the walk may not move a row it cannot see. The env waits with why, no
+// walker is asked and nothing waits on you; once the row reads, the walk
+// starts. The staging walker's own turn at work on the row holds nothing.
+func TestYourOwnPRsWalkWaitsWhileItsFixRowCannotBeRead(t *testing.T) {
+	r := newOwnQARig(t)
+	r.ownShown()
+	if _, err := r.reg.EnsurePRWork(r.ctx, ownRef.Repo, ownRef.Number); err != nil { // the row is the work's
+		t.Fatal(err)
+	}
+	r.rt.setFixAtWorkErr(errors.New("agents: the row's workspace cannot be listed"))
+	if env := r.ownWaits(3); env.State != StagingQAWaiting || !strings.Contains(env.Why, "the PR's fix row cannot be read") || env.inFlight() != nil {
+		t.Fatalf("void while the row cannot be read: %s %q, want it waiting with no walk", env.State, env.Why)
+	}
+	if n := r.walkAsks(); n != 0 {
+		t.Fatalf("%d walker asks while the row could not be read, want none", n)
+	}
+	if row := ownScreenRow(t, r.screen()); row.Group == tui.GroupNeedsYou {
+		t.Errorf("your PR's row while the row cannot be read: %+v, want it out of NEEDS YOU", row.WaitsOn)
+	}
+	r.rt.setFixAtWorkErr(nil)
+	r.rt.setFixAtWork(config.FactoryStagingWalkerRole, false)
 	r.ownToWalk("void")
 }
 

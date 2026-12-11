@@ -290,8 +290,15 @@ type ResolveRequest struct {
 // conflicted paths and its commit into the mirror once merge-tree's tree
 // with those blobs is the commit's, never fetching from Dir. The resolver
 // keeps the commit there until the effect is past verify or cancelled. Why
-// also carries what the resolver checked.
-type ResolveResult struct{ State, MergeSHA, Why, Dir string }
+// also carries what the resolver checked. Failed with Again: the job asks
+// for the effect's next try, which the deploy starts on the same tip and
+// head while it has one left (maxResolves), instead of ending: its agent
+// gave up on what the next try does not meet (MySQL's 3730 in its schema
+// load, which the next try's emptied databases cannot meet).
+type ResolveResult struct {
+	State, MergeSHA, Why, Dir string
+	Again                     bool
+}
 
 // PushEnv is called right before each push of mergeSHA to target
 // (staging-<env>): it refuses by its own rules (a merge's .github/workflows

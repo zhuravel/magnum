@@ -226,6 +226,104 @@ func TestAResolversFailureOrForeignRepositoryFailsTheEffect(t *testing.T) {
 	}
 }
 
+// A resolver's job that failed and asks for another try (Again: its agent's
+// schema load met MySQL's 3730, which the next try's emptied databases
+// cannot meet) starts the effect's next try on the same tip and head instead
+// of ending the deploy: try 1's fail event with its why, then try 2's begin
+// event; its last try asks in vain,
+// and the deploy ends failed with the resolver's why, nothing pushed. A
+// failure that asks for nothing ends the deploy at once, as before.
+func TestAResolverFailureThatAsksForAnotherTryStartsTheNextOne(t *testing.T) {
+	t.Parallel()
+	const why = "the agent gave up: the first load failed with exit status 1: MySQL error 3730, it cannot drop table x"
+	for _, tc := range []struct {
+		name  string
+		again bool
+		tries int
+	}{
+		{"it asks for another try", true, 2},
+		{"it asks for nothing", false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newDeployWorld(t)
+			res := w.withResolver()
+			c := w.client()
+			defer c.Close()
+			id := w.deploy(c, 2)
+			w.drive(c, id, func(e Effect) bool { return len(res.requests()) == 1 || ended(e) })
+			res.answer(ResolveResult{State: ResolveFailed, Why: why, Again: tc.again})
+			e := w.drive(c, id, func(e Effect) bool { return len(res.requests()) == 2 || ended(e) })
+			if !tc.again {
+				if e.State != EffectFailed || e.Why != ResolverGaveUp+" failed: "+why || len(res.requests()) != 1 {
+					t.Fatalf("ended: %+v after %d tries, want failed with the resolver's why after one", e, len(res.requests()))
+				}
+				w.noPushSince(0, w.tip)
+				return
+			}
+			reqs := res.requests()
+			if ended(e) || len(reqs) != 2 {
+				t.Fatalf("effect %+v after %d tries, want the second try running", e, len(reqs))
+			}
+			if first, second := reqs[0], reqs[1]; second.Try != 2 || second.TargetTip != first.TargetTip || second.Head != first.Head ||
+				second.Effect != first.Effect || second.Target != first.Target {
+				t.Fatalf("the second try's request %+v, want try 2 of the first's %+v", second, first)
+			}
+			failed := slices.IndexFunc(w.events, func(ev string) bool {
+				return strings.HasPrefix(ev, StepMerge+" "+PhaseFail+" ") && strings.Contains(ev, "the resolver's try 1 failed: "+why)
+			})
+			began := slices.IndexFunc(w.events, func(ev string) bool {
+				return strings.HasPrefix(ev, StepMerge+" "+PhaseBegin+" ") && strings.HasSuffix(ev, "the resolver works on it (try 2)")
+			})
+			if failed < 0 || began < failed {
+				t.Errorf("events %q; want try 1's fail with its why, then try 2's begin", w.events)
+			}
+			res.answer(ResolveResult{State: ResolveFailed, Why: why, Again: true})
+			e = w.drive(c, id, ended)
+			if e.State != EffectFailed || e.Why != ResolverGaveUp+" failed: "+why || len(res.requests()) != tc.tries {
+				t.Fatalf("ended: %+v after %d tries, want failed with the resolver's why after %d", e, len(res.requests()), tc.tries)
+			}
+			w.noPushSince(0, w.tip)
+		})
+	}
+}
+
+// A try that a failed one asked for (ResolveResult.Again) and that does not
+// start ends the effect with a fail of its own: the registry keeps both
+// fails, try 1's and the end's, so each is a write of its own (the engine
+// keeps one event per effect, Seq, step and phase).
+func TestATryThatDoesNotStartAfterAFailedOneKeepsBothFails(t *testing.T) {
+	t.Parallel()
+	const why = "the agent gave up: MySQL error 3730, it cannot drop table x"
+	w := newDeployWorld(t)
+	res := w.withResolver()
+	c := w.client()
+	defer c.Close()
+	id := w.deploy(c, 2)
+	w.drive(c, id, func(e Effect) bool { return len(res.requests()) == 1 || ended(e) })
+	res.mu.Lock()
+	res.startErr = errors.New("the resolver is stopping")
+	res.mu.Unlock()
+	res.answer(ResolveResult{State: ResolveFailed, Why: why, Again: true})
+	e := w.drive(c, id, ended)
+	if e.State != EffectFailed || !strings.Contains(e.Why, ResolverGaveUp+" did not start: the resolver is stopping") || len(res.requests()) != 2 {
+		t.Fatalf("ended: %+v after %d requests, want failed, try 2 not started", e, len(res.requests()))
+	}
+	w.mu.Lock()
+	events, keys := slices.Clone(w.events), slices.Clone(w.keys)
+	w.mu.Unlock()
+	tried := slices.IndexFunc(events, func(ev string) bool {
+		return strings.HasPrefix(ev, StepMerge+" "+PhaseFail+" ") && strings.Contains(ev, "the resolver's try 1 failed: "+why)
+	})
+	gave := slices.IndexFunc(events, func(ev string) bool {
+		return strings.HasPrefix(ev, StepMerge+" "+PhaseFail+" ") && strings.Contains(ev, ResolverGaveUp+" did not start")
+	})
+	if tried < 0 || gave < tried || keys[tried] == keys[gave] {
+		t.Errorf("events %q keyed %q; want try 1's fail, then the end's, each under a key of its own", events, keys)
+	}
+	w.noPushSince(0, w.tip)
+}
+
 // The resolver's repository is a local absolute dir that git calls a
 // repository, never a URL, a relative or dash-led path, a missing dir, a
 // plain dir, or the mirror.

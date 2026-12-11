@@ -151,7 +151,7 @@ func TestARefusalFoundBeforeAStartFailsClosed(t *testing.T) {
 		}},
 		{"Talk", true, false, func(g *rig) {
 			starts := len(g.h.startCalls())
-			if _, err := g.r.Talk(g.ctx, g.task, talkPrompt); err != nil {
+			if _, err := g.r.Talk(g.ctx, g.task, talkPrompt, ""); err != nil {
 				g.t.Fatalf("Talk: %v", err)
 			}
 			g.wantStarted(starts, "fx-liaison-claude")

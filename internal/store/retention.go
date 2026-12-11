@@ -39,6 +39,16 @@ func (s *Store) PruneDeliveries(ctx context.Context, keep time.Duration) (int64,
 	return n, nil
 }
 
+// attentionRaiseKept matches, in Prune's DELETE of events, the newest
+// event that raised a PR's attention (attentionRaisedSQL's) while that PR
+// is in needs_attention. Its arguments: the raise kinds twice, then
+// PRNeedsAttention. An event of no subject is never one (Prune takes its
+// NULL for false).
+const attentionRaiseKept = `(events.level = 'warn' AND events.kind IN (?, ?)
+    AND events.id = (SELECT MAX(r.id) FROM events r WHERE r.subject = events.subject AND r.level = 'warn' AND r.kind IN (?, ?))
+    AND EXISTS (SELECT 1 FROM prs p JOIN repos o ON o.id = p.repo_id
+      WHERE p.state = ? AND events.subject = 'pr:' || o.owner || '/' || o.name || '#' || p.number))`
+
 // Prune deletes events older than keepEvents and handled requests (state
 // done or failed, never pending) created more than keepRequests ago, both
 // measured from the store's clock, in one transaction. A keep of zero or less
@@ -54,6 +64,12 @@ func (s *Store) PruneDeliveries(ctx context.Context, keep time.Duration) (int64,
 // like any other; a sequence that did run again would repeat its steps, which
 // package steps already requires to be idempotent. Superseded generations are
 // pruned by age as before.
+//
+// A second kind is kept: the event that raised the attention of a PR still
+// in needs_attention (attentionRaiseKept), however old, since the board and
+// the factory count the wait on you from it (BoardRow.AttentionSince). An
+// earlier raise of the PR, and the raise of a PR in another state, go by
+// age.
 //
 // The settled delivery records (yes, no, abandoned) go with the events, by
 // keepEvents from their creation: they are the history of what was typed,
@@ -71,8 +87,10 @@ DELETE FROM events
 WHERE at < ?
   AND NOT (kind IN (?, ?)
     AND id >= COALESCE((SELECT MAX(r.id) FROM events r WHERE r.subject = events.subject AND r.kind = ?), 0)
-    AND EXISTS (SELECT 1 FROM events a WHERE a.subject = events.subject AND a.at >= ?))`,
-				FormatTime(cutoff), KindStep, KindStepReset, KindStepReset, FormatTime(cutoff))
+    AND EXISTS (SELECT 1 FROM events a WHERE a.subject = events.subject AND a.at >= ?))
+  AND NOT COALESCE(`+attentionRaiseKept+`, 0)`,
+				FormatTime(cutoff), KindStep, KindStepReset, KindStepReset, FormatTime(cutoff),
+				EventPRNeedsAttention, EventFactoryAttention, EventPRNeedsAttention, EventFactoryAttention, PRNeedsAttention)
 			if err != nil {
 				return fmt.Errorf("events: %w", err)
 			}

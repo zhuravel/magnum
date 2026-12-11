@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -131,10 +132,17 @@ func TestTalkRequestStartsTheLiaison(t *testing.T) {
 	}
 }
 
-// A task that ended has no liaison to talk with: the request fails with a
-// line that names the state, and Talk is not called. A task in any other
-// state, a published one included, is talked about.
-func TestTalkRefusesAnEndedTask(t *testing.T) {
+// A task that ended (done, stopped, failed) is talked about too: you ask its
+// liaison why it ended and what it did. Its prompt says that the task ended
+// and in which state, and leaves out the commands that record an answer, a
+// decision or a retry: the liaison explains and records nothing. The talk
+// also carries a note, which Talk sends to a liaison that resumes a
+// conversation from before the task ended. The daemon parks nothing after
+// such a talk: the liaison of a task that ended
+// parks once it idled past human_cooldown (the observe pass's
+// parkLeftLiaisons). A task in any other state, a published one included,
+// gets the prompt that records your word, and no note.
+func TestTalkAboutAnEndedTask(t *testing.T) {
 	for _, state := range []string{registry.TaskDone, registry.TaskStopped, registry.TaskFailed} {
 		t.Run(state, func(t *testing.T) {
 			h := newHarness(t)
@@ -143,12 +151,31 @@ func TestTalkRefusesAnEndedTask(t *testing.T) {
 			id := h.askTalk(task.ID)
 			h.tickAndWait()
 
-			q := h.request(id)
-			if q.State != registry.RequestFailed || !strings.Contains(q.Result, "PR-12302 is "+state) {
-				t.Fatalf("the talk request is %s with %q, want failed with a line naming %q", q.State, q.Result, state)
+			if q := h.request(id); q.State != registry.RequestDone {
+				t.Fatalf("a talk about a task that is %s is %s (%s), want done", state, q.State, q.Result)
 			}
-			if calls := h.rt.talkCalls(); len(calls) != 0 {
-				t.Fatalf("Talk was called %+v for a task that is %s", calls, state)
+			calls := h.rt.talkCalls()
+			if len(calls) != 1 || calls[0].task != task.ID {
+				t.Fatalf("Talk was called %+v, want once for task %d", calls, task.ID)
+			}
+			prompt := calls[0].prompt
+			if !strings.Contains(prompt, "The task ended: it is "+state) {
+				t.Errorf("the liaison's prompt does not say the task ended %s:\n%s", state, prompt)
+			}
+			magnum := execx.ShellQuote(h.layout.Binary())
+			for _, cmd := range []string{"answer", "decide", "retry"} {
+				if strings.Contains(prompt, magnum+" factory "+cmd) {
+					t.Errorf("the prompt of a task that ended offers `factory %s`, but its liaison records nothing:\n%s", cmd, prompt)
+				}
+			}
+			if strings.Contains(prompt, "{{") || strings.Contains(prompt, "<no value>") {
+				t.Errorf("the liaison's prompt has a hole in it:\n%s", prompt)
+			}
+			if note := calls[0].note; !strings.Contains(note, "PR-12302 ended: it is "+state) || !strings.Contains(note, "Record nothing") {
+				t.Errorf("the talk's note %q, want one that says the task ended %s and to record nothing", note, state)
+			}
+			if parked := h.rt.parked(); len(parked) != 0 {
+				t.Fatalf("parks %v after a talk about a task that was already %s, want none", parked, state)
 			}
 		})
 	}
@@ -163,7 +190,65 @@ func TestTalkRefusesAnEndedTask(t *testing.T) {
 			if q := h.request(id); q.State != registry.RequestDone {
 				t.Fatalf("a talk about a task that is %s is %s (%s), want done", state, q.State, q.Result)
 			}
+			if calls := h.rt.talkCalls(); len(calls) != 1 || strings.Contains(calls[0].prompt, "The task ended") || calls[0].note != "" {
+				t.Fatalf("Talk was called %+v, want once with the prompt of a task that goes on and no note", calls)
+			}
 		})
+	}
+}
+
+// Each talk writes timeline.md into the task's folder before the liaison
+// starts: the task's newest events, oldest first, one line each with its
+// time in UTC, kind and phase, so the liaison can say what happened (why a
+// task failed, say) from a file of the folder it reads. The writer scrubs
+// each event's text (an address, a token), as the alerts do. The prompt
+// names the file.
+func TestTalkWritesTheTasksTimeline(t *testing.T) {
+	h := newHarness(t)
+	task := h.task("PR-12304", registry.TaskFailed, "coding")
+	for _, ev := range []struct{ kind, phase, text string }{
+		{"stage", registry.PhaseBegin, "coding attempt 1"},
+		{"checks", registry.PhaseFail, "rspec failed:\n3 examples"},
+		{"fail", registry.PhaseInfo, "the checks failed 3 times"},
+		{"note", registry.PhaseInfo, "mailed dev@example.com about it"},
+	} {
+		if err := h.reg.AppendEvent(h.ctx, task.ID, ev.kind, ev.phase, ev.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var atTalk string
+	h.rt.talk = func(context.Context, registry.Task, string) (string, error) {
+		b, err := os.ReadFile(filepath.Join(h.layout.FactoryTaskDir(task.ID), "timeline.md"))
+		if err != nil {
+			return "", err
+		}
+		atTalk = string(b)
+		return "p_7", nil
+	}
+
+	id := h.askTalk(task.ID)
+	h.tickAndWait()
+
+	if q := h.request(id); q.State != registry.RequestDone {
+		t.Fatalf("the talk request is %s (%s), want done", q.State, q.Result)
+	}
+	order := []string{"stage begin  coding attempt 1", "checks fail  rspec failed: 3 examples", "fail info  the checks failed 3 times"}
+	last := -1
+	for _, line := range order {
+		i := strings.Index(atTalk, line)
+		if i < 0 || i < last {
+			t.Fatalf("timeline.md at the talk lacks %q in its place, oldest first:\n%s", line, atTalk)
+		}
+		last = i
+	}
+	if strings.Contains(atTalk, "dev@example.com") || !strings.Contains(atTalk, "note info  mailed <email> about it") {
+		t.Errorf("timeline.md does not scrub an event's text:\n%s", atTalk)
+	}
+	if !strings.Contains(atTalk, "Z  stage begin") {
+		t.Errorf("timeline.md's lines do not start with a UTC time:\n%s", atTalk)
+	}
+	if calls := h.rt.talkCalls(); len(calls) != 1 || !strings.Contains(calls[0].prompt, "`timeline.md`") {
+		t.Fatalf("the liaison's prompt does not name timeline.md: %+v", calls)
 	}
 }
 

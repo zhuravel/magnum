@@ -18,6 +18,10 @@
 # recommended answers by role, what they asked of the operator, and the liaison's notes (each task folder's notes.md,
 # scrubbed by scrub.py in a process of its own, a note whose scrub takes over MAGNUM_SCRUB_TIMEOUT seconds left out:
 # a finite number above 0, else 30).
+# Then evidence.md has the skills and subagents of the Claude agents, per role: the skills the sessions started since
+# <since> loaded, starred where magnum's prompts, skills or default config name them, and their subagent calls by
+# model, read from the sessions' transcripts (MAGNUM_CLAUDE_PROJECTS replaces the projects folder Claude Code keeps
+# them in; no path, prompt or session id is printed).
 # At its end evidence.md has the crashes: the crash reports macOS wrote since <since> of a process in a pane, one an agent
 # CLI or a shell started, or magnum's own, grouped by app, signal and top frames with the roles at work then, and
 # launchd's sandbox denials of the last day at most (log show, cut at MAGNUM_CRASH_LOG_TIMEOUT seconds: a finite number
@@ -1258,6 +1262,218 @@ if not shown:
 PY
 		echo "(the factory's stage times, waits, holds, questions or notes could not be read: see the error evidence.sh printed)" >>"$out"
 fi
+
+# Skills and subagents (lens 11): per role, what the Claude agents the registries started since <since> did beyond
+# their prompts, read from their transcripts: the skills they loaded (the Skill tool), whether magnum's own prompts,
+# skills or default config name each one, and the subagents they started by model. A skill magnum does not name comes
+# from the operator's own setup (a CLAUDE.md rule, a plugin) and changes how the role works, as a personal "always
+# delegate to cheaper subagents" rule did: such a reviewer's work went to another model. The registries are the review
+# registry, the factory's agents store and its local review rounds written since <since>; a transcript is
+# <projects>/<the session's folder, each character other than a letter or a digit a dash>/<session id>.jsonl, where
+# <projects> is MAGNUM_CLAUDE_PROJECTS, else the session's CLAUDE_CONFIG_DIR (its pane env), $CLAUDE_CONFIG_DIR or
+# ~/.claude, each with /projects. Only skill names, model names and counts are printed: no path, prompt or text.
+projects=${MAGNUM_CLAUDE_PROJECTS:-}
+python3 -I - "$since" "$db" "$adb" "$ftasks" "$repo" "$projects" >>"$out" <<'PY' ||
+import glob, json, os, re, sqlite3, sys
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+since_s, db, adb, ftasks, repo, projects = sys.argv[1:7]
+since = datetime.strptime(since_s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+MAX_DBS, MAX_SESSIONS, MAX_SKILLS, MAX_BYTES = 300, 3000, 12, 256 << 20
+
+
+def connect(path):
+    """A read-only connection; a registry in WAL mode with no -shm beside it opens immutable."""
+    last = None
+    for mode in ("mode=ro", "mode=ro&immutable=1"):
+        con = None
+        try:
+            con = sqlite3.connect("file:%s?%s" % (quote(path), mode), uri=True, timeout=5)
+            con.execute("select count(*) from sqlite_master").fetchone()
+            return con
+        except sqlite3.Error as e:
+            last = e
+            if con is not None:
+                con.close()
+    raise last
+
+
+def registries():
+    paths = [db, adb]
+    found = []
+    for path in glob.glob(os.path.join(glob.escape(ftasks), "*", "local-review", "*", "magnum.db")):
+        try:
+            mtime = max(os.stat(p).st_mtime for p in (path, path + "-wal") if os.path.exists(p))
+        except (OSError, ValueError):
+            continue
+        if mtime >= since.timestamp():
+            found.append((mtime, path))
+    found.sort(reverse=True)
+    return paths + [p for _, p in found[:MAX_DBS]]
+
+
+WANT = {"role", "agent_kind", "session_id", "cwd", "started_at"}
+sessions, unreadable = [], 0
+for path in registries():
+    if not os.path.exists(path):
+        continue
+    try:
+        con = connect(path)
+        cols = {r[1] for r in con.execute("pragma table_info(sessions)")}
+        if not WANT <= cols:
+            con.close()
+            continue
+        env = "env_json" if "env_json" in cols else "'{}'"
+        sessions += con.execute(
+            "select role, session_id, cwd, %s, started_at from sessions where agent_kind = 'claude' and "
+            "session_id is not null and session_id <> '' and cwd is not null and started_at >= ?" % env,
+            (since_s,)).fetchall()
+        con.close()
+    except sqlite3.Error:
+        unreadable += 1
+# A resumed or relaunched session keeps its id, and its turns go on in the same transcript, so a session counts once:
+# its newest row, whose role it keeps.
+sessions.sort(key=lambda s: s[4], reverse=True)
+newest = {}
+for row in sessions:
+    newest.setdefault(row[1], row)
+sessions = list(newest.values())
+capped = max(0, len(sessions) - MAX_SESSIONS)
+sessions = sessions[:MAX_SESSIONS]
+
+
+def roots(env_json):
+    """The projects folders a session's transcript may be in, the likeliest first."""
+    out = []
+    if projects:
+        return [projects]
+    try:
+        own = (json.loads(env_json or "{}") or {}).get("CLAUDE_CONFIG_DIR")
+    except (ValueError, AttributeError):
+        own = None
+    for d in (own, os.environ.get("CLAUDE_CONFIG_DIR"), os.path.expanduser("~/.claude")):
+        if d and os.path.join(d, "projects") not in out:
+            out.append(os.path.join(d, "projects"))
+    return out
+
+
+index = {}  # projects folder -> {session id: transcript}, built only when a session's own folder misses
+
+
+def transcript(sid, cwd, env_json):
+    if not re.fullmatch(r"[A-Za-z0-9-]{8,80}", sid or ""):
+        return None
+    for root in roots(env_json):
+        p = os.path.join(root, re.sub(r"[^A-Za-z0-9]", "-", cwd), sid + ".jsonl")
+        if os.path.isfile(p):
+            return p
+        if root not in index:
+            index[root] = {}
+            for f in glob.glob(os.path.join(glob.escape(root), "*", "*.jsonl")):
+                index[root].setdefault(os.path.basename(f)[:-6], f)
+        if sid in index[root]:
+            return index[root][sid]
+    return None
+
+
+def named_by_magnum():
+    """The text of magnum's prompts, skills and default config, where a skill a role is told to use is named."""
+    parts = []
+    for pattern in ("prompts/*.md", "skills/*/SKILL.md", "config.defaults.toml"):
+        for f in sorted(glob.glob(os.path.join(glob.escape(repo), pattern))):
+            try:
+                with open(f, encoding="utf-8", errors="replace") as fh:
+                    parts.append(fh.read())
+            except OSError:
+                pass
+    return "\n".join(parts)
+
+
+magnum_text = named_by_magnum()
+
+
+def magnum_names(skill):
+    """Whether magnum invokes the skill: as a slash command (/name, not inside a path) or next to the word "skill"
+    (the name skill, skill name). A name that is only a word of magnum's prose (a fix loop, a plan) is not magnum's."""
+    name = r"`?%s`?" % re.escape(skill)
+    return re.search(r"(?<![\w:./-])/%s(?![\w/-])|(?<![\w:/-])%s\s+skill\b|\bskill\s+%s(?![\w-])" % (
+        re.escape(skill), name, name), magnum_text, re.I) is not None
+
+
+read, missing = Counter(), Counter()
+skill_sessions = defaultdict(Counter)  # role -> skill -> sessions that loaded it
+sub_models = defaultdict(Counter)      # role -> model -> subagent calls
+sub_sessions = Counter()               # role -> sessions that started a subagent
+for role, sid, cwd, env_json, _ in sessions:
+    path = transcript(sid, cwd, env_json)
+    if path is None:
+        missing[role] += 1
+        continue
+    read[role] += 1
+    skills, calls = set(), Counter()
+    try:
+        with open(path, "rb") as fh:
+            seen = 0
+            for raw in fh:
+                seen += len(raw)
+                if seen > MAX_BYTES:
+                    break
+                if b'"tool_use"' not in raw:
+                    continue
+                try:
+                    msg = json.loads(raw).get("message") or {}
+                except ValueError:
+                    continue
+                content = msg.get("content") if isinstance(msg, dict) else None
+                for c in content if isinstance(content, list) else []:
+                    if not isinstance(c, dict) or c.get("type") != "tool_use":
+                        continue
+                    args = c.get("input") if isinstance(c.get("input"), dict) else {}
+                    if c.get("name") == "Skill" and isinstance(args.get("skill"), str):
+                        name = args["skill"].strip().lstrip("/")
+                        if re.fullmatch(r"[\w:.-]{1,80}", name):
+                            skills.add(name)
+                    elif c.get("name") in ("Agent", "Task"):
+                        model = args.get("model")
+                        calls[model if isinstance(model, str) and re.fullmatch(r"[\w.-]{1,40}", model) else "the session's"] += 1
+    except OSError:
+        missing[role] += 1
+        read[role] -= 1
+        continue
+    for s in skills:
+        skill_sessions[role][s] += 1
+    if calls:
+        sub_sessions[role] += 1
+        sub_models[role].update(calls)
+
+print("\n## Skills and subagents of the Claude agents")
+print("\nPer role, from the transcripts of the Claude sessions started since %s: the skills the sessions loaded, and the"
+      " subagents they started by model. A skill magnum's prompts, skills and default config do not name comes from"
+      " the operator's own setup (a CLAUDE.md rule, a plugin)." % since_s)
+roles = sorted(set(read) | set(missing), key=lambda r: (-read[r], r))
+if not roles:
+    print("\nNo Claude session started in the window.")
+else:
+    print("\n| role | sessions read | skills loaded (sessions; * = magnum names it) | subagent calls by model (sessions) |")
+    print("|---|---|---|---|")
+    for role in roles:
+        sk = sorted(skill_sessions[role].items(), key=lambda kv: (-kv[1], kv[0]))
+        shown = ", ".join("%s%s %d" % (s, "*" if magnum_names(s) else "", n) for s, n in sk[:MAX_SKILLS]) or "-"
+        if len(sk) > MAX_SKILLS:
+            shown += ", %d more" % (len(sk) - MAX_SKILLS)
+        subs = ", ".join("%s %d" % (m, n) for m, n in sorted(sub_models[role].items(), key=lambda kv: (-kv[1], kv[0]))) or "-"
+        if sub_sessions[role]:
+            subs += " (%d)" % sub_sessions[role]
+        print("| %s | %d | %s | %s |" % (role, read[role], shown, subs))
+    gone = sum(missing.values())
+    print("\n%d sessions read%s%s%s." % (sum(read.values()),
+                                       ", %d whose transcript was not found (another CLAUDE_CONFIG_DIR, or deleted)" % gone if gone else "",
+                                       ", %d older ones over the cap of %d not read" % (capped, MAX_SESSIONS) if capped else "",
+                                       ", %d registries unreadable" % unreadable if unreadable else ""))
+PY
+	echo "(the Claude agents' transcripts could not be read: see the error evidence.sh printed)" >>"$out"
 
 # Crashes (lens 5): the crash reports macOS wrote since <since> of a process that ran in a pane (its responsible process
 # is a pane host), that an agent CLI or a shell started (its parent), or of magnum's own binaries, grouped by app,

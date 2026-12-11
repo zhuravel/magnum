@@ -133,8 +133,9 @@ const (
 // fork, your own PR a watch leaves out, open before magnum's first sync,
 // one magnum does not review); magnum's daemon down, its look owed, its
 // round, its review to come, its fix loop at work (magnum's, or the
-// factory's on a PR it fixes), re-reviewing its push, starting, or held in
-// line; an attention, a stalemate, the items and the calls the fixer left
+// factory's on a PR it fixes), re-reviewing its push, starting, its start
+// that failed 3 times in a row for one cause (on you), or held in line; an
+// attention, a stalemate, the items and the calls the fixer left
 // you; a verdict that needs you by its reason (a check that did not run, a
 // failed one the CI fix may or may not take, threads, a reply of magnum's,
 // magnum's review owed or late, findings, the loops used, any other); CI
@@ -167,6 +168,7 @@ const (
 	ClassFactoryFixing    Class = "factory_fixing"
 	ClassRereview         Class = "rereview"
 	ClassFixStarting      Class = "fix_starting"
+	ClassFixStartFails    Class = "fix_start_fails"
 	ClassFixHeld          Class = "fix_held"
 	ClassAttention        Class = "attention"
 	ClassStalemate        Class = "stalemate"
@@ -358,6 +360,9 @@ var classTable = []struct {
 		After: "the fix loop goes on, or ends"}},
 	{ClassFixStarting, ClassInfo{Actor: ActorFactory, Now: "the factory's fix loop is starting",
 		After: "its fixer works on the PR"}},
+	{ClassFixStartFails, ClassInfo{Actor: ActorYou,
+		NotAuto: "autofix tries the start again after its backoff, but 3 failures in a row of one cause need your look",
+		After:   "the fix loop starts and its fixer works on the PR, or autofix leaves it to you"}},
 	{ClassFixHeld, ClassInfo{Actor: ActorMagnum, Now: "the fix you asked for waits in line",
 		After: "magnum's fixer takes the PR"}},
 
