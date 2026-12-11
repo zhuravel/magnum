@@ -51,7 +51,11 @@ const (
 // shortens it, "" when neither is known), which every surface shows beside
 // its key, since a key alone does not say which of many tasks it is, and,
 // for an item Merge made of several waits of one PR, each of them with its
-// lane (Waits: "your call (fix)"), which its Wait joins.
+// lane (Waits: "your call (fix)"), which its Wait joins. From is the lane
+// of its wait when its source knows it better than its key and daemon
+// tell, which Lane gives first: home's row of your own PR whose wait is the
+// factory's ("qa" for its staging QA, "fix" for what its fix lane left
+// you), on the review side of the list; "" for any other.
 type Item struct {
 	Key    string    `json:"key"`
 	Kind   string    `json:"kind"`
@@ -66,6 +70,7 @@ type Item struct {
 	Daemon string    `json:"daemon,omitempty"`
 	Topic  string    `json:"topic,omitempty"`
 	Waits  []string  `json:"waits,omitempty"`
+	From   string    `json:"lane,omitempty"`
 }
 
 // Parts are the item's name and its short wait as a line shows them apart:
@@ -187,16 +192,18 @@ func PRKey(repo string, number int) string {
 }
 
 // Lane names where the item's wait comes from, for a line that names it
-// beside its own words: "qa" for the factory's staging QA of your own PR
-// (its key names the env: "example/shop#7 QA on void"), "fix" for a PR the
-// factory's fix lane holds for you, "review" for one the review daemon's
-// registry says waits on you; "" for a task or a blocker, whose line names
-// it already, and for an item of several waits (Waits), each of which
-// names its own.
+// beside its own words: the lane its source names (From), else "qa" for
+// the factory's staging QA of your own PR (its key names the env:
+// "example/shop#7 QA on void"), "fix" for a PR the factory's fix lane
+// holds for you, "review" for one the review daemon's registry says waits
+// on you; "" for a task or a blocker, whose line names it already, and for
+// an item of several waits (Waits), each of which names its own.
 func (it Item) Lane() string {
 	switch {
 	case len(it.Waits) > 1:
 		return ""
+	case it.From != "":
+		return it.From
 	case strings.Contains(it.Key, qaKeyWord):
 		return "qa"
 	case it.Daemon == DaemonReview:

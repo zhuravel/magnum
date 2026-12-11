@@ -152,6 +152,7 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	row.Jira, _ = config.Issue(st.Title, trackers)
 	row.PR, row.Stagings, row.DeployFirst = screenPR(st, c), withStagingQA(recordCells(st), s.cfg, st.Ref.Repo, qa), w.deploy
 	row.Began, row.BeganWhat = w.began, w.beganWhat // the onset of the wait (spec 5.4)
+	row.Lane = ownLane(st, w)
 	switch {
 	case off != "" || w.group == tui.GroupYours: // magnum leaves it alone: it asks nothing
 	case w.group == tui.GroupNeedsYou:
@@ -174,6 +175,20 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 		cards.Question = &q
 	}
 	return row, cards
+}
+
+// ownLane is the lane of your own PR st's wait w (tui.FactoryRow.Lane):
+// "qa" for the factory's staging QA of it, "fix" for what the factory's
+// fixer left you on a PR it fixes (its report), "" for magnum's review
+// daemon's.
+func ownLane(st PRState, w prWait) string {
+	switch {
+	case w.class == waits.ClassStagingQA:
+		return "qa"
+	case st.owned && w.report != "":
+		return "fix"
+	}
+	return ""
 }
 
 // screenPR is open PR st as a row's f, F, K and o act on it at c, your

@@ -9935,6 +9935,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   idle merge (`verdictWait`) had magnum's side as its `Short` (`nothing open at a1b2c3d`), while the same merge
   read by `mergeWait` had `approved, merge is yours`. Both now say what is yours, on a narrow factory screen too.
 
+  The review of the landing found three smaller gaps. First, home's attention and stalemate rows kept magnum's
+  words as their short wait: `magnum: fix` reads as if magnum fixes the PR. On the line, an attention in
+  magnum's words now reads as the board says it, with its cause (`needs attention: judge blocked`), and threads
+  that magnum stopped arguing in read `the thread is yours` (`tui.yoursOf`). The rows on the screen keep their
+  words, which follow `you:` there. Second, for your own PR that the board marks too, the board's general words
+  (`needs attention`) won over home's own (the fixer's first item), because the board's items came first in
+  the review side. Home's items now come first. Third, home's item of your own PR always named the lane
+  `review`, also when its wait is the factory's staging QA or what the factory's fix lane left you. The row now
+  carries that lane (`tui.FactoryRow.Lane`), and the item names it (`needyou.Item.From`, `lane` in JSON), which
+  `Lane` reads first. This matters while the factory daemon does not run, because its own item of the same PR
+  names the lane otherwise.
+
   Two smaller points. A muted PR in needs_attention keeps its attention pill on the board, and home keeps your
   own such PR in NEEDS YOU (`offOf` reads the attention before the mute), so the list keeps it too. The second
   review thought that home put it in LEFT ALONE, but the code and a test case show NEEDS YOU. With `[board]
@@ -9952,6 +9964,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen, TestTheBoardKnowsWhichWaitsAreYourOwnPRsOnTheFactoryScreen,
   TestFactoryStatusHelpSaysNeedsYouIsTheOneList, TestTheWaitsLineSaysWhenMagnumsRegistryWasNotRead,
   TestFactoryStatusNeedsYouSaysWhatItDidNotRead, TestAnIdleApprovedPRWaitsOnYouToMerge,
+  TestYourOwnPRWaitsInHomesWordsNotTheBoards, TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth,
   TestMergeListsEachPROnceOldestFirst and TestTopicIsTheTitleWithoutItsKeysCutOnAWord.
 
 ## Operations

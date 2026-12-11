@@ -66,12 +66,12 @@ func openMagnumQuery(l paths.Layout) *store.Store {
 // (home's KindTask items, which the factory's registry gives with or
 // without its daemon), and what the review daemon's rows say waits on you
 // (reviewOK: they were read) with home's own PRs in NEEDS YOU (its KindPR
-// items, from magnum's registry), merged; homeOK says home was read in
-// full. An item without a topic (the fix lane names a PR by its key alone)
-// takes its PR's title from the rows.
+// items, from magnum's registry, whose words lead the board's), merged;
+// homeOK says home was read in full. An item without a topic (the fix
+// lane names a PR by its key alone) takes its PR's title from the rows.
 func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, homeOK bool, rows []tui.PRBoardRow, reviewOK bool,
 	now time.Time) needyou.List {
-	fside, rside := slices.Clone(factoryItems), tui.ReviewNeeds(rows)
+	fside, rside := slices.Clone(factoryItems), []needyou.Item(nil)
 	for _, it := range home {
 		if it.Kind == needyou.KindPR {
 			rside = append(rside, it)
@@ -79,6 +79,7 @@ func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, h
 			fside = append(fside, it)
 		}
 	}
+	rside = append(rside, tui.ReviewNeeds(rows)...) // after home's: its words of your own PR lead the board's
 	items := needyou.Merge(fside, rside)
 	byPR := make(map[string]tui.PRBoardRow, len(rows))
 	for _, r := range rows {
