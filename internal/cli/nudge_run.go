@@ -577,12 +577,14 @@ func nudgeNotifyArg(s string) string {
 
 // nudgeNotifyCmd posts note through terminal-notifier: its title and
 // message, grouped by its item's key (a newer note of the same wait
-// replaces the older), a click that runs `<env> <bin> goto -- <key>`
-// (shell-quoted: -execute runs a shell; env is nudgeClickEnv's), and the
+// replaces the older), a click that runs the item's goto command as
+// `magnum needs --json` gives it (gotoArgv: `<bin> goto <key>`), after env
+// (nudgeClickEnv's), shell-quoted since -execute runs a shell, and the
 // default sound on the item's first note.
 func nudgeNotifyCmd(notifier, env, bin string, note nudge.Note) execx.Cmd {
+	click := gotoArgv(bin, note.Key)
 	args := []string{"-title", nudgeNotifyArg(note.Title), "-message", nudgeNotifyArg(note.Message), "-group", note.Key,
-		"-execute", env + execx.ShellQuote(bin) + " goto -- " + execx.ShellQuote(note.Key)}
+		"-execute", env + execx.Cmd{Name: click[0], Args: click[1:]}.String()}
 	if note.Sound {
 		args = append(args, "-sound", "default")
 	}

@@ -9785,9 +9785,9 @@ Each line posts one notification per item it names (at most 5 for a summary, and
 those that went longest without one go first, so with more than 5 they take turns): the title is the item's
 name and topic (`talkable #12363 Upgrade Alpine`), the message its words and how long it has waited. A newer
 notification of the same wait replaces the older one (`-group <key>`), the first one of an item that goes out plays
-the default sound (one that macOS refused or that failed does not count), and a click on it runs
-`magnum goto -- <key>`, which opens the pane where you act on it. The click runs in
-the environment of macOS's LaunchServices, so its command line sets the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`
+the default sound (one that macOS refused or that failed does not count), and a click on it runs the item's
+`goto` command as `magnum needs --json` gives it (`magnum goto <key>`), which shows where you act on it ([Going to
+a wait](#going-to-a-wait)). The click runs in the environment of macOS's LaunchServices, so its command line sets the agent's `MAGNUM_HOME` and `MAGNUM_CONFIG`
 when they are set. A title or a wait may hold `say`'s embedded commands (`[[slnc 59000]]`): the voice gets the
 line without square brackets. The voice and the notifications drop Unicode's format characters (such as the
 right-to-left override, U+202E), which can make a title read as other words. The notifications go out first, then the voice speaks. With `voice = false` only the

@@ -376,6 +376,14 @@ type needsJSONItem struct {
 	Goto []string `json:"goto,omitempty"`
 }
 
+// gotoArgv is the command that shows where the item of key is acted on:
+// bin (this binary by its absolute path), goto and the key. `magnum needs
+// --json` gives it as each item's goto, and a click on a nudge's
+// notification runs it (nudgeNotifyCmd).
+func gotoArgv(bin, key string) []string {
+	return []string{bin, "goto", key}
+}
+
 // needsJSONOf is l as `magnum needs --json` prints it.
 func needsJSONOf(l needyou.List) needsJSON {
 	self, err := gotoSelf()
@@ -384,7 +392,7 @@ func needsJSONOf(l needyou.List) needsJSON {
 	for _, it := range l.Items {
 		x := needsJSONItem{Item: it}
 		if err == nil && self != "" {
-			x.Goto = []string{self, "goto", it.Key}
+			x.Goto = gotoArgv(self, it.Key)
 		}
 		out.Items = append(out.Items, x)
 	}

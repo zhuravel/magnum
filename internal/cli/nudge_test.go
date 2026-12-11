@@ -104,7 +104,7 @@ func TestANudgePassPostsANotificationPerItemThenSaysTheLine(t *testing.T) {
 	notes := h.fake.CallsWithPrefix(testNotifier)
 	bin := h.ctx.Layout.Binary()
 	want := []string{"-title", "talkable #12363 Upgrade Alpine", "-message", "example/talkable#12363 needs you: your call · for 2 hours",
-		"-group", "example/talkable#12363", "-execute", execx.ShellQuote(bin) + " goto -- 'example/talkable#12363'", "-sound", "default"}
+		"-group", "example/talkable#12363", "-execute", execx.ShellQuote(bin) + " goto 'example/talkable#12363'", "-sound", "default"}
 	if len(notes) != 1 || !slices.Equal(notes[0].Args, want) {
 		t.Fatalf("notifications %v, want one with %q", notes, want)
 	}
@@ -365,8 +365,7 @@ func TestNudgeScreenLockedHoldsUnlessTheOperatorsSessionIsOnTheConsole(t *testin
 
 // A click on a notification runs `magnum goto` in LaunchServices'
 // environment, not the agent's: the command line carries MAGNUM_HOME and
-// MAGNUM_CONFIG when they are set, shell-quoted, and ends its flags before
-// the key.
+// MAGNUM_CONFIG when they are set, shell-quoted.
 func TestAClickRunsGotoWithTheNudgesHomeAndConfig(t *testing.T) {
 	h := newNudgeHarness(t)
 	env := map[string]string{"MAGNUM_HOME": "/Users/alice/magnum checkout", "MAGNUM_CONFIG": "/Users/alice/c.toml"}
@@ -375,7 +374,30 @@ func TestAClickRunsGotoWithTheNudgesHomeAndConfig(t *testing.T) {
 	h.loop(t).pass(t.Context())
 	notes := h.fake.CallsWithPrefix(testNotifier)
 	want := "MAGNUM_HOME='/Users/alice/magnum checkout' MAGNUM_CONFIG=" + execx.ShellQuote(env["MAGNUM_CONFIG"]) + " " +
-		execx.ShellQuote(h.ctx.Layout.Binary()) + " goto -- 'example/talkable#12363'"
+		execx.ShellQuote(h.ctx.Layout.Binary()) + " goto 'example/talkable#12363'"
+	if len(notes) != 1 || !slices.Contains(notes[0].Args, want) {
+		t.Errorf("notifications %v, want the click %q", notes, want)
+	}
+}
+
+// A click on a notification runs its item's goto command as `magnum needs
+// --json` gives it (the item's goto), shell-quoted: the agent's binary,
+// goto and the item's key, a key of spaces and a # included.
+func TestAClickRunsTheItemsGotoCommandAsMagnumNeedsGivesIt(t *testing.T) {
+	h := newNudgeHarness(t)
+	oldSelf := gotoSelf
+	t.Cleanup(func() { gotoSelf = oldSelf })
+	gotoSelf = func() (string, error) { return h.ctx.Layout.Binary(), nil }
+	qa := talkable(12363, "Upgrade Alpine", h.now)
+	qa.Key, qa.Daemon = "example/talkable#12363 QA on void", needyou.DaemonFactory
+	h.items = []needyou.Item{qa}
+	h.loop(t).pass(t.Context())
+	argv := needsJSONOf(needyou.List{Items: h.items}).Items[0].Goto
+	if len(argv) == 0 {
+		t.Fatal("magnum needs --json gives the item no goto")
+	}
+	want := execx.Cmd{Name: argv[0], Args: argv[1:]}.String()
+	notes := h.fake.CallsWithPrefix(testNotifier)
 	if len(notes) != 1 || !slices.Contains(notes[0].Args, want) {
 		t.Errorf("notifications %v, want the click %q", notes, want)
 	}
