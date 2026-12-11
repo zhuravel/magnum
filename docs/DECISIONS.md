@@ -10317,6 +10317,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
   thread is yours`) with no change of their own. Tests: TestALaneChangeOfTheSameWaitIsNotANewWait and
   TestAStateSavedWithLaneCountsSaysNoWaitAgain (failing first), TestANudgeSaysWhatIsYoursInTheWaitsLinesWords.
 
+- **A hold's end sums up only what it held back, a summary counts as the reminder, and the agent follows its config**
+  (2026-12-11). A review of the nudges found five faults, each confirmed by a probe test. First, every hold's end said
+  a summary of all that waits, even when it held nothing back: two waits in the hourly stage and a screen locked for
+  30 seconds every 5 minutes gave a summary every 5 minutes. Now the state keeps when the hold began (`held_since` in
+  `nudge.json`), and its end says the summary only when the hold lasted the first step of `remind_after` (15 minutes)
+  or longer, or an item is new or due now (it fell due in the hold). Otherwise the pass goes on as any pass. A state
+  saved before has no start of the hold and counts as a long one. Second, the summary did not count as a reminder in
+  an item's first hour, against the first entry's words: the steps were anchored at when the item was first heard, so
+  a summary at 10:14:30 was followed by the 15-minute reminder at 10:15, with its notification. Now a step that falls
+  within half its gap (from the step before, or from first heard) after the item was last said is done: that summary
+  counts as the 15-minute reminder, and the next comes at 10:30. The normal steps do not move, since a reminder said
+  at its step is always within half its gap. Third, the first pass after a start said a summary of everything while
+  anything was new, where the help and the first entry say it names what is new since. A wait that came during a
+  restart (daemon-restart and factory install restart the agent) was buried in that summary. Now the first pass is
+  any pass: one new item at once, several in one line, and `nudge.Pass.First` is gone. Fourth, a `nudge run` that
+  found the lock held exited 0, so the LaunchAgent's run that a run by hand kept out was down until the next install
+  or login (launchd restarts only a failed run). Now the run says so once on its log and waits, trying the lock at
+  each tick, and takes over when the other ends. Waiting was chosen over an exit that launchd retries: a retry every
+  10 seconds logs a line each time, and a wait takes over at the next tick with one line. A run by hand that finds the
+  agent's run waits too, and ctrl-c ends it. Fifth, the running agent read only `enabled` again: every other key needed
+  `nudge install`. Each pass already loads the config, so it now takes the whole `[nudge]` section from it: a change
+  applies from that pass and is logged (never the values). A config that does not load keeps the settings the run
+  has, logged once until it loads again, where it was logged once an hour. No key is unsafe to change while it runs:
+  the schedule is computed from the saved times at each pass. Tests: TestAShortHoldWithNothingDueEndsWithoutASummary,
+  TestASummaryJustBeforeAReminderCountsAsIt, TestTheFirstPassAfterTheStartSaysWhatIsNew (it replaces
+  TestTheFirstPassAfterTheStartSaysOneSummary), TestASecondRunWaitsForTheFirstAndTakesOverWhenItEnds and
+  TestTheNudgesFollowTheirSettingsInTheConfigFile, each failing first, and the restart case added to
+  TestANudgePassPostsANotificationPerItemThenSaysTheLine.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

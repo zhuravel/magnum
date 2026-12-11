@@ -70,7 +70,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
-| [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, and one summary line when such a hold ends. |
+| [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, and one summary line when such a hold ends that lasted a reminder's step or held something back. |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
 | [pipeline](#pipeline) | Package pipeline runs one review round for a PR inside its herdr workspace: a readiness step in the checkout (the repository's prepare commands and ready probes and a Ruby check, readiness.go; failures only inform the judge), then the round's configured roles (config.Role: agent sessions on any configured kind, or shell commands) in stages (config.Config.Stages: the roles of a stage in parallel, then a check that they left HEAD and the tree as they found them, restoring both when not: no role may edit the checkout), then the judge, then verification on GitHub (the oracle for "review posted") and the optional dismissal of the identity's own stale CHANGES_REQUESTED. |
 | [postreview](#postreview) | Package postreview is `magnum post-review`, the judge's posting tool. |
@@ -36543,9 +36543,10 @@ Package nudge decides when magnum tells you, aloud and in a notification, that
 something waits on you (needyou's list), and what it says: a new item at once,
 then reminders on a schedule until it leaves the list, several at once as one
 line, nothing in quiet hours, on quiet days, while snoozed or while the screen
-is locked, and one summary line when such a hold ends. `magnum nudge run` runs
-the planner every pass and speaks and posts what it returns; the voice and the
-notifier are the operator's commands, never this package's.
+is locked, and one summary line when such a hold ends that lasted a reminder's
+step or held something back. `magnum nudge run` runs the planner every pass and
+speaks and posts what it returns; the voice and the notifier are the operator's
+commands, never this package's.
 
 It imports the standard library and needyou only: the planner is pure.
 
@@ -36656,12 +36657,15 @@ func Plan(s Settings, st *State, p Pass) (Line, bool)
     or goes, or another of its PR's waits had: carry), and so is one a wait of
     its PR joined (record); every item st knows that left the list is forgotten
     (those of an unread list after KeepUnread). A hold (Hold) says nothing and
-    marks st held. The first free pass after a hold, or the first pass after the
-    start while some item is new to st, says one summary of everything listed.
+    marks st held, since its first pass. The first free pass after a hold says
+    one summary of everything listed when the hold lasted the first reminder's
+    step (FirstStep) or longer, or held back an item that is new or due now;
+    after a shorter hold that held back nothing it goes on as any pass.
     Otherwise one new item is said at once with its opener, several new ones in
     one line, and the items whose reminder is due (next) as a reminder of one or
-    a summary of several. Each line notes every item it names and that is due,
-    at most MaxNotes, those that went longest without one first.
+    a summary of several; the first pass after a start is no other, so it says
+    what is new since the last run. Each line notes every item it names and that
+    is due, at most MaxNotes, those that went longest without one first.
 
 type Note struct {
 	Key     string
@@ -36677,18 +36681,17 @@ type Note struct {
 type Pass struct {
 	Now     time.Time
 	Items   []needyou.Item
-	First   bool
 	Snoozed time.Time
 	Locked  bool
 	Unread  []string
 }
     Pass is one look at the list: its time (in local time: quiet hours are
-    local), the items that wait (oldest first, needyou.List's order), whether
-    it is the first pass since the command started, until when the nudges are
-    snoozed (zero: not snoozed), whether the screen is locked, and the daemons
-    whose lists were not read (needyou.DaemonFactory while the factory daemon
-    does not run): the items st heard from those are kept for KeepUnread,
-    not forgotten, so a daemon's restart does not make its items new again.
+    local), the items that wait (oldest first, needyou.List's order), until when
+    the nudges are snoozed (zero: not snoozed), whether the screen is locked,
+    and the daemons whose lists were not read (needyou.DaemonFactory while the
+    factory daemon does not run): the items st heard from those are kept for
+    KeepUnread, not forgotten, so a daemon's restart does not make its items new
+    again.
 
 type Quiet struct {
 	// From and To are minutes after midnight; equal means no quiet hours.
@@ -36724,6 +36727,10 @@ type Settings struct {
 }
     Settings are nudge's keys the planner reads.
 
+func (s Settings) FirstStep() time.Duration
+    FirstStep is the first reminder's step: RemindAfter's first, else every.
+    A hold this long or longer ends with a summary.
+
 func (s Settings) Hold(p Pass) string
     Hold is why pass p must say nothing: the screen is locked, the nudges are
     snoozed, or it is in the quiet hours or on a quiet day; "" when it may.
@@ -36733,26 +36740,29 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
     item; ok is false when the state holds none.
 
 type State struct {
-	Items  map[string]Entry     `json:"items"`
-	Opener int                  `json:"opener,omitempty"`
-	Notes  int                  `json:"notes,omitempty"`
-	Held   bool                 `json:"held,omitempty"`
-	Unread map[string]time.Time `json:"unread_since,omitempty"`
-	Known  []string             `json:"known,omitempty"`
-	Aside  map[string]Entry     `json:"aside,omitempty"`
+	Items     map[string]Entry     `json:"items"`
+	Opener    int                  `json:"opener,omitempty"`
+	Notes     int                  `json:"notes,omitempty"`
+	Held      bool                 `json:"held,omitempty"`
+	HeldSince time.Time            `json:"held_since,omitzero"`
+	Unread    map[string]time.Time `json:"unread_since,omitempty"`
+	Known     []string             `json:"known,omitempty"`
+	Aside     map[string]Entry     `json:"aside,omitempty"`
 
 	// Has unexported fields.
 }
     State is what the planner keeps between passes, which `magnum nudge run`
     saves so that a restart does not say everything again: each listed item's
     Entry by its key, the next opener's index, how many notifications went out
-    (each one's turn, Entry.Noted), whether a hold kept a pass silent (the next
-    free pass then says one summary), since when each daemon's list is not read
-    (the first pass of Pass.Unread that named it), the daemons whose lists
-    it read and still keeps (Known: a list unread KeepUnread is forgotten),
-    and the entries set aside by key (Aside): an unread list's entry whose key
-    a new item of the other daemon took (the fix lane's waits share the review
-    daemon's key of a PR), kept for its item back as long as that list is kept.
+    (each one's turn, Entry.Noted), whether a hold keeps the passes silent and
+    since its first pass (zero in a state saved before it was kept: the hold
+    counts as a long one; the first free pass then may say one summary: Plan),
+    since when each daemon's list is not read (the first pass of Pass.Unread
+    that named it), the daemons whose lists it read and still keeps (Known:
+    a list unread KeepUnread is forgotten), and the entries set aside by key
+    (Aside): an unread list's entry whose key a new item of the other daemon
+    took (the fix lane's waits share the review daemon's key of a PR), kept for
+    its item back as long as that list is kept.
 
 func (st *State) Clone() *State
     Clone is a copy of st that shares nothing with it.

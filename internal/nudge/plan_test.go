@@ -52,7 +52,7 @@ func say(s Settings, st *State, p Pass) string {
 // them, what it is about and its short wait; one with no topic has no colon.
 func TestANewItemIsSaidAtOnceWithItsTopic(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	if got := say(s, st, Pass{Now: base, First: true}); got != "" {
+	if got := say(s, st, Pass{Now: base}); got != "" {
 		t.Fatalf("an empty list said %q", got)
 	}
 	items := []needyou.Item{pr(12363, "Upgrade Alpine…", base.Add(-time.Minute))}
@@ -72,7 +72,7 @@ func TestANewItemIsSaidAtOnceWithItsTopic(t *testing.T) {
 // it was first heard, then every hour, and never in between.
 func TestRemindersComeAt15And30And60MinutesThenHourly(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Second), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Second)})
 	items := []needyou.Item{pr(12104, "Add Tailwind tokens", base)}
 	var at []time.Duration
 	var lines []string
@@ -125,7 +125,7 @@ func TestSeveralDueBecomeOneSummaryLine(t *testing.T) {
 func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	evening := time.Date(2026, 12, 10, 21, 40, 0, 0, time.Local)
-	say(s, st, Pass{Now: evening.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: evening.Add(-time.Minute)})
 	items := []needyou.Item{pr(12363, "Upgrade Alpine", evening)}
 	if got := say(s, st, Pass{Now: evening, Items: items}); got == "" {
 		t.Fatal("a new item before the quiet hours was not said")
@@ -162,7 +162,7 @@ func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
 // pass while nothing waits ends the hold without a word.
 func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	until := base.Add(time.Hour)
 	items := []needyou.Item{pr(12363, "Upgrade Alpine", base.Add(5*time.Minute))}
 	for now := base; now.Before(until); now = now.Add(30 * time.Second) {
@@ -179,7 +179,7 @@ func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
 		t.Errorf("the snooze's end: %q, want %q", got, want)
 	}
 	st2 := &State{}
-	say(s, st2, Pass{Now: base, Snoozed: until, First: true})
+	say(s, st2, Pass{Now: base, Snoozed: until})
 	if got := say(s, st2, Pass{Now: until}); got != "" || st2.Held {
 		t.Errorf("a snooze that ends with nothing waiting: %q, held %v", got, st2.Held)
 	}
@@ -189,7 +189,7 @@ func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
 // one summary.
 func TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	items := []needyou.Item{pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base.Add(time.Minute))}
 	for now := base; now.Before(base.Add(40 * time.Minute)); now = now.Add(30 * time.Second) {
 		if got := say(s, st, Pass{Now: now, Items: items, Locked: true}); got != "" {
@@ -202,29 +202,117 @@ func TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary(t *testing.T) {
 	}
 }
 
-// The first pass after the command starts names what already waits in one
-// summary, not one line per item; a saved state that knows them all says
-// nothing on a restart, and goes on with their reminders.
-func TestTheFirstPassAfterTheStartSaysOneSummary(t *testing.T) {
+// The first pass after the command starts says what is new since the last
+// run, as any pass does: with no saved state, everything that waits in one
+// line of new things; a saved state that knows every item says nothing on
+// a restart, and goes on with their reminders; a wait that came while the
+// command was down is said at once, alone, not in a summary of all.
+func TestTheFirstPassAfterTheStartSaysWhatIsNew(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	items := []needyou.Item{
 		pr(12363, "Upgrade Alpine", base.Add(-3*time.Hour)),
 		pr(346, "Fix the footer", base.Add(-time.Hour)),
 		{Key: "11", Kind: needyou.KindTask, Task: 11, Wait: "questions", Topic: "Add Tailwind tokens", Since: base.Add(-10 * time.Minute)},
 	}
-	want := "Three things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 3 hours."
-	if got := say(s, st, Pass{Now: base, Items: items, First: true}); got != want {
+	want := "Heads up. Three new things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine: your call."
+	if got := say(s, st, Pass{Now: base, Items: items}); got != want {
 		t.Errorf("the first pass: %q, want %q", got, want)
 	}
 	if got := say(s, st, Pass{Now: base.Add(30 * time.Second), Items: items}); got != "" {
 		t.Errorf("the pass after the first: %q", got)
 	}
-	saved := st.Clone()
-	if got := say(s, saved, Pass{Now: base.Add(time.Minute), Items: items, First: true}); got != "" {
+	saved, down := st.Clone(), st.Clone()
+	if got := say(s, saved, Pass{Now: base.Add(time.Minute), Items: items}); got != "" {
 		t.Errorf("a restart whose saved state knows every item said %q", got)
 	}
 	if got := say(s, saved, Pass{Now: base.Add(15 * time.Minute), Items: items}); !strings.HasPrefix(got, "Three things wait on you.") {
 		t.Errorf("the reminders after a restart: %q", got)
+	}
+	came := append(slices.Clone(items), pr(12104, "Add a column", base.Add(4*time.Minute)))
+	want = "Heads up. talkable twelve one oh four Add a column: your call."
+	if got := say(s, down, Pass{Now: base.Add(5 * time.Minute), Items: came}); got != want {
+		t.Errorf("a restart after a wait came: %q, want it alone %q", got, want)
+	}
+}
+
+// A hold that ends with nothing new and nothing due, shorter than the first
+// reminder's step (the screen locked for 30 seconds every 5 minutes), says
+// nothing: the items' reminders come as they would have. A hold of that
+// step or longer still ends with one summary, and so does a short one over
+// a reminder that fell due.
+func TestAShortHoldWithNothingDueEndsWithoutASummary(t *testing.T) {
+	s := testSettings(t)
+	heard := base.Add(-3 * time.Hour)
+	st := &State{Items: map[string]Entry{
+		"example/talkable#12363": {First: heard, Last: base, Times: 5},
+		"example/talkable#346":   {First: heard, Last: base, Times: 5},
+	}}
+	items := []needyou.Item{pr(12363, "Upgrade Alpine", heard), pr(346, "Fix the footer", heard)}
+	var said []string
+	for d := 30 * time.Second; d < 30*time.Minute; d += 30 * time.Second {
+		if got := say(s, st, Pass{Now: base.Add(d), Items: items, Locked: d%(5*time.Minute) == 0}); got != "" {
+			said = append(said, base.Add(d).Format("15:04:05")+" "+got)
+		}
+	}
+	if len(said) != 0 {
+		t.Errorf("short holds with nothing due said %q, want nothing till the hourly reminder", said)
+	}
+	for d := 30 * time.Minute; d < 45*time.Minute; d += 30 * time.Second {
+		say(s, st, Pass{Now: base.Add(d), Items: items, Locked: true})
+	}
+	if got := say(s, st, Pass{Now: base.Add(45 * time.Minute), Items: items}); !strings.HasPrefix(got, "Two things wait on you.") {
+		t.Errorf("the end of a 15-minute hold: %q, want one summary", got)
+	}
+	// The summary at 10:45 moved the hourly reminders to 11:45.
+	for d := 104 * time.Minute; d < 106*time.Minute; d += 30 * time.Second {
+		say(s, st, Pass{Now: base.Add(d), Items: items, Locked: true})
+	}
+	if got := say(s, st, Pass{Now: base.Add(106 * time.Minute), Items: items}); !strings.HasPrefix(got, "Two things wait on you.") {
+		t.Errorf("the end of a short hold over the reminders: %q, want one summary", got)
+	}
+}
+
+// A summary said shortly before an item's reminder (the end of a hold that
+// a new item made say one) counts as that reminder: the item is not named
+// again at that step, and its next reminder comes at the step after, on
+// its schedule. The same holds after a snooze.
+func TestASummaryJustBeforeAReminderCountsAsIt(t *testing.T) {
+	for _, hold := range []string{HoldLocked, HoldSnoozed} {
+		s, st := testSettings(t), &State{}
+		a := pr(12363, "Upgrade Alpine", base)
+		say(s, st, Pass{Now: base, Items: []needyou.Item{a}})
+		items := []needyou.Item{a, pr(346, "Fix the footer", base.Add(12*time.Minute))}
+		end := base.Add(14*time.Minute + 30*time.Second)
+		pass := func(now time.Time, in []needyou.Item) Pass {
+			p := Pass{Now: now, Items: in}
+			if hold == HoldLocked {
+				p.Locked = now.Before(end)
+			} else {
+				p.Snoozed = end
+			}
+			return p
+		}
+		for now := base.Add(10 * time.Minute); now.Before(end); now = now.Add(30 * time.Second) {
+			in := items[:1]
+			if !now.Before(base.Add(12 * time.Minute)) {
+				in = items
+			}
+			if got := say(s, st, pass(now, in)); got != "" {
+				t.Fatalf("%s: said %q in the hold", hold, got)
+			}
+		}
+		if got := say(s, st, pass(end, items)); !strings.HasPrefix(got, "Two things wait on you.") {
+			t.Fatalf("%s: the hold's end: %q, want one summary", hold, got)
+		}
+		var named []string
+		for now := end.Add(30 * time.Second); !now.After(base.Add(30 * time.Minute)); now = now.Add(30 * time.Second) {
+			if l, ok := Plan(s, st, pass(now, items)); ok && slices.Contains(l.Keys, a.Key) {
+				named = append(named, now.Format("15:04:05"))
+			}
+		}
+		if !slices.Equal(named, []string{"10:30:00"}) {
+			t.Errorf("%s: %s named at %v after the summary at 10:14:30, want at its 30-minute step alone", hold, a.Key, named)
+		}
 	}
 }
 
@@ -232,7 +320,7 @@ func TestTheFirstPassAfterTheStartSaysOneSummary(t *testing.T) {
 // back it is new again.
 func TestAnItemThatLeavesTheListIsForgotten(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	it := pr(12363, "Upgrade Alpine", base)
 	say(s, st, Pass{Now: base, Items: []needyou.Item{it}})
 	say(s, st, Pass{Now: base.Add(time.Minute)})
@@ -249,7 +337,7 @@ func TestAnItemThatLeavesTheListIsForgotten(t *testing.T) {
 // the other daemon's items that leave the list are still forgotten.
 func TestAnUnreadDaemonsItemsAreKeptNotForgotten(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := needyou.Item{Key: "11", Kind: needyou.KindTask, Task: 11, Wait: "questions", Daemon: needyou.DaemonFactory}
 	review := pr(346, "Fix the footer", base)
 	review.Daemon = needyou.DaemonReview
@@ -267,7 +355,7 @@ func TestAnUnreadDaemonsItemsAreKeptNotForgotten(t *testing.T) {
 func TestSeveralNewItemsAreOneLineAndOpenersTakeTurns(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	s.Openers = []string{"Heads up.", "Hey."}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	items := []needyou.Item{pr(12363, "Upgrade Alpine", base.Add(-5*time.Minute)), pr(346, "Fix the footer", base)}
 	want := "Heads up. Two new things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine: your call."
 	if got := say(s, st, Pass{Now: base, Items: items}); got != want {
@@ -320,7 +408,7 @@ func TestQuietHoursSpanMidnightAndQuietDaysAreWhole(t *testing.T) {
 // due, the oldest first and at most five, never one for the summary itself.
 func TestEveryLinePostsANotificationPerItemItNames(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	it := pr(12363, "Upgrade Alpine…", base.Add(-2*time.Hour))
 	it.Words = "example/talkable#12363 needs you: fix: your call"
 	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{it}})
@@ -339,7 +427,7 @@ func TestEveryLinePostsANotificationPerItemItNames(t *testing.T) {
 	for i := range 7 {
 		items = append(items, pr(100+i, "", base.Add(-time.Duration(7-i)*time.Hour)))
 	}
-	l, ok = Plan(s, st, Pass{Now: base, Items: items, First: true})
+	l, ok = Plan(s, st, Pass{Now: base, Items: items})
 	var keys []string
 	for _, n := range l.Notes {
 		if !n.Sound {
@@ -348,7 +436,7 @@ func TestEveryLinePostsANotificationPerItemItNames(t *testing.T) {
 		keys = append(keys, n.Key)
 	}
 	wantKeys := []string{"example/talkable#100", "example/talkable#101", "example/talkable#102", "example/talkable#103", "example/talkable#104"}
-	if !ok || !strings.HasPrefix(l.Text, "Seven things wait on you.") || !slices.Equal(keys, wantKeys) {
+	if !ok || !strings.HasPrefix(l.Text, "Heads up. Seven new things wait on you.") || !slices.Equal(keys, wantKeys) {
 		t.Errorf("a summary of seven: %q, notes %v; want the five oldest", l.Text, keys)
 	}
 }
@@ -362,7 +450,7 @@ func TestEveryLinePostsANotificationPerItemItNames(t *testing.T) {
 // item, and the task that hides it then is not new either.
 func TestAPRsWaitMovingBetweenTheDaemonsIsNotSaidAsNew(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := needyou.Item{Key: "PR-12340", Kind: needyou.KindTask, Task: 7, Wait: "your call", Repo: "example/talkable", PR: 12363,
 		Topic: "Upgrade Alpine"}
 	review := pr(12363, "Upgrade Alpine", base)
@@ -386,7 +474,7 @@ func TestAPRsWaitMovingBetweenTheDaemonsIsNotSaidAsNew(t *testing.T) {
 	}
 
 	st = &State{}
-	first := Pass{Now: base, First: true, Items: reviewOnly, Unread: []string{needyou.DaemonFactory}}
+	first := Pass{Now: base, Items: reviewOnly, Unread: []string{needyou.DaemonFactory}}
 	if got := say(s, st, first); got == "" {
 		t.Fatal("the first pass before the factory's list said nothing")
 	}
@@ -411,7 +499,7 @@ func prItem(factory bool, key, wait string) needyou.Item {
 // list is read: it is said at once, with its sound.
 func TestANewFactoryWaitOnAPRThatWaitsForReviewIsSaid(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	review := prItem(false, "example/talkable#12363", "your call")
 	say(s, st, Pass{Now: base, Items: []needyou.Item{review}})
 	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void, your call")
@@ -428,7 +516,7 @@ func TestANewFactoryWaitOnAPRThatWaitsForReviewIsSaid(t *testing.T) {
 // shows again: a wait of its own, said at once.
 func TestAReviewWaitThatATaskHidIsSaidWhenTheTaskIsAnswered(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := prItem(true, "PR-12340", "questions")
 	review := prItem(false, "example/talkable#12363", "your call")
 	say(s, st, Pass{Now: base, Items: needyou.Merge([]needyou.Item{task}, []needyou.Item{review})})
@@ -443,7 +531,7 @@ func TestAReviewWaitThatATaskHidIsSaidWhenTheTaskIsAnswered(t *testing.T) {
 func TestTwoItemsOfOneDaemonNeverTakeOverFromEachOther(t *testing.T) {
 	for _, factory := range []bool{true, false} {
 		s, st := testSettings(t), &State{}
-		say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+		say(s, st, Pass{Now: base.Add(-time.Minute)})
 		say(s, st, Pass{Now: base, Items: []needyou.Item{prItem(factory, "one", "your call")}})
 		l, ok := Plan(s, st, Pass{Now: base.Add(5 * time.Minute), Items: []needyou.Item{prItem(factory, "two", "CI red")}})
 		if !ok || l.Why != WhyNew {
@@ -457,7 +545,7 @@ func TestTwoItemsOfOneDaemonNeverTakeOverFromEachOther(t *testing.T) {
 // next one has no sound; an item that was new and got none is new again.
 func TestUnsayKeepsTheNotificationsThatWentOut(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	a, b := pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base)
 	before := st.Clone()
 	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{a, b}})
@@ -535,7 +623,7 @@ func TestMoreThanFiveDueTakeTurnsForTheNotifications(t *testing.T) {
 	want := [][]string{{"100", "101", "102", "103", "104"}, {"105", "106", "100", "101", "102"}, {"103", "104", "105", "106", "100"},
 		{"101", "102", "103", "104", "105"}}
 	for i, at := range []time.Duration{0, time.Hour, 2 * time.Hour, 3 * time.Hour} {
-		l, ok := Plan(s, st, Pass{Now: base.Add(at), Items: items, First: i == 0})
+		l, ok := Plan(s, st, Pass{Now: base.Add(at), Items: items})
 		if !ok || l.Why != WhySummary || !slices.Equal(keys(l), want[i]) {
 			t.Errorf("summary %d: %v %v, notes %v, want %v", i+1, l.Why, ok, keys(l), want[i])
 		}
@@ -590,7 +678,7 @@ func factoryUnread(review ...needyou.Item) func(time.Duration) Pass {
 // sound; and once it is answered, the review wait it hid is new again.
 func TestAFixLaneWaitUnderTheReviewKeyIsSaidAsNewAndSoIsTheReviewWaitAfterIt(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	review := prItem(false, "example/talkable#12363", "your approval")
 	call := prItem(true, "example/talkable#12363", "your call")
 	passes(s, st, 0, 70*time.Minute, listed(nil, review))
@@ -612,7 +700,7 @@ func TestAFixLaneWaitUnderTheReviewKeyIsSaidAsNewAndSoIsTheReviewWaitAfterIt(t *
 // schedule.
 func TestAFactoryRestartKeepsAFixLaneWaitUnderTheReviewKey(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	review := prItem(false, "example/talkable#12363", "your approval")
 	call := prItem(true, "example/talkable#12363", "your call")
 	both := listed([]needyou.Item{call}, review)
@@ -636,7 +724,7 @@ func TestAFactoryRestartKeepsAFixLaneWaitUnderTheReviewKey(t *testing.T) {
 // list is unread.
 func TestAFactoryRestartKeepsAPRsJoinedWaitsOnOneSchedule(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := prItem(true, "PR-12340", "questions")
 	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void")
 	review := prItem(false, "example/talkable#12363", "your move")
@@ -658,7 +746,7 @@ func TestAFactoryRestartKeepsAPRsJoinedWaitsOnOneSchedule(t *testing.T) {
 // reminders start again from it.
 func TestAWaitThatJoinsAPRsItemIsSaidAsNew(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	call := prItem(true, "example/talkable#12363", "your call")
 	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void")
 	passes(s, st, 0, 20*time.Minute, listed([]needyou.Item{call}))
@@ -678,7 +766,7 @@ func TestAWaitThatJoinsAPRsItemIsSaidAsNew(t *testing.T) {
 // schedule, and nothing new is said.
 func TestAPRsItemUnderTheKeyOfAnotherOfItsWaitsKeepsItsSchedule(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	call := prItem(true, "example/talkable#12363", "your call")
 	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void needs you")
 	bugs := qa
@@ -696,7 +784,7 @@ func TestAPRsItemUnderTheKeyOfAnotherOfItsWaitsKeepsItsSchedule(t *testing.T) {
 // the call back after the restart is not a new wait.
 func TestAFactoryRestartKeepsTheWaitsOfAPRsItemItDoesNotList(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := needyou.Item{Key: "13", Kind: needyou.KindTask, Line: "13 questions", Wait: "questions", Repo: "example/talkable",
 		PR: 12363, Task: 13, Topic: "Upgrade Alpine"}
 	call := prItem(true, "example/talkable#12363", "your call")
@@ -717,7 +805,7 @@ func TestAFactoryRestartKeepsTheWaitsOfAPRsItemItDoesNotList(t *testing.T) {
 // of the item that are back after the restart are not.
 func TestAWaitThatJoinsInARestartLeavesTheOthersOld(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := needyou.Item{Key: "13", Kind: needyou.KindTask, Line: "13 questions", Wait: "questions", Repo: "example/talkable",
 		PR: 12363, Task: 13}
 	call := prItem(true, "example/talkable#12363", "your call")
@@ -742,7 +830,7 @@ func TestAWaitThatJoinsInARestartLeavesTheOthersOld(t *testing.T) {
 // not new: it is not said again, and it keeps its schedule.
 func TestALaneChangeOfTheSameWaitIsNotANewWait(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	own := prItem(false, "example/talkable#12363", "QA on void needs you")
 	qa := own
 	qa.From = "qa"
@@ -777,7 +865,7 @@ func TestAStateSavedWithLaneCountsSaysNoWaitAgain(t *testing.T) {
 // joined wait is new again, and the item keeps the schedule it had.
 func TestUnsayOfAJoinedOrMovedItemKeepsItsWaitsAndSchedule(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	call := prItem(true, "example/talkable#12363", "your call")
 	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void needs you")
 	passes(s, st, 0, 20*time.Minute, listed([]needyou.Item{call}))
@@ -811,7 +899,7 @@ func TestUnsayOfAJoinedOrMovedItemKeepsItsWaitsAndSchedule(t *testing.T) {
 // it takes over nothing, since the factory's list was read before.
 func TestANewFactoryWaitRightAfterARestartIsSaidAsNew(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	review := prItem(false, "example/talkable#12363", "your move")
 	qa := prItem(true, "example/talkable#12363 QA on void", "QA on void")
 	passes(s, st, 0, 20*time.Minute, listed(nil, review))
@@ -829,7 +917,7 @@ func TestANewFactoryWaitRightAfterARestartIsSaidAsNew(t *testing.T) {
 // new, not as the task's reminder.
 func TestAReviewWaitThatBeginsWhileTheFactorysListIsUnreadIsNew(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := prItem(true, "PR-12340", "questions")
 	passes(s, st, 0, 20*time.Minute, listed([]needyou.Item{task}))
 	passes(s, st, 20*time.Minute, 20*time.Minute+30*time.Second, factoryUnread())
@@ -849,7 +937,7 @@ func TestAReviewWaitThatBeginsWhileTheFactorysListIsUnreadIsNew(t *testing.T) {
 // first start.
 func TestAnUnreadDaemonsItemsAreKeptForKeepUnreadOnly(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := prItem(true, "PR-12340", "questions")
 	passes(s, st, 0, 5*time.Minute, listed([]needyou.Item{task}))
 	passes(s, st, 5*time.Minute, 5*time.Minute+KeepUnread, factoryUnread())
@@ -876,7 +964,7 @@ func TestAnUnreadDaemonsItemsAreKeptForKeepUnreadOnly(t *testing.T) {
 // factory's list goes on from that line, not from its own last one.
 func TestAReminderDueDuringAFactoryRestartIsSaidOnce(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := prItem(true, "PR-12340", "questions")
 	review := prItem(false, "example/talkable#12363", "your move")
 	passes(s, st, 0, 14*time.Minute+30*time.Second, listed([]needyou.Item{task}, review))
@@ -892,7 +980,7 @@ func TestAReminderDueDuringAFactoryRestartIsSaidOnce(t *testing.T) {
 // that wait is said at once, with its sound.
 func TestAReviewWaitATaskHidIsSaidWhenTheTaskIsAnsweredInARestart(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	task := prItem(true, "PR-12340", "questions")
 	review := prItem(false, "example/talkable#12363", "your move")
 	passes(s, st, 0, 20*time.Minute, listed([]needyou.Item{task}, review))
@@ -910,7 +998,7 @@ func TestAReviewWaitATaskHidIsSaidWhenTheTaskIsAnsweredInARestart(t *testing.T) 
 // list then goes on with its own schedule and is not said as new again.
 func TestANewReviewWaitInARestartLeavesTheFixLaneCallItsSchedule(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	call := prItem(true, "example/talkable#12363", "your call")
 	review := prItem(false, "example/talkable#12363", "your approval")
 	review.Since = base.Add(20*time.Minute + 10*time.Second)
@@ -928,7 +1016,7 @@ func TestANewReviewWaitInARestartLeavesTheFixLaneCallItsSchedule(t *testing.T) {
 // back under its key: the next run hears the review wait anew.
 func TestUnsayPutsBackAnEntryANewItemSetAside(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	call := prItem(true, "example/talkable#12363", "your call")
 	review := prItem(false, "example/talkable#12363", "your approval")
 	review.Since = base.Add(20*time.Minute + 10*time.Second)
@@ -951,7 +1039,7 @@ func TestUnsayPutsBackAnEntryANewItemSetAside(t *testing.T) {
 // one that shows plays the sound; the line still counts as said.
 func TestUnnoteForgetsTheNotificationsThatDidNotGoOut(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	say(s, st, Pass{Now: base.Add(-time.Minute), First: true})
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	a := pr(12363, "Upgrade Alpine", base)
 	before := st.Clone()
 	l, ok := Plan(s, st, Pass{Now: base, Items: []needyou.Item{a}})

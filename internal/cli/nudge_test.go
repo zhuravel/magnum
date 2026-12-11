@@ -8,11 +8,14 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/needyou"
@@ -96,14 +99,15 @@ func talkable(n int, topic string, since time.Time) needyou.Item {
 // A pass posts one notification per item its line names, grouped by the
 // item's key, whose click runs this binary's `goto <key>` (shell-quoted),
 // with a sound on the item's first; then it says the line on the voice's
-// stdin. The first pass sums up what already waits; a new item after is
-// said at once.
+// stdin. The first pass says what is new since the last run as any pass
+// does; a new item after is said at once, and so is one that came while
+// the run was down.
 func TestANudgePassPostsANotificationPerItemThenSaysTheLine(t *testing.T) {
 	h := newNudgeHarness(t)
 	h.items = []needyou.Item{talkable(12363, "Upgrade Alpine", h.now.Add(-2*time.Hour))}
 	n := h.loop(t)
 	n.pass(t.Context())
-	if got, want := h.said(), []string{"One thing waits on you: talkable twelve three sixty-three Upgrade Alpine, for 2 hours."}; !slices.Equal(got, want) {
+	if got, want := h.said(), []string{"Heads up. talkable twelve three sixty-three Upgrade Alpine: your call."}; !slices.Equal(got, want) {
 		t.Fatalf("said %q, want %q", got, want)
 	}
 	notes := h.fake.CallsWithPrefix(testNotifier)
@@ -128,6 +132,12 @@ func TestANudgePassPostsANotificationPerItemThenSaysTheLine(t *testing.T) {
 	h.loop(t).pass(t.Context())
 	if got := h.said(); len(got) != 2 {
 		t.Errorf("a restart said it again: %q", got)
+	}
+	h.now = h.now.Add(time.Minute)
+	h.items = append(h.items, talkable(11, "Rename a column", h.now.Add(-30*time.Second)))
+	h.loop(t).pass(t.Context())
+	if got := h.said(); len(got) != 3 || !strings.HasSuffix(got[2], " talkable eleven Rename a column: your call.") {
+		t.Errorf("a restart after a wait came: %q, want it said alone", got)
 	}
 }
 
@@ -499,6 +509,105 @@ func TestTurningTheNudgesOffEndsTheRunningAgent(t *testing.T) {
 	}
 	if !strings.Contains(h.stderr.String(), "nudge: [nudge] enabled is false") {
 		t.Errorf("the log does not say why the run ended:\n%s", h.stderr)
+	}
+}
+
+// While another `magnum nudge run` holds the lock (one run by hand when the
+// LaunchAgent's starts), a run says so once and waits, trying again at each
+// tick, and takes over when the other ends: an exit would leave no run at
+// all, since launchd does not start again a run that exits 0.
+func TestASecondRunWaitsForTheFirstAndTakesOverWhenItEnds(t *testing.T) {
+	h := newNudgeHarness(t)
+	if err := h.ctx.Layout.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	unlock, held, err := engine.AcquireLock(h.ctx.Layout.NudgeState() + ".lock")
+	if err != nil || held {
+		t.Fatalf("the first run's lock: held %v, %v", held, err)
+	}
+	var released atomic.Bool
+	t.Cleanup(func() {
+		if !released.Load() {
+			unlock()
+		}
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	daemonSys.Signals = func() (context.Context, context.CancelFunc) { return ctx, cancel }
+	ticks := make(chan time.Time)
+	nudgeSys.Ticker = func(time.Duration) (<-chan time.Time, func()) { return ticks, func() {} }
+	var passes atomic.Int32
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		if !released.Load() {
+			t.Error("a pass ran while the other run held the lock")
+		}
+		passes.Add(1)
+		cancel()
+		return needyou.List{At: h.now, Factory: true, Review: true}, nil
+	}
+	done := make(chan int, 1)
+	go func() { done <- h.run("nudge", "run") }()
+	code, sent := -1, 0
+	for code < 0 {
+		select {
+		case ticks <- time.Time{}:
+			if sent++; sent == 2 { // two tries while the other run still runs
+				released.Store(true)
+				unlock()
+			}
+		case code = <-done:
+		}
+	}
+	if code != 0 || passes.Load() == 0 || sent < 2 {
+		t.Errorf("nudge run: exit %d after %d passes and %d ticks, want 0 after it took over; stderr %s", code, passes.Load(), sent, h.stderr)
+	}
+	if errs := h.stderr.String(); strings.Count(errs, "waits for it to end") != 1 || !strings.Contains(errs, "takes over") {
+		t.Errorf("the log says the wait once and the takeover:\n%s", errs)
+	}
+}
+
+// The running agent follows [nudge] in the config file: a change applies
+// from the next pass, without `magnum nudge install` (here the voice's
+// command, then the quiet hours), and a config that does not load keeps
+// the settings the run has, which the log says once.
+func TestTheNudgesFollowTheirSettingsInTheConfigFile(t *testing.T) {
+	h := newNudgeHarness(t, daemonRuleOK([]string{"/opt/voice/speak"}, ""))
+	t.Setenv("MAGNUM_CONFIG", "")
+	user := filepath.Join(t.TempDir(), "config.toml")
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(user, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	nudgeOn := "[nudge]\nenabled = true\nnotifier = \"" + testNotifier + "\"\n"
+	write(nudgeOn)
+	h.ctx.preset, h.ctx.Layout.UserConfig = nil, user
+	n := h.loop(t)
+	step := func(n *nudgeLoop, num int) {
+		t.Helper()
+		h.now = h.now.Add(30 * time.Second)
+		h.items = append(h.items, talkable(num, "", h.now))
+		if err := n.pass(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step(n, 12363)
+	write(nudgeOn + "voice_command = [\"/opt/voice/speak\"]\n")
+	step(n, 346)
+	if says, speaks := len(h.said()), len(h.fake.CallsWithPrefix("/opt/voice/speak")); says != 1 || speaks != 1 {
+		t.Errorf("said %d through say and %d through the new voice_command, want one each", says, speaks)
+	}
+	write(nudgeOn + "voice_command = [\"/opt/voice/speak\"]\nquiet_hours = \"11:00-13:00\"\n")
+	step(n, 11)
+	write("this is [not toml\n")
+	step(n, 12)
+	step(n, 13)
+	if speaks, notes := len(h.fake.CallsWithPrefix("/opt/voice/speak")), len(h.fake.CallsWithPrefix(testNotifier)); speaks != 1 || notes != 2 {
+		t.Errorf("in the quiet hours set in the file, and while it does not load: said %d and posted %d, want none since", speaks-1, notes-2)
+	}
+	if log := h.log.String(); strings.Count(log, "the [nudge] settings changed") != 2 || strings.Count(log, "does not load") != 1 {
+		t.Errorf("the log says each change, and once that the config does not load:\n%s", log)
 	}
 }
 

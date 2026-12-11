@@ -233,7 +233,10 @@ own_prs = "board"                 # where your own open PRs are listed: "board" 
 # several due at once are one line ("Three things wait on you. The oldest, talkable twelve three sixty-three
 # Upgrade Alpine, for 2 hours.") and one notification per due item, at most 5. Nothing is said or posted in the
 # quiet hours, on a quiet day, while snoozed (`magnum nudge snooze 1h`, Z on either screen) or while the screen is
-# locked; their end says one summary line of what still waits.
+# locked. The end of such a hold says one summary line of what still waits when it lasted remind_after's first step
+# or longer, or held back a new item or a reminder. The running agent reads this section again at each pass: an
+# edit applies within 30 seconds, with no `magnum nudge install` (enabled = false ends it), and a file that does not
+# load keeps the settings it has.
 
 [nudge]
 enabled = false                   # true lets `magnum nudge run` and `magnum nudge install` run

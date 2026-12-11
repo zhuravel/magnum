@@ -9740,9 +9740,13 @@ notifier = "/opt/homebrew/bin/terminal-notifier"   # brew install terminal-notif
 
 Then run `magnum nudge test` to hear a line and to see a notification, and `magnum nudge install` to load its own
 LaunchAgent (`zhuravel.magnum.nudge`, which runs `magnum nudge run` in your GUI session; its log is
-`logs/nudge.log`). The install is refused while `enabled` is false. Each pass reads `enabled` again: set it to false
-and the running agent ends at its next pass (within 30 seconds), and launchd leaves it down. After you set it to true
-again, run `magnum nudge install` to start it. Like the daemons, `magnum nudge run` takes the
+`logs/nudge.log`). The install is refused while `enabled` is false. Each pass reads `[nudge]` again, so an edit of
+your config applies within 30 seconds, with no new install: the voice, the notifier, the quiet hours and days, the
+reminders, the openers, the names and the sounds. Set `enabled` to false and the running agent ends at its next
+pass, and launchd leaves it down. After you set it to true again, run `magnum nudge install` to start it. A config
+that does not load keeps the settings the agent has, and the log says so once. Only one `magnum nudge run` runs at a
+time: one that starts while another runs (the LaunchAgent's while you run one by hand) says so once, waits, and takes
+over when the other ends. Like the daemons, `magnum nudge run` takes the
 login shell's PATH (`[daemon] shell_path`), so a voice script installed with mise is found. If that read times out
 at the start, it reads the PATH again in the background, and the log says when a read gives it.
 
@@ -9764,8 +9768,14 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   `kCGSSessionOnConsoleKey` and `CGSSessionScreenIsLocked`). With fast user switching, another user's session on
   the console holds them too, so your PR titles are not read to it. If no session in `ioreg`'s output can be read
   (a later macOS can rename a key), the screen counts as unlocked, and the log says so once an hour. Nothing piles
-  up: when such a hold ends, one summary line says what still waits.
-- If any item is new since the last run, the first pass after a start says one summary of all that waits. What it
+  up: when such a hold ends, one summary line says what still waits, if the hold lasted the first step of
+  `remind_after` (15 minutes) or longer, or held back a new item or a reminder. A shorter hold that held back
+  nothing (a screen you lock for a minute) ends with no line, and the reminders come as they would have. The
+  summary counts as the reminder of each item it names: a reminder that falls due in the next minutes (within half
+  its step) is not said again, and the next one comes at its own time.
+- The first pass after a start says what is new since the last run, as any pass does: one new item at once, several
+  in one line (with no saved state, all that waits is new). A wait that came while the run was down is said at
+  once, and the waits it already knew keep their reminders. What it
   said is kept in `nudge.json` in the state directory, so a restart does not say everything again, and a line that
   a shutdown cut short is said by the next run (its notifications that went out still count). While a daemon's
   list is not read (the factory daemon restarts), its items are kept for 15 minutes, so they are not new again when

@@ -19,6 +19,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -142,18 +143,18 @@ var errNudgeNewBuild = errors.New("magnum's registry is newer than this build, a
 // restart: the config turned the nudges off while it ran.
 var errNudgeOff = errors.New("[nudge] enabled is false: exiting")
 
-// nudgeEnabledNow reads [nudge] enabled from the config as it is now (as
-// Context.LoadConfig loads it, without keeping it), for a run that started
-// with it on.
-func nudgeEnabledNow(c *Context) (bool, error) {
+// nudgeConfigNow reads [nudge] from the config as it is now (as
+// Context.LoadConfig loads it, without keeping it), for a run that
+// follows it.
+func nudgeConfigNow(c *Context) (config.Nudge, error) {
 	if c.preset != nil {
-		return c.preset.Nudge.Enabled, nil
+		return c.preset.Nudge, nil
 	}
 	cfg, err := config.Load(c.Layout, c.cfgPath)
 	if err != nil {
-		return false, err
+		return config.Nudge{}, err
 	}
-	return cfg.Nudge.Enabled, nil
+	return cfg.Nudge, nil
 }
 
 // nudgeUnread are the daemons whose lists l does not hold in full: each
@@ -303,11 +304,11 @@ func nudgeScreenLocked(ioreg []byte, uid int) (locked, known bool) {
 	return known, known
 }
 
-// nudgeLoop is one `magnum nudge run`: its config, the planner's settings,
-// the runner, the log, the magnum binary a notification's click runs (and
-// launchd runs: what it was at the start), the environment the click
-// carries, the record it keeps, whether its next pass is its first, and
-// when it last logged each cause of failure.
+// nudgeLoop is one `magnum nudge run`: its [nudge] settings as the config
+// last loaded them (reload), the planner's settings of them, the runner,
+// the log, the magnum binary a notification's click runs (and launchd
+// runs: what it was at the start), the environment the click carries, the
+// record it keeps, and when it last logged each cause of failure.
 type nudgeLoop struct {
 	c       *Context
 	cfg     config.Nudge
@@ -318,17 +319,18 @@ type nudgeLoop struct {
 	binInfo os.FileInfo
 	env     string
 	rec     nudgeRecord
-	first   bool
 	warned  map[string]time.Time
 	// factoryOff: this run said that the factory daemon does not run.
 	factoryOff bool
+	// cfgBroken: this run said that the config does not load.
+	cfgBroken bool
 }
 
 // newNudgeLoop is the loop of c's config, its record read from nudge.json
 // (a record that does not read starts afresh).
 func newNudgeLoop(c *Context, log *slog.Logger) *nudgeLoop {
 	n := &nudgeLoop{c: c, cfg: c.Config.Nudge, set: c.Config.Nudge.Settings(), run: nudgeSys.runner(), log: log,
-		bin: c.Layout.Binary(), env: nudgeClickEnv(), first: true, warned: map[string]time.Time{}}
+		bin: c.Layout.Binary(), env: nudgeClickEnv(), warned: map[string]time.Time{}}
 	n.binInfo, _ = os.Stat(n.bin)
 	rec, _, err := readNudgeRecord(c.Layout)
 	if err != nil {
@@ -394,17 +396,12 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 // short is not saved as said, so the next run says it. A registry a newer
 // build migrated ends the loop with errNudgeNewBuild once that build is
 // installed in place of this one; until then the pass goes on without the
-// review daemon's list, and says so once an hour. A config that turned the
-// nudges off ends the loop with errNudgeOff, before the pass says anything;
-// one that does not load leaves them on, and is logged once an hour.
+// review daemon's list, and says so once an hour. The pass first reads
+// [nudge] again (reload).
 func (n *nudgeLoop) pass(ctx context.Context) error {
 	now := nudgeSys.now()
-	switch on, err := nudgeEnabledNow(n.c); {
-	case err != nil:
-		n.warn(now, "config", "nudge: the config does not load; the nudges go on as they started", "err", err)
-	case !on:
-		n.log.Info("nudge: " + errNudgeOff.Error())
-		return errNudgeOff
+	if err := n.reload(); err != nil {
+		return err
 	}
 	list, why := nudgeSys.needs(ctx, n.c)
 	if errors.Is(why, store.ErrSchemaNewer) {
@@ -415,9 +412,8 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 		n.warn(now, "schema", "nudge: magnum's registry is newer than this build: the review daemon's waits are not read until "+
 			"the new build is installed", "binary", n.bin)
 	}
-	p := nudge.Pass{Now: now, Items: list.Items, First: n.first, Snoozed: readNudgeSnooze(n.c.Layout),
-		Locked: n.locked(ctx, now), Unread: nudgeUnread(list)}
-	n.first = false
+	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: readNudgeSnooze(n.c.Layout), Locked: n.locked(ctx, now),
+		Unread: nudgeUnread(list)}
 	before := n.rec.State.Clone()
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
 	n.trackUnread(list, why, now)
@@ -435,6 +431,37 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 		nudge.Unnote(&n.rec.State, before, line, posted)
 	}
 	n.save(now)
+	return nil
+}
+
+// reload reads [nudge] from the config as it is now, so the running agent
+// follows an edit without `magnum nudge install`: enabled false ends the
+// run (errNudgeOff), before the pass says anything; any other key that
+// changed (the voice, the notifier, the quiet hours, the reminders, the
+// openers, the names, the sounds) applies from this pass on, and the log
+// says so (never the values). A config that does not load keeps the
+// settings the run has, which the log says once, until it loads again.
+func (n *nudgeLoop) reload() error {
+	cfg, err := nudgeConfigNow(n.c)
+	switch {
+	case err != nil:
+		if !n.cfgBroken {
+			n.cfgBroken = true
+			n.log.Warn("nudge: the config does not load; the nudges go on with the settings they have until it does", "err", err)
+		}
+		return nil
+	case !cfg.Enabled:
+		n.log.Info("nudge: " + errNudgeOff.Error())
+		return errNudgeOff
+	}
+	if n.cfgBroken {
+		n.cfgBroken = false
+		n.log.Info("nudge: the config loads again")
+	}
+	if !reflect.DeepEqual(cfg, n.cfg) {
+		n.cfg, n.set = cfg, cfg.Settings()
+		n.log.Info("nudge: the [nudge] settings changed; this pass uses them", "voice", cfg.Voice, "notifier", cfg.Notifier != "")
+	}
 	return nil
 }
 

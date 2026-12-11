@@ -4,6 +4,7 @@ package cli
 // status, install and uninstall (its own LaunchAgent, nudgeLabel).
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -55,22 +56,29 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"item), is said at once (\"Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.\"), then again at each of "+
 			"remind_after (15m, 30m, 1h after it was first heard) and every remind_every (1h); several due at once are one line "+
 			"(\"Three things wait on you. The oldest, …, for 2 hours.\") and one notification per due item, at most 5. Nothing is "+
-			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked; their end says one "+
-			"summary line. Off by default ([nudge] enabled). With no subcommand it prints the status.",
+			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked. The end of such a "+
+			"hold says one summary line when the hold lasted remind_after's first step (15m) or longer, or held back a new item "+
+			"or a reminder; the summary counts as the reminder of each item, so none is said again minutes later. Off by "+
+			"default ([nudge] enabled). With no subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	run := newCommand("", "run", "the nudges' loop, in the foreground (the LaunchAgent runs it)",
-		"Every 30 seconds: read what waits on you, ask the planner what to say, post its notifications and say it. A voice, "+
+		"Every 30 seconds: read [nudge] in the config and what waits on you, ask the planner what to say, post its "+
+			"notifications and say it. An edit of [nudge] applies from the next pass, with no `magnum nudge install`; enabled = "+
+			"false ends the run, and a config that does not load keeps the settings it has (logged once). A voice, "+
 			"a player or a notifier that fails or hangs (60s for the voice) is logged once an hour and never stops the loop; "+
 			"while macOS refuses terminal-notifier (it exits 3) the voice goes on. What it said is kept in nudge.json in the "+
-			"state directory, so a restart does not say it all again; the first pass after a start names what is new since in "+
-			"one summary line. While the screen is locked (ioreg's IOConsoleLocked or CGSSessionScreenIsLocked) nothing is said, "+
-			"and the first pass after the unlock says one summary. It exits at once while [nudge] enabled is false, and while "+
-			"another `magnum nudge run` runs.",
+			"state directory, so a restart does not say it all again; the first pass after a start says what is new since "+
+			"the last run, as any pass does. While the screen is locked (ioreg's IOConsoleLocked or CGSSessionScreenIsLocked) "+
+			"nothing is said, and the first pass after the unlock says one summary when the lock lasted remind_after's first "+
+			"step (15m) or longer, or held something back. It exits at once while [nudge] enabled is false. While another "+
+			"`magnum nudge run` runs (one by hand, or the LaunchAgent's), it says so once and waits, then takes over when that "+
+			"one ends.",
 		func(pos []string) int { return runNudgeRun(c, pos) })
 	snooze := newCommand("", strings.TrimPrefix(nudgeSnoozeUsage, "nudge "), "say and post nothing for a while",
 		"Snooze the nudges, the voice and the notifications, for a duration (\"1h\", \"30m\", at most 7d) from now; `off` "+
-			"ends the snooze. The end of a snooze says one summary line of what still waits. Z on the PR board and on the "+
-			"factory screen snoozes for 1h; the waits line at the top of both says \"nudges snoozed till 14:30\".",
+			"ends the snooze. The end of a snooze says one summary line of what still waits when it lasted remind_after's "+
+			"first step (15m) or longer, or held back a new item or a reminder. Z on the PR board and on the factory screen "+
+			"snoozes for 1h; the waits line at the top of both says \"nudges snoozed till 14:30\".",
 		func(pos []string) int { return runNudgeSnooze(c, pos) })
 	test := newCommand("", strings.TrimPrefix(nudgeTestUsage, "nudge "), "say one line now and post one notification, to try them",
 		"Say text (or a line of its own) now through [nudge] voice_command, and post it as a notification through [nudge] "+
@@ -116,17 +124,16 @@ func runNudgeRun(c *Context, pos []string) int {
 	if err := c.Layout.EnsureDirs(); err != nil {
 		return cmdFail(c, "nudge run", err)
 	}
-	unlock, held, err := engine.AcquireLock(c.Layout.NudgeState() + ".lock")
+	ctx, stop := daemonSys.signals()
+	defer stop()
+	unlock, err := nudgeWaitLock(ctx, c.Layout.NudgeState()+".lock", c.Stderr)
 	switch {
 	case err != nil:
 		return cmdFail(c, "nudge run", err)
-	case held:
-		fmt.Fprintln(c.Stderr, "magnum nudge run: another `magnum nudge run` runs; this one exits")
-		return 0
+	case unlock == nil:
+		return 0 // the shutdown ended the wait
 	}
 	defer unlock()
-	ctx, stop := daemonSys.signals()
-	defer stop()
 	// The daemons' environment: a locale, and with [daemon] shell_path the
 	// login shell's PATH, which a voice script installed with mise needs,
 	// read again in the background while the start's read timed out.
@@ -146,6 +153,35 @@ func runNudgeRun(c *Context, pos []string) int {
 		return 1
 	}
 	return 0
+}
+
+// nudgeWaitLock takes the lock of `magnum nudge run` at path. While another
+// run holds it (one by hand when the LaunchAgent's starts, or the agent's
+// when one starts by hand), it says so once on w and tries again at each
+// tick, until it takes the lock or ctx ends (unlock nil, no error): the run
+// that waits takes over when the other ends. An exit would leave the agent
+// down, since launchd does not start again a run that exits 0.
+func nudgeWaitLock(ctx context.Context, path string, w io.Writer) (unlock func(), err error) {
+	unlock, held, err := engine.AcquireLock(path)
+	if err != nil || !held {
+		return unlock, err
+	}
+	fmt.Fprintln(w, "magnum nudge run: another `magnum nudge run` runs; this one waits for it to end, then takes over (ctrl-c ends it)")
+	tick, stop := nudgeSys.ticker(nudgeEvery)
+	defer stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, nil
+		case <-tick:
+		}
+		if unlock, held, err = engine.AcquireLock(path); err != nil || !held {
+			if err == nil {
+				fmt.Fprintln(w, "magnum nudge run: the other run ended; this one takes over")
+			}
+			return unlock, err
+		}
+	}
 }
 
 // nudgeShellPATH logs what the start's read of the login shell's PATH
@@ -188,7 +224,8 @@ func runNudgeSnooze(c *Context, pos []string) int {
 		if err := writeNudgeSnooze(c.Layout, time.Time{}); err != nil {
 			return cmdFail(c, "nudge snooze", err)
 		}
-		fmt.Fprintln(c.Stdout, "nudges: the snooze is off; the next pass says one summary of what waits")
+		fmt.Fprintln(c.Stdout, "nudges: the snooze is off; the next pass says one summary of what waits if the snooze held back "+
+			"a new item or a reminder, or lasted remind_after's first step (15m) or longer")
 		return 0
 	}
 	d, err := config.ParseDuration(pos[0])
@@ -314,7 +351,7 @@ func runNudgeStatus(c *Context, pos []string) int {
 		quiet = "yes (quiet hours " + n.QuietHours + ")"
 	}
 	fmt.Fprintf(w, "quiet now: %s\n", quiet)
-	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, ok, snoozed, now))
+	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, snoozed, now))
 	return 0
 }
 
@@ -369,15 +406,17 @@ func nudgeLaunchdState(ctx context.Context) string {
 	return nudgeLabel + " " + describeLaunchdState(st)
 }
 
-// nudgeNext is what a pass now would say, from the saved state (ok: there
-// is one; none is a first pass), the snooze and the quiet hours; when it
-// says nothing, why, or when the next reminder falls.
-func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, ok bool, snoozed, now time.Time) string {
+// nudgeNext is what a pass now would say, from the saved state, the snooze
+// and the quiet hours; when it says nothing, why, or when the next reminder
+// falls.
+func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, snoozed, now time.Time) string {
 	list, _ := nudgeSys.needs(ctx, c)
 	st := rec.State.Clone()
-	p := nudge.Pass{Now: now, Items: list.Items, First: !ok, Snoozed: snoozed, Unread: nudgeUnread(list)}
+	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: snoozed, Unread: nudgeUnread(list)}
 	if hold := set.Hold(p); hold != "" {
-		return fmt.Sprintf("nothing while %s; then one summary of the %d that wait", hold, list.Len())
+		step := cmp.Or(strings.TrimPrefix(nudge.Age(set.FirstStep()), "for "), set.FirstStep().String())
+		return fmt.Sprintf("nothing while %s; its end says one summary of the %d that wait if it lasted %s or more, "+
+			"or held back a new item or a reminder", hold, list.Len(), step)
 	}
 	if line, said := nudge.Plan(set, st, p); said {
 		return fmt.Sprintf("%q (%d notification(s))", line.Text, len(line.Notes))
