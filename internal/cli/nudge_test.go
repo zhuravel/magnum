@@ -180,7 +180,8 @@ func TestAFailingVoiceDoesNotStopTheLoop(t *testing.T) {
 }
 
 // While the screen is locked nothing is said nor posted; the first pass
-// after the unlock says one summary and posts a note per item.
+// after the unlock says one line and posts a note per item: here both
+// waits came in the lock and were never said, so it says them as new.
 func TestALockedScreenHoldsTheLinesAndTheUnlockGivesOneSummary(t *testing.T) {
 	h := newNudgeHarness(t)
 	h.locked = true
@@ -200,7 +201,7 @@ func TestALockedScreenHoldsTheLinesAndTheUnlockGivesOneSummary(t *testing.T) {
 	h.locked = false
 	h.now = h.now.Add(30 * time.Second)
 	n.pass(t.Context())
-	want := []string{"Two things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 10 minutes."}
+	want := []string{"Heads up. Two new things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine: your call."}
 	if got := h.said(); !slices.Equal(got, want) || len(h.fake.CallsWithPrefix(testNotifier)) != 2 {
 		t.Errorf("the unlock said %q and posted %d, want %q and two notes", got, len(h.fake.CallsWithPrefix(testNotifier)), want)
 	}

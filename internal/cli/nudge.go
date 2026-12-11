@@ -57,9 +57,10 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"remind_after (15m, 30m, 1h after it was first heard) and every remind_every (1h); several due at once are one line "+
 			"(\"Three things wait on you. The oldest, …, for 2 hours.\") and one notification per due item, at most 5. Nothing is "+
 			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked. The end of such a "+
-			"hold says one summary line when the hold lasted remind_after's first step (15m) or longer, or held back a new item "+
-			"or a reminder; the summary counts as the reminder of each item, so none is said again minutes later. Off by "+
-			"default ([nudge] enabled). With no subcommand it prints the status.",
+			"hold of remind_after's first step (15m) or longer says one summary line: how many wait and the oldest; it stands "+
+			"for the reminder of each wait said before, and a wait that came in the hold is said next, as new. A shorter "+
+			"hold ends with an ordinary pass, which says what it held back. Off by default ([nudge] enabled). With no "+
+			"subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	run := newCommand("", "run", "the nudges' loop, in the foreground (the LaunchAgent runs it)",
 		"Every 30 seconds: read [nudge] in the config and what waits on you, ask the planner what to say, post its "+
@@ -70,15 +71,16 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"state directory, so a restart does not say it all again; the first pass after a start says what is new since "+
 			"the last run, as any pass does. While the screen is locked (ioreg's IOConsoleLocked or CGSSessionScreenIsLocked) "+
 			"nothing is said, and the first pass after the unlock says one summary when the lock lasted remind_after's first "+
-			"step (15m) or longer, or held something back. It exits at once while [nudge] enabled is false. While another "+
+			"step (15m) or longer, else what it held back. It exits at once while [nudge] enabled is false. While another "+
 			"`magnum nudge run` runs (one by hand, or the LaunchAgent's), it says so once and waits, then takes over when that "+
 			"one ends.",
 		func(pos []string) int { return runNudgeRun(c, pos) })
 	snooze := newCommand("", strings.TrimPrefix(nudgeSnoozeUsage, "nudge "), "say and post nothing for a while",
 		"Snooze the nudges, the voice and the notifications, for a duration (\"1h\", \"30m\", at most 7d) from now; `off` "+
-			"ends the snooze. The end of a snooze says one summary line of what still waits when it lasted remind_after's "+
-			"first step (15m) or longer, or held back a new item or a reminder. Z on the PR board and on the factory screen "+
-			"snoozes for 1h; the waits line at the top of both says \"nudges snoozed till 14:30\".",
+			"ends the snooze. The end of a snooze of remind_after's first step (15m) or longer says one summary line of what "+
+			"still waits, and a wait that came in it is said next, as new; a shorter one's end says what it held back. Z on "+
+			"the PR board and on the factory screen snoozes for 1h; the waits line at the top of both says \"nudges snoozed "+
+			"till 14:30\".",
 		func(pos []string) int { return runNudgeSnooze(c, pos) })
 	test := newCommand("", strings.TrimPrefix(nudgeTestUsage, "nudge "), "say one line now and post one notification, to try them",
 		"Say text (or a line of its own) now through [nudge] voice_command, and post it as a notification through [nudge] "+
@@ -224,8 +226,8 @@ func runNudgeSnooze(c *Context, pos []string) int {
 		if err := writeNudgeSnooze(c.Layout, time.Time{}); err != nil {
 			return cmdFail(c, "nudge snooze", err)
 		}
-		fmt.Fprintln(c.Stdout, "nudges: the snooze is off; the next pass says one summary of what waits if the snooze held back "+
-			"a new item or a reminder, or lasted remind_after's first step (15m) or longer")
+		fmt.Fprintln(c.Stdout, "nudges: the snooze is off; the next pass says one summary of what waits if the snooze lasted "+
+			"remind_after's first step (15m) or longer, else what it held back")
 		return 0
 	}
 	d, err := config.ParseDuration(pos[0])
@@ -416,7 +418,7 @@ func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRec
 	if hold := set.Hold(p); hold != "" {
 		step := cmp.Or(strings.TrimPrefix(nudge.Age(set.FirstStep()), "for "), set.FirstStep().String())
 		return fmt.Sprintf("nothing while %s; its end says one summary of the %d that wait if it lasted %s or more, "+
-			"or held back a new item or a reminder", hold, list.Len(), step)
+			"else what it held back", hold, list.Len(), step)
 	}
 	if line, said := nudge.Plan(set, st, p); said {
 		return fmt.Sprintf("%q (%d notification(s))", line.Text, len(line.Notes))

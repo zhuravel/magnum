@@ -3,10 +3,9 @@
 // item at once, then reminders on a schedule until it leaves the list,
 // several at once as one line, nothing in quiet hours, on quiet days, while
 // snoozed or while the screen is locked, and one summary line when such a
-// hold ends that lasted a reminder's step or held something back.
-// `magnum nudge run` runs the planner every pass and speaks and
-// posts what it returns; the voice and the notifier are the operator's
-// commands, never this package's.
+// hold ends that lasted a reminder's step. `magnum nudge run` runs the
+// planner every pass and speaks and posts what it returns; the voice and
+// the notifier are the operator's commands, never this package's.
 //
 // It imports the standard library and needyou only: the planner is pure.
 package nudge
@@ -227,18 +226,19 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 // one a wait of its PR joined (record); every item st knows that left the
 // list is forgotten (those of an unread list after KeepUnread). A hold (Hold)
 // says nothing and marks st held, since its first pass. The first free pass
-// after a hold says one summary of everything listed when the hold lasted
-// the first reminder's step (FirstStep) or longer, or held back an item that
-// is new or due now; after a shorter hold that held back nothing it goes on
-// as any pass. Otherwise one new item is said at once with its opener,
-// several new ones in one line, and the items whose reminder is due (next)
-// as a reminder of one or a summary of several; the first pass after a
-// start is no other, so it says what is new since the last run. Each line
-// notes every item it names and that is due, at most MaxNotes, those that
-// went longest without one first.
+// after a hold that lasted the first reminder's step (FirstStep) or longer
+// says one summary of everything listed, while it lists an item said before
+// (the summary stands for those: summary); after a shorter hold it is any
+// pass, which says what the hold held back as it would have been said
+// without it. Any pass says the items never said (Entry.Last zero: new now,
+// or in a hold) as new, one at once with its opener and several in one line,
+// else the items whose reminder is due (next) as a reminder of one or a
+// summary of several; the first pass after a start is no other, so it says
+// what is new since the last run. Each line notes every item it names and
+// that is due, at most MaxNotes, those that went longest without one first.
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
-	fresh := st.record(items, p.Now, p.Unread)
+	st.record(items, p.Now, p.Unread)
 	if s.Hold(p) != "" {
 		if !st.Held {
 			st.Held, st.HeldSince = true, p.Now
@@ -250,21 +250,24 @@ func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	if len(items) == 0 {
 		return Line{}, false
 	}
-	var due []needyou.Item // new ones too: an item never said is due
+	var unsaid, due []needyou.Item
 	for _, it := range items {
-		if !s.next(st.Items[it.Key]).After(p.Now) {
+		switch e := st.Items[it.Key]; {
+		case e.Last.IsZero():
+			unsaid = append(unsaid, it)
+		case !s.next(e).After(p.Now):
 			due = append(due, it)
 		}
 	}
-	if held && (len(due) > 0 || heldFor >= s.FirstStep()) {
+	if held && heldFor >= s.FirstStep() && len(unsaid) < len(items) {
 		return s.summary(st, items, p.Now, false), true
 	}
-	switch len(fresh) {
+	switch len(unsaid) {
 	case 0:
 	case 1:
-		return s.one(st, fresh[0], p.Now, WhyNew), true
+		return s.one(st, unsaid[0], p.Now, WhyNew), true
 	default:
-		return s.summary(st, fresh, p.Now, true), true
+		return s.summary(st, unsaid, p.Now, true), true
 	}
 	switch len(due) {
 	case 0:
@@ -290,14 +293,14 @@ func unique(items []needyou.Item) []needyou.Item {
 
 // record forgets the items of st that are not listed, but those of a
 // daemon whose list is unread for less than KeepUnread, and hears the
-// listed ones it does not know at now; fresh are those, in the list's
-// order. A listed item that goes on with an entry (carry) is not fresh,
-// unless a wait joined it (needyou.Merge lists a PR's waits as one item: a
-// key of its waits its entry did not hear, waitKeys): it is heard anew,
+// listed ones it does not know at now (an entry never said, which Plan says
+// as new). A listed item that goes on with an entry (carry) is not heard
+// anew, unless a wait joined it (needyou.Merge lists a PR's waits as one
+// item: a key of its waits its entry did not hear, waitKeys): then it is,
 // its reminders from now. A time of st after now (the clock jumped back)
 // counts as now. It keeps since when each list of unread is not read, and
 // the lists it knows, for the next pass.
-func (st *State) record(items []needyou.Item, now time.Time, unread []string) (fresh []needyou.Item) {
+func (st *State) record(items []needyou.Item, now time.Time, unread []string) {
 	prev := st.track(unread, now)
 	if st.Items == nil {
 		st.Items = map[string]Entry{}
@@ -327,11 +330,9 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 		case !ok:
 			st.setAside(it.Key, now)
 			e = Entry{First: now, Daemon: it.Daemon, Keys: st.keptKeys(gone[it.PRKey()], it.Daemon, now)}
-			fresh = append(fresh, it)
 		case e.Daemon == it.Daemon && grew(e.Keys, heard): // a wait joined the PR's item: a new wait
 			st.joined[it.Key] = true
 			e = Entry{First: now, Daemon: it.Daemon, Keys: e.Keys}
-			fresh = append(fresh, it)
 		}
 		if e.Daemon == it.Daemon {
 			e.Keys = st.keysHeard(e.Keys, heard, it.Daemon)
@@ -341,7 +342,6 @@ func (st *State) record(items []needyou.Item, now time.Time, unread []string) (f
 	}
 	maps.DeleteFunc(st.Items, func(k string, e Entry) bool { return !listed[k] && !st.keeps(e.Daemon, now) })
 	maps.DeleteFunc(st.Aside, func(_ string, e Entry) bool { return !st.keeps(e.Daemon, now) })
-	return fresh
 }
 
 // notAfter is t, or now when t is after it.
@@ -727,13 +727,23 @@ func (s Settings) one(st *State, it needyou.Item, now time.Time, why string) Lin
 // The oldest, <what> <topic>: <words>."). It notes the items that are due
 // (all of new ones), at most MaxNotes, those that went longest without a
 // notification first (never: first), then the oldest, so that with more
-// than MaxNotes due they take turns; it marks every one of items said.
+// than MaxNotes due they take turns; it marks them said (Keys), which
+// counts as their reminder (next). A line of what waits, not of new things,
+// stands for the items said before and the oldest alone: another item never
+// said (one that came in a hold) gets neither its note nor the mark, so the
+// next pass says it as new (Plan).
 func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh bool) Line {
 	oldest := items[0]
 	for _, it := range items[1:] {
 		if since(it, st.Items[it.Key]).Before(since(oldest, st.Items[oldest.Key])) {
 			oldest = it
 		}
+	}
+	told := items
+	if !fresh {
+		told = slices.DeleteFunc(slices.Clone(items), func(it needyou.Item) bool {
+			return it.Key != oldest.Key && st.Items[it.Key].Last.IsZero()
+		})
 	}
 	name, sep := s.named(oldest)
 	age := Age(now.Sub(since(oldest, st.Items[oldest.Key])))
@@ -747,7 +757,7 @@ func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh 
 		text = countWord(len(items)) + " things wait on you. The oldest, " + name + withAge(age) + "."
 	}
 	var due []needyou.Item
-	for _, it := range items {
+	for _, it := range told {
 		if !s.next(st.Items[it.Key]).After(now) {
 			due = append(due, it)
 		}
@@ -757,9 +767,9 @@ func (s Settings) summary(st *State, items []needyou.Item, now time.Time, fresh 
 		return cmp.Or(cmp.Compare(ea.Noted, eb.Noted), since(a, ea).Compare(since(b, eb)))
 	})
 	notes := s.notes(st, due[:min(len(due), MaxNotes)], now)
-	st.said(items, now)
-	keys := make([]string, 0, len(items))
-	for _, it := range items {
+	st.said(told, now)
+	keys := make([]string, 0, len(told))
+	for _, it := range told {
 		keys = append(keys, it.Key)
 	}
 	return Line{Text: speakable(text), Kind: oldest.Kind, Why: WhySummary, Keys: keys, Notes: notes}

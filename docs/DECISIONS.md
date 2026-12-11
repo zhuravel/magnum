@@ -10346,6 +10346,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheNudgesFollowTheirSettingsInTheConfigFile, each failing first, and the restart case added to
   TestANudgePassPostsANotificationPerItemThenSaysTheLine.
 
+- **A short hold ends with an ordinary pass, and a summary never stands for a wait it did not say** (2026-12-11).
+  The re-review of the entry above found that any hold that held back something new or due ended with the summary of
+  all that waits. That summary names only the oldest wait, yet it marked every wait as said, and with the half-gap
+  rule that mark counted as the next step's reminder. So a new wait that came during a one-minute lock was first
+  named 15 minutes later (10:35:30 for a wait at 10:20:30), and 30 minutes later after a 9-minute lock. A wait that
+  came at 07:52, before the quiet hours ended, was first named at 08:22. A reminder that fell due in a one-minute
+  lock was replaced by a summary that named another wait, reminded 15 minutes before. Now a hold shorter than the
+  first step of `remind_after` ends with an ordinary pass, which says what it held back as it would have been said
+  without the hold. Any pass says the waits never said (`Entry.Last` zero: new now or during a hold) as new, one at
+  once or several in one line, before any reminder; the planner no longer needs its list of the waits heard in the
+  pass. A hold of that step or longer still ends with one summary while a wait said before is listed. That summary
+  marks as said, and notifies, only the waits said before and the oldest it names: a wait never said that it does
+  not name keeps its first notification and sound, and the next pass says it as new. So a quiet-hours end says the
+  summary at 08:00 and the wait that came at 07:52 at 08:00:30, two lines at most. When every listed wait came during
+  the hold, its end says them as new things, with no summary. A line that a shutdown cut short leaves its waits
+  never said, so the next run says them as new, in one line (it said the new one, then the other as a reminder).
+  Tests: TestANewWaitInAShortHoldIsSaidAsNewAtItsEnd (a lock of one minute and of nine),
+  TestAReminderDueInAShortHoldIsSaidAloneAtItsEnd and TestQuietHoursSayNothingAndEndWithOneSummary (now with the new
+  wait and the notes), each failing first. TestASnoozeSaysNothingAndEndsWithOneSummary,
+  TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary, TestASummaryJustBeforeAReminderCountsAsIt (now over a
+  24-minute hold), TestUnsayKeepsTheNotificationsThatWentOut and the cli's
+  TestALockedScreenHoldsTheLinesAndTheUnlockGivesOneSummary changed with it.
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);

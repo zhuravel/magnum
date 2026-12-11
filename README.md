@@ -9768,11 +9768,16 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   `kCGSSessionOnConsoleKey` and `CGSSessionScreenIsLocked`). With fast user switching, another user's session on
   the console holds them too, so your PR titles are not read to it. If no session in `ioreg`'s output can be read
   (a later macOS can rename a key), the screen counts as unlocked, and the log says so once an hour. Nothing piles
-  up: when such a hold ends, one summary line says what still waits, if the hold lasted the first step of
-  `remind_after` (15 minutes) or longer, or held back a new item or a reminder. A shorter hold that held back
-  nothing (a screen you lock for a minute) ends with no line, and the reminders come as they would have. The
-  summary counts as the reminder of each item it names: a reminder that falls due in the next minutes (within half
-  its step) is not said again, and the next one comes at its own time.
+  up. When a hold of the first step of `remind_after` (15 minutes) or longer ends, one summary line says how many
+  things wait and names the oldest. It stands for the reminder of every wait it counts that was said before, and
+  posts their notifications that are due: a reminder of one of them that falls due in the next minutes (within half
+  its step) is not said again, and the next one comes at its own time. A wait that came during the hold was never
+  said, so the summary does not stand for it (unless it is the oldest): the next pass says it as new, with its own
+  notification and sound. When every wait came during the hold, the hold's end says them all as new, with no
+  summary. A
+  shorter hold (a screen you lock for a minute) ends with an ordinary pass: what it held back is said as it would
+  have been said without the hold, a new wait as new and a reminder that fell due as that reminder, and nothing
+  else.
 - The first pass after a start says what is new since the last run, as any pass does: one new item at once, several
   in one line (with no saved state, all that waits is new). A wait that came while the run was down is said at
   once, and the waits it already knew keep their reminders. What it

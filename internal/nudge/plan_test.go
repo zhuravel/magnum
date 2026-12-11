@@ -121,7 +121,10 @@ func TestSeveralDueBecomeOneSummaryLine(t *testing.T) {
 }
 
 // Quiet hours say nothing, neither a new item nor a reminder, and their end
-// says one summary line of what still waits; the reminders go on from it.
+// says one summary line of what still waits, with a notification of the
+// waits it was said before; a wait that came in the quiet hours was never
+// said, so the summary does not stand for it: the next pass says it as new,
+// with its own notification and sound. The reminders go on from them.
 func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	evening := time.Date(2026, 12, 10, 21, 40, 0, 0, time.Local)
@@ -133,7 +136,7 @@ func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
 	morning := time.Date(2026, 12, 11, 8, 0, 0, 0, time.Local)
 	var said []string
 	for now := evening.Add(30 * time.Second); now.Before(morning); now = now.Add(30 * time.Second) {
-		if now.Equal(evening.Add(80 * time.Minute)) {
+		if now.Equal(morning.Add(-8 * time.Minute)) {
 			items = append(items, pr(346, "Fix the footer", now))
 		}
 		if got := say(s, st, Pass{Now: now, Items: items}); got != "" {
@@ -144,29 +147,107 @@ func TestQuietHoursSayNothingAndEndWithOneSummary(t *testing.T) {
 	if len(said) != 1 || !strings.HasPrefix(said[0], "21:55:00 ") {
 		t.Fatalf("before and in the quiet hours: %q, want the 21:55 reminder alone", said)
 	}
+	l, ok := Plan(s, st, Pass{Now: morning, Items: items})
 	want := "Two things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 10 hours."
-	if got := say(s, st, Pass{Now: morning, Items: items}); got != want {
-		t.Errorf("the end of the quiet hours: %q, want %q", got, want)
+	if !ok || l.Text != want || len(l.Notes) != 1 || l.Notes[0].Key != items[0].Key {
+		t.Errorf("the end of the quiet hours: %q, notes %+v; want %q with the old wait's note alone", l.Text, l.Notes, want)
 	}
-	for now := morning.Add(30 * time.Second); now.Before(morning.Add(time.Hour)); now = now.Add(30 * time.Second) {
-		if got := say(s, st, Pass{Now: now, Items: items}); got != "" {
-			t.Fatalf("%s: %q; the summary covers every item until its next reminder", now.Format("15:04:05"), got)
+	l, ok = Plan(s, st, Pass{Now: morning.Add(30 * time.Second), Items: items})
+	want = "Heads up. talkable three forty-six Fix the footer: your call."
+	if !ok || l.Text != want || l.Why != WhyNew || len(l.Notes) != 1 || !l.Notes[0].Sound {
+		t.Errorf("the pass after: %q (%s), notes %+v; want the new wait said as new, its note with a sound: %q", l.Text, l.Why, l.Notes, want)
+	}
+	// Each goes on with its own schedule: the new wait's from when it was
+	// first heard (its 15-minute step counts as done by the line at 08:00:30),
+	// the old one's an hour after the summary.
+	var after []string
+	for now := morning.Add(time.Minute); !now.After(morning.Add(time.Hour)); now = now.Add(30 * time.Second) {
+		if l, ok := Plan(s, st, Pass{Now: now, Items: items}); ok {
+			after = append(after, fmt.Sprintf("%s %s %q", now.Format("15:04:05"), l.Why, l.Text))
 		}
 	}
-	if got := say(s, st, Pass{Now: morning.Add(time.Hour), Items: items}); !strings.HasPrefix(got, "Two things wait on you.") {
-		t.Errorf("an hour after the summary: %q, want both reminded in one line", got)
+	wantAfter := []string{
+		fmt.Sprintf("08:22:00 reminder %q", "Heads up. talkable three forty-six Fix the footer: your call, for 30 minutes."),
+		fmt.Sprintf("08:52:00 reminder %q", "Heads up. talkable three forty-six Fix the footer: your call, for 1 hour."),
+		fmt.Sprintf("09:00:00 reminder %q", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call, for 11 hours."),
+	}
+	if !slices.Equal(after, wantAfter) {
+		t.Errorf("after the two lines: %q, want %q", after, wantAfter)
 	}
 }
 
-// A snooze says nothing while it lasts and its end says one summary; a
-// pass while nothing waits ends the hold without a word.
+// A hold shorter than the first reminder's step ends with an ordinary pass:
+// a wait that came in it is said at its end as new, alone, as it would have
+// been said without the hold, never as one of a summary of all that waits
+// (which names the oldest), for a lock of a minute and for one of nine.
+func TestANewWaitInAShortHoldIsSaidAsNewAtItsEnd(t *testing.T) {
+	s := testSettings(t)
+	heard := base.Add(-3 * time.Hour)
+	old := []needyou.Item{pr(100, "Old one", heard), pr(200, "Other", heard)}
+	fresh := pr(300, "Brand new", base.Add(20*time.Minute+30*time.Second))
+	for _, lock := range []time.Duration{time.Minute, 9 * time.Minute} {
+		st := &State{Items: map[string]Entry{
+			old[0].Key: {First: heard, Last: base, Times: 5},
+			old[1].Key: {First: heard, Last: base, Times: 5},
+		}}
+		start, end := base.Add(20*time.Minute), base.Add(20*time.Minute+lock)
+		var said []string
+		for now := start; now.Before(base.Add(35 * time.Minute)); now = now.Add(30 * time.Second) {
+			items := old
+			if !now.Before(fresh.Since) {
+				items = append(slices.Clone(old), fresh)
+			}
+			if l, ok := Plan(s, st, Pass{Now: now, Items: items, Locked: now.Before(end)}); ok {
+				said = append(said, fmt.Sprintf("%s %s %q", now.Format("15:04:05"), l.Why, l.Text))
+			}
+		}
+		want := []string{fmt.Sprintf("%s new %q", end.Format("15:04:05"), "Heads up. talkable three hundred Brand new: your call.")}
+		if !slices.Equal(said, want) {
+			t.Errorf("a lock of %s: said %q, want %q", lock, said, want)
+		}
+	}
+}
+
+// A reminder that falls due in a hold shorter than the first reminder's
+// step is said at its end as that reminder, alone, as it would have been
+// said without the hold; another wait reminded minutes before is not named
+// again.
+func TestAReminderDueInAShortHoldIsSaidAloneAtItsEnd(t *testing.T) {
+	s := testSettings(t)
+	a, b := pr(100, "Old one", base.Add(-3*time.Hour)), pr(200, "Younger", base)
+	items := []needyou.Item{a, b}
+	st := &State{Items: map[string]Entry{
+		a.Key: {First: base.Add(-2 * time.Hour), Last: base.Add(30 * time.Second), Times: 4},
+		b.Key: {First: base, Last: base, Times: 1},
+	}}
+	var said []string
+	for now := base.Add(time.Minute); now.Before(base.Add(25 * time.Minute)); now = now.Add(30 * time.Second) {
+		locked := !now.Before(base.Add(15*time.Minute)) && now.Before(base.Add(16*time.Minute))
+		if l, ok := Plan(s, st, Pass{Now: now, Items: items, Locked: locked}); ok {
+			said = append(said, fmt.Sprintf("%s %s %q %v", now.Format("15:04:05"), l.Why, l.Text, l.Keys))
+		}
+	}
+	want := []string{fmt.Sprintf("10:16:00 reminder %q [%s]", "Heads up. talkable two hundred Younger: your call, for 16 minutes.", b.Key)}
+	if !slices.Equal(said, want) {
+		t.Errorf("said %q, want %q", said, want)
+	}
+}
+
+// A snooze says nothing while it lasts and its end says one summary of what
+// waits, which stands for the wait said before it; the wait that came in
+// it is said as new by the pass after. A pass while nothing waits ends the
+// hold without a word.
 func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	say(s, st, Pass{Now: base.Add(-time.Minute)})
 	until := base.Add(time.Hour)
-	items := []needyou.Item{pr(12363, "Upgrade Alpine", base.Add(5*time.Minute))}
-	for now := base; now.Before(until); now = now.Add(30 * time.Second) {
-		var in []needyou.Item
+	a, b := pr(12104, "Add Tailwind tokens", base), pr(12363, "Upgrade Alpine", base.Add(5*time.Minute))
+	if got := say(s, st, Pass{Now: base, Items: []needyou.Item{a}}); got == "" {
+		t.Fatal("the wait before the snooze was not said")
+	}
+	items := []needyou.Item{a, b}
+	for now := base.Add(30 * time.Second); now.Before(until); now = now.Add(30 * time.Second) {
+		in := items[:1]
 		if now.After(base.Add(5 * time.Minute)) {
 			in = items
 		}
@@ -174,9 +255,13 @@ func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
 			t.Fatalf("%s while snoozed: %q", now.Format("15:04:05"), got)
 		}
 	}
-	want := "One thing waits on you: talkable twelve three sixty-three Upgrade Alpine, for 55 minutes."
+	want := "Two things wait on you. The oldest, talkable twelve one oh four Add Tailwind tokens, for 1 hour."
 	if got := say(s, st, Pass{Now: until, Items: items, Snoozed: until}); got != want {
 		t.Errorf("the snooze's end: %q, want %q", got, want)
+	}
+	want = "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call."
+	if got := say(s, st, Pass{Now: until.Add(30 * time.Second), Items: items}); got != want {
+		t.Errorf("the pass after: %q, want %q", got, want)
 	}
 	st2 := &State{}
 	say(s, st2, Pass{Now: base, Snoozed: until})
@@ -186,7 +271,8 @@ func TestASnoozeSaysNothingAndEndsWithOneSummary(t *testing.T) {
 }
 
 // While the screen is locked nothing is said; the first unlocked pass says
-// one summary.
+// one line: here both waits came in the lock and were never said, so it
+// says them as new things.
 func TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	say(s, st, Pass{Now: base.Add(-time.Minute)})
@@ -196,9 +282,12 @@ func TestALockedScreenHoldsTheLinesAndTheUnlockSaysOneSummary(t *testing.T) {
 			t.Fatalf("said %q while the screen was locked", got)
 		}
 	}
-	want := "Two things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine, for 40 minutes."
+	want := "Heads up. Two new things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine: your call."
 	if got := say(s, st, Pass{Now: base.Add(40 * time.Minute), Items: items}); got != want {
 		t.Errorf("the unlock: %q, want %q", got, want)
+	}
+	if got := say(s, st, Pass{Now: base.Add(40*time.Minute + 30*time.Second), Items: items}); got != "" {
+		t.Errorf("the pass after the unlock: %q", got)
 	}
 }
 
@@ -272,19 +361,19 @@ func TestAShortHoldWithNothingDueEndsWithoutASummary(t *testing.T) {
 	}
 }
 
-// A summary said shortly before an item's reminder (the end of a hold that
-// a new item made say one) counts as that reminder: the item is not named
-// again at that step, and its next reminder comes at the step after, on
-// its schedule. The same holds after a snooze.
+// A summary said shortly before an item's reminder (the end of a hold of
+// the first reminder's step or longer) counts as that reminder: the item is
+// not named again at that step, and its next reminder comes at the step
+// after, on its schedule. The same holds after a snooze.
 func TestASummaryJustBeforeAReminderCountsAsIt(t *testing.T) {
 	for _, hold := range []string{HoldLocked, HoldSnoozed} {
 		s, st := testSettings(t), &State{}
 		a := pr(12363, "Upgrade Alpine", base)
-		say(s, st, Pass{Now: base, Items: []needyou.Item{a}})
-		items := []needyou.Item{a, pr(346, "Fix the footer", base.Add(12*time.Minute))}
-		end := base.Add(14*time.Minute + 30*time.Second)
-		pass := func(now time.Time, in []needyou.Item) Pass {
-			p := Pass{Now: now, Items: in}
+		items := []needyou.Item{a}
+		say(s, st, Pass{Now: base, Items: items})
+		end := base.Add(24 * time.Minute)
+		pass := func(now time.Time) Pass {
+			p := Pass{Now: now, Items: items}
 			if hold == HoldLocked {
 				p.Locked = now.Before(end)
 			} else {
@@ -292,26 +381,24 @@ func TestASummaryJustBeforeAReminderCountsAsIt(t *testing.T) {
 			}
 			return p
 		}
-		for now := base.Add(10 * time.Minute); now.Before(end); now = now.Add(30 * time.Second) {
-			in := items[:1]
-			if !now.Before(base.Add(12 * time.Minute)) {
-				in = items
-			}
-			if got := say(s, st, pass(now, in)); got != "" {
+		for now := base.Add(30 * time.Second); now.Before(end); now = now.Add(30 * time.Second) {
+			if got := say(s, st, pass(now)); got != "" {
 				t.Fatalf("%s: said %q in the hold", hold, got)
 			}
 		}
-		if got := say(s, st, pass(end, items)); !strings.HasPrefix(got, "Two things wait on you.") {
-			t.Fatalf("%s: the hold's end: %q, want one summary", hold, got)
+		want := "One thing waits on you: talkable twelve three sixty-three Upgrade Alpine, for 24 minutes."
+		if got := say(s, st, pass(end)); got != want {
+			t.Fatalf("%s: the hold's end: %q, want %q", hold, got, want)
 		}
 		var named []string
-		for now := end.Add(30 * time.Second); !now.After(base.Add(30 * time.Minute)); now = now.Add(30 * time.Second) {
-			if l, ok := Plan(s, st, pass(now, items)); ok && slices.Contains(l.Keys, a.Key) {
+		for now := end.Add(30 * time.Second); !now.After(base.Add(time.Hour)); now = now.Add(30 * time.Second) {
+			if l, ok := Plan(s, st, pass(now)); ok && slices.Contains(l.Keys, a.Key) {
 				named = append(named, now.Format("15:04:05"))
 			}
 		}
-		if !slices.Equal(named, []string{"10:30:00"}) {
-			t.Errorf("%s: %s named at %v after the summary at 10:14:30, want at its 30-minute step alone", hold, a.Key, named)
+		if !slices.Equal(named, []string{"11:00:00"}) {
+			t.Errorf("%s: %s named at %v after the summary at 10:24, which counts as its 30-minute step, want at its 1-hour step alone",
+				hold, a.Key, named)
 		}
 	}
 }
@@ -559,13 +646,18 @@ func TestUnsayKeepsTheNotificationsThatWentOut(t *testing.T) {
 	if _, ok := st.Items[b.Key]; ok {
 		t.Errorf("the new item with no note kept an entry: %+v", st.Items[b.Key])
 	}
+	// Neither was said: the next line says both as new, b's note with a
+	// sound and a's, whose first went out, without one.
 	l, ok = Plan(s, st, Pass{Now: base.Add(30 * time.Second), Items: []needyou.Item{a, b}})
-	if !ok || l.Why != WhyNew || len(l.Notes) != 1 || l.Notes[0].Key != b.Key || !l.Notes[0].Sound {
-		t.Errorf("the next line: %q, notes %+v; want b new again, with a sound", l.Text, l.Notes)
+	sound := map[string]bool{}
+	for _, n := range l.Notes {
+		sound[n.Key] = n.Sound
 	}
-	l, ok = Plan(s, st, Pass{Now: base.Add(time.Minute), Items: []needyou.Item{a, b}})
-	if !ok || len(l.Notes) != 1 || l.Notes[0].Key != a.Key || l.Notes[0].Sound {
-		t.Errorf("the line after: %q, notes %+v; want a said, its note without a sound", l.Text, l.Notes)
+	if !ok || !strings.Contains(l.Text, "Two new things wait on you.") || len(sound) != 2 || !sound[b.Key] || sound[a.Key] {
+		t.Errorf("the next line: %q, notes %+v; want both new, b's note with a sound and a's without", l.Text, l.Notes)
+	}
+	if l, ok := Plan(s, st, Pass{Now: base.Add(time.Minute), Items: []needyou.Item{a, b}}); ok {
+		t.Errorf("the line after: %q, want none", l.Text)
 	}
 }
 
