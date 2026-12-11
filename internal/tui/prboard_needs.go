@@ -42,10 +42,11 @@ func (m prBoardModel) waitsHint() string {
 }
 
 // onFactory reports whether wait it is on the factory screen rather than
-// the board: the factory's own, or your own PR the board leaves there
-// (PRBoardOptions.OwnOnFactory).
+// the board: the factory's own, home's wait of your own PR that is the
+// factory's (its lane, needyou.Item.From), or your own PR the board leaves
+// there (PRBoardOptions.OwnOnFactory).
 func (m prBoardModel) onFactory(it needyou.Item) bool {
-	if it.Daemon != needyou.DaemonReview {
+	if it.Daemon != needyou.DaemonReview || it.From != "" {
 		return true
 	}
 	k := it.PRKey()

@@ -35468,6 +35468,7 @@ type Item struct {
 	Topic  string    `json:"topic,omitempty"`
 	Waits  []string  `json:"waits,omitempty"`
 	Keys   []string  `json:"keys,omitempty"`
+	From   string    `json:"lane,omitempty"`
 }
     Item is one thing that waits on you: its stable key (a task's id, "13";
     a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of
@@ -35485,7 +35486,12 @@ type Item struct {
     since a key alone does not say which of many tasks it is, and, for an item
     Merge made of several waits of one PR, each of them with its lane (Waits:
     "your call (fix)"), which its Wait joins, and its key (Keys, its own first:
-    `magnum goto` finds the item by any of them).
+    `magnum goto` finds the item by any of them). From is the lane of its wait
+    when its source knows it better than its key and daemon tell, which Lane
+    gives first: home's row of your own PR whose wait is the factory's ("qa" for
+    its staging QA, "fix" for what its fix lane left you), on the review side of
+    the list; "" for any other, and for an item of several waits, whose Waits
+    name each one's.
 
 func Merge(factory, review []Item) []Item
     Merge is the factory's items and the review daemon's as one list,
@@ -35502,12 +35508,13 @@ func Merge(factory, review []Item) []Item
     one of no known start last, ties by key.
 
 func (it Item) Lane() string
-    Lane names where the item's wait comes from, for a line that names it beside
-    its own words: "qa" for the factory's staging QA of your own PR (its key
-    names the env: "example/shop#7 QA on void"), "fix" for a PR the factory's
-    fix lane holds for you, "review" for one the review daemon's registry says
-    waits on you; "" for a task or a blocker, whose line names it already,
-    and for an item of several waits (Waits), each of which names its own.
+    Lane names where the item's wait comes from, for a line that names it
+    beside its own words: the lane its source names (From), else "qa" for the
+    factory's staging QA of your own PR (its key names the env: "example/shop#7
+    QA on void"), "fix" for a PR the factory's fix lane holds for you, "review"
+    for one the review daemon's registry says waits on you; "" for a task or
+    a blocker, whose line names it already, and for an item of several waits
+    (Waits), each of which names its own.
 
 func (it Item) PRKey() string
     PRKey is the PR the item is of, as "owner/name#N" with the repository in
@@ -49149,11 +49156,13 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item
     words (the wait's own Short, which its builder writes: "approved, merge is
     yours", "deploy to a staging before the merge", a fixer's first item; with
     none, what is yours of a wait that names magnum's side first: "approved,
-    merge is yours" of "nothing open at a1b2c3d · approved, merge is yours")
-    and in whole ("<key>: you: <what>"), since the row's wait began as its
-    WAITED cell counts it (FactoryRow.Waited), about its title without its key
-    (needyou.Topic). The list takes every row the screen's builders put there,
-    so the line never says nothing waits while NEEDS YOU lists something.
+    merge is yours" of "nothing open at a1b2c3d · approved, merge is yours";
+    a wait in magnum's words says what is yours: yoursOf) and in whole ("<key>:
+    you: <what>"), since the row's wait began as its WAITED cell counts it
+    (FactoryRow.Waited), about its title without its key (needyou.Topic),
+    your own PR's in the lane of its row's wait (FactoryRow.Lane: the factory's
+    staging QA or fix lane). The list takes every row the screen's builders put
+    there, so the line never says nothing waits while NEEDS YOU lists something.
 
 func HumanAgo(d time.Duration) string
     HumanAgo renders how long ago something happened: "12s ago". Zero or a
@@ -50465,6 +50474,11 @@ type FactoryRow struct {
 	// Why for the row under the cursor.
 	Class string
 	Why   []string
+	// Lane is the lane of the wait of your own PR's row when it is the
+	// factory's, as what waits on you names it (needyou.Item.From): "qa"
+	// for its staging QA, "fix" for what its fix lane left you; "" for
+	// magnum's review daemon's, and on a task's row.
+	Lane string
 
 	// Jira is the Jira key of a task keyed by its GitHub number, for the wide
 	// screen's JIRA cell. Empty: the Key, unless the Key is the GitHub number.

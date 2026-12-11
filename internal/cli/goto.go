@@ -189,7 +189,7 @@ func gotoMain(ctx context.Context, c *Context, d *actDeps, key string) string {
 	}
 	note := ""
 	if found {
-		line, why, ok := gotoAgent(ctx, d, it)
+		line, why, ok := gotoAgent(ctx, d, it, rows)
 		if ok {
 			return cmp.Or(it.Line, it.Key) + ": " + line
 		}
@@ -261,14 +261,15 @@ func gotoKeyOf(x needyou.Item, key string) bool {
 }
 
 // gotoKind is the screen where you act on it: the factory screen for a
-// wait of the factory daemon, a task's, a blocker's, a staging QA's, and
-// your own PR's while the factory screen lists them; the PR board for any
-// other PR's. found is false for a wait that is gone, known by its key's
-// shape alone.
+// wait of the factory daemon, a task's, a blocker's, a staging QA's, home's
+// wait of your own PR that is the factory's (its lane, needyou.Item.From:
+// its staging QA, what its fix lane left you), and your own PR's while the
+// factory screen lists them; the PR board for any other PR's. found is
+// false for a wait that is gone, known by its key's shape alone.
 func gotoKind(cfg *config.Config, it needyou.Item, found bool, rows []tui.PRBoardRow) string {
 	switch {
 	case found && it.Daemon == needyou.DaemonFactory, it.Task > 0, it.Kind == needyou.KindFactory,
-		strings.HasPrefix(it.Key, needyou.KindFactory+":"), strings.Contains(it.Key, " QA on "):
+		strings.HasPrefix(it.Key, needyou.KindFactory+":"), strings.Contains(it.Key, " QA on "), it.From != "":
 		return screens.KindFactory
 	case cfg.OwnPRsOnFactory() && it.PRKey() != "":
 		mine := ownBoardRow(cfg)
@@ -283,10 +284,11 @@ func gotoKind(cfg *config.Config, it needyou.Item, found bool, rows []tui.PRBoar
 
 // gotoAgent focuses the live agent pane of the review daemon's wait it, as
 // `magnum attention` does: an agent of its PR that is blocked on a dialog,
-// else, for a PR that needs attention, its judge's pane or another live
-// one (attentionPick). ok is false with no such pane (a parked PR's are
-// never restored); why then says why a pane there was not focused.
-func gotoAgent(ctx context.Context, d *actDeps, it needyou.Item) (line, why string, ok bool) {
+// else, for a PR that needs attention (gotoAttention, by the review
+// daemon's rows), its judge's pane or another live one (attentionPick). ok
+// is false with no such pane (a parked PR's are never restored); why then
+// says why a pane there was not focused.
+func gotoAgent(ctx context.Context, d *actDeps, it needyou.Item, rows []tui.PRBoardRow) (line, why string, ok bool) {
 	if it.Daemon != needyou.DaemonReview || it.PRKey() == "" || d.Store == nil || d.Herdr == nil {
 		return "", "", false
 	}
@@ -305,7 +307,7 @@ func gotoAgent(ctx context.Context, d *actDeps, it needyou.Item) (line, why stri
 		}
 	}
 	sess, reason := gotoBlocked(ctx, d, live), "blocked"
-	if sess == nil && it.Wait == tui.WaitNeedsAttention {
+	if sess == nil && gotoAttention(it, rows) {
 		sess, reason = attentionPick(d.Cfg, live), attentionKinds[attentionNeeds]
 	}
 	if sess == nil {
@@ -316,6 +318,19 @@ func gotoAgent(ctx context.Context, d *actDeps, it needyou.Item) (line, why stri
 		return "", textx.FirstLine(err.Error()), false
 	}
 	return strings.ReplaceAll(actFocusLine(res), "\n", "; "), "", true
+}
+
+// gotoAttention reports whether wait it is its PR's attention: the board's
+// words of one, or the review daemon's rows (rows) say so, as the board's
+// own part of the list does (tui.ReviewNeeds), whatever words the list
+// gives the item (home's own words of your PR lead the board's: needsOf).
+func gotoAttention(it needyou.Item, rows []tui.PRBoardRow) bool {
+	if it.Wait == tui.WaitNeedsAttention {
+		return true
+	}
+	return slices.ContainsFunc(tui.ReviewNeeds(rows), func(r needyou.Item) bool {
+		return r.PRKey() == it.PRKey() && r.Wait == tui.WaitNeedsAttention
+	})
 }
 
 // gotoBlocked is the session of live whose agent herdr shows blocked on a

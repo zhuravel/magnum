@@ -119,6 +119,11 @@ type FactoryRow struct {
 	// Why for the row under the cursor.
 	Class string
 	Why   []string
+	// Lane is the lane of the wait of your own PR's row when it is the
+	// factory's, as what waits on you names it (needyou.Item.From): "qa"
+	// for its staging QA, "fix" for what its fix lane left you; "" for
+	// magnum's review daemon's, and on a task's row.
+	Lane string
 
 	// Jira is the Jira key of a task keyed by its GitHub number, for the wide
 	// screen's JIRA cell. Empty: the Key, unless the Key is the GitHub number.

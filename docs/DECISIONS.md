@@ -10076,6 +10076,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and TestGotoSaysAWaitMayStillWaitWhenHomeWasNotRead (cli). TestGotoShowsAWaitOnlyHomeLists (cli) covers a
     wait that only home lists.
 
+- **Home's waits of your own PRs say what is yours, lead the board's words and name the factory's lane**
+  (2026-12-11). The review of the waits line's landing found three gaps, and goto, which landed beside it,
+  needed two changes to keep its behavior.
+  - Home's attention and stalemate rows gave the line magnum's words: `magnum: fix` reads as if magnum fixes
+    the PR. On the line, an attention in magnum's words now reads as the board says it, with its cause
+    (`needs attention: judge blocked`), and threads that magnum stopped arguing in read `the thread is yours`
+    (`tui.yoursOf`). The rows on the screen keep their words, which follow `you:` there.
+  - For your own PR that the board marks too, the board's general words (`needs attention`) won over home's
+    own (the fixer's first item), because the board's items came first in the review side. Home's items now
+    come first (`needsOf`, which every list and goto read).
+  - Home's item of your own PR always named the lane `review`, also when its wait is the factory's staging QA
+    or what the factory's fix lane left you. The row now carries that lane (`tui.FactoryRow.Lane`), and the
+    item names it (`needyou.Item.From`, `lane` in JSON), which `Lane` reads first. This matters while the
+    factory daemon does not run, because its own item of the same PR names the lane otherwise. The one item
+    of several waits keeps no lane of its own: each of its waits names its lane beside its key (`Keys`).
+  - goto knew an attention by the board's words alone (`needs attention`), which home's words now replace for
+    your own PRs, so it would stop focusing such a PR's judge pane. It now reads the attention from the review
+    daemon's rows (`gotoAttention`). goto and the board's hint send home's wait of your PR that is the
+    factory's (`From`) to the factory screen, as they send the factory daemon's own item of it.
+  - Tests, failing first: TestEveryHomeRowInNeedsYouHasAnItem and TestYourOwnPRWhoseQAWaitsOnYouIsInNeedsYouOnBoth
+    (factory); TestYourOwnPRWaitsInHomesWordsNotTheBoards, TestGotoFocusesTheJudgeOfYourOwnPRThatNeedsAttentionInHomesWords
+    and TestGotoSendsHomesFactoryWaitOfYourPRToTheFactoryScreen (cli); TestAJoinedItemNamesEachWaitsLaneBesideItsKey
+    and TestLaneNamesWhereAPRWaitComesFrom (needyou); TestBoardSaysTheWaitOfYourOwnPRIsOnTheFactoryScreen (tui).
+
 ## Operations
 
 - **The daemon exits when the schema was migrated under it** (another binary ran a newer migration);
