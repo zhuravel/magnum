@@ -46035,12 +46035,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     tip descends from the head, it is not in its history), with the same words; a commit on the first-parent chain
     not by the pane's email, the carry's merge too; the fixer's own workflow change beside a carried merge (refused
     as a workflow change). A carry's merge is never read as the base merge alone (`pushLoneMerge`): its first parent
-    is the held head, so the handover to the daemon (exit 4) never takes it, and a carried "Update branch" that
-    brought the base's workflow files changes none against GitHub's head, so the push goes.
+    is the held head, so the handover to the daemon (exit 4) never takes it.
+  - Workflow files the new head brought (a carried "Update branch" of a base that changed `.github/workflows`):
+    against GitHub's head the push changes none of them, so `magnum push` lets the merge go. GitHub's own check of
+    such a merge is not tested yet: whether it checks an App without the Workflows permission on the change from the
+    old head to the new one, or on each new commit against its first parent (the carry's merge against the held
+    head shows those files changed). If GitHub refuses it, the push exits 1 ("the push failed") and the PR needs
+    you, as before.
+  - The handover asks for the base. `pushLoneMerge` also requires the merge's other parent to be on
+    `refs/remotes/origin/<base>`. A lone merge of GitHub's head and a commit of the PR already in its history, which
+    only commit-tree makes (`git merge` says "Already up to date"), whose tree changes a workflow file, passes the
+    new parent rule. The rule's first commit handed it to the daemon (exit 4), with words that promise a base merge
+    held for your y. Now it is refused as the fixer's workflow change (exit 2).
   - Tests, failing first: `TestPushSendsTheCarrysMergeOfThePRsOwnNewHead` (an Update branch, a colleague's commit,
-    an Update branch that brought main's workflows, with and without `--ci`) and
-    `TestPushStillRefusesWhatACarryDoesNotBring` (internal/cli). No factory change, no new export, configuration
-    key or dependency.
+    an Update branch that brought main's workflows, with and without `--ci`, and two carries in one cycle, whose
+    first merge's other parent is an older head: the only row that fails when the rule takes the head itself alone)
+    and `TestPushStillRefusesWhatACarryDoesNotBring` (internal/cli; its hand-made lone merge row was exit 4 before
+    the handover asked for the base). No factory change, no new export, configuration key or dependency.
 
 ## Learned rules
 

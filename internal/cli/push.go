@@ -320,7 +320,7 @@ func pushRun(checkout, base string, ci bool, pos []string, lockPath func(repo, b
 		switch {
 		case err != nil:
 			return failed("could not compare the workflow files with %s's: %v", base, err)
-		case len(paths) > 0 && pushLoneMerge(commits, expect):
+		case len(paths) > 0 && pushLoneMerge(ctx, g, dir, commits, expect, base):
 			return pushHandOver(out, base, paths, own), pushDaemon
 		case len(own) > 0:
 			return refuse("the push changes %s, and the App may not push workflows: list it under Needs you", own[0])
@@ -404,15 +404,18 @@ func pushHandOver(out pushOutcome, base string, paths, own []string) pushOutcome
 }
 
 // pushLoneMerge reports whether commits, the push's first-parent chain
-// over expect, are one merge alone whose first parent is expect: the
-// base merge, pushed before any fix (pushOwnCommits checked that its other
-// parent is on the base, or in expect's history, which `git merge` makes
-// no commit for, "Already up to date"; the daemon that takes it checks the
-// tip it merges against the base on GitHub). The carry's merge is never
-// one: its first parent is the fixer's held head, which GitHub's head
-// lacks, and the fixer's commits under it are on the chain too.
-func pushLoneMerge(commits []gitx.CommitIdentity, expect string) bool {
-	return len(commits) == 1 && len(commits[0].Parents) == 2 && commits[0].Parents[0] == expect
+// over expect, are the base merge alone, pushed before any fix: one merge
+// whose first parent is expect and whose other parent is on origin's base
+// (pushOnBase). A merge whose other parent is only in expect's history (one
+// `git merge` makes no commit for, "Already up to date": made by hand with
+// commit-tree) is none, so its workflow change is the fixer's and refused,
+// never handed to magnum with words that promise a base merge. The carry's
+// merge is never one: its first parent is the fixer's held head, which
+// GitHub's head lacks, and the fixer's commits under it are on the chain
+// too.
+func pushLoneMerge(ctx context.Context, g *gitx.Client, dir string, commits []gitx.CommitIdentity, expect, base string) bool {
+	return len(commits) == 1 && len(commits[0].Parents) == 2 && commits[0].Parents[0] == expect &&
+		pushOnBase(ctx, g, dir, commits[0].Parents[1], base)
 }
 
 // pushOwnCommits is why commits, the commits expect..sha on sha's
@@ -445,12 +448,20 @@ func pushOwnCommits(ctx context.Context, g *gitx.Client, dir string, commits []g
 // them"). Any other commit, a branch off the PR's branch among them, is
 // not: the branch on GitHub lacks it.
 func pushMergesGitHubs(ctx context.Context, g *gitx.Client, dir, p, base, expect string) bool {
-	if base != "" && gitx.ShellSafeRef(base) {
-		if on, err := g.IsAncestor(ctx, dir, p, "refs/remotes/origin/"+base); err == nil && on {
-			return true
-		}
+	if pushOnBase(ctx, g, dir, p, base) {
+		return true
 	}
 	on, err := g.IsAncestor(ctx, dir, p, expect)
+	return err == nil && on
+}
+
+// pushOnBase reports whether p is on origin's base as the checkout has it
+// (refs/remotes/origin/<base>); false without a base to look at.
+func pushOnBase(ctx context.Context, g *gitx.Client, dir, p, base string) bool {
+	if base == "" || !gitx.ShellSafeRef(base) {
+		return false
+	}
+	on, err := g.IsAncestor(ctx, dir, p, "refs/remotes/origin/"+base)
 	return err == nil && on
 }
 

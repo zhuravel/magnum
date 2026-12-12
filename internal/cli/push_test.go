@@ -294,6 +294,18 @@ func TestPushSendsTheCarrysMergeOfThePRsOwnNewHead(t *testing.T) {
 		"a CI fix's push after an Update branch that brings main's workflows": {move: func(p *pushRepo) string {
 			return p.aliceUpdatesBranch(ciWorkflow, "on: [push, workflow_dispatch]\n")
 		}, args: []string{"--ci"}},
+		// Two carries in one cycle (fixCarryCap = 2): the first merge's other
+		// parent is an older head of the branch, in the history of the head
+		// the push leases on but not that head itself.
+		"two carries in one cycle": {move: func(p *pushRepo) string {
+			first := p.onFeature(func() {
+				p.write(p.origin, "docs/colleague.md", "a colleague's change\n")
+				p.git(p.origin, "add", "--", "docs/colleague.md")
+				p.alice(p.origin, "commit", "--quiet", "-m", "a colleague's commit")
+			})
+			p.carryMerge(first)
+			return p.aliceUpdatesBranch("docs/main.md", "main moves\n")
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPushRepo(t)
@@ -342,6 +354,22 @@ func TestPushStillRefusesWhatACarryDoesNotBring(t *testing.T) {
 			p.commit(p.slot, ".github/workflows/own.yml", "on: push\n", "Add a workflow")
 			p.carryMerge(p.aliceUpdatesBranch("docs/main.md", "main moves\n"))
 		}, want: []string{"the push changes .github/workflows/own.yml", "Needs you"}},
+		// Made only by hand (commit-tree): one merge of the head on GitHub and
+		// an older commit of the PR in that head's history, whose tree
+		// changes a workflow file. It is no base merge: refused as the
+		// fixer's workflow change, never handed to magnum (exit 4) with words
+		// that promise a base merge held for the operator's y.
+		"a hand-made lone merge of the PR's own history that changes a workflow": {build: func(p *pushRepo) {
+			older := p.start
+			p.start = p.onFeature(func() { p.commit(p.origin, "docs/pr.md", "the PR goes on\n", "the PR goes on") })
+			p.git(p.slot, "fetch", "--quiet", p.origin, "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/feature:refs/remotes/origin/feature")
+			p.git(p.slot, "switch", "--quiet", "--detach", p.start)
+			p.write(p.slot, ciWorkflow, "on: push\n")
+			p.git(p.slot, "add", "--", ciWorkflow)
+			tree := p.git(p.slot, "write-tree")
+			merge := p.git(p.slot, "commit-tree", tree, "-p", p.start, "-p", older, "-m", "Merge the PR's own history")
+			p.git(p.slot, "reset", "--quiet", "--hard", merge)
+		}, want: []string{"the push changes " + ciWorkflow, "Needs you"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newPushRepo(t)
