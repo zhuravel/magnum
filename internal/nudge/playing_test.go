@@ -384,3 +384,98 @@ func TestMoreThanFiveWaitsNewWhileAudioPlaysAreAllPosted(t *testing.T) {
 		}
 	}
 }
+
+// A long hold that ends while other audio plays with nothing due posts
+// nothing, so it tells nothing: its summary is not the reminder of a wait
+// no call posted, whose next reminder comes at its own step (at 1h here,
+// not an hour after the summary), and the hold stays over, so the end of
+// the audio says no summary.
+func TestASummaryWithNothingDueWhileAudioPlaysKeepsTheReminders(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	a := pr(12363, "Upgrade Alpine", base)
+	got := shownPasses(s, st, 0, 61*time.Minute, func(d time.Duration) (Pass, bool) {
+		return Pass{Items: []needyou.Item{a}, Locked: d >= 31*time.Minute && d < 50*time.Minute,
+			Playing: d >= 50*time.Minute && d < 55*time.Minute}, true
+	})
+	want := []string{
+		fmt.Sprintf("0s new %q [%s sound=true]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.", a.Key),
+		fmt.Sprintf("15m0s reminder %q [%s sound=false]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call, for 15 minutes.", a.Key),
+		fmt.Sprintf("30m0s reminder %q [%s sound=false]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call, for 30 minutes.", a.Key),
+		fmt.Sprintf("1h0m0s reminder %q [%s sound=false]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call, for 1 hour.", a.Key),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if st.Held || st.Call {
+		t.Errorf("the hold is back: held %v, call %v", st.Held, st.Call)
+	}
+}
+
+// A call that ends while other audio plays, as a new wait comes: the line
+// names the wait the call held back, whose banner the call posted, and
+// posts the new wait's alone. The wait the call held back is not told by
+// it, but it keeps the call's mark (Entry.Muted), so the next pass, still
+// in the audio, uses it up without posting its banner again, and nothing
+// is said of it when the audio stops.
+func TestACallsWaitInALineShownWhileAudioPlaysIsNotPostedAgain(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	a, b := pr(12363, "Upgrade Alpine", base.Add(time.Minute)), pr(346, "Fix the footer", base.Add(5*time.Minute))
+	got := shownPasses(s, st, 0, 15*time.Minute, func(d time.Duration) (Pass, bool) {
+		var items []needyou.Item
+		if d >= time.Minute {
+			items = append(items, a)
+		}
+		if d >= 5*time.Minute {
+			items = append(items, b)
+		}
+		return Pass{Items: items, OnCall: d < 5*time.Minute, Playing: d >= 5*time.Minute && d < 10*time.Minute}, true
+	})
+	want := []string{
+		fmt.Sprintf("1m0s new (on a call) [%s sound=false]", a.Key),
+		fmt.Sprintf("5m0s summary (audio playing) [%s sound=false]", b.Key),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if e := st.Items[a.Key]; e.Alerts != 1 || e.Last.IsZero() {
+		t.Errorf("the call's wait: %+v, want one notification and used up", e)
+	}
+}
+
+// A long hold's summary shown while other audio plays, one of whose two
+// notifications macOS refuses, ends the hold: the pass after the audio
+// stops says the refused wait's reminder alone, never a second summary.
+func TestALongHoldsSummaryPartlyPostedWhileAudioPlaysEndsTheHold(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	a, b := pr(12363, "Upgrade Alpine", base), pr(346, "Fix the footer", base)
+	items := []needyou.Item{a, b}
+	var got []string
+	for d := time.Duration(0); d < 25*time.Minute; d += 30 * time.Second {
+		p := Pass{Now: base.Add(d), Items: items, Locked: d > 0 && d < 20*time.Minute, Playing: d == 20*time.Minute}
+		before := st.Clone()
+		l, ok := heldPlan(s, st, p)
+		if !ok {
+			continue
+		}
+		got = append(got, listen(p.Now, l))
+		var posted []string
+		for _, n := range l.Notes {
+			if d != 20*time.Minute || n.Key == a.Key {
+				posted = append(posted, n.Key)
+			}
+		}
+		Unnote(st, before, l, posted)
+	}
+	want := []string{
+		fmt.Sprintf("0s summary %q [%s sound=true %s sound=true]",
+			"Heads up. Two new things wait on you. The oldest, talkable twelve three sixty-three Upgrade Alpine: your call.", a.Key, b.Key),
+		fmt.Sprintf("20m0s summary (audio playing) [%s sound=false %s sound=false]", a.Key, b.Key),
+		fmt.Sprintf("20m30s reminder %q [%s sound=false]", "Heads up. talkable three forty-six Fix the footer: your call, for 20 minutes.", b.Key),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

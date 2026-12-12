@@ -10496,6 +10496,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheAudioChecksExitsMapToAudioOrNone, TestARefusedNotificationWhileAudioPlaysIsToldLater,
   TestNudgeStatusSaysWhetherOtherAudioPlays and TestDoctorChecksTheAudioCommandsProgram, with config's
   TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt and TestNudgeValidateRefusesWhatItCannotRun extended.
+- **A line shown while audio plays that posts nothing tells only what a call posted** (2026-12-12). The re-review of
+  the entry above found that a pass while audio plays whose line has no notification at all (`playing`'s ok false)
+  still counted every wait it named as said, while the same wait with no notification is put back when another wait
+  of the line has one (`Unnote`). A wait said at 30m, a lock from 31m to 50m and an unlock while music plays: the
+  hold's summary has nothing due, so it posted nothing, yet counted as the wait's reminder, and its 1h reminder
+  moved to 1h50m with nothing about it in between. `playing` now puts each wait of such a line back as it was before
+  the pass, but one whose banner a call posted (its `Muted` after its `Last` before the pass), which stays used up;
+  the hold the pass ended stays over, since nothing was due to show. The entry above says a call that ends while
+  audio plays says nothing of what it held back; exactly, the passes during the audio use up what the call held
+  back, and what they did not reach (the audio stopped first, or their notifications did not go out) is said when
+  the audio stops. Tests: TestASummaryWithNothingDueWhileAudioPlaysKeepsTheReminders, failing first, and two the
+  review asked for, which kill the mutations they name: TestACallsWaitInALineShownWhileAudioPlaysIsNotPostedAgain
+  (the call's mark, `Muted`, comes back with a wait a line did not tell, so its banner does not post again) and
+  TestALongHoldsSummaryPartlyPostedWhileAudioPlaysEndsTheHold (a summary with a notification out ends the hold, so
+  the end of the audio says no second summary).
 
 ## Operations
 

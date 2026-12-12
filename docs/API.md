@@ -37037,9 +37037,11 @@ func Plan(s Settings, st *State, p Pass) (Line, bool)
     out those the call posted (noteDue). A pass while another app plays sound,
     with no call, is planned as a free pass, which counts its line as said, and
     shows that line as its notifications alone, with no sound (playing): nothing
-    is caught up when the audio stops, nor when a call ends while it plays,
-    and the reminders keep their steps. The runner undoes what a notification
-    that did not go out would have told (Unnote).
+    is caught up when the audio stops, and the reminders keep their steps.
+    When a call ends while it plays, the passes during the audio use up what the
+    call held back (its banners went out on the call); what they did not reach
+    is said when the audio stops. The runner undoes what a notification that did
+    not go out would have told (Unnote).
 
 type Note struct {
 	Key     string

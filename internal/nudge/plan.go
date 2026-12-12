@@ -290,10 +290,12 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 // notifications leave out those the call posted (noteDue). A pass while
 // another app plays sound, with no call, is planned as a free pass, which
 // counts its line as said, and shows that line as its notifications alone,
-// with no sound (playing): nothing is caught up when the audio stops, nor
-// when a call ends while it plays, and the reminders keep their steps. The
-// runner undoes what a notification that did not go out would have told
-// (Unnote).
+// with no sound (playing): nothing is caught up when the audio stops, and
+// the reminders keep their steps. When a call ends while it plays, the
+// passes during the audio use up what the call held back (its banners went
+// out on the call); what they did not reach is said when the audio stops.
+// The runner undoes what a notification that did not go out would have
+// told (Unnote).
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
 	st.record(items, p.Now, p.Unread)
@@ -413,11 +415,22 @@ func (s Settings) onCall(st *State, items []needyou.Item, now time.Time) (Line, 
 // voice never competes with the audio; what the line told is never said
 // later, and the reminders go on at their steps (Unnote undoes what a
 // notification that did not go out would have told). ok is false when the
-// line posts nothing: its items' banners went out on a call, or none is
-// due, and the line counts as said.
+// line posts nothing: it uses up only the items whose banner a call posted
+// (what the call held back), and the others are as they were before the
+// pass, so a hold's summary with nothing due is no item's reminder; the
+// hold it ended stays over.
 func (s Settings) playing(st *State, items []needyou.Item, now time.Time) (Line, bool) {
+	pre := st.Clone()
 	line, ok := s.free(st, items, now)
-	if !ok || len(line.Notes) == 0 {
+	if !ok {
+		return Line{}, false
+	}
+	if len(line.Notes) == 0 {
+		for _, k := range line.Keys {
+			if e, ok := pre.Items[k]; ok && !e.Muted.After(e.Last) { // no call posted its banner
+				st.Items[k] = e
+			}
+		}
 		return Line{}, false
 	}
 	return silenced(line, HoldPlaying), true

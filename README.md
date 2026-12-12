@@ -9945,9 +9945,10 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   voice. A config that sets it with no notifier does not load. A line shown in this way has no voice, no sound of
   `sounds` and no chime. A wait whose notification went out counts as said. A wait whose notification did not go
   out (macOS refused it, it failed, or the line had more than 5 waits) is not told: the next pass tells it, aloud
-  once the audio stops. The end of a call says what the call held back. A call that ends while audio plays says
-  nothing of it, because its notifications went out during the call. The end of the audio says nothing of what it
-  held back. Music can play for hours, and a summary then interrupts the moment it pauses. The reminders go on at
+  once the audio stops. The end of a call says what the call held back. A call can end while audio plays. Then
+  the passes during the audio use up what the call held back, because its notifications went out during the
+  call. When the audio stops, the next pass says what those passes did not reach. The end of the audio says
+  nothing of what it held back. Music can play for hours, and a summary then interrupts the moment it pauses. The reminders go on at
   their own steps. The holds above win over it too. `magnum nudge status` runs the command and says whether
   other audio plays now. Doctor checks its program in a check of its own (`nudge audio`), as it does for
   `on_call_command`.
