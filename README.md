@@ -9940,13 +9940,17 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   their output open while they are silent. The command runs like `on_call_command`: with no shell, with `~`
   expanded in its first word, and for about 5 seconds. Any other answer counts as no audio, and the log says how it
   failed, once an hour. Only a pass with a line to say runs it. When a call is on, it does not run:
-  `on_call_command` is asked first, and a call wins. It needs `notifier`, because the notification takes the place
-  of the voice. A config that sets it with no notifier does not load. A line shown in this way has no voice, no
-  sound of `sounds` and no chime, and it counts as said. The end of a call says what the call held back. The end of
-  the audio says nothing of it, because music can play for hours, and a summary then interrupts the moment it
-  pauses. The reminders go on at their own steps. The holds above win over it too. `magnum nudge status` runs the
-  command and says whether other audio plays now. Doctor checks its program in a check of its own (`nudge
-  audio`), as it does for `on_call_command`.
+  `on_call_command` is asked first, and a call wins. The two checks run one after the other, so two checks that
+  hang hold a pass about 20 seconds at most. It needs `notifier`, because the notification takes the place of the
+  voice. A config that sets it with no notifier does not load. A line shown in this way has no voice, no sound of
+  `sounds` and no chime. A wait whose notification went out counts as said. A wait whose notification did not go
+  out (macOS refused it, it failed, or the line had more than 5 waits) is not told: the next pass tells it, aloud
+  once the audio stops. The end of a call says what the call held back. A call that ends while audio plays says
+  nothing of it, because its notifications went out during the call. The end of the audio says nothing of what it
+  held back. Music can play for hours, and a summary then interrupts the moment it pauses. The reminders go on at
+  their own steps. The holds above win over it too. `magnum nudge status` runs the command and says whether
+  other audio plays now. Doctor checks its program in a check of its own (`nudge audio`), as it does for
+  `on_call_command`.
 - The first pass after a start says what is new since the last run, as any pass does: one new item at once, several
   in one line (with no saved state, all that waits is new). A wait that came while the run was down is said at
   once, and the waits it already knew keep their reminders. What it

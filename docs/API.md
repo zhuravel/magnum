@@ -9571,12 +9571,14 @@ type Nudge struct {
 	// sound now, such as music or a video (~ expands in its first word; no
 	// shell; empty for none): it exits 0 while one does, 1 when none does;
 	// any other exit, a failed start or a run past about 5 s (10 s at most,
-	// as the call check's) counts as none. While one does, a line is shown
-	// as its notifications alone (no voice, no sound, no chime), and counts
-	// as said: nothing is caught up when the audio stops. `magnum nudge run`
-	// runs it only while Voice is on, on a pass that would say a line, and
-	// only when no call is on (OnCallCommand). It needs a Notifier, which
-	// stands in for the voice.
+	// as the call check's) counts as none. The call check and this one run
+	// one after the other, so two hung checks hold a pass about 20 s at
+	// most. While one does, a line is shown as its notifications alone (no
+	// voice, no sound, no chime), and what went out counts as said: nothing
+	// is caught up when the audio stops. `magnum nudge run` runs it only
+	// while Voice is on, on a pass that would say a line, and only when no
+	// call is on (OnCallCommand). It needs a Notifier, which stands in for
+	// the voice.
 	AudioPlayingCommand []string `toml:"audio_playing_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
@@ -36936,21 +36938,27 @@ func Unnote(st, before *State, line Line, posted []string)
     go out (posted are the keys of those that did; before is st as it was before
     Plan): macOS refused them, they failed, or the shutdown cut them short.
     Each one's item has the count and the turn it had, so its first notification
-    that shows plays the sound, and it keeps its turn.
+    that shows plays the sound, and it keeps its turn. A line shown while other
+    audio plays (HoldPlaying) tells its items through its notifications alone,
+    so each item it names whose own did not go out (one macOS refused, or one
+    past MaxNotes) is not told either, as Unsay does: the next pass tells it,
+    aloud once the audio stops. When none went out, the hold the line ended
+    (State.Held, State.Call) is back too, so the first pass after the audio says
+    what never reached you.
 
 func Unsay(st, before *State, line Line, posted []string)
-    Unsay undoes what Plan recorded in st for line when line was not said (the
-    shutdown cut it short; before is st as it was before Plan): its items are
-    not said (nor held back by a call: Entry.Muted, State.Call, but for an item
-    of a held line whose notification went out, so its banner is not posted
-    again; of a line shown while other audio plays, such an item stays said: its
-    notification was all the line had to give), and their notifications count
-    only when they went out (posted, by key: Unnote), so an item's next one has
-    no sound. An item that was new and got none is forgotten, to be new again,
-    and the entry it set aside under its key (State.Aside) is put back. An item
-    a wait joined that got none is put back as it was, so the wait is new again;
-    one that went on with the entry of another of its PR's waits keeps that
-    entry's schedule under its own key.
+    Unsay undoes what Plan recorded in st for line when line was not said
+    (the shutdown cut it short; before is st as it was before Plan):
+    its items are not said (nor held back by a call: Entry.Muted, State.Call,
+    but for an item of a held line whose notification went out, so its banner
+    is not posted again), and their notifications count only when they went out
+    (posted, by key: Unnote), so an item's next one has no sound. A line shown
+    while other audio plays told what its notifications that went out told,
+    and no more: Unnote undoes the rest (unsay). An item that was new and got
+    none is forgotten, to be new again, and the entry it set aside under its
+    key (State.Aside) is put back. An item a wait joined that got none is put
+    back as it was, so the wait is new again; one that went on with the entry of
+    another of its PR's waits keeps that entry's schedule under its own key.
 
 func What(it needyou.Item, names map[string]string) string
     What names item it aloud: a task by its id ("task eleven"), a PR by its
@@ -37003,33 +37011,35 @@ type Line struct {
     or another app's sound, silences everything audible); its Kind, Why and Keys
     are those of the line the pass would have said. A call's line is held back,
     to be said when the call ends; one shown while other audio plays counts as
-    said (Plan).
+    said for the items whose notification goes out (Plan, Unnote).
 
 func Plan(s Settings, st *State, p Pass) (Line, bool)
-    Plan is what pass p says, at most one line, and the state after it. Every
-    listed item st does not know is heard now (but one that goes on with the
-    wait of its PR the other daemon's item had while the factory's list comes
-    or goes, or another of its PR's waits had: carry), and so is one a wait of
-    its PR joined (record); every item st knows that left the list is forgotten
-    (those of an unread list after KeepUnread). A hold (Hold) says nothing and
-    marks st held, since its first pass. The first free pass after a hold that
-    lasted the first reminder's step (FirstStep) or longer says one summary of
-    everything listed, while it lists an item said before (the summary stands
-    for those: summary); after a shorter hold it is any pass, which says what
-    the hold held back as it would have been said without it. Any pass says
-    the items never said (Entry.Last zero: new now, or in a hold) as new,
-    one at once with its opener and several in one line, else the items whose
-    reminder is due (next) as a reminder of one or a summary of several; the
-    first pass after a start is no other, so it says what is new since the last
-    run. Each line notes every item it names and that is due, at most MaxNotes,
-    those that went longest without one first. A pass on a call (VoiceHold) says
-    nothing, but posts the notifications the pass would post without the call,
-    with no sound (onCall); the first pass free of the call is the end of a hold
-    of the voice as above, whose notifications leave out those the call posted
-    (noteDue). A pass while another app plays sound, with no call, is planned
-    as a free pass, which counts its line as said, and shows that line as its
-    notifications alone, with no sound (playing): nothing is caught up when the
-    audio stops, and the reminders keep their steps.
+    Plan is what pass p says, at most one line, and the state after it.
+    Every listed item st does not know is heard now (but one that goes on with
+    the wait of its PR the other daemon's item had while the factory's list
+    comes or goes, or another of its PR's waits had: carry), and so is one a
+    wait of its PR joined (record); every item st knows that left the list is
+    forgotten (those of an unread list after KeepUnread). A hold (Hold) says
+    nothing and marks st held, since its first pass. The first free pass after
+    a hold that lasted the first reminder's step (FirstStep) or longer says
+    one summary of everything listed, while it lists an item said before (the
+    summary stands for those: summary); after a shorter hold it is any pass,
+    which says what the hold held back as it would have been said without it.
+    Any pass says the items never said (Entry.Last zero: new now, or in a hold)
+    as new, one at once with its opener and several in one line, else the items
+    whose reminder is due (next) as a reminder of one or a summary of several;
+    the first pass after a start is no other, so it says what is new since
+    the last run. Each line notes every item it names and that is due,
+    at most MaxNotes, those that went longest without one first. A pass on a
+    call (VoiceHold) says nothing, but posts the notifications the pass would
+    post without the call, with no sound (onCall); the first pass free of the
+    call is the end of a hold of the voice as above, whose notifications leave
+    out those the call posted (noteDue). A pass while another app plays sound,
+    with no call, is planned as a free pass, which counts its line as said, and
+    shows that line as its notifications alone, with no sound (playing): nothing
+    is caught up when the audio stops, nor when a call ends while it plays,
+    and the reminders keep their steps. The runner undoes what a notification
+    that did not go out would have told (Unnote).
 
 type Note struct {
 	Key     string

@@ -10462,27 +10462,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
   script keeps an ignore list for the apps that keep their output open while silent. `magnum nudge run` asks it
   only while the voice is on, on a pass that would say a line (the one plan on a copy of the state now serves both
   checks), and only when `on_call_command` found no call: the call is asked first and wins, and keeps its
-  behaviour. Unlike a call, other audio holds nothing back. A call is short and the operator needs its words after
-  it, so its end says what it held back. Music can play for hours: a held line would pile up into a summary that
-  interrupts the moment the music pauses. So the planner plans a pass while audio plays (`Pass.Playing`, with no
+  behaviour. The two run one after the other, so two hung checks hold a pass about 20 s at most; they share no
+  budget. Unlike a call, other audio holds nothing back. A call is short and the operator needs its words after
+  it, so its end says what it held back (but a call that ends while audio plays says nothing of it: its
+  notifications already went out during the call). Music can play for hours: a held line would pile up into a
+  summary that interrupts the moment the music pauses. So the planner plans a pass while audio plays (`Pass.Playing`, with no
   call and no full hold) as a free pass, which counts the line as said, and then silences it: no words, every
   note's `Sound` false, `Line.VoiceHold` set to `HoldPlaying`, so the runner posts the notifications alone and
   plays neither the voice nor the item's sound. The end of the audio is no event at all, and the reminders go on
   at their steps. A line that would post no notification (its notes went out on a call just before) posts nothing,
   as a call's does. Since the notification stands in for the voice, a config that sets the key with no `notifier`
-  does not load. A line shown while audio plays that the shutdown cut short keeps as said each item whose
-  notification went out (`Unsay`): that notification was all the line had to give, and undoing it would post the
-  same banner again at the next run. The line takes its opener's turn, as a said line does. `nudge.json` records
-  `playing` for the pass; `magnum nudge status` runs the command (not while the voice is off or a call is on, as
-  a pass does) and says whether other audio plays now, its last-pass line says a line was shown as a notification
-  alone, and its next line says "nothing aloud while audio playing". Doctor's check of the call's program now
+  does not load. Such a line tells only through its notifications, so it counts as said only where one went out:
+  `Unnote`, which the runner calls after every line, puts back as not told each item of the line whose
+  notification did not go out (macOS refused terminal-notifier, it failed, or the line named more than
+  `MaxNotes` waits), with `Unsay`'s per-item undoing, and when none went out, the hold the line ended (`Held`,
+  `Call`) too. A notifier that works again posts it at the next pass, and the first pass after the audio stops
+  says what never reached the operator; the review of the first version found that a refused notifier lost every
+  wait and reminder of a musical afternoon, each counted as said with nothing shown. `Unsay` of such a line (the
+  shutdown cut it short) does the same and no more: an item whose notification went out stays told, since undoing
+  it would post the same banner again at the next run. The line takes its opener's turn, as a said line does.
+  `nudge.json` records `playing` for the pass; `magnum nudge status` runs the command (not while the voice is off
+  or a call is on, as a pass does) and says whether other audio plays now, its last-pass line says nothing was
+  said aloud, and its next line says "nothing aloud while audio playing". Doctor's check of the call's program now
   takes the key (`doctorNudgeProgram`) and checks this one as `nudge audio`. Tests:
   TestOtherAudioHoldsTheVoiceAloneAndACallWinsOverIt, TestAPassWhileAudioPlaysPostsTheFreeLinesNotificationsSilently,
   TestTheEndOfOtherAudioSaysNothingAndTheRemindersKeepTheirSteps,
   TestAWaitNewWhileAudioPlaysIsPostedOnceAndNotSaidAsNewAfter, TestACallWithAudioPlayingIsACall,
-  TestAFullHoldWithAudioPlayingSaysAndPostsNothing, TestUnsayOfALineShownWhileAudioPlaysKeepsWhatWentOut, and the
-  cli's TestTheAudioCheckRunsOnlyWhenNoCallIsOnAndAPassWouldSayALine, TestOtherAudioShowsTheLineAsANotificationAlone,
-  TestTheAudioCheckIsNotAskedWhileTheVoiceIsOff, TestTheAudioChecksExitsMapToAudioOrNone,
+  TestAFullHoldWithAudioPlayingSaysAndPostsNothing, TestUnsayOfALineShownWhileAudioPlaysKeepsWhatWentOut,
+  TestALineShownWhileAudioPlaysWhoseNotificationDidNotGoOutToldNothing,
+  TestALongHoldsSummaryRefusedWhileAudioPlaysIsSaidWhenItStops, TestMoreThanFiveWaitsNewWhileAudioPlaysAreAllPosted,
+  and the cli's TestTheAudioCheckRunsOnlyWhenNoCallIsOnAndAPassWouldSayALine,
+  TestOtherAudioShowsTheLineAsANotificationAlone, TestTheAudioCheckIsNotAskedWhileTheVoiceIsOff,
+  TestTheAudioChecksExitsMapToAudioOrNone, TestARefusedNotificationWhileAudioPlaysIsToldLater,
   TestNudgeStatusSaysWhetherOtherAudioPlays and TestDoctorChecksTheAudioCommandsProgram, with config's
   TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt and TestNudgeValidateRefusesWhatItCannotRun extended.
 

@@ -245,3 +245,142 @@ func TestUnsayOfALineShownWhileAudioPlaysKeepsWhatWentOut(t *testing.T) {
 		t.Errorf("the next pass: %+v %v, want %q with b's note alone", l, ok, want)
 	}
 }
+
+// shownPass is a pass as `magnum nudge run` runs it (heldPlan) with a
+// notifier that posts every note of the line (posts) or none (macOS
+// refuses it), and undoes what did not go out (Unnote); it lists the line
+// as listen does, "" for none.
+func shownPass(s Settings, st *State, p Pass, posts bool) string {
+	before := st.Clone()
+	l, ok := heldPlan(s, st, p)
+	if !ok {
+		return ""
+	}
+	var posted []string
+	for _, n := range l.Notes {
+		if posts {
+			posted = append(posted, n.Key)
+		}
+	}
+	Unnote(st, before, l, posted)
+	return listen(p.Now, l)
+}
+
+// shownPasses is shownPass every 30 s from from to to, the notifier
+// posting while posts says so, listing the lines.
+func shownPasses(s Settings, st *State, from, to time.Duration, at func(d time.Duration) (Pass, bool)) []string {
+	var out []string
+	for d := from; d < to; d += 30 * time.Second {
+		p, posts := at(d)
+		p.Now = base.Add(d)
+		if l := shownPass(s, st, p, posts); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// A line shown while other audio plays tells only through its
+// notifications: when macOS refuses them (or they fail), it told nothing.
+// A new wait is said as new by the first pass after the audio stops, and a
+// reminder that falls due is said then, as if the audio had not held it;
+// a notifier that works again while the audio still plays posts it at the
+// next pass, which tells it, and nothing is caught up after.
+func TestALineShownWhileAudioPlaysWhoseNotificationDidNotGoOutToldNothing(t *testing.T) {
+	s := testSettings(t)
+	a := pr(12363, "Upgrade Alpine", base)
+	items := []needyou.Item{a}
+	for _, tc := range []struct {
+		name string
+		to   time.Duration // before the next reminder of the first two
+		at   func(d time.Duration) (Pass, bool)
+		want []string
+	}{
+		{"new, refused, then the audio stops", 15 * time.Minute, func(d time.Duration) (Pass, bool) {
+			return Pass{Items: items, Playing: d < time.Minute}, d >= time.Minute
+		}, []string{
+			fmt.Sprintf("0s new (audio playing) [%s sound=false]", a.Key),
+			fmt.Sprintf("30s new (audio playing) [%s sound=false]", a.Key),
+			fmt.Sprintf("1m0s new %q [%s sound=true]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.", a.Key),
+		}},
+		{"new, refused, then posted while the audio plays", 15 * time.Minute, func(d time.Duration) (Pass, bool) {
+			return Pass{Items: items, Playing: d < 2*time.Minute}, d >= 30*time.Second
+		}, []string{
+			fmt.Sprintf("0s new (audio playing) [%s sound=false]", a.Key),
+			fmt.Sprintf("30s new (audio playing) [%s sound=false]", a.Key),
+		}},
+		{"a reminder refused, then the audio stops", 20 * time.Minute, func(d time.Duration) (Pass, bool) {
+			return Pass{Items: items, Playing: d > 0 && d < 16*time.Minute}, d == 0 || d >= 16*time.Minute
+		}, []string{
+			fmt.Sprintf("0s new %q [%s sound=true]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.", a.Key),
+			fmt.Sprintf("15m0s reminder (audio playing) [%s sound=false]", a.Key),
+			fmt.Sprintf("15m30s reminder (audio playing) [%s sound=false]", a.Key),
+			fmt.Sprintf("16m0s reminder %q [%s sound=false]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call, for 16 minutes.", a.Key),
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &State{}
+			say(s, st, Pass{Now: base.Add(-time.Minute)})
+			if got := shownPasses(s, st, 0, tc.to, tc.at); !slices.Equal(got, tc.want) {
+				t.Errorf("the lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+		})
+	}
+}
+
+// A long hold whose summary macOS refuses while other audio plays is not
+// over: the first pass after the audio stops says its summary.
+func TestALongHoldsSummaryRefusedWhileAudioPlaysIsSaidWhenItStops(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	a := pr(12363, "Upgrade Alpine", base)
+	got := shownPasses(s, st, 0, 22*time.Minute, func(d time.Duration) (Pass, bool) {
+		return Pass{Items: []needyou.Item{a}, Locked: d > 0 && d < 20*time.Minute, Playing: d >= 20*time.Minute && d < 21*time.Minute},
+			d < 20*time.Minute
+	})
+	want := []string{
+		fmt.Sprintf("0s new %q [%s sound=true]", "Heads up. talkable twelve three sixty-three Upgrade Alpine: your call.", a.Key),
+		fmt.Sprintf("20m0s summary (audio playing) [%s sound=false]", a.Key),
+		fmt.Sprintf("20m30s summary (audio playing) [%s sound=false]", a.Key),
+		fmt.Sprintf("21m0s summary %q [%s sound=false]", "One thing waits on you: talkable twelve three sixty-three Upgrade Alpine, for 21 minutes.", a.Key),
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Seven waits new while other audio plays are one line that posts five
+// notifications; the two it could not post are not told, so the next pass
+// posts them, and none is said after the audio stops.
+func TestMoreThanFiveWaitsNewWhileAudioPlaysAreAllPosted(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	say(s, st, Pass{Now: base.Add(-time.Minute)})
+	var items []needyou.Item
+	for i := range 7 {
+		items = append(items, pr(100+i, "", base.Add(time.Duration(i)*time.Second)))
+	}
+	posted := map[string]int{}
+	var lines []string
+	for d := time.Duration(0); d < 14*time.Minute; d += 30 * time.Second {
+		before := st.Clone()
+		l, ok := heldPlan(s, st, Pass{Now: base.Add(d), Items: items, Playing: d < time.Minute})
+		if !ok {
+			continue
+		}
+		lines = append(lines, listen(base.Add(d), l))
+		var keys []string
+		for _, n := range l.Notes {
+			keys = append(keys, n.Key)
+			posted[n.Key]++
+		}
+		Unnote(st, before, l, keys)
+	}
+	if len(lines) != 2 || len(posted) != 7 {
+		t.Errorf("the lines\n%s\nposted %v; want two lines while the audio plays, and each wait's note once", strings.Join(lines, "\n"), posted)
+	}
+	for k, n := range posted {
+		if n != 1 {
+			t.Errorf("%s posted %d times", k, n)
+		}
+	}
+}

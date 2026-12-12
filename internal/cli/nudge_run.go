@@ -55,7 +55,8 @@ const (
 	// nudgeCheckTimeout bounds [nudge] on_call_command and
 	// audio_playing_command: one that does not end in time counts as no
 	// call, or no audio. execx sends SIGTERM at the timeout and SIGKILL
-	// killGrace (5 s) later, so a hung check holds a pass about 10 s at most.
+	// killGrace (5 s) later, so a hung check holds a pass about 10 s at most;
+	// the two run one after the other, so two hung checks about 20 s.
 	nudgeCheckTimeout = 5 * time.Second
 	// nudgeWarnEvery is how often one cause of failure is logged at most.
 	nudgeWarnEvery = time.Hour
@@ -410,7 +411,8 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 // on and whether another app plays sound (voiceHolds), asks the planner,
 // posts and says its line (a line a call holds back, or one shown while
 // other audio plays, only posts), and saves the state. A notification that
-// did not go out does not count (nudge.Unnote), and a line the shutdown cut
+// did not go out does not count (nudge.Unnote), nor does what it alone told
+// of a line shown while other audio plays, and a line the shutdown cut
 // short is not saved as said, so the next run says it. A registry a newer
 // build migrated ends the loop with errNudgeNewBuild once that build is
 // installed in place of this one; until then the pass goes on without the

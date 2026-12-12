@@ -180,7 +180,8 @@ type Note struct {
 // sound (a call, or another app's sound, silences everything audible); its
 // Kind, Why and Keys are those of the line the pass would have said. A
 // call's line is held back, to be said when the call ends; one shown while
-// other audio plays counts as said (Plan).
+// other audio plays counts as said for the items whose notification goes
+// out (Plan, Unnote).
 type Line struct {
 	Text      string
 	Kind      string
@@ -289,8 +290,10 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 // notifications leave out those the call posted (noteDue). A pass while
 // another app plays sound, with no call, is planned as a free pass, which
 // counts its line as said, and shows that line as its notifications alone,
-// with no sound (playing): nothing is caught up when the audio stops, and
-// the reminders keep their steps.
+// with no sound (playing): nothing is caught up when the audio stops, nor
+// when a call ends while it plays, and the reminders keep their steps. The
+// runner undoes what a notification that did not go out would have told
+// (Unnote).
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
 	st.record(items, p.Now, p.Unread)
@@ -407,9 +410,11 @@ func (s Settings) onCall(st *State, items []needyou.Item, now time.Time) (Line, 
 // playing is a pass while another app plays sound: it is the free pass
 // (free), which counts its line as said and ends a hold of the voice, but
 // the line has no words and its notifications no sound (silenced), so the
-// voice never competes with the audio; what the line said is never said
-// later, and the reminders go on at their steps. ok is false when the line
-// posts nothing.
+// voice never competes with the audio; what the line told is never said
+// later, and the reminders go on at their steps (Unnote undoes what a
+// notification that did not go out would have told). ok is false when the
+// line posts nothing: its items' banners went out on a call, or none is
+// due, and the line counts as said.
 func (s Settings) playing(st *State, items []needyou.Item, now time.Time) (Line, bool) {
 	line, ok := s.free(st, items, now)
 	if !ok || len(line.Notes) == 0 {
@@ -755,6 +760,12 @@ func (st *State) caughtUp(e Entry, it needyou.Item, gone []string, prev lists) E
 // was before Plan): macOS refused them, they failed, or the shutdown cut
 // them short. Each one's item has the count and the turn it had, so its
 // first notification that shows plays the sound, and it keeps its turn.
+// A line shown while other audio plays (HoldPlaying) tells its items
+// through its notifications alone, so each item it names whose own did not
+// go out (one macOS refused, or one past MaxNotes) is not told either, as
+// Unsay does: the next pass tells it, aloud once the audio stops. When none
+// went out, the hold the line ended (State.Held, State.Call) is back too,
+// so the first pass after the audio says what never reached you.
 func Unnote(st, before *State, line Line, posted []string) {
 	for _, n := range line.Notes {
 		e, ok := st.Items[n.Key]
@@ -765,6 +776,20 @@ func Unnote(st, before *State, line Line, posted []string) {
 		e.Alerts, e.Noted = max(e.Alerts-1, 0), b.Noted
 		st.Items[n.Key] = e
 	}
+	if line.VoiceHold != HoldPlaying {
+		return
+	}
+	if len(posted) == 0 {
+		st.unhold(before)
+	}
+	st.unsay(before, line, posted)
+}
+
+// unhold puts back the holds of the voice st had before Plan (a full hold,
+// a call), which the line that ended them did not end after all.
+func (st *State) unhold(before *State) {
+	st.Held, st.HeldSince = before.Held, before.HeldSince
+	st.Call, st.CallSince = before.Call, before.CallSince
 }
 
 // before is the entry of the item of key k in before, the state before
@@ -782,19 +807,28 @@ func (st *State) before(before *State, k string) (Entry, bool) {
 // (the shutdown cut it short; before is st as it was before Plan): its
 // items are not said (nor held back by a call: Entry.Muted, State.Call,
 // but for an item of a held line whose notification went out, so its banner
-// is not posted again; of a line shown while other audio plays, such an
-// item stays said: its notification was all the line had to give), and
-// their notifications count only when they went
-// out (posted, by key: Unnote), so an item's next one has no sound. An
-// item that was new and got none is forgotten, to be new again, and the
+// is not posted again), and their notifications count only when they went
+// out (posted, by key: Unnote), so an item's next one has no sound. A line
+// shown while other audio plays told what its notifications that went out
+// told, and no more: Unnote undoes the rest (unsay). An item that was new
+// and got none is forgotten, to be new again, and the
 // entry it set aside under its key (State.Aside) is put back. An item a
 // wait joined that got none is put back as it was, so the wait is new
 // again; one that went on with the entry of another of its PR's waits
 // keeps that entry's schedule under its own key.
 func Unsay(st, before *State, line Line, posted []string) {
 	Unnote(st, before, line, posted)
-	st.Held, st.HeldSince = before.Held, before.HeldSince
-	st.Call, st.CallSince = before.Call, before.CallSince
+	if line.VoiceHold == HoldPlaying {
+		return
+	}
+	st.unhold(before)
+	st.unsay(before, line, posted)
+}
+
+// unsay is Unsay's undoing of the items line names: each is not said, but
+// one of a line shown while other audio plays whose notification went out
+// (posted), which that notification told.
+func (st *State) unsay(before *State, line Line, posted []string) {
 	for _, k := range line.Keys {
 		e, ok := st.Items[k]
 		if !ok {

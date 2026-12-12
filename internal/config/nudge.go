@@ -38,12 +38,14 @@ type Nudge struct {
 	// sound now, such as music or a video (~ expands in its first word; no
 	// shell; empty for none): it exits 0 while one does, 1 when none does;
 	// any other exit, a failed start or a run past about 5 s (10 s at most,
-	// as the call check's) counts as none. While one does, a line is shown
-	// as its notifications alone (no voice, no sound, no chime), and counts
-	// as said: nothing is caught up when the audio stops. `magnum nudge run`
-	// runs it only while Voice is on, on a pass that would say a line, and
-	// only when no call is on (OnCallCommand). It needs a Notifier, which
-	// stands in for the voice.
+	// as the call check's) counts as none. The call check and this one run
+	// one after the other, so two hung checks hold a pass about 20 s at
+	// most. While one does, a line is shown as its notifications alone (no
+	// voice, no sound, no chime), and what went out counts as said: nothing
+	// is caught up when the audio stops. `magnum nudge run` runs it only
+	// while Voice is on, on a pass that would say a line, and only when no
+	// call is on (OnCallCommand). It needs a Notifier, which stands in for
+	// the voice.
 	AudioPlayingCommand []string `toml:"audio_playing_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.

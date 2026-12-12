@@ -180,7 +180,7 @@ func TestTheAudioChecksExitsMapToAudioOrNone(t *testing.T) {
 
 // `magnum nudge status` says whether other audio plays now, from the
 // command, and that a pass now would show its line as notifications alone;
-// the last pass says it was shown so. While a call is on it does not ask:
+// the last pass says it said nothing aloud. While a call is on it does not ask:
 // the call holds the voice already.
 func TestNudgeStatusSaysWhetherOtherAudioPlays(t *testing.T) {
 	call, audio := 1, 0
@@ -194,7 +194,7 @@ func TestNudgeStatusSaysWhetherOtherAudioPlays(t *testing.T) {
 	out := h.stdout.String()
 	for _, want := range []string{
 		"a notification alone while audio_playing_command finds other audio",
-		"(audio playing: shown as a notification alone)",
+		"(audio playing: nothing said aloud)",
 		"audio playing now: yes: a line is shown as its notifications alone, with no sound, and is not said later",
 	} {
 		if !strings.Contains(out, want) {
@@ -283,5 +283,57 @@ func TestDoctorChecksTheAudioCommandsProgram(t *testing.T) {
 	}
 	if c, ok := check([]string{testAudio}, false, notifier); ok {
 		t.Errorf("voice off: %+v; want no audio check", c)
+	}
+}
+
+// A line shown while other audio plays that macOS does not let
+// terminal-notifier post (it exits 3) told nothing: the first pass after
+// the audio stops says the wait as new; a notifier allowed meanwhile posts
+// it at the next pass while the audio still plays, which tells it, and the
+// audio's end says nothing.
+func TestARefusedNotificationWhileAudioPlaysIsToldLater(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// at the second pass: other audio plays, the notifier posts
+		playing, posts bool
+		said           int
+	}{
+		{"the audio stops", false, false, 1},
+		{"the notifier is allowed", true, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			audio, notifier := 0, 3
+			h := newAudioHarness(t, exitRule(testAudio, &audio), exitRule(testNotifier, &notifier))
+			h.items = []needyou.Item{talkable(12363, "Upgrade Alpine", h.now)}
+			n := h.loop(t)
+			n.pass(t.Context())
+			if got := h.said(); len(got) != 0 || len(h.fake.CallsWithPrefix(testNotifier)) != 1 {
+				t.Fatalf("the refused pass: said %q, tried %d notes", got, len(h.fake.CallsWithPrefix(testNotifier)))
+			}
+			if rec, _, _ := readNudgeRecord(h.ctx.Layout); rec.NotifierDenied.IsZero() || rec.State.Items[h.items[0].Key].Times != 0 {
+				t.Fatalf("the record after the refusal: %+v, want the refusal and the wait not told", rec)
+			}
+			h.now = h.now.Add(30 * time.Second)
+			if !tc.playing {
+				audio = 1
+			}
+			if tc.posts {
+				notifier = 0
+			}
+			n.pass(t.Context())
+			said := h.said()
+			if len(said) != tc.said || tc.said == 1 && !strings.HasSuffix(said[0], "talkable twelve three sixty-three Upgrade Alpine: your call.") ||
+				len(h.fake.CallsWithPrefix(testNotifier)) != 2 {
+				t.Fatalf("the second pass: said %q, tried %d notes in all; want %d line(s) and its note tried again", said, len(h.fake.CallsWithPrefix(testNotifier)), tc.said)
+			}
+			audio = 1
+			for range 28 { // to 14m30s
+				h.now = h.now.Add(30 * time.Second)
+				n.pass(t.Context())
+			}
+			if got := h.said(); len(got) != tc.said || len(h.fake.CallsWithPrefix(testNotifier)) != 2 {
+				t.Errorf("after: said %q, tried %d notes in all; want nothing more before the reminder", got, len(h.fake.CallsWithPrefix(testNotifier)))
+			}
+		})
 	}
 }

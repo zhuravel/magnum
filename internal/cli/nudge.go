@@ -82,7 +82,7 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"notifications with no chime and plays nothing aloud; any "+
 			"other answer is no call, and a failure is logged once an hour. With no call, it then runs [nudge] "+
 			"audio_playing_command the same way (when set): exit 0 is another app's sound, and the pass shows its line as "+
-			"its notifications alone, with no chime, and counts it as said. It exits at once while [nudge] enabled is false. While another "+
+			"its notifications alone, with no chime, and counts as said each wait whose notification went out. It exits at once while [nudge] enabled is false. While another "+
 			"`magnum nudge run` runs (one by hand, or the LaunchAgent's), it says so once and waits, then takes over when that "+
 			"one ends.",
 		func(pos []string) int { return runNudgeRun(c, pos) })
@@ -343,7 +343,7 @@ func runNudgeStatus(c *Context, pos []string) int {
 		case rec.OnCall:
 			hold = " (" + nudge.HoldOnCall + ": nothing said aloud)"
 		case rec.Playing:
-			hold = " (" + nudge.HoldPlaying + ": shown as a notification alone)"
+			hold = " (" + nudge.HoldPlaying + ": nothing said aloud)"
 		}
 		fmt.Fprintf(w, "last pass: %s by pid %d%s\n", nudgeClock(rec.At, now), rec.PID, hold)
 	}
