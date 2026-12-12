@@ -45,7 +45,7 @@ const (
 	evalCorpusFile       = "eval.toml"
 	evalLegacyCorpusFile = "eval.local.toml"
 	// evalFlagged is the outcome of a case that is not replayed
-	// (evalrun.Refused).
+	// (evalrun.RefusedFor).
 	evalFlagged = evalrun.OutcomeFlagged
 	// evalCorpusFlagUsage describes --corpus (evalCorpusPath).
 	evalCorpusFlagUsage = "this corpus file alone (default: " + evalCorpusFile + " next to config.toml, then the learned corpus and the local cases')"
@@ -325,7 +325,8 @@ func runEvalRun(c *Context, f evalRunFlags) int {
 		Logger:   app.NewLogger(nil, c.Stderr, slog.LevelWarn),
 		Progress: func(format string, args ...any) { fmt.Fprintf(c.Stdout, "      "+format+"\n", args...) },
 		Warn:     func(format string, args ...any) { fmt.Fprintf(c.Stderr, "magnum eval run: "+format+"\n", args...) }}
-	opts := evalrun.Options{Candidate: f.candidate, JudgeOnly: f.judgeOnly, NoNotes: f.noNotes, Keep: f.keep, Force: f.force, AgentTag: evalAgentTag(run.ID), RunDir: dir}
+	opts := evalrun.Options{Candidate: f.candidate, JudgeOnly: f.judgeOnly, NoNotes: f.noNotes, Keep: f.keep, Force: f.force, AgentTag: evalAgentTag(run.ID), RunDir: dir,
+		WithoutCodex: true} // a flagged PR's case replays as magnum reviews a flagged PR
 	run.Commit, run.Dirty = evalMagnumCommit(ctx, c)
 	fmt.Fprintf(c.Stdout, "eval run %s: %d case(s)%s, corpus %s, results in %s%s\n", run.ID, len(cases), evalLearnedCases(learned, cases),
 		evalCorpusNames(path, learned, local), inspTilde(dir), evalPanesWhere(panes))
@@ -341,7 +342,7 @@ func runEvalRun(c *Context, f evalRunFlags) int {
 		cr := eval.CaseRun{Case: ec.Name, Kind: ec.Kind, PR: ec.PR, Head: ec.Head, Started: now()}
 		refused := ""
 		if stopped == "" && ctx.Err() == nil {
-			refused = evalrun.Refused(ctx, deps, ec)
+			refused = evalrun.RefusedFor(ctx, deps, ec, opts)
 		}
 		switch {
 		case stopped != "":

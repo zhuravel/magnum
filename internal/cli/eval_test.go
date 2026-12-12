@@ -183,6 +183,28 @@ func evalCorpusOf(t *testing.T, name, pr string) string {
 	return corpus
 }
 
+// A case whose PR is flagged replays in `eval run` as magnum reviews a flagged PR, without Codex,
+// when that leaves no Codex role (evalrun.RefusedFor with Options.WithoutCodex): it is not refused,
+// and its replay is asked to go without Codex. The skill gate's replays are not (Refused).
+func TestEvalRunReplaysAFlaggedPRsCaseWithoutCodex(t *testing.T) {
+	f := newInspFixture(t)
+	if err := eval.MarkFlagged(evalRunsRoot(f.Ctx.Layout), eval.Flagged{Case: "was-7", PR: "talkable/talkable#7", Run: "20261007-134000",
+		Reason: "Codex refused the review"}); err != nil {
+		t.Fatal(err)
+	}
+	var got []evalrun.Options
+	evalSys.RunCase = func(_ context.Context, _ evalrun.Deps, ec eval.Case, o evalrun.Options) eval.CaseRun {
+		got = append(got, o)
+		return eval.CaseRun{Case: ec.Name, PR: ec.PR, Head: ec.Head, Outcome: "dry_run", NoCodexJudge: "claude-judge"}
+	}
+	if code := execute(f.Ctx, []string{"eval", "run", "--corpus", evalCorpusOf(t, "flagged-7", "talkable/talkable#7")}); code != 0 {
+		t.Fatalf("exit %d; stderr %s", code, f.Err)
+	}
+	if out := f.Out.String(); strings.Contains(out, "refused") || len(got) != 1 || !got[0].WithoutCodex {
+		t.Fatalf("output:\n%s\nreplays with %+v, want one without Codex", out, got)
+	}
+}
+
 // Only a '#' in the corpus kept the flagged talkable#11999 out of a replay:
 // `eval run` read flagged.json alone, by case name. A case whose PR the live
 // registry holds a Codex flag for is refused whatever the case is called,

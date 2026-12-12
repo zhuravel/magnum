@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -182,5 +183,30 @@ func TestAFlagWhoseFallbackIsGoneHoldsThePR(t *testing.T) {
 	h.wantState(2, store.PRIneligible)
 	if got := roleNames(h.e.rolesForPR(h.ctx, &h.cfg.Watches[0], h.pr(2).ID)); slices.Contains(got, "claude-judge") {
 		t.Errorf("rolesForPR = %v", got)
+	}
+}
+
+// FlaggedRoles is what a round of a flagged PR runs, and what `magnum eval
+// run` replays a flagged PR's case with: the watch's roles without the
+// flagged kind's (codex-review, a shell role on Codex, among them), the
+// flag's fallback judge in the judge's place. A flag that names no fallback
+// judge it can take (none, one gone from the config, one of the flagged
+// kind, a record that could not be parsed) gives no roles: it holds the PR.
+func TestFlaggedRolesDropTheFlaggedKindAndPutTheFallbackInTheJudgesPlace(t *testing.T) {
+	cfg := config.Defaults()
+	w := &config.Watch{Owner: "example"}
+	roles, ok := FlaggedRoles(cfg, w, CodexFlag{Kind: config.KindCodex, Fallback: "claude-judge"})
+	if got := roleNames(roles); !ok || !slices.Equal(got, []string{"claude-judge", "claude-review", "claude-simplify"}) {
+		t.Errorf("FlaggedRoles = %v, %v, want claude-judge, claude-review, claude-simplify", got, ok)
+	}
+	for name, f := range map[string]CodexFlag{
+		"no fallback":            {Kind: config.KindCodex},
+		"a fallback gone":        {Kind: config.KindCodex, Fallback: "nope"},
+		"a fallback of its kind": {Kind: config.KindCodex, Fallback: "codex-judge"},
+		"an unreadable record":   ParseCodexFlag("{"),
+	} {
+		if roles, ok := FlaggedRoles(cfg, w, f); ok || roles != nil {
+			t.Errorf("%s: FlaggedRoles = %v, %v, want none", name, roleNames(roles), ok)
+		}
 	}
 }

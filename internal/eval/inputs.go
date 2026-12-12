@@ -137,7 +137,8 @@ func union(a, b map[string]string) map[string]string {
 }
 
 // CaseInputs are the inputs replay cr of run r read, which Baselines, JudgeBaselines and NewestReplay
-// match on: the case's own (CaseRun.Inputs, a local case's round), else the run's (Run.Inputs). A
+// match on: the case's own (CaseRun.Inputs, a local case's round or a posted case's replay without
+// Codex), else the run's (Run.Inputs). A
 // local case's replay that recorded none ran before its round's reviewer read the factory's local
 // reviewer prompt: it read the posted one, as no local round does, so its inputs are "", which no
 // inputs match.

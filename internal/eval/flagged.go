@@ -2,12 +2,14 @@ package eval
 
 // Flagged cases: a case whose replay its agent's provider refused (the
 // round's outcome "refused": Codex flagged the content as a possible
-// cybersecurity risk) is never replayed, since Codex may block an account
-// it takes for a cyber abuser. The run records the case's outcome as any
-// other; the cases flagged so far are kept in FlaggedFile under the runs'
-// root, which `magnum eval run` reads before it starts a case and refuses
-// a flagged one with the reason, matched by the case's name or its PR
-// (FlaggedCase). Deleting a case's entry there replays it again, unless the
+// cybersecurity risk) is never replayed with Codex again, since Codex may
+// block an account it takes for a cyber abuser. The run records the case's
+// outcome as any other; the cases flagged so far are kept in FlaggedFile
+// under the runs' root, which `magnum eval run` reads before it starts a
+// case, matched by the case's name or its PR (FlaggedCase): a flagged one
+// replays as magnum reviews a flagged PR, without Codex, or is refused with
+// the reason when those roles would still run Codex (evalrun.RefusedFor).
+// Deleting a case's entry there replays it with Codex again, unless the
 // live registry holds a Codex flag for its PR (`magnum eval run` reads that
 // too).
 

@@ -47,7 +47,8 @@ import (
 const (
 	// OutcomeFlagged: the case is not replayed: an earlier replay of it or
 	// of its PR was refused (eval.FlaggedCase), or the live registry holds
-	// a Codex flag for its PR (Refused).
+	// a Codex flag for its PR, and it may not replay without Codex
+	// (RefusedFor).
 	OutcomeFlagged = eval.OutcomeFlagged
 	// OutcomeBudget: the Codex budget is at or past [usage] codex_soft
 	// (Options.Force runs anyway); no later case should start either.
@@ -209,6 +210,11 @@ type Options struct {
 	// NoNotes withholds the repository notes from every role; Keep leaves
 	// the case's worktree in place; Force runs past [usage] codex_soft.
 	NoNotes, Keep, Force bool
+	// WithoutCodex replays a posted case whose PR is flagged the way magnum
+	// reviews a flagged PR, without Codex (RefusedFor), as `magnum eval
+	// run` does; false refuses it, as the skill gate's replays do: the
+	// gate leaves flagged PRs out and compares with replays that ran Codex.
+	WithoutCodex bool
 	// AgentTag tags the case's agents (agents.Deps.Tag), the run's own;
 	// required, so the agents are never named as the PR's own.
 	AgentTag string
@@ -255,27 +261,54 @@ func (d Deps) warn(format string, args ...any) {
 // registry holds a Codex flag for its PR (liveFlag). A local case, whose
 // synthetic PR is in no registry, is refused for Codex's sake instead when
 // its round ran a Codex role on a task Codex must not see again
-// (localCodexRefusal).
+// (localCodexRefusal). It is RefusedFor a replay that may not go without
+// Codex, the skill gate's: RefusedFor names no refusal for a posted case
+// that replays without Codex.
 func Refused(ctx context.Context, d Deps, ec eval.Case) string {
+	return RefusedFor(ctx, d, ec, Options{})
+}
+
+// RefusedFor is Refused for a replay with o's settings: with
+// Options.WithoutCodex, a posted case whose PR is flagged (its live flag, or
+// an earlier refused replay of it) is not refused when the roles magnum's
+// rounds of the PR run hold no Codex role (flaggedReplay), and RunCase
+// replays it with those roles.
+func RefusedFor(ctx context.Context, d Deps, ec eval.Case, o Options) string {
+	_, why := refusal(ctx, d, ec, o.WithoutCodex)
+	return why
+}
+
+// refusal is RefusedFor (withoutCodex: Options.WithoutCodex) with, for a
+// posted case of a flagged PR that replays without Codex, how it replays
+// (nil for any other case).
+func refusal(ctx context.Context, d Deps, ec eval.Case, withoutCodex bool) (*noCodex, string) {
 	flagged, err := eval.LoadFlagged(RunsRoot(d.Layout))
 	if err != nil {
-		return "the flagged replays cannot be read (" + err.Error() + "), so the case is not replayed"
-	}
-	if f, ok := eval.FlaggedCase(flagged, ec); ok {
-		return f.Refusal()
+		return nil, "the flagged replays cannot be read (" + err.Error() + "), so the case is not replayed"
 	}
 	if ec.Local() {
-		return localCodexRefusal(ctx, d, ec, flagged)
+		if f, ok := eval.FlaggedCase(flagged, ec); ok {
+			return nil, f.Refusal()
+		}
+		return nil, localCodexRefusal(ctx, d, ec, flagged)
 	}
-	return liveFlag(ctx, d, ec)
+	nc, why := flaggedReplay(ctx, d, ec, flagged)
+	if nc != nil && !withoutCodex {
+		return nil, nc.refusal
+	}
+	return nc, why
 }
 
 // RunCase replays case ec and scores it. Every failure becomes the case's
 // outcome (OutcomeError, OutcomeBudget, OutcomeFlagged or the round's); a
 // refused replay is flagged (eval.MarkFlagged) so that it never runs again.
 // It starts nothing for options without an absolute RunDir or an AgentTag
-// (checked first), for a case Refused names, of a repository no watch
-// covers, or whose candidate is no candidate. One replay of a case runs at
+// (checked first), for a case RefusedFor names, of a repository no watch
+// covers, or whose candidate is no candidate. A posted case of a flagged PR
+// that o lets go without Codex (Options.WithoutCodex) replays with the roles
+// magnum's rounds of the PR run (flaggedReplay), says so once (Progress) and
+// records the judge and its own inputs (eval.CaseRun.NoCodexJudge,
+// noCodexInputs). One replay of a case runs at
 // a time, whoever starts it (`magnum eval run`, eval-at.sh through it, the
 // daemon's gate): it holds the case's lock (lockCase) from its first check
 // to the end of its cleanup, a second replay of the case waiting for it, and
@@ -306,7 +339,8 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 	}
 	defer lock.Release() // deferred first, so it runs after every other cleanup: the worktree's removal, the app's close
 	cr.Started = d.now()
-	if why := Refused(ctx, d, ec); why != "" {
+	nc, why := refusal(ctx, d, ec, o.WithoutCodex)
+	if why != "" {
 		return fail(OutcomeFlagged, errors.New(why))
 	}
 	cfg := d.Config
@@ -320,6 +354,12 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
 	w := cfg.WatchFor(full)
 	if w == nil {
 		return fail(OutcomeError, fmt.Errorf("%s is not watched: add it to a [[watch]] so magnum knows its roles and identity", full))
+	}
+	if nc != nil {
+		// A flagged PR's case: the roles magnum's rounds of it run, under inputs of its own.
+		w = nc.watch(w)
+		cr.NoCodexJudge, cr.Inputs = nc.judge, eval.TrialInputs(noCodexInputs(cfg, w), d.panes())
+		d.progress("%s, so the case replays as magnum reviews a flagged PR: without Codex, with %s as judge", nc.why, nc.judge)
 	}
 	var local LocalInputs // a local case's frozen inputs
 	if ec.Local() {
@@ -641,11 +681,17 @@ func liveFlag(ctx context.Context, d Deps, ec eval.Case) string {
 	f, ok, err := prFlag(ctx, d, ec.Owner, ec.Repo, ec.Number)
 	switch {
 	case err != nil:
-		return "the registry cannot say whether Codex flagged " + ec.PR + " (" + err.Error() + "), so the case is not replayed"
+		return flagUnread(ec, err)
 	case !ok:
 		return ""
 	}
 	return f.Sentence(ec.PR)
+}
+
+// flagUnread is why case ec is not replayed when the live registry cannot
+// say whether its PR is flagged (prFlag's err).
+func flagUnread(ec eval.Case, err error) string {
+	return "the registry cannot say whether Codex flagged " + ec.PR + " (" + err.Error() + "), so the case is not replayed"
 }
 
 // prFlag is the Codex flag the live registry holds for PR number of

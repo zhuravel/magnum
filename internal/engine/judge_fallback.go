@@ -76,25 +76,41 @@ func (e *Engine) rolesFlagged(ctx context.Context, w *config.Watch, prID int64, 
 // rolesNoted is rolesFlagged with what the Codex hard cap changed in a PR
 // without a flag (budget_fallback.go: cappedRoles, before the holds).
 func (e *Engine) rolesNoted(ctx context.Context, w *config.Watch, prID int64, f CodexFlag, flagged bool) ([]config.Role, withoutCodex) {
-	roles := e.cfg.RolesFor(w)
 	if !flagged {
-		capped, wc := e.cappedRoles(ctx, w, roles)
+		capped, wc := e.cappedRoles(ctx, w, e.cfg.RolesFor(w))
 		return e.heldRoles(ctx, w, prID, capped), wc // kind_hold.go: a shared launch failure's hold of a kind
 	}
-	return e.rolesOfFlag(w, roles, f), withoutCodex{}
+	return e.rolesOfFlag(w, f), withoutCodex{}
 }
 
-// rolesOfFlag is roles for a PR whose flag is f (rolesFlagged).
-func (e *Engine) rolesOfFlag(w *config.Watch, roles []config.Role, f CodexFlag) []config.Role {
-	fb, ok := e.fallbackRole(f)
+// rolesOfFlag is the roles of watch w for a PR whose flag is f
+// (rolesFlagged): FlaggedRoles, the watch's own for a flag without a
+// fallback judge (which holds the PR: setupRoles).
+func (e *Engine) rolesOfFlag(w *config.Watch, f CodexFlag) []config.Role {
 	if f.unread {
-		fb, ok = e.fallbackRole(CodexFlag{Kind: f.Kind, Fallback: e.refusalFallback(w, f.Kind)})
-		return withoutKind(roles, f.Kind, fb, ok)
+		fb, ok := e.fallbackRole(CodexFlag{Kind: f.Kind, Fallback: e.refusalFallback(w, f.Kind)})
+		return withoutKind(e.cfg.RolesFor(w), f.Kind, fb, ok)
 	}
-	if !ok {
+	if roles, ok := FlaggedRoles(e.cfg, w, f); ok {
 		return roles
 	}
-	return withoutKind(roles, f.Kind, fb, true)
+	return e.cfg.RolesFor(w)
+}
+
+// FlaggedRoles is the roles a round of a PR of watch w runs under cfg while
+// the PR holds flag f, as the daemon's rounds take them (rolesOfFlag): the
+// watch's (Config.RolesFor) without the roles of the flag's kind, the
+// flag's fallback judge in the judge's place. ok is false when the flag
+// names no fallback judge (none, one gone from cfg, one of the flagged kind,
+// a record that could not be parsed), which holds the PR: no round of it
+// runs (setupRoles). `magnum eval run` replays a flagged PR's case with
+// these roles (evalrun).
+func FlaggedRoles(cfg *config.Config, w *config.Watch, f CodexFlag) ([]config.Role, bool) {
+	fb, ok := flagFallback(cfg, f)
+	if !ok {
+		return nil, false
+	}
+	return withoutKind(cfg.RolesFor(w), f.Kind, fb, true), true
 }
 
 // withoutKind is roles without those of kind, and with fb in the judge's

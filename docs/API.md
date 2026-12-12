@@ -12267,6 +12267,16 @@ func FixNeedsAsked(msg string, entries []string) []string
     FixNeedsAsked keeps of entries those that msg still asks the author for
     (fixwork.FixNeedsAsked).
 
+func FlaggedRoles(cfg *config.Config, w *config.Watch, f CodexFlag) ([]config.Role, bool)
+    FlaggedRoles is the roles a round of a PR of watch w runs under cfg while
+    the PR holds flag f, as the daemon's rounds take them (rolesOfFlag):
+    the watch's (Config.RolesFor) without the roles of the flag's kind,
+    the flag's fallback judge in the judge's place. ok is false when the flag
+    names no fallback judge (none, one gone from cfg, one of the flagged kind,
+    a record that could not be parsed), which holds the PR: no round of it runs
+    (setupRoles). `magnum eval run` replays a flagged PR's case with these roles
+    (evalrun).
+
 func FormerIdentities(v string) []string
     FormerIdentities is the identity names v, a value of KVPRFormerIdentities,
     holds (nil when v is empty or unreadable): the engine's and `magnum
@@ -16222,10 +16232,11 @@ func AgentTag(id string) string
 func CaseInputs(r Run, cr CaseRun) string
     CaseInputs are the inputs replay cr of run r read, which Baselines,
     JudgeBaselines and NewestReplay match on: the case's own (CaseRun.Inputs,
-    a local case's round), else the run's (Run.Inputs). A local case's replay
-    that recorded none ran before its round's reviewer read the factory's
-    local reviewer prompt: it read the posted one, as no local round does,
-    so its inputs are "", which no inputs match.
+    a local case's round or a posted case's replay without Codex), else the
+    run's (Run.Inputs). A local case's replay that recorded none ran before
+    its round's reviewer read the factory's local reviewer prompt: it read the
+    posted one, as no local round does, so its inputs are "", which no inputs
+    match.
 
 func FullReplayFor(runs []Run, caseName, head string, like *Run) (Run, CaseRun, bool)
     FullReplayFor finds the replay a judge-only replay of case caseName at head
@@ -16404,10 +16415,16 @@ type CaseRun struct {
 	// again. A posted case's are re-read from ResultFile, so they are not kept.
 	Findings []Finding `json:"findings,omitempty"`
 	// Inputs are what a local case's replay read (evalrun.LocalReviewInputs: its round's reviewer
-	// reads the factory's local reviewer prompt, which the run's Inputs leave out), "" for a posted
-	// case, whose inputs are the run's, and for a local replay from before they were recorded
-	// (CaseInputs).
+	// reads the factory's local reviewer prompt, which the run's Inputs leave out), or a posted
+	// case's replayed without Codex (NoCodexJudge: the hash of the roles it ran, marked so no replay
+	// with Codex matches it); "" for another posted case, whose inputs are the run's, and for a
+	// local replay from before they were recorded (CaseInputs).
 	Inputs string `json:"inputs,omitempty"`
+	// NoCodexJudge is the judge of a posted case's replay that ran without Codex, its PR flagged
+	// (a Codex flag in magnum's registry, or an earlier refused replay of it): the roles magnum's
+	// rounds of a flagged PR run, this judge in the judge's place (evalrun.RunCase); "" for a case
+	// replayed with the watch's roles.
+	NoCodexJudge string `json:"no_codex_judge,omitempty"`
 	// Shadow is the case's shadow tally in a trial of another backend (Run.Panes): how often its
 	// agents' hooks, pane status and transcript agreed (Shadow); nil in the configured panes.
 	Shadow []Shadow `json:"shadow,omitempty"`
@@ -16777,7 +16794,8 @@ const (
 const (
 	// OutcomeFlagged: the case is not replayed: an earlier replay of it or
 	// of its PR was refused (eval.FlaggedCase), or the live registry holds
-	// a Codex flag for its PR (Refused).
+	// a Codex flag for its PR, and it may not replay without Codex
+	// (RefusedFor).
 	OutcomeFlagged = eval.OutcomeFlagged
 	// OutcomeBudget: the Codex budget is at or past [usage] codex_soft
 	// (Options.Force runs anyway); no later case should start either.
@@ -16936,9 +16954,25 @@ func Refused(ctx context.Context, d Deps, ec eval.Case) string
     Refused says why case ec is not replayed ("" = it may be): an earlier
     replay of it or of its PR, under any case name, was refused (the runs root's
     eval.FlaggedFile, which cannot be read refuses too), or the live registry
-    holds a Codex flag for its PR (liveFlag). A local case, whose synthetic PR
-    is in no registry, is refused for Codex's sake instead when its round ran a
-    Codex role on a task Codex must not see again (localCodexRefusal).
+    holds a Codex flag for its PR (liveFlag). A local case, whose synthetic
+    PR is in no registry, is refused for Codex's sake instead when its round
+    ran a Codex role on a task Codex must not see again (localCodexRefusal).
+    It is RefusedFor a replay that may not go without Codex, the skill gate's:
+    RefusedFor names no refusal for a posted case that replays without Codex.
+
+func RefusedFor(ctx context.Context, d Deps, ec eval.Case, o Options) string
+    RefusedFor is Refused for a replay with o's settings: with
+    Options.WithoutCodex, a posted case whose PR is flagged (its live flag,
+    or an earlier refused replay of it) is not refused when the roles magnum's
+    rounds of the PR run hold no Codex role (flaggedReplay), and RunCase replays
+    it with those roles.
+
+func ReplayInputs(ctx context.Context, d Deps, ec eval.Case) string
+    ReplayInputs are the inputs a replay of posted case ec records now with
+    d's config, as `magnum eval run` replays it (Options.WithoutCodex),
+    which eval.Baselines matches its stored replays on (eval.CaseInputs):
+    Inputs, or, for a case of a flagged PR that replays without Codex, its own
+    (noCodexInputs), which no replay with Codex has.
 
 func ReviewerInputs(cfg *config.Config) string
     ReviewerInputs is the part of Inputs the reviewer roles read
@@ -16954,16 +16988,20 @@ func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.Cas
     outcome (OutcomeError, OutcomeBudget, OutcomeFlagged or the round's);
     a refused replay is flagged (eval.MarkFlagged) so that it never runs again.
     It starts nothing for options without an absolute RunDir or an AgentTag
-    (checked first), for a case Refused names, of a repository no watch covers,
-    or whose candidate is no candidate. One replay of a case runs at a time,
-    whoever starts it (`magnum eval run`, eval-at.sh through it, the daemon's
-    gate): it holds the case's lock (lockCase) from its first check to the end
-    of its cleanup, a second replay of the case waiting for it, and Started
-    is when it took the lock. Its worktree is prepared as a per-PR review
-    checkout of the repository for the PR's number and torn down before it goes
-    (addCaseWorktree): a setup that fails ends the case eval.OutcomeEnvironment,
-    never scored. A local case (eval.KindLocal) replays its round from its
-    frozen inputs (replayLocal) after the same checks, the budget's included.
+    (checked first), for a case RefusedFor names, of a repository no watch
+    covers, or whose candidate is no candidate. A posted case of a flagged PR
+    that o lets go without Codex (Options.WithoutCodex) replays with the roles
+    magnum's rounds of the PR run (flaggedReplay), says so once (Progress)
+    and records the judge and its own inputs (eval.CaseRun.NoCodexJudge,
+    noCodexInputs). One replay of a case runs at a time, whoever starts it
+    (`magnum eval run`, eval-at.sh through it, the daemon's gate): it holds
+    the case's lock (lockCase) from its first check to the end of its cleanup,
+    a second replay of the case waiting for it, and Started is when it took the
+    lock. Its worktree is prepared as a per-PR review checkout of the repository
+    for the PR's number and torn down before it goes (addCaseWorktree):
+    a setup that fails ends the case eval.OutcomeEnvironment, never scored.
+    A local case (eval.KindLocal) replays its round from its frozen inputs
+    (replayLocal) after the same checks, the budget's included.
 
 func RunsRoot(l paths.Layout) string
     RunsRoot is where a layout's eval runs live: <state>/eval/<run id>/,
@@ -17268,6 +17306,11 @@ type Options struct {
 	// NoNotes withholds the repository notes from every role; Keep leaves
 	// the case's worktree in place; Force runs past [usage] codex_soft.
 	NoNotes, Keep, Force bool
+	// WithoutCodex replays a posted case whose PR is flagged the way magnum
+	// reviews a flagged PR, without Codex (RefusedFor), as `magnum eval
+	// run` does; false refuses it, as the skill gate's replays do: the
+	// gate leaves flagged PRs out and compares with replays that ran Codex.
+	WithoutCodex bool
 	// AgentTag tags the case's agents (agents.Deps.Tag), the run's own;
 	// required, so the agents are never named as the PR's own.
 	AgentTag string

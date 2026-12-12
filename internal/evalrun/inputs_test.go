@@ -286,3 +286,18 @@ func TestTheJiraSiteChangesTheInputsButNotTheReviewers(t *testing.T) {
 		t.Errorf("another token file changed the inputs to %s from %s", got, on)
 	}
 }
+
+// A replay of a flagged PR's case, which runs without Codex, records inputs of its own: a stable
+// hash of the roles it runs, marked so that no replay with Codex shares them, not even where both
+// run the same roles, and moving with the roles it runs.
+func TestANoCodexReplaysInputsAreNeverAReplayWithCodexs(t *testing.T) {
+	cfg := testConfig(t)
+	w := &config.Watch{Owner: "example"} // no roles list: the roles Inputs hashes
+	same := noCodexInputs(cfg, w)
+	if len(same) != 12 || same == Inputs(cfg) || same != noCodexInputs(cfg, w) {
+		t.Errorf("no-Codex inputs over the roles Inputs hashes = %q, Inputs %q: want a stable hash of their own", same, Inputs(cfg))
+	}
+	if fewer := noCodexInputs(cfg, &config.Watch{Owner: "example", Roles: []string{"claude-review", "codex-judge"}}); fewer == same {
+		t.Errorf("no-Codex inputs do not move with the roles: %q", fewer)
+	}
+}

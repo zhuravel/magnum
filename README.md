@@ -1108,9 +1108,14 @@ could not write holds the PR from memory and is written again every tick. A flag
 tick after the flag parks its idle agents and releases its pool slot (a `pr.codex_flag_released` event), unless
 `magnum open` pinned it for you to review by hand. Another PR's judge never hears of it: `related.json`
 leaves flagged PRs out. A `magnum eval run` case whose replay was refused is recorded in
-`<state>/eval/flagged.json` and never replayed, nor is another case on the same PR (`owner/repo#N`) or a
-case whose PR the registry holds a Codex flag for (`eval run` says so; delete its entry, or clear the
-flag, to replay it).
+`<state>/eval/flagged.json`. That case, another case on the same PR (`owner/repo#N`) and a case whose PR the
+registry holds a Codex flag for replay as magnum reviews a flagged PR: without the flagged kind's roles, the
+fallback judge (the flag's, else the watch's `judge_fallback`) in the judge's place. `eval run` says once that
+the case replays without Codex and with which judge, and the case records the judge (`no_codex_judge`) and
+inputs of its own, so a replay with Codex is never its baseline (nor in `eval baseline`). When those roles would
+still run Codex (no fallback judge, or one on Codex), the registry cannot say whether the PR is flagged, or no
+watch covers it, the case is refused as before (`eval run` says so; delete its entry, or clear the flag, to
+replay it with Codex). The skill gate and `eval guards` still leave flagged PRs out.
 
 The factory honors the flag too: it never runs Codex on a PR magnum flagged, nor on one whose work it
 marked itself. A fix loop's local round drops the flagged kind's roles and runs `claude-judge` (the
@@ -11501,7 +11506,7 @@ before and after it: the report prints the points the cases used (`codex: +2 poi
 next to the previous run, `notes differ from <run>: <case> (<file> changed)` when the judge read other notes, so a
 notes change is not taken for a skill change. `magnum eval baseline [--case NAME]...` lists, without replaying
 anything, the stored replays of each case at its head whose `inputs` match what this binary and config would use
-now. `magnum eval guards [--n N]` prints, one per line and without writing or replaying anything, the N (2)
+now (a flagged PR's case, which replays without Codex, on its replay's own inputs). `magnum eval guards [--n N]` prints, one per line and without writing or replaying anything, the N (2)
 guard cases the skill gate would take now: cases whose newest scored replay not made by a gate's candidate found
 a defect, the least recently replayed first (counting every replay, a gate's replays of its candidate and those
 without a score included), of a watched pull request nobody flagged (`--corpus FILE` reads that file alone); an improve run

@@ -32,7 +32,10 @@ import (
 // has its inputs (a landed candidate's replays are the next baseline).
 // magnum's own code is not part of it. "" without a config.
 func Inputs(cfg *config.Config) string {
-	return inputsOf(cfg, func(config.Role) bool { return true }, true)
+	if cfg == nil {
+		return ""
+	}
+	return inputsOf(cfg, cfg.RolesFor(nil), true, "")
 }
 
 // ReviewerInputs is the part of Inputs the reviewer roles read
@@ -43,7 +46,21 @@ func Inputs(cfg *config.Config) string {
 // replay can take the reports of a full replay whose reviewers read what its
 // own would (eval.FullReplayFor). "" without a config.
 func ReviewerInputs(cfg *config.Config) string {
-	return inputsOf(cfg, func(r config.Role) bool { return !r.Judge }, false)
+	if cfg == nil {
+		return ""
+	}
+	return inputsOf(cfg, slices.DeleteFunc(cfg.RolesFor(nil), func(r config.Role) bool { return r.Judge }), false, "")
+}
+
+// noCodexInputs are the Inputs of a replay of a flagged PR's case, whose
+// watch w names the roles magnum's rounds of the PR run, none on Codex
+// (RunCase: flaggedReplay), which the replay records as its own
+// (eval.CaseRun.Inputs): the same hash over those roles alone, with a mark
+// that no other inputs carry, so that no replay with Codex is the baseline
+// of one without it, nor the other way round, even where the roles hash
+// alike.
+func noCodexInputs(cfg *config.Config, w *config.Watch) string {
+	return inputsOf(cfg, cfg.RolesFor(w), true, "without codex")
 }
 
 // LocalReviewInputs are the Inputs of a local round reviewed with cfg
@@ -59,23 +76,20 @@ func LocalReviewInputs(cfg *config.Config) string {
 	return Inputs(LocalReviewConfig(cfg))
 }
 
-// inputsOf hashes the inputs of the roles of cfg that of takes, then the
-// stakes lines and the team lists, then, with judges, the simplification
-// caps and [jira].
-func inputsOf(cfg *config.Config, of func(config.Role) bool, judges bool) string {
-	if cfg == nil {
-		return ""
-	}
+// inputsOf hashes mark (none for Inputs and ReviewerInputs, which hash as
+// before it existed), the inputs of roles, then the stakes lines and the
+// team lists, then, with judges, the simplification caps and [jira].
+func inputsOf(cfg *config.Config, roles []config.Role, judges bool, mark string) string {
 	h := sha256.New()
 	write := func(parts ...string) {
 		for _, p := range parts {
 			fmt.Fprintf(h, "%d:%s\n", len(p), p)
 		}
 	}
-	for _, r := range cfg.RolesFor(nil) {
-		if !of(r) {
-			continue
-		}
+	if mark != "" {
+		write("mark", mark)
+	}
+	for _, r := range roles {
 		at := r
 		at.Skill = "" // its text is hashed below
 		role, _ := json.Marshal(at)

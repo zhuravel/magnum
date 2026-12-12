@@ -30,7 +30,8 @@ func newEvalBaselineCmd(c *Context) *cobra.Command {
 			"the roles' prompts, the role config, the stakes lines and the simplification caps; run.json's inputs), "+
 			"newest first. A new replay of such a case repeats one of them unless magnum's code changed since its "+
 			"commit (eval-at.sh compares the Go files). A local case matches on its round's own inputs, with the "+
-			"factory's local reviewer prompt in the posted one's place. It only reads: no replay starts.\n\n"+
+			"factory's local reviewer prompt in the posted one's place, and a case whose PR is flagged and replays without Codex "+
+			"on its replay's own inputs (the roles magnum's rounds of a flagged PR run). It only reads: no replay starts.\n\n"+
 			"Output, tab-separated: `inputs <hash>`, `local-inputs <hash>` when a case is local, then per case one `reuse <case> <run> <commit> <found>/<total>` "+
 			"line per stored run, or `run <case>` when there is none.",
 		func(pos []string) int {
@@ -66,10 +67,13 @@ func runEvalBaseline(c *Context, corpusFlag string, names []string) int {
 	if slices.ContainsFunc(cases, eval.Case.Local) {
 		fmt.Fprintf(c.Stdout, "local-inputs\t%s\n", local)
 	}
+	ctx, stop := signalContext()
+	defer stop()
+	deps := evalrun.Deps{Layout: c.Layout, Config: c.Config}
 	for _, ec := range cases {
-		in := inputs
-		if ec.Local() {
-			in = local // its round reads the factory's local reviewer prompt
+		in := local // its round reads the factory's local reviewer prompt
+		if !ec.Local() {
+			in = evalrun.ReplayInputs(ctx, deps, ec) // a flagged PR's case replays without Codex, under inputs of its own
 		}
 		found := eval.Baselines(runs, in, ec)
 		if len(found) == 0 {

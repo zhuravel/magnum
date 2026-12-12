@@ -26701,6 +26701,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAReplaysTicketKeepsOnlyTheCommentsWrittenByItsHead, and TestTheTicketRequestSendsTheCredentialsOnStdinNeverInArgv
     extended to the comment request (TestTheTicketKeepsTheQANotesFieldButNoComment is
     TestTheTicketKeepsTheQANotesField now); in pipeline TestABlindReplaysTicketKeepsOnlyTheCommentsWrittenByItsHead.
+- **`magnum eval run` replays a flagged PR's case without Codex** (2026-12-12, amends "`magnum eval run` never
+  replays a Codex-flagged PR"). Since "A refused PR goes on with the fallback judge", magnum keeps reviewing a
+  flagged PR without Codex, but `eval run` refused every case of one ("refused: Codex flagged this PR ... magnum
+  reviews it without Codex from now on, with claude-judge as judge"), so a PR that live rounds still review could
+  never be measured. Now `eval run` (evalrun.Options.WithoutCodex) replays such a case with the roles magnum's
+  rounds of the PR run: engine.FlaggedRoles, which the round's setup takes them from too (rolesOfFlag), the
+  watch's without the flagged kind's and the flag's fallback judge in the judge's place. A PR that an earlier
+  replay was refused on (flagged.json), with no flag in the registry, goes by the flag a refusal by Codex would
+  set (the watch's judge_fallback). The case replays only when the flag names a fallback judge and the roles its
+  round's watch then runs hold no Codex role (codexRoles); otherwise it is refused as before, with the same
+  words, and so is a case whose PR the registry cannot say about or no watch covers.
+  - Words and inputs: the run's log says once that the case replays without Codex and with which judge, and the
+    case records the judge (`no_codex_judge`, also in report.md) and inputs of its own (`inputs`: the hash of the
+    roles it ran, with a mark no other inputs carry). `eval baseline` keys the case by them (evalrun.ReplayInputs),
+    so eval-at.sh never reuses a replay with Codex beside one without it, nor the other way round.
+  - Unchanged: the skill gate leaves flagged PRs out (gateFlagged), and its replays (no WithoutCodex) refuse a
+    PR flagged after the gate chose it, since the gate compares with replays that ran Codex; `eval guards`, which
+    mirrors the gate, and local cases (localCodexRefusal) are unchanged too.
+  - Rejected: lifting the flag for the replay (the replay would show Codex the PR again, and Codex may block an
+    account it flags); refusing as before (a PR that magnum still reviews is never measured); a copy of the
+    engine's role filter in evalrun (it would drift from the rounds'); replaying flagged PRs in the gate too (its
+    baselines ran Codex).
+  - Tests, failing first: in evalrun TestAFlaggedPRsCaseReplaysWithoutCodexAsMagnumReviewsIt,
+    TestACaseWhoseEarlierReplayWasRefusedReplaysWithoutCodex, TestAFlaggedPRWhoseRoundsWouldRunCodexIsRefused and
+    TestANoCodexReplaysInputsAreNeverAReplayWithCodexs; in engine
+    TestFlaggedRolesDropTheFlaggedKindAndPutTheFallbackInTheJudgesPlace; in cli
+    TestEvalRunReplaysAFlaggedPRsCaseWithoutCodex and TestEvalBaselineMatchesAFlaggedPRsCaseOnItsReplayWithoutCodex.
 
 - **The daemon stops the test processes agents leave behind** (2026-12-12). On 2026-12-12 the machine lagged for
   about 86 minutes: nine orphaned test-runner workers held about 4.5 GB each, all with ppid 1 and one process

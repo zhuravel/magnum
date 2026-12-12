@@ -53,10 +53,16 @@ type CaseRun struct {
 	// again. A posted case's are re-read from ResultFile, so they are not kept.
 	Findings []Finding `json:"findings,omitempty"`
 	// Inputs are what a local case's replay read (evalrun.LocalReviewInputs: its round's reviewer
-	// reads the factory's local reviewer prompt, which the run's Inputs leave out), "" for a posted
-	// case, whose inputs are the run's, and for a local replay from before they were recorded
-	// (CaseInputs).
+	// reads the factory's local reviewer prompt, which the run's Inputs leave out), or a posted
+	// case's replayed without Codex (NoCodexJudge: the hash of the roles it ran, marked so no replay
+	// with Codex matches it); "" for another posted case, whose inputs are the run's, and for a
+	// local replay from before they were recorded (CaseInputs).
 	Inputs string `json:"inputs,omitempty"`
+	// NoCodexJudge is the judge of a posted case's replay that ran without Codex, its PR flagged
+	// (a Codex flag in magnum's registry, or an earlier refused replay of it): the roles magnum's
+	// rounds of a flagged PR run, this judge in the judge's place (evalrun.RunCase); "" for a case
+	// replayed with the watch's roles.
+	NoCodexJudge string `json:"no_codex_judge,omitempty"`
 	// Shadow is the case's shadow tally in a trial of another backend (Run.Panes): how often its
 	// agents' hooks, pane status and transcript agreed (Shadow); nil in the configured panes.
 	Shadow []Shadow `json:"shadow,omitempty"`
@@ -507,6 +513,9 @@ func WriteMarkdown(w io.Writer, r Run) {
 		fmt.Fprintf(w, ", outcome %s", c.Outcome)
 		if c.JudgeOnly {
 			fmt.Fprintf(w, ", the judge alone on the reviewers' reports of run %s", c.ReportsRun)
+		}
+		if c.NoCodexJudge != "" {
+			fmt.Fprintf(w, ", without Codex (its PR is flagged), %s judging", c.NoCodexJudge)
 		}
 		fmt.Fprintln(w)
 		if c.Error != "" {
