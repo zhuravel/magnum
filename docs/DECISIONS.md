@@ -26731,11 +26731,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   works. `[daemon] stray_sweep` (default true) turns the sweep off. Rejected: matching processes by name (as first
   asked: a name says nothing of whose a process is, and a developer's own test runner has the same one); stopping
   single members (a group stops whole or not at all); asking lsof about every pid (a slow external volume blocks
-  it, and only an orphan can be a stray). Tests, failing first, with fakes for the table, lsof and the signals:
-  TestAStrayGroupInARemovedScratchFolderGetsTermThenKill, TestAProcessInALiveRoundsScratchFolderIsNotStopped,
-  TestAProcessOutsideTheScratchRootsIsNeverStopped, TestAGroupWithOneMemberThatIsNoCandidateIsNotStopped,
-  TestAPidWhoseStartChangedIsNotSignalled, TestACwdLookupThatTimesOutStopsNothingAndWarnsOnce and
-  TestTheSweepRunsOffTheTickAtMostOnceAMinute.
+  it, and only an orphan can be a stray). The prompts that run tests (`claude-review.md`, `claude-rereview.md`,
+  `claude-restart.md` and `judge-own-pass.md`) also say in one sentence to run at most one full test suite at a
+  time and to stop a test run by its process group (`kill -- -<pgid>`), never with `pkill` on a name. The review
+  skill stays unchanged, because it is at its byte cap. Tests, failing first, with fakes for the table, lsof and
+  the signals: TestAStrayGroupInARemovedScratchFolderGetsTermThenKill,
+  TestAProcessInALiveRoundsScratchFolderIsNotStopped, TestAProcessOutsideTheScratchRootsIsNeverStopped,
+  TestAGroupWithOneMemberThatIsNoCandidateIsNotStopped, TestAPidWhoseStartChangedIsNotSignalled,
+  TestACwdLookupThatTimesOutStopsNothingAndWarnsOnce, TestTheSweepRunsOffTheTickAtMostOnceAMinute and
+  TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup.
 
 - **Lasting memory pressure holds new automatic review rounds** (2026-12-12). In the lag above,
   `machine.memory_pressure` went to warn at 08:07:21Z and back to normal at 09:33:44Z, after the manual stop, and

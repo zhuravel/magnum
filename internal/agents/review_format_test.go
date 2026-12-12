@@ -2265,6 +2265,25 @@ func TestTheFixSkillAndThePromptsSendScratchWorkToTheScratchFolder(t *testing.T)
 	}
 }
 
+// A review pane ran `pkill -f` on its own test driver in the same second its
+// next suite started, while another full suite ran beside it: the workers
+// lost their parent and kept their memory until the machine ran short. The
+// prompts that run tests (the claude reviewers' and the judge's own pass)
+// allow one full suite at a time and stop a run by its process group; the
+// skill stays at its byte cap.
+func TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup(t *testing.T) {
+	const say = "Run at most one full test suite at a time, and stop a test run by its process group (`kill -- -<pgid>`), never with `pkill` on a name."
+	for _, name := range []string{"claude-review.md", "claude-rereview.md", "claude-restart.md", "judge-own-pass.md"} {
+		text, ok := prompts.Read(name)
+		if !ok {
+			t.Fatalf("no embedded %s", name)
+		}
+		if strings.Count(text, say) != 1 {
+			t.Errorf("%s does not say once: %s", name, say)
+		}
+	}
+}
+
 // On talkable#12032 two P3s were declined at net 0 and +2.2 and a P2 at net
 // -6: a net is the author's weighing of costs only they see, so the judge
 // answers the reason's facts, never the number, and posts no score of its own.
