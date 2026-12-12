@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/eval"
+	"github.com/zhuravel/magnum/internal/evalrun"
 )
 
 // `eval guards` prints, one per line, the cases the skill gate would guard
@@ -82,5 +84,43 @@ func TestEvalGuardsPrintsTheCasesTheGateWouldGuard(t *testing.T) {
 	}
 	if code := execute(f.Ctx, []string{"eval", "guards", "--corpus", corpus, "--n", "-1"}); code != 2 {
 		t.Fatalf("--n -1: exit %d, want a usage error", code)
+	}
+}
+
+// A flagged PR whose case `eval run` replays without Codex (evalrun.RefusedFor with
+// Options.WithoutCodex names no refusal for it) is still no guard: the skill gate leaves every
+// flagged PR out (gateFlagged), and `eval guards` lists what the gate would take, so the two stay in
+// step.
+func TestEvalGuardsLeaveOutAFlaggedPRThatReplaysWithoutCodex(t *testing.T) {
+	f := newInspFixture(t)
+	cfg := f.config(t)
+	corpus := filepath.Join(t.TempDir(), "eval.toml")
+	var toml string
+	for _, c := range []struct{ name, pr string }{{"geo", "talkable/talkable#3"}, {"flagged", "talkable/talkable#8"}} {
+		toml += "[[case]]\nname = \"" + c.name + "\"\npr = \"" + c.pr + "\"\nhead = \"" + evalTestHead + "\"\n" +
+			"[[case.defect]]\nid = \"d\"\ntitle = \"t\"\nmatch = [\"x\"]\n\n"
+	}
+	writeEvalFile(t, corpus, toml)
+	root := evalRunsRoot(f.Ctx.Layout)
+	for i, c := range []struct{ id, name string }{{"20261001-090000", "flagged"}, {"20261002-090000", "geo"}} { // flagged: the least recently replayed
+		r := eval.Run{ID: c.id, Inputs: "0123456789ab", Started: time.Date(2026, 10, 1+i, 9, 0, 0, 0, time.UTC),
+			Cases: []eval.CaseRun{{Case: c.name, Head: evalTestHead, Outcome: "dry_run", Score: &eval.Score{Found: 1, Total: 1}}}}
+		if err := eval.SaveRun(filepath.Join(root, r.ID), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := eval.MarkFlagged(root, eval.Flagged{Case: "flagged", PR: "talkable/talkable#8", Run: "20261001-090000", Reason: "refused"}); err != nil {
+		t.Fatal(err)
+	}
+	ec := eval.Case{Name: "flagged", PR: "talkable/talkable#8", Owner: "talkable", Repo: "talkable", Number: 8, Head: evalTestHead}
+	deps := evalrun.Deps{Layout: f.Ctx.Layout, Config: cfg}
+	if why := evalrun.RefusedFor(context.Background(), deps, ec, evalrun.Options{WithoutCodex: true}); why != "" {
+		t.Fatalf("the flagged case does not replay without Codex (%q): the test needs one that does", why)
+	}
+	if code := execute(f.Ctx, []string{"eval", "guards", "--corpus", corpus}); code != 0 {
+		t.Fatalf("exit %d; stderr %s", code, f.Err)
+	}
+	if got := f.Out.String(); got != "geo\n" {
+		t.Fatalf("output %q, want geo alone: a flagged PR is no guard", got)
 	}
 }
