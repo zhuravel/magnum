@@ -1,0 +1,98 @@
+package execx
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// ProcessTableRSS is ProcessTable with each process's resident memory (RSS)
+// and its start in UTC, the words ProcessStart reads, so that a row's start
+// compares with a later ProcessStart of its pid: `ps -A -o
+// pid=,ppid=,pgid=,rss=,stat=,lstart=,comm=` in the C locale and TZ=UTC0. A
+// line it cannot read is skipped.
+func ProcessTableRSS(ctx context.Context, r Runner) ([]Process, error) {
+	res, err := r.Run(ctx, Cmd{Name: "ps", Args: []string{"-A", "-o", "pid=,ppid=,pgid=,rss=,stat=,lstart=,comm="},
+		Env: map[string]string{"LC_ALL": "C", "TZ": "UTC0"}, Timeout: processTableTimeout, Label: "ps process table with memory", Quiet: true})
+	if err != nil {
+		return nil, fmt.Errorf("read the process table: %w", err)
+	}
+	var out []Process
+	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
+		m := psRSSRow.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		pid, _ := strconv.Atoi(m[1])
+		ppid, _ := strconv.Atoi(m[2])
+		pgid, _ := strconv.Atoi(m[3])
+		kb, _ := strconv.ParseInt(m[4], 10, 64)
+		if pid <= 0 {
+			continue
+		}
+		out = append(out, Process{PID: pid, PPID: ppid, PGID: pgid, RSS: kb << 10, Zombie: strings.HasPrefix(m[5], "Z"),
+			Start: strings.Join(strings.Fields(m[6]), " "), Name: filepath.Base(strings.TrimSpace(m[7]))})
+	}
+	return out, nil
+}
+
+// psRSSRow is one line of ProcessTableRSS's ps: pid, ppid, pgid, rss (KiB),
+// stat, the five words of lstart and comm.
+var psRSSRow = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(\S.*)$`)
+
+// ProcessCwds reads the working directory of each of pids through r, a
+// probe that timeout bounds: `lsof -b -w -a -d cwd -Fn -p <pids>` in the C
+// locale (-b: no kernel call that can block on a volume, -w: no warnings).
+// A pid lsof does not show is left out. lsof exits 1 when a pid it was given
+// has ended, and what it printed is still read then unless its stderr says
+// more than its warnings. macOS's lsof names a directory that was removed by
+// the path it had. No pids, no lsof.
+func ProcessCwds(ctx context.Context, r Runner, pids []int, timeout time.Duration) (map[int]string, error) {
+	if len(pids) == 0 {
+		return map[int]string{}, nil
+	}
+	ids := make([]string, 0, len(pids))
+	for _, p := range slices.Sorted(slices.Values(pids)) {
+		if s := strconv.Itoa(p); !slices.Contains(ids, s) {
+			ids = append(ids, s)
+		}
+	}
+	res, err := r.Run(ctx, Cmd{Name: "lsof", Args: []string{"-b", "-w", "-a", "-d", "cwd", "-Fn", "-p", strings.Join(ids, ",")},
+		Env: map[string]string{"LC_ALL": "C"}, Timeout: timeout, Label: "lsof working directories", Probe: true, Quiet: true})
+	if e, ok := errors.AsType[*ExitError](err); ok && e.Code == 1 && lsofWarningsOnly(e.Stderr) {
+		err = nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the working directories of %d processes: %w", len(ids), err)
+	}
+	cwd := map[int]string{}
+	pid := 0
+	for line := range strings.SplitSeq(string(res.Stdout), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid, _ = strconv.Atoi(line[1:])
+		case strings.HasPrefix(line, "n") && pid > 0:
+			if _, ok := cwd[pid]; !ok {
+				cwd[pid] = line[1:]
+			}
+		}
+	}
+	return cwd, nil
+}
+
+// lsofWarningsOnly reports whether lsof's stderr holds nothing but its
+// warnings ("lsof: WARNING: …").
+func lsofWarningsOnly(stderr string) bool {
+	for line := range strings.SplitSeq(stderr, "\n") {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "lsof: WARNING") {
+			return false
+		}
+	}
+	return true
+}

@@ -581,7 +581,7 @@ type statusKindCount struct {
 
 // statusPause is one reason automation (or part of it) is held back.
 type statusPause struct {
-	Scope  string     `json:"scope"` // daemon, herdr, infra, needs you (a down service of the machine past its grace), held (one within its grace), codex, claude, watch:<owner>, identity:<name>, github, github:<identity>
+	Scope  string     `json:"scope"` // daemon, herdr, infra, needs you (a down service of the machine past its grace, the memory hold), held (one within its grace), codex, claude, watch:<owner>, identity:<name>, github, github:<identity>
 	Reason string     `json:"reason"`
 	Detail string     `json:"detail,omitempty"`
 	Until  *time.Time `json:"until,omitempty"`
@@ -629,6 +629,9 @@ type statusMemory struct {
 	engine.MemorySample
 	AgentsLive    *int `json:"agents_live,omitempty"`
 	AgentsWorking *int `json:"agents_working,omitempty"`
+	// Hold is the daemon's hold of new automatic rounds on lasting pressure
+	// (engine.KVMemoryHold; nil when none holds).
+	Hold *engine.MemoryHold `json:"hold,omitempty"`
 }
 
 // statusPRLine is one PR in the QUEUE or CLOSED-pending list.

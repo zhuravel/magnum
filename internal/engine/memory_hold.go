@@ -1,0 +1,353 @@
+package engine
+
+// The memory hold (DECISIONS "Lasting memory pressure holds new automatic
+// review rounds"): on 2026-12-12 the pressure stayed at warn for 86 minutes
+// while nine orphaned test workers held about 40 GB, and nothing held new
+// work, because the memory samples only measured. Once the level stays at
+// warn or critical for [daemon] memory_hold_after, dispatch starts no new
+// automatic review round (a requested round and `magnum review` still run)
+// until two samples in a row read normal, and the hold's start sends one
+// notice, a toast and the needs-you line of `magnum status`, which names the
+// largest process groups by resident memory with the pane or round each came
+// from. The swap is no gate: macOS shrinks its swap files, so their use
+// stays over 90% at normal pressure.
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// KVMemoryHold holds the memory hold while it lasts (MemoryHold, JSON),
+// which `magnum status` shows on its memory line and as a needs-you line;
+// the hold's end, and the daemon's first memory sample, delete it.
+const KVMemoryHold = "machine.memory_hold"
+
+// EventMemoryHold is recorded when the memory hold starts (warn) and ends
+// (info).
+const EventMemoryHold = "machine.memory_hold"
+
+const (
+	// memoryHoldNormals is how many normal samples in a row end the hold.
+	memoryHoldNormals = 2
+	// memoryHoldLargest is how many process groups its notice names.
+	memoryHoldLargest = 5
+	// memoryHoldTitle is its toast's title.
+	memoryHoldTitle = "magnum: new reviews held for memory"
+)
+
+// MemoryHold is a hold of new automatic review rounds on lasting memory
+// pressure: when it began (Since), the first sample of the run of warn and
+// critical that started it (HighSince), that sample's level and the largest
+// process groups by resident memory, each with the pane or round it came
+// from when magnum knows it (empty until they were read, or when the process
+// table could not be).
+type MemoryHold struct {
+	Since     time.Time `json:"since"`
+	HighSince time.Time `json:"high_since"`
+	Pressure  string    `json:"pressure"`
+	Largest   []string  `json:"largest,omitempty"`
+}
+
+// Line is the hold as the memory line says it: "new automatic rounds held
+// since 09:17 (warn or critical since 09:07)".
+func (h MemoryHold) Line(now time.Time) string {
+	return fmt.Sprintf("new automatic rounds held since %s (warn or critical since %s)", textx.Clock(h.Since, now), textx.Clock(h.HighSince, now))
+}
+
+// LargestText is its largest process groups as one line: "largest: vitest
+// ×9 40.5 GB (pgid 812, example/shop#7 claude-review), ...", "" when none
+// were read.
+func (h MemoryHold) LargestText() string {
+	if len(h.Largest) == 0 {
+		return ""
+	}
+	return "largest: " + strings.Join(h.Largest, ", ")
+}
+
+// memoryHoldWatch is the hold's state (memoryWatch.hold): the tick's alone,
+// but on, which waitFor reads off the tick too (a re-review that follows a
+// round).
+type memoryHoldWatch struct {
+	// cleared says the hold a stopped daemon left recorded was deleted.
+	cleared bool
+	// highSince is the first sample of the current run of warn and
+	// critical (zero: none), which two normal samples in a row end;
+	// normals counts the normal samples in a row.
+	highSince time.Time
+	normals   int
+	// on is the hold while it lasts.
+	on atomic.Pointer[MemoryHold]
+	// names is the read of the largest process groups for the notice of
+	// the hold that began at its since; nil when none is in flight.
+	names chan memoryHoldNames
+}
+
+// memoryHoldNames are the largest process groups read for the notice of the
+// hold that began at since; stopped says the daemon's stop cut the read.
+type memoryHoldNames struct {
+	since   time.Time
+	largest []string
+	stopped bool
+}
+
+// memoryHolds reports whether the memory hold holds pr's next round: a hold
+// is on and the round is automatic, neither forced (`magnum review`) nor
+// requested (pendingRequest).
+func (e *Engine) memoryHolds(ctx context.Context, pr store.PR) bool {
+	if e.mem.hold.on.Load() == nil || pr.Forced {
+		return false
+	}
+	_, requested := e.pendingRequest(ctx, pr)
+	return !requested
+}
+
+// memoryWait is the Wait of a round the memory hold holds.
+func (e *Engine) memoryWait() (Wait, bool) {
+	h := e.mem.hold.on.Load()
+	if h == nil {
+		return Wait{}, false
+	}
+	return Wait{Reason: WaitMemory, Detail: fmt.Sprintf("the memory pressure to ease (warn or critical since %s; "+
+		"new automatic rounds resume after %d normal samples in a row)", textx.Clock(h.HighSince, e.now()), memoryHoldNormals)}, true
+}
+
+// noteMemoryHold follows the level of a recorded sample: a sample at warn or
+// critical starts or extends the run, and memory_hold_after into it the hold
+// starts (startMemoryHold); two normal samples in a row end the run and the
+// hold. An unknown sample changes nothing. The first sample since the
+// daemon started deletes a hold a stopped daemon left recorded, and with
+// memory_hold_after 0 no hold starts and one that is on ends.
+func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample) {
+	w := &e.mem.hold
+	if !w.cleared {
+		w.cleared = true
+		e.delKV(ctx, KVMemoryHold)
+	}
+	after := e.cfg.Daemon.MemoryHoldAfter.Duration
+	switch s.Level {
+	case MemoryUnknown:
+		return
+	case MemoryNormal:
+		if w.normals++; w.normals >= memoryHoldNormals {
+			w.highSince = time.Time{}
+			e.endMemoryHold(ctx, s, fmt.Sprintf("%d normal samples in a row", memoryHoldNormals))
+		}
+		return
+	}
+	w.normals = 0
+	if w.highSince.IsZero() {
+		w.highSince = s.SampledAt
+	}
+	switch {
+	case after <= 0:
+		e.endMemoryHold(ctx, s, "[daemon] memory_hold_after is 0")
+	case w.on.Load() == nil && s.SampledAt.Sub(w.highSince) >= after:
+		e.startMemoryHold(ctx, s)
+	}
+}
+
+// startMemoryHold starts the hold at sample s: it records it (KVMemoryHold,
+// EventMemoryHold) and reads the largest process groups for its notice on a
+// goroutine of its own (memWG; takeMemoryHoldNames sends the notice), or
+// sends the notice at once without a process table.
+func (e *Engine) startMemoryHold(ctx context.Context, s MemorySample) {
+	w := &e.mem.hold
+	h := &MemoryHold{Since: s.SampledAt, HighSince: w.highSince, Pressure: s.Pressure}
+	w.on.Store(h)
+	e.recordMemoryHold(ctx, *h)
+	e.event(ctx, "warn", "", EventMemoryHold, fmt.Sprintf("new automatic review rounds held: the memory pressure has been warn or critical since %s (%s now); "+
+		"requested rounds and `magnum review` still run, and %d normal samples in a row resume them", textx.Clock(h.HighSince, s.SampledAt), s.Pressure, memoryHoldNormals),
+		map[string]any{"pressure": s.Pressure, "high_since": h.HighSince, "after": e.cfg.Daemon.MemoryHoldAfter.String()})
+	if e.d.MachineProcs.Table == nil {
+		e.noticeMemoryHold(*h)
+		return
+	}
+	names := make(chan memoryHoldNames, 1) // its one send never blocks, even when a later hold replaced it
+	w.names = names
+	since := h.Since
+	e.memWG.Go(func() {
+		read := memoryHoldNames{since: since, stopped: true}
+		defer func() { names <- read }()
+		e.safely(ctx, "memory hold's largest processes", "", func() {
+			largest := e.largestGroups(ctx)
+			read = memoryHoldNames{since: since, largest: largest, stopped: ctx.Err() != nil}
+		}, nil)
+	})
+}
+
+// takeMemoryHoldNames takes the largest process groups read for the hold's
+// notice, once the read finished: it records them with the hold and sends
+// the notice. A read the stop cut, or of a hold that ended meanwhile, sends
+// nothing.
+func (e *Engine) takeMemoryHoldNames(ctx context.Context) {
+	w := &e.mem.hold
+	if w.names == nil {
+		return
+	}
+	var r memoryHoldNames
+	select {
+	case r = <-w.names:
+		w.names = nil
+	default:
+		return
+	}
+	h := w.on.Load()
+	if r.stopped || h == nil || !h.Since.Equal(r.since) {
+		return
+	}
+	held := *h
+	held.Largest = r.largest
+	w.on.Store(&held)
+	e.recordMemoryHold(ctx, held)
+	e.noticeMemoryHold(held)
+}
+
+// endMemoryHold ends the hold that is on, if one is, at sample s, for why.
+func (e *Engine) endMemoryHold(ctx context.Context, s MemorySample, why string) {
+	h := e.mem.hold.on.Swap(nil)
+	if h == nil {
+		return
+	}
+	e.mem.hold.names = nil
+	e.delKV(ctx, KVMemoryHold)
+	e.event(ctx, "info", "", EventMemoryHold, fmt.Sprintf("new automatic review rounds resume: %s (held since %s)", why, textx.Clock(h.Since, s.SampledAt)),
+		map[string]any{"pressure": s.Pressure, "since": h.Since})
+}
+
+// recordMemoryHold writes h to KVMemoryHold.
+func (e *Engine) recordMemoryHold(ctx context.Context, h MemoryHold) {
+	if err := writeKVJSON(ctx, e, KVMemoryHold, "memory hold", h); err != nil {
+		e.warnUnlessStopped(ctx, err, "record the memory hold")
+	}
+}
+
+// noticeMemoryHold is the hold's one toast (keyed by its start): what it
+// holds, what still runs, when it ends, then the largest process groups,
+// which a toast's length may cut (the hold's record keeps them whole).
+func (e *Engine) noticeMemoryHold(h MemoryHold) {
+	body := fmt.Sprintf("Pressure warn or critical for %s (since %s): new automatic reviews wait for %d normal samples in a row; requested ones and `magnum review` run.",
+		humanDuration(e.cfg.Daemon.MemoryHoldAfter.Duration), textx.Clock(h.HighSince, h.Since), memoryHoldNormals)
+	if l := h.LargestText(); l != "" {
+		body += " L" + l[1:] + "."
+	}
+	e.urgent(fmt.Sprintf("memory:hold:%d", h.Since.Unix()), memoryHoldTitle, body, memoryToastWindow)
+}
+
+// procGroup is a process group of the table, its resident memory summed.
+type procGroup struct {
+	pgid    int
+	rss     int64
+	members []execx.Process
+}
+
+// largestGroups names the memoryHoldLargest process groups that hold the
+// most resident memory, the largest first, each with its names, its size and
+// the pane or round it came from when magnum knows it: a member under a live
+// session's pane shell, else a member's working directory in a scratch
+// folder a session names: "vitest ×9 40.5 GB (pgid 812, example/shop#7
+// claude-review)". A table it cannot read names none; a
+// shell or a working directory it cannot read leaves its group unnamed.
+func (e *Engine) largestGroups(ctx context.Context) []string {
+	p := e.d.MachineProcs
+	table, err := p.Table(ctx)
+	if err != nil {
+		e.log.Info("memory hold: cannot read the process table; its notice names no process", "err", err)
+		return nil
+	}
+	byGroup := map[int]*procGroup{}
+	for _, m := range table {
+		if m.Zombie || m.PGID <= 0 {
+			continue
+		}
+		g := byGroup[m.PGID]
+		if g == nil {
+			g = &procGroup{pgid: m.PGID}
+			byGroup[m.PGID] = g
+		}
+		g.rss += m.RSS
+		g.members = append(g.members, m)
+	}
+	groups := slices.SortedFunc(maps.Values(byGroup), func(a, b *procGroup) int { return cmp.Or(cmp.Compare(b.rss, a.rss), cmp.Compare(a.pgid, b.pgid)) })
+	groups = groups[:min(memoryHoldLargest, len(groups))]
+	owners := strayOwners{e: e, ctx: ctx, now: e.now()}
+	from := e.groupsFrom(ctx, table, groups, &owners)
+	out := make([]string, 0, len(groups))
+	for _, g := range groups {
+		where := fmt.Sprintf("pgid %d", g.pgid)
+		if f := from[g.pgid]; f != "" {
+			where += ", " + f
+		}
+		out = append(out, fmt.Sprintf("%s %s (%s)", strings.Join(strayNameList(g.members, 2), ", "), memSizeText(g.rss), where))
+	}
+	return out
+}
+
+// groupsFrom maps each of groups to the pane or round it came from, by pgid
+// ("example/shop#7 claude-review"): the live session under whose pane shell
+// a member runs (groupsUnderPanes), else the owner of the scratch folder a
+// member's working directory is in (groupsInScratch).
+func (e *Engine) groupsFrom(ctx context.Context, table []execx.Process, groups []*procGroup, owners *strayOwners) map[int]string {
+	from := map[int]string{}
+	groupsUnderPanes(table, groups, owners, from)
+	e.groupsInScratch(ctx, groups, owners, from)
+	return from
+}
+
+// groupsUnderPanes maps to its session each group of which a member runs
+// under a live session's pane shell (strayOwners.panes).
+func groupsUnderPanes(table []execx.Process, groups []*procGroup, owners *strayOwners, from map[int]string) {
+	for shell, s := range owners.panes() {
+		under := execx.Descendants(table, shell)
+		for _, g := range groups {
+			if from[g.pgid] == "" && slices.ContainsFunc(g.members, func(m execx.Process) bool { return slices.ContainsFunc(under, m.Same) }) {
+				from[g.pgid] = strayOwner{subject: owners.subject(s.PRID), role: s.Role}.words()
+			}
+		}
+	}
+}
+
+// groupsInScratch maps to the owner of its scratch folder each group still
+// unmapped of which a member's working directory is in one: lsof asked
+// about those groups' members, within strayCwdTimeout.
+func (e *Engine) groupsInScratch(ctx context.Context, groups []*procGroup, owners *strayOwners, from map[int]string) {
+	p := e.d.MachineProcs
+	if p.Cwds == nil || p.Folder == nil {
+		return
+	}
+	var pids []int
+	for _, g := range groups {
+		if from[g.pgid] == "" {
+			for _, m := range g.members {
+				pids = append(pids, m.PID)
+			}
+		}
+	}
+	if len(pids) == 0 {
+		return
+	}
+	cwds, err := p.Cwds(ctx, pids)
+	if err != nil {
+		e.log.Info("memory hold: cannot read the working directories of the largest process groups", "err", err)
+		return
+	}
+	for _, g := range groups {
+		for _, m := range g.members {
+			if from[g.pgid] != "" {
+				break
+			}
+			if folder, ok := p.Folder(cwds[m.PID]); ok {
+				from[g.pgid] = owners.of(folder).words()
+			}
+		}
+	}
+}

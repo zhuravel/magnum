@@ -447,6 +447,8 @@ func (a *App) wire() {
 		Scratch:      a.Scratch,       // the panes' TMPDIR on their checkout's volume
 		HeldVolume:   HeldVolume(cfg), // a launch that timed out on Rex or herdr-core names the volume grant
 		Refusals:     a.refusals,      // the work's Codex sessions, read before every Codex start and text
+		// [daemon] test_workers: the test runners' worker cap in every pane.
+		TestEnv: cfg.Daemon.TestWorkerEnv(),
 	})
 	a.Panes.Agents = a.Agents.Herdr()
 	if r, ok := a.Panes.Agents.(*Router); ok {

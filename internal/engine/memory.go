@@ -6,7 +6,8 @@ package engine
 // about 6 GB every five seconds, and magnum, which guards the disk, knew
 // nothing of memory. The health check starts a sample of the kernel's
 // pressure level and the swap at most once a minute, on a goroutine of its
-// own, and a later check records it; nothing is held on them.
+// own, and a later check records it. Lasting pressure holds new automatic
+// review rounds (memory_hold.go); the swap holds nothing.
 
 import (
 	"context"
@@ -296,6 +297,10 @@ type memoryWatch struct {
 	// oid and kind ("vm.swapusage:exit"): one is said once, whatever
 	// sysctl printed.
 	warned map[string]bool
+	// strays is the stray sweep's state (strays.go), hold the memory
+	// hold's (memory_hold.go).
+	strays strayWatch
+	hold   memoryHoldWatch
 }
 
 // memoryRead is a finished sample handed to the tick. stopped says that the
@@ -322,6 +327,7 @@ func (e *Engine) checkMemory(ctx context.Context) {
 		e.recordMemory(ctx, r)
 	default:
 	}
+	e.takeMemoryHoldNames(ctx) // memory_hold.go: the notice of a hold, once its largest groups were read
 	now := e.now()
 	if e.mem.inflight || e.mem.off || ctx.Err() != nil || (!e.mem.started.IsZero() && now.Sub(e.mem.started) < memoryEvery) {
 		return
@@ -371,6 +377,7 @@ func (e *Engine) recordMemory(ctx context.Context, r memoryRead) {
 		e.warnUnlessStopped(ctx, err, "record the memory sample")
 	}
 	e.noteMemoryLevel(ctx, r.sample)
+	e.noteMemoryHold(ctx, r.sample) // memory_hold.go
 }
 
 // noteMemoryLevel records EventMemoryPressure when the level that counts
@@ -430,7 +437,11 @@ func (e *Engine) toastCriticalMemory(ctx context.Context, s MemorySample) {
 		n, working := LiveAgents(live)
 		what += fmt.Sprintf(", %s live (%d working)", textx.Count(n, "agent", "agents"), working)
 	}
+	held := "magnum holds nothing on it"
+	if after := e.cfg.Daemon.MemoryHoldAfter.Duration; after > 0 {
+		held = "new automatic review rounds wait once it stays at warn or critical for " + humanDuration(after)
+	}
 	e.urgent(memoryToastKey, "magnum: memory pressure critical",
-		"The machine's memory pressure is critical: "+what+". magnum holds nothing on it; `magnum status` shows the memory line.",
+		"The machine's memory pressure is critical: "+what+". "+held+"; `magnum status` shows the memory line.",
 		memoryToastWindow)
 }

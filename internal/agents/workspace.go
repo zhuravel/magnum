@@ -305,14 +305,35 @@ func (m *Manager) EnsurePane(ctx context.Context, pr store.PR, ws Workspace, slo
 // resolve (none, or one Deps.IdentityEnv cannot make) is an error: its pane
 // would keep the posting identity's env and push and reply as the App
 // rather than as the operator. Another role's unresolved identity leaves
-// env as it is. With Deps.HookSocket set, the env also names the hook socket
-// and binary (hookEnv), and never without it.
+// env as it is. The test runners' cap (Deps.TestEnv) fills the variables
+// env still lacks. With Deps.HookSocket set, the env also names the hook
+// socket and binary (hookEnv), and never without it.
 func (m *Manager) paneEnv(env map[string]string, role config.Role) (map[string]string, error) {
 	out, err := m.roleEnv(env, role)
 	if err != nil {
 		return nil, err
 	}
-	return m.hookEnv(out), nil
+	return m.hookEnv(withDefaults(out, m.d.TestEnv)), nil
+}
+
+// withDefaults is env with each variable of defaults that env does not set
+// (the test runners' cap, Deps.TestEnv); env itself is never changed.
+func withDefaults(env, defaults map[string]string) map[string]string {
+	var out map[string]string
+	for k, v := range defaults {
+		if _, set := env[k]; set {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string, len(env)+len(defaults))
+			maps.Copy(out, env)
+		}
+		out[k] = v
+	}
+	if out == nil {
+		return env
+	}
+	return out
 }
 
 // withAgentKey is env with the name of role's agent on pr (agentName) as

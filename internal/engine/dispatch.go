@@ -330,6 +330,9 @@ func (e *Engine) dispatch(ctx context.Context, ts tickState) {
 		if paused != "" && !pr.Forced {
 			continue // waitFor says why
 		}
+		if e.memoryHolds(ctx, pr) {
+			continue // waitFor says why (memory_hold.go)
+		}
 		if limit := e.cfg.Daemon.MaxConcurrentReviews; limit > 0 && e.reviewRounds()+e.plannedRounds() >= limit {
 			// The rest wait for a running round to end; say so (noteWaits).
 			e.noteGate(ctx, pr.ID, gate{reason: WaitCapacity,

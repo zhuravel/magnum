@@ -256,6 +256,18 @@ type Daemon struct {
 	// input in the PR's panes (OpenHoldEnd), when the hold ends by itself.
 	// 0 pins for good, until `magnum unpin`.
 	OpenHold Duration `toml:"open_hold"`
+
+	// The machine's guards against the agents' test runs (machine_guards.go).
+	// StraySweep (default true) stops, at most once a minute, the process
+	// groups an agent left behind under launchd in a scratch folder that is
+	// gone or whose round ended 10 minutes ago. MemoryHoldAfter (default
+	// 10m) holds new automatic review rounds once the memory pressure stayed
+	// at warn or critical that long (0 = never). TestWorkers (default 2)
+	// caps the workers of the test runners the review panes start, through
+	// the env they read (TestWorkerEnv; 0 = no cap).
+	StraySweep      bool     `toml:"stray_sweep"`
+	MemoryHoldAfter Duration `toml:"memory_hold_after"`
+	TestWorkers     int      `toml:"test_workers"`
 }
 
 // CooldownUntil is at + human_cooldown, the end of the human cooldown a
@@ -1185,6 +1197,9 @@ func Defaults() *Config {
 			DeltaCheck:               true,
 			ShellPath:                true,
 			OpenHold:                 Duration{30 * time.Minute},
+			StraySweep:               true,
+			MemoryHoldAfter:          Duration{DefaultMemoryHoldAfter},
+			TestWorkers:              DefaultTestWorkers,
 		},
 		Herdr:     Herdr{Socket: "~/.config/herdr/herdr.sock", Notify: true},
 		Terminal:  Terminal{App: "Terminal", Session: "default", Mouse: true, Icons: "unicode"},

@@ -1803,6 +1803,11 @@ type Deps struct {
 	// process env and never as a git config write; nil for a gh identity,
 	// whose pane keeps the operator's git setup. nil = none.
 	FixerEnv func(identity string) map[string]string
+	// TestEnv is the env that caps the test runners' workers in every pane
+	// (config.Daemon.TestWorkerEnv; DECISIONS "Review panes cap the test
+	// runners' workers"), laid under the pane's env by paneEnv: a value the
+	// pool, kind or role env sets wins. nil = no cap.
+	TestEnv map[string]string
 	// Toast shows the operator a toast (key dedupes it, title and body say
 	// it): Codex did not save the hook trust magnum answered
 	// (EventHooksTrustUnsaved). It must not block; nil = none.
@@ -2406,7 +2411,8 @@ type JudgeData struct {
 	// (config.Config.StrictAuthor: outside the team_authors that applies,
 	// no bot, not the operator); never in a local round. The own pass and
 	// the initial, rereview and recovery prompts carry judge-shared.md's
-	// strict-scope block (why first, every written convention), and the
+	// strict-scope block (why first, every written convention; not in a
+	// post-merge round, where a split or a ticket only adds noise), and the
 	// initial, rereview, recovery and continue prompts its strict-voice
 	// block (the body and a very polite voice); no <magnum> field.
 	Strict bool
@@ -4070,7 +4076,8 @@ type RoleData struct {
 	// Strict: the PR's author gets the strict review (see
 	// JudgeData.Strict): the claude reviewer prompts (initial, rereview,
 	// restart) ask in one paragraph for broken stated rules, unused code,
-	// parts outside the ticket and what the PR owns as findings, not style.
+	// parts outside the ticket and what the PR owns as findings, not style
+	// (not in a post-merge round, as the judge's strict-scope block).
 	Strict bool
 	// EvidenceMap is the PR's evidence map, what the earlier rounds
 	// examined (see JudgeData.EvidenceMap): the claude reviewer prompts say
@@ -6407,6 +6414,13 @@ const (
     The values of [learn] restart.
 
 const (
+	DefaultMemoryHoldAfter = 10 * time.Minute
+	DefaultTestWorkers     = 2
+)
+    The defaults of [daemon]'s guards against the agents' test runs
+    (Daemon.StraySweep, MemoryHoldAfter, TestWorkers).
+
+const (
 	CurateOverLimit = "over_limit" // a repository past a limit, once its notes changed since the last curation
 	CurateWeekly    = "weekly"     // every repository with notes, once a week, once they changed
 	CurateMisses    = "misses"     // a retro recorded misses of the repository for its notes (class miss, scope repo)
@@ -8123,6 +8137,18 @@ type Daemon struct {
 	// input in the PR's panes (OpenHoldEnd), when the hold ends by itself.
 	// 0 pins for good, until `magnum unpin`.
 	OpenHold Duration `toml:"open_hold"`
+
+	// The machine's guards against the agents' test runs (machine_guards.go).
+	// StraySweep (default true) stops, at most once a minute, the process
+	// groups an agent left behind under launchd in a scratch folder that is
+	// gone or whose round ended 10 minutes ago. MemoryHoldAfter (default
+	// 10m) holds new automatic review rounds once the memory pressure stayed
+	// at warn or critical that long (0 = never). TestWorkers (default 2)
+	// caps the workers of the test runners the review panes start, through
+	// the env they read (TestWorkerEnv; 0 = no cap).
+	StraySweep      bool     `toml:"stray_sweep"`
+	MemoryHoldAfter Duration `toml:"memory_hold_after"`
+	TestWorkers     int      `toml:"test_workers"`
 }
 
 func (d Daemon) CooldownUntil(at *time.Time) time.Time
@@ -8135,6 +8161,16 @@ func (d Daemon) OpenHoldEnd(until time.Time, humanAt *time.Time) time.Time
     OpenHoldEnd is when a hold `magnum open` set ends: until (the open
     plus open_hold), or the end of human_cooldown after humanAt (the PR's
     human_active_at, the last input in its panes) when that is later.
+
+func (d Daemon) TestWorkerEnv() map[string]string
+    TestWorkerEnv is the env that caps the workers of the test runners a
+    review pane starts at TestWorkers (nil for 0: no cap). Each variable
+    is one the installed runners read (DECISIONS "Review panes cap the test
+    runners' workers"): vitest 4 reads VITEST_MAX_WORKERS, vitest 2 and 3 read
+    VITEST_MAX_THREADS and VITEST_MAX_FORKS, and their VITEST_MIN_THREADS and
+    VITEST_MIN_FORKS go to 1, since tinypool refuses a minimum above the maximum
+    and vitest 2 defaults the minimum to the CPUs less one. jest 29 reads no
+    such variable.
 
 type Duration struct{ time.Duration }
     Duration is a time.Duration that unmarshals from Go syntax ("30s", "5m",
@@ -11579,6 +11615,18 @@ const (
     The request kinds of the staging deploys.
 
 const (
+	EventStrayStopped = "machine.stray_stopped"
+	EventStrayKept    = "machine.stray_kept"
+)
+    EventStrayStopped is one process group the sweep stopped (warn): its
+    processes' names and count, their resident memory, their working directory
+    and whether it was gone, the signals sent, and the round or pane that owned
+    the scratch folder when magnum knows it (the event's subject is then its
+    PR). EventStrayKept is a group the sweep left alone although a member of it
+    is a stray, because another member runs outside the scratch roots (info,
+    once per group while the daemon runs).
+
+const (
 	DeltaComments   = "comments"
 	DeltaWhitespace = "whitespace"
 	DeltaDocs       = "docs"
@@ -11668,6 +11716,7 @@ const (
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
 	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down, or its answer unknown (services.go)
+	WaitMemory        = "memory"         // the memory pressure stayed at warn or critical: no new automatic round until it is normal (memory_hold.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -11755,6 +11804,10 @@ const EventKindVersionUnknown = "kind.version_unknown"
     checks in a row (the one at the daemon's start counts): the kind, the number
     of failed checks, the binary and the last failure. The reads go on at every
     check.
+
+const EventMemoryHold = "machine.memory_hold"
+    EventMemoryHold is recorded when the memory hold starts (warn) and ends
+    (info).
 
 const EventMemoryPressure = "machine.memory_pressure"
     EventMemoryPressure is recorded at each change of the machine's memory
@@ -11856,6 +11909,11 @@ const KVLearnRegression = "learn.regression"
 const KVMachineMemory = "machine.memory"
     KVMachineMemory holds the daemon's newest memory sample (MemorySample,
     JSON), which `magnum status` shows on its memory line.
+
+const KVMemoryHold = "machine.memory_hold"
+    KVMemoryHold holds the memory hold while it lasts (MemoryHold, JSON),
+    which `magnum status` shows on its memory line and as a needs-you line;
+    the hold's end, and the daemon's first memory sample, delete it.
 
 const KVRetroRunning = "learn.retro_running"
     KVRetroRunning holds the start of the retro running now (store.FormatTime),
@@ -13530,6 +13588,11 @@ type Deps struct {
 	// MemoryRunner, the sysctl runner (ReadBoot), and no runner leaves it
 	// unknown.
 	Boot func(ctx context.Context) (BootID, error)
+	// MachineProcs read and stop the machine's processes for the stray
+	// sweep and name the largest for the memory hold's notice (strays.go,
+	// memory_hold.go); FromApp sets them for the daemon's own engine. The
+	// zero value sweeps nothing and names no process.
+	MachineProcs MachineProcs
 	// Classifier sets up the retro's classifier for one retro run ([learn],
 	// retro.go); nil = the candidates are stored unclassified.
 	Classifier func(ctx context.Context, run RetroRun) (Classifier, error)
@@ -14578,6 +14641,54 @@ func MachineGroups(evs []store.Event) []MachineGroup
     An event counts once per group however often it lists the command; an event
     whose failures cannot be read counts as one failure without a command,
     its message the error. Most rounds come first, then the newest.
+
+type MachineProcs struct {
+	// Table reads the process table with each process's resident memory and
+	// its start in ProcessStart's words (execx.ProcessTableRSS).
+	Table func(ctx context.Context) ([]execx.Process, error)
+	// Cwds reads the working directories of pids, within strayCwdTimeout
+	// (execx.ProcessCwds).
+	Cwds func(ctx context.Context, pids []int) (map[int]string, error)
+	// Start reads when pid started (execx.ProcessStart).
+	Start func(ctx context.Context, pid int) (string, error)
+	// Signal sends sig to pid, or to the process group -pid
+	// (syscall.Kill).
+	Signal func(pid int, sig syscall.Signal) error
+	// Folder is the scratch folder a path is in, of a root the scratch
+	// package makes on any volume (scratch.Space.FolderOf).
+	Folder func(path string) (string, bool)
+	// Shell is the pid of the shell of a pane (its process info's
+	// ShellPID), which names the pane a process runs under; nil = no pane is
+	// named that way.
+	Shell func(ctx context.Context, pane string) (int, error)
+}
+    MachineProcs are the machine's processes as the stray sweep and the memory
+    hold's notice read and stop them; FromApp sets them for the daemon's own
+    engine (an untagged App with a scratch space). The sweep runs only with
+    Table, Cwds, Start, Signal and Folder; the notice names no process without
+    Table.
+
+type MemoryHold struct {
+	Since     time.Time `json:"since"`
+	HighSince time.Time `json:"high_since"`
+	Pressure  string    `json:"pressure"`
+	Largest   []string  `json:"largest,omitempty"`
+}
+    MemoryHold is a hold of new automatic review rounds on lasting memory
+    pressure: when it began (Since), the first sample of the run of warn and
+    critical that started it (HighSince), that sample's level and the largest
+    process groups by resident memory, each with the pane or round it came from
+    when magnum knows it (empty until they were read, or when the process table
+    could not be).
+
+func (h MemoryHold) LargestText() string
+    LargestText is its largest process groups as one line: "largest: vitest ×9
+    40.5 GB (pgid 812, example/shop#7 claude-review), ...", "" when none were
+    read.
+
+func (h MemoryHold) Line(now time.Time) string
+    Line is the hold as the memory line says it: "new automatic rounds held
+    since 09:17 (warn or critical since 09:07)".
 
 type MemorySample struct {
 	// Level is kern.memorystatus_vm_pressure_level (MemoryNormal,
@@ -17245,6 +17356,15 @@ func MergeEnv(base []string, env map[string]string, unset []string) []string
     it is what Run gives every subprocess and what other runners (the CLI's TTY
     runner) use to honour Cmd.Env and Cmd.Unset the same way.
 
+func ProcessCwds(ctx context.Context, r Runner, pids []int, timeout time.Duration) (map[int]string, error)
+    ProcessCwds reads the working directory of each of pids through r, a probe
+    that timeout bounds: `lsof -b -w -a -d cwd -Fn -p <pids>` in the C locale
+    (-b: no kernel call that can block on a volume, -w: no warnings). A pid lsof
+    does not show is left out. lsof exits 1 when a pid it was given has ended,
+    and what it printed is still read then unless its stderr says more than its
+    warnings. macOS's lsof names a directory that was removed by the path it
+    had. No pids, no lsof.
+
 func ProcessStart(ctx context.Context, r Runner, pid int) (string, error)
     ProcessStart is when process pid started, as ProcessTable reads it (ps's
     lstart in the C locale and in UTC, its words joined by one space): with the
@@ -17396,12 +17516,14 @@ type Process struct {
 	Start  string `json:"-"`
 	Zombie bool   `json:"-"`
 	Name   string `json:"name"`
+	RSS    int64  `json:"-"`
 }
     Process is one row of the process table (ProcessTable): its id, its
     parent's, its process group's, when it started (ps's lstart, which tells a
     process from a later one that got its id), whether it is a zombie (it ended;
     its parent has not reaped it) and its executable's base name (ps's comm,
-    never its arguments).
+    never its arguments). RSS is its resident memory in bytes, which only
+    ProcessTableRSS reads.
 
 func Descendants(table []Process, pid int) []Process
     Descendants are the processes of table under pid: its children, theirs and
@@ -17416,6 +17538,13 @@ func ProcessTable(ctx context.Context, r Runner) ([]Process, error)
     ProcessTable reads the process table through r (`ps -A -o
     pid=,ppid=,pgid=,stat=,lstart=,comm=` in the C locale, on macOS and Linux
     alike). A line it cannot read is skipped.
+
+func ProcessTableRSS(ctx context.Context, r Runner) ([]Process, error)
+    ProcessTableRSS is ProcessTable with each process's resident memory
+    (RSS) and its start in UTC, the words ProcessStart reads, so that a
+    row's start compares with a later ProcessStart of its pid: `ps -A -o
+    pid=,ppid=,pgid=,rss=,stat=,lstart=,comm=` in the C locale and TZ=UTC0.
+    A line it cannot read is skipped.
 
 func (p Process) Same(q Process) bool
     Same reports whether p and q are one process: the same id and start (its
@@ -40282,6 +40411,14 @@ func (s *Space) Ensure(dir string) error
     An Ensure of another folder never waits. A folder it could not make is let
     go again unless it was held already. A root or a folder that is a symlink is
     refused (ErrRefused). A nil space does nothing.
+
+func (s *Space) FolderOf(path string) (string, bool)
+    FolderOf is the pane folder (<root>/<id>) that path is or is under,
+    of either daemon's root (Review's or Factory's, whatever the space's name),
+    when that root is one this package makes: <the top of path's volume>/.ms/
+    <name>, or <home>/.ms/<name> on the home folder's disk (VolumeTop, which
+    stats the root and its ancestors). path need not exist (a working directory
+    that was removed); a .ms/<name> anywhere else is no root.
 
 func (s *Space) Gen(dir string) uint64
     Gen is dir's generation: how often Ensure took dir in this process. A caller

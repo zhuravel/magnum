@@ -26702,6 +26702,84 @@ skill versions); people add theirs to the sections before it, at the end of the 
     extended to the comment request (TestTheTicketKeepsTheQANotesFieldButNoComment is
     TestTheTicketKeepsTheQANotesField now); in pipeline TestABlindReplaysTicketKeepsOnlyTheCommentsWrittenByItsHead.
 
+- **The daemon stops the test processes agents leave behind** (2026-12-12). On 2026-12-12 the machine lagged for
+  about 86 minutes: nine orphaned test-runner workers held about 4.5 GB each, all with ppid 1 and one process
+  group, swap was 37.9 of 38.9 GB and the load averages 33, 167 and 275. A review pane ran a mutation-test driver
+  that started up to four test runs at once, killed its own driver by name in the second a test runner started,
+  and then removed the test folders and its whole scratch copy of the repository, so the workers lost their
+  parent. The round's scratch folder and the pane were still there: neither "the folder is gone" nor "the pane
+  ended" catches the case, while ppid 1 and a working directory under the scratch root that no longer existed
+  did. Once the workers were stopped by hand, the pressure went back to normal, swap fell to 16 GB and the load
+  to 6.5. Now the health check starts a sweep at most once a minute on a goroutine of its own (`memWG`, as the
+  memory sample), and a round's end (`tidyScratch`) asks for one at the next check. A process group is stopped
+  only when every member that runs has launchd for its parent, its working directory is under a scratch root that
+  `internal/scratch` makes on any volume (`Space.FolderOf`), and that directory is gone or is in the pane folder
+  of a round that ended more than 10 minutes ago: no session that names the folder (`MAGNUM_SCRATCH` in its pane
+  env) is starting or has a run in flight, and the newest one's last run ended 10 minutes ago. A folder no session
+  names counts only when the directory is gone (the factory's folders, whose sessions live in its own registry).
+  The table is `ps -A -o pid=,ppid=,pgid=,rss=,stat=,lstart=,comm=` in TZ=UTC0, so a row's start compares with
+  `ProcessStart`'s. The working directories come from `lsof -b -w -a -d cwd -Fn -p <pids>` with a 5 s timeout,
+  asked only about the members of the groups whose every member runs under launchd; macOS's lsof names a removed
+  directory by the path it had. Before the TERM the sweep reads the group again (a process that joined since
+  keeps it) and `ProcessStart` of every member; the TERM goes to the group, and the members that remain after
+  10 s get KILL one by one, each after its own start check (StopShell's escalation). Each stop is one
+  `machine.stray_stopped` event (warn): the names with their counts, the member count, the resident memory, the
+  working directory and whether it was gone, the signals, and the PR and role of the session that names the
+  folder (the event's subject is the PR). Names and paths pass the secret scrub, and no command line is read. A
+  group with members in a scratch root and others outside every root is left alone and said once per daemon run
+  (`machine.stray_kept`, info). A table or lookup that fails stops nothing and is warned about once until a read
+  works. `[daemon] stray_sweep` (default true) turns the sweep off. Rejected: matching processes by name (as first
+  asked: a name says nothing of whose a process is, and a developer's own test runner has the same one); stopping
+  single members (a group stops whole or not at all); asking lsof about every pid (a slow external volume blocks
+  it, and only an orphan can be a stray). Tests, failing first, with fakes for the table, lsof and the signals:
+  TestAStrayGroupInARemovedScratchFolderGetsTermThenKill, TestAProcessInALiveRoundsScratchFolderIsNotStopped,
+  TestAProcessOutsideTheScratchRootsIsNeverStopped, TestAGroupWithOneMemberThatIsNoCandidateIsNotStopped,
+  TestAPidWhoseStartChangedIsNotSignalled, TestACwdLookupThatTimesOutStopsNothingAndWarnsOnce and
+  TestTheSweepRunsOffTheTickAtMostOnceAMinute.
+
+- **Lasting memory pressure holds new automatic review rounds** (2026-12-12). In the lag above,
+  `machine.memory_pressure` went to warn at 08:07:21Z and back to normal at 09:33:44Z, after the manual stop, and
+  nothing held new work in those 86 minutes: "The daemon records the machine's memory pressure and swap" only
+  measured, and the factory holds its launches only at critical. Now, once the level stays at warn or critical for
+  `[daemon] memory_hold_after` (default 10m; 0 = no hold), counted from the first such sample and kept through a
+  single normal sample, dispatch starts no new automatic review round. A review request and `magnum review` still
+  run, and a waiting PR says "memory pressure" (`WaitMemory`, which `magnum review` overrides). Two normal samples
+  in a row end the hold, and an unknown sample changes nothing. The swap is no gate: the factory's
+  `memory_gate_swap` is set to 0 on the operator's machine because macOS shrinks the swap files, so their use
+  stays over 90% at normal pressure. The hold is kv `machine.memory_hold` (`since`, `high_since`, `pressure`,
+  `largest`), deleted at its end and at the daemon's first sample, and `machine.memory_hold` events mark its start
+  (warn) and end (info). At its start a goroutine reads the process table once and names the five process groups
+  that hold the most resident memory in the factory memory gate's words ("vitest ×2 13.0 GB (pgid 510, owner/repo#1
+  claude-review)"): a group with a member under a live session's pane shell names that session, else a group with
+  a member whose working directory is in a scratch folder a session names. The notice is one urgent toast per hold
+  (keyed by its start; a toast's 400 characters may cut the last groups) and a "needs you" line in `magnum
+  status`, whose memory line adds "new automatic rounds held since 09:17 (warn or critical since 09:07)". The
+  critical toast says so instead of "magnum holds nothing on it". Rejected: holding at critical only (the factory's
+  rule; warn lasted 86 minutes here); a swap percentage (above); holding requested rounds (the operator asks for
+  them); stopping processes on pressure (the sweep above stops only strays, and what else to stop is the
+  operator's call). Tests, failing first: TestLastingMemoryPressureHoldsNewAutomaticRounds,
+  TestTheMemoryHoldsNoticeNamesTheLargestGroupsOnce and TestStatusShowsTheMemoryHold.
+
+- **Review panes cap the test runners' workers** (2026-12-12). The pane above ran up to four vitest runs at once,
+  each with its own worker pool, and its own output showed load averages of 396 and 497. Read in the installed
+  code under the watched repositories' clones (`node_modules`): vitest 4.1.8 to 4.1.12 read `VITEST_MAX_WORKERS`
+  (`dist/chunks/coverage.DM_a_rWm.js:380`, which sets `maxWorkers`); vitest 3.2.7 reads `VITEST_MAX_THREADS`,
+  `VITEST_MIN_THREADS`, `VITEST_MAX_FORKS` and `VITEST_MIN_FORKS` (`dist/chunks/coverage.DfSpMS-b.js:3719`,
+  `:3730`, `:3741`, `:3752`), as vitest 2.1.9 does (`dist/chunks/resolveConfig.rBxzbVsl.js:8028` to `:8067`);
+  jest 29.7.0 reads none (jest-config's `getMaxWorkers` reads only `--maxWorkers` and the config, and jest-cli
+  builds its yargs without `.env()`). Now `[daemon] test_workers` (default 2; 0 = no cap) sets
+  `VITEST_MAX_WORKERS`, `VITEST_MAX_THREADS` and `VITEST_MAX_FORKS` to it, and `VITEST_MIN_THREADS` and
+  `VITEST_MIN_FORKS` to 1, in the env of every pane the review daemon's agents manager starts (the factory's local
+  review included, which the same App builds; the factory's coder panes have a manager of their own), as defaults:
+  a value the pool, kind or role env sets wins. The minimums are needed: vitest 2 defaults `minThreads` to the
+  core count less one, and its tinypool refuses a minimum over the maximum ("options.minThreads and
+  options.maxThreads must not conflict"), so a maximum alone would break that version. One gap: in vitest 4 the
+  variable overrides `fileParallelism: false` (which sets `maxWorkers` to 1 at `coverage.DM_a_rWm.js:223`), so
+  such a suite would run two workers; no watched repository's vitest config sets it. Rejected: jest's
+  `--maxWorkers` (a flag on the command the agent types; no env reaches it); a cap of 1 (a suite in one worker is
+  slow, and parallel runs are the prompts' to stop). Tests, failing first: TestTheTestWorkerEnvCapsEveryVitestPool
+  and TestTheTestWorkerCapReachesThePaneEnvOnlyWhenSet.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

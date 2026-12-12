@@ -420,3 +420,35 @@ func TestOnlyALargeFolderAnAgentLeftInAReportFolderMayGo(t *testing.T) {
 		t.Fatalf("a name outside the folder: %v, want ErrRefused", err)
 	}
 }
+
+// A path is in a pane folder of a root this package makes: at the top of
+// its volume or in the home folder, of either daemon (Review's space finds
+// the Factory's folders too), the folder itself or anything under it, and a
+// path that no longer exists. A .ms/r deeper in a volume or the home
+// folder, a short or long id and a relative path are no folder.
+func TestFolderOfFindsThePaneFolderOfEveryRoot(t *testing.T) {
+	s := space(Review, "/Users/alice", "/Volumes/Work")
+	for path, want := range map[string]string{
+		"/Volumes/Work/.ms/r/abcdefgh/copy/node_modules": "/Volumes/Work/.ms/r/abcdefgh",
+		"/Volumes/Work/.ms/r/abcdefgh":                   "/Volumes/Work/.ms/r/abcdefgh",
+		"/Volumes/Work/.ms/f/bcdefghi/tmp":               "/Volumes/Work/.ms/f/bcdefghi",
+		"/Users/alice/.ms/r/cdefghij/gone/deeper":        "/Users/alice/.ms/r/cdefghij",
+		"/Volumes/Work/projects/.ms/r/abcdefgh/x":        "",
+		"/Users/alice/Projects/.ms/r/abcdefgh":           "",
+		"/Volumes/Work/.ms/r/abcdefg/x":                  "",
+		"/Volumes/Work/.ms/r/abcdefghi/x":                "",
+		"/Volumes/Work/.ms/x/abcdefgh/x":                 "",
+		"/Volumes/Work/projects/shop":                    "",
+		"Volumes/Work/.ms/r/abcdefgh":                    "",
+		"":                                               "",
+	} {
+		got, ok := s.FolderOf(path)
+		if got != want || ok != (want != "") {
+			t.Errorf("FolderOf(%q) = %q, %v; want %q", path, got, ok, want)
+		}
+	}
+	var none *Space
+	if _, ok := none.FolderOf("/Volumes/Work/.ms/r/abcdefgh"); ok {
+		t.Error("a nil space found a folder")
+	}
+}

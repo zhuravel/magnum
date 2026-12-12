@@ -622,7 +622,9 @@ func statusDiskText(d statusDisk) string {
 // statusMemoryText is the memory line's value: "pressure warn, swap 49.1 of
 // 50.0 GB used, 44 agents live (6 working), sampled 20s ago"; a part the
 // daemon could not read says so with the sample's cause ("pressure unknown
-// (…)", "swap unknown (…)", or "unknown (…)" for both).
+// (…)", "swap unknown (…)", or "unknown (…)" for both), and the memory hold
+// follows ("; new automatic rounds held since 09:17 (warn or critical since
+// 09:07)").
 func statusMemoryText(m statusMemory, now time.Time) string {
 	why := func(s string) string {
 		if c := statusSafe(m.Cause, 240); c != "" {
@@ -644,7 +646,11 @@ func statusMemoryText(m statusMemory, now time.Time) string {
 	if m.AgentsLive != nil && m.AgentsWorking != nil {
 		parts = append(parts, fmt.Sprintf("%s live (%d working)", textx.Count(*m.AgentsLive, "agent", "agents"), *m.AgentsWorking))
 	}
-	return strings.Join(append(parts, "sampled "+inspAgo(now, &m.SampledAt)), ", ")
+	s := strings.Join(append(parts, "sampled "+inspAgo(now, &m.SampledAt)), ", ")
+	if m.Hold != nil {
+		s += "; " + m.Hold.Line(now)
+	}
+	return s
 }
 
 // statusRenderSlots prints the SLOTS table.

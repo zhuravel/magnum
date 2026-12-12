@@ -242,6 +242,11 @@ type Deps struct {
 	// process env and never as a git config write; nil for a gh identity,
 	// whose pane keeps the operator's git setup. nil = none.
 	FixerEnv func(identity string) map[string]string
+	// TestEnv is the env that caps the test runners' workers in every pane
+	// (config.Daemon.TestWorkerEnv; DECISIONS "Review panes cap the test
+	// runners' workers"), laid under the pane's env by paneEnv: a value the
+	// pool, kind or role env sets wins. nil = no cap.
+	TestEnv map[string]string
 	// Toast shows the operator a toast (key dedupes it, title and body say
 	// it): Codex did not save the hook trust magnum answered
 	// (EventHooksTrustUnsaved). It must not block; nil = none.

@@ -60,6 +60,7 @@ const (
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
 	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down, or its answer unknown (services.go)
+	WaitMemory        = "memory"         // the memory pressure stayed at warn or critical: no new automatic round until it is normal (memory_hold.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -237,6 +238,8 @@ func (w Wait) short(now time.Time, cause bool) string {
 		if w.Unchecked {
 			what = cmp.Or(w.Subject, "a service") + " check"
 		}
+	case WaitMemory:
+		what = "memory pressure"
 	case WaitCapacity:
 		what = "capacity"
 	case WaitFixing:
@@ -267,7 +270,7 @@ func (w Wait) short(now time.Time, cause bool) string {
 func (w Wait) overridable() bool {
 	switch w.Reason {
 	case WaitQuiet, WaitBurst, WaitInterval, WaitDraftInterval, WaitOwnInterval, WaitSnoozed, WaitCap, WaitDelta,
-		WaitRequested, WaitRetry, WaitQuietHours, WaitBudget, WaitNext:
+		WaitRequested, WaitRetry, WaitQuietHours, WaitBudget, WaitMemory, WaitNext:
 		return true
 	}
 	return false
@@ -443,6 +446,9 @@ func (e *Engine) waitFor(ctx context.Context, pr store.PR, global *Wait, now tim
 	}
 	if req, ok := e.pendingRequest(ctx, pr); ok && !pr.Forced {
 		return with(Wait{Reason: WaitRequested, Subject: req.Phrase(), Detail: "the next dispatch"})
+	}
+	if mw, ok := e.memoryWait(); ok && !pr.Forced {
+		return with(mw) // memory_hold.go: a requested round, above, still runs
 	}
 	if base.CIRed {
 		return with(Wait{Reason: WaitCIRed, Detail: ciRedText})

@@ -14,7 +14,8 @@ import (
 // parent's, its process group's, when it started (ps's lstart, which tells
 // a process from a later one that got its id), whether it is a zombie (it
 // ended; its parent has not reaped it) and its executable's base name (ps's
-// comm, never its arguments).
+// comm, never its arguments). RSS is its resident memory in bytes, which
+// only ProcessTableRSS reads.
 type Process struct {
 	PID    int    `json:"pid"`
 	PPID   int    `json:"-"`
@@ -22,6 +23,7 @@ type Process struct {
 	Start  string `json:"-"`
 	Zombie bool   `json:"-"`
 	Name   string `json:"name"`
+	RSS    int64  `json:"-"`
 }
 
 // Same reports whether p and q are one process: the same id and start (its

@@ -740,8 +740,8 @@ func statusGatherDisk(d statusDeps, r *statusReport) {
 
 // statusGatherMemory reads the daemon's newest memory sample
 // (engine.KVMachineMemory) and counts magnum's agents from the registry's
-// live sessions (engine.LiveAgents), without asking herdr or ps; no sample,
-// no memory line.
+// live sessions (engine.LiveAgents), without asking herdr or ps, and the
+// memory hold, also a line that needs you; no sample, no memory line.
 func statusGatherMemory(ctx context.Context, d statusDeps, kv statusKV, r *statusReport) {
 	raw, ok := kv.get(engine.KVMachineMemory)
 	var s engine.MemorySample
@@ -754,6 +754,10 @@ func statusGatherMemory(ctx context.Context, d statusDeps, kv statusKV, r *statu
 		m.AgentsLive, m.AgentsWorking = &n, &working
 	} else {
 		r.Warnings = append(r.Warnings, "live sessions: "+err.Error())
+	}
+	if h, ok := statusMemoryHold(kv); ok { // status_memory_hold.go
+		m.Hold = &h
+		r.Pauses = append(r.Pauses, statusMemoryHoldPause(h, r.GeneratedAt))
 	}
 	r.Memory = m
 }

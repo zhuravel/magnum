@@ -400,6 +400,11 @@ type Deps struct {
 	// MemoryRunner, the sysctl runner (ReadBoot), and no runner leaves it
 	// unknown.
 	Boot func(ctx context.Context) (BootID, error)
+	// MachineProcs read and stop the machine's processes for the stray
+	// sweep and name the largest for the memory hold's notice (strays.go,
+	// memory_hold.go); FromApp sets them for the daemon's own engine. The
+	// zero value sweeps nothing and names no process.
+	MachineProcs MachineProcs
 	// Classifier sets up the retro's classifier for one retro run ([learn],
 	// retro.go); nil = the candidates are stored unclassified.
 	Classifier func(ctx context.Context, run RetroRun) (Classifier, error)
@@ -1241,6 +1246,9 @@ func untaggedDeps(d *Deps, a *app.App) {
 	}
 	if cfg := a.Config; cfg != nil {
 		d.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.ReviewWorkPaths()) }
+	}
+	if a.Scratch != nil && a.Runner != nil && !a.DryRun {
+		d.MachineProcs = systemProcs(a.Runner, a.Scratch, appAgentsHerdr(a)) // strays.go
 	}
 }
 

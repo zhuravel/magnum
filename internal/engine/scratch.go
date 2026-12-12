@@ -44,7 +44,8 @@ const scratchSweepEvery = 24 * time.Hour
 var headDir = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
 // tidyScratch tidies the scratch folders of pr's panes at the end of its
-// round or fix cycle (Agents.TidyScratch); a failure is a log line.
+// round or fix cycle (Agents.TidyScratch; a failure is a log line) and asks
+// for a stray sweep at the next health check.
 func (e *Engine) tidyScratch(ctx context.Context, pr store.PR) {
 	if e.d.Agents == nil || e.d.DryRun {
 		return
@@ -52,6 +53,7 @@ func (e *Engine) tidyScratch(ctx context.Context, pr store.PR) {
 	if err := e.d.Agents.TidyScratch(ctx, pr); err != nil {
 		e.log.Warn("scratch: tidy the panes' folders", "pr", pr.ID, "err", err)
 	}
+	e.sweepStraysSoon() // strays.go: a process its agents left in a folder now gone
 }
 
 // tidyRound is a round's end for its scratch: the panes' folders

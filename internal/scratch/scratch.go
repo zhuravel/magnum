@@ -304,6 +304,31 @@ func (s *Space) Split(dir string) (root, id string, ok bool) {
 	return root, id, true
 }
 
+// FolderOf is the pane folder (<root>/<id>) that path is or is under, of
+// either daemon's root (Review's or Factory's, whatever the space's name),
+// when that root is one this package makes: <the top of path's volume>/.ms/
+// <name>, or <home>/.ms/<name> on the home folder's disk (VolumeTop, which
+// stats the root and its ancestors). path need not exist (a working
+// directory that was removed); a .ms/<name> anywhere else is no root.
+func (s *Space) FolderOf(path string) (string, bool) {
+	if s == nil || !filepath.IsAbs(path) {
+		return "", false
+	}
+	for d := filepath.Clean(path); filepath.Dir(d) != d; d = filepath.Dir(d) {
+		root := filepath.Dir(d)
+		name := filepath.Base(root)
+		if !idRe.MatchString(filepath.Base(d)) || (name != Review && name != Factory) || filepath.Base(filepath.Dir(root)) != Top {
+			continue
+		}
+		top, _, err := s.VolumeTop(root)
+		if err != nil || filepath.Join(top, Top, name) != root {
+			return "", false
+		}
+		return d, true
+	}
+	return "", false
+}
+
 // Owns reports whether dir is a folder of this space's (Split).
 func (s *Space) Owns(dir string) bool {
 	_, _, ok := s.Split(dir)
