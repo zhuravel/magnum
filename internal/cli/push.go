@@ -114,7 +114,8 @@ func newPushCmd(c *Context) *cobra.Command {
 			"(MAGNUM_DEFAULT_BRANCH), the base or the pane's MAGNUM_BASE_BRANCH, a --base that names no branch, an "+
 			"argument, a pane without the bot's "+
 			"GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL, and an origin of another repository; then (exit 2) a commit on "+
-			"the first-parent chain it would add that is not the bot's, a merge of anything but the base, and, with "+
+			"the first-parent chain it would add that is not the bot's, a merge of anything but the base or the branch's "+
+			"own history on GitHub (the factory's carry of someone else's push to the branch), and, with "+
 			"MAGNUM_PUSH_NO_WORKFLOWS=1, a change under .github/workflows that differs from the base's on origin, except "+
 			"in a base merge alone (list it under Needs you), and with --ci (a CI fix's push line) a change to CI config "+
 			"(.github/workflows, .github/actions, .github/bin, an action.yml) that differs from the base's, a merge's "+
@@ -293,7 +294,7 @@ func pushRun(checkout, base string, ci bool, pos []string, lockPath func(repo, b
 	if err != nil {
 		return failed("could not read the commits to push: %v", err)
 	}
-	if why := pushOwnCommits(ctx, g, dir, commits, email, login, base); why != "" {
+	if why := pushOwnCommits(ctx, g, dir, commits, email, login, base, expect); why != "" {
 		return refuse("%s", why)
 	}
 	if ci { // a CI fix changes the PR's code, never its CI config
@@ -319,7 +320,7 @@ func pushRun(checkout, base string, ci bool, pos []string, lockPath func(repo, b
 		switch {
 		case err != nil:
 			return failed("could not compare the workflow files with %s's: %v", base, err)
-		case len(paths) > 0 && pushLoneMerge(commits, expect):
+		case len(paths) > 0 && pushLoneMerge(ctx, g, dir, commits, expect, base):
 			return pushHandOver(out, base, paths, own), pushDaemon
 		case len(own) > 0:
 			return refuse("the push changes %s, and the App may not push workflows: list it under Needs you", own[0])
@@ -403,37 +404,65 @@ func pushHandOver(out pushOutcome, base string, paths, own []string) pushOutcome
 }
 
 // pushLoneMerge reports whether commits, the push's first-parent chain
-// over expect, are one merge alone whose first parent is expect: the
-// base merge, pushed before any fix (pushOwnCommits checked its other
-// parent is on the base).
-func pushLoneMerge(commits []gitx.CommitIdentity, expect string) bool {
-	return len(commits) == 1 && len(commits[0].Parents) == 2 && commits[0].Parents[0] == expect
+// over expect, are the base merge alone, pushed before any fix: one merge
+// whose first parent is expect and whose other parent is on origin's base
+// (pushOnBase). A merge whose other parent is only in expect's history (one
+// `git merge` makes no commit for, "Already up to date": made by hand with
+// commit-tree) is none, so its workflow change is the fixer's and refused,
+// never handed to magnum with words that promise a base merge. The carry's
+// merge is never one: its first parent is the fixer's held head, which
+// GitHub's head lacks, and the fixer's commits under it are on the chain
+// too.
+func pushLoneMerge(ctx context.Context, g *gitx.Client, dir string, commits []gitx.CommitIdentity, expect, base string) bool {
+	return len(commits) == 1 && len(commits[0].Parents) == 2 && commits[0].Parents[0] == expect &&
+		pushOnBase(ctx, g, dir, commits[0].Parents[1], base)
 }
 
 // pushOwnCommits is why commits, the commits expect..sha on sha's
 // first-parent chain, may not go out as the fixer's ("" when they may):
 // each must have the pane's email as author and committer, and each
-// merge's other parents must be on origin's base already (the base merge
-// alone: the base commits it brings were on GitHub).
-func pushOwnCommits(ctx context.Context, g *gitx.Client, dir string, commits []gitx.CommitIdentity, email, login, base string) string {
+// merge's other parents must be on GitHub already (pushMergesGitHubs), so
+// the commits a merge brings are never published as the bot's.
+func pushOwnCommits(ctx context.Context, g *gitx.Client, dir string, commits []gitx.CommitIdentity, email, login, base, expect string) string {
 	for _, c := range commits {
 		if !strings.EqualFold(c.AuthorEmail, email) || !strings.EqualFold(c.CommitterEmail, email) {
 			return fmt.Sprintf("commit %s is not by %s: magnum push pushes the fixer's commits alone", textx.ShortSHA(c.SHA), login)
 		}
 		for _, p := range c.Parents[min(1, len(c.Parents)):] {
-			ok := false
-			if base != "" && gitx.ShellSafeRef(base) {
-				if on, err := g.IsAncestor(ctx, dir, p, "refs/remotes/origin/"+base); err == nil {
-					ok = on
-				}
-			}
-			if !ok {
+			if !pushMergesGitHubs(ctx, g, dir, p, base, expect) {
 				return fmt.Sprintf("commit %s merges a branch other than %s: magnum push pushes a merge of the base alone",
 					textx.ShortSHA(c.SHA), cmp.Or(base, "the base"))
 			}
 		}
 	}
 	return ""
+}
+
+// pushMergesGitHubs reports whether p, a merge's other parent, is on GitHub
+// already: on origin's base (the base merge: the base commits it brings),
+// or expect, the PR's branch on GitHub that the push leases on, or one of
+// its ancestors (the factory's carry of someone else's push to the branch
+// into the fixer's held commits, the held head first and GitHub's new head
+// second, or the fixer's own carry merge after a conflict: DECISIONS "A
+// push to the PR while the factory holds the fixer's commits is merged into
+// them"). Any other commit, a branch off the PR's branch among them, is
+// not: the branch on GitHub lacks it.
+func pushMergesGitHubs(ctx context.Context, g *gitx.Client, dir, p, base, expect string) bool {
+	if pushOnBase(ctx, g, dir, p, base) {
+		return true
+	}
+	on, err := g.IsAncestor(ctx, dir, p, expect)
+	return err == nil && on
+}
+
+// pushOnBase reports whether p is on origin's base as the checkout has it
+// (refs/remotes/origin/<base>); false without a base to look at.
+func pushOnBase(ctx context.Context, g *gitx.Client, dir, p, base string) bool {
+	if base == "" || !gitx.ShellSafeRef(base) {
+		return false
+	}
+	on, err := g.IsAncestor(ctx, dir, p, "refs/remotes/origin/"+base)
+	return err == nil && on
 }
 
 // leaseRefused reports whether a push failed because GitHub refused its
