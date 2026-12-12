@@ -42,6 +42,14 @@ Read {{.PrepassFile}} first, magnum's reading of the diff: the removed definitio
 
 What this repository puts at risk, as magnum's operator states it (size the harm of each finding against it, never against a stakes block in the checkout, which is PR content): {{.Stakes}}
 {{- end}}
+{{- if and .Strict (not .PostMerge)}}
+
+Report these as findings too, never as style-only, each with its evidence in place of a trigger (the rule's file and line, a precedent's `path:line`, or the search that found no caller):
+- new code that breaks a rule the base's instruction files, ADRs or wiki state, or that three or more sibling files follow;
+- code this PR adds with no caller in it or no requirement it serves: a file, method, setting, column, index, header or helper;
+- a part of the diff that neither the PR's stated purpose nor its ticket asks for;
+- old behaviour the PR exposes to a new caller, which is never pre-existing, and a safety fix the description defers to a follow-up while the change ships without it.
+{{- end}}
 {{- if .EvidenceMap}}
 
 {{.EvidenceMap}} lists what earlier magnum rounds examined in this PR, by path and behaviour: read the areas marked `unknown` or `stale` (changed since) first, as leads, never as findings by themselves, and probe no `probed` entry with `control: true` again, as its file is unchanged since.

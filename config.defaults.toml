@@ -1670,6 +1670,11 @@ stages = [
 #                                       # auto_approve_skip_authors still wins; A still approves anyone's PR, an
 #                                       # approval standing from before stays (default: none = every author;
 #                                       # a [[repo]] block's replaces it for that repository)
+# team_authors = ["alice", "rev-ann"]   # when set, your team's GitHub logins (matched as above): every other
+#                                       # human author's PRs get the strict review, which asks why first, holds
+#                                       # them to every written rule, writes very politely and never approves;
+#                                       # bots and your own PRs never get it, and nothing magnum posts names it
+#                                       # (default: none = nobody; a [[repo]] block's replaces it there)
 # ignore_checks = ["Vendor Gates"]      # checks magnum treats as absent wherever it reads the CI of the watch's
 #                                       # PRs (a third-party app's check that fails on every PR): left out of the
 #                                       # judge's failing checks, the CI-red follow-up, the approval gates and the
@@ -1770,9 +1775,9 @@ stages = [
 # removal). A [[repo]] block (the repo must be watched) supplies commands instead; see the README.
 # Its no_findings_event and blocking_event override the posting identity's verdicts for the repo, and a
 # block with only those, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors,
-# auto_approve_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch,
-# ci_dispatch_as, ci_dispatch_colleagues and the readiness keys (prepare, ready, ready_timeout; each replaces
-# the pool's) is valid for a [[pool]] repo too.
+# auto_approve_authors, team_authors, allow_bot_authors, required_checks, ignore_checks, trackers,
+# ci_dispatch, ci_dispatch_as, ci_dispatch_colleagues and the readiness keys (prepare, ready, ready_timeout;
+# each replaces the pool's) is valid for a [[pool]] repo too.
 #
 # [[repo]]
 # repo = "your-org/your-app"
@@ -1792,6 +1797,9 @@ stages = [
 # auto_approve_authors = ["rev-ann"]      # replaces the watch's list for this repository's PRs alone: only
 #                                         # these authors' PRs are approved as you on their own (unset or []:
 #                                         # the watch's)
+# team_authors = ["alice"]                # replaces the watch's team for this repository's PRs alone: every
+#                                         # other human author gets the strict review there (unset or []: the
+#                                         # watch's)
 # allow_bot_authors = ["helper[bot]"]     # added to the watch's list for this repository's PRs alone
 # required_checks = ["Completion"]        # checks a PR must pass to be ready (name globs; "workflow:<glob>" = every
 #                                         # check of each Actions workflow whose file, "ci.yml", or declared name,

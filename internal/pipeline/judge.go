@@ -124,7 +124,7 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 		}
 	}
 	if policy, _ := rd.r.Config.VerdictsFor(full, &rd.idCfg); !commentOnly && policy != usual {
-		msg += fmt.Sprintf("; no %s: the auto-approval author lists (auto_approve_skip_authors, auto_approve_authors) keep this author's PRs from an approval", policy)
+		msg += fmt.Sprintf("; no %s: the auto-approval author lists (auto_approve_skip_authors, auto_approve_authors) or team_authors keep this author's PRs from an approval", policy)
 	}
 	data := map[string]any{"run": run.ID, "marker": marker, "reports": jd.Reports, "no_findings_event": jd.NoFindingsEvent, "phase": jd.Phase}
 	if jd.NoApproval != "" {
@@ -902,7 +902,7 @@ const noApproveEvent = "COMMENT"
 
 // JudgeEvents are the review events the judge's prompt names for a round of
 // repository fullName ("owner/name") posted as identity id on a PR by
-// author (its login, "" when unknown): the repository's or the identity's
+// author (its login in Account form, "" when unknown): the repository's or the identity's
 // (config.Config.VerdictsFor); COMMENT both ways when commentOnly: in a
 // post-merge round, where a verdict blocks nothing, and on a PR the
 // reviewer login or the human behind it opened (the prompt's
@@ -912,10 +912,11 @@ const noApproveEvent = "COMMENT"
 // did not hear every reviewer approves nothing); and COMMENT for no
 // findings, whatever the identity, when the auto-approval author lists
 // refuse author (config.Config.AutoApproveRefusesAuthor:
-// auto_approve_skip_authors names it, or an auto_approve_authors that
-// applies does not): a clean review as a gh identity that approves is an
-// approval of the operator's account, which the lists keep from the author
-// as they keep the automatic one (the engine's authorRefusal).
+// auto_approve_skip_authors names it, an auto_approve_authors that applies
+// does not, or it gets the strict review: outside a team_authors that
+// applies): a clean review as a gh identity that approves is an approval of
+// the operator's account, which the lists keep from the author as they keep
+// the automatic one (the engine's authorRefusal).
 func JudgeEvents(cfg *config.Config, fullName string, id *config.Identity, author string, commentOnly bool, reports ...agents.Report) (noFindings, blocking string) {
 	if commentOnly {
 		return PostMergeEvent, PostMergeEvent
@@ -975,7 +976,7 @@ func (rd *round) judgeData(run store.Run, marker string) agents.JudgeData {
 		NotesPath: in.NotesPath, SameHead: rd.sameHead(), Replies: rd.replies(), CIRed: rd.ciRed(), HistoryFile: rd.historyFile, DocsFile: rd.docsFile, TicketFile: rd.ticketFile,
 		PrepassFile: rd.prepassFile, ColdJudge: cold, FullPass: in.FullPass && in.Kind == KindRecovery, HoldApproval: in.HoldApproval,
 		NoApproval:  noApproval,
-		EvidenceMap: rd.evidenceMap(), Stakes: rd.r.Config.StakesFor(rd.owner + "/" + rd.name),
+		EvidenceMap: rd.evidenceMap(), Stakes: rd.r.Config.StakesFor(rd.owner + "/" + rd.name), Strict: rd.strict(),
 		MaxSimplifications: rd.r.Config.MaxSimplificationsFor(rd.owner + "/" + rd.name),
 	}
 	if c := rd.completion(); c != nil {
@@ -1015,17 +1016,29 @@ func (rd *round) judgeData(run store.Run, marker string) agents.JudgeData {
 	return jd
 }
 
-// author is the PR's author's login ("" when GitHub names none), which
-// JudgeEvents matches against the auto-approval author lists.
-func (rd *round) author() string { return store.Deref(rd.in.PR.AuthorLogin) }
+// author is the PR's author's login in Account form (a bot's ends in
+// "[bot]"; "" when GitHub names none), which JudgeEvents matches against the
+// auto-approval author lists and strict asks about.
+func (rd *round) author() string {
+	return github.Account(store.Deref(rd.in.PR.AuthorLogin), store.Deref(rd.in.PR.AuthorType))
+}
 
 // selfAuthored: the PR's author is the user or the reviewer login itself
 // (Account form: the user's PR is self-authored for the user's App too,
 // through SelfLogin, never because the App is named like the user).
 func (rd *round) selfAuthored() bool {
-	author := github.Account(store.Deref(rd.in.PR.AuthorLogin), store.Deref(rd.in.PR.AuthorType))
+	author := rd.author()
 	if author == "" {
 		return false
 	}
 	return github.SameAccount(author, rd.r.SelfLogin) || github.SameAccount(author, rd.login)
+}
+
+// strict reports whether the round's roles give the PR the strict review
+// (JudgeData.Strict, RoleData.Strict): its author is outside the
+// team_authors that applies (config.Config.StrictAuthor), and the PR is
+// neither self_authored nor a local round's, whose change the factory wrote
+// for the operator. An eval replay asks the config as it is now.
+func (rd *round) strict() bool {
+	return rd.in.Local == nil && !rd.selfAuthored() && rd.r.Config.StrictAuthor(rd.owner+"/"+rd.name, rd.author())
 }

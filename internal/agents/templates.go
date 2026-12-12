@@ -613,6 +613,15 @@ type JudgeData struct {
 	// Rendered as `stakes` after `prepass` by the own pass and the initial,
 	// rereview and recovery prompts; "" = unsaid, and they leave it out.
 	Stakes string
+	// Strict: the PR's author gets the strict review
+	// (config.Config.StrictAuthor: outside the team_authors that applies,
+	// no bot, not the operator); never in a local round. The own pass and
+	// the initial, rereview and recovery prompts carry judge-shared.md's
+	// strict-scope block (why first, every written convention; not in a
+	// post-merge round, where a split or a ticket only adds noise), and the
+	// initial, rereview, recovery and continue prompts its strict-voice
+	// block (the body and a very polite voice); no <magnum> field.
+	Strict bool
 	// MaxSimplifications is how many of claude-simplify's proposals the
 	// judge posts at most, the most substantial first, as the operator's
 	// config states it ([[repo]] or [pipeline] max_simplifications;
@@ -828,6 +837,12 @@ type RoleData struct {
 	// states it (see JudgeData.Stakes): the claude reviewer prompts give it
 	// in one sentence, to size each finding's harm against; "" = none.
 	Stakes string
+	// Strict: the PR's author gets the strict review (see
+	// JudgeData.Strict): the claude reviewer prompts (initial, rereview,
+	// restart) ask in one paragraph for broken stated rules, unused code,
+	// parts outside the ticket and what the PR owns as findings, not style
+	// (not in a post-merge round, as the judge's strict-scope block).
+	Strict bool
 	// EvidenceMap is the PR's evidence map, what the earlier rounds
 	// examined (see JudgeData.EvidenceMap): the claude reviewer prompts say
 	// to read its unknown and stale areas first; "" = none.

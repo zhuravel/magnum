@@ -21,7 +21,8 @@ import (
 // resolve now (the checkout's prompts_dir, else the embedded ones), with the
 // judge prompts' partials file (config.SharedPrompt) their blocks come from, each
 // judge's skill file, the stakes lines of the [[watch]] and [[repo]] blocks
-// (what the judge and the reviewers size a harm against), and the
+// (what the judge and the reviewers size a harm against) and their
+// team_authors lists (whose PRs get the strict review), and the
 // simplification caps the judge posts by: the pipeline table's
 // max_simplifications in effect and each [[repo]] block's that is set
 // (config.Config.MaxSimplificationsFor), and with [jira] on the site and the
@@ -36,8 +37,8 @@ func Inputs(cfg *config.Config) string {
 
 // ReviewerInputs is the part of Inputs the reviewer roles read
 // (eval.Run.ReviewerInputs): the same hash over the roles that are not
-// judges, with the stakes lines the reviewers read too and without the
-// simplification caps and [jira], which only the judges read, so a change to
+// judges, with the stakes lines and team lists the reviewers read too and
+// without the simplification caps and [jira], which only the judges read, so a change to
 // a judge's prompts, skill, caps or ticket leaves it alone and a judge-only
 // replay can take the reports of a full replay whose reviewers read what its
 // own would (eval.FullReplayFor). "" without a config.
@@ -59,7 +60,8 @@ func LocalReviewInputs(cfg *config.Config) string {
 }
 
 // inputsOf hashes the inputs of the roles of cfg that of takes, then the
-// stakes lines, then, with judges, the simplification caps and [jira].
+// stakes lines and the team lists, then, with judges, the simplification
+// caps and [jira].
 func inputsOf(cfg *config.Config, of func(config.Role) bool, judges bool) string {
 	if cfg == nil {
 		return ""
@@ -103,6 +105,9 @@ func inputsOf(cfg *config.Config, of func(config.Role) bool, judges bool) string
 	for _, l := range stakesLines(cfg) {
 		write("stakes", l.key, l.line)
 	}
+	for _, l := range teamLines(cfg) {
+		write("team_authors", l.key, l.line)
+	}
 	if judges {
 		// A repository without a block of its own posts by the pipeline table's cap.
 		write("max_simplifications", "pipeline", strconv.Itoa(cfg.MaxSimplificationsFor("")))
@@ -142,6 +147,25 @@ func stakesLines(cfg *config.Config) []blockLine {
 	for _, r := range cfg.Repos {
 		if r.Stakes != "" {
 			out = append(out, blockLine{"repo " + strings.ToLower(r.Repo), r.Stakes})
+		}
+	}
+	return byKey(out)
+}
+
+// teamLines are the team_authors lists of cfg's [[watch]] and [[repo]]
+// blocks that set one (config.StrictAuthor reads only those: whose PRs get
+// the strict review), each joined by commas and keyed and sorted as
+// stakesLines are. A config that sets none hashes as before they counted.
+func teamLines(cfg *config.Config) []blockLine {
+	var out []blockLine
+	for _, w := range cfg.Watches {
+		if len(w.TeamAuthors) > 0 {
+			out = append(out, blockLine{"watch " + strings.ToLower(w.Owner), strings.Join(w.TeamAuthors, ",")})
+		}
+	}
+	for _, r := range cfg.Repos {
+		if len(r.TeamAuthors) > 0 {
+			out = append(out, blockLine{"repo " + strings.ToLower(r.Repo), strings.Join(r.TeamAuthors, ",")})
 		}
 	}
 	return byKey(out)

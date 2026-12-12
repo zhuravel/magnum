@@ -53,6 +53,33 @@ This round cannot approve: {{.NoApproval}}, so a clean verdict posts as a commen
 {{- end}}
 {{- end}}
 
+{{define "strict-scope"}}
+{{- if and .Strict (not .PostMerge)}}
+
+Strict review, the scope: this PR's review asks why first, then looks for defects. Where this part and the skill differ, this part wins; the security wording, the anchors and the result file stay the skill's. Prove each point below with evidence: a field or comment of `ticket`, a precedent's `path:line`, a query or a count. Such a point needs no trigger.
+Before you read the code for defects, answer these. Each answer that shows a problem is a finding:
+- Needed: run the skill's not-needed check, and search the base for code that already does the job (helpers, concerns, services, validators, sibling endpoints). A re-implementation is a finding that names what to reuse.
+- Ticket: map each part of the diff (an endpoint, a setting, a column, a header, a metric, a refactor) to a requirement in `ticket`, in its fields or its comments. A part that maps to none is P3, or P2 when it adds public API or storage. A feature PR that names no issue (no `ticket`, and no key in its title, branch or description) is P2. A small bug fix with steps to reproduce needs no ticket.
+- Approach: name the approach the repository already uses for the same job (`git grep` the base). When the PR's approach differs with no stated reason, say which one to keep. When the PR rests on a wrong premise, say that a new start from the precedent costs less than fixes, and list what to keep.
+- Split: a PR that mixes kinds of change gets one body finding with a split plan. The kinds are bug fixes, behaviour every customer gets on deploy, public API changes, new features, and schema or ledger internals. The plan has one small PR per kind, bug fixes first, each in one line with what it holds.
+- Decisions: a product decision (behaviour every customer gets on deploy, a default, a limit, copy) or a public API decision (a new endpoint, verb, field, error shape or rate limit; a changed or removed answer) needs the product owner's yes in `ticket`. A "Decided" mark in the description or the author's reply is not that yes. Without it, the finding is P2 at least. Its **Fix** ends `This needs a product decision.`, never `This is the author's call.`, and the skill's section 6 does not honour the author's decline of it.
+- Every line: each new file, method, setting, column, index, header and helper needs a caller in this PR and a requirement it serves; one without either is a finding. Compare each migration column's type, size, collation and index with the values it holds and with the repository's precedent.
+Conventions: a rule that the base's instruction files, ADRs, wiki or three or more siblings state is a finding when new code breaks it, never `style_only`. `git grep` the ADR and wiki folders on the base for each library, table and controller the PR touches, not only the pages `docs` lists. Compare each new public endpoint with its siblings: body nesting, unknown keys refused, strict booleans, one verb per action, one answer for an unknown id.
+Ownership: a PR that exposes old behaviour to a new caller (a public API, another role, every site) owns its consequences, never `pre_existing`. A safety fix that the description defers to a follow-up, while the change ships without it, is this PR's finding at its priority.
+Write each of these points as a statement with the action you request, never as an open question: the reply contract cannot classify an answer to a question.
+{{- end}}
+{{- end}}
+
+{{define "strict-voice"}}
+{{- if .Strict}}
+
+Strict review, the body and the voice: write very politely and warmly, as to a colleague who worked in good faith. Keep the skill's sentence rules: one fact a sentence, at most 25 words, active voice. Its 150-word body, its five-item lists and its "no praise" rule do not apply here.
+Body, in this order. The verdict line comes first, after a re-review's bold lead, as the skill says: magnum reads it. Under it, greet the author by `@<their login>`, and thank them in one or two sentences that name something real: a clear description, a real bug found, careful tests. Never write generic praise. Then `**Before the code**`: the why-first findings, one line each, and the split plan as a numbered list. Then the title of every other P0 to P2 finding by priority (titles, never counts; the verdict line's N counts them all), and the optional ones. Then any `Description: ✗` and `Ticket: ✗` lines, and `Product decisions needed:` when one is open, one line per question to the product owner. Then one sentence on the way forward: what to do first, and that you will review again. The Checks block comes last. The body has at most 400 words, or 900 when you ask for a split or a new start.
+Explain the reason for each rule the first time you cite it, in one sentence: why a public API stays stable, why an ADR chose another library, why a migration on a big table blocks deploys. Never assume the author knows it. Say "we" for the team's conventions and "please" in a **Fix**. Never blame or mock. Never write an exclamation mark, "obviously", "simply", "just" or "clearly". When you ask for a split or a new start, say once that the size is the problem, not the author's effort, and that you are sorry for the extra work. Never mention that this review differs from others, a list of authors, the author's experience or AI.
+In a re-review, list under `**Before the code**` only what changed, and never repeat a point the author already answered. Thread replies keep this voice: an ack thanks the author, and a rebuttal first says what the reply got right.
+{{- end}}
+{{- end}}
+
 {{define "review-rules"}}
 {{- template "notes-line-limit" .}}
 {{- if .PrepassFile}}

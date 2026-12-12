@@ -109,6 +109,8 @@ skip_authors = ["dependabot"]
 # auto_approve_skip_authors = ["alice"] # logins whose PRs magnum never approves as you on its own (A still does)
 # auto_approve_authors = ["rev-ann"]    # when set, the only logins whose PRs magnum approves as you on its own
 #                                       # (the skip list still wins; a [[repo]] block's replaces it there)
+# team_authors = ["alice", "rev-ann"]   # when set, every other human author's PRs get the strict review, which
+#                                       # never approves (README, The strict review; a [[repo]] block's replaces it)
 # ignore_checks = ["Vendor Gates"]      # checks magnum treats as absent wherever it reads CI (a third-party
 #                                       # app's check that fails on every PR); globs as required_checks
 #                                       # (default: none; a [[repo]] block's adds to it)
@@ -188,9 +190,9 @@ databases = [
 # removal). A [[repo]] block (the repo must be watched) supplies commands instead; see the README.
 # Its no_findings_event and blocking_event override the posting identity's verdicts for the repo, and a
 # block with only those, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors,
-# auto_approve_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch,
-# ci_dispatch_as, ci_dispatch_colleagues and the readiness keys (prepare, ready, ready_timeout; each replaces
-# the pool's) is valid for a [[pool]] repo too.
+# auto_approve_authors, team_authors, allow_bot_authors, required_checks, ignore_checks, trackers,
+# ci_dispatch, ci_dispatch_as, ci_dispatch_colleagues and the readiness keys (prepare, ready, ready_timeout;
+# each replaces the pool's) is valid for a [[pool]] repo too.
 #
 # [[repo]]
 # repo = "your-org/your-app"

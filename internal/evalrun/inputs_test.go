@@ -201,6 +201,40 @@ func TestASimplificationCapChangeChangesTheInputsButNotTheReviewers(t *testing.T
 	}
 }
 
+// The judge and the claude reviewer of a PR whose author is outside the team_authors that applies give
+// it the strict review (config.StrictAuthor), and a replay asks the config as it is now. So the lists
+// are an input of both hashes, keyed as the stakes lines: a strict replay of a case never reuses the
+// baseline of its review without the lists, an edit of either block's list is another baseline, and
+// a config without the lists hashes as before they counted.
+func TestATeamAuthorsChangeChangesTheInputs(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Watches = []config.Watch{{Owner: "example", Include: []string{"*"}}}
+	cfg.Repos = []config.Repo{{Repo: "example/widgets"}}
+	none, noneRev := Inputs(cfg), ReviewerInputs(cfg)
+	if cfg.StrictAuthor("example/widgets", "bob-rev") {
+		t.Fatal("bob-rev is strict without team_authors")
+	}
+	cfg.Watches[0].TeamAuthors = []string{"alice"}
+	if !cfg.StrictAuthor("example/widgets", "bob-rev") {
+		t.Fatal("bob-rev is not strict outside the watch's team")
+	}
+	all, rev := Inputs(cfg), ReviewerInputs(cfg)
+	if all == none || rev == noneRev {
+		t.Errorf("a strict replay of bob-rev's case has the inputs %s/%s of the replay without the team (%s/%s)", all, rev, none, noneRev)
+	}
+	if Inputs(cfg) != all || ReviewerInputs(cfg) != rev {
+		t.Fatalf("the same config gave inputs %q then %q: want them stable", all, Inputs(cfg))
+	}
+	cfg.Repos[0].TeamAuthors = []string{"alice", "rev-ann"}
+	if got, r := Inputs(cfg), ReviewerInputs(cfg); got == all || r == rev {
+		t.Errorf("a repository's team left the inputs at %s/%s", got, r)
+	}
+	cfg.Watches[0].TeamAuthors, cfg.Repos[0].TeamAuthors = nil, nil
+	if got, r := Inputs(cfg), ReviewerInputs(cfg); got != none || r != noneRev {
+		t.Errorf("without the lists the inputs are %s/%s, want the %s/%s of a config without them", got, r, none, noneRev)
+	}
+}
+
 // The blocks' order in the file is not an input: two watches or repositories listed the other way round
 // read the same stakes.
 func TestTheStakesLinesCountInTheOrderOfTheirKeys(t *testing.T) {

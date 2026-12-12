@@ -26592,6 +26592,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
   bounds the rounds it spends); reading each attempt's error (the park message is the last attempt's, and the
   earlier attempts' errors live only in events).
 
+- **Authors outside the operator's team get the strict review: `team_authors`** (2026-12-12). Magnum reviewed
+  every author alike: each role hunts bugs in the code as written, and the skill's five facts start with a
+  trigger, so a design point ("outside the ticket", "split this PR", "needs a product decision") had no proof and
+  never posted. Since October 2026, in the operator's repository, large merged PRs by authors outside the team
+  got 5 to 10 human comments each against 0.4 to 3.2 for team PRs of the same size; half of the team's merged
+  PRs needed no human comment, against 7% of the others'; magnum ran about as many rounds on both (4.5 and 4.1 a
+  PR), so the extra cost was the operator's time. On a 243-file PR magnum posted 5 code bugs and never asked for
+  a split; on an API PR it found 4 bugs and missed 16 points the operator's review then made (scope outside the
+  ticket, product decisions, legacy libraries, column types, the API's conventions, a deferred safety fix);
+  and it ranked old behaviour the PR exposed to a new caller a P3 `pre_existing`, then honoured the author's
+  decline.
+  The operator decided: a list of team logins per watch, every other human author strict, the operator's own PRs
+  never; the review asks why first and holds the author to every written convention; its voice is very polite
+  and warm; one review carries the why-first findings and the line findings, on every push as before; a strict
+  author's PR is never approved on magnum's own; nothing on GitHub names the list or the tier. Now
+  `team_authors` on a `[[watch]]` (a `[[repo]]` block's list replaces it there, as `auto_approve_authors` does;
+  logins matched and validated as the auto-approval lists) and `config.StrictAuthor`: strict when the list that
+  applies is set and leaves the author out, the author is no bot (its login in Account form, so a GraphQL
+  `Bot` counts) and none of `SelfLogins`. The round sets `JudgeData.Strict` and `RoleData.Strict` from it,
+  never in a local round nor on a `self_authored` PR, and an eval replay asks the config as it is now. The own
+  pass and the initial, rereview and recovery prompts include judge-shared.md's `strict-scope` block (needed,
+  the ticket, the approach, a split by kind of change, the product owner's yes, every line, stated conventions,
+  ownership; each point proved by evidence, never a trigger; statements with a requested action, never open
+  questions, which D:11632 rejected because the reply contract cannot classify the answers; never in a
+  post-merge round, where a split or a ticket only adds noise), the initial, rereview, recovery and continue
+  prompts its `strict-voice` block (the verdict line first, a greeting and concrete thanks, `**Before the
+  code**`, `Product decisions needed:`, 400 words or 900 with a split, the reason of each rule, no blame, no
+  mention of how the review was chosen; post-merge rounds too), and the claude-review prompts one inline
+  paragraph (not post-merge either); codex-review has no prompt. No `<magnum>` field: the skill would need a
+  line, and it is at its byte cap. `AutoApproveRefusesAuthor` counts strict, so the judge's clean review is a `COMMENT`,
+  and the engine's automatic approval refuses it ("the author is not in team_authors", the card's words alone). The eval
+  inputs hash the lists beside the stakes lines, so a strict replay never reuses a baseline without them; a config
+  without the key renders every prompt and hashes as before. Rejected: a label (the author can remove it), a rule by
+  size (size did not set the groups apart), a `<magnum>` field (the skill's byte cap) and rules in the skill (a rare
+  condition belongs in the prompts, D:13357). Tests, failing first: StrictAuthor's
+  (TestAnAuthorOutsideTeamAuthorsGetsTheStrictReview, TestTeamAuthorsNeverMakesABotTheOperatorOrAnUnknownAuthorStrict,
+  TestWithoutTeamAuthorsNobodyIsStrict, TestTeamAuthorsMatchesLoginsInAnyCaseWithOrWithoutBot,
+  TestARepositorysTeamAuthorsReplacesTheWatchsForItAlone, TestTeamAuthorsRefusesAMalformedLogin,
+  TestTeamAuthorsLoads, TestAStrictAuthorIsNeverApprovedOnMagnumsOwn), TestJudgeEventsGiveNoApproveToAStrictAuthor,
+  TestTheStrictReviewReachesTheRolesOfAnAuthorOutsideTheTeam, TestAStrictAuthorsPRIsNeverAutoApproved,
+  TestATeamAuthorsChangeChangesTheInputs, TestTheStrictReviewRendersOnlyForAStrictAuthor,
+  TestAPostMergeRoundOfAStrictAuthorKeepsOnlyTheVoice, the goldens
+  judge_own_pass_strict, judge_initial_strict, judge_rereview_strict and claude_initial_strict, and every other
+  golden unchanged.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

@@ -58,6 +58,7 @@ GitHub merged the PR before magnum reviewed `{{.HeadSHA}}`: expect `merged == tr
 {{- if .StackedBelow}}
 {{template "stacked" .}}
 {{- end}}
+{{- template "strict-scope" .}}
 
 <magnum>
 mode: {{.Mode}}

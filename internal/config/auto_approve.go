@@ -95,14 +95,16 @@ func (c *Config) AutoApproveAllowsAuthor(fullName, login string) bool {
 
 // AutoApproveRefusesAuthor reports whether the author lists keep magnum
 // from approving repository fullName's PRs by login on its own:
-// auto_approve_skip_authors names login (AutoApproveSkipsAuthor), or an
-// auto_approve_authors that applies does not (AutoApproveAllowsAuthor).
-// The automatic approval asks each list to say why (the engine's
-// authorRefusal); the judge's no-findings event asks this
-// (pipeline.JudgeEvents), so a clean review of such an author is no
+// auto_approve_skip_authors names login (AutoApproveSkipsAuthor), an
+// auto_approve_authors that applies does not (AutoApproveAllowsAuthor), or
+// login gets the strict review (StrictAuthor: outside a team_authors that
+// applies; login in Account form). The automatic approval asks each list to
+// say why (the engine's authorRefusal); the judge's no-findings event asks
+// this (pipeline.JudgeEvents), so a clean review of such an author is no
 // approval either. A nil c refuses nobody.
 func (c *Config) AutoApproveRefusesAuthor(fullName, login string) bool {
-	return c != nil && (c.AutoApproveSkipsAuthor(fullName, login) || !c.AutoApproveAllowsAuthor(fullName, login))
+	return c != nil && (c.AutoApproveSkipsAuthor(fullName, login) || !c.AutoApproveAllowsAuthor(fullName, login) ||
+		c.StrictAuthor(fullName, login))
 }
 
 // AutoApproveBodyFor is the approval body template of repository

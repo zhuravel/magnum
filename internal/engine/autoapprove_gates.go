@@ -36,6 +36,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -164,14 +165,16 @@ func ParseAutoApproveRefused(v string) (AutoApproveRefused, bool) {
 var agentInstructionFiles = []string{"AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "CLAUDE.local.md"}
 
 // skipAuthorRefusal is why auto-approval refuses a PR whose author
-// auto_approve_skip_authors lists, and notAllowedAuthorRefusal one whose
-// author the auto_approve_authors that applies does not list
-// (authorRefusal; the card's words, which name the key the board reads
-// them by). They name nobody: the event and the card read them, never
-// GitHub (their refusal has no class).
+// auto_approve_skip_authors lists, notAllowedAuthorRefusal one whose author
+// the auto_approve_authors that applies does not list, and
+// strictAuthorRefusal one whose author gets the strict review, outside the
+// team_authors that applies (authorRefusal; the card's words, which name
+// the key the board reads them by). They name nobody: the event and the
+// card read them, never GitHub (their refusal has no class).
 const (
 	skipAuthorRefusal       = "the author is in auto_approve_skip_authors"
 	notAllowedAuthorRefusal = "the author is not in auto_approve_authors"
+	strictAuthorRefusal     = "the author is not in team_authors"
 )
 
 // authorRefusal says why auto-approval refuses c for its author, "" when it
@@ -180,11 +183,13 @@ const (
 // person's review however clean magnum's; else an auto_approve_authors
 // applies (the repository's, or the watch's) and does not list it
 // (config.AutoApproveAllowsAuthor): only the authors it names are trusted
-// that far, and an author magnum does not know is none of them. The skip
-// list is asked first, so a login on both lists is skipped. It holds back
-// a new approval only: a standing one is not held to it
-// (standingGateRefusal runs autoGateRefusal alone), nor is the operator's
-// A (OperatorApprovalRefusal).
+// that far, and an author magnum does not know is none of them; else the
+// author gets the strict review (config.StrictAuthor: outside the
+// team_authors that applies, no bot, not the operator), which a person
+// approves. The skip list is asked first, so a login on both lists is
+// skipped. It holds back a new approval only: a standing one is not held
+// to it (standingGateRefusal runs autoGateRefusal alone), nor is the
+// operator's A (OperatorApprovalRefusal).
 func (e *Engine) authorRefusal(c store.RepoPR) autoRefusal {
 	login := deref(c.PR.AuthorLogin)
 	switch {
@@ -192,6 +197,8 @@ func (e *Engine) authorRefusal(c store.RepoPR) autoRefusal {
 		return autoRefusal{why: skipAuthorRefusal}
 	case !e.cfg.AutoApproveAllowsAuthor(c.Repo, login):
 		return autoRefusal{why: notAllowedAuthorRefusal}
+	case e.cfg.StrictAuthor(c.Repo, github.Account(login, deref(c.PR.AuthorType))):
+		return autoRefusal{why: strictAuthorRefusal}
 	}
 	return autoRefusal{}
 }

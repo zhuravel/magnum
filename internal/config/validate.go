@@ -197,6 +197,7 @@ func (c *Config) Validate() error {
 		}
 		errs = append(errs, w.validateAutoApprove(ids)...)
 		errs = append(errs, validateLogins("watch "+w.Owner+": ", "allow_bot_authors", w.AllowBotAuthors)...)
+		errs = append(errs, validateLogins("watch "+w.Owner+": ", "team_authors", w.TeamAuthors)...)
 		errs = append(errs, validateNoAppForm("watch "+w.Owner+": ", "skip_authors", w.SkipAuthors)...)
 		errs = append(errs, validateCheckGlobs("watch "+w.Owner, "ignore_checks", w.IgnoreChecks)...)
 		if err := validateStakes(w.Stakes); err != nil {
@@ -510,7 +511,7 @@ func (c *Config) validateRepos() []error {
 			errs = append(errs, fmt.Errorf("repo %s: no [[watch]] covers it", r.Repo))
 		}
 		if c.PoolFor(r.Repo) != nil && r.worktreeKeys() {
-			errs = append(errs, fmt.Errorf("repo %s: has a [[pool]]; only no_findings_event, blocking_event, prepare, ready, ready_timeout, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors, auto_approve_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch, ci_dispatch_as and ci_dispatch_colleagues apply to it (setup, teardown, wt_hooks, copy_files, strip_env and env configure per-PR worktrees; use the pool's)", r.Repo))
+			errs = append(errs, fmt.Errorf("repo %s: has a [[pool]]; only no_findings_event, blocking_event, prepare, ready, ready_timeout, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors, auto_approve_authors, team_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch, ci_dispatch_as and ci_dispatch_colleagues apply to it (setup, teardown, wt_hooks, copy_files, strip_env and env configure per-PR worktrees; use the pool's)", r.Repo))
 		}
 		errs = append(errs, validateCheckGlobs("repo "+r.Repo, "required_checks", r.RequiredChecks)...)
 		errs = append(errs, validateCheckGlobs("repo "+r.Repo, "ignore_checks", r.IgnoreChecks)...)
@@ -550,6 +551,7 @@ func (c *Config) validateRepos() []error {
 		}
 		errs = append(errs, validateLogins("repo "+r.Repo+": ", "auto_approve_skip_authors", r.AutoApproveSkipAuthors)...)
 		errs = append(errs, validateLogins("repo "+r.Repo+": ", "auto_approve_authors", r.AutoApproveAuthors)...)
+		errs = append(errs, validateLogins("repo "+r.Repo+": ", "team_authors", r.TeamAuthors)...)
 		errs = append(errs, validateLogins("repo "+r.Repo+": ", "allow_bot_authors", r.AllowBotAuthors)...)
 		for k := range r.Env {
 			if !envKeyRe.MatchString(k) {

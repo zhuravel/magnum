@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -135,7 +136,7 @@ func (e *Engine) judgeApproves(job *roundJob, rs *roundSetup) bool {
 	if id == nil && rs.src != nil { // the round runner's fallback (pipeline Runner.identityConfig)
 		id = &config.Identity{Name: rs.src.Name(), Kind: rs.src.Kind(), Login: rs.src.Login()}
 	}
-	nf, _ := pipeline.JudgeEvents(e.cfg, job.repo.FullName(), id, deref(job.pr.AuthorLogin), false)
+	nf, _ := pipeline.JudgeEvents(e.cfg, job.repo.FullName(), id, github.Account(deref(job.pr.AuthorLogin), deref(job.pr.AuthorType)), false)
 	return nf == "APPROVE"
 }
 

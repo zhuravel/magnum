@@ -565,6 +565,12 @@ type Watch struct {
 	// board's A still approves anyone's PR, and an approval standing from
 	// before stays.
 	AutoApproveAuthors []string `toml:"auto_approve_authors"`
+	// TeamAuthors, when set, are the GitHub logins of the operator's team
+	// (any case, with or without "[bot]"); a repository's [[repo]] list
+	// replaces it there. Every other human author's PRs get the strict
+	// review, whose clean verdict approves nothing (see
+	// Config.StrictAuthor). Empty = nobody is strict.
+	TeamAuthors []string `toml:"team_authors"`
 	// ManualRepos names repositories of the watch (names, any case, no
 	// owner or pattern) that are reviewed only when the operator asks
 	// (`magnum review`, the board, the picker): their PRs are polled and
@@ -834,6 +840,11 @@ type Repo struct {
 	// these logins' PRs are approved as the operator on their own there.
 	AutoApproveAuthors []string `toml:"auto_approve_authors"`
 
+	// TeamAuthors, when set (non-empty), replaces the covering watch's
+	// team_authors for this repository's PRs alone: every other human
+	// author's PRs get the strict review there.
+	TeamAuthors []string `toml:"team_authors"`
+
 	// AllowBotAuthors adds bots' GitHub logins to the covering watch's
 	// allow_bot_authors for this repository's PRs alone.
 	AllowBotAuthors []string `toml:"allow_bot_authors"`
@@ -904,7 +915,7 @@ const RequiredWorkflowPrefix = "workflow:"
 // worktreeKeys reports whether the block sets any per-PR worktree key
 // (everything but repo, the verdicts, readiness, keep_approvals, stakes,
 // max_simplifications, auto_approve_skip_authors, auto_approve_authors,
-// allow_bot_authors, required_checks, ignore_checks, trackers,
+// team_authors, allow_bot_authors, required_checks, ignore_checks, trackers,
 // ci_dispatch, ci_dispatch_as and ci_dispatch_colleagues).
 func (r Repo) worktreeKeys() bool {
 	return len(r.Setup) > 0 || len(r.Teardown) > 0 || r.WTHooks != nil || len(r.CopyFiles) > 0 || len(r.StripEnv) > 0 || len(r.Env) > 0

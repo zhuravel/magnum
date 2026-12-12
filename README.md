@@ -1240,9 +1240,9 @@ so you do not have to open an editor:
   merges them, so which one to change is not clear.
 - **Usage caps:** `[usage] codex_soft` and `codex_hard`.
 - **Each `[[watch]]`:** `roles`, `auto_approve`, `auto_approve_authors`, `auto_approve_skip_authors`,
-  `manual_repos`, `ignore_checks`, `include_drafts`, `stakes` and `own_min_rereview_interval`.
+  `team_authors`, `manual_repos`, `ignore_checks`, `include_drafts`, `stakes` and `own_min_rereview_interval`.
 - **Each repository:** its `[[repo]]` block's `stakes`, `max_simplifications`, `auto_approve_authors`,
-  `auto_approve_skip_authors`, `allow_bot_authors`, `required_checks` and `ignore_checks`. A watched
+  `auto_approve_skip_authors`, `team_authors`, `allow_bot_authors`, `required_checks` and `ignore_checks`. A watched
   repository without a block gets a minimal one.
 - **Schedule:** `quiet_hours`, `push_quiet_period`, `min_rereview_interval` and
   `own_min_rereview_interval`.
@@ -2568,8 +2568,8 @@ none. Unset, nothing renders. `max_simplifications` on the `[[repo]]` (0 to 10) 
 simplifications the judge posts at most on the repository's PRs, the most substantial first; 0 or unset
 keeps `[pipeline] max_simplifications` (1 to 10, default 5), and a pooled repository may set it too.
 `auto_approve_skip_authors` on the `[[repo]]` adds logins to the watch's for that repository, and
-`auto_approve_authors` there replaces the watch's allowlist for it (Approving as you); a pooled
-repository may set both.
+`auto_approve_authors` there replaces the watch's allowlist for it (Approving as you); `team_authors`
+there replaces the watch's team for it (The strict review); a pooled repository may set all three.
 `ignore_checks` on the `[[watch]]` (`["Vendor Gates"]`, say, a third-party app's check that fails on every
 PR), and on the `[[repo]]`, whose list adds to the watch's for that repository (a pooled one too), names
 checks Magnum treats as absent wherever it reads a PR's CI. Its entries are read as `required_checks`'
@@ -3043,6 +3043,52 @@ withdrawal is a row of the registry's `auto_approvals` with begin, ok and fail e
 `review.auto_approval_withdraw_cut`; every begin has an end, a write a stop cut included);
 `magnum approve` and `magnum request-changes` write `review.manual_verdict_begin`, `review.manual_verdict`
 and `review.manual_verdict_failed`.
+
+#### The strict review
+
+```toml
+[[watch]]
+owner = "talkable"
+team_authors = ["alice", "rev-ann"]   # your team: every other human author's PRs get the strict review
+
+[[repo]]
+repo = "talkable/example"
+team_authors = ["alice"]              # replaces the watch's list for this repository alone
+```
+
+`team_authors` names your team: GitHub logins, matched and checked as `auto_approve_skip_authors` is (any
+case, with or without `[bot]`; none empty or with a space; `app/<name>` is refused). A `[[repo]]` block's
+list, when set (not empty), replaces the watch's for that repository alone; a pooled repository may set it.
+Every other human author's PRs get the strict review. A bot, your own PRs (your gh identities and the
+watch's posting identity, the ones a round counts `self_authored`) and the factory's local rounds never
+get it. Without the key, or with an empty list, nobody does, and every review is as before. Keep the real
+logins in your own `config.toml`, never in a tracked file.
+
+The strict review asks why before it hunts bugs. The judge's own pass and its initial, re-review and
+recovery prompts tell it to check whether the change is needed and what on the base already does the
+job, to map each part of the diff to the ticket (`ticket`, its fields and comments), to name the approach
+the repository already uses, to ask for a split of a PR that mixes kinds of change, and to ask for the
+product owner's yes on each product or public API decision. Every new file, method, setting, column and
+header needs a caller and a requirement, and each migration column is compared with the values it holds.
+A rule that the base's instruction files, ADRs, wiki or three or more siblings state counts as a finding,
+never as style. Old behaviour that the PR exposes to a new caller is the PR's, and so is a safety fix it
+defers. The claude-review prompts (initial, re-review, restart) get one paragraph with the same rules for
+stated rules, unused code, parts outside the ticket and ownership; codex-review has no prompt and stays as
+it is. A post-merge round leaves these questions out, because a split or a ticket asked for after the
+merge only adds noise; its body keeps the voice below.
+
+The review is one review, posted on every push as usual. Its verdict line stays first, then a greeting by
+`@login` and one or two sentences of concrete thanks, a `**Before the code**` part with the why-first
+findings and any split plan, every P0 to P2 title, the `Description: ✗`, `Ticket: ✗` and `Product decisions
+needed:` lines, one sentence on the way forward and the Checks block. It is very polite: it explains each
+rule the first time it cites it, says "we" and "please", never blames, and stays within 400 words (900
+with a split or a new start). Its thread replies keep that voice.
+
+A strict author's PR is never approved on Magnum's own: a clean review by an identity that approves when
+clean is a `COMMENT`, and the automatic approval refuses it (`auto_approve_refused` reads "the author is
+not in team_authors"). The board's `A` still approves it as you. Nothing on GitHub names the list or the
+strict review. Eval replays apply the list as it is now, and their inputs include it, so a replay with the
+strict review never reuses a baseline without it.
 
 ### Roles and kinds: the review pipeline
 
@@ -4156,7 +4202,8 @@ What an author gets, every review alike:
   the process, no collapsed block but the nearby one and Checks. The event follows `no_findings_event` and `blocking_event`, except that a round where a
   reviewer left no report (a usage limit, a timeout) never approves: its no-findings event is `COMMENT`,
   and Checks names the missing reviewer. Nor does a review of a PR whose author `auto_approve_skip_authors`
-  lists or an `auto_approve_authors` that applies leaves out, whatever the identity (Approving as you),
+  lists, an `auto_approve_authors` that applies leaves out or a `team_authors` that applies leaves out (The
+  strict review, whose body differs too), whatever the identity (Approving as you),
   nor one the approval's gates refuse: a draft, a muted PR, one its watch would not review on its own, one
   that changes its own workflows or actions or the review agents' instructions or hooks, one whose files
   Magnum cannot list, or one whose head's checks fail other than the way the base branch's tip fails them

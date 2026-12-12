@@ -2402,6 +2402,14 @@ type JudgeData struct {
 	// Rendered as `stakes` after `prepass` by the own pass and the initial,
 	// rereview and recovery prompts; "" = unsaid, and they leave it out.
 	Stakes string
+	// Strict: the PR's author gets the strict review
+	// (config.Config.StrictAuthor: outside the team_authors that applies,
+	// no bot, not the operator); never in a local round. The own pass and
+	// the initial, rereview and recovery prompts carry judge-shared.md's
+	// strict-scope block (why first, every written convention), and the
+	// initial, rereview, recovery and continue prompts its strict-voice
+	// block (the body and a very polite voice); no <magnum> field.
+	Strict bool
 	// MaxSimplifications is how many of claude-simplify's proposals the
 	// judge posts at most, the most substantial first, as the operator's
 	// config states it ([[repo]] or [pipeline] max_simplifications;
@@ -4059,6 +4067,11 @@ type RoleData struct {
 	// states it (see JudgeData.Stakes): the claude reviewer prompts give it
 	// in one sentence, to size each finding's harm against; "" = none.
 	Stakes string
+	// Strict: the PR's author gets the strict review (see
+	// JudgeData.Strict): the claude reviewer prompts (initial, rereview,
+	// restart) ask in one paragraph for broken stated rules, unused code,
+	// parts outside the ticket and what the PR owns as findings, not style.
+	Strict bool
 	// EvidenceMap is the PR's evidence map, what the earlier rounds
 	// examined (see JudgeData.EvidenceMap): the claude reviewer prompts say
 	// to read its unknown and stale areas first; "" = none.
@@ -7350,11 +7363,13 @@ func (c *Config) AutoApproveFor(fullName string) *Identity
 func (c *Config) AutoApproveRefusesAuthor(fullName, login string) bool
     AutoApproveRefusesAuthor reports whether the author lists keep
     magnum from approving repository fullName's PRs by login on its own:
-    auto_approve_skip_authors names login (AutoApproveSkipsAuthor), or an
-    auto_approve_authors that applies does not (AutoApproveAllowsAuthor). The
-    automatic approval asks each list to say why (the engine's authorRefusal);
-    the judge's no-findings event asks this (pipeline.JudgeEvents), so a clean
-    review of such an author is no approval either. A nil c refuses nobody.
+    auto_approve_skip_authors names login (AutoApproveSkipsAuthor),
+    an auto_approve_authors that applies does not (AutoApproveAllowsAuthor),
+    or login gets the strict review (StrictAuthor: outside a team_authors that
+    applies; login in Account form). The automatic approval asks each list to
+    say why (the engine's authorRefusal); the judge's no-findings event asks
+    this (pipeline.JudgeEvents), so a clean review of such an author is no
+    approval either. A nil c refuses nobody.
 
 func (c *Config) AutoApproveSkipsAuthor(fullName, login string) bool
     AutoApproveSkipsAuthor reports whether auto_approve_skip_authors keeps
@@ -7832,6 +7847,16 @@ func (c *Config) StatusCommentFor(w *Watch) bool
     StatusCommentFor reports whether the review status comment is on for
     watch w: the watch's status_comment when it sets one, else [pipeline]
     status_comment. A nil w is [pipeline]'s.
+
+func (c *Config) StrictAuthor(fullName, login string) bool
+    StrictAuthor reports whether repository fullName's ("owner/name") PRs by
+    login get the strict review: the team_authors that applies (the repository's
+    [[repo]] list when it is set, which replaces the watch's there, else the
+    covering watch's) is set and does not name login (any case, with or without
+    "[bot]", as the auto-approval lists match), login is no bot (github.IsBot
+    of a login in Account form: "[bot]", or a github bots account) and none of
+    SelfLogins (the operator's own PRs, which a round counts self_authored).
+    An empty or missing list, a blank login and a nil c make nobody strict.
 
 func (c *Config) ThrottleFor(w *Watch) Daemon
     ThrottleFor is the [daemon] section with w's burst, re-review delta,
@@ -9974,6 +9999,11 @@ type Repo struct {
 	// these logins' PRs are approved as the operator on their own there.
 	AutoApproveAuthors []string `toml:"auto_approve_authors"`
 
+	// TeamAuthors, when set (non-empty), replaces the covering watch's
+	// team_authors for this repository's PRs alone: every other human
+	// author's PRs get the strict review there.
+	TeamAuthors []string `toml:"team_authors"`
+
 	// AllowBotAuthors adds bots' GitHub logins to the covering watch's
 	// allow_bot_authors for this repository's PRs alone.
 	AllowBotAuthors []string `toml:"allow_bot_authors"`
@@ -10659,6 +10689,12 @@ type Watch struct {
 	// board's A still approves anyone's PR, and an approval standing from
 	// before stays.
 	AutoApproveAuthors []string `toml:"auto_approve_authors"`
+	// TeamAuthors, when set, are the GitHub logins of the operator's team
+	// (any case, with or without "[bot]"); a repository's [[repo]] list
+	// replaces it there. Every other human author's PRs get the strict
+	// review, whose clean verdict approves nothing (see
+	// Config.StrictAuthor). Empty = nobody is strict.
+	TeamAuthors []string `toml:"team_authors"`
 	// ManualRepos names repositories of the watch (names, any case, no
 	// owner or pattern) that are reviewed only when the operator asks
 	// (`magnum review`, the board, the picker): their PRs are polled and
@@ -16692,19 +16728,20 @@ func FreezeLocal(ctx context.Context, d Deps, taskID int64, round, cycle int) (L
 func Inputs(cfg *config.Config) string
     Inputs is a hash (12 hex) of what a replay's review reads besides the PR
     and the notes (eval.Run.Inputs): every role's config with the model it
-    resolves to and its kind's config, the prompt files the roles name as
-    they resolve now (the checkout's prompts_dir, else the embedded ones),
-    with the judge prompts' partials file (config.SharedPrompt) their blocks
-    come from, each judge's skill file, the stakes lines of the [[watch]] and
-    [[repo]] blocks (what the judge and the reviewers size a harm against),
-    and the simplification caps the judge posts by: the pipeline table's
-    max_simplifications in effect and each [[repo]] block's that is set
-    (config.Config.MaxSimplificationsFor), and with [jira] on the site and
-    the account the judge reads the PR's ticket from (not the token file).
-    The texts count, not where they are: a judge's skill path is left out of its
-    role config, so a candidate directory with the same texts as the checkout
-    has its inputs (a landed candidate's replays are the next baseline).
-    magnum's own code is not part of it. "" without a config.
+    resolves to and its kind's config, the prompt files the roles name as they
+    resolve now (the checkout's prompts_dir, else the embedded ones), with the
+    judge prompts' partials file (config.SharedPrompt) their blocks come from,
+    each judge's skill file, the stakes lines of the [[watch]] and [[repo]]
+    blocks (what the judge and the reviewers size a harm against) and their
+    team_authors lists (whose PRs get the strict review), and the simplification
+    caps the judge posts by: the pipeline table's max_simplifications in effect
+    and each [[repo]] block's that is set (config.Config.MaxSimplificationsFor),
+    and with [jira] on the site and the account the judge reads the PR's ticket
+    from (not the token file). The texts count, not where they are: a judge's
+    skill path is left out of its role config, so a candidate directory with
+    the same texts as the checkout has its inputs (a landed candidate's replays
+    are the next baseline). magnum's own code is not part of it. "" without a
+    config.
 
 func LocalCaseDir(l paths.Layout, name string) string
     LocalCaseDir is where local case name keeps its frozen inputs:
@@ -16795,11 +16832,11 @@ func Refused(ctx context.Context, d Deps, ec eval.Case) string
 func ReviewerInputs(cfg *config.Config) string
     ReviewerInputs is the part of Inputs the reviewer roles read
     (eval.Run.ReviewerInputs): the same hash over the roles that are not judges,
-    with the stakes lines the reviewers read too and without the simplification
-    caps and [jira], which only the judges read, so a change to a judge's
-    prompts, skill, caps or ticket leaves it alone and a judge-only replay can
-    take the reports of a full replay whose reviewers read what its own would
-    (eval.FullReplayFor). "" without a config.
+    with the stakes lines and team lists the reviewers read too and without the
+    simplification caps and [jira], which only the judges read, so a change to
+    a judge's prompts, skill, caps or ticket leaves it alone and a judge-only
+    replay can take the reports of a full replay whose reviewers read what its
+    own would (eval.FullReplayFor). "" without a config.
 
 func RunCase(ctx context.Context, d Deps, ec eval.Case, o Options) (out eval.CaseRun)
     RunCase replays case ec and scores it. Every failure becomes the case's
@@ -37563,20 +37600,20 @@ func EvidenceMapPath(l paths.Layout, owner, repo string, number int) string
 func JudgeEvents(cfg *config.Config, fullName string, id *config.Identity, author string, commentOnly bool, reports ...agents.Report) (noFindings, blocking string)
     JudgeEvents are the review events the judge's prompt names for a round
     of repository fullName ("owner/name") posted as identity id on a PR by
-    author (its login, "" when unknown): the repository's or the identity's
-    (config.Config.VerdictsFor); COMMENT both ways when commentOnly:
-    in a post-merge round, where a verdict blocks nothing, and on a PR the
-    reviewer login or the human behind it opened (the prompt's self_authored),
-    where a verdict of one's own counts for nothing; COMMENT for no findings
-    when one of the round's reports is missing (an APPROVE once went out
-    while claude-review had hit a usage limit: a review that did not
-    hear every reviewer approves nothing); and COMMENT for no findings,
+    author (its login in Account form, "" when unknown): the repository's
+    or the identity's (config.Config.VerdictsFor); COMMENT both ways when
+    commentOnly: in a post-merge round, where a verdict blocks nothing,
+    and on a PR the reviewer login or the human behind it opened (the prompt's
+    self_authored), where a verdict of one's own counts for nothing; COMMENT
+    for no findings when one of the round's reports is missing (an APPROVE
+    once went out while claude-review had hit a usage limit: a review that did
+    not hear every reviewer approves nothing); and COMMENT for no findings,
     whatever the identity, when the auto-approval author lists refuse author
     (config.Config.AutoApproveRefusesAuthor: auto_approve_skip_authors names it,
-    or an auto_approve_authors that applies does not): a clean review as a gh
-    identity that approves is an approval of the operator's account, which the
-    lists keep from the author as they keep the automatic one (the engine's
-    authorRefusal).
+    an auto_approve_authors that applies does not, or it gets the strict review:
+    outside a team_authors that applies): a clean review as a gh identity that
+    approves is an approval of the operator's account, which the lists keep from
+    the author as they keep the automatic one (the engine's authorRefusal).
 
 func KVMissingReports(prID int64) string
     KVMissingReports is the kv key of the PR's record of missing reports:

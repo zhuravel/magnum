@@ -826,6 +826,13 @@ func TestRenderGolden(t *testing.T) {
 		// TestTheJudgePromptCarriesTheStakesLine).
 		{"judge_initial_stakes", "judge-initial.md", stakesJudgeFixture()},
 		{"claude_initial_stakes", "claude-review.md", stakesRoleFixture()},
+		// The strict review of an author outside team_authors: the judge's
+		// why-first scope and voice, the claude reviewer's paragraph
+		// (TestTheStrictReviewRendersOnlyForAStrictAuthor).
+		{"judge_own_pass_strict", "judge-own-pass.md", strictJudge(ownPass("initial"))},
+		{"judge_initial_strict", "judge-initial.md", strictJudge(candidates(judgeFixture()))},
+		{"judge_rereview_strict", "judge-rereview.md", strictJudge(candidates(withNotes))},
+		{"claude_initial_strict", "claude-review.md", strictReviewer(roleFixture())},
 		{"claude_rereview", "claude-rereview.md", roleFixture()},
 		{"claude_rereview_forced_effort", "claude-rereview.md", forcedRole},
 		{"claude_restart", "claude-restart.md", restarted},
