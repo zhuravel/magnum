@@ -9870,6 +9870,7 @@ enabled = true
 notifier = "/opt/homebrew/bin/terminal-notifier"   # brew install terminal-notifier; "" = no notification
 # voice_command = ["~/bin/my-voice"]               # your own voice; magnum writes the line to its stdin
 # on_call_command = ["~/bin/on-call"]              # exits 0 while you are on a call: nothing plays aloud
+# audio_playing_command = ["~/bin/audio-playing"]  # exits 0 while another app plays sound: notifications alone
 ```
 
 Then run `magnum nudge test` to hear a line and to see a notification, and `magnum nudge install` to load its own
@@ -9932,6 +9933,20 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   `magnum nudge test` is not held by a call, and while the voice is on `magnum doctor` warns in a check of its own
   (`nudge call`) when the command's program is not an executable file (or, a bare name, is on no directory of
   doctor's own `PATH`).
+- While another app plays sound (music, a video), the voice never talks over it. Each line is shown as its
+  notifications alone. Set `audio_playing_command` to a command of your own. While another app plays sound, it
+  exits 0. When none does, it exits 1. For example, a script can ask macOS which apps play output (CoreAudio's
+  per-process `kAudioProcessPropertyIsRunningOutput`, on macOS 14.2 or later). It must ignore the apps that keep
+  their output open while they are silent. The command runs like `on_call_command`: with no shell, with `~`
+  expanded in its first word, and for about 5 seconds. Any other answer counts as no audio, and the log says how it
+  failed, once an hour. Only a pass with a line to say runs it. When a call is on, it does not run:
+  `on_call_command` is asked first, and a call wins. It needs `notifier`, because the notification takes the place
+  of the voice. A config that sets it with no notifier does not load. A line shown in this way has no voice, no
+  sound of `sounds` and no chime, and it counts as said. The end of a call says what the call held back. The end of
+  the audio says nothing of it, because music can play for hours, and a summary then interrupts the moment it
+  pauses. The reminders go on at their own steps. The holds above win over it too. `magnum nudge status` runs the
+  command and says whether other audio plays now. Doctor checks its program in a check of its own (`nudge
+  audio`), as it does for `on_call_command`.
 - The first pass after a start says what is new since the last run, as any pass does: one new item at once, several
   in one line (with no saved state, all that waits is new). A wait that came while the run was down is said at
   once, and the waits it already knew keep their reminders. What it
@@ -9998,7 +10013,8 @@ off` ends the hold. `Z` on the PR board and on the factory screen asks y/N, then
 snooze already set is kept. While `enabled` is false, `Z` says that the nudges are not available. While they are
 snoozed, the red line ends with `nudges snoozed till 14:30`. `magnum nudge status` says whether they are
 on, the LaunchAgent, the last pass, the snooze, whether it is quiet now, whether a call is on now (with
-`on_call_command` set), and what a pass now would say.
+`on_call_command` set), whether another app plays sound now (with `audio_playing_command` set), and what a pass
+now would say.
 
 ### The PR board
 

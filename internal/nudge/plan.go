@@ -4,9 +4,10 @@
 // several at once as one line, nothing in quiet hours, on quiet days, while
 // snoozed or while the screen is locked, nothing aloud while a call is on
 // (its notifications still go out), and one summary line when such a hold
-// ends that lasted a reminder's step. `magnum nudge run` runs the
-// planner every pass and speaks and posts what it returns; the voice and
-// the notifier are the operator's commands, never this package's.
+// ends that lasted a reminder's step; while another app plays sound, each
+// line as its notifications alone, never said later. `magnum nudge run`
+// runs the planner every pass and speaks and posts what it returns; the
+// voice and the notifier are the operator's commands, never this package's.
 //
 // It imports the standard library and needyou only: the planner is pure.
 package nudge
@@ -122,7 +123,9 @@ func (st *State) Clone() *State {
 // local), the items that wait (oldest first, needyou.List's order), until
 // when the nudges are snoozed (zero: not snoozed), whether the screen is
 // locked, whether a call is on (OnCall: [nudge] on_call_command found one,
-// which holds the voice alone: VoiceHold),
+// which holds the voice alone: VoiceHold), whether another app plays sound
+// (Playing: [nudge] audio_playing_command found it, which turns the line
+// into its notifications alone, with no catch-up after: VoiceHold),
 // and the daemons whose lists were not read (needyou.DaemonFactory while
 // the factory daemon does not run): the items st heard from those are kept
 // for KeepUnread, not forgotten, so a daemon's restart does not make its
@@ -133,17 +136,21 @@ type Pass struct {
 	Snoozed time.Time
 	Locked  bool
 	OnCall  bool
+	Playing bool
 	Unread  []string
 }
 
 // The holds that keep a pass silent (Settings.Hold), its words and its
-// notifications, and the one that keeps only its words from being said
-// (HoldOnCall: Settings.VoiceHold).
+// notifications, and those that keep only its words from being said
+// (Settings.VoiceHold): a call (HoldOnCall), whose end says what it held
+// back, and another app's sound (HoldPlaying), which shows the line as its
+// notifications alone and holds nothing back.
 const (
 	HoldLocked  = "screen locked"
 	HoldSnoozed = "snoozed"
 	HoldQuiet   = "quiet hours"
 	HoldOnCall  = "on a call"
+	HoldPlaying = "audio playing"
 )
 
 // Why a line is said (Line.Why).
@@ -157,7 +164,7 @@ const (
 // (its group: a newer note of the same wait replaces the older), its title
 // (what the item is and what about), its message (its words and how long it
 // has waited) and whether it plays a sound (the item's first note only, and
-// never on a call: Line.VoiceHold).
+// never on a call or while other audio plays: Line.VoiceHold).
 type Note struct {
 	Key     string
 	Title   string
@@ -168,10 +175,12 @@ type Note struct {
 // Line is what one pass says: its words, the kind of the item it names
 // (the sound played before it), why (WhyNew, WhyReminder, WhySummary), the
 // keys of the items it speaks of, and its notifications. A line whose
-// VoiceHold is set (HoldOnCall) is held back: it has no words, it must not
-// be said and no sound plays, and only its notifications go out, none with
-// its sound (a call silences everything audible); its Kind, Why and Keys
-// are those of the line the pass would have said.
+// VoiceHold is set (HoldOnCall, HoldPlaying) has no words: it must not be
+// said and no sound plays, and only its notifications go out, none with its
+// sound (a call, or another app's sound, silences everything audible); its
+// Kind, Why and Keys are those of the line the pass would have said. A
+// call's line is held back, to be said when the call ends; one shown while
+// other audio plays counts as said (Plan).
 type Line struct {
 	Text      string
 	Kind      string
@@ -197,12 +206,17 @@ func (s Settings) Hold(p Pass) string {
 }
 
 // VoiceHold is why pass p must say nothing aloud while it still posts the
-// notifications it would post: a call is on (HoldOnCall). It is "" in a full
-// hold (Hold), which wins and holds the notifications too, and while the
-// voice is free.
+// notifications it would post: a call is on (HoldOnCall), or, with no call,
+// another app plays sound (HoldPlaying). It is "" in a full hold (Hold),
+// which wins and holds the notifications too, and while the voice is free.
 func (s Settings) VoiceHold(p Pass) string {
-	if p.OnCall && s.Hold(p) == "" {
+	switch {
+	case s.Hold(p) != "":
+		return ""
+	case p.OnCall:
 		return HoldOnCall
+	case p.Playing:
+		return HoldPlaying
 	}
 	return ""
 }
@@ -272,7 +286,11 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool) {
 // A pass on a call (VoiceHold) says nothing, but posts the notifications the
 // pass would post without the call, with no sound (onCall); the first pass
 // free of the call is the end of a hold of the voice as above, whose
-// notifications leave out those the call posted (noteDue).
+// notifications leave out those the call posted (noteDue). A pass while
+// another app plays sound, with no call, is planned as a free pass, which
+// counts its line as said, and shows that line as its notifications alone,
+// with no sound (playing): nothing is caught up when the audio stops, and
+// the reminders keep their steps.
 func Plan(s Settings, st *State, p Pass) (Line, bool) {
 	items := unique(p.Items)
 	st.record(items, p.Now, p.Unread)
@@ -282,8 +300,11 @@ func Plan(s Settings, st *State, p Pass) (Line, bool) {
 		}
 		return Line{}, false
 	}
-	if s.VoiceHold(p) != "" {
+	switch s.VoiceHold(p) {
+	case HoldOnCall:
 		return s.onCall(st, items, p.Now)
+	case HoldPlaying:
+		return s.playing(st, items, p.Now)
 	}
 	return s.free(st, items, p.Now)
 }
@@ -380,10 +401,30 @@ func (s Settings) onCall(st *State, items []needyou.Item, now time.Time) (Line, 
 	if !ok || len(line.Notes) == 0 {
 		return Line{}, false
 	}
+	return silenced(line, HoldOnCall), true
+}
+
+// playing is a pass while another app plays sound: it is the free pass
+// (free), which counts its line as said and ends a hold of the voice, but
+// the line has no words and its notifications no sound (silenced), so the
+// voice never competes with the audio; what the line said is never said
+// later, and the reminders go on at their steps. ok is false when the line
+// posts nothing.
+func (s Settings) playing(st *State, items []needyou.Item, now time.Time) (Line, bool) {
+	line, ok := s.free(st, items, now)
+	if !ok || len(line.Notes) == 0 {
+		return Line{}, false
+	}
+	return silenced(line, HoldPlaying), true
+}
+
+// silenced is line held by hold (Line.VoiceHold): no words, and its
+// notifications with no sound.
+func silenced(line Line, hold string) Line {
 	for i := range line.Notes {
 		line.Notes[i].Sound = false
 	}
-	return Line{Kind: line.Kind, Why: line.Why, Keys: line.Keys, Notes: line.Notes, VoiceHold: HoldOnCall}, true
+	return Line{Kind: line.Kind, Why: line.Why, Keys: line.Keys, Notes: line.Notes, VoiceHold: hold}
 }
 
 // heard is when e was last named in a line: said, or held back by a call
@@ -741,7 +782,9 @@ func (st *State) before(before *State, k string) (Entry, bool) {
 // (the shutdown cut it short; before is st as it was before Plan): its
 // items are not said (nor held back by a call: Entry.Muted, State.Call,
 // but for an item of a held line whose notification went out, so its banner
-// is not posted again), and their notifications count only when they went
+// is not posted again; of a line shown while other audio plays, such an
+// item stays said: its notification was all the line had to give), and
+// their notifications count only when they went
 // out (posted, by key: Unnote), so an item's next one has no sound. An
 // item that was new and got none is forgotten, to be new again, and the
 // entry it set aside under its key (State.Aside) is put back. An item a
@@ -777,6 +820,9 @@ func Unsay(st, before *State, line Line, posted []string) {
 		}
 		if !was && !sent {
 			delete(st.Items, k)
+			continue
+		}
+		if line.VoiceHold == HoldPlaying && sent {
 			continue
 		}
 		e.Last, e.Times = b.Last, b.Times

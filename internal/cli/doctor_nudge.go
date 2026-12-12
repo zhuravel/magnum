@@ -12,10 +12,10 @@ import (
 // voice names a program, the notifier is an executable file (when it names
 // a path), and macOS did not refuse it at the last post `magnum nudge run`
 // made (nudge.json's notifier_denied: a WARN naming where to allow it), the
-// first problem winning; and with on_call_command set while the voice is on,
-// a check of its own says whether its program is found (doctorNudgeCall),
-// so it never hides the notifier's warnings. A problem warns: the nudges go
-// on with what works.
+// first problem winning; and with on_call_command or audio_playing_command
+// set while the voice is on, a check of its own for each says whether its
+// program is found (doctorNudgeProgram), so it never hides the notifier's
+// warnings. A problem warns: the nudges go on with what works.
 func doctorNudge(_ context.Context, d doctorDeps) []doctorCheck {
 	const name = "nudge"
 	n := d.Config.Nudge
@@ -27,10 +27,27 @@ func doctorNudge(_ context.Context, d doctorDeps) []doctorCheck {
 		executable = isExecutableFile
 	}
 	checks := []doctorCheck{doctorNudgeChannels(d, executable)}
-	if c, ok := doctorNudgeCall(d, executable); ok {
-		checks = append(checks, c)
+	for _, p := range []doctorNudgeCheck{
+		{name: "nudge call", key: "on_call_command", argv: n.OnCallCommand, none: "no call",
+			missed: "the voice speaks during your calls", works: "the voice waits during your calls"},
+		{name: "nudge audio", key: "audio_playing_command", argv: n.AudioPlayingCommand, none: "no audio",
+			missed: "the voice speaks over your music and videos",
+			works:  "a line is shown as a notification alone while other audio plays"},
+	} {
+		if c, ok := doctorNudgeProgram(d, executable, p); ok {
+			checks = append(checks, c)
+		}
 	}
 	return checks
+}
+
+// doctorNudgeCheck is one of [nudge]'s checks that hold the voice, as
+// doctor checks its program: the check's name, the key and its argv, what
+// a pass counts as when the program is not found (none) and what that
+// does (missed), and what it does when found (works).
+type doctorNudgeCheck struct {
+	name, key, none, missed, works string
+	argv                           []string
 }
 
 // doctorNudgeChannels is the nudge check: the voice, the notifier and
@@ -52,27 +69,26 @@ func doctorNudgeChannels(d doctorDeps, executable func(string) bool) doctorCheck
 	return doctorOK(name, "the nudges are on; "+nudgeChannels(n))
 }
 
-// doctorNudgeCall is the check of [nudge] on_call_command's program: a path
-// (one with a slash) must be an executable file, and a bare name is looked
-// up on doctor's own PATH (lookInPATH), which the shell you run doctor in
-// shares with the login shell the nudges' agent takes its PATH from
-// ([daemon] shell_path). A program not found warns: every pass then counts
-// as no call. ok is false, with no check, while on_call_command is empty or
-// the voice is off (a call holds the voice alone).
-func doctorNudgeCall(d doctorDeps, executable func(string) bool) (doctorCheck, bool) {
-	const name = "nudge call"
-	n := d.Config.Nudge
-	if len(n.OnCallCommand) == 0 || !n.Voice {
+// doctorNudgeProgram is the check of the program of [nudge] p.key
+// (on_call_command, audio_playing_command): a path (one with a slash) must
+// be an executable file, and a bare name is looked up on doctor's own PATH
+// (lookInPATH), which the shell you run doctor in shares with the login
+// shell the nudges' agent takes its PATH from ([daemon] shell_path). A
+// program not found warns: every pass then counts as p.none. ok is false,
+// with no check, while the key is empty or the voice is off (a call and
+// other audio hold the voice alone).
+func doctorNudgeProgram(d doctorDeps, executable func(string) bool, p doctorNudgeCheck) (doctorCheck, bool) {
+	if len(p.argv) == 0 || !d.Config.Nudge.Voice {
 		return doctorCheck{}, false
 	}
-	prog := n.OnCallCommand[0]
-	const fix = "set on_call_command's first word to your script's full path under [nudge] (and chmod +x it), then run `magnum nudge status`"
-	const missed = ": every pass counts as no call, so the voice speaks during your calls"
+	prog := p.argv[0]
+	fix := "set " + p.key + "'s first word to your script's full path under [nudge] (and chmod +x it), then run `magnum nudge status`"
+	missed := ": every pass counts as " + p.none + ", so " + p.missed
 	if strings.Contains(prog, "/") {
 		if !executable(prog) {
-			return doctorWarned(name, fmt.Sprintf("[nudge] on_call_command's program %s is not an executable file%s", prog, missed), fix), true
+			return doctorWarned(p.name, fmt.Sprintf("[nudge] %s's program %s is not an executable file%s", p.key, prog, missed), fix), true
 		}
-		return doctorOK(name, fmt.Sprintf("on_call_command's program %s is an executable file: the voice waits during your calls", prog)), true
+		return doctorOK(p.name, fmt.Sprintf("%s's program %s is an executable file: %s", p.key, prog, p.works)), true
 	}
 	getenv := d.Getenv
 	if getenv == nil {
@@ -80,8 +96,7 @@ func doctorNudgeCall(d doctorDeps, executable func(string) bool) (doctorCheck, b
 	}
 	at := lookInPATH(getenv("PATH"), prog, executable)
 	if at == "" {
-		return doctorWarned(name, fmt.Sprintf("[nudge] on_call_command's program %s is on no directory of doctor's own PATH%s", prog, missed), fix), true
+		return doctorWarned(p.name, fmt.Sprintf("[nudge] %s's program %s is on no directory of doctor's own PATH%s", p.key, prog, missed), fix), true
 	}
-	return doctorOK(name, fmt.Sprintf("on_call_command's program %s is %s on doctor's own PATH: the voice waits during your calls", prog,
-		inspTilde(at))), true
+	return doctorOK(p.name, fmt.Sprintf("%s's program %s is %s on doctor's own PATH: %s", p.key, prog, inspTilde(at), p.works)), true
 }

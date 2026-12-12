@@ -70,7 +70,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
-| [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, nothing aloud while a call is on (its notifications still go out), and one summary line when such a hold ends that lasted a reminder's step. |
+| [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, nothing aloud while a call is on (its notifications still go out), and one summary line when such a hold ends that lasted a reminder's step; while another app plays sound, each line as its notifications alone, never said later. |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
 | [pipeline](#pipeline) | Package pipeline runs one review round for a PR inside its herdr workspace: a readiness step in the checkout (the repository's prepare commands and ready probes and a Ruby check, readiness.go; failures only inform the judge), then the round's configured roles (config.Role: agent sessions on any configured kind, or shell commands) in stages (config.Config.Stages: the roles of a stage in parallel, then a check that they left HEAD and the tree as they found them, restoring both when not: no role may edit the checkout), then the judge, then verification on GitHub (the oracle for "review posted") and the optional dismissal of the identity's own stale CHANGES_REQUESTED. |
 | [postreview](#postreview) | Package postreview is `magnum post-review`, the judge's posting tool. |
@@ -9567,6 +9567,17 @@ type Nudge struct {
 	// nudge run` runs it only on a pass that would say a line, and only
 	// while Voice is on.
 	OnCallCommand []string `toml:"on_call_command"`
+	// AudioPlayingCommand is the argv that tells whether another app plays
+	// sound now, such as music or a video (~ expands in its first word; no
+	// shell; empty for none): it exits 0 while one does, 1 when none does;
+	// any other exit, a failed start or a run past about 5 s (10 s at most,
+	// as the call check's) counts as none. While one does, a line is shown
+	// as its notifications alone (no voice, no sound, no chime), and counts
+	// as said: nothing is caught up when the audio stops. `magnum nudge run`
+	// runs it only while Voice is on, on a pass that would say a line, and
+	// only when no call is on (OnCallCommand). It needs a Notifier, which
+	// stands in for the voice.
+	AudioPlayingCommand []string `toml:"audio_playing_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
 	Notifier string `toml:"notifier"`
@@ -36865,7 +36876,8 @@ something waits on you (needyou's list), and what it says: a new item at once,
 then reminders on a schedule until it leaves the list, several at once as one
 line, nothing in quiet hours, on quiet days, while snoozed or while the screen
 is locked, nothing aloud while a call is on (its notifications still go out),
-and one summary line when such a hold ends that lasted a reminder's step.
+and one summary line when such a hold ends that lasted a reminder's step; while
+another app plays sound, each line as its notifications alone, never said later.
 `magnum nudge run` runs the planner every pass and speaks and posts what it
 returns; the voice and the notifier are the operator's commands, never this
 package's.
@@ -36879,10 +36891,13 @@ const (
 	HoldSnoozed = "snoozed"
 	HoldQuiet   = "quiet hours"
 	HoldOnCall  = "on a call"
+	HoldPlaying = "audio playing"
 )
     The holds that keep a pass silent (Settings.Hold), its words and its
-    notifications, and the one that keeps only its words from being said
-    (HoldOnCall: Settings.VoiceHold).
+    notifications, and those that keep only its words from being said
+    (Settings.VoiceHold): a call (HoldOnCall), whose end says what it held back,
+    and another app's sound (HoldPlaying), which shows the line as its
+    notifications alone and holds nothing back.
 
 const (
 	WhyNew      = "new"
@@ -36928,12 +36943,14 @@ func Unsay(st, before *State, line Line, posted []string)
     shutdown cut it short; before is st as it was before Plan): its items are
     not said (nor held back by a call: Entry.Muted, State.Call, but for an item
     of a held line whose notification went out, so its banner is not posted
-    again), and their notifications count only when they went out (posted, by
-    key: Unnote), so an item's next one has no sound. An item that was new and
-    got none is forgotten, to be new again, and the entry it set aside under its
-    key (State.Aside) is put back. An item a wait joined that got none is put
-    back as it was, so the wait is new again; one that went on with the entry of
-    another of its PR's waits keeps that entry's schedule under its own key.
+    again; of a line shown while other audio plays, such an item stays said: its
+    notification was all the line had to give), and their notifications count
+    only when they went out (posted, by key: Unnote), so an item's next one has
+    no sound. An item that was new and got none is forgotten, to be new again,
+    and the entry it set aside under its key (State.Aside) is put back. An item
+    a wait joined that got none is put back as it was, so the wait is new again;
+    one that went on with the entry of another of its PR's waits keeps that
+    entry's schedule under its own key.
 
 func What(it needyou.Item, names map[string]string) string
     What names item it aloud: a task by its id ("task eleven"), a PR by its
@@ -36979,12 +36996,14 @@ type Line struct {
 	VoiceHold string
 }
     Line is what one pass says: its words, the kind of the item it names (the
-    sound played before it), why (WhyNew, WhyReminder, WhySummary), the keys of
-    the items it speaks of, and its notifications. A line whose VoiceHold is
-    set (HoldOnCall) is held back: it has no words, it must not be said and no
-    sound plays, and only its notifications go out, none with its sound (a call
-    silences everything audible); its Kind, Why and Keys are those of the line
-    the pass would have said.
+    sound played before it), why (WhyNew, WhyReminder, WhySummary), the keys
+    of the items it speaks of, and its notifications. A line whose VoiceHold
+    is set (HoldOnCall, HoldPlaying) has no words: it must not be said and no
+    sound plays, and only its notifications go out, none with its sound (a call,
+    or another app's sound, silences everything audible); its Kind, Why and Keys
+    are those of the line the pass would have said. A call's line is held back,
+    to be said when the call ends; one shown while other audio plays counts as
+    said (Plan).
 
 func Plan(s Settings, st *State, p Pass) (Line, bool)
     Plan is what pass p says, at most one line, and the state after it. Every
@@ -37007,7 +37026,10 @@ func Plan(s Settings, st *State, p Pass) (Line, bool)
     nothing, but posts the notifications the pass would post without the call,
     with no sound (onCall); the first pass free of the call is the end of a hold
     of the voice as above, whose notifications leave out those the call posted
-    (noteDue).
+    (noteDue). A pass while another app plays sound, with no call, is planned
+    as a free pass, which counts its line as said, and shows that line as its
+    notifications alone, with no sound (playing): nothing is caught up when the
+    audio stops, and the reminders keep their steps.
 
 type Note struct {
 	Key     string
@@ -37019,7 +37041,7 @@ type Note struct {
     group: a newer note of the same wait replaces the older), its title (what
     the item is and what about), its message (its words and how long it has
     waited) and whether it plays a sound (the item's first note only, and never
-    on a call: Line.VoiceHold).
+    on a call or while other audio plays: Line.VoiceHold).
 
 type Pass struct {
 	Now     time.Time
@@ -37027,13 +37049,16 @@ type Pass struct {
 	Snoozed time.Time
 	Locked  bool
 	OnCall  bool
+	Playing bool
 	Unread  []string
 }
-    Pass is one look at the list: its time (in local time: quiet hours
-    are local), the items that wait (oldest first, needyou.List's order),
-    until when the nudges are snoozed (zero: not snoozed), whether the screen
-    is locked, whether a call is on (OnCall: nudge on_call_command found one,
-    which holds the voice alone: VoiceHold), and the daemons whose lists were
+    Pass is one look at the list: its time (in local time: quiet hours are
+    local), the items that wait (oldest first, needyou.List's order), until when
+    the nudges are snoozed (zero: not snoozed), whether the screen is locked,
+    whether a call is on (OnCall: nudge on_call_command found one, which holds
+    the voice alone: VoiceHold), whether another app plays sound (Playing: nudge
+    audio_playing_command found it, which turns the line into its notifications
+    alone, with no catch-up after: VoiceHold), and the daemons whose lists were
     not read (needyou.DaemonFactory while the factory daemon does not run):
     the items st heard from those are kept for KeepUnread, not forgotten,
     so a daemon's restart does not make its items new again.
@@ -37087,9 +37112,9 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
 
 func (s Settings) VoiceHold(p Pass) string
     VoiceHold is why pass p must say nothing aloud while it still posts the
-    notifications it would post: a call is on (HoldOnCall). It is "" in a full
-    hold (Hold), which wins and holds the notifications too, and while the voice
-    is free.
+    notifications it would post: a call is on (HoldOnCall), or, with no call,
+    another app plays sound (HoldPlaying). It is "" in a full hold (Hold),
+    which wins and holds the notifications too, and while the voice is free.
 
 type State struct {
 	Items     map[string]Entry     `json:"items"`

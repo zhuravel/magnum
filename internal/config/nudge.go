@@ -34,6 +34,17 @@ type Nudge struct {
 	// nudge run` runs it only on a pass that would say a line, and only
 	// while Voice is on.
 	OnCallCommand []string `toml:"on_call_command"`
+	// AudioPlayingCommand is the argv that tells whether another app plays
+	// sound now, such as music or a video (~ expands in its first word; no
+	// shell; empty for none): it exits 0 while one does, 1 when none does;
+	// any other exit, a failed start or a run past about 5 s (10 s at most,
+	// as the call check's) counts as none. While one does, a line is shown
+	// as its notifications alone (no voice, no sound, no chime), and counts
+	// as said: nothing is caught up when the audio stops. `magnum nudge run`
+	// runs it only while Voice is on, on a pass that would say a line, and
+	// only when no call is on (OnCallCommand). It needs a Notifier, which
+	// stands in for the voice.
+	AudioPlayingCommand []string `toml:"audio_playing_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
 	Notifier string `toml:"notifier"`
@@ -83,14 +94,15 @@ func (n Nudge) Settings() nudge.Settings {
 var nudgeSoundKinds = []string{needyou.KindPR, needyou.KindTask, needyou.KindFactory}
 
 // expandNudge expands ~ in the notifier's and the sounds' paths, and in the
-// first word of the voice's, the call check's and the player's argv.
+// first word of the voice's, the call check's, the audio check's and the
+// player's argv.
 func (c *Config) expandNudge() {
 	n := &c.Nudge
 	n.Notifier = paths.Expand(n.Notifier)
 	for k, v := range n.Sounds {
 		n.Sounds[k] = paths.Expand(v)
 	}
-	for _, argv := range [][]string{n.VoiceCommand, n.OnCallCommand, n.Player} {
+	for _, argv := range [][]string{n.VoiceCommand, n.OnCallCommand, n.AudioPlayingCommand, n.Player} {
 		if len(argv) > 0 {
 			argv[0] = paths.Expand(argv[0])
 		}
@@ -99,8 +111,10 @@ func (c *Config) expandNudge() {
 
 // validateNudge checks [nudge]: the quiet hours and days, rising positive
 // reminders and a positive remind_every, a voice command while the voice is
-// on, a program in a call check that is set, something to tell you with
-// while it is enabled, and sounds of known kinds with a player.
+// on, a program in a call check and in an audio check that are set, a
+// notifier with the audio check (its notification stands in for the voice),
+// something to tell you with while it is enabled, and sounds of known kinds
+// with a player.
 func (c *Config) validateNudge() []error {
 	n := c.Nudge
 	var errs []error
@@ -124,6 +138,13 @@ func (c *Config) validateNudge() []error {
 	}
 	if len(n.OnCallCommand) > 0 && strings.TrimSpace(n.OnCallCommand[0]) == "" {
 		bad(`on_call_command must name a program, such as ["~/bin/on-call"], or be empty for none`)
+	}
+	if len(n.AudioPlayingCommand) > 0 && strings.TrimSpace(n.AudioPlayingCommand[0]) == "" {
+		bad(`audio_playing_command must name a program, such as ["~/bin/audio-playing"], or be empty for none`)
+	}
+	if len(n.AudioPlayingCommand) > 0 && n.Notifier == "" {
+		bad("audio_playing_command needs a notifier: while other audio plays, a line is shown as its notification alone; " +
+			"set notifier, or leave audio_playing_command empty")
 	}
 	if n.Enabled && !n.Voice && n.Notifier == "" {
 		errs = append(errs, errors.New("nudge: voice is off and no notifier is set, so nothing would tell you: set voice = true or notifier"))

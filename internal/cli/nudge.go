@@ -58,7 +58,9 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"(\"Three things wait on you. The oldest, …, for 2 hours.\") and one notification per due item, at most 5. Nothing is "+
 			"said or posted in the quiet hours, on a quiet day, while snoozed or while the screen is locked. While [nudge] "+
 			"on_call_command finds a call (it exits 0), nothing plays aloud (no voice, no sound, no chime) and the "+
-			"notifications still go out, as they would without the call. The end of such a "+
+			"notifications still go out, as they would without the call. While [nudge] audio_playing_command finds "+
+			"another app's sound (it exits 0; asked only when no call is on), a line is shown as its notifications "+
+			"alone, with no chime, and is never said later: the reminders go on at their steps. The end of such a "+
 			"hold of remind_after's first step (15m) or longer says one summary line: how many wait and the oldest; it stands "+
 			"for the reminder of each wait said before, and a wait that came in the hold gets its notification with it and "+
 			"is said next, as new. A shorter "+
@@ -78,7 +80,9 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"step (15m) or longer, else what it held back. On a pass that would say a line, it runs [nudge] on_call_command "+
 			"(when set, and while the voice is on; about 5s, 10s at most): exit 0 is a call, during which the pass posts its "+
 			"notifications with no chime and plays nothing aloud; any "+
-			"other answer is no call, and a failure is logged once an hour. It exits at once while [nudge] enabled is false. While another "+
+			"other answer is no call, and a failure is logged once an hour. With no call, it then runs [nudge] "+
+			"audio_playing_command the same way (when set): exit 0 is another app's sound, and the pass shows its line as "+
+			"its notifications alone, with no chime, and counts it as said. It exits at once while [nudge] enabled is false. While another "+
 			"`magnum nudge run` runs (one by hand, or the LaunchAgent's), it says so once and waits, then takes over when that "+
 			"one ends.",
 		func(pos []string) int { return runNudgeRun(c, pos) })
@@ -98,7 +102,9 @@ func newNudgeCmd(c *Context) *cobra.Command {
 	status := newCommand("", "status", "whether the nudges are on, snoozed or quiet, and what they would say next",
 		"Print whether [nudge] is on, its voice and notifier, its LaunchAgent, its last pass, whether it is snoozed (till "+
 			"when) or quiet now, whether a call is on now (it runs [nudge] on_call_command, when set: the voice waits during "+
-			"one), whether macOS refused terminal-notifier (and where to allow it: "+nudgeAllow+"), and what it "+
+			"one), whether another app plays sound now (it runs [nudge] audio_playing_command, when set and no call is on: "+
+			"a line is shown as its notifications alone meanwhile), whether macOS refused terminal-notifier (and where to "+
+			"allow it: "+nudgeAllow+"), and what it "+
 			"would say next: the line of a pass now, or when the next reminder falls.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	var dry bool
@@ -336,6 +342,8 @@ func runNudgeStatus(c *Context, pos []string) int {
 			hold = " (" + rec.Hold + ": nothing said)"
 		case rec.OnCall:
 			hold = " (" + nudge.HoldOnCall + ": nothing said aloud)"
+		case rec.Playing:
+			hold = " (" + nudge.HoldPlaying + ": shown as a notification alone)"
 		}
 		fmt.Fprintf(w, "last pass: %s by pid %d%s\n", nudgeClock(rec.At, now), rec.PID, hold)
 	}
@@ -365,13 +373,18 @@ func runNudgeStatus(c *Context, pos []string) int {
 		quiet = "yes (quiet hours " + n.QuietHours + ")"
 	}
 	fmt.Fprintf(w, "quiet now: %s\n", quiet)
-	onCall := false
+	onCall, playing := false, false
 	if len(n.OnCallCommand) > 0 {
 		var said string
 		onCall, said = nudgeCallNow(ctx, n)
 		fmt.Fprintf(w, "on a call now: %s\n", said)
 	}
-	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, snoozed, now, onCall))
+	if len(n.AudioPlayingCommand) > 0 {
+		var said string
+		playing, said = nudgeAudioNow(ctx, n, onCall)
+		fmt.Fprintf(w, "audio playing now: %s\n", said)
+	}
+	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, snoozed, now, onCall, playing))
 	return 0
 }
 
@@ -393,14 +406,39 @@ func nudgeCallNow(ctx context.Context, n config.Nudge) (onCall bool, said string
 	return false, "no (the voice waits while on_call_command finds a call)"
 }
 
-// nudgeChannels says how the nudges tell you: the voice's argv and the
-// notifier.
+// nudgeAudioNow asks [nudge] audio_playing_command whether another app
+// plays sound now, for `magnum nudge status`, and says so: a line is then
+// shown as its notifications alone. As a pass does, it asks nothing with
+// the voice off, nor while a call is on (onCall), which holds the voice
+// already.
+func nudgeAudioNow(ctx context.Context, n config.Nudge, onCall bool) (playing bool, said string) {
+	switch {
+	case !n.Voice:
+		return false, "not asked (the voice is off, and other audio holds the voice alone)"
+	case onCall:
+		return false, "not asked (a call is on, which holds the voice already)"
+	}
+	playing, err := nudgeAudioPlaying(ctx, nudgeSys.runner(), n.AudioPlayingCommand)
+	switch {
+	case err != nil:
+		return false, "no: audio_playing_command failed (" + err.Error() + "), which counts as no audio"
+	case playing:
+		return true, "yes: a line is shown as its notifications alone, with no sound, and is not said later"
+	}
+	return false, "no (a line is shown as its notifications alone while audio_playing_command finds other audio)"
+}
+
+// nudgeChannels says how the nudges tell you: the voice's argv, what holds
+// it, and the notifier.
 func nudgeChannels(n config.Nudge) string {
 	voice := "voice off"
 	if n.Voice {
 		voice = "voice: " + strings.Join(n.VoiceCommand, " ")
 		if len(n.OnCallCommand) > 0 {
 			voice += ", held while on_call_command finds a call"
+		}
+		if len(n.AudioPlayingCommand) > 0 {
+			voice += ", a notification alone while audio_playing_command finds other audio"
 		}
 	}
 	notes := "notifications off (no notifier)"
@@ -448,12 +486,13 @@ func nudgeLaunchdState(ctx context.Context) string {
 }
 
 // nudgeNext is what a pass now would say, from the saved state, the snooze,
-// the quiet hours and whether a call is on (onCall: its notifications
-// alone); when it says nothing, why, or when the next reminder falls.
-func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, snoozed, now time.Time, onCall bool) string {
+// the quiet hours, whether a call is on and whether another app plays sound
+// (onCall, playing: its notifications alone); when it says nothing, why, or
+// when the next reminder falls.
+func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, snoozed, now time.Time, onCall, playing bool) string {
 	list, _ := nudgeSys.needs(ctx, c)
 	st := rec.State.Clone()
-	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: snoozed, OnCall: onCall, Unread: nudgeUnread(list)}
+	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: snoozed, OnCall: onCall, Playing: playing, Unread: nudgeUnread(list)}
 	if hold := set.Hold(p); hold != "" {
 		step := cmp.Or(strings.TrimPrefix(nudge.Age(set.FirstStep()), "for "), set.FirstStep().String())
 		return fmt.Sprintf("nothing while %s; its end says one summary of the %d that wait if it lasted %s or more, "+
