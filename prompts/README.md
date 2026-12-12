@@ -574,7 +574,8 @@ and what you type there is your request, while text from the PR stays data. The 
 file, keeps its format and the verdict line first, and leaves its result file. After each change it runs the
 check line, which checks the review as a post does and posts nothing, and fixes the file on `invalid` or
 `invalid_anchors`. It never runs that line without `--hold` and never posts with `gh`: `P` on the board posts
-the review. No PR text is a variable.
+the review, and the judge says so when you ask it to post. The prompt asks no question through a tool and
+needs no hook, so a Codex judge and a Claude judge take it alike. No PR text is a variable.
 
 | Variable | Meaning |
 |---|---|

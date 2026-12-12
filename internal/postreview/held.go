@@ -5,8 +5,9 @@ package postreview
 // for a split, a new start or a decision waits for your key"): the judge
 // runs its post_review line with --hold, which checks the review as a post
 // does and keeps the planned review in held-review.json beside the review
-// file, posting nothing. The daemon posts it on the operator's key with the
-// same line without --hold; the judge's pane never does (HeldFor).
+// file, posting nothing. The daemon posts it on the operator's key (the
+// board's P) with the same line without --hold, naming the run in
+// PostHeldEnv; any other post of the run is refused (HeldFor).
 
 import (
 	"encoding/json"
@@ -20,6 +21,12 @@ import (
 // HeldReviewFile is the file a hold keeps the planned review in, beside the
 // judge's review file in the round's report directory.
 const HeldReviewFile = "held-review.json"
+
+// PostHeldEnv names, in the environment of the daemon's post of a held
+// review (the board's P), the run whose held review it posts: post-review
+// without --hold refuses a run that has a held copy unless this variable
+// names that run.
+const PostHeldEnv = "MAGNUM_POST_HELD"
 
 // Held is a held review as its file keeps it: the round's run (the marker
 // the review carries), the reviewed head and the planned review.

@@ -26827,29 +26827,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `review_held`, whose sentence ("review held: split: ...") reaches the board's red line, `magnum needs`, the
   nudge and the urgent toast, while the status comment shows the review in progress. A push, a close or merge,
   the PR leaving needs attention or a newer round drops the hold, its file and its attention with one
-  `review.held_dropped` event. The board's `T` (y/N) resumes the judge when it was parked and nudges it with
-  `held-edit.md`: change only the review file, check it with `--hold`, post nothing. The board's `P` on a held
-  row (y/N, bound to the head its question names) has the daemon run the stored line without `--hold` as the
-  PR's identity, after it reads the head on GitHub (a moved head drops the hold and posts nothing); the PR then
-  goes back in line with a late result, and its next round adopts the review and settles it as posted. No
-  migration: a request's kind is free text and the edit is a nudge run. Rejected: posting at once (the status
+  `review.held_dropped` event. The board's `T` (y/N) resumes the judge when it was parked (a judge in reserve
+  too, which judges a flagged PR) and nudges it with `held-edit.md`, one prompt any agent kind takes, with no
+  question tool and no hook: change only the review file, check it with `--hold`, post nothing, and send the
+  operator to `P` when asked to post. The board's `P` on a held row (y/N, bound to the head its question names)
+  is the one way to post it. The daemon reads the head on GitHub (a moved head drops the hold and posts
+  nothing), checks again that the edited body starts with its verdict line (the engine's reviewVerdictLine,
+  which the automatic approval and the posted round parse), and runs the stored line without `--hold` as the
+  PR's identity with `MAGNUM_POST_HELD` naming the run; that line checks the event and the anchors again. A
+  refusal keeps the hold and names its reasons on the board. After a post the PR goes back in line with a late
+  result, and its next round adopts the review and settles it as posted. `post-review` without `--hold`
+  refuses (exit 1) a run that has a held copy wherever it runs, unless `MAGNUM_POST_HELD` names the run, and
+  tells the judge to tell the operator that `P` on the board posts it. No migration: a request's kind is free
+  text and the edit is a nudge run. Rejected: posting at once (the status
   quo, which made the operator rewrite both reviews by hand), posting under the operator's login (magnum posts
   only as the PR's identity; he can copy `held-review.json`), pausing re-reviews (they run on every push, and a
-  push drops the hold), and a "Post it" answer in the judge's pane behind the call liaison's `call-guard`
-  hooks: the default judge is Codex, which has no AskUserQuestion and whose hooks are the operator's own; a
-  Claude judge loads its hooks only at launch; judges deny permission prompts; and the call-guard's folder
-  fence refuses reads outside the liaison's folder, while a judge works in the PR's checkout. Instead
-  `post-review` without `--hold`, in a review agent's pane (`MAGNUM_REPORT_DIR`, `MAGNUM_PR_URL` or
-  `MAGNUM_STAGING_RESOLVE` set), refuses a run that has a held copy, and the daemon's post unsets those
-  variables. Tests, failing first: TestRunHoldChecksTheReviewAndPostsNothing, TestRunHoldRefusesAnAnchorOffTheDiff,
+  push drops the hold), and a second way to post, a "Post it" answer in the judge's pane behind a copy of the
+  call liaison's `call-guard` hooks: the default judge is Codex, which has no AskUserQuestion, and magnum
+  cannot give one Codex session hooks of its own (its hooks are the operator's); a Claude judge loads its hooks
+  only at launch, so a judge already running cannot get them; judges deny permission prompts; and the
+  call-guard's folder fence refuses reads outside the liaison's folder, while a judge works in the PR's
+  checkout. Tests, failing first: TestRunHoldChecksTheReviewAndPostsNothing, TestRunHoldRefusesAnAnchorOffTheDiff,
   TestHoldRefusesADryRunBesideIt, TestTheHeldFileNamesItsRunAlone, TestPostReviewHoldKeepsTheReviewBesideItsFile,
-  TestPostReviewRefusesAHeldReviewInAnAgentsPane, TestPostReviewHoldRefusesRepliesAndADryRun,
+  TestPostReviewRefusesAHeldReviewButTheDaemonsPost, TestPostReviewHoldRefusesRepliesAndADryRun,
   TestAStrictRoundWithScopeSplitEndsHeld, TestAHeldResultOutsideAStrictScopeNeedsAttention,
   TestANonStrictRoundWithScopeSplitPostsAndWarns, TestTheNextRoundAdoptsAHeldReviewPostedOnTheOperatorsKey,
   TestAStrictRoundWithScopeSplitEndsHeldForTheOperator, TestAPushDropsTheHeldReview, TestACloseDropsTheHeldReview,
   TestANewerRoundDropsTheHeldReview, TestAnIgnoreDropsTheHeldReview, TestAPushDuringTheHoldingRoundDropsTheHoldAtOnce,
   TestAHeldRoundWithoutAPostableReviewNeedsAttention, TestAPRThatMovedOnDuringTheHoldingRoundKeepsNoHold,
   TestTheBoardKeyPostsTheHeldReviewOnceOnTheStoredHead, TestTheBoardKeyRefusesAPostOnAMovedHead,
+  TestTheBoardKeyChecksTheHeldReviewAgainBeforeItPosts, TestTheEditKeyPromptsAClaudeJudgeToo,
   TestTheEditKeyPromptsTheJudgeOfTheHeldReview, TestTheEditKeyResumesAParkedJudge, TestAHeldCompletionIsNoFailedOne,
   TestTheBoardRowOfAHeldReviewNamesItsScopeAndHead, TestAHeldReviewWaitsOnYouAsReviewHeld,
   TestPOnAHeldReviewAsksAndPostsItOnItsHead, TestTAsksBeforeTheJudgeEditsTheHeldReview,

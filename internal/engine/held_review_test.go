@@ -19,6 +19,10 @@ import (
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
+// heldBody is the body of the review a round holds: its verdict line
+// first, as every magnum review's.
+const heldBody = `Blocking: 1 problem must be fixed before merging.\n\nThank you for the export, @bob-rev.`
+
 // holdsReview is a round script whose judge held its review with scope,
 // as a strict round's does: its run verified as held, the review file and
 // post_review --hold's held file in the head's review directory, and the
@@ -42,10 +46,10 @@ func holdsReview(h *harness, scope string) func(pipeline.RoundInput) (pipeline.R
 			return failRound(h.t, err)
 		}
 		review := filepath.Join(dir, "review.json")
-		if err := os.WriteFile(review, []byte(`{"event":"REQUEST_CHANGES","body":"**Verdict** split"}`), 0o600); err != nil {
+		if err := os.WriteFile(review, []byte(`{"event":"REQUEST_CHANGES","body":"`+heldBody+`"}`), 0o600); err != nil {
 			return failRound(h.t, err)
 		}
-		req := github.ReviewRequest{CommitID: in.TargetSHA, Event: "REQUEST_CHANGES", Body: "**Verdict** split"}
+		req := github.ReviewRequest{CommitID: in.TargetSHA, Event: "REQUEST_CHANGES", Body: heldBody}
 		if _, err := postreview.WriteHeld(dir, postreview.Options{RunID: run.ID, HeadSHA: in.TargetSHA}, req); err != nil {
 			return failRound(h.t, err)
 		}
@@ -278,8 +282,9 @@ func postsHeld(id int64, calls *[]execx.Cmd) execx.Rule {
 }
 
 // P, then y bound to the head, posts the held review once, as the PR's
-// identity, with the stored post_review line without the hold flag and
-// none of a review pane's variables: the row and the file go, the held run
+// identity, with the stored post_review line without the hold flag and the
+// run named in MAGNUM_POST_HELD (post_review refuses any other post of a
+// held run): the row and the file go, the held run
 // records the review, and the PR goes back in line at once, its attention
 // gone, so the next round adopts the review; a second P finds no held
 // review and posts nothing.
@@ -301,7 +306,7 @@ func TestTheBoardKeyPostsTheHeldReviewOnceOnTheStoredHead(t *testing.T) {
 	c := calls[0]
 	args := append([]string{c.Name}, c.Args...)
 	if c.Name != h.e.d.Layout.Binary() || slices.Contains(args, "--hold") || !slices.Equal(args, held.Post) || !c.Mutates ||
-		c.Env["GH_CONFIG_DIR"] != "/state/gh/talkable-app" || !slices.Contains(c.Unset, "MAGNUM_REPORT_DIR") {
+		c.Env["GH_CONFIG_DIR"] != "/state/gh/talkable-app" || c.Env[postreview.PostHeldEnv] != held.Run {
 		t.Fatalf("post_review = %+v", c)
 	}
 	pr = h.pr(2)
@@ -365,6 +370,60 @@ func TestTheBoardKeyRefusesAPostOnAMovedHead(t *testing.T) {
 	wantHoldGone(h, 2, "b1", 1, "a push moved the head to b2")
 }
 
+// P checks the held review again, since its judge may have edited it: a
+// body that no longer starts with its verdict line is refused before
+// post_review runs, and a file post_review refuses (an inline comment off
+// the diff) is refused with its reasons; both keep the hold and its
+// attention, so T can fix it, and post nothing.
+func TestTheBoardKeyChecksTheHeldReviewAgainBeforeItPosts(t *testing.T) {
+	var calls []execx.Cmd
+	refuses := execx.Rule{Prefix: []string{}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		calls = append(calls, c)
+		out, _ := json.Marshal(postreview.Outcome{Status: postreview.StatusInvalidAnchors,
+			InvalidAnchors: []postreview.BadAnchor{{Path: "app/models/coupon.rb", Line: 90, Side: "RIGHT", Why: "not in the diff"}}})
+		return execx.Result{Stdout: out, Code: 2}, nil
+	}}
+	h := newHarness(t, func(h *harness) { h.d.Runner = &execx.Fake{Rules: []execx.Rule{refuses}} })
+	pr := heldPR(h, 2, "b1")
+	raw, _ := h.e.getKV(h.ctx, KVPRScopeHold(pr.ID))
+	held, _ := ParseScopeHold(raw)
+	post := func(want string) {
+		t.Helper()
+		id := h.enqueue(ReqPostHeld, PostHeldPayload{PRTarget: PRTarget{Ref: "2"}, Head: "b1"})
+		h.handle()
+		if r := h.request(id); r.State != store.RequestFailed || !strings.Contains(deref(r.Result), want) ||
+			!strings.Contains(deref(r.Result), "nothing was posted; T on the board has its judge fix it") {
+			t.Fatalf("post request %s: %s; want %q", r.State, deref(r.Result), want)
+		}
+		h.wantState(2, store.PRNeedsAttention)
+		if _, ok := h.e.getKV(h.ctx, KVPRScopeHold(pr.ID)); !ok {
+			t.Fatal("a refused post dropped the hold")
+		}
+		if kind, _ := h.e.getKV(h.ctx, KVPRAttention(pr.ID)); kind != attention.KindReviewHeld {
+			t.Fatalf("attention = %q", kind)
+		}
+	}
+
+	if err := os.WriteFile(held.ReviewFile, []byte(`{"event":"REQUEST_CHANGES","body":"Hello @bob-rev, thank you.\n\nBlocking: 1 problem."}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	post("does not start with its verdict line")
+	if len(calls) != 0 {
+		t.Fatalf("post_review ran %d times on a body without its verdict line", len(calls))
+	}
+
+	if err := os.WriteFile(held.ReviewFile, []byte(`{"event":"REQUEST_CHANGES","body":"`+heldBody+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	post("app/models/coupon.rb:90 not in the diff")
+	if len(calls) != 1 {
+		t.Fatalf("post_review ran %d times", len(calls))
+	}
+	if evs := h.events(eventHeldPosted); len(evs) != 0 {
+		t.Fatalf("review.held_posted events %+v", evs)
+	}
+}
+
 // T gives the judge that held the review one prompt in the round of the
 // hold: it names the review file and the post_review line with the hold
 // flag that checks it, and posts nothing.
@@ -396,6 +455,44 @@ func TestTheEditKeyPromptsTheJudgeOfTheHeldReview(t *testing.T) {
 	h.wantState(2, store.PRNeedsAttention)
 	if _, ok := h.e.getKV(h.ctx, KVPRScopeHold(pr.ID)); !ok {
 		t.Fatal("the edit dropped the hold")
+	}
+}
+
+// The edit prompt is one any agent kind takes, a Claude judge's as a
+// Codex one's: on a flagged PR, whose rounds the judge in reserve
+// (claude-judge) judges, T on its held review starts that judge and
+// prompts it, with no question tool and no hook in the prompt.
+func TestTheEditKeyPromptsAClaudeJudgeToo(t *testing.T) {
+	h := newHarness(t)
+	pr := heldPR(h, 2, "b1")
+	h.flagOwn(2)
+	raw, _ := h.e.getKV(h.ctx, KVPRScopeHold(pr.ID))
+	held, _ := ParseScopeHold(raw)
+	held.Judge = "claude-judge"
+	b, _ := json.Marshal(held)
+	if err := h.st.SetKV(h.ctx, KVPRScopeHold(pr.ID), string(b)); err != nil {
+		t.Fatal(err)
+	}
+	var prompt string
+	h.ag.mu.Lock()
+	h.ag.onSubmit = func(run store.Run, text string) {
+		if run.Kind == store.RunNudge {
+			prompt = text
+		}
+	}
+	h.ag.mu.Unlock()
+
+	id := h.enqueue(ReqTalkHeld, TalkHeldPayload{PRTarget: PRTarget{Ref: "2"}})
+	h.handle()
+	if r := h.request(id); r.State != store.RequestDone {
+		t.Fatalf("talk request %s: %s\n%q", r.State, deref(r.Result), h.ag.all())
+	}
+	calls := h.ag.all()
+	if !slices.Contains(calls, "new_run:"+itoa(pr.ID)+":claude-judge:nudge:"+itoa(int64(held.Round))) {
+		t.Fatalf("agents calls %q: want claude-judge prompted", calls)
+	}
+	if !strings.Contains(prompt, "--hold") || strings.Contains(prompt, "AskUserQuestion") {
+		t.Fatalf("edit prompt:\n%s", prompt)
 	}
 }
 

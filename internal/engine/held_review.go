@@ -16,10 +16,12 @@ package engine
 // T on the board (requestTalkHeld) gives the round's judge, resumed when
 // it was parked, one short prompt (held-edit.md): rewrite only the review
 // file, check it with the hold flag, post nothing. P, then y bound to the
-// head (requestPostHeld), runs the stored post_review line without the
-// hold flag as the PR's identity, off the daemon's loop under the PR's
-// reservation, and puts the PR back in line at once (kvPRLateResult, as a
-// judge's late review does): the next round on the head adopts the posted
+// head (requestPostHeld), checks the review file again and runs the
+// stored post_review line without the hold flag as the PR's identity (the
+// only post of a held run that post_review lets through), off the daemon's
+// loop under the PR's reservation, and puts the PR back in line at once
+// (kvPRLateResult, as a judge's late review does): the next round on the
+// head adopts the posted
 // review (the pipeline's findUnverified), prompting nothing, and settles
 // as onPosted does. A push, a close or a merge (dropStaleScopeHolds, at
 // the poll), a newer round (dropScopeHoldForRound, at its launch) and a post
@@ -33,6 +35,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -42,6 +45,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/postreview"
@@ -63,11 +67,6 @@ const HeldEditPrompt = "held-edit.md"
 // heldPostTimeout bounds the post of a held review (post_review's checks,
 // the post and its read back).
 const heldPostTimeout = 3 * time.Minute
-
-// heldPaneEnv are the variables of a review agent's pane, which the post
-// of a held review must not carry: post_review refuses to post a held
-// review from such a pane (the CLI's heldInPane).
-var heldPaneEnv = []string{"MAGNUM_REPORT_DIR", "MAGNUM_PR_URL", "MAGNUM_STAGING_RESOLVE"}
 
 // KVPRScopeHold is the key of PR prID's held review (ScopeHold, JSON).
 func KVPRScopeHold(prID int64) string { return fmt.Sprintf("pr.%d.scope_hold", prID) }
@@ -355,8 +354,12 @@ func (e *Engine) requestPostHeld(ctx context.Context, id int64, p PostHeldPayloa
 }
 
 // postHeld posts row, pr's held review, once GitHub still names its head
-// (a head that moved drops the hold), with the stored post_review line
-// without the hold flag, as the PR's identity, and settles it (scopeHoldPosted).
+// (a head that moved drops the hold) and the review file, which the judge
+// may have edited, still starts with its verdict line (heldVerdictProblem),
+// with the stored post_review line without the hold flag, as the PR's
+// identity, naming the run in postreview.PostHeldEnv, and settles it
+// (scopeHoldPosted). post_review checks the event and the anchors again; a
+// file it refuses, as one without its verdict line, keeps the hold.
 func (e *Engine) postHeld(ctx context.Context, repo store.Repo, pr store.PR, row scopeHoldRow) (string, error) {
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	w := e.cfg.WatchFor(repo.FullName())
@@ -378,20 +381,25 @@ func (e *Engine) postHeld(ctx context.Context, repo store.Repo, pr store.PR, row
 			return "", fmt.Errorf("%s: %s: the held review of %s is dropped, and nothing was posted", label, why, textx.ShortSHA(row.h.Head))
 		}
 	}
+	if why := heldVerdictProblem(row.h.ReviewFile); why != "" {
+		return "", fmt.Errorf("%s: the held review %s: nothing was posted; T on the board has its judge fix it", label, why)
+	}
 	args, _ := heldPostArgs(row.h.Post) // a valid row's (ParseScopeHold)
 	src := e.d.Identities[row.h.Identity]
 	if src == nil {
 		return "", fmt.Errorf("%s: identity %q is not configured", label, row.h.Identity)
 	}
-	env, err := src.Env(ctx)
+	token, err := src.Env(ctx)
 	if err != nil {
 		return "", fmt.Errorf("%s: the token of %s: %w", label, row.h.Identity, err)
 	}
+	env := maps.Clone(token)
+	env[postreview.PostHeldEnv] = row.h.Run // post_review posts a held run's review for the daemon alone
 	dir := ""
 	if slot, err := e.st.SlotByPR(ctx, pr.ID); err == nil && slot.Path != "" {
 		dir = slot.Path
 	}
-	res, err := e.d.Runner.Run(ctx, execx.Cmd{Name: e.d.Layout.Binary(), Args: args, Dir: dir, Env: env, Unset: heldPaneEnv,
+	res, err := e.d.Runner.Run(ctx, execx.Cmd{Name: e.d.Layout.Binary(), Args: args, Dir: dir, Env: env,
 		Timeout: heldPostTimeout, Mutates: true, Label: "post held review " + label, Expected: func(execx.Result) bool { return true }})
 	var out postreview.Outcome
 	if jerr := json.Unmarshal(res.Stdout, &out); jerr != nil {
@@ -402,10 +410,47 @@ func (e *Engine) postHeld(ctx context.Context, repo store.Repo, pr store.PR, row
 	}
 	switch out.Status {
 	case postreview.StatusPosted, postreview.StatusAlreadyPosted, postreview.StatusReadbackMismatch:
+	case postreview.StatusInvalid, postreview.StatusInvalidAnchors:
+		return "", fmt.Errorf("%s: the held review fails post_review's check: %s: nothing was posted; T on the board has its judge fix it",
+			label, heldInvalidWords(out))
 	default:
 		return "", fmt.Errorf("%s: post_review did not post the held review: %s", label, out.Summary())
 	}
 	return e.scopeHoldPosted(ctx, repo, pr, row, out)
+}
+
+// heldVerdictProblem says why the review file at path, which the judge may
+// have edited since the hold, cannot be posted as a held review: it cannot
+// be read, or its body does not start with a verdict line the engine reads
+// (reviewVerdictLine: the automatic approval and the posted round parse it);
+// "" when it can. post_review checks the rest (event, anchors) at the post.
+func heldVerdictProblem(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "file cannot be read (" + err.Error() + ")"
+	}
+	var r postreview.Review
+	if err := json.Unmarshal(data, &r); err != nil {
+		return "file is no review (" + err.Error() + ")"
+	}
+	if reviewVerdictLine(r.Body) == verdictUnknown {
+		return `does not start with its verdict line ("Blocking: ...", "Fix N problems ...", "No blocking problems." or "No problems found ...")`
+	}
+	return ""
+}
+
+// heldInvalidWords are post_review's reasons for refusing a held review
+// (invalid, invalid_anchors): its summary, then each problem or each
+// inline comment off the diff with why.
+func heldInvalidWords(out postreview.Outcome) string {
+	why := slices.Clone(out.Problems)
+	for _, a := range out.InvalidAnchors {
+		why = append(why, fmt.Sprintf("%s:%d %s", a.Path, a.Line, a.Why))
+	}
+	if len(why) == 0 {
+		return out.Summary()
+	}
+	return out.Summary() + " (" + strings.Join(why, "; ") + ")"
 }
 
 // heldPostArgs are the arguments of the post_review argv post (its first
@@ -506,6 +551,9 @@ func (e *Engine) requestTalkHeld(ctx context.Context, id int64, p TalkHeldPayloa
 		return
 	}
 	judge, ok := e.cfg.RoleByNameOrAlias(w, row.h.Judge)
+	if !ok { // a judge in reserve (judge_fallback), which judges a flagged PR, held it
+		judge, ok = e.cfg.RoleByNameOrAlias(nil, row.h.Judge)
+	}
 	if !ok {
 		e.complete(ctx, id, fmt.Errorf("%s: the judge %q of the held review is no role of %s", label, row.h.Judge, repo.FullName()), "")
 		return
@@ -527,7 +575,7 @@ func (e *Engine) requestTalkHeld(ctx context.Context, id int64, p TalkHeldPayloa
 			e.mu.Unlock()
 		}()
 		e.safely(rctx, "edit held review", prSubject(repo, pr.Number), func() {
-			res, err := e.talkHeld(rctx, repo, pr, row, judge.Name)
+			res, err := e.talkHeld(rctx, repo, pr, row, judge)
 			if rctx.Err() != nil && ctx.Err() != nil {
 				return
 			}
@@ -538,12 +586,12 @@ func (e *Engine) requestTalkHeld(ctx context.Context, id int64, p TalkHeldPayloa
 	})
 }
 
-// talkHeld restores pr's judge when its session is not live and prompts
-// it to edit row's review.
-func (e *Engine) talkHeld(ctx context.Context, repo store.Repo, pr store.PR, row scopeHoldRow, judge string) (string, error) {
+// talkHeld restores spec, the judge of pr's held review, when its session
+// is not live and prompts it to edit row's review: one prompt that any
+// agent kind takes (no question tool, no hook), Codex's and Claude's alike.
+func (e *Engine) talkHeld(ctx context.Context, repo store.Repo, pr store.PR, row scopeHoldRow, spec config.Role) (string, error) {
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	w := e.cfg.WatchFor(repo.FullName())
-	spec, _ := e.cfg.RoleByNameOrAlias(w, judge)
 	if s, err := e.st.LiveSessionByPRRole(ctx, pr.ID, spec.Name); err != nil || !sessionUp(s, spec) {
 		if _, err := e.openPR(ctx, repo, *w, pr, spec); err != nil {
 			return "", fmt.Errorf("%s: the judge could not be restored: %w", label, err)

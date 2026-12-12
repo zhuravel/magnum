@@ -48,8 +48,8 @@ func newPostReviewCmd(c *Context) *cobra.Command {
 			"lines against git diff <SHA> <head> and reads nothing from GitHub. --hold (a strict round whose review asks for a split, "+
 			"a new start or a product decision) checks the review as a post does, then keeps the planned review for the operator in "+
 			postreview.HeldReviewFile+" beside the --review file and posts nothing (status held, the file's path in held_review); "+
-			"the daemon posts it on the operator's key with this line without --hold, and the same line run from a review agent's "+
-			"pane refuses to post a review held for its run. --gh-config-dir is the identity's gh config "+
+			"the daemon posts it on the operator's key (the board's P) with this line without --hold and "+postreview.PostHeldEnv+
+			" naming the run, and the line without --hold refuses, exit 1, to post a review held for its run anywhere else. --gh-config-dir is the identity's gh config "+
 			"(empty: your own gh login). --no-findings-event is the round's no_findings_event: with COMMENT the round cannot "+
 			"approve, so a review whose event is APPROVE is refused (exit 2) and REQUEST_CHANGES and COMMENT go out as usual; "+
 			"without it any event goes.\n\n"+
@@ -128,8 +128,9 @@ func runPostReview(c *Context, o postReviewOpts, pos []string) int {
 	if err := opts.Check(); err != nil {
 		return fail("%v", err)
 	}
-	if k := heldInPane(o); k != "" {
-		return fail("this review waits for the operator, who posts it from the board (%s is set: a review agent's pane); post nothing", k)
+	if heldRefused(o) {
+		return fail("this review waits for the operator: nothing was posted. Tell the operator that P on magnum's board posts it " +
+			"(T there has you edit it); post nothing yourself")
 	}
 	file, what := o.review, "review"
 	if o.replies != "" {
@@ -165,20 +166,13 @@ func runPostReview(c *Context, o postReviewOpts, pos []string) int {
 	return postReviewPrint(c, out)
 }
 
-// heldInPane is the review agent's pane variable (agentPaneEnv) set where
-// o, a review's post, would post the review a hold kept for its run
-// (postreview.HeldFor): only the daemon posts it, on the operator's key, so
-// the judge's pane cannot; "" when o may run.
-func heldInPane(o postReviewOpts) string {
-	if o.review == "" || o.dryRun || o.hold || !postreview.HeldFor(filepath.Dir(o.review), o.runID) {
-		return ""
-	}
-	for _, k := range agentPaneEnv {
-		if os.Getenv(k) != "" {
-			return k
-		}
-	}
-	return ""
+// heldRefused reports whether o, a review's post, would post the review a
+// hold kept for its run (postreview.HeldFor): only the daemon posts it, on
+// the operator's P, naming the run in postreview.PostHeldEnv; a hold
+// again, a dry run and another run's line still run.
+func heldRefused(o postReviewOpts) bool {
+	return o.review != "" && !o.dryRun && !o.hold && os.Getenv(postreview.PostHeldEnv) != o.runID &&
+		postreview.HeldFor(filepath.Dir(o.review), o.runID)
 }
 
 // postReviewPrint prints out as JSON on stdout and its summary on stderr,

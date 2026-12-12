@@ -41,25 +41,39 @@ func TestPostReviewHoldKeepsTheReviewBesideItsFile(t *testing.T) {
 }
 
 // A review held for its run is the operator's to post: the same line
-// without --hold refuses it in a review agent's pane (exit 1, nothing asked
-// of GitHub), while a hold again (the judge's check after an edit) and a
-// line for another run still run.
-func TestPostReviewRefusesAHeldReviewInAnAgentsPane(t *testing.T) {
+// without --hold refuses it, in a review agent's pane or anywhere else
+// (exit 1, nothing asked of GitHub), with words that send the operator to
+// the board's P, and so does a post that names another run in
+// MAGNUM_POST_HELD; the daemon's post, which names the run there, posts
+// it. A hold again (the judge's check after an edit) and another run's
+// line still run.
+func TestPostReviewRefusesAHeldReviewButTheDaemonsPost(t *testing.T) {
 	f := fakePostReview(t)
 	file := writeReviewFile(t, `{"event":"COMMENT","body":"Non-blocking: 1 suggestion.","comments":[]}`)
 	c, out, errb := bareContext(t)
 	if code := execute(c, postReviewArgs(file, "--hold")); code != 0 {
 		t.Fatalf("hold: exit %d\nstdout: %s\nstderr: %s", code, out, errb)
 	}
-	t.Setenv("MAGNUM_REPORT_DIR", filepath.Dir(file))
-	calls := len(f.Calls)
-	c, out, errb = bareContext(t)
-	if code := execute(c, postReviewArgs(file)); code != 1 || !strings.Contains(out.String(), "waits for the operator") || len(f.Calls) != calls {
-		t.Fatalf("post in the pane: exit %d, %d calls\nstdout: %s\nstderr: %s", code, len(f.Calls)-calls, out, errb)
+	for name, env := range map[string]map[string]string{
+		"a terminal":         {},
+		"the judge's pane":   {"MAGNUM_REPORT_DIR": filepath.Dir(file)},
+		"another run's mark": {postreview.PostHeldEnv: "r-20261006T130000-8"},
+	} {
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+		calls := len(f.Calls)
+		c, out, errb = bareContext(t)
+		if code := execute(c, postReviewArgs(file)); code != 1 || !strings.Contains(out.String(), "P on magnum's board posts it") || len(f.Calls) != calls {
+			t.Fatalf("%s: exit %d, %d calls\nstdout: %s\nstderr: %s", name, code, len(f.Calls)-calls, out, errb)
+		}
+		for k := range env {
+			t.Setenv(k, "")
+		}
 	}
 	c, out, errb = bareContext(t)
 	if code := execute(c, postReviewArgs(file, "--hold")); code != 0 {
-		t.Fatalf("a hold again in the pane: exit %d\nstdout: %s\nstderr: %s", code, out, errb)
+		t.Fatalf("a hold again: exit %d\nstdout: %s\nstderr: %s", code, out, errb)
 	}
 	other := postBaseArgs("--review", file)
 	for i, a := range other {
@@ -70,6 +84,12 @@ func TestPostReviewRefusesAHeldReviewInAnAgentsPane(t *testing.T) {
 	c, out, errb = bareContext(t)
 	if code := execute(c, append(other, "--dry-run")); code != 0 {
 		t.Fatalf("another run's line: exit %d\nstdout: %s\nstderr: %s", code, out, errb)
+	}
+	t.Setenv(postreview.PostHeldEnv, "r-20261006T120000-7") // the daemon's post goes on to GitHub
+	calls := len(f.Calls)
+	c, out, errb = bareContext(t)
+	if execute(c, postReviewArgs(file)); strings.Contains(out.String(), "P on magnum's board") || len(f.Calls) == calls {
+		t.Fatalf("the daemon's post was refused (%d calls)\nstdout: %s\nstderr: %s", len(f.Calls)-calls, out, errb)
 	}
 }
 

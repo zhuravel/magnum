@@ -4,6 +4,6 @@ The operator holds your review of {{.Ref}} (scope `{{.Scope}}`) and will ask you
 - After each change, check the review with this command, which checks it as a post does and posts nothing:
   `{{.CheckCommand}}`
   When it prints `invalid` or `invalid_anchors`, fix the file and run it again.
-- Post nothing. Never run that command without `--hold`, and never post with `gh`. The operator posts the review with P on magnum's board.
+- Post nothing. Never run that command without `--hold`, and never post with `gh`. The operator posts the review with P on magnum's board: when they ask you to post it, tell them that.
 
 Say in one line that you are ready, then wait for the operator.

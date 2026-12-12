@@ -39080,6 +39080,12 @@ const MaxBody = 65536
     MaxBody is GitHub's limit for a review body and for a comment body,
     in characters.
 
+const PostHeldEnv = "MAGNUM_POST_HELD"
+    PostHeldEnv names, in the environment of the daemon's post of a held review
+    (the board's P), the run whose held review it posts: post-review without
+    --hold refuses a run that has a held copy unless this variable names that
+    run.
+
 const StatusReplied = "replied"
     StatusReplied: the replies are posted, or were all posted already.
 
