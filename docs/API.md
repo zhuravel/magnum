@@ -9759,7 +9759,8 @@ type Pipeline struct {
 	// AutofixMaxLoops caps the fix loops autofix = "open" starts on one PR
 	// in 24 hours, after which the PR needs the operator (default
 	// DefaultAutofixMaxLoops; 1 to 20); a loop asked for by hand is not
-	// counted.
+	// counted, nor one whose only work is a conflict of the head with its
+	// base, which the cap never holds, once a head (fixwork.FreeConflict).
 	AutofixMaxLoops int `toml:"autofix_max_loops"`
 	// HandsOffAfterPush: under autofix = "open", no loop starts on a head
 	// the fixer did not push (the operator's own push) until this long
@@ -26931,6 +26932,21 @@ func ForgedWords(at string, err error) string
     what its name says (gitx.ErrObjectMismatch), so what magnum read of the
     clone is not what GitHub would get.
 
+func FreeConflict(f Facts, work, needs []Item) bool
+    FreeConflict reports whether the look's start of a loop on work,
+    with needs beside it (DecideOpen's), is free of the day's cap of loops
+    (autofix_max_loops): its whole work is a conflict of the head with its base,
+    nothing waits for you beside it, magnum's review at the head (none: a manual
+    repository's head) leaves the fixer nothing, so the start is the merge alone
+    (the factory's ForMerge loop, the engine's forMerge job, which both start
+    by the same test: ReviewWork with no calls), and no such loop started at
+    the head yet (Ledger.ConflictLoop). A conflict comes from the base moving,
+    not from a fixer that goes round in circles, and the bound is the head: a
+    loop that ended final at the head was handed its conflict (rule 8: it needs
+    you), and one that ended for a cause leaves the next loop on it to the cap.
+    Such a start waits for every other hold of rule 9 and counts in place of one
+    of the day's starts as the head of Ledger.ConflictLoop.
+
 func FreshEntries(entries []string, mine func(entry string) (NeedsYouEntry, int64, bool), threads map[int64]ThreadNow,
 	answers func(n NeedsYouEntry, answer string) bool) (kept []string, answered map[string]bool, resolved int)
     FreshEntries is entries as magnum's own threads show them now: an entry
@@ -28997,6 +29013,12 @@ type Ledger struct {
 	// Recreate is your ask that the PR's next fix claim recreate its fix
 	// copy's databases (RecreateAsk); nil for none.
 	Recreate *RecreateAsk `json:"recreate,omitempty"`
+	// ConflictLoop is the head at which the look last started a loop on a
+	// conflict of the head with its base alone that the day's cap left free
+	// (FreeConflict), in place of one of the day's Starts, once its fixer's
+	// turn went out (the engine's: at the loop's start): one such loop a
+	// head. "" for none.
+	ConflictLoop string `json:"conflict_loop,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),

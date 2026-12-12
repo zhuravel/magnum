@@ -189,16 +189,21 @@ type fixLoop struct {
 	ForMerge      *fixwork.Conflict `json:"for_merge,omitempty"`
 	ParentRefused string            `json:"parent_refused,omitempty"`
 	// Look says the look queued the loop (fix_open_start.go): its first
-	// turn counts toward autofix_max_loops (the ledger's Starts). Others says
+	// turn counts toward autofix_max_loops (the ledger's Starts), but for a
+	// start on a conflict with the base alone that the cap left free (Free:
+	// the head it was queued at, from its ask; "" for any other loop), whose
+	// first turn records that head as the ledger's ConflictLoop instead
+	// (fixwork.FreeConflict: one such loop a head). Others says
 	// its first cycle answers the other reviewers' items alone, magnum's
 	// review having found nothing (fix_others.go): a turn whose read of them
 	// fails, or shows nothing waiting, gets no prompt. NoReview says the loop
 	// works on a head no review of magnum's stood at, in a manual repository
 	// (fix_manual.go): its run's PR carries no review, its prompt names none,
 	// and its push gets no re-review of magnum's, so it ends after its cycle.
-	Look     bool `json:"look,omitempty"`
-	Others   bool `json:"others,omitempty"`
-	NoReview bool `json:"no_review,omitempty"`
+	Look     bool   `json:"look,omitempty"`
+	Free     string `json:"free,omitempty"`
+	Others   bool   `json:"others,omitempty"`
+	NoReview bool   `json:"no_review,omitempty"`
 	// ParkOwed is the park of the PR's fixer a loop's end could not make
 	// (its run still at work, you in its pane, herdr busy: fix_park.go),
 	// which the lane pays once nobody is at work in it (payFixParks), and
@@ -714,6 +719,9 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	if a, ok := e.queuedAsk(w); ok { // fix_open_start.go: the look's start, or a fix of the other reviewers' items alone
 		// fix_manual.go: NoReview, no review of magnum's at the head
 		l.Look, l.Others, l.NoReview = a.Look, a.Others, a.NoReview
+		if a.Free { // a start on a conflict alone that the day's cap left free, at the head it was queued at
+			l.Free = a.Head
+		}
 		if len(a.Waits) > 0 || len(a.Carried) > 0 { // what its fixer leaves alone, and the calls beside it, carried to its end
 			l.Waits, l.Carried = a.Waits, append(slices.Clone(a.Carried), l.Carried...) // with the held threads' calls (nextLoop)
 		}

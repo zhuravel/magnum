@@ -294,15 +294,16 @@ func (e *Engine) lookOpen(ctx context.Context, c *openCand, pauses []openHold, r
 	l.NoteWaited(needs, now)
 	// a person's handed items wait, those their reviewer accepted, and their reviewers' pushback: a loop's fixer leaves them alone
 	waits := l.LoopWaits(f.Items, needs)
+	free := !ci && fixwork.FreeConflict(f, work, needs) // a start on a conflict with the base alone: the day's cap left it free
 	switch {
 	case ci: // ci_fix.go: the record first, so a restart never starts a fourth; its next cycles, on findings, read the other reviewers too
-		v = e.openStart(ctx, repo, pr, &l, v, work, FixState{Mode: FixModeCI, CIChecks: ciEntries(f.CI.FailedRuns), Waits: waits}, fp)
+		v = e.openStart(ctx, repo, pr, &l, v, work, FixState{Mode: FixModeCI, CIChecks: ciEntries(f.CI.FailedRuns), Waits: waits}, fp, false)
 	case v.Verdict == OpenFixing && len(work) > 0 && f.Attention != "" && len(f.Calls) > 0:
 		// fix_beside.go: the fixer's calls wait beside the loop, which leaves their threads alone and carries them to its end
 		prev := FixState{Waits: slices.Concat(waits, fixwork.CallKeys(f.Calls)), Carried: c.beside}
-		v = e.openStart(ctx, repo, pr, &l, v, work, prev, fp)
+		v = e.openStart(ctx, repo, pr, &l, v, work, prev, fp, free)
 	case v.Verdict == OpenFixing && len(work) > 0:
-		v = e.openStart(ctx, repo, pr, &l, v, work, FixState{Waits: waits}, fp)
+		v = e.openStart(ctx, repo, pr, &l, v, work, FixState{Waits: waits}, fp, free)
 	}
 	e.openLookCalls(ctx, pr, &l, f.Attention, f.Raised, now) // fix_look_calls.go: the calls the raise names
 	e.openWrite(ctx, pr, c.raw, l, v)
@@ -788,9 +789,9 @@ func (e *Engine) openLoopsEnded(ctx context.Context, repo store.Repo, pr store.P
 			if d.Merge != "" {
 				l.FixerHeads = addFixerHead(l.FixerHeads, d.Merge)
 			}
-		case "fix.ended": // a loop that found no slot started no fixer: its start is not one of the day's
+		case "fix.ended": // a loop that found no slot started no fixer: its start is not one of the day's, nor its head's free one
 			if d.NoSlot && !d.StartedAt.IsZero() {
-				l.Starts = slices.DeleteFunc(l.Starts, func(at time.Time) bool { return at.Equal(d.StartedAt) })
+				takeBackStart(l, d.StartedAt, d.Head)
 			}
 		}
 	}
@@ -803,6 +804,19 @@ func (e *Engine) openLoopsEnded(ctx context.Context, repo store.Repo, pr store.P
 	}
 	l.Cursor = cursor
 	l.Reviews = lastN(l.Reviews, openReviewsMax)
+}
+
+// takeBackStart takes back from l the start of a loop that found no slot
+// (no fixer ran), started at at on head: one of the day's starts, or, where
+// none was counted at that time, the free conflict loop of its head
+// (ConflictLoop: a start on a conflict alone the cap left free counts none,
+// openStart), so that the next look starts it free again.
+func takeBackStart(l *openLedger, at time.Time, head string) {
+	n := len(l.Starts)
+	l.Starts = slices.DeleteFunc(l.Starts, func(s time.Time) bool { return s.Equal(at) })
+	if len(l.Starts) == n && head != "" && head == l.ConflictLoop {
+		l.ConflictLoop = ""
+	}
 }
 
 // noteLoopRan records that a fix loop started on PR prID (startFix): the
@@ -861,7 +875,11 @@ func addFixerHead(heads []string, head string) []string {
 // goroutines, and two loops would race for one slot, the loser ending
 // unclaimed. The ledger counts a start at the loop's own start time, which
 // a loop that ended for want of a slot names (openLoopsEnded takes it
-// back). A start in CI mode (prev.Mode FixModeCI, ci_fix.go) records its
+// back). A start on a conflict with the base alone that the day's cap left
+// free (free: fixwork.FreeConflict) counts none of the day's starts: it
+// records the head (the ledger's ConflictLoop), which frees no second such
+// loop there, and a free loop that found no slot gives the head back. A
+// start in CI mode (prev.Mode FixModeCI, ci_fix.go) records its
 // CI fix before startFix (noteCIFixStart; one that cannot be recorded does
 // not start) and a refusal marks it unstarted, which does not count. The
 // PR's row is read again right before the start:
@@ -870,7 +888,8 @@ func addFixerHead(heads []string, head string) []string {
 // attention); a PR whose state, mute, reviewed head or fingerprint changed
 // waits for the next look, which decides on the new row. A dry run starts
 // nothing.
-func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l *openLedger, v OpenVerdict, work []openItem, prev FixState, fp string) OpenVerdict {
+func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l *openLedger, v OpenVerdict, work []openItem, prev FixState, fp string,
+	free bool) OpenVerdict {
 	subject := prSubject(repo, pr.Number)
 	if l.Refused != "" && l.Refused == fp {
 		v.Verdict, v.Why = OpenNeedsYou, l.RefusedWhy
@@ -928,7 +947,11 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 		if pool != nil {
 			e.openSlotStarts[pool.Repo]++
 		}
-		l.Starts = append(l.Starts, cmp.Or(job.state.StartedAt, e.now())) // the loop's own time, which its end without a slot names
+		if free { // its head, once: no start of the day
+			l.ConflictLoop = pr.HeadSHA
+		} else {
+			l.Starts = append(l.Starts, cmp.Or(job.state.StartedAt, e.now())) // the loop's own time, which its end without a slot names
+		}
 		l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy = "", "", time.Time{}, ""
 		counts := map[string]int{}
 		for _, it := range work {

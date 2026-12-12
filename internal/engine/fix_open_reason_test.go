@@ -30,7 +30,7 @@ func TestEveryNeedOfTheVerdictCarriesItsReason(t *testing.T) {
 		}
 	}
 	start := func() OpenVerdict {
-		return h.e.openStart(h.ctx, h.repo(), pr, &l, OpenVerdict{Verdict: OpenFixing, Head: pr.HeadSHA}, []openItem{personThread(4100)}, FixState{}, fp)
+		return h.e.openStart(h.ctx, h.repo(), pr, &l, OpenVerdict{Verdict: OpenFixing, Head: pr.HeadSHA}, []openItem{personThread(4100)}, FixState{}, fp, false)
 	}
 	want("the fix job's refusal", start())
 	if l.Refused != fp {

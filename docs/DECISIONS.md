@@ -46346,6 +46346,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: `TestFactoryRetrySameReasonRetriesTheReposTasksThatWaitForIt` (internal/cli). No
     migration, no new configuration key, no new dependency; one new export (`factory.OnYouReason`).
 
+- **A conflict with the base alone is free of the day's cap of loops, once a head** (2026-12-11, changes
+  `autofix_max_loops` of "The look's starts" above and of autofix = "open" under Scheduling).
+  - Why. On 2026-12-11 the look at an own PR's base found the head already held master's tip; 51 seconds later two
+    PRs merged into master and touched two files the PR changes. The fixer worked 18 minutes on a review thread and
+    pushed a head that conflicted with master. The look's next check found the conflict, but autofix had started
+    three loops on the PR that day, so rule 9 held the merge as "3 loops today: f starts another" for about two more
+    hours, and you asked for the merge by hand. The cap exists for a fixer that goes round in circles; a conflict
+    comes from the base moving.
+  - The rule (`fixwork.FreeConflict`, decideWork). A start whose whole work is a conflict of the head with its base
+    (every item `ItemConflict`), with nothing that waits for you beside it, on a review of magnum's at the head that
+    leaves the fixer nothing by the start's own test (`ReviewWork` with no calls; none in a manual repository's
+    head), is not held by the day's cap and does not count toward it. That is the start of the merge alone: the
+    factory's `ForMerge` loop, the engine's `forMerge` job. Your stop and the backoff after failed starts still hold
+    it before the cap, and `magnum pause`, quiet hours, the hands off after your push and the settle after it. A
+    conflict beside other work (a finding, a thread) is capped as before.
+  - The bound, checked in the code. The conflict's key is per head, and a loop that ends final hands the conflict
+    of the look's last check (`lookLoopsEnded`, `openLoopsEnded`), so a fixer that gave the merge up, a head that
+    did not move and a base that moved again on the same head all leave a handed conflict, which needs you (rule
+    8). But a loop that ends for a cause (its fixer's run failed or timed out, a local review stopped it, the daemon
+    refused the fixer's merge, an unconfirmed push) hands nothing, so the same head's conflict is work again, and
+    without the cap a fixer that fails every time would loop. So the free start is once a head: the ledger records
+    the head of the free loop (`Ledger.ConflictLoop`) in place of one of the day's `Starts`, and a second loop on
+    the conflict at that head is capped and counted as any other. The factory records it when the loop's first turn
+    went out (the ask's `Free`, the loop record's `Free`, `noteLookStart`), as it counts a start; the engine at the
+    start, and a free loop whose claim found no slot gives the head back (`takeBackStart`; the no-slot
+    `fix.ended` event names the head now), as a counted one gives back its start.
+  - Why the verdict's test and not `ForMerge` alone decides what counts. Where the start's read of the other
+    reviewers still finds an item to answer that the verdict counted neither as work nor as a need (an approved
+    reviewer's leftover), the start answers them in place of the merge; the head must still be recorded, or such
+    a loop that kept failing would be free at every look.
+  - Rejected: no cap at all for a conflict (the failing fixer above); a count of free loops a head or a day (one is
+    the case: the merge settles it or it needs you).
+  - Tests, failing first: `TestAConflictAloneStartsALoopPastTheDaysCap`, `TestAConflictBesideOtherWorkKeepsTheDaysCap`,
+    `TestASecondConflictLoopOnTheSameHeadKeepsTheDaysCap`, `TestAHandedConflictNeedsYouPastTheDaysCap`,
+    `TestAConflictWhoseLoopIsNoMergeAloneKeepsTheDaysCap`, `TestAConflictAloneWaitsForTheOtherHolds`,
+    `TestAConflictAloneOnAManualHeadStartsPastTheDaysCap` (internal/fixwork);
+    `TestTheLooksConflictAloneStartsPastTheDaysCapAndCountsNoStart`, `TestNoSecondFreeConflictLoopOnTheSameHead`
+    (internal/factory); `TestTheEnginesConflictAloneStartsPastTheDaysCapAndCountsNoStart`,
+    `TestAFreeConflictLoopThatFoundNoSlotStartsFreeAgain` (internal/engine). No migration, no new configuration key,
+    no new dependency; new exports `fixwork.FreeConflict`, `Ledger.ConflictLoop`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -15,7 +15,10 @@ package factory
 // look's last whole read, its own queued fix left out, with no GitHub read
 // (lookStands), and leaves the queue unstarted otherwise. A look's start
 // counts toward autofix_max_loops once its fixer's turn went out
-// (Ledger.Starts, at the loop's start; turnStarted). The look's CI fix
+// (Ledger.Starts, at the loop's start; turnStarted), but for a start on a
+// conflict with the base alone that the cap left free (fixAsk's Free,
+// fixwork.FreeConflict), which records its head (Ledger.ConflictLoop): one
+// such loop a head. The look's CI fix
 // (fix_open_ci.go) goes through lookQueue too, in CI mode (fixAsk's Mode
 // and CIChecks): its record first (noteCIFixStart, by autofix), and at its
 // start the same decision again, from the stored records alone, dropped
@@ -59,9 +62,12 @@ const fixAskFile = "ask.json"
 // written before the queue, is what makes the queued cycle a CI fix,
 // queuedCIFix); and whether the fix is on a head no review of magnum's
 // stands at, in a manual repository (NoReview: its loop has no review and
-// asks no re-review, fix_manual.go). It stands for the PR work's queued
-// first cycle at its head alone (queuedAsk), and another ask, of yours or
-// of a CI fix or a merge, replaces it.
+// asks no re-review, fix_manual.go); and whether the look's start is on a
+// conflict with the base alone that the day's cap left free (Free,
+// fixwork.FreeConflict: its loop counts no start of the day, and records
+// the head instead). It stands for the PR work's queued first cycle at its
+// head alone (queuedAsk), and another ask, of yours or of a CI fix or a
+// merge, replaces it.
 type fixAsk struct {
 	Head     string             `json:"head"`
 	At       time.Time          `json:"at"`
@@ -73,6 +79,7 @@ type fixAsk struct {
 	Mode     string             `json:"mode,omitempty"`
 	CIChecks []string           `json:"ci_checks,omitempty"`
 	NoReview bool               `json:"no_review,omitempty"`
+	Free     bool               `json:"free,omitempty"`
 }
 
 // askPath is ask.json of PR work w.
@@ -243,6 +250,8 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	}
 	ask.Head, ask.At, ask.By, ask.Look = pr.HeadSHA, now.UTC(), engine.AutofixBy, true
 	ci := ask.Mode == fixwork.FixModeCI // fix_open_ci.go: a CI fix fixes the failed CI alone, on a review that found nothing
+	// a start on a conflict with the base alone, by the verdict's own test: the day's cap left it free (once a head)
+	ask.Free = !ci && fixwork.FreeConflict(s.f, s.work, s.needs)
 	// fix_manual.go: in a manual repository a head no review of magnum's stands at starts on the others alone, with no review
 	ask.NoReview = !ci && s.f.Sum == nil && s.f.Manual
 	var conflict *fixwork.Conflict
@@ -308,13 +317,21 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 // noteLookStart counts a start of the look's on PR work w toward
 // autofix_max_loops, once its loop's first turn went out (turnStarted), at
 // the loop's own start (at): the ledger's Starts, a memory of the
-// factory's work (worked_at). A queued start that never got its turn out
-// counts nothing, as the engine's loop that found no slot did not.
-func (e *Engine) noteLookStart(ctx context.Context, w registry.PRWork, at time.Time) {
+// factory's work (worked_at). A start on a conflict with the base alone that
+// the day's cap left free (free: the head it was queued at) counts none: it
+// records that head as the ledger's ConflictLoop, which frees no second
+// such loop at the head (fixwork.FreeConflict). A queued start that never
+// got its turn out counts nothing, as the engine's loop that found no slot
+// did not.
+func (e *Engine) noteLookStart(ctx context.Context, w registry.PRWork, at time.Time, free string) {
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
 	if err == nil {
 		l := cur.Ledger
-		l.Starts = append(l.Starts, at)
+		if free != "" {
+			l.ConflictLoop = free
+		} else {
+			l.Starts = append(l.Starts, at)
+		}
 		err = e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
 			u.Ledger(l)
 			u.Worked()
