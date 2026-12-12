@@ -16,6 +16,11 @@ package pipeline
 // judge worked on and posted its review with the round's marker 15 minutes
 // after its round ended, and the PR stayed parked as failed. The next round
 // on the head adopts that review, with the late result file's findings.
+//
+// A strict round's held review (OutcomeHeld) that the daemon posted on the
+// operator's key is adopted the same way: the post records its review on
+// the held runs (review_id), and the next round on the head finds it by
+// their marker, with their result's findings.
 
 import (
 	"context"
@@ -44,8 +49,11 @@ type unverifiedRuns struct {
 	since   time.Time // the earliest prompt among them, less clockSkew
 	result  judgeResult
 	// late: every run is of a round that ended without the judge's result
-	// (agents.JudgeNoResult), none failed verification.
+	// (agents.JudgeNoResult), or of a held review the operator posted
+	// (heldPosted); none failed verification.
 	late bool
+	// held: a run is of a held review the operator posted (heldPosted).
+	held bool
 }
 
 // findUnverified looks through the PR's judge runs (any declared judge's,
@@ -77,13 +85,14 @@ func (rd *round) findUnverified(ctx context.Context) *unverifiedRuns {
 			break
 		}
 		unverified, gaveUp := strings.HasPrefix(store.Deref(r.Error), errUnverified.Error()), strings.HasPrefix(store.Deref(r.Error), agents.JudgeNoResult)
-		if r.State != store.RunFailed || r.TargetSHA != rd.in.TargetSHA || r.Identity != rd.r.Identity.Name() || !unverified && !gaveUp {
+		failed := r.State == store.RunFailed && (unverified || gaveUp)
+		if r.TargetSHA != rd.in.TargetSHA || r.Identity != rd.r.Identity.Name() || !failed && !heldPosted(r) {
 			continue
 		}
 		if gaveUp && last == nil {
 			last = &r
 		}
-		u.late = u.late && gaveUp
+		u.late, u.held = u.late && !unverified, u.held || heldPosted(r)
 		u.runs = append(u.runs, r.ID)
 		rounds[r.Round] = true
 		if u.result.Status == "" && r.ResultJSON != nil {
@@ -118,6 +127,13 @@ func (rd *round) findUnverified(ctx context.Context) *unverifiedRuns {
 		u.result = rd.lateResult(*last, append(slices.Clone(u.runs), u.markers...))
 	}
 	return u
+}
+
+// heldPosted reports whether r is a judge run of a held review
+// (OutcomeHeld) that the daemon posted on the operator's key: the post
+// recorded its review_id on it.
+func heldPosted(r store.Run) bool {
+	return r.State == store.RunVerified && store.Deref(r.Outcome) == OutcomeHeld && r.ReviewID != nil
 }
 
 // LateReview is the review the judge's result file at path says the judge
@@ -218,7 +234,7 @@ func (rd *round) adoptUnverified(ctx context.Context) func() (RoundResult, error
 	for _, id := range u.runs {
 		var err error
 		if outcome == OutcomePosted {
-			err = rd.r.Store.TransitionRun(wctx, id, []string{store.RunFailed}, store.RunVerified, func(up *store.RunUpdate) {
+			err = rd.r.Store.TransitionRun(wctx, id, []string{store.RunFailed, store.RunVerified}, store.RunVerified, func(up *store.RunUpdate) {
 				up.Set("outcome", OutcomePosted)
 				up.Set("error", nil)
 				up.Set("verified_at", now)
@@ -240,7 +256,10 @@ func (rd *round) adoptUnverified(ctx context.Context) func() (RoundResult, error
 		}
 	}
 	which := "which GitHub could not verify then"
-	if u.late {
+	switch {
+	case u.held:
+		which = "which magnum posted from its hold on your key"
+	case u.late:
 		which = "which the judge posted after its round ended without its result"
 	}
 	rd.event(ctx, "info", "round.adopted", fmt.Sprintf("review %d of judge run %s (round %d), %s, is on %s: "+

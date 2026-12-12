@@ -51,8 +51,12 @@ type judgeResult struct {
 	// stop.
 	StopsOpen      []string
 	StopsOpenGiven bool
-	Raw            string // the JSON as written
-	Source         string // file | pane
+	// Scope is a strict round's scope verdict (scope: ScopeGo, ScopeSplit,
+	// ScopeRedo or ScopeDecision, lower case); "" for none or another
+	// value, which counts as ScopeGo.
+	Scope  string
+	Raw    string // the JSON as written
+	Source string // file | pane
 }
 
 // findingRecord is one entry of the result's provenance list.
@@ -280,6 +284,7 @@ const (
 	statusPosted        = "posted"
 	statusReplied       = "replied" // a reply round answered in its threads instead of posting a review
 	statusDryRun        = "dry_run"
+	statusHeld          = "held" // a strict round's review post_review --hold kept for the operator
 	statusBlocked       = "blocked"
 	statusIdentityError = "identity_error"
 	statusClosed        = "closed"
@@ -291,7 +296,7 @@ const (
 // judge writes as its turn's last step (all of the above): the result file
 // then ends the judge's wait at once.
 func finalStatus(s string) bool {
-	return slices.Contains([]string{statusPosted, statusReplied, statusDryRun, statusBlocked, statusIdentityError,
+	return slices.Contains([]string{statusPosted, statusReplied, statusDryRun, statusHeld, statusBlocked, statusIdentityError,
 		statusClosed, statusStopped, statusError}, s)
 }
 
@@ -340,9 +345,31 @@ func parseResult(b []byte) (judgeResult, bool) {
 	if f, ok := raw["previous_findings"]; ok {
 		r.PreviousOpen = parsePreviousOpen(f)
 	}
+	if sc := strings.ToLower(strings.TrimSpace(jsonString(raw["scope"]))); slices.Contains(scopes, sc) {
+		r.Scope = sc
+	}
 	r.Status = strings.ToLower(strings.TrimSpace(r.Status))
 	return r, r.Status != ""
 }
+
+// A strict round's scope verdicts (the result's scope, prompts'
+// strict-scope): the review asks for nothing beyond its findings (go), for a
+// split plan (split), for a new start from a precedent (redo), or a product
+// or API decision blocks the PR (decision). Every one but go holds the
+// review for the operator (RoundResult.Held).
+const (
+	ScopeGo       = "go"
+	ScopeSplit    = "split"
+	ScopeRedo     = "redo"
+	ScopeDecision = "decision"
+)
+
+// scopes are the scope verdicts a result may give.
+var scopes = []string{ScopeGo, ScopeSplit, ScopeRedo, ScopeDecision}
+
+// holds reports whether the result's scope holds the review: a scope but
+// go (a missing one is go).
+func (r judgeResult) holds() bool { return r.Scope != "" && r.Scope != ScopeGo }
 
 // parsePreviousOpen reads previous_findings.open as counts by priority,
 // P0..P3 (a missing priority, a negative count or one that is not a number

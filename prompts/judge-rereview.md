@@ -41,6 +41,7 @@ Only the commits since your last review changed ({{.DeltaLines}} {{if eq .DeltaL
 {{- template "no-approval" .}}
 {{- template "strict-scope" .}}
 {{- template "strict-voice" .}}
+{{- template "strict-hold" .}}
 {{- template "review-rules" .}}
 
 <magnum>

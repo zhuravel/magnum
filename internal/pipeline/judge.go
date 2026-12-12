@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -76,6 +77,7 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 
 	jd := rd.judgeData(run, marker)
 	rd.evidenceFile = jd.EvidenceFile
+	rd.post = agents.PostReviewArgs(jd)
 	rd.clearEvidence(ctx, jd.EvidenceFile) // evidence.go
 	rd.recordMissing(ctx, jd.Reports)      // auto-approval and a continue read it (missing_reports.go)
 	rd.mu.Lock()
@@ -316,6 +318,7 @@ func (rd *round) judgeVerdict(ctx context.Context, t turn, resultFile string, ma
 	v := verdict{}
 	if hasRes {
 		v.result = &res
+		rd.warnScope(ctx, res)
 	}
 
 	if !rd.in.DryRun {
@@ -355,6 +358,8 @@ func (rd *round) judgeVerdict(ctx context.Context, t turn, resultFile string, ma
 				return v
 			}
 			v.outcome, v.err = OutcomeNeedsAttention, errors.New("the judge wrote a dry-run result for a live round")
+		case statusHeld:
+			v.outcome, v.err = rd.heldVerdict(res, markers[0])
 		case statusReplied:
 			v.outcome = OutcomeNeedsAttention
 			switch {
@@ -439,6 +444,37 @@ func (rd *round) judgeVerdict(ctx context.Context, t turn, resultFile string, ma
 			err: fmt.Errorf("the judge stopped without a result while %s is logged out (%s: %s)", rd.judge.AgentKind(), rep.Role, rep.Detail)}
 	}
 	return verdict{} // ended quietly: nudge
+}
+
+// warnScope warns once that res, the judge's result in a round that is
+// not strict, gives a scope that would hold the review: the round ignores
+// it, and the review it posted stands.
+func (rd *round) warnScope(ctx context.Context, res judgeResult) {
+	if res.holds() && !rd.strict() {
+		rd.warn(ctx, "the judge's result gives the scope %s in a round that is not strict: ignored", res.Scope)
+	}
+}
+
+// heldVerdict is the outcome of the judge's held result res, whose review
+// carries the marker: held when the round is a strict one that posts (no
+// dry run), res's scope holds the review and post_review kept a held review
+// of the run beside the review file (postreview.HeldFor); needs attention
+// otherwise, with why, since the judge holds a review only on a strict
+// round's scope verdict and its review is neither posted nor held then.
+func (rd *round) heldVerdict(res judgeResult, marker string) (string, error) {
+	switch {
+	case rd.in.DryRun:
+		return OutcomeNeedsAttention, errors.New("the judge held its review in a dry run")
+	case rd.in.PostMerge:
+		return OutcomeNeedsAttention, errors.New("the judge held its review of a merged PR: only an open PR's review waits for you")
+	case !rd.strict():
+		return OutcomeNeedsAttention, errors.New("the judge held its review in a round that is not strict: only a strict round's review waits for you")
+	case !res.holds():
+		return OutcomeNeedsAttention, fmt.Errorf("the judge held its review with the scope %q: only split, redo or decision holds one", cmp.Or(res.Scope, ScopeGo))
+	case !postreview.HeldFor(filepath.Dir(agents.PostReviewFileOf(rd.post)), marker):
+		return OutcomeNeedsAttention, errors.New("the judge reported a held review, but post_review kept none for its run")
+	}
+	return OutcomeHeld, nil
 }
 
 // stoppedAt is when the judge's turn t stopped, the time its pause was
@@ -776,6 +812,9 @@ func (rd *round) finalizeJudge(ctx context.Context, runIDs []string, v verdict) 
 	}
 	rd.res.Pause = v.pause
 	rd.res.Refusal = v.refusal
+	if v.outcome == OutcomeHeld {
+		rd.res.Held = &HeldReview{Scope: v.result.Scope, RunID: rd.res.JudgeRunID, Judge: rd.judge.Name, ReviewFile: agents.PostReviewFileOf(rd.post), Post: rd.post}
+	}
 	res := rd.res
 	rd.mu.Unlock()
 	if v.refusal != nil {
@@ -787,7 +826,7 @@ func (rd *round) finalizeJudge(ctx context.Context, runIDs []string, v verdict) 
 		errMsg = v.err.Error()
 	}
 	for _, id := range runIDs {
-		if v.outcome == OutcomePosted || v.outcome == OutcomeDryRun || v.outcome == OutcomeReplied {
+		if v.outcome == OutcomePosted || v.outcome == OutcomeDryRun || v.outcome == OutcomeReplied || v.outcome == OutcomeHeld {
 			rd.finishRun(ctx, id, store.RunVerified, v.outcome, "", func(u *store.RunUpdate) {
 				if v.review != nil {
 					u.Set("review_id", v.review.id)
@@ -814,7 +853,7 @@ func (rd *round) finalizeJudge(ctx context.Context, runIDs []string, v verdict) 
 		})
 	}
 	level := "info"
-	if v.outcome != OutcomePosted && v.outcome != OutcomeDryRun && v.outcome != OutcomeReplied {
+	if v.outcome != OutcomePosted && v.outcome != OutcomeDryRun && v.outcome != OutcomeReplied && v.outcome != OutcomeHeld {
 		level = "warn"
 	}
 	rd.event(ctx, level, "round.verify", fmt.Sprintf("judge verdict: %s", v.outcome), map[string]any{

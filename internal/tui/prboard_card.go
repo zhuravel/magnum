@@ -40,6 +40,7 @@ func boardActHints(judge string) []hint {
 		{"i", "review with /simplify (asks y/N)"}, {"f / F", "fix as the fixer / fix off or on (asks y/N)"},
 		{"d / P", "fix loop's calls done / merge base (asks y/N)"},
 		{heldMergeKey, "a held merge's diff in the pager; P pushes it"},
+		{"T / P", "edit held review with judge / post (asks y/N)"},
 		{"c / E", "fix CI / deploy to staging (choose, y/N)"},
 		{"o", "open the " + judgeName(judge) + " pane"},
 		{"b / t", "open the PR / its issue in the browser"}, {"w", "open the PR's whiteboard (asks y/N)"},

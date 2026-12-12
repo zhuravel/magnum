@@ -90,7 +90,9 @@ type prsJSONRow struct {
 	FixUnread        string            `json:"fix_unread,omitempty"`   // why its fix loop cannot be read (the factory's registry of a PR it fixes); the fields above then say nothing of it
 	HeldMerge        string            `json:"held_merge,omitempty"`   // held-merge.diff of the merge of the parent held for your y (magnum's, or the factory's for a PR it fixes)
 	Note             string            `json:"note"`
-	ProjectNote      string            `json:"project_note"` // the agents ran without the PR's own agent config changes or, for a record of residue, the checkout's files the PR's commits do not change (agents.ProjectSentences)
+	HeldReview       string            `json:"held_review,omitempty"`      // the scope (split, redo, decision) of the strict review magnum holds for your key (P posts it, T edits it)
+	HeldReviewHead   string            `json:"held_review_head,omitempty"` // the head that held review is of, which P's post is bound to
+	ProjectNote      string            `json:"project_note"`               // the agents ran without the PR's own agent config changes or, for a record of residue, the checkout's files the PR's commits do not change (agents.ProjectSentences)
 	RequestedToMe    *prsJSONRequest   `json:"requested_to_me"`
 	LastRequest      *prsJSONRequest   `json:"last_request"`
 	Requests         []prsJSONRequest  `json:"requests"`
@@ -461,7 +463,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		OpenRestores: r.OpenRestores, OpenHoldSeconds: wholeSeconds(r.OpenHold), ReleaseAfter: r.ReleaseAfter, DeltaCheck: r.DeltaCheck, Note: r.Note, ProjectNote: r.ProjectNote,
 		SnoozedUntil: r.SnoozedUntil, SnoozedAt: r.SnoozedAt, SnoozedBy: r.SnoozedBy,
 		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, FixHeld: r.FixHeld, Fixer: r.Fixer,
-		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge, KeptAttention: r.KeptAttention,
+		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge, HeldReview: r.HeldReview, HeldReviewHead: r.HeldReviewHead, KeptAttention: r.KeptAttention,
 		Whiteboard:    mapPtr(r.Whiteboard, func(w tui.PRWhiteboard) prsJSONWhiteboard { return prsJSONWhiteboard{Session: w.Session, Head: w.Head} }),
 		RequestedToMe: mapPtr(r.RequestedToMe, prsJSONRequestOf), LastRequest: mapPtr(r.LastRequest, prsJSONRequestOf),
 		Requests: mapList(r.Requests, prsJSONRequestOf), ClosedAt: r.ClosedAt, Recent: r.Recent, MergedUnreviewed: r.MergedUnreviewed, FlagDismissed: r.FlagDismissed,

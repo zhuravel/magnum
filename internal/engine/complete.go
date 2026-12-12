@@ -455,7 +455,7 @@ func (e *Engine) settleCompletion(ctx context.Context, job *roundJob, in pipelin
 	subject := prSubject(job.repo, job.pr.Number)
 	data := map[string]any{"round": in.Complete.Round, "head": in.TargetSHA, "attempt": len(rec.Rounds), "outcome": outcome}
 	switch outcome {
-	case pipeline.OutcomePosted, pipeline.OutcomeReplied, pipeline.OutcomeDryRun,
+	case pipeline.OutcomePosted, pipeline.OutcomeReplied, pipeline.OutcomeDryRun, pipeline.OutcomeHeld,
 		pipeline.OutcomeUsageLimit, pipeline.OutcomeLoginRequired, pipeline.OutcomeOverloaded:
 	case pipeline.OutcomeUnheard:
 		if rec.Head == in.TargetSHA && len(rec.Roles) > 0 {

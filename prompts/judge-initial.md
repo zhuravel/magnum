@@ -13,6 +13,7 @@ Post-merge review: GitHub merged the PR before magnum reviewed `{{.HeadSHA}}`. E
 {{- template "no-approval" .}}
 {{- template "strict-scope" .}}
 {{- template "strict-voice" .}}
+{{- template "strict-hold" .}}
 {{- template "review-rules" .}}
 
 <magnum>

@@ -104,6 +104,20 @@ func TestExplainsAShellHoldInItsPlainWords(t *testing.T) {
 	}
 }
 
+// A held review's attention says the hold's own sentence as its summary,
+// at the review stage, and the board's keys as its next step: T edits it
+// with the judge, P posts it.
+func TestExplainsAHeldReviewInTheHoldsWords(t *testing.T) {
+	msg := "review held: split: the strict review at abcdef1 asks the author for a split plan; nothing is posted until you press P on the board"
+	r := Explain(KindReviewHeld, msg+"\nmore", "talkable#7")
+	if r.Summary != msg || r.Cause != msg || r.Stage != StageReview {
+		t.Errorf("summary %q, cause %q, stage %q, want the hold's first line at the review stage", r.Summary, r.Cause, r.Stage)
+	}
+	if !strings.Contains(r.Fix, "T on magnum's board edits it with the judge") || !strings.Contains(r.Fix, "P posts it") {
+		t.Errorf("fix = %q", r.Fix)
+	}
+}
+
 // Terminal escapes in an error (colors, a window-title OSC) never reach a
 // screen through the explanation.
 func TestExplainDropsTerminalEscapes(t *testing.T) {
@@ -402,11 +416,12 @@ func TestExplainsALaunchThatMacOSHeldOnAVolume(t *testing.T) {
 // A park whose cause is on magnum's side (a setup or round that failed, the
 // agent API overloaded, the judge blocked or stopped without a review,
 // magnum's own identity) is told apart from one that asks the PR's author
-// (the fix job's), by the kind alone: the status comment says the first is
-// magnum's fault, never the second.
-func TestOnlyTheFixJobsParkIsNotOnMagnumsSide(t *testing.T) {
+// (the fix job's), and from a held review that waits for the operator, by
+// the kind alone: the status comment says the first is magnum's fault,
+// never the others.
+func TestOnlyTheFixJobsAndAHeldReviewsParksAreNotOnMagnumsSide(t *testing.T) {
 	for _, k := range Kinds() {
-		if got, want := OnMagnumsSide(k), k != KindFix; got != want {
+		if got, want := OnMagnumsSide(k), k != KindFix && k != KindReviewHeld; got != want {
 			t.Errorf("OnMagnumsSide(%q) = %v, want %v", k, got, want)
 		}
 	}

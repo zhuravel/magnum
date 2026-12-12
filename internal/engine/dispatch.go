@@ -724,6 +724,7 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 	}
 	launched = true
 	e.claimProbes(ctx, toRun, pr, fmt.Sprintf("%s#%d", repo.Name, pr.Number)) // kind_hold.go: a held kind's span is over
+	e.dropScopeHoldForRound(ctx, repo, pr)                                    // held_review.go: a newer round reviews again
 	e.launch(ctx, rctx, job)
 	return true, codex, gate{}
 }

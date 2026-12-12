@@ -254,6 +254,20 @@ type skillEditData struct {
 	Cap                                                  int
 }
 
+// heldEditData has the shape of the engine's held review edit data
+// (internal/engine heldEditData); the engine checks the shipped prompt
+// against the real type (CheckPrompts).
+type heldEditData struct {
+	Ref, Scope, ReviewFile, CheckCommand string
+}
+
+func heldEditFixture() heldEditData {
+	review := "/state/reviews/talkable/talkable/11920/d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3/review.json"
+	return heldEditData{Ref: "talkable/talkable#11920", Scope: "split", ReviewFile: review,
+		CheckCommand: "/usr/local/bin/magnum post-review --repo talkable/talkable --pr 11920 --head d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3 " +
+			"--run-id 20261212t100000-abcd --login talkable[bot] --review " + review + " --hold"}
+}
+
 // stagingResolveFixture has the shape of the engine's staging resolver
 // data (internal/engine resolveData); the engine checks the shipped prompt
 // against the real type (CheckPrompts).
@@ -870,6 +884,7 @@ func TestRenderGolden(t *testing.T) {
 		{"retro_threads", "retro.md", retroThreads},
 		{"retro_factory", "retro.md", retroFactory},
 		{"skill_edit", "skill-edit.md", skillEditFixture()},
+		{"held_edit", "held-edit.md", heldEditFixture()},
 		{"staging_resolve", "staging-resolve.md", stagingResolveFixture(1, "")},
 		{"staging_resolve_load", "staging-resolve.md", stagingResolveLoadFixture()},
 		{"staging_resolve_load_reset", "staging-resolve.md", stagingResolveResetFixture()},
@@ -988,7 +1003,7 @@ func checkGolden(t *testing.T, golden, got string) {
 }
 
 func TestEveryDefaultPromptHasAGolden(t *testing.T) {
-	want := []string{"claude-rereview.md", "claude-restart.md", "claude-review-local.md", "claude-review.md", "claude-simplify.md", "codex-review.sh", "fix.md", "judge-continue.md",
+	want := []string{"claude-rereview.md", "claude-restart.md", "claude-review-local.md", "claude-review.md", "claude-simplify.md", "codex-review.sh", "fix.md", "held-edit.md", "judge-continue.md",
 		"judge-initial.md", "judge-nudge.md", "judge-own-pass.md", "judge-recovery.md", "judge-rereview.md", "model-fallback.md", "notes-critic.md", "notes-curate.md", "retro.md",
 		"skill-edit.md", "staging-resolve.md", "triage.md", "whiteboard.md"}
 	// The factory's prompts (factory-*.md) render with the factory's own data

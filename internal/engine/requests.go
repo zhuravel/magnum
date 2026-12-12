@@ -34,6 +34,11 @@ const (
 	// ReqOpen restores a parked PR for a human (magnum open): see
 	// OpenPayload.
 	ReqOpen = "open"
+	// ReqPostHeld and ReqTalkHeld are the board's P and T on a PR with a
+	// held review (held_review.go): post it (PostHeldPayload), or have its
+	// judge edit it with you (TalkHeldPayload).
+	ReqPostHeld = "post_held"
+	ReqTalkHeld = "talk_held"
 	// ReqProvision, ReqRepair and ReqAdopt are `magnum slots provision |
 	// repair | adopt` handed to the running daemon (heavy worker).
 	ReqProvision = "provision"
@@ -339,6 +344,14 @@ func (e *Engine) handleRequest(ctx context.Context, req store.Request) {
 	case ReqOpen:
 		if p, ok := payload[OpenPayload](e, ctx, req); ok {
 			e.requestOpen(ctx, req.ID, p)
+		}
+	case ReqPostHeld: // held_review.go: off the tick
+		if p, ok := payload[PostHeldPayload](e, ctx, req); ok {
+			e.requestPostHeld(ctx, req.ID, p)
+		}
+	case ReqTalkHeld:
+		if p, ok := payload[TalkHeldPayload](e, ctx, req); ok {
+			e.requestTalkHeld(ctx, req.ID, p)
 		}
 	case ReqProvision:
 		p, ok := payload[ProvisionPayload](e, ctx, req)

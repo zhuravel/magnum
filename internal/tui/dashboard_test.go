@@ -152,6 +152,12 @@ func (f *fakeActions) FixDone(_ context.Context, ref, seen string) (ActionResult
 	f.mu.Unlock()
 	return f.record("fix --done " + ref)
 }
+func (f *fakeActions) PostHeld(_ context.Context, ref, head string) (ActionResult, error) {
+	return f.record("post held review " + ref + " at " + head)
+}
+func (f *fakeActions) TalkHeld(_ context.Context, ref string) (ActionResult, error) {
+	return f.record("edit held review " + ref)
+}
 func (f *fakeActions) OpenWhiteboard(_ context.Context, ref string) (ActionResult, error) {
 	return f.record("whiteboard --open " + ref)
 }

@@ -267,6 +267,13 @@ type DashboardActions interface {
 	// deploy so bound, once the screen's y/N said yes (E).
 	StagingPlan(ctx context.Context, ref string, envs []string) (ActionResult, error)
 	StagingDeploy(ctx context.Context, ref string, asked StagingAsked) (ActionResult, error)
+	// PostHeld posts the strict review magnum holds for you on the PR, bound
+	// to head, the head P's question named: the daemon refuses it when the
+	// head moved since (and drops the hold). TalkHeld has the review's judge
+	// edit it with you: the daemon resumes the judge when it was parked and
+	// prompts it; the board's T, which asked first, then opens its pane.
+	PostHeld(ctx context.Context, ref, head string) (ActionResult, error)
+	TalkHeld(ctx context.Context, ref string) (ActionResult, error)
 	// FixDone says that the operator did what a fix loop left them: the PR
 	// goes back from needs attention to reviewed with no review (magnum fix
 	// --done); the board's d, which asked first. seen is the digest of the

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -19,7 +20,7 @@ import (
 )
 
 const postReviewUsage = "post-review --repo OWNER/NAME --pr N --head SHA --run-id ID --login LOGIN [--former-login LOGIN]... " +
-	"[--gh-config-dir DIR] [--dry-run] [--local-base SHA] [--no-findings-event APPROVE|COMMENT] (--review FILE | --replies FILE)"
+	"[--gh-config-dir DIR] [--dry-run | --hold] [--local-base SHA] [--no-findings-event APPROVE|COMMENT] (--review FILE | --replies FILE)"
 
 // postReviewRunner runs gh and git for post-review; tests replace it.
 var postReviewRunner = func() execx.Runner { return &execx.Real{} }
@@ -28,7 +29,7 @@ type postReviewOpts struct {
 	repo, head, runID, login, ghDir, localBase, review, replies, noFindings string
 	number                                                                  int
 	former                                                                  []string
-	dryRun                                                                  bool
+	dryRun, hold                                                            bool
 }
 
 func newPostReviewCmd(c *Context) *cobra.Command {
@@ -44,7 +45,11 @@ func newPostReviewCmd(c *Context) *cobra.Command {
 			"kept); looks for a review by --login (or a --former-login) that already carries the marker and then posts nothing; "+
 			"else posts the review once on --head (JSON on gh's stdin), retrying a refused self-verdict as COMMENT, and reads it "+
 			"back. --dry-run posts nothing and prints the planned review; --local-base (a blind replay, with --dry-run) checks the "+
-			"lines against git diff <SHA> <head> and reads nothing from GitHub. --gh-config-dir is the identity's gh config "+
+			"lines against git diff <SHA> <head> and reads nothing from GitHub. --hold (a strict round whose review asks for a split, "+
+			"a new start or a product decision) checks the review as a post does, then keeps the planned review for the operator in "+
+			postreview.HeldReviewFile+" beside the --review file and posts nothing (status held, the file's path in held_review); "+
+			"the daemon posts it on the operator's key with this line without --hold, and the same line run from a review agent's "+
+			"pane refuses to post a review held for its run. --gh-config-dir is the identity's gh config "+
 			"(empty: your own gh login). --no-findings-event is the round's no_findings_event: with COMMENT the round cannot "+
 			"approve, so a review whose event is APPROVE is refused (exit 2) and REQUEST_CHANGES and COMMENT go out as usual; "+
 			"without it any event goes.\n\n"+
@@ -64,12 +69,12 @@ func newPostReviewCmd(c *Context) *cobra.Command {
 			"holds a reply carrying this run's marker gets nothing more, so after an error run it again unchanged and only the "+
 			"replies still missing go out. --dry-run posts nothing and prints the plan; --local-base is for a review's dry run "+
 			"only and refused with --replies.\n\n"+
-			"It prints one JSON object on stdout (status: posted, already_posted, replied, dry_run, invalid, invalid_anchors, "+
+			"It prints one JSON object on stdout (status: posted, already_posted, replied, dry_run, held, invalid, invalid_anchors, "+
 			"rejected, error or readback_mismatch, and its details; replies lists each reply posted, already posted or planned, "+
 			"skipped lists each reply not posted because someone else started its thread, with the reason) "+
-			"and one line on stderr. Exit 0: posted, already posted, replied (even with every reply skipped) or a dry run; 2: fix the review or replies file "+
+			"and one line on stderr. Exit 0: posted, already posted, replied (even with every reply skipped), a dry run or a hold; 2: fix the review or replies file "+
 			"(the comments off the diff list the file's valid line ranges) and run it again; 1: anything else. It reads no "+
-			"config and no registry, never talks to the daemon and writes no file.",
+			"config and no registry, never talks to the daemon and writes no file but a hold's.",
 		func(pos []string) int { return runPostReview(c, o, pos) })
 	// The command needs no magnum layout: it runs wherever the judge's pane is.
 	cmd.PersistentPreRunE = func(*cobra.Command, []string) error { return nil }
@@ -86,6 +91,7 @@ func newPostReviewCmd(c *Context) *cobra.Command {
 	fs.StringArrayVar(&o.former, "former-login", nil, "a login this PR's reviews were posted as before (repeatable)")
 	fs.StringVar(&o.ghDir, "gh-config-dir", "", "the identity's gh config directory (gh_config_dir; empty: your gh login)")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "check everything, post nothing, print the planned review")
+	fs.BoolVar(&o.hold, "hold", false, "check everything, post nothing, keep the planned review for the operator ("+postreview.HeldReviewFile+")")
 	fs.StringVar(&o.localBase, "local-base", "", "with --dry-run: check the lines against git diff <SHA> <head>; read nothing from GitHub")
 	fs.StringVar(&o.noFindings, "no-findings-event", "", "the round's no_findings_event (APPROVE or COMMENT): COMMENT refuses a review whose event is APPROVE")
 	fs.StringVar(&o.review, "review", "", "the review file the judge wrote (JSON)")
@@ -110,15 +116,20 @@ func runPostReview(c *Context, o postReviewOpts, pos []string) int {
 		return fail("give exactly one of --review (the review file) and --replies (the replies file)")
 	case o.replies != "" && o.localBase != "":
 		return fail("--local-base is for a review's dry run (--review) only")
+	case o.replies != "" && o.hold:
+		return fail("--hold is for a review (--review) only")
 	}
 	owner, name, ok := strings.Cut(o.repo, "/")
 	if !ok {
 		return fail("--repo %q is not owner/name", o.repo)
 	}
 	opts := postreview.Options{Owner: owner, Repo: name, Number: o.number, HeadSHA: o.head, RunID: o.runID,
-		Login: o.login, FormerLogins: o.former, DryRun: o.dryRun, LocalBase: o.localBase, NoFindingsEvent: o.noFindings}
+		Login: o.login, FormerLogins: o.former, DryRun: o.dryRun, Hold: o.hold, LocalBase: o.localBase, NoFindingsEvent: o.noFindings}
 	if err := opts.Check(); err != nil {
 		return fail("%v", err)
+	}
+	if k := heldInPane(o); k != "" {
+		return fail("this review waits for the operator, who posts it from the board (%s is set: a review agent's pane); post nothing", k)
 	}
 	file, what := o.review, "review"
 	if o.replies != "" {
@@ -143,7 +154,31 @@ func runPostReview(c *Context, o postReviewOpts, pos []string) int {
 	if o.replies != "" {
 		return postReviewPrint(c, postreview.RunReplies(ctx, deps, opts, data))
 	}
-	return postReviewPrint(c, postreview.Run(ctx, deps, opts, data))
+	out := postreview.Run(ctx, deps, opts, data)
+	if out.Status == postreview.StatusHeld {
+		path, err := postreview.WriteHeld(filepath.Dir(o.review), opts, *out.PlannedReview)
+		if err != nil {
+			return fail("keep the held review: %v", err)
+		}
+		out.HeldReview = path
+	}
+	return postReviewPrint(c, out)
+}
+
+// heldInPane is the review agent's pane variable (agentPaneEnv) set where
+// o, a review's post, would post the review a hold kept for its run
+// (postreview.HeldFor): only the daemon posts it, on the operator's key, so
+// the judge's pane cannot; "" when o may run.
+func heldInPane(o postReviewOpts) string {
+	if o.review == "" || o.dryRun || o.hold || !postreview.HeldFor(filepath.Dir(o.review), o.runID) {
+		return ""
+	}
+	for _, k := range agentPaneEnv {
+		if os.Getenv(k) != "" {
+			return k
+		}
+	}
+	return ""
 }
 
 // postReviewPrint prints out as JSON on stdout and its summary on stderr,

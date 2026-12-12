@@ -384,7 +384,7 @@ func TestPRBoardHelpFitsAndScrolls(t *testing.T) {
 	mustContain(t, v, "Move and view", "more")
 	mustNotContain(t, v, "released")
 	seen := v
-	for range 40 {
+	for range 41 {
 		s, _ = send(t, s, keyMsg("j"))
 		seen += viewOf(s)
 	}
@@ -759,7 +759,7 @@ func TestPRBoardNavigationAndScroll(t *testing.T) {
 }
 
 func TestPRBoardHelpOverlay(t *testing.T) {
-	m, _, _ := newBoard(t, 120, 48, PRBoardOptions{}) // tall enough for every key line and the whole legend
+	m, _, _ := newBoard(t, 120, 49, PRBoardOptions{}) // tall enough for every key line and the whole legend
 	m, _ = send(t, m, keyMsg("?"))
 	v := viewOf(m)
 	mustContain(t, v, "Move and view", "Act on the PR", "Legend", "fresh review in new agent sessions (asks y/N)",

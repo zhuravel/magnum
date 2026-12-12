@@ -66,7 +66,15 @@ Before you read the code for defects, answer these. Each answer that shows a pro
 - Every line: each new file, method, setting, column, index, header and helper needs a caller in this PR and a requirement it serves; one without either is a finding. Compare each migration column's type, size, collation and index with the values it holds and with the repository's precedent.
 Conventions: a rule that the base's instruction files, ADRs, wiki or three or more siblings state is a finding when new code breaks it, never `style_only`. `git grep` the ADR and wiki folders on the base for each library, table and controller the PR touches, not only the pages `docs` lists. Compare each new public endpoint with its siblings: body nesting, unknown keys refused, strict booleans, one verb per action, one answer for an unknown id.
 Ownership: a PR that exposes old behaviour to a new caller (a public API, another role, every site) owns its consequences, never `pre_existing`. A safety fix that the description defers to a follow-up, while the change ships without it, is this PR's finding at its priority.
+Scope: then choose the review's scope. `split`: it asks for a split plan. `redo`: it asks for a new start from a precedent. `decision`: a product or public API decision without the product owner's yes blocks the PR. `go`: none of these; defects alone are `go`.
 Write each of these points as a statement with the action you request, never as an open question: the reply contract cannot classify an answer to a question.
+{{- end}}
+{{- end}}
+
+{{define "strict-hold"}}
+{{- if and .Strict (not .PostMerge) (not .DryRun)}}
+
+Strict review, the scope verdict: write `scope` in your result file, one of `go`, `split`, `redo` and `decision`, as the scope part above says. When you post a review whose scope is not `go`, add `--hold` to the `post_review` line. It checks the review as a post does, keeps it for the operator, posts nothing, and prints `held` with the kept file's path. Then write the status `held` in your result file, with the findings as for a posted review. Never add `--hold` for the scope `go`, and never mention the hold in the review.
 {{- end}}
 {{- end}}
 

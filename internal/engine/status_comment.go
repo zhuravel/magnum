@@ -1102,6 +1102,14 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 		v.kind, v.held = statusAnother, held
 	}
 	switch {
+	case pr.State == store.PRNeedsAttention && e.scopeHeld(ctx, pr):
+		// A held review (held_review.go) is the round's own, which the
+		// operator posts: the comment shows it under way, never the hold.
+		v.stage = statusInProgress
+		if pr.LastRoundStartedAt != nil {
+			v.since = *pr.LastRoundStartedAt
+		}
+		return v, true
 	case pr.State == store.PRNeedsAttention:
 		v.stage = statusNotReviewing
 		if !pr.Muted && e.parkedOnOurSide(ctx, pr) {
@@ -1220,6 +1228,13 @@ func (e *Engine) parkedOnOurSide(ctx context.Context, pr store.PR) bool {
 		kind = attention.Explain("", deref(pr.LastError), "").Kind
 	}
 	return attention.OnMagnumsSide(kind)
+}
+
+// scopeHeld reports whether pr waits in needs_attention on a held review
+// (attention.KindReviewHeld): the operator's P posts it.
+func (e *Engine) scopeHeld(ctx context.Context, pr store.PR) bool {
+	kind, _ := e.getKV(ctx, KVPRAttention(pr.ID))
+	return kind == attention.KindReviewHeld
 }
 
 // requestDeclined reports whether the review request onRequest declined at

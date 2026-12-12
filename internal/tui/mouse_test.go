@@ -366,11 +366,12 @@ func TestBoardRightClickMenu(t *testing.T) {
 		"star":               true,
 		"merge parent":       true,
 		"deploy to staging":  false, // nor staging envs
+		"edit held review":   false, // nor a held review
 	}
 	if got := menuState(m.menuItems()); !maps.Equal(got, want) {
 		t.Errorf("menu of #11920:\n got %v\nwant %v", got, want)
 	}
-	if len(m.menuItems()) != 27 {
+	if len(m.menuItems()) != 28 {
 		t.Errorf("%d items", len(m.menuItems()))
 	}
 

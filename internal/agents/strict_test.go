@@ -11,6 +11,7 @@ const (
 	strictScope = "Strict review, the scope:"
 	strictVoice = "Strict review, the body and the voice:"
 	strictRole  = "Report these as findings too, never as style-only"
+	strictHold  = "Strict review, the scope verdict:"
 )
 
 // strictJudge is d for a PR whose author gets the strict review (the
@@ -32,7 +33,9 @@ func strictReviewer(d RoleData) RoleData {
 // prompts, the body and voice in the initial, rereview, recovery and continue
 // prompts, and the claude reviewer's paragraph in its initial, rereview and
 // restart prompts; every other prompt, and every prompt of a PR without it,
-// carries none of them (the goldens pin the bytes: judge_*_strict,
+// carries none of them; the scope verdict and its hold flag (strict-hold)
+// go in the prompts that post alone, the initial, rereview and recovery
+// prompts, and never in a dry run (the goldens pin the bytes: judge_*_strict,
 // claude_initial_strict, and every other golden unchanged). The texts name
 // neither the config key nor a tier, so nothing a reviewer might quote names
 // how the review was chosen.
@@ -45,15 +48,20 @@ func TestTheStrictReviewRendersOnlyForAStrictAuthor(t *testing.T) {
 		d.Mode, d.RestartedFrom = ModeRestart, "f1cc4f9e0d1c2b3a4f5e6d7c8b9a0f1e2d3c4b5a"
 		return d
 	}
-	all := []string{strictScope, strictVoice, strictRole}
+	dryRun := func(d JudgeData) JudgeData {
+		d.DryRun = true
+		return d
+	}
+	all := []string{strictScope, strictVoice, strictRole, strictHold}
 	for _, tc := range []struct {
 		name         string
 		strict, none any
 		want         []string
 	}{
-		{"judge-initial.md", strictJudge(judgeFixture()), judgeFixture(), []string{strictScope, strictVoice}},
-		{"judge-rereview.md", strictJudge(judgeFixture()), judgeFixture(), []string{strictScope, strictVoice}},
-		{"judge-recovery.md", strictJudge(judgeFixture()), judgeFixture(), []string{strictScope, strictVoice}},
+		{"judge-initial.md", strictJudge(judgeFixture()), judgeFixture(), []string{strictScope, strictVoice, strictHold}},
+		{"judge-rereview.md", strictJudge(judgeFixture()), judgeFixture(), []string{strictScope, strictVoice, strictHold}},
+		{"judge-recovery.md", strictJudge(judgeFixture()), judgeFixture(), []string{strictScope, strictVoice, strictHold}},
+		{"judge-initial.md", strictJudge(dryRun(judgeFixture())), dryRun(judgeFixture()), []string{strictScope, strictVoice}},
 		{"judge-own-pass.md", strictJudge(ownPass(judgeFixture())), ownPass(judgeFixture()), []string{strictScope}},
 		{"judge-continue.md", strictJudge(judgeFixture()), judgeFixture(), []string{strictVoice}},
 		{"judge-nudge.md", strictJudge(judgeFixture()), judgeFixture(), nil},

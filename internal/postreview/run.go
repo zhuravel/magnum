@@ -73,6 +73,10 @@ type Options struct {
 	// review of theirs carrying the marker counts as posted too.
 	FormerLogins []string
 	DryRun       bool // check everything, post nothing
+	// Hold (a strict round whose scope is not go): check everything as a
+	// post does, then plan the review and post nothing (StatusHeld); the
+	// command keeps the plan for the operator (WriteHeld).
+	Hold bool
 	// LocalBase (a blind replay, with DryRun): check the anchors against
 	// `git diff LocalBase HeadSHA` in the checkout and read nothing from
 	// GitHub, whose pull request may have moved on since HeadSHA.
@@ -108,6 +112,8 @@ func (o Options) Check() error {
 		return fmt.Errorf("the local base %q is not a full commit id", o.LocalBase)
 	case o.LocalBase != "" && !o.DryRun:
 		return errors.New("a local base is for a dry run only")
+	case o.Hold && o.DryRun:
+		return errors.New("a hold is no dry run: give one of them")
 	case o.NoFindingsEvent != "" && o.NoFindingsEvent != EventApprove && o.NoFindingsEvent != EventComment:
 		return fmt.Errorf("the no-findings event %q is not APPROVE or COMMENT", o.NoFindingsEvent)
 	}
@@ -142,8 +148,11 @@ type Outcome struct {
 	Comments        *int   `json:"comments,omitempty"` // inline comments read back (dry run: planned)
 	// Mismatches say how the review read back differs (readback_mismatch).
 	Mismatches []string `json:"mismatches,omitempty"`
-	// PlannedReview is the request a dry run would have sent.
+	// PlannedReview is the request a dry run would have sent, or a hold
+	// keeps.
 	PlannedReview *github.ReviewRequest `json:"planned_review,omitempty"`
+	// HeldReview is the file a hold kept the planned review in (WriteHeld).
+	HeldReview string `json:"held_review,omitempty"`
 	// Replies are the replies RunReplies posted (so far, after a failure),
 	// found already posted, or planned in a dry run, in the file's order.
 	Replies []PostedReply `json:"replies,omitempty"`
@@ -152,11 +161,11 @@ type Outcome struct {
 	Skipped []SkippedReply `json:"skipped,omitempty"`
 }
 
-// ExitCode is 0 for posted, already posted, replied and a dry run, 2 when
-// the judge must fix its file, 1 otherwise.
+// ExitCode is 0 for posted, already posted, replied, a dry run and a hold,
+// 2 when the judge must fix its file, 1 otherwise.
 func (o Outcome) ExitCode() int {
 	switch o.Status {
-	case StatusPosted, StatusAlreadyPosted, StatusReplied, StatusDryRun:
+	case StatusPosted, StatusAlreadyPosted, StatusReplied, StatusDryRun, StatusHeld:
 		return 0
 	case StatusInvalid, StatusInvalidAnchors:
 		return 2
@@ -185,6 +194,12 @@ func (o Outcome) Summary() string {
 		return fmt.Sprintf("review %d already carries this run's marker; nothing posted: %s", o.ReviewID, o.ReviewURL)
 	case StatusDryRun:
 		return fmt.Sprintf("dry run: nothing posted; the planned %s review has %s", o.Event, comments)
+	case StatusHeld:
+		s := fmt.Sprintf("held: nothing posted; the planned %s review has %s and waits for the operator", o.Event, comments)
+		if o.HeldReview != "" {
+			s += ": " + o.HeldReview
+		}
+		return s
 	case StatusInvalid:
 		return fmt.Sprintf("the file has %s; nothing posted", textx.Count(len(o.Problems), "problem", "problems"))
 	case StatusInvalidAnchors:
@@ -250,9 +265,12 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 			return r.readBack(ctx, found.DatabaseID, found.URL, nil, false)
 		}
 	}
-	if r.o.DryRun {
-		n := len(req.Comments)
-		return Outcome{Status: StatusDryRun, Event: req.Event, CommitID: req.CommitID, Comments: &n, PlannedReview: &req}
+	if r.o.DryRun || r.o.Hold {
+		n, status := len(req.Comments), StatusDryRun
+		if r.o.Hold {
+			status = StatusHeld
+		}
+		return Outcome{Status: status, Event: req.Event, CommitID: req.CommitID, Comments: &n, PlannedReview: &req}
 	}
 	downgraded := false
 	for {

@@ -26,6 +26,29 @@ const PostRepliesFile = "replies.json"
 // replay's diff starts at) in a blind one, so the tool reads nothing from
 // GitHub.
 func PostReviewLine(d JudgeData) string {
+	return shellLine(reviewArgs(d))
+}
+
+// PostReviewArgs is the judge's post_review line as argv, unquoted
+// (PostReviewLine of d completed: its review file beside its result file
+// when d names none), which a held review keeps for the operator's post.
+func PostReviewArgs(d JudgeData) []string {
+	return reviewArgs(d.completed())
+}
+
+// PostReviewFileOf is the review file the post_review argv args names
+// (--review), "" for none.
+func PostReviewFileOf(args []string) string {
+	for i, a := range args {
+		if a == "--review" && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// reviewArgs are PostReviewLine's words.
+func reviewArgs(d JudgeData) []string {
 	args := postArgs(d)
 	if d.NoFindingsEvent != "" {
 		args = append(args, "--no-findings-event", d.NoFindingsEvent)
@@ -33,7 +56,7 @@ func PostReviewLine(d JudgeData) string {
 	if d.DryRun && d.Blind && d.BaseSHA != "" {
 		args = append(args, "--local-base", d.BaseSHA)
 	}
-	return shellLine(append(args, "--review", d.ReviewFile))
+	return append(args, "--review", d.ReviewFile)
 }
 
 // PostRepliesLine is the shell line the judge of a reply round runs to

@@ -48,6 +48,7 @@ var attentionCases = []struct{ kind, word string }{
 	{attention.KindShellHold, "shell"},
 	{attention.KindOverloaded, "overload"},
 	{attention.KindNoReview, "no review"},
+	{attention.KindReviewHeld, "held"},
 	{"", ""},
 	{"bogus", ""},
 }

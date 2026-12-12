@@ -8,7 +8,8 @@
 // ([notes]), skill-edit.md, the self-improving loop's edit of the judge
 // skill and these prompts ([learn] editor_*), staging-resolve.md, the
 // staging resolver's agent, which resolves a staging deploy's merge
-// conflicts in a review slot, and factory-*.md, the prompts
+// conflicts in a review slot, held-edit.md, the edit of a held strict
+// review with its judge (the board's T), and factory-*.md, the prompts
 // of the factory's roles ([[factory.role]]). The same files are also read from disk: a prompt name
 // resolves to <pipeline.prompts_dir>/<name> when that file exists
 // (prompts_dir defaults to this directory), else to the embedded copy of
@@ -38,7 +39,7 @@ const Shared = "judge-shared.md"
 // mode's rules among them). Names leaves it out, Read returns it.
 const FactoryShared = "factory-shared.md"
 
-//go:embed judge-*.md claude-*.md codex-*.sh factory-*.md fix.md whiteboard.md model-fallback.md triage.md retro.md notes-curate.md notes-critic.md skill-edit.md staging-resolve.md
+//go:embed judge-*.md claude-*.md codex-*.sh factory-*.md fix.md whiteboard.md model-fallback.md triage.md retro.md notes-curate.md notes-critic.md skill-edit.md staging-resolve.md held-edit.md
 var embedded embed.FS
 
 // Names lists the embedded default prompts, sorted: every embedded file but

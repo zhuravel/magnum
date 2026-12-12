@@ -372,6 +372,11 @@ type PRBoardRow struct {
 	// it fixes: fixwork.HeldMerge), which e opens in the pager and P's
 	// question pushes; "" for none.
 	HeldMerge string
+	// HeldReview is the scope verdict of the strict review magnum holds
+	// for you on the PR (split, redo or decision: engine.ScopeHold), and
+	// HeldReviewHead the head it reviews, which P's question names and
+	// binds; "" for none. P posts it, T edits it with its judge.
+	HeldReview, HeldReviewHead string
 	// Whiteboard is the PR's whiteboard, the Whiteboard session that holds
 	// it and the head it describes (engine.KVPRWhiteboard, written after a
 	// review or by `magnum whiteboard`); nil when the PR has none. The card
@@ -1103,7 +1108,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	r.CodexFlag, r.CodexFlagSentence, r.MuteReason = cleanText(r.CodexFlag), cleanText(r.CodexFlagSentence), cleanText(r.MuteReason)
 	r.Fixing, r.AttentionSum, r.Fixer = cleanText(r.Fixing), cleanText(r.AttentionSum), cleanText(r.Fixer)
 	r.HeldMerge, r.FixUnread, r.KeptAttention = cleanText(r.HeldMerge), cleanText(r.FixUnread), cleanText(r.KeptAttention)
-	r.FixHeld = cleanText(r.FixHeld)
+	r.FixHeld, r.HeldReview, r.HeldReviewHead = cleanText(r.FixHeld), cleanText(r.HeldReview), cleanText(r.HeldReviewHead)
 	if r.Open != nil {
 		o := *r.Open
 		o.Verdict, o.Why, o.Head = cleanText(o.Verdict), cleanText(o.Why), cleanText(o.Head)

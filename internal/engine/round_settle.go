@@ -271,6 +271,8 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		e.onDryRun(ctx, job, pr, in, res, from)
 	case pipeline.OutcomePosted:
 		e.onPosted(ctx, job, pr, in, res, from)
+	case pipeline.OutcomeHeld:
+		e.onHeld(ctx, job, pr, in, res, from) // held_review.go
 	case pipeline.OutcomeReplied:
 		e.onReplied(ctx, job, pr, in, res, from) // replies.go
 	case pipeline.OutcomeUnheard:

@@ -37,6 +37,7 @@ The head is unchanged (`{{.PreviousHeadShort}}`): re-read the replies and the co
 {{- template "no-approval" .}}
 {{- template "strict-scope" .}}
 {{- template "strict-voice" .}}
+{{- template "strict-hold" .}}
 {{- template "review-rules" .}}
 
 <magnum>

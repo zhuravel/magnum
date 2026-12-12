@@ -51,6 +51,7 @@ const (
 	actMergeParent
 	actStaging
 	actFixCI
+	actHeldEdit
 )
 
 // boardSnooze is how long the board's z snoozes a PR.
@@ -90,6 +91,7 @@ var rowActDefs = [...]rowActDef{
 	actMergeParent:    {"P", "merge parent", "parent", "merge-parent"},
 	actStaging:        {"E", "deploy to staging", "staging", "staging deploy"},
 	actFixCI:          {"c", "fix CI", "fix CI", "fix --ci"},
+	actHeldEdit:       {"T", "edit held review", "edit", "edit held review"},
 }
 
 // The actions each screen offers, in the order its menu (and the card) lists
@@ -97,7 +99,7 @@ var rowActDefs = [...]rowActDef{
 // shows and hides the manual worktrees, as its t switches to the board, and
 // a star orders the board's rows, not the dashboard's queue.
 var (
-	boardActs = []rowAct{actReview, actFresh, actSimplify, actFix, actFixCI, actFixOff, actFixDone, actMergeParent, actStaging, actAbort, actIgnore,
+	boardActs = []rowAct{actReview, actFresh, actSimplify, actFix, actFixCI, actFixOff, actFixDone, actMergeParent, actHeldEdit, actStaging, actAbort, actIgnore,
 		actApprove, actRequestChanges, actUnapprove, actOpen, actBrowser, actTracker, actWhiteboard, actPin, actUnpin, actStar, actRelease, actMute,
 		actUnmute, actSnooze}
 	dashActs = []rowAct{actReview, actFresh, actSimplify, actFix, actFixCI, actFixOff, actMergeParent, actStaging, actAbort, actIgnore,
@@ -237,6 +239,11 @@ type actRow struct {
 	// openHold, how long the restore holds the PR (PRBoardRow.OpenHold).
 	restores bool
 	openHold time.Duration
+	// heldReview is the scope of the strict review magnum holds for you on
+	// the PR, heldHead the head it reviews (PRBoardRow.HeldReview and
+	// HeldReviewHead; "" for none, or when the screen does not know: only
+	// the board does): P posts it, bound to heldHead, and T edits it.
+	heldReview, heldHead string
 	// stagings is where the PR stands on its repository's staging envs
 	// (PRBoardRow.Stagings, PRRow.Stagings; nil for a repository without
 	// any, or when the screen does not know), which E's chooser lists.
@@ -407,6 +414,10 @@ func actionRefusal(a rowAct, r actRow) string {
 	// is, its fixer App, its base and whether the head lacks its tip.
 	case actMergeParent:
 		switch {
+		case r.heldReview != "": // P posts the held review (held_review.go); the daemon decides the rest
+			if r.running() {
+				return l + ": round in progress (" + stateLabel(r.state) + ")"
+			}
 		case r.merged() || r.closed() || r.ended():
 			return l + " is " + cmp.Or(r.ghWord(), r.state) + ": nothing to merge"
 		case r.running():
@@ -420,6 +431,10 @@ func actionRefusal(a rowAct, r actRow) string {
 	// The daemon decides the rest of a CI fix (fix_ci.go): a required check
 	// that failed at the head (talkable's dispatched run is outside the
 	// rollup the board reads), the base, the cap, the review's work.
+	case actHeldEdit:
+		if r.heldReview == "" {
+			return "magnum holds no review of " + l + ": T edits a held strict review with its judge"
+		}
 	case actFixCI:
 		switch {
 		case r.ownKnown && !r.own:
@@ -570,6 +585,12 @@ func fixDoneRefusal(r actRow) string {
 func actionQuestion(a rowAct, r actRow) string {
 	l := r.label
 	switch a {
+	case actMergeParent:
+		if r.heldReview != "" {
+			return heldPostQuestion(l, r.heldReview, r.heldHead)
+		}
+	case actHeldEdit:
+		return heldEditQuestion(l, r.heldReview)
 	case actOpen:
 		if r.restores {
 			return OpenRestoreQuestion(l, r.openHold)
@@ -742,6 +763,10 @@ func actionLabel(a rowAct, r actRow) string {
 		if r.fixOff {
 			return "fix on"
 		}
+	case actMergeParent:
+		if r.heldReview != "" {
+			return "post held review"
+		}
 	case actStar:
 		if r.starred {
 			return "unstar"
@@ -834,7 +859,15 @@ func actionRun(a rowAct, r actRow) (what string, fn actionFunc) {
 	case actWhiteboard:
 		return what, on(DashboardActions.OpenWhiteboard)
 	case actMergeParent: // the daemon's plan first (a dry run changes nothing); its question puts the merge, bound to it, behind y
+		if r.heldReview != "" { // a held review: its question names the head the post binds (held_review.go)
+			head := r.heldHead
+			return "post held review " + target, func(ctx context.Context, act DashboardActions) (ActionResult, error) {
+				return act.PostHeld(ctx, target, head)
+			}
+		}
 		return mergeParentRun(target)
+	case actHeldEdit:
+		return what, on(DashboardActions.TalkHeld)
 	case actFixCI: // the daemon's plan first, as for P; its question puts the CI fix, bound to it, behind y
 		return fixCIRun(target)
 	case actFixDone:
@@ -1017,7 +1050,8 @@ func boardActRow(r PRBoardRow, label string, now time.Time) actRow {
 		hold: r.SlotHold, holdSlot: r.Slot, inSlot: r.Slot != "", slotKnown: true, mergedUnreviewed: r.MergedUnreviewed, flagDismissed: r.FlagDismissed,
 		auto: r.AutoApproved, autoKnown: true, snoozedUntil: r.SnoozedUntil, releaseAfter: r.ReleaseAfter, now: now,
 		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, fixOff: r.FixOff, fixLoop: r.FixLoop, fixUnread: r.FixUnread != "",
-		attentionKind: r.AttentionKind, seen: r.AttentionSum, kept: r.KeptAttention, fixer: r.Fixer, stagings: r.Stagings}
+		attentionKind: r.AttentionKind, seen: r.AttentionSum, kept: r.KeptAttention, fixer: r.Fixer, stagings: r.Stagings,
+		heldReview: r.HeldReview, heldHead: r.HeldReviewHead}
 	if r.LastReview != nil {
 		row.reviewed = r.LastReview.CommitSHA
 	}

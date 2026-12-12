@@ -69,6 +69,7 @@ const (
 	OutcomePosted         = "posted"          // review verified on GitHub (marker, login, commit)
 	OutcomeReplied        = "replied"         // a reply round answered in its threads, no new review: verified by its replies on GitHub
 	OutcomeDryRun         = "dry_run"         // dry run: the judge wrote planned_review, nothing posted
+	OutcomeHeld           = "held"            // a strict round's review waits for the operator: nothing posted (RoundResult.Held)
 	OutcomeBlocked        = "blocked"         // the judge reported a blocker, or waits on a dialog
 	OutcomeIdentityError  = "identity_error"  // the judge's identity check failed; nothing posted
 	OutcomeIdentityLeak   = "identity_leak"   // a review carrying the run's marker was posted by another login
@@ -652,8 +653,11 @@ type RoundResult struct {
 	Nudged  bool
 
 	DismissedReviewID int64 // the stale CHANGES_REQUESTED review dismissed after posting
-	Warnings          []string
-	Error             string
+	// Held is the review a strict round held for the operator
+	// (OutcomeHeld); nil otherwise.
+	Held     *HeldReview
+	Warnings []string
+	Error    string
 
 	// Replies are the thread replies of a replied round (OutcomeReplied),
 	// as GitHub shows them; none when the judge found nothing to answer.
@@ -846,6 +850,10 @@ type round struct {
 	// evidenceFile is the judge's evidence file (evidence.go), named in its
 	// prompt and read at the round's end; "" until the judge is prompted.
 	evidenceFile string
+	// post is the judge's post_review line as argv (agents.PostReviewArgs),
+	// which a held review keeps for the operator's post (RoundResult.Held);
+	// nil until the judge is prompted.
+	post []string
 	// ownFindings is the file of the judge's own pass once its prompt
 	// reached the judge (ownpass.go): the candidates prompt starts from it;
 	// "" = the judge gets one prompt. Guarded by mu; a restart resets it.
@@ -1370,6 +1378,18 @@ func (rd *round) abandonPending(ctx context.Context) {
 	}
 }
 
+// HeldReview is a strict round's review that waits for the operator: the
+// scope verdict that held it, the judge's run (the marker the review
+// carries), the review file and the post_review line that posts it, as
+// argv without --hold.
+type HeldReview struct {
+	Scope      string
+	RunID      string
+	Judge      string // the judge role that held it
+	ReviewFile string
+	Post       []string
+}
+
 // done records the outcome and returns the result. err is returned only for
 // OutcomeError; for other outcomes it only fills Error.
 func (rd *round) done(ctx context.Context, outcome string, err error) (RoundResult, error) {
@@ -1384,7 +1404,7 @@ func (rd *round) done(ctx context.Context, outcome string, err error) (RoundResu
 
 	level := "info"
 	switch outcome {
-	case OutcomePosted, OutcomeDryRun, OutcomeReplied:
+	case OutcomePosted, OutcomeDryRun, OutcomeReplied, OutcomeHeld:
 	case OutcomeError, OutcomeIdentityLeak, OutcomeNeedsAttention:
 		level = "error"
 	default:

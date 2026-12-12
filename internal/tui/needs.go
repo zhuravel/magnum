@@ -72,6 +72,8 @@ func reviewWait(r PRBoardRow) (wait, words string, since time.Time, ok bool) {
 	taken := fixingShown(r) || r.FixHeld != ""
 	pill := !fixingShown(r) && !flagShown(r) // the state cell shows the PR's own state or needs-you pill
 	switch {
+	case pill && normState(rowState(r)) == "needs_attention" && r.HeldReview != "" && !taken: // held_review.go
+		return HeldReviewWait(r.HeldReview), "magnum: " + cmp.Or(r.LastError, HeldReviewWait(r.HeldReview)), r.AttentionSince, true
 	case pill && normState(rowState(r)) == "needs_attention" && !taken:
 		return WaitNeedsAttention, "magnum: " + cmp.Or(r.LastError, "needs attention"), r.AttentionSince, true
 	case pill && arguedShown(r) && !needsMeShown(r) && !taken:

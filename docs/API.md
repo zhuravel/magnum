@@ -1317,6 +1317,15 @@ func PostRepliesLine(d JudgeData) string
     `post_replies`): the post_review line with --replies and the replies file in
     place of --review.
 
+func PostReviewArgs(d JudgeData) []string
+    PostReviewArgs is the judge's post_review line as argv, unquoted
+    (PostReviewLine of d completed: its review file beside its result file when
+    d names none), which a held review keeps for the operator's post.
+
+func PostReviewFileOf(args []string) string
+    PostReviewFileOf is the review file the post_review argv args names
+    (--review), "" for none.
+
 func PostReviewLine(d JudgeData) string
     PostReviewLine is the shell line the judge runs to post its review
     (JudgeData.PostReviewCommand, `post_review` in the <magnum> block):
@@ -5393,6 +5402,12 @@ const (
 	// its own command in review1: …"); the reconcile looks again every 10
 	// minutes and puts the PR back in line once the pane is free.
 	KindShellHold = "shell_hold"
+	// KindReviewHeld: a strict round's review that asks for a split, a new
+	// start or a product decision waits for the operator, who edits it with
+	// the judge (T) and posts it (P). Its message is the hold's sentence
+	// ("review held: split: …", engine HeldReviewWords). It is no failure:
+	// the status comment shows the review in progress.
+	KindReviewHeld = "review_held"
 )
     Kinds: why the engine parked the PR (engine needsAttention's why).
 
@@ -11507,6 +11522,11 @@ const (
 	// ReqOpen restores a parked PR for a human (magnum open): see
 	// OpenPayload.
 	ReqOpen = "open"
+	// ReqPostHeld and ReqTalkHeld are the board's P and T on a PR with a
+	// held review (held_review.go): post it (PostHeldPayload), or have its
+	// judge edit it with you (TalkHeldPayload).
+	ReqPostHeld = "post_held"
+	ReqTalkHeld = "talk_held"
 	// ReqProvision, ReqRepair and ReqAdopt are `magnum slots provision |
 	// repair | adopt` handed to the running daemon (heavy worker).
 	ReqProvision = "provision"
@@ -11850,6 +11870,9 @@ const FormerDismissMessage = "magnum: superseded by the review of %s posted as %
     shows on GitHub; the arguments are the new review's commit (short) and the
     login it was posted as.
 
+const HeldEditPrompt = "held-edit.md"
+    HeldEditPrompt is the prompt file of the held review's edit (T).
+
 const HeldMergeFile = fixwork.HeldMergeFile
     HeldMergeFile is the file in the PR's report directory that shows what a
     held merge does to the workflow files (fixwork.HeldMergeFile).
@@ -12186,14 +12209,14 @@ func CheckPrompts(cfg *config.Config) (int, error)
     every prompt file the configured roles name (judges with agents.JudgeData,
     other session roles with agents.RoleData in each mode, shell roles' command
     or full-line template through agents.ShellLine), the model-fallback prompt,
-    the triage prompt, the retro prompt, the notes curation prompt,
-    the skill editor's prompt and every identity's review footer template
-    (config.RenderFooter, which magnum renders after each verified review).
-    Each template is rendered twice, once with every field set and once with
-    the optional ones empty, so both sides of an {{if}} run. It returns how many
-    renders passed and every failure, joined: a template field this binary's
-    data lacks (a prompt edited for a newer build) fails here instead of in a
-    round.
+    the triage prompt, the retro prompt, the notes curation prompt, the
+    skill editor's prompt, the staging resolver's and the held review edit's
+    prompts and every identity's review footer template (config.RenderFooter,
+    which magnum renders after each verified review). Each template is rendered
+    twice, once with every field set and once with the optional ones empty,
+    so both sides of an {{if}} run. It returns how many renders passed and every
+    failure, joined: a template field this binary's data lacks (a prompt edited
+    for a newer build) fails here instead of in a round.
 
 func ClearModelLimits(ctx context.Context, st *store.Store, kind string) ([]string, error)
     ClearModelLimits deletes the per-model limits recorded for kind
@@ -12312,6 +12335,10 @@ func HeldReviewID(v string) (int64, bool)
     (heldReviewOf's rule, which the board's FINDINGS follows: a later review
     drops the record, and one left behind names an older review). ok is false
     for a value that names none.
+
+func HeldReviewWords(scope string) string
+    HeldReviewWords name a held review by its scope ("review held: split"),
+    as its attention, the board and the needs list say it.
 
 func InfraCause(err error) string
     InfraCause names the infrastructure failure err reports, "" for none of
@@ -12448,6 +12475,9 @@ func KVPRRequestAt(prID int64) string
     request's actor (else the reviewer it named), or RequestReadyForReview.
 
 func KVPRRequestBy(prID int64) string
+func KVPRScopeHold(prID int64) string
+    KVPRScopeHold is the key of PR prID's held review (ScopeHold, JSON).
+
 func KVPRSkippedBaseline(prID int64) string
     KVPRSkippedBaseline marks a baseline PR skipBaseline made ineligible:
     its value is the head it was skipped on.
@@ -15028,6 +15058,13 @@ type PlannedOp struct {
 }
     PlannedOp is one side effect a dry run decided on but did not perform.
 
+type PostHeldPayload struct {
+	PRTarget
+	Head string `json:"head"`
+}
+    PostHeldPayload is the board's P on a PR with a held review: post it,
+    bound to Head, the head the question named.
+
 type Processes struct {
 	Command func(pid int) (comm, args string, err error)
 	Kill    func(pid int, sig syscall.Signal) error
@@ -15283,6 +15320,27 @@ type Routes interface {
     destinations, the own binding first; the rebind of a routed one at a bound
     place; each one's last restart its bridge counted; and the routed ones that
     could not be listed.
+
+type ScopeHold struct {
+	Run        string    `json:"run"`
+	Round      int       `json:"round"`
+	Head       string    `json:"head"`
+	Identity   string    `json:"identity"`
+	Judge      string    `json:"judge"`
+	Scope      string    `json:"scope"`
+	ReviewFile string    `json:"review_file"`
+	Post       []string  `json:"post"`
+	At         time.Time `json:"at"`
+}
+    ScopeHold is a strict round's review that waits for the operator: the judge
+    run whose marker it carries, its round, the head it reviews, the identity
+    that posts it, its scope verdict, the review file, the post_review argv
+    without the hold flag (its first word the magnum binary), and when the round
+    held it.
+
+func ParseScopeHold(raw string) (ScopeHold, bool)
+    ParseScopeHold reads a KVPRScopeHold row; ok is false for one that is not
+    valid.
 
 type ServiceRecord struct {
 	Service services.Service `json:"service"`
@@ -15766,6 +15824,12 @@ type StalemateThread struct {
 	LastReply int64  `json:"last_reply"`
 }
     StalemateThread is one of them.
+
+type TalkHeldPayload struct {
+	PRTarget
+}
+    TalkHeldPayload is the board's T on a PR with a held review: the judge that
+    wrote it gets the edit prompt, resumed first when it was parked.
 
 type TargetPayload struct {
 	PRTarget
@@ -37578,6 +37642,7 @@ const (
 	OutcomePosted         = "posted"          // review verified on GitHub (marker, login, commit)
 	OutcomeReplied        = "replied"         // a reply round answered in its threads, no new review: verified by its replies on GitHub
 	OutcomeDryRun         = "dry_run"         // dry run: the judge wrote planned_review, nothing posted
+	OutcomeHeld           = "held"            // a strict round's review waits for the operator: nothing posted (RoundResult.Held)
 	OutcomeBlocked        = "blocked"         // the judge reported a blocker, or waits on a dialog
 	OutcomeIdentityError  = "identity_error"  // the judge's identity check failed; nothing posted
 	OutcomeIdentityLeak   = "identity_leak"   // a review carrying the run's marker was posted by another login
@@ -37670,6 +37735,18 @@ const (
 	// ThreadsFile is the threads file in the round's report directory.
 	ThreadsFile = "review-threads.json"
 )
+const (
+	ScopeGo       = "go"
+	ScopeSplit    = "split"
+	ScopeRedo     = "redo"
+	ScopeDecision = "decision"
+)
+    A strict round's scope verdicts (the result's scope, prompts' strict-scope):
+    the review asks for nothing beyond its findings (go), for a split plan
+    (split), for a new start from a precedent (redo), or a product or API
+    decision blocks the PR (decision). Every one but go holds the review for the
+    operator (RoundResult.Held).
+
 const AuditFile = "audit.json"
     AuditFile is an audit pass's areas in the round's report directory.
 
@@ -38121,6 +38198,17 @@ type GitHub interface {
     GitHub is the subset of *github.Client a round uses. It must act as
     the round's Identity (Env from Identity.Env), because DismissReview and
     UpdateReviewBody write.
+
+type HeldReview struct {
+	Scope      string
+	RunID      string
+	Judge      string // the judge role that held it
+	ReviewFile string
+	Post       []string
+}
+    HeldReview is a strict round's review that waits for the operator: the scope
+    verdict that held it, the judge's run (the marker the review carries), the
+    review file and the post_review line that posts it, as argv without --hold.
 
 type HistoryCommit struct {
 	SHA     string `json:"sha"`  // git's unique abbreviation
@@ -38747,8 +38835,11 @@ type RoundResult struct {
 	Nudged  bool
 
 	DismissedReviewID int64 // the stale CHANGES_REQUESTED review dismissed after posting
-	Warnings          []string
-	Error             string
+	// Held is the review a strict round held for the operator
+	// (OutcomeHeld); nil otherwise.
+	Held     *HeldReview
+	Warnings []string
+	Error    string
 
 	// Replies are the thread replies of a replied round (OutcomeReplied),
 	// as GitHub shows them; none when the judge found nothing to answer.
@@ -38929,6 +39020,7 @@ const (
 	StatusPosted           = "posted"            // posted and read back
 	StatusAlreadyPosted    = "already_posted"    // a review carrying the run's marker exists; nothing posted
 	StatusDryRun           = "dry_run"           // checked; nothing posted (Outcome.PlannedReview)
+	StatusHeld             = "held"              // checked; nothing posted, kept for the operator (Outcome.HeldReview)
 	StatusInvalid          = "invalid"           // the review file is wrong (Outcome.Problems)
 	StatusInvalidAnchors   = "invalid_anchors"   // inline comments off the diff (Outcome.InvalidAnchors)
 	StatusRejected         = "rejected"          // GitHub refused the review and none was created
@@ -38980,6 +39072,10 @@ const FooterMarker = "<!-- magnum:footer -->"
     FooterMarker starts the footer magnum appends to a verified review
     (pipeline's footerMarker); a judge never writes it.
 
+const HeldReviewFile = "held-review.json"
+    HeldReviewFile is the file a hold keeps the planned review in, beside the
+    judge's review file in the round's report directory.
+
 const MaxBody = 65536
     MaxBody is GitHub's limit for a review body and for a comment body,
     in characters.
@@ -38989,6 +39085,10 @@ const StatusReplied = "replied"
 
 
 FUNCTIONS
+
+func HeldFor(dir, runID string) bool
+    HeldFor reports whether dir holds a held review of the run runID: its review
+    waits for the operator, and a post from an agent's pane is refused.
 
 func IsComment(body string) bool
     IsComment reports whether body carries CommentMarker.
@@ -39014,6 +39114,10 @@ func ReplyMarker(runID, kind string) string
 func RunMarker(runID, head string) string
     RunMarker is the line every review of run carries, on head: `<!--
     magnum:run=<run id> head=<first 7 of head> -->`.
+
+func WriteHeld(dir string, o Options, req github.ReviewRequest) (string, error)
+    WriteHeld keeps req, the review a hold planned for the run o names, in dir's
+    HeldReviewFile (0600, written atomically) and returns its path.
 
 
 TYPES
@@ -39264,6 +39368,18 @@ type GitHub interface {
     GitHub is what Run reads and writes on GitHub (*github.Client, as the
     judge's identity).
 
+type Held struct {
+	RunID  string               `json:"run_id"`
+	Head   string               `json:"head"`
+	Review github.ReviewRequest `json:"review"`
+}
+    Held is a held review as its file keeps it: the round's run (the marker the
+    review carries), the reviewed head and the planned review.
+
+func ReadHeld(path string) (Held, bool)
+    ReadHeld reads the held review at path; ok is false when there is none or it
+    does not read.
+
 type Options struct {
 	Owner, Repo string
 	Number      int
@@ -39274,6 +39390,10 @@ type Options struct {
 	// review of theirs carrying the marker counts as posted too.
 	FormerLogins []string
 	DryRun       bool // check everything, post nothing
+	// Hold (a strict round whose scope is not go): check everything as a
+	// post does, then plan the review and post nothing (StatusHeld); the
+	// command keeps the plan for the operator (WriteHeld).
+	Hold bool
 	// LocalBase (a blind replay, with DryRun): check the anchors against
 	// `git diff LocalBase HeadSHA` in the checkout and read nothing from
 	// GitHub, whose pull request may have moved on since HeadSHA.
@@ -39316,8 +39436,11 @@ type Outcome struct {
 	Comments        *int   `json:"comments,omitempty"` // inline comments read back (dry run: planned)
 	// Mismatches say how the review read back differs (readback_mismatch).
 	Mismatches []string `json:"mismatches,omitempty"`
-	// PlannedReview is the request a dry run would have sent.
+	// PlannedReview is the request a dry run would have sent, or a hold
+	// keeps.
 	PlannedReview *github.ReviewRequest `json:"planned_review,omitempty"`
+	// HeldReview is the file a hold kept the planned review in (WriteHeld).
+	HeldReview string `json:"held_review,omitempty"`
 	// Replies are the replies RunReplies posted (so far, after a failure),
 	// found already posted, or planned in a dry run, in the file's order.
 	Replies []PostedReply `json:"replies,omitempty"`
@@ -39347,8 +39470,8 @@ func RunReplies(ctx context.Context, d Deps, o Options, data []byte) Outcome
     and stops at the first failure: replied even when it posted nothing.
 
 func (o Outcome) ExitCode() int
-    ExitCode is 0 for posted, already posted, replied and a dry run, 2 when the
-    judge must fix its file, 1 otherwise.
+    ExitCode is 0 for posted, already posted, replied, a dry run and a hold,
+    2 when the judge must fix its file, 1 otherwise.
 
 func (o Outcome) Summary() string
     Summary is the outcome in one human line (ids and counts, no PR text).
@@ -49750,6 +49873,11 @@ func DeltaCheckPhrase(lines int) string
     DeltaCheckPhrase names a delta check of lines changed code lines: "delta
     check (4 lines)".
 
+func HeldReviewWait(scope string) string
+    HeldReviewWait is the short wait of a PR whose strict review magnum holds
+    for you with scope (ReviewNeeds): "review held: split", the engine's
+    HeldReviewWords.
+
 func HomeNeeds(rows []FactoryRow) []needyou.Item
     HomeNeeds is what the factory screen's home puts in NEEDS YOU, as what waits
     on you (DECISIONS "A red line at the top of both screens says what waits on
@@ -50439,6 +50567,13 @@ type DashboardActions interface {
 	// deploy so bound, once the screen's y/N said yes (E).
 	StagingPlan(ctx context.Context, ref string, envs []string) (ActionResult, error)
 	StagingDeploy(ctx context.Context, ref string, asked StagingAsked) (ActionResult, error)
+	// PostHeld posts the strict review magnum holds for you on the PR, bound
+	// to head, the head P's question named: the daemon refuses it when the
+	// head moved since (and drops the hold). TalkHeld has the review's judge
+	// edit it with you: the daemon resumes the judge when it was parked and
+	// prompts it; the board's T, which asked first, then opens its pane.
+	PostHeld(ctx context.Context, ref, head string) (ActionResult, error)
+	TalkHeld(ctx context.Context, ref string) (ActionResult, error)
 	// FixDone says that the operator did what a fix loop left them: the PR
 	// goes back from needs attention to reviewed with no review (magnum fix
 	// --done); the board's d, which asked first. seen is the digest of the
@@ -51651,6 +51786,11 @@ type PRBoardRow struct {
 	// it fixes: fixwork.HeldMerge), which e opens in the pager and P's
 	// question pushes; "" for none.
 	HeldMerge string
+	// HeldReview is the scope verdict of the strict review magnum holds
+	// for you on the PR (split, redo or decision: engine.ScopeHold), and
+	// HeldReviewHead the head it reviews, which P's question names and
+	// binds; "" for none. P posts it, T edits it with its judge.
+	HeldReview, HeldReviewHead string
 	// Whiteboard is the PR's whiteboard, the Whiteboard session that holds
 	// it and the head it describes (engine.KVPRWhiteboard, written after a
 	// review or by `magnum whiteboard`); nil when the PR has none. The card

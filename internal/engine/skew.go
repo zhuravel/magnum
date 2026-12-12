@@ -26,7 +26,8 @@ import (
 // agents.JudgeData, other session roles with agents.RoleData in each mode,
 // shell roles' command or full-line template through agents.ShellLine), the
 // model-fallback prompt, the triage prompt, the retro prompt, the notes
-// curation prompt, the skill editor's prompt and every
+// curation prompt, the skill editor's prompt, the staging resolver's and
+// the held review edit's prompts and every
 // identity's review footer template (config.RenderFooter, which magnum
 // renders after each verified review). Each template is rendered twice,
 // once with every field set and once with the optional ones empty, so both
@@ -133,6 +134,12 @@ func CheckPrompts(cfg *config.Config) (int, error) {
 			render("staging resolver prompt", p, d)
 		}
 		render("staging resolver prompt", p, resolveData{})
+	}
+	if p, err := cfg.ResolvePrompt(HeldEditPrompt); err != nil {
+		errs = append(errs, fmt.Errorf("held review edit prompt: %w", err))
+	} else {
+		render("held review edit prompt", p, sampleData[heldEditData](true))
+		render("held review edit prompt", p, heldEditData{})
 	}
 	for _, id := range cfg.Identities {
 		tmpl := id.Footer()

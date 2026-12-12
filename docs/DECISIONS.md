@@ -26810,6 +26810,50 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `--maxWorkers` (a flag on the command the agent types; no env reaches it); a cap of 1 (a suite in one worker is
   slow, and parallel runs are the prompts' to stop). Tests, failing first: TestTheTestWorkerEnvCapsEveryVitestPool
   and TestTheTestWorkerCapReachesThePaneEnvOnlyWhenSet.
+- **The strict review that asks for a split, a new start or a decision waits for your key** (2026-12-12). A
+  strict review can conclude that a PR must be split, started again from a precedent, or wait for a product
+  decision. In two months two reviews came to that, both to authors outside the team, where the wording matters
+  most; the operator wrote both by hand with an AI agent and posted them under his own login. He decided that such a
+  review waits for his key and that he edits it by chat first; every other strict review still posts at once.
+  Now the judge writes `scope` in its result file (`go`, also when missing, `split`, `redo`, `decision`), and
+  judge-shared.md's `strict-scope` block says how to choose it. A new `strict-hold` block (initial, rereview and
+  recovery prompts; `.Strict` only, never post-merge nor in a dry run) has the judge add `--hold` to its
+  `post_review` line for a scope other than `go` and write the status `held`. `post-review --hold` checks the
+  review as a post does (exit 2 for a file to fix), keeps the planned review in `held-review.json` beside the
+  review file, posts nothing and prints `held`. A round that is not strict ignores a `scope` with one warning;
+  a held result there, with the scope `go`, without the held file, in a dry run or of a merged PR needs
+  attention. The round ends held, as a held merge does: the KV row `pr.<id>.scope_hold` (run, round, head,
+  identity, judge, scope, review file, the `post_review` line), the file, and the attention kind
+  `review_held`, whose sentence ("review held: split: ...") reaches the board's red line, `magnum needs`, the
+  nudge and the urgent toast, while the status comment shows the review in progress. A push, a close or merge,
+  the PR leaving needs attention or a newer round drops the hold, its file and its attention with one
+  `review.held_dropped` event. The board's `T` (y/N) resumes the judge when it was parked and nudges it with
+  `held-edit.md`: change only the review file, check it with `--hold`, post nothing. The board's `P` on a held
+  row (y/N, bound to the head its question names) has the daemon run the stored line without `--hold` as the
+  PR's identity, after it reads the head on GitHub (a moved head drops the hold and posts nothing); the PR then
+  goes back in line with a late result, and its next round adopts the review and settles it as posted. No
+  migration: a request's kind is free text and the edit is a nudge run. Rejected: posting at once (the status
+  quo, which made the operator rewrite both reviews by hand), posting under the operator's login (magnum posts
+  only as the PR's identity; he can copy `held-review.json`), pausing re-reviews (they run on every push, and a
+  push drops the hold), and a "Post it" answer in the judge's pane behind the call liaison's `call-guard`
+  hooks: the default judge is Codex, which has no AskUserQuestion and whose hooks are the operator's own; a
+  Claude judge loads its hooks only at launch; judges deny permission prompts; and the call-guard's folder
+  fence refuses reads outside the liaison's folder, while a judge works in the PR's checkout. Instead
+  `post-review` without `--hold`, in a review agent's pane (`MAGNUM_REPORT_DIR`, `MAGNUM_PR_URL` or
+  `MAGNUM_STAGING_RESOLVE` set), refuses a run that has a held copy, and the daemon's post unsets those
+  variables. Tests, failing first: TestRunHoldChecksTheReviewAndPostsNothing, TestRunHoldRefusesAnAnchorOffTheDiff,
+  TestHoldRefusesADryRunBesideIt, TestTheHeldFileNamesItsRunAlone, TestPostReviewHoldKeepsTheReviewBesideItsFile,
+  TestPostReviewRefusesAHeldReviewInAnAgentsPane, TestPostReviewHoldRefusesRepliesAndADryRun,
+  TestAStrictRoundWithScopeSplitEndsHeld, TestAHeldResultOutsideAStrictScopeNeedsAttention,
+  TestANonStrictRoundWithScopeSplitPostsAndWarns, TestTheNextRoundAdoptsAHeldReviewPostedOnTheOperatorsKey,
+  TestAStrictRoundWithScopeSplitEndsHeldForTheOperator, TestAPushDropsTheHeldReview, TestACloseDropsTheHeldReview,
+  TestANewerRoundDropsTheHeldReview, TestAnIgnoreDropsTheHeldReview, TestAPushDuringTheHoldingRoundDropsTheHoldAtOnce,
+  TestAHeldRoundWithoutAPostableReviewNeedsAttention, TestAPRThatMovedOnDuringTheHoldingRoundKeepsNoHold,
+  TestTheBoardKeyPostsTheHeldReviewOnceOnTheStoredHead, TestTheBoardKeyRefusesAPostOnAMovedHead,
+  TestTheEditKeyPromptsTheJudgeOfTheHeldReview, TestTheEditKeyResumesAParkedJudge, TestAHeldCompletionIsNoFailedOne,
+  TestTheBoardRowOfAHeldReviewNamesItsScopeAndHead, TestAHeldReviewWaitsOnYouAsReviewHeld,
+  TestPOnAHeldReviewAsksAndPostsItOnItsHead, TestTAsksBeforeTheJudgeEditsTheHeldReview,
+  TestExplainsAHeldReviewInTheHoldsWords, the strict goldens and held_edit, and every other golden unchanged.
 
 ## The factory (2026-11-03)
 

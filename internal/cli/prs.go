@@ -58,7 +58,9 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"back to reviewed, with no review), c fixes your PR's failed required CI as the fixer's login (asking y/N with the "+
 			"daemon's plan), P merges its base into it as the fixer App's bot (asking y/N with the daemon's "+
 			"plan; while magnum holds a merge the fixer resolved for your y, it pushes that one, and e shows its "+
-			"held-merge.diff in the pager), E deploys your PR to its staging envs (1-3 choose them, a all, enter asks y/N with the daemon's plan, as "+
+			"held-merge.diff in the pager; while magnum holds a strict review that asks for a split, a new start or a "+
+			"decision (\"review held: split\"), P posts it on the head it reviews as magnum's identity for the PR, and T has "+
+			"its judge edit it in its pane, both asking y/N), E deploys your PR to its staging envs (1-3 choose them, a all, enter asks y/N with the daemon's plan, as "+
 			"`magnum staging --deploy` does), w opens its whiteboard, o opens the judge's pane, "+
 			"p/u pin and unpin, * stars it or unstars it (`magnum star`), x releases, M/U mute and unmute, b opens the "+
 			"PR in the browser and t its issue in the tracker; every one of them but o, p, u, *, b and t asks y/N "+
@@ -562,6 +564,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 				}
 			}
 			boardFixOf(ctx, st, cfg, layout, owners, panes, held, r, &row)
+			boardScopeHold(ctx, st, r.PRID, &row) // held_review.go
 			row.Whiteboard = boardWhiteboard(ctx, st, r.PRID)
 			if f, ok := codexFlagOf(ctx, st, r.PRID); ok { // codex_flag.go
 				row.CodexFlag, row.CodexFlagSentence = f.Short(), f.Sentence(actRefLabel(defaultRepo(cfg), full, r.Number))

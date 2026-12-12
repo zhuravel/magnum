@@ -31,6 +31,7 @@ const (
 	StatusPosted           = "posted"            // posted and read back
 	StatusAlreadyPosted    = "already_posted"    // a review carrying the run's marker exists; nothing posted
 	StatusDryRun           = "dry_run"           // checked; nothing posted (Outcome.PlannedReview)
+	StatusHeld             = "held"              // checked; nothing posted, kept for the operator (Outcome.HeldReview)
 	StatusInvalid          = "invalid"           // the review file is wrong (Outcome.Problems)
 	StatusInvalidAnchors   = "invalid_anchors"   // inline comments off the diff (Outcome.InvalidAnchors)
 	StatusRejected         = "rejected"          // GitHub refused the review and none was created
