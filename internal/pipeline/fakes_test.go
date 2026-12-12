@@ -831,6 +831,11 @@ type fakeGit struct {
 	// does. ancestry records the IsAncestor calls ("<ancestor> <rev>").
 	graph    map[string][]string
 	ancestry []string
+	// commitTimes are the committer times CommitTime answers, by commit;
+	// a commit without one fails, as git fails for a commit it lacks.
+	// timesAsked records the calls ("<dir> <rev>").
+	commitTimes map[string]time.Time
+	timesAsked  []string
 }
 
 // IsAncestor answers as git merge-base --is-ancestor on graph.
@@ -1056,6 +1061,17 @@ func (g *fakeGit) RevParse(ctx context.Context, dir, ref string) (string, error)
 		return ref, nil
 	}
 	return "", fmt.Errorf("fake rev-parse %s: %w", ref, gitx.ErrNoSuchRef)
+}
+
+// CommitTime answers as git show -s --format=%ct from commitTimes.
+func (g *fakeGit) CommitTime(ctx context.Context, dir, rev string) (time.Time, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.timesAsked = append(g.timesAsked, dir+" "+rev)
+	if at, ok := g.commitTimes[rev]; ok {
+		return at, nil
+	}
+	return time.Time{}, fmt.Errorf("fake show %s: %w", rev, gitx.ErrNoSuchRef)
 }
 
 func (g *fakeGit) SwitchDetach(ctx context.Context, dir, ref string) error {

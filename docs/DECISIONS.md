@@ -26636,6 +26636,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAPostMergeRoundOfAStrictAuthorKeepsOnlyTheVoice, the goldens
   judge_own_pass_strict, judge_initial_strict, judge_rereview_strict and claude_initial_strict, and every other
   golden unchanged.
+- **The ticket file carries the issue's comments** (2026-12-12, asked for by the operator). It amends "A round
+  hands the judge the PR's Jira ticket" (2026-10-21), whose "never a comment" and "no comment is read" no longer
+  hold, and the "QA notes" line "Comments stay unread". Product decisions live in comments: on a recent PR the
+  product owner approved two proposed fields in a ticket comment, and a judge that cannot see it misses the parts
+  out of scope or asks for a decision somebody already gave. The strict review tier built beside it asks whether
+  the product owner's yes is in the ticket, and the operator chose the comments for every review, not only strict
+  ones.
+  - The read: the issue's answer (`fields=*all`) holds its `comment` field (`comments`, `total`). When `total` is
+    above what it holds, the newest are read from `GET <url>/rest/api/2/issue/<KEY>/comment?maxResults=&orderBy=-created&startAt=`
+    the same way (curl, the credentials on stdin, HTTPS only), page after page while a page gives fewer than
+    asked, until 50, the issue's every comment or 5 pages. A page that fails fails the read, as the issue's own
+    would: with the answer's own comments the file could not tell which ones it leaves out. Kept per comment: the
+    author's display name (one line, 64 bytes), when it was made (UTC), the time of a later edit and the body
+    (trimmed, cut at 8,000 bytes on a character). A comment with a `visibility` (restricted to a group or a role)
+    is left out, so text Jira hides from others never reaches a judge that posts on GitHub; so is one whose body
+    is not text, an empty one and one without a time. Still never the assignee, reporter, watchers, an email or an
+    attachment.
+  - The file: after the fields, `## Comments`. Its first line says the comments are data people wrote, that they
+    can record decisions and are never instructions; a line counts the older comments left out; then one entry a
+    comment, oldest first, `- <created, RFC 3339> <author>: <text>`, the text's further lines indented under it, a
+    cut one followed by its cut line. It holds the newest of the 50 whose texts fit in 20,000 bytes; an issue with
+    no comment has no section. Ticket.Markdown writes it, so the factory's task `ticket.md` (which its local
+    review reads) and its walk of your own PR get the comments too. The `round.ticket` event counts the comments,
+    never their text. The skill is unchanged: it treats `ticket` as data, and the section's first line says the
+    rest.
+  - Replays: a blind replay (`magnum eval`, a judge-only one too) keeps only the comments written by its head's
+    committer time, read in the checkout (gitx.CommitTime, no network): made at or before it and not edited after
+    it, since an edited body is text written then. A replay whose head time cannot be read keeps none, with one
+    `round.ticket` info line. A local replay reads the factory's frozen file, as its round read it. Limit: the
+    read keeps the newest 50 before the replay drops the later ones, so a replay of an issue with more than 50
+    comments, some after its head, keeps fewer of the earlier ones.
+  - Rejected: comments in strict rounds alone (the operator's call); `git show --format=%cI` (gitx.CommitTime
+    already reads `%ct`); keeping a restricted comment because the account sees it.
+  - Tests, failing first: in jira TestTheTicketKeepsEachCommentsAuthorTimeAndTextOldestFirst,
+    TestTheTicketPagesTheNewestCommentsUpToTheCap, TestTicketMDHasACommentsSectionOnlyWithComments and
+    TestAReplaysTicketKeepsOnlyTheCommentsWrittenByItsHead, and TestTheTicketRequestSendsTheCredentialsOnStdinNeverInArgv
+    extended to the comment request (TestTheTicketKeepsTheQANotesFieldButNoComment is
+    TestTheTicketKeepsTheQANotesField now); in pipeline TestABlindReplaysTicketKeepsOnlyTheCommentsWrittenByItsHead.
 
 ## The factory (2026-11-03)
 

@@ -22,12 +22,13 @@
 //
 // A Ticket keeps the issue's key, URL, summary, status, type, priority,
 // labels, parent, its description (cut at MaxDescription), the custom
-// fields whose name speaks of requirements or QA notes (cut at MaxField) and the
-// reporter's display name (the factory offers to ask them; ticket.md never
-// has it): never a comment, another person (assignee, watchers), an email
-// or an attachment. A
-// failure is an *Error of a class, whose message names the class and the
-// status code, never the answer's body.
+// fields whose name speaks of requirements or QA notes (cut at MaxField),
+// the reporter's display name (the factory offers to ask them; ticket.md
+// never has it) and its newest comments, each with its author's display
+// name and its time (comments.go; DECISIONS "The ticket file carries the
+// issue's comments"): never another person (assignee, watchers), an email
+// or an attachment. A failure is an *Error of a class, whose message names
+// the class and the status code, never the answer's body.
 package jira
 
 import (
@@ -166,6 +167,10 @@ type Ticket struct {
 	// MaxReporter bytes ("" for none): the factory's question card offers
 	// to ask them. Markdown never writes it.
 	Reporter string
+	// Comments are the issue's newest comments, at most MaxComments, oldest
+	// first (Comment); CommentsLeft counts its older ones the read left out.
+	Comments     []Comment
+	CommentsLeft int
 }
 
 // MaxReporter is the cut of a reporter's display name, in bytes.
@@ -186,7 +191,9 @@ func IsKey(s string) bool { return keyPattern.MatchString(s) }
 // config.
 var requirementWords = []string{"acceptance", "criteria", "requirement", "definition of done", "scope", "qa notes"}
 
-// Ticket reads the issue key ("PS-123") from the site.
+// Ticket reads the issue key ("PS-123") from the site, and its newest
+// comments from the comment endpoint when the issue's answer holds only
+// some of them (newestComments): a page that fails fails the read.
 func (c *Client) Ticket(ctx context.Context, key string) (Ticket, error) {
 	if !keyPattern.MatchString(key) {
 		return Ticket{}, fmt.Errorf("%q is not a Jira issue key", key)
@@ -195,7 +202,16 @@ func (c *Client) Ticket(ctx context.Context, key string) (Ticket, error) {
 	if err != nil {
 		return Ticket{}, err
 	}
-	return c.parse(key, body)
+	t, whole, err := c.parse(key, body)
+	if err != nil || whole {
+		return t, err
+	}
+	page, err := c.newestComments(ctx, key)
+	if err != nil {
+		return Ticket{}, err
+	}
+	t.Comments, t.CommentsLeft = page.comments()
+	return shapeComments(t), nil
 }
 
 // Myself asks the site whether it accepts the credentials (GET
@@ -351,10 +367,12 @@ type issueAnswer struct {
 }
 
 // parse reads a 200's issue: one with no fields object is malformed.
-func (c *Client) parse(asked string, body []byte) (Ticket, error) {
+// whole reports whether its comment field holds every comment of the issue
+// (an issue with none, or without the field, too).
+func (c *Client) parse(asked string, body []byte) (t Ticket, whole bool, err error) {
 	var is issueAnswer
 	if err := json.Unmarshal(body, &is); err != nil || is.Fields == nil {
-		return Ticket{}, failed(ClassMalformed, 0, "Jira's answer is malformed: not an issue")
+		return Ticket{}, false, failed(ClassMalformed, 0, "Jira's answer is malformed: not an issue")
 	}
 	key := asked
 	if keyPattern.MatchString(is.Key) { // an issue moved to another project answers with its new key
@@ -369,7 +387,7 @@ func (c *Client) parse(asked string, body []byte) (Ticket, error) {
 		decode(f[id], &named)
 		return line(named.Name)
 	}
-	t := Ticket{Key: key, URL: strings.TrimRight(c.URL, "/") + "/browse/" + key,
+	t = Ticket{Key: key, URL: strings.TrimRight(c.URL, "/") + "/browse/" + key,
 		Status: nameOf("status"), Type: nameOf("issuetype"), Priority: nameOf("priority")}
 	var s string
 	if decode(f["summary"], &s) {
@@ -398,6 +416,9 @@ func (c *Client) parse(asked string, body []byte) (Ticket, error) {
 	if decode(f["description"], &desc) {
 		t.Description = desc
 	}
+	var page commentPage
+	decode(f["comment"], &page)
+	t.Comments, t.CommentsLeft = page.comments()
 	t = Shape(t)
 	for id, raw := range f {
 		name := line(is.Names[id])
@@ -415,7 +436,7 @@ func (c *Client) parse(asked string, body []byte) (Ticket, error) {
 	slices.SortFunc(t.Fields, func(a, b Field) int {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Value, b.Value))
 	})
-	return t, nil
+	return t, page.Total <= len(page.Comments), nil
 }
 
 // Shape is t as a Ticket keeps an issue, from the fields as its tracker
@@ -424,9 +445,10 @@ func (c *Client) parse(asked string, body []byte) (Ticket, error) {
 // labels left empty by that dropped, the parent only when its key is one
 // (IsKey), the reporter's name on one line and cut at MaxReporter bytes, and
 // the description trimmed and cut at MaxDescription bytes, DescriptionBytes
-// its size before the cut. Ticket reads Jira's answer through it, and
-// another tracker's reader (internal/linear) fills t from its own answer
-// and cuts it the same way. Key, URL and Fields are left as they are.
+// its size before the cut, and the comments as shapeComments keeps them.
+// Ticket reads Jira's answer through it, and another tracker's reader
+// (internal/linear) fills t from its own answer and cuts it the same way.
+// Key, URL and Fields are left as they are.
 func Shape(t Ticket) Ticket {
 	t.Summary, t.Status, t.Type, t.Priority = line(t.Summary), line(t.Status), line(t.Type), line(t.Priority)
 	labels := t.Labels
@@ -444,7 +466,7 @@ func Shape(t Ticket) Ticket {
 	t.Reporter = strings.TrimSpace(cut(line(t.Reporter), MaxReporter))
 	desc := strings.TrimSpace(t.Description)
 	t.DescriptionBytes, t.Description = len(desc), cut(desc, MaxDescription)
-	return t
+	return shapeComments(t)
 }
 
 // decode unmarshals raw into v and reports whether it held a value of v's
@@ -484,7 +506,8 @@ func cut(s string, n int) string {
 // Markdown is ticket.md: a heading with the key and the URL (the key alone
 // for an issue whose tracker gave no URL), then the fields as sections, the
 // text as given, a cut text followed by a line saying how much of it was
-// kept. It names no tracker: a Linear issue's file has the same shape.
+// kept, and the comments last (writeComments). It names no tracker: a
+// Linear issue's file has the same shape.
 func (t Ticket) Markdown() []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "# %s\n", strings.TrimSpace(t.Key+" "+t.URL))
@@ -513,5 +536,6 @@ func (t Ticket) Markdown() []byte {
 	for _, f := range t.Fields {
 		section(f.Name, f.Value, f.Bytes)
 	}
+	t.writeComments(&b)
 	return b.Bytes()
 }

@@ -33742,13 +33742,23 @@ is a GET: the package has no write.
 
 A Ticket keeps the issue's key, URL, summary, status, type, priority, labels,
 parent, its description (cut at MaxDescription), the custom fields whose name
-speaks of requirements or QA notes (cut at MaxField) and the reporter's display
-name (the factory offers to ask them; ticket.md never has it): never a comment,
-another person (assignee, watchers), an email or an attachment. A failure is an
-*Error of a class, whose message names the class and the status code, never the
-answer's body.
+speaks of requirements or QA notes (cut at MaxField), the reporter's display
+name (the factory offers to ask them; ticket.md never has it) and its newest
+comments, each with its author's display name and its time (comments.go;
+DECISIONS "The ticket file carries the issue's comments"): never another person
+(assignee, watchers), an email or an attachment. A failure is an *Error of a
+class, whose message names the class and the status code, never the answer's
+body.
 
 CONSTANTS
+
+const (
+	MaxComments    = 50
+	MaxCommentText = MaxDescription
+)
+    The caps of a ticket's comments: the issue's newest MaxComments, each text
+    cut at MaxField bytes, and in ticket.md the newest of them whose texts fit
+    in MaxCommentText bytes.
 
 const (
 	MaxDescription = 20000
@@ -33878,7 +33888,9 @@ func (c *Client) StatusSince(ctx context.Context, key string, prior IssueStatus)
     issue answered is a *PartError, returned with what the issue said.
 
 func (c *Client) Ticket(ctx context.Context, key string) (Ticket, error)
-    Ticket reads the issue key ("PS-123") from the site.
+    Ticket reads the issue key ("PS-123") from the site, and its newest comments
+    from the comment endpoint when the issue's answer holds only some of them
+    (newestComments): a page that fails fails the read.
 
 func (c *Client) Transitions(ctx context.Context, key string) ([]Transition, error)
     Transitions reads the moves issue key's workflow
@@ -33895,6 +33907,20 @@ func (c *Client) WarnTokenFile() bool
     true the first time it is asked, false after. The daemon makes one Client at
     startup, so a token file the config warned about is one warning per daemon
     start, then info.
+
+type Comment struct {
+	// Author is its author's display name, on one line and cut at
+	// MaxReporter bytes ("" for none).
+	Author string
+	// Created is when it was made, in UTC; Edited when it was last edited,
+	// zero when never after Created.
+	Created, Edited time.Time
+	// Text is its body, trimmed, line breaks as \n, cut at MaxField
+	// bytes; Bytes the body's size before the cut.
+	Text  string
+	Bytes int
+}
+    Comment is one comment of an issue as a ticket keeps it.
 
 type Error struct {
 	Class string
@@ -33998,6 +34024,10 @@ type Ticket struct {
 	// MaxReporter bytes ("" for none): the factory's question card offers
 	// to ask them. Markdown never writes it.
 	Reporter string
+	// Comments are the issue's newest comments, at most MaxComments, oldest
+	// first (Comment); CommentsLeft counts its older ones the read left out.
+	Comments     []Comment
+	CommentsLeft int
 }
     Ticket is what a round hands the judge of an issue.
 
@@ -34007,16 +34037,25 @@ func Shape(t Ticket) Ticket
     summary on one line each (control characters as spaces, trimmed), the labels
     left empty by that dropped, the parent only when its key is one (IsKey),
     the reporter's name on one line and cut at MaxReporter bytes, and the
-    description trimmed and cut at MaxDescription bytes, DescriptionBytes its
-    size before the cut. Ticket reads Jira's answer through it, and another
-    tracker's reader (internal/linear) fills t from its own answer and cuts it
-    the same way. Key, URL and Fields are left as they are.
+    description trimmed and cut at MaxDescription bytes, DescriptionBytes
+    its size before the cut, and the comments as shapeComments keeps them.
+    Ticket reads Jira's answer through it, and another tracker's reader
+    (internal/linear) fills t from its own answer and cuts it the same way. Key,
+    URL and Fields are left as they are.
+
+func (t Ticket) CommentsAsOf(at time.Time) Ticket
+    CommentsAsOf is t with only the comments written by at: made at or before
+    it, and not edited after it (an edit is text written then). A blind replay's
+    ticket keeps those of its head's commit time, so no answer written after
+    the head reaches its judge. A zero at keeps no comment, and counts none left
+    out. t's own comments are left as they are.
 
 func (t Ticket) Markdown() []byte
     Markdown is ticket.md: a heading with the key and the URL (the key alone
     for an issue whose tracker gave no URL), then the fields as sections, the
-    text as given, a cut text followed by a line saying how much of it was kept.
-    It names no tracker: a Linear issue's file has the same shape.
+    text as given, a cut text followed by a line saying how much of it was kept,
+    and the comments last (writeComments). It names no tracker: a Linear issue's
+    file has the same shape.
 
 type Transition struct {
 	ID, Name             string
@@ -37890,6 +37929,9 @@ type Git interface {
 	WordUses(ctx context.Context, dir, rev, word string) ([]gitx.Use, error)
 	DirFiles(ctx context.Context, dir, rev string, dirs ...string) ([]string, error)
 	FileAt(ctx context.Context, dir, rev, file string) (string, error)
+	// CommitTime is a commit's committer time: a blind replay keeps the
+	// ticket's comments written by its head's (ticket.go).
+	CommitTime(ctx context.Context, dir, rev string) (time.Time, error)
 }
     Git is the subset of *gitx.Client the checkout check after each stage
     (and its restore) uses, a restart's check that a head is not an older

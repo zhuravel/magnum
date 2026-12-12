@@ -228,6 +228,9 @@ type Git interface {
 	WordUses(ctx context.Context, dir, rev, word string) ([]gitx.Use, error)
 	DirFiles(ctx context.Context, dir, rev string, dirs ...string) ([]string, error)
 	FileAt(ctx context.Context, dir, rev, file string) (string, error)
+	// CommitTime is a commit's committer time: a blind replay keeps the
+	// ticket's comments written by its head's (ticket.go).
+	CommitTime(ctx context.Context, dir, rev string) (time.Time, error)
 }
 
 // Keys interrupts a timed-out or cut agent role (esc to an agent, ctrl+c

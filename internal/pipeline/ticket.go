@@ -14,8 +14,10 @@ package pipeline
 // same ticket.md (DECISIONS "Magnum reads Linear issues"). The issue
 // is data, never in a prompt or an event: those carry the key, the status
 // name, the number of requirement fields and sizes. A blind replay reads
-// the ticket too: the requirements predate the PR, and no comment is read,
-// so nothing written after the review reaches its judge.
+// the ticket too (the requirements predate the PR), with only the comments
+// written by its head's commit time, so no answer written after the head
+// reaches its judge (DECISIONS "The ticket file carries the issue's
+// comments").
 
 import (
 	"context"
@@ -26,6 +28,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -158,6 +161,9 @@ func (rd *round) writeTicket(ctx context.Context) {
 	if !rd.ticketRead {
 		rd.ticketRead = true
 		rd.ticket = rd.readTicket(ctx)
+		if rd.ticket != nil && rd.in.Blind {
+			rd.ticket = rd.asOfHead(ctx, *rd.ticket)
+		}
 	}
 	t := rd.ticket
 	if t == nil {
@@ -175,7 +181,29 @@ func (rd *round) writeTicket(ctx context.Context) {
 	}
 	rd.ticketFile = path
 	status := textx.Clip(t.Status, 60)
-	rd.event(ctx, "info", "round.ticket", fmt.Sprintf("%s: %s (%s), %s, %d bytes", TicketFile, t.Key, status,
-		textx.Count(len(t.Fields), "requirement field", "requirement fields"), len(md)),
-		map[string]any{"key": t.Key, "status": status, "fields": len(t.Fields), "description_bytes": t.DescriptionBytes, "bytes": len(md), "file": path})
+	rd.event(ctx, "info", "round.ticket", fmt.Sprintf("%s: %s (%s), %s, %s, %d bytes", TicketFile, t.Key, status,
+		textx.Count(len(t.Fields), "requirement field", "requirement fields"), textx.Count(len(t.Comments), "comment", "comments"), len(md)),
+		map[string]any{"key": t.Key, "status": status, "fields": len(t.Fields), "comments": len(t.Comments), "description_bytes": t.DescriptionBytes,
+			"bytes": len(md), "file": path})
+}
+
+// asOfHead is a blind replay's ticket: t with only the comments written by
+// its head's commit time (Git.CommitTime in the checkout; Ticket.CommentsAsOf),
+// so no answer written after the head reaches its judge. A replay whose
+// head time cannot be read keeps no comment, with one info line.
+func (rd *round) asOfHead(ctx context.Context, t jira.Ticket) *jira.Ticket {
+	var at time.Time
+	err := errors.New("no git")
+	if rd.r.Git != nil {
+		at, err = rd.r.Git.CommitTime(ctx, rd.in.SlotPath, rd.in.TargetSHA)
+	}
+	if err != nil {
+		at = time.Time{}
+		if ctx.Err() == nil {
+			rd.event(ctx, "info", "round.ticket", fmt.Sprintf("a blind replay without its head's commit time: no comments in %s: %v", TicketFile, err),
+				map[string]any{"key": t.Key})
+		}
+	}
+	t = t.CommentsAsOf(at)
+	return &t
 }

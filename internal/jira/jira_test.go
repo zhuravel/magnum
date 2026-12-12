@@ -37,10 +37,16 @@ func withRule(t *testing.T, rule execx.Rule) (*Client, *execx.Fake) {
 	return &Client{Runner: fake, URL: testSite + "/", User: testUser, TokenFile: token}, fake
 }
 
+// issueComment is the comment field of issueJSON: one comment, whole in
+// the answer.
+const issueComment = `"comment": {"comments": [{"id": "10101", "author": {"displayName": "Erin Example", "emailAddress": "erin@example.com"}, ` +
+	`"body": "Ship it after the release", "created": "2026-11-05T14:30:00.000+0200", "updated": "2026-11-05T14:30:00.000+0200"}], ` +
+	`"maxResults": 1, "total": 1, "startAt": 0},`
+
 // issueJSON is what GET /rest/api/2/issue/PS-123?expand=names&fields=*all
-// answers, cut down: the fields a ticket keeps, a requirement field, fields
-// it never keeps (people, comments, a number), and the names map that
-// labels the custom fields.
+// answers, cut down: the fields a ticket keeps, a requirement field, its
+// comment, fields it never keeps (people, a number), and the names map
+// that labels the custom fields.
 const issueJSON = `{
   "key": "PS-123",
   "fields": {
@@ -59,7 +65,7 @@ const issueJSON = `{
     "assignee": {"displayName": "Alice Example", "emailAddress": "alice@example.com"},
     "reporter": {"displayName": "Bob Example"},
     "watches": {"watchCount": 2},
-    "comment": {"comments": [{"author": {"displayName": "Bob Example"}, "body": "Ship it after the release"}]},
+    ` + issueComment + `
     "attachment": [{"filename": "mockup.png"}]
   },
   "names": {
@@ -78,7 +84,9 @@ const issueJSON = `{
 // globbing, the time bound, the issue's URL with the names and every field,
 // JSON, the account's email and API token as curl's user (basic auth, never
 // in argv, a log or an error) and the status code after the body. Any other
-// directive (verbose, trace, a redirect followed) fails it.
+// directive (verbose, trace, a redirect followed) fails it. The read of the
+// issue's newest comments, when its answer holds only some of them, goes the
+// same way.
 func TestTheTicketRequestSendsTheCredentialsOnStdinNeverInArgv(t *testing.T) {
 	c, fake := answering(t, "200", issueJSON)
 	if _, err := c.Ticket(t.Context(), "PS-123"); err != nil {
@@ -88,30 +96,33 @@ func TestTheTicketRequestSendsTheCredentialsOnStdinNeverInArgv(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("curl calls = %d, want 1", len(calls))
 	}
-	cmd := calls[0]
-	if want := []string{"--disable", "--config", "-"}; !slices.Equal(cmd.Args, want) {
-		t.Errorf("argv = %q, want %q", cmd.Args, want)
+	onStdin := func(cmd execx.Cmd, url string) {
+		t.Helper()
+		if want := []string{"--disable", "--config", "-"}; !slices.Equal(cmd.Args, want) {
+			t.Errorf("argv = %q, want %q", cmd.Args, want)
+		}
+		if s := cmd.String(); strings.Contains(s, testToken) || strings.Contains(s, testUser) {
+			t.Errorf("the command line %q carries the credentials", s)
+		}
+		want := strings.Join([]string{
+			`silent`,
+			`show-error`,
+			`proto = "=https"`,
+			`globoff`,
+			`max-time = 20`,
+			`url = "` + url + `"`,
+			`header = "Accept: application/json"`,
+			`user = "` + testUser + `:` + testToken + `"`,
+			`write-out = "\n%{http_code}"`,
+		}, "\n") + "\n"
+		if stdin := string(cmd.Stdin); stdin != want {
+			t.Errorf("curl's config:\n%s\nwant exactly:\n%s", stdin, want)
+		}
+		if cmd.Timeout <= 20*time.Second || !cmd.Quiet || cmd.Mutates {
+			t.Errorf("cmd = timeout %s, quiet %v, mutates %v: want a read past curl's own bound, reported by its caller", cmd.Timeout, cmd.Quiet, cmd.Mutates)
+		}
 	}
-	if s := cmd.String(); strings.Contains(s, testToken) || strings.Contains(s, testUser) {
-		t.Errorf("the command line %q carries the credentials", s)
-	}
-	want := strings.Join([]string{
-		`silent`,
-		`show-error`,
-		`proto = "=https"`,
-		`globoff`,
-		`max-time = 20`,
-		`url = "https://example.atlassian.net/rest/api/2/issue/PS-123?expand=names&fields=*all"`,
-		`header = "Accept: application/json"`,
-		`user = "` + testUser + `:` + testToken + `"`,
-		`write-out = "\n%{http_code}"`,
-	}, "\n") + "\n"
-	if stdin := string(cmd.Stdin); stdin != want {
-		t.Errorf("curl's config:\n%s\nwant exactly:\n%s", stdin, want)
-	}
-	if cmd.Timeout <= 20*time.Second || !cmd.Quiet || cmd.Mutates {
-		t.Errorf("cmd = timeout %s, quiet %v, mutates %v: want a read past curl's own bound, reported by its caller", cmd.Timeout, cmd.Quiet, cmd.Mutates)
-	}
+	onStdin(calls[0], "https://example.atlassian.net/rest/api/2/issue/PS-123?expand=names&fields=*all")
 	// A key that is not one never reaches curl: it would land in the URL.
 	for _, bad := range []string{"", "PS-", "ps 1", "PS-1/../../myself", "PS-1?x=1", "-1", "PS-1a"} {
 		if _, err := c.Ticket(t.Context(), bad); err == nil {
@@ -121,14 +132,29 @@ func TestTheTicketRequestSendsTheCredentialsOnStdinNeverInArgv(t *testing.T) {
 	if n := len(fake.CallsWithPrefix("curl")); n != 1 {
 		t.Errorf("curl ran %d times, want once: a bad key must not reach it", n)
 	}
+
+	site := &recorded{answers: map[string]string{
+		ticketPath("PS-123"):                   issueWithComments(2, jiraComment(1, "Erin Example", 0, "First")) + "\n200",
+		commentsPath("PS-123", 0, MaxComments): commentsPage(2, jiraComment(2, "Erin Example", 1, "Second"), jiraComment(1, "Erin Example", 0, "First")) + "\n200",
+	}}
+	c, fake = withRule(t, execx.Rule{Prefix: []string{"curl"}, Fn: site.curl})
+	if _, err := c.Ticket(t.Context(), "PS-123"); err != nil {
+		t.Fatal(err)
+	}
+	if calls = fake.CallsWithPrefix("curl"); len(calls) != 2 {
+		t.Fatalf("curl calls = %d, want the issue and a page of its comments", len(calls))
+	}
+	onStdin(calls[1], "https://example.atlassian.net/rest/api/2/issue/PS-123/comment?maxResults=50&orderBy=-created&startAt=0")
 }
 
 // The ticket keeps the issue's key, URL, summary, status, type, priority,
 // labels, parent and description, and of the custom fields only those
 // whose name speaks of requirements (acceptance, criteria, requirement,
-// definition of done, scope) and whose value is text: never a person, a
-// comment, an attachment, a number or an option. The file renders them as
-// sections under a heading with the key and the URL, the text as given.
+// definition of done, scope) and whose value is text: never a person (a
+// comment's author's display name aside), an email, an attachment, a number
+// or an option. The file renders them as sections under a heading with the
+// key and the URL, the text as given, and the comments after them
+// (comments_test.go).
 func TestTheTicketKeepsOnlyItsRequirementFields(t *testing.T) {
 	c, _ := answering(t, "200", issueJSON)
 	tk, err := c.Ticket(t.Context(), "PS-123")
@@ -159,7 +185,7 @@ func TestTheTicketKeepsOnlyItsRequirementFields(t *testing.T) {
 			t.Errorf("ticket.md lacks %q:\n%s", want, md)
 		}
 	}
-	for _, gone := range []string{"Alice", "alice@example.com", "Bob", "Ship it", "mockup", "Story Points", "Team", "Platform", "Full scope", "Requirements", "watch"} {
+	for _, gone := range []string{"Alice", "alice@example.com", "Bob", "erin@example.com", "mockup", "Story Points", "Team", "Platform", "Full scope", "Requirements", "watch"} {
 		if strings.Contains(md, gone) {
 			t.Errorf("ticket.md carries %q:\n%s", gone, md)
 		}
@@ -362,10 +388,10 @@ func TestMyselfChecksTheCredentials(t *testing.T) {
 }
 
 // A team keeps its QA steps in a "QA Notes" custom field (Talkable's
-// customfield_11573), not in a comment: the ticket keeps it as a
-// requirement field, any case, and still never a comment, so the factory's
-// staging walker and a review round's ticket.md both read the QA steps.
-func TestTheTicketKeepsTheQANotesFieldButNoComment(t *testing.T) {
+// customfield_11573): the ticket keeps it as a requirement field, any case,
+// so the factory's staging walker and a review round's ticket.md both read
+// the QA steps.
+func TestTheTicketKeepsTheQANotesField(t *testing.T) {
 	body := strings.Replace(issueJSON, `"customfield_10040": "  ",`,
 		`"customfield_10040": "  ", "customfield_11573": "Sign in as a Write user and open the dashboard.",`, 1)
 	body = strings.Replace(body, `"customfield_10040": "Requirements"`, `"customfield_10040": "Requirements", "customfield_11573": "QA notes"`, 1)
@@ -381,8 +407,5 @@ func TestTheTicketKeepsTheQANotesFieldButNoComment(t *testing.T) {
 	md := string(tk.Markdown())
 	if !strings.Contains(md, "\n## QA notes\n\nSign in as a Write user and open the dashboard.\n") {
 		t.Errorf("ticket.md lacks the QA notes:\n%s", md)
-	}
-	if strings.Contains(md, "Ship it") {
-		t.Errorf("ticket.md carries a comment:\n%s", md)
 	}
 }

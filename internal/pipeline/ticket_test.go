@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -26,6 +27,17 @@ func ticketIssue(key string) string {
 		`"issuetype":{"name":"Story"},"description":"Referrers choose PayPal or a gift card.",` +
 		`"customfield_10010":"Given a referrer without a payout method, the dashboard asks for one.",` +
 		`"assignee":{"displayName":"Alice Example"}},"names":{"customfield_10010":"Acceptance Criteria"}}`
+}
+
+// ticketWithComments is ticketIssue(key) with two comments of the product
+// owner: an approval made at before and a QA note made at after.
+func ticketWithComments(key string, before, after time.Time) string {
+	comment := func(id, body string, at time.Time) string {
+		ts := at.UTC().Format("2006-01-02T15:04:05.000-0700")
+		return `{"id":"` + id + `","author":{"displayName":"Dana Product"},"body":"` + body + `","created":"` + ts + `","updated":"` + ts + `"}`
+	}
+	return strings.Replace(ticketIssue(key), `"assignee":`, `"comment":{"comments":[`+comment("1", "Approved: the two proposed fields.", before)+`,`+
+		comment("2", "QA found the refund page broken.", after)+`],"total":2,"maxResults":2,"startAt":0},"assignee":`, 1)
 }
 
 // withJira turns [jira] on for the env's rounds: the site, a Jira tracker
@@ -341,4 +353,69 @@ func TestARestartWritesTheTicketReadOnceForTheNewHead(t *testing.T) {
 		t.Fatalf("judge submits = %d, want 1", len(judge))
 	}
 	mustContain(t, "judge prompt", judge[0].Text, "\nticket: "+filepath.Join(e.dirOf(head2), TicketFile)+"\n")
+}
+
+// A blind replay's ticket.md keeps only the comments written by its head's
+// commit time, read in the checkout (Git.CommitTime), so no answer written
+// after the head reaches its judge; a replay whose head time cannot be read
+// keeps none and says so in one info line. A live round keeps them all and
+// reads no commit time.
+func TestABlindReplaysTicketKeepsOnlyTheCommentsWrittenByItsHead(t *testing.T) {
+	headAt := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	answer := func(key string) execx.Result {
+		return execx.Result{Stdout: []byte(ticketWithComments(key, headAt.Add(-time.Hour), headAt.Add(time.Hour)) + "\n200")}
+	}
+	for _, tc := range []struct {
+		name         string
+		blind, known bool
+		want, gone   []string
+	}{
+		{"live", false, false, []string{"## Comments\n", "Approved: the two proposed fields.", "QA found"}, nil},
+		{"replay", true, true, []string{"## Comments\n", "- 2026-11-05T11:00:00Z Dana Product: Approved: the two proposed fields.\n"}, []string{"QA found"}},
+		{"replay without its head's time", true, false, []string{"## Acceptance Criteria"}, []string{"Comments", "Approved", "QA found"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.withJira(answer)
+			if tc.known {
+				e.git.commitTimes = map[string]time.Time{target: headAt}
+			}
+			in := e.input(KindInitial)
+			in.PR.Title = new("[PS-123] Payout methods")
+			outcome := OutcomePosted
+			post := e.judgePosts(849, "COMMENTED", "COMMENT")
+			if tc.blind {
+				in.Blind, in.DryRun, outcome = true, true, OutcomeDryRun
+				post = e.judgePosts(0, "", "COMMENT")
+				post.gh, post.status = nil, "dry_run"
+			}
+			e.ag.behaviors[agents.RoleJudge] = []behavior{post.behavior(t)}
+			res, err := e.r.RunRound(e.ctx, in)
+			if err != nil || res.Outcome != outcome {
+				t.Fatalf("RunRound = %+v, %v", res, err)
+			}
+			b, err := os.ReadFile(filepath.Join(res.ReportDir, TicketFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustContain(t, TicketFile, string(b), tc.want...)
+			for _, gone := range tc.gone {
+				if strings.Contains(string(b), gone) {
+					t.Errorf("%s carries %q:\n%s", TicketFile, gone, b)
+				}
+			}
+			var noTime []string
+			for _, ev := range e.eventsOf("round.ticket") {
+				if strings.Contains(ev.Message, "commit time") {
+					noTime = append(noTime, ev.Level+" "+ev.Message)
+				}
+			}
+			if wantLine := tc.blind && !tc.known; len(noTime) != map[bool]int{true: 1}[wantLine] || wantLine && !strings.HasPrefix(noTime[0], "info ") {
+				t.Errorf("round.ticket lines about the head's time = %q, want one at info: %v", noTime, wantLine)
+			}
+			if asked := e.git.timesAsked; tc.blind != (len(asked) == 1) || tc.blind && asked[0] != in.SlotPath+" "+target {
+				t.Errorf("commit times asked = %q, want the head's in the checkout in a replay alone", asked)
+			}
+		})
+	}
 }
