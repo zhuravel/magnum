@@ -662,6 +662,19 @@ func TestSkillOwnPassOfAReReviewCoversTheNewCommits(t *testing.T) {
 // scratch package, the merged tree's worktree and a probe's place name it or
 // `result_file` in fewer words (-26, -20, -13); trimmed: the readiness
 // sentence's "do not rerun one that is not" (-9). The ceiling below leaves 2.
+// Then still 39,998 (2026-12-12, spec 02 of the strict-tier run): the
+// operator's rule that new code breaking a rule of the base's instruction
+// files is P2 in a schema, public API, stored format or dependency, else P3,
+// its comment citing the rule's base file:line and reason (181 bytes, the
+// skill at 39,997), came from the 51 the cap had left and 131 of unpinned
+// wording: the frontmatter's "context" (8), `reports`' "candidate" (10),
+// "configuration" as "config" (7), the stacked-PR sentence (12), the notes'
+// "and" (3), the platform rules' "that covers" and "an API's terms" (8), the
+// orphan's "it is" (6), `threads_file`'s `class` before its own sentence
+// (9), an answered finding's "no new comment", which the still-open re-post
+// rule says (16), the verdict's "P0 to P2" (15), "because of them" (7),
+// "inside" (4) and "issue comments or another review", which "the only
+// other writes" and section 0's one review say (26).
 // Every rule added must replace or shorten text.
 const skillMaxBytes = 39998
 
@@ -811,6 +824,31 @@ func TestAVisibleRenderingDefectIsAtLeastP2InEveryReview(t *testing.T) {
 	if !strings.Contains(sec4, rule) {
 		t.Error("the rendering-defect rule is not in section 4, which every review reads")
 	}
+}
+
+// A break of a rule the base's instruction files state reached P3 at most:
+// the P2 bullet asked for harm beyond the triggering request, and a break has
+// no runtime harm, so the review approved it. A PR added an attribute with a
+// legacy encryption library that the repository's decision record had
+// replaced, and stored a value of about 180 characters in a 64 KB `text`
+// column; two magnum reviews posted neither, and the operator ranked both P2
+// (2026-12-12). New code that breaks such a rule is P2 where it stays once
+// released (a schema, a public API, a stored format, a dependency), else P3,
+// and its comment cites the rule on the base and the reason the base gives.
+// The sentence ends the P2 bullet, which the verdict reads.
+func TestSkillRanksANewBreakOfAStatedRuleP2WhereItStaysOnceReleased(t *testing.T) {
+	const rule = "New code breaking a rule of the base's instruction files is P2 in a schema, public API, stored format or dependency, else P3; " +
+		"cite the rule's base file:line and its reason, if any."
+	skillSays(t, []string{rule}, nil)
+	for line := range strings.SplitSeq(skillSection(4), "\n") {
+		if strings.HasPrefix(line, "- `P2` should be fixed before the merge:") {
+			if !strings.Contains(line, rule) {
+				t.Error("the stated-rule sentence is not in section 4's P2 bullet")
+			}
+			return
+		}
+	}
+	t.Error("section 4 has no P2 bullet")
 }
 
 // Simplifications must remove something, stay out of sensitive code, keep to

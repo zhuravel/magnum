@@ -173,6 +173,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
   optional). Tests, failing first: TestAVisibleRenderingDefectIsAtLeastP2InEveryReview,
   TestTheExampleCorpusWantsEscapedMarkupOnAPageAtP2 and the body-only sentence in
   TestSkillShapesCommentsAroundTriggerAndSmallestFix.
+- **New code that breaks a stated repository rule is P2 where it stays once released** (2026-12-12, the
+  operator's rule for every author, spec 02 of the strict-tier run). Section 3 already kept such a break
+  out of `style_only`, but section 4's P2 needs harm beyond the triggering request, and a break of a written
+  rule has none at run time, so it reached P3 at most and the review approved the PR with it. A PR added a
+  new attribute with a legacy encryption library that the repository's decision record had replaced, and
+  stored a value of about 180 characters in a 64 KB `text` column; magnum reviewed it twice and posted
+  neither, and the operator's own review ranked both P2. The P2 bullet now ends: "New code breaking a rule
+  of the base's instruction files is P2 in a schema, public API, stored format or dependency, else P3; cite
+  the rule's base file:line and its reason, if any." In those four places the break stays once released;
+  elsewhere it is P3. The base's files decide, as in section 1, so a rule the PR itself adds or drops does
+  not. P2, not P1: there is no runtime harm, and P2's `Fix N problem(s) before merging.` already withholds
+  the approval without the blocking event. The skill stays within its cap of 39,998 bytes (now 39,997): the
+  sentence's 181 bytes come from the 51 the cap had left and 131 of unpinned wording, and no rule went: the
+  frontmatter's "context block" is "block"; `reports`' "candidate report" is "report"; "configuration" in
+  the code to read around a change is "config"; "For a stacked PR, report no problem in lower-layer code,
+  only a broken interaction" is "For lower-layer code of a stacked PR, report only a broken interaction";
+  the notes' "read them first and verify" is "read them first; verify"; the platform rules' "the whole
+  section that covers it" is "covering it" and "an API's terms" is "API terms"; an orphan harness file is
+  deleted "if broken"; `threads_file`'s gloss no longer lists `class` before the sentence that describes it;
+  an answered finding proved wrong loses ", no new comment", which "never re-post a still-open one inline"
+  says; the verdict's "the P0, P1 and P2 among the findings this review posts" is "the P0 to P2 findings
+  this review posts"; a finding is not dropped or marked fixed "for" newer commits, not "because of them";
+  PR content goes "in", not "inside", executable shell text; and "Do not post issue comments or another
+  review; the only other writes" is "Besides the review, the only other writes", since those writes exclude
+  an issue comment and the skill posts exactly one review. Rejected: P1 (it would block the merge for a
+  break with no runtime harm) and a raise of the cap or the ceiling (Codex drops the middle of a longer
+  read). Test, failing first: TestSkillRanksANewBreakOfAStatedRuleP2WhereItStaysOnceReleased.
 
 ## Checkouts and pools
 

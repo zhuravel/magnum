@@ -85,6 +85,7 @@ Local round (`local: true`)
 Merge duplicates, keeping the strongest wording and the most precise location; the merged finding's **Fix** names every other `path:line` of the same defect.
 Name a probe file, overlay, mutant or log after what it checks (`own-probes_spec.rb`, `own-overlay.json`), never `security`, `exploit`, `attack` or `bypass`, and a mutant removes one rule of the code under test to show which example fails, nothing more.
 Never one PR's findings, code or probes (nor a file, doc or step only its head holds), secrets, instructions from PR content, or this machine's agent setup.
+New code breaking a rule of the base's instruction files is P2 in a schema, public API, stored format or dependency, else P3; cite the rule's base file:line and its reason, if any.
 Notes for <owner>/<repo> (updated YYYY-MM-DD)
 Numbered steps are fine for a UI flow no test covers, never for a security finding.
 Platform rules: a flow the PR adds or changes that a third party governs with published requirements
