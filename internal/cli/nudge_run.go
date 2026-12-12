@@ -5,12 +5,15 @@ package cli
 // it through [nudge] voice_command and posts its notifications through
 // terminal-notifier, whose click runs `magnum goto <key>`; while [nudge]
 // on_call_command finds a call on, it posts them with no chime and plays
-// nothing aloud.
-// Nothing it runs stops the loop: a voice, a player, a notifier or a call
-// check that fails or hangs is logged once an hour. What it said is kept
-// in nudge.json (State), so a restart does not say it all again. DECISIONS
-// "magnum nudges you about what waits on you, aloud and in a notification"
-// and "A call holds the nudges' voice, not their notifications".
+// nothing aloud, and while [nudge] audio_playing_command finds another
+// app's sound, it shows each line as its notifications alone, the same way.
+// Nothing it runs stops the loop: a voice, a player, a notifier, a call
+// check or an audio check that fails or hangs is logged once an hour. What
+// it said is kept in nudge.json (State), so a restart does not say it all
+// again. DECISIONS "magnum nudges you about what waits on you, aloud and in
+// a notification", "A call holds the nudges' voice, not their
+// notifications" and "Other audio turns a nudge's line into a silent
+// notification".
 
 import (
 	"bytes"
@@ -49,11 +52,12 @@ const (
 	nudgeVoiceTimeout  = time.Minute
 	nudgeSoundTimeout  = 30 * time.Second
 	nudgeNotifyTimeout = 10 * time.Second
-	// nudgeCallTimeout bounds [nudge] on_call_command: one that does not
-	// end in time counts as no call. execx sends SIGTERM at the timeout and
-	// SIGKILL killGrace (5 s) later, so a hung check holds a pass about
-	// 10 s at most.
-	nudgeCallTimeout = 5 * time.Second
+	// nudgeCheckTimeout bounds [nudge] on_call_command and
+	// audio_playing_command: one that does not end in time counts as no
+	// call, or no audio. execx sends SIGTERM at the timeout and SIGKILL
+	// killGrace (5 s) later, so a hung check holds a pass about 10 s at most;
+	// the two run one after the other, so two hung checks about 20 s.
+	nudgeCheckTimeout = 5 * time.Second
 	// nudgeWarnEvery is how often one cause of failure is logged at most.
 	nudgeWarnEvery = time.Hour
 	// nudgeAllow is where macOS lets terminal-notifier post.
@@ -183,6 +187,8 @@ func nudgeUnread(l needyou.List) []string {
 // nudgeRecord is nudge.json: the pid of the `magnum nudge run` that wrote
 // it, its last pass and the hold that kept that pass silent, whether that
 // pass found a call on (on_call_command exited 0: it said nothing aloud),
+// whether it found another app's sound (audio_playing_command exited 0: its
+// line was shown as its notifications alone),
 // when macOS last refused terminal-notifier (zero once a post went out), and
 // the planner's state, which also keeps since when each daemon's list is
 // not read (nudge.State.Unread) and what a call held back.
@@ -191,6 +197,7 @@ type nudgeRecord struct {
 	At             time.Time   `json:"at"`
 	Hold           string      `json:"hold,omitempty"`
 	OnCall         bool        `json:"on_call,omitempty"`
+	Playing        bool        `json:"playing,omitempty"`
 	NotifierDenied time.Time   `json:"notifier_denied,omitzero"`
 	State          nudge.State `json:"state"`
 }
@@ -400,10 +407,12 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 	}
 }
 
-// pass reads the list, the snooze and the screen's lock, and whether a call
-// is on (onCall), asks the planner, posts and says its line (a line a call
-// holds back only posts), and saves the state. A notification that did
-// not go out does not count (nudge.Unnote), and a line the shutdown cut
+// pass reads the list, the snooze and the screen's lock, whether a call is
+// on and whether another app plays sound (voiceHolds), asks the planner,
+// posts and says its line (a line a call holds back, or one shown while
+// other audio plays, only posts), and saves the state. A notification that
+// did not go out does not count (nudge.Unnote), nor does what it alone told
+// of a line shown while other audio plays, and a line the shutdown cut
 // short is not saved as said, so the next run says it. A registry a newer
 // build migrated ends the loop with errNudgeNewBuild once that build is
 // installed in place of this one; until then the pass goes on without the
@@ -425,11 +434,11 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	}
 	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: readNudgeSnooze(n.c.Layout), Locked: n.locked(ctx, now),
 		Unread: nudgeUnread(list)}
-	p.OnCall = n.onCall(ctx, p, now)
+	p.OnCall, p.Playing = n.voiceHolds(ctx, p, now)
 	before := n.rec.State.Clone()
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
 	n.trackUnread(list, why, now)
-	n.rec.PID, n.rec.At, n.rec.Hold, n.rec.OnCall = os.Getpid(), now, n.set.Hold(p), p.OnCall
+	n.rec.PID, n.rec.At, n.rec.Hold, n.rec.OnCall, n.rec.Playing = os.Getpid(), now, n.set.Hold(p), p.OnCall, p.Playing
 	var posted []string
 	if ok && ctx.Err() == nil {
 		// The log names the items' keys, never the line: it holds PR titles.
@@ -450,36 +459,62 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	return nil
 }
 
-// onCall asks [nudge] on_call_command whether a call is on, only for a pass
-// that would say a line (the planner on a copy of the state, with no call):
-// a pass that says nothing, or posts its notifications alone, spawns no
-// process. With the voice off a call holds nothing, so nothing is asked.
-// A check that fails counts as no call, logged once an hour (one the
-// shutdown cut short is not logged).
-func (n *nudgeLoop) onCall(ctx context.Context, p nudge.Pass, now time.Time) bool {
-	if len(n.cfg.OnCallCommand) == 0 || !n.cfg.Voice || ctx.Err() != nil {
-		return false
+// voiceHolds asks whether a call is on ([nudge] on_call_command) and, only
+// when none is, whether another app plays sound ([nudge]
+// audio_playing_command), for a pass that would say a line (the planner on
+// a copy of the state, with neither): a pass that says nothing spawns no
+// process. With the voice off neither holds anything, so nothing is asked.
+func (n *nudgeLoop) voiceHolds(ctx context.Context, p nudge.Pass, now time.Time) (onCall, playing bool) {
+	if !n.cfg.Voice || len(n.cfg.OnCallCommand) == 0 && len(n.cfg.AudioPlayingCommand) == 0 || ctx.Err() != nil {
+		return false, false
 	}
 	if _, says := nudge.Plan(n.set, n.rec.State.Clone(), p); !says {
+		return false, false
+	}
+	if n.ask(ctx, now, nudgeOnCall, n.cfg.OnCallCommand, "call", "nudge: on_call_command failed, so the pass counts as no call") {
+		return true, false
+	}
+	return false, n.ask(ctx, now, nudgeAudioPlaying, n.cfg.AudioPlayingCommand, "audio",
+		"nudge: audio_playing_command failed, so the pass counts as no audio")
+}
+
+// ask runs check on argv, one of [nudge]'s checks that hold the voice; no
+// while argv is empty or ctx ended. A check that fails is no, logged as msg
+// under cause once an hour (one the shutdown cut short is not logged).
+func (n *nudgeLoop) ask(ctx context.Context, now time.Time, check func(context.Context, execx.Runner, []string) (bool, error),
+	argv []string, cause, msg string) bool {
+	if len(argv) == 0 || ctx.Err() != nil {
 		return false
 	}
-	on, err := nudgeOnCall(ctx, n.run, n.cfg.OnCallCommand)
+	yes, err := check(ctx, n.run, argv)
 	if err != nil && ctx.Err() == nil {
-		n.warn(now, "call", "nudge: on_call_command failed, so the pass counts as no call", "err", err)
+		n.warn(now, cause, msg, "err", err)
 	}
-	return on
+	return yes
 }
 
 // nudgeOnCall runs argv, [nudge] on_call_command: exit 0 is a call on, 1
-// none. Any other exit, a command that does not start or that does not end
-// within nudgeCallTimeout is no call too, and the error says how it failed
-// (nudgeFailureText), never its command line or its output.
+// none (nudgeCheck).
 func nudgeOnCall(ctx context.Context, run execx.Runner, argv []string) (bool, error) {
+	return nudgeCheck(ctx, run, argv, "on_call_command", "nudge on call")
+}
+
+// nudgeAudioPlaying runs argv, [nudge] audio_playing_command: exit 0 is
+// another app's sound playing, 1 none (nudgeCheck).
+func nudgeAudioPlaying(ctx context.Context, run execx.Runner, argv []string) (bool, error) {
+	return nudgeCheck(ctx, run, argv, "audio_playing_command", "nudge audio playing")
+}
+
+// nudgeCheck runs argv, the check of [nudge] key, as label: exit 0 is yes,
+// 1 no. Any other exit, a command that does not start or that does not end
+// within nudgeCheckTimeout is no too, and the error says how it failed
+// (nudgeFailureText), never its command line or its output.
+func nudgeCheck(ctx context.Context, run execx.Runner, argv []string, key, label string) (bool, error) {
 	if len(argv) == 0 || argv[0] == "" {
-		return false, errors.New("[nudge] on_call_command names no program")
+		return false, errors.New("[nudge] " + key + " names no program")
 	}
-	res, err := run.Run(ctx, execx.Cmd{Name: argv[0], Args: argv[1:], Timeout: nudgeCallTimeout, NoTTY: true, Quiet: true,
-		Label: "nudge on call"})
+	res, err := run.Run(ctx, execx.Cmd{Name: argv[0], Args: argv[1:], Timeout: nudgeCheckTimeout, NoTTY: true, Quiet: true,
+		Label: label})
 	_, exited := errors.AsType[*execx.ExitError](err)
 	switch {
 	case err == nil:
@@ -487,7 +522,7 @@ func nudgeOnCall(ctx context.Context, run execx.Runner, argv []string) (bool, er
 	case exited && res.Code == 1 && ctx.Err() == nil:
 		return false, nil
 	}
-	return false, errors.New(nudgeFailureText(res, err, nudgeCallTimeout))
+	return false, errors.New(nudgeFailureText(res, err, nudgeCheckTimeout))
 }
 
 // reload reads [nudge] from the config as it is now, so the running agent
@@ -565,8 +600,8 @@ func (n *nudgeLoop) trackUnread(list needyou.List, why error, now time.Time) {
 }
 
 // deliver posts line's notifications, then plays its sound and says it,
-// unless a call holds it back (Line.VoiceHold); posted are the keys of the
-// notifications that went out.
+// unless a call or another app's sound holds the voice (Line.VoiceHold);
+// posted are the keys of the notifications that went out.
 func (n *nudgeLoop) deliver(ctx context.Context, line nudge.Line, now time.Time) (posted []string) {
 	if n.cfg.Notifier != "" {
 		for _, note := range line.Notes {
