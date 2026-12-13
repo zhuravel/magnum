@@ -223,17 +223,43 @@ type Options struct {
 	// is flagged under the run's id, its base name.
 	RunDir string
 	// Worktrees is the directory the case's worktree goes in,
-	// Worktrees/<case> (caseWorktree); "" = RunsRoot/wt, `magnum eval
-	// run`'s. The daemon's gate gives its own
-	// (paths.Layout.LearnEvalWorktrees), so the two never replace each
-	// other's worktree of a case.
+	// Worktrees/<case> (caseWorktree); "" = `magnum eval run`'s, [eval]
+	// worktrees/eval, else RunsRoot/wt. The daemon's gate gives its own
+	// (GateWorktrees), so the two never replace each other's worktree of a
+	// case.
 	Worktrees string
 }
 
-// caseWorktree is where case name's worktree goes: o.Worktrees/<name>, or
-// RunsRoot/wt/<name>.
+// caseWorktree is where case name's worktree goes: o.Worktrees/<name>, else
+// [eval] worktrees/eval/<name> (d.Config's), else RunsRoot/wt/<name>.
 func caseWorktree(d Deps, o Options, name string) string {
-	return filepath.Join(cmp.Or(o.Worktrees, filepath.Join(RunsRoot(d.Layout), "wt")), name)
+	dir := o.Worktrees
+	if dir == "" {
+		dir = filepath.Join(RunsRoot(d.Layout), "wt")
+		if root := worktreesRoot(d.Config); root != "" {
+			dir = filepath.Join(root, "eval")
+		}
+	}
+	return filepath.Join(dir, name)
+}
+
+// GateWorktrees is the directory of the skill gate's case worktrees, its
+// replays' Options.Worktrees: [eval] worktrees/learn, else
+// paths.Layout.LearnEvalWorktrees; never `magnum eval run`'s
+// (caseWorktree).
+func GateWorktrees(l paths.Layout, cfg *config.Config) string {
+	if root := worktreesRoot(cfg); root != "" {
+		return filepath.Join(root, "learn")
+	}
+	return l.LearnEvalWorktrees()
+}
+
+// worktreesRoot is cfg's [eval] worktrees ("" = none, or no config).
+func worktreesRoot(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	return cfg.Eval.Worktrees
 }
 
 func (d Deps) now() time.Time {

@@ -321,4 +321,30 @@ func TestTheGatesCaseWorktreesAreNotEvalRunsOwn(t *testing.T) {
 	if strings.HasPrefix(gate, RunsRoot(l)+string(filepath.Separator)) || strings.HasPrefix(gate, l.LearnWorktrees()+string(filepath.Separator)) {
 		t.Fatalf("the gate's worktree %s is under the runs root or the editor's worktrees", gate)
 	}
+	// No [eval] worktrees: the daemon's gate gets the state directory's, as before.
+	for _, cfg := range []*config.Config{nil, {}} {
+		if got := GateWorktrees(l, cfg); got != l.LearnEvalWorktrees() {
+			t.Fatalf("the gate's worktrees with config %v: %s, want %s", cfg, got, l.LearnEvalWorktrees())
+		}
+	}
+	if got := caseWorktree(Deps{Layout: l, Config: &config.Config{}}, Options{}, "miss-12"); got != cli {
+		t.Fatalf("eval run's worktree with no [eval] worktrees: %s, want %s", got, cli)
+	}
+}
+
+// [eval] worktrees moves both replays' case worktrees under it, apart:
+// `magnum eval run`'s to <worktrees>/eval/<case>, the daemon's gate's to
+// <worktrees>/learn/<case>; options that name a directory still win.
+func TestEvalWorktreesHoldsBothReplaysCaseWorktreesApart(t *testing.T) {
+	l := paths.Layout{Home: t.TempDir()}
+	root := filepath.Join(t.TempDir(), "magnum-eval")
+	d := Deps{Layout: l, Config: &config.Config{Eval: config.Eval{Worktrees: root}}}
+	cli := caseWorktree(d, Options{}, "miss-12")
+	gate := caseWorktree(d, Options{Worktrees: GateWorktrees(l, d.Config)}, "miss-12")
+	if cli != filepath.Join(root, "eval", "miss-12") || gate != filepath.Join(root, "learn", "miss-12") {
+		t.Fatalf("worktrees: eval run %s, the gate %s; want both under %s, apart", cli, gate, root)
+	}
+	if got := caseWorktree(d, Options{Worktrees: "/elsewhere"}, "miss-12"); got != "/elsewhere/miss-12" {
+		t.Fatalf("the options' directory: %s, want /elsewhere/miss-12", got)
+	}
 }

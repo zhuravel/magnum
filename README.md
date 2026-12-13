@@ -10784,8 +10784,9 @@ its targets could be replayed, or when the only targets it improved are declined
 reported ("only declined findings improved: review the rule it adds": one author's reply and one
 classifier's answer would otherwise take a kind of finding out of every review without you seeing it). Its replays are stored like `magnum eval
 run`'s (`magnum eval list` shows them), and the result with the proposal; each case replays in a worktree of
-the gate's own (`~/.local/state/magnum/learn/eval/wt/<case>`, never the one `magnum eval run` replaces), and
-`magnum eval run` refuses to start while a gate runs (it names the proposal). The gate waits
+the gate's own (`~/.local/state/magnum/learn/eval/wt/<case>`, or `<worktrees>/learn/<case>` with `[eval]
+worktrees`; never the one `magnum eval run` replaces), and `magnum eval run` refuses to start while a gate runs
+(it names the proposal). The gate waits
 while the Codex budget is at `[usage] codex_soft` (one toast per window), under a drain, `magnum pause`, a
 paused reviewing CLI or one a launch failure shared across pull requests holds (while the hold's 15 minutes
 run or a round probes it; checked before each replay, so one that comes while it runs stops it), and counts
@@ -11538,7 +11539,12 @@ named apart from the PR's own and from every other run's (tagged `eval-<6 hex di
 workspace `eval <repo>#<N>`; the roles are told not to read the PR's reviews, comments or later
 commits, and nothing is posted. A case's worktree (`~/.local/state/magnum/eval/wt/<case>`, the skill gate's
 under `~/.local/state/magnum/learn/eval/wt/`) is prepared as a per-PR review checkout of its repository is, so its
-roles can run what a real round runs. For a repository with a `[[pool]]`: the pool's `copy_files` from its
+roles can run what a real round runs. Each is a full checkout while its replay runs: to keep them off the internal
+disk, as the slots and clones, set `[eval] worktrees = "/Volumes/External/magnum-eval"`, and `magnum eval run`'s go
+to `<worktrees>/eval/<case>`, the gate's to `<worktrees>/learn/<case>` (`~` expands; never `/Volumes` or a volume's
+root). A replay creates that directory only in a parent that exists: while the volume is not mounted, the replay
+fails with why and nothing is created in its place (the gate stops as on any replay without a score, and tries
+again later). For a repository with a `[[pool]]`: the pool's `copy_files` from its
 `main_clone`, its `setup`, then its `post_checkout` (the installs a slot's checkout runs, which a fresh worktree
 has none of), each through `mise exec` as its slots run them. Without a pool: the `[[repo]]` `copy_files` from
 the clone and its `setup` (else the clone's `.config/wt.toml` `post-create` and `post-start` hooks). The clone's
@@ -11646,7 +11652,7 @@ factory asks you only P0 to P2 questions, so a P3 question, which stays among th
 the defect (and `severity = "P3"` is refused), nor does a finding that is no question (the writer would decide
 it); neither counts as noise. `magnum eval run --case <name>` replays it as any case, with the same lock, the
 same `--candidate` and `--no-notes`: a detached worktree at the frozen head in the case's worktree path
-(`~/.local/state/magnum/eval/wt/<case>`), of the `[[factory.repo]]`'s main clone, which holds every commit its
+(`~/.local/state/magnum/eval/wt/<case>`, or under `[eval] worktrees`), of the `[[factory.repo]]`'s main clone, which holds every commit its
 copies made (else the clone a posted case uses; a commit it lacks is fetched by id), and the round run again
 (`evalrun.RunLocal`) under the same synthetic number with the frozen title, plan, ticket and answers (written as
 the factory writes them now) and roles. Its reviewer reads the factory's local reviewer prompt,

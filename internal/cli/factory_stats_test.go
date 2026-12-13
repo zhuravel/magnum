@@ -349,15 +349,16 @@ func TestFactoryBaselineFreezesOnceFromTranscriptsPerTicket(t *testing.T) {
 }
 
 // The sessions magnum and the factory start hold magnum's prompts, not your
-// words: a session that started in magnum's data or state directory, in a
-// [[pool]] slot (any number, not only up to max), in a per-PR worktree or in
-// a factory copy, or below one, is magnum's; your own clones and worktrees
-// beside them are not.
+// words: a session that started in magnum's data or state directory, in
+// [eval] worktrees, in a [[pool]] slot (any number, not only up to max), in a
+// per-PR worktree or in a factory copy, or below one, is magnum's; your own
+// clones and worktrees beside them are not.
 func TestBaselineKnowsWhereMagnumStartsSessions(t *testing.T) {
 	t.Parallel()
 	cfg := &config.Config{
 		Pools:   []config.Pool{{Repo: "example/shop", SlotName: "review{n}", SlotPath: "/p/shop.review{n}", Max: 2}},
 		Factory: config.Factory{Repos: []config.FactoryRepo{{Repo: "example/shop", Copies: "/p/copies/shop{n}", MaxCopies: 2}}},
+		Eval:    config.Eval{Worktrees: "/v/magnum-eval"},
 	}
 	magnums := baselineMagnumDir(paths.Layout{DataDir: "/x/share/magnum", StateDir: "/x/state/magnum"}, cfg)
 	for dir, want := range map[string]bool{
@@ -365,6 +366,8 @@ func TestBaselineKnowsWhereMagnumStartsSessions(t *testing.T) {
 		"/x/share/magnum/notes/.curate-shop":  true,
 		"/x/share/magnum/learn/retro":         true,
 		"/x/state/magnum/eval/wt/case-1":      true,
+		"/v/magnum-eval/learn/case-1":         true,
+		"/v":                                  false,
 		"/p/shop.review3":                     true,
 		"/p/shop.review12/app":                true,
 		"/p/copies/shop2/lib/":                true,

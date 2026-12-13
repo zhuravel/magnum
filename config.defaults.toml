@@ -2,7 +2,7 @@
 # Your settings do not go here: put them in ~/.config/magnum/config.toml ($XDG_CONFIG_HOME/magnum/config.toml
 # when that is set; `magnum init` writes one). Its [[watch]], [[identity]], [[pool]] and [[repo]] blocks are
 # appended, any key it sets under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core], [board], [nudge], [github], [pipeline], [usage], [triage],
-# [learn], [notes], [webhooks], [jira], [linear], [staging], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
+# [learn], [notes], [webhooks], [jira], [linear], [staging], [eval], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
 # kinds merge by name, see its section), its [[role]] blocks override the role of the same
 # name key by key (other names are appended), and its [spend.<level>] tables merge by level, role and key. App private keys are PEM files ([[identity]] private_key_file, by
 # convention ~/.config/magnum/keys/<identity>.pem); only the older private_key_env reads one from an environment
@@ -504,6 +504,18 @@ restart = "idle"                  # after a landing: "idle" restarts the daemon 
 regression_points = 10            # a landed version whose declined and argued share of its posted findings grows by
 regression_min_findings = 20      #   this many points (1 to 100) over the previous version's, once each posted at least
                                   #   this many findings, gets one revert proposal, which the gate holds for review
+
+# Eval replays, `magnum eval run`'s and the skill gate's of a proposal: each case replays in a worktree of its
+# repository, a full checkout (about 1 GB for a large repository) while the replay runs.
+
+[eval]
+# worktrees = ""                  # the directory of the cases' worktrees: `magnum eval run`'s in <worktrees>/eval/<case>,
+                                  # the skill gate's in <worktrees>/learn/<case>, apart so neither replaces the other's;
+                                  # "" = the state directory's (eval/wt/<case>, learn/eval/wt/<case>). ~ expands.
+                                  # On an external disk ("/Volumes/External/magnum-eval", never /Volumes or a volume's
+                                  # root): its parent must exist when a replay starts, so while the volume is not
+                                  # mounted the replay fails with why (the gate stops as on a replay without a score)
+                                  # and nothing is created in its place on the internal disk
 
 # Repository notes (~/.local/share/magnum/notes/<owner>/<repo>.md and the harness directory of QA scripts
 # beside it): every review role reads them first, the judge rewrites them. Every version is kept in the

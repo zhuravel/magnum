@@ -37,7 +37,7 @@ func registryReadOnlyDSN(path string) string {
 // makes, in the daemon's process (Amendment A1: the engine cannot import
 // evalrun, which runs it): a case replays with the daemon's layout, config,
 // registry (for the PR's Codex flag) and logger, in a worktree of the
-// gate's own (paths.Layout.LearnEvalWorktrees, never `magnum eval run`'s,
+// gate's own (evalrun.GateWorktrees, never `magnum eval run`'s,
 // which refuses to run while a gate does); the inputs are those of
 // the config pointed at a candidate directory (a local round's with the
 // local reviewer prompt: evalrun.LocalReviewInputs); the runs and the
@@ -55,7 +55,7 @@ func daemonGate(c *Context, a *app.App) func(*engine.Deps) {
 			Warn: func(format string, args ...any) { a.Logger.Warn("skill gate: " + fmt.Sprintf(format, args...)) }}
 		d.EvalCase = func(ctx context.Context, ec eval.Case, o engine.EvalGateOptions) eval.CaseRun {
 			return evalrun.RunCase(ctx, deps, ec, evalrun.Options{Candidate: o.Candidate, JudgeOnly: o.JudgeOnly, RunDir: o.RunDir, AgentTag: o.AgentTag,
-				Worktrees: a.Layout.LearnEvalWorktrees()})
+				Worktrees: evalrun.GateWorktrees(a.Layout, a.Config)})
 		}
 		d.EvalInputs = func(candidate string) (string, string, error) {
 			cfg := a.Config

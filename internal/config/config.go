@@ -80,6 +80,7 @@ type Config struct {
 	Jira       Jira       `toml:"jira"`
 	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
+	Eval       Eval       `toml:"eval"`
 	Factory    Factory    `toml:"factory"`
 	Identities []Identity `toml:"identity"`
 	Watches    []Watch    `toml:"watch"`
@@ -1063,7 +1064,7 @@ func LoadWithOptions(layout paths.Layout, file string, opts LoadOptions) (*Confi
 
 // applyOverlay merges the user config: [[identity]], [[watch]], [[pool]]
 // and [[repo]] entries are appended; keys present under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core],
-// [github], [pipeline], [usage], [triage], [learn], [notes], [board], [nudge], [webhooks], [jira], [staging] and [factory] override the committed values key by key,
+// [github], [pipeline], [usage], [triage], [learn], [notes], [board], [nudge], [webhooks], [jira], [linear], [staging], [eval] and [factory] override the committed values key by key,
 // and [spend.<level>] tables merge into the base's by level, role and key (mergeSpendLevels).
 // Its [kinds.<name>] keys and [[role]] blocks are returned for buildPipeline:
 // kind keys override key by key, a [[role]] named like an existing role
@@ -1102,6 +1103,7 @@ func (c *Config) applyOverlay(path string, data []byte) (*layer, error) {
 	overlaySection(md, "jira", &c.Jira, &o.Jira)
 	overlaySection(md, "linear", &c.Linear, &o.Linear)
 	overlaySection(md, "staging", &c.Staging, &o.Staging)
+	overlaySection(md, "eval", &c.Eval, &o.Eval)
 	l, err := readLayerData(path, data, false, md, o.Kinds, o.Roles)
 	if err != nil {
 		return nil, fmt.Errorf("config overlay %s: %w", path, err)
@@ -1254,6 +1256,7 @@ func (c *Config) expand() {
 	c.Jira.TokenFile = c.configPath(c.Jira.TokenFile)
 	c.Linear.TokenFile = c.configPath(c.Linear.TokenFile)
 	c.expandStaging()
+	c.expandEval()
 	c.expandNudge()
 	c.expandRex()
 	c.expandHerdrCore()

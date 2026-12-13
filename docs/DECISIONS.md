@@ -26950,6 +26950,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheBoardRowOfAHeldReviewNamesItsScopeAndHead, TestAHeldReviewWaitsOnYouAsReviewHeld,
   TestPOnAHeldReviewAsksAndPostsItOnItsHead, TestTAsksBeforeTheJudgeEditsTheHeldReview,
   TestExplainsAHeldReviewInTheHoldsWords, the strict goldens and held_edit, and every other golden unchanged.
+- **`[eval] worktrees` takes the eval replays' worktrees off the internal disk** (2026-12-13). The operator
+  moved the review slots and per-PR clones to an external volume (`[[pool]] slot_path`, `[[watch]] clone_root`)
+  to keep the internal SSD free, but each case of `magnum eval run` and of the skill gate still replayed in a
+  full checkout under the state directory (`<state>/eval/wt/<case>`, `<state>/learn/eval/wt/<case>`), about
+  1 GB per running replay on the internal SSD. The key, empty by default (the paths stay as they were), puts
+  `magnum eval run`'s in `<worktrees>/eval/<case>` and the gate's in `<worktrees>/learn/<case>`
+  (`evalrun.GateWorktrees`): still two directories, since a replay replaces the worktree at its path and the two
+  must never meet. `~` expands; `Options.Worktrees` still overrides. The volume rule is `[staging] mirror_dir`'s
+  (`slot_path` and `clone_root` have none: their directories are made with `MkdirAll`): the config refuses
+  `/Volumes` and a volume's root (`volumeMountDir`, now shared by both keys), and a replay creates the directory
+  only in a parent that exists (`os.Mkdir`, then an `os.Root` on it for what lies below), so while the volume is
+  away it fails before git adds anything, its error naming the key and asking whether its volume is mounted, and
+  nothing appears at `/Volumes/<name>` on the internal disk. The gate does not refuse up front: such a replay is
+  one without a score, which stops the gate by its existing rules (the proposal stays `gating`, the gate tries
+  again later, the third such stop holds it naming the error). That is the simplest: the check sits where the
+  directory is made, and a volume that comes back is used at the next try with nothing to clear. Rejected: a
+  check in the gate before its replays (a second copy of the rule, and the volume can go between the two), and
+  the mirror's device check of `/Volumes/<name>` (a plain folder there that something else left passes; nothing
+  magnum does makes one now). `magnum factory baseline` counts a session started under the key as magnum's.
+  Left as is: the key is not among `ReviewWorkPaths`, so the stall watchdog, the pane servers' volume probe and
+  doctor name its volume only when the slots or clones share it; a worktree `--keep` left in the old directory
+  stays there when the key changes. Tests: TestEvalWorktreesDefaultsToNoneExpandsTildeAndStaysOffAVolumesRoot,
+  TestEvalWorktreesHoldsBothReplaysCaseWorktreesApart, TestAReplayIntoEvalWorktreesOnAnAbsentVolumeCreatesNothing
+  (fails with `MkdirAll` back), TestTheGatesCaseWorktreesAreNotEvalRunsOwn, TestBaselineKnowsWhereMagnumStartsSessions.
 
 ## The factory (2026-11-03)
 

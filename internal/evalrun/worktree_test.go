@@ -346,6 +346,48 @@ func TestCopyFilesThatCannotBeWrittenEndTheCaseWithoutATeardown(t *testing.T) {
 	}
 }
 
+// [eval] worktrees on a volume that is not mounted (its /Volumes/<name> missing) fails the replay
+// before git adds anything, with why, and creates nothing in its place on the system disk: neither
+// the volume's folder nor the worktrees' directory. Once the volume is back, the case replays in
+// <worktrees>/eval/<case>, the directories below the volume made then.
+func TestAReplayIntoEvalWorktreesOnAnAbsentVolumeCreatesNothing(t *testing.T) {
+	f := newPrepFixture(t)
+	volume := filepath.Join(t.TempDir(), "External")
+	if err := os.Mkdir(volume, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(volume); err != nil { // unmounted
+		t.Fatal(err)
+	}
+	root := filepath.Join(volume, "magnum-eval")
+	f.d.Config.Eval.Worktrees = root
+	cr := RunCase(context.Background(), f.d, localEvalCase(t), f.options())
+	if cr.Outcome != OutcomeError || cr.Score != nil || len(f.rounds) != 0 {
+		t.Fatalf("case run %+v (%d rounds), want an error and no round", cr, len(f.rounds))
+	}
+	if !strings.Contains(cr.Error, "[eval] worktrees "+tilde(root)) || !strings.Contains(cr.Error, "is its volume mounted?") {
+		t.Fatalf("error %q, want it to name [eval] worktrees and its volume", cr.Error)
+	}
+	if got := f.h.said(); len(got) != 0 {
+		t.Fatalf("steps %q, want none", got)
+	}
+	if _, err := os.Lstat(volume); !os.IsNotExist(err) {
+		t.Fatalf("the volume's folder was created on the system disk: %v", err)
+	}
+
+	if err := os.Mkdir(volume, 0o700); err != nil { // mounted again
+		t.Fatal(err)
+	}
+	cr = RunCase(context.Background(), f.d, localEvalCase(t), f.options())
+	if cr.Outcome != pipeline.OutcomeDryRun || cr.Score == nil {
+		t.Fatalf("case run %+v once the volume is back", cr)
+	}
+	wt := filepath.Join(root, "eval", "task-1-round-1")
+	if hooks := f.h.ran(); len(hooks) == 0 || hooks[0].Dir != wt {
+		t.Fatalf("hooks %v, want the setup in %s", hooks, wt)
+	}
+}
+
 // A repository with no setup and no copy_files keeps the bare worktree a replay always had: no
 // command runs in it, and nothing is copied or rendered into it, even with a local mise file and the
 // file in the main clone.

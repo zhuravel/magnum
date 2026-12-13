@@ -298,6 +298,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateNudge()...)
 	errs = append(errs, c.validateJira()...)
 	errs = append(errs, c.validateStaging()...)
+	errs = append(errs, c.validateEval()...)
 	errs = append(errs, c.validateFactory()...)
 	switch c.GitHub.Transport {
 	case "gh", "direct":

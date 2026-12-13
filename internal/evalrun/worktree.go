@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -308,6 +309,29 @@ func (d Deps) replaceCaseWorktree(ctx context.Context, git *gitx.Client, p caseP
 	return nil
 }
 
+// makeWorktrees creates dir, the directory a case's worktree goes in. Under
+// root ([eval] worktrees) it creates root only in a parent that exists
+// (os.Mkdir), and what lies below root through an os.Root on it: while
+// root's volume is not mounted (/Volumes/<name> missing) the replay fails
+// with why, and nothing is created in its place on the system disk. Any
+// other dir (the state directory's, or root "") is created whole.
+func makeWorktrees(root, dir string) error {
+	in, err := filepath.Rel(root, dir)
+	if root == "" || err != nil || !filepath.IsLocal(in) {
+		return os.MkdirAll(dir, 0o700)
+	}
+	if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("[eval] worktrees %s cannot be created in its parent (is its volume mounted?), and nothing is created in its place: %w",
+			tilde(root), err)
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return fmt.Errorf("[eval] worktrees: %w", err)
+	}
+	defer r.Close()
+	return r.MkdirAll(in, 0o700)
+}
+
 // addCaseWorktree adds case name's worktree (caseWorktree) of clone at
 // head, detached, and prepares it (prepare) as a per-PR review checkout of
 // repo for PR number based on base, its commands run through run, under
@@ -328,7 +352,7 @@ func (d Deps) addCaseWorktree(ctx context.Context, cfg *config.Config, git *gitx
 	if planErr != nil {
 		return p, done, eval.OutcomeEnvironment, fmt.Errorf("prepare the worktree as a review checkout of %s: %w", repo, planErr)
 	}
-	if err := os.MkdirAll(filepath.Dir(wt), 0o700); err != nil {
+	if err := makeWorktrees(worktreesRoot(d.Config), filepath.Dir(wt)); err != nil {
 		return p, done, OutcomeError, err
 	}
 	// One path per case across runs (of `magnum eval run`, or of the

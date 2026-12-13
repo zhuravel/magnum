@@ -7301,6 +7301,7 @@ type Config struct {
 	Jira       Jira       `toml:"jira"`
 	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
+	Eval       Eval       `toml:"eval"`
 	Factory    Factory    `toml:"factory"`
 	Identities []Identity `toml:"identity"`
 	Watches    []Watch    `toml:"watch"`
@@ -8192,6 +8193,20 @@ type Duration struct{ time.Duration }
     "2h") with whole days allowed in front ("30d", "1d12h").
 
 func (d *Duration) UnmarshalText(b []byte) error
+
+type Eval struct {
+	// Worktrees holds the cases' worktrees, a full checkout of the
+	// repository each while its replay runs: `magnum eval run`'s in
+	// <worktrees>/eval/<case>, the skill gate's in <worktrees>/learn/<case>,
+	// apart so that neither replaces the other's; "" = the state
+	// directory's (paths.Layout.Eval's wt/, LearnEvalWorktrees). Absolute
+	// after ~ expands, and neither /Volumes nor a volume's root. A replay
+	// creates it only when its parent exists (evalrun), so while its volume
+	// is not mounted the replay fails and nothing is created in its place.
+	Worktrees string `toml:"worktrees"`
+}
+    Eval is the [eval] table: where the replays of eval cases put the cases'
+    worktrees, `magnum eval run`'s and the skill gate's (internal/evalrun).
 
 type Factory struct {
 	// MaxActive is how many tasks may have live agents or a held copy at
@@ -16933,6 +16948,11 @@ func FreezeLocal(ctx context.Context, d Deps, taskID int64, round, cycle int) (L
     diff and judge the whole change alone, scored against the findings of a
     round that read the merge alone.
 
+func GateWorktrees(l paths.Layout, cfg *config.Config) string
+    GateWorktrees is the directory of the skill gate's case worktrees,
+    its replays' Options.Worktrees: eval worktrees/learn, else
+    paths.Layout.LearnEvalWorktrees; never `magnum eval run`'s (caseWorktree).
+
 func Inputs(cfg *config.Config) string
     Inputs is a hash (12 hex) of what a replay's review reads besides the PR
     and the notes (eval.Run.Inputs): every role's config with the model it
@@ -17398,10 +17418,10 @@ type Options struct {
 	// is flagged under the run's id, its base name.
 	RunDir string
 	// Worktrees is the directory the case's worktree goes in,
-	// Worktrees/<case> (caseWorktree); "" = RunsRoot/wt, `magnum eval
-	// run`'s. The daemon's gate gives its own
-	// (paths.Layout.LearnEvalWorktrees), so the two never replace each
-	// other's worktree of a case.
+	// Worktrees/<case> (caseWorktree); "" = `magnum eval run`'s, [eval]
+	// worktrees/eval, else RunsRoot/wt. The daemon's gate gives its own
+	// (GateWorktrees), so the two never replace each other's worktree of a
+	// case.
 	Worktrees string
 }
     Options are a case's settings, the run's.

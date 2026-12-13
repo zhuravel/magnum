@@ -312,12 +312,13 @@ func baselineLogin(cfg *config.Config) string {
 // where magnum or the factory starts sessions of its own, which hold
 // magnum's prompts and not your words: magnum's data and state directories
 // (the notes' curations, the retro, the eval and learn worktrees, the
-// factory's tasks), a slot of any [[pool]] whatever its number, a per-PR
-// worktree (slots.IsPRWorktree) and a copy of any [[factory.repo]], or a
-// directory below one. A relative directory is none of them.
+// factory's tasks), [eval] worktrees, a slot of any [[pool]] whatever its
+// number, a per-PR worktree (slots.IsPRWorktree) and a copy of any
+// [[factory.repo]], or a directory below one. A relative directory is none
+// of them.
 func baselineMagnumDir(l paths.Layout, cfg *config.Config) func(dir string) bool {
 	var roots []string
-	for _, d := range []string{l.Data(), l.State(), l.DataDir, l.StateDir} {
+	for _, d := range []string{l.Data(), l.State(), l.DataDir, l.StateDir, cfg.Eval.Worktrees} {
 		if filepath.IsAbs(d) {
 			roots = append(roots, filepath.Clean(d))
 		}
