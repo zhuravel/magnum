@@ -45,6 +45,26 @@ func latestRoundRunsQuery(n int) string {
 		" JOIN runs r ON r.pr_id = m.pr_id AND r.round = m.round ORDER BY r.pr_id, r.created_at, r.rowid"
 }
 
+// checkoutStepsQuery is CheckoutSteps' query: the step events of the
+// per-PR worktree's subject and of each slot's subjects of PR number,
+// newest first. "+kind" keeps events_kind_at out of the plan: by kind alone
+// SQLite reads every step event of every PR, one table row each (14 ms a
+// PR on a registry of 40,000 steps, which the board and `magnum nudge run`
+// paid for each open PR), where events_subject_id reads the PR's own.
+func checkoutStepsQuery(perPR string, number int, slots []string, limit int) (string, []any) {
+	conds := []string{"subject = ?"}
+	args := []any{KindStep, KindStepReset, "slot:" + perPR}
+	for _, sl := range slots {
+		conds = append(conds, "subject GLOB ?")
+		args = append(args, globLiteral(fmt.Sprintf("slot:%s:pr:%d:", sl, number))+"*")
+	}
+	q := "SELECT " + cols("", eventColumns) + " FROM events WHERE +kind IN (?, ?) AND (" + strings.Join(conds, " OR ") + ") ORDER BY id DESC"
+	if limit > 0 {
+		q += fmt.Sprintf(" LIMIT %d", limit)
+	}
+	return q, args
+}
+
 // CheckoutSteps returns the step events (KindStep and KindStepReset) of the
 // PR's checkouts, oldest first, at most limit of the newest (0 = all): the
 // subjects "slot:<slot>:pr:<N>:<sha7>" of every slot the PR was assigned to
@@ -73,17 +93,7 @@ func (s *Store) CheckoutSteps(ctx context.Context, prID int64, limit int) ([]Eve
 	if !slices.Contains(slots, perPR) {
 		slots = append(slots, perPR)
 	}
-	conds := []string{"subject = ?"}
-	args := []any{"slot:" + perPR}
-	for _, sl := range slots {
-		conds = append(conds, "subject GLOB ?")
-		args = append(args, globLiteral(fmt.Sprintf("slot:%s:pr:%d:", sl, number))+"*")
-	}
-	q := "SELECT " + cols("", eventColumns) + " FROM events WHERE kind IN (?, ?) AND (" + strings.Join(conds, " OR ") + ") ORDER BY id DESC"
-	args = append([]any{KindStep, KindStepReset}, args...)
-	if limit > 0 {
-		q += fmt.Sprintf(" LIMIT %d", limit)
-	}
+	q, args := checkoutStepsQuery(perPR, number, slots, limit)
 	evRows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("checkout steps of pr %d: %w", prID, err)

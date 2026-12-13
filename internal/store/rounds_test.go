@@ -128,6 +128,20 @@ func TestCheckoutStepsSelectsThePRsSlotSubjects(t *testing.T) {
 	}
 }
 
+// The board and `magnum nudge run` read each open PR's checkout steps on
+// every load: the query finds them by their subjects (events_subject_id),
+// never by kind, which reads every PR's step events (events_kind_at).
+func TestCheckoutStepsQueryReadsBySubject(t *testing.T) {
+	st, _ := newStore(t)
+	for _, slots := range [][]string{{"acme/app#12"}, {"review1", "review2", "acme/app#12"}} {
+		q, args := checkoutStepsQuery("acme/app#12", 12, slots, 200)
+		plan := queryPlan(t, st, q, args...)
+		if strings.Contains(plan, "events_kind_at") || !strings.Contains(plan, "events_subject_id") {
+			t.Errorf("%d slots: plan %s\nwant events_subject_id alone", len(slots), plan)
+		}
+	}
+}
+
 // The board asks for its rows' latest rounds every 5 s: the query reads each
 // PR's runs once to find its highest round, never once per run as a
 // correlated subquery does.
