@@ -356,6 +356,14 @@ func TestValidatePools(t *testing.T) {
 		"bare dots":  {func(c *Config) { c.Pools[0].CopyFiles = []string{".."} }, "must be relative"},
 		"empty":      {func(c *Config) { c.Pools[0].CopyFiles = []string{"a", " "} }, "pool acme/big: empty copy_files entry"},
 		"blank path": {func(c *Config) { c.Pools[0].PostCheckoutPaths = []string{"app/packs/", " "} }, "pool acme/big: post_checkout_paths has a blank entry"},
+		"empty tool name": {func(c *Config) { c.Pools[0].MiseTools = map[string]string{"ruby": "4", "": "1"} },
+			`pool acme/big: mise_tools has an empty tool name ""`},
+		"blank tool name": {func(c *Config) { c.Pools[0].MiseTools = map[string]string{"  ": "1"} },
+			`pool acme/big: mise_tools has an empty tool name "  "`},
+		"empty version": {func(c *Config) { c.Pools[0].MiseTools = map[string]string{"ruby": ""} },
+			"pool acme/big: mise_tools ruby has an empty version"},
+		"blank version": {func(c *Config) { c.Pools[0].MiseTools = map[string]string{"node": "22", "ruby": " \t"} },
+			"pool acme/big: mise_tools ruby has an empty version"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -368,6 +376,11 @@ func TestValidatePools(t *testing.T) {
 	cfg.Pools[0].CopyFiles = []string{".mise.local.toml", "config/initializers/local.rb", "a/../b"}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("relative copy_files: %v", err)
+	}
+	cfg = valid()
+	cfg.Pools[0].MiseTools = map[string]string{"ruby": "4", "npm:prettier": "3"}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("mise_tools: %v", err)
 	}
 	// Repo copy_files keep the same rules through the shared helper.
 	cfg = valid()

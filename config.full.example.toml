@@ -138,6 +138,8 @@ idle_remove_after = "48h"
 # copy_files: files, or directories whose tree is copied (only what the slot lacks or holds older; links not followed)
 copy_files = ["mise.local.toml", "config/initializers/local.rb"]
 strip_env = ["GITHUB_PERSONAL_ACCESS_TOKEN"]
+# mise_tools = { ruby = "4" }     # set in [tools] of every checkout's rendered local mise file: the newest installed
+#                                 # Ruby 4.x instead of installing the version an old commit pins
 setup = ["bin/worktree-setup"]
 teardown = ["bin/worktree-archive"]
 schema_paths = ["db/"]

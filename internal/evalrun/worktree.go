@@ -74,10 +74,11 @@ func caseSlug(number int, wt string) string {
 // .config/wt.toml hooks), or, for a repository with a [[pool]], the pool's
 // copy_files, strip_env, setup and teardown with the pool's env under that
 // name ({slot} as it, WT_BRANCH and the workspace-name variables a per-PR
-// worktree's), and post its post_checkout (pool: its scripts run through
-// mise exec, as the pool's slots run them). plan.Env is also the round's
-// panes' env. source is the clone the copy_files and the local mise file
-// come from: the pool's main clone, else clone. m runs the commands.
+// worktree's) and its mise_tools, and post its post_checkout (pool: its
+// scripts run through mise exec, as the pool's slots run them). plan.Env is
+// also the round's panes' env. source is the clone the copy_files and the
+// local mise file come from: the pool's main clone, else clone. m runs the
+// commands.
 type casePrep struct {
 	name, wt, clone, source string
 	plan                    slots.PerPRPlan
@@ -108,7 +109,7 @@ func (d Deps) planCasePrep(cfg *config.Config, run execx.Runner, name, repo stri
 	maps.Copy(env, slots.WorktreeEnv(rc, slug, wt, clone))
 	p.pool, p.source = true, pool.MainClone
 	p.plan = slots.PerPRPlan{Source: "[[pool]] " + pool.Repo, Slug: slug, Env: env,
-		Copy: slices.Clone(pool.CopyFiles), Strip: slots.StripKeys(pool.StripEnv)}
+		Copy: slices.Clone(pool.CopyFiles), Strip: slots.StripKeys(pool.StripEnv), Tools: maps.Clone(pool.MiseTools)}
 	for i, c := range pool.Setup {
 		p.plan.Setup = append(p.plan.Setup, slots.Hook{Type: slots.HookSetup, Name: strconv.Itoa(i + 1), Command: c})
 	}
@@ -135,7 +136,8 @@ func keyEnvs(cfg *config.Config) []string {
 }
 
 // bare reports whether the repository has nothing to copy or run: its case
-// worktree stays as git adds it, as every replay's did before.
+// worktree stays as git adds it, as every replay's did before, unless its
+// pool sets mise_tools (prepare renders the local mise file alone then).
 func (p casePrep) bare() bool {
 	return len(p.plan.Copy) == 0 && len(p.plan.Setup) == 0 && len(p.post) == 0 && len(p.plan.Teardown) == 0
 }
@@ -175,9 +177,11 @@ func (p casePrep) run(ctx context.Context, h slots.Hook, timeout time.Duration) 
 // whether it got past the first render, so the worktree has anything to
 // tear down. A failure is the case's environment (eval.OutcomeEnvironment),
 // its error naming the command and its first error line; a cancelled ctx is
-// the replay's error (OutcomeError). Nothing runs for a bare plan.
+// the replay's error (OutcomeError). Nothing runs for a bare plan without
+// tools (a pool's mise_tools, which reach the worktree as they reach its
+// slots, so an old head's pin does not make mise install that version).
 func (d Deps) prepare(ctx context.Context, p casePrep, o Options) (setUp bool, outcome string, err error) {
-	if p.bare() {
+	if p.bare() && len(p.plan.Tools) == 0 {
 		return false, "", nil
 	}
 	me := dblock.Holder{Command: "prepare " + p.name + " (run " + filepath.Base(o.RunDir) + ")", PID: os.Getpid()}

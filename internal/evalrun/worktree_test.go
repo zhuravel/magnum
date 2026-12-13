@@ -456,6 +456,63 @@ func TestAPooledRepositorysCaseWorktreeGetsThePoolsSetup(t *testing.T) {
 	}
 }
 
+// A pooled repository's case worktree gets the pool's mise_tools in its rendered local mise file, as
+// the pool's slots do: over the version the main clone's file pins, beside its other tools, before
+// and after the setup; a pool with mise_tools alone (no copy_files or commands, no local mise file in
+// its main clone) still gets the file rendered with them, and runs nothing else.
+func TestAPooledCaseWorktreeGetsThePoolsMiseTools(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mainMise string // the pool's main clone's mise.local.toml; "" = none
+		full     bool   // the pool also has copy_files, a setup, a post_checkout and a teardown
+		steps    []string
+		want     []string
+	}{
+		"with the pool's commands": {
+			mainMise: "[env]\nFAKE_AWS = \"0\"\n[tools]\nnode = \"22\"\nruby = \"4.0.7\"\n", full: true,
+			steps: []string{"worktree add", "setup bin/worktree-setup", "post_checkout yarn install", "round", "teardown bin/worktree-archive", "worktree remove"},
+			want:  []string{`ruby = "4"`, `node = "22"`, `FAKE_AWS = "1"`},
+		},
+		"mise_tools alone": {
+			steps: []string{"worktree add", "round", "worktree remove"},
+			want:  []string{`ruby = "4"`, `FAKE_AWS = "1"`},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPrepFixture(t)
+			f.h.kinds = map[string]string{"bin/worktree-setup": kindSetup, "yarn install": kindPostCheckout, "bin/worktree-archive": kindTeardown}
+			poolClone := t.TempDir()
+			if tc.mainMise != "" {
+				writeFile(t, filepath.Join(poolClone, "mise.local.toml"), tc.mainMise)
+			}
+			pool := config.Pool{Repo: "example/example", MainClone: poolClone, SlotName: "review{n}", Base: "main",
+				MiseTools: map[string]string{"ruby": "4"}, Env: map[string]string{"WT_BRANCH": "{slot}", "FAKE_AWS": "1"}}
+			if tc.full {
+				writeFile(t, filepath.Join(poolClone, copiedFile), "bucket: example-pool\n")
+				pool.CopyFiles, pool.Setup = []string{copiedFile}, []string{"bin/worktree-setup"}
+				pool.PostCheckout, pool.Teardown = []string{"yarn install"}, []string{"bin/worktree-archive"}
+			}
+			f.d.Config.Repos = nil
+			f.d.Config.Pools = []config.Pool{pool}
+			cr := RunCase(context.Background(), f.d, localEvalCase(t), f.options())
+			if cr.Outcome != pipeline.OutcomeDryRun || cr.Score == nil {
+				t.Fatalf("case run %+v", cr)
+			}
+			if got := f.h.said(); !slices.Equal(got, tc.steps) {
+				t.Fatalf("steps %q, want %q", got, tc.steps)
+			}
+			mise := f.atRound["mise.local.toml"]
+			for _, w := range tc.want {
+				if !strings.Contains(mise, w) {
+					t.Errorf("the round's mise.local.toml %q lacks %s", mise, w)
+				}
+			}
+			if strings.Contains(mise, "4.0.7") {
+				t.Errorf("the round's mise.local.toml %q keeps the main clone's pin", mise)
+			}
+		})
+	}
+}
+
 // A kept worktree (Options.Keep) keeps its databases: its replay runs no teardown and leaves the
 // worktree, and the next replay of the case tears it down before it replaces it, then prepares its
 // own, under the same workspace name (so that teardown reaches the kept databases).

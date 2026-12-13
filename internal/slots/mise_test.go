@@ -14,6 +14,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -47,7 +48,7 @@ func TestRenderMiseLocalGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := RenderMiseLocal(src, testStrip, testSet)
+	got, err := RenderMiseLocal(src, testStrip, testSet, nil)
 	if err != nil {
 		t.Fatalf("RenderMiseLocal: %v", err)
 	}
@@ -105,11 +106,11 @@ func TestRenderMiseLocalIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	once, err := RenderMiseLocal(src, testStrip, testSet)
+	once, err := RenderMiseLocal(src, testStrip, testSet, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	twice, err := RenderMiseLocal(once, testStrip, testSet)
+	twice, err := RenderMiseLocal(once, testStrip, testSet, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestRenderMiseLocalIdempotent(t *testing.T) {
 		t.Fatalf("re-render changed the file\n--- once ---\n%s\n--- twice ---\n%s", once, twice)
 	}
 	// A different slot replaces the value instead of adding a second one.
-	other, err := RenderMiseLocal(once, testStrip, map[string]string{"WT_BRANCH": "review4", "CONDUCTOR_WORKSPACE_NAME": ""})
+	other, err := RenderMiseLocal(once, testStrip, map[string]string{"WT_BRANCH": "review4", "CONDUCTOR_WORKSPACE_NAME": ""}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +153,7 @@ func TestRenderMiseLocalStripsEveryRepresentation(t *testing.T) {
 		"set key as dotted (root)": "env.WT_BRANCH = \"secret\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := RenderMiseLocal([]byte(src), strip, set)
+			got, err := RenderMiseLocal([]byte(src), strip, set, nil)
 			if err != nil {
 				t.Fatalf("RenderMiseLocal: %v", err)
 			}
@@ -215,26 +216,26 @@ func TestRenderMiseLocalCases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := RenderMiseLocal([]byte(tc.src), testStrip, tc.set)
+			got, err := RenderMiseLocal([]byte(tc.src), testStrip, tc.set, nil)
 			if err != nil {
 				t.Fatalf("RenderMiseLocal: %v", err)
 			}
 			if string(got) != tc.want {
 				t.Fatalf("got:\n%q\nwant:\n%q", got, tc.want)
 			}
-			again, err := RenderMiseLocal(got, testStrip, tc.set)
+			again, err := RenderMiseLocal(got, testStrip, tc.set, nil)
 			if err != nil || string(again) != string(got) {
 				t.Fatalf("not idempotent (%v):\n%q", err, again)
 			}
 		})
 	}
-	if got, err := RenderMiseLocal(nil, nil, nil); err != nil || string(got) != h+"[env]\n" {
+	if got, err := RenderMiseLocal(nil, nil, nil, nil); err != nil || string(got) != h+"[env]\n" {
 		t.Fatalf("nil source = %q, %v", got, err)
 	}
 }
 
 func TestRenderMiseLocalQuotesValues(t *testing.T) {
-	got, err := RenderMiseLocal(nil, nil, map[string]string{"A": "x\"y\\z\n", "weird key": "v", "B": "'''"})
+	got, err := RenderMiseLocal(nil, nil, map[string]string{"A": "x\"y\\z\n", "weird key": "v", "B": "'''"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,9 +255,168 @@ func TestRenderMiseLocalRejects(t *testing.T) {
 		"[env]\nA = \"1\"\nA = \"2\"\n",
 		"[env]\nA = \n",
 	} {
-		if out, err := RenderMiseLocal([]byte(src), nil, testSet); !errors.Is(err, ErrMiseLocal) || out != nil {
+		if out, err := RenderMiseLocal([]byte(src), nil, testSet, nil); !errors.Is(err, ErrMiseLocal) || out != nil {
 			t.Errorf("%q: %q, %v; want ErrMiseLocal", src, out, err)
 		}
+	}
+}
+
+// TestRenderMiseLocalWithoutToolsRendersAsBefore: unset or empty tools
+// render the golden file byte for byte, and leave a src's `tools` alone
+// whatever it is, a value that is not a table included.
+func TestRenderMiseLocalWithoutToolsRendersAsBefore(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("testdata", "mise_input.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile(filepath.Join("testdata", "mise_golden.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tools := range map[string]map[string]string{"unset": nil, "empty": {}} {
+		got, err := RenderMiseLocal(src, testStrip, testSet, tools)
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("%s tools: %v\n--- got ---\n%s\n--- want ---\n%s", name, err, got, want)
+		}
+		got, err = RenderMiseLocal([]byte("tools = \"x\"\n"), nil, nil, tools)
+		if err != nil || string(got) != miseMarker+"\ntools = \"x\"\n\n[env]\n" {
+			t.Fatalf("%s tools over a tools string: %q, %v", name, got, err)
+		}
+	}
+}
+
+// TestRenderMiseLocalSetsTools: each tool of tools is set in [tools], over
+// the entry of that name whatever its spelling or shape, beside src's other
+// tools, in a [tools] made when src has none; the render is idempotent.
+func TestRenderMiseLocalSetsTools(t *testing.T) {
+	set := map[string]string{"WT_BRANCH": "review1"}
+	ruby := map[string]string{"ruby": "4"}
+	h := miseMarker + "\n"
+	for _, tc := range []struct {
+		name, src string
+		tools     map[string]string
+		want      string
+	}{
+		{
+			name:  "merged into [tools], a pinned version replaced",
+			src:   "[tools]\nnode = \"22\"\nruby = \"4.0.7\"\n",
+			tools: ruby,
+			want:  h + "[env]\nWT_BRANCH = \"review1\"\n\n[tools]\nnode = \"22\"\nruby = \"4\"\n",
+		},
+		{
+			name:  "no [tools] makes one",
+			src:   "[env]\nA = \"1\"\n",
+			tools: ruby,
+			want:  h + "[env]\nA = \"1\"\nWT_BRANCH = \"review1\"\n\n[tools]\nruby = \"4\"\n",
+		},
+		{
+			name:  "empty source",
+			src:   "",
+			tools: map[string]string{"ruby": "4", "npm:prettier": "3"},
+			want:  h + "[env]\nWT_BRANCH = \"review1\"\n\n[tools]\n\"npm:prettier\" = \"3\"\nruby = \"4\"\n",
+		},
+		{
+			name:  "a table entry replaced, a list kept",
+			src:   "[tools]\nnode = [\"22\", \"20\"]\n[tools.ruby]\nversion = \"4.0.7\"\n",
+			tools: ruby,
+			want:  h + "[env]\nWT_BRANCH = \"review1\"\n\n[tools]\nnode = [\"22\", \"20\"]\nruby = \"4\"\n",
+		},
+		{
+			name:  "a list entry replaced",
+			src:   "[tools]\nruby = [\"4.0.7\", \"3.4\"]\n",
+			tools: ruby,
+			want:  h + "[env]\nWT_BRANCH = \"review1\"\n\n[tools]\nruby = \"4\"\n",
+		},
+		{
+			name:  "a root dotted key replaced",
+			src:   "tools.ruby = \"4.0.7\"\ntools.node = \"22\"\n",
+			tools: ruby,
+			want:  h + "[env]\nWT_BRANCH = \"review1\"\n\n[tools]\nnode = \"22\"\nruby = \"4\"\n",
+		},
+		{
+			name:  "a root inline table merged",
+			src:   "tools = { node = \"22\" }\n",
+			tools: ruby,
+			want:  h + "[env]\nWT_BRANCH = \"review1\"\n\n[tools]\nnode = \"22\"\nruby = \"4\"\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := RenderMiseLocal([]byte(tc.src), testStrip, set, tc.tools)
+			if err != nil {
+				t.Fatalf("RenderMiseLocal: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("got:\n%q\nwant:\n%q", got, tc.want)
+			}
+			again, err := RenderMiseLocal(got, testStrip, set, tc.tools)
+			if err != nil || string(again) != string(got) {
+				t.Fatalf("not idempotent (%v):\n%q", err, again)
+			}
+		})
+	}
+}
+
+// TestRenderMiseLocalRejectsToolsThatAreNoTable: with tools set, a src
+// whose `tools` is not a table is ErrMiseLocal, as one whose `env` is not.
+func TestRenderMiseLocalRejectsToolsThatAreNoTable(t *testing.T) {
+	for _, src := range []string{
+		"tools = \"ruby\"\n",
+		"tools = [\"ruby\"]\n",
+		"[[tools]]\nruby = \"4.0.7\"\n",
+		"tools = 1\n",
+	} {
+		if out, err := RenderMiseLocal([]byte(src), nil, testSet, map[string]string{"ruby": "4"}); !errors.Is(err, ErrMiseLocal) || out != nil {
+			t.Errorf("%q: %q, %v; want ErrMiseLocal", src, out, err)
+		}
+	}
+}
+
+// TestPoolMiseToolsReachTheSlotAtItsNextRender: a pool's mise_tools set after
+// a slot was rendered reach its local mise file at the next checkout, over
+// the version the main clone's file pins and beside its other tools, and
+// once unset the release renders the main clone's [tools] again; the main
+// clone's own file is never changed.
+func TestPoolMiseToolsReachTheSlotAtItsNextRender(t *testing.T) {
+	h := newHarness(t)
+	mainFile := filepath.Join(h.main, MiseLocalDotted)
+	const mainText = "[env]\nFAKE_AWS = \"1\"\n\n[tools]\nnode = \"22\"\nruby = \"4.0.7\"\n"
+	writeFile(t, mainFile, mainText)
+	sl := h.provisioned(1)
+	local := filepath.Join(sl.Path, MiseLocalDotted)
+	tools := func() map[string]any {
+		t.Helper()
+		got, _ := decodeMise(t, []byte(readFile(t, local)))["tools"].(map[string]any)
+		return got
+	}
+	if got := tools(); got["ruby"] != "4.0.7" || got["node"] != "22" {
+		t.Fatalf("provisioned [tools] = %v, want the main clone's", got)
+	}
+
+	h.pool.MiseTools = map[string]string{"ruby": "4"}
+	pr := h.pr(h.repo().ID, 7, h.shaPR7, store.PRQueued)
+	claimed, err := h.m.Claim(h.ctx, pr, h.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.Checkout(h.ctx, claimed, pr, h.pool, h.shaPR7); err != nil {
+		t.Fatalf("Checkout: %v", err)
+	}
+	if got := tools(); got["ruby"] != "4" || got["node"] != "22" {
+		t.Fatalf("checked-out [tools] = %v, want ruby 4 over the main clone's pin and its node", got)
+	}
+	if env := miseEnv(t, []byte(readFile(t, local))); env["FAKE_AWS"] != "1" || env["WT_BRANCH"] != "review1" {
+		t.Fatalf("checked-out [env] = %v", env)
+	}
+
+	h.pool.MiseTools = nil
+	if err := h.m.Release(h.ctx, h.slot(sl.Name), h.pool, "released"); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if got := tools(); got["ruby"] != "4.0.7" || got["node"] != "22" {
+		t.Fatalf("released [tools] = %v, want the main clone's again", got)
+	}
+	if got := readFile(t, mainFile); got != mainText {
+		t.Fatalf("the main clone's file changed:\n%s", got)
 	}
 }
 

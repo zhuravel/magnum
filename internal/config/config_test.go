@@ -214,6 +214,26 @@ func TestLoadCommittedConfigWithLocalOverlay(t *testing.T) {
 	if j := cfg.JudgeFor(cfg.WatchFor("talkable/talkable")); j.Name != RoleCodexJudge || j.Skill != filepath.Join(root, "skills/magnum-review/SKILL.md") {
 		t.Fatalf("judge = %+v", j)
 	}
+	if p.MiseTools != nil {
+		t.Fatalf("mise_tools unset = %v, want nil", p.MiseTools)
+	}
+}
+
+// A [[pool]]'s mise_tools loads as an inline table above [pool.env], and
+// one with an empty version fails to load, naming the pool and the tool.
+func TestPoolMiseToolsLoad(t *testing.T) {
+	withTools := func(line string) string {
+		return strings.Replace(testLocalConfig, "  [pool.env]\n", line+"\n  [pool.env]\n", 1)
+	}
+	cfg, err := loadCommittedWithLocal(t, withTools(`mise_tools = { ruby = "4", "npm:prettier" = "3" }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.PoolFor("talkable/talkable").MiseTools; len(got) != 2 || got["ruby"] != "4" || got["npm:prettier"] != "3" {
+		t.Fatalf("mise_tools = %v", got)
+	}
+	_, err = loadCommittedWithLocal(t, withTools(`mise_tools = { ruby = " " }`))
+	wantError(t, err, "pool talkable/talkable: mise_tools ruby has an empty version")
 }
 
 func TestLoadOptionsNoOverlay(t *testing.T) {

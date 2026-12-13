@@ -68,23 +68,27 @@ func otherMiseLocal(name string) string {
 // [env.KEY] sub-tables, dotted keys, a root-level `env = { … }` inline
 // table); every key in strip and every key in set is deleted from that table
 // whatever its value (a string, an inline table, a sub-table such as
-// { value = "…" }), then each key of set is set to its string value. The
-// whole tree is encoded back after miseMarker with sorted keys, so the
-// output is deterministic and rendering it again with the same arguments
-// yields the same bytes. Comments of src are dropped, commented-out secrets
-// with them, and so is the order of its keys. A src that does not parse, or
-// whose `env` is not a table ([[env]], a string), is ErrMiseLocal. An empty
-// src renders the marker and an [env] table with set.
-func RenderMiseLocal(src []byte, strip []string, set map[string]string) ([]byte, error) {
+// { value = "…" }), then each key of set is set to its string value. Each
+// key of tools (a pool's mise_tools) is set to its string version in the
+// `tools` table, which is created when src has none, over whatever src gave
+// that tool (a version, a list, a { version = "…" } table); src's other
+// tools stay. With no tools the `tools` value of src is left as it is,
+// whatever it is. The whole tree is encoded back after miseMarker with
+// sorted keys, so the output is deterministic and rendering it again with
+// the same arguments yields the same bytes. Comments of src are dropped,
+// commented-out secrets with them, and so is the order of its keys. A src
+// that does not parse, whose `env` is not a table ([[env]], a string), or
+// whose `tools` is not a table while tools is set, is ErrMiseLocal. An empty
+// src renders the marker and an [env] table with set (and a [tools] table
+// with tools).
+func RenderMiseLocal(src []byte, strip []string, set, tools map[string]string) ([]byte, error) {
 	tree := map[string]any{}
 	if _, err := toml.Decode(string(src), &tree); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMiseLocal, err)
 	}
-	env := map[string]any{}
-	if v, ok := tree["env"]; ok {
-		if env, ok = v.(map[string]any); !ok {
-			return nil, fmt.Errorf("%w: env is a %T, not a table", ErrMiseLocal, v)
-		}
+	env, err := subTable(tree, "env")
+	if err != nil {
+		return nil, err
 	}
 	for _, k := range strip {
 		delete(env, k)
@@ -92,7 +96,15 @@ func RenderMiseLocal(src []byte, strip []string, set map[string]string) ([]byte,
 	for k, v := range set {
 		env[k] = v
 	}
-	tree["env"] = env
+	if len(tools) > 0 {
+		t, err := subTable(tree, "tools")
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range tools {
+			t[k] = v
+		}
+	}
 	keepLocalTimes(tree)
 
 	var b bytes.Buffer
@@ -103,6 +115,22 @@ func RenderMiseLocal(src []byte, strip []string, set map[string]string) ([]byte,
 		return nil, fmt.Errorf("%w: encode: %w", ErrMiseLocal, err)
 	}
 	return b.Bytes(), nil
+}
+
+// subTable is the table under key in tree, a new empty one put there when
+// tree has none; any other value under key is ErrMiseLocal.
+func subTable(tree map[string]any, key string) (map[string]any, error) {
+	v, ok := tree[key]
+	if !ok {
+		t := map[string]any{}
+		tree[key] = t
+		return t, nil
+	}
+	t, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s is a %T, not a table", ErrMiseLocal, key, v)
+	}
+	return t, nil
 }
 
 // localTOMLTime is a TOML local date, time or date-time encoded with its
@@ -149,17 +177,18 @@ func keepLocalTimes(v any) any {
 
 // renderMise writes the slot's local mise file from the main clone's, under
 // its name (MiseLocalName; DefaultStripEnv and the pool's strip_env removed,
-// slot env set), copies the pool's other copy_files verbatim, adds them to
-// the slot's record of the files magnum wrote, which a removal never saves
-// (recordOwnFiles), and trusts the rendered file with mise. Every write
-// stays inside the checkout (WriteCheckoutFile).
+// slot env set, the pool's mise_tools set in [tools]), copies the pool's
+// other copy_files verbatim, adds them to the slot's record of the files
+// magnum wrote, which a removal never saves (recordOwnFiles), and trusts the
+// rendered file with mise. Every write stays inside the checkout
+// (WriteCheckoutFile).
 func (m *Manager) renderMise(ctx context.Context, sl store.Slot, pool config.Pool) error {
 	name := MiseLocalName(sl.MainClone)
 	src, err := os.ReadFile(filepath.Join(sl.MainClone, name))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("slots: read main %s: %w", name, err)
 	}
-	out, err := RenderMiseLocal(src, StripKeys(pool.StripEnv), pool.SlotEnv(sl.Name))
+	out, err := RenderMiseLocal(src, StripKeys(pool.StripEnv), pool.SlotEnv(sl.Name), pool.MiseTools)
 	if err != nil {
 		return err
 	}

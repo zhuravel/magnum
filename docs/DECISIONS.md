@@ -983,6 +983,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   times), TestTheLockHashMovesOnlyWithTheLockfilesAndTheCommands' new half (mutant: the section written for
   no files too; the pinned hash moves) and TestValidatePools' blank path (git refuses an empty pathspec, so a
   blank entry would fail every checkout and release; mutant: no check, the config loads).
+- **mise_tools: a pool's checkouts run the tool versions the operator picks** (2026-12-13). A checkout at an
+  old commit (an eval replay's worktree, a slot on a stale branch) has a tracked mise.toml that pins an old
+  runtime (`ruby = "4.0.7"`), and `mise exec` installed that version by itself, so the machine filled with
+  runtimes the operator does not want: one version per tool, the newest. Now a `[[pool]]`'s `mise_tools`
+  (`{ ruby = "4" }`) is merged into the `[tools]` table of the local mise file magnum renders into every
+  checkout of the pool (RenderMiseLocal's tools: over an entry of the same name the main clone's file has,
+  whatever its shape; a `[tools]` made when there is none; one that is not a table is ErrMiseLocal, as `env`
+  is). Tested on mise 2026.12.6: a local file's `[tools] ruby = "4"` overrides mise.toml's pin and resolves to
+  the newest installed 4.x without installing anything, the only override mise honours there. The slots'
+  render already runs at each provision, checkout and release with the daemon's current pool, so a slot
+  rendered before the key was set gets it at its next checkout, and no new mechanism was needed. The eval's
+  case worktrees of a pooled repository render it too (PerPRPlan.Tools), also when the pool's main clone has
+  no local mise file or the pool has nothing else to prepare, as a slot's render does. Unset or empty, the
+  render is the same bytes as before, and the main clone's own file never changes. The trade-off, said in
+  the config's comment: a pull request that pins a newer version than any installed runs on the installed
+  one until someone installs it. Rejected: `MISE_<TOOL>_VERSION` in `[pool.env]` (mise does not let it
+  override a pin in `[env]` of the local file, and the pool's env is passed after `mise exec --`, so it
+  reaches only the child command). The factory's copies (`[[factory.repo]]`) have no such key. Tests, failing
+  first: TestRenderMiseLocalSetsTools (mutant: tools not merged),
+  TestRenderMiseLocalRejectsToolsThatAreNoTable (mutant: a fresh table over a non-table `tools`),
+  TestRenderMiseLocalWithoutToolsRendersAsBefore and TestRenderMiseLocalCases (mutant: a `[tools]` made with
+  no tools), TestPoolMiseToolsReachTheSlotAtItsNextRender (mutant: renderMise passes no tools),
+  TestAPooledCaseWorktreeGetsThePoolsMiseTools (mutants: no tools in the case's plan; a bare plan returns
+  before the render; no render without the main clone's file), TestValidatePools' and TestPoolMiseToolsLoad's
+  empty tool name and version (mutant: no check).
 
 ## Scheduling
 

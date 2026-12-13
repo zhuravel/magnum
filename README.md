@@ -2591,7 +2591,18 @@ neither followed nor copied, a path that leads out of the main clone or the chec
 missing directory is skipped as a missing file is. The guard that keeps a slot or worktree with a person's
 untracked files from removal does not count the file magnum rendered (its first line is magnum's
 marker), even where the PR's `.gitignore` names only the other spelling; a file of that name without the
-marker still counts. Its `no_findings_event` and `blocking_event` override the posting identity's
+marker still counts. A `[[pool]]`'s `mise_tools` (such as `mise_tools = { ruby = "4" }`, a line above its
+`[pool.env]`) are tool versions that magnum writes into the `[tools]` table of the local mise file it renders
+into every checkout of the pool: its slots, and the worktrees of eval replays of its repository. They replace an
+entry of the same name in the main clone's file. The main clone's own file never changes. mise lets a local
+file's `[tools]` override the checkout's `mise.toml`, so that example runs every checkout on the newest
+installed Ruby 4.x instead of installing the version an old commit pins. A `MISE_RUBY_VERSION` in `[pool.env]`
+would not do this, because the pool's env reaches only the command that `mise exec` runs. The trade-off: a pull
+request that pins a newer version than any installed runs on the installed one until someone installs it.
+Each render writes the current list, and a slot renders its file at every checkout and release, so an edit
+reaches every slot at its next one. A tool name or version that is empty or only spaces fails to load, and the
+error names the pool and the tool. Unset or `{}`, the file renders as before. A magnum older than the key
+refuses a config that has it. Its `no_findings_event` and `blocking_event` override the posting identity's
 verdicts for that repository, pooled or not. When a PR an App identity approved gets new commits,
 Magnum dismisses that approval before the re-review is queued (a small delta keeps it until its delta
 check posts, at most an hour); `keep_approvals = true` on the `[[repo]]` (or the `[[watch]]`) keeps it.
@@ -11531,7 +11542,7 @@ has none of), each through `mise exec` as its slots run them. Without a pool: th
 the clone and its `setup` (else the clone's `.config/wt.toml` `post-create` and `post-start` hooks). The clone's
 local mise file is rendered into the worktree without the `strip_env` keys before the setup and again after it,
 as a slot's checkout renders it before each round, so a setup that copies the main clone's file leaves no token
-behind. The commands run with a per-PR worktree's env under a workspace name of the worktree's own,
+behind. A pool's `mise_tools` go into its `[tools]` table, as in the pool's slots. The commands run with a per-PR worktree's env under a workspace name of the worktree's own,
 `WT_BRANCH=magnum-eval-<N>-<6 hex digits of the worktree's path>` (the other workspace names blank, the
 `[[repo]]` env, or a pool's `[pool.env]` with `{slot}` as that name, so a value such as `FAKE_AWS` stays), and the
 round's panes and readiness step get the same env. So the setup makes databases of the worktree's own: never the
@@ -11546,7 +11557,8 @@ in that directory, which tears it down before it replaces it. One case is prepar
 and the skill gate (`~/.local/state/magnum/eval/locks/prepare.lock`, a wait of up to 45 minutes for the other). A
 setup or `post_checkout` that fails ends the case `environment`, naming the command and the first line of its
 error output: not scored, never a miss. A repository with no `setup`, `post_checkout`, `teardown` or `copy_files`
-keeps a bare worktree. What still differs from a real round: the commands take a heavy-command lock of the
+keeps a bare worktree. Only a pool's `mise_tools` still render the local mise file into it, even when the pool's
+main clone has none. What still differs from a real round: the commands take a heavy-command lock of the
 replay's own, not the daemon's, so a gate case's setup can run beside the daemon's own provisioning; and a local
 case is prepared from the `[[pool]]` or `[[repo]]`, never from the `[[factory.repo]]` that prepared the copy its
 round ran in, so a local case of a repository only the factory prepares replays in a bare worktree, which the

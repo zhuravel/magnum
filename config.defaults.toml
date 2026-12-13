@@ -1743,6 +1743,16 @@ stages = [
 #                                         # ignores): its regular files are copied, each only when the
 #                                         # checkout lacks it or holds an older copy; links are not followed
 # strip_env = ["GITHUB_PERSONAL_ACCESS_TOKEN"]  # dropped from the rendered local mise file (GitHub tokens always are)
+# mise_tools = { ruby = "4" }             # tool versions magnum writes into the [tools] table of the local mise
+#                                         # file it renders into every checkout of the pool (its slots, eval
+#                                         # replays' worktrees), over an entry of the same name the main clone's
+#                                         # file has; the main clone's own file never changes. mise lets a local
+#                                         # file's [tools] override the checkout's mise.toml, so this runs every
+#                                         # checkout on the newest installed Ruby 4.x instead of installing the
+#                                         # version an old commit pins. The trade-off: a pull request that pins a
+#                                         # newer version than any installed runs on the installed one until
+#                                         # someone installs it. Each render (provision, checkout, release) writes
+#                                         # the current list; unset or {} renders the file as before
 # setup = ["bin/worktree-setup"]           # runs once per slot with the [pool.env] below
 # teardown = ["bin/worktree-archive"]
 # schema_paths = ["db/"]                 # a PR that changes these changes the databases' schema

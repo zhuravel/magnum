@@ -242,13 +242,16 @@ func templateVars(slug, repo, path, clone, base string) map[string]string {
 // the workspace name Slug (PRSlug of the number for a PR's own), the Setup
 // and Teardown hooks (templates expanded), the [[repo]] copy_files (Copy),
 // the keys dropped from the rendered local mise file (Strip: StripKeys of
-// the [[repo]] strip_env) and the hooks' and agents' Env (WorktreeEnv).
+// the [[repo]] strip_env), the hooks' and agents' Env (WorktreeEnv) and the
+// tool versions set in the rendered file's [tools] (Tools: a pool's
+// mise_tools, which only the eval's case worktrees of a pooled repository
+// plan; a [[repo]] has none).
 type PerPRPlan struct {
 	Source          string
 	Slug            string
 	Setup, Teardown []Hook
 	Copy, Strip     []string
-	Env             map[string]string
+	Env, Tools      map[string]string
 }
 
 // repoConfig returns the [[repo]] block of repo from Deps.Repos, or nil.
@@ -386,23 +389,26 @@ func (m *Manager) runHooks(ctx context.Context, sl store.Slot, p PerPRPlan, hook
 }
 
 // PreparePerPR renders the main clone's local mise file into the worktree
-// under its name (MiseLocalName; strip list removed, the per-PR env set;
-// trusted with mise when it is available) and copies the plan's
-// copy_files that exist (p.Copy, the [[repo]]'s), from sl.MainClone into
-// sl.Path, at the worktree's creation and at each round's
+// under its name (MiseLocalName; strip list removed, the per-PR env set,
+// p.Tools set in [tools]; trusted with mise when it is available) and
+// copies the plan's copy_files that exist (p.Copy, the [[repo]]'s), from
+// sl.MainClone into sl.Path, at the worktree's creation and at each round's
 // checkout (render_mise), every write confined to the worktree
 // (WriteCheckoutFile), and adds those copy_files to the worktree's record
 // of the files magnum wrote, which a removal never saves (recordOwnFiles).
-// Without a local mise file in the main clone nothing is rendered.
+// Without a local mise file in the main clone nothing is rendered, unless
+// p.Tools is set: then the file is rendered from nothing, as a pool slot's
+// is, so the tools reach the worktree all the same.
 func (m *Manager) PreparePerPR(ctx context.Context, sl store.Slot, p PerPRPlan) error {
 	name := MiseLocalName(sl.MainClone)
 	src, err := os.ReadFile(filepath.Join(sl.MainClone, name))
+	missing := errors.Is(err, fs.ErrNotExist)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	case missing && len(p.Tools) == 0:
+	case err != nil && !missing:
 		return fmt.Errorf("slots: read main %s: %w", name, err)
 	default:
-		out, err := RenderMiseLocal(src, p.Strip, p.Env)
+		out, err := RenderMiseLocal(src, p.Strip, p.Env, p.Tools)
 		if err != nil {
 			return err
 		}

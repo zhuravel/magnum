@@ -9834,6 +9834,7 @@ type Pool struct {
 	MinFreeDiskGB   int               `toml:"min_free_disk_gb"`
 	CopyFiles       []string          `toml:"copy_files"`
 	StripEnv        []string          `toml:"strip_env"`
+	MiseTools       map[string]string `toml:"mise_tools"` // set in [tools] of each checkout's rendered local mise file (slots.RenderMiseLocal)
 	Setup           []string          `toml:"setup"`
 	Teardown        []string          `toml:"teardown"`
 	SchemaPaths     []string          `toml:"schema_paths"`
@@ -41954,20 +41955,25 @@ func ReadMarker(dir string) (string, error)
     a symlink or a special file is fsx.ErrNotRegular, one past 4 KiB
     fsx.ErrTooLarge, and a missing marker is fs.ErrNotExist.
 
-func RenderMiseLocal(src []byte, strip []string, set map[string]string) ([]byte, error)
+func RenderMiseLocal(src []byte, strip []string, set, tools map[string]string) ([]byte, error)
     RenderMiseLocal renders a checkout's local mise file (MiseLocal or
     MiseLocalDotted) from the main clone's file src. src is parsed as TOML:
     its `env` value must be absent or a table, however it is spelled ([env],
     [env.KEY] sub-tables, dotted keys, a root-level `env = { … }` inline table);
     every key in strip and every key in set is deleted from that table whatever
     its value (a string, an inline table, a sub-table such as { value = "…" }),
-    then each key of set is set to its string value. The whole tree is encoded
-    back after miseMarker with sorted keys, so the output is deterministic and
-    rendering it again with the same arguments yields the same bytes. Comments
-    of src are dropped, commented-out secrets with them, and so is the order of
-    its keys. A src that does not parse, or whose `env` is not a table ([[env]],
-    a string), is ErrMiseLocal. An empty src renders the marker and an [env]
-    table with set.
+    then each key of set is set to its string value. Each key of tools (a
+    pool's mise_tools) is set to its string version in the `tools` table,
+    which is created when src has none, over whatever src gave that tool (a
+    version, a list, a { version = "…" } table); src's other tools stay.
+    With no tools the `tools` value of src is left as it is, whatever it is. The
+    whole tree is encoded back after miseMarker with sorted keys, so the output
+    is deterministic and rendering it again with the same arguments yields the
+    same bytes. Comments of src are dropped, commented-out secrets with them,
+    and so is the order of its keys. A src that does not parse, whose `env` is
+    not a table ([[env]], a string), or whose `tools` is not a table while tools
+    is set, is ErrMiseLocal. An empty src renders the marker and an [env] table
+    with set (and a [tools] table with tools).
 
 func ReviewCheckouts(cfg *config.Config) []string
     ReviewCheckouts are the places the review daemon's agents work in, as the
@@ -42359,14 +42365,16 @@ func (m *Manager) Pin(ctx context.Context, slot store.Slot) error
 
 func (m *Manager) PreparePerPR(ctx context.Context, sl store.Slot, p PerPRPlan) error
     PreparePerPR renders the main clone's local mise file into the worktree
-    under its name (MiseLocalName; strip list removed, the per-PR env set;
-    trusted with mise when it is available) and copies the plan's copy_files
-    that exist (p.Copy, the [[repo]]'s), from sl.MainClone into sl.Path, at the
-    worktree's creation and at each round's checkout (render_mise), every write
-    confined to the worktree (WriteCheckoutFile), and adds those copy_files to
-    the worktree's record of the files magnum wrote, which a removal never saves
-    (recordOwnFiles). Without a local mise file in the main clone nothing is
-    rendered.
+    under its name (MiseLocalName; strip list removed, the per-PR env set,
+    p.Tools set in [tools]; trusted with mise when it is available) and copies
+    the plan's copy_files that exist (p.Copy, the [[repo]]'s), from sl.MainClone
+    into sl.Path, at the worktree's creation and at each round's checkout
+    (render_mise), every write confined to the worktree (WriteCheckoutFile), and
+    adds those copy_files to the worktree's record of the files magnum wrote,
+    which a removal never saves (recordOwnFiles). Without a local mise file in
+    the main clone nothing is rendered, unless p.Tools is set: then the file is
+    rendered from nothing, as a pool slot's is, so the tools reach the worktree
+    all the same.
 
 func (m *Manager) ProvisionPool(ctx context.Context, pool config.Pool, n int) error
     ProvisionPool provisions pool slot number n (name pool.Slot(n),
@@ -42597,14 +42605,17 @@ type PerPRPlan struct {
 	Slug            string
 	Setup, Teardown []Hook
 	Copy, Strip     []string
-	Env             map[string]string
+	Env, Tools      map[string]string
 }
     PerPRPlan is what magnum runs for one per-PR worktree (PlanPerPR):
     the commands' Source ("[[repo]] owner/name", WTConfigFile or "" for none),
     the workspace name Slug (PRSlug of the number for a PR's own), the Setup
     and Teardown hooks (templates expanded), the [[repo]] copy_files (Copy),
     the keys dropped from the rendered local mise file (Strip: StripKeys of the
-    [[repo]] strip_env) and the hooks' and agents' Env (WorktreeEnv).
+    [[repo]] strip_env), the hooks' and agents' Env (WorktreeEnv) and the tool
+    versions set in the rendered file's [tools] (Tools: a pool's mise_tools,
+    which only the eval's case worktrees of a pooled repository plan; a [[repo]]
+    has none).
 
 func PlanPerPR(rc *config.Repo, repo, slug, path, clone, base string) (PerPRPlan, error)
     PlanPerPR resolves the setup/teardown commands, files and environment of a

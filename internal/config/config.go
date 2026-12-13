@@ -718,6 +718,7 @@ type Pool struct {
 	MinFreeDiskGB   int               `toml:"min_free_disk_gb"`
 	CopyFiles       []string          `toml:"copy_files"`
 	StripEnv        []string          `toml:"strip_env"`
+	MiseTools       map[string]string `toml:"mise_tools"` // set in [tools] of each checkout's rendered local mise file (slots.RenderMiseLocal)
 	Setup           []string          `toml:"setup"`
 	Teardown        []string          `toml:"teardown"`
 	SchemaPaths     []string          `toml:"schema_paths"`

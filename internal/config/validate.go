@@ -242,6 +242,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("pool %s: post_checkout_paths has a blank entry", p.Repo))
 		}
 		errs = append(errs, validateCopyFiles("pool "+p.Repo, p.CopyFiles)...)
+		errs = append(errs, validateMiseTools("pool "+p.Repo, p.MiseTools)...)
 		errs = append(errs, validateReadiness("pool "+p.Repo, p.Prepare, p.Ready, p.ReadyTimeout)...)
 		errs = append(errs, c.validatePoolServices(p)...)
 		if c.WatchFor(p.Repo) == nil {
@@ -650,6 +651,23 @@ func validateCopyFiles(label string, files []string) []error {
 		}
 		if clean := filepath.Clean(f); filepath.IsAbs(f) || clean == ".." || strings.HasPrefix(clean, "../") {
 			errs = append(errs, fmt.Errorf("%s: copy_files entry %q must be relative to the clone", label, f))
+		}
+	}
+	return errs
+}
+
+// validateMiseTools checks the mise_tools of a [[pool]] block (label is
+// "pool owner/name"): no tool name and no version empty or only spaces,
+// which would render a [tools] entry mise cannot resolve. Sorted, so the
+// errors come in one order.
+func validateMiseTools(label string, tools map[string]string) []error {
+	var errs []error
+	for _, k := range slices.Sorted(maps.Keys(tools)) {
+		switch {
+		case strings.TrimSpace(k) == "":
+			errs = append(errs, fmt.Errorf("%s: mise_tools has an empty tool name %q", label, k))
+		case strings.TrimSpace(tools[k]) == "":
+			errs = append(errs, fmt.Errorf("%s: mise_tools %s has an empty version", label, k))
 		}
 	}
 	return errs
