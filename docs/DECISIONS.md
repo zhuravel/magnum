@@ -1000,8 +1000,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the config's comment: a pull request that pins a newer version than any installed runs on the installed
   one until someone installs it. Rejected: `MISE_<TOOL>_VERSION` in `[pool.env]` (mise does not let it
   override a pin in `[env]` of the local file, and the pool's env is passed after `mise exec --`, so it
-  reaches only the child command). The factory's copies (`[[factory.repo]]`) have no such key. Tests, failing
-  first: TestRenderMiseLocalSetsTools (mutant: tools not merged),
+  reaches only the child command). The factory's copies (`[[factory.repo]]`) have no such key. The
+  readiness step's Ruby check read only `.mise.toml`, `mise.toml` and `.ruby-version`, so every round at an
+  old commit would have told the judge that the shell runs the wrong Ruby (pins 4.0.7, runs 4.0.9) while
+  it ran the one the operator chose. rubyPin now reads `.mise.local.toml` and `mise.local.toml` first, in
+  mise's own order ("Every local file overrides every shared file in the same directory"), which also fixes
+  the check for a main clone's local file that already pinned a ruby. The cost: a PR that pins a newer
+  Ruby than any installed passes the check on the installed one (TestRubyPin's local rows; mutant: the
+  local files not read). Tests, failing first: TestRenderMiseLocalSetsTools (mutant: tools not merged),
   TestRenderMiseLocalRejectsToolsThatAreNoTable (mutant: a fresh table over a non-table `tools`),
   TestRenderMiseLocalWithoutToolsRendersAsBefore and TestRenderMiseLocalCases (mutant: a `[tools]` made with
   no tools), TestPoolMiseToolsReachTheSlotAtItsNextRender (mutant: renderMise passes no tools),

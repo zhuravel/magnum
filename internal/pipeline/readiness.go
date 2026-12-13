@@ -102,7 +102,7 @@ const (
 	RubyCheckCommand = "ruby -v"
 
 	readinessLineMax = 200      // runes kept of a command's last output line
-	pinFileMax       = 64 << 10 // bytes read of .ruby-version, .mise.toml or mise.toml
+	pinFileMax       = 64 << 10 // bytes read of .ruby-version or a mise config file
 )
 
 // readinessFile is the JSON the step writes (ReadinessFile).
@@ -449,7 +449,7 @@ func oneLine(s string) string {
 
 // rubyPinned is the Ruby version a checkout pins.
 type rubyPinned struct {
-	source  string // the file: .mise.toml, mise.toml or .ruby-version
+	source  string // the file: .mise.local.toml, mise.local.toml, .mise.toml, mise.toml or .ruby-version
 	version string // digits and dots ("3.3.4", "3.3"); "" when the pin names no version this check can compare ("latest", a path)
 }
 
@@ -468,12 +468,15 @@ var (
 	rubyVersionRe = regexp.MustCompile(`^ruby (\d+\.\d+\.\d+)`)
 )
 
-// rubyPin reads the Ruby version the checkout pins: the [tools] ruby of
-// .mise.toml, else of mise.toml (mise loads .mise.toml after mise.toml, so
-// its pin wins: https://mise.jdx.dev/configuration.html), else
-// .ruby-version. These files belong to the PR, so they are read through an
-// os.Root confined to the checkout, size-limited, and only a dotted version
-// ever leaves this function.
+// rubyPin reads the Ruby version the checkout pins: the [tools] ruby of the
+// first of .mise.local.toml, mise.local.toml, .mise.toml and mise.toml that
+// has one, else .ruby-version. That is mise's own order ("Every local file
+// overrides every shared file in the same directory", and each dotted file
+// its undotted one: https://mise.jdx.dev/configuration.html), so a ruby that
+// the rendered local mise file sets (a pool's mise_tools) is the pin over the
+// one an old commit's mise.toml has. These files belong to the PR, so they
+// are read through an os.Root confined to the checkout, size-limited, and
+// only a dotted version ever leaves this function.
 func rubyPin(checkout string) (rubyPinned, bool) {
 	root, err := os.OpenRoot(checkout)
 	if err != nil {
@@ -492,7 +495,7 @@ func rubyPin(checkout string) (rubyPinned, bool) {
 		b, err := io.ReadAll(io.LimitReader(f, pinFileMax))
 		return b, err == nil
 	}
-	for _, name := range []string{".mise.toml", "mise.toml"} {
+	for _, name := range []string{".mise.local.toml", "mise.local.toml", ".mise.toml", "mise.toml"} {
 		if b, ok := read(name); ok {
 			if v, ok := miseRuby(b); ok {
 				return rubyPinned{source: name, version: pinVersion(v)}, true

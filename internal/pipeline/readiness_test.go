@@ -541,6 +541,12 @@ func TestRubyPin(t *testing.T) {
 		{"undotted mise without ruby", map[string]string{"mise.toml": "[tools]\nnode = \"22\"\n", ".ruby-version": "3.3.4"}, rubyPinned{".ruby-version", "3.3.4"}, true},
 		{"dotted mise wins over undotted", map[string]string{".mise.toml": "[tools]\nruby = \"3.4.1\"\n", "mise.toml": "[tools]\nruby = \"3.3.6\"\n"}, rubyPinned{".mise.toml", "3.4.1"}, true},
 		{"dotted mise without ruby", map[string]string{".mise.toml": "[tools]\nnode = \"22\"\n", "mise.toml": "[tools]\nruby = \"3.3.6\"\n", ".ruby-version": "3.3.4"}, rubyPinned{"mise.toml", "3.3.6"}, true},
+		// A local file overrides every shared one (a pool's mise_tools over an old commit's pin), and its dotted
+		// spelling its undotted one.
+		{"local mise wins over mise.toml", map[string]string{"mise.local.toml": "[tools]\nruby = \"4\"\n", "mise.toml": "[tools]\nruby = \"4.0.7\"\n"}, rubyPinned{"mise.local.toml", "4"}, true},
+		{"local mise wins over dotted mise", map[string]string{"mise.local.toml": "[tools]\nruby = \"4\"\n", ".mise.toml": "[tools]\nruby = \"4.0.7\"\n"}, rubyPinned{"mise.local.toml", "4"}, true},
+		{"dotted local mise wins over undotted", map[string]string{".mise.local.toml": "[tools]\nruby = \"4.1\"\n", "mise.local.toml": "[tools]\nruby = \"4\"\n"}, rubyPinned{".mise.local.toml", "4.1"}, true},
+		{"local mise without ruby", map[string]string{"mise.local.toml": "[env]\nFAKE_AWS = \"1\"\n[tools]\nnode = \"22\"\n", "mise.toml": "[tools]\nruby = \"4.0.7\"\n"}, rubyPinned{"mise.toml", "4.0.7"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := rubyPin(readinessCheckout(t, tc.files))
@@ -580,6 +586,7 @@ func TestRubyVerdict(t *testing.T) {
 	}{
 		{"exact", v334, rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
 		{"minor pin", v334, rubyPinned{".mise.toml", "3.3"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
+		{"major pin (mise_tools)", v334, rubyPinned{"mise.local.toml", "3"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
 		{"patch is not a prefix", "ruby 3.3.40 (x)", rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessFailed, "runs 3.3.40"},
 		{"mismatch", "ruby 3.2.2 (x)", rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessFailed, "pins Ruby 3.3.4 (.ruby-version)"},
 		{"no version printed", "zsh: command not found: ruby", rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessFailed, "printed no Ruby version"},

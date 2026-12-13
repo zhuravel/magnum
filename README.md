@@ -2633,7 +2633,9 @@ names a check for it. Default: none.
 `ready` (probes, exit 0 = ready) on a `[[pool]]` or `[[repo]]` run in the checkout before the
 reviewers, as `zsh -lc` with the slot's env and within `ready_timeout` (5m) together, followed by a
 check that the login shell runs the Ruby the checkout pins; a failure never stops the round, it tells
-the judge what will not work. In a slot of a pool that reloads on a schema change (`schema_paths`,
+the judge what will not work. The pin is the `[tools]` ruby of the first of `.mise.local.toml`,
+`mise.local.toml`, `.mise.toml` and `mise.toml` that names one, in the order mise lets them override each
+other, else `.ruby-version`. So a pool's `mise_tools` ruby in the rendered local mise file is the pin. In a slot of a pool that reloads on a schema change (`schema_paths`,
 `reset_db`, `reset_db_on_schema_change` on), the staging resolver's agent runs the `prepare` commands too (none:
 the pool's `reset_db`), in the merge it resolves, to load the merge's schema into the slot's databases before its
 specs ([the resolver](#staging-deploys)), and the slot's next round reloads them; elsewhere it loads nothing. Keep
