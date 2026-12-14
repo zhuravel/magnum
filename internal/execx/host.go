@@ -2,8 +2,9 @@ package execx
 
 // What differs between the machines magnum runs on (macOS under launchd,
 // Linux under systemd): the system it acts for (HostOS, OnMac), the login
-// shell its agents' tool commands run in (LoginShell) and the processes an
-// orphan is reparented to (OrphanReapers).
+// shell its agents' tool commands run in (LoginShell), the user's runtime
+// directory (RuntimeDir) and the processes an orphan is reparented to
+// (OrphanReapers).
 
 import (
 	"bufio"
@@ -49,6 +50,40 @@ func SetHostOS(goos string) (restore func()) {
 	old := hostOS.Load()
 	hostOS.Store(&goos)
 	return func() { hostOS.Store(old) }
+}
+
+// RuntimeDir is the user's runtime directory, where hc and Rex keep their
+// sockets and systemd its user manager's: RuntimeDirOf the system magnum
+// acts for (HostOS), this process's environment and uid, and this
+// machine's folders.
+func RuntimeDir() string { return RuntimeDirOf(HostOS(), os.Getenv, os.Getuid(), nil) }
+
+// RuntimeDirOf is the runtime directory of user uid on goos with the
+// environment getenv: none ("") on macOS; elsewhere $XDG_RUNTIME_DIR, else
+// /run/user/<uid> when isDir (nil: this machine's folders) finds that
+// folder (systemd-logind makes it at the user's first login, so a caller
+// without the variable, a cron job or a sudo -u, still finds the user's
+// sockets), else none.
+func RuntimeDirOf(goos string, getenv func(string) string, uid int, isDir func(string) bool) string {
+	if goos == "darwin" {
+		return ""
+	}
+	if d := getenv("XDG_RUNTIME_DIR"); d != "" {
+		return d
+	}
+	if isDir == nil {
+		isDir = dirExists
+	}
+	if d := "/run/user/" + strconv.Itoa(uid); isDir(d) {
+		return d
+	}
+	return ""
+}
+
+// dirExists reports whether path is a folder on this machine.
+func dirExists(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
 
 // passwdFile is the user database LoginShell reads a shell from.

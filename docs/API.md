@@ -7115,11 +7115,12 @@ func DefaultRelatedIgnore() []string
     which most dependency changes touch whatever else they do.
 
 func HerdrCoreSocket(name string) string
-    HerdrCoreSocket is the core socket of herdr-core session name
-    where hc lays it out: off macOS with $XDG_RUNTIME_DIR set,
-    $XDG_RUNTIME_DIR/herdr-core/<name>.sock; else (macOS, where a test binary
-    acts too: execx.HostOS) ~/.local/state/herdr-core/<name>/<name>.sock.
-    A core elsewhere ($XDG_STATE_HOME) is named by [herdr_core] socket.
+    HerdrCoreSocket is the core socket of herdr-core session
+    name where hc lays it out: off macOS with a runtime directory
+    (execx.RuntimeDir: $XDG_RUNTIME_DIR, else /run/user/<uid>), <runtime
+    dir>/herdr-core/<name>.sock; else (macOS, where a test binary acts too:
+    execx.HostOS) ~/.local/state/herdr-core/<name>/<name>.sock. A core elsewhere
+    ($XDG_STATE_HOME) is named by [herdr_core] socket.
 
 func HerdrPanes(s herdr.Session) terminal.Endpoint
     HerdrPanes is herdr session s as an endpoint of herdr's, the one herdrterm
@@ -17576,6 +17577,20 @@ func PsColumns(cols ...string) []string
 func Redact(s string) string
     Redact masks GitHub tokens, JWTs, Authorization header values and PEM
     private keys in free text. An Authorization header keeps its name.
+
+func RuntimeDir() string
+    RuntimeDir is the user's runtime directory, where hc and Rex keep their
+    sockets and systemd its user manager's: RuntimeDirOf the system magnum
+    acts for (HostOS), this process's environment and uid, and this machine's
+    folders.
+
+func RuntimeDirOf(goos string, getenv func(string) string, uid int, isDir func(string) bool) string
+    RuntimeDirOf is the runtime directory of user uid on goos with the
+    environment getenv: none ("") on macOS; elsewhere $XDG_RUNTIME_DIR, else
+    /run/user/<uid> when isDir (nil: this machine's folders) finds that folder
+    (systemd-logind makes it at the user's first login, so a caller without
+    the variable, a cron job or a sudo -u, still finds the user's sockets),
+    else none.
 
 func SetHostOS(goos string) (restore func())
     SetHostOS makes magnum act for goos (HostOS) until restore is called: for a

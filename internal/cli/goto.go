@@ -600,7 +600,7 @@ func showScreenPane(ctx context.Context, d *actDeps, p screens.Pane) (app.Shown,
 		}
 		return app.ShowPane(ctx, b.WithApp(hcterm.App{Bin: hcterm.FindApp(home), Home: window}), ep, p.ID, app.ShowOptions{Raise: raise})
 	case screens.BackendRex:
-		ep, err := screenRexEndpoint(p, home, execx.HostOS(), os.Getenv("XDG_RUNTIME_DIR"))
+		ep, err := screenRexEndpoint(p, home, execx.HostOS(), execx.RuntimeDir())
 		if err != nil {
 			return app.Shown{}, err
 		}
@@ -621,7 +621,8 @@ func showScreenPane(ctx context.Context, d *actDeps, p screens.Pane) (app.Shown,
 // on its server: a block whose environment names no server (REX_SERVER is
 // set off the default server alone) is on the default one, Rex for Mac's
 // own on macOS (rexterm.MacSocket under home) and elsewhere the one under
-// the runtime directory runtimeDir ($XDG_RUNTIME_DIR/rex/server.sock). A
+// the user's runtime directory runtimeDir (execx.RuntimeDir:
+// $XDG_RUNTIME_DIR, else /run/user/<uid>), <runtimeDir>/rex/server.sock. A
 // block of no named session, and one of the default server with neither
 // known, is an error.
 func screenRexEndpoint(p screens.Pane, home, goos, runtimeDir string) (terminal.Endpoint, error) {
@@ -639,7 +640,7 @@ func screenRexEndpoint(p screens.Pane, home, goos, runtimeDir string) (terminal.
 	case sock == "" && goos == "darwin":
 		return terminal.Endpoint{}, errors.New("its environment names no Rex server, and no home names Rex for Mac's own")
 	case sock == "":
-		return terminal.Endpoint{}, errors.New("its environment names no Rex server, and with no XDG_RUNTIME_DIR the default one is not known")
+		return terminal.Endpoint{}, errors.New("its environment names no Rex server, and with no XDG_RUNTIME_DIR and no /run/user/<uid> the default one is not known")
 	}
 	return terminal.Endpoint{Backend: terminal.BackendRex, Name: "screen", Scope: p.Session, Socket: sock}, nil
 }

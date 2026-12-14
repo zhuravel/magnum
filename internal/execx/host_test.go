@@ -110,3 +110,32 @@ func TestTheReapersOfAnOrphanAreInitAndTheUsersSystemdManager(t *testing.T) {
 		t.Errorf("OrphanReapers in a test binary (macOS) = %v, want 1", got)
 	}
 }
+
+// The user's runtime directory is none on macOS, $XDG_RUNTIME_DIR
+// elsewhere, else /run/user/<uid> when that folder exists (systemd-logind
+// makes it at login, and a caller without the variable, a cron job or a
+// sudo -u, still finds the user's sockets there), else none.
+func TestTheRuntimeDirectoryIsXDGsElseTheUsersRunFolder(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	run := map[string]bool{"/run/user/1001": true}
+	isDir := func(p string) bool { return run[p] }
+	for _, c := range []struct {
+		name, goos string
+		env        map[string]string
+		uid        int
+		want       string
+	}{
+		{"macOS has none", "darwin", map[string]string{"XDG_RUNTIME_DIR": "/tmp/run"}, 1001, ""},
+		{"the variable", "linux", map[string]string{"XDG_RUNTIME_DIR": "/run/user/1001"}, 1001, "/run/user/1001"},
+		{"the variable wins", "linux", map[string]string{"XDG_RUNTIME_DIR": "/tmp/run"}, 1001, "/tmp/run"},
+		{"the user's run folder", "linux", nil, 1001, "/run/user/1001"},
+		{"another user's has none", "linux", nil, 1002, ""},
+	} {
+		if got := RuntimeDirOf(c.goos, env(c.env), c.uid, isDir); got != c.want {
+			t.Errorf("%s: RuntimeDirOf = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := RuntimeDir(); got != "" {
+		t.Errorf("a test binary acts for macOS, but RuntimeDir = %q", got)
+	}
+}

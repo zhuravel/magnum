@@ -251,8 +251,9 @@ func TestGotoClosesATabWithinItsBudget(t *testing.T) {
 
 // A screen on Rex's default server (no REX_SERVER in its environment) is
 // addressed at that server's socket: Rex for Mac's own on macOS, and on
-// Linux $XDG_RUNTIME_DIR/rex/server.sock, where Rex keeps it there (none
-// without XDG_RUNTIME_DIR); a block of no session is not.
+// Linux <runtime dir>/rex/server.sock, where Rex keeps it there (none
+// without a runtime directory: execx.RuntimeDir); a block of no session is
+// not.
 func TestGotoFindsAScreenOnRexsDefaultServer(t *testing.T) {
 	p := screens.Pane{Backend: screens.BackendRex, ID: "block:1", Session: "session:2"}
 	ep, err := screenRexEndpoint(p, "/Users/alice", "darwin", "/run/user/501")
