@@ -206,7 +206,8 @@ size = "200x50"                   # COLSxROWS of magnum's new blocks, from 80x24
 binary = ""                       # the hc CLI: "" = hc on PATH
 session = "magnum"                # the one core session that holds both daemons' panes (never "default", the
                                   # Herdr app's own: a restart of magnum's core would restart yours)
-# socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock;
+# socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock
+                                  # (off macOS with XDG_RUNTIME_DIR set: $XDG_RUNTIME_DIR/herdr-core/<session>.sock);
                                   # another session's (default's in any case) is refused
 review_space = "reviews"          # the review panes' space in the Herdr app
 factory_space = "factory"         # the factory's, apart from it
@@ -760,7 +761,9 @@ status_comment_note = ""          # a line of yours under the status comment whi
 #
 # [kinds.codex]
 # wrapper = "auto"                    # auto: probe `zsh -ic 'whence -w codex'` (your zsh function adds the
-#                                     # flags, so magnum passes extras only); true | false (false appends args);
+#                                     # flags, so magnum passes extras only; off macOS your login shell, bash's
+#                                     # `type -t`, and a probe that cannot tell is no wrapper); true | false
+#                                     # (false appends args);
 #                                     # bypass: `unset -f codex; unalias codex` in the pane before every launch
 #                                     # and resume, so the binary runs with magnum's args alone (args appended;
 #                                     # a flag your function adds, --search say, goes into start instead)
@@ -1801,7 +1804,7 @@ stages = [
 #                                         # (REDIS_URL or REDIS_HOST/REDIS_PORT; PGHOST/PGPORT, never DATABASE_URL), else
 #                                         # the [[factory.repo]] env's, else 127.0.0.1:6379 or 127.0.0.1:5432
 # prepare = ["bin/rails db:test:prepare"] # readiness: run in the checkout before the reviewers of every
-# ready = ["bin/rails runner 'ActiveRecord::Base.connection'"]  # round (`zsh -lc`, the slot's env), then
+# ready = ["bin/rails runner 'ActiveRecord::Base.connection'"]  # round (`zsh -lc`, off macOS your login shell's -lc; the slot's env), then
 # ready_timeout = "5m"                    # the probes (exit 0 = ready), all within ready_timeout, then a
 #                                         # check that the shell runs the pinned Ruby; failures go to the
 #                                         # judge, they never stop the round. In a slot of a pool that

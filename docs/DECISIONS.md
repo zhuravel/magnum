@@ -26974,6 +26974,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
   stays there when the key changes. Tests: TestEvalWorktreesDefaultsToNoneExpandsTildeAndStaysOffAVolumesRoot,
   TestEvalWorktreesHoldsBothReplaysCaseWorktreesApart, TestAReplayIntoEvalWorktreesOnAnAbsentVolumeCreatesNothing
   (fails with `MkdirAll` back), TestTheGatesCaseWorktreesAreNotEvalRunsOwn, TestBaselineKnowsWhereMagnumStartsSessions.
+- **magnum runs on Linux beside macOS: a host-OS seam, the login shell, and no Mac programs off the Mac**
+  (2026-12-14, L1 of the server move). The daemons move to an Ubuntu 26.04 server while the Mac runs the same build
+  until the cutover, so every Linux way sits behind the system and the Mac's stays exactly as it was. The system
+  magnum acts for is `execx.HostOS()`: `runtime.GOOS`, but `darwin` in a test binary (`testing.Testing()`), so the
+  whole suite tests the Mac's ways on any machine and a test of a Linux way says so (`execx.SetHostOS("linux")`,
+  restored by `t.Cleanup`, and `storetest.Serial` where the fixtures run in parallel). Code that reads the running
+  system itself (ps, /proc) keeps `runtime.GOOS`. Off macOS: the login shell is `$SHELL`, else the passwd entry's,
+  else `/bin/sh` (`execx.LoginShell`, while macOS keeps `zsh`), for readiness, the staging resolver's load lines, the
+  wrapper probe, doctor's shell checks, the pane servers' SHELL and the daemon's PATH read. The wrapper probe asks
+  bash `type -t` (in `whence -w`'s `kind: word` shape: function or alias is a wrapper), and a probe that cannot tell,
+  or a shell neither zsh nor bash, is no wrapper there, not cached: a missed wrapper fails loud at once (Codex
+  refuses a flag given twice), a wrongly assumed one fails silent (the agent runs without magnum's args). macOS keeps
+  "assume a wrapper". herdr-core's default socket follows hc to `$XDG_RUNTIME_DIR/herdr-core/<session>.sock`, `magnum
+  panes up herdr-core` passes `XDG_RUNTIME_DIR` into its `env -i`, and under systemd (`MAGNUM_SUPERVISOR=systemd`) a
+  missing core starts only as `systemctl --user start hc-session@<session>.service`, never as magnum's child, whose
+  unit's cgroup would hold the core and its agents. The posting guard refuses paths under the user's home (not under
+  `/Users` there). No `open`, `osascript` or `lsappinfo`: the toast's osascript fallback is skipped (an urgent toast
+  reaches you by its push), and reveal, raise, the window note and the `b` key run nothing and say what to do on the
+  Mac (`reveal.NotOnMacError`). The orphan rule of the memory hold's culprits takes the user's `systemd --user`
+  manager as a reaper beside pid 1 (`execx.OrphanReapers`, read from /proc). Every ps asks one column per `-o`
+  (`execx.PsColumns`): procps can read a header after `=` to the end of the argument. goto finds Rex's default
+  server at `$XDG_RUNTIME_DIR/rex/server.sock`. CI runs the gate and the engine halves on `ubuntu-26.04`, lints and
+  runs govulncheck for linux beside darwin, and `make test-linux` runs the gate in an Ubuntu 26.04 container. The
+  first Linux run found three failures, all of the tests' or of a filesystem: a rollout path that is a folder read as
+  empty on btrfs (now an error: `scanRolloutTail` refuses a non-regular file), and two checks of a save note that
+  matched `tmp/` inside a `t.TempDir()` path under `/tmp`. Rejected: a `GOOS` field injected into each component
+  (dozens of constructors for one fact of the process), and testing the Linux ways only on Linux (the Mac's gate
+  would not see them break). Tests: TestATestBinaryActsForMacOSUntilATestSaysOtherwise,
+  TestTheLoginShellIsZshOnMacOSAndTheUsersOwnElsewhere, TestTheReapersOfAnOrphanAreInitAndTheUsersSystemdManager,
+  TestTheProcessTablesAskPsForOneColumnPerOption, TestTheRealProcessTablesHoldThisProcess,
+  TestABrokerUnderTheUsersSystemdManagerMayBeOrphaned, TestOnLinuxReadinessRunsInTheUsersLoginShell,
+  TestOnLinuxTheResolversLoadLinesRunInTheUsersLoginShell, TestOffMacOSTheWrapperProbeAsksTheUsersLoginShell,
+  TestOffMacOSAProbeThatCannotTellIsNoWrapper, TestDoctorLoginShellOffMacOSAsksTheUsersShell,
+  TestDoctorAgentChecksOffMacOSAskTheUsersShell, TestTheDaemonAsksTheLoginShellWhenSHELLIsUnset,
+  TestThePaneServersEnvironmentOffMacOS, TestPanesUpHerdrCoreOffMacOSPassesTheRuntimeDirectory,
+  TestPanesUpHerdrCoreUnderSystemdStartsTheSessionsUserUnit, TestTheCoreSocketOffMacOSIsUnderTheRuntimeDirectory,
+  TestParseRefusesThePathOfTheUsersHomeOffMacOS, TestOffMacOSNoToastFallsBackToOsascript,
+  TestOffMacOSNothingIsRaisedAndTheErrorSaysWhatToDoOnTheMac, TestOffMacOSOpenBrowserSaysToOpenThePageOnTheMac,
+  TestOffMacOSAShowRaisesNoAppAndSaysWhatToDoOnTheMac, TestOffMacOSTheHerdrWindowNoteOpensNoApp,
+  TestGotoFindsAScreenOnRexsDefaultServer, TestTheEndOfARolloutThatIsAFolderIsAnError,
+  TestInteractiveAcceptsAPseudoTerminal (now on Linux too).
 
 ## The factory (2026-11-03)
 

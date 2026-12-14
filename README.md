@@ -443,7 +443,8 @@ is rex on PATH, else on macOS the CLI inside Rex for Mac's server bundle, which 
 label in any case) and be labels Rex reads as names (not digits alone, not 4 or more hex characters). `max_windows` (256) is the windows per session.
 `[herdr_core]` describes the herdr-core session (the Herdr app's core) for `"herdr-core"`: `binary` is the
 hc CLI, `session` (`"magnum"`) is the one core session that holds both daemons' panes, `socket` is its
-core's socket (`""` is `~/.local/state/herdr-core/<session>/<session>.sock`), and `review_space`
+core's socket (`""` is `~/.local/state/herdr-core/<session>/<session>.sock`, and off macOS with
+`XDG_RUNTIME_DIR` set `$XDG_RUNTIME_DIR/herdr-core/<session>.sock`, where hc keeps it there), and `review_space`
 (`"reviews"`) and `factory_space` (`"factory"`) are the two spaces, which must differ. A socket that hc lays
 out for another session is refused: `<name>/<name>.sock` or `herdr-core/<name>.sock` (its
 `$XDG_RUNTIME_DIR` form) with another name, and any socket named `default.sock` or in a folder `default`
@@ -11512,6 +11513,8 @@ make test        # check-private, the complexity ratchet (make lint-ratchet), go
                  # hermetic tests (fakes for git, gh, herdr, MySQL) in TZ=Asia/Kathmandu (UTC+5:45, TEST_TZ),
                  # one gate per machine at a time: it waits while another checkout's gate holds /tmp/magnum-make-test.lock
 make test-race PKGS="./internal/x"   # go test -race on the packages you touched, under the same lock and zone
+make test-linux  # the gate on Ubuntu 26.04 in a throwaway Docker or OrbStack container, under the same lock
+                 # (LINUX_TARGET=test-race PKGS=... runs test-race there; the image is magnum-test-linux, LINUX_IMAGE)
 make lint-ratchet   # gocyclo and nestif over the whole tree (.golangci.yml's thresholds and ratchet); fails on any hit
 make lint        # golangci-lint with .golangci.yml (mise pins 2.15.0); make lint-fix applies only the safe fixes;
                  # a run waits for another golangci-lint run on the machine (allow-serial-runners) instead of failing
@@ -11524,8 +11527,9 @@ magnum daemon --once --dry-run   # one tick, every decision printed, no side eff
 Releasing: `make release VERSION=v0.2.0` on a pushed, clean master runs the gate, tags, publishes the
 GitHub release and points the tap's formula ([packaging/homebrew/magnum.rb](packaging/homebrew/magnum.rb),
 pushed to github.com/zhuravel/homebrew-tap) at the new tag. CI (`.github/workflows/ci.yml`) runs the gate under
-the race detector on macOS for every push to master and every pull request, and on ubuntu checks the modules,
-gofmt, golangci-lint (only the issues a change adds), govulncheck and docs/API.md, every job on the Go and
+the race detector on macOS and on Ubuntu 26.04 for every push to master and every pull request, and on ubuntu checks
+the modules, gofmt, golangci-lint for darwin and linux (only the issues a change adds), govulncheck for both and
+docs/API.md, every job on the Go and
 golangci-lint that `mise.toml` pins; a weekly run adds the newest stable Go and reruns the pipeline, engine and
 agents tests at GOMAXPROCS 1 and 3, and Dependabot opens weekly update PRs for the modules and the actions.
 
@@ -11774,14 +11778,31 @@ probing it: an AppleScript call would start the terminal or raise macOS's permis
 
 ## Linux
 
-Nothing against it, just no time and no machine to test on yet, so it stays a todo. The code already
-cross-compiles (`GOOS=linux go build ./...`) and the daemon runs in the foreground anywhere; what is
-macOS-only is the plumbing around it: `magnum install` and the daemon commands drive launchd (a
-systemd user unit is the equivalent), `magnum open` focuses Terminal.app, iTerm2 and Ghostty with
-AppleScript (the WezTerm path would work as is), the browser opens with `open`, the notification fallback is
-`osascript`, and the memory sample reads two macOS sysctl values, so `magnum status` says
-`memory:   unknown (…)` elsewhere. Contributions welcome; a small platform interface around those five spots
-is the whole job.
+magnum is moving to an Ubuntu 26.04 server, so the gate runs on Linux too: CI runs it and the engine's two halves
+on `ubuntu-26.04` under the race detector, and lints and runs govulncheck for linux beside darwin. `make test-linux`
+runs the gate in an Ubuntu 26.04 container on your Mac (Docker or OrbStack). The tests act for macOS on any machine
+(`execx.HostOS` is `darwin` in a test binary), and a test of a Linux way says so (`execx.SetHostOS("linux")`).
+
+Off macOS, magnum works as follows:
+
+- The login shell is `$SHELL`, else your passwd entry's shell, else `/bin/sh`, never zsh by default. Readiness,
+  the staging resolver's load lines, the wrapper probe, `magnum doctor`'s shell checks, the pane servers' `SHELL`
+  and the daemon's `PATH` read use it. With bash, the wrapper probe asks `type -t <kind>`. A probe that cannot
+  tell, or a shell that is neither zsh nor bash, counts as no wrapper there (macOS assumes one).
+- herdr-core's default socket is `$XDG_RUNTIME_DIR/herdr-core/<session>.sock` when `XDG_RUNTIME_DIR` is set, and
+  `magnum panes up herdr-core` passes `XDG_RUNTIME_DIR` to the core. Under systemd (`MAGNUM_SUPERVISOR=systemd`
+  in the daemons' environment), a missing core starts only as `systemctl --user start
+  hc-session@<session>.service`, never as a child of magnum.
+- `magnum goto` finds Rex's default server at `$XDG_RUNTIME_DIR/rex/server.sock`.
+- The posting guard also refuses a path under your home directory in posted text.
+- magnum runs no `open`, `osascript` or `lsappinfo`. A toast that herdr cannot show is not shown (an urgent one
+  still runs `[herdr] urgent_push`). `magnum open`, `reveal_on_attention`, the app raise and the `b` key run
+  nothing and say what to do on your Mac instead.
+- The memory hold counts a process whose parent is your `systemd --user` manager as orphaned, as it counts one
+  whose parent is pid 1.
+
+What stays macOS-only for now: `magnum install` and the daemon commands drive launchd, and the memory sample reads
+two macOS sysctl values, so `magnum status` says `memory:   unknown (…)` elsewhere.
 
 ## License
 
