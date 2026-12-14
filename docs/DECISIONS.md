@@ -26993,8 +26993,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   in use would otherwise be handed back unchanged with the old path (`perpr.go`'s claimed row). It rewrites the
   prefix of `--from-data` (and each `--map`) in `runs.report_path`, `notes_proposals.scratch`,
   `learn_proposals.scratch` and `run_dir`, `notes_critiques.run_dir` (the migrations' data-dir columns),
-  `sessions.cwd`, `assignments.path`, `repos.clone_path` and the path variables of `sessions.env_json`, and
-  fails the requests that wait (the other machine's CLI asked them). It keeps `daemon.reboot_drain`. It writes
+  `sessions.cwd`, `assignments.path`, `repos.clone_path`, the path variables of `sessions.env_json` and each
+  folder of its `PATH` (so the reverse stores the `PATH` it checked, with the maps applied), and fails the
+  requests that wait (the other machine's CLI asked them). It keeps `daemon.reboot_drain`. It writes
   one `registry.rehome` event per table and the record `registry.rehomed` (from, to, at). Run again it changes
   nothing. The record decides what a run may do (`recordRefusal`): a registry with no record moves on its first
   trip, and one last put at `--from-data` moves on (what a daemon wrote there since is that machine's); the same
@@ -27011,19 +27012,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
   registry, which never left, has none, and the frozen rows would overwrite it); `integrity_check`; the schema
   version; every row of `sqlite_master` against a freshly migrated database of this build (blanks collapsed),
   skipping only what SQLite makes by itself and runs nothing (the tables `sqlite_sequence` and `sqlite_stat1` to
-  `sqlite_stat4`, not virtual, and the `sqlite_autoindex_*` indexes with no SQL), so a trigger or a view is extra
+  `sqlite_stat4` when their SQL, blanks collapsed, starts `CREATE TABLE `, so a virtual one is compared however
+  its SQL is spaced or commented, where a raw LIKE let `CREATE  VIRTUAL` through, and the `sqlite_autoindex_*`
+  indexes with no SQL), so a trigger or a view is extra
   whatever its name (a first version skipped every `sqlite_*` name, and `PRAGMA writable_schema` writes a trigger
   named `sqlite_evil` that CREATE refuses but that fires all the same, on the reverse's own slot restore); every
   path, after the maps and with `~` expanded to this machine's home as `paths.Expand` does for its daemons, under
   the config's roots or equal to the frozen value at the same row and column; every env variable one magnum
   writes, and the value of each that can run code (git's, ssh's, `PATH`, `BASH_ENV`, `NODE_OPTIONS`, Claude
   Code's env file, the hooks' binary, gh's host) one this machine writes: the frozen sessions', the config's, a
-  fixer App's git env, the staging resolver's (`engine.ResolvePaneEnv`); a `PATH` folder by folder, each one a
-  frozen session's or the config's `PATH` holds, the factory's shims in this machine's state dir (first on a QA
-  walker's `PATH`, factory/qa.go `qaWalkerCopy`, staging_qa.go `stagingWalkerEnv`), or a system folder of
-  programs, Ubuntu's defaults among them (`/usr/local/sbin`, `/usr/games`, `/usr/local/games`, `/snap/bin`: a
-  walker's `PATH` carries the Linux daemon's). A refusal quotes what the copy chose (names, types, paths) and
-  never shows an env value (a `PATH` folder by its position). Then it restores every frozen slot row
+  fixer App's git env, the staging resolver's (`engine.ResolvePaneEnv`), and the QA walkers' `CLAUDE_ENV_FILE`
+  (`factory.QAClaudeEnv` of each walker's shims: a first fix admitted the shims to `PATH` but not the env file
+  beside them, so a real walker env passed only when the frozen registry held a walker session of its kind); a
+  `PATH` folder by folder, each one a frozen session's or the config's `PATH` holds, the LaunchAgent's
+  (`launchdPATH`: `~/.local/bin`, mise's shims, Homebrew's), the factory's shims in this machine's state dir
+  (first on a QA walker's `PATH`, factory/qa.go `qaWalkerCopy`, staging_qa.go `stagingWalkerEnv`), or a system
+  folder of programs, Ubuntu's defaults among them (`/usr/local/sbin`, `/usr/games`, `/usr/local/games`,
+  `/snap/bin`: a walker's `PATH` carries the Linux daemon's). The server's home folders on that `PATH` take a
+  `--map /home/magnum=$HOME` beside the more specific maps. A refusal quotes what the copy chose (names, types,
+  paths) and never shows an env value (a `PATH` folder by its position, with the advice that a `--map` covers
+  it). Then it restores every frozen slot row
   and open assignment where it differs (the Mac's 18 slot folders would otherwise block provisioning), removes the
   slots the server added, holds the learn proposals in `gating` or `passed` and expires the notes proposals in
   `pending` or `applying` (the plan's "drafted" is no state of either: these are the ones that would act unseen),
@@ -27076,7 +27084,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   writes nothing, a second reverse changes nothing), TestRegistryRehomeVerifyRefusals (a trigger, a view, both
   also named `sqlite_*` through `writable_schema`, a path outside the roots, an unknown variable, planted values, a
   planted PATH folder, no env value shown), TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders,
-  TestRegistryRehomeReverseTakesTheQAWalkersPATHOfAnUbuntuServer,
+  TestRegistryRehomeReverseTakesTheQAWalkersEnvOfAnUbuntuServer (both walkers' whole env, against a frozen
+  registry with no walker session, and the stored `PATH` mapped), TestRehomeMapsAPATHFolderByFolder,
+  TestSchemaObjectsComparesAVirtualTableUnderSQLitesOwnName,
   TestRegistryRehomeReverseRefusesARegistryThatNeverLeft, TestRegistryRehomeReverseExpandsATildeClonePath.
 
 ## The factory (2026-11-03)

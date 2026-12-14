@@ -17,8 +17,8 @@ import (
 // (the review registry, the factory's agents store) that moved to another
 // machine with both daemons stopped: the ids of the old machine's pane
 // server, its slots and checkouts, the data-dir paths of its rows. The CLI
-// (internal/cli/registry_rehome.go) decides the plan; Rehome writes it in
-// one transaction.
+// (internal/cli/registry.go) decides the plan; Rehome writes it in one
+// transaction.
 
 // KVRehomed is the record of the registry's last rehome (Rehomed as JSON).
 // A rehome run again with the same prefixes finds it and is refused once
@@ -56,6 +56,16 @@ func MapPath(p string, maps []PrefixMap) (string, bool) {
 		}
 	}
 	return p, false
+}
+
+// MapPathList is list, folders joined by ":" (a PATH), with each folder
+// mapped by MapPath.
+func MapPathList(list string, maps []PrefixMap) string {
+	dirs := strings.Split(list, ":")
+	for i, d := range dirs {
+		dirs[i], _ = MapPath(d, maps)
+	}
+	return strings.Join(dirs, ":")
 }
 
 // longestFirst is maps sorted by the length of From, longest first.
@@ -100,6 +110,9 @@ type RehomePlan struct {
 	// EnvPathKeys are the variables of sessions.env_json whose values are
 	// machine paths magnum wrote there.
 	EnvPathKeys []string
+	// EnvListKeys are the variables of sessions.env_json whose values are
+	// lists of folders joined by ":" (PATH), mapped folder by folder.
+	EnvListKeys []string
 	// Panes is the kv herdr.panes record to write (the new machine's
 	// endpoint, unbound); "" leaves the record as it is.
 	Panes string
@@ -494,7 +507,7 @@ func rowStrings(ctx context.Context, q Querier, query string, args ...any) ([]ro
 // by p.Maps.
 func rehomeEnv(p RehomePlan) rehomeStep {
 	return func(ctx context.Context, tx *sql.Tx, _ time.Time, add func(string, string, int64)) error {
-		if len(p.Maps) == 0 || len(p.EnvPathKeys) == 0 {
+		if len(p.Maps) == 0 || len(p.EnvPathKeys)+len(p.EnvListKeys) == 0 {
 			return nil
 		}
 		envs, err := rowStrings(ctx, tx, "SELECT rowid, env_json FROM sessions WHERE env_json <> '{}'")
@@ -503,7 +516,7 @@ func rehomeEnv(p RehomePlan) rehomeStep {
 		}
 		var n int64
 		for _, r := range envs {
-			raw, moved := mapEnvPaths(r.v, p.EnvPathKeys, p.Maps)
+			raw, moved := mapEnvPaths(r.v, p.EnvPathKeys, p.EnvListKeys, p.Maps)
 			if !moved {
 				continue
 			}
@@ -518,9 +531,10 @@ func rehomeEnv(p RehomePlan) rehomeStep {
 }
 
 // mapEnvPaths is env_json raw with the values of keys mapped by maps, and
-// whether any moved. One that is not a JSON object is left: the reverse's
-// check refuses it, and nothing of it is a path to map.
-func mapEnvPaths(raw string, keys []string, maps []PrefixMap) (string, bool) {
+// those of listKeys folder by folder, and whether any moved. One that is not
+// a JSON object is left: the reverse's check refuses it, and nothing of it
+// is a path to map.
+func mapEnvPaths(raw string, keys, listKeys []string, maps []PrefixMap) (string, bool) {
 	var env map[string]any
 	if json.Unmarshal([]byte(raw), &env) != nil {
 		return raw, false
@@ -529,6 +543,13 @@ func mapEnvPaths(raw string, keys []string, maps []PrefixMap) (string, bool) {
 	for _, k := range keys {
 		if v, ok := env[k].(string); ok {
 			if to, ok := MapPath(v, maps); ok && to != v {
+				env[k], moved = to, true
+			}
+		}
+	}
+	for _, k := range listKeys {
+		if v, ok := env[k].(string); ok {
+			if to := MapPathList(v, maps); to != v {
 				env[k], moved = to, true
 			}
 		}

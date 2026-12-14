@@ -11432,13 +11432,21 @@ back. Build the same commit on both machines: a registry at another build's sche
     config dirs, the checkout, the pools' and copies' folders, the clone roots, the scratch roots, the
     staging mirrors, each `--root`), or equals the frozen value.
   - Every variable of a session's env is one magnum writes. A variable that can run code (git's, ssh's,
-    `BASH_ENV`, `NODE_OPTIONS` and the like) has a value magnum writes here. Each folder of a `PATH` is
-    one that a `PATH` of this machine holds, the factory's shims or a system folder of programs.
+    `BASH_ENV`, `NODE_OPTIONS` and the like) has a value magnum writes here. Each folder of a `PATH`,
+    after the maps, is one that a `PATH` of this machine holds: a frozen session's, the config's, the
+    LaunchAgent's (`~/.local/bin`, mise's shims, Homebrew's), the factory's shims or a system folder.
 
-  A refusal names its row and never shows an env value. Then the command restores the frozen registry's
-  slots and copies and their open assignments, and removes the slots the other machine added. It holds
-  the learn proposals that would land by themselves for you, expires the notes proposals that wait, and
-  holds every factory push decision made after the snapshot: its card asks again.
+  A QA walker's `PATH` on the server also holds the server's home folders, such as `~/.local/bin` and
+  mise's shims. Map them too: `--map /home/magnum=$HOME` covers them beside the more specific maps (the
+  longest prefix wins), and `--map <its state dir>=<yours>` covers the walker's shims. A refusal names
+  its row and never shows an env value. A `PATH` refusal names the folder's position. To see the whole
+  `PATH` of a refused row, run `sqlite3 -readonly <data dir>/magnum.db "SELECT json_extract(env_json,
+  '$.PATH') FROM sessions WHERE id = <row>"` (`factory/agents.db` for its rows). When the checks pass,
+  the command writes each `PATH` folder by folder with the maps applied. Then it restores the frozen
+  registry's slots and copies and their open assignments, and removes the slots the other machine
+  added. It holds the learn proposals that would land by themselves for you, expires the notes
+  proposals that wait, and holds every factory push decision made after the snapshot: its card asks
+  again.
 
 Leave the factory's `focus.json` out of the copied data dir: it names a screen's pid on the old machine,
 and the factory holds its toasts while a magnum process has that pid. `work.json` and `tick.json` need

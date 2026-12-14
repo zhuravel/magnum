@@ -447,7 +447,8 @@ func (in rehomeInput) recordRefusal(name string, rec store.Rehomed, ok bool, wri
 // storePlan is the store's plan of target t: the reverse's restores the
 // frozen registry's slots.
 func (in rehomeInput) storePlan(ctx context.Context, t rehomeTarget) (store.RehomePlan, error) {
-	p := store.RehomePlan{Maps: in.maps, EnvPathKeys: rehomeEnvPathKeys, Panes: t.panes, DropKV: rehomeDropKV, From: in.from, To: in.to}
+	p := store.RehomePlan{Maps: in.maps, EnvPathKeys: rehomeEnvPathKeys, EnvListKeys: []string{"PATH"}, Panes: t.panes, DropKV: rehomeDropKV,
+		From: in.from, To: in.to}
 	if !in.reverse {
 		return p, nil
 	}

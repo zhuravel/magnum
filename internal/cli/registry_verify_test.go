@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -19,6 +21,7 @@ const (
 	rhServerWork  = "/home/magnum/work"
 	rhServerMS    = "/home/magnum/.ms"
 	rhServerState = "/home/magnum/.local/state/magnum"
+	rhServerHome  = "/home/magnum"
 )
 
 // serverCopy is a round trip up to the copy back: this install's
@@ -155,7 +158,8 @@ func TestRegistryRehomeVerifyRefusals(t *testing.T) {
 			want:   []string{`"GIT_CONFIG_KEY_0" can run code, and its value is none this machine's magnum writes`},
 			hidden: []string{"core.sshCommand"}},
 		{name: "env PATH", plant: `UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '/usr/bin:/home/magnum/evil/bin') WHERE id = 1`,
-			want:   []string{`"PATH" holds a folder no PATH of this machine's magnum holds (folder 2 of 2)`},
+			want: []string{`"PATH" holds a folder no PATH of this machine's magnum holds (folder 2 of 2): a --map of its prefix ` +
+				`to a folder a PATH here holds covers it`},
 			hidden: []string{"/home/magnum/evil"}},
 		{name: "env path", plant: `UPDATE sessions SET env_json = json_set(env_json, '$.MAGNUM_HOOK_BIN', '/home/magnum/evil') WHERE id = 1`,
 			want:   []string{"sessions.env_json:MAGNUM_HOOK_BIN of row 1 is under none of this machine's roots", `"MAGNUM_HOOK_BIN" can run code`},
@@ -224,24 +228,70 @@ func plantSchemaRows(t *testing.T, db *sql.DB, rows ...string) {
 	}
 }
 
-// A server that ran visual QA leaves walker sessions whose PATH is the
-// factory's shims (in its state dir) and then the daemon's: Ubuntu's
-// default folders of programs among them. Once the state dir is mapped,
-// the copy passes.
-func TestRegistryRehomeReverseTakesTheQAWalkersPATHOfAnUbuntuServer(t *testing.T) {
+// A server that ran visual QA leaves walker sessions (factory/qa.go
+// qaWalkerCopy, staging_qa.go stagingWalkerEnv) whose PATH is the factory's
+// shims in its state dir, then the daemon's (its ~/.local/bin and mise's
+// shims, Ubuntu's default folders), whose CLAUDE_ENV_FILE is in those shims,
+// with BROWSER and the browser tool's session. With the server's state dir
+// and home mapped, the copy passes against a frozen registry that held no
+// walker session, and the reverse stores each walker's PATH folder by folder
+// and its CLAUDE_ENV_FILE under this machine's state dir.
+func TestRegistryRehomeReverseTakesTheQAWalkersEnvOfAnUbuntuServer(t *testing.T) {
 	h, _, reverse := serverCopy(t)
-	ubuntu := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"
-	for _, q := range []string{
-		`UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '` + rhServerState + `/factory-shims:` + ubuntu + `') WHERE id = 2`,
-		`UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '` + rhServerState + `/factory-shims/staging-walker:` + ubuntu + `') WHERE id = 1`,
-	} {
-		if _, err := h.st.DB().ExecContext(context.Background(), q); err != nil {
+	ctx := context.Background()
+	userHome, err := daemonSys.UserHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The server's daemon PATH: this machine's LaunchAgent PATH with the
+	// server's home, then Ubuntu's defaults.
+	var daemonPATH []string
+	for d := range strings.SplitSeq(launchdPATH(userHome), ":") {
+		if rest, ok := strings.CutPrefix(d, userHome+"/"); ok {
+			d = rhServerHome + "/" + rest
+		}
+		daemonPATH = append(daemonPATH, d)
+	}
+	daemonPATH = append(daemonPATH, "/usr/local/sbin", "/usr/games", "/usr/local/games", "/snap/bin")
+	shims := rhServerState + "/factory-shims"
+	local := map[string]string{"PATH": shims + ":" + strings.Join(daemonPATH, ":"), "CLAUDE_ENV_FILE": shims + "/.claude-env.sh",
+		"BROWSER": "true", "MAGNUM_FACTORY_TASK": "1"}
+	staging := map[string]string{"PATH": shims + "/staging-walker:" + strings.Join(daemonPATH, ":"),
+		"CLAUDE_ENV_FILE": shims + "/staging-walker/.claude-env.sh", "BROWSER": "true", "AGENT_BROWSER_CDP": "http://127.0.0.1:9333",
+		"AGENT_BROWSER_SESSION": "magnum-staging-1-void-1", "AGENT_BROWSER_IDLE_TIMEOUT_MS": "600000"}
+	raw, _ := json.Marshal(staging)
+	if _, err := h.ag.DB().ExecContext(ctx, "UPDATE sessions SET env_json = ? WHERE id = 1", string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	var prID int64
+	if err := h.ag.DB().QueryRowContext(ctx, "SELECT pr_id FROM sessions WHERE id = 1").Scan(&prID); err != nil {
+		t.Fatal(err)
+	}
+	walker, err := h.ag.CreateSession(ctx, store.Session{PRID: prID, Role: "factory-qa", State: store.SessionParked, Env: local})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := slices.Concat(reverse, []string{"--map", rhServerState + "=" + h.layout.State(), "--map", rhServerHome + "=" + userHome})
+	if code := h.run(slices.Concat(args, []string{"--verify"})...); code != 0 || !strings.Contains(h.out.String(), "the copy passes the checks") {
+		t.Fatalf("--verify: exit %d: %s%s", code, h.out.String(), h.errb.String())
+	}
+	if code := h.run(args...); code != 0 {
+		t.Fatalf("reverse: exit %d: %s%s", code, h.out.String(), h.errb.String())
+	}
+	for _, w := range []struct {
+		id    int64
+		shims string
+	}{{1, factory.StagingShims(h.layout)}, {walker.ID, h.layout.FactoryShims()}} {
+		got, err := h.ag.SessionByID(ctx, w.id)
+		if err != nil {
 			t.Fatal(err)
 		}
-	}
-	args := slices.Concat(reverse, []string{"--map", rhServerState + "=" + h.layout.State(), "--verify"})
-	if code := h.run(args...); code != 0 || !strings.Contains(h.out.String(), "the copy passes the checks") {
-		t.Fatalf("exit %d: %s%s", code, h.out.String(), h.errb.String())
+		if got.Env["CLAUDE_ENV_FILE"] != factory.QAClaudeEnv(w.shims) {
+			t.Errorf("session %d: CLAUDE_ENV_FILE = %q, want %q", w.id, got.Env["CLAUDE_ENV_FILE"], factory.QAClaudeEnv(w.shims))
+		}
+		if !strings.HasPrefix(got.Env["PATH"], w.shims+":"+userHome+"/.local/bin:") || strings.Contains(got.Env["PATH"], rhServerHome) {
+			t.Errorf("session %d: PATH = %q, want each folder mapped", w.id, got.Env["PATH"])
+		}
 	}
 }
 

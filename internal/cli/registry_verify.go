@@ -255,7 +255,8 @@ type envRules struct {
 	known map[string]map[string]bool
 	paths map[string]bool
 	// dirs are the folders a PATH this machine writes holds: those of the
-	// frozen sessions' and the config's PATHs, and the system's.
+	// frozen sessions' and the config's PATHs, the LaunchAgent's, the QA
+	// walkers' shims and the system's.
 	dirs map[string]bool
 }
 
@@ -279,7 +280,8 @@ func (r envRules) refuse(k, v string, m []store.PrefixMap) string {
 		dirs := strings.Split(v, ":")
 		for i, d := range dirs {
 			if d, _ = store.MapPath(d, m); !r.dirs[d] {
-				return fmt.Sprintf("%q holds a folder no PATH of this machine's magnum holds (folder %d of %d)", k, i+1, len(dirs))
+				return fmt.Sprintf("%q holds a folder no PATH of this machine's magnum holds (folder %d of %d): a --map of its "+
+					"prefix to a folder a PATH here holds covers it", k, i+1, len(dirs))
 			}
 		}
 		return ""
@@ -337,9 +339,17 @@ func executedEnv(k string) bool {
 func macEnvRules(cfg *config.Config, l paths.Layout, frozen []store.SessionEnv) envRules {
 	r := envRules{keys: map[string]bool{}, known: map[string]map[string]bool{}, paths: map[string]bool{}, dirs: map[string]bool{}}
 	// The QA walkers' shims, in this machine's state dir, come first on
-	// their PATH (factory/qa.go qaWalkerCopy, staging_qa.go stagingWalkerEnv).
-	for _, d := range slices.Concat(systemBinDirs, []string{l.FactoryShims(), factory.StagingShims(l)}) {
+	// their PATH (factory/qa.go qaWalkerCopy, staging_qa.go stagingWalkerEnv),
+	// then the daemon's PATH: the LaunchAgent's (launchdPATH) and the
+	// system's.
+	walkerShims := []string{l.FactoryShims(), factory.StagingShims(l)}
+	for _, d := range slices.Concat(systemBinDirs, walkerShims) {
 		r.dirs[d] = true
+	}
+	if home, err := daemonSys.UserHome(); err == nil && home != "" {
+		for d := range strings.SplitSeq(launchdPATH(home), ":") {
+			r.dirs[d] = true
+		}
 	}
 	add := func(k, v string) {
 		r.keys[k] = true
@@ -369,6 +379,9 @@ func macEnvRules(cfg *config.Config, l paths.Layout, frozen []store.SessionEnv) 
 	}
 	add("BROWSER", "true")
 	add("GH_HOST", "github.com")
+	for _, d := range walkerShims {
+		add("CLAUDE_ENV_FILE", factory.QAClaudeEnv(d)) // the walkers' own, in the shims
+	}
 	add(agenthooks.EnvBin, l.Binary())
 	addAll(config.Daemon{TestWorkers: max(cfg.Daemon.TestWorkers, 1)}.TestWorkerEnv())
 	addAll(identity.FixerGitEnv(config.Identity{Kind: "app", UserID: 1, Login: "example[bot]"}))

@@ -18437,6 +18437,10 @@ func PromptNames(cfg *config.Config) []string
     the writer's fix turns', once each; the daemon loads them at startup
     (config.SnapshotPrompts).
 
+func QAClaudeEnv(dir string) string
+    QAClaudeEnv is the QA walker's CLAUDE_ENV_FILE in the shims directory dir
+    (FactoryShims, or StagingShims for the staging walker).
+
 func QuestionKey(text string) string
     QuestionKey is how a question is told from the questions the task asked,
     here and in the CLI: registry.QuestionKey (its text, lowercased, without its
@@ -44917,6 +44921,10 @@ func MapPath(p string, maps []PrefixMap) (string, bool)
     that shares its letters (/a/b holds /a/b/c, not /a/bc). ok is false,
     and p unchanged, when no map holds it.
 
+func MapPathList(list string, maps []PrefixMap) string
+    MapPathList is list, folders joined by ":" (a PATH), with each folder mapped
+    by MapPath.
+
 func NeedsMe(f NeedsMeFacts, mine func(login string) bool) string
     NeedsMe is what the operator's approval would fix on a PR magnum approved,
     "" when nothing: an open PR, not a draft and not authored by one of the
@@ -46412,6 +46420,9 @@ type RehomePlan struct {
 	// EnvPathKeys are the variables of sessions.env_json whose values are
 	// machine paths magnum wrote there.
 	EnvPathKeys []string
+	// EnvListKeys are the variables of sessions.env_json whose values are
+	// lists of folders joined by ":" (PATH), mapped folder by folder.
+	EnvListKeys []string
 	// Panes is the kv herdr.panes record to write (the new machine's
 	// endpoint, unbound); "" leaves the record as it is.
 	Panes string
@@ -46688,15 +46699,15 @@ func MigratedSchema(ctx context.Context, set []Migration) ([]SchemaObject, error
     in memory.
 
 func SchemaObjects(ctx context.Context, q Querier) ([]SchemaObject, error)
-    SchemaObjects are every row of the database's sqlite_master, by type
-    and name, but the ones SQLite makes by itself where the file's history
-    may differ from a fresh migration's and that run nothing: the tables
-    sqlite_sequence and ANALYZE's sqlite_stat1 to sqlite_stat4 (not virtual
-    ones), and the automatic indexes of UNIQUE and PRIMARY KEY constraints
-    (sqlite_autoindex_*, with no SQL). A trigger or a view is never skipped,
-    whatever its name: writable_schema lets a file hold one named sqlite_*,
-    which CREATE refuses, and it fires all the same. The SQL of each is compared
-    with its runs of blanks made one space.
+    SchemaObjects are every row of the database's sqlite_master, by type and
+    name, but the ones SQLite makes by itself where the file's history may
+    differ from a fresh migration's and that run nothing: the automatic indexes
+    of UNIQUE and PRIMARY KEY constraints (sqlite_autoindex_*, with no SQL), and
+    the tables sqlite_sequence and ANALYZE's sqlite_stat1 to sqlite_stat4 when
+    their SQL, its blanks collapsed, makes an ordinary table (sqliteOwnTable). A
+    trigger or a view is never skipped, whatever its name: writable_schema lets
+    a file hold one named sqlite_*, which CREATE refuses, and it fires all the
+    same. The SQL of each is compared with its runs of blanks made one space.
 
 func (o SchemaObject) String() string
     String is "type name", the name quoted (a copy chose it), and the type too

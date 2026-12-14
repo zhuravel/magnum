@@ -116,18 +116,17 @@ func (o SchemaObject) String() string {
 
 // SchemaObjects are every row of the database's sqlite_master, by type and
 // name, but the ones SQLite makes by itself where the file's history may
-// differ from a fresh migration's and that run nothing: the tables
-// sqlite_sequence and ANALYZE's sqlite_stat1 to sqlite_stat4 (not virtual
-// ones), and the automatic indexes of UNIQUE and PRIMARY KEY constraints
-// (sqlite_autoindex_*, with no SQL). A trigger or a view is never skipped,
-// whatever its name: writable_schema lets a file hold one named sqlite_*,
-// which CREATE refuses, and it fires all the same. The SQL of each is
-// compared with its runs of blanks made one space.
+// differ from a fresh migration's and that run nothing: the automatic
+// indexes of UNIQUE and PRIMARY KEY constraints (sqlite_autoindex_*, with no
+// SQL), and the tables sqlite_sequence and ANALYZE's sqlite_stat1 to
+// sqlite_stat4 when their SQL, its blanks collapsed, makes an ordinary table
+// (sqliteOwnTable). A trigger or a view is never skipped, whatever its name:
+// writable_schema lets a file hold one named sqlite_*, which CREATE refuses,
+// and it fires all the same. The SQL of each is compared with its runs of
+// blanks made one space.
 func SchemaObjects(ctx context.Context, q Querier) ([]SchemaObject, error) {
 	rows, err := q.QueryContext(ctx, `SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master
-WHERE NOT (type = 'table' AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat2', 'sqlite_stat3', 'sqlite_stat4')
-           AND upper(COALESCE(sql, '')) NOT LIKE 'CREATE VIRTUAL%')
-  AND NOT (type = 'index' AND name LIKE 'sqlite\_autoindex\_%' ESCAPE '\' AND sql IS NULL)
+WHERE NOT (type = 'index' AND name LIKE 'sqlite\_autoindex\_%' ESCAPE '\' AND sql IS NULL)
 ORDER BY type, name`)
 	if err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
@@ -140,9 +139,20 @@ ORDER BY type, name`)
 			return nil, fmt.Errorf("read the schema: %w", err)
 		}
 		o.SQL = strings.Join(strings.Fields(o.SQL), " ")
-		out = append(out, o)
+		if !sqliteOwnTable(o) {
+			out = append(out, o)
+		}
 	}
 	return out, rows.Err()
+}
+
+// sqliteOwnTable reports whether o is one of the tables SQLite makes by
+// itself (sqlite_sequence, sqlite_stat1 to sqlite_stat4) as an ordinary
+// table: its SQL, blanks collapsed, starts "CREATE TABLE ". A virtual table
+// under such a name, however its SQL is spaced or commented, is not.
+func sqliteOwnTable(o SchemaObject) bool {
+	own := []string{"sqlite_sequence", "sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"}
+	return o.Type == "table" && slices.Contains(own, o.Name) && strings.HasPrefix(strings.ToUpper(o.SQL), "CREATE TABLE ")
 }
 
 // MigratedSchema is the schema of a database freshly migrated with set, in

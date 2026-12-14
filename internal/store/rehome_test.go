@@ -527,6 +527,58 @@ func TestSchemaObjectsNamesATriggerOrViewUnderSQLitesPrefix(t *testing.T) {
 	}
 }
 
+// A table named as one of SQLite's own is skipped only when its SQL, its
+// blanks collapsed, makes an ordinary table: a virtual one under such a
+// name, however its SQL is spaced or commented, is compared, and extra.
+func TestSchemaObjectsComparesAVirtualTableUnderSQLitesOwnName(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	fresh, err := FreshSchema(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plantSchema(t, st.DB(),
+		`('table', 'sqlite_stat2', 'sqlite_stat2', 0, 'CREATE  VIRTUAL TABLE sqlite_stat2 USING fts5(x)')`,
+		`('table', 'sqlite_stat3', 'sqlite_stat3', 0, 'CREATE/**/VIRTUAL TABLE sqlite_stat3 USING fts5(x)')`,
+		`('table', 'sqlite_stat4', 'sqlite_stat4', 0, 'create   table sqlite_stat4(tbl,idx,neq,nlt,ndlt,sample)')`)
+	got, err := SchemaObjects(ctx, st.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`extra table "sqlite_stat2"`, `extra table "sqlite_stat3"`}
+	if d := SchemaDiff(got, fresh); !slices.Equal(d, want) {
+		t.Fatalf("diff = %q, want %q", d, want)
+	}
+}
+
+// The reverse checks a PATH folder by folder with the maps applied, and
+// the rehome stores it so: each folder under a map's prefix is moved, the
+// others stay.
+func TestRehomeMapsAPATHFolderByFolder(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	s := seedMacRegistry(t, st)
+	path := "/Users/alice/.local/bin:" + macData + "/shims:/usr/bin:/Users/alicex/bin"
+	if _, err := st.db.ExecContext(ctx, "UPDATE sessions SET env_json = json_set(env_json, '$.PATH', ?) WHERE id = ?", path, s.parked.ID); err != nil {
+		t.Fatal(err)
+	}
+	maps := []PrefixMap{{From: macData, To: serverData}, {From: "/Users/alice", To: "/home/magnum"}}
+	if _, err := st.Rehome(ctx, RehomePlan{Maps: maps, EnvPathKeys: []string{"MAGNUM_HOME"}, EnvListKeys: []string{"PATH"},
+		From: macData, To: serverData}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.SessionByID(ctx, s.parked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/home/magnum/.local/bin:" + serverData + "/shims:/usr/bin:/Users/alicex/bin"; got.Env["PATH"] != want {
+		t.Fatalf("PATH = %q, want %q", got.Env["PATH"], want)
+	}
+	if got.Env["MAGNUM_HOME"] != serverData {
+		t.Fatalf("MAGNUM_HOME = %q", got.Env["MAGNUM_HOME"])
+	}
+}
+
 // plantSchema writes rows straight into db's sqlite_master with
 // writable_schema, as a hostile copy can, and bumps the schema version so
 // every connection reads them.
