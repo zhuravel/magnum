@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -248,19 +249,68 @@ func TestDoctorReadsTheFactoryCopiesToolchain(t *testing.T) {
 	}
 }
 
-// Every mise call of a whole doctor run is offline: none resolves a version
-// from the network, and a `mise exec` of a tool that is not installed fails
-// with the install as its fix instead of installing it.
-func TestDoctorRunsEveryMiseCallOffline(t *testing.T) {
+// Every command of a whole doctor run carries MISE_OFFLINE=1, whatever
+// builds it: a mise shim on PATH (clauth and agent-browser here, or any tool
+// a checkout pins) installs a pinned version that is missing when it runs,
+// and doctor installs nothing. So no mise call resolves a version from the
+// network either, and a `mise exec` of a tool that is not installed fails
+// with the install as its fix.
+func TestDoctorRunsEveryCommandOffline(t *testing.T) {
+	const chrome = "/opt/chrome/chrome"
 	_, d, _, _ := doctorFixture(t)
+	cfg := *d.Config
+	cfg.Factory.Repos = append(slices.Clone(cfg.Factory.Repos), config.FactoryRepo{Repo: "example/app", QA: &config.FactoryQA{}})
+	cfg.Factory.Browser = chrome
+	d.Config = &cfg
+	d.Executable = func(p string) bool { return p == chrome }
+	f := d.Run.(*execx.Fake)
+	f.Rules = append([]execx.Rule{
+		{Prefix: []string{"clauth", "--version"}, Result: out("clauth 1.4.0\n")},
+		{Prefix: []string{chrome, "--version"}, Result: out("Google Chrome 143.0.7499.40\n")},
+		{Prefix: []string{agentBrowser, "--version"}, Result: out("agent-browser 0.9.1\n")},
+	}, f.Rules...)
 	doctorRun(t.Context(), d)
-	calls := d.Run.(*execx.Fake).CallsWithPrefix("mise")
-	if len(calls) < 3 {
-		t.Fatalf("doctor ran mise %d times (%v), want its version, the slot's toolchain and its exec", len(calls), calls)
+	for _, prefix := range [][]string{{"clauth", "--version"}, {agentBrowser, "--version"}, {"git", "version"}, {"ps", "-A"}} {
+		if len(f.CallsWithPrefix(prefix...)) == 0 {
+			t.Errorf("doctor did not run %q", prefix)
+		}
+	}
+	if calls := f.CallsWithPrefix("mise"); len(calls) < 3 {
+		t.Errorf("doctor ran mise %d times (%v), want its version, the slot's toolchain and its exec", len(calls), calls)
+	}
+	for _, c := range f.Calls {
+		if c.Env["MISE_OFFLINE"] != "1" {
+			t.Errorf("doctor ran %s %q without MISE_OFFLINE=1", c.Name, c.Args)
+		}
+	}
+}
+
+// A probe that runs outside a whole run is offline too (doctorCmd), and the
+// env its caller gives it stays: clauth's and agent-browser's versions, which
+// are mise shims on many machines.
+func TestDoctorRunsAProbeOfflineAlone(t *testing.T) {
+	d, f := toolsDeps(nil, execx.Rule{Prefix: []string{"clauth", "--version"}, Result: out("clauth 1.4.0\n")})
+	if c := doctorClauth(t.Context(), d)[0]; c.Status != doctorPass {
+		t.Fatalf("clauth = %+v", c)
+	}
+	d2, f2 := toolsDeps(qaConfig(""), execx.Rule{Prefix: []string{agentBrowser, "--version"}, Result: out("agent-browser 0.9.1\n")})
+	if c := doctorAgentBrowser(t.Context(), d2, "QA of example/app")[0]; c.Status != doctorPass {
+		t.Fatalf("agent-browser = %+v", c)
+	}
+	env := map[string]string{"GH_CONFIG_DIR": "/gh/acme"}
+	if _, err := doctorExec(t.Context(), d, doctorToolTimeout, "", env, "clauth", "--version"); err != nil {
+		t.Fatal(err)
+	}
+	calls := slices.Concat(f.Calls, f2.Calls)
+	if len(calls) != 3 {
+		t.Fatalf("calls = %v, want clauth twice and agent-browser once", calls)
 	}
 	for _, c := range calls {
 		if c.Env["MISE_OFFLINE"] != "1" {
-			t.Errorf("doctor ran mise %v without MISE_OFFLINE=1", c.Args)
+			t.Errorf("doctor ran %s %q without MISE_OFFLINE=1", c.Name, c.Args)
 		}
+	}
+	if got := calls[1].Env; got["GH_CONFIG_DIR"] != "/gh/acme" || len(env) != 1 {
+		t.Errorf("the caller's env = %v, the run's %v: want the run to keep it and the caller's map unchanged", env, got)
 	}
 }

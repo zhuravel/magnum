@@ -27361,15 +27361,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     installed warns (the first `mise exec` installs it, minutes into a round). Config files mise does not trust
     warn with the trust as the fix: mise refuses to read them, so `ls` fails with "not trusted". `mise trust
     --show` is not used: it lists a folder with only a `.tool-versions` as untrusted, which mise reads anyway.
-    Every mise call of doctor, the older `mise exec` rows' too, runs with `MISE_OFFLINE=1`: for a pin that is
-    not installed and not exact (`node = "22"`) mise otherwise fetches the tool's versions and writes its cache,
-    and a `mise exec` installs the tool.
+    Every command doctor runs has `MISE_OFFLINE=1` (doctorCmd, doctorOfflineRunner on doctor's runner and on
+    its App's): for a pin that is not installed and not exact (`node = "22"`) mise otherwise fetches the tool's
+    versions and writes its cache, a `mise exec` installs the tool, and so does a mise shim (clauth and
+    agent-browser are shims on many machines) whose pinned version is missing.
   - PostgreSQL (`postgres <addr>`), for each repository whose services list it, and Redis (`redis <addr>`), for
     each one a services key lists that the redis rows (a `[[factory.repo]]` with Redis offsets) do not read,
     with the connect-and-close probe of the daemons' services check (`services.Checker`, `doctorDeps.Dial`, none
-    in a test binary). Docker (`docker`) runs only when a command of the config runs docker or the work needs a
-    database on a port, and then names a container that publishes a needed database's port, with a WARN for one
-    whose restart policy is `no`.
+    in a test binary), at the address the config names, which can be another host. Docker (`docker`) runs only
+    when a command of the config runs docker or the work needs a database on a port, and then names a container
+    that publishes a needed database's port, with a WARN for one whose restart policy is `no`.
   - The QA browser, while a `[factory.repo.qa]` or a staging env with QA exists: the Chrome the factory starts,
     found by the factory's own lookup (`factory.FindBrowser`, now exported), on doctor's PATH and then the
     factory daemon's, and its version; off macOS one headless run with the walk's flags less its DevTools
@@ -27382,9 +27383,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     destination with needs_command's own arguments, so its `-i`, `-p` and `-o` count. Nothing connects, no
     private key is read, and no fingerprint is printed.
   - `[nudge] needs_command` runs once (`nudge needs`) as a pass runs it, and must print `magnum needs --json`'s
-    list. An empty key is a SKIP. This run is the one connection doctor makes to another host: it proves the
-    Mac's nudges reach the server. An ssh there runs with `-o BatchMode=yes` first unless it sets that itself, so
-    it never asks for a password, a passphrase or a new host key.
+    list. An empty key is a SKIP. Its ssh is the one host doctor reaches on its own: it proves the Mac's nudges
+    reach the server. The service probes connect where the config points, as the daemons do. An ssh there runs
+    with `-o BatchMode=yes` first unless it sets that itself, so it never asks for a password, a passphrase or a
+    new host key.
   - Off macOS, the factory daemon's PATH that doctor looks programs up on is its unit's `Environment=` PATH
     (`systemd.Unit.Path`), the signature check is a SKIP, and no line names launchd. One seam says which system
     a command acts for: `daemonGroupSys.goos` reads `execx.HostOS`, and tests set it with `execx.SetHostOS`.
@@ -27401,7 +27403,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestDoctorChecksTheSSHKeyAndHostKeyOfAnSSHRemote, TestDoctorFailsSSHWithNoKeyOrNoKnownHost,
   TestDoctorSkipsSSHWhenNothingUsesIt, TestDoctorChecksTheHostKeyOfAnSSHSubmodule,
   TestDoctorChecksTheKeyOfTheHostNeedsCommandReaches, TestDoctorSSHTargetOfAnSSHURL,
-  TestDoctorSSHTargetOfTheNeedsCommand, TestDoctorRunsEveryMiseCallOffline,
+  TestDoctorSSHTargetOfTheNeedsCommand, TestDoctorRunsEveryCommandOffline, TestDoctorRunsAProbeOfflineAlone,
+  TestDoctorRunsTheCheckoutsGoOffline, TestDoctorCommandRuns,
   TestDoctorProbesEachRedisAPoolListsThatNoRedisRowReads,
   TestDoctorRunsTheNeedsCommandOnceAndReadsItsList, TestDoctorLooksRedisCLIUpOnTheFactoryUnitsPATHOffMacOS,
   TestDoctorSkipsTheSignatureOffMacOS, TestDoctorOffMacOSNamesTheRealSupervisor,

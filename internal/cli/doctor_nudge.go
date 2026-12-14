@@ -61,8 +61,9 @@ func doctorNudge(ctx context.Context, d doctorDeps) []doctorCheck {
 // prints one list in `magnum needs --json`'s shape, naming how many items it
 // holds and whether each daemon's part was read, else a WARN with how it
 // failed in the nudges' own words, which never quote its command line or
-// its output. This run is the one connection doctor makes to another host:
-// it proves the Mac's nudges reach the server.
+// its output. Its ssh is the one host doctor reaches on its own: it proves
+// the Mac's nudges reach the server. The service probes (doctorServiceProbes)
+// connect where the config points, as the daemons do.
 func doctorNudgeNeeds(ctx context.Context, d doctorDeps, executable func(string) bool) doctorCheck {
 	const name = "nudge needs"
 	argv := d.Config.Nudge.NeedsCommand

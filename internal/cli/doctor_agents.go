@@ -727,7 +727,7 @@ func doctorLearnEditor(ctx context.Context, d doctorDeps) []doctorCheck {
 	case !gitx.IsRepo(home):
 		why, fix = inspTilde(home)+" is not a git checkout of magnum", "run magnum from a checkout of its repository, or set [learn] editor = false"
 	default:
-		out, err := doctorExec(ctx, d, time.Minute, home, doctorMiseEnv(), "mise", "-C", home, "exec", "--", "go", "version")
+		out, err := doctorExec(ctx, d, time.Minute, home, nil, "mise", "-C", home, "exec", "--", "go", "version")
 		if err != nil {
 			why = fmt.Sprintf("go does not run in the checkout's mise environment (`mise -C %s exec -- go version`: %s)", inspTilde(home), err.Error())
 			fix = fmt.Sprintf("install the checkout's go (`mise -C %s install`), or set [learn] editor = false", inspTilde(home))

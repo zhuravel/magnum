@@ -580,6 +580,17 @@ func TestDoctorCommandRuns(t *testing.T) {
 	if last := got[len(got)-1].Name; got[0].Name != "config" || !strings.HasPrefix(last, "registry") {
 		t.Errorf("order: first %s last %s", got[0].Name, last)
 	}
+	// Every command the command runs is offline for mise, the app's own
+	// clients' (launchctl, the inventory's git) included: doctor installs
+	// nothing, not even through a mise shim.
+	if len(f.Runner.Calls) == 0 || len(f.Runner.CallsWithPrefix("launchctl")) == 0 {
+		t.Errorf("doctor ran %d commands and no launchctl", len(f.Runner.Calls))
+	}
+	for _, c := range f.Runner.Calls {
+		if c.Env["MISE_OFFLINE"] != "1" {
+			t.Errorf("doctor ran %s %q without MISE_OFFLINE=1", c.Name, c.Args)
+		}
+	}
 	if code := f.run("doctor", "extra"); code != 2 {
 		t.Fatalf("extra arg code %d", code)
 	}
@@ -963,6 +974,28 @@ func TestDoctorWarnsAboutSchemaPathsWithoutResetDB(t *testing.T) {
 	d.Config = &cfg
 	if c, ok := doctorByName(doctorRun(context.Background(), d))["schema talkable/talkable"]; ok {
 		t.Fatalf("a pool without schema_paths got a schema check: %+v", c)
+	}
+}
+
+// The learn editor runs the checkout's go offline: a go that the checkout
+// pins and this machine lacks makes the row say so, and mise installs
+// nothing.
+func TestDoctorRunsTheCheckoutsGoOffline(t *testing.T) {
+	_, d, _, _ := doctorFixture(t)
+	home := d.Layout.Home
+	if err := os.MkdirAll(filepath.Join(home, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := d.Run.(*execx.Fake)
+	prefix := []string{"mise", "-C", home, "exec", "--", "go", "version"}
+	fake.Rules = append([]execx.Rule{{Prefix: prefix, Err: &execx.ExitError{Code: 1, Stderr: "mise ERROR offline mode is enabled"}}}, fake.Rules...)
+	c := doctorByName(doctorLearnEditor(t.Context(), d))["learn editor"]
+	if !strings.Contains(c.Detail, "go does not run") || !strings.Contains(c.Detail, "offline mode is enabled") {
+		t.Errorf("learn editor = %+v, want the go that does not run", c)
+	}
+	calls := fake.CallsWithPrefix(prefix...)
+	if len(calls) != 1 || calls[0].Env["MISE_OFFLINE"] != "1" {
+		t.Errorf("the learn editor ran %v, want one `mise exec -- go version` with MISE_OFFLINE=1", calls)
 	}
 }
 

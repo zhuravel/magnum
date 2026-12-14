@@ -145,7 +145,7 @@ func doctorMise(ctx context.Context, d doctorDeps) []doctorCheck {
 		if _, err := os.Stat(sl.Path); err != nil {
 			continue
 		}
-		v, err := doctorExec(ctx, d, 90*time.Second, "", doctorMiseEnv(), "mise", "-C", sl.Path, "exec", "--", "ruby", "-v")
+		v, err := doctorExec(ctx, d, 90*time.Second, "", nil, "mise", "-C", sl.Path, "exec", "--", "ruby", "-v")
 		if err != nil {
 			return []doctorCheck{doctorFailed(name, "`mise -C "+inspTilde(sl.Path)+" exec -- ruby -v` failed: "+err.Error(),
 				"run `mise trust` and `mise install` in "+inspTilde(sl.Path)+", then `magnum slots repair "+sl.Name+"` if it persists")}

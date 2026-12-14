@@ -7,8 +7,8 @@ package cli
 // each host ssh reaches, and whether the host key of each is known. They
 // never read a private key: a key file is only looked at (stat), an agent's
 // keys are only counted, and no fingerprint is printed. Nothing here
-// connects to a host (`ssh -G` only prints what ssh would use); the one run
-// that does is needs_command's own (doctorNudgeNeeds).
+// connects to a host (`ssh -G` only prints what ssh would use); the ssh
+// that does is needs_command's own run (doctorNudgeNeeds).
 
 import (
 	"cmp"
