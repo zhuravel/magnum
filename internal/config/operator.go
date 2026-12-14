@@ -74,10 +74,22 @@ func (c *Config) ownerGhIdentity(owner string) *Identity {
 	return nil
 }
 
-// OperatorLogin is OperatorIdentity's login, "" when none resolves.
+// OperatorLogin is OperatorIdentity's login; when none resolves, the first
+// gh identity's, as before: every gh identity is your own account (one
+// token per owner on a server), so its login is yours even where its token
+// is another owner's and acts for no other. "" when no gh identity is
+// declared.
 func (c *Config) OperatorLogin(w Watch) string {
 	if id := c.OperatorIdentity(w); id != nil {
 		return id.Login
+	}
+	if c == nil {
+		return ""
+	}
+	for _, id := range c.Identities {
+		if id.Kind == "gh" {
+			return id.Login
+		}
 	}
 	return ""
 }

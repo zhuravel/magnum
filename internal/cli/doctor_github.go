@@ -162,9 +162,12 @@ func doctorKeyBrokers(ctx context.Context, cfg *config.Config) []doctorCheck {
 }
 
 // doctorOperatorLogins warns of each watch that polls as an App while no gh
-// identity stands for the operator of its owner (config.OperatorIdentity): magnum then
-// knows no login of his, so review requests to it start no round and his
-// own PRs do not count as his.
+// identity stands for the operator (config.OperatorIdentity). With none
+// declared, magnum knows no login of his, so review requests to it start
+// no round and his own PRs do not count as his. With gh identities that
+// each hold another owner's gh_config_dir, the operator's login is known,
+// but a local round, the factory's PR open and `magnum fix --decide` of
+// the watch have no token of the operator's for its owner.
 func doctorOperatorLogins(cfg *config.Config) []doctorCheck {
 	var out []doctorCheck
 	for _, w := range cfg.Watches {
@@ -172,15 +175,17 @@ func doctorOperatorLogins(cfg *config.Config) []doctorCheck {
 		if poll == nil || poll.Kind != "app" || cfg.OperatorIdentity(w) != nil {
 			continue
 		}
-		none := "no gh identity is declared"
-		if slices.ContainsFunc(cfg.Identities, func(id config.Identity) bool { return id.Kind == "gh" }) {
-			none = "no gh identity is tied to " + w.Owner + " (each has another owner's gh_config_dir)"
+		if cfg.OperatorLogin(w) != "" {
+			out = append(out, doctorWarned("identity of watch "+w.Owner,
+				fmt.Sprintf("watch %s polls as the App %s and no gh identity is tied to %s (each holds another owner's gh_config_dir): "+
+					"a local round, the factory's PR open and fix --decide there have no token of yours for it", w.Owner, poll.Name, w.Owner),
+				fmt.Sprintf("name your gh identity for %s (a gh_config_dir of its own) as the watch's auto_approve_as", w.Owner)))
+			continue
 		}
 		out = append(out, doctorWarned("identity of watch "+w.Owner,
-			fmt.Sprintf("watch %s polls as the App %s and %s: review requests to your login start no round, "+
-				"the footer names the App's login, and your own PRs do not count as yours (the App may approve them)", w.Owner, poll.Name, none),
-			`declare your own account as an [[identity]] with kind = "gh" (magnum takes it as yours: auto_approve_as when that names it, else a gh `+
-				`identity another watch of the owner or a [[repo]]'s ci_dispatch_as names, else the first one without gh_config_dir)`))
+			fmt.Sprintf("watch %s polls as the App %s and no gh identity is declared: review requests to your login start no round, "+
+				"the footer names the App's login, and your own PRs do not count as yours (the App may approve them)", w.Owner, poll.Name),
+			`declare your own account as an [[identity]] with kind = "gh" (magnum takes it as yours: auto_approve_as when that names it, else the first gh identity)`))
 	}
 	return out
 }

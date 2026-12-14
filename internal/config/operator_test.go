@@ -111,3 +111,22 @@ func TestTheOperatorIdentityIsPickedByTheWatchsOwner(t *testing.T) {
 		})
 	}
 }
+
+// Your login is the same in every gh identity (one token per owner on a
+// server, all of them yours): a watch whose owner no gh identity with
+// gh_config_dir is tied to still knows your login, so review requests to
+// you start rounds and your PRs count as yours, while no token of another
+// owner's acts for it (OperatorIdentity stays nil).
+func TestYourLoginIsKnownWhereNoGhIdentityIsTiedToTheOwner(t *testing.T) {
+	selfOther := Identity{Name: "self-other", Kind: "gh", Login: "your-login", GHConfigDir: "/gh/other"}
+	cfg := operatorConfig("reviewer-app", "", opApp, selfOther)
+	if id := cfg.OperatorIdentity(cfg.Watches[0]); id != nil {
+		t.Fatalf("OperatorIdentity = %s, want none: its token is another owner's", id.Name)
+	}
+	if got := cfg.OperatorLogin(cfg.Watches[0]); got != "your-login" {
+		t.Fatalf("OperatorLogin = %q, want your-login", got)
+	}
+	if got := operatorConfig("reviewer-app", "", opApp).OperatorLogin(cfg.Watches[0]); got != "" {
+		t.Fatalf("OperatorLogin without a gh identity = %q, want none", got)
+	}
+}
