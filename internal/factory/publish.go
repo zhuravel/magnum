@@ -135,6 +135,10 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	push, err := e.pushGit(ctx, t.Repo, git)
+	if err != nil {
+		return false, err
+	}
 	eff, run, err := e.beginEffect(ctx, key, "publish", t.ID)
 	if err != nil {
 		return false, err
@@ -146,7 +150,7 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 		e.event(ctx, t.ID, "publish", registry.PhaseInfo, "resumes the publish of "+short(sha)+" to "+pub.branch+
 			": it reads the remote branch and its PRs first")
 	}
-	view, problem, err := e.publish(ctx, t, git, c.Path, pub)
+	view, problem, err := e.publish(ctx, t, publishGit{git, push}, c.Path, pub)
 	if err != nil || problem.what != "" {
 		why := problem.what
 		if err != nil {
@@ -206,8 +210,14 @@ type publishing struct {
 	base, sha, login, branch, title, body string
 }
 
+// publishGit is the git of a publish: own reads origin's URLs in the copy
+// as you (operatorGit); push reads the remote branch and pushes, as the App
+// [factory] push_as names (pushGit), else own.
+type publishGit struct{ own, push *gitx.Client }
+
 // publish pushes pub.sha to pub.branch from the copy at dir with git (as
-// you: operatorGit) and opens its PR on pub.base as pub.login, each step
+// you, operatorGit, or as [factory] push_as's App: publishGit) and opens
+// its PR on pub.base as pub.login, each step
 // guarded and evented: origin must reach the repository on GitHub alone
 // (pushTarget: the URL the push goes to), then gh must act as your login
 // (ActiveLogin, before anything is pushed or opened), the remote branch and
@@ -218,10 +228,10 @@ type publishing struct {
 // that moved; a PR that is not the one you approved, open already or read
 // back: a PR that differs); err a failure to run, which the effect runs
 // again after.
-func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client, dir string, pub publishing) (view PRView, problem needsYou,
+func (e *Engine) publish(ctx context.Context, t registry.Task, git publishGit, dir string, pub publishing) (view PRView, problem needsYou,
 	err error) {
 	gh, branch, base, sha, login := e.d.GitHub, pub.branch, pub.base, pub.sha, pub.login
-	target, why, err := e.pushTarget(ctx, git, dir, t)
+	target, why, err := e.pushTarget(ctx, git.own, dir, t)
 	switch {
 	case err != nil:
 		return view, needsYou{}, err
@@ -236,7 +246,7 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 		return view, needsYou{fmt.Sprintf("gh acts as %s in your gh config dir, not as %s, the login the PR opens as: nothing is pushed "+
 			"(gh auth switch --hostname github.com --user %s)", active, login, login), becauseNoIdentity}, nil
 	}
-	remote, err := remoteHead(ctx, git, dir, target, branch)
+	remote, err := remoteHead(ctx, git.push, dir, target, branch)
 	if err != nil {
 		return view, needsYou{}, err
 	}
@@ -266,7 +276,7 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 		e.event(ctx, t.ID, "publish", registry.PhaseOK, "push: "+branch+" is at "+short(sha)+" on origin already")
 	case "":
 		if err := step("push", "pushes "+short(sha)+" of "+t.Branch+" to "+branch+" (a new branch)", func() (string, error) {
-			return "pushed " + short(sha), git.PushLeaseApart(ctx, dir, target, sha, branch, "")
+			return "pushed " + short(sha), git.push.PushLeaseApart(ctx, dir, target, sha, branch, "")
 		}); err != nil {
 			return view, needsYou{}, err
 		}

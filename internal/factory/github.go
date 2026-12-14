@@ -188,6 +188,34 @@ func (e *Engine) operatorGit(ctx context.Context, repo string) (*gitx.Client, er
 	return g, nil
 }
 
+// pushGit is the git the publish of task repo repo pushes with, and reads
+// the remote branch with before its push: as the App [factory] push_as
+// names for it (config.Config.FactoryPushAs), in its gh config dir with its
+// token fresh (Deps.Pushes' PushEnv, as the fix lane's merge of a parent
+// pushes), none of the daemon's GitHub tokens inherited, and through the
+// engine's runner (behind the deny list), and always over HTTPS
+// (HTTPSFetch: a github.com SSH origin would push with your SSH key, not as
+// the App); git itself, as you (operatorGit), without push_as. The PR
+// still opens as you.
+func (e *Engine) pushGit(ctx context.Context, repo string, git *gitx.Client) (*gitx.Client, error) {
+	name := e.cfg.FactoryPushAs(repo)
+	if name == "" {
+		return git, nil
+	}
+	if e.d.Pushes == nil {
+		return nil, fmt.Errorf("[factory] push_as names %s, and this factory daemon has no identity to push as", name)
+	}
+	env, err := e.d.Pushes.PushEnv(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("the token of %s, the App the publish pushes as ([factory] push_as): %w", name, err)
+	}
+	unset := slices.Concat(unsetEnv(e.cfg), ghTokens)
+	slices.Sort(unset)
+	g := gitx.New(operatorRunner{next: e.run, env: env, unset: slices.Compact(unset)})
+	g.HTTPSFetch = true
+	return g, nil
+}
+
 // NewGitHub is the factory's GitHub over run: gh as your gh identity for
 // each repository, the one its local review runs as.
 func NewGitHub(cfg *config.Config, run execx.Runner) GitHub { return ghClient{cfg: cfg, run: run} }
