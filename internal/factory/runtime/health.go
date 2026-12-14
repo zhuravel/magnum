@@ -123,11 +123,12 @@ func (r *Runtime) paused(kind string) *WaitError {
 	return nil
 }
 
-// endPauses ends every usage or overload pause past its end and writes
-// its kind_resumed, on each observe pass: a pause that no stage asks
-// about again (its task was cancelled, or it moved to its fallback) ends
-// on time too, and the watcher's page of it closes.
-func (r *Runtime) endPauses() {
+// EndPauses ends every usage or overload pause past its end and writes
+// its kind_resumed, on each observe pass and, while the factory holds for
+// herdr and skips that pass, on each of the engine's ticks: a pause that
+// no stage asks about again (its task was cancelled, or it moved to its
+// fallback) ends on time too, and the watcher's page of it closes.
+func (r *Runtime) EndPauses() {
 	now := r.now()
 	ended := map[string]*pause{}
 	r.mu.Lock()
@@ -203,7 +204,7 @@ func (r *Runtime) lift(kind, why string, whos ...string) {
 // back as the error.
 func (r *Runtime) Observe(ctx context.Context) (evs []Event, err error) {
 	defer contain("observe", r.log, &err)
-	r.endPauses() // before herdr's snapshot: a pass with herdr down ends them too
+	r.EndPauses() // before herdr's snapshot: a pass whose snapshot fails ends them too
 	at := r.now()
 	snap, err := r.d.Herdr.Snapshot(ctx)
 	if err != nil {

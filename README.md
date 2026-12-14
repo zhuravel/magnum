@@ -1881,17 +1881,18 @@ before restarts as a Codex one does, and one `claude.login_changed` event and to
 hit by a session older than the change pauses no kind (`claude.stale_usage_limit`). The first read keeps
 the login and restarts nothing unless `.credentials.json` is a symlink (clauth's) repointed after a live
 session started. Without that symlink's time, the first read keeps no time of the login either, so a usage
-limit pauses `claude` as before until the account really changes. clauth empties `oauthAccount` at a switch and the next Claude Code process to start fills it
-in, so the lift comes then. The factory lifts its own Claude usage and login pauses on the same change,
-without restarting its sessions.
+limit pauses `claude` as before until the account really changes. clauth empties `oauthAccount` at a switch
+and the next Claude Code process to start fills it in, so the lift comes then. The factory lifts its own
+Claude usage and login pauses on the same change, without restarting its sessions.
 
 A round's end pauses a kind again for a reviewer's usage limit or lost login only when it came after the
 kind's pause was last lifted on purpose: by `magnum resume --tool <kind>` (or `all`, with or without a
-daemon, a pause or not) or, for `codex` and `claude`, by a change of their CLI's login; a pause that ends by itself lifts
-nothing. A paused round's continue carries its reviewers' reports, and the end of the paused turn is the
-failure's time; a run of the round has its own end. A failure from before the lift pauses nothing, and an
-info event under the PR says so (`round.pause_skipped`: "codex-review's usage_limit is from before the
-codex pause was lifted at 22:50; not paused again"); the review still names the report as missing.
+daemon, a pause or not) or, for `codex` and `claude`, by a change of their CLI's login; a pause that ends
+by itself lifts nothing. A paused round's continue carries its reviewers' reports, and the end of the
+paused turn is the failure's time; a run of the round has its own end. A failure from before the lift
+pauses nothing, and an info event under the PR says so (`round.pause_skipped`: "codex-review's
+usage_limit is from before the codex pause was lifted at 22:50; not paused again"); the review still names
+the report as missing.
 
 Magnum meters its own GitHub calls. Every GraphQL call tells it the points GitHub charged and the rate
 limit left, every REST call counts as one request against the core budget, and the daemon adds them up

@@ -21329,6 +21329,7 @@ type Runtime interface {
 	BeginDrain()
 	RunsAs(t registry.Task, role config.Role) (config.Role, error)
 	Paused(kind string) *runtime.WaitError
+	EndPauses()
 	QuitCodex(ctx context.Context, t registry.Task) error
 	QuitRole(ctx context.Context, t registry.Task, role, why string) error
 	RunState(ctx context.Context, runID string) (state, why string, err error)
@@ -24324,6 +24325,13 @@ func (r *Runtime) EndAskFix(ctx context.Context, w registry.PRWork, role string)
     as EndAsk does: the session stays live, and its caller parks it once you
     left, so no later AskFix of the role meets a live session whose prompt went
     out (AskFix sends a session's first prompt once) and sends it nothing.
+
+func (r *Runtime) EndPauses()
+    EndPauses ends every usage or overload pause past its end and writes its
+    kind_resumed, on each observe pass and, while the factory holds for herdr
+    and skips that pass, on each of the engine's ticks: a pause that no stage
+    asks about again (its task was cancelled, or it moved to its fallback) ends
+    on time too, and the watcher's page of it closes.
 
 func (r *Runtime) Ended() <-chan struct{}
     Ended is the agents manager's Ended: a channel that closes once a pass,

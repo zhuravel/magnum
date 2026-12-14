@@ -208,3 +208,19 @@ func TestAFactoryWithoutASpoolWritesNothing(t *testing.T) {
 		t.Fatal("an off spool counted the waits")
 	}
 }
+
+// A runtime pause that ends while the factory holds for herdr ends on that
+// tick: the hold skips the runtime's observe pass, so the engine ends the
+// expired pauses itself (Runtime.EndPauses), and their kind_resumed is not
+// late by the length of the outage.
+func TestAPauseThatEndsDuringAHerdrHoldEndsOnThatTick(t *testing.T) {
+	h := newHarness(t)
+	h.e.holds[HoldHerdr] = &Hold{Kind: HoldHerdr, Reason: "herdr does not answer", Since: h.clock.Now()}
+	h.e.observe(h.ctx)
+	if n := h.rt.endPausesCount(); n != 1 {
+		t.Fatalf("EndPauses ran %d times on a tick held for herdr, want once", n)
+	}
+	if n := h.rt.observeCount(); n != 0 {
+		t.Fatalf("the runtime's observe pass ran %d times while herdr is held", n)
+	}
+}

@@ -62,9 +62,9 @@ func (e *Engine) claudeKinds() []string { return ClaudeKinds(e.cfg) }
 // kept, live Claude sessions started before clauth last repointed
 // .credentials.json. A first read with no such time keeps the login, but
 // not its time (KVClaudeLoginAt), and restarts nothing: until a real
-// change, a usage limit pauses the kind as before (staleLimit). No .claude.json, or one without an account (clauth
-// empties it at a switch until a Claude Code process starts), changes
-// nothing.
+// change, a usage limit pauses the kind as before (staleLimit). No
+// .claude.json, or one without an account (clauth empties it at a switch
+// until a Claude Code process starts), changes nothing.
 func (e *Engine) checkClaudeLogin(ctx context.Context) {
 	kinds := e.claudeKinds()
 	if e.d.ClaudeLogin == nil || len(kinds) == 0 {

@@ -113,6 +113,7 @@ type Runtime interface {
 	BeginDrain()
 	RunsAs(t registry.Task, role config.Role) (config.Role, error)
 	Paused(kind string) *runtime.WaitError
+	EndPauses()
 	QuitCodex(ctx context.Context, t registry.Task) error
 	QuitRole(ctx context.Context, t registry.Task, role, why string) error
 	RunState(ctx context.Context, runID string) (state, why string, err error)
@@ -1855,6 +1856,12 @@ func (e *Engine) observe(ctx context.Context) {
 		return
 	}
 	if _, down := e.holds[HoldHerdr]; down {
+		// The hold skips the runtime's pass, whose first step ends the
+		// pauses past their end: this tick ends them itself, so their
+		// kind_resumed is not late by the outage.
+		if err := e.contained("end pauses", func() error { e.d.Runtime.EndPauses(); return nil }); err != nil {
+			e.readFails = append(e.readFails, err)
+		}
 		return
 	}
 	var evs, wd []runtime.Event

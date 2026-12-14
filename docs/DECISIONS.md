@@ -8936,9 +8936,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the kind again. The first read keeps the login and restarts nothing, unless `.credentials.json` is a symlink
   whose own mtime (clauth's switch) is after a live session's start: `.claude.json` and a plain credentials file
   change at every start and refresh, so no other time says when the account changed. Without that time the first
-read keeps no `claude.login_at` either: only one login was ever seen, and with the read's own time every
-session live before it counted as the old login's, so its first usage limit restarted it instead of pausing the
-kind (TestAUsageLimitAfterAFirstClaudeLoginReadWithoutASwitchTimePausesTheKind). The cost: clauth empties
+  read keeps no `claude.login_at` either: only one login was ever seen, and with the read's own time every
+  session live before it counted as the old login's, so its first usage limit restarted it instead of pausing the
+  kind (TestAUsageLimitAfterAFirstClaudeLoginReadWithoutASwitchTimePausesTheKind). The cost: clauth empties
   `oauthAccount` at a switch and the next Claude Code process to start fills it in (about 14 minutes later on
   2026-12-13), so the lift waits for that start, and while the file names no account nothing changes; a Claude
   session still running from before the switch could write the old account back (not seen). The factory lifts its
@@ -27052,7 +27052,9 @@ kind (TestAUsageLimitAfterAFirstClaudeLoginReadWithoutASwitchTimePausesTheKind).
   TestTheNumberOfWaitsOnYouWritesOnChange, TestAMachineBlockerWritesItsRecordOnce,
   TestAFactoryStallAndItsRecoveryWriteTheirRecords, TestAFactoryWithoutASpoolWritesNothing (factory);
   TestAFactoryLoginPauseWritesOneRecordAndItsLiftOne, TestAnExpiredFactoryPauseWritesKindResumedByTheNextPass,
-  TestARestartedFactoryResumesThePausesItsSpoolLeftOpen (factory runtime); TestUnresumedIsEachToolsNewestPauseWithNoLaterResume,
+  TestARestartedFactoryResumesThePausesItsSpoolLeftOpen (factory runtime);
+  TestAPauseThatEndsDuringAHerdrHoldEndsOnThatTick (factory: the hold skips the runtime's pass, so the engine
+  calls `Runtime.EndPauses` itself); TestUnresumedIsEachToolsNewestPauseWithNoLaterResume,
   TestUnresumedReadsABoundedNumberAndMakesNoDirectory (alertspool); TestALoginPauseRecordHasNoUntil,
   TestALowGitHubBudgetWritesOneRecordWithThePercentLeft (engine).
 
