@@ -1617,7 +1617,7 @@ func TestFactoryRunTellsACommandThatHoldsTheLocksFromADaemon(t *testing.T) {
 		if err != nil || held {
 			t.Fatalf("lock %s: held %v, %v", lock, held, err)
 		}
-		defer unlock()
+		t.Cleanup(unlock)
 	}
 	err := h.e.Run(h.ctx)
 	if !errors.Is(err, ErrCommandHoldsLocks) {

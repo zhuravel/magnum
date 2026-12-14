@@ -274,7 +274,7 @@ func TestAFactoryDaemonThatFindsACommandHoldingTheLocksExitsNonZero(t *testing.T
 		if err != nil || held {
 			t.Fatalf("lock %s: held %v, %v", lock, held, err)
 		}
-		defer unlock()
+		t.Cleanup(unlock)
 	}
 
 	if code := dt.run("factory", "daemon"); code != 1 {
