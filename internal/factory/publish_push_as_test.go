@@ -125,3 +125,21 @@ func TestTheFactoryOpensThePRInTheGhIdentitysOwnDir(t *testing.T) {
 		t.Errorf("OperatorReadEnv = %v, %v; want the identity's dir, no token", env, err)
 	}
 }
+
+// A publish whose gh acts as another login says where to log in: in the
+// gh identity's own gh_config_dir when it has one, else with a switch of
+// gh's default login, as before.
+func TestAWrongLoginAtThePublishNamesTheGhIdentitysDir(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Identities = []config.Identity{{Name: "self", Kind: "gh", Login: "zhuravel", GHConfigDir: "/state/gh-self/example"}}
+	cfg.Watches = []config.Watch{{Owner: "example", Include: []string{"*"}, Identity: "self"}}
+	got := activeLoginWrong(cfg, "example/shop", "alice", "zhuravel")
+	if !strings.Contains(got, "gh acts as alice in /state/gh-self/example") ||
+		!strings.Contains(got, "GH_CONFIG_DIR=/state/gh-self/example gh auth login --hostname github.com --with-token") {
+		t.Errorf("wait = %q", got)
+	}
+	cfg.Identities[0].GHConfigDir = ""
+	if got := activeLoginWrong(cfg, "example/shop", "alice", "zhuravel"); !strings.Contains(got, "gh auth switch --hostname github.com --user zhuravel") {
+		t.Errorf("wait without a dir = %q", got)
+	}
+}

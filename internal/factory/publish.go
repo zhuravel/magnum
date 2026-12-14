@@ -243,8 +243,7 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git publishGit, d
 		return view, needsYou{}, err
 	}
 	if !strings.EqualFold(active, login) {
-		return view, needsYou{fmt.Sprintf("gh acts as %s in your gh config dir, not as %s, the login the PR opens as: nothing is pushed "+
-			"(gh auth switch --hostname github.com --user %s)", active, login, login), becauseNoIdentity}, nil
+		return view, needsYou{activeLoginWrong(e.cfg, t.Repo, active, login), becauseNoIdentity}, nil
 	}
 	remote, err := remoteHead(ctx, git.push, dir, target, branch)
 	if err != nil {
@@ -343,6 +342,20 @@ func (e *Engine) pushTarget(ctx context.Context, git *gitx.Client, dir string, t
 		}
 	}
 	return target, "", nil
+}
+
+// activeLoginWrong is the wait of a publish of repo whose gh acts as active,
+// not as login, the login the PR opens as: in the gh_config_dir of your gh
+// identity for repo when it names one, where a login of login's is wanted,
+// else in gh's default config, where a switch is.
+func activeLoginWrong(cfg *config.Config, repo, active, login string) string {
+	if id, err := operatorIdentity(cfg, repo); err == nil && id.GHConfigDir != "" {
+		return fmt.Sprintf("gh acts as %s in %s (identity %s's gh_config_dir), not as %s, the login the PR opens as: nothing is pushed "+
+			"(GH_CONFIG_DIR=%s gh auth login --hostname github.com --with-token, a token of %s's on stdin)", active, id.GHConfigDir, id.Name,
+			login, id.GHConfigDir, login)
+	}
+	return fmt.Sprintf("gh acts as %s in your gh config dir, not as %s, the login the PR opens as: nothing is pushed "+
+		"(gh auth switch --hostname github.com --user %s)", active, login, login)
 }
 
 // prMismatch is the first field of PR v that is not what you approved
