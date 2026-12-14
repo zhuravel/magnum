@@ -22,13 +22,20 @@ run = "make test-race"
 [tasks.dev]
 description = "Rebuild and restart the daemon on save (unloads the launchd job; run `bin/magnum install` afterwards)"
 # With launchctl (macOS) it unloads the daemon's job first. Under systemd (Linux) the unit restarts a daemon this
-# stops, and only the server's admin can stop the unit, so with magnum-review.service active it refuses instead.
+# stops, and only the server's admin can stop the unit, so it runs air only while magnum-review.service is down
+# (ActiveState inactive or failed; a unit that does not exist reads inactive) and refuses otherwise: a unit that waits
+# RestartSec to start its daemon again reads "activating", which `systemctl is-active` calls not active.
 run = """
 if command -v launchctl >/dev/null 2>&1; then
   bin/magnum daemon-stop --now 2>/dev/null || launchctl bootout "gui/$(id -u)/zhuravel.magnum" 2>/dev/null || true
-elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet magnum-review.service 2>/dev/null; then
-  echo "mise run dev: magnum-review.service runs the review daemon, and systemd restarts a daemon this stops: ask the server's admin to stop the unit, then run mise run dev again" >&2
-  exit 1
+elif command -v systemctl >/dev/null 2>&1; then
+  state=$(systemctl show --property=ActiveState --value magnum-review.service 2>/dev/null) || state=
+  case "$state" in
+  inactive|failed) ;;
+  *)
+    echo "mise run dev: magnum-review.service is ${state:-unknown}, and systemd runs the review daemon or starts it again: ask the server's admin to stop the unit, then run mise run dev again" >&2
+    exit 1 ;;
+  esac
 fi
 exec air
 """

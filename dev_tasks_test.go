@@ -34,6 +34,10 @@ func fakeTools(t *testing.T, dir, calls string, bodies map[string]string) {
 	}
 }
 
+// reviewUnitShow is the dev task's one systemctl call: a read of the
+// review unit's ActiveState.
+const reviewUnitShow = "systemctl show --property=ActiveState --value magnum-review.service"
+
 // fakeExit is the body of a fake that exits with code.
 func fakeExit(code int) string { return "exit " + strconv.Itoa(code) }
 
@@ -45,9 +49,13 @@ func hermeticEnv(fakes, home string) []string {
 
 // `mise run dev` stops the daemon it replaces only where its supervisor
 // lets it: on macOS through `magnum daemon-stop`, else launchctl; on Linux,
-// where systemd restarts what the task would stop, it refuses while
-// magnum-review.service is active and asks for the server's admin; with
-// neither, it runs air alone. The task runs as mise runs it (sh -c -o
+// where systemd restarts what the task would stop, it runs air only while
+// magnum-review.service is down (ActiveState inactive or failed; a unit
+// that does not exist reads inactive) and otherwise refuses and asks for
+// the server's admin: a unit that waits to restart its daemon reads
+// "activating" for its RestartSec, where `systemctl is-active` says it is
+// not active, and one systemd cannot tell of counts as up. With neither
+// supervisor it runs air alone. The task runs as mise runs it (sh -c -o
 // errexit) with only fakes on its PATH.
 func TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -80,13 +88,24 @@ func TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt(t *testing.T) {
 			tools: map[string]string{"launchctl": fakeExit(0), "id": "echo 501", "air": fakeExit(0)}, magnum: 1,
 			wantCalls: []string{"magnum daemon-stop --now", "id -u", "launchctl bootout gui/501/zhuravel.magnum", "air "}},
 		{name: "Linux: the review unit is active, so the task refuses and runs nothing",
-			tools: map[string]string{"systemctl": fakeExit(0), "air": fakeExit(0)}, magnum: 0,
-			wantCalls: []string{"systemctl is-active --quiet magnum-review.service"}, wantExit: 1,
-			wantErr: "magnum-review.service runs the review daemon, and systemd restarts a daemon this stops: " +
+			tools: map[string]string{"systemctl": "echo active", "air": fakeExit(0)}, magnum: 0,
+			wantCalls: []string{reviewUnitShow}, wantExit: 1,
+			wantErr: "magnum-review.service is active, and systemd runs the review daemon or starts it again: " +
 				"ask the server's admin to stop the unit"},
-		{name: "Linux: the review unit is not active, so air runs",
-			tools: map[string]string{"systemctl": fakeExit(3), "air": fakeExit(0)}, magnum: 0,
-			wantCalls: []string{"systemctl is-active --quiet magnum-review.service", "air "}},
+		{name: "Linux: the review unit waits to restart its daemon, so the task refuses and runs nothing",
+			tools: map[string]string{"systemctl": "echo activating", "air": fakeExit(0)}, magnum: 0,
+			wantCalls: []string{reviewUnitShow}, wantExit: 1,
+			wantErr: "magnum-review.service is activating, and systemd runs the review daemon or starts it again"},
+		{name: "Linux: systemd cannot tell of the review unit, so the task refuses and runs nothing",
+			tools: map[string]string{"systemctl": fakeExit(1), "air": fakeExit(0)}, magnum: 0,
+			wantCalls: []string{reviewUnitShow}, wantExit: 1,
+			wantErr: "magnum-review.service is unknown, and systemd runs the review daemon or starts it again"},
+		{name: "Linux: the review unit is inactive, so air runs",
+			tools: map[string]string{"systemctl": "echo inactive", "air": fakeExit(0)}, magnum: 0,
+			wantCalls: []string{reviewUnitShow, "air "}},
+		{name: "Linux: the review unit failed, so air runs",
+			tools: map[string]string{"systemctl": "echo failed", "air": fakeExit(0)}, magnum: 0,
+			wantCalls: []string{reviewUnitShow, "air "}},
 		{name: "neither supervisor: air runs",
 			tools: map[string]string{"air": fakeExit(0)}, magnum: 0, wantCalls: []string{"air "}},
 	} {

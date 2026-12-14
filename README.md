@@ -11708,7 +11708,8 @@ make lint        # golangci-lint with .golangci.yml (mise pins 2.15.0); make lin
 make vuln        # govulncheck: known vulnerabilities the code reaches
 make api-doc     # regenerate docs/API.md; make api-doc-check fails when it differs from the exported API
 mise run dev     # air: rebuild and restart the foreground daemon on save (`magnum install` hands it back);
-                 # on Linux it refuses while systemd's magnum-review.service runs, which would restart its daemon
+                 # on Linux it runs only while systemd's magnum-review.service is inactive or failed: one that runs,
+                 # or waits to restart its daemon (activating), would start that daemon beside air's
 magnum daemon --once --dry-run   # one tick, every decision printed, no side effects
 ```
 
