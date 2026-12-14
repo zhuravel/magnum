@@ -22,11 +22,32 @@ go_version="$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)"
 lint_version="$(sed -n 's/^golangci-lint = "\(.*\)"$/\1/p' mise.toml)"
 [ -n "$go_version" ] && [ -n "$lint_version" ] || { echo "test-linux: mise.toml pins no go or golangci-lint"; exit 1; }
 
-# The image is built again only when the Dockerfile or a pinned version changed (its label holds them): a build
-# whose image is current still asks the registry for the base image, which can hang offline or behind a busy builder.
-key="$(git hash-object scripts/test-linux.Dockerfile)-go$go_version-lint$lint_version"
+# The SHA-256 of each download the image makes, next to its version, for both architectures: Go's from
+# https://go.dev/dl/?mode=json, golangci-lint's from its release's checksums file. The Dockerfile checks each download
+# against its pin. A version mise.toml pins with no line here stops the run: add its sums when you change the pin.
+pins='
+go            1.27.4 amd64 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+go            1.27.4 arm64 3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+golangci-lint 2.15.0 amd64 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+golangci-lint 2.15.0 arm64 b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+'
+pin() { printf '%s\n' "$pins" | awk -v t="$1" -v v="$2" -v a="$3" '$1 == t && $2 == v && $3 == a { print $4 }'; }
+go_amd64="$(pin go "$go_version" amd64)" go_arm64="$(pin go "$go_version" arm64)"
+lint_amd64="$(pin golangci-lint "$lint_version" amd64)" lint_arm64="$(pin golangci-lint "$lint_version" arm64)"
+[ -n "$go_amd64" ] && [ -n "$go_arm64" ] && [ -n "$lint_amd64" ] && [ -n "$lint_arm64" ] || {
+  echo "test-linux: scripts/test-linux.sh pins no SHA-256 for go $go_version or golangci-lint $lint_version: add their sums"
+  exit 1
+}
+
+# The image is built again only when the Dockerfile, a pinned version or a pinned sum changed (its label holds them):
+# a build whose image is current still asks the registry for the base image, which can hang offline or behind a busy
+# builder.
+sums="$(printf '%s' "$go_amd64$go_arm64$lint_amd64$lint_arm64" | git hash-object --stdin | cut -c1-12)"
+key="$(git hash-object scripts/test-linux.Dockerfile)-go$go_version-lint$lint_version-$sums"
 if [ "$(docker image inspect -f '{{ index .Config.Labels "magnum.test-linux" }}' "$image" 2>/dev/null)" != "$key" ]; then
   docker build --quiet --build-arg "GO_VERSION=$go_version" --build-arg "GOLANGCI_LINT_VERSION=$lint_version" \
+    --build-arg "GO_SHA256_AMD64=$go_amd64" --build-arg "GO_SHA256_ARM64=$go_arm64" \
+    --build-arg "GOLANGCI_LINT_SHA256_AMD64=$lint_amd64" --build-arg "GOLANGCI_LINT_SHA256_ARM64=$lint_arm64" \
     --label "magnum.test-linux=$key" -t "$image" -f scripts/test-linux.Dockerfile scripts >/dev/null
 fi
 
