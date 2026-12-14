@@ -11790,21 +11790,23 @@ is the whole job.
 ### Under systemd
 
 Off macOS, systemd runs the two daemons in place of launchd. On macOS launchd runs them whatever the
-environment holds. The server's infrastructure writes two system units, `magnum-review.service` and `magnum-factory.service` (`[daemon] systemd_unit` and `[factory]
-systemd_unit` name others). Each unit runs as the runtime account with `Restart=always`, `KillMode=process`
-and `OOMPolicy=continue`. magnum never writes, enables, starts or stops a unit.
+environment holds. The server's infrastructure writes two system units, `magnum-review.service` and
+`magnum-factory.service` (`[daemon] systemd_unit` and `[factory] systemd_unit` name others). Each unit runs
+as the runtime account with `Restart=always`, `KillMode=process` and `OOMPolicy=continue`. magnum never
+writes, enables, starts or stops a unit.
 
 - `magnum daemon-restart`, `magnum install` and `magnum factory install` check the build and drain as on
   macOS. Then they send SIGTERM to the unit's main process, which needs no privilege, and wait for the new
   process that `Restart=always` starts. `daemon-restart` and `factory install` then wait for the first tick
   and exit 3 when it does not come, as on macOS. A daemon started by hand beside the unit is stopped first.
   Each command reads the unit again right before the SIGTERM, because a drain can last hours. If systemd
-  started a new daemon during `install --drain` and the binary did not change since install checked it,
-  install restarts nothing more. If the admin stopped the unit meanwhile, the command names
-  `sudo magnum-units start review`.
+  started a new daemon during `install --drain`, no daemon runs by hand and the binary did not change since
+  install checked it, install restarts nothing more. If the admin stopped the unit meanwhile, the command
+  names `sudo magnum-units start review`. If systemd no longer loads the unit, the command says to install
+  it from the infrastructure repository.
 - A daemon whose environment holds `MAGNUM_SUPERVISOR=systemd` (the unit's `Environment=`) and systemd's
-  `INVOCATION_ID` counts as supervised. A new build (`restart_on_new_build`), a saved config, a landed skill version and a move of
-  the panes restart it by itself, as launchd's job does.
+  `INVOCATION_ID` counts as supervised. A new build (`restart_on_new_build`), a saved config, a landed skill
+  version and a move of the panes restart it by itself, as launchd's job does.
 - Only the server's admin can stop, start or remove a unit. `magnum daemon-stop`, `magnum uninstall` and
   `magnum factory uninstall` refuse and name one verb of the admin's helper, for example
   `sudo magnum-units stop review`. `daemon-restart` of a stopped unit names `sudo magnum-units start review`.
