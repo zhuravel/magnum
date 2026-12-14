@@ -3,9 +3,13 @@ package execx
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -67,5 +71,39 @@ func TestProcessCwdsReadsLsofsNames(t *testing.T) {
 	none := &Fake{}
 	if got, err := ProcessCwds(context.Background(), none, nil, time.Second); err != nil || len(got) != 0 || len(none.Calls) != 0 {
 		t.Errorf("no pids: %v, %v, %d calls", got, err, len(none.Calls))
+	}
+}
+
+// On Linux the working directories are the links <pid>/cwd of /proc, read
+// without lsof: the kernel's mark of a removed directory (" (deleted)") is
+// cut, so the path reads as macOS's lsof names it, and a pid whose link
+// cannot be read (it ended, or is another user's) is left out. No pids
+// read nothing; a /proc that cannot be read is an error.
+func TestProcCwdsReadsTheCwdLinksOfProc(t *testing.T) {
+	link := func(target string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink | 0o777}
+	}
+	proc := fstest.MapFS{
+		"410/cwd":  link("/home/alice/.ms/r/abcdefgh/copy"),
+		"411/cwd":  link("/home/alice/.ms/r/bcdefghi/own-head (deleted)"),
+		"412/comm": {Data: []byte("node\n")}, // a process whose cwd link is not readable: left out
+		"413/cwd":  {Data: []byte("not a link")},
+	}
+	got, err := ProcCwds(proc, []int{411, 410, 412, 413, 999, 410})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{410: "/home/alice/.ms/r/abcdefgh/copy", 411: "/home/alice/.ms/r/bcdefghi/own-head"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("cwds = %v, want %v", got, want)
+	}
+	if got, err := ProcCwds(proc, nil); err != nil || len(got) != 0 {
+		t.Errorf("no pids: %v, %v", got, err)
+	}
+	if _, err := ProcCwds(nil, []int{410}); err == nil {
+		t.Error("no /proc read as an answer")
+	}
+	if _, err := ProcCwds(os.DirFS(filepath.Join(t.TempDir(), "proc")), []int{410}); err == nil {
+		t.Error("a /proc that does not exist read as an answer")
 	}
 }

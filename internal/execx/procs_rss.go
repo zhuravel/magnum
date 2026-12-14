@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -81,6 +82,39 @@ func ProcessCwds(ctx context.Context, r Runner, pids []int, timeout time.Duratio
 			if _, ok := cwd[pid]; !ok {
 				cwd[pid] = line[1:]
 			}
+		}
+	}
+	return cwd, nil
+}
+
+// procDeleted is the kernel's mark after the path of a working directory
+// that was removed, in the link /proc/<pid>/cwd.
+const procDeleted = " (deleted)"
+
+// ProcCwds reads the working directory of each of pids from proc, a /proc
+// (Linux), with no program run: the link <pid>/cwd, which the kernel
+// resolves without touching the volume. A pid whose link cannot be read (it
+// ended, or is another user's) is left out. The kernel's mark of a removed
+// directory (" (deleted)") is cut, so the path reads as macOS's lsof names
+// it, by the path it had. No pids, no read; a proc that cannot be read at
+// all (nil, or not there) is an error.
+func ProcCwds(proc fs.FS, pids []int) (map[int]string, error) {
+	cwd := map[int]string{}
+	if len(pids) == 0 {
+		return cwd, nil
+	}
+	if proc == nil {
+		return nil, errors.New("read the working directories: no /proc")
+	}
+	if _, err := fs.Stat(proc, "."); err != nil {
+		return nil, fmt.Errorf("read the working directories of %d processes: %w", len(pids), err)
+	}
+	for _, pid := range pids {
+		if _, ok := cwd[pid]; ok || pid <= 0 {
+			continue
+		}
+		if dir, err := fs.ReadLink(proc, strconv.Itoa(pid)+"/cwd"); err == nil && dir != "" {
+			cwd[pid] = strings.TrimSuffix(dir, procDeleted)
 		}
 	}
 	return cwd, nil
