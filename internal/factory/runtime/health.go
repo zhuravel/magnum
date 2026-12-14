@@ -791,6 +791,7 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 			r.lift(kind, "its login check passes", pauseLogin)
 		}
 	}
+	r.checkClaudeLogin()
 	login, err := r.s.login()
 	if err != nil {
 		return
@@ -807,6 +808,27 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 	r.codexRestart = true
 	r.mu.Unlock()
 	r.restartIdleCodexOnce(ctx)
+}
+
+// checkClaudeLogin, with checkLogin: a Claude login whose account changed
+// (usage.ClaudeLogin, a fingerprint of .claude.json's account, never a
+// token) lifts Claude's login and usage pauses, the old account's; a
+// switch of account (clauth) otherwise left a usage pause until the reset
+// the pane named. No factory session restarts for it (the review daemon's
+// do, engine/claude_login.go): one that hits the old account's limit again
+// pauses the kind again, until the next change.
+func (r *Runtime) checkClaudeLogin() {
+	login, err := r.s.claudeLogin()
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	prev := r.claudeFP
+	r.claudeFP = login.Fingerprint
+	r.mu.Unlock()
+	if prev != "" && prev != login.Fingerprint {
+		r.lift(agents.KindClaude, "the Claude login changed", pauseLogin, pauseUsage)
+	}
 }
 
 // restartIdleCodexOnce restarts the idle Codex sessions a login change made

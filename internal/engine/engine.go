@@ -462,6 +462,12 @@ type Deps struct {
 	// never a token); nil = no restart of the Codex sessions when it
 	// changes (codex_login.go).
 	CodexLogin func(codexHome string) (usage.Login, error)
+	// ClaudeLogin reads the account of Claude Code's login (usage.ClaudeLogin,
+	// which FromApp sets: a fingerprint of the account and organization ids
+	// in .claude.json, never a token); nil = no restart of the Claude
+	// sessions and no lift of a Claude usage-limit pause when it changes
+	// (claude_login.go).
+	ClaudeLogin func() (usage.Login, error)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -1054,6 +1060,9 @@ type Engine struct {
 	// codexLoginRead is when the tick last read Codex's login
 	// (codex_login.go; the tick's goroutine only).
 	codexLoginRead time.Time
+	// claudeLoginRead is when the tick last read Claude's login
+	// (checkClaudeLogin, once a minute).
+	claudeLoginRead time.Time
 	// codexHookRead is when the tick last checked the Codex sessions' ids
 	// and herdr's Codex session hook, and codexHooksSeen the modification
 	// time of each Codex home's hooks.json it saw then (zero: none), by home
@@ -1259,7 +1268,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		Config: a.Config, Layout: a.Layout, Store: a.Store, Logger: a.Logger, DryRun: a.DryRun,
 		Herdr: appHerdr(a), Agents: a.Agents, Slots: a.Slots, Git: a.Git, Inventory: a.Inventory,
 		Cleanup: a.Cleanup, Notifier: a.Notify, Identities: a.Identities, Usage: usage.Codex, UsageAt: usage.CodexAt, Runner: a.Runner,
-		MemoryRunner: a.Runner, CodexLogin: usage.CodexLogin,
+		MemoryRunner: a.Runner, CodexLogin: usage.CodexLogin, ClaudeLogin: usage.ClaudeLogin,
 		agentHooks: &hookRouter{}, // the pane agents below register in the engine's
 	}
 	if a.Agents != nil {

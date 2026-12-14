@@ -1869,12 +1869,24 @@ and toast say how many sessions restart ("Codex login changed: 3 Codex sessions 
 one"). A token refresh of the same account changes nothing. A usage limit hit by a session started
 before the current login pauses no kind: the session restarts, and its round retries a minute later
 (`codex.stale_usage_limit`). `magnum restart-sessions --tool <kind>` (or `x` on the kind's row of the
-settings screen's Runtime section) does the same by hand for any kind, Claude included, whose login magnum
-does not watch.
+settings screen's Runtime section) does the same by hand for any kind.
+
+Claude Code's login is watched the same way, for the kinds Claude backs. Its credentials (the macOS
+Keychain, or `~/.claude/.credentials.json` on Linux and as clauth's symlink on macOS) hold only tokens,
+which every refresh rotates, so the daemon reads the account instead: `.claude.json`'s `oauthAccount`
+(`$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`), whose `accountUuid` and `organizationUuid` it
+keeps as a fingerprint (never a token, an email or a name). When it changes, the usage-limit pause of
+`claude` is lifted (it was the old account's, and could last days), every live Claude session started
+before restarts as a Codex one does, and one `claude.login_changed` event and toast say so; a usage limit
+hit by a session older than the change pauses no kind (`claude.stale_usage_limit`). The first read keeps
+the login and restarts nothing unless `.credentials.json` is a symlink (clauth's) repointed after a live
+session started. clauth empties `oauthAccount` at a switch and the next Claude Code process to start fills it
+in, so the lift comes then. The factory lifts its own Claude usage and login pauses on the same change,
+without restarting its sessions.
 
 A round's end pauses a kind again for a reviewer's usage limit or lost login only when it came after the
 kind's pause was last lifted on purpose: by `magnum resume --tool <kind>` (or `all`, with or without a
-daemon, a pause or not) or, for `codex`, by a change of Codex login; a pause that ends by itself lifts
+daemon, a pause or not) or, for `codex` and `claude`, by a change of their CLI's login; a pause that ends by itself lifts
 nothing. A paused round's continue carries its reviewers' reports, and the end of the paused turn is the
 failure's time; a run of the round has its own end. A failure from before the lift pauses nothing, and an
 info event under the PR says so (`round.pause_skipped`: "codex-review's usage_limit is from before the

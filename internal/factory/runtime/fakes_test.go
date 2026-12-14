@@ -576,6 +576,9 @@ type rig struct {
 	cfg    *config.Config
 	run    *execx.Fake
 	r      *Runtime
+	// claudeFP is the Claude login's fingerprint the runtime reads ("" =
+	// no account in .claude.json).
+	claudeFP string
 
 	mu         sync.Mutex
 	memLevel   int
@@ -697,6 +700,14 @@ func (g *rig) restart() {
 			g.mu.Lock()
 			defer g.mu.Unlock()
 			return usage.Login{Fingerprint: g.loginFP}, nil
+		},
+		claudeLogin: func() (usage.Login, error) {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if g.claudeFP == "" {
+				return usage.Login{}, usage.ErrNoClaudeLogin
+			}
+			return usage.Login{Fingerprint: g.claudeFP}, nil
 		},
 		signal: func(pid int, _ syscall.Signal) error {
 			g.mu.Lock()

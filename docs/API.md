@@ -11404,6 +11404,18 @@ const (
 	KVDaemonBuild = "daemon.build"
 )
 const (
+	// KVClaudeLogin is the fingerprint of Claude Code's login (usage.Login),
+	// the only thing of .claude.json magnum keeps of it.
+	KVClaudeLogin = "claude.login"
+	// KVClaudeLoginAt is when the daemon first saw that login
+	// (store.FormatTime), or, at the first read with none kept, when
+	// clauth last repointed .credentials.json: the Claude sessions started
+	// before it run with an older login.
+	KVClaudeLoginAt = "claude.login_at"
+)
+    kv keys of Claude's login.
+
+const (
 	// KVCodexHooksUntrusted holds the fingerprints (comma-separated) of the
 	// hooks.json files that have hooks without a trust entry, which the
 	// daemon told about once (EventCodexHooksUntrusted); absent when there
@@ -12400,6 +12412,10 @@ func CheckPrompts(cfg *config.Config) (int, error)
     so both sides of an {{if}} run. It returns how many renders passed and every
     failure, joined: a template field this binary's data lacks (a prompt edited
     for a newer build) fails here instead of in a round.
+
+func ClaudeKinds(cfg *config.Config) []string
+    ClaudeKinds are cfg's declared agent kinds backed by Claude Code, whose
+    usage-limit pause a change of Claude login lifts.
 
 func ClearModelLimits(ctx context.Context, st *store.Store, kind string) ([]string, error)
     ClearModelLimits deletes the per-model limits recorded for kind
@@ -13873,6 +13889,12 @@ type Deps struct {
 	// never a token); nil = no restart of the Codex sessions when it
 	// changes (codex_login.go).
 	CodexLogin func(codexHome string) (usage.Login, error)
+	// ClaudeLogin reads the account of Claude Code's login (usage.ClaudeLogin,
+	// which FromApp sets: a fingerprint of the account and organization ids
+	// in .claude.json, never a token); nil = no restart of the Claude
+	// sessions and no lift of a Claude usage-limit pause when it changes
+	// (claude_login.go).
+	ClaudeLogin func() (usage.Login, error)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -53473,6 +53495,9 @@ const LoginAPIKey = "api-key"
 
 VARIABLES
 
+var ErrNoClaudeLogin = errors.New("usage: no Claude account in .claude.json")
+    ErrNoClaudeLogin means .claude.json is absent or names no account.
+
 var ErrNoData = errors.New("usage: no Codex rate-limit snapshot found")
     ErrNoData means no rate-limit snapshot was found: no session directory,
     no session files, or none of the newest files carries one.
@@ -53530,6 +53555,21 @@ type Login struct {
 }
     Login is the Codex login of a CODEX_HOME, as far as magnum tells logins
     apart.
+
+func ClaudeLogin() (Login, error)
+    ClaudeLogin is ClaudeLoginIn of the daemon's $CLAUDE_CONFIG_DIR and home.
+
+func ClaudeLoginIn(configDir, home string) (Login, error)
+    ClaudeLoginIn reads the account of Claude Code's login: configDir is
+    $CLAUDE_CONFIG_DIR, whose .claude.json and .credentials.json it reads,
+    or "" for Claude Code's defaults under home (~/.claude.json and
+    ~/.claude/.credentials.json; home "" = the user's). The fingerprint is the
+    first 12 hex digits of the sha256 of accountUuid and organizationUuid.
+    ChangedAt is when .credentials.json last changed as a symlink (clauth's
+    switch repoints it), else zero: the file itself and .claude.json change
+    at every refresh and every start. It returns ErrNoClaudeLogin for no
+    .claude.json and one without an account; a file that is not JSON is an error
+    that quotes nothing of it.
 
 func CodexLogin(home string) (Login, error)
     CodexLogin reads the login of home's auth.json (home is a CODEX_HOME; empty

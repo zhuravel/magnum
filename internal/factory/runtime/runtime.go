@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
@@ -204,6 +205,7 @@ type seams struct {
 	sleep                func(ctx context.Context, d time.Duration) error
 	usage                func(ctx context.Context, now time.Time) (usage.Snapshot, error)
 	login                func() (usage.Login, error)
+	claudeLogin          func() (usage.Login, error)
 	signal               func(pid int, sig syscall.Signal) error
 	userTurns            func(kind, path string) ([]agents.UserTurn, error)
 	readable             func(dir string) bool
@@ -266,6 +268,7 @@ type Runtime struct {
 	refused   map[int64]bool           // task -> a Codex refusal: its Codex roles never run again
 	idleSeen  map[int64]time.Time      // liaison session -> the pass that first saw it idle with no time to tell (liaisonIdleSince)
 	loginFP   string
+	claudeFP  string // the Claude login's fingerprint (checkLogin), "" before the first read
 	loginRead time.Time
 	// codexRestart: a Codex login changed while a drain for a reboot held
 	// new prompts, so the idle Codex sessions' restart waits for its lift.
@@ -390,6 +393,12 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	if s.login == nil {
 		home := d.Config.Usage.CodexHome
 		s.login = func() (usage.Login, error) { return usage.CodexLogin(home) }
+	}
+	if s.claudeLogin == nil {
+		s.claudeLogin = usage.ClaudeLogin
+		if testing.Testing() { // a test never reads the user's .claude.json
+			s.claudeLogin = func() (usage.Login, error) { return usage.Login{}, usage.ErrNoClaudeLogin }
+		}
 	}
 	if s.signal == nil {
 		s.signal = syscall.Kill

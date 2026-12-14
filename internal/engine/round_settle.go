@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -281,7 +282,8 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		why, retry := outcome+": "+msg, time.Time{}
 		if res.Pause != nil {
 			if _, stale := e.staleLimit(ctx, *res.Pause); stale { // codex_login.go: the old login's limit paused no kind
-				why += " (in a session older than the current Codex login: it restarts, and the round retries in a minute)"
+				cli, _ := e.loginOf(cmp.Or(res.Pause.Tool, agents.KindCodex))
+				why += " (in a session older than the current " + cli.name + " login: it restarts, and the round retries in a minute)"
 				retry = now.Add(staleLimitRetry)
 			}
 		}

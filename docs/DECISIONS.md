@@ -8918,6 +8918,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
   refuses his home as `[herdr_core] app_home` for magnum's own panes. goto never creates a terminal in his core: a
   new screen opens in magnum's panes. S12 itself is unchanged.
 
+- **A change of Claude login lifts the Claude usage-limit pause and restarts the Claude sessions that ran with
+  the old one** (2026-12-14). A Claude usage limit pauses the kind until the reset its pane named, which can be
+  days away, and a switch of Claude account with clauth lifted nothing: the operator had to `magnum resume
+  --tool claude` by hand. The Codex path (above) fingerprints `tokens.account_id` of `auth.json`; Claude's
+  credentials have no account in them (the macOS Keychain item, and `~/.claude/.credentials.json` on Linux and as
+  clauth's symlink to a profile's file on macOS, hold `claudeAiOauth` tokens only), and the tokens rotate at each
+  refresh (the Keychain item changed hours after the last switch), so a hash of the credentials would lift the
+  pause every few hours with the same account. The account is in `.claude.json`'s `oauthAccount`, on both
+  systems: `usage.ClaudeLogin` reads `$CLAUDE_CONFIG_DIR/.claude.json` (else `~/.claude.json`, the path agents'
+  folder trust already reads) and keeps the first 12 hex digits of the sha256 of `accountUuid` and
+  `organizationUuid` in kv (`claude.login`, first seen `claude.login_at`), nothing else; the file is read whole
+  (half a MB) once a minute and only those two ids are decoded. A change lifts the usage-limit pause of each kind
+  Claude backs (`ClaudeKinds`: `claude` when declared), marks the live Claude sessions started before it for a
+  restart (`the Claude login changed`), and says so in one `claude.login_changed` event and toast; `staleLimit`
+  now covers Claude too (`claude.stale_usage_limit`), so an old session's limit before its restart does not pause
+  the kind again. The first read keeps the login and restarts nothing, unless `.credentials.json` is a symlink
+  whose own mtime (clauth's switch) is after a live session's start: `.claude.json` and a plain credentials file
+  change at every start and refresh, so no other time says when the account changed. The cost: clauth empties
+  `oauthAccount` at a switch and the next Claude Code process to start fills it in (about 14 minutes later on
+  2026-12-13), so the lift waits for that start, and while the file names no account nothing changes; a Claude
+  session still running from before the switch could write the old account back (not seen). The factory lifts its
+  own Claude usage and login pauses on the same change (runtime.checkClaudeLogin) and restarts no session, since
+  its Codex restart path is Codex's alone. Rejected: the Keychain (a prompt for magnum's binary on every rebuild,
+  and macOS only), the credentials symlink's target as the fingerprint (clauth's alone, and Claude Code may
+  replace the link with a file on Linux). Tests: TestClaudeLoginIsTheAccountsFingerprintOnly,
+  TestClaudeLoginChangedAtIsTheCredentialsSymlinksSwitch, TestNoClaudeJSONOrNoAccountIsNoLogin (usage);
+  TestAChangedClaudeLoginLiftsTheClaudeUsageLimitPauseAndRestartsOlderSessions, TestAnUnchangedClaudeLoginLiftsNothing,
+  TestTheFirstClaudeLoginReadWithoutASwitchTimeRestartsNothing, TestAStaleClaudeSessionsUsageLimitPausesNoKind
+  (engine); TestAChangedClaudeLoginLiftsTheFactorysClaudeUsagePause (factory runtime).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
