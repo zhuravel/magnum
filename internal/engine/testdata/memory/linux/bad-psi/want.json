@@ -1,0 +1,3 @@
+{"sample": {"level": 0, "pressure": "unknown", "swap": {"used_bytes": 177733632, "total_bytes": 8589930496},
+  "cause": "/sys/fs/cgroup/user.slice/user-1001.slice/memory.pressure has no \"some\" and \"full\" lines with an avg60; /proc/pressure/memory has no \"some\" and \"full\" lines with an avg60"},
+ "failures": ["memory.pressure:parse"]}

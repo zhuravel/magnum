@@ -67,6 +67,11 @@ func TestStatusShowsTheMachinesMemory(t *testing.T) {
 		{"swap unknown", engine.MemorySample{Level: engine.MemoryCritical, Pressure: "critical", SampledAt: sampled,
 			Cause: `vm.swapusage printed "garbage", not a swap reading`},
 			`memory:   pressure critical, swap unknown (vm.swapusage printed "garbage", not a swap reading), 3 agents live (1 working), sampled 20s ago` + "\n"},
+		{"linux", engine.MemorySample{Level: engine.MemoryWarn, Pressure: "warn", Swap: swap, SampledAt: sampled,
+			PSI:   &engine.MemoryPSI{From: "user-1001.slice", Some60: 14.82, Full60: 2.1},
+			Slice: &engine.MemorySlice{Name: "user-1001.slice", CurrentBytes: 50398412800, HighBytes: 50512388096}},
+			"memory:   pressure warn (some 14.8%, full 2.1% of the last minute, PSI of user-1001.slice), swap 49.1 of 50.0 GB used, " +
+				"user-1001.slice 46.9 of 47.0 GB (memory.high), 3 agents live (1 working), sampled 20s ago\n"},
 		{"unknown", engine.MemorySample{Pressure: "unknown", SampledAt: now.Add(-3 * time.Hour),
 			Cause: "sysctl kern.memorystatus_vm_pressure_level failed: no\x1b[31m such file"},
 			"memory:   unknown (sysctl kern.memorystatus_vm_pressure_level failed: no [31m such file), 3 agents live (1 working), sampled 3h ago\n"},
@@ -107,7 +112,7 @@ func TestStatusShowsTheMachinesMemory(t *testing.T) {
 			m := got.Memory
 			if m["level"] != float64(tc.sample.Level) || m["pressure"] != tc.sample.Pressure || m["sampled_at"] == nil ||
 				m["agents_live"] != float64(3) || m["agents_working"] != float64(1) || (m["cause"] != nil) != (tc.sample.Cause != "") ||
-				(m["swap"] != nil) != (tc.sample.Swap != nil) {
+				(m["swap"] != nil) != (tc.sample.Swap != nil) || (m["psi"] != nil) != (tc.sample.PSI != nil) || (m["slice"] != nil) != (tc.sample.Slice != nil) {
 				t.Fatalf("json memory = %v", m)
 			}
 			if tc.sample.Swap != nil {

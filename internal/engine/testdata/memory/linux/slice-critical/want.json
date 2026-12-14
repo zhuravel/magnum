@@ -1,0 +1,4 @@
+{"sample": {"level": 4, "pressure": "critical", "swap": {"used_bytes": 8573153280, "total_bytes": 8589930496},
+  "psi": {"from": "user-1001.slice", "some_avg60": 63.40, "full_avg60": 27.93},
+  "slice": {"name": "user-1001.slice", "current_bytes": 51754311680, "high_bytes": 50512388096}},
+ "failures": []}

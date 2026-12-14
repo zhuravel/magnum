@@ -2149,12 +2149,22 @@ records nothing, and each change of the level that counts is a `machine.memory_p
 known level since a start is info, a return to normal is info, warn a warning and critical an error. A run
 of critical pressure, which starts at its first critical sample and lasts until a normal sample, toasts
 once ("magnum: memory pressure critical", with the swap and how many of magnum's agents are live), and never
-twice within an hour, so a level that flaps does not toast again. A command that fails (Linux has neither
-value) leaves its part unknown, with one warning per value and kind of failure (a non-zero exit, a timeout,
-a failed start, an answer that does not parse) since the daemon started, and no sysctl at `/usr/sbin/sysctl`
-stops the sampling until the daemon restarts; an unknown sample is never a return to normal. `magnum status`
-shows the sample on its `memory:` line and `magnum doctor` reads the level and the swap at once (a WARN at
-critical).
+twice within an hour, so a level that flaps does not toast again. A command that fails leaves its part
+unknown, with one warning per value and kind of failure (a non-zero exit, a timeout, a failed start, an answer
+that does not parse) since the daemon started, and no sysctl at `/usr/sbin/sysctl` stops the sampling until the
+daemon restarts; an unknown sample is never a return to normal. `magnum status` shows the sample on its
+`memory:` line and `magnum doctor` reads the level and the swap at once (a WARN at critical).
+
+On Linux the sample reads files and runs nothing. The level comes from the pressure stall information (PSI) of
+your user slice, `/sys/fs/cgroup/user.slice/user-<uid>.slice/memory.pressure`, which the daemons, the agents
+and everything they start share on the server, else from the machine's `/proc/pressure/memory`. It maps to the
+same three levels by the share of the last minute (`avg60`) that the slice's tasks waited for memory: warn from
+10% for some of them, critical from 10% for all of them at once. The swap is `/proc/meminfo`'s `SwapTotal` less
+`SwapFree`, and the slice's `memory.current` against its `memory.high` is shown beside them, not counted in the
+level. The `memory:` line then reads "pressure warn (some 14.8%, full 2.1% of the last minute, PSI of
+user-1001.slice), swap 6.0 of 8.0 GB used, user-1001.slice 46.9 of 47.0 GB (memory.high), …" (`psi` and
+`slice` in the JSON), and doctor says the same. A file that cannot be read leaves its part unknown, with one
+warning per file and kind of failure, and never stops the sampling.
 
 If the pressure stays at warn or critical for `[daemon] memory_hold_after` (default `"10m"`, `"0"` turns the
 hold off), the daemon starts no new automatic review round: a review request and `magnum review` still run,
@@ -2170,14 +2180,16 @@ groups, and has `memory.hold` in the JSON.
 
 The daemon also stops the test processes that agents leave behind. At most once a minute, and at the next
 check after a round empties its panes' scratch folders, a sweep reads the process table on a goroutine of its
-own. It stops a process group only if every member has launchd for its parent (ppid 1), runs in a scratch
+own. It stops a process group only if every member has launchd for its parent (ppid 1; on Linux pid 1 or your
+`systemd --user` manager, which takes the orphans of the user units the agents run in), runs in a scratch
 folder (`.ms/r` or `.ms/f` on any volume), and that folder is either gone or belongs to a round that ended
 more than 10 minutes ago. The working directories come from `lsof`, asked only about those processes, with
-a 5-second timeout. A group with one member outside the scratch folders is left alone (one
+a 5-second timeout (on Linux from `/proc/<pid>/cwd`, with no lsof). A group with one member outside the scratch folders is left alone (one
 `machine.stray_kept` event). Right before each signal the daemon reads every member's start again and
 signals none that changed. It sends TERM to the group, waits up to 10 seconds, and sends KILL to the members
-that remain. Each stop is one `machine.stray_stopped` event (warn) with the process names and count, their
-memory, the working directory and the PR and role whose folder it was; no command line is recorded. A
+that remain. Each stop is one `machine.stray_stopped` event (warn) with the process names and count, the
+supervisor they ran under, their memory, the working directory and the PR and role whose folder it was; no
+command line is recorded. A
 lookup that fails stops nothing and is warned about once. `[daemon] stray_sweep = false` turns the sweep
 off.
 
@@ -11961,10 +11973,14 @@ Off macOS, magnum works as follows:
   on your Mac instead. The daemons open no herdr client of a session that does not answer, and
   `reveal_on_attention` does nothing and logs nothing.
 - The memory hold counts a process whose parent is your `systemd --user` manager as orphaned, as it counts one
-  whose parent is pid 1.
+  whose parent is pid 1. The sweep of stray test processes stops a group under either, reads the working
+  directories from `/proc/<pid>/cwd` instead of lsof, and its events say "under systemd --user" or "under
+  systemd".
+- The memory sample reads your user slice's PSI, `/proc/meminfo` and the slice's `memory.current` against its
+  `memory.high`, with no sysctl (see the memory paragraphs above), so the memory hold, the factory's start gate
+  and its hold work as on macOS.
 
-What stays macOS-only for now: `magnum install` and the daemon commands drive launchd, and the memory sample reads
-two macOS sysctl values, so `magnum status` says `memory:   unknown (…)` elsewhere.
+What stays macOS-only for now: `magnum install` and the daemon commands drive launchd.
 
 ## License
 

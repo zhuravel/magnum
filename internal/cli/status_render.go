@@ -624,7 +624,8 @@ func statusDiskText(d statusDisk) string {
 // daemon could not read says so with the sample's cause ("pressure unknown
 // (…)", "swap unknown (…)", or "unknown (…)" for both), and the memory hold
 // follows ("; new automatic rounds held since 09:17 (warn or critical since
-// 09:07)").
+// 09:07)"). On Linux the level says the PSI it came from and the user slice
+// against its memory.high follows the swap.
 func statusMemoryText(m statusMemory, now time.Time) string {
 	why := func(s string) string {
 		if c := statusSafe(m.Cause, 240); c != "" {
@@ -642,6 +643,12 @@ func statusMemoryText(m statusMemory, now time.Time) string {
 		parts = append(parts, "pressure "+engine.PressureName(m.Level), why("swap unknown"))
 	default:
 		parts = append(parts, "pressure "+engine.PressureName(m.Level), m.SwapText())
+	}
+	if psi := statusSafe(m.PSIText(), 0); psi != "" {
+		parts[0] += " (" + psi + ")"
+	}
+	if slice := statusSafe(m.SliceText(), 0); slice != "" {
+		parts = append(parts, slice)
 	}
 	if m.AgentsLive != nil && m.AgentsWorking != nil {
 		parts = append(parts, fmt.Sprintf("%s live (%d working)", textx.Count(*m.AgentsLive, "agent", "agents"), *m.AgentsWorking))

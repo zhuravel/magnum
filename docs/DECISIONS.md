@@ -27184,6 +27184,62 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestOffMacOSAShowRaisesNoAppAndSaysWhatToDoOnTheMac, TestOffMacOSTheHerdrWindowNoteOpensNoApp,
   TestGotoFindsAScreenOnRexsDefaultServer, TestTheEndOfARolloutThatIsAFolderIsAnError,
   TestInteractiveAcceptsAPseudoTerminal (now on Linux too).
+- **On Linux the memory sample reads the user slice's PSI, and the stray sweep takes systemd's orphans** (2026-12-14,
+  L4b of the server move). The server has a `/usr/sbin/sysctl` but neither of the Mac's values, so the probe read
+  "unknown" every minute and the memory hold, the factory's start gate and its hold could never fire, while the
+  slice's `MemoryMax` (85%) OOM-kills inside it. The sweep of stray test processes took only orphans of launchd (ppid
+  1), and the agents' orphans on the server go to the user's systemd manager. Now, when magnum acts for Linux
+  (`execx.HostOS`, so the Mac's gate tests both ways), the sample reads files and runs nothing:
+  - The cgroup is `/sys/fs/cgroup/user.slice/user-<uid>.slice/`, the uid the reader's own (the server's `magnum`,
+    1001). The infrastructure sets `MemoryHigh` (75%) and `MemoryMax` on that slice, and everything the hold
+    protects shares it: the daemons (system units with `Slice=user-1001.slice`), the agents (the user units under
+    `user@1001.service`, `hc-serve-<id>.service` among them), Chrome and the dev servers. Its `memory.pressure` counts
+    the stalls of exactly those processes. The daemon unit's own cgroup (`/proc/self/cgroup`) holds the daemon alone,
+    and the machine's `/proc/pressure/memory` also counts the databases outside the slice; it is the fallback when the
+    slice has no `memory.pressure` (no such slice, or no memory controller), and the sample says which it read
+    (`psi.from`: the slice's name or `machine`).
+  - The level maps PSI's `avg60`, the share of the last minute, to the Mac's three: warn from `some` at 10% (for 6 s
+    of the minute at least one task of the slice waited for memory: reclaim that cannot keep up, or swap-in),
+    critical from `full` at 10% (for 6 s every task of the slice waited at once: thrashing). `avg60` spans one
+    once-a-minute sample to the next, where `avg10` would see a sixth of it and `avg300` would lag five minutes
+    behind a hold that already waits 10. Reclaiming clean page cache, a busy slice's normal work, stays far below
+    10% of `some`, and both lines are far below systemd-oomd's kill line (by default `full` at 60% over 10 s, held
+    30 s), so the hold and the factory's gate act long before anything is killed. The thresholds are constants,
+    not config keys: one machine runs them, and the week of pressure data after the cutover may move them in a
+    later entry.
+  - `memory.current` against `memory.high` is shown (`slice` in the sample: "user-1001.slice 46.9 of 47.0 GB
+    (memory.high)"), never counted in the level: the page cache charged to the slice fills it up to `memory.high` by
+    design and reclaim keeps it there, so a busy slice sits at its line at normal pressure. When reclaim cannot keep
+    up, the kernel's reclaim and throttling at `memory.high` count as memory stalls, so the slice's PSI sees it.
+  - The swap is `/proc/meminfo`'s `SwapTotal` less `SwapFree` (free's count), in the same `swap` field, so the
+    factory's `memory_gate_swap` reads it as on the Mac (the server's config copies the Mac's 0).
+  - Each part that cannot be read is one failure, keyed for the once-per-cause warning by its file and kind
+    (`memory.pressure` read or parse, both files' causes in its text; `/proc/meminfo` read or parse). A missing file
+    never stops the sampling, as a missing sysctl does on macOS: a read costs nothing and the file can come back.
+  - `magnum status` adds the PSI to the level and the slice after the swap ("pressure warn (some 14.8%, full 2.1%
+    of the last minute, PSI of user-1001.slice), swap 6.0 of 8.0 GB used, user-1001.slice 46.9 of 47.0 GB
+    (memory.high)"; `psi` and `slice` in the JSON), and doctor's memory check passes with the same words
+    (`engine.ReadMemoryIn` reads a test's root).
+  - The sweep takes a group whose every member's parent is a reaper of orphans (`execx.OrphanReapers`: pid 1, and
+    the user's `systemd --user`, a subreaper that takes the orphans of the user units), never a reaper itself. The
+    working directories come from `/proc/<pid>/cwd` (`execx.ProcCwds`): a readlink, no lsof, no volume touched, and
+    the kernel's " (deleted)" mark cut, so a removed folder reads by the path it had, as macOS's lsof names it. The
+    events and warnings name the supervisor: "under systemd --user", or pid 1's name from the table ("under
+    systemd"), and "under pid 1 or the user's systemd manager" in the warnings. macOS keeps ppid 1, lsof and
+    "under launchd" word for word. The factory's memory culprits took `OrphanReapers` in L1 and name nothing of the
+    Mac's.
+  Not verified on the server: that no process between a pane and the user's manager (hc's serve or holder) makes
+  itself a subreaper, which would leave a pane's orphans under it, where the sweep does not look. Rejected:
+  `memory.current` over `memory.high` as a level (above); the daemon unit's own cgroup and the machine's PSI first
+  (above); config keys for the thresholds; lsof on Linux (it works, but `/proc` is a read with no program and no
+  volume); leaving the user manager's children alone (they are exactly where the agents' orphans go). Tests, failing
+  first: TestTheLinuxMemoryProbeReadsTheGoldenSamples (eight roots of `/proc` and cgroup files under
+  `internal/engine/testdata/memory/linux`, placeholders only, each with its `want.json`),
+  TestPSIMapsToTheMacsThreeLevels, TestALinuxSampleSaysItsPSIAndItsSlice, TestOnLinuxThePSILevelsDriveTheMemoryHold,
+  TestOnLinuxEveryWarningOfTheMemoryProbeIsOncePerCause, TestDoctorOffMacOSReadsTheMemoryFromTheUserSlicesPSI,
+  TestStatusShowsTheMachinesMemory (a Linux case), TestProcCwdsReadsTheCwdLinksOfProc,
+  TestOffMacOSAStrayUnderTheUsersSystemdManagerIsStopped, TestOffMacOSACwdLookupThatFailsNamesTheReapersOfLinux and
+  TestTheSweepsReadsFollowTheSystem.
 
 ## The factory (2026-11-03)
 

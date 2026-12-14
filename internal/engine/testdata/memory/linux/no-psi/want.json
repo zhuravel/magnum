@@ -1,0 +1,4 @@
+{"sample": {"level": 0, "pressure": "unknown", "swap": {"used_bytes": 177733632, "total_bytes": 8589930496},
+  "slice": {"name": "user-1001.slice", "current_bytes": 22981906432, "high_bytes": 50512388096},
+  "cause": "/sys/fs/cgroup/user.slice/user-1001.slice/memory.pressure: no such file or directory; /proc/pressure/memory: no such file or directory"},
+ "failures": ["memory.pressure:read"]}
