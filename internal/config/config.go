@@ -400,13 +400,6 @@ type Identity struct {
 	InstallationID  int64  `toml:"installation_id"`
 	PrivateKeyEnv   string `toml:"private_key_env"`   // the env var holding the PEM (text or a path)
 	PrivateKeyFile  string `toml:"private_key_file"`  // the PEM file (~ and paths relative to the user config's directory resolved); wins over private_key_env
-	// KeyBroker is the Unix socket of the key broker that holds the App's
-	// key on a server (kind app only; ~ expanded, absolute): magnum asks it
-	// for the App's installation tokens and its GET /app instead of signing
-	// a JWT itself, so the App names no private_key_file or private_key_env,
-	// and token_repositories and token_permissions narrow every mint (the
-	// broker refuses one that does not). "" = the App's own key, as before.
-	KeyBroker string `toml:"key_broker"`
 	NoFindingsEvent string `toml:"no_findings_event"` // APPROVE | COMMENT
 	BlockingEvent   string `toml:"blocking_event"`    // REQUEST_CHANGES | COMMENT
 	DismissOwnStale *bool  `toml:"dismiss_own_stale_change_requests"`
@@ -433,6 +426,13 @@ type Identity struct {
 	// reads it: approvals, CI dispatch, the factory's PR open, its panes'
 	// gh. "" = gh's default login, as before.
 	GHConfigDir string `toml:"gh_config_dir"`
+	// KeyBroker is the Unix socket of the key broker that holds the App's
+	// key on a server (kind app only; ~ expanded, absolute): magnum asks it
+	// for the App's installation tokens and its GET /app instead of signing
+	// a JWT itself, so the App names no private_key_file or private_key_env,
+	// and token_repositories and token_permissions narrow every mint (the
+	// broker refuses one that does not). "" = the App's own key, as before.
+	KeyBroker string `toml:"key_broker"`
 	// Former marks an App identity magnum no longer posts, polls or mints
 	// as, declared only so that the reviews its login posted stay magnum's
 	// (a PR's former logins, engine.KVPRFormerIdentities): it takes only

@@ -48,7 +48,9 @@ func TestTheCheckStopsBeforeAMintThePolicyRefuses(t *testing.T) {
 		edit func(*App)
 		want string
 	}{
-		"a level above": {func(a *App) { a.cfg.TokenPermissions = map[string]string{"contents": "write", "pull_requests": "write"} },
+		"a level above": {func(a *App) {
+			a.cfg.TokenPermissions = map[string]string{"contents": "write", "pull_requests": "write"}
+		},
 			"FAIL token_permissions contents: write is above the key broker's policy for kb (magnum_keys_policy) (read)"},
 		"a repository outside": {func(a *App) { a.cfg.TokenRepositories = []string{"example-repo", "example-docs"} },
 			"FAIL token_repositories example-docs is outside the key broker's policy for kb (magnum_keys_policy) (example-repo)"},
