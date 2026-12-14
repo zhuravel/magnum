@@ -1098,6 +1098,7 @@ func TestAFormerIdentitysChangeRequestStayingIsSaidOncePerPR(t *testing.T) {
 // cut at GitHub's page limit say nothing (a cut or failed list is no warning
 // each round either).
 func TestAFormerIdentityWithoutAStandingChangeRequestIsNotSaid(t *testing.T) {
+	storetest.Parallel(t)
 	cases := []struct {
 		name    string
 		reviews []github.Review
