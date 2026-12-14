@@ -27223,7 +27223,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The sweep takes a group whose every member's parent is a reaper of orphans (`execx.OrphanReapers`: pid 1, and
     the user's `systemd --user`, a subreaper that takes the orphans of the user units), never a reaper itself. The
     working directories come from `/proc/<pid>/cwd` (`execx.ProcCwds`): a readlink, no lsof, no volume touched, and
-    the kernel's " (deleted)" mark cut, so a removed folder reads by the path it had, as macOS's lsof names it. The
+    the kernel's " (deleted)" mark cut, so a removed folder reads by the path it had, as macOS's lsof names it, unless
+    a folder of the link's very name exists (a live folder named so, which the mark alone cannot tell apart). The
     events and warnings name the supervisor: "under systemd --user", or pid 1's name from the table ("under
     systemd"), and "under pid 1 or the user's systemd manager" in the warnings. macOS keeps ppid 1, lsof and
     "under launchd" word for word. The factory's memory culprits took `OrphanReapers` in L1 and name nothing of the

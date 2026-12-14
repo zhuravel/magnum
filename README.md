@@ -2178,20 +2178,18 @@ example/shop#7 claude-review)"). `magnum status` adds "; new automatic rounds he
 critical since 09:07)" to its `memory:` line, lists the hold as a pause that needs you, with the same
 groups, and has `memory.hold` in the JSON.
 
-The daemon also stops the test processes that agents leave behind. At most once a minute, and at the next
-check after a round empties its panes' scratch folders, a sweep reads the process table on a goroutine of its
-own. It stops a process group only if every member has launchd for its parent (ppid 1; on Linux pid 1 or your
-`systemd --user` manager, which takes the orphans of the user units the agents run in), runs in a scratch
-folder (`.ms/r` or `.ms/f` on any volume), and that folder is either gone or belongs to a round that ended
-more than 10 minutes ago. The working directories come from `lsof`, asked only about those processes, with
-a 5-second timeout (on Linux from `/proc/<pid>/cwd`, with no lsof). A group with one member outside the scratch folders is left alone (one
-`machine.stray_kept` event). Right before each signal the daemon reads every member's start again and
-signals none that changed. It sends TERM to the group, waits up to 10 seconds, and sends KILL to the members
-that remain. Each stop is one `machine.stray_stopped` event (warn) with the process names and count, the
-supervisor they ran under, their memory, the working directory and the PR and role whose folder it was; no
-command line is recorded. A
-lookup that fails stops nothing and is warned about once. `[daemon] stray_sweep = false` turns the sweep
-off.
+The daemon also stops the test processes that agents leave behind. At most once a minute, and at the next check
+after a round empties its panes' scratch folders, a sweep reads the process table on a goroutine of its own. It
+stops a process group only if every member has launchd for its parent (ppid 1; on Linux pid 1 or your
+`systemd --user` manager, which takes the orphans of the user units the agents run in), runs in a scratch folder
+(`.ms/r` or `.ms/f` on any volume), and that folder is either gone or belongs to a round that ended more than 10
+minutes ago. The working directories come from `lsof`, asked only about those processes, with a 5-second timeout
+(on Linux from `/proc/<pid>/cwd`, with no lsof). A group with one member outside the scratch folders is left alone
+(one `machine.stray_kept` event). Right before each signal the daemon reads every member's start again and signals
+none that changed. It sends TERM to the group, waits up to 10 seconds, and sends KILL to the members that remain.
+Each stop is one `machine.stray_stopped` event (warn) with the process names and count, the supervisor they ran
+under, their memory, the working directory and the PR and role whose folder it was; no command line is recorded. A
+lookup that fails stops nothing and is warned about once. `[daemon] stray_sweep = false` turns the sweep off.
 
 Every pane of the review daemon also gets a cap on the test runners' workers, from `[daemon] test_workers`
 (default `2`, `0` sets none): `VITEST_MAX_WORKERS` (read by vitest 4), `VITEST_MAX_THREADS` and

@@ -13715,9 +13715,10 @@ type Deps struct {
 	// read.
 	LookPath func(file string) (string, error)
 	// MemoryRunner runs the memory probe's two sysctl commands at the health
-	// checks (memory.go); FromApp sets the App's runner, which Runner is too.
-	// A port of its own keeps the probe out of the commands a test scripts
-	// for Runner. nil = no memory sample.
+	// checks (memory.go; on Linux the probe reads files and runs nothing, but
+	// samples only with a runner too); FromApp sets the App's runner, which
+	// Runner is too. A port of its own keeps the probe out of the commands a
+	// test scripts for Runner. nil = no memory sample.
 	MemoryRunner execx.Runner
 	// Boot reads the Mac's boot at the start, which ends a drain for a
 	// reboot begun on another boot (reboot_drain.go); nil reads it through
@@ -17651,14 +17652,15 @@ func OrphanReapersOn(goos string, proc fs.FS, uid int) []int
     systemd whose real uid is uid and whose arguments hold --user. A nil proc,
     or none in it, leaves pid 1 alone.
 
-func ProcCwds(proc fs.FS, pids []int) (map[int]string, error)
-    ProcCwds reads the working directory of each of pids from proc, a /proc
-    (Linux), with no program run: the link <pid>/cwd, which the kernel resolves
-    without touching the volume. A pid whose link cannot be read (it ended,
-    or is another user's) is left out. The kernel's mark of a removed directory
-    (" (deleted)") is cut, so the path reads as macOS's lsof names it, by the
-    path it had. No pids, no read; a proc that cannot be read at all (nil,
-    or not there) is an error.
+func ProcCwds(root fs.FS, pids []int) (map[int]string, error)
+    ProcCwds reads the working directory of each of pids from root, the
+    machine's file system (Linux), with no program run: the link proc/<pid>/cwd,
+    which the kernel resolves without touching the volume. A pid whose link
+    cannot be read (it ended, or is another user's) is left out. The kernel's
+    mark of a removed directory (" (deleted)") is cut, so the path reads as
+    macOS's lsof names it, by the path it had; the mark is kept when a folder of
+    the link's very name exists under root, a live folder so named. No pids, no
+    read; a root whose proc cannot be read at all (nil, or no proc) is an error.
 
 func ProcessCwds(ctx context.Context, r Runner, pids []int, timeout time.Duration) (map[int]string, error)
     ProcessCwds reads the working directory of each of pids through r, a probe

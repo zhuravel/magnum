@@ -103,14 +103,15 @@ type MachineProcs struct {
 // over run, the scratch roots of space, and the pane shells h reads (nil:
 // none), for the system magnum acts for (execx.HostOS).
 func systemProcs(run execx.Runner, space *scratch.Space, h agents.Herdr) MachineProcs {
-	return systemProcsOn(execx.HostOS(), os.DirFS("/proc"), os.Getuid(), run, space, h)
+	return systemProcsOn(execx.HostOS(), os.DirFS("/"), os.Getuid(), run, space, h)
 }
 
-// systemProcsOn is systemProcs on goos with proc for /proc and uid for the
-// user whose systemd manager reaps orphans: off macOS the working
-// directories are proc's cwd links (no lsof) and the reapers are read from
-// proc.
-func systemProcsOn(goos string, proc fs.FS, uid int, run execx.Runner, space *scratch.Space, h agents.Herdr) MachineProcs {
+// systemProcsOn is systemProcs on goos with root for the machine's file
+// system and uid for the user whose systemd manager reaps orphans: off macOS
+// the working directories are its /proc's cwd links (no lsof) and the
+// reapers are read from its /proc.
+func systemProcsOn(goos string, root fs.FS, uid int, run execx.Runner, space *scratch.Space, h agents.Herdr) MachineProcs {
+	proc, _ := fs.Sub(root, "proc") // a valid name: never an error
 	p := MachineProcs{
 		Table: func(ctx context.Context) ([]execx.Process, error) { return execx.ProcessTableRSS(ctx, run) },
 		Cwds: func(ctx context.Context, pids []int) (map[int]string, error) {
@@ -122,7 +123,7 @@ func systemProcsOn(goos string, proc fs.FS, uid int, run execx.Runner, space *sc
 		Folder:  space.FolderOf,
 	}
 	if goos != "darwin" {
-		p.Cwds = func(_ context.Context, pids []int) (map[int]string, error) { return execx.ProcCwds(proc, pids) }
+		p.Cwds = func(_ context.Context, pids []int) (map[int]string, error) { return execx.ProcCwds(root, pids) }
 	}
 	if h != nil {
 		p.Shell = func(ctx context.Context, pane string) (int, error) {

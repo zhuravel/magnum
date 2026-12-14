@@ -66,7 +66,10 @@ func TestOffMacOSACwdLookupThatFailsNamesTheReapersOfLinux(t *testing.T) {
 	t.Cleanup(execx.SetHostOS("linux"))
 	var logs syncBuffer
 	f := newFakeProcs(t)
-	h := strayHarness(t, f, func(h *harness) { h.d.Logger = newTeeLogger(t, &logs) })
+	h := strayHarness(t, f, func(h *harness) {
+		h.d.Logger = newTeeLogger(t, &logs)
+		h.d.MachineProcs.Reapers = func() []int { return []int{1} } // never this machine's /proc
+	})
 	f.add(f.dir(t, "GGGG7777", false), proc(860, 1, 860, "vitest", 4.5))
 	f.cwdErr = fs.ErrPermission
 
@@ -82,21 +85,21 @@ func TestOffMacOSACwdLookupThatFailsNamesTheReapersOfLinux(t *testing.T) {
 
 // The daemon's own reads: on Linux the working directories come from
 // /proc's cwd links (no lsof runs) and the reapers are pid 1 and the user's
-// systemd manager, read from the same /proc; on macOS lsof reads them and
-// launchd (pid 1) is the one reaper.
+// systemd manager, read from the same /proc of the machine's file system;
+// on macOS lsof reads them and launchd (pid 1) is the one reaper.
 func TestTheSweepsReadsFollowTheSystem(t *testing.T) {
-	proc := fstest.MapFS{
-		"1/comm":      {Data: []byte("systemd\n")},
-		"1/status":    {Data: []byte("Name:\tsystemd\nUid:\t0\t0\t0\t0\n")},
-		"1/cmdline":   {Data: []byte("/sbin/init\x00")},
-		"812/comm":    {Data: []byte("systemd\n")},
-		"812/status":  {Data: []byte("Name:\tsystemd\nPPid:\t1\nUid:\t1001\t1001\t1001\t1001\n")},
-		"812/cmdline": {Data: []byte("/usr/lib/systemd/systemd\x00--user\x00")},
-		"900/cwd":     {Data: []byte("/home/alice/.ms/r/abcdefgh (deleted)"), Mode: fs.ModeSymlink | 0o777},
+	root := fstest.MapFS{
+		"proc/1/comm":      {Data: []byte("systemd\n")},
+		"proc/1/status":    {Data: []byte("Name:\tsystemd\nUid:\t0\t0\t0\t0\n")},
+		"proc/1/cmdline":   {Data: []byte("/sbin/init\x00")},
+		"proc/812/comm":    {Data: []byte("systemd\n")},
+		"proc/812/status":  {Data: []byte("Name:\tsystemd\nPPid:\t1\nUid:\t1001\t1001\t1001\t1001\n")},
+		"proc/812/cmdline": {Data: []byte("/usr/lib/systemd/systemd\x00--user\x00")},
+		"proc/900/cwd":     {Data: []byte("/home/alice/.ms/r/abcdefgh (deleted)"), Mode: fs.ModeSymlink | 0o777},
 	}
 	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"lsof"}, Result: execx.Result{Stdout: []byte("p900\nfcwd\nn/Users/alice/.ms/r/abcdefgh\n")}}}}
 
-	linux := systemProcsOn("linux", proc, 1001, run, nil, nil)
+	linux := systemProcsOn("linux", root, 1001, run, nil, nil)
 	cwds, err := linux.Cwds(context.Background(), []int{900})
 	if err != nil || !maps.Equal(cwds, map[int]string{900: "/home/alice/.ms/r/abcdefgh"}) {
 		t.Fatalf("Linux cwds = %v, %v; want /proc's link without its deleted mark", cwds, err)
@@ -108,7 +111,7 @@ func TestTheSweepsReadsFollowTheSystem(t *testing.T) {
 		t.Fatalf("Linux reapers = %v, want pid 1 and the user's manager", got)
 	}
 
-	mac := systemProcsOn("darwin", proc, 1001, run, nil, nil)
+	mac := systemProcsOn("darwin", root, 1001, run, nil, nil)
 	cwds, err = mac.Cwds(context.Background(), []int{900})
 	if err != nil || !maps.Equal(cwds, map[int]string{900: "/Users/alice/.ms/r/abcdefgh"}) {
 		t.Fatalf("macOS cwds = %v, %v; want lsof's", cwds, err)

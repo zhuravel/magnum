@@ -91,33 +91,48 @@ func ProcessCwds(ctx context.Context, r Runner, pids []int, timeout time.Duratio
 // that was removed, in the link /proc/<pid>/cwd.
 const procDeleted = " (deleted)"
 
-// ProcCwds reads the working directory of each of pids from proc, a /proc
-// (Linux), with no program run: the link <pid>/cwd, which the kernel
-// resolves without touching the volume. A pid whose link cannot be read (it
-// ended, or is another user's) is left out. The kernel's mark of a removed
-// directory (" (deleted)") is cut, so the path reads as macOS's lsof names
-// it, by the path it had. No pids, no read; a proc that cannot be read at
-// all (nil, or not there) is an error.
-func ProcCwds(proc fs.FS, pids []int) (map[int]string, error) {
+// ProcCwds reads the working directory of each of pids from root, the
+// machine's file system (Linux), with no program run: the link
+// proc/<pid>/cwd, which the kernel resolves without touching the volume. A
+// pid whose link cannot be read (it ended, or is another user's) is left
+// out. The kernel's mark of a removed directory (" (deleted)") is cut, so
+// the path reads as macOS's lsof names it, by the path it had; the mark is
+// kept when a folder of the link's very name exists under root, a live
+// folder so named. No pids, no read; a root whose proc cannot be read at all
+// (nil, or no proc) is an error.
+func ProcCwds(root fs.FS, pids []int) (map[int]string, error) {
 	cwd := map[int]string{}
 	if len(pids) == 0 {
 		return cwd, nil
 	}
-	if proc == nil {
+	if root == nil {
 		return nil, errors.New("read the working directories: no /proc")
 	}
-	if _, err := fs.Stat(proc, "."); err != nil {
+	if _, err := fs.Stat(root, "proc"); err != nil {
 		return nil, fmt.Errorf("read the working directories of %d processes: %w", len(pids), err)
 	}
 	for _, pid := range pids {
 		if _, ok := cwd[pid]; ok || pid <= 0 {
 			continue
 		}
-		if dir, err := fs.ReadLink(proc, strconv.Itoa(pid)+"/cwd"); err == nil && dir != "" {
-			cwd[pid] = strings.TrimSuffix(dir, procDeleted)
+		if dir, err := fs.ReadLink(root, "proc/"+strconv.Itoa(pid)+"/cwd"); err == nil && dir != "" {
+			cwd[pid] = procCwd(root, dir)
 		}
 	}
 	return cwd, nil
+}
+
+// procCwd is the link target dir as a working directory: without the
+// kernel's mark of a removed directory, unless dir itself exists under root.
+func procCwd(root fs.FS, dir string) string {
+	cut, marked := strings.CutSuffix(dir, procDeleted)
+	if !marked {
+		return dir
+	}
+	if fi, err := fs.Stat(root, strings.TrimPrefix(dir, "/")); err == nil && fi.IsDir() {
+		return dir
+	}
+	return cut
 }
 
 // lsofWarningsOnly reports whether lsof's stderr holds nothing but its
