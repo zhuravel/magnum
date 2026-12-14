@@ -190,3 +190,102 @@ func TestMakeInstallLinksTheHerdrPluginOnMacOSAlone(t *testing.T) {
 		})
 	}
 }
+
+// TESTFLAGS reaches go test as written in every target that takes it (the
+// gate, make test, which runs the gate in a make of its own, and
+// test-race), whether it comes on make's command line or from the
+// environment: a | in a -run pattern is no pipe, a $ is no variable of make
+// or of the shell, and flags quoted for the shell (with ', " or \) keep
+// that quoting. make only prints (-n), with only fakes on its PATH; the
+// test then runs the go test command it printed, whose go is a fake that
+// records its arguments.
+func TestMakeHandsTESTFLAGSToGoTestAsWritten(t *testing.T) {
+	makeBin, err := exec.LookPath("make")
+	if err != nil {
+		t.Skip("no make on this machine")
+	}
+	gate := func(flags ...string) []string {
+		return slices.Concat([]string{"test", "-timeout", "30m", "-p", "4"}, flags,
+			[]string{"-skip", "TZ=Asia/Kathmandu", "./..."})
+	}
+	race := func(flags ...string) []string {
+		return slices.Concat([]string{"test", "-count=1", "-race", "-gcflags=modernc.org/...=-d=checkptr=0",
+			"-timeout", "30m", "-p", "4"}, flags, []string{"./..."})
+	}
+	targets := []struct {
+		name string
+		args func(...string) []string
+	}{{"gate", gate}, {"test", gate}, {"test-race", race}}
+	cases := []struct {
+		flags string
+		want  []string
+	}{
+		{"-run A|B", []string{"-run", "A|B"}},
+		{"-run ^TestA$", []string{"-run", "^TestA$"}},
+		{"-run=^Test[B-Z] -shuffle=on -cpu 1,3", []string{"-run=^Test[B-Z]", "-shuffle=on", "-cpu", "1,3"}},
+		{"-run $HOME$(PKGS)", []string{"-run", "$HOME$(PKGS)"}},
+		{"-run 'A|B' -count=1", []string{"-run", "A|B", "-count=1"}},
+		{`-run "^TestA$" -gcflags "all=-N -l"`, []string{"-run", "^TestA$", "-gcflags", "all=-N -l"}},
+		{`-run A\|B`, []string{"-run", "A|B"}},
+	}
+	for _, target := range targets {
+		for _, via := range []string{"command line", "environment"} {
+			for _, tc := range cases {
+				t.Run(target.name+"/"+via+"/"+tc.flags, func(t *testing.T) {
+					t.Parallel()
+					dir := t.TempDir()
+					fakes, home, args := filepath.Join(dir, "fakes"), filepath.Join(dir, "home"), filepath.Join(dir, "args")
+					for _, d := range []string{fakes, home} {
+						if err := os.MkdirAll(d, 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					tools := map[string]string{
+						"go": "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + args + "'\n",
+						"env": "#!/bin/sh\nwhile [ $# -gt 0 ]; do case $1 in *=*) export \"$1\"; shift ;; *) break ;; esac; done\n" +
+							"exec \"$@\"\n",
+					}
+					for name, script := range tools {
+						if err := os.WriteFile(filepath.Join(fakes, name), []byte(script), 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					env := append(hermeticEnv(fakes, home), "MAGNUM_GATE_LOCKED=1")
+					cmd := exec.CommandContext(t.Context(), makeBin, "-n", "--no-print-directory", target.name)
+					cmd.Env = env
+					if via == "command line" {
+						cmd.Args = append(cmd.Args, "TESTFLAGS="+tc.flags)
+					} else {
+						cmd.Env = append(cmd.Env, "TESTFLAGS="+tc.flags)
+					}
+					out, err := cmd.Output()
+					if err != nil {
+						t.Fatalf("make -n %s: %v", target.name, err)
+					}
+					var lines []string
+					for l := range strings.Lines(string(out)) {
+						if strings.Contains(l, " go test ") {
+							lines = append(lines, strings.TrimSpace(l))
+						}
+					}
+					if len(lines) != 1 {
+						t.Fatalf("make -n %s printed %q, want one go test command", target.name, out)
+					}
+					run := exec.CommandContext(t.Context(), "/bin/sh", "-c", lines[0])
+					run.Env = env
+					if b, err := run.CombinedOutput(); err != nil {
+						t.Fatalf("the printed command %q: %v: %s", lines[0], err, b)
+					}
+					b, err := os.ReadFile(args)
+					if err != nil {
+						t.Fatalf("the printed command %q ran no go test: %v", lines[0], err)
+					}
+					got := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+					if want := target.args(tc.want...); !slices.Equal(got, want) {
+						t.Errorf("TESTFLAGS=%s: make %s runs go %q, want go %q", tc.flags, target.name, got, want)
+					}
+				})
+			}
+		}
+	}
+}

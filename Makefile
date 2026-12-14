@@ -39,6 +39,11 @@ TEST_PKGS ?= ./...
 # engine's CPU under -race. They go off only there: magnum's own packages keep them, and the race detector stays on
 # everywhere. CI's GOFLAGS carry the same flag into its race gate
 RACE_GCFLAGS ?= -gcflags=modernc.org/...=-d=checkptr=0
+# TESTFLAGS: flags the gate's go test and test-race's get as you wrote them, on make's command line or in the
+# environment. make does not expand a $ in them, and each word goes to the shell in single quotes, so a | is no pipe
+# and a $ no variable: TESTFLAGS='-run ^TestA$|^TestB$' runs those two tests. A value that holds a quote or a
+# backslash is quoted for the shell already and goes to it as written: TESTFLAGS="-run 'A|B' -gcflags \"all=-N -l\""
+TESTFLAGS_ARGS = $(if $(findstring ',$(value TESTFLAGS))$(findstring ",$(value TESTFLAGS))$(findstring \,$(value TESTFLAGS)),$(value TESTFLAGS),$(foreach w,$(value TESTFLAGS),'$(w)'))
 gate_locked = if [ -n "$$MAGNUM_GATE_LOCKED" ]; then $(1); \
   elif command -v lockf >/dev/null 2>&1; then \
     lockf -k -s -t 0 "$(GATE_LOCK)" true || echo "make: waiting for $(GATE_LOCK): another checkout's gate runs"; \
@@ -76,7 +81,7 @@ gate: check-private lint-ratchet
 	$(GO) mod verify
 	$(GO) mod tidy -diff
 	$(GO) vet ./...
-	TZ=$(TEST_TZ) $(GO) test -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS) -skip 'TZ=$(TEST_TZ)' $(TEST_PKGS)
+	TZ=$(TEST_TZ) $(GO) test -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS_ARGS) -skip 'TZ=$(TEST_TZ)' $(TEST_PKGS)
 
 ## test-race: go test -count=1 -race -timeout 30m with RACE_GCFLAGS on PKGS (the packages you touched; default ./...)
 ## in TEST_TZ under GATE_LOCK, TEST_P binaries at once (the engine, split in two with TESTFLAGS="-run ^TestA" and
@@ -84,7 +89,7 @@ gate: check-private lint-ratchet
 ## -count=3 -cpu 1,3 -shuffle=on, -timeout 45m)
 PKGS ?= ./...
 test-race:
-	@$(call gate_locked,env TZ=$(TEST_TZ) $(GO) test -count=1 -race $(RACE_GCFLAGS) -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS) $(PKGS))
+	@$(call gate_locked,env TZ=$(TEST_TZ) $(GO) test -count=1 -race $(RACE_GCFLAGS) -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS_ARGS) $(PKGS))
 
 ## test-linux: the gate on Linux (Ubuntu 26.04, as CI's linux jobs and the server run) in a throwaway container
 ## through Docker or OrbStack (scripts/test-linux.sh), with this checkout's files as they are now, under GATE_LOCK;
