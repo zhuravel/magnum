@@ -3,9 +3,10 @@ package cli
 // Doctor's checks of the databases beside MySQL's and Redis's own checks
 // (doctor_mysql.go, doctor_redis.go): the PostgreSQL each repository whose
 // work needs one lists (internal/services: a [[pool]] or [[factory.repo]]
-// whose services key names postgres), with the same connect-and-close probe
-// the daemons run, and Docker, when a database the config needs runs in one
-// of its containers or a command of the config runs docker.
+// whose services key names postgres), and each Redis the work needs that
+// no redis row reads, with the same connect-and-close probe the daemons
+// run, and Docker, when a command of the config runs docker or a database
+// the work needs may run in one of its containers.
 
 import (
 	"context"
@@ -16,19 +17,21 @@ import (
 	"sync"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-// doctorDatabases is the group of the databases: PostgreSQL's checks, then
-// Docker's, which says which needed database runs in a container.
+// doctorDatabases is the group of the databases: the connect probes
+// (doctorServiceProbes), then Docker's check, which says which needed
+// database runs in a container.
 func doctorDatabases(ctx context.Context, d doctorDeps) []doctorCheck {
 	needs := doctorServiceNeeds(d)
 	var out []doctorCheck
 	var wg sync.WaitGroup
 	var docker doctorCheck
 	wg.Go(func() { docker = doctorDocker(ctx, d, needs) })
-	out = doctorPostgres(ctx, d, needs)
+	out = doctorServiceProbes(ctx, d, needs)
 	wg.Wait()
 	return append(out, docker)
 }
@@ -62,49 +65,78 @@ func doctorServiceNeeds(d doctorDeps) []services.Need {
 	return out
 }
 
-// doctorPostgres probes each PostgreSQL the configuration's work needs
-// (doctorServiceNeeds), at once, with a connect closed at once, as the
-// daemons' check does (services.Checker, with doctorDeps.Dial): a PASS when
-// it answers; a FAIL when it refuses or does not answer, since the daemons
-// hold the work that needs it until it does. None needed is a SKIP.
-func doctorPostgres(ctx context.Context, d doctorDeps, needs []services.Need) []doctorCheck {
-	var pg []services.Need
-	for _, n := range needs {
-		if n.Service.Kind == services.KindPostgres {
-			pg = append(pg, n)
+// doctorRedisRead are the addresses of the Redis the redis rows read
+// (doctorRedis: each [[factory.repo]] with Redis offsets), which the
+// connect probes leave to them.
+func doctorRedisRead(cfg *config.Config) []string {
+	var out []string
+	for _, r := range cfg.Factory.Repos {
+		if !r.UsesRedis() {
+			continue
+		}
+		if _, addr, err := factory.RedisDatabasesProbe(r, 0); err == nil && !slices.Contains(out, addr) {
+			out = append(out, addr)
 		}
 	}
-	if len(pg) == 0 {
-		return []doctorCheck{doctorSkipped("postgres", "no [[pool]] or [[factory.repo]] lists postgres in its services: magnum checks no PostgreSQL")}
-	}
-	check := services.New(d.Dial, "", nil)
-	out := make([]doctorCheck, len(pg))
-	var wg sync.WaitGroup
-	for i, n := range pg {
-		wg.Go(func() { out[i] = doctorPostgresOne(ctx, check, n) })
-	}
-	wg.Wait()
 	return out
 }
 
-// doctorPostgresOne is the check of one needed PostgreSQL.
-func doctorPostgresOne(ctx context.Context, check *services.Checker, n services.Need) doctorCheck {
-	name := "postgres " + n.Service.Addr
+// doctorServiceProbes probes, at once, each PostgreSQL the configuration's
+// work needs (doctorServiceNeeds) and each Redis that no redis row reads
+// (doctorRedisRead: a [[pool]]'s, or a [[factory.repo]]'s with no offsets),
+// with a connect closed at once, as the daemons' check does
+// (services.Checker, with doctorDeps.Dial; nothing is sent). One that
+// answers passes; one that refuses or does not answer fails, since the
+// daemons hold the work that needs it until it does. No Postgres needed is
+// a SKIP of its own; no Redis to probe adds no row.
+func doctorServiceProbes(ctx context.Context, d doctorDeps, needs []services.Need) []doctorCheck {
+	read := doctorRedisRead(d.Config)
+	var probe []services.Need
+	pg := false
+	for _, n := range needs {
+		switch {
+		case n.Service.Kind == services.KindPostgres:
+			pg = true
+			probe = append(probe, n)
+		case n.Service.Kind == services.KindRedis && !slices.Contains(read, n.Service.Addr):
+			probe = append(probe, n)
+		}
+	}
+	var out []doctorCheck
+	if !pg {
+		out = append(out, doctorSkipped("postgres", "no [[pool]] or [[factory.repo]] lists postgres in its services: magnum checks no PostgreSQL"))
+	}
+	check := services.New(d.Dial, "", nil)
+	rows := make([]doctorCheck, len(probe))
+	var wg sync.WaitGroup
+	for i, n := range probe {
+		wg.Go(func() { rows[i] = doctorServiceOne(ctx, check, n) })
+	}
+	wg.Wait()
+	return append(out, rows...)
+}
+
+// doctorServiceOne is the check of one needed PostgreSQL or Redis.
+func doctorServiceOne(ctx context.Context, check *services.Checker, n services.Need) doctorCheck {
+	row, label, env := "postgres ", "PostgreSQL", "PGHOST and PGPORT"
+	if n.Service.Kind == services.KindRedis {
+		row, label, env = "redis ", "Redis", "REDIS_URL (or REDIS_HOST and REDIS_PORT)"
+	}
+	name, at := row+n.Service.Addr, label+" on "+n.Service.Addr
 	who := "needed by " + strings.Join(n.Repos, ", ")
 	if check == nil {
-		return doctorSkipped(name, "PostgreSQL on "+n.Service.Addr+" is not probed here ("+who+")")
+		return doctorSkipped(name, at+" is not probed here ("+who+")")
 	}
 	st := check.Fresh(ctx, n.Service)
 	if !st.Known {
-		return doctorWarned(name, "the probe of PostgreSQL on "+n.Service.Addr+" was cut short ("+who+")", "run `magnum doctor` again")
+		return doctorWarned(name, "the probe of "+at+" was cut short ("+who+")", "run `magnum doctor` again")
 	}
 	if st.Down {
-		return doctorFailed(name, fmt.Sprintf("PostgreSQL on %s %s: the daemons hold the work of %s until it answers", n.Service.Addr, st.Cause,
-			strings.Join(n.Repos, ", ")),
-			"start PostgreSQL at "+n.Service.Addr+" (natively, or its Docker container), or point PGHOST and PGPORT in the env of "+
+		return doctorFailed(name, fmt.Sprintf("%s %s: the daemons hold the work of %s until it answers", at, st.Cause, strings.Join(n.Repos, ", ")),
+			"start "+label+" at "+n.Service.Addr+" (natively, or its Docker container), or point "+env+" in the env of "+
 				"the repository's [[pool]] or [[factory.repo]] at the one it uses; then run `magnum doctor` again")
 	}
-	return doctorOK(name, fmt.Sprintf("PostgreSQL on %s answers a connect (%s)", n.Service.Addr, who))
+	return doctorOK(name, fmt.Sprintf("%s answers a connect (%s)", at, who))
 }
 
 // doctorDockerCommand names the config's first command that runs docker (a
@@ -165,6 +197,9 @@ type doctorContainer struct {
 func doctorDocker(ctx context.Context, d doctorDeps, needs []services.Need) doctorCheck {
 	const name = "docker"
 	named := doctorDockerCommand(d.Config)
+	if named == "" && !slices.ContainsFunc(needs, func(n services.Need) bool { return n.Service.Network == "tcp" }) {
+		return doctorSkipped(name, "no command of the config runs docker, and the work needs no database on a port a container could publish")
+	}
 	fix := "start Docker (Docker Desktop or OrbStack on macOS; on a server its service, which the admin starts), then run `magnum doctor` again"
 	out, err := doctorExec(ctx, d, doctorToolTimeout, "", nil, "docker", "version", "--format", "{{.Server.Version}}")
 	switch {

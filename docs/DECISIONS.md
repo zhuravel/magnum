@@ -27361,21 +27361,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     installed warns (the first `mise exec` installs it, minutes into a round). Config files mise does not trust
     warn with the trust as the fix: mise refuses to read them, so `ls` fails with "not trusted". `mise trust
     --show` is not used: it lists a folder with only a `.tool-versions` as untrusted, which mise reads anyway.
-  - PostgreSQL (`postgres <addr>`), for each repository whose services list it, with the connect-and-close probe
-    of the daemons' services check (`services.Checker`, `doctorDeps.Dial`, none in a test binary). Docker
-    (`docker`) when a command of the config runs docker, or when a running container publishes the port of a
-    database the work needs, with a WARN for such a container whose restart policy is `no`.
+    Every mise call of doctor, the older `mise exec` rows' too, runs with `MISE_OFFLINE=1`: for a pin that is
+    not installed and not exact (`node = "22"`) mise otherwise fetches the tool's versions and writes its cache,
+    and a `mise exec` installs the tool.
+  - PostgreSQL (`postgres <addr>`), for each repository whose services list it, and Redis (`redis <addr>`), for
+    each one a services key lists that the redis rows (a `[[factory.repo]]` with Redis offsets) do not read,
+    with the connect-and-close probe of the daemons' services check (`services.Checker`, `doctorDeps.Dial`, none
+    in a test binary). Docker (`docker`) runs only when a command of the config runs docker or the work needs a
+    database on a port, and then names a container that publishes a needed database's port, with a WARN for one
+    whose restart policy is `no`.
   - The QA browser, while a `[factory.repo.qa]` or a staging env with QA exists: the Chrome the factory starts,
     found by the factory's own lookup (`factory.FindBrowser`, now exported), on doctor's PATH and then the
     factory daemon's, and its version; off macOS one headless run with the walk's flags less its DevTools
     (`factory.HeadlessProbeArgs`, `--dump-dom about:blank`) and a profile doctor removes; and `agent-browser`.
   - SSH, only when a main clone's remote or a submodule is an ssh URL, or `[nudge] needs_command` runs ssh. The
-    key check counts the agent's keys (`ssh-add -l`, its lines never printed) or looks for an identity file
-    that `ssh -G` names (a stat). The host check finds each ssh host's key with `ssh-keygen -F`, under the name
-    ssh files it (HostKeyAlias or HostName, `[host]:port` off port 22), in the known-hosts files `ssh -G`
-    names. Nothing connects, no private key is read, and no fingerprint is printed.
+    key check counts the agent's keys (`ssh-add -l`, its lines never printed) or looks, for each host ssh
+    reaches, for an identity file that `ssh -G` names (a stat). The host check finds each host's key with
+    `ssh-keygen -F`, under the name ssh files it (HostKeyAlias or HostName, `[host]:port` off port 22), in the
+    known-hosts files `ssh -G` names. `ssh -G` reads a URL's host with the URL's port (`-p`), and needs_command's
+    destination with needs_command's own arguments, so its `-i`, `-p` and `-o` count. Nothing connects, no
+    private key is read, and no fingerprint is printed.
   - `[nudge] needs_command` runs once (`nudge needs`) as a pass runs it, and must print `magnum needs --json`'s
-    list. An empty key is a SKIP.
+    list. An empty key is a SKIP. This run is the one connection doctor makes to another host: it proves the
+    Mac's nudges reach the server. An ssh there runs with `-o BatchMode=yes` first unless it sets that itself, so
+    it never asks for a password, a passphrase or a new host key.
   - Off macOS, the factory daemon's PATH that doctor looks programs up on is its unit's `Environment=` PATH
     (`systemd.Unit.Path`), the signature check is a SKIP, and no line names launchd. One seam says which system
     a command acts for: `daemonGroupSys.goos` reads `execx.HostOS`, and tests set it with `execx.SetHostOS`.
@@ -27391,6 +27400,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestDoctorFindsTheFactorysBrowserAndReadsItsVersion, TestDoctorRunsTheBrowserHeadlessOffMacOS,
   TestDoctorChecksTheSSHKeyAndHostKeyOfAnSSHRemote, TestDoctorFailsSSHWithNoKeyOrNoKnownHost,
   TestDoctorSkipsSSHWhenNothingUsesIt, TestDoctorChecksTheHostKeyOfAnSSHSubmodule,
+  TestDoctorChecksTheKeyOfTheHostNeedsCommandReaches, TestDoctorSSHTargetOfAnSSHURL,
+  TestDoctorSSHTargetOfTheNeedsCommand, TestDoctorRunsEveryMiseCallOffline,
+  TestDoctorProbesEachRedisAPoolListsThatNoRedisRowReads,
   TestDoctorRunsTheNeedsCommandOnceAndReadsItsList, TestDoctorLooksRedisCLIUpOnTheFactoryUnitsPATHOffMacOS,
   TestDoctorSkipsTheSignatureOffMacOS, TestDoctorOffMacOSNamesTheRealSupervisor,
   TestHeadlessProbeArgsAreTheWalksLessItsDevTools and TestShowKeepsOnlyTheSupervisorAndThePATHOfTheUnitsEnvironment

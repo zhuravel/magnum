@@ -86,8 +86,15 @@ func TestDoctorRunsTheNeedsCommandOnceAndReadsItsList(t *testing.T) {
 		t.Fatalf("a list = %+v, want a PASS naming its item and the parts read", c)
 	}
 	calls := fake.CallsWithPrefix("/usr/bin/ssh")
-	if len(calls) != 1 || !calls[0].NoTTY || calls[0].Timeout != nudgeNeedsTimeout || calls[0].Mutates {
-		t.Fatalf("needs_command ran as %+v, want once, with no terminal and the nudges' timeout", calls)
+	if len(calls) != 1 || !calls[0].NoTTY || calls[0].Timeout != nudgeNeedsTimeout || calls[0].Mutates || !slices.Equal(calls[0].Args, argv[1:]) {
+		t.Fatalf("needs_command ran as %+v, want once, as it is, with no terminal and the nudges' timeout", calls)
+	}
+	// An ssh with no BatchMode of its own runs in batch mode: it never asks
+	// for a password, a passphrase or a host key, and fails instead.
+	_, fake = check([]string{"/usr/bin/ssh", "server", "magnum needs --json"}, answers(string(needsJSONText(t, list)), 0, nil))
+	if calls := fake.CallsWithPrefix("/usr/bin/ssh"); len(calls) != 1 ||
+		!slices.Equal(calls[0].Args, []string{"-o", "BatchMode=yes", "server", "magnum needs --json"}) {
+		t.Fatalf("an ssh with no BatchMode ran as %+v, want -o BatchMode=yes first", calls)
 	}
 	for _, tc := range []struct {
 		name   string

@@ -109,9 +109,12 @@ func TestDoctorChecksClauthWhereItRunsOrAKindNamesIt(t *testing.T) {
 // FAIL when it does not run; nothing using it is a SKIP.
 func TestDoctorChecksMiseWhereSomethingUsesIt(t *testing.T) {
 	pool := &config.Config{Pools: []config.Pool{{Repo: "example/app"}}}
-	d, _ := toolsDeps(pool, execx.Rule{Prefix: []string{"mise", "--version"}, Result: out("2026.12.1 macos-arm64 (2026-12-10)\n")})
+	d, f := toolsDeps(pool, execx.Rule{Prefix: []string{"mise", "--version"}, Result: out("2026.12.1 macos-arm64 (2026-12-10)\n")})
 	if c := doctorByName(doctorMiseTool(t.Context(), d))["tool mise"]; c.Status != doctorPass || !strings.Contains(c.Detail, "mise 2026.12.1 (pool slots") {
 		t.Errorf("mise with a pool = %+v", c)
+	}
+	if calls := f.CallsWithPrefix("mise"); len(calls) != 1 || calls[0].Env["MISE_OFFLINE"] != "1" {
+		t.Errorf("mise ran as %+v, want MISE_OFFLINE=1: doctor reaches no network through mise", calls)
 	}
 	d, _ = toolsDeps(pool, execx.Rule{Prefix: []string{"mise"}, Err: notFound("mise")})
 	if c := doctorByName(doctorMiseTool(t.Context(), d))["tool mise"]; c.Status != doctorFail || !strings.Contains(c.Fix, "install mise") {
@@ -194,13 +197,19 @@ func TestDoctorReadsEachPoolsToolchainWithMise(t *testing.T) {
 		return doctorByName(doctorToolchains(t.Context(), d))["toolchain pool example/app"], f
 	}
 	ls := []string{"mise", "-C", slot, "ls", "--current", "--no-global", "--json"}
-	c, _ := check(pool, execx.Rule{Prefix: ls, Result: out(`{"node":[{"version":"22.11.0","requested_version":"22","installed":true}],` +
+	c, f := check(pool, execx.Rule{Prefix: ls, Result: out(`{"node":[{"version":"22.11.0","requested_version":"22","installed":true}],` +
 		`"ruby":[{"version":"3.4.1","requested_version":"3.4.1","installed":true}]}`)})
 	if c.Status != doctorPass || !strings.Contains(c.Detail, "node 22.11.0, ruby 3.4.1, installed") || !strings.Contains(c.Detail, "first checkout") {
 		t.Errorf("installed in the slot = %+v", c)
 	}
-	c, _ = check(pool, execx.Rule{Prefix: ls, Result: out(`{"ruby":[{"version":"3.4.1","requested_version":"3.4.1","installed":false}]}`)})
-	if c.Status != doctorWarn || !strings.Contains(c.Detail, "ruby 3.4.1, not installed") || c.Fix != "mise -C "+inspTilde(slot)+" install" {
+	// mise resolves an inexact pin that is not installed ("22") from the
+	// network and caches the list: offline it reads only what is here.
+	if len(f.Calls) != 1 || f.Calls[0].Env["MISE_OFFLINE"] != "1" {
+		t.Errorf("mise ls ran as %+v, want MISE_OFFLINE=1", f.Calls)
+	}
+	c, _ = check(pool, execx.Rule{Prefix: ls, Result: out(`{"ruby":[{"version":"3.4.1","requested_version":"3.4.1","installed":false},` +
+		`{"version":"22","requested_version":"22","installed":false}]}`)})
+	if c.Status != doctorWarn || !strings.Contains(c.Detail, "ruby 3.4.1, ruby 22, not installed") || c.Fix != "mise -C "+inspTilde(slot)+" install" {
 		t.Errorf("not installed = %+v, want a WARN with the install", c)
 	}
 	c, _ = check(pool, execx.Rule{Prefix: ls, Err: &execx.ExitError{Code: 1,
@@ -211,7 +220,7 @@ func TestDoctorReadsEachPoolsToolchainWithMise(t *testing.T) {
 
 	noSlot := pool
 	noSlot.SlotPath = filepath.Join(dir, "gone.review{n}")
-	c, f := check(noSlot, execx.Rule{Prefix: []string{"mise", "-C", clone, "ls"}, Result: out(`{}`)})
+	c, f = check(noSlot, execx.Rule{Prefix: []string{"mise", "-C", clone, "ls"}, Result: out(`{}`)})
 	if c.Status != doctorSkip || !strings.Contains(c.Detail, "main clone") || !strings.Contains(c.Detail, "mise_tools (node)") || len(f.Calls) != 1 {
 		t.Errorf("the main clone, no tool = %+v (calls %v), want a SKIP read in the main clone", c, f.Calls)
 	}
@@ -236,5 +245,22 @@ func TestDoctorReadsTheFactoryCopiesToolchain(t *testing.T) {
 	c := doctorByName(doctorToolchains(context.Background(), d))["toolchain factory example/app"]
 	if c.Status != doctorPass || !strings.Contains(c.Detail, "go 1.27.3") {
 		t.Fatalf("the factory's toolchain = %+v", c)
+	}
+}
+
+// Every mise call of a whole doctor run is offline: none resolves a version
+// from the network, and a `mise exec` of a tool that is not installed fails
+// with the install as its fix instead of installing it.
+func TestDoctorRunsEveryMiseCallOffline(t *testing.T) {
+	_, d, _, _ := doctorFixture(t)
+	doctorRun(t.Context(), d)
+	calls := d.Run.(*execx.Fake).CallsWithPrefix("mise")
+	if len(calls) < 3 {
+		t.Fatalf("doctor ran mise %d times (%v), want its version, the slot's toolchain and its exec", len(calls), calls)
+	}
+	for _, c := range calls {
+		if c.Env["MISE_OFFLINE"] != "1" {
+			t.Errorf("doctor ran mise %v without MISE_OFFLINE=1", c.Args)
+		}
 	}
 }

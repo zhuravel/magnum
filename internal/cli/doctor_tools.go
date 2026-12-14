@@ -188,6 +188,12 @@ func doctorClauthNamed(cfg *config.Config) string {
 	return ""
 }
 
+// doctorMiseEnv is the env of doctor's own mise calls: offline, so mise
+// reaches no network (it fetches a tool's versions to resolve a pin that is
+// not installed and not exact, such as node = "22") and writes no version
+// cache; it answers with what is on this machine.
+func doctorMiseEnv() map[string]string { return map[string]string{"MISE_OFFLINE": "1"} }
+
 // doctorMiseTool checks mise's version wherever something uses it
 // (doctorMiseUse): a FAIL when it does not run, since then neither a slot's
 // tools nor a copy's run; a SKIP when nothing uses it.
@@ -197,7 +203,7 @@ func doctorMiseTool(ctx context.Context, d doctorDeps) []doctorCheck {
 	if why == "" {
 		return []doctorCheck{doctorSkipped(name, "nothing uses mise: no [[pool]] or [[factory.repo]], and it is not on PATH")}
 	}
-	out, err := doctorExec(ctx, d, doctorToolTimeout, "", nil, "mise", "--version")
+	out, err := doctorExec(ctx, d, doctorToolTimeout, "", doctorMiseEnv(), "mise", "--version")
 	if err != nil {
 		return []doctorCheck{doctorFailed(name, "mise does not run ("+why+"): "+err.Error(), "install mise (https://mise.jdx.dev) where doctor's and the daemons' PATH find it")}
 	}
@@ -333,7 +339,7 @@ func doctorToolchain(ctx context.Context, d doctorDeps, p doctorPool) doctorChec
 	if d.Run == nil {
 		return doctorSkipped(name, "no runner")
 	}
-	res, err := d.Run.Run(ctx, execx.Cmd{Name: "mise", Args: []string{"-C", dir, "ls", "--current", "--no-global", "--json"},
+	res, err := d.Run.Run(ctx, execx.Cmd{Name: "mise", Args: []string{"-C", dir, "ls", "--current", "--no-global", "--json"}, Env: doctorMiseEnv(),
 		Timeout: doctorToolchainTimeout, NoTTY: true, Label: "doctor"})
 	at := fmt.Sprintf("%s's %s %s", p.what, where, inspTilde(dir))
 	if err != nil {

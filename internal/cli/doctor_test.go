@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -160,6 +162,9 @@ func doctorFixture(t *testing.T) (*inspFixture, doctorDeps, *fakeDoctorHerdr, *f
 		DiskFree: func(string) (uint64, error) { return 30 << 30, nil },
 		Getenv:   func(string) string { return "" },
 		UserHome: f.Home + "/user",
+		// The machine's file system off macOS: a /proc with doctor's own cwd
+		// link, so no Linux run reads the real /proc or /sys/fs/cgroup.
+		Root: fstest.MapFS{fmt.Sprintf("proc/%d/cwd", os.Getpid()): {Data: []byte(f.Home), Mode: fs.ModeSymlink | 0o777}},
 	}
 	return f, d, h, ag
 }

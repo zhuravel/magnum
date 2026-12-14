@@ -11588,20 +11588,28 @@ each with its own time limit. Besides the checks that the sections above name, d
   processes' working directories (lsof on macOS, `/proc` on Linux).
 - The toolchain of each `[[pool]]` and `[[factory.repo]]`: `mise ls --current` in its first checkout, else in its
   main clone. A tool that is not installed gives a WARN with `mise -C <dir> install`. Configuration files that
-  mise does not trust give a WARN with `mise -C <dir> trust --all`.
-- Each PostgreSQL that the `services` key of a `[[pool]]` or `[[factory.repo]]` lists. Doctor opens a connection
-  and closes it at once, as the daemons do.
-- Docker, when a command of the configuration runs `docker`, or when a container publishes the port of a database
-  that the work needs. A WARN names such a container with no restart policy.
+  mise does not trust give a WARN with `mise -C <dir> trust --all`. Every mise call of doctor runs with
+  `MISE_OFFLINE=1`, so mise downloads no version list and installs nothing.
+- Each PostgreSQL that the `services` key of a `[[pool]]` or `[[factory.repo]]` lists, and each Redis that such a
+  key lists and the Redis rows above do not read. Doctor opens a connection and closes it at once, as the daemons
+  do, and sends nothing.
+- Docker, when a command of the configuration runs `docker`, or when the work needs a database on a port that a
+  container can publish. If neither is true, doctor runs no `docker` command. A WARN names a container of a needed
+  database with no restart policy.
 - The QA browser, while QA is on: the Chrome that the factory starts, found where the factory looks, and its
   version. On Linux, doctor also runs it once headless with the flags of the QA walk and a temporary profile.
   Doctor also checks `agent-browser`, which the QA walker drives the browser with.
 - SSH, only when the remote or a submodule of a main clone is an ssh URL, or `[nudge] needs_command` runs `ssh`.
-  Doctor checks that the ssh agent holds a key, or that a key file that ssh offers exists. It checks that the
-  key of each ssh host is in a known-hosts file. It counts keys and looks at key files, but it never reads a key
-  or prints a fingerprint, and it connects to no host.
+  For each host that ssh reaches, doctor checks that the ssh agent holds a key, or that a key file that ssh offers
+  that host exists. It checks that the key of each host is in a known-hosts file. It reads the host of a URL with
+  the URL's port, and the host of `needs_command` with the arguments of `needs_command`. It counts keys and looks
+  at key files, but it never reads a key or prints a fingerprint. These SSH checks connect to no host:
+  `ssh -G` only prints what ssh would use.
 - `[nudge] needs_command`, when it is set. Doctor runs it once with no terminal. It must print the list of
-  `magnum needs --json` within 15 seconds.
+  `magnum needs --json` within 15 seconds. This run is the one connection that doctor makes to another host: an
+  ssh in `needs_command` reaches the server, which proves that the nudges on the Mac can read it. If the ssh
+  command does not set `BatchMode=yes`, doctor adds `-o BatchMode=yes`, so the run never asks for a password, a
+  passphrase or a new host key.
 
 ## Under the hood
 

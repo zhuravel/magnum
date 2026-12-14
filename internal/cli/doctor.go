@@ -99,15 +99,18 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"or later), clauth (when it is on PATH or a [kinds.*] names it), mise's version, ps and the read of processes' "+
 			"working directories (lsof on macOS, /proc elsewhere), and the toolchain each [[pool]] and [[factory.repo]] pins with "+
 			"mise (`mise ls --current` in its first checkout, else its main clone: a WARN for a tool not installed, or for config "+
-			"files mise does not trust). Beside MySQL and Redis, each PostgreSQL a [[pool]] or [[factory.repo]] lists in its "+
-			"services (a connect closed at once, as the daemons probe it), and Docker when a command of the config runs it or a "+
-			"needed database's port is a container's (a WARN for such a container with no restart policy). The browser while QA is "+
+			"files mise does not trust; every mise call of doctor runs with MISE_OFFLINE=1). Beside MySQL and Redis, each "+
+			"PostgreSQL a [[pool]] or [[factory.repo]] lists in its services, and each Redis it lists that no redis row reads (a "+
+			"connect closed at once, as the daemons probe it), and Docker when a command of the config runs it or the work needs "+
+			"a database on a port (a WARN for a container of one with no restart policy). The browser while QA is "+
 			"on: the Chrome the factory starts, found where it looks, its version and, off macOS, one headless run with a profile "+
 			"it removes after; and agent-browser, which the QA walker drives it with. SSH when a main clone's remote or submodule "+
-			"is an ssh URL or [nudge] needs_command runs ssh: a key the ssh agent holds or ssh would offer (counted or looked "+
-			"at, never read or printed) and each ssh host's key in a known-hosts file, with no connection. "+
+			"is an ssh URL or [nudge] needs_command runs ssh: a key the ssh agent holds or ssh would offer each host (counted or "+
+			"looked at, never read or printed) and each host's key in a known-hosts file, read with `ssh -G` (a URL's port, "+
+			"needs_command's own arguments) and no connection. "+
 			"Each check prints PASS, WARN, FAIL or SKIP with the exact fix. Read-only, except that it runs [nudge] needs_command "+
-			"once and, off macOS, the QA browser once; exits 1 when a check fails.",
+			"once (an ssh there in batch mode: the one connection doctor makes to another host) and, off macOS, the QA browser "+
+			"once; exits 1 when a check fails.",
 		func(pos []string) int { return runDoctor(c, asJSON, panes, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.Flags().StringVar(&panes, "panes", "", "also check magnum's own pane server of this backend (rex or herdr-core) before [panes] selects it")

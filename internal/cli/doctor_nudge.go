@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,10 +57,12 @@ func doctorNudge(ctx context.Context, d doctorDeps) []doctorCheck {
 // empty (the nudges read this machine's registries); its program, as
 // doctorNudgeProgram checks it; and, the program found, one run of the
 // command as a pass runs it (nudgeRemoteNeeds: no terminal, no stdin,
-// nudgeNeedsTimeout): a PASS when it prints one list in `magnum needs
-// --json`'s shape, naming how many items it holds and whether each daemon's
-// part was read, else a WARN with how it failed in the nudges' own words,
-// which never quote its command line or its output.
+// nudgeNeedsTimeout), an ssh in batch mode (doctorBatchSSH): a PASS when it
+// prints one list in `magnum needs --json`'s shape, naming how many items it
+// holds and whether each daemon's part was read, else a WARN with how it
+// failed in the nudges' own words, which never quote its command line or
+// its output. This run is the one connection doctor makes to another host:
+// it proves the Mac's nudges reach the server.
 func doctorNudgeNeeds(ctx context.Context, d doctorDeps, executable func(string) bool) doctorCheck {
 	const name = "nudge needs"
 	argv := d.Config.Nudge.NeedsCommand
@@ -71,7 +74,7 @@ func doctorNudgeNeeds(ctx context.Context, d doctorDeps, executable func(string)
 	if c.Status != doctorPass || d.Run == nil {
 		return c
 	}
-	l, err := nudgeRemoteNeeds(ctx, d.Run, argv, time.Now())
+	l, err := nudgeRemoteNeeds(ctx, d.Run, doctorBatchSSH(argv), time.Now())
 	if err != nil {
 		words := err.Error()
 		if ne, ok := errors.AsType[*nudgeNeedsError](err); ok {
@@ -155,4 +158,19 @@ func doctorNudgeProgram(d doctorDeps, executable func(string) bool, p doctorNudg
 		return doctorWarned(p.name, fmt.Sprintf("[nudge] %s's program %s is on no directory of doctor's own PATH%s", p.key, prog, missed), fix), true
 	}
 	return doctorOK(p.name, fmt.Sprintf("%s's program %s is %s on doctor's own PATH: %s", p.key, prog, inspTilde(at), p.works)), true
+}
+
+// doctorBatchSSH is argv with `-o BatchMode=yes` first when it runs ssh
+// without that option already (ssh takes an option's first value, so it
+// also wins over a BatchMode=no later on), so doctor's run never waits on a
+// password, a passphrase or a new host key; any other argv as it is.
+func doctorBatchSSH(argv []string) []string {
+	batch := func(a string) bool {
+		a = strings.ReplaceAll(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(a)), "-o"), " ", "=")
+		return a == "batchmode=yes"
+	}
+	if !doctorRunsSSH(argv) || slices.ContainsFunc(argv[1:], batch) {
+		return argv
+	}
+	return slices.Concat(argv[:1], []string{"-o", "BatchMode=yes"}, argv[1:])
 }

@@ -51,7 +51,7 @@ func TestDoctorProbesEachPostgresTheWorkNeeds(t *testing.T) {
 	dial := &dialer{up: []string{"127.0.0.1:5432"}}
 	d, _ := toolsDeps(pgConfig())
 	d.Dial = dial.dial
-	m := doctorByName(doctorPostgres(t.Context(), d, doctorServiceNeeds(d)))
+	m := doctorByName(doctorServiceProbes(t.Context(), d, doctorServiceNeeds(d)))
 	if c := m["postgres 127.0.0.1:5432"]; c.Status != doctorPass || !strings.Contains(c.Detail, "needed by example/app") {
 		t.Errorf("the default Postgres, up = %+v", c)
 	}
@@ -65,13 +65,13 @@ func TestDoctorProbesEachPostgresTheWorkNeeds(t *testing.T) {
 	}
 
 	d.Dial = nil
-	if c := doctorByName(doctorPostgres(t.Context(), d, doctorServiceNeeds(d)))["postgres 127.0.0.1:5432"]; c.Status != doctorSkip {
+	if c := doctorByName(doctorServiceProbes(t.Context(), d, doctorServiceNeeds(d)))["postgres 127.0.0.1:5432"]; c.Status != doctorSkip {
 		t.Errorf("no dialer = %+v, want a SKIP", c)
 	}
 	none := &dialer{}
 	d, _ = toolsDeps(&config.Config{Factory: config.Factory{Repos: []config.FactoryRepo{{Repo: "example/app"}}}})
 	d.Dial = none.dial
-	if cs := doctorPostgres(t.Context(), d, doctorServiceNeeds(d)); len(cs) != 1 || cs[0].Name != "postgres" || cs[0].Status != doctorSkip ||
+	if cs := doctorServiceProbes(t.Context(), d, doctorServiceNeeds(d)); len(cs) != 1 || cs[0].Name != "postgres" || cs[0].Status != doctorSkip ||
 		len(none.dialed) != 0 {
 		t.Errorf("no Postgres listed = %+v (dialed %v), want one SKIP", cs, none.dialed)
 	}
@@ -116,8 +116,11 @@ func TestDoctorChecksDockerWhereADatabaseOrACommandUsesIt(t *testing.T) {
 	if c := check(other, version, ps); c.Status != doctorSkip {
 		t.Errorf("no container of a needed database = %+v, want a SKIP", c)
 	}
-	if c := check(&config.Config{}, execx.Rule{Prefix: []string{"docker"}, Err: notFound("docker")}); c.Status != doctorSkip {
-		t.Errorf("no Docker, nothing needs it = %+v, want a SKIP", c)
+	// Nothing in the config runs docker and no database is needed: doctor
+	// asks Docker nothing.
+	d, f := toolsDeps(&config.Config{}, version, ps)
+	if c := doctorDocker(t.Context(), d, doctorServiceNeeds(d)); c.Status != doctorSkip || len(f.Calls) != 0 {
+		t.Errorf("nothing needs Docker = %+v after %v, want a SKIP that runs nothing", c, f.Calls)
 	}
 }
 
@@ -147,5 +150,40 @@ func TestDoctorDockerCommandNamesTheFirstCommandThatRunsDocker(t *testing.T) {
 	cfg.Pools[0].ResetDB = nil
 	if got := doctorDockerCommand(cfg); got != "" {
 		t.Errorf("a word holding docker = %q, want none", got)
+	}
+}
+
+// A Redis that a [[pool]] lists in its services gets the connect probe
+// Postgres gets: one that refuses fails with the start as its fix, one that
+// answers passes. A Redis the redis rows already read (a [[factory.repo]]'s
+// with Redis offsets) gets no second row.
+func TestDoctorProbesEachRedisAPoolListsThatNoRedisRowReads(t *testing.T) {
+	_, d, _, _ := doctorFixture(t)
+	cfg := *d.Config
+	cfg.Pools = slices.Clone(cfg.Pools)
+	cfg.Pools[0].Services = []string{config.ServiceRedis}
+	cfg.Pools[0].Env = map[string]string{"REDIS_URL": "redis://127.0.0.1:6390/0"}
+	cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/cache", Copies: "/p/cache{n}", CopyName: "cache{n}", MaxCopies: 1,
+		Env: map[string]string{"REDIS_HOST": "127.0.0.1", "REDIS_PORT": "6381", "CACHE_DB": "{n*16}"}}}
+	d.Config = &cfg
+	dial := &dialer{}
+	d.Dial = dial.dial
+	m := doctorByName(doctorDatabases(t.Context(), d))
+	c := m["redis 127.0.0.1:6390"]
+	if c.Status != doctorFail || !strings.Contains(c.Detail, "Redis on 127.0.0.1:6390 refuses") || !strings.Contains(c.Detail, "talkable/talkable") ||
+		!strings.Contains(c.Fix, "start Redis at 127.0.0.1:6390") || !strings.Contains(c.Fix, "REDIS_URL") {
+		t.Errorf("a pool's Redis, down = %+v, want a FAIL with the start", c)
+	}
+	if c, ok := m["redis 127.0.0.1:6381"]; ok {
+		t.Errorf("the factory's Redis with offsets got a second row: %+v", c)
+	}
+	if c := m["postgres"]; c.Status != doctorSkip {
+		t.Errorf("no Postgres = %+v, want its SKIP", c)
+	}
+	dial.up = []string{"127.0.0.1:6390"}
+	d.Dial = (&dialer{up: dial.up}).dial
+	if c := doctorByName(doctorDatabases(t.Context(), d))["redis 127.0.0.1:6390"]; c.Status != doctorPass ||
+		!strings.Contains(c.Detail, "Redis on 127.0.0.1:6390 answers a connect") {
+		t.Errorf("a pool's Redis, up = %+v, want a PASS", c)
 	}
 }

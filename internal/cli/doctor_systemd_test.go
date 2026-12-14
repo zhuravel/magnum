@@ -230,9 +230,15 @@ func TestDoctorOffMacOSNamesTheRealSupervisor(t *testing.T) {
 	cfg.Daemon.ShellPath = false
 	cfg.Pools = nil
 	d.Config = &cfg
-	for _, c := range doctorRun(context.Background(), d) {
+	cs := doctorRun(context.Background(), d)
+	for _, c := range cs {
 		if text := strings.ToLower(c.Name + " " + c.Detail + " " + c.Fix); strings.Contains(text, "launchd") || strings.Contains(text, "launchagent") {
 			t.Errorf("off macOS doctor says %+v", c)
 		}
+	}
+	// The fixture's file system stands for the machine's: the run read its
+	// /proc, not this machine's.
+	if c := doctorByName(cs)["process cwds"]; c.Status != doctorPass {
+		t.Errorf("process cwds off macOS = %+v, want the fixture's /proc read", c)
 	}
 }

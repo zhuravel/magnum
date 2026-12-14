@@ -33,7 +33,7 @@ func sshFixture(t *testing.T, remotes string, key bool, rules ...execx.Rule) (do
 		}
 	}
 	options := "hostname github.com\nport 22\nidentityfile ~/.ssh/id_ed25519\nuserknownhostsfile " + filepath.Join(home, ".ssh", "known_hosts") +
-		" " + filepath.Join(home, ".ssh", "known_hosts2") + "\nglobalknownhostsfile /etc/ssh/ssh_known_hosts\n"
+		" " + filepath.Join(home, ".ssh", "known_hosts2") + "\nglobalknownhostsfile " + filepath.Join(dir, "etc", "ssh_known_hosts") + "\n"
 	rules = append(rules,
 		execx.Rule{Prefix: []string{"git", "-C", clone, "config", "--get-regexp"}, Result: out(remotes)},
 		execx.Rule{Prefix: []string{"ssh", "-G", "--", "github.com"}, Result: out(options)},
@@ -116,12 +116,62 @@ func TestDoctorSkipsSSHWhenNothingUsesIt(t *testing.T) {
 	}
 }
 
+// With needs_command as the only use of ssh, the key and the host key
+// checked are those of the host it reaches, read with its own arguments
+// (`ssh -G <its args>`), never github.com's: a key file only that host's
+// config offers passes, and the rows name the host as needs_command does.
+func TestDoctorChecksTheKeyOfTheHostNeedsCommandReaches(t *testing.T) {
+	noKey := execx.Rule{Prefix: []string{"ssh-add", "-l"}, Result: execx.Result{Code: 1, Stdout: []byte("The agent has no identities.\n")}}
+	argv := []string{"ssh", "-o", "BatchMode=yes", "magnum-server", "magnum", "needs", "--json"}
+	check := func(keyFile bool) (map[string]doctorCheck, *execx.Fake) {
+		t.Helper()
+		d, f, _ := sshFixture(t, "remote.origin.url https://github.com/example/app.git\n", false, noKey)
+		known := filepath.Join(d.UserHome, ".ssh", "known_hosts")
+		if keyFile {
+			if err := os.WriteFile(filepath.Join(d.UserHome, ".ssh", "server_key"), []byte("not a key\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.Rules = append([]execx.Rule{
+			{Prefix: append([]string{"ssh", "-G"}, argv[1:]...), Result: out("hostname 203.0.113.7\nport 22\nbatchmode yes\n" +
+				"identityfile ~/.ssh/server_key\nuserknownhostsfile " + known + "\n")},
+			{Prefix: []string{"ssh-keygen", "-F", "203.0.113.7", "-f", known}, Result: out("203.0.113.7 ssh-ed25519 AAAA\n")},
+		}, f.Rules...)
+		d.Config.Nudge = config.Nudge{Enabled: true, NeedsCommand: argv}
+		return doctorByName(doctorSSH(t.Context(), d)), f
+	}
+	m, f := check(true)
+	if c := m["ssh key"]; c.Status != doctorPass || !strings.Contains(c.Detail, "ssh offers magnum-server") || !strings.Contains(c.Detail, "server_key") ||
+		!strings.Contains(c.Detail, "[nudge] needs_command") {
+		t.Errorf("ssh key = %+v, want a PASS naming the server's key file", c)
+	}
+	if c := m["ssh host magnum-server"]; c.Status != doctorPass {
+		t.Errorf("ssh host = %+v (checks %v)", c, m)
+	}
+	if calls := f.CallsWithPrefix("ssh", "-G", "--", "github.com"); len(calls) != 0 {
+		t.Errorf("doctor read github.com's ssh config with no ssh remote: %v", calls)
+	}
+	m, _ = check(false)
+	c := m["ssh key"]
+	if c.Status != doctorFail || !strings.Contains(c.Detail, "ssh offers magnum-server") || !strings.Contains(c.Fix, "magnum-server") {
+		t.Errorf("no key for the server = %+v, want a FAIL naming it", c)
+	}
+	for _, c := range m {
+		if strings.Contains(c.Name+c.Detail+c.Fix, "github.com") {
+			t.Errorf("a row names github.com with no ssh remote: %+v", c)
+		}
+	}
+}
+
 // A submodule over ssh counts too, and its host's key is looked up as ssh
-// files it: HostName and, off port 22, [host]:port.
+// files it: HostName and, off port 22, [host]:port. The port of an ssh://
+// URL goes to `ssh -G -p`, since ssh alone would answer port 22.
 func TestDoctorChecksTheHostKeyOfAnSSHSubmodule(t *testing.T) {
 	d, _, clone := sshFixture(t, "remote.origin.url https://github.com/example/app.git\n", true,
 		execx.Rule{Prefix: []string{"ssh-add", "-l"}, Result: out("256 SHA256:AbCdEf alice@laptop (ED25519)\n")},
-		execx.Rule{Prefix: []string{"ssh", "-G", "--", "git.example.com"}, Result: out("hostname git.example.com\nport 2222\n")})
+		execx.Rule{Prefix: []string{"ssh", "-G", "-p", "2222", "--", "git.example.com"}, Result: out("hostname git.example.com\nport 2222\n")},
+		execx.Rule{Prefix: []string{"ssh", "-G", "--", "git.example.com"}, Result: out("hostname git.example.com\nport 22\n")},
+		execx.Rule{Prefix: []string{"ssh-keygen", "-F", "git.example.com"}, Result: execx.Result{Code: 1}})
 	modules := filepath.Join(clone, ".gitmodules")
 	if err := os.WriteFile(modules, []byte("[submodule \"lib\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -136,7 +186,7 @@ func TestDoctorChecksTheHostKeyOfAnSSHSubmodule(t *testing.T) {
 	if c := m["ssh key"]; c.Status != doctorPass || !strings.Contains(c.Detail, "the submodules of") {
 		t.Errorf("ssh key = %+v, want a PASS naming the submodules", c)
 	}
-	if c := m["ssh host git.example.com"]; c.Status != doctorPass {
+	if c := m["ssh host git.example.com:2222"]; c.Status != doctorPass {
 		t.Errorf("the submodule's host = %+v (checks %v)", c, m)
 	}
 	if _, ok := m["ssh host github.com"]; ok {
@@ -144,16 +194,40 @@ func TestDoctorChecksTheHostKeyOfAnSSHSubmodule(t *testing.T) {
 	}
 }
 
-// The host of an ssh URL is the one of ssh://, or of git's scp-like form.
-func TestDoctorSSHHostOfAnSSHURL(t *testing.T) {
-	for raw, want := range map[string]string{
-		"git@github.com:example/app.git":           "github.com",
-		"ssh://git@git.example.com:2222/a/b/c.git": "git.example.com",
-		"github-work:example/app.git":              "github-work",
-		"git+ssh://GitHub.com/example/app.git":     "github.com",
+// The host of an ssh URL is the one of ssh://, with its port, or of git's
+// scp-like form; `ssh -G` reads it with that port.
+func TestDoctorSSHTargetOfAnSSHURL(t *testing.T) {
+	for raw, want := range map[string]doctorSSHTarget{
+		"git@github.com:example/app.git":            {name: "github.com", args: []string{"--", "github.com"}},
+		"ssh://git@git.example.com:2222/a/b/c.git":  {name: "git.example.com:2222", args: []string{"-p", "2222", "--", "git.example.com"}},
+		"github-work:example/app.git":               {name: "github-work", args: []string{"--", "github-work"}},
+		"git+ssh://GitHub.com/example/app.git":      {name: "github.com", args: []string{"--", "github.com"}},
+		"ssh://alice@[2001:db8::1]:2200/team/x.git": {name: "[2001:db8::1]:2200", args: []string{"-p", "2200", "--", "2001:db8::1"}},
 	} {
-		if got := doctorSSHHostOf(raw); got != want {
-			t.Errorf("doctorSSHHostOf(%q) = %q, want %q", raw, got, want)
+		if got, ok := doctorSSHTargetOf(raw); !ok || got.name != want.name || !slices.Equal(got.args, want.args) {
+			t.Errorf("doctorSSHTargetOf(%q) = %+v, %v, want %+v", raw, got, ok, want)
+		}
+	}
+}
+
+// The host needs_command reaches is its destination, the first argument
+// that is no option nor an option's value; `ssh -G` reads it with all of
+// its arguments.
+func TestDoctorSSHTargetOfTheNeedsCommand(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		name string
+	}{
+		{[]string{"ssh", "-o", "BatchMode=yes", "magnum-server", "magnum", "needs", "--json"}, "magnum-server"},
+		{[]string{"/usr/bin/ssh", "-p2222", "-i", "~/.ssh/k", "alice@server.example", "magnum needs --json"}, "server.example"},
+		{[]string{"ssh", "-vT", "-oBatchMode=yes", "server"}, "server"},
+		{[]string{"ssh", "-l", "alice", "--", "server"}, "server"},
+		{[]string{"ssh", "ssh://alice@server.example:2200", "magnum"}, "server.example:2200"},
+		{[]string{"ssh", "-o", "BatchMode=yes"}, ""},
+	} {
+		got, ok := doctorSSHNeedsTarget(tc.argv)
+		if ok != (tc.name != "") || got.name != tc.name || (ok && !slices.Equal(got.args, tc.argv[1:])) {
+			t.Errorf("doctorSSHNeedsTarget(%q) = %+v, %v, want %q", tc.argv, got, ok, tc.name)
 		}
 	}
 }
