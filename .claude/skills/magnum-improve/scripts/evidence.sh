@@ -28,7 +28,8 @@
 # above 0, else 120). On Linux it has the core dumps coredumpctl lists. MAGNUM_CRASH_DIRS (folders separated by colons) and
 # MAGNUM_EVAL_DIR replace the crash folders and the eval replays' folder, and MAGNUM_CRASH_OS the system's name.
 # It reads the registries read-only (sqlite3 -readonly, and mode=ro in the crash section) and never writes to them.
-# It runs on macOS and on Linux: bash, sqlite3, git and python3 -I, which reads and writes every time.
+# It runs on macOS and on Linux: bash, sqlite3, git and python3 -I, which reads and writes every time, so no flag of date,
+# stat or touch that only BSD's or only GNU's (or uutils') coreutils read is needed (selftest.sh runs it with each).
 set -euo pipefail
 
 usage="usage: evidence.sh [--factory-since <since>] <since> <run-dir>"
@@ -119,6 +120,16 @@ for _, path in sorted(found, reverse=True):
 }
 since=$(when "$since") || exit 2
 fsince=$(when "${fsince:-$since}") || exit 2
+
+# local_day prints the local date of a since: the --since of magnum stats and of magnum factory stats takes a date and no
+# time, and the since's local date starts at or before it, west of UTC too.
+local_day() {
+	python3 -I -c '
+import sys
+from datetime import datetime, timezone
+print(datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d"))
+' "$1"
+}
 mkdir -p "$dir"
 out=$dir/evidence.md
 
@@ -328,6 +339,9 @@ test_gap_posted="test_gap_words(w) as (values ('*regression*'), ('*coverage*'), 
 
 {
 	echo "# magnum since $since"
+	echo
+	echo "The run log's measures line reads \`magnum stats --since $(local_day "$since") --json\` (landing.md): --since takes a"
+	echo "date and no time, so the window may add the rounds of that day before the since."
 	echo
 	echo "## Rounds by kind and outcome (judge runs)"
 	echo
@@ -927,12 +941,7 @@ PY
 # input (lens 13). Every factory table reads from the factory's own since (fsince, --factory-since).
 if [[ -f $fdb ]]; then
 	fq() { sqlite3 -readonly -header -markdown "$fdb" "$1"; }
-	# magnum factory stats --since takes no time of day: its local date starts at or before the factory's since.
-	fdate=$(python3 -I -c '
-import sys
-from datetime import datetime, timezone
-print(datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m-%d"))
-' "$fsince")
+	fdate=$(local_day "$fsince")
 	{
 		echo
 		echo "## Factory tasks (updated since $fsince)"

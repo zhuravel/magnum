@@ -172,7 +172,8 @@ two weeks before against two weeks after. Magnum never posts it, comments it or 
 
 How fast and how trustworthy the gate is. Every run here goes under the machine's gate lock, one at a time, as
 `AGENTS.md` requires. Measure per-package durations with `-race` (`mise exec -- make test-race TESTFLAGS=-json`, the
-whole suite) and without it (`lockf -k /tmp/magnum-make-test.lock mise exec -- go test -count=1 -json ./...`), parsed,
+whole suite) and without it (`lockf -k /tmp/magnum-make-test.lock mise exec -- go test -count=1 -json ./...`; on Linux,
+which has no `lockf`, `flock /tmp/magnum-make-test.lock` in its place, here and below), parsed,
 the 30 slowest tests and why each is slow (real sleeps, timeouts waited out, polling with a real clock, large fixtures,
 a SQLite migration per test, serial tests that could call `t.Parallel`), flaky tests (three runs, one after another, of
 `lockf -k /tmp/magnum-make-test.lock mise exec -- go test -count=1 -shuffle=on ./internal/engine ./internal/pipeline`,

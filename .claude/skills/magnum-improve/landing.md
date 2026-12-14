@@ -1,6 +1,14 @@
 # Landing and restarting
 
-You land every agent's work yourself, one commit range at a time, on `master` in the main checkout.
+You land every agent's work yourself, one commit range at a time, on `master` in the main checkout of the Mac.
+
+Landing happens on the Mac alone. Both machines pull master from origin, and the Mac pushes it there. On the server
+(Linux), a run builds and gates its branches as anywhere else but lands nothing: `scripts/land.sh` refuses off macOS,
+before it touches master, and nothing pushes. Leave each finished branch in the server's checkout and list it with its
+head in the run log (`landed:` names none, `waiting for the operator:` names each branch). The Mac fetches the
+server's branches into a remote-tracking namespace of their own, never into its own branches; the operator reads each
+diff (`skills/`, `prompts/`, `AGENTS.md`, `CLAUDE.md`, `mise.toml`, the Makefile and `.claude/` as code), and a Mac
+session lands it with land.sh, which pushes master, and the server pulls it.
 
 ## Before landing
 
@@ -90,10 +98,11 @@ The `measures` line comes from `magnum stats --since <date> --json`, so every ru
 never its own SQL: PASS@1 and 5+ of the others' PRs in total, the missed-earlier share of the re-reviews'
 P0-P2 (full passes apart) and MAGNUM ONLY of AUTO-APPROVED per repository. `--since` takes a date (local
 midnight) or a duration (7d, 36h), not an RFC 3339 time, so pass the local date of the run's since, which starts
-at or before it (the window may add the rounds of that day before the since):
+at or before it (the window may add the rounds of that day before the since). evidence.md's first lines name that
+date in the command, so no `date` call is needed, whose flags differ between macOS and Linux:
 
 ```bash
-day=$(date -r "$(date -j -u -f %Y-%m-%dT%H:%M:%SZ <since> +%s)" +%Y-%m-%d)   # since's local date (macOS date)
+day=<the date in evidence.md's "magnum stats --since <date> --json">
 magnum stats --since "$day" --json | jq -r '(.convergence.rows[] | select(.repo == null and .authors == "others")) as $c
   | "PASS@1 \($c.pass_at_1)/\($c.prs), 5+ \($c.five_plus)/\($c.prs), missed earlier \(.convergence.rereview_findings.missed_earlier_share * 100 | round)% of \(.convergence.rereview_findings | .new + .missed_earlier + .fallout) re-review P0-P2, MAGNUM ONLY \([.approvals[] | "\(.repo) \(.magnum_only)/\(.auto_approved)"] | join(", "))"'
 ```
