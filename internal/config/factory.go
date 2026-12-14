@@ -95,6 +95,14 @@ type Factory struct {
 	// recommends pushing").
 	PushWhenRecommended bool `toml:"push_when_recommended"`
 
+	// PushAs is the App identity (kind app, not former) the publish pushes
+	// a task's branch as: its gh config dir, which magnum keeps fresh, is
+	// git's only credential helper's login for the push and the read of the
+	// remote branch before it. The PR still opens as you, and the commits
+	// keep their author. A [[factory.repo]] push_as overrides it for its
+	// repository (FactoryPushAs). "" (the default) pushes as you, as before.
+	PushAs string `toml:"push_as"`
+
 	// PastAnswers is how the questions gate uses your past answers
 	// (FactoryPastOn, the default, FactoryPastShadow or FactoryPastOff):
 	// on, a question your own answers decide (a cited answer of yours to a
@@ -334,6 +342,9 @@ type FactoryRepo struct {
 	// reviewer (milestone 2).
 	Reviewer string          `toml:"reviewer"`
 	Precheck FactoryPrecheck `toml:"precheck"`
+	// PushAs is [factory] push_as for this repository alone: the App
+	// identity its published branches are pushed as ("" = [factory]'s).
+	PushAs string `toml:"push_as"`
 	// ErrorSkill is the read-only error-tracker skill an investigator reads
 	// the ticket's error through. GhostMarker is what a migration names the
 	// environments with, where a person changes the table with gh-ost;
@@ -1158,6 +1169,14 @@ func (c *Config) FactoryRepo(full string) (FactoryRepo, bool) {
 	return FactoryRepo{}, false
 }
 
+// FactoryPushAs is the App identity the publish of repository full
+// pushes its branch as: its [[factory.repo]]'s push_as, else [factory]
+// push_as; "" pushes as you.
+func (c *Config) FactoryPushAs(full string) string {
+	r, _ := c.FactoryRepo(full)
+	return cmp.Or(r.PushAs, c.Factory.PushAs)
+}
+
 // FactoryRole returns the factory role named name (an exact name: a factory
 // role takes no alias).
 func (c *Config) FactoryRole(name string) (Role, bool) {
@@ -1467,6 +1486,7 @@ func (c *Config) validateFactory() []error {
 	errs = append(errs, c.validateFactoryKinds()...)
 	errs = append(errs, c.validateFactoryPickers()...)
 	errs = append(errs, c.validateFactoryRepos()...)
+	errs = append(errs, c.validateFactoryPushAs()...)
 	errs = append(errs, c.validateFactoryFix()...)
 	errs = append(errs, c.validatePastAnswers()...)
 	errs = append(errs, c.validateWalkers()...)
@@ -1884,6 +1904,51 @@ func (c *Config) validateFactoryPickers() []error {
 			// GitHub config and the fixer's git author, fix on or off.
 			errs = append(errs, fmt.Errorf("factory.codex_fallback %s: the fallback %s is the fixer of your PRs, which no stage runs "+
 				"(the fix lane starts it): name a claude role a stage may run", key, fallback))
+		}
+	}
+	return errs
+}
+
+// validateFactoryPushAs checks push_as, [factory]'s and each
+// [[factory.repo]]'s: a declared App identity (a former one is refused with
+// every key that names one, validateFormerUses), and for each repository
+// it pushes, one whose token_repositories and token_permissions (when set)
+// hold the repository's name and contents = "write": GitHub refuses the
+// push of a token without them.
+func (c *Config) validateFactoryPushAs() []error {
+	var errs []error
+	app := func(where, name string) *Identity {
+		switch id := c.IdentityByName(name); {
+		case id == nil:
+			errs = append(errs, fmt.Errorf("%s names %q, which no [[identity]] declares", where, name))
+		case id.Kind != "app":
+			errs = append(errs, fmt.Errorf("%s names %s, a %s identity: it must name an App identity (kind = \"app\"), "+
+				"whose gh config dir the publish pushes with", where, name, id.Kind))
+		default:
+			return id
+		}
+		return nil
+	}
+	var top *Identity
+	if c.Factory.PushAs != "" {
+		top = app("factory.push_as", c.Factory.PushAs)
+	}
+	for _, r := range c.Factory.Repos {
+		id := top
+		if r.PushAs != "" {
+			id = app("factory.repo "+r.Repo+": push_as", r.PushAs)
+		}
+		if id == nil {
+			continue
+		}
+		_, repo, _ := strings.Cut(r.Repo, "/")
+		if len(id.TokenRepositories) > 0 && !slices.ContainsFunc(id.TokenRepositories, func(t string) bool { return strings.EqualFold(t, repo) }) {
+			errs = append(errs, fmt.Errorf("factory.repo %s: push_as %s is an App whose token_repositories leave out %q: GitHub refuses its "+
+				"push there; add %q to its token_repositories", r.Repo, id.Name, repo, repo))
+		}
+		if len(id.TokenPermissions) > 0 && id.TokenPermissions["contents"] != "write" {
+			errs = append(errs, fmt.Errorf("factory.repo %s: push_as %s is an App whose token_permissions leave out contents = \"write\": "+
+				"GitHub refuses its push; add it there", r.Repo, id.Name))
 		}
 	}
 	return errs

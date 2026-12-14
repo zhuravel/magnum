@@ -130,14 +130,14 @@ func (c *Config) Validate() error {
 			for _, key := range id.tokenKeysSet() {
 				errs = append(errs, fmt.Errorf("identity %s: %s is for kind app (magnum mints no token for your own gh login)", id.Name, key))
 			}
+			if id.Former {
+				errs = append(errs, fmt.Errorf("identity %s: former is for an App identity (kind = \"app\"), not your own gh login", id.Name))
+			}
+			if id.GHConfigDir != "" && !filepath.IsAbs(id.GHConfigDir) {
+				errs = append(errs, fmt.Errorf("identity %s: gh_config_dir must be absolute after expansion: %s", id.Name, id.GHConfigDir))
+			}
 		case "app":
-			if id.AppID == 0 || id.InstallationID == 0 || (id.PrivateKeyEnv == "" && id.PrivateKeyFile == "") {
-				errs = append(errs, fmt.Errorf("identity %s: app needs app_id, installation_id and private_key_file (or private_key_env)", id.Name))
-			}
-			if id.ClientID == "" {
-				errs = append(errs, fmt.Errorf("identity %s: app needs client_id (JWT iss)", id.Name))
-			}
-			errs = append(errs, id.validateTokenKeys()...)
+			errs = append(errs, id.validateApp()...)
 		default:
 			errs = append(errs, fmt.Errorf("identity %s: kind must be gh or app", id.Name))
 		}
@@ -300,6 +300,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateStaging()...)
 	errs = append(errs, c.validateEval()...)
 	errs = append(errs, c.validateFactory()...)
+	errs = append(errs, c.validateFormerUses()...)
 	switch c.GitHub.Transport {
 	case "gh", "direct":
 	default:
@@ -1365,6 +1366,101 @@ func (c *Config) fixerAppProblem(id Identity) string {
 			"write, nothing else) and user_id", id.Name)
 	}
 	return ""
+}
+
+// validateApp checks App identity id: a former one (Identity.Former) takes
+// no key and no field of a live App (appFieldsSet), and no gh config dir;
+// any other names its App, installation and client ids and a source of its
+// private key (appKeySources), and its token keys are checked.
+func (id Identity) validateApp() []error {
+	var errs []error
+	if id.GHConfigDir != "" {
+		errs = append(errs, fmt.Errorf("identity %s: gh_config_dir is for kind gh (your own login); magnum keeps an App's gh config dir itself", id.Name))
+	}
+	if id.Former {
+		if set := id.appFieldsSet(); len(set) > 0 {
+			errs = append(errs, fmt.Errorf("identity %s: a former identity is never minted or polled: it takes only name, kind and login, not %s",
+				id.Name, strings.Join(set, ", ")))
+		}
+		return errs
+	}
+	if id.AppID == 0 || id.InstallationID == 0 || len(id.appKeySources()) == 0 {
+		errs = append(errs, fmt.Errorf("identity %s: app needs app_id, installation_id and private_key_file (or private_key_env)", id.Name))
+	}
+	if id.ClientID == "" {
+		errs = append(errs, fmt.Errorf("identity %s: app needs client_id (JWT iss)", id.Name))
+	}
+	return append(errs, id.validateTokenKeys()...)
+}
+
+// appKeySources names the keys id's private key comes from, as set: an
+// App's mints read private_key_file, else private_key_env. A live App
+// names at least one; a former one none.
+func (id Identity) appKeySources() []string {
+	var out []string
+	if id.PrivateKeyFile != "" {
+		out = append(out, "private_key_file")
+	}
+	if id.PrivateKeyEnv != "" {
+		out = append(out, "private_key_env")
+	}
+	return out
+}
+
+// appFieldsSet names the keys of a live App id sets: its ids, its key
+// sources (appKeySources) and its token keys (tokenKeysSet), none of which
+// a former identity takes.
+func (id Identity) appFieldsSet() []string {
+	var out []string
+	for _, f := range []struct {
+		key string
+		set bool
+	}{{"app_id", id.AppID != 0}, {"installation_id", id.InstallationID != 0}, {"client_id", id.ClientID != ""}} {
+		if f.set {
+			out = append(out, f.key)
+		}
+	}
+	return slices.Concat(out, id.appKeySources(), id.tokenKeysSet())
+}
+
+// formerUse is one key that names an identity (a watch's identity, a
+// role's, push_as): where says which, name the identity it names.
+type formerUse struct{ where, name string }
+
+// validateFormerUses refuses every key that names a former identity
+// (Identity.Former): a watch's identity, poll_identity, fix_identity and
+// auto_approve_as, a [[repo]]'s ci_dispatch_as, a [[role]]'s or
+// [[factory.role]]'s identity, and push_as. A former identity is never
+// polled, never posts and never mints.
+func (c *Config) validateFormerUses() []error {
+	var uses []formerUse
+	for _, w := range c.Watches {
+		for _, u := range []formerUse{{"identity", w.Identity}, {"poll_identity", w.PollIdentity}, {"fix_identity", w.FixIdentity},
+			{"auto_approve_as", w.AutoApproveAs}} {
+			uses = append(uses, formerUse{"watch " + w.Owner + ": " + u.where, u.name})
+		}
+	}
+	for _, r := range c.Repos {
+		uses = append(uses, formerUse{"repo " + r.Repo + ": ci_dispatch_as", r.CIDispatchAs})
+	}
+	for _, r := range c.Roles {
+		uses = append(uses, formerUse{"role " + r.Name + ": identity", r.Identity})
+	}
+	for _, r := range c.Factory.Roles {
+		uses = append(uses, formerUse{"factory.role " + r.Name + ": identity", r.Identity})
+	}
+	uses = append(uses, formerUse{"factory.push_as", c.Factory.PushAs})
+	for _, r := range c.Factory.Repos {
+		uses = append(uses, formerUse{"factory.repo " + r.Repo + ": push_as", r.PushAs})
+	}
+	var errs []error
+	for _, u := range uses {
+		if id := c.IdentityByName(u.name); u.name != "" && id != nil && id.Former {
+			errs = append(errs, fmt.Errorf("%s names %s, a former identity: it is never polled, never posts and never mints; name a live identity",
+				u.where, u.name))
+		}
+	}
+	return errs
 }
 
 // tokenKeysSet names the token keys id sets (token_repositories,

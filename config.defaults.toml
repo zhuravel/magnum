@@ -312,6 +312,12 @@ budget_floor = 500                # GraphQL points left of an identity's hourly 
                                   # "[bot]". The check refuses your own login and any identity's login.
                                   # The CLI and both daemons read it at their start (`magnum daemon-restart --drain`,
                                   # `magnum factory install --drain`).
+fetch_as_poll = false             # true: fetch, clone and ls-remote of a github.com repository run over HTTPS as the
+                                  # poll identity of its watch (else of the owner's first watch), with that identity's
+                                  # gh config dir and gh as git's only credential helper, as pushes run; a repository
+                                  # of no watched owner fetches as before. For a server with no SSH key and no login
+                                  # of yours in git (README: A server's GitHub credentials). false: git's own remote
+                                  # and helpers, as before
 
 # Webhooks: magnum-relay receives the GitHub App's webhook deliveries and keeps their ids and routing (repository,
 # PR numbers, head SHA, never a title, body or comment). In shadow mode the daemon reads them, notes which PR or
@@ -340,6 +346,9 @@ stale_after = "90s"               # no page for this long makes the stream unhea
 
 [jira]
 # url = ""                        # the Jira site, https only: "https://example.atlassian.net"; "" = off
+# api_url = ""                    # where the API calls go instead of url, https only (a gateway in front of the site,
+                                  # such as "https://api.atlassian.com/ex/jira/<cloud id>"); an issue's link keeps url.
+                                  # "" = url; needs url
 # user = ""                       # the Jira account's email
 # token_file = ""                 # the account's API token alone on one line, in a file of mode 0600 (relative:
                                   # beside this config); it goes to curl on stdin, never in argv or a log
@@ -1215,6 +1224,11 @@ fix_local_review = true           # a fix cycle runs magnum's local review on th
 sensitive = ["Gemfile.lock", ".github/workflows/**", "config/**"]   # the files whose change the ready card's FLAGS
                                   # line names for a second look: path globs, "**" matches whole directories and
                                   # "*" never crosses "/"; your list replaces this one
+# push_as = ""                    # the [[identity]] (kind = "app", a fixer App) whose gh config dir the publish pushes
+                                  # the task's branch with, its token_repositories (when set) naming the repository
+                                  # and its token_permissions (when set) giving contents write; the PR still opens as
+                                  # you. A [[factory.repo]] push_as names its own. "" = the push runs with your git's
+                                  # own credentials, as before
 codex_fallback = { fx-cause = "fx-cause-claude", fx-critic = "fx-critic-claude", fx-critic-narrow = "fx-critic-claude", fx-points-codex = "fx-points" }
                                   # a factory role on Codex -> the Claude role that takes its work after a Codex
                                   # refusal (a cybersecurity warning marks the task for good), as magnum's
@@ -1580,6 +1594,11 @@ stages = [
 # name = "me"
 # kind = "gh"                             # your `gh auth login` account
 # login = "your-login"
+# gh_config_dir = ""                      # kind gh only: a gh config dir of this login's own (~ expands; a relative
+#                                         # path is under the config's directory; `GH_CONFIG_DIR=<dir> gh auth
+#                                         # login`), which approvals, CI dispatch, the factory's PR open and every
+#                                         # other call as this identity use, and doctor checks; one block per owner
+#                                         # on a server with a token per owner. "" = gh's default login
 # no_findings_event = "APPROVE"           # APPROVE | COMMENT when the judge finds nothing; an APPROVE round is held to
 #                                         # the approval's gates (a draft, a muted PR, one its watch would not review
 #                                         # on its own, its own workflows or the agents' files changed, red CI that
@@ -1650,6 +1669,12 @@ stages = [
 #                                         # installation's whole access, as a reviewing App has it
 # user_id = 123456789                     # kind app only: its bot user's id (`gh api users/your-fixer[bot] --jq .id`),
 #                                         # its commits' noreply email; `magnum identities check` checks it
+#
+# [[identity]]                            # a former App: kept only for the reviews its login posted, which a PR's
+# name = "old-app"                        # next round reads as its own history (a watch moved to another identity)
+# kind = "app"                            # and never dismisses. It takes only name, kind, login and former: no key,
+# login = "old-app[bot]"                  # never minted, polled or checked, and nothing may act as it
+# former = true
 #
 # [[watch]]
 # owner = "your-org"

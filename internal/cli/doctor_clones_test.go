@@ -11,6 +11,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -185,5 +186,39 @@ func TestDoctorFixerReposReadsNothingWithoutAFixerApp(t *testing.T) {
 	}
 	if checks := doctorFixerRepos(context.Background(), doctorDeps{Config: cfg, Store: st}); len(checks) != 0 {
 		t.Errorf("checks = %+v, want none without a fixer App", checks)
+	}
+}
+
+// With [github] fetch_as_poll, doctor probes a pool's origin as the daemon
+// fetches it: as the watch's poll identity, over HTTPS with gh as git's only
+// helper, in the gh config dir the daemon keeps fresh (no mint), whatever
+// form origin has; a failure names the identity to check.
+func TestDoctorProbesTheOriginAsThePollIdentity(t *testing.T) {
+	home := t.TempDir()
+	clone := filepath.Join(home, "talkable")
+	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults()
+	cfg.GitHub.FetchAsPoll = true
+	cfg.Identities = []config.Identity{{Name: "talkable-app", Kind: "app", Login: "talkable[bot]"}}
+	cfg.Watches = []config.Watch{{Owner: "talkable", Include: []string{"talkable"}, Identity: "talkable-app"}}
+	cfg.Pools = []config.Pool{{Repo: "talkable/talkable", MainClone: clone, Base: "master"}}
+	layout := paths.Layout{Home: home}
+	f := &execx.Fake{Rules: []execx.Rule{
+		daemonRuleOK([]string{"git", "-C", clone, "config", "--get", "remote.origin.url"}, "https://github.com/talkable/talkable.git\n"),
+		daemonRuleExit([]string{"git", "-C", clone}, 128, "fatal: Authentication failed\n"),
+	}}
+	d := doctorDeps{Config: cfg, Layout: layout, Run: f}
+	c := doctorByName(doctorClones(context.Background(), d))["origin talkable/talkable"]
+	if c.Status != doctorFail || !strings.Contains(c.Detail, "HTTPS through gh as talkable-app") ||
+		!strings.Contains(c.Fix, "magnum identities check --name talkable-app") {
+		t.Fatalf("check = %+v", c)
+	}
+	probe := f.Calls[len(f.Calls)-1]
+	want := []string{"-C", clone, "-c", "credential.helper=", "-c", "credential.helper=" + gitx.GHCredentialHelper,
+		"ls-remote", "--heads", "https://github.com/talkable/talkable.git", "master"}
+	if !slices.Equal(probe.Args, want) || probe.Env["GH_CONFIG_DIR"] != layout.GhConfigDir("talkable-app") || probe.Env["GIT_TERMINAL_PROMPT"] != "0" {
+		t.Errorf("probe %q env %v, want %q in the App's gh config dir", probe.Args, probe.Env, want)
 	}
 }

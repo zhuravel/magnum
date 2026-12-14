@@ -4,7 +4,9 @@
 //
 //   - gh: the user's own gh login. The token lives in the macOS keyring and is
 //     never read by magnum, only checked (`gh auth token --hostname
-//     github.com`). Panes and subprocesses need no extra environment.
+//     github.com`). Panes and subprocesses need no extra environment, but
+//     for an identity with a gh config dir of its own (gh_config_dir: one
+//     owner's fine-grained token on a server), which its env selects.
 //   - app: a GitHub App installation. magnum signs an RS256 JWT with the App's
 //     private key (stdlib only), mints a one-hour installation token, refreshes
 //     it single-flight in the background when less than 15 minutes remain

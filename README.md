@@ -2505,6 +2505,86 @@ adding a second one when it edits the review again; a review whose judge wrote t
 as it is. `""` turns the footer off, not the line on why a clean review brings no approval, which the same
 edit writes under the verdict line (What an author gets).
 
+#### A server's GitHub credentials
+
+A server that runs magnum keeps no SSH key and no login of yours in git; each part below is off by default,
+and the Mac keeps today's behaviour.
+
+```toml
+[github]
+fetch_as_poll = true                 # fetch, clone and ls-remote as the repository's poll identity
+
+[[identity]]
+name = "self-talkable"
+kind = "gh"
+login = "your-login"
+gh_config_dir = "~/.local/state/magnum/gh-self/talkable"   # a token of yours for this owner alone
+
+[[identity]]
+name = "old-app"
+kind = "app"
+login = "old-app[bot]"
+former = true                        # no key: never minted, polled or checked
+
+[factory]
+push_as = "fixer-app"                # the publish pushes as the fixer App; the PR still opens as you
+```
+
+`gh_config_dir` (kind `gh` only) is a gh config directory of the login's own, one block per owner when each
+owner needs a token of its own (`GH_CONFIG_DIR=<dir> gh auth login --hostname github.com --with-token`, the
+token on stdin). Every call as the identity runs there, with no `GH_TOKEN` or `GITHUB_TOKEN` of the
+environment over it: its reviews, approvals, CI dispatch (`ci_dispatch_as`) and the factory's PR open, which
+picks the gh identity of the repository's owner (the watch's identity or poll identity when that is `gh`, else
+its `auto_approve_as`, else the first `gh` identity). `magnum identities check` and `magnum doctor` check the
+login in that directory ("gh is logged in as … in …"), and doctor skips gh's default login when every `gh`
+identity has a directory of its own. Unset, the identity is gh's default login, as before. The key must be an
+absolute path after `~` expands (a relative one is under the config's directory) and is refused on an App,
+whose directory magnum keeps itself.
+
+`former = true` (kind `app` only) declares an App whose login posted reviews that magnum still reads. A PR's
+former logins (the earlier reviews and threads its next round reads as its own after a watch moved to another
+identity) leave out an identity no longer declared; a former one stays declared without its key, so its login
+still counts. It takes only `name`, `kind`, `login` and `former`: no key, no `app_id` or `installation_id`, no
+token keys. It is never minted, polled or checked (`magnum identities` lists it as `former (never checked)`,
+doctor passes it with what it is for), and its reviews are never dismissed, with no warning: a change request
+it left stands until someone dismisses it. Validation refuses a watch, a repository, a role, `push_as` or
+`ci_dispatch_as` that names it.
+
+`[github] fetch_as_poll = true` runs every fetch, clone and `ls-remote` magnum makes of a github.com
+repository over HTTPS as the poll identity of its watch (the watch that covers the repository, else the first
+watch of its owner: a gem or a submodule of the owner's), with that identity's gh config directory and gh as
+git's only credential helper, as the pushes run. A clone made so keeps no credential helper in its own config:
+magnum's fetches name theirs, and any other git in it asks yours (`magnum git-credential`). The review daemon
+and the factory daemon read the token the same way they push; an eval replay reads the directory the daemon
+keeps fresh and mints nothing. A repository of an owner no watch names fetches as before, with git's own
+remote and helpers, and so does every fetch with the key off. `magnum doctor` probes each pool's origin the
+same way when the key is on ("HTTPS through gh as <identity>").
+
+`magnum git-credential` answers git for everything magnum does not run itself: a pool's setup scripts
+(`bundle install` with `github:` gems), submodules, agents and plugin installs. Set it in the server's
+`~/.gitconfig`:
+
+```
+[credential "https://github.com"]
+    helper =
+    helper = !magnum git-credential
+    useHttpPath = true
+```
+
+The empty `helper` drops the helpers set before it for github.com, and `useHttpPath` makes git name the
+repository. For `get` it finds the owner's poll identity as `fetch_as_poll` does and runs `gh auth
+git-credential get` in that identity's gh config directory, which the daemon keeps fresh for an App: it never
+mints a token, since agents' processes run it. An owner no watch names, a former identity, a host other than
+github.com, plain http, a request without a path and any error get no answer and exit 0, so git asks its
+next helper or fails cleanly; `store` and `erase` do nothing. It writes nothing to stderr and keeps no log.
+
+`[factory] push_as` names the fixer App (`kind = "app"`) the publish pushes a task's branch as, over HTTPS
+whatever form origin has, with that App's gh config directory and gh as git's only credential helper; a
+`[[factory.repo]] push_as` names its own for that repository. The PR still opens as you. Validation refuses a
+name that is not an App, a former one, an App whose `token_repositories` leave the repository out, and one
+whose `token_permissions` lack `contents = "write"`. Empty, the publish pushes with your git's own
+credentials, as before.
+
 ### Watches, pools and repos: what to review and where
 
 ```toml
@@ -3412,11 +3492,15 @@ and the sizes, never the summary or any text; a PR that names no key gets one in
 timeout or an answer that is not an issue is one warning with its class, the round going on without the
 file. A token file that is missing or open to others is a config warning, and a `round.ticket` warning
 once per daemon start, info after; `magnum doctor` checks it, and `MAGNUM_LIVE_JIRA=1 magnum doctor` also
-asks Jira whether it accepts the account (`GET /rest/api/2/myself`). No GitHub budget is spent.
+asks Jira whether it accepts the account (`GET /rest/api/2/myself`). No GitHub budget is spent. `api_url`, when
+set, is where every API call goes instead of `url` (a gateway in front of the site, such as Atlassian's
+`api.atlassian.com/ex/jira/<cloud id>`), https only and only beside `url`; an issue's link, a tracker's
+template and the factory's Jira links keep `url`.
 
 ```toml
 [jira]
 url = "https://example.atlassian.net"   # the site, https only; the trackers whose template starts with it name the issue
+# api_url = "https://api.atlassian.com/ex/jira/<cloud id>"   # where the API calls go instead (https); links keep url
 user = "alice@example.com"              # the Jira account's email
 token_file = "keys/jira.token"          # its API token alone on one line, chmod 600 (relative: beside config.toml)
 
@@ -9699,6 +9783,7 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum post-review --repo O/N --pr N --head SHA --run-id ID --login L [--former-login L]... [--gh-config-dir DIR] [--dry-run \| --hold] [--local-base SHA] (--review FILE \| --replies FILE)` | For the judge, which runs the `post_review` line of its prompt: check the review file and its inline lines against the PR's diff, post it once and read it back; with `--replies` (a reply round's `post_replies`), post its answers in its own threads instead, skipping a reply to a thread someone else started (see The judge skill). `--hold` (a review alone) checks the review the same way, keeps it in `held-review.json` beside the review file, posts nothing and prints `held` (see The held review); the line without it then refuses that run (exit 1) unless `MAGNUM_POST_HELD` names it, as the daemon's post on the board's `P` does. Exit 2 means the file needs fixing. |
 | `magnum db-lock [--checkout DIR] [--timeout 20m] [--role NAME] [--run ID] -- COMMAND [ARG]...` | For the review roles and the fixer, which run the `db_lock` line of their prompts: run COMMAND under the checkout's database lock, so the roles sharing a slot's databases take turns (see The judge skill). Exits with COMMAND's status; 75 means it waited `--timeout` and the command did not run, 125 that db-lock itself failed. A COMMAND still running 10 s after an interrupt gets SIGTERM, then SIGKILL. `--run` is a shell role's run, which db-lock only records. |
 | `magnum fix-reply (--comment ID \| --issue)` | For the fixer, which posts every reply through the fix-reply line of its prompt, the reply on stdin: it reads the PR from the pane's `MAGNUM_PR_URL` and posts as the pane's gh login (the PR's author, or the fixer App through the pane's `GH_CONFIG_DIR`), in the thread of review comment `ID` (after checking that it is the PR's) or, with `--issue`, as a comment on the PR. It refuses a reply that is empty, carries a `<!-- magnum:` marker of its own, names a local path or is too long, appends `<!-- magnum:fix -->`, and posts nothing when the same signed reply is there already with nobody else's comment after it (see Fixing your own PRs). Exit 2 means the reply or the line needs fixing (the comment id, both or neither of `--comment` and `--issue`, a flag or an argument it does not take); exit 1 that it could not be confirmed, so the fixer runs the same line with the same reply once more. |
+| `magnum git-credential get\|store\|erase` | A git credential helper for the git magnum does not run itself (a pool's setup scripts, submodules, agents, plugin installs): for github.com over HTTPS with `credential.useHttpPath`, `get` answers with the token of the owner's poll identity's gh config directory (`gh auth git-credential get` there), never minting one; anything it cannot answer gets nothing and exit 0, and it never writes to stderr (A server's GitHub credentials). |
 | `magnum comment <owner/repo#N\|URL> [--reply-to ID] [--request-review LOGIN]... [--title TEXT] [--dry-run]` | For chat sessions and scripts that write on a PR for you: posts the comment on stdin as the watch's fixer GitHub App (`fix_identity`), never as your login, on the PR's conversation or, with `--reply-to`, in the thread of that review comment, signed with `<!-- magnum:comment -->`; a reply in a thread Magnum's review started on one of your own PRs goes out with the fix marker `<!-- magnum:fix -->` instead (your answer to the finding: Magnum's next poll starts a reply round; where the fixer left you a call to decide it is your decision, and the line says it closes the fixer's choice, so the change it names must be on the branch already), and on a colleague's PR such a reply is refused (Magnum would take it as the colleague's answer: answer it on GitHub yourself); `--title` retitles the PR and `--request-review` asks a person for a review. It refuses an unwatched repository, a watch without a dedicated fixer App or with one whose `token_repositories` miss the repository, what `fix-reply` refuses, a bad title or login and an agent's pane, and a reply in Magnum's thread while a fix runs on the PR or when a registry cannot be read to tell; it posts nothing twice on a retry, records each post as `comment.posted`, and `--dry-run` posts nothing (see Comments from chat sessions under Fixing your own PRs). One JSON object on stdout, one line on stderr; exit 2 means the comment, the line or the config needs fixing (the problems say what), exit 1 to run the same line again. |
 | `magnum fix-sync --from SHA --branch BRANCH --base BRANCH [--checkout DIR]` | For the fixer, which runs the fix-sync line of its prompt once when GitHub rejects its push because the PR's branch moved: in its checkout (default: the git work tree here) it fetches the branch and the base, and replays the fixer's commits since `--from` (after the newest of them that the branch has, the base merge the fixer pushed alone) onto the branch's new tip when every commit the branch gained is a merge that left the PR's own diff against `--base` as it was; anything else changes nothing, and a replay that conflicts is aborted (see Fixing your own PRs). The replay signs as your git config says, except in a fixer App's pane, whose `commit.gpgsign=false` (one of its env's `GIT_CONFIG_*` pairs) it passes on with `-c`, so the bot's replayed commits stay unsigned. Exit 0 means replayed ("replayed N commits onto <sha>; HEAD is <sha>"), 1 refused ("refused: <reason>"; nothing changed), 2 wrong flags, 3 failed ("failed: <reason>": the replay changed the checkout and could not be undone or confirmed; the fixer pushes nothing). |
 | `magnum push [--checkout DIR] [--base BRANCH] [--ci]` | For a fixer App, whose pane refuses a plain `git push` to github.com: the fix prompt names the line. It pushes HEAD of its checkout (default: the git work tree here) to the PR's branch alone (`MAGNUM_PUSH_BRANCH`; it takes no branch argument), over HTTPS to the repository of the pane's `MAGNUM_PR_URL` whatever form origin has, with gh as git's only credential helper (the pane's `GH_CONFIG_DIR` makes it the App), and with `--force-with-lease` on the head it read there, never a bare force. The PR's base is `--base`, which the line names each cycle, else the pane's `MAGNUM_BASE_BRANCH` (the base when the pane was made). It refuses (exit 2) master, main, the default branch, the base and the pane's `MAGNUM_BASE_BRANCH`, a `--base` that names no branch, an argument, a pane without the bot's `GIT_AUTHOR_EMAIL` and `GIT_COMMITTER_EMAIL`, an origin of another repository, a commit on the first-parent chain it would add that is not the bot's, a merge of anything but the base or the branch's own history on GitHub (the factory's carry of someone else's push to the branch, whose merge goes out with the fixer's commits), and, with `MAGNUM_PUSH_NO_WORKFLOWS=1`, a change under `.github/workflows` that differs from the base's on origin, except in a base merge alone (the pane's token has no workflows permission: the fixer lists it under Needs you), and with `--ci` (a CI fix's push line) a change to CI config (`.github/workflows`, `.github/actions`, `.github/bin`, an `action.yml`) that differs from the base's, a merge's included. A base merge alone that changes workflow files is exit 4 (`daemon`): the fixer pushes nothing more and ends its run, and the daemon pushes the merge with its own Workflows token when they are the base's own, as the base has them, and otherwise checks the fixer's resolution and holds it for your y, or needs you with the merge by hand (A resolved merge held for your y). HEAD that does not descend from the branch on GitHub, or a lease GitHub refuses, is exit 3 ("fetch first": the fixer runs the fix-sync line); it reads the branch back and says "not seen on GitHub" (exit 1) when the push does not show. One JSON object on stdout (status `pushed`, `up_to_date`, `refused`, `rejected`, `daemon` or `error`) and one line on stderr, redacted. It runs no git hook (a repository that gates pushes with a `pre-push` hook loses that gate for App fixers), reads no config and no registry and writes no git config. One agent pushes a branch at a time through it: it holds the lock of the PR's repository and branch (a file under `push-locks/` in magnum's state directory) for its run, and refuses (exit 2, nothing run on the network) while another agent's push holds it, naming that agent (the pane's `MAGNUM_AGENT`), so two fixer Apps' pushes through `magnum push`, the factory's fixer's or magnum's, never push one branch at once; without a state directory to keep the lock in it refuses too. Only `magnum push` takes the lock: a gh fixer pushes with a plain `git push` (the fix prompt's line when the fixer acts as no fixer App), and the daemon's own merge pushes (the merge of the parent, a held merge) skip it; `pr.<id>.fix_owner`, which gives a PR's fixes to one daemon, and the leases (a plain push never forces) guard those. |

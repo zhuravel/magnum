@@ -71,6 +71,15 @@ type Client struct {
 	// URL go over HTTPS with gh as the credential helper (see fetchArgs).
 	// The app turns it on; the zero value keeps fetching from origin.
 	HTTPSFetch bool
+	// FetchAs, when set, is who a network command of the client (a fetch,
+	// a clone, an ls-remote of origin) reaches github.com/<owner>/<repo>
+	// as ([github] fetch_as_poll): env, an identity's gh config dir
+	// (identity.Source.Env), goes over the command, which then reaches the
+	// repository's HTTPS URL with gh as git's only credential helper,
+	// whatever form origin has. ok false (no identity reads the
+	// repository) leaves the command as it was; err fails it before git
+	// runs. nil: fetches go as before.
+	FetchAs func(ctx context.Context, owner, repo string) (env map[string]string, ok bool, err error)
 
 	mu       sync.Mutex
 	fetching map[string]chan struct{} // per clone, a 1-slot semaphore
@@ -347,8 +356,11 @@ func (c *Client) fetch(ctx context.Context, mainClone, label, refspec string) er
 		return err
 	}
 	defer unlock()
-	k := call{label: label, mutates: true, timeout: fetchTimeout}
-	args := c.fetchArgs(ctx, mainClone, refspec)
+	args, env, err := c.fetchArgs(ctx, mainClone, refspec)
+	if err != nil {
+		return fmt.Errorf("gitx: %s: %w", label, err)
+	}
+	k := call{label: label, mutates: true, timeout: fetchTimeout, env: env}
 	_, err = c.git(ctx, mainClone, k, args...)
 	var ee *execx.ExitError
 	if !errors.As(err, &ee) || !strings.Contains(ee.Stderr, "cannot lock ref") {
@@ -369,14 +381,15 @@ func (c *Client) fetch(ctx context.Context, mainClone, label, refspec string) er
 // being unlocked (a locked agent serves no keys and every fetch failed with
 // "Permission denied (publickey)"), while gh's token is always available. The
 // refspecs name their destinations, so fetching from the URL updates the same
-// refs as fetching from origin. Any other origin is fetched as is.
-func (c *Client) fetchArgs(ctx context.Context, mainClone, refspec string) []string {
-	url := ""
-	if c.HTTPSFetch {
-		url, _ = c.RemoteURL(ctx, mainClone)
+// refs as fetching from origin. Any other origin is fetched as is. With
+// FetchAs, a github.com origin is fetched as the identity it names
+// (networkRemote), env its gh config dir.
+func (c *Client) fetchArgs(ctx context.Context, mainClone, refspec string) (args []string, env map[string]string, err error) {
+	opts, target, env, err := c.networkRemote(ctx, mainClone)
+	if err != nil {
+		return nil, nil, err
 	}
-	opts, target := NetworkRemote(url, c.HTTPSFetch)
-	return append(opts, "fetch", "--no-tags", target, refspec)
+	return append(opts, "fetch", "--no-tags", target, refspec), env, nil
 }
 
 // EvalRefPrefix holds the refs magnum eval fetches pinned commits into, apart

@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/pipeline"
 )
 
@@ -186,6 +187,11 @@ func (d Deps) replayLocal(ctx context.Context, cfg *config.Config, w *config.Wat
 	}
 	git := gitx.New(run)
 	git.HTTPSFetch = true // as the app's: fetch over HTTPS through gh
+	if cfg.GitHub.FetchAsPoll {
+		// As each repository's poll identity, from the gh config dir its
+		// daemon keeps fresh: a replay mints no token.
+		git.FetchAs = identity.DirFetchAs(cfg, d.Layout)
+	}
 	mainClone := ""
 	if fr, ok := cfg.FactoryRepo(in.Repo); ok && fr.MainClone != "" {
 		mainClone = fr.MainClone

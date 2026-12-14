@@ -7521,6 +7521,11 @@ func (c *Config) FactoryPanes() terminal.Endpoint
     factory (PanesFactory): herdr's factory session (FactoryHerdr), the [rex]
     factory_session, or the [herdr_core] factory_space.
 
+func (c *Config) FactoryPushAs(full string) string
+    FactoryPushAs is the App identity the publish of repository full pushes
+    its branch as: its [[factory.repo]]'s push_as, else [factory] push_as;
+    "" pushes as you.
+
 func (c *Config) FactoryRepo(full string) (FactoryRepo, bool)
     FactoryRepo returns the [[factory.repo]] for owner/name (case ignored).
 
@@ -7683,6 +7688,15 @@ func (c *Config) PanesBackend() string
 func (c *Config) PanesFactory() string
     PanesFactory is the backend of the factory's panes: [panes] factory,
     the review panes' (PanesBackend) when it is empty.
+
+func (c *Config) PollIdentityFor(owner, name string) *Identity
+    PollIdentityFor is the identity magnum reads github.com/<owner>/<name> as:
+    the poll identity (its identity without one) of the watch that covers the
+    repository, else of the first watch of its owner, in any case (a dependency
+    the watch does not review, a gem or a submodule of the owner's, which the
+    owner's App installation may reach); nil when no watch names the owner.
+    The fetches as the poll identity (github fetch_as_poll) and `magnum
+    git-credential` find their identity so.
 
 func (c *Config) PoolFor(fullName string) *Pool
     PoolFor returns the pool for owner/name, or nil (per-PR worktree repos).
@@ -8270,6 +8284,14 @@ type Factory struct {
 	// recommends pushing").
 	PushWhenRecommended bool `toml:"push_when_recommended"`
 
+	// PushAs is the App identity (kind app, not former) the publish pushes
+	// a task's branch as: its gh config dir, which magnum keeps fresh, is
+	// git's only credential helper's login for the push and the read of the
+	// remote branch before it. The PR still opens as you, and the commits
+	// keep their author. A [[factory.repo]] push_as overrides it for its
+	// repository (FactoryPushAs). "" (the default) pushes as you, as before.
+	PushAs string `toml:"push_as"`
+
 	// PastAnswers is how the questions gate uses your past answers
 	// (FactoryPastOn, the default, FactoryPastShadow or FactoryPastOff):
 	// on, a question your own answers decide (a cited answer of yours to a
@@ -8647,6 +8669,9 @@ type FactoryRepo struct {
 	// reviewer (milestone 2).
 	Reviewer string          `toml:"reviewer"`
 	Precheck FactoryPrecheck `toml:"precheck"`
+	// PushAs is [factory] push_as for this repository alone: the App
+	// identity its published branches are pushed as ("" = [factory]'s).
+	PushAs string `toml:"push_as"`
 	// ErrorSkill is the read-only error-tracker skill an investigator reads
 	// the ticket's error through. GhostMarker is what a migration names the
 	// environments with, where a person changes the table with gh-ost;
@@ -8853,6 +8878,12 @@ type GitHub struct {
 	// and with or without "[bot]" (github.SetBots, which the CLI sets as it
 	// loads the config). None by default.
 	Bots []string `toml:"bots"`
+	// FetchAsPoll makes magnum's fetches, clones and ls-remotes of a
+	// github.com repository go as the poll identity of its watch
+	// (Config.PollIdentityFor): over HTTPS, gh git's only credential
+	// helper, in that identity's gh config dir. Off (default): a fetch goes
+	// as before, through gh's default login or the user's own helper.
+	FetchAsPoll bool `toml:"fetch_as_poll"`
 }
     GitHub tunes how magnum reaches the GitHub REST API itself (App JWT and
     installation-token calls; everything else already runs through gh), and how
@@ -8982,6 +9013,18 @@ type Identity struct {
 	// UserID is an App's bot user's numeric GitHub id (kind app only; 0 =
 	// unset): a fixer App's commits carry <user_id>+<login>@users.noreply.github.com.
 	UserID int64 `toml:"user_id"`
+	// GHConfigDir is the gh config directory a kind gh identity acts in
+	// (GH_CONFIG_DIR; ~ and paths relative to the user config's directory
+	// resolved): a login of your own account apart from gh's default one,
+	// such as one owner's fine-grained token. Every gh call as the identity
+	// reads it: approvals, CI dispatch, the factory's PR open, its panes'
+	// gh. "" = gh's default login, as before.
+	GHConfigDir string `toml:"gh_config_dir"`
+	// Former marks an App identity magnum no longer posts, polls or mints
+	// as, declared only so that the reviews its login posted stay magnum's
+	// (a PR's former logins, engine.KVPRFormerIdentities): it takes only
+	// name, kind = "app" and login, and nothing may act as it.
+	Former bool `toml:"former"`
 }
 
 func (i Identity) DismissStale() bool
@@ -8998,6 +9041,11 @@ type Jira struct {
 	// "" = off. Only a [board], [[watch]] or [[repo]] tracker whose template
 	// starts with it names an issue to read.
 	URL string `toml:"url"`
+	// APIURL is where the API calls go when it is set, https only: a scoped
+	// API token's gateway ("https://api.atlassian.com/ex/jira/<cloud id>"),
+	// which takes no call at the site itself. Issue links keep URL. "" =
+	// the calls go to URL, as before.
+	APIURL string `toml:"api_url"`
 	// User is the account's email, which reads the issues with the token.
 	User string `toml:"user"`
 	// TokenFile holds the account's API token alone on one line: a regular
@@ -16981,8 +17029,11 @@ func LocalCaseName(taskID int64, round int) string
     of task taskID unless told another: task-<id>-round-<n>.
 
 func LocalIdentity(cfg *config.Config, w *config.Watch) (string, error)
-    LocalIdentity is the name of the identity a local round runs as: the watch's
-    when it is a gh identity, else the first gh identity configured. An App's
+    LocalIdentity is the name of the identity a local round runs as:
+    the watch's when it is a gh identity, else your own account for the
+    watch (config.Config.OperatorIdentity: its gh poll identity, else its gh
+    auto_approve_as, else the first gh identity configured), so each owner's
+    gh identity where every owner has one of its own (gh_config_dir). An App's
     would have its token minted from GitHub, and the round reads nothing there.
     A config without one is a ConfigError. The factory opens its PRs as the same
     identity.
@@ -31716,6 +31767,15 @@ type Client struct {
 	// URL go over HTTPS with gh as the credential helper (see fetchArgs).
 	// The app turns it on; the zero value keeps fetching from origin.
 	HTTPSFetch bool
+	// FetchAs, when set, is who a network command of the client (a fetch,
+	// a clone, an ls-remote of origin) reaches github.com/<owner>/<repo>
+	// as ([github] fetch_as_poll): env, an identity's gh config dir
+	// (identity.Source.Env), goes over the command, which then reaches the
+	// repository's HTTPS URL with gh as git's only credential helper,
+	// whatever form origin has. ok false (no identity reads the
+	// repository) leaves the command as it was; err fails it before git
+	// runs. nil: fetches go as before.
+	FetchAs func(ctx context.Context, owner, repo string) (env map[string]string, ok bool, err error)
 
 	// Has unexported fields.
 }
@@ -31855,7 +31915,8 @@ func (c *Client) ClearInterruptedAdd(ctx context.Context, mainClone, path string
 func (c *Client) Clone(ctx context.Context, repoURL, dest string) error
     Clone clones url into the absolute path dest (parents are created). URLs
     with embedded credentials are refused; authentication comes from the user's
-    git credential helper or ssh agent.
+    git credential helper or ssh agent, or, with FetchAs, from the identity it
+    names for a github.com repository (CloneWith).
 
 func (c *Client) CloneWith(ctx context.Context, repoURL, dest string, opt CloneOptions) error
     CloneWith is Clone with options (see CloneOptions).
@@ -32102,8 +32163,9 @@ func (c *Client) LogAfter(ctx context.Context, dir, from, to string, n int) ([]C
 
 func (c *Client) LsRemote(ctx context.Context, dir string, timeout time.Duration, patterns ...string) (string, error)
     LsRemote runs `git ls-remote <origin> patterns...` in dir, reaching origin
-    the way fetches do (NetworkRemote with HTTPSFetch), and returns its output.
-    A failure is an expected answer (logged at Debug): callers probe with it.
+    the way fetches do (NetworkRemote with HTTPSFetch, or as FetchAs's identity:
+    networkRemote), and returns its output. A failure is an expected answer
+    (logged at Debug): callers probe with it.
 
 func (c *Client) LsRemoteApart(ctx context.Context, dir, url string, timeout time.Duration, patterns ...string) (string, error)
     LsRemoteApart is LsRemoteVia of url where PushLeaseApart pushes it
@@ -32616,7 +32678,9 @@ type CloneOptions struct {
 	// credential.helper= -c credential.helper=<it> clone` (the empty value
 	// clears the user's helpers, such as a keychain holding another login)
 	// and written into the clone's local config with the same two
-	// `clone --config` values, so later fetches use it too.
+	// `clone --config` values, so later fetches use it too. A clone FetchAs
+	// names an identity for ignores it: gh is the clone command's only
+	// helper, and the clone keeps none.
 	CredentialHelper string
 }
     CloneOptions adjust Clone.
@@ -33447,7 +33511,9 @@ Two kinds exist, one per [identity] entry in config.toml:
 
   - gh: the user's own gh login. The token lives in the macOS keyring and is
     never read by magnum, only checked (`gh auth token --hostname github.com`).
-    Panes and subprocesses need no extra environment.
+    Panes and subprocesses need no extra environment, but for an identity with a
+    gh config dir of its own (gh_config_dir: one owner's fine-grained token on a
+    server), which its env selects.
   - app: a GitHub App installation. magnum signs an RS256 JWT with the App's
     private key (stdlib only), mints a one-hour installation token, refreshes it
     single-flight in the background when less than 15 minutes remain (a failed
@@ -33496,6 +33562,19 @@ var ErrWorkflowsNotGranted = errors.New("the App's installation lacks the Workfl
 
 FUNCTIONS
 
+func DirEnv(id config.Identity, layout paths.Layout) map[string]string
+    DirEnv is the env that selects identity id's gh config dir without minting
+    anything: an App's in layout's gh root (Layout.GhConfigDir), where the
+    daemon that acts as it keeps its token fresh; a gh identity's gh_config_dir;
+    GH_HOST alone for a gh identity without one (gh's default login). What may
+    not mint (an agent's process, `magnum git-credential`) reads a token so.
+
+func DirFetchAs(cfg *config.Config, layout paths.Layout) func(context.Context, string, string) (map[string]string, bool, error)
+    DirFetchAs is a gitx.Client.FetchAs of PollDirEnv ([github] fetch_as_poll)
+    for a process that builds no identity and must mint none (an eval replay's
+    git): each repository as its poll identity, from the gh config dir its
+    daemon keeps fresh.
+
 func FixRepos(c *config.Config, name string) []string
     FixRepos returns the "owner/name" repositories the fixer pushes to as
     identity name, in config order without duplicates: for each watch whose
@@ -33529,6 +33608,12 @@ func NewGhClient(run execx.Runner, root, identity string) *http.Client
     GhTransport) for App identity, each over a gh config dir of its own in root,
     with the same 30 s timeout the direct client uses. A request without a
     deadline of its own gets the same 30 s as the gh call's bound.
+
+func PollDirEnv(cfg *config.Config, layout paths.Layout, owner, repo string) (map[string]string, bool)
+    PollDirEnv is DirEnv of the poll identity of github.com/<owner>/<repo>
+    (config.Config.PollIdentityFor): the gh config dir its daemon keeps fresh,
+    never a mint; false for an owner no watch names, or a former identity (never
+    minted, its dir never written).
 
 func WatchedRepos(c *config.Config, name string) []string
     WatchedRepos returns the literal "owner/name" repositories that watches
@@ -33663,7 +33748,8 @@ type GH struct {
 	// Has unexported fields.
 }
     GH is the user's own gh login (kind = "gh"). magnum never reads or caches
-    its token: gh itself picks it up from the keyring.
+    its token: gh itself picks it up from the keyring, or from the identity's
+    own gh config dir (gh_config_dir) when it names one.
 
 func NewGH(cfg config.Identity, run execx.Runner) *GH
     NewGH returns the gh identity described by cfg; every gh call goes through
@@ -33674,8 +33760,10 @@ func (g *GH) Check(ctx context.Context) (Report, error)
     is the configured login.
 
 func (g *GH) Env(context.Context) (map[string]string, error)
-    Env implements Source: gh already uses the user's keyring login; only
-    GH_HOST is pinned to github.com (see pinnedHost).
+    Env implements Source: gh already uses the user's keyring login;
+    only GH_HOST is pinned to github.com (see pinnedHost). An identity with its
+    own gh config dir gets it selected, with the tokens that would override it
+    blanked, as an App's (appEnv).
 
 func (g *GH) Kind() string
     Kind implements Source.
@@ -34134,6 +34222,10 @@ type Client struct {
 	// URL is the site, https ("https://example.atlassian.net"; config.Jira
 	// validates it).
 	URL string
+	// APIURL, when set, is where the API calls go instead of URL (a gateway
+	// in front of the site, such as https://api.atlassian.com/ex/jira/<cloud
+	// id>; config.Jira's api_url): an issue's link keeps URL.
+	APIURL string
 	// User is the account's email and TokenFile the file holding its API
 	// token (ReadToken).
 	User      string

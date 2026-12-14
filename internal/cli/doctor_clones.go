@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -36,15 +38,24 @@ func doctorClones(ctx context.Context, d doctorDeps) []doctorCheck {
 		env := map[string]string{"GIT_TERMINAL_PROMPT": "0"}
 		url, _ := doctorExecGit(ctx, d, 10*time.Second, env, "-C", p.MainClone, "config", "--get", "remote.origin.url")
 		// Probe the way the daemon fetches (gitx HTTPSFetch): a github.com SSH
-		// origin over HTTPS through gh, so the SSH agent does not matter.
+		// origin over HTTPS through gh, so the SSH agent does not matter;
+		// with [github] fetch_as_poll, as the poll identity (doctorFetchAs).
 		opts, target := gitx.NetworkRemote(url, true)
 		how := "origin"
 		if target != "origin" {
 			how = "HTTPS through gh"
 		}
+		as := doctorFetchAs(d, p.Repo, env)
+		if as != "" {
+			opts, target, how = []string{"-c", "credential.helper=", "-c", "credential.helper=" + gitx.GHCredentialHelper},
+				"https://github.com/"+p.Repo+".git", "HTTPS through gh as "+as
+		}
 		args := append(append([]string{"-C", p.MainClone}, opts...), "ls-remote", "--heads", target, base)
 		got, err := doctorExecGit(ctx, d, 10*time.Second, env, args...)
 		switch {
+		case err != nil && as != "":
+			out = append(out, doctorFailed(check, "`git ls-remote --heads` ("+how+") for "+base+" failed: "+err.Error(),
+				"the daemon keeps the gh config dir of "+as+" fresh: start it, then `magnum identities check --name "+as+"`"))
 		case err != nil:
 			fix := "check the network and `gh auth status` (magnum fetches github.com over HTTPS with gh's credentials)"
 			if how == "origin" && gitx.IsSSHURL(url) {
@@ -70,6 +81,24 @@ func doctorClones(ctx context.Context, d doctorDeps) []doctorCheck {
 		}
 	}
 	return out
+}
+
+// doctorFetchAs is the poll identity the clone probe of repo ("owner/name")
+// reads as under [github] fetch_as_poll, as the daemon's fetches do, its
+// gh config dir's env laid into env (identity.PollDirEnv: the dir its
+// daemon keeps fresh, no mint); "" when the key is off or no watch names
+// the owner.
+func doctorFetchAs(d doctorDeps, repo string, env map[string]string) string {
+	if !d.Config.GitHub.FetchAsPoll {
+		return ""
+	}
+	owner, name, _ := strings.Cut(repo, "/")
+	dirEnv, ok := identity.PollDirEnv(d.Config, d.Layout, owner, name)
+	if !ok {
+		return ""
+	}
+	maps.Copy(env, dirEnv)
+	return d.Config.PollIdentityFor(owner, name).Name
 }
 
 // doctorSchemaReset checks that a pool which names schema_paths can load a

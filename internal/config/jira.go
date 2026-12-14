@@ -18,6 +18,11 @@ type Jira struct {
 	// "" = off. Only a [board], [[watch]] or [[repo]] tracker whose template
 	// starts with it names an issue to read.
 	URL string `toml:"url"`
+	// APIURL is where the API calls go when it is set, https only: a scoped
+	// API token's gateway ("https://api.atlassian.com/ex/jira/<cloud id>"),
+	// which takes no call at the site itself. Issue links keep URL. "" =
+	// the calls go to URL, as before.
+	APIURL string `toml:"api_url"`
 	// User is the account's email, which reads the issues with the token.
 	User string `toml:"user"`
 	// TokenFile holds the account's API token alone on one line: a regular
@@ -44,11 +49,19 @@ func (j Jira) Names(tracker string) bool {
 func (c *Config) validateJira() []error {
 	j := c.Jira
 	if !j.On() {
+		if j.APIURL != "" {
+			return []error{errors.New("jira.api_url needs jira.url, the site the issue links name")}
+		}
 		return nil
 	}
 	var errs []error
 	if err := checkHTTPSURL(j.URL, "the Jira site's https:// URL", "the site (https://example.atlassian.net)"); err != nil {
 		errs = append(errs, fmt.Errorf("jira.url %w", err))
+	}
+	if j.APIURL != "" {
+		if err := checkHTTPSURL(j.APIURL, "the Jira API's https:// URL", "the API's root (https://api.atlassian.com/ex/jira/<cloud id>)"); err != nil {
+			errs = append(errs, fmt.Errorf("jira.api_url %w", err))
+		}
 	}
 	if j.User == "" || strings.ContainsFunc(j.User, func(r rune) bool { return r == ':' || unicode.IsSpace(r) || unicode.IsControl(r) }) {
 		errs = append(errs, fmt.Errorf("jira.user must be the Jira account's email (no colon, no space), got %q", j.User))

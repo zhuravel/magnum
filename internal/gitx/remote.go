@@ -70,17 +70,59 @@ func NetworkRemote(originURL string, https bool) (opts []string, target string) 
 	return nil, remote
 }
 
-// LsRemote runs `git ls-remote <origin> patterns...` in dir, reaching origin
-// the way fetches do (NetworkRemote with HTTPSFetch), and returns its output.
-// A failure is an expected answer (logged at Debug): callers probe with it.
-func (c *Client) LsRemote(ctx context.Context, dir string, timeout time.Duration, patterns ...string) (string, error) {
+// networkRemote is how a network command of c reaches the origin of dir
+// (a fetch, an ls-remote): with FetchAs, a github.com origin goes to its
+// HTTPS URL with gh as git's only credential helper and env, the gh config
+// dir of the identity FetchAs names for its repository; anything else as
+// NetworkRemote says with HTTPSFetch, env nil. err is FetchAs's failure.
+func (c *Client) networkRemote(ctx context.Context, dir string) (opts []string, target string, env map[string]string, err error) {
 	url := ""
-	if c.HTTPSFetch {
+	if c.HTTPSFetch || c.FetchAs != nil {
 		url, _ = c.RemoteURL(ctx, dir)
 	}
-	opts, target := NetworkRemote(url, c.HTTPSFetch)
+	if as, env, err := c.fetchAs(ctx, url); err != nil || as != "" {
+		return slices.Clone(ghOnlyHelper), as, env, err
+	}
+	opts, target = NetworkRemote(url, c.HTTPSFetch)
+	return opts, target, nil, nil
+}
+
+// fetchAs is the HTTPS URL of the github.com repository rawURL names and
+// the env of FetchAs's identity for it, when FetchAs names one; "" for a
+// client without FetchAs, a URL of no github.com repository, or one FetchAs
+// names none for.
+func (c *Client) fetchAs(ctx context.Context, rawURL string) (url string, env map[string]string, err error) {
+	if c.FetchAs == nil {
+		return "", nil, nil
+	}
+	r, ok := ParseRemote(rawURL)
+	if !ok || r.Host != "github.com" {
+		return "", nil, nil
+	}
+	if badPathSegment(r.Owner) || badPathSegment(r.Repo) {
+		return "", nil, nil
+	}
+	env, ok, err = c.FetchAs(ctx, r.Owner, r.Repo)
+	switch {
+	case err != nil:
+		return "", nil, fmt.Errorf("the identity that reads %s: %w", r.FullName(), err)
+	case !ok:
+		return "", nil, nil
+	}
+	return GitHubHTTPSURL(r.Owner, r.Repo), env, nil
+}
+
+// LsRemote runs `git ls-remote <origin> patterns...` in dir, reaching origin
+// the way fetches do (NetworkRemote with HTTPSFetch, or as FetchAs's
+// identity: networkRemote), and returns its output. A failure is an
+// expected answer (logged at Debug): callers probe with it.
+func (c *Client) LsRemote(ctx context.Context, dir string, timeout time.Duration, patterns ...string) (string, error) {
+	opts, target, env, err := c.networkRemote(ctx, dir)
+	if err != nil {
+		return "", fmt.Errorf("gitx: ls-remote: %w", err)
+	}
 	args := append(append(opts, "ls-remote", target), patterns...)
-	res, err := c.git(ctx, dir, call{label: "ls-remote " + target, timeout: timeout, probe: true}, args...)
+	res, err := c.git(ctx, dir, call{label: "ls-remote " + target, timeout: timeout, probe: true, env: env}, args...)
 	if err != nil {
 		return "", err
 	}
@@ -203,13 +245,16 @@ type CloneOptions struct {
 	// credential.helper= -c credential.helper=<it> clone` (the empty value
 	// clears the user's helpers, such as a keychain holding another login)
 	// and written into the clone's local config with the same two
-	// `clone --config` values, so later fetches use it too.
+	// `clone --config` values, so later fetches use it too. A clone FetchAs
+	// names an identity for ignores it: gh is the clone command's only
+	// helper, and the clone keeps none.
 	CredentialHelper string
 }
 
 // Clone clones url into the absolute path dest (parents are created). URLs with
 // embedded credentials are refused; authentication comes from the user's git
-// credential helper or ssh agent.
+// credential helper or ssh agent, or, with FetchAs, from the identity it
+// names for a github.com repository (CloneWith).
 func (c *Client) Clone(ctx context.Context, repoURL, dest string) error {
 	return c.CloneWith(ctx, repoURL, dest, CloneOptions{})
 }
@@ -228,8 +273,20 @@ func (c *Client) CloneWith(ctx context.Context, repoURL, dest string, opt CloneO
 	if err := checkAbsPath(dest); err != nil {
 		return err
 	}
+	// With FetchAs, a github.com repository is cloned as the identity it
+	// names: over HTTPS, gh the clone command's only helper, the identity's
+	// env. The clone keeps no helper of its own (CredentialHelper aside):
+	// magnum's own fetches name theirs, and any other git there asks the
+	// user's (`magnum git-credential` on a server).
+	asURL, env, err := c.fetchAs(ctx, repoURL)
+	if err != nil {
+		return fmt.Errorf("gitx: clone %s: %w", repoURL, err)
+	}
 	var global, local []string
-	if h := opt.CredentialHelper; h != "" {
+	switch h := opt.CredentialHelper; {
+	case asURL != "":
+		repoURL, global = asURL, slices.Clone(ghOnlyHelper)
+	case h != "":
 		if strings.ContainsAny(h, "\n\r\x00") {
 			return errors.New("gitx: clone: malformed credential helper")
 		}
@@ -237,10 +294,16 @@ func (c *Client) CloneWith(ctx context.Context, repoURL, dest string, opt CloneO
 		local = []string{"--config", "credential.helper=", "--config", "credential.helper=" + h}
 	}
 	args := slices.Concat(global, []string{"clone", "--quiet"}, local, []string{"--", repoURL, dest})
+	cmdEnv := gitEnv(true)
+	for k, v := range env {
+		if _, own := cmdEnv[k]; !own {
+			cmdEnv[k] = v
+		}
+	}
 	cmd := execx.Cmd{
 		Name:    "git",
 		Args:    args,
-		Env:     gitEnv(true),
+		Env:     cmdEnv,
 		Unset:   ScrubbedEnv(),
 		Timeout: cloneTimeout,
 		Mutates: true,

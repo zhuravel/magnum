@@ -83,6 +83,10 @@ func runIdentities(c *Context, sub, name string, asJSON bool) int {
 	if sub == "list" {
 		return identitiesList(ctx, c, a.Store, a.Config)
 	}
+	if id := a.Config.IdentityByName(name); id != nil && id.Former {
+		fmt.Fprintf(c.Stdout, "identity %s is former: %s\n", name, formerWords)
+		return 0
+	}
 	var srcs []identity.Source
 	for _, n := range a.IdentityNames() {
 		if s := a.Identities[n]; s != nil {
@@ -91,6 +95,10 @@ func runIdentities(c *Context, sub, name string, asJSON bool) int {
 	}
 	return identitiesCheck(ctx, c, a.Store, srcs, name, asJSON)
 }
+
+// formerWords say what a former identity ([[identity]] former) is, for
+// `magnum identities check` and doctor.
+const formerWords = "declared for the reviews its login posted (a PR's former logins); never minted, polled or checked"
 
 // identitiesKick wakes the daemon after a check (engine.KickDaemon; tests
 // replace it).
@@ -329,9 +337,12 @@ func identitiesList(ctx context.Context, c *Context, st *store.Store, cfg *confi
 			}
 		}
 		check, _, _ := st.GetKV(ctx, store.KVIdentityCheck(id.Name))
-		if check == "" {
+		switch {
+		case id.Former:
+			check = "former (never checked)"
+		case check == "":
 			check = "never (run `magnum identities check`)"
-		} else if check == "fail" {
+		case check == "fail":
 			if why, _, _ := st.GetKV(ctx, store.KVIdentityError(id.Name)); why != "" {
 				check += ": " + textx.Clip(why, 60)
 			}

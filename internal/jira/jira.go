@@ -120,6 +120,10 @@ type Client struct {
 	// URL is the site, https ("https://example.atlassian.net"; config.Jira
 	// validates it).
 	URL string
+	// APIURL, when set, is where the API calls go instead of URL (a gateway
+	// in front of the site, such as https://api.atlassian.com/ex/jira/<cloud
+	// id>; config.Jira's api_url): an issue's link keeps URL.
+	APIURL string
 	// User is the account's email and TokenFile the file holding its API
 	// token (ReadToken).
 	User      string
@@ -227,7 +231,7 @@ func (c *Client) get(ctx context.Context, path, label string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	conf, err := curlConfig(strings.TrimRight(c.URL, "/")+path, c.User, token)
+	conf, err := curlConfig(strings.TrimRight(cmp.Or(c.APIURL, c.URL), "/")+path, c.User, token)
 	if err != nil {
 		return nil, err
 	}
@@ -273,11 +277,11 @@ func (c *Client) get(ctx context.Context, path, label string) ([]byte, error) {
 // on a line of its own.
 func curlConfig(u, user, token string) ([]byte, error) {
 	if !strings.HasPrefix(u, "https://") {
-		return nil, errors.New("jira.url must be https")
+		return nil, errors.New("jira.url (and jira.api_url) must be https")
 	}
 	qu, err := quote(u)
 	if err != nil {
-		return nil, errors.New("jira.url holds a control character")
+		return nil, errors.New("jira.url (or jira.api_url) holds a control character")
 	}
 	if user == "" || strings.ContainsAny(user, ": ") {
 		return nil, errors.New("jira.user must be the account's email (no colon, no space)")

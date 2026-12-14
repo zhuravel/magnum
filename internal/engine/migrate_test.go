@@ -983,3 +983,51 @@ func TestPreviousReviewCountsAFormerLoginsReview(t *testing.T) {
 		}
 	})
 }
+
+// A former identity ([[identity]] former = true: its login alone, which the
+// app never builds, so the engine has no source of it) still counts among a
+// PR's former logins, so the reviews it posted stay magnum's, while the
+// engine's token refresh and health checks never reach it.
+func TestAFormerIdentityStillCountsAsAFormerLogin(t *testing.T) {
+	m := newMigHarness(t)
+	pr := m.reviewedByA()
+	m.cfg.Identities = append(m.cfg.Identities, config.Identity{Name: "old-app", Kind: "app", Login: "old[bot]", Former: true})
+	if _, built := m.d.Identities["old-app"]; built {
+		t.Fatal("the harness built a source of the former identity")
+	}
+	m.e.setKV(m.ctx, KVPRFormerIdentities(pr.ID), `["old-app","talkable-app"]`)
+	pr.Identity = "zhuravel-app"
+	wantStrings(t, "formerLogins", m.e.formerLogins(m.ctx, pr), []string{"old[bot]", "talkable[bot]"})
+	m.e.refreshIdentities(m.ctx)
+	m.e.warmIdentities(m.ctx, true)
+	for _, key := range []string{store.KVIdentityCheck("old-app"), store.KVIdentityTickError("old-app")} {
+		if v, ok := m.e.getKV(m.ctx, key); ok {
+			t.Errorf("%s = %q: the engine checked or refreshed the former identity", key, v)
+		}
+	}
+}
+
+// A former identity has no key by declaration: the round dismisses none of
+// its reviews and warns about none, as it would for an identity whose
+// client is missing by accident.
+func TestAFormerIdentitysReviewsStayWithoutAWarning(t *testing.T) {
+	m := newMigHarness(t)
+	m.reviewedByA()
+	m.client("talkable-app").allReviews = map[int][]github.Review{2: aLeftReviews()}
+	m.withoutClient("talkable-app")
+	for i := range m.cfg.Identities {
+		if m.cfg.Identities[i].Name == "talkable-app" {
+			m.cfg.Identities[i].Former = true
+		}
+	}
+
+	m.cfg.Watches[0].Identity = "zhuravel-app"
+	got := migRereview(m.harness, 2, "b2")
+
+	if failed := approvalEvents(t, m.harness, 2, "review.former_dismiss_failed"); len(failed) != 0 {
+		t.Fatalf("review.former_dismiss_failed events: %+v", failed)
+	}
+	if got.State != store.PRReviewed || deref(got.LastReviewID) != 501 {
+		t.Fatalf("PR after the round: %s review %v", got.State, got.LastReviewID)
+	}
+}

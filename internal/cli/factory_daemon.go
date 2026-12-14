@@ -401,6 +401,11 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// fix identity: its pane gets that identity's env and its git env.
 	ids := newFixerIdentities(cfg, l, run, d.Log)
 	d.ids = ids
+	// [github] fetch_as_poll: the factory's fetches, clones and ls-remotes
+	// go as each repository's poll identity, as the review daemon's do.
+	if cfg.GitHub.FetchAsPoll {
+		git.FetchAs = ids.fetchAs
+	}
 	// Magnum's registry, read only: the local review's waits on magnum's
 	// rounds, and your overrule of Codex's reading (`magnum resume --tool
 	// codex`), which the runtime's launch gate honors as the engine does.
@@ -441,7 +446,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// The tickets of intake: the [jira] site's client, reading with curl
 	// (the token on stdin, never in a pane).
 	if cfg.Jira.On() {
-		d.Jira = &jira.Client{Runner: run, URL: cfg.Jira.URL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
+		d.Jira = &jira.Client{Runner: run, URL: cfg.Jira.URL, APIURL: cfg.Jira.APIURL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
 		deps.Jira = d.Jira
 	}
 	// The issues of Linear keys: Linear's client when [linear] is on, the
@@ -666,6 +671,23 @@ func (f *fixerIdentities) PushEnv(ctx context.Context, name string) (map[string]
 		return nil, errors.New(execx.Redact(err.Error()))
 	}
 	return env, nil
+}
+
+// fetchAs is the factory's gitx.Client.FetchAs under [github]
+// fetch_as_poll: the env of github.com/<owner>/<repo>'s poll identity
+// (config.Config.PollIdentityFor), made as the fixer's pane's (PushEnv: an
+// App's token fresh in its gh config dir, a gh identity's own dir); ok
+// false for an owner no watch names, or a former identity.
+func (f *fixerIdentities) fetchAs(ctx context.Context, owner, repo string) (map[string]string, bool, error) {
+	id := f.cfg.PollIdentityFor(owner, repo)
+	if id == nil || id.Former {
+		return nil, false, nil
+	}
+	env, err := f.PushEnv(ctx, id.Name)
+	if err != nil {
+		return nil, false, err
+	}
+	return env, true, nil
 }
 
 // daemonPusher is an identity that mints a token of the daemon's own for

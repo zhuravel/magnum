@@ -47,10 +47,15 @@ var ghTokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITH
 const ghPRFields = "number,url,author,baseRefName,headRefOid,isDraft,headRepository,headRepositoryOwner"
 
 // operatorGHDir is your own gh config directory, where gh and its git
-// credential helper read your login: $GH_CONFIG_DIR when your environment
-// sets one, else $XDG_CONFIG_HOME/gh, else ~/.config/gh (gh's own order),
-// named explicitly so that no other config dir can stand in for it.
-func operatorGHDir() (string, error) {
+// credential helper read your login as gh identity id: its gh_config_dir
+// when it names one (a login of that owner's apart from gh's default),
+// else $GH_CONFIG_DIR when your environment sets one, else
+// $XDG_CONFIG_HOME/gh, else ~/.config/gh (gh's own order), named
+// explicitly so that no other config dir can stand in for it.
+func operatorGHDir(id config.Identity) (string, error) {
+	if id.GHConfigDir != "" {
+		return id.GHConfigDir, nil
+	}
 	if d := os.Getenv("GH_CONFIG_DIR"); d != "" {
 		return d, nil
 	}
@@ -72,7 +77,7 @@ func asOperator(ctx context.Context, cfg *config.Config, id config.Identity, run
 	if env, err = identity.NewGH(id, run).Env(ctx); err != nil {
 		return nil, nil, err
 	}
-	dir, err := operatorGHDir()
+	dir, err := operatorGHDir(id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -133,7 +138,7 @@ func OperatorReadEnv(ctx context.Context, id config.Identity, run execx.Runner) 
 	if err != nil {
 		return nil, err
 	}
-	dir, err := operatorGHDir()
+	dir, err := operatorGHDir(id)
 	if err != nil {
 		return nil, err
 	}
@@ -180,6 +185,34 @@ func (e *Engine) operatorGit(ctx context.Context, repo string) (*gitx.Client, er
 	}
 	g := gitx.New(operatorRunner{next: e.run, env: env, unset: unset})
 	g.HTTPSFetch = e.d.Git.HTTPSFetch
+	return g, nil
+}
+
+// pushGit is the git the publish of task repo repo pushes with, and reads
+// the remote branch with before its push: as the App [factory] push_as
+// names for it (config.Config.FactoryPushAs), in its gh config dir with its
+// token fresh (Deps.Pushes' PushEnv, as the fix lane's merge of a parent
+// pushes), none of the daemon's GitHub tokens inherited, and through the
+// engine's runner (behind the deny list), and always over HTTPS
+// (HTTPSFetch: a github.com SSH origin would push with your SSH key, not as
+// the App); git itself, as you (operatorGit), without push_as. The PR
+// still opens as you.
+func (e *Engine) pushGit(ctx context.Context, repo string, git *gitx.Client) (*gitx.Client, error) {
+	name := e.cfg.FactoryPushAs(repo)
+	if name == "" {
+		return git, nil
+	}
+	if e.d.Pushes == nil {
+		return nil, fmt.Errorf("[factory] push_as names %s, and this factory daemon has no identity to push as", name)
+	}
+	env, err := e.d.Pushes.PushEnv(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("the token of %s, the App the publish pushes as ([factory] push_as): %w", name, err)
+	}
+	unset := slices.Concat(unsetEnv(e.cfg), ghTokens)
+	slices.Sort(unset)
+	g := gitx.New(operatorRunner{next: e.run, env: env, unset: slices.Compact(unset)})
+	g.HTTPSFetch = true
 	return g, nil
 }
 

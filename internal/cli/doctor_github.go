@@ -12,20 +12,57 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 )
 
+// doctorGH checks gh's logins: each gh identity with a gh config dir of its
+// own (gh_config_dir) in that dir (doctorGHDir), and gh's default login,
+// which every other gh identity expects. The default login goes unchecked
+// only when gh identities exist and every one has its own dir: a server
+// keeps gh's default login empty.
 func doctorGH(ctx context.Context, d doctorDeps) []doctorCheck {
+	var out []doctorCheck
+	var onDefault []config.Identity
+	for _, id := range d.Config.Identities {
+		switch {
+		case id.Kind != "gh":
+		case id.GHConfigDir != "":
+			out = append(out, doctorGHDir(ctx, d, id))
+		default:
+			onDefault = append(onDefault, id)
+		}
+	}
+	if len(out) > 0 && len(onDefault) == 0 {
+		return out
+	}
 	login, err := doctorExec(ctx, d, 20*time.Second, "", map[string]string{"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"},
 		"gh", "api", "user", "--jq", ".login")
 	if err != nil {
-		return []doctorCheck{doctorFailed("gh", "gh cannot read the GitHub API: "+err.Error(), "run `gh auth login --hostname github.com` as your user")}
+		return append(out, doctorFailed("gh", "gh cannot read the GitHub API: "+err.Error(), "run `gh auth login --hostname github.com` as your user"))
 	}
 	login = strings.TrimSpace(login)
-	for _, id := range d.Config.Identities {
-		if id.Kind == "gh" && !strings.EqualFold(id.Login, login) {
-			return []doctorCheck{doctorFailed("gh", fmt.Sprintf("gh is logged in as %s but identity %s expects %s", login, id.Name, id.Login),
-				"run `gh auth switch --user "+id.Login+"` (or `gh auth login`)")}
+	for _, id := range onDefault {
+		if !strings.EqualFold(id.Login, login) {
+			return append(out, doctorFailed("gh", fmt.Sprintf("gh is logged in as %s but identity %s expects %s", login, id.Name, id.Login),
+				"run `gh auth switch --user "+id.Login+"` (or `gh auth login`)"))
 		}
 	}
-	return []doctorCheck{doctorOK("gh", "gh is logged in as "+login)}
+	return append(out, doctorOK("gh", "gh is logged in as "+login))
+}
+
+// doctorGHDir checks gh identity id's own gh config dir (gh_config_dir):
+// `gh api user` there, none of the environment's GitHub tokens over it,
+// must answer the identity's login.
+func doctorGHDir(ctx context.Context, d doctorDeps, id config.Identity) doctorCheck {
+	name, dir := "gh "+id.Name, inspTilde(id.GHConfigDir)
+	env := map[string]string{"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_CONFIG_DIR": id.GHConfigDir, "GH_TOKEN": "",
+		"GITHUB_TOKEN": "", "GH_HOST": "github.com"}
+	fix := "GH_CONFIG_DIR=" + dir + " gh auth login --hostname github.com --with-token (a token of " + id.Login + "'s on stdin)"
+	login, err := doctorExec(ctx, d, 20*time.Second, "", env, "gh", "api", "user", "--jq", ".login")
+	if err != nil {
+		return doctorFailed(name, fmt.Sprintf("gh cannot read the GitHub API in %s (identity %s's gh_config_dir): %v", dir, id.Name, err), fix)
+	}
+	if login = strings.TrimSpace(login); !strings.EqualFold(login, id.Login) {
+		return doctorFailed(name, fmt.Sprintf("gh is logged in as %s in %s but identity %s expects %s", login, dir, id.Name, id.Login), fix)
+	}
+	return doctorOK(name, fmt.Sprintf("gh is logged in as %s in %s", login, dir))
 }
 
 func doctorIdentities(ctx context.Context, d doctorDeps) []doctorCheck {
@@ -40,6 +77,10 @@ func doctorIdentities(ctx context.Context, d doctorDeps) []doctorCheck {
 	for _, id := range d.Config.Identities {
 		name := "identity " + id.Name
 		head := fmt.Sprintf("identity %s (%s, %s)", id.Name, id.Kind, id.Login)
+		if id.Former {
+			out = append(out, doctorOK(name, head+": former: "+formerWords))
+			continue
+		}
 		if id.Kind == "app" && id.PrivateKeyEnv != "" && d.Getenv != nil && d.Getenv(id.PrivateKeyEnv) == "" {
 			key := "~/.config/magnum/keys/" + id.Name + ".pem"
 			if dir := d.Layout.ConfigDir(); dir != "" {

@@ -305,6 +305,8 @@ databases = [
 #                                          # a claim flushes on the Redis REDIS_URL (or REDIS_HOST, REDIS_PORT) names;
 #                                          # keep them clear of the REDIS_DB_OFFSET of magnum's [[pool]] env
 # reviewer = "your-reviewer-login"         # requested as the PR's reviewer once CI is green (a later milestone)
+# push_as = "fixer-app"                    # the fixer App the publish pushes this repository's branches as (its gh
+#                                          # config dir), over [factory] push_as; the PR still opens as you
 # error_skill = "error-tracker"            # the read-only skill an investigator reads the ticket's error through
 # pr_body_skill = "example:create-pr"     # the skill the judge writes the PR's description with (your team's layout), a
 #                                          # one-word name; none: the factory's own outline. The table from the ticket's

@@ -2,6 +2,7 @@
 package config
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -343,6 +344,12 @@ type GitHub struct {
 	// and with or without "[bot]" (github.SetBots, which the CLI sets as it
 	// loads the config). None by default.
 	Bots []string `toml:"bots"`
+	// FetchAsPoll makes magnum's fetches, clones and ls-remotes of a
+	// github.com repository go as the poll identity of its watch
+	// (Config.PollIdentityFor): over HTTPS, gh git's only credential
+	// helper, in that identity's gh config dir. Off (default): a fetch goes
+	// as before, through gh's default login or the user's own helper.
+	FetchAsPoll bool `toml:"fetch_as_poll"`
 }
 
 type Herdr struct {
@@ -412,6 +419,18 @@ type Identity struct {
 	// UserID is an App's bot user's numeric GitHub id (kind app only; 0 =
 	// unset): a fixer App's commits carry <user_id>+<login>@users.noreply.github.com.
 	UserID int64 `toml:"user_id"`
+	// GHConfigDir is the gh config directory a kind gh identity acts in
+	// (GH_CONFIG_DIR; ~ and paths relative to the user config's directory
+	// resolved): a login of your own account apart from gh's default one,
+	// such as one owner's fine-grained token. Every gh call as the identity
+	// reads it: approvals, CI dispatch, the factory's PR open, its panes'
+	// gh. "" = gh's default login, as before.
+	GHConfigDir string `toml:"gh_config_dir"`
+	// Former marks an App identity magnum no longer posts, polls or mints
+	// as, declared only so that the reviews its login posted stay magnum's
+	// (a PR's former logins, engine.KVPRFormerIdentities): it takes only
+	// name, kind = "app" and login, and nothing may act as it.
+	Former bool `toml:"former"`
 }
 
 // DismissStale reports whether the identity dismisses its own stale CHANGES_REQUESTED.
@@ -1251,6 +1270,7 @@ func (c *Config) expand() {
 	}
 	for i := range c.Identities {
 		c.Identities[i].PrivateKeyFile = c.configPath(c.Identities[i].PrivateKeyFile)
+		c.Identities[i].GHConfigDir = c.configPath(c.Identities[i].GHConfigDir)
 	}
 	c.Webhooks.TokenFile = c.configPath(c.Webhooks.TokenFile)
 	c.Jira.TokenFile = c.configPath(c.Jira.TokenFile)
@@ -1323,6 +1343,25 @@ func (c *Config) WatchFor(fullName string) *Watch {
 		}
 	}
 	return nil
+}
+
+// PollIdentityFor is the identity magnum reads github.com/<owner>/<name>
+// as: the poll identity (its identity without one) of the watch that
+// covers the repository, else of the first watch of its owner, in any
+// case (a dependency the watch does not review, a gem or a submodule of
+// the owner's, which the owner's App installation may reach); nil when no
+// watch names the owner. The fetches as the poll identity ([github]
+// fetch_as_poll) and `magnum git-credential` find their identity so.
+func (c *Config) PollIdentityFor(owner, name string) *Identity {
+	w := c.WatchFor(owner + "/" + name)
+	if w == nil {
+		i := slices.IndexFunc(c.Watches, func(w Watch) bool { return strings.EqualFold(w.Owner, owner) })
+		if i < 0 {
+			return nil
+		}
+		w = &c.Watches[i]
+	}
+	return c.IdentityByName(cmp.Or(w.PollIdentity, w.Identity))
 }
 
 // RepoFor returns the [[repo]] block for owner/name, or nil.

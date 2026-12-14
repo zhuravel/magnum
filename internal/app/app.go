@@ -317,12 +317,20 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 		a.closers = append(a.closers, my.Close)
 	}
 
-	// Identities and their gh clients.
+	// Identities and their gh clients. A former identity gets neither: it
+	// is declared for its PRs' former logins alone, and nothing mints,
+	// checks or polls as it.
 	a.Identities = map[string]identity.Source{}
 	for _, id := range cfg.Identities {
+		if id.Former {
+			continue
+		}
 		a.Identities[id.Name], a.gh[id.Name] = newIdentity(cfg, layout, a.Runner, opts.HTTPClient, opts.Getenv, id)
 	}
 	a.GitHub = a.githubFor
+	if cfg.GitHub.FetchAsPoll {
+		a.Git.FetchAs = a.fetchAs
+	}
 
 	a.AgentTag, a.Mise, a.HookSocket, a.Scratch, a.Services = opts.AgentTag, opts.Mise, opts.HookSocket, opts.Scratch, opts.Services
 	switch {
@@ -361,7 +369,11 @@ func NewIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, id c
 func newIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, httpClient *http.Client, getenv func(string) string,
 	id config.Identity) (identity.Source, *github.Client) {
 	if id.Kind != "app" {
-		return identity.NewGH(id, run), &github.Client{Run: run, Env: map[string]string{}}
+		env := map[string]string{}
+		if id.GHConfigDir != "" { // its own login: the dir, the daemon's GitHub tokens blanked
+			env = identity.DirEnv(id, layout)
+		}
+		return identity.NewGH(id, run), &github.Client{Run: run, Env: env}
 	}
 	httpClient = githubHTTPClient(cfg.GitHub.Transport, run, httpClient, layout, id.Name)
 	app := identity.NewApp(id, layout, httpClient, getenv, nil, identity.WithRunner(run),
@@ -370,6 +382,27 @@ func newIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, http
 	// retry the call once.
 	return app, &github.Client{Run: run, Reauth: app.Reauth, Env: map[string]string{
 		"GH_CONFIG_DIR": app.ConfigDir(), "GH_TOKEN": "", "GITHUB_TOKEN": ""}}
+}
+
+// fetchAs is the app's gitx.Client.FetchAs under [github] fetch_as_poll:
+// the env of github.com/<owner>/<repo>'s poll identity
+// (config.Config.PollIdentityFor), an App's with its token fresh in its gh
+// config dir, a gh identity's own dir; ok false for an owner no watch
+// names, or an identity the app did not build (a former one).
+func (a *App) fetchAs(ctx context.Context, owner, repo string) (map[string]string, bool, error) {
+	id := a.Config.PollIdentityFor(owner, repo)
+	if id == nil {
+		return nil, false, nil
+	}
+	src := a.Identities[id.Name]
+	if src == nil {
+		return nil, false, nil
+	}
+	env, err := src.Env(ctx)
+	if err != nil {
+		return nil, false, fmt.Errorf("identity %s: %w", id.Name, err)
+	}
+	return env, true, nil
 }
 
 // githubHTTPClient is the client App identity name uses for its own REST
@@ -478,7 +511,7 @@ func (a *App) wire() {
 	// file problem warns once per daemon start (WarnTokenFile).
 	var tickets, linearTickets pipeline.Tickets
 	if cfg.Jira.On() {
-		tickets = &jira.Client{Runner: a.Runner, URL: cfg.Jira.URL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
+		tickets = &jira.Client{Runner: a.Runner, URL: cfg.Jira.URL, APIURL: cfg.Jira.APIURL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
 	}
 	if cfg.Linear.On() {
 		linearTickets = &linear.Client{Runner: a.Runner, TokenFile: cfg.Linear.TokenFile}
