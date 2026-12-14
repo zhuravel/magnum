@@ -92,6 +92,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -1354,9 +1355,11 @@ func (e *Engine) endWalkerAsk(ctx context.Context, q *qaSubject, role string) er
 // (its open and osascript, as the local walker's, and its security and
 // secret-tool), kept apart so the copies' servers, which put the factory's
 // shims first on their PATH, never meet the two refusals.
-func (e *Engine) stagingShims() string {
-	return filepath.Join(e.d.Layout.FactoryShims(), "staging-walker")
-}
+func (e *Engine) stagingShims() string { return StagingShims(e.d.Layout) }
+
+// StagingShims is the staging walker's folder of shims in l's state dir,
+// first on the walker's PATH.
+func StagingShims(l paths.Layout) string { return filepath.Join(l.FactoryShims(), "staging-walker") }
 
 // The staging walker's shims of Keychain's security and Linux's
 // secret-tool: each says on stderr, in one line, what it refused and exits

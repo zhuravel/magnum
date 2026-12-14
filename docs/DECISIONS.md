@@ -27009,6 +27009,120 @@ skill versions); people add theirs to the sections before it, at the end of the 
   stays there when the key changes. Tests: TestEvalWorktreesDefaultsToNoneExpandsTildeAndStaysOffAVolumesRoot,
   TestEvalWorktreesHoldsBothReplaysCaseWorktreesApart, TestAReplayIntoEvalWorktreesOnAnAbsentVolumeCreatesNothing
   (fails with `MkdirAll` back), TestTheGatesCaseWorktreesAreNotEvalRunsOwn, TestBaselineKnowsWhereMagnumStartsSessions.
+- **`magnum registry rehome` moves the registries to another machine, and `registry snapshot` copies them**
+  (2026-12-14, the Linux port's L3). The registries' rows name the machine they ran on, and a copy on a server
+  would hold every new round and launch forever: kv `herdr.panes` names the old pane server's socket, so the
+  first tick sees a move due (`engine.panesMoveDue`), and the move waits while no server runs at the old place
+  and rows hold its ids (`moveNoServer`); the factory's start does the same (`factoryPanesAt`). The copied slot
+  rows push new slots to higher numbers (`slots.NextSlotNumber` skips every name not removed) and turn lost. No
+  tool did this, and hand SQL across about 30 tables was the fallback. `rehome` runs with both daemons stopped: it
+  holds `ops.lock`, `magnum.lock` and `factory.lock` for its whole run, in that order (`acquireOps`'s: a review
+  daemon that starts meanwhile sees `ops.lock` held and exits non-zero for launchd to start it again, where the
+  other order left a moment in which it exited 0 as "already running"), and refuses when one is held or a
+  pidfile names a live daemon. It opens each registry with a `BeforeMigrate`
+  that refuses, so another build's schema is never migrated. In `magnum.db` and `factory/agents.db`
+  (`store.Rehome`, one transaction each) it forgets every pane id as `ForgetHerdrIDs` does, drops
+  `herdr.panes.*`, `herdr.panes_move` and `herdr.panes_move.*`, and records the config's place unbound, once the
+  config puts both daemons' panes on `--endpoint`'s backend and socket (else the first tick would move them). It
+  marks every pool and per-PR slot removed with no disk action and closes their open assignments: a per-PR row
+  in use would otherwise be handed back unchanged with the old path (`perpr.go`'s claimed row). It rewrites the
+  prefix of `--from-data` (and each `--map`) in `runs.report_path`, `notes_proposals.scratch`,
+  `learn_proposals.scratch` and `run_dir`, `notes_critiques.run_dir` (the migrations' data-dir columns),
+  `sessions.cwd`, `assignments.path`, `repos.clone_path`, the path variables of `sessions.env_json` and each
+  folder of its `PATH` (so the reverse stores the `PATH` it checked, with the maps applied), and fails the
+  requests that wait (the other machine's CLI asked them). It keeps `daemon.reboot_drain`. It writes
+  one `registry.rehome` event per table and the record `registry.rehomed` (from, to, at). Run again it changes
+  nothing. The record decides what a run may do (`recordRefusal`): a registry with no record moves on its first
+  trip, and one last put at `--from-data` moves on (what a daemon wrote there since is that machine's); the same
+  rehome again finishes a run cut short, until slots, sessions or runs were written after the record, when it
+  would remove the slots the new daemon made; any other record means `--from-data` is not where the registry was
+  put last, and is refused (a first version refused only the same prefixes after a write, so another
+  `--from-data` got past it). A target under a source prefix, or a source under a target, is refused for the same
+  reason. The factory registry holds no pane id, slot or acted-on data-dir path (an artifact's path is relative to
+  its task's folder); its pending requests fail, and it writes one event per table too. `--reverse --frozen
+  <snapshot>` brings the registries back and first checks them (`--verify` runs the checks alone and writes
+  nothing, also beside `--reverse`), since a hijacked agent on the server can write them and a dead launch's
+  replacement replays a session's cwd and env here (agents/dead_launch.go:144-158): each file opened `mode=ro`
+  with `trusted_schema` off; a record of the rehome to `--from-data` in magnum.db and agents.db (the Mac's own
+  registry, which never left, has none, and the frozen rows would overwrite it); `integrity_check`; the schema
+  version; every row of `sqlite_master` against a freshly migrated database of this build (blanks collapsed),
+  skipping only what SQLite makes by itself and runs nothing (the tables `sqlite_sequence` and `sqlite_stat1` to
+  `sqlite_stat4` when their SQL, blanks collapsed, starts `CREATE TABLE `, so a virtual one is compared however
+  its SQL is spaced or commented, where a raw LIKE let `CREATE  VIRTUAL` through, and the `sqlite_autoindex_*`
+  indexes with no SQL), so a trigger or a view is extra
+  whatever its name (a first version skipped every `sqlite_*` name, and `PRAGMA writable_schema` writes a trigger
+  named `sqlite_evil` that CREATE refuses but that fires all the same, on the reverse's own slot restore); every
+  path, after the maps and with `~` expanded to this machine's home as `paths.Expand` does for its daemons, under
+  the config's roots or equal to the frozen value at the same row and column; every env variable one magnum
+  writes, and the value of each that can run code (git's, ssh's, `PATH`, `BASH_ENV`, `NODE_OPTIONS`, Claude
+  Code's env file, the hooks' binary, gh's host) one this machine writes: the frozen sessions', the config's, a
+  fixer App's git env, the staging resolver's (`engine.ResolvePaneEnv`), and the QA walkers' `CLAUDE_ENV_FILE`
+  (`factory.QAClaudeEnv` of each walker's shims: a first fix admitted the shims to `PATH` but not the env file
+  beside them, so a real walker env passed only when the frozen registry held a walker session of its kind); a
+  `PATH` folder by folder, each one a frozen session's or the config's `PATH` holds, the LaunchAgent's
+  (`launchdPATH`: `~/.local/bin`, mise's shims, Homebrew's), the factory's shims in this machine's state dir
+  (first on a QA walker's `PATH`, factory/qa.go `qaWalkerCopy`, staging_qa.go `stagingWalkerEnv`), or a system
+  folder of programs, Ubuntu's defaults among them (`/usr/local/sbin`, `/usr/games`, `/usr/local/games`,
+  `/snap/bin`: a walker's `PATH` carries the Linux daemon's). The server's home folders on that `PATH` take a
+  `--map /home/magnum=$HOME` beside the more specific maps. A refusal quotes what the copy chose (names, types,
+  paths) and never shows an env value (a `PATH` folder by its position, with the advice that a `--map` covers
+  it). Then it restores every frozen slot row
+  and open assignment where it differs (the Mac's 18 slot folders would otherwise block provisioning), removes the
+  slots the server added, holds the learn proposals in `gating` or `passed` and expires the notes proposals in
+  `pending` or `applying` (the plan's "drafted" is no state of either: these are the ones that would act unseen),
+  and clears the hashes of every factory decision above the frozen registry's highest id, so `pushApproved`
+  matches no card and the card asks again. The frozen snapshot is taken after both daemons stopped, right
+  before the copy leaves: a slot made after it comes back removed while its folder is there, and provisioning
+  refuses the folder. The check trusts this machine's state dir (the shims), so the copy back brings the data
+  dir and never the state dir. Known limits: the factory registry's rows are not checked, only its schema (an
+  undelivered row of the prompt ledger written on the server is delivered here as it stands), and
+  `MAGNUM_CONFIG` and `GH_CONFIG_DIR` are held to the roots, not to the values magnum writes. The rehearsal of
+  "no pane move at the first tick" cannot be `magnum daemon --once --dry-run`: `panesMoveDue` is false for a dry
+  run and for `--once` (internal/engine/pane_move.go:148-150). The check is `magnum status` after the rehome and
+  before the start, which warns when the recorded place is not the config's (internal/cli/status_gather.go:281-292,
+  `panesMoveDue` of internal/cli/herdr_sessions.go:34), and after the first real start, `magnum status` shows no
+  "moving magnum's panes" pause (status_gather.go:268-277). `snapshot` uses `VACUUM INTO` over a `mode=ro`
+  connection (refused under `query_only`), one read transaction per registry, into files created 0600. Rejected:
+  symlinks of the old paths on the server (root, they hide the problem, a compat leftover), a reverse without the
+  frozen registry (the Mac's slots would be lost), a per-key allowlist alone (an allowed variable such as
+  `GIT_CONFIG_KEY_0` or `CLAUDE_ENV_FILE` runs code with a planted value, and a copied data dir can hold the file
+  it names). Facts found for the move:
+  - `claude --resume <id>` and `codex resume <id>` with no transcript on the machine: Claude Code looks in the
+    project and its worktrees, then every project on the machine, and reports "No conversation found with session
+    ID: <id>" (https://code.claude.com/docs/en/sessions; a `-p` run exits 1, anthropics/claude-code#113867). Codex
+    takes a UUID before a name (`codex resume --help`, 0.177.4) and, by issue reports (openai/codex#16049), prints
+    "No saved session found with ID <id>" and exits 1 within seconds. magnum then sees the kind end with its shell
+    back (internal/terminal/herdrshim/driver.go:301-303, "ended in its startup"), else times out after
+    `AgentStartTimeout` (internal/agents/agents.go:69, 120 s), and `ensureAgent` starts the role fresh in the same
+    pane in the same call, so the round goes on (internal/engine/round.go:1123-1129, "resume failed; starting
+    fresh"). How fast the pane gives the shell back on the server: unknown, check in trial T1.
+  - `magnum slots adopt` works with the daemon stopped: it takes `ops.lock` in process (internal/cli/slots.go:509,
+    :339-356; internal/cli/ops_lock.go:30) and adopts the checkout itself, reviving a removed, lost or broken row
+    of that name (internal/slots/pool.go:461-466); the drain refuses only the requests a daemon answers
+    (internal/engine/reboot_drain.go:45). It needs the checkout to be a worktree of the main clone with its slug
+    marker, and the slot's databases.
+  - The factory writes `work.json` again at its start, before its pidfile (internal/factory/engine.go:1256,
+    restart.go:258-273 with `os.Getpid()`), and removes it at a clean stop (restart.go:305-309); `tick.json` at
+    each tick's start (engine.go:1512, stall.go:63-64). `focus.json` it never writes at its start: only a screen's
+    focus report does (internal/factory/requests.go:69-90), and its pid counts while a process of that pid named
+    magnum lives (requests.go:61-62, internal/engine/drain.go:71-83), when the factory holds its toasts
+    (internal/factory/alerts.go:636-650). So the copy leaves `focus.json` out.
+  Tests: TestMapPathReplacesTheLongestWholePrefix, TestRehomeMovesAMacRegistryToTheServer,
+  TestRehomeWritesCountsTheRowsADaemonWroteSince, TestRehomeRestoresTheFrozenSlotsAndHoldsTheProposals,
+  TestRehomeCheckReadsTheSchemaThePathsAndTheEnv, TestOpenReadOnlyTrustsNoSchemaAndWritesNothing,
+  TestRehomeFailsRequestsAndHoldsTheDecisionsMadeSince, TestFreshSchemaIsAMigratedRegistrys,
+  TestSchemaObjectsNamesATriggerOrViewUnderSQLitesPrefix,
+  TestRegistryRehomeMovesTheRegistriesToTheServer (no pane move as the daemon and status read it, and no lost slot
+  after it, where the reconcile's inventory found the slot and the copy lost before; another `--from-data` after a
+  daemon's write is refused), TestRegistryRehomeRefusals (under `ops.lock` it takes no daemon lock),
+  TestRegistrySnapshotCopiesTheThreeRegistries, TestRegistryRehomeReverseRestoresTheMacsRows (`--reverse --verify`
+  writes nothing, a second reverse changes nothing), TestRegistryRehomeVerifyRefusals (a trigger, a view, both
+  also named `sqlite_*` through `writable_schema`, a path outside the roots, an unknown variable, planted values, a
+  planted PATH folder, no env value shown), TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders,
+  TestRegistryRehomeReverseTakesTheQAWalkersEnvOfAnUbuntuServer (both walkers' whole env, against a frozen
+  registry with no walker session, and the stored `PATH` mapped), TestRehomeMapsAPATHFolderByFolder,
+  TestSchemaObjectsComparesAVirtualTableUnderSQLitesOwnName,
+  TestRegistryRehomeReverseRefusesARegistryThatNeverLeft, TestRegistryRehomeReverseExpandsATildeClonePath.
 
 ## The factory (2026-11-03)
 

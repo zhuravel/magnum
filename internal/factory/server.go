@@ -910,13 +910,17 @@ func ensureShims(dir string) error {
 	return nil
 }
 
+// QAClaudeEnv is the QA walker's CLAUDE_ENV_FILE in the shims directory
+// dir (FactoryShims, or StagingShims for the staging walker).
+func QAClaudeEnv(dir string) string { return filepath.Join(dir, qaClaudeEnvFile) }
+
 // ensureQAClaudeEnv writes the QA walker's CLAUDE_ENV_FILE (qaClaudeEnvFile
 // in the shims directory dir) and returns its path: one line that puts dir
 // first on PATH, which Claude Code runs before each Bash command, so the
 // shims come first in every command and the shells it starts, whatever PATH
 // the session's shell snapshot holds.
 func ensureQAClaudeEnv(dir string) (string, error) {
-	path := filepath.Join(dir, qaClaudeEnvFile)
+	path := QAClaudeEnv(dir)
 	body := "# magnum factory: the QA walker's shims (open, osascript) first on each Bash command's PATH\n" +
 		"export PATH='" + strings.ReplaceAll(dir, "'", `'\''`) + "':\"$PATH\"\n"
 	return path, fsx.WriteFileAtomic(path, []byte(body), 0o600)

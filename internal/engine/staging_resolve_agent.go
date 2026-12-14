@@ -355,6 +355,12 @@ func resolvePaneEnv(dir string, slotEnv map[string]string) map[string]string {
 	return env
 }
 
+// ResolvePaneEnv is the resolver's pane env (resolvePaneEnv), for the
+// reverse rehome's check of the variables magnum writes into a pane.
+func ResolvePaneEnv(dir string, slotEnv map[string]string) map[string]string {
+	return resolvePaneEnv(dir, slotEnv)
+}
+
 // newAgent makes the job's agent (Deps.stagingAgents), in its slot.
 func (w *resolveWork) newAgent() (stagingAgent, error) {
 	job, e := w.job, w.e

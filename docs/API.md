@@ -12877,6 +12877,10 @@ func RecoverNotesApply(ctx context.Context, st *store.Store, nr notes.Repo, p st
     stale against those notes. It reports what it did ("" when p no longer waits
     for a recovery) and writes an event.
 
+func ResolvePaneEnv(dir string, slotEnv map[string]string) map[string]string
+    ResolvePaneEnv is the resolver's pane env (resolvePaneEnv), for the reverse
+    rehome's check of the variables magnum writes into a pane.
+
 func RestartableSessions(ctx context.Context, st *store.Store, cfg *config.Config, kind string, prID int64) (sessions []store.Session, pinned int, err error)
     RestartableSessions are the live sessions `magnum restart-sessions --tool
     kind` restarts: each one runs an agent of kind (its recorded kind, else its
@@ -18484,6 +18488,10 @@ func PromptNames(cfg *config.Config) []string
     the writer's fix turns', once each; the daemon loads them at startup
     (config.SnapshotPrompts).
 
+func QAClaudeEnv(dir string) string
+    QAClaudeEnv is the QA walker's CLAUDE_ENV_FILE in the shims directory dir
+    (FactoryShims, or StagingShims for the staging walker).
+
 func QuestionKey(text string) string
     QuestionKey is how a question is told from the questions the task asked,
     here and in the CLI: registry.QuestionKey (its text, lowercased, without its
@@ -18638,6 +18646,10 @@ func StagingIdentity(cfg *config.Config, repo string) (config.Identity, error)
     a pushed PR stays deploying, never latest); a repository no watch covers
     reads as the gh identity the factory publishes as (operatorIdentity),
     as you (OperatorReadEnv).
+
+func StagingShims(l paths.Layout) string
+    StagingShims is the staging walker's folder of shims in l's state dir,
+    first on the walker's PATH.
 
 func TaskKey(t registry.Task) string
     TaskKey names a task as the screen and the waits do: its Jira key, else
@@ -21911,6 +21923,9 @@ const DecidedByRule = "rule"
     in its note: a push has no reason of its own to keep there, so no column is
     needed. The statistics count such a push apart from your decisions.
 
+const KindRehome = store.KindRehome
+    KindRehome is the kind of the event Rehome writes.
+
 const ReadyWait = "ready to push"
     ReadyWait starts what a task at its ready card waits on you for ("ready to
     push (card 2): PR-12345 a title"): the stats find the card's wait by these
@@ -21970,6 +21985,10 @@ func AnswersMarkdownCited(qs []Question, cites map[int64]Question) string
     (its task, revision and position), never its words, and says it is not the
     operator's word on this question.
 
+func FreshSchema(ctx context.Context) ([]store.SchemaObject, error)
+    FreshSchema is the schema of a factory registry freshly migrated with this
+    build's migrations, for the reverse rehome's check.
+
 func JiraCommentKey(id int64, milestone string) string
     JiraCommentKey is the key of task id's Jira comment at milestone.
 
@@ -21986,6 +22005,10 @@ func LatestSchemaVersion() int
 func LinkTask(t Task) stacklink.Task
     LinkTask is task t as stacklink's walk reads it: its key is its Jira key,
     else "task <id>" (stacklink.Key).
+
+func MaxDecisionID(ctx context.Context, q store.Querier) (int64, error)
+    MaxDecisionID is the highest decision id of the factory registry q reads (0
+    for none): a frozen registry's, for RehomeFactory.HoldAfter.
 
 func NormLabel(s string) string
     NormLabel is an option's label as answers are matched to it: trimmed,
@@ -22969,6 +22992,10 @@ func (r *Registry) RecordShadow(ctx context.Context, id int64, label string, cit
     while past_answers is shadow: the label of the option, from your answer to
     question citeID. Nothing is answered.
 
+func (r *Registry) Rehome(ctx context.Context, p RehomeFactory) ([]store.RehomeCount, error)
+    Rehome writes p in one transaction and returns its counts, one per table it
+    changed, and an event per table. Run again it changes nothing.
+
 func (r *Registry) ReleasePRWorkLease(ctx context.Context, id int64, holder string) error
     ReleasePRWorkLease ends holder's lease on PR work row id; a lease of another
     holder, or none, is left as it is.
@@ -23130,6 +23157,17 @@ func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to
 
 func (r *Registry) WorkCycles(ctx context.Context, workID int64) ([]Cycle, error)
     WorkCycles returns a PR work's local rounds in order.
+
+type RehomeFactory struct {
+	// From and To are the data-dir prefixes, named in the event.
+	From, To string
+	// HoldAfter, when above zero, holds for the operator every decision
+	// whose id is above it (made on the other machine after the frozen
+	// registry was taken): a push decision then matches no card (its head,
+	// report and diff hashes are cleared) and the card asks again.
+	HoldAfter int64
+}
+    RehomeFactory is what Rehome changes.
 
 type Request struct {
 	ID      int64
@@ -44640,8 +44678,18 @@ const (
 const FreshFullPass = "full"
     FreshFullPass is the KVPRFresh value of a requested full pass.
 
+const KVRehomed = "registry.rehomed"
+    KVRehomed is the record of the registry's last rehome (Rehomed as JSON).
+    A rehome run again with the same prefixes finds it and is refused once
+    the registry was written to since (RehomeWrites): a daemon ran on it,
+    and a second rehome would remove the slots it made and forget its panes.
+
 const KVSessionConversations = "session.*.conversation"
     KVSessionConversations is the KVKeys glob of every KVSessionConversation.
+
+const KindRehome = "registry.rehome"
+    KindRehome is the kind of the events Rehome writes, one per table it
+    changed.
 
 const LearnDismissFailures = 2
     LearnDismissFailures is how many failed gates of skill proposals may compare
@@ -44730,6 +44778,26 @@ var InFlightStates = []string{PRClaiming, PRReviewing, PRVerifying}
 var MissStages = []string{MissStagePlan, MissStageCode, MissStageReview}
     MissStages are the stages a classifier may give (MissStage*).
 
+var PathColumns = []PathColumn{
+	{"runs", "report_path"},
+	{"notes_proposals", "scratch"},
+	{"learn_proposals", "scratch"},
+	{"learn_proposals", "run_dir"},
+	{"notes_critiques", "run_dir"},
+	{"sessions", "cwd"},
+	{"assignments", "path"},
+	{"repos", "clone_path"},
+}
+    PathColumns are the columns of magnum's schema that hold a machine path
+    the daemons act on: a run's report folder (the fix loop, late results and
+    whiteboards read it), a proposal's scratch and run folders, a critique's run
+    folder, a session's working directory (a dead launch's replacement starts
+    there), an assignment's checkout and a repository's clone. Rehome rewrites
+    their prefixes; the reverse's check holds them to the machine's roots.
+    A slot's path and main clone are not here: a rehome marks the slots removed,
+    or restores them from the frozen registry, and never rewrites them. History
+    (events, prompts, results) keeps its paths.
+
 
 FUNCTIONS
 
@@ -44746,6 +44814,12 @@ func ApplyMigrations(ctx context.Context, db *sql.DB, set []Migration, before fu
     instead of applying them twice; open db with BEGIN IMMEDIATE transactions
     (_txlock=immediate) for that. On error from and to are zero.
 
+func CopyInto(ctx context.Context, src, dst string) error
+    CopyInto copies the SQLite file at src into dst, an absent or empty file,
+    with VACUUM INTO over a connection opened mode=ro with trusted_schema off
+    (VACUUM INTO is refused under query_only): one read transaction, so the copy
+    is consistent, and a writer in WAL mode never waits for it.
+
 func DayKey(t time.Time) string
     DayKey is the local calendar day of t ("2006-01-02"), the value stored in
     prs.rounds_day next to rounds_today.
@@ -44761,6 +44835,10 @@ func FindingOrigin(title string) string
 func FormatTime(t time.Time) string
     FormatTime renders t in UTC with TimeFormat. Every timestamp written to the
     database must go through it.
+
+func IntegrityCheck(ctx context.Context, q Querier) error
+    IntegrityCheck is nil when SQLite's PRAGMA integrity_check finds the
+    database whole, else the problems it names.
 
 func IsFlagDismissed(ghState, prevState, headSHA, reviewedSHA string, muted, forced bool) bool
     IsFlagDismissed reports whether a PR is muted without being flagged,
@@ -44929,6 +45007,16 @@ func LatestSchemaVersion() int
     LatestSchemaVersion is the highest migration version embedded in this
     binary.
 
+func MapPath(p string, maps []PrefixMap) (string, bool)
+    MapPath is p with the prefix of the map that holds it replaced, the longest
+    From first; a From matches p itself or a parent of p, never a sibling
+    that shares its letters (/a/b holds /a/b/c, not /a/bc). ok is false,
+    and p unchanged, when no map holds it.
+
+func MapPathList(list string, maps []PrefixMap) string
+    MapPathList is list, folders joined by ":" (a PATH), with each folder mapped
+    by MapPath.
+
 func NeedsMe(f NeedsMeFacts, mine func(login string) bool) string
     NeedsMe is what the operator's approval would fix on a PR magnum approved,
     "" when nothing: an open PR, not a draft and not authored by one of the
@@ -44953,6 +45041,12 @@ func OpenDeliveryState(state string) bool
     OpenDeliveryState reports whether state is an open one (intent, sent,
     unknown): a record that holds its session's next prompt on a backend that
     waits for its proof.
+
+func OpenReadOnly(path string) (*sql.DB, error)
+    OpenReadOnly opens the SQLite file at path for reads alone: mode=ro (the
+    file is never created), trusted_schema off (no function that a trigger or a
+    view of the file names runs while it is read), query_only, one connection.
+    It neither migrates the file nor checks its schema.
 
 func ParseReviewResult(data []byte, sum *ReviewSummary) bool
     ParseReviewResult fills sum from a judge result file (the skill's section 8
@@ -44988,9 +45082,17 @@ func RequiredNames(entry string, c CheckResult) bool
     file (Key), and the automatic approval holds such a PR before its CI gate
     reads them. A malformed glob names nothing.
 
+func SchemaDiff(got, want []SchemaObject) []string
+    SchemaDiff names what differs between got and want, each object once:
+    "extra trigger x", "missing table y", "index z differs". A trigger or a view
+    no migration of this build makes is always extra: none does.
+
 func SplitFindingTitles(titles []string) (fresh, missed, fallout int)
     SplitFindingTitles counts titles by FindingOrigin: the new ones, the ones
     the earlier reviews missed and the fallout of the fixes.
+
+func UserVersion(ctx context.Context, q Querier) (int, error)
+    UserVersion is the file's PRAGMA user_version: its schema version.
 
 
 TYPES
@@ -46319,6 +46421,30 @@ type PRUpsert struct {
 }
     PRUpsert reports what UpsertPRFromGitHub did.
 
+type PathColumn struct{ Table, Column string }
+    PathColumn is a column of magnum's schema that holds a path of the machine
+    the registry runs on.
+
+func (c PathColumn) String() string
+    String is "table.column".
+
+type PathValue struct {
+	Table  string
+	RowID  int64
+	Column string
+	Value  string
+}
+    PathValue is a path a row of magnum's schema holds: a value of one of
+    PathColumns, or of a path variable of a session's env_json (Column is then
+    "env_json:<name>").
+
+func ReadPaths(ctx context.Context, q Querier, envPathKeys []string) ([]PathValue, error)
+    ReadPaths is every non-empty value of PathColumns and of the envPathKeys
+    variables of sessions.env_json.
+
+func (p PathValue) Where() string
+    Where is "table.column of row N", for a refusal.
+
 type PostedReview struct {
 	RunID    string
 	Round    int
@@ -46344,6 +46470,10 @@ type PostedReview struct {
     run that carries its review id (outcome posted): a nudge, a continue or a
     recovery that posted the same review adds nothing.
 
+type PrefixMap struct{ From, To string }
+    PrefixMap rewrites a path prefix: a path that is From, or under it, is the
+    same path under To. From and To are clean absolute paths.
+
 type ProposalMiss struct {
 	MissID  int64  `json:"miss_id"`
 	Outcome string `json:"outcome"`           // MissNoted | MissSkipped
@@ -46361,6 +46491,65 @@ type PruneResult struct {
 	Deliveries int64
 }
     PruneResult counts the rows Prune deleted.
+
+type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+    Querier is what the reads take: a *sql.DB or a *sql.Tx.
+
+type RehomeCount struct {
+	Table string
+	What  string
+	Rows  int64
+}
+    RehomeCount is how many rows of Table a rehome changed, and how.
+
+type RehomePlan struct {
+	// Maps rewrite the prefixes of PathColumns and of the EnvPathKeys
+	// values of sessions.env_json: the data dir first of all.
+	Maps []PrefixMap
+	// EnvPathKeys are the variables of sessions.env_json whose values are
+	// machine paths magnum wrote there.
+	EnvPathKeys []string
+	// EnvListKeys are the variables of sessions.env_json whose values are
+	// lists of folders joined by ":" (PATH), mapped folder by folder.
+	EnvListKeys []string
+	// Panes is the kv herdr.panes record to write (the new machine's
+	// endpoint, unbound); "" leaves the record as it is.
+	Panes string
+	// DropKV are globs of kv keys to delete: the routed bindings and the
+	// moves of panes that wait, which name the old machine's servers.
+	DropKV []string
+	// Restore, when set, restores the slots from a frozen registry of the
+	// machine the registry goes back to (the reverse); nil marks every pool
+	// and per-PR slot removed.
+	Restore *SlotRestore
+	// HoldProposals moves the learn proposals that would land by
+	// themselves (gating, passed) to held, for the operator, and expires
+	// the notes proposals that wait (pending, applying): their worktrees
+	// and scratch are on the other machine, and nothing the other machine
+	// proposed lands here unseen.
+	HoldProposals bool
+	// From and To are the data-dir prefixes, recorded in KVRehomed and the
+	// events.
+	From, To string
+}
+    RehomePlan is what Rehome changes.
+
+type Rehomed struct {
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	At   time.Time `json:"at"`
+}
+    Rehomed is KVRehomed's value: the data-dir prefixes of the last rehome and
+    when it ran.
+
+func ReadRehome(ctx context.Context, q Querier) (Rehomed, bool, int64, error)
+    ReadRehome reads the last rehome of the registry q reads (KVRehomed; false
+    for none) and counts the rows written after it: slots changed, sessions
+    started and runs made since. The CLI refuses a rehome of a registry put
+    elsewhere than its --from-data, and one run again once they are not zero.
 
 type Reply struct {
 	At     time.Time `json:"at"`
@@ -46551,6 +46740,12 @@ type RoundRun struct {
 }
     RoundRun is a run with its PR's repository (owner/name) and number.
 
+type Row struct {
+	Columns []string
+	Values  []any
+}
+    Row is one row of a table: its column names and values, in one order.
+
 type Run struct {
 	ID              string     `json:"id"`
 	PRID            int64      `json:"pr_id"`
@@ -46583,6 +46778,33 @@ type Run struct {
 type RunUpdate struct{ Update }
     RunUpdate is an Update on the runs table.
 
+type SchemaObject struct{ Type, Name, Table, SQL string }
+    SchemaObject is one row of sqlite_schema: a table, an index, a trigger or a
+    view, with the SQL that made it.
+
+func FreshSchema(ctx context.Context) ([]SchemaObject, error)
+    FreshSchema is MigratedSchema of this build's migrations of magnum's schema
+    (the review registry's and the factory's agents store's).
+
+func MigratedSchema(ctx context.Context, set []Migration) ([]SchemaObject, error)
+    MigratedSchema is the schema of a database freshly migrated with set,
+    in memory.
+
+func SchemaObjects(ctx context.Context, q Querier) ([]SchemaObject, error)
+    SchemaObjects are every row of the database's sqlite_master, by type and
+    name, but the ones SQLite makes by itself where the file's history may
+    differ from a fresh migration's and that run nothing: the automatic indexes
+    of UNIQUE and PRIMARY KEY constraints (sqlite_autoindex_*, with no SQL), and
+    the tables sqlite_sequence and ANALYZE's sqlite_stat1 to sqlite_stat4 when
+    their SQL, its blanks collapsed, makes an ordinary table (sqliteOwnTable). A
+    trigger or a view is never skipped, whatever its name: writable_schema lets
+    a file hold one named sqlite_*, which CREATE refuses, and it fires all the
+    same. The SQL of each is compared with its runs of blanks made one space.
+
+func (o SchemaObject) String() string
+    String is "type name", the name quoted (a copy chose it), and the type too
+    when it is none of SQLite's four.
+
 type Session struct {
 	ID               int64             `json:"id"`
 	PRID             int64             `json:"pr_id"`
@@ -46606,6 +46828,17 @@ type Session struct {
 	ClosedAt         *time.Time        `json:"closed_at"`
 }
     Session is one agent (judge, reviewer, simplifier) in a herdr pane.
+
+type SessionEnv struct {
+	RowID int64
+	Env   map[string]string
+	// Bad is why env_json is no object of strings ("" when it is one).
+	Bad string
+}
+    SessionEnv is one session's env_json.
+
+func ReadSessionEnvs(ctx context.Context, q Querier) ([]SessionEnv, error)
+    ReadSessionEnvs is every session's env_json that is not empty, by row.
 
 type SessionUpdate struct{ Update }
     SessionUpdate is an Update on the sessions table.
@@ -46690,6 +46923,17 @@ type SlotFilter struct {
 	States       []string
 }
     SlotFilter selects slots for ListSlots. Zero values match everything.
+
+type SlotRestore struct {
+	Slots       []Row
+	Assignments []Row
+}
+    SlotRestore is the frozen registry's slots, every row, and its open
+    assignments, each as its columns' values.
+
+func ReadSlotRestore(ctx context.Context, q Querier) (SlotRestore, error)
+    ReadSlotRestore reads every slot row and every open assignment of a registry
+    of magnum's schema, each with all its columns, for Rehome's Restore.
 
 type SlotUpdate struct{ Update }
     SlotUpdate is an Update on the slots table.
@@ -47413,6 +47657,18 @@ func (s *Store) RecordRetroPR(ctx context.Context, r RetroPR) error
     Status must be one of the Retro* values. An empty Error is stored as NULL.
     Attempts is not taken from r: a failed status adds one to the PR's count,
     any other sets it to 0.
+
+func (s *Store) Rehome(ctx context.Context, p RehomePlan) ([]RehomeCount, error)
+    Rehome writes p in one transaction and returns what it changed,
+    a count per table and change (none for a change of no row). It writes one
+    event (KindRehome) per table it changed and, when it changed anything,
+    the record KVRehomed. Run again it changes nothing: the ids are forgotten,
+    the slots removed (or restored), no path is under a From any more (the CLI
+    refuses a To under a From), no request is pending. Every step is a write of
+    the registry alone: no file, folder or database is touched.
+
+func (s *Store) RehomeWrites(ctx context.Context) (Rehomed, bool, int64, error)
+    RehomeWrites is ReadRehome of the registry.
 
 func (s *Store) ReleaseNotesClaim(ctx context.Context, id int64) (NotesProposal, error)
     ReleaseNotesClaim moves proposal id from applying back to pending, its
