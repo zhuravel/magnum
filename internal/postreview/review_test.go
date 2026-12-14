@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zhuravel/magnum/internal/execx"
 )
 
 // Every rule of the review file, each case named: the judge gets status
@@ -117,6 +119,39 @@ func TestParseRefusesATmpPathOnlyWhenItIsHere(t *testing.T) {
 	gone := "It writes " + filepath.Join(dir, "gone", "x.csv") + " and " + dir + "-gone/y."
 	if _, _, problems := Parse([]byte(review("COMMENT", gone)), opts()); len(problems) > 0 {
 		t.Errorf("a /tmp path not on this machine: problems %q", problems)
+	}
+}
+
+// Off macOS the judge's checkouts and scratch files live under the user's
+// home (/home/<user>, or wherever its passwd entry puts it), which
+// localPathRe's /Users does not name: a path under it, or the home itself,
+// is refused there; another user's home and a path that only starts alike
+// pass, and on macOS the home is left to /Users.
+func TestParseRefusesThePathOfTheUsersHomeOffMacOS(t *testing.T) {
+	t.Setenv("HOME", "/srv/alice")
+	for _, text := range []string{"/srv/alice/src/app/x.rb", "/srv/alice"} {
+		if got := localPath("It fails in " + text + "."); got != "" {
+			t.Errorf("on macOS %q names the local path %q", text, got)
+		}
+	}
+	t.Cleanup(execx.SetHostOS("linux"))
+	for _, tc := range []struct{ text, path string }{
+		{"It fails at /srv/alice/src/app/x.rb:3.", "/srv/alice/src/app/x.rb:3"},
+		{"The checkout `/srv/alice/work/example.review3/`", "/srv/alice/work/example.review3/"},
+		{"Everything is under /srv/alice.", "/srv/alice"},
+	} {
+		want := "body names the local path " + strconv.Quote(tc.path)
+		if _, _, problems := Parse([]byte(review("COMMENT", tc.text)), opts()); !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, want) }) {
+			t.Errorf("%q: problems %q, want %q", tc.text, problems, want)
+		}
+		if _, problems := parseReplies([]byte(repliesFile(rep(1, "rebuttal", tc.text))), opts()); !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, "replies[0]: "+want) }) {
+			t.Errorf("%q in a reply: problems %q", tc.text, problems)
+		}
+	}
+	for _, text := range []string{"The image runs as /srv/app/bin/rails.", "It copies /srv/alicex/y.", "See lib/srv/alice/x.rb."} {
+		if got := localPath(text); got != "" {
+			t.Errorf("%q names the local path %q", text, got)
+		}
 	}
 }
 

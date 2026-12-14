@@ -18,10 +18,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -147,8 +149,9 @@ func Parse(data []byte, o Options) (r Review, appended bool, problems []string) 
 // volume (/Volumes, where review slots can live), at a word's start (not
 // inside a repository path, a URL or a word; a `~/` not after a slash
 // either), up to a blank, quote, backtick or bracket. /home is left out: a
-// PR's Dockerfile or CI config names /home/app, and this machine (macOS)
-// keeps no one's home there.
+// PR's Dockerfile or CI config names /home/app, and macOS keeps no one's
+// home there; off macOS the running user's own home is refused instead
+// (homePath).
 var localPathRe = regexp.MustCompile("(?:^|[^A-Za-z0-9_.~/-])(~/[^\\s`'\"()<>\\[\\]{}]*)" +
 	"|(?:^|[^A-Za-z0-9_.~-])((?:/tmp|/private|/var/folders|/Users|/Volumes)/[^\\s`'\"()<>\\[\\]{}]*)")
 
@@ -166,6 +169,27 @@ func localPath(text string) string {
 		if !mustExist(p) || exists(p) || exists(lineSuffix.ReplaceAllString(p, "")) {
 			return p
 		}
+	}
+	return homePath(text)
+}
+
+// homePath is the first path under the running user's home directory, or
+// the home itself, that text names off macOS (where the judge's checkouts
+// and scratch files live under it, at no /Users path), at a word's start
+// and ending where localPathRe's paths end: never a longer name that only
+// starts alike (/home/alicex for /home/alice). "" on macOS, with no home or
+// a home of /, and when text names none.
+func homePath(text string) string {
+	if execx.OnMac() {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if home = filepath.Clean(home); err != nil || !filepath.IsAbs(home) || home == "/" {
+		return ""
+	}
+	re := regexp.MustCompile("(?:^|[^A-Za-z0-9_.~-])(" + regexp.QuoteMeta(home) + "(?:/[^\\s`'\"()<>\\[\\]{}]*)?)(?:$|[^A-Za-z0-9_-])")
+	if m := re.FindStringSubmatch(text); m != nil {
+		return strings.TrimRight(m[1], ".,;:!?")
 	}
 	return ""
 }
