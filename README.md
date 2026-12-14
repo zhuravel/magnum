@@ -11543,7 +11543,9 @@ back. Build the same commit on both machines: a registry at another build's sche
 - **Back.** Take the snapshot for `--frozen` after both daemons stopped on this machine, right before the
   copy leaves. A slot made after the snapshot comes back removed while its folder is still there, and
   provisioning then refuses that folder. Copy the other machine's data dir back, never its state dir:
-  the check trusts this machine's own state dir. Then run `magnum registry rehome --reverse --frozen <dir>
+  the check trusts this machine's own state dir. So `--reverse` and `--verify` refuse a layout whose data
+  dir holds its state dir (`MAGNUM_HOME`'s, or `XDG_DATA_HOME` and `XDG_STATE_HOME` alike), where that
+  copy would bring the other machine's state too. Then run `magnum registry rehome --reverse --frozen <dir>
   --from-data <the other data dir> --endpoint <backend>:<socket> --map <its slot folder>=<yours>`. The
   command first checks the copies, and writes nothing when a check fails. `--verify` runs the checks
   alone and writes nothing, also beside `--reverse`. A copy passes these checks:

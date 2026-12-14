@@ -65,7 +65,9 @@ func newRegistryCmd(c *Context) *cobra.Command {
 			"It prints the rows it changed per table and writes one event per table. Run again it changes nothing; it refuses a "+
 			"registry last rehomed to another place than --from-data, unless it is this rehome again with no daemon run since.\n\n"+
 			"--reverse brings the registries back to the machine they left: --frozen names the copy of its own registries "+
-			"taken after both daemons stopped, right before they left (a `magnum registry snapshot` folder). It first checks "+
+			"taken after both daemons stopped, right before they left (a `magnum registry snapshot` folder). It and --verify refuse a "+
+			"layout whose data dir holds its state dir (MAGNUM_HOME's): the check trusts the state dir's QA walker shims, which "+
+			"a copy of the data dir would bring from the other machine. It first checks "+
 			"the copies, and --verify runs the checks alone, writing nothing, with --reverse too: a record of the rehome to "+
 			"--from-data (a registry that never left is refused), SQLite's integrity_check with trusted_schema off, a schema "+
 			"equal to a freshly migrated one of this build (no extra trigger or view, whatever its name), every path under "+
@@ -166,6 +168,23 @@ func rehomeInputs(c *Context, f rehomeFlags) (rehomeInput, error) {
 	return in, nil
 }
 
+// reverseLayout refuses the reverse and its check in a layout whose data
+// dir holds the QA walkers' shims (in the state dir): MAGNUM_HOME's
+// checkout layout, or XDG_DATA_HOME and XDG_STATE_HOME alike. The check
+// trusts those shims (macEnvRules: their folders on PATH, their
+// CLAUDE_ENV_FILE), and the copy of the other machine's data dir would
+// bring that machine's own in their place.
+func reverseLayout(l paths.Layout) error {
+	data := filepath.Clean(l.Data())
+	if !underAny(filepath.Clean(l.FactoryShims()), []string{data}) {
+		return nil
+	}
+	return fmt.Errorf("this install keeps its state dir %s in its data dir %s: the check trusts the QA walkers' shims in %s, "+
+		"and a copy of the other machine's data dir would bring that machine's own there\n"+
+		"fix: run the reverse in a layout whose state dir is apart from its data dir (no MAGNUM_HOME, and XDG_STATE_HOME "+
+		"apart from XDG_DATA_HOME), with the three registries copied into its data dir", l.State(), l.Data(), l.FactoryShims())
+}
+
 // checkPrefixMaps cleans maps and refuses one that is not two absolute
 // paths, maps the file system's root, maps a prefix to itself, names a
 // prefix twice, whose target is under a prefix, or whose prefix is under a
@@ -242,6 +261,11 @@ func runRegistryRehome(c *Context, f rehomeFlags, pos []string) int {
 	in, err := rehomeInputs(c, f)
 	if err != nil {
 		return inspUsage(c, cmd, err.Error(), rehomeUsage)
+	}
+	if in.reverse || in.verify {
+		if err := reverseLayout(c.Layout); err != nil {
+			return cmdFail(c, cmd, err)
+		}
 	}
 	if !fsx.Exists(c.Layout.DB()) {
 		return cmdFail(c, cmd, fmt.Errorf("no registry at %s: copy the other machine's data dir there first", c.Layout.DB()))

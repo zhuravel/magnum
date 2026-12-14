@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -314,6 +317,53 @@ func TestRegistryRehomeReverseRefusesARegistryThatNeverLeft(t *testing.T) {
 	}
 	if sess, _ := h.st.SessionByID(context.Background(), h.session.ID); sess.State != store.SessionLive {
 		t.Errorf("a refused reverse changed the session: %s", sess.State)
+	}
+}
+
+// The reverse's check trusts the QA walkers' shims in this machine's state
+// dir (their PATH folders, their CLAUDE_ENV_FILE), and the README's
+// safeguard is to copy the other machine's data dir back, never its state
+// dir. In a layout whose data dir holds the state dir (MAGNUM_HOME's, or
+// XDG_DATA_HOME and XDG_STATE_HOME alike) that copy brings the other
+// machine's shims too, so --reverse and --verify refuse it, saying why,
+// before they read or write a registry; the forward rehome stays.
+func TestRegistryRehomeReverseRefusesALayoutWhoseDataDirHoldsItsState(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		layoutOf func(home string) paths.Layout
+	}{
+		{"MAGNUM_HOME", func(home string) paths.Layout { return paths.Layout{Home: home} }},
+		{"XDG_DATA_HOME=XDG_STATE_HOME", func(home string) paths.Layout {
+			d := filepath.Join(home, "xdg", "magnum")
+			return paths.Layout{Home: home, DataDir: d, StateDir: d}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRehomeHarnessIn(t, "", "", tc.layoutOf)
+			frozen := filepath.Join(t.TempDir(), "frozen")
+			if code := h.run("snapshot", frozen); code != 0 {
+				t.Fatalf("snapshot: exit %d: %s", code, h.errb.String())
+			}
+			reverse := []string{"rehome", "--reverse", "--frozen", frozen, "--from-data", rhServerData, "--endpoint", rhEndpoint}
+			verify := []string{"rehome", "--verify", "--frozen", frozen, "--from-data", rhServerData, "--endpoint", rhEndpoint}
+			for _, args := range [][]string{reverse, verify, slices.Concat(reverse, []string{"--verify"})} {
+				if code := h.run(args...); code != 1 {
+					t.Fatalf("%v: exit %d, want 1: %s%s", args, code, h.out.String(), h.errb.String())
+				}
+				actContains(t, h.errb.String(), "this install keeps its state dir "+h.layout.State()+" in its data dir "+h.layout.Data(),
+					"the check trusts the QA walkers' shims in "+h.layout.FactoryShims(),
+					"fix: run the reverse in a layout whose state dir is apart from its data dir")
+				if strings.Contains(h.out.String(), "the copy passes the checks") {
+					t.Fatalf("%v checked the copy: %s", args, h.out.String())
+				}
+			}
+			if sess, _ := h.st.SessionByID(context.Background(), h.session.ID); sess.State != store.SessionLive {
+				t.Errorf("a refused reverse changed the session: %s", sess.State)
+			}
+			if _, err := os.Stat(h.layout.OpsLock()); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the refused reverse took the locks: %v", err)
+			}
+		})
 	}
 }
 

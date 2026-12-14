@@ -56,11 +56,23 @@ type rehomeHarness struct {
 
 // newRehomeHarness seeds the registries with the paths of macData and
 // macHome ("": this install's data dir and home, for the reverse's tests,
-// whose Mac is this install).
+// whose Mac is this install). The install has the XDG layout, its data dir
+// and state dir apart, as the operator's: the reverse refuses a layout
+// whose data dir holds its state dir (TestRegistryRehomeReverseRefusesALayoutWhoseDataDirHoldsItsState).
 func newRehomeHarness(t *testing.T, macData, macHome string) *rehomeHarness {
 	t.Helper()
+	return newRehomeHarnessIn(t, macData, macHome, func(home string) paths.Layout {
+		return paths.Layout{Home: home, DataDir: filepath.Join(home, ".local", "share", "magnum"),
+			StateDir: filepath.Join(home, ".local", "state", "magnum")}
+	})
+}
+
+// newRehomeHarnessIn is newRehomeHarness in the layout that layoutOf gives
+// for the install's home.
+func newRehomeHarnessIn(t *testing.T, macData, macHome string, layoutOf func(home string) paths.Layout) *rehomeHarness {
+	t.Helper()
 	home := t.TempDir()
-	layout := paths.Layout{Home: home}
+	layout := layoutOf(home)
 	cfg := config.Defaults()
 	cfg.Layout = layout
 	cfg.Panes.Backend = terminal.BackendHerdrCore
@@ -74,6 +86,9 @@ func newRehomeHarness(t *testing.T, macData, macHome string) *rehomeHarness {
 		macHome = home
 	}
 	h := &rehomeHarness{t: t, cfg: cfg, layout: layout, home: home}
+	if err := os.MkdirAll(layout.State(), 0o700); err != nil { // as the daemons' EnsureDirs leaves it
+		t.Fatal(err)
+	}
 	h.c = &Context{Version: "test", Layout: layout, preset: cfg, Stdout: &h.out, Stderr: &h.errb}
 	h.st = storetest.OpenFile(t, layout.DB())
 	h.ag = storetest.OpenFile(t, layout.FactoryAgentsDB())
