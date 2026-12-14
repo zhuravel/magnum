@@ -28,6 +28,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/services"
@@ -144,6 +145,7 @@ func (e *Engine) sayServiceDown(ctx context.Context, r ServiceRecord, now time.T
 		map[string]any{"service": r.Service.String(), "since": r.Period.Since})
 	e.urgent(fmt.Sprintf("service:%s:%d", r.Service, r.Period.Since.Unix()), "magnum: "+r.Service.Kind+" is down, it needs you",
 		line+". magnum checks it every minute and goes on by itself once it answers.", serviceToastWindow)
+	e.spool(alertspool.Record{Kind: alertspool.ServiceDown, Tool: alertspool.ToolOf(r.Service.Kind)}) // alerts.go
 }
 
 // sayServiceUp says once that r's service answers again, and how long it

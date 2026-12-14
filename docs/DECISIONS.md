@@ -27005,6 +27005,45 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestEvalWorktreesHoldsBothReplaysCaseWorktreesApart, TestAReplayIntoEvalWorktreesOnAnAbsentVolumeCreatesNothing
   (fails with `MkdirAll` back), TestTheGatesCaseWorktreesAreNotEvalRunsOwn, TestBaselineKnowsWhereMagnumStartsSessions.
 
+- **The alert spool: fixed-shape records of what needs you, for a watcher of the machine** (2026-12-14, the Linux
+  port's L4). On the server the daemons move to, the urgent toasts go nowhere: no herdr sidebar, no
+  `osascript`. The server's watcher (the infrastructure repository's) posts to Slack; magnum must never hold its
+  webhook or post, and nothing it writes may carry text a PR, a pane or an error put there. So `[alerts]
+  spool_dir`, empty (off) by default, names a directory both daemons write records of contract v1 into
+  (`internal/alertspool`): one line of JSON with every field present (`v`, `at`, `daemon`, `kind`, `tool`,
+  `reason`, `until`, `pct`, `cap`, `count`, `pr`, null when unset), the kinds and reasons closed enums, the tool
+  `[a-z0-9_-]{1,32}` (an agent kind, or a service's kind for `service_down`), numbers in fixed ranges, times RFC
+  3339 UTC within 400 days of the record's. `Spool.Write` refuses anything else, and a file over 1 KiB, with
+  nothing written; it writes `<unixnano>-<daemon>-<kind>.json` 0644 by `fsx.WriteFileAtomicIn` inside an
+  `os.Root` (a symlink at the name is replaced), creates the directory 0755, and prunes the records of both
+  daemons older than 7 days or past the newest 1000. `Beat` replaces `heartbeat-<daemon>.json` at the end of each
+  tick (without a disk flush: a lost heartbeat only reads old), which the watcher pages on when its unit runs.
+  A record is written where the change's toast or event is decided, once per change, whatever `[herdr] notify`,
+  the quiet hours and the screens' focus, and never in a dry run (FromApp gives a dry run no spool): review
+  daemon: `pauseTool` (`kind_paused`), `clearToolPause` when a pause was there (`kind_resumed`), the budget's hard
+  cap (`kind_paused` budget_cap and `codex_budget` hard) and its soft cap once per window
+  (`alerts.codex_soft_window` in kv), the hooks hold's start (`kind_held`; its end is `kind_resumed`), the stall
+  watchdog, `noteHerdr` (not herdr up at the first reading), `pauseInfra`, `sayServiceDown`, an identity's
+  verdict or token refresh turning to a failure, GitHub's budget run beginning, the first critical memory sample
+  of a run, a provision's low disk until one passes (in memory), and `autoPosted` (`self_approved` with the PR's
+  number); factory: the runtime's new pause and its lift or end, `raiseBlocker` for the herdr, disk, service and
+  infrastructure holds (the reboot drain and the panes' move have no kind), its stall watchdog, and the count of
+  `needs.json`'s items at each change (0 included, and the first after a start, since the watcher pages while the
+  latest count is above 0). The golden files of `internal/alertspool/testdata/v1` are the watcher's contract
+  test: a test holds each to `Check` and to the writer's bytes. Left out: the factory's memory hold (the review
+  daemon's sample covers the machine, and two pages for one cause help no one), a lift record for infra,
+  services, identities, GitHub and disk (the contract has none; the watcher posts each as an event), and the
+  factory's panes coming back. The watcher keys a kind's pause by tool, not by daemon, and lists no
+  `self_approved` until its I8. Tests: the package's (each enum, each refusal with nothing written, 1 KiB, 0644
+  and 0755, the symlink, pruning, the goldens), and TestARepeatedPauseOfOneKindWritesOneRecord,
+  TestClearingAPauseWritesKindResumed, TestTheSoftCapWritesOncePerWindow, TestTheHardCapWritesItsPauseOnceAndItsEnd,
+  TestTheHooksHoldWritesKindHeldOnce, TestAHerdrOutageWritesPanesDownAndUp, TestAStallAndItsRecoveryWriteTheirRecords,
+  TestBeatRunsOncePerTickInTheLoop, TestADryRunWritesNothingToTheSpool, TestTheMachineStopsWriteOncePerChange,
+  TestAnAutoApprovalWritesOneSelfApprovedRecord (engine); TestBeatRunsOncePerTickInTheFactoryLoop,
+  TestTheNumberOfWaitsOnYouWritesOnChange, TestAMachineBlockerWritesItsRecordOnce,
+  TestAFactoryStallAndItsRecoveryWriteTheirRecords, TestAFactoryWithoutASpoolWritesNothing (factory);
+  TestAFactoryLoginPauseWritesOneRecordAndItsLiftOne (factory runtime).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

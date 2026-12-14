@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -166,6 +167,10 @@ type Deps struct {
 	// on Rex or herdr-core times out in a copy on a volume other than the
 	// boot volume (agents.Deps.HeldVolume, app.HeldVolume). nil = no hint.
 	HeldVolume func(backend, dir string) (volume, program string, ok bool)
+	// Alerts is the alert spool ([alerts] spool_dir): a kind's new pause
+	// writes kind_paused, its lift or end kind_resumed (health.go). nil =
+	// off.
+	Alerts *alertspool.Spool
 }
 
 // onlyIdentityToken is f, an identity's env (Deps.IdentityEnv), with every

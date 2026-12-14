@@ -46,6 +46,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -714,6 +715,7 @@ func (e *Engine) noteGitHubBudget(ctx context.Context) {
 			e.urgent(githubBudgetToastKey(id), "magnum: "+msg,
 				fmt.Sprintf("Below the [github] budget_floor of %d points no new round, fix job, whiteboard, retro or curation reads as %s; running rounds finish.",
 					ch.low.floor, id), time.Hour)
+			e.spool(alertspool.Record{Kind: alertspool.GitHubLow, Until: e.spoolUntil(ch.low.until)}) // alerts.go
 		case ch.run == nil:
 			data["remaining"] = ch.left
 			e.event(ctx, "info", "github:"+id, "github.budget_recovered", fmt.Sprintf("GitHub budget of %s recovered (%d points): new work starts again", id, ch.left), data)

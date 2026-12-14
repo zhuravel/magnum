@@ -31,6 +31,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agenthooks"
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/evalrun"
@@ -537,6 +538,9 @@ type Deps struct {
 	// volumes the copies are on (stall.go); its zero value is the real
 	// clock and timer, with no volume named.
 	Stall stall.Seams
+	// Alerts is the alert spool ([alerts] spool_dir, alerts_spool.go); nil
+	// = off.
+	Alerts *alertspool.Spool
 }
 
 // stageRunner runs one pass of a stage of a task; done reports that the
@@ -645,6 +649,11 @@ type Engine struct {
 	// needsSaved is what waits on you as this daemon last wrote it to
 	// needs.json (saveNeeds), its time left out; nil before the first write.
 	needsSaved []byte
+	// needsSpooled is the number of what waits on you the alert spool last
+	// got (spoolNeeds), nil before the first; beatErr the heartbeat's last
+	// failure ("" none).
+	needsSpooled *int
+	beatErr      string
 	// pruned is when the screen's own requests were last pruned
 	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves),
 	// keptPruned the fixers' kept commits (pruneKept), deliveriesPruned the

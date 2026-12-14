@@ -29,6 +29,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agenthooks"
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/config"
@@ -468,6 +469,9 @@ type Deps struct {
 	// sessions and no lift of a Claude usage-limit pause when it changes
 	// (claude_login.go).
 	ClaudeLogin func() (usage.Login, error)
+	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
+	// FromApp sets off a dry run; nil = off.
+	Alerts *alertspool.Spool
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -924,6 +928,11 @@ type Engine struct {
 	infraMu  sync.Mutex // infrastructure failures (infra.go)
 	depsFail depsFailure
 
+	// alertMu guards lowDisk, the repositories whose last slot provision
+	// met a disk below its floor (spoolLowDisk, alerts.go).
+	alertMu sync.Mutex
+	lowDisk map[string]bool
+
 	// unwritten are the Codex flags a refused round could not write, by PR:
 	// they count as written and are written again every tick until the
 	// write takes (codex_flag.go); releaseFailed, when the release of a
@@ -1273,6 +1282,9 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	}
 	if a.Agents != nil {
 		d.CodexHome = a.Agents.CodexHome
+	}
+	if a.Config != nil && !a.DryRun {
+		d.Alerts = alertspool.New(a.Config.Alerts.SpoolDir, alertspool.Review)
 	}
 	d.GitHub = func(id string) GitHub {
 		if c := a.GitHub(id); c != nil {

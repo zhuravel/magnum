@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -71,10 +72,36 @@ func (r *Runtime) pause(_ context.Context, kind, who string, until time.Time) *W
 		p.what = kind + " is overloaded, tries again at " + r.clock(p.until)
 	}
 	r.mu.Lock()
+	prev := r.pauses[kind]
 	r.pauses[kind] = p
 	r.mu.Unlock()
 	r.log.Warn("an agent kind pauses: its launches and prompts wait", "kind", kind, "pause", p.who+": "+p.what)
+	if prev == nil || prev.who != who || prev.ended(now) { // a pause that still runs was written when it began
+		r.spool(alertspool.KindPaused, kind, p)
+	}
 	return p.wait()
+}
+
+// ended reports whether a usage or overload pause is past its end at now;
+// a login pause never ends by itself.
+func (p *pause) ended(now time.Time) bool { return p.who != pauseLogin && !now.Before(p.until) }
+
+// spoolReasons are the alert spool's reasons of the pauses.
+var spoolReasons = map[string]alertspool.Reason{
+	pauseUsage: alertspool.ReasonUsageLimit, pauseLogin: alertspool.ReasonLoginRequired, pauseOverload: alertspool.ReasonOverloaded,
+}
+
+// spool writes the alert spool's record of kind's pause p beginning
+// (kind_paused, with its end) or ending (kind_resumed); a failed write is
+// a warning.
+func (r *Runtime) spool(what alertspool.Kind, kind string, p *pause) {
+	rec := alertspool.Record{At: r.now(), Kind: what, Tool: kind, Reason: spoolReasons[p.who]}
+	if what == alertspool.KindPaused && p.until.After(rec.At) {
+		rec.Until = p.until
+	}
+	if err := r.d.Alerts.Write(rec); err != nil {
+		r.log.Warn("alert spool: record not written", "kind", what, "err", err)
+	}
 }
 
 // paused is the wait of agent kind's pause in force (nil for none; a usage
@@ -86,8 +113,9 @@ func (r *Runtime) paused(kind string) *WaitError {
 	if p == nil {
 		return nil
 	}
-	if p.who != pauseLogin && !r.now().Before(p.until) {
+	if p.ended(r.now()) {
 		delete(r.pauses, kind)
+		r.spool(alertspool.KindResumed, kind, p)
 		return nil
 	}
 	return p.wait()
@@ -106,6 +134,7 @@ func (r *Runtime) lift(kind, why string, whos ...string) {
 	if p := r.pauses[kind]; p != nil && slices.Contains(whos, p.who) {
 		delete(r.pauses, kind)
 		r.log.Info("an agent kind's pause is lifted", "kind", kind, "pause", p.who+": "+p.what, "because", why)
+		r.spool(alertspool.KindResumed, kind, p)
 	}
 }
 

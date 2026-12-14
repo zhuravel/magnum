@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -576,6 +577,7 @@ type rig struct {
 	cfg    *config.Config
 	run    *execx.Fake
 	r      *Runtime
+	alerts *alertspool.Spool // the alert spool the next restart gives the runtime (nil = off)
 	// claudeFP is the Claude login's fingerprint the runtime reads ("" =
 	// no account in .claude.json).
 	claudeFP string
@@ -682,7 +684,8 @@ func (g *rig) restart() {
 	}
 	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: panes, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,
-		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch, Binding: g.binding}, seams{
+		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch, Binding: g.binding,
+		Alerts: g.alerts}, seams{
 		sleep: func(ctx context.Context, d time.Duration) error {
 			g.mu.Lock()
 			g.slept = append(g.slept, d)

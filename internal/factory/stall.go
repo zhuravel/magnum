@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/stall"
@@ -89,6 +90,7 @@ func (e *Engine) beat() { e.loopBeat.Beat(e.d.Stall.Clock()) }
 func (e *Engine) endTick(at time.Time) {
 	e.saveTick(at, e.now())
 	e.loopBeat.End(e.d.Stall.Clock())
+	e.spoolBeat() // alerts_spool.go
 }
 
 // goStallWatch starts the watchdog on a goroutine of its own and returns
@@ -120,6 +122,7 @@ func (e *Engine) loopStalled(ctx context.Context, age time.Duration) {
 	vols := e.d.Stall.Named()
 	msg := stall.Stalled("factory", age, vols)
 	e.log.Warn(msg, "age", age.Round(time.Second), "volumes", vols)
+	e.spool(alertspool.Record{Kind: alertspool.DaemonStalled}) // alerts_spool.go
 	if e.d.Notifier == nil {
 		return
 	}
@@ -131,4 +134,5 @@ func (e *Engine) loopStalled(ctx context.Context, age time.Duration) {
 // loopRecovered logs the end of a stall that lasted gap.
 func (e *Engine) loopRecovered(gap time.Duration) {
 	e.log.Info("the factory daemon's loop was stalled for "+gap.Round(time.Second).String()+" and has recovered", "stalled", gap.Round(time.Second))
+	e.spool(alertspool.Record{Kind: alertspool.DaemonRecovered})
 }

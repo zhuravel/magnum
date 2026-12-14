@@ -7382,6 +7382,17 @@ func ValidatePathGlob(glob string) error
 
 TYPES
 
+type Alerts struct {
+	// SpoolDir is the spool's directory, created 0755 at the first write;
+	// "" (the default) writes no record, no heartbeat and no directory.
+	// Both daemons write into it, the review daemon's files and the
+	// factory's by name.
+	SpoolDir string `toml:"spool_dir"`
+}
+    Alerts is [alerts]: the alert spool (internal/alertspool), fixed-shape
+    records of the changes of state that need you, and each daemon's heartbeat,
+    for a watcher of the machine to post from. magnum never posts them itself.
+
 type AutoApproveData struct {
 	SHA       string // the approved commit: the head magnum reviewed
 	Short     string // its first 7 characters
@@ -7451,6 +7462,7 @@ type Config struct {
 	Board      Board      `toml:"board"`
 	Nudge      Nudge      `toml:"nudge"`
 	Webhooks   Webhooks   `toml:"webhooks"`
+	Alerts     Alerts     `toml:"alerts"`
 	Jira       Jira       `toml:"jira"`
 	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
@@ -13895,6 +13907,9 @@ type Deps struct {
 	// sessions and no lift of a Claude usage-limit pause when it changes
 	// (claude_login.go).
 	ClaudeLogin func() (usage.Login, error)
+	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
+	// FromApp sets off a dry run; nil = off.
+	Alerts *alertspool.Spool
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -19214,6 +19229,9 @@ type Deps struct {
 	// volumes the copies are on (stall.go); its zero value is the real
 	// clock and timer, with no volume named.
 	Stall stall.Seams
+	// Alerts is the alert spool ([alerts] spool_dir, alerts_spool.go); nil
+	// = off.
+	Alerts *alertspool.Spool
 }
     Deps are the engine's collaborators. Config, Layout and Registry are
     required; any other may be nil, and what needs it waits (a collaborator a
@@ -23873,6 +23891,10 @@ type Deps struct {
 	// on Rex or herdr-core times out in a copy on a volume other than the
 	// boot volume (agents.Deps.HeldVolume, app.HeldVolume). nil = no hint.
 	HeldVolume func(backend, dir string) (volume, program string, ok bool)
+	// Alerts is the alert spool ([alerts] spool_dir): a kind's new pause
+	// writes kind_paused, its lift or end kind_resumed (health.go). nil =
+	// off.
+	Alerts *alertspool.Spool
 }
     Deps are the runtime's collaborators. Config, Herdr, Store,
     Registry and Runner are required. Store is the factory's agents store

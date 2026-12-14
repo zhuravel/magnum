@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
@@ -398,6 +399,7 @@ func (e *Engine) noteMemoryLevel(ctx context.Context, s MemorySample) {
 	case s.Level == MemoryCritical && !e.mem.critical:
 		e.mem.critical = true
 		e.toastCriticalMemory(ctx, s)
+		e.spool(alertspool.Record{Kind: alertspool.MemoryCritical}) // alerts.go
 	}
 	prev := e.mem.level
 	switch {
