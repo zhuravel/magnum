@@ -21,7 +21,14 @@ run = "make test-race"
 
 [tasks.dev]
 description = "Rebuild and restart the daemon on save (unloads the launchd job; run `bin/magnum install` afterwards)"
+# With launchctl (macOS) it unloads the daemon's job first. Under systemd (Linux) the unit restarts a daemon this
+# stops, and only the server's admin can stop the unit, so with magnum-review.service active it refuses instead.
 run = """
-bin/magnum daemon-stop --now 2>/dev/null || launchctl bootout "gui/$(id -u)/zhuravel.magnum" 2>/dev/null || true
+if command -v launchctl >/dev/null 2>&1; then
+  bin/magnum daemon-stop --now 2>/dev/null || launchctl bootout "gui/$(id -u)/zhuravel.magnum" 2>/dev/null || true
+elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet magnum-review.service 2>/dev/null; then
+  echo "mise run dev: magnum-review.service runs the review daemon, and systemd restarts a daemon this stops: ask the server's admin to stop the unit, then run mise run dev again" >&2
+  exit 1
+fi
 exec air
 """

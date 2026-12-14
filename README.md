@@ -11662,7 +11662,7 @@ runs the daemon; both use the same files in `~/.config`, `~/.local/share` and `~
 ```bash
 git clone https://github.com/zhuravel/magnum ~/Projects/magnum && cd ~/Projects/magnum
 make link        # build, and link ~/.local/bin/magnum to bin/magnum: `magnum` anywhere runs this build
-make install     # launchd runs this checkout's bin/magnum, herdr links this checkout as its plugin
+make install     # launchd runs this checkout's bin/magnum, herdr links this checkout as its plugin (on macOS)
 ```
 
 Then the loop is: edit, `make build && magnum daemon-restart --drain` (the daemon loads the prompts and
@@ -11701,7 +11701,8 @@ make lint        # golangci-lint with .golangci.yml (mise pins 2.15.0); make lin
                  # a run waits for another golangci-lint run on the machine (allow-serial-runners) instead of failing
 make vuln        # govulncheck: known vulnerabilities the code reaches
 make api-doc     # regenerate docs/API.md; make api-doc-check fails when it differs from the exported API
-mise run dev     # air: rebuild and restart the foreground daemon on save (`magnum install` hands it back)
+mise run dev     # air: rebuild and restart the foreground daemon on save (`magnum install` hands it back);
+                 # on Linux it refuses while systemd's magnum-review.service runs, which would restart its daemon
 magnum daemon --once --dry-run   # one tick, every decision printed, no side effects
 ```
 

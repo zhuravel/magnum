@@ -5,7 +5,9 @@ GO            ?= go
 GOLANGCI_LINT ?= golangci-lint
 BIN           ?= bin/magnum
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-INSTALL_FLAGS ?= --plugin
+# INSTALL_FLAGS: `make install`'s flags for `magnum install`: on macOS --plugin links the herdr plugin of Herdr's app;
+# elsewhere (a Linux server, whose panes are herdr-core's) none
+INSTALL_FLAGS ?= $(if $(filter Darwin,$(shell uname -s)),--plugin)
 # SIGN_IDENTITY: a code-signing identity in your keychain that `make build` signs bin/magnum with, so macOS
 # keeps the privacy permissions you gave it (removable volumes, files and folders) across rebuilds. Without
 # one the build keeps Go's ad-hoc signature, which macOS treats as a new app at every build.
@@ -130,7 +132,7 @@ lint-fix:
 vuln:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
 
-## install: build, then load the launchd agent and link the herdr plugin (INSTALL_FLAGS="" skips the plugin)
+## install: build, then load the launchd agent and, on macOS, link the herdr plugin (INSTALL_FLAGS="" skips the plugin)
 install: build
 	$(BIN) install $(INSTALL_FLAGS)
 
