@@ -10162,7 +10162,10 @@ a list of another shape), and once more when the command gives a list again. It 
 the factory's part counts as a factory daemon that does not run, which the log says once. While `needs_command` is
 set, a click on a notification runs nothing: `magnum goto` on the Mac shows the Mac's panes, and the Mac never runs
 a command that the server's output names. Doctor checks the command's program in a check of its own (`nudge
-needs`), as it does for `on_call_command`.
+needs`), as it does for `on_call_command`. The Mac then runs no daemon whose restart would restart the nudges, so
+each pass looks at `bin/magnum` on disk: a new build that passes the daemons' check of one (`magnum version`, then
+`magnum config`) ends the run, and launchd starts the new build. A new build that fails it is logged once, and the
+nudges go on with the build they run.
 
 ### The PR board
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -220,6 +221,81 @@ func TestAFactoryOffOnTheServerIsSaidOnce(t *testing.T) {
 	}
 	if log := h.log.String(); strings.Count(log, "needs_command gave no list") != 1 || strings.Contains(log, "list is not read") {
 		t.Errorf("an unknown list was logged more than once, or as a daemon's list not read:\n%s", log)
+	}
+}
+
+// With needs_command set the Mac runs no daemon, so no daemon-restart or
+// factory install restarts the nudges, and the loop reads no registry that
+// a newer build could migrate: each pass looks at the binary on disk, as
+// the daemons do. A new build that passes its check (`magnum version`,
+// then `magnum config`) ends the run non-zero, for launchd to start it; one
+// that fails its check is logged once, and the nudges go on with this
+// build. The same build is never checked twice.
+func TestANewBuildRestartsTheNudgesThatReadNeedsCommand(t *testing.T) {
+	checkFails := false
+	h := newNeedsHarness(t)
+	bin := h.ctx.Layout.Binary()
+	h.fake.Rules = append([]execx.Rule{{Prefix: []string{bin}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		if checkFails && slices.Equal(c.Args, []string{"version"}) {
+			return execx.Result{Code: 2}, &execx.ExitError{Cmd: c, Code: 2, Stderr: "dyld: broken"}
+		}
+		return execx.Result{Stdout: []byte("magnum v9.9.9\n")}, nil
+	}}}, h.fake.Rules...)
+	h.writeBinary(t)
+	n := h.loop(t)
+	for range 3 {
+		if err := n.pass(t.Context()); err != nil {
+			t.Fatalf("a pass on the same build: %v", err)
+		}
+		h.now = h.now.Add(30 * time.Second)
+	}
+	if calls := h.fake.CallsWithPrefix(bin); len(calls) != 0 {
+		t.Fatalf("checked the build it runs: %v", calls)
+	}
+	rebuild := func(content string) {
+		if err := os.Remove(bin); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n# "+content+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkFails = true
+	rebuild("a broken build")
+	for range 3 {
+		if err := n.pass(t.Context()); err != nil {
+			t.Fatalf("a pass after a build that fails its check: %v", err)
+		}
+		h.now = h.now.Add(30 * time.Second)
+	}
+	if got := len(h.fake.CallsWithPrefix(bin, "version")); got != 1 {
+		t.Errorf("the broken build was checked %d times, want once", got)
+	}
+	if got := strings.Count(h.log.String(), "fails its check"); got != 1 {
+		t.Errorf("the failed check was logged %d times, want once:\n%s", got, h.log)
+	}
+	if got := h.said(); len(got) != 0 {
+		t.Errorf("said %q", got)
+	}
+
+	checkFails = false
+	rebuild("a good build")
+	if err := n.pass(t.Context()); !errors.Is(err, errNudgeRebuilt) {
+		t.Fatalf("a pass after a good build: %v, want errNudgeRebuilt", err)
+	}
+	if calls := h.fake.CallsWithPrefix(bin, "config"); len(calls) != 1 {
+		t.Errorf("the good build's configuration check ran %d times, want once", len(calls))
+	}
+
+	nudgeSys.Ticker = func(time.Duration) (<-chan time.Time, func()) {
+		rebuild("a newer build") // after the run's start: its first pass finds it
+		return make(chan time.Time), func() {}
+	}
+	daemonSys.Signals = func() (context.Context, context.CancelFunc) { // a run that misses it ends, never hangs
+		return context.WithTimeout(t.Context(), 20*time.Second)
+	}
+	if code := h.run("nudge", "run"); code != 1 {
+		t.Errorf("nudge run: exit %d, want 1 for launchd to start the new build; stderr %s", code, h.stderr)
 	}
 }
 
