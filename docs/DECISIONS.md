@@ -200,6 +200,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
   an issue comment and the skill posts exactly one review. Rejected: P1 (it would block the merge for a
   break with no runtime harm) and a raise of the cap or the ceiling (Codex drops the middle of a longer
   read). Test, failing first: TestSkillRanksANewBreakOfAStatedRuleP2WhereItStaysOnceReleased.
+- **A server's GitHub credentials come from magnum's identities, never from a login of yours in git**
+  (2026-12-14, slice L5a of the Linux port). A server keeps no SSH key and no gh login of the operator's, so
+  every credential has to come from an identity magnum declares; each part is off by default and the Mac
+  keeps its behaviour. `[github] fetch_as_poll` runs fetch, clone and ls-remote of a github.com repository
+  over HTTPS as the poll identity of its watch (else of the owner's first watch: `Config.PollIdentityFor`),
+  with that identity's gh config dir and gh as git's only credential helper, as the pushes already ran
+  (`gitx.Client.FetchAs`); a clone made so keeps no helper in its own config, so other git in it asks the
+  user's. `magnum git-credential` answers git for the git magnum does not run itself (setup scripts'
+  `github:` gems, submodules, agents) from the same poll identity's gh config dir (`identity.PollDirEnv`);
+  it never mints, because agents' processes run it and the coming key broker refuses mints from them, and it
+  answers nothing with exit 0 to what it cannot answer, writing nothing to stderr, so git goes on to its
+  next helper and no token reaches a terminal. `gh_config_dir` on a `gh` identity gives one owner's personal
+  token a directory of its own (one fine-grained token per owner); every call as the identity runs there,
+  and the factory's PR open now picks the owner's gh identity (`evalrun.LocalIdentity` falls back to
+  `OperatorIdentity` instead of the first gh identity, the same answer on a config with one). `[factory]
+  push_as` (and `[[factory.repo]] push_as`) pushes the publish's branch as a fixer App, always over HTTPS
+  (an SSH origin would push with the operator's key), while the PR still opens as the operator, so the
+  branch carries no personal token's push. `former = true` declares an App that only posted reviews once: it
+  takes no key, is never built (`app.New` skips it, so it is never minted, polled or checked) and still
+  counts in `formerLogins`, which reads the config; its reviews are never dismissed (`dismissFormer` skips
+  it without the warning a missing client gets, which would repeat every round). The App key check lists its
+  sources in `appKeySources`, the place a third source (`key_broker`) joins. `[jira] api_url` sends the API
+  calls to a gateway while issue links keep `url`. Rejected: a token minted by git-credential itself (an
+  agent's process would hold the App's key); one gh login shared by every owner (one owner's token would
+  reach another's repositories); fetches as the review identity (a fixer or reviewer App may lack the
+  repository, the poll identity reads it already); and a former App kept with its key (a key that is never
+  used is one more secret to leak). Tests, failing first: TestAFetchGoesAsTheIdentityFetchAsNames,
+  TestACloneGoesAsTheIdentityFetchAsNames, TestFetchAsPollFetchesAsTheWatchsPollIdentity,
+  TestTheFactoryFetchesAsTheOwnersPollIdentity, TestGitCredentialAnswersEachOwnerAsItsPollApp,
+  TestGitCredentialAnswersNothingItCannotAnswer, TestThePublishPushesAsTheAppPushAsNames,
+  TestAPushAsPushGoesOverHTTPSWhateverFormOriginHas, TestPushAsMustNameAnAppThatReachesTheRepository,
+  TestAFormerIdentityIsNeverBuilt, TestAFormerIdentityStillCountsAsAFormerLogin,
+  TestAFormerIdentitysReviewsStayWithoutAWarning, TestNothingMayActAsAFormerIdentity,
+  TestAGhIdentityWithItsOwnDirActsThere, TestALocalRoundRunsAsTheOwnersGhIdentity and
+  TestCallsGoToTheAPIURLAndLinksKeepTheSite.
 
 ## Checkouts and pools
 
