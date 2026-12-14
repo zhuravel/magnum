@@ -361,7 +361,11 @@ func NewIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, id c
 func newIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, httpClient *http.Client, getenv func(string) string,
 	id config.Identity) (identity.Source, *github.Client) {
 	if id.Kind != "app" {
-		return identity.NewGH(id, run), &github.Client{Run: run, Env: map[string]string{}}
+		env := map[string]string{}
+		if id.GHConfigDir != "" { // its own login: the dir, the daemon's GitHub tokens blanked
+			env = identity.DirEnv(id, layout)
+		}
+		return identity.NewGH(id, run), &github.Client{Run: run, Env: env}
 	}
 	httpClient = githubHTTPClient(cfg.GitHub.Transport, run, httpClient, layout, id.Name)
 	app := identity.NewApp(id, layout, httpClient, getenv, nil, identity.WithRunner(run),

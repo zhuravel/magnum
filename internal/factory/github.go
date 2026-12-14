@@ -47,10 +47,15 @@ var ghTokens = []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITH
 const ghPRFields = "number,url,author,baseRefName,headRefOid,isDraft,headRepository,headRepositoryOwner"
 
 // operatorGHDir is your own gh config directory, where gh and its git
-// credential helper read your login: $GH_CONFIG_DIR when your environment
-// sets one, else $XDG_CONFIG_HOME/gh, else ~/.config/gh (gh's own order),
-// named explicitly so that no other config dir can stand in for it.
-func operatorGHDir() (string, error) {
+// credential helper read your login as gh identity id: its gh_config_dir
+// when it names one (a login of that owner's apart from gh's default),
+// else $GH_CONFIG_DIR when your environment sets one, else
+// $XDG_CONFIG_HOME/gh, else ~/.config/gh (gh's own order), named
+// explicitly so that no other config dir can stand in for it.
+func operatorGHDir(id config.Identity) (string, error) {
+	if id.GHConfigDir != "" {
+		return id.GHConfigDir, nil
+	}
 	if d := os.Getenv("GH_CONFIG_DIR"); d != "" {
 		return d, nil
 	}
@@ -72,7 +77,7 @@ func asOperator(ctx context.Context, cfg *config.Config, id config.Identity, run
 	if env, err = identity.NewGH(id, run).Env(ctx); err != nil {
 		return nil, nil, err
 	}
-	dir, err := operatorGHDir()
+	dir, err := operatorGHDir(id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -133,7 +138,7 @@ func OperatorReadEnv(ctx context.Context, id config.Identity, run execx.Runner) 
 	if err != nil {
 		return nil, err
 	}
-	dir, err := operatorGHDir()
+	dir, err := operatorGHDir(id)
 	if err != nil {
 		return nil, err
 	}
