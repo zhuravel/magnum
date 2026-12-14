@@ -19,14 +19,14 @@ import (
 )
 
 // hostOS is HostOS's answer.
-var hostOS atomic.Value
+var hostOS atomic.Pointer[string]
 
 func init() {
 	goos := runtime.GOOS
 	if testing.Testing() {
 		goos = "darwin"
 	}
-	hostOS.Store(goos)
+	hostOS.Store(&goos)
 }
 
 // HostOS is the operating system magnum acts for, as runtime.GOOS names
@@ -34,7 +34,7 @@ func init() {
 // sets nothing tests macOS's ways on any machine, CI's Linux runner too; a
 // test of another system's ways sets it with SetHostOS. Code that asks the
 // system itself (a ps, /proc) reads runtime.GOOS instead.
-func HostOS() string { return hostOS.Load().(string) }
+func HostOS() string { return *hostOS.Load() }
 
 // OnMac reports whether magnum acts for macOS (HostOS): its launchd, zsh,
 // AppleScript, open and the apps on its screen. Off macOS (a server)
@@ -46,8 +46,8 @@ func OnMac() bool { return HostOS() == "darwin" }
 // (storetest.Serial, no t.Parallel), since every reader in the binary sees
 // it.
 func SetHostOS(goos string) (restore func()) {
-	old := HostOS()
-	hostOS.Store(goos)
+	old := hostOS.Load()
+	hostOS.Store(&goos)
 	return func() { hostOS.Store(old) }
 }
 
@@ -147,16 +147,16 @@ func userManager(proc fs.FS, pid string, uid int) bool {
 	if err != nil {
 		return false
 	}
-	real := ""
+	ruid := "" // the real uid, the first of the Uid line's four
 	for sc := bufio.NewScanner(bytes.NewReader(status)); sc.Scan(); {
 		if rest, ok := strings.CutPrefix(sc.Text(), "Uid:"); ok {
 			if f := strings.Fields(rest); len(f) > 0 {
-				real = f[0]
+				ruid = f[0]
 			}
 			break
 		}
 	}
-	if real != strconv.Itoa(uid) {
+	if ruid != strconv.Itoa(uid) {
 		return false
 	}
 	cmdline, err := fs.ReadFile(proc, pid+"/cmdline")
