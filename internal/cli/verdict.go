@@ -71,7 +71,7 @@ func newVerdictCmd(c *Context, name, req, summary, long string) *cobra.Command {
 	fs.StringVarP(&o.message, "message", "m", "", "your words, put before magnum's line in the review body")
 	if req == engine.ReqApprove {
 		fs.StringVar(&o.as, "as", "", "the identity to approve as: the watch's auto_approve_as (your own account, whose approval GitHub counts) or the PR's posting identity")
-		_ = cmd.RegisterFlagCompletionFunc("as", completeFlag(c.completeIdentities))
+		_ = cmd.RegisterFlagCompletionFunc("as", completeFlag(c.completeLiveIdentities))
 	}
 	fs.BoolVar(&o.force, "force", false, "post on the reviewed head although the PR moved on since")
 	fs.BoolVar(&o.json, "json", false, "print the request outcome as JSON")

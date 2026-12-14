@@ -45,7 +45,7 @@ func TestAFormerIdentityTakesOnlyItsNameAndLogin(t *testing.T) {
 		"a gh login": {Identity{Name: "old", Kind: "gh", Login: "old", Former: true},
 			`identity old: former is for an App identity (kind = "app"), not your own gh login`},
 		"an App without a key": {Identity{Name: "app", Kind: "app", Login: "app[bot]", AppID: 1, InstallationID: 2, ClientID: "Iv1"},
-			"identity app: app needs app_id, installation_id and private_key_file (or private_key_env)"},
+			"identity app: app needs app_id, installation_id and private_key_file (or private_key_env, or key_broker)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := validPipelineConfig()

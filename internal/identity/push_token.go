@@ -55,6 +55,12 @@ type daemonPush struct {
 	token string
 	dir   string
 	at    time.Time
+	gen   uint64 // the key broker's Generation it was minted in (0 without one)
+	// shared marks an Actions token of an App on the key broker, which
+	// batches reuse within daemonPushHold of its mint (reuseActions) to stay
+	// within the broker's rate cap; users counts the batches that hold it.
+	shared bool
+	users  int
 }
 
 // DaemonPushEnv mints a token for one push the daemon makes as the App,
@@ -67,8 +73,13 @@ type daemonPush struct {
 // later calls do nothing). A token never released is revoked at the first
 // refresh after daemonPushHold. GitHub's refusal of Workflows is
 // ErrWorkflowsNotGranted. The token is never logged; the env is for that
-// one git command alone.
+// one git command alone. The key broker never mints Workflows: for an App
+// on it, a push with workflows is ErrBrokerWorkflows (an
+// ErrWorkflowsNotGranted), without a connection.
 func (a *App) DaemonPushEnv(ctx context.Context, workflows bool) (map[string]string, func(), error) {
+	if workflows && a.broker != nil {
+		return nil, nil, fmt.Errorf("identity %s: mint a push token: %w", a.cfg.Name, ErrBrokerWorkflows)
+	}
 	perms := maps.Clone(a.cfg.TokenPermissions)
 	var refused error
 	if workflows {
@@ -90,7 +101,11 @@ func (a *App) DaemonPushEnv(ctx context.Context, workflows bool) (map[string]str
 // which the pane can write, but a dir made for the batch alone
 // (batchConfigDir), removed with the token; ConfigDir's hosts.yml keeps
 // the pane's token without Actions. GitHub's refusal of Actions is
-// ErrActionsNotGranted.
+// ErrActionsNotGranted. An App on the key broker reuses one Actions token
+// for the batches that start within daemonPushHold of its mint
+// (reuseActions), so an awaited CI run's polls stay within the broker's
+// rate cap: its release keeps it for the next batch, and it is revoked
+// once no batch holds it past the hold, or at twice the hold.
 func (a *App) ActionsEnv(ctx context.Context) (map[string]string, func(), error) {
 	perms := maps.Clone(a.cfg.TokenPermissions)
 	if perms == nil {
@@ -106,30 +121,27 @@ func (a *App) ActionsEnv(ctx context.Context) (map[string]string, func(), error)
 // ownDir the env's GH_CONFIG_DIR is a dir of the token's own
 // (batchConfigDir), else ConfigDir.
 func (a *App) daemonEnv(ctx context.Context, what string, perms map[string]string, refused error, ownDir bool) (map[string]string, func(), error) {
+	a.syncBroker(ctx)
 	a.sweepPushes(ctx)
-	jwt, err := a.privateKeyJWT()
-	if err != nil {
-		return nil, nil, fmt.Errorf("identity %s: %w", a.cfg.Name, err)
-	}
-	var out struct {
-		Token string `json:"token"`
-	}
-	path := fmt.Sprintf("/app/installations/%d/access_tokens", a.cfg.InstallationID)
-	if err := a.call(ctx, http.MethodPost, path, jwt, mintBody{Repositories: a.cfg.TokenRepositories, Permissions: perms}, &out); err != nil {
-		if ae, ok := isAPIError(err); ok && refused != nil && ae.Status == http.StatusUnprocessableEntity {
-			return nil, nil, fmt.Errorf("identity %s: mint %s: %w (%s)", a.cfg.Name, what, refused, ae.Message)
+	shared := ownDir && a.broker != nil
+	if shared {
+		if env, release, ok := a.reuseActions(ctx); ok {
+			return env, release, nil
 		}
-		return nil, nil, fmt.Errorf("identity %s: mint %s: %w", a.cfg.Name, what, err)
 	}
-	if out.Token == "" {
-		return nil, nil, fmt.Errorf("identity %s: mint %s: response without token", a.cfg.Name, what)
+	tok, err := a.daemonMint(ctx, what, perms, refused)
+	if err != nil {
+		return nil, nil, err
 	}
-	p := &daemonPush{token: out.Token, at: a.now()}
+	p := &daemonPush{token: tok, at: a.now(), shared: shared, users: 1}
+	if a.broker != nil {
+		p.gen = a.broker.Generation()
+	}
 	env := appEnv(a.ConfigDir())
 	if ownDir {
 		dir, err := a.batchConfigDir()
 		if err != nil {
-			a.revoke(context.WithoutCancel(ctx), out.Token)
+			a.revoke(context.WithoutCancel(ctx), tok)
 			return nil, nil, fmt.Errorf("identity %s: %s: %w", a.cfg.Name, what, err)
 		}
 		p.dir, env = dir, appEnv(dir)
@@ -137,10 +149,84 @@ func (a *App) daemonEnv(ctx context.Context, what string, perms map[string]strin
 	a.pmu.Lock()
 	a.pushes = append(a.pushes, p)
 	a.pmu.Unlock()
+	env["GH_TOKEN"] = tok
+	return env, a.pushRelease(ctx, p), nil
+}
+
+// daemonMint mints the token of daemonEnv: through the key broker for an
+// App on it, else with the App's own JWT; a refusal of perms ("not
+// granted": GitHub's 422, or the broker's) is refused (nil: no such error).
+func (a *App) daemonMint(ctx context.Context, what string, perms map[string]string, refused error) (string, error) {
+	if a.broker != nil {
+		t, err := a.brokerMint(ctx, what, perms)
+		if err != nil && refused != nil && brokerNotGranted(err) {
+			return "", fmt.Errorf("identity %s: mint %s: %w (%w)", a.cfg.Name, what, refused, err)
+		}
+		return t.Token, err
+	}
+	jwt, err := a.privateKeyJWT()
+	if err != nil {
+		return "", fmt.Errorf("identity %s: %w", a.cfg.Name, err)
+	}
+	var out struct {
+		Token string `json:"token"`
+	}
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", a.cfg.InstallationID)
+	if err := a.call(ctx, http.MethodPost, path, jwt, mintBody{Repositories: a.cfg.TokenRepositories, Permissions: perms}, &out); err != nil {
+		if ae, ok := isAPIError(err); ok && refused != nil && ae.Status == http.StatusUnprocessableEntity {
+			return "", fmt.Errorf("identity %s: mint %s: %w (%s)", a.cfg.Name, what, refused, ae.Message)
+		}
+		return "", fmt.Errorf("identity %s: mint %s: %w", a.cfg.Name, what, err)
+	}
+	if out.Token == "" {
+		return "", fmt.Errorf("identity %s: mint %s: response without token", a.cfg.Name, what)
+	}
+	return out.Token, nil
+}
+
+// pushRelease is the release of p (once; later calls do nothing): a token
+// of one push or batch is dropped (revoked, its dir removed), a shared
+// Actions token is kept for the next batch unless past its hold.
+func (a *App) pushRelease(ctx context.Context, p *daemonPush) func() {
 	var once sync.Once
-	release := func() { once.Do(func() { a.dropPush(context.WithoutCancel(ctx), p) }) }
-	env["GH_TOKEN"] = out.Token
-	return env, release, nil
+	return func() {
+		once.Do(func() {
+			if !p.shared {
+				a.dropPush(context.WithoutCancel(ctx), p)
+				return
+			}
+			a.pmu.Lock()
+			p.users--
+			drop := p.users <= 0 && a.now().Sub(p.at) >= daemonPushHold
+			a.pmu.Unlock()
+			if drop {
+				a.dropPush(context.WithoutCancel(ctx), p)
+			}
+		})
+	}
+}
+
+// reuseActions is the env and release of a shared Actions token minted
+// less than daemonPushHold ago in the key broker's current generation, for
+// one more batch; false when there is none.
+func (a *App) reuseActions(ctx context.Context) (map[string]string, func(), bool) {
+	gen, now := a.broker.Generation(), a.now()
+	a.pmu.Lock()
+	var p *daemonPush
+	for _, q := range a.pushes {
+		if q.shared && q.gen == gen && now.Sub(q.at) < daemonPushHold {
+			p = q
+		}
+	}
+	if p == nil {
+		a.pmu.Unlock()
+		return nil, nil, false
+	}
+	p.users++
+	a.pmu.Unlock()
+	env := appEnv(p.dir)
+	env["GH_TOKEN"] = p.token
+	return env, a.pushRelease(ctx, p), true
 }
 
 // batchConfigDir makes a gh config dir for one batch of Actions calls in
@@ -165,13 +251,16 @@ func (a *App) dropPush(ctx context.Context, p *daemonPush) {
 	}
 }
 
-// sweepPushes drops the daemon's own tokens older than daemonPushHold.
+// sweepPushes drops the daemon's own tokens older than daemonPushHold; a
+// shared Actions token (reuseActions) goes once no batch holds it past the
+// hold, and at twice the hold whatever holds it.
 func (a *App) sweepPushes(ctx context.Context) {
 	now := a.now()
 	a.pmu.Lock()
 	var old []*daemonPush
 	for _, p := range a.pushes {
-		if now.Sub(p.at) >= daemonPushHold {
+		age := now.Sub(p.at)
+		if (!p.shared && age >= daemonPushHold) || (p.shared && ((p.users <= 0 && age >= daemonPushHold) || age >= 2*daemonPushHold)) {
 			old = append(old, p)
 		}
 	}

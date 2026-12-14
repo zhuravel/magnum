@@ -76,6 +76,9 @@ app_id = 2700610
 client_id = "Iv23licS9bkgs7IGVSoS"
 installation_id = 105365229
 private_key_file = "~/.config/magnum/keys/talkable-app.pem"   # the App's PEM, chmod 600
+# key_broker = "/run/magnum-keys/keys.sock"   # on a server: the key broker mints every token in place of the PEM
+#                                           # (drop private_key_file; token_repositories and token_permissions are
+#                                           # then required; README: The key broker)
 no_findings_event = "COMMENT"
 blocking_event = "REQUEST_CHANGES"
 # dismiss_own_stale_change_requests = true  # the default for an app: false leaves a stale change request for a human to dismiss

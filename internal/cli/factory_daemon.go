@@ -423,6 +423,10 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	alerts := alertspool.New(cfg.Alerts.SpoolDir, alertspool.Factory)
 	if d.Runtime, err = runtime.New(runtime.Deps{Config: cfg, Layout: l, Herdr: panes.Agents, Store: d.Agents, Registry: d.Registry,
 		Runner: run, Memory: memory, MayStart: mayStart, MayPrompt: mayPrompt, IdentityEnv: ids.env, FixerEnv: identity.FixerEnv(cfg),
+		// The roles without an identity act as you: on a server, each owner's
+		// gh identity with its own gh_config_dir (gh's default login stays
+		// empty there); nil for a Mac's, whose panes keep gh's default login.
+		OperatorEnv:   func(repo string) map[string]string { return factory.OperatorPaneEnv(cfg, repo) },
 		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
 		Alerts: alerts}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)

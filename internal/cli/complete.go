@@ -234,12 +234,24 @@ func (c *Context) completeSlots(string) []cobra.Completion {
 }
 
 // completeIdentities offers the [[identity]] names of config.toml.
-func (c *Context) completeIdentities(string) []cobra.Completion {
+func (c *Context) completeIdentities(string) []cobra.Completion { return c.identityCompletions(true) }
+
+// completeLiveIdentities is completeIdentities without the former ones, for
+// the flags that name the identity to act as (review --as, approve --as): a
+// former identity is never polled, never posts and never mints.
+func (c *Context) completeLiveIdentities(string) []cobra.Completion {
+	return c.identityCompletions(false)
+}
+
+func (c *Context) identityCompletions(former bool) []cobra.Completion {
 	if c.LoadConfig() != nil {
 		return nil
 	}
 	var out []cobra.Completion
 	for _, id := range c.Config.Identities {
+		if id.Former && !former {
+			continue
+		}
 		desc := id.Kind
 		if id.Login != "" {
 			desc += " " + id.Login

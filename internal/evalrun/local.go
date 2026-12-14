@@ -703,17 +703,22 @@ func (e *RefusalUnknownError) Unwrap() error { return e.Err }
 // LocalIdentity is the name of the identity a local round runs as: the
 // watch's when it is a gh identity, else your own account for the watch
 // (config.Config.OperatorIdentity: its gh poll identity, else its gh
-// auto_approve_as, else the first gh identity configured), so each owner's
-// gh identity where every owner has one of its own (gh_config_dir). An
-// App's would have its token minted from GitHub, and the round reads
-// nothing there. A config without one is a ConfigError. The factory opens
-// its PRs as the same identity.
+// auto_approve_as, else a gh identity another key ties to its owner, else
+// gh's default login), so each owner's gh identity where every owner has
+// one of its own (gh_config_dir), never another owner's. An App's would
+// have its token minted from GitHub, and the round reads nothing there. A
+// config without one is a ConfigError. The factory opens its PRs as the
+// same identity.
 func LocalIdentity(cfg *config.Config, w *config.Watch) (string, error) {
 	if id := cfg.IdentityByName(w.Identity); id != nil && id.Kind == "gh" {
 		return id.Name, nil
 	}
 	if id := cfg.OperatorIdentity(*w); id != nil {
 		return id.Name, nil
+	}
+	if slices.ContainsFunc(cfg.Identities, func(id config.Identity) bool { return id.Kind == "gh" }) {
+		return "", &ConfigError{Key: "watch " + w.Owner + ": auto_approve_as", Why: "a local round runs as your gh identity for " + w.Owner +
+			", and none is tied to it: every gh identity has the gh_config_dir of another owner's token; name yours as the watch's auto_approve_as"}
 	}
 	return "", &ConfigError{Key: `[[identity]] kind = "gh"`, Why: "a local round runs as a gh identity, and the config has none"}
 }

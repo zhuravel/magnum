@@ -40,11 +40,13 @@ var networkPatterns = []errPattern{
 
 // githubPatterns are the connection-class failures of a GitHub API call that
 // networkPatterns do not name: gh's own "error connecting to", Go's dial,
-// TLS and timeout errors, and GitHub's server errors and rate limits. Of
+// TLS and timeout errors, GitHub's server errors and rate limits, and the
+// key broker's unavailable answers (identity.BrokerError's words). Of
 // crypto/x509's errors only a server certificate's are TLS failures: a key
 // that does not parse ("x509: failed to parse private key", "x509: malformed
 // private key") is the identity's own.
 var githubPatterns = []errPattern{
+	{"key broker unavailable", "key broker unavailable"}, // identity.BrokerError: the broker, or GitHub behind it, did not answer
 	{"error connecting to", "GitHub unreachable"},
 	{"no such host", "DNS lookup failed"},
 	{"server misbehaving", "DNS lookup failed"},

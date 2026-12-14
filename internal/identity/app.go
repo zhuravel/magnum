@@ -50,6 +50,11 @@ type App struct {
 	run     execx.Runner
 	repos   []string
 	fixer   []string // the "owner/name" repositories the fixer pushes to as the App (WithFixer)
+	// broker is the key broker that mints the App's tokens (key_broker;
+	// nil: the App signs its own JWTs with its key). brokerGen is the
+	// broker's Generation the cached token was minted in (under mu).
+	broker    *Broker
+	brokerGen uint64
 
 	mu         sync.Mutex
 	token      string
@@ -99,10 +104,15 @@ func WithFixer(fullNames ...string) AppOption {
 	return func(a *App) { a.fixer = append([]string(nil), fullNames...) }
 }
 
-// NewApp returns the App identity described by cfg. The PEM comes from the
-// env var cfg.PrivateKeyEnv read through getenv (PEM text or a file path).
-// Nil client, getenv or now default to a 30 s http.Client, os.Getenv and
-// time.Now.
+// WithBroker mints the App's tokens through b instead of the process's
+// shared client of cfg.KeyBroker's socket (tests).
+func WithBroker(b *Broker) AppOption { return func(a *App) { a.broker = b } }
+
+// NewApp returns the App identity described by cfg. The PEM comes from
+// private_key_file, else the env var cfg.PrivateKeyEnv read through getenv
+// (PEM text or a file path); an App with key_broker names no key, and the
+// key broker at that socket (SharedBroker) mints its tokens. Nil client,
+// getenv or now default to a 30 s http.Client, os.Getenv and time.Now.
 func NewApp(cfg config.Identity, layout paths.Layout, client *http.Client, getenv func(string) string, now func() time.Time, opts ...AppOption) *App {
 	if client == nil {
 		client = &http.Client{Timeout: callTimeout}
@@ -117,8 +127,15 @@ func NewApp(cfg config.Identity, layout paths.Layout, client *http.Client, geten
 	for _, o := range opts {
 		o(a)
 	}
+	if a.broker == nil && cfg.KeyBroker != "" {
+		a.broker = SharedBroker(cfg.KeyBroker)
+	}
 	return a
 }
+
+// Broker is the key broker that mints the App's tokens, nil for an App
+// that signs its own JWTs.
+func (a *App) Broker() *Broker { return a.broker }
 
 // Name implements Source.
 func (a *App) Name() string { return a.cfg.Name }
@@ -190,6 +207,7 @@ func (a *App) Reauth(ctx context.Context) error {
 // ConfigDir); with less, or none, callers wait for the mint, giving up when
 // ctx ends. After a failed mint no new one starts for 30 seconds.
 func (a *App) Token(ctx context.Context) (string, error) {
+	a.syncBroker(ctx)
 	a.mu.Lock()
 	now := a.now()
 	left := a.expires.Sub(now)
@@ -236,18 +254,24 @@ func (a *App) Token(ctx context.Context) (string, error) {
 }
 
 // install records a freshly minted token (callers hold no lock). A token that
-// would expire sooner than the cached one is ignored.
+// would expire sooner than the cached one is ignored, unless the key broker
+// restarted since the cached one was minted (it revoked that one).
 func (a *App) install(tok string, exp time.Time) {
 	a.mu.Lock()
-	if a.token == "" || !exp.Before(a.expires) {
-		a.token, a.expires = tok, exp
+	gen, stale := a.brokerGen, false
+	if a.broker != nil {
+		gen = a.broker.Generation()
+		stale = gen != a.brokerGen
+	}
+	if a.token == "" || stale || !exp.Before(a.expires) {
+		a.token, a.expires, a.brokerGen = tok, exp, gen
 	}
 	a.mintedAt, a.retryAfter, a.failErr = a.now(), time.Time{}, nil
 	a.mu.Unlock()
 }
 
 func (a *App) refresh(ctx context.Context, fl *flight) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := context.WithTimeout(ctx, a.mintTimeout())
 	defer cancel()
 	tok, exp, err := a.mint(ctx)
 	if err == nil {
@@ -274,7 +298,18 @@ func (a *App) refresh(ctx context.Context, fl *flight) {
 // also drops the daemon's own tokens past their hold (DaemonPushEnv,
 // ActionsEnv), and the gh config dirs of a batch's or a REST call's own
 // that a process which died left behind (sweepDirs).
+//
+// An App on the key broker says hello to it about once a minute here (a
+// restart of the broker revoked its tokens: syncBroker), and in a process
+// the broker refuses (a pane: Broker.Place) it mints nothing and returns
+// ConfigDir as the daemon keeps it (brokerPaneDir).
 func (a *App) EnsureConfigDir(ctx context.Context) (string, error) {
+	if a.broker != nil {
+		if err := a.broker.Place(); err != nil {
+			return a.brokerPaneDir(err)
+		}
+		_, _ = a.broker.Hello(ctx, false) // a failed hello fails nothing here: a mint that is due says why
+	}
 	a.sweepPushes(ctx) // push_token.go: a push or Actions token nobody released goes after its hold
 	a.sweepDirs()
 	if _, err := a.Token(ctx); err != nil {
@@ -289,8 +324,23 @@ func (a *App) EnsureConfigDir(ctx context.Context) (string, error) {
 // PostsAs is the login GitHub shows as the author of what the App posts:
 // the slug GET /app names, authenticated with a fresh JWT, and "[bot]",
 // the login Check wants the identity's config to say. It mints no token
-// and writes nothing.
+// and writes nothing. An App on the key broker reads it with the broker's
+// app op, and in a process the broker refuses (a pane) it is the login of
+// the identity's config, which the daemon's check holds to GET /app.
 func (a *App) PostsAs(ctx context.Context) (string, error) {
+	if a.broker != nil {
+		if a.broker.inPane() {
+			return a.cfg.Login, nil
+		}
+		info, err := a.broker.App(ctx, a.cfg.Name)
+		if err != nil {
+			return "", fmt.Errorf("identity %s: read the App: %w", a.cfg.Name, err)
+		}
+		if info.App.Slug == "" {
+			return "", fmt.Errorf("identity %s: the key broker's GET /app named no slug", a.cfg.Name)
+		}
+		return info.App.Slug + "[bot]", nil
+	}
 	jwt, err := a.privateKeyJWT()
 	if err != nil {
 		return "", fmt.Errorf("identity %s: %w", a.cfg.Name, err)
@@ -323,6 +373,9 @@ func (a *App) privateKey() (*rsa.PrivateKey, error) {
 
 // keySource names where the App's key comes from, for messages.
 func (a *App) keySource() string {
+	if a.broker != nil {
+		return "the key broker at " + a.broker.Socket()
+	}
 	if a.cfg.PrivateKeyFile != "" {
 		return "private_key_file " + a.cfg.PrivateKeyFile
 	}
@@ -349,8 +402,13 @@ type mintBody struct {
 // identity's token_repositories and token_permissions when it sets either
 // (config.Identity), so every token the daemon's refresh and the check
 // write to ConfigDir is that narrow; without them the request has no body
-// and the token the installation's whole access.
+// and the token the installation's whole access. An App on the key broker
+// asks the broker, always narrowed (brokerMint).
 func (a *App) mint(ctx context.Context) (string, time.Time, error) {
+	if a.broker != nil {
+		t, err := a.brokerMint(ctx, "installation token", a.cfg.TokenPermissions)
+		return t.Token, t.ExpiresAt, err
+	}
 	jwt, err := a.privateKeyJWT()
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("identity %s: %w", a.cfg.Name, err)

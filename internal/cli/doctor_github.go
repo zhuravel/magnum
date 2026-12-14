@@ -3,12 +3,15 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -54,7 +57,7 @@ func doctorGHDir(ctx context.Context, d doctorDeps, id config.Identity) doctorCh
 	name, dir := "gh "+id.Name, inspTilde(id.GHConfigDir)
 	env := map[string]string{"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_CONFIG_DIR": id.GHConfigDir, "GH_TOKEN": "",
 		"GITHUB_TOKEN": "", "GH_HOST": "github.com"}
-	fix := "GH_CONFIG_DIR=" + dir + " gh auth login --hostname github.com --with-token (a token of " + id.Login + "'s on stdin)"
+	fix := doctorGHDirLogin(dir, id.Login)
 	login, err := doctorExec(ctx, d, 20*time.Second, "", env, "gh", "api", "user", "--jq", ".login")
 	if err != nil {
 		return doctorFailed(name, fmt.Sprintf("gh cannot read the GitHub API in %s (identity %s's gh_config_dir): %v", dir, id.Name, err), fix)
@@ -63,6 +66,15 @@ func doctorGHDir(ctx context.Context, d doctorDeps, id config.Identity) doctorCh
 		return doctorFailed(name, fmt.Sprintf("gh is logged in as %s in %s but identity %s expects %s", login, dir, id.Name, id.Login), fix)
 	}
 	return doctorOK(name, fmt.Sprintf("gh is logged in as %s in %s", login, dir))
+}
+
+// doctorGHDirLogin is the login that fills gh config dir dir (a gh
+// identity's gh_config_dir) with a token of login's, read from stdin. On
+// macOS gh keeps keyring tokens per host and user, not per config dir, so
+// without --insecure-storage the login could replace the default login's
+// keychain token; with it gh writes the token to the dir's hosts.yml.
+func doctorGHDirLogin(dir, login string) string {
+	return "GH_CONFIG_DIR=" + dir + " gh auth login --hostname github.com --with-token --insecure-storage (a token of " + login + "'s on stdin)"
 }
 
 func doctorIdentities(ctx context.Context, d doctorDeps) []doctorCheck {
@@ -106,18 +118,68 @@ func doctorIdentities(ctx context.Context, d doctorDeps) []doctorCheck {
 			out = append(out, doctorWarned(name, head+": never checked", "magnum identities check --name "+id.Name))
 		}
 	}
+	out = append(out, doctorKeyBrokers(ctx, d.Config)...)
 	return append(out, doctorOperatorLogins(d.Config)...)
 }
 
+// doctorKeyBroker is the client of the key broker at a socket (tests
+// replace it).
+var doctorKeyBroker = identity.SharedBroker
+
+// doctorKeyBrokers checks that each key broker the App identities name
+// (key_broker) answers its hello, which counts toward no rate cap and
+// pages no one; whether its policy covers token_repositories and
+// token_permissions is the identity check's, whose verdict the identity's
+// line above shows. From a process the broker refuses (a pane) it does not
+// ask: a refusal there would page the operator.
+func doctorKeyBrokers(ctx context.Context, cfg *config.Config) []doctorCheck {
+	var out []doctorCheck
+	var seen []string
+	for _, id := range cfg.Identities {
+		if id.Kind != "app" || id.Former || id.KeyBroker == "" || slices.Contains(seen, id.KeyBroker) {
+			continue
+		}
+		seen = append(seen, id.KeyBroker)
+		name := "key broker " + id.KeyBroker
+		b := doctorKeyBroker(id.KeyBroker)
+		if err := b.Place(); err != nil {
+			out = append(out, doctorSkipped(name, "not asked from here: "+err.Error()+"; run `magnum doctor` from an SSH login as this account"))
+			continue
+		}
+		inst, err := b.Hello(ctx, true)
+		var be *identity.BrokerError
+		switch {
+		case err == nil:
+			out = append(out, doctorOK(name, fmt.Sprintf("the key broker answers (instance %s); `magnum identities check` reads its policy", inst[:min(8, len(inst))])))
+		case errors.As(err, &be) && be.Word == "peer":
+			out = append(out, doctorFailed(name, err.Error(), "run magnum's daemons as their system units, and magnum from an SSH login as this account"))
+		default:
+			out = append(out, doctorFailed(name, err.Error(),
+				"the server's admin checks the key broker (magnum-keys status: its socket unit runs, and this account is in the socket's group)"))
+		}
+	}
+	return out
+}
+
 // doctorOperatorLogins warns of each watch that polls as an App while no gh
-// identity stands for the operator (config.OperatorIdentity): magnum then
-// knows no login of his, so review requests to it start no round and his
-// own PRs do not count as his.
+// identity stands for the operator (config.OperatorIdentity). With none
+// declared, magnum knows no login of his, so review requests to it start
+// no round and his own PRs do not count as his. With gh identities that
+// each hold another owner's gh_config_dir, the operator's login is known,
+// but a local round, the factory's PR open and `magnum fix --decide` of
+// the watch have no token of the operator's for its owner.
 func doctorOperatorLogins(cfg *config.Config) []doctorCheck {
 	var out []doctorCheck
 	for _, w := range cfg.Watches {
 		poll := cfg.IdentityByName(cmp.Or(w.PollIdentity, w.Identity))
 		if poll == nil || poll.Kind != "app" || cfg.OperatorIdentity(w) != nil {
+			continue
+		}
+		if cfg.OperatorLogin(w) != "" {
+			out = append(out, doctorWarned("identity of watch "+w.Owner,
+				fmt.Sprintf("watch %s polls as the App %s and no gh identity is tied to %s (each holds another owner's gh_config_dir): "+
+					"a local round, the factory's PR open and fix --decide there have no token of yours for it", w.Owner, poll.Name, w.Owner),
+				fmt.Sprintf("name your gh identity for %s (a gh_config_dir of its own) as the watch's auto_approve_as", w.Owner)))
 			continue
 		}
 		out = append(out, doctorWarned("identity of watch "+w.Owner,

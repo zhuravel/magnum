@@ -37,6 +37,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -123,7 +124,7 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 	if err != nil || card.Head != sha || card.ReportHash != d.ReportHash || card.DiffHash != d.DiffHash {
 		return false, e.stageFailed(ctx, t, needsYou{"the ready card is not the one you pushed: nothing is pushed", becauseBranchMoved})
 	}
-	pub := publishing{base: baseOf(repo), sha: sha, login: login, branch: cmp.Or(card.Remote, t.RemoteBranch, t.Branch),
+	pub := publishing{base: baseOf(repo), diffBase: card.Base, sha: sha, login: login, branch: cmp.Or(card.Remote, t.RemoteBranch, t.Branch),
 		title: cmp.Or(card.Title, prTitle(t, e.titleFormat(t.Repo))), body: filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyFile)}
 	if n, err := e.stackPublish(ctx, t, &pub); err != nil || n.what != "" { // stack.go: on the lower task's branch, the stack line in its body
 		if err != nil {
@@ -135,16 +136,20 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	push, err := e.pushGit(ctx, t.Repo, git)
-	if err != nil {
-		return false, err
-	}
 	eff, run, err := e.beginEffect(ctx, key, "publish", t.ID)
 	if err != nil {
 		return false, err
 	}
-	if !run {
+	if !run { // ended already: the push's token (an App's, minted) is for a push still due
 		return e.finishPublish(ctx, t, sha)
+	}
+	push, err := e.pushGit(ctx, t.Repo, git)
+	if err != nil {
+		why := textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 300)
+		if eerr := e.reg.EndEffect(ctx, key, registry.EffectFail, why); eerr != nil {
+			e.log.Warn("end the publish effect", "task", t.ID, "err", eerr)
+		}
+		return false, err
 	}
 	if eff.Resumed {
 		e.event(ctx, t.ID, "publish", registry.PhaseInfo, "resumes the publish of "+short(sha)+" to "+pub.branch+
@@ -205,9 +210,10 @@ func (e *Engine) publishFailed(id int64, key string) int {
 // publishing is what a publish pushes and opens, as your push decided it:
 // the head (sha) to the branch on the repository's base (a stacked task's:
 // the branch of the task's PR it is stacked on), the PR's title and the
-// file of its body, and your login it opens as.
+// file of its body, and your login it opens as; diffBase is the commit the
+// card read the change from (its base), the change's files are read against.
 type publishing struct {
-	base, sha, login, branch, title, body string
+	base, diffBase, sha, login, branch, title, body string
 }
 
 // publishGit is the git of a publish: own reads origin's URLs in the copy
@@ -226,8 +232,9 @@ type publishGit struct{ own, push *gitx.Client }
 // its because (a remote that is not GitHub's, another gh account: the
 // machine's; a remote branch at a head the factory did not push: a branch
 // that moved; a PR that is not the one you approved, open already or read
-// back: a PR that differs); err a failure to run, which the effect runs
-// again after.
+// back: a PR that differs; a branch that changes workflow files, which the
+// push_as App cannot push: workflowsPushWait); err a failure to run, which
+// the effect runs again after.
 func (e *Engine) publish(ctx context.Context, t registry.Task, git publishGit, dir string, pub publishing) (view PRView, problem needsYou,
 	err error) {
 	gh, branch, base, sha, login := e.d.GitHub, pub.branch, pub.base, pub.sha, pub.login
@@ -274,6 +281,9 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git publishGit, d
 	case sha:
 		e.event(ctx, t.ID, "publish", registry.PhaseOK, "push: "+branch+" is at "+short(sha)+" on origin already")
 	case "":
+		if n, err := e.workflowsPushWait(ctx, t, dir, pub); err != nil || n.what != "" {
+			return view, n, err
+		}
 		if err := step("push", "pushes "+short(sha)+" of "+t.Branch+" to "+branch+" (a new branch)", func() (string, error) {
 			return "pushed " + short(sha), git.push.PushLeaseApart(ctx, dir, target, sha, branch, "")
 		}); err != nil {
@@ -344,14 +354,52 @@ func (e *Engine) pushTarget(ctx context.Context, git *gitx.Client, dir string, t
 	return target, "", nil
 }
 
+// workflowsPushWait is the wait of a publish that pushes pub.sha as [factory]
+// push_as's App when the branch changes a file under .github/workflows/
+// (git diff of pub.diffBase...pub.sha in the copy at dir): GitHub refuses
+// the push of such a commit unless the token has the Workflows permission,
+// which the App's token for the publish's push never has, so nothing is
+// pushed, and the wait says so, with the two ways out (push the branch
+// yourself, which a retry then finds at the approved head, or drop push_as).
+// The zero wait for a publish that pushes as you, or whose change leaves
+// the workflows alone; err is a read git could not make.
+func (e *Engine) workflowsPushWait(ctx context.Context, t registry.Task, dir string, pub publishing) (needsYou, error) {
+	name := e.cfg.FactoryPushAs(t.Repo)
+	if name == "" {
+		return needsYou{}, nil
+	}
+	paths, err := e.d.Git.ChangedPaths(ctx, dir, pub.diffBase, pub.sha, fixwork.WorkflowsPath)
+	if err != nil {
+		return needsYou{}, fmt.Errorf("whether %s changes workflow files: %w", pub.branch, err)
+	}
+	if len(paths) == 0 {
+		return needsYou{}, nil
+	}
+	app := name
+	if id := e.cfg.IdentityByName(name); id != nil && id.Login != "" {
+		app = id.Login
+	}
+	files := strings.Join(paths[:min(3, len(paths))], ", ")
+	if more := len(paths) - 3; more > 0 {
+		files += fmt.Sprintf(" and %d more", more)
+	}
+	return needsYou{fmt.Sprintf("nothing is pushed: %s changes workflow files (%s), and the App the publish pushes as ([factory] push_as = %s, %s) "+
+		"cannot push them: it %s, which GitHub requires for a push of workflow files and the publish's push token never has; push %s (at %s) "+
+		"yourself, then `magnum factory retry %d` opens its PR, or drop push_as for %s", pub.branch, files, name, app, fixwork.NeedsWorkflowsWords,
+		pub.branch, short(pub.sha), t.ID, t.Repo), becauseSetup}, nil
+}
+
 // activeLoginWrong is the wait of a publish of repo whose gh acts as active,
 // not as login, the login the PR opens as: in the gh_config_dir of your gh
 // identity for repo when it names one, where a login of login's is wanted,
-// else in gh's default config, where a switch is.
+// else in gh's default config, where a switch is. The login in a dir goes
+// with --insecure-storage: on macOS gh keeps a keyring token per host and
+// user, not per config dir, so without it the login could replace the
+// default login's token in the keychain.
 func activeLoginWrong(cfg *config.Config, repo, active, login string) string {
 	if id, err := operatorIdentity(cfg, repo); err == nil && id.GHConfigDir != "" {
 		return fmt.Sprintf("gh acts as %s in %s (identity %s's gh_config_dir), not as %s, the login the PR opens as: nothing is pushed "+
-			"(GH_CONFIG_DIR=%s gh auth login --hostname github.com --with-token, a token of %s's on stdin)", active, id.GHConfigDir, id.Name,
+			"(GH_CONFIG_DIR=%s gh auth login --hostname github.com --with-token --insecure-storage, a token of %s's on stdin)", active, id.GHConfigDir, id.Name,
 			login, id.GHConfigDir, login)
 	}
 	return fmt.Sprintf("gh acts as %s in your gh config dir, not as %s, the login the PR opens as: nothing is pushed "+

@@ -222,3 +222,44 @@ func TestDoctorProbesTheOriginAsThePollIdentity(t *testing.T) {
 		t.Errorf("probe %q env %v, want %q in the App's gh config dir", probe.Args, probe.Env, want)
 	}
 }
+
+// The fix of a failed origin probe as a poll identity tells a gh identity's
+// own gh_config_dir to be logged in (a personal token the daemon cannot
+// refresh), and an App's to be kept fresh by the daemon.
+func TestDoctorOriginProbeFixLogsInToAGhIdentitysOwnDir(t *testing.T) {
+	home := t.TempDir()
+	clone := filepath.Join(home, "talkable")
+	if err := os.MkdirAll(filepath.Join(clone, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ghDir := filepath.Join(home, "gh-personal")
+	cfg := config.Defaults()
+	cfg.GitHub.FetchAsPoll = true
+	cfg.Identities = []config.Identity{{Name: "personal", Kind: "gh", Login: "zhuravel", GHConfigDir: ghDir},
+		{Name: "talkable-app", Kind: "app", Login: "talkable[bot]"}, {Name: "default", Kind: "gh", Login: "zhuravel"}}
+	cfg.Pools = []config.Pool{{Repo: "talkable/talkable", MainClone: clone, Base: "master"}}
+	f := &execx.Fake{Rules: []execx.Rule{
+		daemonRuleOK([]string{"git", "-C", clone, "config", "--get", "remote.origin.url"}, "https://github.com/talkable/talkable.git\n"),
+		daemonRuleExit([]string{"git", "-C", clone}, 128, "fatal: Authentication failed\n"),
+	}}
+	probe := func(identity string) doctorCheck {
+		cfg.Watches = []config.Watch{{Owner: "talkable", Include: []string{"talkable"}, Identity: identity}}
+		d := doctorDeps{Config: cfg, Layout: paths.Layout{Home: home}, Run: f}
+		return doctorByName(doctorClones(context.Background(), d))["origin talkable/talkable"]
+	}
+	c := probe("personal")
+	login := "GH_CONFIG_DIR=" + inspTilde(ghDir) + " gh auth login --hostname github.com --with-token --insecure-storage"
+	if c.Status != doctorFail || !strings.Contains(c.Fix, login) || !strings.Contains(c.Fix, "zhuravel") ||
+		strings.Contains(c.Fix, "keeps the gh config dir") {
+		t.Errorf("gh identity: fix = %q, want it to contain %q and not promise a daemon refresh", c.Fix, login)
+	}
+	c = probe("talkable-app")
+	if c.Status != doctorFail || !strings.Contains(c.Fix, "the daemon keeps the gh config dir of talkable-app fresh") ||
+		strings.Contains(c.Fix, "gh auth login") {
+		t.Errorf("App: fix = %q, want the daemon's refresh wording", c.Fix)
+	}
+	c = probe("default")
+	if c.Status != doctorFail || !strings.Contains(c.Fix, "gh's default login") || strings.Contains(c.Fix, "keeps the gh config dir") {
+		t.Errorf("gh identity without a dir: fix = %q, want gh's default login", c.Fix)
+	}
+}

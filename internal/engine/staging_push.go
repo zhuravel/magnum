@@ -156,6 +156,8 @@ func (e *Engine) stagingPushEnv(ctx context.Context, mirror func(string) (string
 	}
 	env, _, err := dp.DaemonPushEnv(ctx, true) // the App revokes it after its hold: PushEnv's caller has no release
 	switch {
+	case errors.Is(err, identity.ErrBrokerWorkflows): // never a grant: the key broker mints no Workflows
+		return nil, fmt.Errorf("the merge brings %s's workflow changes: %s (%s)", base, identity.BrokerWorkflowsWords, id.Name)
 	case errors.Is(err, identity.ErrWorkflowsNotGranted):
 		return nil, fmt.Errorf("the merge brings %s's workflow changes: needs Workflows on the App (%s lacks it)", base, id.Login)
 	case err != nil:

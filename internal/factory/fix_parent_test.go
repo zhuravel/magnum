@@ -980,6 +980,28 @@ func TestAMergeThatBringsTheBasesWorkflowsNeedsWorkflowsOnTheApp(t *testing.T) {
 	}
 }
 
+// On the key broker, which never mints Workflows, the merge is refused in
+// the broker's words, and the needs-you says to merge it by hand, never to
+// grant Workflows on the App, which would change nothing.
+func TestAMergeThatBringsTheBasesWorkflowsOnTheKeyBrokerSaysToMergeItByHand(t *testing.T) {
+	r := newParentRig(t)
+	r.pushes.workflowsErr = fmt.Errorf("identity fixer-app: mint a push token: %w", identity.ErrBrokerWorkflows)
+	r.git.set(func(g *fakeMergeGit) { g.behind, g.workflows = true, ciYML })
+	w := r.start()
+	if _, pushes := r.git.made(); len(pushes) != 0 {
+		t.Fatalf("pushes = %v, want none", pushes)
+	}
+	refusal := "the merge of master at c0c0c0c brings its workflow changes (1 file): " + identity.BrokerWorkflowsWords + " (fixer-app)"
+	if evs := r.eventsWith("fix.parent_refused", refusal); len(evs) != 1 {
+		t.Fatalf("fix.parent_refused %+v, want %q", r.events(0, "fix.parent_refused"), refusal)
+	}
+	r.endsQuietTurn(w)
+	want := "magnum did not merge the parent of example/shop#7: " + refusal + "; merge it on GitHub (Update branch)"
+	if a := r.reqs.attentions(t); len(a) != 1 || !strings.Contains(a[0].Why, want) || strings.Contains(a[0].Why, "grant Workflows") {
+		t.Fatalf("attention %+v, want %q", a, want)
+	}
+}
+
 // A merge whose workflow files are not all the base's (the PR changed its
 // own) is never pushed by the bot, whatever the App may write: no token is
 // minted, and in this build it needs you with the merge by hand (the held

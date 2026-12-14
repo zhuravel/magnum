@@ -124,7 +124,8 @@ func (e *Engine) migrateIdentity(ctx context.Context, pr *store.PR, repo store.R
 // own CHANGES_REQUESTED reviews (when it dismisses its stale change
 // requests, dismiss_own_stale_change_requests) and an App's approvals
 // (unless keep_approvals), each dismissed with that identity's own
-// credentials (a former identity, which has none, dismisses nothing).
+// credentials (a former identity, which has none, dismisses nothing, and a
+// change request of its that stands is said once: formerChangeRequestStays).
 // Other logins' reviews are never touched. Every review of
 // the PR is read (github.Client.AllReviews); a list cut at GitHub's page
 // limit dismisses nothing. Failures are warnings: the new review stands
@@ -139,9 +140,14 @@ func (e *Engine) dismissFormer(ctx context.Context, job *roundJob, pr store.PR, 
 	full := job.repo.FullName()
 	for _, name := range e.formerIdentities(ctx, pr.ID) {
 		id := e.cfg.IdentityByName(name)
+		if id == nil || id.Login == "" || github.SameAccount(id.Login, cur) {
+			continue
+		}
 		// A former identity ([[identity]] former) has no key to dismiss
-		// with, by declaration: its reviews stay, with no warning a round.
-		if id == nil || id.Login == "" || id.Former || github.SameAccount(id.Login, cur) {
+		// with, by declaration: its reviews stay, with no warning a round;
+		// a change request of its that still stands is said once.
+		if id.Former {
+			e.formerChangeRequestStays(ctx, job, pr, *id)
 			continue
 		}
 		app := id.Kind == "app"
@@ -186,4 +192,70 @@ func (e *Engine) dismissFormer(ctx context.Context, job *roundJob, pr store.PR, 
 				fmt.Sprintf("dismissed %s review %d by the former identity %s (superseded by review %d as %s)", state, rv.DatabaseID, id.Login, res.ReviewID, cur), data)
 		}
 	}
+}
+
+// kvPRFormerStays holds, for the PR and the former identity name, that the
+// engine read the PR's reviews for a change request of that identity still
+// standing: "stays" when it said so (formerChangeRequestStays), "clear" when
+// none stands. A former identity posts no more reviews, so a complete read
+// decides it for good and later rounds read nothing.
+func kvPRFormerStays(prID int64, name string) string {
+	return fmt.Sprintf("pr.%d.former_stays.%s", prID, name)
+}
+
+// formerChangeRequestStays says, once for the PR and the former identity id
+// ([[identity]] former: no key, so nothing it left can be dismissed), when
+// its latest review that counts (not a comment) is a CHANGES_REQUESTED one:
+// GitHub keeps the PR's review decision at "changes requested" while that
+// review stands, whatever the current identity posts, until someone with
+// write access dismisses it, so the round's event names it. The PR's reviews
+// are read with the PR's current identity's client (a former identity has
+// none); a list that cannot be read or is incomplete says nothing, and is
+// read again by the next round.
+func (e *Engine) formerChangeRequestStays(ctx context.Context, job *roundJob, pr store.PR, id config.Identity) {
+	key := kvPRFormerStays(pr.ID, id.Name)
+	if _, done := e.getKV(ctx, key); done {
+		return
+	}
+	gh := e.gh(pr.Identity)
+	if gh == nil {
+		return
+	}
+	reviews, complete, err := gh.AllReviews(ctx, job.repo.Owner, job.repo.Name, pr.Number)
+	if err != nil || !complete {
+		e.log.Debug("former identity: the PR's reviews are not read in full", "pr", pr.ID, "identity", id.Name, "complete", complete, "err", err)
+		return
+	}
+	rv, ok := latestStandingReview(reviews, id)
+	if !ok || strings.ToUpper(strings.TrimSpace(rv.State)) != "CHANGES_REQUESTED" {
+		e.setKV(ctx, key, "clear")
+		return
+	}
+	e.event(ctx, "warn", prSubject(job.repo, pr.Number), "review.former_changes_requested_stays",
+		fmt.Sprintf("the CHANGES_REQUESTED review %d of the former identity %s (%s) stays on the PR: it has no key to dismiss it with, so GitHub keeps "+
+			"the PR's review decision at changes requested, whatever %s posts, until someone with write access dismisses it (Dismiss review, in the PR's page)",
+			rv.DatabaseID, id.Name, id.Login, e.reviewerLogin(pr.Identity)),
+		map[string]any{"identity": id.Name, "login": id.Login, "review_id": rv.DatabaseID, "state": "CHANGES_REQUESTED"})
+	e.setKV(ctx, key, "stays")
+}
+
+// latestStandingReview is the latest review of reviews (oldest first) by the
+// account of identity id that counts toward a reviewer's standing on
+// GitHub: any but a comment or a pending one, which change nothing of it (a
+// dismissed review shows as DISMISSED); false when it has none.
+func latestStandingReview(reviews []github.Review, id config.Identity) (github.Review, bool) {
+	app := id.Kind == "app"
+	var last github.Review
+	var found bool
+	for _, rv := range reviews {
+		if !github.IsAccount(rv.AuthorLogin, rv.AuthorType, id.Login, app) {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(rv.State)) {
+		case "COMMENTED", "PENDING":
+			continue
+		}
+		last, found = rv, true
+	}
+	return last, found
 }

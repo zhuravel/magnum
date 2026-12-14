@@ -24,6 +24,9 @@ type gitCredentialHarness struct {
 	out, err *bytes.Buffer
 	stdin    string
 	ghFails  bool
+	// extra identities and watches added to the config of ask
+	extraIdentities []config.Identity
+	extraWatches    []config.Watch
 }
 
 func newGitCredentialHarness(t *testing.T) *gitCredentialHarness {
@@ -55,6 +58,8 @@ func (h *gitCredentialHarness) ask(stdin string, args ...string) string {
 		{Name: "example-app", Kind: "app", Login: "example-app[bot]"}, {Name: "old-app", Kind: "app", Login: "old-app[bot]", Former: true}}
 	cfg.Watches = []config.Watch{{Owner: "talkable", Identity: "talkable-app"}, {Owner: "example", Identity: "example-app"},
 		{Owner: "old", Identity: "old-app"}}
+	cfg.Identities = append(cfg.Identities, h.extraIdentities...)
+	cfg.Watches = append(cfg.Watches, h.extraWatches...)
 	h.out.Reset()
 	h.stdin = stdin
 	c := &Context{Version: "test", Layout: h.layout, preset: cfg, Stdout: h.out, Stderr: h.err}
@@ -131,5 +136,62 @@ func TestGitCredentialAnswerKeepsOnlyTheCredential(t *testing.T) {
 	}
 	if got := gitCredentialAnswer([]byte("username=u\npassword=\n")); got != "" {
 		t.Errorf("an empty password answered %q", got)
+	}
+}
+
+// A request whose path holds an empty, "." or ".." segment anywhere (also
+// percent-encoded) gets no answer: the first two segments would name one
+// owner while curl squashes the dot segments into another repository, and
+// the token would go there.
+func TestGitCredentialRefusesADotSegmentAnywhereInThePath(t *testing.T) {
+	h := newGitCredentialHarness(t)
+	for _, path := range []string{
+		"talkable/x/../../stranger/y.git",
+		"talkable/x.git/./info/lfs",
+		"talkable/x.git//info/lfs",
+		"talkable/x.git/info/..",
+		"talkable/x/%2e%2e/%2E%2e/stranger/y.git",
+		"talkable/x.git/%2e/info",
+		"talkable/x.git/%zz/info",
+		"talkable/x.git/%2e%2E",
+	} {
+		if got := h.ask(gitCredentialGet("github.com", path), "get"); got != "" {
+			t.Errorf("path %q answered %q", path, got)
+		}
+	}
+	if len(h.run.Calls) != 0 {
+		t.Errorf("gh ran %d times for paths it must refuse", len(h.run.Calls))
+	}
+	// Leading and trailing slashes are still trimmed; a plain deep path answers.
+	if got := h.ask(gitCredentialGet("github.com", "/talkable/talkable.git/info/lfs/"), "get"); got != "username=x-access-token\npassword=tok-talkable\n" {
+		t.Errorf("a trimmed deep path answered %q", got)
+	}
+}
+
+// A gh identity without gh_config_dir has no dir of its own to read: the gh
+// child would inherit the caller's GH_CONFIG_DIR or GH_TOKEN (an agent
+// pane's App dir), which gh's default login cannot be told apart from, so
+// git-credential answers nothing and does not run gh.
+func TestGitCredentialAnswersNothingForAGhIdentityWithoutItsOwnConfigDir(t *testing.T) {
+	h := newGitCredentialHarness(t)
+	h.extraIdentities = []config.Identity{{Name: "zhuravel", Kind: "gh", Login: "zhuravel"}}
+	h.extraWatches = []config.Watch{{Owner: "personal", Identity: "zhuravel"}}
+	if got := h.ask(gitCredentialGet("github.com", "personal/repo.git"), "get"); got != "" {
+		t.Errorf("a gh identity without gh_config_dir answered %q", got)
+	}
+	if len(h.run.Calls) != 0 {
+		t.Errorf("gh ran %d times for a gh identity without gh_config_dir", len(h.run.Calls))
+	}
+	// With its own dir it is read like an App's.
+	dir := t.TempDir()
+	h.extraIdentities = []config.Identity{{Name: "zhuravel", Kind: "gh", Login: "zhuravel", GHConfigDir: dir}}
+	h.run.Rules = []execx.Rule{{Prefix: []string{"gh", "auth", "git-credential", "get"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		if c.Env["GH_CONFIG_DIR"] != dir {
+			return execx.Result{}, nil
+		}
+		return execx.Result{Stdout: []byte("username=zhuravel\npassword=tok-own\n")}, nil
+	}}}
+	if got := h.ask(gitCredentialGet("github.com", "personal/repo.git"), "get"); got != "username=zhuravel\npassword=tok-own\n" {
+		t.Errorf("a gh identity with gh_config_dir answered %q", got)
 	}
 }

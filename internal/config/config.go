@@ -436,6 +436,13 @@ type Identity struct {
 	// reads it: approvals, CI dispatch, the factory's PR open, its panes'
 	// gh. "" = gh's default login, as before.
 	GHConfigDir string `toml:"gh_config_dir"`
+	// KeyBroker is the Unix socket of the key broker that holds the App's
+	// key on a server (kind app only; ~ expanded, absolute): magnum asks it
+	// for the App's installation tokens and its GET /app instead of signing
+	// a JWT itself, so the App names no private_key_file or private_key_env,
+	// and token_repositories and token_permissions narrow every mint (the
+	// broker refuses one that does not). "" = the App's own key, as before.
+	KeyBroker string `toml:"key_broker"`
 	// Former marks an App identity magnum no longer posts, polls or mints
 	// as, declared only so that the reviews its login posted stay magnum's
 	// (a PR's former logins, engine.KVPRFormerIdentities): it takes only
@@ -1284,6 +1291,7 @@ func (c *Config) expand() {
 	for i := range c.Identities {
 		c.Identities[i].PrivateKeyFile = c.configPath(c.Identities[i].PrivateKeyFile)
 		c.Identities[i].GHConfigDir = c.configPath(c.Identities[i].GHConfigDir)
+		c.Identities[i].KeyBroker = paths.Expand(c.Identities[i].KeyBroker)
 	}
 	c.Webhooks.TokenFile = c.configPath(c.Webhooks.TokenFile)
 	c.Jira.TokenFile = c.configPath(c.Jira.TokenFile)

@@ -840,10 +840,13 @@ func (e *Engine) pushMerge(ctx context.Context, git MergeGit, in parentIn, id *c
 // identity id, which FixPushes.WorkflowsEnv answered with err, pushes
 // nothing of at (the merge in words), whose push changes files (in words):
 // an App that lacks the Workflows permission ("needs Workflows on the
-// App"), an identity that mints no such token; any other failure is an
-// error; "" and nil once the token is minted.
+// App"), an App on the key broker, which never mints it (to merge by hand),
+// an identity that mints no such token; any other failure is an error; ""
+// and nil once the token is minted.
 func workflowsRefusal(err error, at, files string, id *config.Identity) (string, error) {
 	switch {
+	case errors.Is(err, identity.ErrBrokerWorkflows): // never a grant: the key broker mints no Workflows
+		return fmt.Sprintf("%s brings its workflow changes (%s): %s (%s)", at, files, identity.BrokerWorkflowsWords, id.Name), nil
 	case errors.Is(err, identity.ErrWorkflowsNotGranted):
 		return fmt.Sprintf("%s brings its workflow changes (%s): %s (%s lacks it)", at, files, fixwork.NeedsWorkflowsWords, id.Login), nil
 	case errors.Is(err, ErrNoWorkflowsToken):
