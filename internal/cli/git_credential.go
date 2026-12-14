@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -53,9 +54,11 @@ func newGitCredentialCmd(c *Context) *cobra.Command {
 			"with github: gems), submodules, agents, plugin installs. With credential.useHttpPath = true git names "+
 			"the repository; for github.com over HTTPS, git-credential finds the owner's poll identity (the watch "+
 			"of the repository, else the owner's first watch) and answers with the token of the gh config dir the "+
-			"daemon keeps fresh for it (`gh auth git-credential get` there): an App's in magnum's state, a gh "+
-			"identity's gh_config_dir, else gh's default login. It never mints a token.\n\n"+
-			"An owner no watch names, a former identity, another host, a request without a path, or any error gets "+
+			"daemon keeps fresh for it (`gh auth git-credential get` there): an App's in magnum's state, or a gh "+
+			"identity's gh_config_dir. It never mints a token.\n\n"+
+			"An owner no watch names, a former identity, a gh identity without gh_config_dir (gh's default login "+
+			"cannot be told apart from the caller's environment), another host, a request without a path, a path "+
+			"with an empty, \".\" or \"..\" segment, or any error gets "+
 			"no answer and exit 0, so git asks its next helper or fails cleanly. store and erase do nothing. It "+
 			"writes nothing to stderr and keeps no log. Set it in ~/.gitconfig (the empty helper drops the helpers "+
 			"set before it for github.com):",
@@ -84,6 +87,12 @@ func runGitCredential(c *Context, args []string) int {
 	if !ok {
 		return 0
 	}
+	if dirEnv["GH_CONFIG_DIR"] == "" {
+		// A gh identity without gh_config_dir has only GH_HOST: gh would read
+		// the caller's own GH_CONFIG_DIR or GH_TOKEN (an agent pane's App dir),
+		// which gh's default login cannot be told apart from.
+		return 0
+	}
 	env := maps.Clone(dirEnv)
 	env["GH_PROMPT_DISABLED"], env["GH_NO_UPDATE_NOTIFIER"] = "1", "1"
 	res, err := gitCredentialRunner().Run(context.Background(), execx.Cmd{
@@ -102,7 +111,8 @@ func runGitCredential(c *Context, args []string) int {
 // gitCredentialRepo reads git's request (key=value lines up to a blank
 // line) and returns the owner and repository it names: only https to
 // github.com with a path (credential.useHttpPath), whose first two
-// segments name the repository ("owner/repo.git", "owner/repo.git/info/lfs").
+// segments name the repository ("owner/repo.git", "owner/repo.git/info/lfs");
+// a path with an empty, "." or ".." segment anywhere is refused.
 func gitCredentialRepo(r io.Reader) (owner, repo string, ok bool) {
 	req := map[string]string{}
 	sc := bufio.NewScanner(r)
@@ -119,7 +129,7 @@ func gitCredentialRepo(r io.Reader) (owner, repo string, ok bool) {
 		return "", "", false
 	}
 	segs := strings.Split(strings.Trim(req["path"], "/"), "/")
-	if len(segs) < 2 {
+	if len(segs) < 2 || !gitCredentialPlainSegments(segs) {
 		return "", "", false
 	}
 	owner, repo = segs[0], strings.TrimSuffix(segs[1], ".git")
@@ -127,6 +137,21 @@ func gitCredentialRepo(r io.Reader) (owner, repo string, ok bool) {
 		return "", "", false
 	}
 	return owner, repo, true
+}
+
+// gitCredentialPlainSegments reports whether no segment of a request's path
+// is empty, "." or "..", as written or percent-decoded (a decode that fails
+// counts as not plain): curl squashes the dot segments before it sends, so
+// "owner/repo/../../other/repo" would name one owner here and another on the
+// wire, and the token of the first would go to the second.
+func gitCredentialPlainSegments(segs []string) bool {
+	for _, seg := range segs {
+		dec, err := url.PathUnescape(seg)
+		if err != nil || seg == "" || seg == "." || seg == ".." || dec == "" || dec == "." || dec == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // gitHubName reports whether s can name a GitHub owner or repository:
