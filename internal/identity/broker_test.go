@@ -42,7 +42,7 @@ const (
 
 func newFakeBroker(t *testing.T, clock *fakeClock) *fakeBroker {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "kb")
+	dir, err := os.MkdirTemp("", "kb") //nolint:usetesting // t.TempDir's path is too long for a Unix socket's
 	if err != nil {
 		t.Fatal(err)
 	}

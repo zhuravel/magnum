@@ -21,7 +21,7 @@ import (
 // request with answer; it counts the requests by op.
 func helloBroker(t *testing.T, answer string) (socket string, ops func() []string) {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "kb")
+	dir, err := os.MkdirTemp("", "kb") //nolint:usetesting // t.TempDir's path is too long for a Unix socket's
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +64,7 @@ func helloBroker(t *testing.T, answer string) (socket string, ops func() []strin
 
 // withDoctorKeyBroker makes doctor's key broker clients sit in cgroup cg.
 func withDoctorKeyBroker(t *testing.T, cg string) {
+	t.Helper()
 	old := doctorKeyBroker
 	doctorKeyBroker = func(socket string) *identity.Broker {
 		return identity.NewBroker(socket, identity.WithBrokerCgroup(func() ([]byte, error) { return []byte("0::" + cg + "\n"), nil }, 1001))

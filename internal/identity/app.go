@@ -329,7 +329,7 @@ func (a *App) EnsureConfigDir(ctx context.Context) (string, error) {
 // the identity's config, which the daemon's check holds to GET /app.
 func (a *App) PostsAs(ctx context.Context) (string, error) {
 	if a.broker != nil {
-		if a.broker.Place() != nil {
+		if a.broker.inPane() {
 			return a.cfg.Login, nil
 		}
 		info, err := a.broker.App(ctx, a.cfg.Name)

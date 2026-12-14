@@ -160,7 +160,7 @@ func (a *App) daemonMint(ctx context.Context, what string, perms map[string]stri
 	if a.broker != nil {
 		t, err := a.brokerMint(ctx, what, perms)
 		if err != nil && refused != nil && brokerNotGranted(err) {
-			return "", fmt.Errorf("identity %s: mint %s: %w (%v)", a.cfg.Name, what, refused, err)
+			return "", fmt.Errorf("identity %s: mint %s: %w (%w)", a.cfg.Name, what, refused, err)
 		}
 		return t.Token, err
 	}

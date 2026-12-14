@@ -132,7 +132,7 @@ func (e *BrokerError) Error() string {
 		// as a passing failure (github.ConnectionCause): retried, not a verdict.
 		b.WriteString("key broker unavailable (" + e.Word + ")")
 	case "rate":
-		b.WriteString(fmt.Sprintf("refused for the key broker's rate limit, retry after %s", e.RetryAfter))
+		fmt.Fprintf(&b, "refused for the key broker's rate limit, retry after %s", e.RetryAfter)
 	case "github":
 		b.WriteString(e.githubWords())
 	case "policy":
@@ -306,6 +306,10 @@ var brokerCgroups = []string{
 	"/user.slice/user-{uid}.slice/magnum-factory.service",
 	"/user.slice/user-{uid}.slice/session-*.scope",
 }
+
+// inPane reports whether the broker refuses this process (Place): a pane,
+// another unit, or a cgroup it cannot read.
+func (b *Broker) inPane() bool { return b.Place() != nil }
 
 // Place reports whether this process may ask the broker (rule 1): nil when
 // its cgroup is one the broker allows, else a *BrokerPlaceError.
