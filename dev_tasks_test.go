@@ -38,6 +38,10 @@ func fakeTools(t *testing.T, dir, calls string, bodies map[string]string) {
 // review unit's ActiveState.
 const reviewUnitShow = "systemctl show --property=ActiveState --value magnum-review.service"
 
+// systemRunning is the dev task's question, when the show says nothing,
+// whether systemd runs here at all.
+const systemRunning = "systemctl is-system-running"
+
 // fakeExit is the body of a fake that exits with code.
 func fakeExit(code int) string { return "exit " + strconv.Itoa(code) }
 
@@ -54,9 +58,12 @@ func hermeticEnv(fakes, home string) []string {
 // that does not exist reads inactive) and otherwise refuses and asks for
 // the server's admin: a unit that waits to restart its daemon reads
 // "activating" for its RestartSec, where `systemctl is-active` says it is
-// not active, and one systemd cannot tell of counts as up. With neither
-// supervisor it runs air alone. The task runs as mise runs it (sh -c -o
-// errexit) with only fakes on its PATH.
+// not active, and one systemd cannot tell of counts as up. Where systemd
+// does not run at all (a container with the systemctl binary: the show
+// fails and `systemctl is-system-running` says offline) no unit restarts a
+// daemon, so it says so and runs air. With neither supervisor it runs air
+// alone. The task runs as mise runs it (sh -c -o errexit) with only fakes
+// on its PATH.
 func TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the dev task is a POSIX shell script")
@@ -80,6 +87,7 @@ func TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt(t *testing.T) {
 		wantCalls []string
 		wantExit  int
 		wantErr   string
+		wantNot   string // what stderr must not say
 	}{
 		{name: "macOS: daemon-stop stops the daemon, then air runs",
 			tools: map[string]string{"launchctl": fakeExit(0), "id": "echo 501", "air": fakeExit(0)}, magnum: 0,
@@ -96,10 +104,19 @@ func TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt(t *testing.T) {
 			tools: map[string]string{"systemctl": "echo activating", "air": fakeExit(0)}, magnum: 0,
 			wantCalls: []string{reviewUnitShow}, wantExit: 1,
 			wantErr: "magnum-review.service is activating, and systemd runs the review daemon or starts it again"},
-		{name: "Linux: systemd cannot tell of the review unit, so the task refuses and runs nothing",
+		{name: "Linux: systemd runs but cannot tell of the review unit, so the task refuses and runs nothing",
 			tools: map[string]string{"systemctl": fakeExit(1), "air": fakeExit(0)}, magnum: 0,
-			wantCalls: []string{reviewUnitShow}, wantExit: 1,
+			wantCalls: []string{reviewUnitShow, systemRunning}, wantExit: 1,
 			wantErr: "magnum-review.service is unknown, and systemd runs the review daemon or starts it again"},
+		{name: "Linux: systemd does not run here (a container), so nothing restarts a daemon and air runs",
+			tools: map[string]string{"systemctl": `case "$1" in
+show) echo "System has not been booted with systemd as init system (PID 1). Can't operate." >&2; exit 1 ;;
+is-system-running) echo offline; exit 1 ;;
+esac
+exit 1`, "air": fakeExit(0)}, magnum: 0,
+			wantCalls: []string{reviewUnitShow, systemRunning, "air "},
+			wantErr: "mise run dev: systemd does not run here (systemctl is-system-running: offline), so no unit starts " +
+				"the review daemon again: running air", wantNot: "admin"},
 		{name: "Linux: the review unit is inactive, so air runs",
 			tools: map[string]string{"systemctl": "echo inactive", "air": fakeExit(0)}, magnum: 0,
 			wantCalls: []string{reviewUnitShow, "air "}},
@@ -139,6 +156,9 @@ func TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt(t *testing.T) {
 			}
 			if tc.wantErr != "" && !strings.Contains(stderr.String(), tc.wantErr) {
 				t.Errorf("stderr %q, want it to say %q", stderr.String(), tc.wantErr)
+			}
+			if tc.wantNot != "" && strings.Contains(stderr.String(), tc.wantNot) {
+				t.Errorf("stderr %q says %q", stderr.String(), tc.wantNot)
 			}
 		})
 	}

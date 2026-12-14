@@ -11712,7 +11712,8 @@ make vuln        # govulncheck: known vulnerabilities the code reaches
 make api-doc     # regenerate docs/API.md; make api-doc-check fails when it differs from the exported API
 mise run dev     # air: rebuild and restart the foreground daemon on save (`magnum install` hands it back);
                  # on Linux it runs only while systemd's magnum-review.service is inactive or failed: one that runs,
-                 # or waits to restart its daemon (activating), would start that daemon beside air's
+                 # or waits to restart its daemon (activating), would start that daemon beside air's; where systemd
+                 # does not run (a container: is-system-running says offline) it says so and runs air
 magnum daemon --once --dry-run   # one tick, every decision printed, no side effects
 ```
 
