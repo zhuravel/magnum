@@ -1819,12 +1819,18 @@ func TestTheDefaultLookAsksTheSystem(t *testing.T) {
 	}
 	pid := cmd.Process.Pid
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	if err := hcterm.PsForeground(t.Context(), os.Getpid(), pid, "sleep"); err == nil || !strings.Contains(err.Error(), "no longer leads") {
+	// The look's ps gets a deadline of the test's own: macOS's ps reads the
+	// kernel's whole table of processes even for two pids (about 0.25 s of
+	// system time on a busy laptop), and beside a gate's other test
+	// binaries, under a load average above 100, it was preempted thousands
+	// of times and took more than the look's own psWait (2 s).
+	const wait = time.Minute
+	if err := hcterm.PsForegroundWithin(t.Context(), wait, os.Getpid(), pid, "sleep"); err == nil || !strings.Contains(err.Error(), "no longer leads") {
 		t.Fatalf("look at a sleep in no terminal's foreground = %v, want it refused as no foreground's leader", err)
 	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	if err := hcterm.PsForeground(t.Context(), os.Getpid(), pid, "sleep"); err == nil || !strings.Contains(err.Error(), "no process runs") {
+	if err := hcterm.PsForegroundWithin(t.Context(), wait, os.Getpid(), pid, "sleep"); err == nil || !strings.Contains(err.Error(), "no process runs") {
 		t.Fatalf("look at a sleep that ended = %v, want no process there", err)
 	}
 }

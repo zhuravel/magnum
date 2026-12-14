@@ -62,12 +62,17 @@ func notReady(method, addr, why string) error {
 }
 
 // psForeground is the default foregroundCheck: one ps of both processes
-// (psArgs), read by foregroundNow. It reads the operating system's own
-// table of processes, never the core's sample, so a program that ended
-// since the core's last sample is seen gone within the few milliseconds the
-// look takes.
+// (psArgs), read by foregroundNow, within psWait. It reads the operating
+// system's own table of processes, never the core's sample, so a program
+// that ended since the core's last sample is seen gone within the few
+// milliseconds the look takes.
 func psForeground(ctx context.Context, shell, fg int, name string) error {
-	ctx, cancel := context.WithTimeout(ctx, psWait)
+	return psForegroundWithin(ctx, psWait, shell, fg, name)
+}
+
+// psForegroundWithin is psForeground with a ps that may take up to wait.
+func psForegroundWithin(ctx context.Context, wait time.Duration, shell, fg int, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ps", psArgs(shell, fg)...).Output() //nolint:gosec // G204: ps of two pids, never input
 	if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {

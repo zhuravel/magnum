@@ -25,8 +25,9 @@ func SetForegroundCheck(b *Backend, check func(ctx context.Context, shell, fg in
 // ForegroundNow is psForeground's reading of ps's rows.
 var ForegroundNow = foregroundNow
 
-// PsForeground is the default look, through ps.
-var PsForeground = psForeground
+// PsForegroundWithin is the default look, through a ps that may take up to
+// a wait of the test's own.
+var PsForegroundWithin = psForegroundWithin
 
 // PsArgs is the default look's ps arguments.
 var PsArgs = psArgs
