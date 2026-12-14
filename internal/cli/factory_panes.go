@@ -235,8 +235,9 @@ func factoryGuard(cfg *config.Config, p app.Panes, own herdr.View, log *slog.Log
 // (Config.ReviewPanes: [herdr] review_session on herdr, yours by default),
 // where its rounds open their panes: up pings them, and open opens a client
 // of their herdr session in a new terminal window (internal/reveal), nil
-// while that session is yours, which the factory never opens, and off herdr,
-// where no herdr client shows them.
+// while that session is yours, which the factory never opens, off herdr,
+// where no herdr client shows them, and off macOS, where no herdr client
+// opens on a screen.
 func factoryReviewSession(cfg *config.Config, run execx.Runner, log execx.Logger) (up, open func(ctx context.Context) error) {
 	b := cfg.ReviewPanes()
 	if b.BackendName() != terminal.BackendHerdr {
@@ -254,7 +255,7 @@ func factoryReviewSession(cfg *config.Config, run execx.Runner, log execx.Logger
 		_, err := h.Ping(ctx)
 		return err
 	}
-	if !b.Same(cfg.YourPanes()) {
+	if execx.OnMac() && !b.Same(cfg.YourPanes()) {
 		open = func(ctx context.Context) error {
 			_, err := reveal.Reveal(ctx, run, cfg.Terminal, "", reveal.Options{Session: b.Name, NewWindow: true})
 			return err

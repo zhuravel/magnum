@@ -55,7 +55,7 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"10 s, so that it can name a missing secret itself; a FAIL naming the repository, the env, its exit status and the "+
 			"first line it printed), the main clones and their SSH "+
 			"origins, a pool's reset_db when it names schema_paths, mise (when a pool, the LaunchAgent or your PATH uses it), the login shell "+
-			"(whether the `zsh -lc` shell the agents run their tools in sees mise's shims), each running daemon's PATH from the login "+
+			"(whether the login shell the agents run their tools in, `zsh -lc` on macOS and yours elsewhere, sees mise's shims), each running daemon's PATH from the login "+
 			"shell (`[daemon] shell_path`, as the daemons recorded it: a WARN while a daemon's read failed, with its next try's time), "+
 			"free disk, the agents' scratch (a WARN when "+
 			"a checkout's scratch root is on the home folder's disk while another checkout is on another volume, or when the longest "+
@@ -319,11 +319,25 @@ func doctorExecGit(ctx context.Context, d doctorDeps, timeout time.Duration, env
 	return doctorCmd(ctx, d, execx.Cmd{Name: "git", Args: args, Env: env, Unset: gitx.ScrubbedEnv(), Timeout: timeout, Label: "doctor"})
 }
 
-// doctorShellProbe asks an interactive zsh (`zsh -ic script`) what the user's
-// shell config defines, detached from the terminal doctor runs in (NoTTY),
-// as the daemon asks it under launchd.
+// doctorShellProbe asks an interactive doctorShell (`zsh -ic script` on
+// macOS) what the user's shell config defines, detached from the terminal
+// doctor runs in (NoTTY), as the daemon asks it under launchd.
 func doctorShellProbe(ctx context.Context, d doctorDeps, timeout time.Duration, script string) (string, error) {
-	return doctorCmd(ctx, d, execx.Cmd{Name: "zsh", Args: []string{"-ic", script}, Timeout: timeout, NoTTY: true, Label: "doctor"})
+	return doctorCmd(ctx, d, execx.Cmd{Name: doctorShell(d), Args: []string{"-ic", script}, Timeout: timeout, NoTTY: true, Label: "doctor"})
+}
+
+// doctorShell is the shell doctor asks what the user's shell config
+// defines, the agents' panes' own: zsh on macOS, elsewhere the user's login
+// shell (execx.LoginShellOf: $SHELL, bash on a server).
+func doctorShell(d doctorDeps) string {
+	if doctorGOOS == "darwin" {
+		return "zsh"
+	}
+	getenv := d.Getenv
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	return execx.LoginShellOf(doctorGOOS, getenv)
 }
 
 func doctorExec(ctx context.Context, d doctorDeps, timeout time.Duration, dir string, env map[string]string, name string, args ...string) (string, error) {

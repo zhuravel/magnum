@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -447,7 +449,12 @@ func rolesKinds(c *Context, cfg *config.Config, o rolesOpts) int {
 		wrapper := k.Wrapper
 		switch wrapper {
 		case config.WrapperAuto:
-			wrapper += " (zsh -ic 'whence -w " + name + "': a function or alias is a wrapper and gets no args)"
+			shell := execx.LoginShell()
+			if probe, ok := agents.WrapperProbe(shell, name); ok {
+				wrapper += " (" + filepath.Base(shell) + " -ic '" + probe + "': a function or alias is a wrapper and gets no args)"
+			} else {
+				wrapper += " (the login shell " + shell + " is neither zsh nor bash: no wrapper)"
+			}
 		case config.WrapperBypass:
 			wrapper += " (unset -f " + name + "; unalias " + name + " in the pane before every launch and resume: the binary runs with magnum's args alone)"
 		}

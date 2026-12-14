@@ -33,10 +33,12 @@ const (
 	// brokerMark is what the arguments of a Codex app-server broker hold
 	// (node .../app-server-broker.mjs), which keeps MCP servers alive.
 	brokerMark = "app-server-broker"
-	// brokerOrphanAge is the age from which a broker under launchd may be
-	// orphaned. The plugin starts each broker detached, so a live Claude
-	// session's broker is under launchd too, and stops it at the session's
-	// end: only an old one may have outlived its session.
+	// brokerOrphanAge is the age from which a broker under a reaper of
+	// orphans (execx.OrphanReapers: launchd, or on Linux pid 1 and the
+	// user's systemd manager) may be orphaned. The plugin starts each broker
+	// detached, so a live Claude session's broker is under a reaper too, and
+	// stops it at the session's end: only an old one may have outlived its
+	// session.
 	brokerOrphanAge = 24 * time.Hour
 )
 
@@ -53,25 +55,26 @@ type MemProc struct {
 }
 
 // ReadMemProcs reads the process table through r for the memory hold: `ps
-// -A -o pid=,ppid=,rss=,etime=,comm=` for the ids, the resident memory, the
-// ages and the names (each through execx.Redact), then `ps -A -o pid=,args=`
-// to tell the brokers, both in the C locale. The arguments stay here: only
+// -A -o pid= -o ppid= -o rss= -o etime= -o comm=` for the ids, the resident
+// memory, the ages and the names (each through execx.Redact), then `ps -A
+// -o pid= -o args=` to tell the brokers, both in the C locale, each column
+// under its own -o (execx.PsColumns). The arguments stay here: only
 // whether they name a broker leaves. It runs nothing else. A line it cannot
 // read is skipped.
 func ReadMemProcs(ctx context.Context, r execx.Runner) ([]MemProc, error) {
-	ps := func(cols string) (string, error) {
-		res, err := r.Run(ctx, execx.Cmd{Name: "ps", Args: []string{"-A", "-o", cols}, Env: map[string]string{"LC_ALL": "C"},
+	ps := func(cols ...string) (string, error) {
+		res, err := r.Run(ctx, execx.Cmd{Name: "ps", Args: append([]string{"-A"}, execx.PsColumns(cols...)...), Env: map[string]string{"LC_ALL": "C"},
 			Timeout: memPsTimeout, Label: "ps for the memory hold", Quiet: true})
 		if err != nil {
 			return "", fmt.Errorf("read the process table: %w", err)
 		}
 		return string(res.Stdout), nil
 	}
-	table, err := ps("pid=,ppid=,rss=,etime=,comm=")
+	table, err := ps("pid", "ppid", "rss", "etime", "comm")
 	if err != nil {
 		return nil, err
 	}
-	args, err := ps("pid=,args=")
+	args, err := ps("pid", "args")
 	if err != nil {
 		return nil, err
 	}
@@ -136,12 +139,13 @@ func parseEtime(s string) time.Duration {
 
 // culpritsText is what the memory hold adds to its reason from the process
 // table procs: the culpritsLargest largest resident processes, then every
-// Codex app-server broker with its age, oldest first, the one under launchd
-// (pid 1) past brokerOrphanAge "may be orphaned", and the memory of their
+// Codex app-server broker with its age, oldest first, the one under a
+// reaper of orphans (reapers: execx.OrphanReapers) past brokerOrphanAge "may
+// be orphaned", and the memory of their
 // trees, e.g. "; largest: codex 2.5 GB (pid 90), ...; Codex app-server
 // brokers, oldest first: pid 455 (3d2h, may be orphaned), pid 457 (2h),
 // 2.3 GB with their children". "" for an empty table.
-func culpritsText(procs []MemProc) string {
+func culpritsText(procs []MemProc, reapers []int) string {
 	if len(procs) == 0 {
 		return ""
 	}
@@ -169,7 +173,7 @@ func culpritsText(procs []MemProc) string {
 			continue
 		}
 		age := brokerAge(p.Age)
-		if p.PPID == 1 && p.Age >= brokerOrphanAge {
+		if slices.Contains(reapers, p.PPID) && p.Age >= brokerOrphanAge {
 			age += ", may be orphaned"
 		}
 		brokers = append(brokers, fmt.Sprintf("pid %d (%s)", p.PID, age))
@@ -247,6 +251,6 @@ func (e *Engine) memoryCulprits(ctx context.Context, now time.Time) string {
 		e.culprits = ""
 		return ""
 	}
-	e.culprits = culpritsText(procs)
+	e.culprits = culpritsText(procs, execx.OrphanReapers())
 	return e.culprits
 }

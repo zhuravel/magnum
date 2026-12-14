@@ -7,12 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/reveal"
@@ -23,8 +23,9 @@ import (
 // doctorStagingWarn is the ~/.codex/.tmp/marketplaces/.staging size worth a warning.
 const doctorStagingWarn = 1 << 30
 
-// doctorGOOS is the OS doctor checks for (a seam for tests).
-var doctorGOOS = runtime.GOOS
+// doctorGOOS is the OS doctor checks for (a seam for tests): the one magnum
+// acts for (execx.HostOS: macOS in a test binary).
+var doctorGOOS = execx.HostOS()
 
 // doctorTerminal names, on macOS, the Automation permission `magnum open`
 // and reveal_on_attention need to focus a herdr client in a terminal magnum
@@ -62,6 +63,8 @@ func doctorTerminal(_ context.Context, d doctorDeps) []doctorCheck {
 // tools. Codex and Claude run their tool commands as `zsh -lc …`, which skips
 // .zshrc, and macOS's /etc/zprofile puts /usr/bin first, so the Ruby, Node or
 // Python a review needs must come from mise shims activated in ~/.zprofile.
+// Off macOS they run in the user's login shell (execx.LoginShellOf: $SHELL,
+// bash on a server), which reads its own profile (doctorShimsFix).
 //
 // Without mise (not on PATH, no [[pool]], a LaunchAgent that does not use
 // it) there is nothing to check and it reports SKIP.
@@ -76,11 +79,20 @@ func doctorLoginShell(ctx context.Context, d doctorDeps) []doctorCheck {
 			shims = filepath.Join(v, "shims")
 		}
 	}
-	out, err := doctorExec(ctx, d, 15*time.Second, "", nil, "zsh", "-lc", "print -r -- $PATH")
-	if err != nil {
-		return []doctorCheck{doctorWarned(name, "`zsh -lc 'print -r -- $PATH'` failed: "+err.Error(), "")}
+	shell, script := "zsh", "print -r -- $PATH"
+	if doctorGOOS != "darwin" {
+		getenv := d.Getenv
+		if getenv == nil {
+			getenv = func(string) string { return "" }
+		}
+		shell, script = execx.LoginShellOf(doctorGOOS, getenv), `printf '%s\n' "$PATH"`
 	}
-	fix := "add `eval \"$(mise activate zsh --shims)\"` to ~/.zprofile (agent tool shells are `zsh -lc`: no .zshrc, /usr/bin first)"
+	as := "`" + filepath.Base(shell) + " -lc`"
+	out, err := doctorExec(ctx, d, 15*time.Second, "", nil, shell, "-lc", script)
+	if err != nil {
+		return []doctorCheck{doctorWarned(name, "`"+filepath.Base(shell)+" -lc '"+script+"'` failed: "+err.Error(), "")}
+	}
+	fix := doctorShimsFix(filepath.Base(shell))
 	entries := strings.Split(strings.TrimSpace(textx.FirstLine(out)), ":")
 	shimsAt, usrBinAt := -1, len(entries)
 	for i, e := range entries {
@@ -93,11 +105,25 @@ func doctorLoginShell(ctx context.Context, d doctorDeps) []doctorCheck {
 	}
 	switch {
 	case shimsAt < 0:
-		return []doctorCheck{doctorFailed(name, "`zsh -lc` does not have "+inspTilde(shims)+" on PATH: agents' tool commands see the system Ruby/Node", fix)}
+		return []doctorCheck{doctorFailed(name, as+" does not have "+inspTilde(shims)+" on PATH: agents' tool commands see the system Ruby/Node", fix)}
 	case shimsAt > usrBinAt:
-		return []doctorCheck{doctorFailed(name, "`zsh -lc` lists "+inspTilde(shims)+" after /usr/bin: agents' tool commands see the system Ruby/Node", fix)}
+		return []doctorCheck{doctorFailed(name, as+" lists "+inspTilde(shims)+" after /usr/bin: agents' tool commands see the system Ruby/Node", fix)}
 	}
-	return []doctorCheck{doctorOK(name, "`zsh -lc` resolves mise shims before /usr/bin")}
+	return []doctorCheck{doctorOK(name, as+" resolves mise shims before /usr/bin")}
+}
+
+// doctorShimsFix is the login-shell check's fix for the login shell named
+// shell: the profile a login shell of it reads, and mise's activation of
+// its shims there.
+func doctorShimsFix(shell string) string {
+	switch shell {
+	case "zsh":
+		return "add `eval \"$(mise activate zsh --shims)\"` to ~/.zprofile (agent tool shells are `zsh -lc`: no .zshrc, /usr/bin first)"
+	case "bash":
+		return "add `eval \"$(mise activate bash --shims)\"` to ~/.bash_profile (agent tool shells are `bash -lc`: a login bash reads " +
+			"~/.bash_profile, else ~/.profile, never ~/.bashrc)"
+	}
+	return "put mise's shims first on PATH in the profile your login shell " + shell + " reads (`mise activate " + shell + " --shims`)"
 }
 
 // doctorMemory reads the machine's memory pressure level and swap now, as

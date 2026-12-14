@@ -92,12 +92,6 @@ const (
 	// ReadinessFile is the JSON file the readiness step writes into the
 	// round's report directory, next to the judge's result file.
 	ReadinessFile = "readiness.json"
-	// ReadinessShell runs the prepare commands, the ready probes and the
-	// Ruby check as `zsh -lc <command>`: the login shell Codex and Claude
-	// run their tool commands in, so the commands see the Ruby, Node and
-	// database settings the agents see. The pool's reset_db commands do not
-	// run in it: see Runner.Mise.
-	ReadinessShell = "zsh"
 	// RubyCheckCommand is the built-in Ruby check's command.
 	RubyCheckCommand = "ruby -v"
 
@@ -244,8 +238,11 @@ func (rd *round) runPhase(ctx context.Context, cmds []readinessCmd, env map[stri
 }
 
 // runReadiness runs one command in the checkout with at most left of the
-// budget: as `zsh -lc <script>` (prepare, ready, the Ruby check: what the
-// agents' tools see), but a reset_db command as the release runs it,
+// budget: as `<login shell> -lc <script>` (prepare, ready, the Ruby check:
+// execx.LoginShell, zsh on macOS and the user's own elsewhere, the login
+// shell Codex and Claude run their tool commands in, so the commands see
+// the Ruby, Node and database settings the agents see), but a reset_db
+// command as the release runs it,
 // `mise -C <checkout> exec -- env K=V... /bin/sh -c <script>`
 // (slots.MiseExecArgs, env carried by the arguments). In a login zsh mise's
 // shims come first on PATH, and the Ruby a shim starts has the checkout's
@@ -256,7 +253,7 @@ func (rd *round) runReadiness(ctx context.Context, c readinessCmd, env map[strin
 	check := agents.ReadinessCheck{Kind: c.kind, Command: c.script}
 	mutates := c.kind == agents.ReadinessPrepare || c.kind == agents.ReadinessResetDB
 	cmd := execx.Cmd{
-		Name: ReadinessShell, Args: []string{"-lc", c.script}, Dir: rd.in.SlotPath,
+		Name: execx.LoginShell(), Args: []string{"-lc", c.script}, Dir: rd.in.SlotPath,
 		Env: maps.Clone(env), Unset: gitx.ScrubbedEnv(), Timeout: left,
 		Mutates: mutates, Probe: !mutates, Label: "readiness " + c.kind,
 	}
@@ -562,7 +559,7 @@ func rubyVerdict(check agents.ReadinessCheck, pin rubyPinned) agents.ReadinessCh
 		check.Detail = "runs Ruby " + m[1]
 	default:
 		check.Status = agents.ReadinessFailed
-		check.Detail = fmt.Sprintf("the checkout pins Ruby %s (%s) but `%s -lc '%s'` in it runs %s", pin.version, pin.source, ReadinessShell, RubyCheckCommand, m[1])
+		check.Detail = fmt.Sprintf("the checkout pins Ruby %s (%s) but `%s -lc '%s'` in it runs %s", pin.version, pin.source, execx.LoginShell(), RubyCheckCommand, m[1])
 	}
 	return check
 }

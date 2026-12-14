@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -225,7 +224,7 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 	}
 	shell := "zsh"
 	if d.Getenv != nil {
-		shell = cmp.Or(d.Getenv("SHELL"), shell)
+		shell = userShell(d.Getenv)
 	}
 	out, err := doctorCmd(ctx, d, execx.Cmd{Name: shell, Args: []string{"-ilc", shellPATHScript}, Timeout: shellPATHTimeout, NoTTY: true,
 		Label: "doctor"})

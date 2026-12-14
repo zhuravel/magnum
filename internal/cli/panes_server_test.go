@@ -208,7 +208,8 @@ func TestPanesUpRefusesASocketPathTooLongToBind(t *testing.T) {
 // `magnum panes up herdr-core` starts the core of [herdr_core] session when
 // none answers on its socket, through `env -i` with the pane servers'
 // environment and HC_SESSION alone: no HC_*, REX_*, XDG_* or CLAUDECODE of
-// the shell it runs in reaches the core and every agent in its terminals.
+// the shell it runs in reaches the core and every agent in its terminals
+// (on macOS not even XDG_RUNTIME_DIR, which would move hc's socket).
 func TestPanesUpHerdrCoreStartsTheCoreInAnEnvironmentOfItsOwn(t *testing.T) {
 	dt := panesTest(t)
 	started := false
@@ -223,7 +224,7 @@ func TestPanesUpHerdrCoreStartsTheCoreInAnEnvironmentOfItsOwn(t *testing.T) {
 		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
 	}
 	shell := map[string]string{"SHELL": "/bin/zsh", "USER": "alice", "HC_SESSION": "default", "HC_SOCKET": "/tmp/x.sock",
-		"REX_SERVER": "/tmp/r.sock", "XDG_STATE_HOME": "/tmp/state", "CLAUDECODE": "1", "TMPDIR": "/var/folders/xx/T/"}
+		"REX_SERVER": "/tmp/r.sock", "XDG_STATE_HOME": "/tmp/state", "XDG_RUNTIME_DIR": "/tmp/run", "CLAUDECODE": "1", "TMPDIR": "/var/folders/xx/T/"}
 	daemonSys.Getenv = func(k string) string { return shell[k] }
 
 	if code := dt.run("panes", "up", "herdr-core"); code != 0 {
@@ -242,8 +243,202 @@ func TestPanesUpHerdrCoreStartsTheCoreInAnEnvironmentOfItsOwn(t *testing.T) {
 	if !calls[0].NoTTY {
 		t.Error("the start shares the terminal: the core must start in a session of its own")
 	}
+	if n := len(dt.fake.CallsWithPrefix("systemctl")); n != 0 {
+		t.Errorf("macOS ran systemctl %d times", n)
+	}
 	actContains(t, dt.stdout.String(), "herdr-core: started the core of session magnum (pid 6300, hc 0.1.23)",
 		"herdr-core: the core answers on "+testHCSocket+" (core c1e3)")
+}
+
+// Off macOS the core starts with the user's runtime directory too:
+// XDG_RUNTIME_DIR, else /run/user/<uid> for a caller without the variable
+// (a cron job, a sudo -u). hc keeps its sockets under it there
+// (<runtime dir>/herdr-core/<session>.sock), and the agents in its
+// terminals reach the user's systemd and bus through it. The shell's
+// MISE_TRUSTED_CONFIG_PATHS goes in too, which the user unit's core has.
+func TestPanesUpHerdrCoreOffMacOSPassesTheRuntimeDirectory(t *testing.T) {
+	for _, xdg := range []string{"/run/user/1001", ""} {
+		t.Run("XDG_RUNTIME_DIR="+xdg, func(t *testing.T) {
+			dt := panesTest(t, hcUnitRules("not-found", "inactive", new(bool))...)
+			t.Cleanup(execx.SetHostOS("linux"))
+			daemonSys.UID = func() int { return 1001 }
+			daemonSys.IsDir = func(p string) bool { return p == "/run/user/1001" }
+			dt.fake.Rules = append([]execx.Rule{daemonRuleOK([]string{"/usr/bin/env", "-i"}, hcStartJSON)}, dt.fake.Rules...)
+			shell := map[string]string{"SHELL": "/bin/bash", "USER": "magnum", "XDG_RUNTIME_DIR": xdg, "XDG_STATE_HOME": "/tmp/state",
+				"MISE_TRUSTED_CONFIG_PATHS": "/home/magnum/src"}
+			daemonSys.Getenv = func(k string) string { return shell[k] }
+			_ = dt.run("panes", "up", "herdr-core")
+			calls := dt.fake.CallsWithPrefix("/usr/bin/env", "-i")
+			if len(calls) != 1 {
+				t.Fatalf("%d starts, want 1", len(calls))
+			}
+			want := []string{"/usr/bin/env", "-i", "HC_SESSION=magnum", "HOME=" + dt.userHome, "MISE_TRUSTED_CONFIG_PATHS=/home/magnum/src",
+				"PATH=" + launchdPATH(dt.userHome), "SHELL=/bin/bash", "USER=magnum", "XDG_RUNTIME_DIR=/run/user/1001", dt.hcBin(), "server",
+				"start", "--json"}
+			if got := argv(calls[0]); !slices.Equal(got, want) {
+				t.Fatalf("the start ran\n%q\nwant\n%q", got, want)
+			}
+			if show := dt.fake.CallsWithPrefix("systemctl", "--user", "show"); len(show) != 1 || show[0].Env["XDG_RUNTIME_DIR"] != "/run/user/1001" {
+				t.Fatalf("the unit's look ran %+v, want one with the runtime directory", show)
+			}
+		})
+	}
+}
+
+// hcUnitRules are the fake systemctl of a user unit hc-session@magnum.service
+// in the states show gives (load, active; load "" fails the show, as with no
+// user manager to ask), whose restart sets *restarted.
+func hcUnitRules(load, active string, restarted *bool) []execx.Rule {
+	show := execx.Rule{Prefix: []string{"systemctl", "--user", "show"}, Result: execx.Result{
+		Stdout: []byte("ActiveState=" + active + "\nLoadState=" + load + "\n")}}
+	if load == "" {
+		show.Err = errors.New("Failed to connect to bus: No medium found")
+	}
+	return []execx.Rule{show, {Prefix: []string{"systemctl", "--user", "restart"}, Fn: func(execx.Cmd) (execx.Result, error) {
+		*restarted = true
+		return execx.Result{}, nil
+	}}}
+}
+
+// hcAnswersOnceTrue makes the core answer once *up is true.
+func hcAnswersOnceTrue(up *bool) {
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		if !*up {
+			return hcterm.Hello{}, errors.New("hc hello: no core")
+		}
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
+}
+
+// Off macOS a missing core starts through the session's user unit whenever
+// systemd has it loaded, whoever brings it up: a daemon under systemd
+// (MAGNUM_SUPERVISOR=systemd) and an operator's ssh shell alike, so the core
+// always gets the unit's environment (MISE_TRUSTED_CONFIG_PATHS among it)
+// and never runs in a daemon unit's cgroup. The unit is a oneshot that stays
+// "active (exited)" once its core died, where a start does nothing: magnum
+// restarts it, which runs `hc server start` again (the unit has no stop),
+// then waits for the core to answer. A dry run prints the restart and runs
+// nothing that changes.
+func TestPanesUpHerdrCoreOffMacOSRestartsTheSessionsLoadedUserUnit(t *testing.T) {
+	for _, supervisor := range []string{"", "systemd"} {
+		t.Run("supervisor="+supervisor, func(t *testing.T) {
+			restarted := false
+			dt := panesTest(t, hcUnitRules("loaded", "active", &restarted)...)
+			t.Cleanup(execx.SetHostOS("linux"))
+			hcAnswersOnceTrue(&restarted)
+			env := map[string]string{"MAGNUM_SUPERVISOR": supervisor, "SHELL": "/bin/bash", "XDG_RUNTIME_DIR": "/run/user/1001"}
+			daemonSys.Getenv = func(k string) string { return env[k] }
+
+			if code := dt.run("panes", "up", "herdr-core", "--dry-run"); code != 0 || restarted {
+				t.Fatalf("dry run: exit %d, restarted %v, stderr: %s", code, restarted, dt.stderr)
+			}
+			actContains(t, dt.stdout.String(), "dry-run: would run systemctl --user restart hc-session@magnum.service")
+			if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+				t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+			}
+			calls := dt.fake.CallsWithPrefix("systemctl")
+			if len(calls) != 3 {
+				t.Fatalf("systemctl ran %v, want a show in each run and one restart", calls)
+			}
+			show, restart := calls[1], calls[2]
+			if !slices.Equal(show.Args, []string{"--user", "show", "--property=LoadState,ActiveState", "hc-session@magnum.service"}) || show.Mutates {
+				t.Errorf("the look ran %+v, want a read of the unit's load and active states", show)
+			}
+			if !slices.Equal(restart.Args, []string{"--user", "restart", "hc-session@magnum.service"}) || !restart.Mutates {
+				t.Errorf("the start ran %+v, want systemctl --user restart hc-session@magnum.service", restart)
+			}
+			for _, c := range calls {
+				if c.Env["XDG_RUNTIME_DIR"] != "/run/user/1001" {
+					t.Errorf("%s ran without the runtime directory, where it reaches the user's manager: %v", c.String(), c.Env)
+				}
+			}
+			if n := len(dt.fake.CallsWithPrefix("/usr/bin/env")) + len(dt.fake.CallsWithPrefix(dt.hcBin())); n != 0 {
+				t.Fatalf("hc ran %d times as magnum's child beside a loaded unit", n)
+			}
+			actContains(t, dt.stdout.String(), "herdr-core: restarted the user unit hc-session@magnum.service (systemd)",
+				"herdr-core: the core answers on "+testHCSocket+" (core c1e3)")
+		})
+	}
+}
+
+// A unit still starting its core (activating, as at boot) is waited for,
+// never restarted: a restart would kill the `hc server start` it runs.
+func TestPanesUpHerdrCoreWaitsForAUserUnitThatIsStartingItsCore(t *testing.T) {
+	restarted := false
+	dt := panesTest(t, hcUnitRules("loaded", "activating", &restarted)...)
+	t.Cleanup(execx.SetHostOS("linux"))
+	looks := 0
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		if looks++; looks < 3 {
+			return hcterm.Hello{}, errors.New("hc hello: no core")
+		}
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
+	if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if restarted || len(dt.fake.CallsWithPrefix("systemctl", "--user", "restart")) != 0 {
+		t.Fatal("restarted a unit that was starting its core")
+	}
+	actContains(t, dt.stdout.String(), "herdr-core: the user unit hc-session@magnum.service is starting the core already (systemd); waiting for it",
+		"herdr-core: the core answers on "+testHCSocket+" (core c1e3)")
+}
+
+// A unit that ran but whose core does not answer is "not started", with
+// the unit's journal as the place to look, at the daemon's start too.
+func TestPanesUpHerdrCoreSaysNotStartedWhenTheUnitsCoreDoesNotAnswer(t *testing.T) {
+	restarted := false
+	dt := panesTest(t, hcUnitRules("loaded", "active", &restarted)...)
+	t.Cleanup(execx.SetHostOS("linux"))
+	if code := dt.run("panes", "up", "herdr-core"); code != 1 || !restarted {
+		t.Fatalf("exit %d (want 1), restarted %v", code, restarted)
+	}
+	actContains(t, dt.stderr.String(), "not started: the user unit hc-session@magnum.service ran, but no core of session magnum answers on "+
+		testHCSocket+" within 20s", "fix: `journalctl --user -u hc-session@magnum.service` says why")
+	if strings.Contains(dt.stdout.String(), "the core answers") {
+		t.Fatalf("said the core answers: %s", dt.stdout)
+	}
+}
+
+// Off macOS with no loaded unit (none installed, or no user manager to
+// ask) the core starts as today, `hc server start` in the pane servers'
+// environment; under systemd that is an error instead, since a daemon
+// never starts a core of its own in its unit's cgroup.
+func TestPanesUpHerdrCoreOffMacOSWithoutAUnit(t *testing.T) {
+	for _, load := range []string{"not-found", ""} {
+		t.Run("load="+load, func(t *testing.T) {
+			restarted, started := false, false
+			dt := panesTest(t, append(hcUnitRules(load, "inactive", &restarted), execx.Rule{Prefix: []string{"/usr/bin/env", "-i"},
+				Fn: func(execx.Cmd) (execx.Result, error) {
+					started = true
+					return execx.Result{Stdout: []byte(hcStartJSON)}, nil
+				}})...)
+			t.Cleanup(execx.SetHostOS("linux"))
+			hcAnswersOnceTrue(&started)
+			if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+				t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+			}
+			if restarted || len(dt.fake.CallsWithPrefix("/usr/bin/env", "-i")) != 1 {
+				t.Fatalf("restarted %v, starts %v: want today's start alone", restarted, dt.fake.CallsWithPrefix("/usr/bin/env"))
+			}
+			actContains(t, dt.stdout.String(), "herdr-core: started the core of session magnum (pid 6300, hc 0.1.23)")
+
+			started = false
+			env := map[string]string{"MAGNUM_SUPERVISOR": "systemd"}
+			daemonSys.Getenv = func(k string) string { return env[k] }
+			before := len(dt.fake.Calls)
+			if code := dt.run("panes", "up", "herdr-core"); code != 1 {
+				t.Fatalf("under systemd with no unit: exit %d, want 1", code)
+			}
+			for _, c := range dt.fake.Calls[before:] {
+				if c.Name != "systemctl" || c.Mutates {
+					t.Fatalf("under systemd with no unit ran %s", c.String())
+				}
+			}
+			actContains(t, dt.stderr.String(), "the user unit hc-session@magnum.service is not loaded",
+				"under systemd magnum starts no core of its own", "fix: install hc-session@.service")
+		})
+	}
 }
 
 // A core that answers is left as it is: the bring-up starts nothing.
@@ -737,6 +932,37 @@ func TestInstallWithoutLaunchdWritesNoRexJob(t *testing.T) {
 	}
 }
 
+// Off macOS panes restart herdr-core stays `hc server restart`, whose new
+// core takes the environment of the command: the user's runtime directory
+// (XDG_RUNTIME_DIR, else /run/user/<uid>, where hc finds the core) and the
+// shell's MISE_TRUSTED_CONFIG_PATHS go in, and one line says the core has
+// this command's environment, not the user unit's.
+func TestPanesRestartHerdrCoreOffMacOSSaysTheCoreHasTheCallersEnvironment(t *testing.T) {
+	dt := panesTest(t, daemonRuleOK([]string{"/usr/bin/env", "-i"}, hcStartJSON))
+	t.Cleanup(execx.SetHostOS("linux"))
+	daemonSys.UID = func() int { return 1001 }
+	daemonSys.IsDir = func(p string) bool { return p == "/run/user/1001" }
+	shell := map[string]string{"SHELL": "/bin/bash", "MISE_TRUSTED_CONFIG_PATHS": "/home/magnum/src"}
+	daemonSys.Getenv = func(k string) string { return shell[k] }
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
+	if code := dt.run("panes", "restart", "herdr-core", "--now"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	calls := dt.fake.CallsWithPrefix("/usr/bin/env", "-i")
+	if len(calls) != 1 || !slices.Contains(argv(calls[0]), "XDG_RUNTIME_DIR=/run/user/1001") ||
+		!slices.Contains(argv(calls[0]), "MISE_TRUSTED_CONFIG_PATHS=/home/magnum/src") {
+		t.Fatalf("ran %v, want hc server restart with the runtime directory and the trusted mise paths", calls)
+	}
+	if n := len(dt.fake.CallsWithPrefix("systemctl")); n != 0 {
+		t.Fatalf("the restart ran systemctl %d times", n)
+	}
+	actContains(t, dt.stdout.String(), "herdr-core: a core restarted this way has the environment of this command, "+
+		"not the one of the user unit hc-session@magnum.service",
+		"herdr-core: restarted the core of session magnum (pid 6300, hc 0.1.23)")
+}
+
 // panes restart herdr-core is `hc server restart` of the session, in the
 // same clean environment, then the wait for the core to answer.
 func TestPanesRestartHerdrCoreRestartsTheCoreOfTheSession(t *testing.T) {
@@ -753,6 +979,9 @@ func TestPanesRestartHerdrCoreRestartsTheCoreOfTheSession(t *testing.T) {
 		t.Fatalf("ran %v, want one hc server restart of session magnum", calls)
 	}
 	actContains(t, dt.stdout.String(), "herdr-core: restarted the core of session magnum (pid 6300, hc 0.1.23)")
+	if strings.Contains(dt.stdout.String(), "user unit") {
+		t.Fatalf("on macOS the restart spoke of a user unit: %s", dt.stdout)
+	}
 }
 
 // magnum install brings up the server the config selects, and none while
@@ -785,7 +1014,8 @@ func TestInstallBringsUpOnlyTheServerTheConfigSelects(t *testing.T) {
 // shell's; for launchd, macOS's own ssh-agent socket stays out.
 func TestThePaneServersEnvironmentHoldsOnlyTheBasics(t *testing.T) {
 	shell := map[string]string{"SHELL": "/bin/bash", "LANG": "en_US.UTF-8", "SSH_AUTH_SOCK": "/private/tmp/com.apple.launchd.x/Listeners",
-		"REX_SESSION": "s", "HC_TERMINAL_ID": "t1", "MAGNUM_HOME": "/x", "HERDR_SOCKET_PATH": "/h", "CLAUDECODE": "1"}
+		"REX_SESSION": "s", "HC_TERMINAL_ID": "t1", "MAGNUM_HOME": "/x", "HERDR_SOCKET_PATH": "/h", "CLAUDECODE": "1",
+		"MISE_TRUSTED_CONFIG_PATHS": "/Users/alice/src"}
 	get := func(k string) string { return shell[k] }
 	env := paneServerEnv("/Users/alice", get, false)
 	if want := []string{"HOME", "LANG", "PATH", "SHELL", "SSH_AUTH_SOCK"}; !slices.Equal(sortedKeys(env), want) {
@@ -803,6 +1033,42 @@ func TestThePaneServersEnvironmentHoldsOnlyTheBasics(t *testing.T) {
 	}
 	if paneServerEnv("/Users/alice", func(string) string { return "" }, false)["SHELL"] != "/bin/zsh" {
 		t.Fatal("no SHELL is not zsh")
+	}
+}
+
+// Off macOS a missing SHELL is the user's login shell (execx.LoginShellOf:
+// the passwd entry's, else /bin/sh), never zsh, which a server may lack;
+// the user's runtime directory goes in (XDG_RUNTIME_DIR, else
+// /run/user/<uid> when it exists), and MISE_TRUSTED_CONFIG_PATHS when the
+// environment has it.
+func TestThePaneServersEnvironmentOffMacOS(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system and daemonSys
+	t.Cleanup(execx.SetHostOS("linux"))
+	old := daemonSys
+	t.Cleanup(func() { daemonSys = old })
+	daemonSys.UID = func() int { return 1001 }
+	daemonSys.IsDir = func(string) bool { return false }
+	none := func(string) string { return "" }
+	if env := paneServerEnv("/home/magnum", none, false); env["XDG_RUNTIME_DIR"] != "" || env["MISE_TRUSTED_CONFIG_PATHS"] != "" {
+		t.Fatalf("environment %v, want no runtime directory where none is", env)
+	}
+	daemonSys.IsDir = func(p string) bool { return p == "/run/user/1001" }
+	if got := paneServerEnv("/home/magnum", none, false)["XDG_RUNTIME_DIR"]; got != "/run/user/1001" {
+		t.Fatalf("XDG_RUNTIME_DIR with none set = %q, want the user's /run/user/1001", got)
+	}
+	if got := paneServerEnv("/home/magnum", func(k string) string {
+		return map[string]string{"MISE_TRUSTED_CONFIG_PATHS": "/home/magnum/src"}[k]
+	}, false)["MISE_TRUSTED_CONFIG_PATHS"]; got != "/home/magnum/src" {
+		t.Fatalf("MISE_TRUSTED_CONFIG_PATHS = %q, want the shell's", got)
+	}
+	if got, want := paneServerEnv("/home/magnum", none, false)["SHELL"], execx.LoginShellOf("linux", none); got != want {
+		t.Fatalf("SHELL with none set = %q, want the login shell %q", got, want)
+	}
+	env := paneServerEnv("/home/magnum", func(k string) string {
+		return map[string]string{"SHELL": "/bin/bash", "XDG_RUNTIME_DIR": "/run/user/1001"}[k]
+	}, false)
+	if env["SHELL"] != "/bin/bash" || env["XDG_RUNTIME_DIR"] != "/run/user/1001" {
+		t.Fatalf("environment %v, want SHELL and XDG_RUNTIME_DIR kept", env)
 	}
 }
 

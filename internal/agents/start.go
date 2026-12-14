@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -645,13 +646,18 @@ func (m *Manager) markStarted(ctx context.Context, sess store.Session, a herdr.A
 	return nil
 }
 
-// Wrapper reports whether the kind's command is a zsh wrapper function (or
-// alias) that supplies its own flags, per [kinds.<kind>] wrapper: "true" and
-// "false" are taken as is, "bypass" is false (bypassWrapper removes the
-// function from the pane before the launch); "auto" (or empty) probes
-// `zsh -ic 'whence -w <kind>'` once per kind and caches the answer. A probe
-// that cannot tell assumes a wrapper (the M0 finding) and is retried next
-// time. An undeclared kind is an error.
+// Wrapper reports whether the kind's command is a shell wrapper function
+// (or alias) that supplies its own flags, per [kinds.<kind>] wrapper:
+// "true" and "false" are taken as is, "bypass" is false (bypassWrapper
+// removes the function from the pane before the launch); "auto" (or empty)
+// probes the login shell (WrapperProbe: `zsh -ic 'whence -w <kind>'` on
+// macOS) once per kind and caches the answer. A probe that cannot tell is
+// retried next time, and meanwhile counts as a wrapper on macOS (the M0
+// finding: the operator's zsh wraps codex) but as none elsewhere: on a
+// server a missed wrapper fails loud (Codex refuses a flag given twice, at
+// once) while a wrapper wrongly assumed fails silent (the agent runs with
+// none of magnum's args). A login shell magnum cannot ask is no wrapper. An
+// undeclared kind is an error.
 func (m *Manager) Wrapper(ctx context.Context, kind string) (bool, error) {
 	k, ok := m.kindSpec(kind)
 	if !ok {
@@ -672,11 +678,21 @@ func (m *Manager) Wrapper(ctx context.Context, kind string) (bool, error) {
 	if ok {
 		return v, nil
 	}
-	res, _ := m.d.Runner.Run(ctx, execx.Cmd{Name: "zsh", Args: []string{"-ic", "whence -w " + kind},
+	shell := execx.LoginShell()
+	probe, ok := WrapperProbe(shell, kind)
+	if !ok {
+		m.logf("agents: the %s wrapper probe: the login shell %s is neither zsh nor bash; no wrapper assumed", kind, shell)
+		return false, nil
+	}
+	res, _ := m.d.Runner.Run(ctx, execx.Cmd{Name: shell, Args: []string{"-ic", probe},
 		Timeout: WrapperProbeTimeout, NoTTY: true, Label: "probe " + kind + " wrapper"})
 	v, ok = parseWhence(string(res.Stdout), kind)
 	if !ok {
-		return true, nil
+		if execx.OnMac() {
+			return true, nil
+		}
+		m.logf("agents: the %s wrapper probe in %s could not tell; no wrapper assumed, asked again at the next launch", kind, shell)
+		return false, nil
 	}
 	m.mu.Lock()
 	m.wrapper[kind] = v
@@ -749,8 +765,24 @@ func (m *Manager) bypassWrapper(ctx context.Context, kind, paneID string) error 
 // kindShellNameRe is a kind name bypassWrapper may put on a shell line.
 var kindShellNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
-// parseWhence reads `whence -w <kind>` output ("codex: function"); ok is
-// false when no line names kind (zsh failed, noisy rc output only).
+// WrapperProbe is the line an interactive shell (`<shell> -ic`, which reads
+// the rc file a wrapper lives in) answers "<kind>: <type>" to: zsh's `whence -w <kind>`, bash's `type -t`
+// in the same shape ("codex: function", "codex: file", "codex: " for
+// nothing of the name); ok is false for another shell. The wrapper probe
+// and doctor ask it.
+func WrapperProbe(shell, kind string) (line string, ok bool) {
+	switch filepath.Base(shell) {
+	case "zsh":
+		return "whence -w " + kind, true
+	case "bash":
+		q := execx.ShellQuote(kind)
+		return `printf '%s: %s\n' ` + q + ` "$(type -t ` + q + `)"`, true
+	}
+	return "", false
+}
+
+// parseWhence reads WrapperProbe's output ("codex: function"); ok is false
+// when no line names kind (the shell failed, noisy rc output only).
 func parseWhence(out, kind string) (wrapper, ok bool) {
 	for line := range strings.SplitSeq(out, "\n") {
 		rest, found := strings.CutPrefix(strings.TrimSpace(line), kind+":")

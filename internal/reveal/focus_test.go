@@ -280,7 +280,7 @@ func TestFocusWezTerm(t *testing.T) {
 		}
 		want := []string{
 			testWezTerm + " cli list --format json",
-			psBin + " -axo pid=,tty=,args=",
+			psBin + " -ax -o pid= -o tty= -o args=",
 			testWezTerm + " cli activate-pane --pane-id 2",
 			openBin + " -a WezTerm",
 		}

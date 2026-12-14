@@ -1,4 +1,4 @@
-# CI for magnum. Four jobs:
+# CI for magnum. Six jobs:
 #   - test:   on macOS (magnum is a macOS tool: launchd, AppleScript; its tests run where it runs), the gate
 #             `make test` under the race detector with shuffled order (GOFLAGS carries the flags into the
 #             gate, so the gate stays one definition; its tests run in the Makefile's TEST_TZ, and its
@@ -9,11 +9,14 @@
 #   - engine: internal/engine under the race detector, shuffled, in two halves on runners of their own
 #             (`make test-race` with -run ^TestA and -run ^Test[B-Z], the split the local gate uses), with
 #             the same Go legs as test.
+#   - linux and linux-engine: the test job's gate and the engine job's two halves on Ubuntu 26.04, the system the
+#             server runs (where the daemons run off macOS: procps' ps, systemd, bash as the login shell), on the Go
+#             mise.toml pins; the tests act for macOS there too (execx.HostOS) except where they say otherwise.
 #   - stress: weekly and on demand, the scheduling-sensitive packages at GOMAXPROCS 1 and 3 (the runner has
 #             3 vCPUs; a 16-core workstation hides these failures).
 #   - static: on ubuntu (no macOS queue): modules verified and tidy, gofmt over every tracked .go file,
-#             golangci-lint (only the issues a change adds, until the backlog is cleared), govulncheck for
-#             darwin, and the docs/API.md drift check.
+#             golangci-lint for darwin and for linux (only the issues a change adds, until the backlog is
+#             cleared), govulncheck for both, and the docs/API.md drift check.
 # Every job gets Go and golangci-lint from mise.toml through .github/actions/setup-environment (jdx/mise-action,
 # then the Go module and build caches); mise.toml's [env] holds no secret, and an empty MAGNUM_PRIVATE_PATTERNS
 # skips the private-name grep as an unset one did.
@@ -107,6 +110,50 @@ jobs:
           RUN: ${{ matrix.run }}
         run: make test-race PKGS=./internal/engine TESTFLAGS="-run=$RUN -shuffle=on -timeout=20m"
 
+  linux:
+    name: Linux test (Go mise.toml)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-environment
+
+      - name: gate under the race detector without internal/engine, as the test job runs it
+        env:
+          GOFLAGS: -race -gcflags=modernc.org/...=-d=checkptr=0 -shuffle=on
+        run: |
+          pkgs="$(go list ./... | grep -v '/internal/engine$' | paste -sd ' ' -)"
+          make test TEST_PKGS="$pkgs" TESTFLAGS=-timeout=25m
+
+      - name: build
+        run: make build
+
+      - name: smoke
+        run: bin/magnum version | grep -E '^magnum [^ ]+$'
+
+  linux-engine:
+    name: Linux engine (Go mise.toml, -run ${{ matrix.run }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ["^TestA", "^Test[B-Z]"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-environment
+
+      - name: internal/engine under the race detector, one half, as the engine job runs it
+        env:
+          RUN: ${{ matrix.run }}
+        run: make test-race PKGS=./internal/engine TESTFLAGS="-run=$RUN -shuffle=on -timeout=20m"
+
   stress:
     # Tests whose fakes race the round's goroutines pass on 16 cores and fail at GOMAXPROCS 1-3.
     # Weekly and on demand only.
@@ -157,10 +204,22 @@ jobs:
           install-mode: none # the golangci-lint mise.toml pins, on PATH from the setup step
           only-new-issues: true
 
+      - name: golangci-lint for linux
+        # The build the server runs: the files only linux builds (the _linux.go ones) and the linux side of
+        # every runtime.GOOS branch.
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        uses: golangci/golangci-lint-action@v9
+        env:
+          GOOS: linux
+        with:
+          install-mode: none
+          only-new-issues: true
+
       - name: govulncheck
         run: |
           GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
           GOOS=darwin "$RUNNER_TEMP/bin/govulncheck" ./...
+          GOOS=linux "$RUNNER_TEMP/bin/govulncheck" ./...
 
       - name: docs/API.md matches the exported API
         run: make api-doc-check

@@ -11,6 +11,8 @@
 //     herdr's rate limit with backoff and falls back to osascript after, a
 //     banner with a sound. With UrgentPush set it also runs that program
 //     (`<prog> notify ...`, a phone push), beside the banner.
+//   - Off macOS there is no osascript: a toast herdr cannot show is not
+//     shown, and an urgent one reaches you by its push alone.
 //   - Batcher coalesces informational toasts (reviews posted, new
 //     repositories) into one summary per minute; an urgent one (the
 //     factory's alerts) flushes through ToastUrgent, unless it sends news
@@ -109,7 +111,9 @@ type Notifier struct {
 	Herdr HerdrClient
 	// Store dedupes toasts by key. Nil disables deduplication.
 	Store DedupeStore
-	// Runner runs the osascript fallback. Nil disables the fallback.
+	// Runner runs the osascript fallback (and the urgent push). Nil disables
+	// the fallback, and so does a system other than macOS, which has no
+	// osascript (osascriptFallback).
 	Runner execx.Runner
 	// Enabled is the [herdr] notify switch. When false Toast (and every
 	// Batcher flush) is a silent no-op. Sidebar is a display surface, not a
@@ -263,10 +267,10 @@ func (n *Notifier) deliver(ctx context.Context, title, body string) (bool, error
 			return false, fmt.Errorf("herdr notification: %w", err)
 		}
 	}
-	if n.Runner == nil {
+	if !n.osascriptFallback() {
 		switch {
 		case herdrErr != nil:
-			return false, fmt.Errorf("toast not delivered, no osascript runner: %w", herdrErr)
+			return false, fmt.Errorf("toast not delivered, no osascript fallback: %w", herdrErr)
 		case !session:
 			return false, errNoSurface
 		}
@@ -330,11 +334,11 @@ func (n *Notifier) deliverUrgent(ctx context.Context, title, body string) (bool,
 			break
 		}
 	}
-	if n.Runner == nil {
+	if !n.osascriptFallback() {
 		if herdrErr == nil {
 			return false, errNoSurface
 		}
-		return false, fmt.Errorf("urgent toast not delivered, no osascript runner: %w", herdrErr)
+		return false, fmt.Errorf("urgent toast not delivered, no osascript fallback: %w", herdrErr)
 	}
 	if herdrErr != nil {
 		n.logErr(ctx, herdrErr, "notify: urgent %q: %v; falling back to osascript", title, herdrErr)
@@ -433,6 +437,11 @@ func (n *Notifier) push(ctx context.Context, title, body string) {
 		n.logErr(ctx, err, "notify: urgent %q: the push through %s failed: %v", title, prog, err)
 	}
 }
+
+// osascriptFallback says whether a toast herdr cannot show goes to
+// osascript: with a Runner, on macOS alone (execx.OnMac). Elsewhere such a
+// toast is not shown, and an urgent one reaches you by its push alone.
+func (n *Notifier) osascriptFallback() bool { return n.Runner != nil && execx.OnMac() }
 
 // osascript shows a macOS notification, with a sound for an urgent toast.
 // Title and body are placed in AppleScript string literals with backslash,

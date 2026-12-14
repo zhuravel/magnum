@@ -1618,6 +1618,13 @@ func UnderTarget(f, t string) bool
     (MatchTarget: Under or MaybeUnder): a name magnum cannot fold counts,
     so the session and the reload check err toward the config.
 
+func WrapperProbe(shell, kind string) (line string, ok bool)
+    WrapperProbe is the line an interactive shell (`<shell> -ic`, which reads
+    the rc file a wrapper lives in) answers "<kind>: <type>" to: zsh's `whence
+    -w <kind>`, bash's `type -t` in the same shape ("codex: function", "codex:
+    file", "codex: " for nothing of the name); ok is false for another shell.
+    The wrapper probe and doctor ask it.
+
 
 TYPES
 
@@ -3624,13 +3631,17 @@ func (m *Manager) WorkRefusal(ctx context.Context, prID int64) error
     so a refusal hands the role to its fallback before the launch.
 
 func (m *Manager) Wrapper(ctx context.Context, kind string) (bool, error)
-    Wrapper reports whether the kind's command is a zsh wrapper function (or
-    alias) that supplies its own flags, per [kinds.<kind>] wrapper: "true"
-    and "false" are taken as is, "bypass" is false (bypassWrapper removes the
-    function from the pane before the launch); "auto" (or empty) probes `zsh
-    -ic 'whence -w <kind>'` once per kind and caches the answer. A probe that
-    cannot tell assumes a wrapper (the M0 finding) and is retried next time.
-    An undeclared kind is an error.
+    Wrapper reports whether the kind's command is a shell wrapper function
+    (or alias) that supplies its own flags, per [kinds.<kind>] wrapper:
+    "true" and "false" are taken as is, "bypass" is false (bypassWrapper removes
+    the function from the pane before the launch); "auto" (or empty) probes the
+    login shell (WrapperProbe: `zsh -ic 'whence -w <kind>'` on macOS) once per
+    kind and caches the answer. A probe that cannot tell is retried next time,
+    and meanwhile counts as a wrapper on macOS (the M0 finding: the operator's
+    zsh wraps codex) but as none elsewhere: on a server a missed wrapper fails
+    loud (Codex refuses a flag given twice, at once) while a wrapper wrongly
+    assumed fails silent (the agent runs with none of magnum's args). A login
+    shell magnum cannot ask is no wrapper. An undeclared kind is an error.
 
 type ModelLimit struct {
 	Kind  string
@@ -6489,7 +6500,7 @@ const (
 	CaptureFile   = "file"   // the agent (or command) writes ReportFile itself
 	CaptureStdout = "stdout" // shell roles: magnum tees the command's stdout into ReportFile (stderr stays in the pane)
 
-	WrapperAuto  = "auto"  // probe `zsh -ic 'whence -w <kind>'` once: a function or alias is a wrapper
+	WrapperAuto  = "auto"  // probe the login shell once (zsh's `whence -w <kind>`, bash's `type -t`): a function or alias is a wrapper
 	WrapperTrue  = "true"  // the command is a wrapper that supplies its own flags
 	WrapperFalse = "false" // a plain binary: Kind.Args are appended too
 	// WrapperBypass: the pane's shell function or alias named like the kind
@@ -7104,11 +7115,12 @@ func DefaultRelatedIgnore() []string
     which most dependency changes touch whatever else they do.
 
 func HerdrCoreSocket(name string) string
-    HerdrCoreSocket is the core socket of herdr-core session name
-    as hc lays its state out without $XDG_RUNTIME_DIR (macOS):
-    ~/.local/state/herdr-core/<name>/<name>.sock. It never reads the
-    environment; a core elsewhere ($XDG_STATE_HOME, Linux's $XDG_RUNTIME_DIR) is
-    named by [herdr_core] socket.
+    HerdrCoreSocket is the core socket of herdr-core session
+    name where hc lays it out: off macOS with a runtime directory
+    (execx.RuntimeDir: $XDG_RUNTIME_DIR, else /run/user/<uid>), <runtime
+    dir>/herdr-core/<name>.sock; else (macOS, where a test binary acts too:
+    execx.HostOS) ~/.local/state/herdr-core/<name>/<name>.sock. A core elsewhere
+    ($XDG_STATE_HOME) is named by [herdr_core] socket.
 
 func HerdrPanes(s herdr.Session) terminal.Endpoint
     HerdrPanes is herdr session s as an endpoint of herdr's, the one herdrterm
@@ -9932,7 +9944,8 @@ type Pool struct {
 	// start, the round runs each prepare command (`bin/rails
 	// db:test:prepare`), then each ready probe (exit 0 = ready), in the
 	// checkout as `zsh -lc <command>` (the login shell the agents' tools
-	// use) with the slot's env, all within ReadyTimeout (default 5m). A
+	// use; off macOS the user's own: execx.LoginShell) with the slot's
+	// env, all within ReadyTimeout (default 5m). A
 	// failure never stops the round: the judge's prompt lists it, so the
 	// judge does not spend its time finding out what cannot run. A [[repo]]
 	// block's keys of the same names replace these. See Config.ReadinessFor.
@@ -17534,6 +17547,13 @@ func FailLevel(ctx context.Context, err error) slog.Level
     tolerates: slog.LevelWarn, or slog.LevelInfo when err is the daemon stopping
     (IsStop), which cuts short every call in flight and is no fault.
 
+func HostOS() string
+    HostOS is the operating system magnum acts for, as runtime.GOOS names it:
+    this machine's, but macOS ("darwin") in a test binary, so a test that sets
+    nothing tests macOS's ways on any machine, CI's Linux runner too; a test
+    of another system's ways sets it with SetHostOS. Code that asks the system
+    itself (a ps, /proc) reads runtime.GOOS instead.
+
 func IsStop(ctx context.Context, err error) bool
     IsStop reports whether a failure is the daemon stopping rather than a fault:
     ctx ended (a shutdown cancels it, an abort cancels a round's) or err says
@@ -17548,10 +17568,42 @@ func LogEvent(l Logger, level, subject, kind, line string)
     (EventLevel), with its subject and kind as attributes when l is an
     AttrLogger, else as LogAt sends it. The caller redacts line.
 
+func LoginShell() string
+    LoginShell is the shell the agents' tool commands run in as a login shell,
+    and so the one magnum runs such commands in itself (readiness, the staging
+    resolver's loads, the wrapper probe, doctor's check, the pane servers'
+    SHELL): LoginShellOf the system magnum acts for (HostOS) and this process's
+    environment.
+
+func LoginShellOf(goos string, getenv func(string) string) string
+    LoginShellOf is the login shell on goos with the environment getenv: zsh on
+    macOS, as ever ($SHELL aside: Codex and Claude run their tools in `zsh -lc`
+    there); elsewhere the user's own, $SHELL (systemd sets it from the user's
+    entry), else the shell of this uid's entry in /etc/passwd, else /bin/sh.
+
 func MergeEnv(base []string, env map[string]string, unset []string) []string
     MergeEnv returns base with env's keys overriding and unset's keys removed;
     it is what Run gives every subprocess and what other runners (the CLI's TTY
     runner) use to honour Cmd.Env and Cmd.Unset the same way.
+
+func OnMac() bool
+    OnMac reports whether magnum acts for macOS (HostOS): its launchd, zsh,
+    AppleScript, open and the apps on its screen. Off macOS (a server) magnum
+    runs no open, osascript or lsappinfo.
+
+func OrphanReapers() []int
+    OrphanReapers are the pids a process of this user is reparented to when
+    its parent ends: OrphanReapersOn the system magnum acts for (HostOS),
+    this machine's /proc and this process's uid.
+
+func OrphanReapersOn(goos string, proc fs.FS, uid int) []int
+    OrphanReapersOn are the pids an orphaned process of uid's goes to on goos:
+    pid 1 (launchd on macOS, init elsewhere) and, off macOS, uid's systemd user
+    manager (`systemd --user`), a subreaper, so the orphans of the user units
+    it runs (on the server, herdr-core's terminals and the agents in them) go to
+    it, not to pid 1. The manager is read from proc (a /proc): a process named
+    systemd whose real uid is uid and whose arguments hold --user. A nil proc,
+    or none in it, leaves pid 1 alone.
 
 func ProcessCwds(ctx context.Context, r Runner, pids []int, timeout time.Duration) (map[int]string, error)
     ProcessCwds reads the working directory of each of pids through r, a probe
@@ -17569,9 +17621,36 @@ func ProcessStart(ctx context.Context, r Runner, pid int) (string, error)
     has (the install drain compares the command's read with the daemon's).
     A pid no process has is an error.
 
+func PsColumns(cols ...string) []string
+    PsColumns is ps's arguments for the columns cols, each under its own -o with
+    an empty header ("-o pid= -o ppid="), which prints no header line on macOS
+    and Linux alike. One -o of several columns ("-o pid=,ppid=") is not safe:
+    procps (Linux) may read a header after "=" to the end of its argument,
+    so that list is one column headed ",ppid=" there, which parses to no row and
+    no error (its manual: use several -o when in doubt).
+
 func Redact(s string) string
     Redact masks GitHub tokens, JWTs, Authorization header values and PEM
     private keys in free text. An Authorization header keeps its name.
+
+func RuntimeDir() string
+    RuntimeDir is the user's runtime directory, where hc and Rex keep their
+    sockets and systemd its user manager's: RuntimeDirOf the system magnum
+    acts for (HostOS), this process's environment and uid, and this machine's
+    folders.
+
+func RuntimeDirOf(goos string, getenv func(string) string, uid int, isDir func(string) bool) string
+    RuntimeDirOf is the runtime directory of user uid on goos with the
+    environment getenv: none ("") on macOS; elsewhere $XDG_RUNTIME_DIR, else
+    /run/user/<uid> when isDir (nil: this machine's folders) finds that folder
+    (systemd-logind makes it at the user's first login, so a caller without
+    the variable, a cron job or a sudo -u, still finds the user's sockets),
+    else none.
+
+func SetHostOS(goos string) (restore func())
+    SetHostOS makes magnum act for goos (HostOS) until restore is called: for a
+    test of another system's ways, which keeps itself serial (storetest.Serial,
+    no t.Parallel), since every reader in the binary sees it.
 
 func ShellQuote(s string) string
     ShellQuote single-quotes s unless it consists only of characters a POSIX
@@ -17732,16 +17811,16 @@ func Find(table []Process, p Process) (Process, bool)
     Find is the process of table that is p (Same) and still runs (no zombie).
 
 func ProcessTable(ctx context.Context, r Runner) ([]Process, error)
-    ProcessTable reads the process table through r (`ps -A -o
-    pid=,ppid=,pgid=,stat=,lstart=,comm=` in the C locale, on macOS and Linux
-    alike). A line it cannot read is skipped.
+    ProcessTable reads the process table through r (`ps -A -o pid= -o ppid=
+    -o pgid= -o stat= -o lstart= -o comm=` in the C locale, on macOS and Linux
+    alike: PsColumns). A line it cannot read is skipped.
 
 func ProcessTableRSS(ctx context.Context, r Runner) ([]Process, error)
-    ProcessTableRSS is ProcessTable with each process's resident memory
-    (RSS) and its start in UTC, the words ProcessStart reads, so that a
-    row's start compares with a later ProcessStart of its pid: `ps -A -o
-    pid=,ppid=,pgid=,rss=,stat=,lstart=,comm=` in the C locale and TZ=UTC0.
-    A line it cannot read is skipped.
+    ProcessTableRSS is ProcessTable with each process's resident memory (RSS)
+    and its start in UTC, the words ProcessStart reads, so that a row's start
+    compares with a later ProcessStart of its pid: `ps -A -o pid= -o ppid= -o
+    pgid= -o rss= -o stat= -o lstart= -o comm=` (PsColumns) in the C locale and
+    TZ=UTC0. A line it cannot read is skipped.
 
 func (p Process) Same(q Process) bool
     Same reports whether p and q are one process: the same id and start (its
@@ -19998,12 +20077,13 @@ type MemProc struct {
     whether it is a Codex app-server broker and how long it has run.
 
 func ReadMemProcs(ctx context.Context, r execx.Runner) ([]MemProc, error)
-    ReadMemProcs reads the process table through r for the memory hold: `ps
-    -A -o pid=,ppid=,rss=,etime=,comm=` for the ids, the resident memory, the
-    ages and the names (each through execx.Redact), then `ps -A -o pid=,args=`
-    to tell the brokers, both in the C locale. The arguments stay here: only
-    whether they name a broker leaves. It runs nothing else. A line it cannot
-    read is skipped.
+    ReadMemProcs reads the process table through r for the memory hold:
+    `ps -A -o pid= -o ppid= -o rss= -o etime= -o comm=` for the ids,
+    the resident memory, the ages and the names (each through execx.Redact),
+    then `ps -A -o pid= -o args=` to tell the brokers, both in the C locale,
+    each column under its own -o (execx.PsColumns). The arguments stay here:
+    only whether they name a broker leaves. It runs nothing else. A line it
+    cannot read is skipped.
 
 type MergeGit interface {
 	fixwork.IsolatedGit
@@ -36771,6 +36851,8 @@ tokens. The tab-bar file is the engine's (engine.WriteTabBarFile).
     rate limit with backoff and falls back to osascript after, a banner with a
     sound. With UrgentPush set it also runs that program (`<prog> notify ...`,
     a phone push), beside the banner.
+  - Off macOS there is no osascript: a toast herdr cannot show is not shown,
+    and an urgent one reaches you by its push alone.
   - Batcher coalesces informational toasts (reviews posted, new repositories)
     into one summary per minute; an urgent one (the factory's alerts) flushes
     through ToastUrgent, unless it sends news alone (Item.News), which goes
@@ -36960,7 +37042,9 @@ type Notifier struct {
 	Herdr HerdrClient
 	// Store dedupes toasts by key. Nil disables deduplication.
 	Store DedupeStore
-	// Runner runs the osascript fallback. Nil disables the fallback.
+	// Runner runs the osascript fallback (and the urgent push). Nil disables
+	// the fallback, and so does a system other than macOS, which has no
+	// osascript (osascriptFallback).
 	Runner execx.Runner
 	// Enabled is the [herdr] notify switch. When false Toast (and every
 	// Batcher flush) is a silent no-op. Sidebar is a display surface, not a
@@ -37923,12 +38007,6 @@ const (
 	// ReadinessFile is the JSON file the readiness step writes into the
 	// round's report directory, next to the judge's result file.
 	ReadinessFile = "readiness.json"
-	// ReadinessShell runs the prepare commands, the ready probes and the
-	// Ruby check as `zsh -lc <command>`: the login shell Codex and Claude
-	// run their tool commands in, so the commands see the Ruby, Node and
-	// database settings the agents see. The pool's reset_db commands do not
-	// run in it: see Runner.Mise.
-	ReadinessShell = "zsh"
 	// RubyCheckCommand is the built-in Ruby check's command.
 	RubyCheckCommand = "ruby -v"
 )
@@ -40453,7 +40531,7 @@ running `herdr --session <name>`.
 
 It is a Go port of the terminal layer of the Raycast herdr extension
 (terminal.ts, terminal-focus.ts, process-lookup.ts, terminal-config.ts).
-herdr clients are found through `ps -axo pid=,tty=,args=` (never pgrep,
+herdr clients are found through `ps -ax -o pid= -o tty= -o args=` (never pgrep,
 see docs/spikes.md probe 8) and matched to a terminal tab by tty: iTerm2 and
 Terminal.app through AppleScript, Ghostty through a temporary marker title
 (`herdr terminal title set`), WezTerm through `wezterm cli`. A custom launcher
@@ -40463,7 +40541,9 @@ Every subprocess (ps, osascript, open, wezterm, herdr, the custom launcher)
 runs through execx.Runner. Read-only lookups are not marked Mutates; anything
 that touches the UI (focus, launch, title set, activate) is, so DryRun prints it
 instead of running it. A DryRun therefore yields Unavailable focus results and
-an "activated" outcome, never a false "focused".
+an "activated" outcome, never a false "focused". Off macOS (execx.OnMac) it runs
+nothing: every call answers a NotOnMacError that says what to do on your Mac
+instead.
 
 The package never changes herdr state: it does not start servers, create
 workspaces or panes, and only sets (then clears) the outer terminal title for
@@ -40564,6 +40644,14 @@ func DetectKind(app string) Kind
     DetectKind maps config.Terminal.App to a Kind. Matching is case-insensitive
     and tolerant of a ".app" suffix or a bundle id. An empty name means the
     built-in Terminal.app, as in the Raycast extension.
+
+type NotOnMacError struct{ Do string }
+    NotOnMacError is the answer of Reveal, RaiseApp, RaiseRunningApp and AppRuns
+    off macOS (execx.OnMac), which have run nothing: there is no open, osascript
+    or lsappinfo there, and no screen of yours. Do says what to do on your Mac
+    instead.
+
+func (e *NotOnMacError) Error() string
 
 type Options struct {
 	// NewWindow opens a new window instead of a tab in the current one.

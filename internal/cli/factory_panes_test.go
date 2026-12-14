@@ -401,6 +401,27 @@ func TestTheReviewPanesSpelledOtherwiseAreOneSession(t *testing.T) {
 	}
 }
 
+// Off macOS no herdr client opens on a screen (reveal.Reveal runs nothing
+// there), so the factory has no opener of its herdr session nor of magnum's
+// review session: a session that does not answer is said with the command
+// that starts it, never "opened" twice an hour.
+func TestOffMacOSTheFactoryOpensNoHerdrSession(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system
+	cfg := config.Defaults()
+	cfg.Herdr.Socket = "/run/herdr/yours.sock"
+	cfg.Herdr.ReviewSession, cfg.Herdr.ReviewSocket = "reviews", "/run/herdr/reviews.sock"
+	if _, open := factoryReviewSession(cfg, &execx.Fake{}, nil); open == nil || factoryRevealSession(cfg, "factory", &execx.Fake{}) == nil {
+		t.Fatal("on macOS the factory has no opener of magnum's review session or of its own")
+	}
+	t.Cleanup(execx.SetHostOS("linux"))
+	if _, open := factoryReviewSession(cfg, &execx.Fake{}, nil); open != nil {
+		t.Fatal("off macOS the local review opens a herdr client of magnum's review session")
+	}
+	if factoryRevealSession(cfg, "factory", &execx.Fake{}) != nil {
+		t.Fatal("off macOS the factory opens a herdr client of its own session")
+	}
+}
+
 // The factory in your herdr session is one view of it, whatever the
 // spelling of its socket (a binding comparison: one socket, one server), and
 // its toasts go to that session's client.

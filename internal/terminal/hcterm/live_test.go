@@ -611,7 +611,10 @@ func (c *liveCore) remove() {
 	}
 	c.untouched()
 	time.Sleep(500 * time.Millisecond)
-	if out, err := exec.Command("ps", "-axo", "pid=,args=").Output(); err == nil {
+	// -A and one -o per column read the same on macOS and on Linux's procps
+	// (BSD's -axo is no procps option, and procps may read a header after
+	// "=" to the end of its argument).
+	if out, err := exec.Command("ps", "-A", "-o", "pid=", "-o", "args=").Output(); err == nil {
 		for line := range strings.SplitSeq(string(out), "\n") {
 			if strings.Contains(line, c.session) {
 				t.Errorf("a process of %s is left: %s", c.session, line)

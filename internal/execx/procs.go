@@ -49,11 +49,11 @@ func Find(table []Process, p Process) (Process, bool) {
 // processTableTimeout bounds one ps of the whole table.
 const processTableTimeout = 10 * time.Second
 
-// ProcessTable reads the process table through r (`ps -A -o
-// pid=,ppid=,pgid=,stat=,lstart=,comm=` in the C locale, on macOS and Linux
-// alike). A line it cannot read is skipped.
+// ProcessTable reads the process table through r (`ps -A -o pid= -o ppid=
+// -o pgid= -o stat= -o lstart= -o comm=` in the C locale, on macOS and Linux
+// alike: PsColumns). A line it cannot read is skipped.
 func ProcessTable(ctx context.Context, r Runner) ([]Process, error) {
-	res, err := r.Run(ctx, Cmd{Name: "ps", Args: []string{"-A", "-o", "pid=,ppid=,pgid=,stat=,lstart=,comm="},
+	res, err := r.Run(ctx, Cmd{Name: "ps", Args: append([]string{"-A"}, PsColumns("pid", "ppid", "pgid", "stat", "lstart", "comm")...),
 		Env: map[string]string{"LC_ALL": "C"}, Timeout: processTableTimeout, Label: "ps process table", Quiet: true})
 	if err != nil {
 		return nil, fmt.Errorf("read the process table: %w", err)
@@ -94,6 +94,20 @@ func ProcessStart(ctx context.Context, r Runner, pid int) (string, error) {
 		return "", fmt.Errorf("read the start of pid %d: no such process", pid)
 	}
 	return start, nil
+}
+
+// PsColumns is ps's arguments for the columns cols, each under its own -o
+// with an empty header ("-o pid= -o ppid="), which prints no header line on
+// macOS and Linux alike. One -o of several columns ("-o pid=,ppid=") is not
+// safe: procps (Linux) may read a header after "=" to the end of its
+// argument, so that list is one column headed ",ppid=" there, which parses
+// to no row and no error (its manual: use several -o when in doubt).
+func PsColumns(cols ...string) []string {
+	args := make([]string, 0, 2*len(cols))
+	for _, c := range cols {
+		args = append(args, "-o", c+"=")
+	}
+	return args
 }
 
 // psRow is one line of ProcessTable's ps: pid, ppid, pgid, stat, the five

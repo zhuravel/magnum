@@ -325,6 +325,41 @@ func TestDoctorSaysWhetherCodexLaunchesPassNoDaemon(t *testing.T) {
 	}
 }
 
+// Off macOS doctor asks the user's login shell (bash on the server) where
+// each agent CLI is and what its function says, in that shell's words
+// (`type -t`, `type`), and names that shell, never zsh: a file on PATH is
+// bash's "file" (zsh's "command"), and a function that passes --no-daemon
+// itself still warns.
+func TestDoctorAgentChecksOffMacOSAskTheUsersShell(t *testing.T) {
+	storetest.Serial(t) // swaps doctorGOOS
+	goos := doctorGOOS
+	t.Cleanup(func() { doctorGOOS = goos })
+	doctorGOOS = "linux"
+	_, d, _, _ := doctorFixture(t)
+	d.Getenv = func(k string) string {
+		if k == "SHELL" {
+			return "/bin/bash"
+		}
+		return ""
+	}
+	fake := d.Run.(*execx.Fake)
+	fake.Rules = append([]execx.Rule{
+		{Prefix: []string{"/bin/bash", "-ic", `printf '%s: %s\n' codex "$(type -t codex)"`}, Result: execx.Result{Stdout: []byte("codex: function\n")}},
+		{Prefix: []string{"/bin/bash", "-ic", `printf '%s: %s\n' claude "$(type -t claude)"`}, Result: execx.Result{Stdout: []byte("claude: file\n")}},
+		{Prefix: []string{"/bin/bash", "-ic", "type codex"}, Result: execx.Result{Stdout: []byte("codex is a function\ncodex () \n{ \n    command codex --no-daemon \"$@\"\n}\n")}},
+	}, fake.Rules...)
+	m := doctorByName(doctorAgentChecks(context.Background(), d))
+	if c := m["claude"]; c.Status != doctorPass || !strings.Contains(c.Detail, "(bash command;") {
+		t.Fatalf("claude = %+v, want a PASS naming bash's answer", c)
+	}
+	if c := m["codex daemon"]; c.Status != doctorWarn || !strings.Contains(c.Detail, "the bash codex function passes --no-daemon itself") {
+		t.Fatalf("codex daemon = %+v, want the warning of a bash function that passes the flag", c)
+	}
+	if n := len(fake.CallsWithPrefix("zsh")); n != 0 {
+		t.Fatalf("zsh ran %d times off macOS", n)
+	}
+}
+
 // A zsh probe that does not answer is not a missing CLI: the fix says what
 // to check in the shell's startup, and the login check says why it did not run.
 func TestDoctorShellProbeTimeoutSaysWhatToCheck(t *testing.T) {
@@ -614,6 +649,41 @@ func TestDoctorLoginShellSeesMiseShims(t *testing.T) {
 				t.Fatalf("fix = %q", c.Fix)
 			}
 		})
+	}
+}
+
+// Off macOS the agents' tool commands run in the user's login shell
+// ($SHELL: bash on the server), so doctor asks that shell as a login shell
+// for its PATH, and its fix names that shell's profile; zsh is never run.
+func TestDoctorLoginShellOffMacOSAsksTheUsersShell(t *testing.T) {
+	storetest.Serial(t) // swaps doctorGOOS
+	goos := doctorGOOS
+	t.Cleanup(func() { doctorGOOS = goos })
+	doctorGOOS = "linux"
+	_, d, _, _ := doctorFixture(t)
+	d.Getenv = func(k string) string {
+		if k == "SHELL" {
+			return "/bin/bash"
+		}
+		return ""
+	}
+	fake := d.Run.(*execx.Fake)
+	for _, tc := range []struct{ name, path, want string }{
+		{"shims first", d.UserHome + "/.local/share/mise/shims:/usr/bin:/bin", "PASS"},
+		{"no shims", "/usr/local/bin:/usr/bin:/bin", "FAIL"},
+	} {
+		fake.Rules = append([]execx.Rule{{Prefix: []string{"/bin/bash", "-lc", `printf '%s\n' "$PATH"`},
+			Result: execx.Result{Stdout: []byte(tc.path + "\n")}}}, fake.Rules...)
+		c := doctorLoginShell(context.Background(), d)[0]
+		if c.Status != tc.want || !strings.Contains(c.Detail, "`bash -lc`") {
+			t.Fatalf("%s: %s %q, want %s naming `bash -lc`", tc.name, c.Status, c.Detail, tc.want)
+		}
+		if tc.want == "FAIL" && (!strings.Contains(c.Fix, "mise activate bash --shims") || !strings.Contains(c.Fix, "~/.bash_profile")) {
+			t.Fatalf("%s: fix %q, want bash's profile and mise's bash shims", tc.name, c.Fix)
+		}
+	}
+	if n := len(fake.CallsWithPrefix("zsh")); n != 0 {
+		t.Fatalf("zsh ran %d times off macOS", n)
 	}
 }
 

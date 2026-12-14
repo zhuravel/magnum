@@ -10,10 +10,10 @@ import (
 )
 
 // The table with memory is ps's pid, ppid, pgid, rss, stat, lstart and
-// comm, read in the C locale and in UTC (ProcessStart's words), the RSS in
-// bytes.
+// comm, read in the C locale and in UTC (ProcessStart's words), each column
+// under its own -o, the RSS in bytes.
 func TestTheProcessTableWithMemoryReadsRSSAndAStartInUTC(t *testing.T) {
-	f := &Fake{Rules: []Rule{{Prefix: []string{"ps", "-A", "-o", "pid=,ppid=,pgid=,rss=,stat=,lstart=,comm="}, Result: Result{Stdout: []byte(
+	f := &Fake{Rules: []Rule{{Prefix: []string{"ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "rss=", "-o", "stat=", "-o", "lstart=", "-o", "comm="}, Result: Result{Stdout: []byte(
 		"    1     0     1   9000 Ss   Tue Oct 27 03:25:51 2026     /sbin/launchd\n" +
 			"  410     1   410 4718592 S    Sat Dec 12 08:01:00 2026     /usr/local/bin/node (vitest 1)\n" +
 			"  411     1   410      0 Z    Sat Dec 12 08:01:01 2026     /usr/local/bin/node\n" +

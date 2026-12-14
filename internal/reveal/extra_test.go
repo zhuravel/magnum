@@ -97,7 +97,7 @@ func testRevealUnderDryRunWezTerm(t *testing.T) {
 		t.Errorf("detail %q should say why nothing was focused", out.Detail)
 	}
 	if got := names(inner); !reflect.DeepEqual(got, []string{
-		testWezTerm + " cli list --format json", psBin + " -axo pid=,tty=,args=",
+		testWezTerm + " cli list --format json", psBin + " -ax -o pid= -o tty= -o args=",
 	}) {
 		t.Fatalf("only the read-only lookups may really run: %v", got)
 	}

@@ -897,8 +897,12 @@ func factoryReveal(cfg *config.Config, run execx.Runner) func(ctx context.Contex
 
 // factoryRevealSession is factoryReveal of herdr session session: the one
 // the factory's panes are in, [factory] herdr_session's but while a move
-// from another herdr session waits.
+// from another herdr session waits. nil off macOS, where no herdr client
+// opens on a screen (reveal.Reveal runs nothing there).
 func factoryRevealSession(cfg *config.Config, session string, run execx.Runner) func(ctx context.Context) error {
+	if !execx.OnMac() {
+		return nil
+	}
 	return func(ctx context.Context) error {
 		_, err := factoryRevealer(ctx, run, cfg.Terminal, "", reveal.Options{Session: session, NewWindow: true})
 		return err

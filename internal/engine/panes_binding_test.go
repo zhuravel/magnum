@@ -220,6 +220,35 @@ func TestAnEngineOnHerdrKeepsHerdrsOwnFeatures(t *testing.T) {
 	}
 }
 
+// Off macOS no herdr client opens on a screen (reveal.Reveal runs nothing
+// there), so the engine wires no opener of its panes' session: a server
+// that is down gives only the panes' hold, which names the cure, and no
+// warning every 30 minutes that names a command for the Mac. The reveal on
+// attention does nothing and logs nothing there, even when it is on.
+func TestAnEngineOffMacOSOpensNoHerdrClientAndRevealsNothingOnAttention(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
+	e, _, _ := appEngine(t, &herdr.Session{Name: "reviews", Socket: "/nonexistent/reviews/herdr.sock"}, app.Options{},
+		func(cfg *config.Config) { cfg.Terminal.RevealOnAttention = true })
+	if e.d.OpenHerdr != nil {
+		t.Fatal("off macOS the engine opens a herdr client of its panes' session")
+	}
+	var called []string
+	e.d.Focus = func(context.Context, string) error { called = append(called, "focus"); return nil }
+	e.d.Reveal = func(context.Context) error { called = append(called, "reveal"); return nil }
+	e.d.Show = func(context.Context, string) (app.Shown, error) {
+		called = append(called, "show")
+		return app.Shown{}, nil
+	}
+	var logs bytes.Buffer
+	e.log = slog.New(slog.NewTextHandler(&logs, nil))
+	sess := &store.Session{AgentName: new("mg-talkable-1-codex-judge"), HerdrPaneID: new("w1:p1")}
+	e.revealAttention(context.Background(), 1, sess, "", "attention:1")
+	if len(called) != 0 || logs.Len() != 0 {
+		t.Fatalf("off macOS the reveal on attention called %v and logged %q", called, logs.String())
+	}
+}
+
 // A pane job's snapshots, keys and closes go through its own manager's
 // names off herdr (paneAgent.bindNames, at its setup): the bridge the daemon
 // hands it names no agent, so the job and its observer read its agent

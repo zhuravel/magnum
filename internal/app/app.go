@@ -780,10 +780,14 @@ func HerdrWindow(session, home string) string {
 // HC_SESSION; at any other socket (another shape, hc's runtime layout, a
 // session's under another state folder) that command would open a window
 // on another core, or start one, so it names the core and the home
-// instead. "" with no home or no socket.
+// instead. "" with no home or no socket. Off macOS no Herdr app opens (no
+// `open`, no screen of yours): it names the core and says so.
 func herdrWindowNote(socket, home string) string {
 	if socket == "" || home == "" {
 		return ""
+	}
+	if !execx.OnMac() {
+		return "no Herdr app window opens on this machine, which is not your Mac: the panes are on the core at " + socket
 	}
 	if s := coreSession(socket); s != "" && filepath.Clean(socket) == config.HerdrCoreSocket(s) {
 		return "open magnum's Herdr window with: " + HerdrWindow(s, home)

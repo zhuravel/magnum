@@ -14,11 +14,11 @@ import (
 
 // ProcessTableRSS is ProcessTable with each process's resident memory (RSS)
 // and its start in UTC, the words ProcessStart reads, so that a row's start
-// compares with a later ProcessStart of its pid: `ps -A -o
-// pid=,ppid=,pgid=,rss=,stat=,lstart=,comm=` in the C locale and TZ=UTC0. A
-// line it cannot read is skipped.
+// compares with a later ProcessStart of its pid: `ps -A -o pid= -o ppid= -o
+// pgid= -o rss= -o stat= -o lstart= -o comm=` (PsColumns) in the C locale
+// and TZ=UTC0. A line it cannot read is skipped.
 func ProcessTableRSS(ctx context.Context, r Runner) ([]Process, error) {
-	res, err := r.Run(ctx, Cmd{Name: "ps", Args: []string{"-A", "-o", "pid=,ppid=,pgid=,rss=,stat=,lstart=,comm="},
+	res, err := r.Run(ctx, Cmd{Name: "ps", Args: append([]string{"-A"}, PsColumns("pid", "ppid", "pgid", "rss", "stat", "lstart", "comm")...),
 		Env: map[string]string{"LC_ALL": "C", "TZ": "UTC0"}, Timeout: processTableTimeout, Label: "ps process table with memory", Quiet: true})
 	if err != nil {
 		return nil, fmt.Errorf("read the process table: %w", err)

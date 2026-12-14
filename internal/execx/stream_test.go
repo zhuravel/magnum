@@ -42,10 +42,12 @@ func (s *syncBuffer) String() string {
 
 // Stream gets what a command prints while it runs, besides the capture:
 // the factory's live.log follows a precheck that runs for minutes. A
-// command that prints, then sleeps until it is stopped, has its line on
-// the stream before it ends; the result keeps its output as before.
+// command that prints, then sleeps until it is stopped, has its lines on
+// the streams before it ends; the result keeps its output as before. The
+// test stops it only once both lines are there: a stop right after the
+// first (as on Linux, under load) can come before the shell's second echo.
 func TestStreamGetsTheOutputWhileTheCommandRuns(t *testing.T) {
-	out, errOut := newSyncBuffer("first\n"), newSyncBuffer("")
+	out, errOut := newSyncBuffer("first\n"), newSyncBuffer("oops\n")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	type ran struct {
@@ -58,12 +60,14 @@ func TestStreamGetsTheOutputWhileTheCommandRuns(t *testing.T) {
 			Stream: out, StreamErr: errOut})
 		done <- ran{res, err}
 	}()
-	select {
-	case <-out.seen:
-	case r := <-done:
-		t.Fatalf("the command ended (%v) before its line reached the stream: %q", r.err, out.String())
-	case <-time.After(10 * time.Second):
-		t.Fatalf("no line on the stream while the command runs: %q", out.String())
+	for _, s := range []*syncBuffer{out, errOut} {
+		select {
+		case <-s.seen:
+		case r := <-done:
+			t.Fatalf("the command ended (%v) before its line reached the stream: %q", r.err, s.String())
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no line on the stream while the command runs: %q", s.String())
+		}
 	}
 	cancel()
 	r := <-done

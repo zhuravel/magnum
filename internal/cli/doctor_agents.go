@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -32,19 +33,44 @@ func doctorInstall(kind string) string {
 	return "install the " + kind + " CLI and put it on PATH (or fix the role's kind in config.toml)"
 }
 
-// doctorWhence asks the user's zsh what kind names, as herdr's panes see it:
-// "function", "alias", "command", "builtin", ... or "none".
+// doctorWhence asks the user's shell (doctorShell, its probe
+// agents.WrapperProbe) what kind names, as the panes see it, in zsh's
+// words: "function", "alias", "command", "builtin", ... or "none" (bash's
+// file, keyword and nothing are command, reserved and none).
 func doctorWhence(ctx context.Context, d doctorDeps, kind string) (string, error) {
-	out, err := doctorShellProbe(ctx, d, 15*time.Second, "whence -w "+kind)
+	shell := doctorShell(d)
+	probe, ok := agents.WrapperProbe(shell, kind)
+	if !ok {
+		return "", fmt.Errorf("the login shell %s is neither zsh nor bash: doctor cannot ask it", shell)
+	}
+	out, err := doctorShellProbe(ctx, d, 15*time.Second, probe)
 	for line := range strings.SplitSeq(out, "\n") {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), kind+":"); ok {
-			return strings.TrimSpace(rest), nil
+			switch w := strings.TrimSpace(rest); w {
+			case "file":
+				return "command", nil
+			case "keyword":
+				return "reserved", nil
+			case "":
+				return "none", nil
+			default:
+				return w, nil
+			}
 		}
 	}
 	if err != nil {
 		return "", err
 	}
-	return "", fmt.Errorf("zsh printed no `whence -w %s` line", kind)
+	return "", fmt.Errorf("%s printed no `%s` line", filepath.Base(shell), probe)
+}
+
+// doctorAsked is what doctor's fix says to run in the user's shell to see
+// where kind is: zsh's `whence -w`, bash's `type -t`.
+func doctorAsked(shell, kind string) string {
+	if filepath.Base(shell) == "bash" {
+		return "type -t " + kind
+	}
+	return "whence -w " + kind
 }
 
 // doctorAutonomy are the flags that let a built-in agent CLI work without
@@ -134,6 +160,8 @@ func doctorKindUsers(cfg *config.Config, kind string) []string {
 // doctorPlainBinary).
 func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 	var out, wrappers, versions []doctorCheck
+	shell := doctorShell(d)
+	sh := filepath.Base(shell) // the shell the messages name: zsh on macOS
 	for _, kind := range doctorKinds(d.Config) {
 		k, _ := d.Config.KindSpec(kind)
 		users := strings.Join(doctorKindUsers(d.Config, kind), ", ")
@@ -142,12 +170,12 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 		skipLogin := "" // why the login check cannot run
 		switch {
 		case werr != nil:
-			skipLogin = "zsh did not say where " + kind + " is"
-			out = append(out, doctorFailed(kind, fmt.Sprintf("could not ask zsh for %s (used by %s): %s", kind, users, werr.Error()),
-				fmt.Sprintf("`zsh -ic 'whence -w %s' </dev/null` must answer within seconds; when it does not, something in your zsh startup files waits (for input, the network or the terminal)", kind)))
+			skipLogin = sh + " did not say where " + kind + " is"
+			out = append(out, doctorFailed(kind, fmt.Sprintf("could not ask %s for %s (used by %s): %s", sh, kind, users, werr.Error()),
+				fmt.Sprintf("`%s -ic '%s' </dev/null` must answer within seconds; when it does not, something in your %s startup files waits (for input, the network or the terminal)", sh, doctorAsked(shell, kind), sh)))
 		case !onPath:
 			skipLogin = kind + " is not on PATH"
-			out = append(out, doctorFailed(kind, fmt.Sprintf("%s (used by %s) is not on PATH in zsh", kind, users), doctorInstall(kind)))
+			out = append(out, doctorFailed(kind, fmt.Sprintf("%s (used by %s) is not on PATH in %s", kind, users, sh), doctorInstall(kind)))
 		default:
 			label := kind
 			version, verr := doctorExec(ctx, d, 15*time.Second, "", nil, kind, "--version")
@@ -157,7 +185,7 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 			if c, ok := doctorPaneHookVersion(d, kind, version, verr); ok {
 				versions = append(versions, c)
 			}
-			out = append(out, doctorOK(kind, fmt.Sprintf("%s is on PATH (zsh %s; used by %s)", label, what, users)))
+			out = append(out, doctorOK(kind, fmt.Sprintf("%s is on PATH (%s %s; used by %s)", label, sh, what, users)))
 		}
 		out = append(out, doctorLogin(ctx, d, kind, k, skipLogin)...)
 
@@ -170,12 +198,12 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 			wrappers = append(wrappers, doctorWarned(name, kind+" wrapper detection failed: "+err.Error(),
 				"set "+section+" wrapper = \"true\" or \"false\" in config.toml"))
 		case isWrapper:
-			wrappers = append(wrappers, doctorOK(name, fmt.Sprintf("%s is a zsh wrapper function (wrapper %s): magnum passes only resume, name, model and effort args", kind, mode)))
+			wrappers = append(wrappers, doctorOK(name, fmt.Sprintf("%s is a %s wrapper function (wrapper %s): magnum passes only resume, name, model and effort args", kind, sh, mode)))
 		default:
 			wrappers = append(wrappers, doctorPlainBinary(d, kind, k))
 		}
 		if onPath && k.NoDaemonFlag() != "" {
-			fn := "" // the zsh function or alias magnum's launch lines run through
+			fn := "" // the shell function or alias magnum's launch lines run through
 			if (what == "function" || what == "alias") && mode != config.WrapperBypass {
 				fn = what
 			}
@@ -191,18 +219,23 @@ func doctorAgentChecks(ctx context.Context, d doctorDeps) []doctorCheck {
 // its help, so the daemons pass it to every launch and resume; a warning,
 // saying what the probe found, when the help does not list it or could not
 // be read, so the lines go without it, as before it. A daemon keeps the
-// answer it read until it restarts. fn, the zsh function or alias the
+// answer it read until it restarts. fn, the shell function or alias the
 // launch lines run through ("" for none, or wrapper = "bypass"), is read
-// (`whence -f`) when the flag is passed: one that passes the flag itself
-// makes a fresh launch carry it twice, which Codex refuses, so it is a
-// warning too. A read that fails adds nothing.
+// (zsh's `whence -f`, bash's `type`: doctorShell) when the flag is passed:
+// one that passes the flag itself makes a fresh launch carry it twice,
+// which Codex refuses, so it is a warning too. A read that fails adds
+// nothing.
 func doctorNoDaemon(ctx context.Context, d doctorDeps, kind, flag, fn string) doctorCheck {
 	name := kind + " daemon"
 	ok, why := d.Agents.NoDaemon(ctx, kind)
 	if ok && fn != "" {
-		if body, err := doctorShellProbe(ctx, d, 15*time.Second, "whence -f "+kind); err == nil && doctorNamesFlag(body, flag) {
-			return doctorWarned(name, fmt.Sprintf("this machine's %s, but the zsh %s %s passes %s itself: a fresh launch with magnum's %s too stops "+
-				"(\"the argument '%s' cannot be used multiple times\"), and each daemon goes without its own once it reads such a death", why, kind, fn, flag, flag, flag),
+		sh, read := filepath.Base(doctorShell(d)), "whence -f "+kind
+		if sh == "bash" {
+			read = "type " + kind
+		}
+		if body, err := doctorShellProbe(ctx, d, 15*time.Second, read); err == nil && doctorNamesFlag(body, flag) {
+			return doctorWarned(name, fmt.Sprintf("this machine's %s, but the %s %s %s passes %s itself: a fresh launch with magnum's %s too stops "+
+				"(\"the argument '%s' cannot be used multiple times\"), and each daemon goes without its own once it reads such a death", why, sh, kind, fn, flag, flag, flag),
 				fmt.Sprintf("set [kinds.%s] no_daemon = [] (the %s's %s keeps the sessions off the shared server) or wrapper = \"bypass\" (magnum runs the binary), then restart the daemons",
 					kind, fn, flag))
 		}
