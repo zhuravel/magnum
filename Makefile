@@ -48,7 +48,7 @@ gate_locked = if [ -n "$$MAGNUM_GATE_LOCKED" ]; then $(1); \
     if [ $$st -eq 75 ]; then echo "make: gave up after an hour waiting for $(GATE_LOCK) (flock exit 75)"; fi; exit $$st; \
   else $(1); fi
 
-.PHONY: build test gate test-race check-private lint lint-ratchet lint-fix vuln install api-doc api-doc-check release link unlink
+.PHONY: build test gate test-race test-linux check-private lint lint-ratchet lint-fix vuln install api-doc api-doc-check release link unlink
 
 ## build: compile bin/magnum (the binary launchd and the herdr plugin run), signed with SIGN_IDENTITY when your
 ## keychain has it, and moved into place only then, so a daemon that restarts on a new binary never runs it unsigned
@@ -83,6 +83,12 @@ gate: check-private lint-ratchet
 PKGS ?= ./...
 test-race:
 	@$(call gate_locked,env TZ=$(TEST_TZ) $(GO) test -count=1 -race $(RACE_GCFLAGS) -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS) $(PKGS))
+
+## test-linux: the gate on Linux (Ubuntu 26.04, as CI's linux jobs and the server run) in a throwaway container
+## through Docker or OrbStack (scripts/test-linux.sh), with this checkout's files as they are now, under GATE_LOCK;
+## LINUX_TARGET=test-race runs test-race there instead, and TEST_PKGS, TESTFLAGS, PKGS and TEST_P go in as here
+test-linux:
+	@$(call gate_locked,scripts/test-linux.sh)
 
 ## check-private: this repo is public; fail when a tracked file mentions a name listed in MAGNUM_PRIVATE_PATTERNS
 ## (a grep -E pattern set in the gitignored mise.local.toml, never in a tracked file), or a person's GitHub

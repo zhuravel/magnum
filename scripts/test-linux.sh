@@ -1,0 +1,44 @@
+#!/bin/sh
+# test-linux: magnum's gate on Linux, in an Ubuntu 26.04 container (Docker, OrbStack on a Mac), for `make
+# test-linux`. It builds the image of scripts/test-linux.Dockerfile with the Go and golangci-lint versions mise.toml
+# pins, streams this checkout's files (tracked, and new ones git does not ignore, as they are now: uncommitted
+# changes included) into a fresh container, commits them there to a throwaway repository (the gate greps and lists
+# tracked files), and runs `make $LINUX_TARGET` (default gate) in it as an unprivileged user. The modules and the
+# build cache stay in the volume "$LINUX_IMAGE-cache" between runs. The container is removed when it ends (--rm), on
+# an interrupt too; nothing of this machine but the checkout's files goes in, and nothing comes out but the output.
+# SHELL and XDG_RUNTIME_DIR are set as a GitHub runner and a systemd login set them (the directory itself is absent).
+#
+# Environment: LINUX_IMAGE (default magnum-test-linux: the image, its containers and its cache volume are named after
+# it), LINUX_TARGET (default gate; test-race works too), and TEST_PKGS, TESTFLAGS, PKGS and TEST_P, passed to make
+# when set. The Makefile runs it under the gate lock (it loads the machine like a gate).
+set -eu
+
+image="${LINUX_IMAGE:-magnum-test-linux}"
+target="${LINUX_TARGET:-gate}"
+cd "$(git rev-parse --show-toplevel)"
+
+command -v docker >/dev/null 2>&1 || { echo "test-linux: docker is not on PATH (install OrbStack or Docker)"; exit 1; }
+go_version="$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)"
+lint_version="$(sed -n 's/^golangci-lint = "\(.*\)"$/\1/p' mise.toml)"
+[ -n "$go_version" ] && [ -n "$lint_version" ] || { echo "test-linux: mise.toml pins no go or golangci-lint"; exit 1; }
+
+docker build --quiet --build-arg "GO_VERSION=$go_version" --build-arg "GOLANGCI_LINT_VERSION=$lint_version" \
+  -t "$image" -f scripts/test-linux.Dockerfile scripts >/dev/null
+
+args=""
+for k in TEST_PKGS TESTFLAGS PKGS TEST_P; do
+  eval "v=\${$k-}"
+  if [ -n "$v" ]; then args="$args $k=$(printf '%s' "$v" | sed "s/'/'\\\\''/g; s/^/'/; s/\$/'/")"; fi
+done
+
+# The files as they are now; a tracked file deleted in the worktree is left out.
+git ls-files -z --cached --others --exclude-standard |
+  xargs -0 sh -c 'for f; do [ -f "$f" ] && printf "%s\0" "$f"; done; exit 0' sh |
+  COPYFILE_DISABLE=1 tar --null -T - -cf - |
+  docker run --rm -i --name "$image-$$" -v "$image-cache:/home/magnum/.cache" -e TZ= \
+    -e SHELL=/bin/bash -e XDG_RUNTIME_DIR=/run/user/1001 "$image" sh -c '
+    set -eu
+    tar --warning=no-unknown-keyword -xf -
+    git init -q && git add -A && git -c user.name=test-linux -c user.email=test-linux@example.com commit -qm "test-linux" --no-verify
+    echo "test-linux: $(. /etc/os-release && echo "$PRETTY_NAME"), $(go version), $(uname -m)"
+    eval "exec make --no-print-directory '"$target"' $0"' "$args"
