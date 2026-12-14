@@ -10,8 +10,8 @@ package cli
 // kept for nudge.KeepUnread. Its output is data from another machine: the
 // nudges say and post its words as they do a PR's title, take only keys
 // magnum makes, and run nothing it names (no item's goto, no click).
-// DECISIONS "The nudges stay on the Mac and read the server's list through
-// needs_command".
+// DECISIONS "Development works on the server, landing stays on the Mac, and
+// the nudges read the server through needs_command".
 
 import (
 	"bytes"

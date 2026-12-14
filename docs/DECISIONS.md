@@ -27241,6 +27241,49 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestStatusShowsTheMachinesMemory (a Linux case), TestProcCwdsReadsTheCwdLinksOfProc,
   TestOffMacOSAStrayUnderTheUsersSystemdManagerIsStopped, TestOffMacOSACwdLookupThatFailsNamesTheReapersOfLinux and
   TestTheSweepsReadsFollowTheSystem.
+- **Development works on the server, landing stays on the Mac, and the nudges read the server through
+  `needs_command`** (2026-12-14, L6 of the server move). The server clones and pulls from origin, and its commits come
+  back only when the Mac fetches them into a remote-tracking namespace of their own, so master moves on the Mac alone.
+  - `/magnum-improve`'s `land.sh`, the one place the skill merges into master and pushes it, refuses off macOS
+    (`uname -s` is not `Darwin`) before it touches anything, and says to leave the branch for the Mac to fetch, read
+    and land. The run then leaves its branches and lists them in the run log. The skill's text says the same
+    (SKILL.md step 7, landing.md).
+  - The scripts already take their times from `python3 -I` (evidence.sh), so no `date` or `stat` flag of one flavour
+    is left to detect. The last one was in landing.md: a BSD `date -r ... -j` that turned the run's since into the
+    day `magnum stats --since` takes. evidence.md now prints that command with the day, and landing.md reads it from
+    there. The selftest proves it, so it can stay true: it runs evidence.sh and land.sh with fakes of `date`, `stat`
+    and `touch` that refuse the other flavour's flags (BSD's and GNU's, whose flags uutils takes), compares the two
+    runs' reports, and scans every script and the skill's text for a flag of one flavour. CI's linux job runs the
+    selftest on Ubuntu 26.04's uutils coreutils. The texts that say `lockf` also say `flock` for Linux, which has no
+    `lockf`.
+  - `mise run dev` stops the launchd daemon only where `launchctl` exists. On Linux it refuses while systemd's
+    `magnum-review.service` is active, which would restart the daemon that the task stops, and says to ask the
+    server's admin to stop the unit. `make install` links the herdr plugin on macOS alone (`INSTALL_FLAGS`).
+  - The nudges stay on the Mac, which has the voice and the notifications. `[nudge] needs_command` (an argv, empty by
+    default) replaces the read of the Mac's registries with the output of a command, in the shape of `magnum needs
+    --json`, such as an ssh to the server. It runs with no shell, no stdin and no terminal, at most 15 s and 4 MiB. A
+    run that fails, runs out of time, prints more or prints anything but one such list (each field there, a count
+    that matches, keys that magnum makes, a known daemon) leaves the list unknown: both daemons count as unread, so
+    nothing new is said and the waits heard are kept for 15 minutes, and the log says each cause once and the return
+    once. An empty list would say that nothing waits and forget every wait. The server's output is untrusted (the
+    server's commits are too): an item's `goto` is never read, and a notification's click runs nothing while
+    `needs_command` is set, because the Mac's goto would show the Mac's panes. A list without the factory's part
+    counts as a factory daemon that does not run, said once, because the Mac cannot ask the server's daemon whether
+    it runs. Off macOS, `magnum nudge install` refuses in one line, doctor's nudge checks are one SKIP with the same
+    reason, and `daemon-restart` and `factory install` restart no nudge agent. With `needs_command` empty, the Mac's
+    nudges run as before, the notifier's argv unchanged. Doctor checks the command's program (`nudge needs`) as it
+    checks `on_call_command`'s.
+  Rejected: detecting the coreutils flavour once in a helper (nothing is left to detect, and a helper would hide a new
+  flavour-bound flag that the scan catches), a land.sh that pushes a branch on the server (the skill's branches stay
+  local until the Mac fetches them), nudges on the server with their sound sent to the Mac (no voice or notification
+  center there), an ssh built in by host name (the argv lets any transport and any account in, with no private name
+  in the config's defaults), and a click that runs the server's goto through ssh (a command from untrusted output;
+  a later `goto_command` key can add it). Tests: TestTheNudgesReadWhatWaitsOnYouFromNeedsCommand,
+  TestANeedsCommandThatGivesNoListLeavesTheWaitsUnknown (thirteen ways to fail, each kept unknown over two passes,
+  the log once per cause and no output in it, then the return), TestAFactoryOffOnTheServerIsSaidOnce,
+  TestNudgeStatusSaysTheListIsUnknownWhileNeedsCommandFails, TestTheNudgesRunOnTheMacOnly,
+  TestDoctorChecksTheNeedsCommandsProgram, TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt and
+  TestNudgeValidateRefusesWhatItCannotRun, and the selftest's checks 5b (land.sh off macOS) and 32 (both flavours).
 
 ## The factory (2026-11-03)
 
