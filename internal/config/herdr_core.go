@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -181,12 +182,21 @@ func CheckHerdrCoreSocket(session, socket string) error {
 	return nil
 }
 
-// HerdrCoreSocket is the core socket of herdr-core session name as hc lays
-// its state out without $XDG_RUNTIME_DIR (macOS):
-// ~/.local/state/herdr-core/<name>/<name>.sock. It never reads the
-// environment; a core elsewhere ($XDG_STATE_HOME, Linux's
-// $XDG_RUNTIME_DIR) is named by [herdr_core] socket.
+// HerdrCoreSocket is the core socket of herdr-core session name where hc
+// lays it out: off macOS with $XDG_RUNTIME_DIR set,
+// $XDG_RUNTIME_DIR/herdr-core/<name>.sock; else (macOS, where a test binary
+// acts too: execx.HostOS) ~/.local/state/herdr-core/<name>/<name>.sock. A
+// core elsewhere ($XDG_STATE_HOME) is named by [herdr_core] socket.
 func HerdrCoreSocket(name string) string {
+	return herdrCoreSocketOn(execx.HostOS(), os.Getenv("XDG_RUNTIME_DIR"), name)
+}
+
+// herdrCoreSocketOn is HerdrCoreSocket on the system goos with the runtime
+// directory runtimeDir ("" when unset).
+func herdrCoreSocketOn(goos, runtimeDir, name string) string {
+	if goos != "darwin" && runtimeDir != "" {
+		return filepath.Join(runtimeDir, "herdr-core", name+".sock")
+	}
 	return paths.Expand("~/.local/state/herdr-core/" + name + "/" + name + ".sock")
 }
 

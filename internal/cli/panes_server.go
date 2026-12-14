@@ -80,17 +80,26 @@ func selectedPaneServers(cfg *config.Config) []string {
 
 // paneServerEnv is the environment of magnum's own pane servers, and so of
 // every shell and agent in their panes: PATH (launchdPATH), HOME and SHELL
-// (zsh when unset), and USER, LOGNAME, LANG, TMPDIR and SSH_AUTH_SOCK when
-// the environment that brings the server up has them. Nothing else of that
-// environment goes in: no REX_* or HC_* (they would retarget a call or a
-// start), no MAGNUM_* or HERDR_*, and no CLAUDECODE of a Claude session the
-// command runs in, which would make every Claude in the panes a nested one.
-// forLaunchd leaves macOS's own ssh-agent socket out: launchd gives a job
-// that one anew at each login, and a path saved in a plist goes stale at
-// the next.
+// (when unset zsh on macOS, the user's login shell elsewhere:
+// execx.LoginShellOf), and USER, LOGNAME, LANG, TMPDIR and SSH_AUTH_SOCK
+// when the environment that brings the server up has them, and off macOS
+// XDG_RUNTIME_DIR too (hc keeps its sockets under it there, and the
+// programs reach the user's systemd and bus through it). Nothing else of
+// that environment goes in: no REX_* or HC_* (they would retarget a call or
+// a start), no MAGNUM_* or HERDR_*, no other XDG_* (they would move a
+// server's state), and no CLAUDECODE of a Claude session the command runs
+// in, which would make every Claude in the panes a nested one. forLaunchd
+// leaves macOS's own ssh-agent socket out: launchd gives a job that one
+// anew at each login, and a path saved in a plist goes stale at the next.
 func paneServerEnv(userHome string, getenv func(string) string, forLaunchd bool) map[string]string {
-	env := map[string]string{"PATH": launchdPATH(userHome), "HOME": userHome, "SHELL": cmp.Or(getenv("SHELL"), "/bin/zsh")}
-	for _, k := range []string{"USER", "LOGNAME", "LANG", "TMPDIR", "SSH_AUTH_SOCK"} {
+	shell := "/bin/zsh"
+	keep := []string{"USER", "LOGNAME", "LANG", "TMPDIR", "SSH_AUTH_SOCK"}
+	if goos := execx.HostOS(); goos != "darwin" {
+		shell = execx.LoginShellOf(goos, getenv)
+		keep = append(keep, "XDG_RUNTIME_DIR")
+	}
+	env := map[string]string{"PATH": launchdPATH(userHome), "HOME": userHome, "SHELL": cmp.Or(getenv("SHELL"), shell)}
+	for _, k := range keep {
 		if v := getenv(k); v != "" {
 			env[k] = v
 		}
@@ -227,8 +236,10 @@ func newPanesCmd(c *Context) *cobra.Command {
 			"~/Library/LaunchAgents/"+rexLabel+".plist, and load the job when launchd does not know it; a job that runs is "+
 			"left running, also when its plist changed (`magnum panes restart rex --drain` restarts it on the new one). "+
 			"herdr-core: when no core answers on [herdr_core] socket, start one with `hc server start` for [herdr_core] "+
-			"session, in a clean environment (PATH, HOME, SHELL, USER, LOGNAME, LANG, TMPDIR, SSH_AUTH_SOCK); the core "+
-			"runs on by itself, until a reboot, a logout or `hc server stop`. Then it waits up to "+paneServerWait.String()+" for "+
+			"session, in a clean environment (PATH, HOME, SHELL, USER, LOGNAME, LANG, TMPDIR, SSH_AUTH_SOCK, and off macOS "+
+			"XDG_RUNTIME_DIR); the core runs on by itself, until a reboot, a logout or `hc server stop`. Under systemd "+
+			"(MAGNUM_SUPERVISOR=systemd) it starts the session's user unit instead, `systemctl --user start "+
+			"hc-session@<session>.service`, never a core of its own. Then it waits up to "+paneServerWait.String()+" for "+
 			"the server to answer. --dry-run prints what would be written and run, and changes nothing.",
 		func(pos []string) int { return runPanesUp(c, dry, pos) })
 	up.Flags().BoolVar(&dry, "dry-run", false, "print what would be written and run; change nothing")
@@ -538,24 +549,76 @@ func hcSessionOwn(h config.HerdrCore) error {
 }
 
 // hcUp starts the core of [herdr_core] session unless one answers on its
-// socket, then waits for it to answer there.
+// socket, then waits for it to answer there. Under systemd it starts the
+// session's user unit instead (hcUnitUp).
 func hcUp(ctx context.Context, c *Context, run execx.Runner, dry bool) error {
-	h := c.Config.HerdrCore
+	if hcUnderSystemd() {
+		return hcUnitUp(ctx, c, run, dry)
+	}
 	hc, userHome, err := hcSetupOf(c)
 	if err != nil {
 		return err
 	}
-	if hello, err := hcHello(ctx, h.Socket); err == nil {
-		fmt.Fprintf(c.Stdout, "herdr-core: the core of session %s answers on %s already (hc %s, core %s); left running\n",
-			h.Session, inspTilde(h.Socket), hello.Version, hello.CoreID)
+	if hcAnswers(ctx, c) {
 		return nil
 	}
-	cmd := hcServerCmd(hc, h.Session, userHome, "start")
+	cmd := hcServerCmd(hc, c.Config.HerdrCore.Session, userHome, "start")
 	if dry {
 		fmt.Fprintf(c.Stdout, "dry-run: would run %s %s\n", cmd.Name, strings.Join(cmd.Args, " "))
 		return nil
 	}
 	return hcRun(ctx, c, run, cmd, "started")
+}
+
+// hcAnswers says whether the core of [herdr_core] session answers on its
+// socket already, and says so.
+func hcAnswers(ctx context.Context, c *Context) bool {
+	h := c.Config.HerdrCore
+	hello, err := hcHello(ctx, h.Socket)
+	if err != nil {
+		return false
+	}
+	fmt.Fprintf(c.Stdout, "herdr-core: the core of session %s answers on %s already (hc %s, core %s); left running\n",
+		h.Session, inspTilde(h.Socket), hello.Version, hello.CoreID)
+	return true
+}
+
+// hcUnderSystemd says whether systemd supervises magnum here
+// (MAGNUM_SUPERVISOR=systemd, which the daemons' units set): a core then
+// starts only as its session's user unit (hcUnit), never as a child of
+// magnum, whose unit's cgroup would hold the core and every agent in it.
+func hcUnderSystemd() bool { return daemonSys.Getenv("MAGNUM_SUPERVISOR") == "systemd" }
+
+// hcUnit is the systemd user unit of herdr-core session: hc-session@<session>.service.
+func hcUnit(session string) string { return "hc-session@" + session + ".service" }
+
+// hcUnitUp starts the core of [herdr_core] session under systemd, unless one
+// answers on its socket: `systemctl --user start hc-session@<session>.service`
+// (the unit's own environment, not magnum's), then waits for it to answer.
+// It needs no hc binary of magnum's: the unit names its own.
+func hcUnitUp(ctx context.Context, c *Context, run execx.Runner, dry bool) error {
+	h := c.Config.HerdrCore
+	if err := hcSessionOwn(h); err != nil {
+		return err
+	}
+	if err := socketTooLong("[herdr_core] socket", h.Socket); err != nil {
+		return err
+	}
+	if hcAnswers(ctx, c) {
+		return nil
+	}
+	unit := hcUnit(h.Session)
+	cmd := execx.Cmd{Name: "systemctl", Args: []string{"--user", "start", unit}, Timeout: 60 * time.Second, Mutates: true,
+		Label: "systemctl --user start " + unit}
+	if dry {
+		fmt.Fprintf(c.Stdout, "dry-run: would run %s %s\n", cmd.Name, strings.Join(cmd.Args, " "))
+		return nil
+	}
+	if _, err := run.Run(ctx, cmd); err != nil {
+		return fmt.Errorf("%s: %w\nfix: install the unit (systemctl --user cat %s shows it)", cmd.Label, err, unit)
+	}
+	fmt.Fprintf(c.Stdout, "herdr-core: started the user unit %s (systemd)\n", unit)
+	return hcAwait(ctx, c)
 }
 
 // hcRun runs `hc server start` or `restart` (cmd) and waits for the core to
@@ -571,8 +634,14 @@ func hcRun(ctx context.Context, c *Context, run execx.Runner, cmd execx.Cmd, did
 		return fmt.Errorf("%s: %w", cmd.Label, err)
 	}
 	fmt.Fprintf(c.Stdout, "herdr-core: %s the core of session %s (pid %d, hc %s)\n", did, h.Session, st.PID, st.Version)
+	return hcAwait(ctx, c)
+}
+
+// hcAwait waits for the core of [herdr_core] session to answer on its socket.
+func hcAwait(ctx context.Context, c *Context) error {
+	h := c.Config.HerdrCore
 	var hello hcterm.Hello
-	err = waitAnswer(ctx, func(ctx context.Context) error {
+	err := waitAnswer(ctx, func(ctx context.Context) error {
 		var err error
 		hello, err = hcHello(ctx, h.Socket)
 		return err

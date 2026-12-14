@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -252,6 +253,36 @@ func TestTheUserLayerSetsRexAndHerdrCoreKeyByKey(t *testing.T) {
 		cfg.HerdrCore.ReviewSpace != "reviews" || cfg.HerdrCore.FactorySpace != "tasks" || cfg.HerdrCore.Binary != "/opt/hc/bin/hc" ||
 		cfg.HerdrCore.AppHome != paths.Expand("~/herdr-app-mg") {
 		t.Errorf("[herdr_core] = %+v", cfg.HerdrCore)
+	}
+}
+
+// Off macOS hc keeps a session's socket under $XDG_RUNTIME_DIR when that is
+// set ($XDG_RUNTIME_DIR/herdr-core/<session>.sock), and so does the default
+// socket of [herdr_core] session; without it, and always on macOS, the
+// socket is the one under hc's state. Validation takes it as the session's.
+func TestTheCoreSocketOffMacOSIsUnderTheRuntimeDirectory(t *testing.T) {
+	state := paths.Expand("~/.local/state/herdr-core/mg/mg.sock")
+	for _, c := range []struct{ goos, runtime, want string }{
+		{"linux", "/run/user/1001", "/run/user/1001/herdr-core/mg.sock"},
+		{"linux", "", state},
+		{"darwin", "/run/user/1001", state},
+	} {
+		if got := herdrCoreSocketOn(c.goos, c.runtime, "mg"); got != c.want {
+			t.Errorf("on %s with XDG_RUNTIME_DIR %q the socket is %q, want %q", c.goos, c.runtime, got, c.want)
+		}
+	}
+	if got := HerdrCoreSocket("mg"); got != state {
+		t.Errorf("a test binary's socket is %q, want macOS's %q", got, state)
+	}
+
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1001")
+	t.Cleanup(execx.SetHostOS("linux"))
+	cfg, _, err := loadUser(t, snapTOML+"\n[herdr_core]\nsession = \"mg\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "/run/user/1001/herdr-core/mg.sock"; cfg.HerdrCore.Socket != want {
+		t.Fatalf("[herdr_core] socket %q, want %q", cfg.HerdrCore.Socket, want)
 	}
 }
 

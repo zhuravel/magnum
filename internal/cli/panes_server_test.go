@@ -208,7 +208,8 @@ func TestPanesUpRefusesASocketPathTooLongToBind(t *testing.T) {
 // `magnum panes up herdr-core` starts the core of [herdr_core] session when
 // none answers on its socket, through `env -i` with the pane servers'
 // environment and HC_SESSION alone: no HC_*, REX_*, XDG_* or CLAUDECODE of
-// the shell it runs in reaches the core and every agent in its terminals.
+// the shell it runs in reaches the core and every agent in its terminals
+// (on macOS not even XDG_RUNTIME_DIR, which would move hc's socket).
 func TestPanesUpHerdrCoreStartsTheCoreInAnEnvironmentOfItsOwn(t *testing.T) {
 	dt := panesTest(t)
 	started := false
@@ -223,7 +224,7 @@ func TestPanesUpHerdrCoreStartsTheCoreInAnEnvironmentOfItsOwn(t *testing.T) {
 		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
 	}
 	shell := map[string]string{"SHELL": "/bin/zsh", "USER": "alice", "HC_SESSION": "default", "HC_SOCKET": "/tmp/x.sock",
-		"REX_SERVER": "/tmp/r.sock", "XDG_STATE_HOME": "/tmp/state", "CLAUDECODE": "1", "TMPDIR": "/var/folders/xx/T/"}
+		"REX_SERVER": "/tmp/r.sock", "XDG_STATE_HOME": "/tmp/state", "XDG_RUNTIME_DIR": "/tmp/run", "CLAUDECODE": "1", "TMPDIR": "/var/folders/xx/T/"}
 	daemonSys.Getenv = func(k string) string { return shell[k] }
 
 	if code := dt.run("panes", "up", "herdr-core"); code != 0 {
@@ -243,6 +244,66 @@ func TestPanesUpHerdrCoreStartsTheCoreInAnEnvironmentOfItsOwn(t *testing.T) {
 		t.Error("the start shares the terminal: the core must start in a session of its own")
 	}
 	actContains(t, dt.stdout.String(), "herdr-core: started the core of session magnum (pid 6300, hc 0.1.23)",
+		"herdr-core: the core answers on "+testHCSocket+" (core c1e3)")
+}
+
+// Off macOS the core starts with XDG_RUNTIME_DIR too: hc keeps its sockets
+// under it there ($XDG_RUNTIME_DIR/herdr-core/<session>.sock), and the
+// agents in its terminals reach the user's systemd and bus through it.
+func TestPanesUpHerdrCoreOffMacOSPassesTheRuntimeDirectory(t *testing.T) {
+	dt := panesTest(t)
+	t.Cleanup(execx.SetHostOS("linux"))
+	dt.fake.Rules = append([]execx.Rule{daemonRuleOK([]string{"/usr/bin/env", "-i"}, hcStartJSON)}, dt.fake.Rules...)
+	shell := map[string]string{"SHELL": "/bin/bash", "USER": "magnum", "XDG_RUNTIME_DIR": "/run/user/1001", "XDG_STATE_HOME": "/tmp/state"}
+	daemonSys.Getenv = func(k string) string { return shell[k] }
+	_ = dt.run("panes", "up", "herdr-core")
+	calls := dt.fake.CallsWithPrefix("/usr/bin/env", "-i")
+	if len(calls) != 1 {
+		t.Fatalf("%d starts, want 1", len(calls))
+	}
+	want := []string{"/usr/bin/env", "-i", "HC_SESSION=magnum", "HOME=" + dt.userHome, "PATH=" + launchdPATH(dt.userHome),
+		"SHELL=/bin/bash", "USER=magnum", "XDG_RUNTIME_DIR=/run/user/1001", dt.hcBin(), "server", "start", "--json"}
+	if got := argv(calls[0]); !slices.Equal(got, want) {
+		t.Fatalf("the start ran\n%q\nwant\n%q", got, want)
+	}
+}
+
+// Under systemd (MAGNUM_SUPERVISOR=systemd, the daemons' units) a missing
+// core starts only through the session's user unit, `systemctl --user
+// start hc-session@<session>.service`, never as a child of magnum: so the
+// core and its agents never run in a daemon unit's cgroup. Then it waits
+// for the core to answer; a dry run prints the start and runs nothing.
+func TestPanesUpHerdrCoreUnderSystemdStartsTheSessionsUserUnit(t *testing.T) {
+	dt := panesTest(t)
+	started := false
+	dt.fake.Rules = append([]execx.Rule{{Prefix: []string{"systemctl", "--user", "start"}, Fn: func(execx.Cmd) (execx.Result, error) {
+		started = true
+		return execx.Result{}, nil
+	}}}, dt.fake.Rules...)
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		if !started {
+			return hcterm.Hello{}, errors.New("hc hello: no core")
+		}
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
+	env := map[string]string{"MAGNUM_SUPERVISOR": "systemd", "SHELL": "/bin/bash", "XDG_RUNTIME_DIR": "/run/user/1001"}
+	daemonSys.Getenv = func(k string) string { return env[k] }
+
+	if code := dt.run("panes", "up", "herdr-core", "--dry-run"); code != 0 || started {
+		t.Fatalf("dry run: exit %d, started %v, stderr: %s", code, started, dt.stderr)
+	}
+	actContains(t, dt.stdout.String(), "dry-run: would run systemctl --user start hc-session@magnum.service")
+	if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	starts := dt.fake.CallsWithPrefix("systemctl")
+	if len(starts) != 1 || !slices.Equal(starts[0].Args, []string{"--user", "start", "hc-session@magnum.service"}) || !starts[0].Mutates {
+		t.Fatalf("starts %+v, want one systemctl --user start of hc-session@magnum.service", starts)
+	}
+	if n := len(dt.fake.CallsWithPrefix("/usr/bin/env")) + len(dt.fake.CallsWithPrefix(dt.hcBin())); n != 0 {
+		t.Fatalf("hc ran %d times as magnum's child under systemd", n)
+	}
+	actContains(t, dt.stdout.String(), "herdr-core: started the user unit hc-session@magnum.service (systemd)",
 		"herdr-core: the core answers on "+testHCSocket+" (core c1e3)")
 }
 
@@ -803,6 +864,24 @@ func TestThePaneServersEnvironmentHoldsOnlyTheBasics(t *testing.T) {
 	}
 	if paneServerEnv("/Users/alice", func(string) string { return "" }, false)["SHELL"] != "/bin/zsh" {
 		t.Fatal("no SHELL is not zsh")
+	}
+}
+
+// Off macOS a missing SHELL is the user's login shell (execx.LoginShellOf:
+// the passwd entry's, else /bin/sh), never zsh, which a server may lack;
+// XDG_RUNTIME_DIR goes in when the environment has it.
+func TestThePaneServersEnvironmentOffMacOS(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
+	none := func(string) string { return "" }
+	if got, want := paneServerEnv("/home/magnum", none, false)["SHELL"], execx.LoginShellOf("linux", none); got != want {
+		t.Fatalf("SHELL with none set = %q, want the login shell %q", got, want)
+	}
+	env := paneServerEnv("/home/magnum", func(k string) string {
+		return map[string]string{"SHELL": "/bin/bash", "XDG_RUNTIME_DIR": "/run/user/1001"}[k]
+	}, false)
+	if env["SHELL"] != "/bin/bash" || env["XDG_RUNTIME_DIR"] != "/run/user/1001" {
+		t.Fatalf("environment %v, want SHELL and XDG_RUNTIME_DIR kept", env)
 	}
 }
 
