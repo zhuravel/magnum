@@ -47804,15 +47804,17 @@ All systemctl calls go through execx.Runner; tests script them.
 CONSTANTS
 
 const (
-	// DefaultReviewUnit and DefaultFactoryUnit are the units of the review
-	// and the factory daemon ([daemon] and [factory] systemd_unit).
-	DefaultReviewUnit  = "magnum-review.service"
+	// DefaultReviewUnit is the review daemon's unit ([daemon] systemd_unit).
+	DefaultReviewUnit = "magnum-review.service"
+	// DefaultFactoryUnit is the factory daemon's unit ([factory]
+	// systemd_unit).
 	DefaultFactoryUnit = "magnum-factory.service"
 
 	// SupervisorEnv is the variable the units set to "systemd"
-	// (Environment=MAGNUM_SUPERVISOR=systemd), and InvocationEnv the one
-	// systemd sets for each run of every unit it starts.
+	// (Environment=MAGNUM_SUPERVISOR=systemd).
 	SupervisorEnv = "MAGNUM_SUPERVISOR"
+	// InvocationEnv is the variable systemd sets for each run of every unit
+	// it starts.
 	InvocationEnv = "INVOCATION_ID"
 	// Name is SupervisorEnv's value under systemd.
 	Name = "systemd"

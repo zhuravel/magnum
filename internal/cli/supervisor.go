@@ -30,13 +30,13 @@ import (
 )
 
 const (
-	// unitRestartSec is the units' RestartSec: systemd starts a unit whose
-	// main process exited this long after the exit.
-	unitRestartSec = 10 * time.Second
+	// unitRestartDelay is the units' RestartSec: systemd starts a unit
+	// whose main process exited this long after the exit.
+	unitRestartDelay = 10 * time.Second
 	// unitStartWait bounds the wait for a unit's new main process after a
 	// SIGTERM to the old one: the old daemon's shutdown (daemonStopTimeout),
 	// RestartSec, and a little more.
-	unitStartWait = daemonStopTimeout + unitRestartSec + 5*time.Second
+	unitStartWait = daemonStopTimeout + unitRestartDelay + 5*time.Second
 )
 
 // errUnitNotStarted is waitUnitStarted's answer when no new main process
@@ -208,7 +208,7 @@ func termUnitMain(ctx context.Context, run execx.Runner, d unitDaemon, pid int) 
 		if u, serr := showUnit(ctx, run, d.unit); serr == nil && u.MainPID != pid {
 			return nil
 		}
-		return fmt.Errorf("cannot check that pid %d, the main process of %s, is a magnum %s (%v)\nfix: `magnum status` shows whether it runs; then retry",
+		return fmt.Errorf("cannot check that pid %d, the main process of %s, is a magnum %s (%w)\nfix: `magnum status` shows whether it runs; then retry",
 			pid, d.unit, d.what, err)
 	}
 	if !d.looks(comm, args) {
@@ -274,7 +274,7 @@ func stopDaemonAs(ctx context.Context, run execx.Runner, layout paths.Layout, p 
 		if cur, perr := p.pid(layout); perr == nil && cur != pid {
 			return nil
 		}
-		return fmt.Errorf("cannot check that pid %d from %s is a magnum %s (%v)\nfix: remove the stale pidfile if that process is gone, then retry", pid, p.pidPath, p.what, err)
+		return fmt.Errorf("cannot check that pid %d from %s is a magnum %s (%w)\nfix: remove the stale pidfile if that process is gone, then retry", pid, p.pidPath, p.what, err)
 	}
 	if !p.looks(comm, args) {
 		return fmt.Errorf("pid %d in %s is %q, not a magnum %s; refusing to signal it\nfix: remove the stale pidfile %s, then retry",
