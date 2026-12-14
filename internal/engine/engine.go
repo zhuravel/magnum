@@ -1412,6 +1412,14 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	}
 	e := New(d)
 	bound.bind(e)
+	hookApp(a, e)
+	return e
+}
+
+// hookApp sets the App's hooks that call the engine FromApp built: the
+// slots' save alert, the scratch sweep's work in flight, the GitHub clients'
+// meters and the rounds' pause of a logged-out kind.
+func hookApp(a *app.App, e *Engine) {
 	if a.Slots != nil && a.AgentTag == "" && !a.DryRun {
 		a.Slots.SetSaveAlert(e.toastSaveFailed) // slot_saves.go: a review slot whose save keeps failing
 	}
@@ -1433,7 +1441,6 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 			r.OnPause = e.PauseTool // a run that proves a kind logged out pauses it before the round ends
 		}
 	}
-	return e
 }
 
 // Planned returns what a dry run would have done (empty otherwise).
