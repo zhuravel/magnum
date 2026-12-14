@@ -1601,6 +1601,36 @@ func TestFactoryRunRefusesASecondDaemon(t *testing.T) {
 	}
 }
 
+// A factory lock held together with ops.lock is a magnum command's, not a
+// factory daemon's: a registry rehome holds both for its whole run (and
+// the review daemon's lock). Run says so (ErrCommandHoldsLocks), never
+// ErrRunning, so the daemon exits non-zero and its supervisor starts it
+// again once the command ends, as the review daemon does for ops.lock
+// (engine's ErrOpsLockHeld); it writes no pidfile.
+func TestFactoryRunTellsACommandThatHoldsTheLocksFromADaemon(t *testing.T) {
+	h := newHarness(t)
+	if err := os.MkdirAll(h.layout.State(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, lock := range []string{h.layout.OpsLock(), h.layout.FactoryLock()} {
+		unlock, held, err := engine.AcquireLock(lock)
+		if err != nil || held {
+			t.Fatalf("lock %s: held %v, %v", lock, held, err)
+		}
+		defer unlock()
+	}
+	err := h.e.Run(h.ctx)
+	if !errors.Is(err, ErrCommandHoldsLocks) {
+		t.Fatalf("Run = %v, want ErrCommandHoldsLocks", err)
+	}
+	if _, ok := errors.AsType[ErrRunning](err); ok {
+		t.Fatalf("Run = %v: a command's locks read as another daemon's", err)
+	}
+	if _, err := os.Stat(h.layout.FactoryPid()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused daemon wrote its pidfile: %v", err)
+	}
+}
+
 func TestTheRunLoopTicksWritesItsPidAndRemovesIt(t *testing.T) {
 	h := newHarness(t)
 	task := h.task("PR-12303", registry.TaskActive, "investigate")
