@@ -438,14 +438,14 @@ func (n *Notifier) push(ctx context.Context, title, body string) {
 	}
 }
 
-// osascript shows a macOS notification, with a sound for an urgent toast.
-// Title and body are placed in AppleScript string literals with backslash,
-// quote and newline escaped, so their content can never become script code.
 // osascriptFallback says whether a toast herdr cannot show goes to
 // osascript: with a Runner, on macOS alone (execx.OnMac). Elsewhere such a
 // toast is not shown, and an urgent one reaches you by its push alone.
 func (n *Notifier) osascriptFallback() bool { return n.Runner != nil && execx.OnMac() }
 
+// osascript shows a macOS notification, with a sound for an urgent toast.
+// Title and body are placed in AppleScript string literals with backslash,
+// quote and newline escaped, so their content can never become script code.
 func (n *Notifier) osascript(ctx context.Context, p priority, title, body string) error {
 	script := "display notification " + appleScriptString(body) + " with title " + appleScriptString(title)
 	if p == urgent {
