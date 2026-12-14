@@ -26974,6 +26974,77 @@ skill versions); people add theirs to the sections before it, at the end of the 
   stays there when the key changes. Tests: TestEvalWorktreesDefaultsToNoneExpandsTildeAndStaysOffAVolumesRoot,
   TestEvalWorktreesHoldsBothReplaysCaseWorktreesApart, TestAReplayIntoEvalWorktreesOnAnAbsentVolumeCreatesNothing
   (fails with `MkdirAll` back), TestTheGatesCaseWorktreesAreNotEvalRunsOwn, TestBaselineKnowsWhereMagnumStartsSessions.
+- **`magnum registry rehome` moves the registries to another machine, and `registry snapshot` copies them**
+  (2026-12-14, the Linux port's L3). The registries' rows name the machine they ran on, and a copy on a server
+  would hold every new round and launch forever: kv `herdr.panes` names the old pane server's socket, so the
+  first tick sees a move due (`engine.panesMoveDue`), and the move waits while no server runs at the old place
+  and rows hold its ids (`moveNoServer`); the factory's start does the same (`factoryPanesAt`). The copied slot
+  rows push new slots to higher numbers (`slots.NextSlotNumber` skips every name not removed) and turn lost. No
+  tool did this, and hand SQL across about 30 tables was the fallback. `rehome` runs with both daemons stopped: it
+  holds `magnum.lock`, `factory.lock` and `ops.lock` for its whole run (a unit's restart then exits at the lock)
+  and refuses when one is held or a pidfile names a live daemon. It opens each registry with a `BeforeMigrate`
+  that refuses, so another build's schema is never migrated. In `magnum.db` and `factory/agents.db`
+  (`store.Rehome`, one transaction each) it forgets every pane id as `ForgetHerdrIDs` does, drops
+  `herdr.panes.*`, `herdr.panes_move` and `herdr.panes_move.*`, and records the config's place unbound, once the
+  config puts both daemons' panes on `--endpoint`'s backend and socket (else the first tick would move them). It
+  marks every pool and per-PR slot removed with no disk action and closes their open assignments: a per-PR row
+  in use would otherwise be handed back unchanged with the old path (`perpr.go`'s claimed row). It rewrites the
+  prefix of `--from-data` (and each `--map`) in `runs.report_path`, `notes_proposals.scratch`,
+  `learn_proposals.scratch` and `run_dir`, `notes_critiques.run_dir` (the migrations' data-dir columns),
+  `sessions.cwd`, `assignments.path`, `repos.clone_path` and the path variables of `sessions.env_json`, and
+  fails the requests that wait (the other machine's CLI asked them). It keeps `daemon.reboot_drain`. It writes
+  one `registry.rehome` event per table and the record `registry.rehomed`; run again it changes nothing, and once
+  slots, sessions or runs were written after that record, a run with the same prefixes is refused: it would
+  remove the slots the new daemon made. A target under a source prefix is refused for the same reason. The
+  factory registry holds no pane id, slot or acted-on data-dir path (an artifact's path is relative to its task's
+  folder); its pending requests fail. `--reverse --frozen <snapshot>` brings the registries back and first checks
+  them (`--verify` alone writes nothing), since a hijacked agent on the server can write them and a dead launch's
+  replacement replays a session's cwd and env here (agents/dead_launch.go:144-158): each file opened `mode=ro`
+  with `trusted_schema` off, `integrity_check`, the schema version, `sqlite_master` against a freshly migrated
+  database of this build (blanks collapsed; an extra trigger or view is named), every path after the maps under
+  the config's roots or equal to the frozen value at the same row and column, every env variable one magnum
+  writes, and the value of each that can run code (git's, ssh's, `PATH`, `BASH_ENV`, `NODE_OPTIONS`, Claude
+  Code's env file, the hooks' binary, gh's host) one this machine writes: the frozen sessions', the config's, a
+  fixer App's git env, the staging resolver's (`engine.ResolvePaneEnv`). Then it restores every frozen slot row
+  and open assignment where it differs (the Mac's 18 slot folders would otherwise block provisioning), removes the
+  slots the server added, holds the learn proposals in `gating` or `passed` and expires the notes proposals in
+  `pending` or `applying` (the plan's "drafted" is no state of either: these are the ones that would act unseen),
+  and clears the hashes of every factory decision above the frozen registry's highest id, so `pushApproved`
+  matches no card and the card asks again. `snapshot` uses `VACUUM INTO` over a `mode=ro` connection (refused
+  under `query_only`), one read transaction per registry, into files created 0600. Rejected: symlinks of the old
+  paths on the server (root, they hide the problem, a compat leftover), a reverse without the frozen registry (the
+  Mac's slots would be lost), a per-key allowlist alone (an allowed variable such as `GIT_CONFIG_KEY_0` or
+  `CLAUDE_ENV_FILE` runs code with a planted value, and a copied data dir can hold the file it names). Facts found
+  for the move:
+  - `claude --resume <id>` and `codex resume <id>` with no transcript on the machine: Claude Code looks in the
+    project and its worktrees, then every project on the machine, and reports "No conversation found with session
+    ID: <id>" (https://code.claude.com/docs/en/sessions; a `-p` run exits 1, anthropics/claude-code#113867). Codex
+    takes a UUID before a name (`codex resume --help`, 0.177.4) and, by issue reports (openai/codex#16049), prints
+    "No saved session found with ID <id>" and exits 1 within seconds. magnum then sees the kind end with its shell
+    back (internal/terminal/herdrshim/driver.go:301-303, "ended in its startup"), else times out after
+    `AgentStartTimeout` (internal/agents/agents.go:69, 120 s), and `ensureAgent` starts the role fresh in the same
+    pane in the same call, so the round goes on (internal/engine/round.go:1123-1129, "resume failed; starting
+    fresh"). How fast the pane gives the shell back on the server: unknown, check in trial T1.
+  - `magnum slots adopt` works with the daemon stopped: it takes `ops.lock` in process (internal/cli/slots.go:509,
+    :339-356; internal/cli/ops_lock.go:30) and adopts the checkout itself, reviving a removed, lost or broken row
+    of that name (internal/slots/pool.go:461-466); the drain refuses only the requests a daemon answers
+    (internal/engine/reboot_drain.go:45). It needs the checkout to be a worktree of the main clone with its slug
+    marker, and the slot's databases.
+  - The factory writes `work.json` again at its start, before its pidfile (internal/factory/engine.go:1256,
+    restart.go:258-273 with `os.Getpid()`), and removes it at a clean stop (restart.go:305-309); `tick.json` at
+    each tick's start (engine.go:1512, stall.go:63-64). `focus.json` it never writes at its start: only a screen's
+    focus report does (internal/factory/requests.go:69-90), and its pid counts while a process of that pid named
+    magnum lives (requests.go:61-62, internal/engine/drain.go:71-83), when the factory holds its toasts
+    (internal/factory/alerts.go:636-650). So the copy leaves `focus.json` out.
+  Tests: TestMapPathReplacesTheLongestWholePrefix, TestRehomeMovesAMacRegistryToTheServer,
+  TestRehomeWritesCountsTheRowsADaemonWroteSince, TestRehomeRestoresTheFrozenSlotsAndHoldsTheProposals,
+  TestRehomeCheckReadsTheSchemaThePathsAndTheEnv, TestOpenReadOnlyTrustsNoSchemaAndWritesNothing,
+  TestRehomeFailsRequestsAndHoldsTheDecisionsMadeSince, TestFreshSchemaIsAMigratedRegistrys,
+  TestRegistryRehomeMovesTheRegistriesToTheServer (no pane move and no lost slot after it, where the
+  reconcile's inventory found the slot and the copy lost before), TestRegistryRehomeRefusals,
+  TestRegistrySnapshotCopiesTheThreeRegistries, TestRegistryRehomeReverseRestoresTheMacsRows,
+  TestRegistryRehomeVerifyRefusals (a trigger, a view, a path outside the roots, an unknown variable, a planted
+  value), TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders.
 
 ## The factory (2026-11-03)
 

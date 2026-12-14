@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -41,6 +40,29 @@ func OpenReadOnly(path string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	return db, nil
+}
+
+// CopyInto copies the SQLite file at src into dst, an absent or empty
+// file, with VACUUM INTO over a connection opened mode=ro with
+// trusted_schema off (VACUUM INTO is refused under query_only): one read
+// transaction, so the copy is consistent, and a writer in WAL mode never
+// waits for it.
+func CopyInto(ctx context.Context, src, dst string) error {
+	if _, err := os.Stat(src); err != nil {
+		return err
+	}
+	u := url.URL{Scheme: "file", OmitHost: true, Path: src,
+		RawQuery: "mode=ro&_pragma=trusted_schema(0)&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", dst); err != nil {
+		return fmt.Errorf("copy %s: %w", src, err)
+	}
+	return nil
 }
 
 // IntegrityCheck is nil when SQLite's PRAGMA integrity_check finds the
@@ -177,20 +199,12 @@ func ReadPaths(ctx context.Context, q Querier, envPathKeys []string) ([]PathValu
 	var out []PathValue
 	for _, c := range PathColumns {
 		col := quoteIdent(c.Column)
-		rows, err := q.QueryContext(ctx, "SELECT rowid, "+col+" FROM "+quoteIdent(c.Table)+" WHERE "+col+" IS NOT NULL AND "+col+" <> '' ORDER BY rowid")
+		vals, err := rowStrings(ctx, q, "SELECT rowid, "+col+" FROM "+quoteIdent(c.Table)+" WHERE "+col+" IS NOT NULL AND "+col+" <> '' ORDER BY rowid")
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", c, err)
 		}
-		for rows.Next() {
-			p := PathValue{Table: c.Table, Column: c.Column}
-			if err := rows.Scan(&p.RowID, &p.Value); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("read %s: %w", c, err)
-			}
-			out = append(out, p)
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return nil, fmt.Errorf("read %s: %w", c, err)
+		for _, r := range vals {
+			out = append(out, PathValue{Table: c.Table, RowID: r.id, Column: c.Column, Value: r.v})
 		}
 	}
 	envs, err := ReadSessionEnvs(ctx, q)
@@ -217,24 +231,19 @@ type SessionEnv struct {
 
 // ReadSessionEnvs is every session's env_json that is not empty, by row.
 func ReadSessionEnvs(ctx context.Context, q Querier) ([]SessionEnv, error) {
-	rows, err := q.QueryContext(ctx, "SELECT rowid, env_json FROM sessions WHERE env_json <> '{}' ORDER BY rowid")
+	rows, err := rowStrings(ctx, q, "SELECT rowid, env_json FROM sessions WHERE env_json <> '{}' ORDER BY rowid")
 	if err != nil {
 		return nil, fmt.Errorf("read sessions.env_json: %w", err)
 	}
-	defer rows.Close()
-	var out []SessionEnv
-	for rows.Next() {
-		var e SessionEnv
-		var raw string
-		if err := rows.Scan(&e.RowID, &raw); err != nil {
-			return nil, fmt.Errorf("read sessions.env_json: %w", err)
-		}
-		if err := json.Unmarshal([]byte(raw), &e.Env); err != nil {
+	out := make([]SessionEnv, 0, len(rows))
+	for _, r := range rows {
+		e := SessionEnv{RowID: r.id}
+		if err := json.Unmarshal([]byte(r.v), &e.Env); err != nil {
 			e.Bad = "not an object of strings"
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // ReadSlotRestore reads every slot row and every open assignment of a

@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -447,35 +446,47 @@ func rehomePaths(p RehomePlan) rehomeStep {
 // rows changed.
 func rewriteColumn(ctx context.Context, tx *sql.Tx, c PathColumn, maps []PrefixMap) (int64, error) {
 	col, table := quoteIdent(c.Column), quoteIdent(c.Table)
-	rows, err := tx.QueryContext(ctx, "SELECT rowid, "+col+" FROM "+table+" WHERE "+col+" IS NOT NULL AND "+col+" <> ''")
+	vals, err := rowStrings(ctx, tx, "SELECT rowid, "+col+" FROM "+table+" WHERE "+col+" IS NOT NULL AND "+col+" <> ''")
 	if err != nil {
 		return 0, fmt.Errorf("read %s: %w", c, err)
 	}
-	type change struct {
-		rowid int64
-		to    string
-	}
-	var changes []change
-	for rows.Next() {
-		var id int64
-		var v string
-		if err := rows.Scan(&id, &v); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("read %s: %w", c, err)
+	var n int64
+	for _, r := range vals {
+		to, ok := MapPath(r.v, maps)
+		if !ok || to == r.v {
+			continue
 		}
-		if to, ok := MapPath(v, maps); ok && to != v {
-			changes = append(changes, change{id, to})
-		}
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return 0, fmt.Errorf("read %s: %w", c, err)
-	}
-	for _, ch := range changes {
-		if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET "+col+" = ? WHERE rowid = ?", ch.to, ch.rowid); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET "+col+" = ? WHERE rowid = ?", to, r.id); err != nil {
 			return 0, fmt.Errorf("rewrite %s: %w", c, err)
 		}
+		n++
 	}
-	return int64(len(changes)), nil
+	return n, nil
+}
+
+// rowString is one row of rowStrings.
+type rowString struct {
+	id int64
+	v  string
+}
+
+// rowStrings is every row of query, whose two columns are a rowid and a
+// string.
+func rowStrings(ctx context.Context, q Querier, query string, args ...any) ([]rowString, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []rowString
+	for rows.Next() {
+		var r rowString
+		if err := rows.Scan(&r.id, &r.v); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // rehomeEnv maps the values of p.EnvPathKeys in every session's env_json
@@ -485,48 +496,50 @@ func rehomeEnv(p RehomePlan) rehomeStep {
 		if len(p.Maps) == 0 || len(p.EnvPathKeys) == 0 {
 			return nil
 		}
-		rows, err := tx.QueryContext(ctx, "SELECT rowid, env_json FROM sessions WHERE env_json <> '{}'")
+		envs, err := rowStrings(ctx, tx, "SELECT rowid, env_json FROM sessions WHERE env_json <> '{}'")
 		if err != nil {
 			return fmt.Errorf("read sessions.env_json: %w", err)
 		}
-		changed := map[int64]string{}
-		var order []int64
-		for rows.Next() {
-			var id int64
-			var raw string
-			if err := rows.Scan(&id, &raw); err != nil {
-				rows.Close()
-				return fmt.Errorf("read sessions.env_json: %w", err)
+		var n int64
+		for _, r := range envs {
+			raw, moved := mapEnvPaths(r.v, p.EnvPathKeys, p.Maps)
+			if !moved {
+				continue
 			}
-			var env map[string]any
-			if json.Unmarshal([]byte(raw), &env) != nil {
-				continue // not an object: the reverse's check refuses it; nothing of it is a path to map
-			}
-			moved := false
-			for _, k := range p.EnvPathKeys {
-				if v, ok := env[k].(string); ok {
-					if to, ok := MapPath(v, p.Maps); ok && to != v {
-						env[k], moved = to, true
-					}
-				}
-			}
-			if moved {
-				b, _ := json.Marshal(env)
-				changed[id] = string(b)
-				order = append(order, id)
-			}
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return fmt.Errorf("read sessions.env_json: %w", err)
-		}
-		for _, id := range order {
-			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET env_json = ? WHERE rowid = ?", changed[id], id); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE sessions SET env_json = ? WHERE rowid = ?", raw, r.id); err != nil {
 				return fmt.Errorf("rewrite sessions.env_json: %w", err)
 			}
+			n++
 		}
-		add("sessions", "env_json paths rewritten", int64(len(order)))
+		add("sessions", "env_json paths rewritten", n)
 		return nil
 	}
+}
+
+// mapEnvPaths is env_json raw with the values of keys mapped by maps, and
+// whether any moved. One that is not a JSON object is left: the reverse's
+// check refuses it, and nothing of it is a path to map.
+func mapEnvPaths(raw string, keys []string, maps []PrefixMap) (string, bool) {
+	var env map[string]any
+	if json.Unmarshal([]byte(raw), &env) != nil {
+		return raw, false
+	}
+	moved := false
+	for _, k := range keys {
+		if v, ok := env[k].(string); ok {
+			if to, ok := MapPath(v, maps); ok && to != v {
+				env[k], moved = to, true
+			}
+		}
+	}
+	if !moved {
+		return raw, false
+	}
+	b, err := json.Marshal(env)
+	if err != nil {
+		return raw, false
+	}
+	return string(b), true
 }
 
 // rehomeRequests fails the requests that wait for a daemon: the other
