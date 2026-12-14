@@ -4,7 +4,7 @@
 //
 // It is a Go port of the terminal layer of the Raycast herdr extension
 // (terminal.ts, terminal-focus.ts, process-lookup.ts, terminal-config.ts).
-// herdr clients are found through `ps -axo pid=,tty=,args=` (never pgrep, see
+// herdr clients are found through `ps -ax -o pid= -o tty= -o args=` (never pgrep, see
 // docs/spikes.md probe 8) and matched to a terminal tab by tty: iTerm2 and
 // Terminal.app through AppleScript, Ghostty through a temporary marker title
 // (`herdr terminal title set`), WezTerm through `wezterm cli`. A custom
@@ -14,7 +14,9 @@
 // runs through execx.Runner. Read-only lookups are not marked Mutates; anything
 // that touches the UI (focus, launch, title set, activate) is, so DryRun prints
 // it instead of running it. A DryRun therefore yields Unavailable focus results
-// and an "activated" outcome, never a false "focused".
+// and an "activated" outcome, never a false "focused". Off macOS (execx.OnMac)
+// it runs nothing: every call answers a NotOnMacError that says what to do on
+// your Mac instead.
 //
 // The package never changes herdr state: it does not start servers, create
 // workspaces or panes, and only sets (then clears) the outer terminal title
@@ -191,7 +193,9 @@ func Reveal(ctx context.Context, run execx.Runner, cfg config.Terminal, herdrBin
 // with opts.NewWindow). When focus cannot be determined it only brings the
 // terminal app forward (opening a second client could duplicate one it cannot
 // see); a custom launcher has no app to raise, so it launches. opts.Session,
-// when set, is the session it looks for and opens instead of r's.
+// when set, is the session it looks for and opens instead of r's. Off macOS
+// it runs nothing: a NotOnMacError says how you attach to the session from
+// your Mac.
 func (r *revealer) Reveal(ctx context.Context, opts Options) (Outcome, error) {
 	if s := strings.TrimSpace(opts.Session); s != "" && s != r.session {
 		named := *r
@@ -199,6 +203,10 @@ func (r *revealer) Reveal(ctx context.Context, opts Options) (Outcome, error) {
 		r = &named
 	}
 	out := Outcome{Kind: r.kind, Session: r.session}
+	if !execx.OnMac() {
+		return out, &NotOnMacError{Do: "attach a herdr client to the session: ssh to this machine and run `herdr --session " +
+			r.session + "`"}
+	}
 	res, focusErr := r.focusExisting(ctx)
 	switch res {
 	case Focused:

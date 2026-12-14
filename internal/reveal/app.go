@@ -19,6 +19,16 @@ const cmdLsappinfo = "/usr/bin/lsappinfo"
 // nothing was launched.
 var ErrNotRunning = errors.New("it is not running, and a daemon launches no app")
 
+// NotOnMacError is the answer of Reveal, RaiseApp, RaiseRunningApp and
+// AppRuns off macOS (execx.OnMac), which have run nothing: there is no
+// open, osascript or lsappinfo there, and no screen of yours. Do says what
+// to do on your Mac instead.
+type NotOnMacError struct{ Do string }
+
+func (e *NotOnMacError) Error() string {
+	return "this machine is not your Mac, and no screen of yours is here: " + e.Do + " on your Mac"
+}
+
 // The apps magnum's panes show in off herdr, by the names `open -a` takes.
 const (
 	AppRex   = "Rex"   // Rex for Mac
@@ -46,6 +56,9 @@ func RaiseApp(ctx context.Context, run execx.Runner, app string) error {
 	if app == "" {
 		return nil
 	}
+	if !execx.OnMac() {
+		return &NotOnMacError{Do: "bring " + app + " to the front"}
+	}
 	_, err := run.Run(ctx, execx.Cmd{
 		Name: cmdOpen, Args: []string{"-a", app}, Timeout: launchTimeout, Mutates: true,
 		Label: "activate " + app,
@@ -63,6 +76,9 @@ func RaiseRunningApp(ctx context.Context, run execx.Runner, app string) error {
 	if app == "" {
 		return nil
 	}
+	if !execx.OnMac() {
+		return &NotOnMacError{Do: "bring " + app + " to the front"}
+	}
 	runs, err := AppRuns(ctx, run, app)
 	switch {
 	case err != nil:
@@ -79,6 +95,9 @@ func RaiseRunningApp(ctx context.Context, run execx.Runner, app string) error {
 // not), a read that changes nothing and launches nothing. An error when
 // lsappinfo could not be asked.
 func AppRuns(ctx context.Context, run execx.Runner, app string) (bool, error) {
+	if !execx.OnMac() {
+		return false, &NotOnMacError{Do: "look whether " + app + " runs"}
+	}
 	res, err := run.Run(ctx, execx.Cmd{
 		Name: cmdLsappinfo, Args: []string{"info", "-only", "pid", app}, Timeout: focusTimeout,
 		Label: "is " + app + " running",

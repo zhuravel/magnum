@@ -14,10 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -705,6 +707,22 @@ func TestOpenBrowserOpensThePageAsTheBoardDoes(t *testing.T) {
 	}
 	if len(at.seen) != 0 || at.kicks != 0 {
 		t.Errorf("OpenBrowser sent requests %+v and %d kicks", at.seen, at.kicks)
+	}
+}
+
+// Off macOS there is no `open` and no browser of yours: the b and t keys
+// run nothing and say to open the page on your Mac.
+func TestOffMacOSOpenBrowserSaysToOpenThePageOnTheMac(t *testing.T) {
+	storetest.Serial(t)
+	at := newScreenActionsTest(t, 250, nil)
+	t.Cleanup(execx.SetHostOS("linux"))
+	const page = "https://github.com/talkable/talkable/pull/4527"
+	err := at.act.OpenBrowser(t.Context(), page)
+	if _, ok := errors.AsType[*reveal.NotOnMacError](err); !ok || !strings.Contains(err.Error(), "open "+page+" in your browser on your Mac") {
+		t.Errorf("OpenBrowser = %v, want to open the page on the Mac", err)
+	}
+	if opened := at.fake.CallsWithPrefix("open"); len(opened) != 0 {
+		t.Errorf("ran %+v off macOS", opened)
 	}
 }
 

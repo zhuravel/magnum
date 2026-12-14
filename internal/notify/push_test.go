@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // An urgent toast's macOS banner plays a sound, so an alert that must not
@@ -254,4 +256,32 @@ func TestAnUrgentBatchIsUrgentOnlyForTheItemsItSends(t *testing.T) {
 	if calls := r.CallsWithPrefix(prog); len(calls) != 0 {
 		t.Errorf("the news alone pushed: %v", calls)
 	}
+}
+
+// Off macOS there is no osascript: a toast herdr cannot show is not shown
+// (no surface without herdr, herdr's error with it), osascript never runs,
+// and an urgent toast's push still runs, the one way it reaches you there.
+func TestOffMacOSNoToastFallsBackToOsascript(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
+	prog := pushProgram(t, t.TempDir())
+	r := pushFake(prog, nil)
+	r.Rules = append(r.Rules, execx.Rule{Prefix: []string{osascript}})
+	n := &Notifier{Runner: r, Enabled: true, UrgentPush: prog}
+	if sent, err := n.Toast(context.Background(), "", "T", "B", 0); sent || !errors.Is(err, errNoSurface) {
+		t.Errorf("a toast with no herdr = %v, %v; want no surface", sent, err)
+	}
+	if sent, err := n.ToastUrgent(context.Background(), "", "T", "B", 0); sent || !errors.Is(err, errNoSurface) {
+		t.Errorf("an urgent toast with no herdr = %v, %v; want no surface", sent, err)
+	}
+	h := newFakeHerdr()
+	h.showErr = unavailable()
+	n.Herdr = h
+	if sent, err := n.Toast(context.Background(), "", "T", "B", 0); sent || !errors.Is(err, herdr.ErrUnavailable) {
+		t.Errorf("a toast herdr cannot show = %v, %v; want herdr's error", sent, err)
+	}
+	if calls := r.CallsWithPrefix(osascript); len(calls) != 0 {
+		t.Fatalf("osascript ran off macOS: %v", calls)
+	}
+	assertPush(t, r, prog, "T", "B")
 }

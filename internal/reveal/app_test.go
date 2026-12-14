@@ -2,9 +2,12 @@ package reveal
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -107,5 +110,32 @@ func TestRaiseRunningAppNeverLaunchesTheApp(t *testing.T) {
 	f = &execx.Fake{}
 	if err := RaiseRunningApp(ctx(), f, ""); err != nil || len(f.Calls) != 0 {
 		t.Fatalf("no app: %v, calls %q", err, names(f))
+	}
+}
+
+// Off macOS there is no open, osascript or lsappinfo, and no screen of
+// yours: Reveal, RaiseApp, RaiseRunningApp and AppRuns run nothing and
+// answer a NotOnMacError that says what to do on your Mac instead.
+func TestOffMacOSNothingIsRaisedAndTheErrorSaysWhatToDoOnTheMac(t *testing.T) {
+	t.Cleanup(execx.SetHostOS("linux"))
+	f := &execx.Fake{}
+	_, err := Reveal(t.Context(), f, config.Terminal{App: "iTerm2"}, "", Options{Session: "reviews"})
+	if e, ok := errors.AsType[*NotOnMacError](err); !ok || !strings.Contains(e.Error(), "herdr --session reviews") {
+		t.Errorf("Reveal = %v, want a NotOnMacError naming herdr --session reviews", err)
+	}
+	if err := RaiseApp(t.Context(), f, AppRex); !strings.Contains(fmt.Sprint(err), "bring Rex to the front on your Mac") {
+		t.Errorf("RaiseApp = %v", err)
+	}
+	if err := RaiseRunningApp(t.Context(), f, AppHerdr); !errors.As(err, new(*NotOnMacError)) {
+		t.Errorf("RaiseRunningApp = %v, want a NotOnMacError", err)
+	}
+	if runs, err := AppRuns(t.Context(), f, AppHerdr); runs || !errors.As(err, new(*NotOnMacError)) {
+		t.Errorf("AppRuns = %v, %v; want false and a NotOnMacError", runs, err)
+	}
+	if err := RaiseApp(t.Context(), f, ""); err != nil {
+		t.Errorf("RaiseApp of no app = %v, want nil", err)
+	}
+	if len(f.Calls) != 0 {
+		t.Fatalf("ran %v off macOS", f.Calls)
 	}
 }

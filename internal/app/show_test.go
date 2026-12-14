@@ -175,6 +175,24 @@ func TestPanesShowRaisesTheAppOnlyOverAFocusedPane(t *testing.T) {
 	}
 }
 
+// Off macOS a show still focuses the pane and says where it is, but raises
+// no app: its note says to bring the app to the front on your Mac, and
+// nothing runs (no `open`).
+func TestOffMacOSAShowRaisesNoAppAndSaysWhatToDoOnTheMac(t *testing.T) {
+	t.Cleanup(execx.SetHostOS("linux"))
+	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/1001/herdr-core/magnum.sock"}
+	f, p, _, _ := showFixture(t, hc)
+	run := &execx.Fake{}
+	got, err := Panes{Terminal: f, Binding: hc}.Show(t.Context(), run, p.ID, true)
+	if err != nil || !got.Focused || got.Raised != "" || !strings.HasPrefix(got.Note, "Herdr not raised: ") ||
+		!strings.HasSuffix(got.Note, "bring Herdr to the front on your Mac") {
+		t.Fatalf("a show off macOS: %+v, %v", got, err)
+	}
+	if len(run.Calls) != 0 {
+		t.Fatalf("ran %v off macOS", run.Calls)
+	}
+}
+
 // The command that opens magnum's Herdr window (`open -a Herdr` by name,
 // which LaunchServices finds wherever the app is) names the core session
 // of the binding's socket and [herdr_core] app_home, quoted for a shell,
@@ -240,6 +258,21 @@ func TestHerdrWindowNeedsASessionAndAHome(t *testing.T) {
 	}
 	if got, want := HerdrWindow("magnum", home), "open -n -a Herdr --env HC_SESSION=magnum --env HERDR_APP_HOME="+home; got != want {
 		t.Errorf("HerdrWindow = %q, want %q", got, want)
+	}
+}
+
+// Off macOS no Herdr app opens (no `open`, no screen of yours): the note
+// names the core the panes are on and says the window is not here, never a
+// command that would run on this machine.
+func TestOffMacOSTheHerdrWindowNoteOpensNoApp(t *testing.T) {
+	t.Cleanup(execx.SetHostOS("linux"))
+	sock := "/run/user/1001/herdr-core/magnum.sock"
+	want := "no Herdr app window opens on this machine, which is not your Mac: the panes are on the core at " + sock
+	if got := herdrWindowNote(sock, "/home/magnum/.config/herdr-app-magnum"); got != want {
+		t.Errorf("herdrWindowNote = %q, want %q", got, want)
+	}
+	if got := herdrWindowNote(sock, ""); got != "" {
+		t.Errorf("herdrWindowNote with no home = %q, want none", got)
 	}
 }
 
