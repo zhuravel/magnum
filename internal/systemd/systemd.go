@@ -60,15 +60,17 @@ var (
 // how many times systemd restarted it, the result of its last run, and the
 // options doctor checks. A property Show did not ask is empty.
 //
-// Of the unit's Environment= only the value of MAGNUM_SUPERVISOR is kept
-// (Supervisor), the one a daemon needs to count as supervised: no other
-// variable's value is read into a Unit.
+// Of the unit's Environment= only two values are kept: MAGNUM_SUPERVISOR's
+// (Supervisor), the one a daemon needs to count as supervised, and PATH's
+// (Path: folders, which doctor looks a program up in when the daemon
+// recorded no PATH of its own; "" when the unit sets none and systemd's
+// default applies). No other variable's value is read into a Unit.
 type Unit struct {
 	Name                                     string
 	LoadState, ActiveState, SubState, Result string
 	MainPID, NRestarts                       int
 	User, KillMode, OOMPolicy, Restart       string
-	Supervisor                               string
+	Supervisor, Path                         string
 }
 
 // Loaded reports whether systemd knows the unit.
@@ -155,7 +157,7 @@ func parseShow(unit, out string) Unit {
 		case "Restart":
 			u.Restart = val
 		case "Environment":
-			u.Supervisor = envValue(val, SupervisorEnv)
+			u.Supervisor, u.Path = envValue(val, SupervisorEnv), envValue(val, "PATH")
 		}
 	}
 	return u

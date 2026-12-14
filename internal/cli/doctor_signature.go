@@ -63,8 +63,13 @@ func trustStep(name string) string {
 // identity. It reads the signature with `codesign -dvv`, the identities
 // with `security find-identity -p codesigning` (both display only) and the
 // volumes from the mount table (doctorDeps.Volumes), never opening one.
+// Off macOS it is a SKIP that runs nothing: the signatures and the grants
+// are macOS's.
 func doctorSignature(ctx context.Context, d doctorDeps) []doctorCheck {
 	const name = "signature"
+	if !execx.OnMac() {
+		return []doctorCheck{doctorSkipped(name, "code signatures and the volume access a rebuild can lose are macOS's: this system asks no program for access")}
+	}
 	vols := d.volumes(append(d.Config.ReviewWorkPaths(), d.Config.FactoryWorkPaths()...))
 	if len(vols) == 0 {
 		return []doctorCheck{doctorOK(name, "no slot or factory copy is on a volume other than the boot volume: a rebuild needs no new access grant")}

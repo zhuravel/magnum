@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/systemd"
 )
 
@@ -214,4 +215,24 @@ func TestNoRexJobIsReadOrNamedOffMacOS(t *testing.T) {
 			t.Fatalf("rex server = %+v", got)
 		}
 	})
+}
+
+// Off macOS no line of doctor names launchd or a LaunchAgent: what runs
+// the daemons there is their systemd units, so a line that runs on both
+// systems (the shell PATH's, the login shell's, the PATH a redis-cli is
+// looked up on) names the supervisor of the system it runs on.
+func TestDoctorOffMacOSNamesTheRealSupervisor(t *testing.T) {
+	storetest.Serial(t) // sets the host's system
+	_, d, _, _ := doctorFixture(t)
+	t.Cleanup(execx.SetHostOS("linux"))
+	doctorUnits(&d, serverUnit(systemd.DefaultReviewUnit, 77))
+	cfg := *d.Config
+	cfg.Daemon.ShellPath = false
+	cfg.Pools = nil
+	d.Config = &cfg
+	for _, c := range doctorRun(context.Background(), d) {
+		if text := strings.ToLower(c.Name + " " + c.Detail + " " + c.Fix); strings.Contains(text, "launchd") || strings.Contains(text, "launchagent") {
+			t.Errorf("off macOS doctor says %+v", c)
+		}
+	}
 }

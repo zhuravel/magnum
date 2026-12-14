@@ -142,21 +142,21 @@ func TestValidUnitName(t *testing.T) {
 	}
 }
 
-// Of the unit's Environment= doctor needs one value, MAGNUM_SUPERVISOR's,
-// and Show keeps that alone: no other variable's value is read into the
-// Unit. systemd quotes an assignment that holds a space, and a quoted one
-// is still read as one assignment.
-func TestShowKeepsOnlyTheSupervisorOfTheUnitsEnvironment(t *testing.T) {
+// Of the unit's Environment= doctor needs two values, MAGNUM_SUPERVISOR's
+// and PATH's, and Show keeps those alone: no other variable's value is read
+// into the Unit. systemd quotes an assignment that holds a space, and a
+// quoted one is still read as one assignment.
+func TestShowKeepsOnlyTheSupervisorAndThePATHOfTheUnitsEnvironment(t *testing.T) {
 	for _, c := range []struct {
-		name, env, want string
+		name, env, want, path string
 	}{
-		{"set", `PATH=/usr/bin:/bin MAGNUM_SUPERVISOR=systemd HOME=/home/alice`, "systemd"},
-		{"quoted beside a value with a space", `"NOTE=a b MAGNUM_SUPERVISOR=no" MAGNUM_SUPERVISOR=systemd`, "systemd"},
-		{"only inside another quoted value", `"NOTE=a b MAGNUM_SUPERVISOR=systemd" PATH=/usr/bin`, ""},
-		{"quoted itself", `"MAGNUM_SUPERVISOR=systemd"`, "systemd"},
-		{"another value", `MAGNUM_SUPERVISOR=launchd`, "launchd"},
-		{"absent", `PATH=/usr/bin`, ""},
-		{"no environment", ``, ""},
+		{"set", `PATH=/usr/bin:/bin MAGNUM_SUPERVISOR=systemd HOME=/home/alice`, "systemd", "/usr/bin:/bin"},
+		{"quoted beside a value with a space", `"NOTE=a b MAGNUM_SUPERVISOR=no" MAGNUM_SUPERVISOR=systemd`, "systemd", ""},
+		{"only inside another quoted value", `"NOTE=a b MAGNUM_SUPERVISOR=systemd PATH=/opt" PATH=/usr/bin`, "", "/usr/bin"},
+		{"quoted itself", `"MAGNUM_SUPERVISOR=systemd" "PATH=/home/alice/my bin:/usr/bin"`, "systemd", "/home/alice/my bin:/usr/bin"},
+		{"another value", `MAGNUM_SUPERVISOR=launchd`, "launchd", ""},
+		{"absent", `PATH=/usr/bin`, "", "/usr/bin"},
+		{"no environment", ``, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			fake := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"systemctl", "show"},
@@ -165,8 +165,8 @@ func TestShowKeepsOnlyTheSupervisorOfTheUnitsEnvironment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if u.Supervisor != c.want {
-				t.Fatalf("Supervisor = %q, want %q", u.Supervisor, c.want)
+			if u.Supervisor != c.want || u.Path != c.path {
+				t.Fatalf("Supervisor, Path = %q, %q, want %q, %q", u.Supervisor, u.Path, c.want, c.path)
 			}
 			if got := fake.Calls[0].Args[3]; !strings.Contains(got, "Environment") {
 				t.Fatalf("asked %q, want Environment among the options", got)

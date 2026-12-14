@@ -67,7 +67,11 @@ func doctorTerminal(_ context.Context, d doctorDeps) []doctorCheck {
 func doctorLoginShell(ctx context.Context, d doctorDeps) []doctorCheck {
 	const name = "login shell"
 	if doctorMiseUse(ctx, d) == "" {
-		return []doctorCheck{doctorSkipped(name, "mise is not on PATH and neither a [[pool]] nor the LaunchAgent uses it: no shims to check")}
+		users := "neither a [[pool]] nor the LaunchAgent uses it"
+		if !execx.OnMac() {
+			users = "no [[pool]] uses it"
+		}
+		return []doctorCheck{doctorSkipped(name, "mise is not on PATH and "+users+": no shims to check")}
 	}
 	shims := filepath.Join(d.UserHome, ".local", "share", "mise", "shims")
 	if d.Getenv != nil {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
 )
 
 // daemonShellRead is a running daemon's read of the login shell's PATH as
@@ -30,7 +31,7 @@ type daemonShellRead struct {
 func doctorShellPATH(ctx context.Context, d doctorDeps) []doctorCheck {
 	const name = "shell PATH"
 	if d.Config == nil || !d.Config.Daemon.ShellPath {
-		return []doctorCheck{doctorSkipped(name, "[daemon] shell_path is off: the daemons keep launchd's PATH and ask no shell")}
+		return []doctorCheck{doctorSkipped(name, "[daemon] shell_path is off: the daemons keep the PATH "+doctorSupervisorStarts()+" and ask no shell")}
 	}
 	var reads []daemonShellRead
 	if s, ok := doctorReviewShellPATH(ctx, d); ok {
@@ -88,4 +89,13 @@ func doctorFactoryRecord(ctx context.Context, d doctorDeps) (factoryDaemonPATH, 
 	}
 	rec, ok := readFactoryDaemonPATH(ctx, d.Layout.FactoryAgentsDB())
 	return rec, ok && rec.PID == pid
+}
+
+// doctorSupervisorStarts names what starts the daemons, for a line that
+// runs on either system: launchd on macOS, their systemd units off it.
+func doctorSupervisorStarts() string {
+	if execx.OnMac() {
+		return "launchd starts them with"
+	}
+	return "their systemd units start them with"
 }
