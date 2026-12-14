@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factoryread"
@@ -22,6 +23,7 @@ import (
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/systemd"
 )
 
 const (
@@ -122,6 +124,9 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 	if _, err := os.Stat(bin); err != nil && !dry {
 		return fail("%s is missing\nfix: build it with `make build` in the checkout (or install magnum), then re-run magnum factory install", bin)
 	}
+	if daemonSys.underSystemd() {
+		return factoryInstallUnit(ctx, c, run, dry, f)
+	}
 	userHome, err := daemonSys.UserHome()
 	if err != nil {
 		return fail("find your home directory: %v\nfix: set HOME, then re-run magnum factory install", err)
@@ -169,6 +174,64 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 	return awaitFirstTick(ctx, c, "factory install", factoryFirstTick(c, old), began)
 }
 
+// factoryInstallUnit is `factory install` under systemd, where the
+// server's infrastructure writes the factory daemon's unit and magnum
+// never does: the build check, the guard of the work in flight (refused
+// unless --now, waited for with --drain, and the build checked again after
+// a drain), the unit's restart (restartUnit: a SIGTERM to its main process
+// and the wait for the new one Restart=always starts), then the wait for
+// the new factory daemon's first tick. A unit systemd does not load is
+// refused, with nothing stopped.
+func factoryInstallUnit(ctx context.Context, c *Context, run execx.Runner, dry bool, f restartFlags) int {
+	if !verifyBuild(ctx, c, run, "factory install") {
+		return 1
+	}
+	d := factoryUnitDaemon(c)
+	read := func() (systemd.Unit, bool) {
+		u, err := showUnit(ctx, run, d.unit)
+		switch {
+		case err != nil:
+			fmt.Fprintf(c.Stderr, "magnum factory install: %v\nfix: check that systemctl answers (`systemctl show %s`), then re-run magnum factory install\n", err, d.unit)
+			return u, false
+		case !u.Loaded():
+			fmt.Fprintf(c.Stderr, "magnum factory install: systemd does not load %s (%s): the server's infrastructure writes the unit, and magnum never writes a unit\n"+
+				"fix: install the unit from the infrastructure repository, then re-run magnum factory install\n", d.unit, u.State())
+			return u, false
+		}
+		return u, true
+	}
+	u, ok := read()
+	if !ok {
+		return 1
+	}
+	if dry {
+		fmt.Fprintln(c.Stdout, unitDryRun(d, u))
+		return 0
+	}
+	lift, ok := guardFactoryRestart(ctx, c, run, factoryInstallHold, f)
+	if !ok {
+		return 1
+	}
+	// A drain can wait hours, while the checkout is rebuilt and the unit
+	// changes: the build and the unit are read again.
+	if f.drain {
+		if u, ok = read(); !ok || !verifyBuild(ctx, c, run, "factory install") {
+			lift()
+			return 1
+		}
+	}
+	// first_tick.go: a tick that ends after this moment, under a pid other
+	// than the daemon's the install stops, is the new daemon's.
+	began := daemonSys.now()
+	old, _ := daemonSys.factoryPID(c.Layout)
+	if _, code := restartUnit(context.WithoutCancel(ctx), c, run, "factory install", d, u); code != 0 {
+		lift()
+		return code
+	}
+	fmt.Fprintf(c.Stdout, "logs: %s (systemd's capture of its output: %s)\n", d.log, d.journal())
+	return awaitFirstTick(ctx, c, "factory install", factoryFirstTick(c, old), began)
+}
+
 func newFactoryUninstallCmd(c *Context) *cobra.Command {
 	var dry bool
 	cmd := newCommand("", factoryUninstallUsage, "unload and delete the factory daemon's launchd agent (keeps its state)",
@@ -183,6 +246,11 @@ func newFactoryUninstallCmd(c *Context) *cobra.Command {
 func runFactoryUninstallCmd(c *Context, dry bool, pos []string) int {
 	if !daemonGroupNoArgs(c, "factory uninstall", "factory "+factoryUninstallUsage, pos) {
 		return 2
+	}
+	if daemonSys.underSystemd() {
+		fmt.Fprintf(c.Stderr, "magnum factory uninstall: %s\n", factoryUnitDaemon(c).adminOnly(
+			"systemd runs the factory daemon from a unit the server's infrastructure writes: magnum neither stops nor removes it", "stop"))
+		return 1
 	}
 	userHome, err := daemonSys.UserHome()
 	if err != nil {

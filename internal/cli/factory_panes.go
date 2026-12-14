@@ -143,7 +143,8 @@ func recordFactoryPanes(ctx context.Context, st *store.Store, b terminal.Endpoin
 // factoryPanesMove is the move of the factory's panes from where its agents
 // store st records them (from, where its runtime drives them) to where the
 // config puts them (to), for the engine (factory.PanesMove): launchd runs
-// the daemon when its job's label is in XPC_SERVICE_NAME; ToUp asks the new
+// the daemon when its job's label is in XPC_SERVICE_NAME, a systemd unit
+// when its environment says so (supervisedBy); ToUp asks the new
 // destination through its adapter (opened once, at its first ask): off
 // herdr it binds it to its server's ids (terminal.Binder: Rex's session by
 // its full id, herdr-core's core by its id), as the review daemon's move
@@ -153,7 +154,7 @@ func recordFactoryPanes(ctx context.Context, st *store.Store, b terminal.Endpoin
 func factoryPanesMove(cfg *config.Config, st *store.Store, from, to terminal.Endpoint, log *slog.Logger) *factory.PanesMove {
 	var dest terminal.Backend
 	bound := to
-	return &factory.PanesMove{From: from, To: to, Supervised: os.Getenv("XPC_SERVICE_NAME") == factory.LaunchLabel,
+	return &factory.PanesMove{From: from, To: to, Supervised: supervisedBy(os.Getenv, factory.LaunchLabel),
 		ToUp: func(ctx context.Context) error {
 			if dest == nil {
 				p, err := app.OpenPanesWith(cfg, to, app.Printf{Logger: log, Level: slog.LevelDebug, Src: "herdr"}, factoryBackends)

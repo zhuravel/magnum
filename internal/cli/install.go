@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
 
@@ -82,9 +83,13 @@ func runInstallCmd(c *Context, f installFlags, pos []string) int {
 		fmt.Fprintf(out, "state: %s\n", c.Layout.State())
 	}
 
-	// 2. launchd agent.
+	// 2. launchd agent (supervisor.go: under systemd, the unit's restart).
 	if !noLaunchd {
-		if code := installLaunchAgent(ctx, c, run, dry, f.restart); code != 0 {
+		install := installLaunchAgent
+		if daemonSys.underSystemd() {
+			install = installUnitRestart
+		}
+		if code := install(ctx, c, run, dry, f.restart); code != 0 {
 			return code
 		}
 	}
@@ -92,8 +97,13 @@ func runInstallCmd(c *Context, f installFlags, pos []string) int {
 	// 2b. magnum's own pane servers, for the backends the config selects
 	// (panes_server.go): none while its panes run in herdr. A server that
 	// runs is left running (a restart is `magnum panes restart`'s alone);
-	// --no-launchd leaves the Rex job, a LaunchAgent, alone too.
+	// --no-launchd leaves the Rex job, a LaunchAgent, alone too, and so
+	// does systemd: magnum runs no Rex server of its own off macOS.
 	for _, b := range selectedPaneServers(c.Config) {
+		if b == terminal.BackendRex && daemonSys.underSystemd() {
+			fmt.Fprintln(out, "rex: magnum writes no Rex LaunchAgent under systemd; the account's own Rex server is a user unit of the server's")
+			continue
+		}
 		if noLaunchd && b == terminal.BackendRex {
 			continue
 		}
@@ -192,6 +202,62 @@ func installLaunchAgent(ctx context.Context, c *Context, run execx.Runner, dry b
 	}
 	fmt.Fprintf(out, "logs: %s (launchd's stdout/stderr: %s)\n", c.Layout.DaemonLog(), launchd.LogPath(c.Layout.Logs()))
 	return 0
+}
+
+// installUnitRestart is install's step 2 under systemd, where the server's
+// infrastructure writes the review daemon's unit and magnum never does:
+// the binary the unit runs must accept the configuration (verifyBuild),
+// rounds in flight refuse it unless --now, or are waited for with --drain,
+// and the unit's restart (restartUnit) puts the daemon on the new build.
+// A unit systemd does not load is refused, with nothing stopped.
+func installUnitRestart(ctx context.Context, c *Context, run execx.Runner, dry bool, rf restartFlags) int {
+	out := c.Stdout
+	bin := c.Layout.Binary()
+	if _, err := os.Stat(bin); err != nil && !dry {
+		fmt.Fprintf(c.Stderr, "magnum install: %s is missing\nfix: build it with `make build` in the checkout, then re-run magnum install\n", bin)
+		return 1
+	}
+	if !verifyBuild(ctx, c, run, "install") {
+		return 1
+	}
+	d := reviewUnitDaemon(c)
+	u, err := showUnit(ctx, run, d.unit)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.Stderr, "magnum install: %v\nfix: check that systemctl answers (`systemctl show %s`), then re-run magnum install\n", err, d.unit)
+		return 1
+	case !u.Loaded():
+		fmt.Fprintf(c.Stderr, "magnum install: systemd does not load %s (%s): the server's infrastructure writes the unit, and magnum never writes a unit\n"+
+			"fix: install the unit from the infrastructure repository, then re-run magnum install\n", d.unit, u.State())
+		return 1
+	case dry:
+		fmt.Fprintln(out, unitDryRun(d, u))
+		return 0
+	}
+	if rf.drain {
+		endDrain, ok := c.guardRounds(ctx, run, "install", restartFlags{drain: true, timeout: rf.timeout})
+		if !ok {
+			return 1
+		}
+		defer endDrain()
+	} else if daemonRunning(ctx, c, run) && !c.refuseWhileRoundsRun("install", rf.now) {
+		return 1
+	}
+	if _, code := restartUnit(context.WithoutCancel(ctx), c, run, "install", d, u); code != 0 {
+		return code
+	}
+	fmt.Fprintf(out, "logs: %s (systemd's capture of its output: %s)\n", d.log, d.journal())
+	return 0
+}
+
+// unitDryRun is what a dry run of install or `factory install` says it
+// would do to d's unit u.
+func unitDryRun(d unitDaemon, u systemd.Unit) string {
+	if u.MainPID > 0 {
+		return fmt.Sprintf("dry-run: would send SIGTERM to pid %d, the main process of %s (%s), and wait for the new one its Restart=always starts",
+			u.MainPID, d.unit, u.State())
+	}
+	return fmt.Sprintf("dry-run: %s runs no main process (%s): would wait for the one its Restart=always starts", d.unit, u.State())
 }
 
 // pluginDir is the herdr plugin magnum links: the checkout when it holds the

@@ -133,7 +133,7 @@ func newStatusDeps(a *app.App, version string) statusDeps {
 		},
 		DaemonPID: func() (int, error) { return engine.DaemonPID(a.Layout) },
 		DiskFree:  inspDiskFree, DiskPath: inspHome(), Now: inspNow,
-		Version: version, Factory: statusFactoryControl(a.Layout), Volumes: stall.System().Volumes,
+		Version: version, Factory: statusFactoryControl(a.Layout, a.Config), Volumes: stall.System().Volumes,
 	}
 	if a.Panes.Agents != nil { // never a nil client in the interface
 		d.Herdr = a.Panes.Agents

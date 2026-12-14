@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -98,6 +99,14 @@ type daemonGroupSys struct {
 	// HCHello asks the herdr-core core on socket for its hello (panes_server.go);
 	// nil means hcterm's, over the socket, which never starts a core.
 	HCHello func(ctx context.Context, socket string) (hcterm.Hello, error)
+	// GOOS is the system the commands run on (runtime.GOOS), which picks
+	// what runs the daemons (supervisor.go: launchd on darwin, systemd off
+	// it) and where the boot is read; nil means darwin, so a test's
+	// daemonGroupSys that sets none takes launchd's paths on any host.
+	GOOS func() string
+	// ProcRoot is where Linux's /proc is read off macOS (the boot's id and
+	// time, control.go: machineBoot); "" means /proc.
+	ProcRoot string
 }
 
 // focusAgent focuses the pane of agent target in the herdr session on socket
@@ -136,6 +145,7 @@ var daemonSys = daemonGroupSys{
 	Kill:      syscall.Kill,
 	DaemonPID: engine.DaemonPID,
 	Sleep:     actSleep,
+	GOOS:      func() string { return runtime.GOOS },
 }
 
 // now is the time (Now, else time.Now).

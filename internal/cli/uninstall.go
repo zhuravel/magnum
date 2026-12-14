@@ -29,6 +29,12 @@ func runUninstallCmd(c *Context, dry, now bool, pos []string) int {
 	if !daemonGroupNoArgs(c, "uninstall", uninstallUsage, pos) {
 		return 2
 	}
+	if daemonSys.underSystemd() {
+		_ = c.LoadConfig() // the unit's name; a broken config keeps the default
+		fmt.Fprintf(c.Stderr, "magnum uninstall: %s\n", reviewUnitDaemon(c).adminOnly(
+			"systemd runs the daemon from a unit the server's infrastructure writes: magnum neither stops nor removes it", "stop"))
+		return 1
+	}
 	// A broken config must not block removal; only the herdr socket comes
 	// from it, and the herdr CLI has its own default.
 	socket := ""

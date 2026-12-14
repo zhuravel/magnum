@@ -428,9 +428,10 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// this daemon owes (factory/panes_move.go).
 		Panes: panes.Binding,
 		// The controls (factory/control.go): the build work.json names, and
-		// the Mac's boot time, which ends a drain for a reboot.
+		// the machine's boot (control.go: machineBoot), which ends a drain
+		// for a reboot.
 		Build: engine.CurrentBuild(c.Version, "").Label(),
-		Boot:  func(ctx context.Context) (engine.BootID, error) { return engine.ReadBoot(ctx, quiet) },
+		Boot:  machineBoot(quiet),
 		// The scratch space its agents managers share: the engine counts
 		// each of its removals as work a restart would cut.
 		Scratch: sp,

@@ -285,7 +285,7 @@ func TestDrainTimeoutAndCtrlCKeepTheDrainAndExit1(t *testing.T) {
 		t.Fatal("ctrl+c lifted the factory drain")
 	}
 
-	d := statusDeps{Store: h.st, Layout: h.c.Layout, Now: func() time.Time { return h.now }, Factory: statusFactoryControl(h.c.Layout),
+	d := statusDeps{Store: h.st, Layout: h.c.Layout, Now: func() time.Time { return h.now }, Factory: statusFactoryControl(h.c.Layout, nil),
 		DaemonPID: func() (int, error) { return 3, nil }}
 	r, err := statusGather(h.ctx, d, statusOptions{})
 	if err != nil {
@@ -444,7 +444,7 @@ func TestStatusShowsOneLinePerDaemonInTextAndJSON(t *testing.T) {
 	if code := h.cmd("pause", "--factory", "--for", "3h30m", "lunch"); code != 0 {
 		t.Fatalf("pause --factory: exit %d: %s", code, h.errb.String())
 	}
-	d := statusDeps{Store: h.st, Layout: h.c.Layout, Now: func() time.Time { return h.now }, Factory: statusFactoryControl(h.c.Layout),
+	d := statusDeps{Store: h.st, Layout: h.c.Layout, Now: func() time.Time { return h.now }, Factory: statusFactoryControl(h.c.Layout, nil),
 		DaemonPID: func() (int, error) { return 3, nil }}
 	r, err := statusGather(h.ctx, d, statusOptions{})
 	if err != nil {

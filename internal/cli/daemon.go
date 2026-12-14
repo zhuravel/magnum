@@ -190,7 +190,11 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 			fmt.Fprintf(c.Stderr, "magnum daemon: refresh the herdr plugin in %s: %v\n", dir, err)
 		}
 	}
-	e := engine.FromApp(a, daemonGate(c, a))
+	e := engine.FromApp(a, daemonGate(c, a), func(d *engine.Deps) {
+		if a.Runner != nil {
+			d.Boot = machineBoot(a.Runner) // control.go: sysctl on macOS, /proc elsewhere
+		}
+	})
 	err = e.Run(ctx, eo)
 	var rep daemonDryRunReport
 	if o.DryRun {
@@ -265,12 +269,12 @@ func claimDaemon(c *Context, o daemonOptions, eo engine.Options) (*engine.Claim,
 // build (recorded for the CLI's skew check: the version stamped into this
 // binary and the binary launchd starts), the check a new build on disk passes
 // before the daemon restarts on it, and whether launchd runs this daemon
-// (it sets XPC_SERVICE_NAME to the job's label), which restart_on_new_build
-// needs to start it again.
+// (it sets XPC_SERVICE_NAME to the job's label) or a systemd unit does
+// (supervisedBy), which restart_on_new_build needs to start it again.
 func daemonEngineOptions(c *Context, o daemonOptions) engine.Options {
 	run := daemonSys.runner(false, c.Stdout)
 	opts := engine.Options{Once: o.Once, Build: engine.CurrentBuild(c.Version, c.Layout.Binary()),
-		Supervised: daemonSys.Getenv("XPC_SERVICE_NAME") == launchd.DefaultLabel}
+		Supervised: supervisedBy(daemonSys.Getenv, launchd.DefaultLabel)}
 	if !o.DryRun {
 		opts.CheckBuild = newBuildCheck(c, run)
 	}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/launchd"
 )
 
@@ -30,6 +31,9 @@ func runDaemonStopCmd(c *Context, pos []string, now bool) int {
 	}
 	ctx := context.Background()
 	run := daemonSys.runner(false, c.Stdout)
+	if daemonSys.underSystemd() {
+		return stopUnderSystemd(ctx, c, run)
+	}
 	uid := daemonSys.UID()
 	label := launchd.DefaultLabel
 
@@ -64,5 +68,40 @@ func runDaemonStopCmd(c *Context, pos []string, now bool) int {
 	if !stopped {
 		fmt.Fprintln(c.Stdout, "the daemon is not running and launchd does not manage it")
 	}
+	return 0
+}
+
+// stopUnderSystemd is daemon-stop under systemd: only the server's admin
+// stops the review daemon's unit, so while systemd loads it and it is not
+// stopped the command refuses, signals nothing and names the admin
+// helper's verb. A daemon run by hand while the unit runs none (it is not
+// loaded, or the admin stopped it) is the account's own, and gets SIGTERM
+// as on the Mac.
+func stopUnderSystemd(ctx context.Context, c *Context, run execx.Runner) int {
+	d := reviewUnitDaemon(c)
+	u, err := showUnit(ctx, run, d.unit)
+	switch {
+	case err != nil:
+		fmt.Fprintf(c.Stderr, "magnum daemon-stop: %v\nfix: check that systemctl answers (`systemctl show %s`), then retry\n", err, d.unit)
+		return 1
+	case u.Loaded() && !u.Stopped():
+		fmt.Fprintf(c.Stderr, "magnum daemon-stop: %s\n", d.adminOnly(fmt.Sprintf("systemd runs the daemon (%s is %s) and starts it again "+
+			"whenever it exits: magnum does not stop a unit", d.unit, u.State()), "stop"))
+		return 1
+	}
+	pid, err := daemonSys.DaemonPID(c.Layout)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum daemon-stop: warning: %v\n", err)
+		pid = 0
+	}
+	if pid == 0 {
+		fmt.Fprintf(c.Stdout, "the daemon is not running and systemd does not run it (%s is %s)\n", d.unit, u.State())
+		return 0
+	}
+	if err := stopMagnumDaemon(ctx, run, c.Layout, pid); err != nil {
+		fmt.Fprintf(c.Stderr, "magnum daemon-stop: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(c.Stdout, "stopped the daemon running outside systemd (pid %d)\n", pid)
 	return 0
 }
