@@ -11575,6 +11575,34 @@ Leave the factory's `focus.json` out of the copied data dir: it names a screen's
 and the factory holds its toasts while a magnum process has that pid. `work.json` and `tick.json` need
 nothing: the factory writes them again at its start and at each tick.
 
+### Checking a machine
+
+`magnum doctor` checks what magnum, the factory and QA need on this machine. Run it on a new Mac or server
+before the first start, and again after you install or upgrade a tool. A check runs only when the configuration
+needs it. A check that does not apply prints SKIP with the reason. The checks of a group run at the same time,
+each with its own time limit. Besides the checks that the sections above name, doctor checks these:
+
+- The machine's tools. `git` must be 2.40 or later (`git merge-tree --write-tree --merge-base`), and 2.51 or later while a
+  `[[factory.repo]]` has a staging env. `gh` must be 2.17.0 or later (`gh auth token`). Doctor also checks
+  `clauth` when it is on `PATH` or a `[kinds.*]` names it, the version of `mise`, `ps`, and the read of the
+  processes' working directories (lsof on macOS, `/proc` on Linux).
+- The toolchain of each `[[pool]]` and `[[factory.repo]]`: `mise ls --current` in its first checkout, else in its
+  main clone. A tool that is not installed gives a WARN with `mise -C <dir> install`. Configuration files that
+  mise does not trust give a WARN with `mise -C <dir> trust --all`.
+- Each PostgreSQL that the `services` key of a `[[pool]]` or `[[factory.repo]]` lists. Doctor opens a connection
+  and closes it at once, as the daemons do.
+- Docker, when a command of the configuration runs `docker`, or when a container publishes the port of a database
+  that the work needs. A WARN names such a container with no restart policy.
+- The QA browser, while QA is on: the Chrome that the factory starts, found where the factory looks, and its
+  version. On Linux, doctor also runs it once headless with the flags of the QA walk and a temporary profile.
+  Doctor also checks `agent-browser`, which the QA walker drives the browser with.
+- SSH, only when the remote or a submodule of a main clone is an ssh URL, or `[nudge] needs_command` runs `ssh`.
+  Doctor checks that the ssh agent holds a key, or that a key file that ssh offers exists. It checks that the
+  key of each ssh host is in a known-hosts file. It counts keys and looks at key files, but it never reads a key
+  or prints a fingerprint, and it connects to no host.
+- `[nudge] needs_command`, when it is set. Doctor runs it once with no terminal. It must print the list of
+  `magnum needs --json` within 15 seconds.
+
 ## Under the hood
 
 | Package | Role |
@@ -12004,6 +12032,9 @@ Off macOS, magnum works as follows:
 - The memory sample reads your user slice's PSI, `/proc/meminfo` and the slice's `memory.current` against its
   `memory.high`, with no sysctl (see the memory paragraphs above), so the memory hold, the factory's start gate
   and its hold work as on macOS.
+- `magnum doctor` looks up the factory daemon's programs on the `PATH` of its unit's `Environment=`. It skips the
+  check of the code signature, runs the QA browser once headless, and reads the working directories from `/proc`
+  ([Checking a machine](#checking-a-machine)).
 
 - The daemons run under systemd, not launchd: `magnum install` and the daemon commands read and signal their
   units (see [Under systemd](#under-systemd)).

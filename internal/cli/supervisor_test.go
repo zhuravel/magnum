@@ -88,6 +88,7 @@ const serverBin = "/home/alice/Projects/magnum/bin/magnum"
 // delivered to the units and the pidfiles following them (review: the
 // review daemon's, factory: the factory daemon's).
 func onLinux(t *testing.T, dt *daemonGroupTest, review, factory *fakeUnit) {
+	t.Helper()
 	t.Cleanup(execx.SetHostOS("linux"))
 	pidOf := func(u *fakeUnit) func(paths.Layout) (int, error) {
 		return func(paths.Layout) (int, error) {

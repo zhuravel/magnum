@@ -138,6 +138,9 @@ var doctorHelpEntries = []doctorHelpEntry{
 	{"saves", "save before a discard keeps failing"}, {"save", "save before a discard keeps failing"},
 	{"registry", "registry"},
 	{"controls", "pause.json and reboot-drain.json"},
+	{"tool", "the machine's tools: git"}, {"process cwds", "processes' working directories"}, {"toolchain", "the toolchain each [[pool]]"},
+	{"postgres", "each postgresql"}, {"docker", "docker when a command"}, {"browser", "the browser while qa is on"},
+	{"agent-browser", "agent-browser"}, {"ssh", "ssh when a main clone"},
 }
 
 // `magnum doctor --help` lists what doctor checks: the memory check was in

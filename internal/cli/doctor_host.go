@@ -62,14 +62,15 @@ func doctorTerminal(_ context.Context, d doctorDeps) []doctorCheck {
 // Off macOS they run in the user's login shell (execx.LoginShellOf: $SHELL,
 // bash on a server), which reads its own profile (doctorShimsFix).
 //
-// Without mise (not on PATH, no [[pool]], a LaunchAgent that does not use
-// it) there is nothing to check and it reports SKIP.
+// Without mise (not on PATH, no [[pool]] or [[factory.repo]], a
+// LaunchAgent that does not use it) there is nothing to check and it
+// reports SKIP.
 func doctorLoginShell(ctx context.Context, d doctorDeps) []doctorCheck {
 	const name = "login shell"
 	if doctorMiseUse(ctx, d) == "" {
-		users := "neither a [[pool]] nor the LaunchAgent uses it"
+		users := "no [[pool]], [[factory.repo]] or LaunchAgent uses it"
 		if !execx.OnMac() {
-			users = "no [[pool]] uses it"
+			users = "no [[pool]] or [[factory.repo]] uses it"
 		}
 		return []doctorCheck{doctorSkipped(name, "mise is not on PATH and "+users+": no shims to check")}
 	}
@@ -136,7 +137,7 @@ func doctorMemory(ctx context.Context, d doctorDeps) []doctorCheck {
 	if d.Run == nil {
 		return nil
 	}
-	s := engine.ReadMemoryIn(ctx, d.Run, d.MemoryRoot, time.Now())
+	s := engine.ReadMemoryIn(ctx, d.Run, d.Root, time.Now())
 	pressure := "memory pressure " + engine.PressureName(s.Level)
 	if psi := s.PSIText(); psi != "" {
 		pressure += " (" + psi + ")"

@@ -109,12 +109,16 @@ func doctorMiseOnPath(ctx context.Context, d doctorDeps) string {
 	return ""
 }
 
-// doctorMiseUse says why this machine needs mise: a [[pool]], a
+// doctorMiseUse says why this machine needs mise: a [[pool]] or a
+// [[factory.repo]], whose checkouts run their tools through it, a
 // LaunchAgent that starts the daemon through it, or mise on PATH; "" when
 // nothing does.
 func doctorMiseUse(ctx context.Context, d doctorDeps) string {
-	if d.Config != nil && len(d.Config.Pools) > 0 {
+	switch {
+	case d.Config != nil && len(d.Config.Pools) > 0:
 		return "pool slots run their tools through mise"
+	case d.Config != nil && len(d.Config.Factory.Repos) > 0:
+		return "the factory's copies run their tools through mise"
 	}
 	if prog, found, err := doctorPlistProgram(d); found && err == nil && isMiseProgram(prog) {
 		return "the LaunchAgent starts the daemon through mise"

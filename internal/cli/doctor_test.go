@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -137,6 +138,15 @@ func doctorFixture(t *testing.T) (*inspFixture, doctorDeps, *fakeDoctorHerdr, *f
 		{Prefix: []string{"whiteboard", "api", "whiteboard_status"}, Result: execx.Result{Stdout: []byte(`{"event":"whiteboard_status","running":true}` + "\n")}},
 		{Prefix: []string{"/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"}, Result: execx.Result{Stdout: []byte("1\n")}},
 		{Prefix: []string{"/usr/sbin/sysctl", "-n", "vm.swapusage"}, Result: execx.Result{Stdout: []byte("total = 2048.00M  used = 0.00M  free = 2048.00M  (encrypted)\n")}},
+		{Prefix: []string{"git", "version"}, Result: execx.Result{Stdout: []byte("git version 2.52.0\n")}},
+		{Prefix: []string{"git", "-C", cfg.Pools[0].MainClone, "config", "--get-regexp"}, Result: execx.Result{Stdout: []byte("remote.origin.url https://github.com/talkable/talkable.git\n")}},
+		{Prefix: []string{"gh", "--version"}, Result: execx.Result{Stdout: []byte("gh version 2.83.1 (2026-11-20)\nhttps://github.com/cli/cli/releases/tag/v2.83.1\n")}},
+		{Prefix: []string{"clauth", "--version"}, Err: &execx.RunError{Cmd: execx.Cmd{Name: "clauth"}, Err: &exec.Error{Name: "clauth", Err: exec.ErrNotFound}}},
+		{Prefix: []string{"mise", "--version"}, Result: execx.Result{Stdout: []byte("2026.12.1 macos-arm64 (2026-12-10)\n")}},
+		{Prefix: []string{"mise", "-C", f.Home + "/talkable.review1", "ls", "--current"}, Result: execx.Result{Stdout: []byte(`{"ruby":[{"version":"3.4.1","requested_version":"3.4.1","installed":true}]}`)}},
+		{Prefix: []string{"ps", "-A"}, Result: execx.Result{Stdout: []byte(fmt.Sprintf("%6d     1 %6d S    Mon Dec 14 10:15:00 2026     magnum.test\n", os.Getpid(), os.Getpid()))}},
+		{Prefix: []string{"lsof", "-b", "-w", "-a", "-d", "cwd"}, Result: execx.Result{Stdout: []byte(fmt.Sprintf("p%d\nfcwd\nn%s\n", os.Getpid(), f.Home))}},
+		{Prefix: []string{"docker", "version"}, Err: &execx.RunError{Cmd: execx.Cmd{Name: "docker"}, Err: &exec.Error{Name: "docker", Err: exec.ErrNotFound}}},
 	}
 	h := &fakeDoctorHerdr{info: herdr.ServerInfo{Version: "0.9.1", Protocol: 22}, plugins: []string{"other.plugin", "zhuravel.magnum"}}
 	ag := &fakeDoctorAgents{wrapper: map[string]bool{"codex": true, "claude": true}}
