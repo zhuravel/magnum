@@ -242,7 +242,8 @@ own_prs = "board"                 # where your own open PRs are listed: "board" 
                                   # its tasks, with f, F, K, r, R, z, M and U) and the board's open PRs leave them out (drafts, closed ones
                                   # and those of a repository no [[watch]] covers stay), its footer counting them
 
-# Nudges: `magnum nudge run` (its own LaunchAgent: `magnum nudge install`) tells you when something new waits on you
+# Nudges: `magnum nudge run` (its own LaunchAgent: `magnum nudge install`, on macOS alone; daemons on a server are
+# read through needs_command) tells you when something new waits on you
 # (what `magnum needs` lists, the red line at the top of both screens) and reminds you until you act: aloud through
 # voice_command, and in a Mac notification through terminal-notifier, whose click runs `magnum goto <key>` (the pane
 # where you act on it). A new item at once, then a reminder at each of remind_after and every remind_every after;
@@ -284,6 +285,14 @@ voice_command = ["say"]           # the argv that speaks, no shell (~ expands in
                                   # passes, the rest said when it stops); what did not go out is told by the next
                                   # pass. Run only on a pass that would say a line, while voice is on and no call is
                                   # on (on_call_command asks first). Needs notifier
+# needs_command = []              # the argv that prints what waits on you, in the shape `magnum needs --json` prints
+                                  # it, no shell (~ expands in its first word); [] = this machine's registries. For
+                                  # daemons on a server: ["ssh", "-o", "BatchMode=yes", "server", "magnum needs
+                                  # --json"]. Run once a pass, at most 15s and 4 MiB of output; a failure, a run past
+                                  # 15s, more output or JSON not of that shape leaves the list unknown, never empty:
+                                  # nothing new is said, the waits already heard are kept for 15 minutes, and the log
+                                  # says each cause once. A notification's click then runs nothing (goto shows this
+                                  # machine's panes)
 notifier = ""                     # terminal-notifier's path (~ expands; a bare name is looked up on PATH), such as
                                   # "/opt/homebrew/bin/terminal-notifier"; "" = no notification. macOS must allow
                                   # it: System Settings > Notifications > terminal-notifier > Allow
