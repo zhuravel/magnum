@@ -233,7 +233,7 @@ func TestTheBrokerClientNeverConnectsFromAPane(t *testing.T) {
 		want   string
 	}{
 		"a pane":           {cgroupOf(paneCgroup), "runs in a pane: the key broker refuses it"},
-		"another unit":     {cgroupOf("/system.slice/cron.service"), "runs outside magnum's daemon units and SSH logins"},
+		"another unit":     {cgroupOf("/system.slice/cron.service"), "runs outside magnum's daemon units (magnum-review.service, magnum-factory.service) and SSH logins"},
 		"no cgroup file":   {func() ([]byte, error) { return nil, os.ErrNotExist }, "cannot read this process's cgroup"},
 		"cgroup v1 only":   {func() ([]byte, error) { return []byte("1:name=systemd:/x\n"), nil }, "cannot read this process's cgroup"},
 		"another account":  {cgroupOf("/user.slice/user-1002.slice/magnum-review.service"), "runs outside"},
@@ -519,7 +519,8 @@ func TestABrokerAnswerItCannotUseIsUnavailable(t *testing.T) {
 
 // A request the broker would refuse by its shape alone (an identity name
 // outside its pattern, a mint without repositories, a permission it never
-// mints) never opens a connection: a connection without a full, valid
+// mints, one outside its allowlist or above its level there) never opens a
+// connection: a connection without a full, valid
 // line pages the operator.
 func TestABadRequestNeverConnects(t *testing.T) {
 	kb := newFakeBroker(t, newClock())
@@ -529,11 +530,13 @@ func TestABadRequestNeverConnects(t *testing.T) {
 		repos []string
 		perms map[string]string
 	}{
-		"a name with a space": {"k b", []string{"example-repo"}, map[string]string{"contents": "read"}},
-		"no repositories":     {"kb", nil, map[string]string{"contents": "read"}},
-		"workflows":           {"kb", []string{"example-repo"}, map[string]string{"workflows": "write"}},
-		"a repository twice":  {"kb", []string{"Example-Repo", "example-repo"}, map[string]string{"contents": "read"}},
-		"admin level":         {"kb", []string{"example-repo"}, map[string]string{"contents": "admin"}},
+		"a name with a space":            {"k b", []string{"example-repo"}, map[string]string{"contents": "read"}},
+		"no repositories":                {"kb", nil, map[string]string{"contents": "read"}},
+		"workflows":                      {"kb", []string{"example-repo"}, map[string]string{"workflows": "write"}},
+		"a repository twice":             {"kb", []string{"Example-Repo", "example-repo"}, map[string]string{"contents": "read"}},
+		"admin level":                    {"kb", []string{"example-repo"}, map[string]string{"contents": "admin"}},
+		"outside the broker's allowlist": {"kb", []string{"example-repo"}, map[string]string{"packages": "read"}},
+		"above its allowlist level":      {"kb", []string{"example-repo"}, map[string]string{"statuses": "write"}},
 	} {
 		_, err := b.Mint(t.Context(), req.id, req.repos, req.perms)
 		var be *BrokerError

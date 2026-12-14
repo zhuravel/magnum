@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,8 +54,9 @@ type App struct {
 	// broker is the key broker that mints the App's tokens (key_broker;
 	// nil: the App signs its own JWTs with its key). brokerGen is the
 	// broker's Generation the cached token was minted in (under mu).
-	broker    *Broker
-	brokerGen uint64
+	broker      *Broker
+	brokerGen   uint64
+	brokerUnits []string // the daemons' units the shared client allows (WithKeyBrokerUnits)
 
 	mu         sync.Mutex
 	token      string
@@ -108,6 +110,13 @@ func WithFixer(fullNames ...string) AppOption {
 // shared client of cfg.KeyBroker's socket (tests).
 func WithBroker(b *Broker) AppOption { return func(a *App) { a.broker = b } }
 
+// WithKeyBrokerUnits names the daemons' system units whose cgroups the key
+// broker allows (BrokerUnits of the config) for the shared client of
+// cfg.KeyBroker's socket. None given: the defaults.
+func WithKeyBrokerUnits(units ...string) AppOption {
+	return func(a *App) { a.brokerUnits = slices.Clone(units) }
+}
+
 // NewApp returns the App identity described by cfg. The PEM comes from
 // private_key_file, else the env var cfg.PrivateKeyEnv read through getenv
 // (PEM text or a file path); an App with key_broker names no key, and the
@@ -128,7 +137,7 @@ func NewApp(cfg config.Identity, layout paths.Layout, client *http.Client, geten
 		o(a)
 	}
 	if a.broker == nil && cfg.KeyBroker != "" {
-		a.broker = SharedBroker(cfg.KeyBroker)
+		a.broker = SharedBroker(cfg.KeyBroker, a.brokerUnits...)
 	}
 	return a
 }

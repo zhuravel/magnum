@@ -66,8 +66,9 @@ func helloBroker(t *testing.T, answer string) (socket string, ops func() []strin
 func withDoctorKeyBroker(t *testing.T, cg string) {
 	t.Helper()
 	old := doctorKeyBroker
-	doctorKeyBroker = func(socket string) *identity.Broker {
-		return identity.NewBroker(socket, identity.WithBrokerCgroup(func() ([]byte, error) { return []byte("0::" + cg + "\n"), nil }, 1001))
+	doctorKeyBroker = func(socket string, units ...string) *identity.Broker {
+		return identity.NewBroker(socket, identity.WithBrokerCgroup(func() ([]byte, error) { return []byte("0::" + cg + "\n"), nil }, 1001),
+			identity.WithBrokerUnits(units...))
 	}
 	t.Cleanup(func() { doctorKeyBroker = old })
 }
@@ -138,3 +139,20 @@ func TestIdentitiesCheckFromAPaneRecordsNoVerdict(t *testing.T) {
 
 // errorsJoinPlace is err that is also identity.ErrBrokerPlace.
 func errorsJoinPlace(err error) error { return errors.Join(err, identity.ErrBrokerPlace) }
+
+// Doctor asks the key broker from the daemons' units the config names
+// ([daemon] and [factory] systemd_unit), as the daemons' own clients do:
+// doctor run by the review daemon's unit of another name still asks.
+func TestDoctorsKeyBrokerAllowsTheConfiguredUnits(t *testing.T) {
+	socket, ops := helloBroker(t, `{"instance":"5f0c2b9e8d7a41c3b6e2f0a1d9c8b7a6","ok":true}`)
+	withDoctorKeyBroker(t, "/user.slice/user-1001.slice/example-review.service")
+	cfg := brokerConfig(socket)
+	cfg.Daemon.SystemdUnit = "example-review.service"
+	m := doctorByName(doctorIdentities(context.Background(), doctorDeps{Config: cfg}))
+	if c := m["key broker "+socket]; c.Status != doctorPass {
+		t.Errorf("key broker from the configured unit = %+v", c)
+	}
+	if got := ops(); len(got) != 1 {
+		t.Errorf("ops = %v, want one hello", got)
+	}
+}
