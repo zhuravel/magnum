@@ -133,6 +133,9 @@ func (c *Config) Validate() error {
 			if id.Former {
 				errs = append(errs, fmt.Errorf("identity %s: former is for an App identity (kind = \"app\"), not your own gh login", id.Name))
 			}
+			if id.KeyBroker != "" {
+				errs = append(errs, fmt.Errorf("identity %s: key_broker is for kind app (magnum mints no token for your own gh login)", id.Name))
+			}
 			if id.GHConfigDir != "" && !filepath.IsAbs(id.GHConfigDir) {
 				errs = append(errs, fmt.Errorf("identity %s: gh_config_dir must be absolute after expansion: %s", id.Name, id.GHConfigDir))
 			}
@@ -1385,17 +1388,19 @@ func (id Identity) validateApp() []error {
 		return errs
 	}
 	if id.AppID == 0 || id.InstallationID == 0 || len(id.appKeySources()) == 0 {
-		errs = append(errs, fmt.Errorf("identity %s: app needs app_id, installation_id and private_key_file (or private_key_env)", id.Name))
+		errs = append(errs, fmt.Errorf("identity %s: app needs app_id, installation_id and private_key_file (or private_key_env, or key_broker)", id.Name))
 	}
 	if id.ClientID == "" {
 		errs = append(errs, fmt.Errorf("identity %s: app needs client_id (JWT iss)", id.Name))
 	}
+	errs = append(errs, id.validateKeyBroker()...)
 	return append(errs, id.validateTokenKeys()...)
 }
 
 // appKeySources names the keys id's private key comes from, as set: an
-// App's mints read private_key_file, else private_key_env. A live App
-// names at least one; a former one none.
+// App's mints read private_key_file, else private_key_env, or ask the key
+// broker (key_broker), which holds the key. A live App names at least one
+// (key_broker alone, validateKeyBroker); a former one none.
 func (id Identity) appKeySources() []string {
 	var out []string
 	if id.PrivateKeyFile != "" {
@@ -1404,7 +1409,49 @@ func (id Identity) appKeySources() []string {
 	if id.PrivateKeyEnv != "" {
 		out = append(out, "private_key_env")
 	}
+	if id.KeyBroker != "" {
+		out = append(out, "key_broker")
+	}
 	return out
+}
+
+// brokerNeverMints are the permissions the key broker never mints,
+// whatever its policy says (with every organization_* one): a mint that
+// asks for one is refused, and every refusal pages the operator.
+var brokerNeverMints = []string{"workflows", "administration", "secrets"}
+
+// BrokerNeverMints reports whether the key broker refuses to mint
+// permission perm whatever its policy: workflows, administration, secrets
+// and every organization_* permission.
+func BrokerNeverMints(perm string) bool {
+	return slices.Contains(brokerNeverMints, perm) || strings.HasPrefix(perm, "organization_")
+}
+
+// validateKeyBroker checks the key broker of App id (key_broker; nothing
+// without one): it is the App's only key source, an absolute socket path,
+// and the broker's mints are narrowed (token_repositories and
+// token_permissions, without a permission it never mints), since the
+// broker refuses any other mint and each refusal pages the operator.
+func (id Identity) validateKeyBroker() []error {
+	if id.KeyBroker == "" {
+		return nil
+	}
+	var errs []error
+	if id.PrivateKeyFile != "" || id.PrivateKeyEnv != "" {
+		errs = append(errs, fmt.Errorf("identity %s: an App names one source of its key: key_broker, or private_key_file (or private_key_env), not both", id.Name))
+	}
+	if !filepath.IsAbs(id.KeyBroker) {
+		errs = append(errs, fmt.Errorf("identity %s: key_broker must be an absolute socket path: %s", id.Name, id.KeyBroker))
+	}
+	if len(id.TokenRepositories) == 0 || len(id.TokenPermissions) == 0 {
+		errs = append(errs, fmt.Errorf("identity %s: key_broker needs token_repositories and token_permissions: the key broker refuses a mint that does not narrow both", id.Name))
+	}
+	for _, k := range slices.Sorted(maps.Keys(id.TokenPermissions)) {
+		if BrokerNeverMints(k) {
+			errs = append(errs, fmt.Errorf("identity %s: token_permissions %s: the key broker never mints it (workflows, administration, secrets, organization_*)", id.Name, k))
+		}
+	}
+	return errs
 }
 
 // appFieldsSet names the keys of a live App id sets: its ids, its key
