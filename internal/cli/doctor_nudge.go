@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // doctorNudge checks [nudge]: off macOS, where the nudges never run
@@ -15,12 +18,13 @@ import (
 // voice names a program, the notifier is an executable file (when it names
 // a path), and macOS did not refuse it at the last post `magnum nudge run`
 // made (nudge.json's notifier_denied: a WARN naming where to allow it), the
-// first problem winning; and with on_call_command or audio_playing_command
-// set while the voice is on, and with needs_command set, a check of its
-// own for each says whether its program is found (doctorNudgeProgram), so
-// it never hides the notifier's warnings. A problem warns: the nudges go on
-// with what works.
-func doctorNudge(_ context.Context, d doctorDeps) []doctorCheck {
+// first problem winning; with on_call_command or audio_playing_command set
+// while the voice is on, a check of its own for each says whether its
+// program is found (doctorNudgeProgram), so it never hides the notifier's
+// warnings; and needs_command gets a check of its own (doctorNudgeNeeds),
+// a SKIP while it is empty. A problem warns: the nudges go on with what
+// works.
+func doctorNudge(ctx context.Context, d doctorDeps) []doctorCheck {
 	const name = "nudge"
 	n := d.Config.Nudge
 	if !execx.OnMac() {
@@ -40,14 +44,55 @@ func doctorNudge(_ context.Context, d doctorDeps) []doctorCheck {
 		{name: "nudge audio", key: "audio_playing_command", argv: n.AudioPlayingCommand, none: "no audio", voiceOnly: true,
 			missed: "the voice speaks over your music and videos",
 			works:  "a line is shown as a notification alone while other audio plays"},
-		{name: "nudge needs", key: "needs_command", argv: n.NeedsCommand, none: "a list not read",
-			missed: "nothing new is said and no new wait is heard", works: "what waits on you is read from it"},
 	} {
 		if c, ok := doctorNudgeProgram(d, executable, p); ok {
 			checks = append(checks, c)
 		}
 	}
-	return checks
+	return append(checks, doctorNudgeNeeds(ctx, d, executable))
+}
+
+// doctorNudgeNeeds is the check of [nudge] needs_command: a SKIP while it is
+// empty (the nudges read this machine's registries); its program, as
+// doctorNudgeProgram checks it; and, the program found, one run of the
+// command as a pass runs it (nudgeRemoteNeeds: no terminal, no stdin,
+// nudgeNeedsTimeout): a PASS when it prints one list in `magnum needs
+// --json`'s shape, naming how many items it holds and whether each daemon's
+// part was read, else a WARN with how it failed in the nudges' own words,
+// which never quote its command line or its output.
+func doctorNudgeNeeds(ctx context.Context, d doctorDeps, executable func(string) bool) doctorCheck {
+	const name = "nudge needs"
+	argv := d.Config.Nudge.NeedsCommand
+	if len(argv) == 0 {
+		return doctorSkipped(name, "[nudge] needs_command is empty: the nudges read what waits on you from this machine's registries")
+	}
+	c, _ := doctorNudgeProgram(d, executable, doctorNudgeCheck{name: name, key: "needs_command", argv: argv, none: "a list not read",
+		missed: "nothing new is said and no new wait is heard", works: "what waits on you is read from it"})
+	if c.Status != doctorPass || d.Run == nil {
+		return c
+	}
+	l, err := nudgeRemoteNeeds(ctx, d.Run, argv, time.Now())
+	if err != nil {
+		words := err.Error()
+		if ne, ok := errors.AsType[*nudgeNeedsError](err); ok {
+			words = ne.words
+		}
+		return doctorWarned(name, fmt.Sprintf("[nudge] needs_command's program %s is found, but one run gave no list (%s): every pass counts as "+
+			"a list not read, so nothing new is said and no new wait is heard", argv[0], words),
+			"run needs_command by hand: with no terminal it must print `magnum needs --json`'s list within "+nudgeNeedsTimeout.String()+
+				" (an ssh needs -o BatchMode=yes and a key its agent holds), then run `magnum nudge status`")
+	}
+	read := "both daemons' parts read"
+	switch {
+	case !l.Review && !l.Factory:
+		read = "neither daemon's part read"
+	case !l.Factory:
+		read = "the review daemon's part read, no factory daemon's"
+	case !l.Review:
+		read = "the factory daemon's part read, not the review daemon's"
+	}
+	return doctorOK(name, fmt.Sprintf("needs_command (%s) answered one list as `magnum needs --json` prints it: %s, %s",
+		argv[0], textx.Count(len(l.Items), "item waits", "items wait"), read))
 }
 
 // doctorNudgeCheck is one of [nudge]'s commands, as doctor checks its

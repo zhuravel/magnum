@@ -239,6 +239,7 @@ func TestDoctorChecksTheCallCommandsProgram(t *testing.T) {
 				nudge = c
 			case "nudge call":
 				call, hasCall = c, true
+			case "nudge needs": // its own test
 			default:
 				t.Fatalf("a check of another name: %+v", c)
 			}

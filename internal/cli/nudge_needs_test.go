@@ -315,7 +315,7 @@ func TestDoctorChecksTheNeedsCommandsProgram(t *testing.T) {
 	if c, ok := check([]string{"/opt/bin/server-needs"}, true); !ok || c.Status != doctorWarn || !strings.Contains(c.Detail, "not an executable file") {
 		t.Errorf("a path that is no executable file: %+v %v", c, ok)
 	}
-	if c, ok := check(nil, true); ok {
-		t.Errorf("no needs_command: %+v, want no check", c)
+	if c, ok := check(nil, true); !ok || c.Status != doctorSkip || !strings.Contains(c.Detail, "needs_command is empty") {
+		t.Errorf("no needs_command: %+v %v, want a SKIP saying it is empty", c, ok)
 	}
 }
