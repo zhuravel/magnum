@@ -228,6 +228,20 @@ func (f *fakeRuntime) wakeList() []agenthooks.Event {
 	return slices.Clone(f.wakes)
 }
 
+// EndPauses counts the engine's call to end the expired pauses.
+func (f *fakeRuntime) EndPauses() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endPauses++
+}
+
+// endPausesCount is how often the engine called EndPauses.
+func (f *fakeRuntime) endPausesCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.endPauses
+}
+
 func (f *fakeRuntime) observeCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

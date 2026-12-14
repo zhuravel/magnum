@@ -190,6 +190,7 @@ type fakeRuntime struct {
 	wakes       []agenthooks.Event
 	wakeCtxs    []context.Context
 	observes    int
+	endPauses   int // the engine's EndPauses calls
 	waitWakes   int
 	order       []string
 	onWake      func(ev agenthooks.Event)

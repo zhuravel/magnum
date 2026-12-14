@@ -1,0 +1,428 @@
+package engine
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/services"
+)
+
+// spoolRec is a record of the alert spool as the watcher reads it.
+type spoolRec struct {
+	Daemon string   `json:"daemon"`
+	Kind   string   `json:"kind"`
+	Tool   *string  `json:"tool"`
+	Reason *string  `json:"reason"`
+	Until  *string  `json:"until"`
+	Pct    *float64 `json:"pct"`
+	Cap    *float64 `json:"cap"`
+	Count  *int     `json:"count"`
+	PR     *int     `json:"pr"`
+}
+
+// withSpool gives the harness an alert spool in a directory of its own.
+func withSpool(dir *string) func(*harness) {
+	return func(h *harness) {
+		*dir = filepath.Join(h.t.TempDir(), "alerts")
+		h.d.Alerts = alertspool.New(*dir, alertspool.Review)
+	}
+}
+
+func newSpoolHarness(t *testing.T, mods ...func(*harness)) (*harness, string) {
+	t.Helper()
+	var dir string
+	h := newHarness(t, append([]func(*harness){withSpool(&dir)}, mods...)...)
+	return h, dir
+}
+
+// spooled are the spool's records, oldest first, each checked against the
+// contract; raw holds their bytes together.
+func spooled(t *testing.T, dir string) (recs []spoolRec, raw []byte) {
+	t.Helper()
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range ents {
+		if !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), ".") {
+			names = append(names, e.Name())
+		}
+	}
+	nano := func(name string) int64 {
+		n, _ := strconv.ParseInt(name[:strings.IndexByte(name, '-')], 10, 64)
+		return n
+	}
+	slices.SortFunc(names, func(a, b string) int { return cmp.Compare(nano(a), nano(b)) })
+	for _, name := range names {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := alertspool.Check(b); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var r spoolRec
+		if err := json.Unmarshal(b, &r); err != nil {
+			t.Fatal(err)
+		}
+		recs = append(recs, r)
+		raw = append(raw, b...)
+	}
+	return recs, raw
+}
+
+// kinds are the records' kinds, in order.
+func kinds(recs []spoolRec) []string {
+	out := make([]string, len(recs))
+	for i, r := range recs {
+		out[i] = r.Kind
+	}
+	return out
+}
+
+func str(p *string) string { return deref(p) }
+
+// A kind's pause writes one kind_paused record, however often the same
+// pause is reported again while it runs, with the kind, the reason and
+// the end, and none of the pane's words.
+func TestARepeatedPauseOfOneKindWritesOneRecord(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	until := h.clock.Now().Add(5 * time.Hour)
+	p := pipeline.Pause{Tool: agents.KindClaude, Kind: string(agents.HealthUsageLimit), Detail: "You've hit your limit · resets 5pm", Until: until}
+	h.e.pauseTool(h.ctx, p)
+	h.advance(time.Minute)
+	h.e.pauseTool(h.ctx, p)
+	recs, raw := spooled(t, dir)
+	if len(recs) != 1 {
+		t.Fatalf("records %v, want one kind_paused", kinds(recs))
+	}
+	r := recs[0]
+	if r.Kind != "kind_paused" || str(r.Tool) != "claude" || str(r.Reason) != "usage_limit" || r.Daemon != "review" ||
+		str(r.Until) != until.UTC().Format(time.RFC3339) {
+		t.Fatalf("record %+v", r)
+	}
+	if bytes.Contains(raw, []byte("hit your limit")) {
+		t.Fatalf("the pane's line reached the spool: %s", raw)
+	}
+}
+
+// Clearing a pause writes kind_resumed with the pause's reason, once: a
+// clear with no pause (a `magnum resume --tool` of a kind that runs)
+// writes nothing.
+func TestClearingAPauseWritesKindResumed(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.e.pauseTool(h.ctx, pipeline.Pause{Tool: agents.KindCodex, Kind: string(agents.HealthLoginRequired)})
+	h.e.clearToolPause(h.ctx, agents.KindCodex)
+	h.e.clearToolPause(h.ctx, agents.KindCodex)
+	recs, _ := spooled(t, dir)
+	if got := kinds(recs); !slices.Equal(got, []string{"kind_paused", "kind_resumed"}) {
+		t.Fatalf("records %v", got)
+	}
+	if r := recs[1]; str(r.Tool) != "codex" || str(r.Reason) != "login_required" || r.Until != nil {
+		t.Fatalf("kind_resumed %+v", r)
+	}
+}
+
+// A login pause's record has no until: the pause ends at a passing login
+// check, not at the 60-second recheck kept in kv, so the watcher shows no
+// end time for it.
+func TestALoginPauseRecordHasNoUntil(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.e.pauseTool(h.ctx, pipeline.Pause{Tool: agents.KindClaude, Kind: string(agents.HealthLoginRequired)})
+	recs, _ := spooled(t, dir)
+	if len(recs) != 1 || recs[0].Kind != "kind_paused" || str(recs[0].Reason) != "login_required" {
+		t.Fatalf("records %v", kinds(recs))
+	}
+	if recs[0].Until != nil {
+		t.Fatalf("the login pause's record has until %q", *recs[0].Until)
+	}
+}
+
+// A run of low GitHub budget writes one github_low record with its end and
+// the percent of the window's budget left (300 of 5,000 points: 6); later
+// ticks of the run write nothing more.
+func TestALowGitHubBudgetWritesOneRecordWithThePercentLeft(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.startup()
+	reset := h.clock.Now().Add(30 * time.Minute)
+	h.metered("zhuravel", opRound, 1, 4800, reset)
+	h.tick()
+	h.metered("zhuravel", opRound, 4500, 300, reset)
+	h.tick()
+	h.tick()
+	var lows []spoolRec
+	recs, raw := spooled(t, dir)
+	for _, r := range recs {
+		if r.Kind == "github_low" {
+			lows = append(lows, r)
+		}
+	}
+	if len(lows) != 1 {
+		t.Fatalf("records %v, want one github_low", kinds(recs))
+	}
+	if r := lows[0]; r.Pct == nil || *r.Pct != 6 || str(r.Until) != reset.UTC().Format(time.RFC3339) || r.Tool != nil {
+		t.Fatalf("github_low %+v", r)
+	}
+	if bytes.Contains(raw, []byte("zhuravel")) {
+		t.Fatalf("the identity reached the spool: %s", raw)
+	}
+}
+
+// Codex's budget at codex_soft writes one codex_budget record (soft) per
+// window: a later reading of the same window, and one above, write none; the
+// next window crossing it writes another.
+func TestTheSoftCapWritesOncePerWindow(t *testing.T) {
+	var dir string
+	h, u := newBudgetHarnessWith(t, withSpool(&dir))
+	resets := h.clock.Now().Add(72 * time.Hour)
+	u.set(85, resets)
+	h.startup()
+	h.tick()
+	h.advance(time.Minute)
+	u.set(88, resets)
+	h.tick()
+	recs, _ := spooled(t, dir)
+	if len(recs) != 1 {
+		t.Fatalf("records %v, want one codex_budget", kinds(recs))
+	}
+	if r := recs[0]; r.Kind != "codex_budget" || str(r.Reason) != "soft" || r.Pct == nil || *r.Pct != 85 || r.Cap == nil ||
+		*r.Cap != h.cfg.Usage.CodexSoft || str(r.Until) != resets.UTC().Format(time.RFC3339) {
+		t.Fatalf("record %+v", r)
+	}
+	h.advance(time.Minute)
+	u.set(85, resets.Add(7*24*time.Hour))
+	h.tick()
+	if recs, _ := spooled(t, dir); len(recs) != 2 || recs[1].Kind != "codex_budget" {
+		t.Fatalf("records after a new window %v, want a second codex_budget", kinds(recs))
+	}
+}
+
+// Codex's budget at codex_hard pauses Codex with one kind_paused
+// (budget_cap) and one codex_budget (hard) record; the renewed pause writes
+// nothing more, and its end writes kind_resumed.
+func TestTheHardCapWritesItsPauseOnceAndItsEnd(t *testing.T) {
+	var dir string
+	h, u := newBudgetHarnessWith(t, withSpool(&dir))
+	resets := h.clock.Now().Add(72 * time.Hour)
+	u.set(97, resets)
+	h.startup()
+	h.tick()
+	h.advance(time.Minute)
+	h.tick()
+	recs, _ := spooled(t, dir)
+	if got := kinds(recs); !slices.Equal(got, []string{"codex_budget", "kind_paused", "codex_budget"}) {
+		t.Fatalf("records %v, want the soft crossing, the pause and the hard crossing", got)
+	}
+	if r := recs[1]; str(r.Reason) != "budget_cap" || str(r.Tool) != "codex" || *r.Pct != 97 || *r.Cap != h.cfg.Usage.CodexHard {
+		t.Fatalf("kind_paused %+v", r)
+	}
+	if r := recs[2]; str(r.Reason) != "hard" {
+		t.Fatalf("codex_budget %+v", r)
+	}
+	h.advance(time.Minute)
+	u.set(50, resets)
+	h.tick()
+	if recs, _ := spooled(t, dir); len(recs) != 4 || recs[3].Kind != "kind_resumed" || str(recs[3].Reason) != "budget_cap" {
+		t.Fatalf("records after the budget fell %v", kinds(recs))
+	}
+}
+
+// The hold on new Codex sessions for the hooks review writes kind_held when
+// it begins, nothing while the check renews it, and kind_resumed when it
+// ends.
+func TestTheHooksHoldWritesKindHeldOnce(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.e.holdForHooks(h.ctx, []string{"~/.codex/hooks.json has 1 hook without a trust entry"})
+	h.advance(time.Minute)
+	h.e.holdForHooks(h.ctx, []string{"~/.codex/hooks.json has 1 hook without a trust entry"})
+	h.e.holdForHooks(h.ctx, nil)
+	recs, raw := spooled(t, dir)
+	if got := kinds(recs); !slices.Equal(got, []string{"kind_held", "kind_resumed"}) {
+		t.Fatalf("records %v", got)
+	}
+	if str(recs[0].Reason) != "hooks_review" || str(recs[1].Reason) != "hooks_review" || bytes.Contains(raw, []byte("hooks.json")) {
+		t.Fatalf("records %+v (%s)", recs, raw)
+	}
+}
+
+// herdr going down writes panes_down once however many ticks it stays
+// down, and coming back writes panes_up; herdr up at the daemon's first
+// reading writes nothing.
+func TestAHerdrOutageWritesPanesDownAndUp(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.startup()
+	h.tick()
+	h.hd.mu.Lock()
+	h.hd.err = errors.New("herdr unavailable")
+	h.hd.mu.Unlock()
+	h.tick()
+	h.tick()
+	h.hd.mu.Lock()
+	h.hd.err = nil
+	h.hd.mu.Unlock()
+	h.tick()
+	recs, _ := spooled(t, dir)
+	if got := kinds(recs); !slices.Equal(got, []string{"panes_down", "panes_up"}) {
+		t.Fatalf("records %v", got)
+	}
+}
+
+// The stall watchdog's stall and recovery each write their record.
+func TestAStallAndItsRecoveryWriteTheirRecords(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.e.loopStalled(10 * time.Minute)
+	h.e.loopRecovered(12 * time.Minute)
+	recs, _ := spooled(t, dir)
+	if got := kinds(recs); !slices.Equal(got, []string{"daemon_stalled", "daemon_recovered"}) {
+		t.Fatalf("records %v", got)
+	}
+}
+
+// Each tick ends by replacing the heartbeat with its own number, in the
+// loop (Run) as at a single tick: after the loop stops, the heartbeat names
+// the last tick it began.
+func TestBeatRunsOncePerTickInTheLoop(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	beat := func() (tick uint64, at string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, "heartbeat-review.json"))
+		if err != nil {
+			return 0, ""
+		}
+		if err := alertspool.CheckHeartbeat(b); err != nil {
+			t.Fatal(err)
+		}
+		var hb struct {
+			Tick uint64 `json:"tick"`
+			At   string `json:"at"`
+		}
+		if err := json.Unmarshal(b, &hb); err != nil {
+			t.Fatal(err)
+		}
+		return hb.Tick, hb.At
+	}
+	h.open(prSpec{n: 1, head: "a1"})
+	ctx, cancel := context.WithCancel(h.ctx)
+	done := h.goRun(ctx, Options{NoSignals: true})
+	deadline := time.Now().Add(5 * time.Second)
+	for n, _ := beat(); n < 1 && time.Now().Before(deadline); n, _ = beat() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.e.Kick()
+	for n, _ := beat(); n < 2 && time.Now().Before(deadline); n, _ = beat() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+	n, _ := beat()
+	if n < 2 || n != uint64(h.e.tickSeq.Load()) {
+		t.Fatalf("heartbeat of tick %d after %d ticks, want the last one, 2 or more", n, h.e.tickSeq.Load())
+	}
+	h.tick()
+	if m, at := beat(); m != n+1 || at != h.clock.Now().UTC().Format(time.RFC3339) {
+		t.Fatalf("heartbeat after one more tick: %d at %s, want %d now", m, at, n+1)
+	}
+}
+
+// A dry run writes nothing to the spool: no record, no heartbeat, no
+// directory.
+func TestADryRunWritesNothingToTheSpool(t *testing.T) {
+	h, dir := newSpoolHarness(t, func(h *harness) { h.d.DryRun = true })
+	h.startup()
+	h.tick()
+	h.e.pauseTool(h.ctx, pipeline.Pause{Tool: agents.KindCodex, Kind: string(agents.HealthUsageLimit), Until: h.clock.Now().Add(time.Hour)})
+	h.e.loopStalled(10 * time.Minute)
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("a dry run made the spool (%v)", err)
+	}
+}
+
+// The machine stops write their record once per change of state: an
+// infrastructure pause (not again while it runs), a service down, an
+// identity's failure (not again until it passed), critical memory (not
+// again until it was normal), a low disk (not again until a provision
+// passed).
+func TestTheMachineStopsWriteOncePerChange(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.e.pauseInfra(h.ctx, "dns", errors.New("lookup github.com: no such host"), "")
+	h.e.pauseInfra(h.ctx, "dns", errors.New("lookup github.com: no such host"), "")
+	now := h.clock.Now()
+	h.e.sayServiceDown(h.ctx, ServiceRecord{Service: services.Service{Kind: "MySQL", Network: "tcp", Addr: "127.0.0.1:3306"},
+		Period: services.Period{Since: now.Add(-5 * time.Minute)}}, now)
+	h.e.recordIdentityVerdict(h.ctx, "alice-app", false, "401 Bad credentials")
+	h.e.recordIdentityVerdict(h.ctx, "alice-app", false, "401 Bad credentials again")
+	h.e.recordIdentityVerdict(h.ctx, "alice-app", true, "")
+	h.e.recordIdentityVerdict(h.ctx, "alice-app", false, "401 Bad credentials")
+	h.e.noteMemoryLevel(h.ctx, MemorySample{Level: MemoryCritical, Pressure: "critical"})
+	h.e.noteMemoryLevel(h.ctx, MemorySample{Level: MemoryCritical, Pressure: "critical"})
+	h.e.spoolLowDisk("talkable/talkable", true)
+	h.e.spoolLowDisk("talkable/talkable", true)
+	h.e.spoolLowDisk("talkable/talkable", false)
+	h.e.spoolLowDisk("talkable/talkable", true)
+	recs, raw := spooled(t, dir)
+	want := []string{"infra_paused", "service_down", "identity_failed", "identity_failed", "memory_critical", "disk_low", "disk_low"}
+	if got := kinds(recs); !slices.Equal(got, want) {
+		t.Fatalf("records %v, want %v", got, want)
+	}
+	if recs[0].Until == nil || str(recs[1].Tool) != "mysql" {
+		t.Fatalf("records %+v", recs)
+	}
+	for _, text := range []string{"github.com", "alice", "talkable", "credentials", "127.0.0.1"} {
+		if bytes.Contains(raw, []byte(text)) {
+			t.Errorf("%q reached the spool: %s", text, raw)
+		}
+	}
+}
+
+// An approval magnum posts as the operator's own account writes one
+// self_approved record with the PR's number, and the flushes after it none.
+func TestAnAutoApprovalWritesOneSelfApprovedRecord(t *testing.T) {
+	var dir string
+	h, _ := newAutoHarness(t, withSpool(&dir))
+	h.reviewedPR(2, "b1")
+	h.tick()
+	h.flush()
+	h.flush()
+	var approved []spoolRec
+	recs, _ := spooled(t, dir)
+	for _, r := range recs {
+		if r.Kind == "self_approved" {
+			approved = append(approved, r)
+		}
+	}
+	if len(approved) != 1 || approved[0].PR == nil || *approved[0].PR != 2 {
+		t.Fatalf("self_approved records %+v (all %v)", approved, kinds(recs))
+	}
+}
+
+// newBudgetHarnessWith is newBudgetHarness with mods applied after its own.
+func newBudgetHarnessWith(t *testing.T, mods ...func(*harness)) (*harness, *fakeUsage) {
+	t.Helper()
+	u := &fakeUsage{}
+	h := newHarness(t, append([]func(*harness){func(h *harness) { h.d.Usage, h.d.UsageAt = u.read, u.readAt }}, mods...)...)
+	return h, u
+}

@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/notify"
@@ -699,6 +700,7 @@ func (e *Engine) autoPosted(ctx context.Context, repo store.Repo, pr store.PR, a
 		return
 	}
 	e.dropPending(ctx, kvAutoApprovePending(pr.ID), a.HeadSHA)
+	e.spool(alertspool.Record{Kind: alertspool.SelfApproved, PR: new(pr.Number)}) // alerts.go: an approval as your own account
 	data["review_id"] = reviewID
 	e.event(ctx, "info", prSubject(repo, pr.Number), "review.auto_approved", fmt.Sprintf("approved %s as %s (review %d)%s: %s%s",
 		textx.ShortSHA(a.HeadSHA), a.Login, reviewID, how, url, note), data)

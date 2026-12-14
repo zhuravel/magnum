@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -304,6 +305,7 @@ func (e *Engine) checkBudget(ctx context.Context) {
 	level, snap := e.budgetLevel()
 	now := e.now()
 	e.notePace(ctx, snap, now)
+	e.spoolSoftCap(ctx, level, snap) // alerts.go
 	for _, kind := range kinds {
 		p, paused := e.toolPause(ctx, kind)
 		ours := paused && p.Reason == BudgetPauseReason
@@ -325,6 +327,9 @@ func (e *Engine) checkBudget(ctx context.Context) {
 			if !ours {
 				e.event(ctx, "warn", "tool:"+kind, "tool.paused", fmt.Sprintf("%s paused (%s) until %s: %s", kind, BudgetPauseReason, until.Local().Format("15:04"), detail), nil)
 				e.urgent(budgetToastKey, fmt.Sprintf("magnum: Codex budget at %.0f%%", snap.Used()), e.hardCapToast(until), budgetToastWindow)
+				used, hard := spoolPct(snap.Used()), spoolPct(e.cfg.Usage.CodexHard) // alerts.go: the pause, and the cap it crossed
+				e.spoolPause(alertspool.KindPaused, kind, BudgetPauseReason, until, used, hard)
+				e.spoolPause(alertspool.CodexBudget, kind, string(alertspool.ReasonHard), until, used, hard)
 			}
 		case level != usage.Hard && ours:
 			if e.d.DryRun {

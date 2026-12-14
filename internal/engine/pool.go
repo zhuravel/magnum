@@ -450,6 +450,7 @@ func (e *Engine) provisionJob(pool config.Pool) func(ctx context.Context) error 
 		case errors.Is(err, slots.ErrLowDisk):
 			e.event(ctx, "warn", subject, "pool.low_disk", err.Error(), nil)
 			e.urgent("lowdisk:"+pool.Repo, "magnum: low disk", "Cannot provision "+pool.Slot(n)+": "+err.Error(), identityToastSpan)
+			e.spoolLowDisk(pool.Repo, true) // alerts.go
 		case err != nil:
 			e.event(ctx, "warn", subject, "pool.provision_failed", err.Error(), nil)
 			if cause := infraCause(err); cause != "" {
@@ -457,6 +458,7 @@ func (e *Engine) provisionJob(pool config.Pool) func(ctx context.Context) error 
 			}
 		default:
 			e.event(ctx, "info", subject, "pool.provisioned", pool.Slot(n)+" provisioned", nil)
+			e.spoolLowDisk(pool.Repo, false)
 		}
 		return err
 	}

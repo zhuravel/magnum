@@ -339,6 +339,9 @@ func (e *Engine) raiseBlocker(ctx context.Context, key, line string) {
 	e.blockers[key] = line
 	e.event(ctx, 0, "blocker", registry.PhaseFail, "you: "+line)
 	e.alert(ctx, 0, "factory: you: "+line)
+	if r, ok := e.blockerRecord(key); ok {
+		e.spool(r) // alerts_spool.go
+	}
 }
 
 func (e *Engine) clearBlocker(ctx context.Context, key string) {

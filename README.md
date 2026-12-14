@@ -1875,16 +1875,30 @@ and toast say how many sessions restart ("Codex login changed: 3 Codex sessions 
 one"). A token refresh of the same account changes nothing. A usage limit hit by a session started
 before the current login pauses no kind: the session restarts, and its round retries a minute later
 (`codex.stale_usage_limit`). `magnum restart-sessions --tool <kind>` (or `x` on the kind's row of the
-settings screen's Runtime section) does the same by hand for any kind, Claude included, whose login magnum
-does not watch.
+settings screen's Runtime section) does the same by hand for any kind.
+
+Claude Code's login is watched the same way, for the kinds Claude backs. Its credentials (the macOS
+Keychain, or `~/.claude/.credentials.json` on Linux and as clauth's symlink on macOS) hold only tokens,
+which every refresh rotates, so the daemon reads the account instead: `.claude.json`'s `oauthAccount`
+(`$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`), whose `accountUuid` and `organizationUuid` it
+keeps as a fingerprint (never a token, an email or a name). When it changes, the usage-limit pause of
+`claude` is lifted (it was the old account's, and could last days), every live Claude session started
+before restarts as a Codex one does, and one `claude.login_changed` event and toast say so; a usage limit
+hit by a session older than the change pauses no kind (`claude.stale_usage_limit`). The first read keeps
+the login and restarts nothing unless `.credentials.json` is a symlink (clauth's) repointed after a live
+session started. Without that symlink's time, the first read keeps no time of the login either, so a usage
+limit pauses `claude` as before until the account really changes. clauth empties `oauthAccount` at a switch
+and the next Claude Code process to start fills it in, so the lift comes then. The factory lifts its own
+Claude usage and login pauses on the same change, without restarting its sessions.
 
 A round's end pauses a kind again for a reviewer's usage limit or lost login only when it came after the
 kind's pause was last lifted on purpose: by `magnum resume --tool <kind>` (or `all`, with or without a
-daemon, a pause or not) or, for `codex`, by a change of Codex login; a pause that ends by itself lifts
-nothing. A paused round's continue carries its reviewers' reports, and the end of the paused turn is the
-failure's time; a run of the round has its own end. A failure from before the lift pauses nothing, and an
-info event under the PR says so (`round.pause_skipped`: "codex-review's usage_limit is from before the
-codex pause was lifted at 22:50; not paused again"); the review still names the report as missing.
+daemon, a pause or not) or, for `codex` and `claude`, by a change of their CLI's login; a pause that ends
+by itself lifts nothing. A paused round's continue carries its reviewers' reports, and the end of the
+paused turn is the failure's time; a run of the round has its own end. A failure from before the lift
+pauses nothing, and an info event under the PR says so (`round.pause_skipped`: "codex-review's
+usage_limit is from before the codex pause was lifted at 22:50; not paused again"); the review still names
+the report as missing.
 
 Magnum meters its own GitHub calls. Every GraphQL call tells it the points GitHub charged and the rate
 limit left, every REST call counts as one request against the core budget, and the daemon adds them up
@@ -6210,6 +6224,52 @@ owners = ["talkable"]                # the watch owners the App is installed on;
   token, a 5xx, curl could not connect, a page out of bounds), after a gap until each repository's next
   poll, or when no page came within `stale_after`; the daemon writes a `webhooks.unhealthy` event when a
   kind of failure starts and `webhooks.healthy` when the pages come again.
+
+### The alert spool: what needs you, for a watcher of the machine
+
+On a machine where magnum's toasts reach no one (a Linux server: no herdr sidebar, no `osascript`), both
+daemons can write each change of state that needs you as a small JSON file into a directory, and a watcher of
+the machine posts them (to Slack, say). magnum never posts them itself and holds no webhook. Off by default:
+
+```toml
+[alerts]
+spool_dir = "~/.local/state/magnum/alerts"   # "" = off: no record, no heartbeat, no directory
+```
+
+The directory is created 0755 at the first write and every file in it is 0644, written by a rename inside
+the directory (a symlink planted at a name is replaced, never followed). A record is one line of contract
+v1 (`internal/alertspool`), named `<unixnano>-<daemon>-<kind>.json`, at most 1 KiB:
+
+```json
+{"v":1,"at":"2026-01-02T03:04:05Z","daemon":"review","kind":"kind_paused","tool":"claude","reason":"usage_limit","until":"2026-01-02T08:00:00Z","pct":null,"cap":null,"count":null,"pr":null}
+```
+
+It carries no free text: no pane line, error, PR title or repository name, only these enums, a kind's (or a
+service's) name, numbers in fixed ranges and UTC times. The kinds, each written once per change of state,
+whatever `[herdr] notify`, the quiet hours and your screens' focus, and never in a dry run:
+
+| kind | when | fields |
+|---|---|---|
+| `kind_paused` | an agent kind pauses (usage limit, login, overload, the Codex budget's hard cap); not again while the same pause runs | tool, reason, until (none for a login pause, which ends at a passing login check; the cap's pct and cap) |
+| `kind_resumed` | that pause or hold ends, by itself, by a login change or by `magnum resume --tool`; the factory also writes it at its start for each pause its last process left open, since its pauses live in memory | tool, reason |
+| `codex_budget` | Codex's budget reaches codex_soft (once per window) or codex_hard | reason `soft` or `hard`, pct, cap, until (the window's reset) |
+| `kind_held` | new Codex sessions start waiting for the hooks review | tool, reason `hooks_review`, until |
+| `daemon_stalled`, `daemon_recovered` | the loop's watchdog finds it stalled, and the tick that ends the stall | |
+| `panes_down`, `panes_up` | herdr stops answering the review daemon, and answers again; the factory's panes hold raised as needing you | |
+| `infra_paused` | work pauses for the machine's infrastructure (DNS, the network) | until |
+| `service_down` | a service the work needs (MySQL, Redis) is down past its grace | tool (`mysql`) |
+| `identity_failed` | an identity's check or token refresh fails after it passed | |
+| `github_low` | an identity's GitHub budget falls below `[github] budget_floor` | until, pct (the percent of the window's points left) |
+| `memory_critical` | the review daemon's memory sample reads critical, once per run of critical | |
+| `disk_low` | a slot cannot be provisioned for lack of disk (once until one can), or the factory's disk below half its floor | |
+| `factory_needs_you` | the number of the factory's waits on you changes (the first count after its start too, 0 included) | count |
+| `self_approved` | magnum posts an approval as your own account (`auto_approve_as`) | pr |
+
+Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
+(`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while
+its unit runs. Records older than 7 days, and past the newest 1000 of both daemons, go at each write. The
+golden files of `internal/alertspool/testdata/v1` are the contract the watcher's tests copy; a new field is
+additive within v1, a breaking change bumps `v`.
 
 ### Factory: writing code from a Jira key or a prompt
 

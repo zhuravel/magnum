@@ -24,9 +24,12 @@ import (
 // tick end to end. The Codex budget the tick reads comes from a rollout the
 // test writes into a Codex home of its own (the machine's $CODEX_HOME and
 // ~/.codex are never read), so the budget gate it exercises is the same on
-// every machine.
+// every machine. The Claude login it reads is in an empty
+// $CLAUDE_CONFIG_DIR of its own: the machine's ~/.claude.json is never read.
 func TestFromAppDryRunOnce(t *testing.T) {
+	storetest.Serial(t)
 	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, "claude"))
 	cfgText := strings.ReplaceAll(testConfigTOML, "HOME", home)
 	cfgText = strings.Replace(cfgText, "[herdr]\n", "[herdr]\nsocket = \""+filepath.Join(home, "no.sock")+"\"\n", 1)
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfgText), 0o600); err != nil {

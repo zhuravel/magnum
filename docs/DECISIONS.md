@@ -8953,6 +8953,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
   refuses his home as `[herdr_core] app_home` for magnum's own panes. goto never creates a terminal in his core: a
   new screen opens in magnum's panes. S12 itself is unchanged.
 
+- **A change of Claude login lifts the Claude usage-limit pause and restarts the Claude sessions that ran with
+  the old one** (2026-12-14). A Claude usage limit pauses the kind until the reset its pane named, which can be
+  days away, and a switch of Claude account with clauth lifted nothing: the operator had to `magnum resume
+  --tool claude` by hand. The Codex path (above) fingerprints `tokens.account_id` of `auth.json`; Claude's
+  credentials have no account in them (the macOS Keychain item, and `~/.claude/.credentials.json` on Linux and as
+  clauth's symlink to a profile's file on macOS, hold `claudeAiOauth` tokens only), and the tokens rotate at each
+  refresh (the Keychain item changed hours after the last switch), so a hash of the credentials would lift the
+  pause every few hours with the same account. The account is in `.claude.json`'s `oauthAccount`, on both
+  systems: `usage.ClaudeLogin` reads `$CLAUDE_CONFIG_DIR/.claude.json` (else `~/.claude.json`, the path agents'
+  folder trust already reads) and keeps the first 12 hex digits of the sha256 of `accountUuid` and
+  `organizationUuid` in kv (`claude.login`, first seen `claude.login_at`), nothing else; the file is read whole
+  (half a MB) once a minute and only those two ids are decoded. A change lifts the usage-limit pause of each kind
+  Claude backs (`ClaudeKinds`: `claude` when declared), marks the live Claude sessions started before it for a
+  restart (`the Claude login changed`), and says so in one `claude.login_changed` event and toast; `staleLimit`
+  now covers Claude too (`claude.stale_usage_limit`), so an old session's limit before its restart does not pause
+  the kind again. The first read keeps the login and restarts nothing, unless `.credentials.json` is a symlink
+  whose own mtime (clauth's switch) is after a live session's start: `.claude.json` and a plain credentials file
+  change at every start and refresh, so no other time says when the account changed. Without that time the first
+  read keeps no `claude.login_at` either: only one login was ever seen, and with the read's own time every
+  session live before it counted as the old login's, so its first usage limit restarted it instead of pausing the
+  kind (TestAUsageLimitAfterAFirstClaudeLoginReadWithoutASwitchTimePausesTheKind). The cost: clauth empties
+  `oauthAccount` at a switch and the next Claude Code process to start fills it in (about 14 minutes later on
+  2026-12-13), so the lift waits for that start, and while the file names no account nothing changes; a Claude
+  session still running from before the switch could write the old account back (not seen). The factory lifts its
+  own Claude usage and login pauses on the same change (runtime.checkClaudeLogin) and restarts no session, since
+  its Codex restart path is Codex's alone. Rejected: the Keychain (a prompt for magnum's binary on every rebuild,
+  and macOS only), the credentials symlink's target as the fingerprint (clauth's alone, and Claude Code may
+  replace the link with a file on Linux). Tests: TestClaudeLoginIsTheAccountsFingerprintOnly,
+  TestClaudeLoginChangedAtIsTheCredentialsSymlinksSwitch, TestNoClaudeJSONOrNoAccountIsNoLogin (usage);
+  TestAChangedClaudeLoginLiftsTheClaudeUsageLimitPauseAndRestartsOlderSessions, TestAnUnchangedClaudeLoginLiftsNothing,
+  TestTheFirstClaudeLoginReadWithoutASwitchTimeRestartsNothing, TestAStaleClaudeSessionsUsageLimitPausesNoKind
+  (engine); TestAChangedClaudeLoginLiftsTheFactorysClaudeUsagePause (factory runtime).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
@@ -27345,6 +27378,56 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt and TestMakeInstallLinksTheHerdrPluginOnMacOSAlone, which
   run the task's script and `make -n install` with a PATH of fakes alone and a HOME of their own: a run of the task
   by hand found the machine's real launchctl and unloaded the live review daemon's job.
+
+- **The alert spool: fixed-shape records of what needs you, for a watcher of the machine** (2026-12-14, the Linux
+  port's L4). On the server the daemons move to, the urgent toasts go nowhere: no herdr sidebar, no
+  `osascript`. The server's watcher (the infrastructure repository's) posts to Slack; magnum must never hold its
+  webhook or post, and nothing it writes may carry text a PR, a pane or an error put there. So `[alerts]
+  spool_dir`, empty (off) by default, names a directory both daemons write records of contract v1 into
+  (`internal/alertspool`): one line of JSON with every field present (`v`, `at`, `daemon`, `kind`, `tool`,
+  `reason`, `until`, `pct`, `cap`, `count`, `pr`, null when unset), the kinds and reasons closed enums, the tool
+  `[a-z0-9_-]{1,32}` (an agent kind, or a service's kind for `service_down`), numbers in fixed ranges, times RFC
+  3339 UTC within 400 days of the record's. `Spool.Write` refuses anything else, and a file over 1 KiB, with
+  nothing written; it writes `<unixnano>-<daemon>-<kind>.json` 0644 by `fsx.WriteFileAtomicIn` inside an
+  `os.Root` (a symlink at the name is replaced), creates the directory 0755, and prunes the records of both
+  daemons older than 7 days or past the newest 1000. `Beat` replaces `heartbeat-<daemon>.json` at the end of each
+  tick (without a disk flush: a lost heartbeat only reads old), which the watcher pages on when its unit runs.
+  A record is written where the change's toast or event is decided, once per change, whatever `[herdr] notify`,
+  the quiet hours and the screens' focus, and never in a dry run (FromApp gives a dry run no spool): review
+  daemon: `pauseTool` (`kind_paused`), `clearToolPause` when a pause was there (`kind_resumed`), the budget's hard
+  cap (`kind_paused` budget_cap and `codex_budget` hard) and its soft cap once per window
+  (`alerts.codex_soft_window` in kv), the hooks hold's start (`kind_held`; its end is `kind_resumed`), the stall
+  watchdog, `noteHerdr` (not herdr up at the first reading), `pauseInfra`, `sayServiceDown`, an identity's
+  verdict or token refresh turning to a failure, GitHub's budget run beginning (with the percent of its points left),
+  the first critical memory sample
+  of a run, a provision's low disk until one passes (in memory), and `autoPosted` (`self_approved` with the PR's
+  number); a login pause's record has no until, since it ends at a passing login check, not at its 60-second
+  recheck. Factory: the runtime's new pause and its lift or end, which each observe pass also finds for a pause no
+  stage asks about again; its pauses live in memory alone, so at its start the runtime reads its own daemon's
+  records (`Spool.Unresumed`: through the `os.Root`, the newest 200 of its pause and resume files, each a regular
+  file of at most 1 KiB) and writes `kind_resumed` for each kind its last process left paused, and a limit that
+  still holds pauses the kind again at its next hit; `raiseBlocker` for the herdr, disk, service and
+  infrastructure holds (the reboot drain and the panes' move have no kind), its stall watchdog, and the count of
+  `needs.json`'s items at each change (0 included, and the first after a start, since the watcher pages while the
+  latest count is above 0). The golden files of `internal/alertspool/testdata/v1` are the watcher's contract
+  test: a test holds each to `Check` and to the writer's bytes. Left out: the factory's memory hold (the review
+  daemon's sample covers the machine, and two pages for one cause help no one), a lift record for infra,
+  services, identities, GitHub and disk (the contract has none; the watcher posts each as an event), and the
+  factory's panes coming back. The watcher keys a kind's pause by tool, not by daemon, and lists no
+  `self_approved` until its I8. Tests: the package's (each enum, each refusal with nothing written, 1 KiB, 0644
+  and 0755, the symlink, pruning, the goldens), and TestARepeatedPauseOfOneKindWritesOneRecord,
+  TestClearingAPauseWritesKindResumed, TestTheSoftCapWritesOncePerWindow, TestTheHardCapWritesItsPauseOnceAndItsEnd,
+  TestTheHooksHoldWritesKindHeldOnce, TestAHerdrOutageWritesPanesDownAndUp, TestAStallAndItsRecoveryWriteTheirRecords,
+  TestBeatRunsOncePerTickInTheLoop, TestADryRunWritesNothingToTheSpool, TestTheMachineStopsWriteOncePerChange,
+  TestAnAutoApprovalWritesOneSelfApprovedRecord (engine); TestBeatRunsOncePerTickInTheFactoryLoop,
+  TestTheNumberOfWaitsOnYouWritesOnChange, TestAMachineBlockerWritesItsRecordOnce,
+  TestAFactoryStallAndItsRecoveryWriteTheirRecords, TestAFactoryWithoutASpoolWritesNothing (factory);
+  TestAFactoryLoginPauseWritesOneRecordAndItsLiftOne, TestAnExpiredFactoryPauseWritesKindResumedByTheNextPass,
+  TestARestartedFactoryResumesThePausesItsSpoolLeftOpen (factory runtime);
+  TestAPauseThatEndsDuringAHerdrHoldEndsOnThatTick (factory: the hold skips the runtime's pass, so the engine
+  calls `Runtime.EndPauses` itself); TestUnresumedIsEachToolsNewestPauseWithNoLaterResume,
+  TestUnresumedReadsABoundedNumberAndMakesNoDirectory (alertspool); TestALoginPauseRecordHasNoUntil,
+  TestALowGitHubBudgetWritesOneRecordWithThePercentLeft (engine).
 
 ## The factory (2026-11-03)
 

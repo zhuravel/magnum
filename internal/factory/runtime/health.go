@@ -19,12 +19,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -71,26 +73,100 @@ func (r *Runtime) pause(_ context.Context, kind, who string, until time.Time) *W
 		p.what = kind + " is overloaded, tries again at " + r.clock(p.until)
 	}
 	r.mu.Lock()
+	prev := r.pauses[kind]
 	r.pauses[kind] = p
 	r.mu.Unlock()
 	r.log.Warn("an agent kind pauses: its launches and prompts wait", "kind", kind, "pause", p.who+": "+p.what)
+	if prev == nil || prev.who != who || prev.ended(now) { // a pause that still runs was written when it began
+		r.spool(alertspool.KindPaused, kind, p)
+	}
 	return p.wait()
+}
+
+// ended reports whether a usage or overload pause is past its end at now;
+// a login pause never ends by itself.
+func (p *pause) ended(now time.Time) bool { return p.who != pauseLogin && !now.Before(p.until) }
+
+// spoolReasons are the alert spool's reasons of the pauses.
+var spoolReasons = map[string]alertspool.Reason{
+	pauseUsage: alertspool.ReasonUsageLimit, pauseLogin: alertspool.ReasonLoginRequired, pauseOverload: alertspool.ReasonOverloaded,
+}
+
+// spool writes the alert spool's record of kind's pause p beginning
+// (kind_paused, with its end) or ending (kind_resumed); a failed write is
+// a warning.
+func (r *Runtime) spool(what alertspool.Kind, kind string, p *pause) {
+	rec := alertspool.Record{At: r.now(), Kind: what, Tool: kind, Reason: spoolReasons[p.who]}
+	if what == alertspool.KindPaused && p.until.After(rec.At) {
+		rec.Until = p.until
+	}
+	if err := r.d.Alerts.Write(rec); err != nil {
+		r.log.Warn("alert spool: record not written", "kind", what, "err", err)
+	}
 }
 
 // paused is the wait of agent kind's pause in force (nil for none; a usage
 // or overload pause past its end lifts).
 func (r *Runtime) paused(kind string) *WaitError {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	p := r.pauses[kind]
-	if p == nil {
-		return nil
+	if p == nil || !p.ended(r.now()) {
+		r.mu.Unlock()
+		if p == nil {
+			return nil
+		}
+		return p.wait()
 	}
-	if p.who != pauseLogin && !r.now().Before(p.until) {
-		delete(r.pauses, kind)
-		return nil
+	delete(r.pauses, kind)
+	r.mu.Unlock()
+	r.spool(alertspool.KindResumed, kind, p) // outside the lock: a file write and a prune
+	return nil
+}
+
+// EndPauses ends every usage or overload pause past its end and writes
+// its kind_resumed, on each observe pass and, while the factory holds for
+// herdr and skips that pass, on each of the engine's ticks: a pause that
+// no stage asks about again (its task was cancelled, or it moved to its
+// fallback) ends on time too, and the watcher's page of it closes.
+func (r *Runtime) EndPauses() {
+	now := r.now()
+	ended := map[string]*pause{}
+	r.mu.Lock()
+	for kind, p := range r.pauses {
+		if p.ended(now) {
+			ended[kind] = p
+			delete(r.pauses, kind)
+		}
 	}
-	return p.wait()
+	r.mu.Unlock()
+	for _, kind := range slices.Sorted(maps.Keys(ended)) {
+		r.spool(alertspool.KindResumed, kind, ended[kind])
+	}
+}
+
+// resumeDropped writes kind_resumed for each kind that this daemon's
+// spool left paused (alertspool.Unresumed), once, when the runtime
+// starts: the last process's pauses lived in its memory alone, so a
+// restart dropped them, and the watcher would page for them until the
+// records age out. A kind whose limit still holds pauses again at its
+// next limit, which writes kind_paused again.
+func (r *Runtime) resumeDropped() {
+	open, err := r.d.Alerts.Unresumed()
+	if err != nil {
+		r.log.Warn("alert spool: the pauses of the last factory process were not read", "err", err)
+		return
+	}
+	var kinds []string
+	for _, p := range open {
+		if err := r.d.Alerts.Write(alertspool.Record{At: r.now(), Kind: alertspool.KindResumed, Tool: p.Tool, Reason: p.Reason}); err != nil {
+			r.log.Warn("alert spool: record not written", "kind", alertspool.KindResumed, "err", err)
+			continue
+		}
+		kinds = append(kinds, p.Tool)
+	}
+	if len(kinds) > 0 {
+		r.log.Info("alert spool: the pauses the last factory process left open are resumed", "kinds", strings.Join(kinds, ","))
+	}
 }
 
 // Paused is the wait of agent kind's pause in force (a usage limit's, a
@@ -102,11 +178,15 @@ func (r *Runtime) Paused(kind string) *WaitError { return r.paused(kind) }
 // lift ends agent kind's pauses of the kinds in whos.
 func (r *Runtime) lift(kind, why string, whos ...string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if p := r.pauses[kind]; p != nil && slices.Contains(whos, p.who) {
-		delete(r.pauses, kind)
-		r.log.Info("an agent kind's pause is lifted", "kind", kind, "pause", p.who+": "+p.what, "because", why)
+	p := r.pauses[kind]
+	if p == nil || !slices.Contains(whos, p.who) {
+		r.mu.Unlock()
+		return
 	}
+	delete(r.pauses, kind)
+	r.mu.Unlock()
+	r.log.Info("an agent kind's pause is lifted", "kind", kind, "pause", p.who+": "+p.what, "because", why)
+	r.spool(alertspool.KindResumed, kind, p)
 }
 
 // Observe runs one observe pass over herdr's snapshot and returns its
@@ -124,6 +204,7 @@ func (r *Runtime) lift(kind, why string, whos ...string) {
 // back as the error.
 func (r *Runtime) Observe(ctx context.Context) (evs []Event, err error) {
 	defer contain("observe", r.log, &err)
+	r.EndPauses() // before herdr's snapshot: a pass whose snapshot fails ends them too
 	at := r.now()
 	snap, err := r.d.Herdr.Snapshot(ctx)
 	if err != nil {
@@ -791,6 +872,7 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 			r.lift(kind, "its login check passes", pauseLogin)
 		}
 	}
+	r.checkClaudeLogin()
 	login, err := r.s.login()
 	if err != nil {
 		return
@@ -807,6 +889,27 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 	r.codexRestart = true
 	r.mu.Unlock()
 	r.restartIdleCodexOnce(ctx)
+}
+
+// checkClaudeLogin, with checkLogin: a Claude login whose account changed
+// (usage.ClaudeLogin, a fingerprint of .claude.json's account, never a
+// token) lifts Claude's login and usage pauses, the old account's; a
+// switch of account (clauth) otherwise left a usage pause until the reset
+// the pane named. No factory session restarts for it (the review daemon's
+// do, engine/claude_login.go): one that hits the old account's limit again
+// pauses the kind again, until the next change.
+func (r *Runtime) checkClaudeLogin() {
+	login, err := r.s.claudeLogin()
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	prev := r.claudeFP
+	r.claudeFP = login.Fingerprint
+	r.mu.Unlock()
+	if prev != "" && prev != login.Fingerprint {
+		r.lift(agents.KindClaude, "the Claude login changed", pauseLogin, pauseUsage)
+	}
 }
 
 // restartIdleCodexOnce restarts the idle Codex sessions a login change made

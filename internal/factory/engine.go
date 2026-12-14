@@ -31,6 +31,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agenthooks"
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/evalrun"
@@ -112,6 +113,7 @@ type Runtime interface {
 	BeginDrain()
 	RunsAs(t registry.Task, role config.Role) (config.Role, error)
 	Paused(kind string) *runtime.WaitError
+	EndPauses()
 	QuitCodex(ctx context.Context, t registry.Task) error
 	QuitRole(ctx context.Context, t registry.Task, role, why string) error
 	RunState(ctx context.Context, runID string) (state, why string, err error)
@@ -537,6 +539,9 @@ type Deps struct {
 	// volumes the copies are on (stall.go); its zero value is the real
 	// clock and timer, with no volume named.
 	Stall stall.Seams
+	// Alerts is the alert spool ([alerts] spool_dir, alerts_spool.go); nil
+	// = off.
+	Alerts *alertspool.Spool
 }
 
 // stageRunner runs one pass of a stage of a task; done reports that the
@@ -645,6 +650,11 @@ type Engine struct {
 	// needsSaved is what waits on you as this daemon last wrote it to
 	// needs.json (saveNeeds), its time left out; nil before the first write.
 	needsSaved []byte
+	// needsSpooled is the number of what waits on you the alert spool last
+	// got (spoolNeeds), nil before the first; beatErr the heartbeat's last
+	// failure ("" none).
+	needsSpooled *int
+	beatErr      string
 	// pruned is when the screen's own requests were last pruned
 	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves),
 	// keptPruned the fixers' kept commits (pruneKept), deliveriesPruned the
@@ -1846,6 +1856,12 @@ func (e *Engine) observe(ctx context.Context) {
 		return
 	}
 	if _, down := e.holds[HoldHerdr]; down {
+		// The hold skips the runtime's pass, whose first step ends the
+		// pauses past their end: this tick ends them itself, so their
+		// kind_resumed is not late by the outage.
+		if err := e.contained("end pauses", func() error { e.d.Runtime.EndPauses(); return nil }); err != nil {
+			e.readFails = append(e.readFails, err)
+		}
 		return
 	}
 	var evs, wd []runtime.Event

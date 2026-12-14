@@ -146,32 +146,20 @@ func restartCount(n int) string {
 // role that runs an agent, started before since, but those of pinned PRs
 // (RestartableSessions).
 func (e *Engine) codexSessionsBefore(ctx context.Context, since time.Time) []store.Session {
-	var out []store.Session
-	for _, kind := range e.budgetKinds() {
-		sessions, _, err := RestartableSessions(ctx, e.st, e.cfg, kind, 0)
-		if err != nil {
-			e.warnUnlessStopped(ctx, err, "codex login: live sessions")
-			return nil
-		}
-		for _, s := range sessions {
-			if s.StartedAt.Before(since) {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
+	return e.sessionsBefore(ctx, e.budgetKinds(), since, "codex login")
 }
 
 // staleLimit reports whether pause p is a usage limit that a session of a
-// kind Codex backs hit while it ran with a login older than the current
-// one: the session (of p's run) started before KVCodexLoginAt. That limit
-// is the old account's: no kind pauses for it.
+// kind Codex or Claude backs hit while it ran with a login older than the
+// current one: the session (of p's run) started before KVCodexLoginAt or
+// KVClaudeLoginAt. That limit is the old account's: no kind pauses for it.
 func (e *Engine) staleLimit(ctx context.Context, p pipeline.Pause) (store.Session, bool) {
 	tool := cmp.Or(p.Tool, agents.KindCodex)
-	if p.Kind != string(agents.HealthUsageLimit) || p.RunID == "" || !slices.Contains(e.budgetKinds(), tool) {
+	cli, ok := e.loginOf(tool)
+	if p.Kind != string(agents.HealthUsageLimit) || p.RunID == "" || !ok {
 		return store.Session{}, false
 	}
-	since, ok := e.kvTime(ctx, KVCodexLoginAt)
+	since, ok := e.kvTime(ctx, cli.at)
 	if !ok {
 		return store.Session{}, false
 	}
@@ -186,22 +174,43 @@ func (e *Engine) staleLimit(ctx context.Context, p pipeline.Pause) (store.Sessio
 	return s, s.StartedAt.Before(since)
 }
 
+// cliLogin is what tells the logins of one agent CLI apart: its name in
+// words, the kv key of when its current login was first seen, and the
+// event and restart reason of a stale session's usage limit.
+type cliLogin struct {
+	name, at, event, why string
+}
+
+// loginOf is the login of the CLI that backs tool, false for a kind whose
+// login is not watched.
+func (e *Engine) loginOf(tool string) (cliLogin, bool) {
+	switch {
+	case slices.Contains(e.budgetKinds(), tool):
+		return cliLogin{"Codex", KVCodexLoginAt, "codex.stale_usage_limit", restartStaleLimit}, true
+	case slices.Contains(e.claudeKinds(), tool):
+		return cliLogin{"Claude", KVClaudeLoginAt, "claude.stale_usage_limit", restartClaudeStaleLimit}, true
+	}
+	return cliLogin{}, false
+}
+
 // restartStale marks session s, whose usage limit p is the old login's
 // (staleLimit), for a restart instead of pausing its kind, and says so in
-// one codex.stale_usage_limit event when it marks it.
+// one codex.stale_usage_limit (claude.stale_usage_limit) event when it
+// marks it.
 func (e *Engine) restartStale(ctx context.Context, s store.Session, p pipeline.Pause) {
-	if len(e.markRestart(ctx, []store.Session{s}, restartStaleLimit)) == 0 {
+	tool := cmp.Or(p.Tool, agents.KindCodex)
+	cli, _ := e.loginOf(tool)
+	if len(e.markRestart(ctx, []store.Session{s}, cli.why)) == 0 {
 		return
 	}
-	tool := cmp.Or(p.Tool, agents.KindCodex)
-	since, _ := e.kvTime(ctx, KVCodexLoginAt)
+	since, _ := e.kvTime(ctx, cli.at)
 	subject := fmt.Sprintf("pr:%d", s.PRID)
 	if pr, err := e.st.PRByID(ctx, s.PRID); err == nil {
 		subject = e.prLabelSubject(ctx, pr)
 	}
-	e.event(ctx, "info", subject, "codex.stale_usage_limit",
-		fmt.Sprintf("%s hit a usage limit in a session started at %s, before the current Codex login (since %s): %s is not paused; "+
+	e.event(ctx, "info", subject, cli.event,
+		fmt.Sprintf("%s hit a usage limit in a session started at %s, before the current %s login (since %s): %s is not paused; "+
 			"the session restarts in a new process with the current login, and its paused round retries in a minute",
-			s.Role, s.StartedAt.Local().Format("15:04"), since.Local().Format("15:04"), tool),
+			s.Role, s.StartedAt.Local().Format("15:04"), cli.name, since.Local().Format("15:04"), tool),
 		map[string]any{"role": s.Role, "session": s.ID, "tool": tool})
 }

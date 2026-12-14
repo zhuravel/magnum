@@ -34,6 +34,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [agenthooks](#agenthooks) | Package agenthooks carries an agent's own hook events (a Claude Code or Codex Stop, StopFailure, PermissionRequest, SessionStart, SessionEnd, Interrupt or UserPromptSubmit) from a magnum pane to the daemon that started the pane. |
 | [agents](#agents) | Package agents runs magnum's review agents inside herdr: one workspace per PR with a pane per configured role (config.Role: the judge plus reviewers such as claude-review, the codex-review shell and claude-simplify), agent start (fresh or resumed) on any configured kind (config.Kind: codex, claude, droid, omp, ...), prompts, per-tick completion tracking, pane-output health classification, login preflight, quit, park and crash recovery. |
 | [agentstest](#agentstest) | Package agentstest writes Codex rollouts for the tests of the packages that drive an agents.Manager: a conversation whose turn Codex refused (agents.CodexCyberPolicy), in a Codex home of the test's own, which the gate of the manager reads before a Codex session of the work starts or gets a text. |
+| [alertspool](#alertspool) | Package alertspool writes magnum's alert spool, contract v1: fixed-shape JSON records of the daemons' changes of state that need you (a kind paused, a stalled loop, a machine stop, an approval posted as you), and each daemon's heartbeat, into one directory a watcher of the server reads and posts from. |
 | [app](#app) | Package app wires magnum's components from config.toml: the store, the subprocess runner (wrapped in execx.DryRun under --dry-run), the herdr, GitHub, MySQL and git clients, the identities, and the slots, inventory, agents, pipeline, cleanup and notify layers built on top of them. |
 | [attention](#attention) | Package attention explains why a PR needs the user. |
 | [cleanup](#cleanup) | Package cleanup builds and applies storage cleanup plans: releasing the slots of closed PRs, removing per-PR worktrees and surplus pool slots, dropping orphan per-worktree databases and resetting a manual worktree (talkable.repoN). |
@@ -4644,6 +4645,169 @@ func RefusedRollout(tb testing.TB, home, sid string, at time.Time)
 
 ```
 
+## alertspool
+
+```text
+package alertspool // import "github.com/zhuravel/magnum/internal/alertspool"
+
+Package alertspool writes magnum's alert spool, contract v1: fixed-shape JSON
+records of the daemons' changes of state that need you (a kind paused, a stalled
+loop, a machine stop, an approval posted as you), and each daemon's heartbeat,
+into one directory a watcher of the server reads and posts from. magnum never
+holds the watcher's webhook and never posts: it only writes these files. A
+record carries no free text (no pane line, PR title, error string or repository
+name): enums, a tool's name, numbers in fixed ranges and times. Its one read
+(Unresumed) is a daemon's own pauses that no resume followed, for the factory,
+whose pauses a restart drops. It imports the standard library and fsx alone.
+
+CONSTANTS
+
+const (
+	KeepFor = 7 * 24 * time.Hour
+	KeepMax = 1000
+)
+    The spool's pruning: at each write, records older than KeepFor (by the time
+    in their names) go, and of the rest only the newest KeepMax of both daemons
+    stay.
+
+const MaxRecordBytes = 1024
+    MaxRecordBytes is the most a record file holds; the watcher's probe reads no
+    more.
+
+const Version = 1
+    Version is the contract's version, every record's and heartbeat's "v".
+    A new field is additive within it; a breaking change bumps it.
+
+
+FUNCTIONS
+
+func Check(data []byte) error
+    Check validates a record file's bytes against contract v1 the way the
+    watcher reads it: one JSON object with exactly the contract's fields,
+    version 1, RFC 3339 UTC times, the enums, the tool's pattern, and numbers in
+    their ranges (a bool or a string is no number, a fraction no count or PR).
+    It is the golden fixtures' test and what a new field must be added to.
+
+func CheckHeartbeat(data []byte) error
+    CheckHeartbeat validates a heartbeat file's bytes: exactly v, at, daemon and
+    tick, a whole number.
+
+func ToolOf(name string) string
+    ToolOf is name as a record's tool, lowercased ("MySQL" is "mysql"), or ""
+    (null) when it is no such name.
+
+
+TYPES
+
+type Daemon string
+    Daemon is a record's writer.
+
+const (
+	Review  Daemon = "review"
+	Factory Daemon = "factory"
+)
+    The daemons.
+
+type Kind string
+    Kind is what a record says.
+
+const (
+	KindPaused      Kind = "kind_paused"       // an agent kind paused (tool, reason, until)
+	KindResumed     Kind = "kind_resumed"      // its pause or hold ended (tool, reason)
+	CodexBudget     Kind = "codex_budget"      // Codex's budget crossed a cap (reason soft or hard, pct, cap, until)
+	KindHeld        Kind = "kind_held"         // new sessions of a kind wait for you (tool, reason, until)
+	DaemonStalled   Kind = "daemon_stalled"    // the daemon's loop stopped ticking
+	DaemonRecovered Kind = "daemon_recovered"  // and ticks again
+	PanesDown       Kind = "panes_down"        // the pane server stopped answering
+	PanesUp         Kind = "panes_up"          // and answers again
+	InfraPaused     Kind = "infra_paused"      // work pauses for the machine's infrastructure (until)
+	ServiceDown     Kind = "service_down"      // a service the work needs is down (tool: the service)
+	IdentityFailed  Kind = "identity_failed"   // a GitHub identity's check or token failed
+	GitHubLow       Kind = "github_low"        // an identity's GitHub budget is below its floor (pct, until)
+	MemoryCritical  Kind = "memory_critical"   // the machine's memory reads critical
+	DiskLow         Kind = "disk_low"          // a volume's free space is below its floor
+	FactoryNeedsYou Kind = "factory_needs_you" // the number of the factory's waits on you changed (count)
+	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
+)
+    The kinds of contract v1.
+
+func Kinds() []Kind
+    Kinds are the kinds of contract v1, in its order.
+
+type Reason string
+    Reason is why a kind paused or a cap was crossed.
+
+const (
+	ReasonLoginRequired Reason = "login_required"
+	ReasonUsageLimit    Reason = "usage_limit"
+	ReasonOverloaded    Reason = "overloaded"
+	ReasonBudgetCap     Reason = "budget_cap"
+	ReasonHooksReview   Reason = "hooks_review"
+	ReasonSoft          Reason = "soft"
+	ReasonHard          Reason = "hard"
+)
+    The reasons of contract v1.
+
+func ReasonOf(s string) Reason
+    ReasonOf is s as a reason of the contract, or "" (null) for a reason it does
+    not name (a pause for a model's limit, say).
+
+func Reasons() []Reason
+    Reasons are the reasons of contract v1, in its order.
+
+type Record struct {
+	At     time.Time // when the state changed; zero = the write's time
+	Kind   Kind
+	Tool   string    // an agent kind's name, or the service of ServiceDown: [a-z0-9_-]{1,32}
+	Reason Reason    // one of Reasons
+	Until  time.Time // when the state ends by itself, within 400 days of At
+	Pct    *float64  // a percentage used, 0..100
+	Cap    *float64  // the cap crossed, 0..100
+	Count  *int      // 0..10000
+	PR     *int      // a PR's number, 1..9999999
+}
+    Record is one record. A zero field is null in the file: a nil number,
+    an empty string, a zero time.
+
+type Spool struct {
+	Dir    string
+	Daemon Daemon
+
+	// Has unexported fields.
+}
+    Spool writes one daemon's records and heartbeat into Dir. A nil Spool is
+    off: it writes nothing and creates no directory. It is safe for concurrent
+    use.
+
+func New(dir string, daemon Daemon) *Spool
+    New is the spool of daemon in dir, nil (off) when dir is empty.
+
+func (s *Spool) Beat(at time.Time, tick uint64) error
+    Beat replaces heartbeat-<daemon>.json with the tick that just ended:
+    its number and at, when it ended.
+
+func (s *Spool) On() bool
+    On reports whether s writes.
+
+func (s *Spool) Unresumed() ([]Record, error)
+    Unresumed is the newest kind_paused record of each tool that s's daemon
+    wrote with no later kind_resumed of the same tool: a pause that a restart
+    dropped from the daemon's memory, which the watcher still pages for.
+    It reads through an os.Root and never makes the directory: the names of at
+    most listMax files, then the newest scanMax of the daemon's kind_paused
+    and kind_resumed files, each a regular file of at most MaxRecordBytes
+    (fsx.ReadRegularIn: a FIFO is never waited on). A file the contract refuses
+    is skipped. An unset spool, or no directory, has none.
+
+func (s *Spool) Write(r Record) error
+    Write checks r against the contract and writes it as
+    <unixnano>-<daemon>-<kind>.json, mode 0644, by a rename inside the directory
+    (a symlink at the name is replaced, never followed), creating the directory
+    0755 when it is missing; then it prunes (KeepFor, KeepMax). A record the
+    contract refuses writes nothing.
+
+```
+
 ## app
 
 ```text
@@ -7242,6 +7406,17 @@ func ValidatePathGlob(glob string) error
 
 TYPES
 
+type Alerts struct {
+	// SpoolDir is the spool's directory, created 0755 at the first write;
+	// "" (the default) writes no record, no heartbeat and no directory.
+	// Both daemons write into it, the review daemon's files and the
+	// factory's by name.
+	SpoolDir string `toml:"spool_dir"`
+}
+    Alerts is [alerts]: the alert spool (internal/alertspool), fixed-shape
+    records of the changes of state that need you, and each daemon's heartbeat,
+    for a watcher of the machine to post from. magnum never posts them itself.
+
 type AutoApproveData struct {
 	SHA       string // the approved commit: the head magnum reviewed
 	Short     string // its first 7 characters
@@ -7311,6 +7486,7 @@ type Config struct {
 	Board      Board      `toml:"board"`
 	Nudge      Nudge      `toml:"nudge"`
 	Webhooks   Webhooks   `toml:"webhooks"`
+	Alerts     Alerts     `toml:"alerts"`
 	Jira       Jira       `toml:"jira"`
 	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
@@ -11337,6 +11513,18 @@ const (
 	KVDaemonBuild = "daemon.build"
 )
 const (
+	// KVClaudeLogin is the fingerprint of Claude Code's login (usage.Login),
+	// the only thing of .claude.json magnum keeps of it.
+	KVClaudeLogin = "claude.login"
+	// KVClaudeLoginAt is when the daemon first saw that login
+	// (store.FormatTime), or, at the first read with none kept, when
+	// clauth last repointed .credentials.json: the Claude sessions started
+	// before it run with an older login.
+	KVClaudeLoginAt = "claude.login_at"
+)
+    kv keys of Claude's login.
+
+const (
 	// KVCodexHooksUntrusted holds the fingerprints (comma-separated) of the
 	// hooks.json files that have hooks without a trust entry, which the
 	// daemon told about once (EventCodexHooksUntrusted); absent when there
@@ -12337,6 +12525,10 @@ func CheckPrompts(cfg *config.Config) (int, error)
     so both sides of an {{if}} run. It returns how many renders passed and every
     failure, joined: a template field this binary's data lacks (a prompt edited
     for a newer build) fails here instead of in a round.
+
+func ClaudeKinds(cfg *config.Config) []string
+    ClaudeKinds are cfg's declared agent kinds backed by Claude Code, whose
+    usage-limit pause a change of Claude login lifts.
 
 func ClearModelLimits(ctx context.Context, st *store.Store, kind string) ([]string, error)
     ClearModelLimits deletes the per-model limits recorded for kind
@@ -13829,6 +14021,15 @@ type Deps struct {
 	// never a token); nil = no restart of the Codex sessions when it
 	// changes (codex_login.go).
 	CodexLogin func(codexHome string) (usage.Login, error)
+	// ClaudeLogin reads the account of Claude Code's login (usage.ClaudeLogin,
+	// which FromApp sets: a fingerprint of the account and organization ids
+	// in .claude.json, never a token); nil = no restart of the Claude
+	// sessions and no lift of a Claude usage-limit pause when it changes
+	// (claude_login.go).
+	ClaudeLogin func() (usage.Login, error)
+	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
+	// FromApp sets off a dry run; nil = off.
+	Alerts *alertspool.Spool
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -19280,6 +19481,9 @@ type Deps struct {
 	// volumes the copies are on (stall.go); its zero value is the real
 	// clock and timer, with no volume named.
 	Stall stall.Seams
+	// Alerts is the alert spool ([alerts] spool_dir, alerts_spool.go); nil
+	// = off.
+	Alerts *alertspool.Spool
 }
     Deps are the engine's collaborators. Config, Layout and Registry are
     required; any other may be nil, and what needs it waits (a collaborator a
@@ -21367,6 +21571,7 @@ type Runtime interface {
 	BeginDrain()
 	RunsAs(t registry.Task, role config.Role) (config.Role, error)
 	Paused(kind string) *runtime.WaitError
+	EndPauses()
 	QuitCodex(ctx context.Context, t registry.Task) error
 	QuitRole(ctx context.Context, t registry.Task, role, why string) error
 	RunState(ctx context.Context, runID string) (state, why string, err error)
@@ -23966,6 +24171,10 @@ type Deps struct {
 	// on Rex or herdr-core times out in a copy on a volume other than the
 	// boot volume (agents.Deps.HeldVolume, app.HeldVolume). nil = no hint.
 	HeldVolume func(backend, dir string) (volume, program string, ok bool)
+	// Alerts is the alert spool ([alerts] spool_dir): a kind's new pause
+	// writes kind_paused, its lift or end kind_resumed (health.go). nil =
+	// off.
+	Alerts *alertspool.Spool
 }
     Deps are the runtime's collaborators. Config, Herdr, Store,
     Registry and Runner are required. Store is the factory's agents store
@@ -24384,6 +24593,13 @@ func (r *Runtime) EndAskFix(ctx context.Context, w registry.PRWork, role string)
     as EndAsk does: the session stays live, and its caller parks it once you
     left, so no later AskFix of the role meets a live session whose prompt went
     out (AskFix sends a session's first prompt once) and sends it nothing.
+
+func (r *Runtime) EndPauses()
+    EndPauses ends every usage or overload pause past its end and writes its
+    kind_resumed, on each observe pass and, while the factory holds for herdr
+    and skips that pass, on each of the engine's ticks: a pause that no stage
+    asks about again (its task was cancelled, or it moved to its fallback) ends
+    on time too, and the watcher's page of it closes.
 
 func (r *Runtime) Ended() <-chan struct{}
     Ended is the agents manager's Ended: a channel that closes once a pass,
@@ -53974,6 +54190,9 @@ const LoginAPIKey = "api-key"
 
 VARIABLES
 
+var ErrNoClaudeLogin = errors.New("usage: no Claude account in .claude.json")
+    ErrNoClaudeLogin means .claude.json is absent or names no account.
+
 var ErrNoData = errors.New("usage: no Codex rate-limit snapshot found")
     ErrNoData means no rate-limit snapshot was found: no session directory,
     no session files, or none of the newest files carries one.
@@ -54031,6 +54250,21 @@ type Login struct {
 }
     Login is the Codex login of a CODEX_HOME, as far as magnum tells logins
     apart.
+
+func ClaudeLogin() (Login, error)
+    ClaudeLogin is ClaudeLoginIn of the daemon's $CLAUDE_CONFIG_DIR and home.
+
+func ClaudeLoginIn(configDir, home string) (Login, error)
+    ClaudeLoginIn reads the account of Claude Code's login: configDir is
+    $CLAUDE_CONFIG_DIR, whose .claude.json and .credentials.json it reads,
+    or "" for Claude Code's defaults under home (~/.claude.json and
+    ~/.claude/.credentials.json; home "" = the user's). The fingerprint is the
+    first 12 hex digits of the sha256 of accountUuid and organizationUuid.
+    ChangedAt is when .credentials.json last changed as a symlink (clauth's
+    switch repoints it), else zero: the file itself and .claude.json change
+    at every refresh and every start. It returns ErrNoClaudeLogin for no
+    .claude.json and one without an account; a file that is not JSON is an error
+    that quotes nothing of it.
 
 func CodexLogin(home string) (Login, error)
     CodexLogin reads the login of home's auth.json (home is a CODEX_HOME; empty

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -132,14 +133,19 @@ func (e *Engine) noteHerdr(ctx context.Context, err error) {
 	if e.herdrUp != nil && *e.herdrUp == up {
 		return
 	}
+	seen := e.herdrUp != nil // the first reading since the start changes nothing it saw
 	e.herdrUp = &up
 	if up {
 		e.setKV(ctx, store.KVHerdrUp, "1")
 		e.log.Info("herdr reachable")
+		if seen {
+			e.spool(alertspool.Record{Kind: alertspool.PanesUp}) // alerts.go
+		}
 		return
 	}
 	e.setKV(ctx, store.KVHerdrUp, "0")
 	e.event(ctx, "warn", "", "herdr.down", fmt.Sprintf("herdr unreachable: %v; dispatch waits", err), nil)
+	e.spool(alertspool.Record{Kind: alertspool.PanesDown})
 }
 
 // herdrOpenGap keeps the daemon's opens of the panes' herdr session to at
@@ -330,6 +336,16 @@ func (e *Engine) pauseTool(ctx context.Context, p pipeline.Pause) {
 	e.event(ctx, "warn", "tool:"+tool, "tool.paused", fmt.Sprintf("%s paused (%s) until %s: %s", tool, p.Kind, until.Local().Format("15:04"), p.Detail), nil)
 	title, body := toolToast(tool, p.Kind, until)
 	e.urgent("pause:"+tool+":"+p.Kind, title, body, time.Hour)
+	e.spoolPause(alertspool.KindPaused, tool, p.Kind, recordUntil(p.Kind, until), nil, nil) // alerts.go
+}
+
+// recordUntil is the until of a new pause's spool record: none for a login
+// pause, which ends at a passing login check, not at its recheck.
+func recordUntil(reason string, until time.Time) time.Time {
+	if reason == string(agents.HealthLoginRequired) {
+		return time.Time{}
+	}
+	return until
 }
 
 // setToolPause records a tool's pause where dispatch reads it
@@ -355,12 +371,19 @@ func toolToast(tool, kind string, until time.Time) (string, string) {
 	return "magnum: " + name + " " + kind, "Reviews pause until " + until.Local().Format("15:04") + "."
 }
 
+// clearToolPause ends tool's pause, whatever its reason; one that was
+// there writes kind_resumed to the alert spool (alerts.go).
 func (e *Engine) clearToolPause(ctx context.Context, tool string) {
-	if reason, ok := e.getKV(ctx, store.KVToolPausedReason(tool)); ok && reason != "" {
+	reason, paused := e.getKV(ctx, store.KVToolPausedReason(tool))
+	paused = paused && reason != ""
+	if paused {
 		e.forgetSend(ctx, "pause:"+tool+":"+reason) // the next pause toasts at once
 	}
 	e.delKV(ctx, store.KVToolPausedUntil(tool), store.KVToolPausedReason(tool), store.KVToolPausedDetail(tool),
 		store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool))
+	if paused {
+		e.spoolPause(alertspool.KindResumed, tool, reason, time.Time{}, nil, nil)
+	}
 }
 
 // noteLift records that tool's pause is lifted now on purpose
@@ -609,8 +632,9 @@ func (e *Engine) health(ctx context.Context) {
 	e.continueAfterDrain(ctx)
 	e.continueSlowWhiteboards(ctx) // whiteboard_pending.go
 	e.probeInfra(ctx)
-	e.checkCodexLogin(ctx) // codex_login.go: before the budget, whose reading a change overrules
-	e.checkCodexHook(ctx)  // codex_session_hook.go: the sessions' ids and hooks.json, once a minute
+	e.checkCodexLogin(ctx)  // codex_login.go: before the budget, whose reading a change overrules
+	e.checkClaudeLogin(ctx) // claude_login.go
+	e.checkCodexHook(ctx)   // codex_session_hook.go: the sessions' ids and hooks.json, once a minute
 	e.checkBudget(ctx)
 	e.checkCLIVersions(ctx)   // cli_version.go
 	e.noteSharedFailures(ctx) // shared_failure.go: after the versions it names
@@ -728,6 +752,9 @@ func (e *Engine) recordIdentityVerdict(ctx context.Context, name string, pass bo
 		reason = "check failed"
 	}
 	prev, _ := e.getKV(ctx, store.KVIdentityError(name))
+	if check, _ := e.getKV(ctx, store.KVIdentityCheck(name)); check != "fail" {
+		e.spool(alertspool.Record{Kind: alertspool.IdentityFailed}) // alerts.go: a pass, or none yet, turned into a fail
+	}
 	e.setKV(ctx, store.KVIdentityCheck(name), "fail")
 	e.setKV(ctx, store.KVIdentityError(name), reason)
 	if prev != reason {
@@ -799,6 +826,9 @@ func (e *Engine) tokenFailed(ctx context.Context, name string, err error) {
 	if prev != msg {
 		e.setKV(ctx, store.KVIdentityTickError(name), msg)
 		e.event(ctx, "warn", "identity:"+name, "identity.token_error", "token refresh failed: "+msg, nil)
+	}
+	if !had {
+		e.spool(alertspool.Record{Kind: alertspool.IdentityFailed}) // alerts.go: the first failed refresh since one passed
 	}
 	e.urgent("identity-token:"+name, "magnum: identity "+name+" token refresh failed", msg, identityToastSpan)
 }

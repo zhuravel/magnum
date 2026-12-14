@@ -79,6 +79,7 @@ type Config struct {
 	Board      Board      `toml:"board"`
 	Nudge      Nudge      `toml:"nudge"`
 	Webhooks   Webhooks   `toml:"webhooks"`
+	Alerts     Alerts     `toml:"alerts"`
 	Jira       Jira       `toml:"jira"`
 	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
@@ -1093,7 +1094,7 @@ func LoadWithOptions(layout paths.Layout, file string, opts LoadOptions) (*Confi
 
 // applyOverlay merges the user config: [[identity]], [[watch]], [[pool]]
 // and [[repo]] entries are appended; keys present under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core],
-// [github], [pipeline], [usage], [triage], [learn], [notes], [board], [nudge], [webhooks], [jira], [linear], [staging], [eval] and [factory] override the committed values key by key,
+// [github], [pipeline], [usage], [triage], [learn], [notes], [board], [nudge], [webhooks], [alerts], [jira], [linear], [staging], [eval] and [factory] override the committed values key by key,
 // and [spend.<level>] tables merge into the base's by level, role and key (mergeSpendLevels).
 // Its [kinds.<name>] keys and [[role]] blocks are returned for buildPipeline:
 // kind keys override key by key, a [[role]] named like an existing role
@@ -1129,6 +1130,7 @@ func (c *Config) applyOverlay(path string, data []byte) (*layer, error) {
 	overlaySection(md, "board", &c.Board, &o.Board)
 	overlaySection(md, "nudge", &c.Nudge, &o.Nudge)
 	overlaySection(md, "webhooks", &c.Webhooks, &o.Webhooks)
+	overlaySection(md, "alerts", &c.Alerts, &o.Alerts)
 	overlaySection(md, "jira", &c.Jira, &o.Jira)
 	overlaySection(md, "linear", &c.Linear, &o.Linear)
 	overlaySection(md, "staging", &c.Staging, &o.Staging)
@@ -1289,6 +1291,7 @@ func (c *Config) expand() {
 	c.expandStaging()
 	c.expandEval()
 	c.expandNudge()
+	c.expandAlerts()
 	c.expandRex()
 	c.expandHerdrCore()
 	c.expandFactory()

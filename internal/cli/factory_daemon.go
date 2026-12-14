@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
@@ -417,9 +418,13 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	if home := inspHome(); home != "" && !testing.Testing() {
 		sp = scratch.New(scratch.Factory, home)
 	}
+	// The alert spool ([alerts] spool_dir): the runtime's pauses, the
+	// engine's blockers, stalls, waits on you and heartbeat; nil = off.
+	alerts := alertspool.New(cfg.Alerts.SpoolDir, alertspool.Factory)
 	if d.Runtime, err = runtime.New(runtime.Deps{Config: cfg, Layout: l, Herdr: panes.Agents, Store: d.Agents, Registry: d.Registry,
 		Runner: run, Memory: memory, MayStart: mayStart, MayPrompt: mayPrompt, IdentityEnv: ids.env, FixerEnv: identity.FixerEnv(cfg),
-		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg)}); err != nil {
+		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
+		Alerts: alerts}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
 	}
 	deps := factory.Deps{
@@ -440,6 +445,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// The scratch space its agents managers share: the engine counts
 		// each of its removals as work a restart would cut.
 		Scratch: sp,
+		Alerts:  alerts,
 	}
 	if moveTo != nil {
 		deps.PanesMove = factoryPanesMove(cfg, d.Agents, panes.Binding, *moveTo, d.Log)

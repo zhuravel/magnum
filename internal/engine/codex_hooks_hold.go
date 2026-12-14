@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -149,6 +150,7 @@ func (e *Engine) holdForHooks(ctx context.Context, held []string) {
 		e.setToolPause(ctx, kind, HooksReviewPauseReason, detail, e.now().Add(hooksHoldFor))
 		if !ours {
 			e.log.Info("codex paused: new Codex sessions wait for the hooks review", "detail", detail)
+			e.spoolPause(alertspool.KindHeld, kind, HooksReviewPauseReason, e.now().Add(hooksHoldFor), nil, nil) // alerts.go
 		}
 	case len(held) == 0 && ours:
 		if e.d.DryRun {

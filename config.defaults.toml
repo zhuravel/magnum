@@ -2,7 +2,7 @@
 # Your settings do not go here: put them in ~/.config/magnum/config.toml ($XDG_CONFIG_HOME/magnum/config.toml
 # when that is set; `magnum init` writes one). Its [[watch]], [[identity]], [[pool]] and [[repo]] blocks are
 # appended, any key it sets under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core], [board], [nudge], [github], [pipeline], [usage], [triage],
-# [learn], [notes], [webhooks], [jira], [linear], [staging], [eval], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
+# [learn], [notes], [webhooks], [alerts], [jira], [linear], [staging], [eval], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
 # kinds merge by name, see its section), its [[role]] blocks override the role of the same
 # name key by key (other names are appended), and its [spend.<level>] tables merge by level, role and key. App private keys are PEM files ([[identity]] private_key_file, by
 # convention ~/.config/magnum/keys/<identity>.pem); only the older private_key_env reads one from an environment
@@ -352,6 +352,19 @@ mode = "off"                      # off | shadow ("active", acting on the events
 # owners = []                     # the watch owners the App is installed on; others are never compared
 wait = "25s"                      # how long a page waits for an event (the relay's long poll, at most 30s)
 stale_after = "90s"               # no page for this long makes the stream unhealthy (longer than wait + 10s)
+
+# The alert spool: on a machine where magnum's toasts reach no one (a Linux server), both daemons write fixed-shape
+# JSON records of what needs you into this directory, and a watcher of the machine posts them; magnum never posts and
+# holds no webhook. A record (contract v1, internal/alertspool) carries enums, a kind's name, numbers and times, never a
+# pane line, an error, a PR title or a repository name: a kind paused or resumed, Codex's budget at its caps, a hold on
+# new Codex sessions, a stalled loop, the panes down, an infrastructure pause, a service down, an identity's failure,
+# GitHub's budget low, critical memory, low disk, the number of the factory's waits on you and each approval magnum
+# posts as you. A record is written once per change of state, whatever [herdr] notify, the quiet hours and your
+# screens' focus, never in a dry run; each daemon also replaces heartbeat-<daemon>.json at the end of each tick. Records
+# older than 7 days and past the newest 1000 are pruned.
+[alerts]
+# spool_dir = ""                  # "" = off (no record, no heartbeat, no directory); else an absolute path (~ expands),
+                                  # created 0755, its files 0644; keep it off the slots' volume
 
 # Jira: a round reads the issue the PR names and hands it to the judge as ticket.md in the report directory, to
 # check the description's stated scope and the PR's behaviour against what the issue asks. The issue key is the
