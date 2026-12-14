@@ -249,23 +249,29 @@ func TestGotoClosesATabWithinItsBudget(t *testing.T) {
 	}
 }
 
-// A screen on Rex's default server (Rex for Mac's own: no REX_SERVER in its
-// environment) is addressed at that server's socket on macOS; with no
-// session, or off macOS, it is not.
+// A screen on Rex's default server (no REX_SERVER in its environment) is
+// addressed at that server's socket: Rex for Mac's own on macOS, and on
+// Linux $XDG_RUNTIME_DIR/rex/server.sock, where Rex keeps it there (none
+// without XDG_RUNTIME_DIR); a block of no session is not.
 func TestGotoFindsAScreenOnRexsDefaultServer(t *testing.T) {
 	p := screens.Pane{Backend: screens.BackendRex, ID: "block:1", Session: "session:2"}
-	ep, err := screenRexEndpoint(p, "/Users/alice", "darwin")
+	ep, err := screenRexEndpoint(p, "/Users/alice", "darwin", "/run/user/501")
 	if err != nil || ep.Socket != "/Users/alice/Library/Application Support/rex/server.sock" || ep.Scope != "session:2" || ep.BackendName() != terminal.BackendRex {
 		t.Fatalf("the default server: %+v %v", ep, err)
 	}
+	if ep, err := screenRexEndpoint(p, "/home/alice", "linux", "/run/user/1001"); err != nil || ep.Socket != "/run/user/1001/rex/server.sock" || ep.Scope != "session:2" {
+		t.Fatalf("the default server on Linux: %+v %v", ep, err)
+	}
+	if _, err := screenRexEndpoint(p, "/home/alice", "linux", ""); err == nil || !strings.Contains(err.Error(), "XDG_RUNTIME_DIR") {
+		t.Fatalf("the default server on Linux with no XDG_RUNTIME_DIR: %v", err)
+	}
 	p.Socket = "/s/rex.sock"
-	if ep, err := screenRexEndpoint(p, "/Users/alice", "darwin"); err != nil || ep.Socket != "/s/rex.sock" {
-		t.Fatalf("a named server: %+v %v", ep, err)
+	for _, goos := range []string{"darwin", "linux"} {
+		if ep, err := screenRexEndpoint(p, "/Users/alice", goos, "/run/user/501"); err != nil || ep.Socket != "/s/rex.sock" {
+			t.Fatalf("a named server on %s: %+v %v", goos, ep, err)
+		}
 	}
-	if _, err := screenRexEndpoint(screens.Pane{Backend: screens.BackendRex, ID: "block:1", Session: "session:2"}, "/home/alice", "linux"); err == nil {
-		t.Fatal("the default server off macOS was addressed")
-	}
-	if _, err := screenRexEndpoint(screens.Pane{Backend: screens.BackendRex, ID: "block:1", Socket: "/s/rex.sock"}, "/Users/alice", "darwin"); err == nil {
+	if _, err := screenRexEndpoint(screens.Pane{Backend: screens.BackendRex, ID: "block:1", Socket: "/s/rex.sock"}, "/Users/alice", "darwin", ""); err == nil {
 		t.Fatal("a block of no session was addressed")
 	}
 }
