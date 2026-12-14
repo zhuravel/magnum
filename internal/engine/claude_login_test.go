@@ -9,6 +9,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/usage"
 )
 
@@ -125,6 +126,7 @@ func TestAnUnchangedClaudeLoginLiftsNothing(t *testing.T) {
 // changed after a session started, that session ran with an older login and
 // restarts.
 func TestTheFirstClaudeLoginReadWithoutASwitchTimeRestartsNothing(t *testing.T) {
+	storetest.Parallel(t)
 	for _, linked := range []bool{false, true} {
 		t.Run(fmt.Sprintf("linked=%v", linked), func(t *testing.T) {
 			h, fl := newClaudeLoginHarness(t)
