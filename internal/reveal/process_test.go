@@ -186,7 +186,7 @@ func TestClientTtysUsesPsNotPgrep(t *testing.T) {
 		t.Fatalf("want exactly one ps call, got %d", len(f.Calls))
 	}
 	c := f.Calls[0]
-	if c.Name != "/bin/ps" || !reflect.DeepEqual(c.Args, []string{"-axo", "pid=,tty=,args="}) {
+	if c.Name != "/bin/ps" || !reflect.DeepEqual(c.Args, []string{"-ax", "-o", "pid=", "-o", "tty=", "-o", "args="}) {
 		t.Fatalf("unexpected ps invocation: %s", c.String())
 	}
 	if c.Mutates {

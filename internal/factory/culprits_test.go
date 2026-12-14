@@ -118,7 +118,7 @@ func TestTheMemoryHoldWithoutBrokersOrATable(t *testing.T) {
 		t.Fatalf("reason %q, want %q", got, want)
 	}
 
-	if got := culpritsText([]MemProc{culpritProcs[8]}); got != "; largest: node 512 MB (pid 457); Codex app-server broker: pid 457 (2h), 512 MB with its children" {
+	if got := culpritsText([]MemProc{culpritProcs[8]}, []int{1}); got != "; largest: node 512 MB (pid 457); Codex app-server broker: pid 457 (2h), 512 MB with its children" {
 		t.Errorf("a lone young broker: %q", got)
 	}
 
@@ -131,20 +131,21 @@ func TestTheMemoryHoldWithoutBrokersOrATable(t *testing.T) {
 }
 
 // ReadMemProcs reads the process table with two ps reads in the C locale,
-// and nothing else: it kills nothing. A name is the executable's base name,
+// each column under its own -o (execx.PsColumns: procps may read a header
+// after "=" to its argument's end), and nothing else: it kills nothing. A name is the executable's base name,
 // spaces kept and a token in it masked (execx.Redact); the age is ps's
 // elapsed time; a broker is told by its arguments, which the result never
 // carries.
 func TestReadMemProcsReadsThePsTableAndKillsNothing(t *testing.T) {
 	token := "ghp_" + strings.Repeat("a", 36)
 	f := &execx.Fake{Rules: []execx.Rule{
-		{Prefix: []string{"ps", "-A", "-o", "pid=,ppid=,rss=,etime=,comm="}, Result: execx.Result{Stdout: []byte(
+		{Prefix: []string{"ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "rss=", "-o", "etime=", "-o", "comm="}, Result: execx.Result{Stdout: []byte(
 			"    1     0   10240 11-03:25:51 /sbin/launchd\n" +
 				"  455     1  262144  1-02:00:00 /opt/homebrew/bin/node\n" +
 				"  812     1 3145728       05:07 /Applications/Some Browser.app/Contents/MacOS/Some Browser Helper (Renderer)\n" +
 				"  900     1    1024    01:02:03 /tmp/" + token + "\n" +
 				"garbage line\n")}},
-		{Prefix: []string{"ps", "-A", "-o", "pid=,args="}, Result: execx.Result{Stdout: []byte(
+		{Prefix: []string{"ps", "-A", "-o", "pid=", "-o", "args="}, Result: execx.Result{Stdout: []byte(
 			"    1 /sbin/launchd\n" +
 				"  455 node /opt/codex/scripts/app-server-broker.mjs --port 0\n" +
 				"  812 /Applications/Some Browser.app/Contents/MacOS/Some Browser Helper (Renderer) --type=renderer --token=s3cr3t\n")}},
@@ -172,5 +173,26 @@ func TestReadMemProcsReadsThePsTableAndKillsNothing(t *testing.T) {
 		if c.Name != "ps" || c.Mutates || c.Env["LC_ALL"] != "C" {
 			t.Errorf("ran %s %v (mutates %v, LC_ALL %q), want only ps reads in the C locale", c.Name, c.Args, c.Mutates, c.Env["LC_ALL"])
 		}
+	}
+}
+
+// On Linux an orphan of a user unit goes to the user's systemd manager, a
+// subreaper (execx.OrphanReapers), not to pid 1: a broker older than a day
+// under either "may be orphaned", and one under any other parent never.
+func TestABrokerUnderTheUsersSystemdManagerMayBeOrphaned(t *testing.T) {
+	procs := []MemProc{
+		{PID: 1, PPID: 0, RSS: 10 * mib, Name: "systemd", Age: 11 * 24 * time.Hour},
+		{PID: 812, PPID: 1, RSS: 20 * mib, Name: "systemd", Age: 11 * 24 * time.Hour},
+		{PID: 455, PPID: 812, RSS: 256 * mib, Name: "node", Broker: true, Age: 74 * time.Hour},
+		{PID: 458, PPID: 1, RSS: 128 * mib, Name: "node", Broker: true, Age: 30 * time.Hour},
+		{PID: 460, PPID: 900, RSS: 64 * mib, Name: "node", Broker: true, Age: 50 * time.Hour},
+	}
+	want := "; largest: node 256 MB (pid 455), node 128 MB (pid 458), node 64 MB (pid 460); Codex app-server brokers, oldest first: " +
+		"pid 455 (3d2h, may be orphaned), pid 460 (2d2h), pid 458 (1d6h, may be orphaned), 448 MB with their children"
+	if got := culpritsText(procs, []int{1, 812}); got != want {
+		t.Fatalf("culprits under the user's manager:\n got %q\nwant %q", got, want)
+	}
+	if got := culpritsText(procs, []int{1}); strings.Contains(got, "pid 455 (3d2h, may be orphaned)") {
+		t.Fatalf("a broker under a process that reaps no orphan may be orphaned: %q", got)
 	}
 }

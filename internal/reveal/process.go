@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	psColumns = "pid=,tty=,args="
 	// psTimeout is generous next to the extension's 250 ms: `ps -ax` on a busy
 	// machine takes a moment and magnum is not on a UI hot path.
 	psTimeout = 3 * time.Second
@@ -33,7 +32,7 @@ var (
 	attachArgv = regexp.MustCompile(`^session\s+attach\s+(\S+)$`)
 )
 
-// parseHerdrProcesses parses `ps -axo pid=,tty=,args=` into the herdr
+// parseHerdrProcesses parses `ps -ax -o pid= -o tty= -o args=` into the herdr
 // processes that own a tty. `comm` is deliberately not requested because macOS
 // truncates it to 16 characters. The tty-less server (`herdr server`, probe 8
 // in docs/spikes.md) never qualifies.
@@ -176,7 +175,7 @@ func parseClientTtys(output, binary, session string) []string {
 func (r *revealer) clientTtys(ctx context.Context) ([]string, error) {
 	res, err := r.run.Run(ctx, execx.Cmd{
 		Name:    cmdPS,
-		Args:    []string{"-axo", psColumns},
+		Args:    append([]string{"-ax"}, execx.PsColumns("pid", "tty", "args")...),
 		Timeout: psTimeout,
 		Label:   "list herdr clients",
 	})
