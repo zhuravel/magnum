@@ -1031,3 +1031,112 @@ func TestAFormerIdentitysReviewsStayWithoutAWarning(t *testing.T) {
 		t.Fatalf("PR after the round: %s review %v", got.State, got.LastReviewID)
 	}
 }
+
+// formerStays is the harness with PR #2 reviewed by talkable-app, which is
+// then declared a former identity (no key), the watch moved to zhuravel-app
+// and reviews the PR's page lists as the current identity's client reads it.
+func (m *migHarness) formerStays(reviews []github.Review) {
+	m.t.Helper()
+	m.reviewedByA()
+	for i := range m.cfg.Identities {
+		if m.cfg.Identities[i].Name == "talkable-app" {
+			m.cfg.Identities[i].Former = true
+		}
+	}
+	m.withoutClient("talkable-app")
+	m.client("zhuravel-app").allReviews = map[int][]github.Review{2: reviews}
+	m.cfg.Watches[0].Identity = "zhuravel-app"
+}
+
+// A former identity cannot dismiss its own CHANGES_REQUESTED review, and
+// GitHub keeps the PR's review decision at "changes requested" while it
+// stands, whatever the current identity posts: the round says so, once for
+// the PR and the former identity, never every round, and dismisses nothing.
+func TestAFormerIdentitysChangeRequestStayingIsSaidOncePerPR(t *testing.T) {
+	m := newMigHarness(t)
+	m.formerStays([]github.Review{
+		migReview(399, "COMMENTED", "talkable", "Bot"),
+		migReview(401, "CHANGES_REQUESTED", "talkable", "Bot"),
+		migReview(405, "APPROVED", "alice", "User"),
+	})
+
+	migRereview(m.harness, 2, "b2")
+	migRereview(m.harness, 2, "b3")
+
+	evs := approvalEvents(t, m.harness, 2, "review.former_changes_requested_stays")
+	if len(evs) != 1 {
+		t.Fatalf("review.former_changes_requested_stays events across two rounds: %d, want 1: %+v", len(evs), evs)
+	}
+	var data struct {
+		Identity string `json:"identity"`
+		ReviewID int64  `json:"review_id"`
+	}
+	if err := json.Unmarshal(evs[0].Data, &data); err != nil || data.Identity != "talkable-app" || data.ReviewID != 401 {
+		t.Errorf("event data %s (%v), want the former identity talkable-app and its review 401", evs[0].Data, err)
+	}
+	for _, want := range []string{"talkable-app", "talkable[bot]", "CHANGES_REQUESTED", "dismiss"} {
+		if !strings.Contains(evs[0].Message, want) {
+			t.Errorf("event %q lacks %q", evs[0].Message, want)
+		}
+	}
+	for _, g := range []*fakeGH{m.client("zhuravel-app"), m.client("talkable-app"), m.gh} {
+		if got := callsWith(g, "dismiss:"); len(got) != 0 {
+			t.Errorf("dismiss calls = %q, want none: a former identity has no key", got)
+		}
+	}
+	if failed := approvalEvents(t, m.harness, 2, "review.former_dismiss_failed"); len(failed) != 0 {
+		t.Errorf("review.former_dismiss_failed events: %+v", failed)
+	}
+	if reads := callsWith(m.client("zhuravel-app"), "all_reviews:"); len(reads) > 1 {
+		t.Errorf("the PR's reviews were read %d times across two rounds, want the one read that decided it: %q", len(reads), reads)
+	}
+}
+
+// Only a former identity whose latest review that counts is a change
+// request has one standing: an approval after it, a dismissed one, another
+// login's, a user's of the App's name, and a list that cannot be read or is
+// cut at GitHub's page limit say nothing (a cut or failed list is no warning
+// each round either).
+func TestAFormerIdentityWithoutAStandingChangeRequestIsNotSaid(t *testing.T) {
+	cases := []struct {
+		name    string
+		reviews []github.Review
+		cut     bool
+		fail    error
+		want    int
+	}{
+		{"a change request, then a comment, still stands", []github.Review{
+			migReview(401, "CHANGES_REQUESTED", "talkable", "Bot"), migReview(402, "COMMENTED", "talkable", "Bot")}, false, nil, 1},
+		{"an approval after the change request", []github.Review{
+			migReview(401, "CHANGES_REQUESTED", "talkable", "Bot"), migReview(402, "APPROVED", "talkable", "Bot")}, false, nil, 0},
+		{"a dismissed change request", []github.Review{migReview(401, "DISMISSED", "talkable", "Bot")}, false, nil, 0},
+		{"no review of the former identity", []github.Review{
+			migReview(401, "CHANGES_REQUESTED", "alice", "User"), migReview(402, "APPROVED", "talkable", "User")}, false, nil, 0},
+		{"a user of the App's name", []github.Review{migReview(401, "CHANGES_REQUESTED", "talkable", "User")}, false, nil, 0},
+		{"a list cut at the page limit", []github.Review{migReview(401, "CHANGES_REQUESTED", "talkable", "Bot")}, true, nil, 0},
+		{"a list that fails to read", []github.Review{migReview(401, "CHANGES_REQUESTED", "talkable", "Bot")}, false, errors.New("boom"), 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMigHarness(t)
+			m.formerStays(tc.reviews)
+			g := m.client("zhuravel-app")
+			g.mu.Lock()
+			g.reviewsErr = tc.fail
+			if tc.cut {
+				g.reviewsCut = map[int]bool{2: true}
+			}
+			g.mu.Unlock()
+
+			migRereview(m.harness, 2, "b2")
+			migRereview(m.harness, 2, "b3")
+
+			if evs := approvalEvents(t, m.harness, 2, "review.former_changes_requested_stays"); len(evs) != tc.want {
+				t.Errorf("review.former_changes_requested_stays events: %d, want %d: %+v", len(evs), tc.want, evs)
+			}
+			if failed := approvalEvents(t, m.harness, 2, "review.former_dismiss_failed"); len(failed) != 0 {
+				t.Errorf("review.former_dismiss_failed events: %+v", failed)
+			}
+		})
+	}
+}
