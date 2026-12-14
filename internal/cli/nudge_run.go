@@ -153,6 +153,11 @@ func nudgeOpenRegistry(l paths.Layout) (*store.Store, error) {
 // launchd's KeepAlive (SuccessfulExit false) restarts on the new build.
 var errNudgeNewBuild = errors.New("magnum's registry is newer than this build, and a new build is installed: exiting for launchd to start it")
 
+// errNudgeRebuilt ends `magnum nudge run` with a non-zero status, which
+// launchd's KeepAlive restarts on the new build: with [nudge] needs_command
+// set a new build that passes its check is on disk (nudgeLoop.rebuilt).
+var errNudgeRebuilt = errors.New("a new build is installed and passes its check: exiting for launchd to start it")
+
 // errNudgeOff ends `magnum nudge run` with status 0, which launchd does not
 // restart: the config turned the nudges off while it ran.
 var errNudgeOff = errors.New("[nudge] enabled is false: exiting")
@@ -346,6 +351,9 @@ type nudgeLoop struct {
 	// needsFailed: the causes of needs_command giving no list that this
 	// run logged since it last gave one (nudgeLoop.needs).
 	needsFailed map[string]bool
+	// buildChecked: the modification time of the last new build this run
+	// checked (nudgeLoop.rebuilt), so a build is checked once.
+	buildChecked time.Time
 }
 
 // newNudgeLoop is the loop of c's config, its record read from nudge.json
@@ -381,6 +389,32 @@ func (n *nudgeLoop) newBuild() bool {
 	return !os.SameFile(fi, n.binInfo) || !fi.ModTime().Equal(n.binInfo.ModTime()) || fi.Size() != n.binInfo.Size()
 }
 
+// rebuilt reports whether a new build that passes its check
+// (newBuildCheck: `magnum version`, then `magnum config`) replaced the
+// binary this run started on, while [nudge] needs_command is set: the Mac
+// then runs no daemon, so no daemon-restart or factory install restarts
+// the nudges (restartNudges), and the loop reads no registry a newer build
+// could migrate. Each pass looks, as the daemons do (restart_on_new_build);
+// a build is checked once, and one that fails its check is logged and left:
+// the nudges go on with this one.
+func (n *nudgeLoop) rebuilt(ctx context.Context) bool {
+	if len(n.cfg.NeedsCommand) == 0 || !n.newBuild() {
+		return false
+	}
+	fi, err := os.Stat(n.bin)
+	if err != nil || fi.ModTime().Equal(n.buildChecked) {
+		return false
+	}
+	n.buildChecked = fi.ModTime()
+	version, err := newBuildCheck(n.c, n.run)(ctx, n.bin)
+	if err != nil {
+		n.log.Warn("nudge: a new build is on disk but fails its check; the nudges go on with this one", "binary", n.bin, "err", err)
+		return false
+	}
+	n.log.Info("nudge: "+errNudgeRebuilt.Error(), "binary", n.bin, "version", version)
+	return true
+}
+
 // nudgeClickEnv is what a notification's click sets before `magnum goto`:
 // it runs in LaunchServices' environment, not the agent's, so the agent's
 // MAGNUM_HOME and MAGNUM_CONFIG, when set, go on its command line.
@@ -395,8 +429,8 @@ func nudgeClickEnv() string {
 }
 
 // loop runs a pass at once and then at each tick until ctx ends, or until
-// a pass asks for a restart on a new build (errNudgeNewBuild), or the config
-// turned the nudges off (errNudgeOff).
+// a pass asks for a restart on a new build (errNudgeNewBuild,
+// errNudgeRebuilt), or the config turned the nudges off (errNudgeOff).
 func (n *nudgeLoop) loop(ctx context.Context) error {
 	tick, stop := nudgeSys.ticker(nudgeEvery)
 	defer stop()
@@ -422,11 +456,15 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 // build migrated ends the loop with errNudgeNewBuild once that build is
 // installed in place of this one; until then the pass goes on without the
 // review daemon's list, and says so once an hour. The pass first reads
-// [nudge] again (reload).
+// [nudge] again (reload), then, with needs_command, looks for a new build
+// (rebuilt) and ends the loop with errNudgeRebuilt on one.
 func (n *nudgeLoop) pass(ctx context.Context) error {
 	now := nudgeSys.now()
 	if err := n.reload(); err != nil {
 		return err
+	}
+	if n.rebuilt(ctx) {
+		return errNudgeRebuilt
 	}
 	list, why := n.needs(ctx, now)
 	if errors.Is(why, store.ErrSchemaNewer) {

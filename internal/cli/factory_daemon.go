@@ -58,7 +58,9 @@ func newFactoryDaemonCmd(c *Context) *cobra.Command {
 			"every [factory] observe, until SIGTERM or ctrl+c, which drain it: no new launch or effect starts and the "+
 			"tick in progress ends. It loads its prompts once, at start: an edit reaches it after a restart "+
 			"(`magnum factory install`). Only one factory daemon runs per home: a second one says so, naming the "+
-			"first one's pid, and exits 0 before it opens a log or a store. It logs to logs/factory.log.",
+			"first one's pid, and exits 0 before it opens a log or a store; one that finds a magnum command holding "+
+			"its lock with state/ops.lock (a registry rehome) says so and exits 1, for launchd to start it again once "+
+			"the command ends. It logs to logs/factory.log.",
 		func(pos []string) int { return runFactoryDaemonCmd(c, level, pos) })
 	cmd.Flags().StringVar(&level, "log-level", "info", "log level: debug, info, warn or error")
 	_ = cmd.RegisterFlagCompletionFunc("log-level", cobra.FixedCompletions([]cobra.Completion{"debug", "info", "warn", "error"}, cobra.ShellCompDirectiveNoFileComp))
@@ -82,11 +84,17 @@ func runFactoryDaemonCmd(c *Context, level string, pos []string) int {
 	// The lock comes first: a second daemon (one run by hand, or a newer
 	// build's) must not open the log or migrate a store under the running
 	// one. It exits 0, as the review daemon does, so launchd (KeepAlive on a
-	// failed exit only) does not start it again and again.
+	// failed exit only) does not start it again and again. A magnum command
+	// that holds the lock with ops.lock (a registry rehome) is no daemon:
+	// that exit is 1, so launchd starts the factory again once it ends.
 	unlock, err := factory.Lock(c.Layout)
 	if running, ok := errors.AsType[factory.ErrRunning](err); ok {
 		fmt.Fprintf(c.Stderr, "magnum factory daemon: %v; exiting\n", strings.TrimPrefix(running.Error(), "factory: "))
 		return 0
+	}
+	if errors.Is(err, factory.ErrCommandHoldsLocks) {
+		fmt.Fprintf(c.Stderr, "magnum factory daemon: %s\n", strings.TrimPrefix(err.Error(), "factory: "))
+		return 1
 	}
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)

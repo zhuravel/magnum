@@ -1,6 +1,7 @@
 package reveal
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -197,19 +198,46 @@ func TestCustomLauncherMissingExecutableFailsWithRealRunner(t *testing.T) {
 }
 
 // Read-only check against the real process table: the ps invocation and parser
-// work on this machine's actual output (skipped when ps is unavailable).
+// work on this machine's actual output (skipped when ps is unavailable). The
+// look asks for psTimeout, as in production, and the test gives ps a longer
+// deadline of its own (psTestTimeout): see longerDeadline.
 func TestClientTtysAgainstRealPs(t *testing.T) {
 	if _, err := os.Stat(psBin); err != nil {
 		t.Skip("no /bin/ps")
 	}
-	r := newRevealer(&execx.Real{}, config.Terminal{App: "iTerm2"}, "herdr")
+	run := &longerDeadline{Runner: &execx.Real{}, min: psTestTimeout}
+	r := newRevealer(run, config.Terminal{App: "iTerm2"}, "herdr")
 	ttys, err := r.clientTtys(ctx())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(run.asked, []time.Duration{psTimeout}) {
+		t.Errorf("the look asked for deadlines %v, want one of psTimeout (%s)", run.asked, psTimeout)
 	}
 	for _, tty := range ttys {
 		if !strings.HasPrefix(tty, "/dev/") {
 			t.Errorf("unexpected tty %q", tty)
 		}
 	}
+}
+
+// psTestTimeout is the deadline a test gives the real ps. macOS's `ps -ax -o
+// args=` reads the arguments of every process from the kernel (about 1,200
+// on a busy laptop: 0.3 s of system time), and a gate runs four test binaries
+// beside other work: under a load average above 100, ps was preempted
+// thousands of times and took more than psTimeout's 3 s.
+const psTestTimeout = time.Minute
+
+// longerDeadline runs commands with Runner, each with a timeout of at least
+// min, and records the timeouts they asked for.
+type longerDeadline struct {
+	execx.Runner
+	min   time.Duration
+	asked []time.Duration
+}
+
+func (l *longerDeadline) Run(ctx context.Context, c execx.Cmd) (execx.Result, error) {
+	l.asked = append(l.asked, c.Timeout)
+	c.Timeout = max(c.Timeout, l.min)
+	return l.Runner.Run(ctx, c)
 }

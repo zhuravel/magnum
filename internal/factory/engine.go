@@ -1208,10 +1208,21 @@ func (e ErrRunning) Error() string {
 	return "factory: a factory daemon already holds " + e.Lock
 }
 
+// ErrCommandHoldsLocks is Lock's answer when a magnum command, not a
+// factory daemon, holds the factory lock: it holds ops.lock too, as a
+// registry rehome does for its whole run. The daemon exits non-zero, so its
+// supervisor (launchd's KeepAlive restarts a failed exit only) starts it
+// again once the command ends, as the review daemon does
+// (engine.ErrOpsLockHeld).
+var ErrCommandHoldsLocks = errors.New("factory: a magnum command holds the factory lock and state/ops.lock (a registry rehome " +
+	"holds both); exiting non-zero so the factory daemon is started again once it ends")
+
 // Lock takes the factory daemon's lock (Layout.FactoryLock), held for the
 // daemon's whole life; another daemon holding it is ErrRunning, naming that
-// daemon's pid. The daemon command takes it before it opens its log or a
-// store, so a second daemon touches neither (RunLocked).
+// daemon's pid, and a magnum command holding it with ops.lock is
+// ErrCommandHoldsLocks (commandHolds). The daemon command takes it before
+// it opens its log or a store, so a second daemon touches neither
+// (RunLocked).
 func Lock(l paths.Layout) (unlock func(), err error) {
 	return lockWith(l, engine.SystemProcesses())
 }
@@ -1225,11 +1236,28 @@ func lockWith(l paths.Layout, procs engine.Processes) (unlock func(), err error)
 	if err != nil {
 		return nil, fmt.Errorf("factory: lock %s: %w", lock, err)
 	}
-	if held {
-		pid, _ := procs.PidFromFile(l.FactoryPid())
-		return nil, ErrRunning{PID: pid, Lock: lock}
+	if !held {
+		return unlock, nil
 	}
-	return unlock, nil
+	if commandHolds(l) {
+		return nil, ErrCommandHoldsLocks
+	}
+	pid, _ := procs.PidFromFile(l.FactoryPid())
+	return nil, ErrRunning{PID: pid, Lock: lock}
+}
+
+// commandHolds reports whether ops.lock is held while the factory lock is:
+// a factory daemon never takes ops.lock, and a command that holds the
+// factory lock (a registry rehome) takes ops.lock first. The probe takes
+// ops.lock for an instant, as the review daemon's does (engine's
+// lockHeld); one it cannot take for another reason reads as a daemon's.
+func commandHolds(l paths.Layout) bool {
+	unlock, held, err := engine.AcquireLock(l.OpsLock())
+	if err != nil || held {
+		return held
+	}
+	unlock()
+	return false
 }
 
 // Run takes the factory lock (Lock; another daemon holding it is

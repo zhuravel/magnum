@@ -256,6 +256,42 @@ func TestASecondFactoryDaemonMigratesNothingAndExitsZero(t *testing.T) {
 	}
 }
 
+// A factory daemon that starts while a magnum command holds the factory
+// lock with ops.lock (a registry rehome holds both for its run) exits 1,
+// not 0 as for a second daemon: launchd's KeepAlive restarts a failed exit
+// alone, so it starts the factory again once the rehome ends, as the review
+// daemon does for ops.lock. It opens no log and migrates no store either.
+func TestAFactoryDaemonThatFindsACommandHoldingTheLocksExitsNonZero(t *testing.T) {
+	storetest.Serial(t)
+	dt := newDaemonGroupTest(t)
+	l := dt.ctx.Layout
+	writeFactoryRegistryAt(t, l.FactoryDB(), 1)
+	if err := os.MkdirAll(l.State(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, lock := range []string{l.OpsLock(), l.FactoryLock()} { // the rehome's order (holdDaemonsOff)
+		unlock, held, err := engine.AcquireLock(lock)
+		if err != nil || held {
+			t.Fatalf("lock %s: held %v, %v", lock, held, err)
+		}
+		t.Cleanup(unlock)
+	}
+
+	if code := dt.run("factory", "daemon"); code != 1 {
+		t.Fatalf("exit %d, want 1 (launchd starts it again once the command ends); stderr %s", code, dt.stderr)
+	}
+	actContains(t, dt.stderr.String(), "magnum factory daemon: a magnum command holds the factory lock and state/ops.lock")
+	if strings.Contains(dt.stderr.String(), "already") {
+		t.Fatalf("stderr %q: a command's locks read as another daemon's", dt.stderr)
+	}
+	if v := factorySchema(t, l.FactoryDB()); v != 1 {
+		t.Fatalf("user_version %d, want 1: the daemon migrated the registry under the command", v)
+	}
+	if _, err := os.Stat(l.FactoryLog()); !os.IsNotExist(err) {
+		t.Fatalf("the daemon opened its log: %v", err)
+	}
+}
+
 func TestTheFactoryDaemonBuilderRefusesToMigrateUnderAnotherDaemon(t *testing.T) {
 	storetest.Serial(t)
 	comm, args := daemonRulePS("/opt/bin/magnum", "/opt/bin/magnum factory daemon")
