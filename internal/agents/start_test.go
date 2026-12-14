@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 func TestStartAgentFreshWrapperPassesOnlyExtras(t *testing.T) {
@@ -585,5 +586,81 @@ func TestTheWhiteboardRolesMCPServerReachesItsLaunchIntact(t *testing.T) {
 	strict := slices.Index(got, "--strict-mcp-config")
 	if strict < 0 || len(got) < 2 || !slices.Equal(got[len(got)-2:], []string{"--mcp-config", server}) || slices.Index(got, "--mcp-config") < strict {
 		t.Fatalf("whiteboard args = %q, want --strict-mcp-config, then --mcp-config %s last", got, server)
+	}
+}
+
+// onLinux makes the test act for Linux with login shell (execx.LoginShell's
+// $SHELL), serially: both are the whole binary's.
+func onLinux(t *testing.T, shell string) {
+	t.Helper()
+	storetest.Serial(t)
+	t.Cleanup(execx.SetHostOS("linux"))
+	t.Setenv("SHELL", shell)
+}
+
+// Off macOS the wrapper probe runs in the user's login shell, in its own
+// words: bash's `type -t` (alias, function, builtin, file or nothing),
+// whose function or alias is a wrapper and anything else none; a zsh login
+// shell keeps `whence -w`. The kind's name is quoted for the shell.
+func TestOffMacOSTheWrapperProbeAsksTheUsersLoginShell(t *testing.T) {
+	for _, c := range []struct {
+		name, shell, answer string
+		want                bool
+	}{
+		{"a bash function", "/bin/bash", "codex: function\n", true},
+		{"a bash alias", "/bin/bash", "noise from .bashrc\ncodex: alias\n", true},
+		{"a file on PATH", "/bin/bash", "codex: file\n", false},
+		{"nothing of the name", "/bin/bash", "codex: \n", false},
+		{"a zsh function", "/usr/bin/zsh", "codex: function\n", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			onLinux(t, c.shell)
+			e := newEnv(t)
+			e.run.Rules = []execx.Rule{{Prefix: []string{c.shell, "-ic"}, Result: execx.Result{Stdout: []byte(c.answer)}}}
+			w, err := e.m.Wrapper(e.ctx, KindCodex)
+			if err != nil || w != c.want {
+				t.Fatalf("Wrapper = %v, %v; want %v", w, err, c.want)
+			}
+			probes := e.run.CallsWithPrefix(c.shell, "-ic")
+			if len(probes) != 1 || !probes[0].NoTTY {
+				t.Fatalf("probes %+v, want one in %s with no terminal", probes, c.shell)
+			}
+			want := `printf '%s: %s\n' codex "$(type -t codex)"`
+			if strings.HasSuffix(c.shell, "zsh") {
+				want = "whence -w codex"
+			}
+			if got := probes[0].Args[1]; got != want {
+				t.Fatalf("the probe ran %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Off macOS a probe that cannot tell (the shell failed, or printed no line
+// of the kind) counts as no wrapper, not as one: a missed wrapper fails
+// loud (Codex refuses a flag given twice, at once), a wrapper wrongly
+// assumed fails silent (the agent runs with none of magnum's args). It is
+// not kept, so the next launch asks again. A login shell magnum cannot ask
+// (neither zsh nor bash) runs no probe and counts as no wrapper.
+func TestOffMacOSAProbeThatCannotTellIsNoWrapper(t *testing.T) {
+	onLinux(t, "/bin/bash")
+	e := newEnv(t)
+	e.run.Rules = []execx.Rule{{Prefix: []string{"/bin/bash"}, Err: errors.New("bash: boom")}}
+	for range 2 {
+		if w, err := e.m.Wrapper(e.ctx, KindCodex); err != nil || w {
+			t.Fatalf("Wrapper = %v, %v; want false with no error", w, err)
+		}
+	}
+	if n := len(e.run.Calls); n != 2 {
+		t.Fatalf("probe calls = %d, want 2 (a probe that cannot tell is not kept)", n)
+	}
+
+	t.Setenv("SHELL", "/usr/bin/fish")
+	f := newEnv(t)
+	if w, err := f.m.Wrapper(f.ctx, KindCodex); err != nil || w {
+		t.Fatalf("Wrapper under fish = %v, %v; want false", w, err)
+	}
+	if len(f.run.Calls) != 0 {
+		t.Fatalf("a probe ran in a shell magnum cannot ask: %+v", f.run.Calls)
 	}
 }

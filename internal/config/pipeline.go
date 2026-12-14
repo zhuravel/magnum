@@ -702,7 +702,7 @@ const (
 	CaptureFile   = "file"   // the agent (or command) writes ReportFile itself
 	CaptureStdout = "stdout" // shell roles: magnum tees the command's stdout into ReportFile (stderr stays in the pane)
 
-	WrapperAuto  = "auto"  // probe `zsh -ic 'whence -w <kind>'` once: a function or alias is a wrapper
+	WrapperAuto  = "auto"  // probe the login shell once (zsh's `whence -w <kind>`, bash's `type -t`): a function or alias is a wrapper
 	WrapperTrue  = "true"  // the command is a wrapper that supplies its own flags
 	WrapperFalse = "false" // a plain binary: Kind.Args are appended too
 	// WrapperBypass: the pane's shell function or alias named like the kind

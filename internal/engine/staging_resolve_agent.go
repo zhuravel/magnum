@@ -48,7 +48,6 @@ import (
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
-	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -283,8 +282,9 @@ const resolveMise = "mise"
 // resolveLoadLines are the lines the agent runs repo's load commands
 // (resolveLoads) with in slot, in order, each through the db-lock line
 // lock. A prepare command runs in the shell a round's readiness runs it in
-// (pipeline.ReadinessShell -lc), single-quoted whole, so a command that sets
-// a variable first runs as the round runs it. A reset_db command runs as
+// (`<login shell> -lc`, execx.LoginShell: zsh on macOS, the user's own
+// elsewhere), single-quoted whole, so a command that sets a variable first
+// runs as the round runs it. A reset_db command runs as
 // the release and a round run it (slots.MiseExecArgs: `mise -C <slot> exec
 // -- env <the slot's env> /bin/sh -c <command>`): in a login shell mise's
 // shims would apply the checkout's local mise file's [env] over the slot's.
@@ -297,7 +297,7 @@ func (e *Engine) resolveLoadLines(lock, repo string, slot store.Slot) []string {
 			out = append(out, lock+" "+execx.Cmd{Name: resolveMise, Args: slots.MiseExecArgs(slot.Path, pool.SlotEnv(slot.Name), c)}.String())
 			continue
 		}
-		out = append(out, lock+" "+pipeline.ReadinessShell+" -lc '"+strings.ReplaceAll(c, "'", `'\''`)+"'")
+		out = append(out, lock+" "+execx.LoginShell()+" -lc '"+strings.ReplaceAll(c, "'", `'\''`)+"'")
 	}
 	return out
 }

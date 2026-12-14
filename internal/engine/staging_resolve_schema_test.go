@@ -561,3 +561,17 @@ func TestAFixJobWhoseReloadIsCancelledStartsNoFixer(t *testing.T) {
 		t.Errorf("slot.schema_reset_failed = %+v: a cancelled reload is no failed one", evs)
 	}
 }
+
+// On Linux the resolver's agent runs a prepare load line in the user's
+// login shell ($SHELL: execx.LoginShell), as a round's readiness runs it
+// there, never zsh; a reset_db line keeps mise exec's /bin/sh.
+func TestOnLinuxTheResolversLoadLinesRunInTheUsersLoginShell(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system and $SHELL
+	t.Cleanup(execx.SetHostOS("linux"))
+	t.Setenv("SHELL", "/bin/bash")
+	h := newHarness(t, lazyPool, func(h *harness) { h.cfg.Pools[0].Prepare = []string{"bin/rails db:test:prepare"} })
+	lines := h.e.resolveLoadLines("LOCK", "talkable/talkable", h.slot("review1"))
+	if want := []string{"LOCK /bin/bash -lc 'bin/rails db:test:prepare'"}; !slices.Equal(lines, want) {
+		t.Fatalf("load lines %q, want %q", lines, want)
+	}
+}

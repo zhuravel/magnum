@@ -186,6 +186,22 @@ func TestAShellThatFailsLeavesTheLaunchdPATH(t *testing.T) {
 	}
 }
 
+// With SHELL unset the daemon asks zsh on macOS and, elsewhere, the user's
+// login shell (execx.LoginShellOf: the passwd entry's, else /bin/sh),
+// which a server without zsh still has.
+func TestTheDaemonAsksTheLoginShellWhenSHELLIsUnset(t *testing.T) {
+	st := newShellPATHTest(t, "echo /opt/x/bin")
+	delete(st.env, "SHELL")
+	fake := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{}, Result: execx.Result{Stdout: []byte("/opt/x/bin\n")}}}}
+	daemonSys.Runner = fake
+	readShellPATH(context.Background(), daemonSys, time.Second)
+	t.Cleanup(execx.SetHostOS("linux"))
+	readShellPATH(context.Background(), daemonSys, time.Second)
+	if len(fake.Calls) != 2 || fake.Calls[0].Name != "zsh" || fake.Calls[1].Name != execx.LoginShellOf("linux", st.get) {
+		t.Fatalf("shells asked %+v, want zsh on macOS, then the login shell", fake.Calls)
+	}
+}
+
 // With [daemon] shell_path off no shell runs and the PATH stays; the key is
 // on by default (DECISIONS "Four built-in defaults follow what the operator
 // chose by hand").

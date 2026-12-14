@@ -103,7 +103,8 @@ func daemonShellPATH(ctx context.Context, cfg *config.Config) *engine.ShellPATH 
 }
 
 // readShellPATH asks the login shell for its PATH through sys: `$SHELL
-// -ilc` (zsh when SHELL is unset; interactive and login, so the shell's
+// -ilc` (userShell: when SHELL is unset zsh on macOS, the login shell
+// elsewhere; interactive and login, so the shell's
 // .zshrc exports count too, detached from any terminal, without stdin, for
 // timeout at most, and once more for twice that when it answered nothing in
 // time), appends the directories the daemon's PATH lacks in the shell's
@@ -115,8 +116,15 @@ func daemonShellPATH(ctx context.Context, cfg *config.Config) *engine.ShellPATH 
 // exit, no PATH line or a shell that does not start would answer the same,
 // and a read the daemon's stop cut is not made again. The start
 // (daemonShellPATH) and each retry (shellPATHWatch.run) read it so.
+// userShell is $SHELL, else zsh on macOS and the user's login shell
+// elsewhere (execx.LoginShellOf: the passwd entry's, else /bin/sh), which a
+// machine without zsh still has.
+func userShell(getenv func(string) string) string {
+	return cmp.Or(getenv("SHELL"), execx.LoginShellOf(execx.HostOS(), getenv))
+}
+
 func readShellPATH(ctx context.Context, sys daemonGroupSys, timeout time.Duration) (s *engine.ShellPATH, again bool) {
-	shell := cmp.Or(sys.Getenv("SHELL"), "zsh")
+	shell := userShell(sys.Getenv)
 	s = &engine.ShellPATH{Shell: filepath.Base(shell), Tries: 1}
 	ask := func(wait time.Duration) (execx.Result, error) {
 		return sys.runner(false, io.Discard).Run(ctx, execx.Cmd{

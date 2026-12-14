@@ -754,7 +754,8 @@ type Pool struct {
 	// start, the round runs each prepare command (`bin/rails
 	// db:test:prepare`), then each ready probe (exit 0 = ready), in the
 	// checkout as `zsh -lc <command>` (the login shell the agents' tools
-	// use) with the slot's env, all within ReadyTimeout (default 5m). A
+	// use; off macOS the user's own: execx.LoginShell) with the slot's
+	// env, all within ReadyTimeout (default 5m). A
 	// failure never stops the round: the judge's prompt lists it, so the
 	// judge does not spend its time finding out what cannot run. A [[repo]]
 	// block's keys of the same names replace these. See Config.ReadinessFor.

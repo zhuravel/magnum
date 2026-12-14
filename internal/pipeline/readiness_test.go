@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // readinessCheckout is a checkout directory holding files (name -> content).
@@ -32,9 +33,9 @@ func readinessCheckout(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// zshRule answers `zsh -lc <script>`.
+// zshRule answers `<login shell> -lc <script>` (zsh on macOS, which a test binary acts for).
 func zshRule(script string, res execx.Result, err error) execx.Rule {
-	return execx.Rule{Prefix: []string{ReadinessShell, "-lc", script}, Result: res, Err: err}
+	return execx.Rule{Prefix: []string{execx.LoginShell(), "-lc", script}, Result: res, Err: err}
 }
 
 // resetRule answers a reset_db command the way the release runs it: `mise -C
@@ -61,7 +62,7 @@ func readinessCalls(e *env) []execx.Cmd {
 
 // readinessScript is the script a readiness command ran.
 func readinessScript(c execx.Cmd) string {
-	if c.Name == ReadinessShell {
+	if c.Name == execx.LoginShell() {
 		return c.Args[1]
 	}
 	return c.Args[len(c.Args)-1]
@@ -93,7 +94,7 @@ func TestReadinessRunsBeforeTheReviewersAndFailuresDoNotStopTheRound(t *testing.
 		zshRule("bin/rails runner 'exit 0'", execx.Result{Stdout: []byte("ok\n")}, nil),
 		zshRule(RubyCheckCommand, execx.Result{Stdout: []byte("ruby 3.2.2 (2023-03-30 revision e51014f9c0) [arm64-darwin23]\n")}, nil),
 	}
-	ready := func() int { return len(e.exec.CallsWithPrefix(ReadinessShell)) }
+	ready := func() int { return len(e.exec.CallsWithPrefix(execx.LoginShell())) }
 	e.ag.behaviors[agents.RoleClaude] = []behavior{func(f *fakeAgents, run store.Run, text string) error {
 		if n := ready(); n != 3 {
 			t.Errorf("claude-review was prompted after %d readiness commands, want all 3 first", n)
@@ -111,7 +112,7 @@ func TestReadinessRunsBeforeTheReviewersAndFailuresDoNotStopTheRound(t *testing.
 		t.Fatalf("RunRound = %+v, %v", res, err)
 	}
 
-	calls := e.exec.CallsWithPrefix(ReadinessShell)
+	calls := e.exec.CallsWithPrefix(execx.LoginShell())
 	var scripts []string
 	for _, c := range calls {
 		scripts = append(scripts, c.Args[1])
@@ -208,7 +209,7 @@ func TestReadinessResetsTheSchemaFirstAndAFailureReachesTheJudge(t *testing.T) {
 		scripts = append(scripts, script)
 		// The reset has the release's reset_db budget (slots.ResetDBTimeout,
 		// the plan sets none), prepare the whole ready_timeout after it.
-		limit, name, branch := 3*time.Minute, ReadinessShell, c.Env["WT_BRANCH"]
+		limit, name, branch := 3*time.Minute, execx.LoginShell(), c.Env["WT_BRANCH"]
 		if strings.HasSuffix(script, "db:schema:load") {
 			// The reset's env travels in the args, not in the command's env.
 			limit, name, branch = slots.ResetDBTimeout, "mise", "review1"
@@ -281,14 +282,14 @@ func TestReadinessSchemaResetHasItsOwnBudget(t *testing.T) {
 					}
 					return execx.Result{}, nil
 				}},
-				{Prefix: []string{ReadinessShell, "-lc", "bin/rails db:test:prepare"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+				{Prefix: []string{execx.LoginShell(), "-lc", "bin/rails db:test:prepare"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 					if c.Timeout != 5*time.Minute {
 						t.Errorf("prepare timeout = %s, want the whole ready_timeout (5m) after the reset", c.Timeout)
 					}
 					e.clock.Add(time.Minute)
 					return execx.Result{}, nil
 				}},
-				{Prefix: []string{ReadinessShell, "-lc", "bin/ready"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+				{Prefix: []string{execx.LoginShell(), "-lc", "bin/ready"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 					if c.Timeout != 4*time.Minute {
 						t.Errorf("ready timeout = %s, want what ready_timeout has left (4m)", c.Timeout)
 					}
@@ -371,7 +372,7 @@ func TestReadinessRunsResetDBThroughMiseExecAndTheRestThroughTheLoginShell(t *te
 			}
 			for i, script := range []string{"bin/rails db:test:prepare", "bin/ready", RubyCheckCommand} {
 				c := calls[i+1]
-				if c.Name != ReadinessShell || !slices.Equal(c.Args, []string{"-lc", script}) {
+				if c.Name != execx.LoginShell() || !slices.Equal(c.Args, []string{"-lc", script}) {
 					t.Errorf("%q ran %s %q, want zsh -lc", script, c.Name, c.Args)
 				}
 				if c.Dir != checkout || !maps.Equal(c.Env, slotEnv) || !slices.Equal(c.Unset, gitx.ScrubbedEnv()) {
@@ -422,7 +423,7 @@ func TestReadinessDataListsEveryCheckForTheJudge(t *testing.T) {
 // it is a timeout and the commands after it are skipped, not run.
 func TestReadinessBudgetCoversTheWholeStep(t *testing.T) {
 	e := newEnv(t)
-	e.exec.Rules = []execx.Rule{{Prefix: []string{ReadinessShell, "-lc", "slow"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+	e.exec.Rules = []execx.Rule{{Prefix: []string{execx.LoginShell(), "-lc", "slow"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		if c.Timeout != time.Minute {
 			t.Errorf("first command timeout = %s, want the whole budget", c.Timeout)
 		}
@@ -443,7 +444,7 @@ func TestReadinessBudgetCoversTheWholeStep(t *testing.T) {
 	if c := got.Checks[1]; c.Status != agents.ReadinessSkipped || c.Detail != "ready_timeout (1m0s) was spent before it ran" {
 		t.Errorf("probe = %+v", c)
 	}
-	if n := len(e.exec.CallsWithPrefix(ReadinessShell, "-lc", "probe")); n != 0 {
+	if n := len(e.exec.CallsWithPrefix(execx.LoginShell(), "-lc", "probe")); n != 0 {
 		t.Errorf("probe ran %d times after the budget was spent", n)
 	}
 }
@@ -500,7 +501,7 @@ func TestReadinessRunsNothingWhenThereIsNothingToCheck(t *testing.T) {
 func TestReadinessCancelledRoundStops(t *testing.T) {
 	e := newEnv(t)
 	ctx, cancel := context.WithCancel(e.ctx)
-	e.exec.Rules = []execx.Rule{{Prefix: []string{ReadinessShell, "-lc", "first"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+	e.exec.Rules = []execx.Rule{{Prefix: []string{execx.LoginShell(), "-lc", "first"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		cancel()
 		return execx.Result{}, &execx.RunError{Cmd: c, Err: context.Canceled}
 	}}}
@@ -512,7 +513,7 @@ func TestReadinessCancelledRoundStops(t *testing.T) {
 	if len(got.Checks) != 2 || got.Checks[0].Status != agents.ReadinessSkipped || got.Checks[1].Status != agents.ReadinessSkipped {
 		t.Errorf("readiness = %+v", got)
 	}
-	if n := len(e.exec.CallsWithPrefix(ReadinessShell, "-lc", "second")); n != 0 {
+	if n := len(e.exec.CallsWithPrefix(execx.LoginShell(), "-lc", "second")); n != 0 {
 		t.Errorf("second ran after the cancel")
 	}
 }
@@ -904,5 +905,28 @@ func TestJudgeInitialPromptWithoutReadinessIsUnchanged(t *testing.T) {
 		if got != want {
 			t.Errorf("without readiness the prompt changed:\n--- live\n%s\n--- next\n%s", want, got)
 		}
+	}
+}
+
+// On Linux the readiness step runs prepare, ready and the Ruby check in the
+// user's login shell ($SHELL, else the passwd entry's: execx.LoginShell) as
+// `<shell> -lc`, never zsh, which a server may not have: the shell the
+// agents' tools run in there.
+func TestOnLinuxReadinessRunsInTheUsersLoginShell(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system and $SHELL
+	t.Cleanup(execx.SetHostOS("linux"))
+	t.Setenv("SHELL", "/bin/bash")
+	e := newEnv(t)
+	checkout := readinessCheckout(t, map[string]string{".ruby-version": "3.3.4\n"})
+	rd := readinessRound(t, e, KindInitial, checkout, ReadinessPlan{Prepare: []string{"bin/rails db:test:prepare"},
+		Ready: []string{"bin/ready"}, Timeout: time.Minute})
+	rd.readiness(e.ctx)
+	var ran []string
+	for _, c := range readinessCalls(e) {
+		ran = append(ran, c.Name+" "+strings.Join(c.Args, " "))
+	}
+	want := []string{"/bin/bash -lc bin/rails db:test:prepare", "/bin/bash -lc bin/ready", "/bin/bash -lc " + RubyCheckCommand}
+	if !slices.Equal(ran, want) {
+		t.Fatalf("readiness ran %q, want %q", ran, want)
 	}
 }
