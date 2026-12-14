@@ -27283,7 +27283,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the log once per cause and no output in it, then the return), TestAFactoryOffOnTheServerIsSaidOnce,
   TestNudgeStatusSaysTheListIsUnknownWhileNeedsCommandFails, TestTheNudgesRunOnTheMacOnly,
   TestDoctorChecksTheNeedsCommandsProgram, TestNudgeIsOffByDefaultAndTheUserConfigOverridesIt and
-  TestNudgeValidateRefusesWhatItCannotRun, and the selftest's checks 5b (land.sh off macOS) and 32 (both flavours).
+  TestNudgeValidateRefusesWhatItCannotRun, the selftest's checks 5b (land.sh off macOS) and 32 (both flavours), and
+  TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt and TestMakeInstallLinksTheHerdrPluginOnMacOSAlone, which
+  run the task's script and `make -n install` with a PATH of fakes alone and a HOME of their own: a run of the task
+  by hand found the machine's real launchctl and unloaded the live review daemon's job.
 
 ## The factory (2026-11-03)
 
