@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -141,6 +142,11 @@ func newStatusDeps(a *app.App, version string) statusDeps {
 	if a.Yours != nil {
 		d.Yours = a.Yours
 	}
+	if daemonSys.underSystemd() { // supervisor.go: systemd runs the daemon, not launchd
+		unit := reviewUnitName(a.Config)
+		d.Launchd = nil
+		d.Systemd = func(ctx context.Context) (systemd.Unit, error) { return showUnit(ctx, a.Runner, unit) }
+	}
 	home, _ := os.UserHomeDir()
 	d.Servers = statusServersOf(a.Config, a.Runner, os.Getuid(), home)
 	return d
@@ -171,6 +177,7 @@ type statusDeps struct {
 	Yours     statusHerdr
 	Binding   terminal.Endpoint
 	Launchd   func(ctx context.Context) (launchd.Info, error)
+	Systemd   func(ctx context.Context) (systemd.Unit, error) // off macOS, the daemon's unit in place of Launchd (supervisor.go)
 	DaemonPID func() (int, error)
 	DiskFree  func(path string) (uint64, error)
 	DiskPath  string
@@ -301,8 +308,11 @@ type statusAutoApproved struct {
 type statusDaemon struct {
 	PID           int        `json:"pid"`
 	Running       bool       `json:"running"`
-	Launchd       string     `json:"launchd"`
+	Launchd       string     `json:"launchd,omitempty"`
 	LaunchdPID    int        `json:"launchd_pid,omitempty"`
+	Systemd       string     `json:"systemd,omitempty"`      // off macOS in place of Launchd: the unit's state ("active (running), pid 4242"; "unknown")
+	SystemdUnit   string     `json:"systemd_unit,omitempty"` // the unit ([daemon] systemd_unit)
+	SystemdPID    int        `json:"systemd_pid,omitempty"`  // the unit's main process
 	StartedAt     *time.Time `json:"started_at,omitempty"`
 	LastTick      *time.Time `json:"last_tick,omitempty"`
 	TickEnded     *time.Time `json:"tick_ended,omitempty"` // when its last tick ended (store.KVDaemonTickEnded)
@@ -381,6 +391,9 @@ type statusConfig struct {
 	Restart    *engine.ConfigRestartMark    `json:"restart,omitempty"`
 	Supervised *bool                        `json:"supervised,omitempty"`
 	Refused    *engine.ConfigRestartRefusal `json:"refused,omitempty"`
+	// Supervisor is "systemd" when a systemd unit, not launchd, would
+	// restart the daemon (supervisor.go); empty for launchd.
+	Supervisor string `json:"supervisor,omitempty"`
 }
 
 // statusPollFailing is a watch whose radar calls fail: since when, the last

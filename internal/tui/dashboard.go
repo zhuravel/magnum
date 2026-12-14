@@ -40,12 +40,17 @@ type StatusData struct {
 	GeneratedAt time.Time
 }
 
-// DaemonInfo is the daemon process and its launchd job.
+// DaemonInfo is the daemon process and its launchd job (off macOS, its
+// systemd unit).
 type DaemonInfo struct {
 	Running bool
 	PID     int
 	Uptime  string // preformatted ("3h12m"); empty when unknown
 	Launchd string // launchd job state ("running", "not loaded")
+	// Systemd is the daemon's systemd unit and its state off macOS
+	// ("magnum-review.service active (running), pid 4242"), which the line
+	// shows instead of Launchd.
+	Systemd string
 	// Skew says the daemon runs an older build than the CLI's or the one on
 	// disk ("daemon runs v1 since …; v2 is built: `magnum daemon-restart`");
 	// "" when it does not.
@@ -1111,7 +1116,10 @@ func (m dashboardModel) headerLines(w int) []string {
 		}
 		daemon += ")"
 	}
-	if d.Daemon.Launchd != "" {
+	switch {
+	case d.Daemon.Systemd != "":
+		daemon += " · systemd " + d.Daemon.Systemd
+	case d.Daemon.Launchd != "":
 		daemon += " · launchd " + d.Daemon.Launchd
 	}
 	lines = append(lines, label("daemon:")+daemon)
@@ -1551,6 +1559,7 @@ func (m dashboardModel) boxLines(content []string, what string, w, height, scrol
 // d's slices are copied, not changed.
 func sanitizeStatus(d StatusData) StatusData {
 	d.Daemon.Uptime, d.Daemon.Launchd, d.Daemon.Skew = cleanText(d.Daemon.Uptime), cleanText(d.Daemon.Launchd), cleanText(d.Daemon.Skew)
+	d.Daemon.Systemd = cleanText(d.Daemon.Systemd)
 	d.Activity.PollsFailing = cleanEach(d.Activity.PollsFailing, cleanWatchFailing)
 	d.Rounds.ActivePRs = cleanAll(d.Rounds.ActivePRs)
 	d.Rounds.Progress = cleanEach(d.Rounds.Progress, func(g **RoundProgress) {

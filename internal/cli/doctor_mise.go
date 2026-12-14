@@ -129,6 +129,9 @@ func doctorMiseUse(ctx context.Context, d doctorDeps) string {
 // through exists: without it launchd cannot start magnum at all.
 func doctorLaunchdMise(_ context.Context, d doctorDeps) []doctorCheck {
 	const name = "launchd mise"
+	if d.Systemd != nil { // off macOS no LaunchAgent starts the daemon (doctor_systemd.go)
+		return nil
+	}
 	path := doctorPlistPath(d)
 	prog, found, err := doctorPlistProgram(d)
 	switch {

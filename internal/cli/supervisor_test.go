@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -461,5 +463,31 @@ func TestTheFactoryCountsAsInstalledWhileSystemdLoadsItsUnit(t *testing.T) {
 	}
 	if n := len(dt.fake.CallsWithPrefix("launchctl")); n != 0 {
 		t.Fatalf("launchctl ran %d times", n)
+	}
+}
+
+// TestTheSettingsScreenAsksTheSystemdUnitWhetherTheDaemonRestartsByItself:
+// off macOS a saved config restarts the daemon by itself only while the
+// daemon is its systemd unit's main process, and the screen says so
+// without naming launchd; launchctl is never run.
+func TestTheSettingsScreenAsksTheSystemdUnitWhetherTheDaemonRestartsByItself(t *testing.T) {
+	dt := newSystemdTest(t, runningUnit("review-example.service", 4242, 0), nil)
+	cfg := config.Defaults()
+	cfg.Daemon.SystemdUnit = "review-example.service"
+	ctx := context.Background()
+	if !daemonSupervised(ctx, dt.fake, cfg, 4242) {
+		t.Error("the unit's main process is not supervised")
+	}
+	if daemonSupervised(ctx, dt.fake, cfg, 999) {
+		t.Error("a daemon run beside the unit counts as supervised")
+	}
+	if daemonSupervised(ctx, dt.fake, config.Defaults(), 4242) {
+		t.Error("a daemon counts as the main process of a unit systemd does not load")
+	}
+	if got := notSupervisedText(); got != "the daemon is not its systemd unit's main process, so it cannot restart by itself: run `magnum daemon-restart --when-idle`" {
+		t.Errorf("text = %q", got)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl")); n != 0 {
+		t.Errorf("launchctl ran %d times", n)
 	}
 }

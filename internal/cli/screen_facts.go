@@ -32,7 +32,7 @@ func screenFacts(ctx context.Context, d statusDeps) tui.DaemonFacts {
 	if d.Now != nil {
 		now = d.Now()
 	}
-	d.Launchd = nil // no launchctl with every refresh: the titles do not show it
+	d.Launchd, d.Systemd = nil, nil // no launchctl or systemctl with every refresh: the titles do not show it
 	r := statusReport{GeneratedAt: now}
 	kv := statusKV{ctx: ctx, st: d.Store}
 	statusGatherDaemon(ctx, d, kv, &r)

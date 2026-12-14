@@ -187,6 +187,9 @@ func statusDashData(r statusReport, defaultRepo string) tui.StatusData {
 
 	dm := r.Daemon
 	out.Daemon = tui.DaemonInfo{Running: dm.Running, PID: dm.PID, Launchd: dm.Launchd, Skew: statusSafe(dm.Skew, 0)}
+	if dm.Systemd != "" {
+		out.Daemon.Systemd = dm.SystemdUnit + " " + dm.Systemd
+	}
 	if dm.Running && dm.StartedAt != nil {
 		out.Daemon.Uptime = tui.HumanDuration(now.Sub(*dm.StartedAt))
 	}

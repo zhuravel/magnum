@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/systemd"
 )
@@ -75,6 +77,28 @@ func (s daemonGroupSys) supervisorName() string {
 // skill's restart, and a move of the panes need it.
 func supervisedBy(getenv func(string) string, label string) bool {
 	return getenv("XPC_SERVICE_NAME") == label || systemd.Supervised(getenv)
+}
+
+// daemonSupervised reports whether the review daemon at pid is the one its
+// supervisor starts again: launchd's job runs pid, or off macOS its
+// systemd unit's main process is pid. A supervisor that cannot be asked
+// supervises nothing.
+func daemonSupervised(ctx context.Context, run execx.Runner, cfg *config.Config, pid int) bool {
+	if daemonSys.underSystemd() {
+		u, err := showUnit(ctx, run, reviewUnitName(cfg))
+		return err == nil && u.MainPID > 0 && u.MainPID == pid
+	}
+	info, err := launchd.Status(ctx, run, os.Getuid(), launchd.DefaultLabel)
+	return err == nil && info.PID > 0 && info.PID == pid
+}
+
+// notSupervisedText says that the running daemon cannot restart by itself
+// on a saved config, and what restarts it.
+func notSupervisedText() string {
+	if daemonSys.underSystemd() {
+		return "the daemon is not its systemd unit's main process, so it cannot restart by itself: run `magnum daemon-restart --when-idle`"
+	}
+	return "the daemon is not launchd's job, so it cannot restart by itself: run `magnum daemon-restart --when-idle`"
 }
 
 // reviewUnitName is the review daemon's unit ([daemon] systemd_unit; its

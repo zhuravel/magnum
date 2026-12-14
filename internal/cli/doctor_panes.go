@@ -115,9 +115,12 @@ func doctorRex(ctx context.Context, d doctorDeps) []doctorCheck {
 	out = append(out, doctorRexResume(ctx, d, cli))
 	srv, err := rexServerVersion(ctx, d.Run, cli, socket)
 	if err != nil {
-		return append(out, doctorFailed("rex server", fmt.Sprintf("magnum's Rex server does not answer on %s: %v", inspTilde(socket), err),
-			fmt.Sprintf("`magnum panes up rex` brings it up (its job: `launchctl print gui/%d/%s`, its output: %s)", os.Getuid(), rexLabel,
-				inspTilde(rexLaunchdLog(d.Layout)))))
+		fix := fmt.Sprintf("`magnum panes up rex` brings it up (its job: `launchctl print gui/%d/%s`, its output: %s)", os.Getuid(), rexLabel,
+			inspTilde(rexLaunchdLog(d.Layout)))
+		if d.Systemd != nil { // off macOS no launchd job runs it (doctor_systemd.go)
+			fix = "point [rex] socket at a Rex server that runs on this server, or set [panes] backend to herdr-core"
+		}
+		return append(out, doctorFailed("rex server", fmt.Sprintf("magnum's Rex server does not answer on %s: %v", inspTilde(socket), err), fix))
 	}
 	out = append(out, doctorOK("rex server", fmt.Sprintf("magnum's Rex server answers on %s: rex %s", inspTilde(socket), srv.Version)))
 	if srv.API < rexterm.MinAPI {

@@ -32,6 +32,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/tui"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -147,12 +148,16 @@ func statusGatherDaemon(ctx context.Context, d statusDeps, kv statusKV, r *statu
 			r.Warnings = append(r.Warnings, "daemon pidfile: "+err.Error())
 		}
 	}
-	r.Daemon.Launchd = "unknown"
-	if d.Launchd != nil {
-		if info, err := d.Launchd(ctx); err == nil {
-			r.Daemon.Launchd, r.Daemon.LaunchdPID = string(info.State), info.PID
-		} else {
-			r.Warnings = append(r.Warnings, "launchctl: "+err.Error())
+	if d.Systemd != nil {
+		statusGatherUnit(ctx, d, r)
+	} else {
+		r.Daemon.Launchd = "unknown"
+		if d.Launchd != nil {
+			if info, err := d.Launchd(ctx); err == nil {
+				r.Daemon.Launchd, r.Daemon.LaunchdPID = string(info.State), info.PID
+			} else {
+				r.Warnings = append(r.Warnings, "launchctl: "+err.Error())
+			}
 		}
 	}
 	r.Daemon.StartedAt = kv.getTime(store.KVDaemonStartedAt)
@@ -199,11 +204,25 @@ func statusGatherDaemon(ctx context.Context, d statusDeps, kv statusKV, r *statu
 	}
 }
 
+// statusGatherUnit fills the daemon block's systemd unit off macOS
+// (statusDeps.Systemd): its name, state and main process, "unknown" with a
+// warning when systemctl cannot tell.
+func statusGatherUnit(ctx context.Context, d statusDeps, r *statusReport) {
+	u, err := d.Systemd(ctx)
+	r.Daemon.SystemdUnit = u.Name
+	if err != nil {
+		r.Daemon.Systemd = "unknown"
+		r.Warnings = append(r.Warnings, "systemctl: "+err.Error())
+		return
+	}
+	r.Daemon.Systemd, r.Daemon.SystemdPID = u.State(), u.MainPID
+}
+
 // statusGatherConfig fills the config line: the user config while its bytes
 // differ from the ones the running daemon loaded (engine.KVDaemonConfigSum),
 // with the saved config's idle restart (engine.KVConfigRestart) and whether
-// launchd runs the daemon (its pid is launchd's job's). A file that cannot be
-// read is a warning.
+// launchd runs the daemon (its pid is launchd's job's; off macOS, its
+// systemd unit's main process). A file that cannot be read is a warning.
 func statusGatherConfig(ctx context.Context, d statusDeps, r *statusReport) {
 	dm := &r.Daemon
 	path := d.Layout.UserConfig
@@ -239,7 +258,13 @@ func statusGatherConfig(ctx context.Context, d statusDeps, r *statusReport) {
 	if ref, ok := engine.ReadConfigRestartRefused(ctx, d.Store); ok && ref.SHA256 == current {
 		c.Refused = &ref
 	}
-	if dm.Launchd != string(launchd.Unknown) {
+	switch {
+	case dm.Systemd != "": // supervisor.go: a systemd unit runs it when its main process is the daemon's
+		c.Supervisor = systemd.Name
+		if dm.Systemd != "unknown" {
+			c.Supervised = new(dm.SystemdPID > 0 && dm.SystemdPID == dm.PID)
+		}
+	case dm.Launchd != string(launchd.Unknown):
 		c.Supervised = new(dm.LaunchdPID > 0 && dm.LaunchdPID == dm.PID)
 	}
 	dm.Config = c

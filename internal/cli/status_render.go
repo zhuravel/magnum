@@ -67,7 +67,11 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 		}
 		daemon += ")"
 	}
-	daemon += ", launchd " + statusSafe(dm.Launchd, 0)
+	if dm.Systemd != "" { // supervisor.go: a systemd unit off macOS
+		daemon += ", systemd " + statusSafe(dm.SystemdUnit+" "+dm.Systemd, 0)
+	} else {
+		daemon += ", launchd " + statusSafe(dm.Launchd, 0)
+	}
 	if s := dm.ShellPATH; dm.Running && s != nil {
 		daemon += ", " + statusSafe(shellPATHText(*s, now), 0) // daemon_path_retry.go
 	}
@@ -234,7 +238,8 @@ func statusPromptsText(dm statusDaemon) string {
 // since the daemon started (modified 10:14, or removed), and how the change
 // applies: not at all while the daemon refused this very file (it does not
 // load: fix it, never restart onto it), the daemon's idle restart a save
-// asked for when launchd runs the daemon, else a restart by hand.
+// asked for when launchd (off macOS, its systemd unit) runs the daemon, else
+// a restart by hand.
 func statusConfigText(c statusConfig, now time.Time) string {
 	when := "removed"
 	if c.ModTime != nil {
@@ -245,7 +250,7 @@ func statusConfigText(c statusConfig, now time.Time) string {
 	case c.Refused != nil:
 		return s + "the daemon will not restart on it: it does not load with the build on disk; fix it (`magnum config` shows why)"
 	case c.Restart != nil && c.Supervised == nil:
-		return s + "the daemon restarts on it when idle (if launchd runs it)"
+		return s + "the daemon restarts on it when idle (if " + cmp.Or(c.Supervisor, "launchd") + " runs it)"
 	case c.Restart != nil && *c.Supervised:
 		return s + "the daemon restarts on it when nothing is in flight"
 	}
