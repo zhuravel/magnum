@@ -59,15 +59,6 @@ func (s daemonGroupSys) underSystemd() bool {
 	return s.Getenv(systemd.SupervisorEnv) == systemd.Name || s.goos() != "darwin"
 }
 
-// supervisorName is the word for what runs the daemons: launchd or
-// systemd.
-func (s daemonGroupSys) supervisorName() string {
-	if s.underSystemd() {
-		return systemd.Name
-	}
-	return "launchd"
-}
-
 // supervisedBy reports whether this process is a daemon its supervisor
 // starts again when it exits, from its environment (getenv): launchd sets
 // XPC_SERVICE_NAME to the job's label, and a systemd unit's environment

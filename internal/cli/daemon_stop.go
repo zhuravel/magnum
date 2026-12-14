@@ -26,13 +26,13 @@ func runDaemonStopCmd(c *Context, pos []string, now bool) int {
 	if !daemonGroupNoArgs(c, "daemon-stop", "daemon-stop [--now]", pos) {
 		return 2
 	}
-	if !c.refuseWhileRoundsRun("daemon-stop", now) {
-		return 1
-	}
 	ctx := context.Background()
 	run := daemonSys.runner(false, c.Stdout)
 	if daemonSys.underSystemd() {
-		return stopUnderSystemd(ctx, c, run)
+		return stopUnderSystemd(ctx, c, run, now)
+	}
+	if !c.refuseWhileRoundsRun("daemon-stop", now) {
+		return 1
 	}
 	uid := daemonSys.UID()
 	label := launchd.DefaultLabel
@@ -74,10 +74,11 @@ func runDaemonStopCmd(c *Context, pos []string, now bool) int {
 // stopUnderSystemd is daemon-stop under systemd: only the server's admin
 // stops the review daemon's unit, so while systemd loads it and it is not
 // stopped the command refuses, signals nothing and names the admin
-// helper's verb. A daemon run by hand while the unit runs none (it is not
-// loaded, or the admin stopped it) is the account's own, and gets SIGTERM
-// as on the Mac.
-func stopUnderSystemd(ctx context.Context, c *Context, run execx.Runner) int {
+// helper's verb, before it looks at the rounds in flight (--now would not
+// help). A daemon run by hand while the unit runs none (it is not loaded,
+// or the admin stopped it) is the account's own, and gets SIGTERM as on the
+// Mac, behind the same guard of the rounds in flight.
+func stopUnderSystemd(ctx context.Context, c *Context, run execx.Runner, now bool) int {
 	d := reviewUnitDaemon(c)
 	u, err := showUnit(ctx, run, d.unit)
 	switch {
@@ -87,6 +88,9 @@ func stopUnderSystemd(ctx context.Context, c *Context, run execx.Runner) int {
 	case u.Loaded() && !u.Stopped():
 		fmt.Fprintf(c.Stderr, "magnum daemon-stop: %s\n", d.adminOnly(fmt.Sprintf("systemd runs the daemon (%s is %s) and starts it again "+
 			"whenever it exits: magnum does not stop a unit", d.unit, u.State()), "stop"))
+		return 1
+	}
+	if !c.refuseWhileRoundsRun("daemon-stop", now) {
 		return 1
 	}
 	pid, err := daemonSys.DaemonPID(c.Layout)

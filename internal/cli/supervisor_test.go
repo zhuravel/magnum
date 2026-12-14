@@ -385,6 +385,33 @@ func TestDaemonStopUnderSystemdStopsADaemonRunByHandWhileTheUnitIsStopped(t *tes
 	actContains(t, dt.stdout.String(), "stopped the daemon running outside systemd (pid 250)")
 }
 
+// While the unit runs, daemon-stop names the admin's verb before any word
+// of the rounds in flight (--now would not help); a daemon run by hand
+// while the unit is stopped keeps the rounds' guard.
+func TestDaemonStopUnderSystemdNamesTheAdminBeforeTheRoundsInFlight(t *testing.T) {
+	dt := newSystemdTest(t, runningUnit("magnum-review.service", 100, 200), nil)
+	seedRoundInFlight(t, dt)
+	if code := dt.run("daemon-stop"); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if got := adminLines(dt.stderr.String()); len(got) != 1 || got[0] != "`sudo magnum-units stop review`" || strings.Contains(dt.stderr.String(), "--now") {
+		t.Fatalf("stderr names %q:\n%s", got, dt.stderr)
+	}
+
+	unit := &fakeUnit{name: "magnum-review.service", load: "loaded", active: "inactive", sub: "dead"}
+	comm, args := psAt(250, serverBin, serverBin+" daemon")
+	dt = newSystemdTest(t, unit, nil, comm, args)
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 250, nil }
+	seedRoundInFlight(t, dt)
+	if code := dt.run("daemon-stop"); code != 1 {
+		t.Fatalf("hand-run daemon with a round in flight: exit %d, want 1", code)
+	}
+	actContains(t, dt.stderr.String(), "talkable/talkable#42 (reviewing)", "--now")
+	if len(dt.killed) != 0 || len(adminLines(dt.stderr.String())) != 0 {
+		t.Fatalf("signalled %v or named the admin:\n%s", dt.killed, dt.stderr)
+	}
+}
+
 // A daemon counts as supervised, so it may exit for a new build, a saved
 // config, a landed skill or a move of its panes, under launchd (its job's
 // label in XPC_SERVICE_NAME) and under a systemd unit (MAGNUM_SUPERVISOR=
