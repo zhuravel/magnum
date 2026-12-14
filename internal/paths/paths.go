@@ -249,6 +249,12 @@ func (l Layout) Lock() string { return filepath.Join(l.State(), "magnum.lock") }
 // so a daemon that starts meanwhile can tell the command from a daemon.
 func (l Layout) OpsLock() string { return filepath.Join(l.State(), "ops.lock") }
 
+// HerdrCoreUpLock is the lock under State that a bring-up of herdr-core's
+// core holds off macOS (`magnum panes up`, a daemon's start), so two magnum
+// processes that start at once with the core down take turns instead of
+// restarting its user unit over each other.
+func (l Layout) HerdrCoreUpLock() string { return filepath.Join(l.State(), "herdr-core-up.lock") }
+
 // Pid is the daemon's pidfile under State.
 func (l Layout) Pid() string { return filepath.Join(l.State(), "daemon.pid") }
 

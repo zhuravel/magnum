@@ -11983,10 +11983,15 @@ Off macOS, magnum works as follows:
   `sudo -u` without the variable still finds your sockets. herdr-core's default socket is
   `<runtime dir>/herdr-core/<session>.sock`.
 - `magnum panes up herdr-core` and a daemon's start of a missing core use the session's user unit when systemd has
-  `hc-session@<session>.service` loaded, so the core gets the unit's environment. They run `systemctl --user
-  restart` on it: the unit is a oneshot that stays "active (exited)" after its core dies, and a `start` then does
-  nothing. While the unit is still starting its core, magnum only waits for it. A core that does not answer then is
-  "not started", and the error names `journalctl --user -u hc-session@<session>.service`.
+  `hc-session@<session>.service` loaded, so the core gets the unit's environment. They ask the core first, and
+  read the unit only when none answers. They run `systemctl --user restart` on it: the unit is a oneshot that
+  stays "active (exited)" after its core dies, and a `start` then does nothing. The restart happens only while the
+  unit has no `ExecStop` and its cgroup holds no process (`TasksCurrent` 0 or `[not set]`), so it cannot end a
+  core that runs there and its agents; otherwise magnum says why and restarts nothing. While the unit is still
+  starting its core, magnum only waits for it. Two magnum processes that bring the core up at once take turns on
+  `herdr-core-up.lock` in the state dir, so neither cuts the other's restart. A core that does not answer then is
+  "not started", and the error names `systemctl --user status` and `journalctl --user -u` of the unit, the restart
+  that ends a start that hangs, and hc's own socket when `[herdr_core] socket` is another.
 - With no loaded unit, the core starts as on macOS, `hc server start` in a clean environment that also holds the
   runtime directory and `MISE_TRUSTED_CONFIG_PATHS`. Under systemd (`MAGNUM_SUPERVISOR=systemd` in the daemons'
   environment), a missing unit is an error, and magnum never starts a core as its own child.

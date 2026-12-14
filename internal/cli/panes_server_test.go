@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -287,17 +288,31 @@ func TestPanesUpHerdrCoreOffMacOSPassesTheRuntimeDirectory(t *testing.T) {
 
 // hcUnitRules are the fake systemctl of a user unit hc-session@magnum.service
 // in the states show gives (load, active; load "" fails the show, as with no
-// user manager to ask), whose restart sets *restarted.
+// user manager to ask), as today's unit is: no ExecStop (systemctl prints
+// no line for it then) and no process in its cgroup once its `hc server
+// start` ended (TasksCurrent [not set]); its restart sets *restarted.
 func hcUnitRules(load, active string, restarted *bool) []execx.Rule {
-	show := execx.Rule{Prefix: []string{"systemctl", "--user", "show"}, Result: execx.Result{
-		Stdout: []byte("ActiveState=" + active + "\nLoadState=" + load + "\n")}}
+	rules := hcUnitRulesShowing("TasksCurrent=[not set]\nLoadState="+load+"\nActiveState="+active+"\n", restarted)
 	if load == "" {
-		show.Err = errors.New("Failed to connect to bus: No medium found")
+		rules[0].Err = errors.New("Failed to connect to bus: No medium found")
 	}
-	return []execx.Rule{show, {Prefix: []string{"systemctl", "--user", "restart"}, Fn: func(execx.Cmd) (execx.Result, error) {
-		*restarted = true
-		return execx.Result{}, nil
-	}}}
+	return rules
+}
+
+// hcUnitRulesShowing is hcUnitRules with show's output as given.
+func hcUnitRulesShowing(show string, restarted *bool) []execx.Rule {
+	return []execx.Rule{{Prefix: []string{"systemctl", "--user", "show"}, Result: execx.Result{Stdout: []byte(show)}},
+		{Prefix: []string{"systemctl", "--user", "restart"}, Fn: func(execx.Cmd) (execx.Result, error) {
+			*restarted = true
+			return execx.Result{}, nil
+		}}}
+}
+
+// hcAnswering makes the core answer every hello.
+func hcAnswering() {
+	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
+		return hcterm.Hello{Generation: 1, Version: "0.1.23", CoreID: "c1e3"}, nil
+	}
 }
 
 // hcAnswersOnceTrue makes the core answer once *up is true.
@@ -341,8 +356,9 @@ func TestPanesUpHerdrCoreOffMacOSRestartsTheSessionsLoadedUserUnit(t *testing.T)
 				t.Fatalf("systemctl ran %v, want a show in each run and one restart", calls)
 			}
 			show, restart := calls[1], calls[2]
-			if !slices.Equal(show.Args, []string{"--user", "show", "--property=LoadState,ActiveState", "hc-session@magnum.service"}) || show.Mutates {
-				t.Errorf("the look ran %+v, want a read of the unit's load and active states", show)
+			if !slices.Equal(show.Args, []string{"--user", "show", "--property=LoadState,ActiveState,ExecStop,TasksCurrent",
+				"hc-session@magnum.service"}) || show.Mutates {
+				t.Errorf("the look ran %+v, want a read of the unit's load and active states, its ExecStop and its tasks", show)
 			}
 			if !slices.Equal(restart.Args, []string{"--user", "restart", "hc-session@magnum.service"}) || !restart.Mutates {
 				t.Errorf("the start ran %+v, want systemctl --user restart hc-session@magnum.service", restart)
@@ -357,6 +373,11 @@ func TestPanesUpHerdrCoreOffMacOSRestartsTheSessionsLoadedUserUnit(t *testing.T)
 			}
 			actContains(t, dt.stdout.String(), "herdr-core: restarted the user unit hc-session@magnum.service (systemd)",
 				"herdr-core: the core answers on "+testHCSocket+" (core c1e3)")
+			unlock, held, err := engine.AcquireLock(dt.ctx.Layout.HerdrCoreUpLock())
+			if err != nil || held {
+				t.Fatalf("the bring-up's lock after it: held %v, %v; want it let go", held, err)
+			}
+			unlock()
 		})
 	}
 }
@@ -385,19 +406,56 @@ func TestPanesUpHerdrCoreWaitsForAUserUnitThatIsStartingItsCore(t *testing.T) {
 }
 
 // A unit that ran but whose core does not answer is "not started", with
-// the unit's journal as the place to look, at the daemon's start too.
+// the unit's status and journal as the places to look, at the daemon's
+// start too; when [herdr_core] socket is not where hc keeps the session's
+// socket (a Mac's path in the server's config), the likely cause, the fix
+// names hc's path as the start without a unit does: the journal then shows
+// a start that went well.
 func TestPanesUpHerdrCoreSaysNotStartedWhenTheUnitsCoreDoesNotAnswer(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		t.Run("hc's socket "+strconv.FormatBool(own), func(t *testing.T) {
+			restarted := false
+			dt := panesTest(t, hcUnitRules("loaded", "active", &restarted)...)
+			t.Cleanup(execx.SetHostOS("linux"))
+			t.Setenv("XDG_RUNTIME_DIR", "/run/user/1001") // where hc keeps the session's socket (config.HerdrCoreSocket)
+			socket, hcs := testHCSocket, config.HerdrCoreSocket("magnum")
+			if own {
+				cfg := *dt.ctx.preset
+				cfg.HerdrCore.Socket, socket = hcs, hcs
+				dt.ctx.preset = &cfg
+			}
+			if code := dt.run("panes", "up", "herdr-core"); code != 1 || !restarted {
+				t.Fatalf("exit %d (want 1), restarted %v; stderr: %s", code, restarted, dt.stderr)
+			}
+			actContains(t, dt.stderr.String(), "not started: the user unit hc-session@magnum.service ran, but no core of session magnum "+
+				"answers on "+inspTilde(socket)+" within 20s", "fix: `systemctl --user status hc-session@magnum.service` and "+
+				"`journalctl --user -u hc-session@magnum.service` say why")
+			hint := "hc keeps session magnum's socket at " + inspTilde(hcs) + "; set [herdr_core] socket to it, or leave it empty"
+			if got := strings.Contains(dt.stderr.String(), hint); got == own {
+				t.Errorf("the socket's hint shown %v, want %v: %s", got, !own, dt.stderr)
+			}
+			if strings.Contains(dt.stdout.String(), "the core answers") {
+				t.Fatalf("said the core answers: %s", dt.stdout)
+			}
+		})
+	}
+}
+
+// A unit that is still starting its core when the wait ends says so, and
+// names the cure of a start that hangs: a oneshot has no start timeout, so
+// the unit would stay "activating" for good, and each daemon's start would
+// wait for it and give up.
+func TestPanesUpHerdrCoreNamesTheCureOfAUnitWhoseStartHangs(t *testing.T) {
 	restarted := false
-	dt := panesTest(t, hcUnitRules("loaded", "active", &restarted)...)
+	dt := panesTest(t, hcUnitRules("loaded", "activating", &restarted)...)
 	t.Cleanup(execx.SetHostOS("linux"))
-	if code := dt.run("panes", "up", "herdr-core"); code != 1 || !restarted {
+	if code := dt.run("panes", "up", "herdr-core"); code != 1 || restarted {
 		t.Fatalf("exit %d (want 1), restarted %v", code, restarted)
 	}
-	actContains(t, dt.stderr.String(), "not started: the user unit hc-session@magnum.service ran, but no core of session magnum answers on "+
-		testHCSocket+" within 20s", "fix: `journalctl --user -u hc-session@magnum.service` says why")
-	if strings.Contains(dt.stdout.String(), "the core answers") {
-		t.Fatalf("said the core answers: %s", dt.stdout)
-	}
+	actContains(t, dt.stderr.String(), "not started: the user unit hc-session@magnum.service is still starting the core of session "+
+		"magnum after 20s, and none answers on "+testHCSocket,
+		"fix: `systemctl --user status hc-session@magnum.service` and `journalctl --user -u hc-session@magnum.service` say why; "+
+			"a start that hangs (a oneshot has no start timeout) ends with `systemctl --user restart hc-session@magnum.service`")
 }
 
 // Off macOS with no loaded unit (none installed, or no user manager to
@@ -439,6 +497,136 @@ func TestPanesUpHerdrCoreOffMacOSWithoutAUnit(t *testing.T) {
 				"under systemd magnum starts no core of its own", "fix: install hc-session@.service")
 		})
 	}
+}
+
+// Under systemd a core that answers is left running before the unit is
+// read at all: a show that fails (its timeout on a loaded machine, a bus
+// error) or a unit that is not installed never reports a core that works
+// as not up, and its panes never wait for nothing.
+func TestPanesUpHerdrCoreUnderSystemdAsksTheCoreBeforeTheUnit(t *testing.T) {
+	for _, load := range []string{"", "not-found"} {
+		t.Run("load="+load, func(t *testing.T) {
+			restarted := false
+			dt := panesTest(t, hcUnitRules(load, "inactive", &restarted)...)
+			t.Cleanup(execx.SetHostOS("linux"))
+			env := map[string]string{"MAGNUM_SUPERVISOR": "systemd"}
+			daemonSys.Getenv = func(k string) string { return env[k] }
+			hcAnswering()
+			if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+				t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+			}
+			if len(dt.fake.Calls) != 0 {
+				t.Fatalf("ran %v beside a core that answers", dt.fake.Calls)
+			}
+			actContains(t, dt.stdout.String(), "the core of session magnum answers on "+testHCSocket+" already")
+			if _, err := os.Stat(dt.ctx.Layout.HerdrCoreUpLock()); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("took the bring-up's lock beside a core that answers: %v", err)
+			}
+		})
+	}
+}
+
+// A restart of the loaded unit is harmless only while it has no ExecStop
+// and its cgroup holds no process: the core and its holder run in units of
+// their own, so the oneshot's cgroup is empty once its `hc server start`
+// ended. The bring-up reads both in the same show and restarts nothing,
+// saying why, when either could end a core that runs there and its agents
+// (an ExecStop the infrastructure added, an hc that leaves the core in the
+// oneshot's cgroup, which still reads "active (exited)"), or when systemd
+// does not say: a dry run too. No process (TasksCurrent 0, or [not set]:
+// no cgroup) and no ExecStop restart it.
+func TestPanesUpHerdrCoreRestartsTheUnitOnlyWhereNoCoreCanRunInIt(t *testing.T) {
+	const unit = "LoadState=loaded\nActiveState=active\n"
+	for _, tc := range []struct {
+		name, show, why string
+	}{
+		{"an ExecStop", "ExecStop={ path=/usr/bin/hc ; argv[]=/usr/bin/hc server stop ; ignore_errors=no ; start_time=[n/a] ; " +
+			"stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\nTasksCurrent=[not set]\n" + unit, "has an ExecStop, which a restart runs"},
+		{"processes in its cgroup", "TasksCurrent=3\n" + unit, "holds 3 processes in its cgroup (TasksCurrent), which a restart ends"},
+		{"no count of its processes", unit, "has no count of the processes in its cgroup (TasksCurrent)"},
+		{"a count that does not read", "TasksCurrent=many\n" + unit, "has a count of the processes in its cgroup magnum cannot read (TasksCurrent=many)"},
+		{"no process", "TasksCurrent=0\n" + unit, ""},
+		{"no cgroup", "ExecStop=\nTasksCurrent=[not set]\n" + unit, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			restarted := false
+			dt := panesTest(t, hcUnitRulesShowing(tc.show, &restarted)...)
+			t.Cleanup(execx.SetHostOS("linux"))
+			hcAnswersOnceTrue(&restarted)
+			want := 0
+			if tc.why != "" {
+				want = 1
+			}
+			for _, args := range [][]string{{"panes", "up", "herdr-core", "--dry-run"}, {"panes", "up", "herdr-core"}} {
+				if code := dt.run(args[0], args[1:]...); code != want {
+					t.Fatalf("%v: exit %d, want %d; stderr: %s", args, code, want, dt.stderr)
+				}
+			}
+			if restarted != (tc.why == "") {
+				t.Fatalf("restarted %v, want %v", restarted, tc.why == "")
+			}
+			if tc.why != "" {
+				actContains(t, dt.stderr.String(), "not restarted: the user unit hc-session@magnum.service "+tc.why+
+					": it could end a core that runs there and every agent in it",
+					"fix: `systemctl --user status hc-session@magnum.service` shows what runs in it; once no core runs, "+
+						"`systemctl --user restart hc-session@magnum.service` starts one")
+			}
+		})
+	}
+}
+
+// Two magnum processes that bring the core up at once (both daemons'
+// units started together while the core is down) take turns on a lock in
+// the state dir: the second waits for the first's restart and its wait,
+// then finds the core answering and restarts nothing, so it never cuts the
+// first's `hc server start` (systemd runs a restart job again when a
+// second restart merges into it, which stops the start under way). One that
+// waits past its bound says so and starts nothing.
+func TestPanesUpHerdrCoreOffMacOSTakesTurnsBringingTheCoreUp(t *testing.T) {
+	restarted := false
+	dt := panesTest(t, hcUnitRules("loaded", "active", &restarted)...)
+	t.Cleanup(execx.SetHostOS("linux"))
+	lock := dt.ctx.Layout.HerdrCoreUpLock()
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, held, err := engine.AcquireLock(lock) // the other process's bring-up
+	if err != nil || held {
+		t.Fatalf("lock: held %v, %v", held, err)
+	}
+	up := false
+	hcAnswersOnceTrue(&up)
+	sleeps := 0
+	daemonSys.Sleep = func(ctx context.Context, _ time.Duration) error {
+		if sleeps++; sleeps == 3 { // the other's restart and wait end
+			up = true
+			unlock()
+		}
+		return ctx.Err()
+	}
+	if code := dt.run("panes", "up", "herdr-core"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if restarted || len(dt.fake.CallsWithPrefix("systemctl")) != 0 {
+		t.Fatalf("restarted %v, systemctl ran %v: want the other's core found answering", restarted, dt.fake.CallsWithPrefix("systemctl"))
+	}
+	actContains(t, dt.stdout.String(), "herdr-core: another magnum process brings the core up (it holds "+inspTilde(lock)+"); waiting for it",
+		"the core of session magnum answers on "+testHCSocket+" already")
+
+	unlock, held, err = engine.AcquireLock(lock) // held for good
+	if err != nil || held {
+		t.Fatalf("lock: held %v, %v", held, err)
+	}
+	defer unlock()
+	up = false
+	daemonSys.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	if code := dt.run("panes", "up", "herdr-core"); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if restarted || len(dt.fake.CallsWithPrefix("systemctl")) != 0 {
+		t.Fatalf("restarted %v, systemctl ran %v under another's lock", restarted, dt.fake.CallsWithPrefix("systemctl"))
+	}
+	actContains(t, dt.stderr.String(), "not started: another magnum process has held "+inspTilde(lock)+" for 2m0s while it brings the core up")
 }
 
 // A core that answers is left as it is: the bring-up starts nothing.

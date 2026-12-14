@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,10 +28,12 @@ import (
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
 	"github.com/zhuravel/magnum/internal/terminal/rexterm"
@@ -560,8 +563,60 @@ func hcSessionOwn(h config.HerdrCore) error {
 
 // hcUp starts the core of [herdr_core] session unless one answers on its
 // socket, then waits for it to answer there. Off macOS a loaded user unit
-// of the session starts it instead (hcUserUnit, hcUnitUp).
+// of the session starts it instead (hcUpOffMac).
 func hcUp(ctx context.Context, c *Context, run execx.Runner, dry bool) error {
+	if !execx.OnMac() {
+		return hcUpOffMac(ctx, c, run, dry)
+	}
+	hc, userHome, err := hcSetupOf(c)
+	if err != nil {
+		return err
+	}
+	if hcAnswers(ctx, c) {
+		return nil
+	}
+	return hcStart(ctx, c, run, hc, userHome, dry)
+}
+
+// hcStart runs `hc server start` of [herdr_core] session (hcServerCmd) and
+// waits for the core to answer; a dry run prints it.
+func hcStart(ctx context.Context, c *Context, run execx.Runner, hc, userHome string, dry bool) error {
+	cmd := hcServerCmd(hc, c.Config.HerdrCore.Session, userHome, "start")
+	if dry {
+		fmt.Fprintf(c.Stdout, "dry-run: would run %s %s\n", cmd.Name, strings.Join(cmd.Args, " "))
+		return nil
+	}
+	return hcRun(ctx, c, run, cmd, "started")
+}
+
+// hcUpOffMac is hcUp off macOS. A core that answers is left running before
+// systemd is asked anything, so a show that fails (its timeout on a loaded
+// machine, a bus error) never reports a core that works as down. Then,
+// under the bring-up's lock (hcUpLock: two daemons that start at once
+// with the core down take turns, and the second finds the first's core),
+// the session's loaded user unit starts the core (hcUserUnit, hcUnitUp),
+// or with none hc does, as on macOS.
+func hcUpOffMac(ctx context.Context, c *Context, run execx.Runner, dry bool) error {
+	h := c.Config.HerdrCore
+	if err := hcSessionOwn(h); err != nil {
+		return err
+	}
+	if err := socketTooLong("[herdr_core] socket", h.Socket); err != nil {
+		return err
+	}
+	if hcAnswers(ctx, c) {
+		return nil
+	}
+	if !dry {
+		unlock, waited, err := hcUpLock(ctx, c)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if waited && hcAnswers(ctx, c) {
+			return nil
+		}
+	}
 	unit, err := hcUserUnit(ctx, c, run)
 	if err != nil {
 		return err
@@ -573,15 +628,40 @@ func hcUp(ctx context.Context, c *Context, run execx.Runner, dry bool) error {
 	if err != nil {
 		return err
 	}
-	if hcAnswers(ctx, c) {
-		return nil
+	return hcStart(ctx, c, run, hc, userHome, dry)
+}
+
+// hcUpWait bounds the wait for another magnum process's bring-up of the
+// core (hcUpLock): its unit's restart (60 s), then its wait for the core
+// (paneServerWait), and a margin.
+const hcUpWait = 2 * time.Minute
+
+// hcUpLock takes the bring-up's lock (Layout.HerdrCoreUpLock), waiting
+// while another magnum process holds it, for at most hcUpWait; waited says
+// whether it waited, so the caller asks the core again, which that process
+// may have brought up.
+func hcUpLock(ctx context.Context, c *Context) (unlock func(), waited bool, err error) {
+	path := c.Layout.HerdrCoreUpLock()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, false, err
 	}
-	cmd := hcServerCmd(hc, c.Config.HerdrCore.Session, userHome, "start")
-	if dry {
-		fmt.Fprintf(c.Stdout, "dry-run: would run %s %s\n", cmd.Name, strings.Join(cmd.Args, " "))
-		return nil
+	for wait := time.Duration(0); ; wait += paneServerPoll {
+		unlock, held, err := engine.AcquireLock(path)
+		switch {
+		case err != nil:
+			return nil, wait > 0, fmt.Errorf("lock %s: %w", inspTilde(path), err)
+		case !held:
+			return unlock, wait > 0, nil
+		case wait == 0:
+			fmt.Fprintf(c.Stdout, "herdr-core: another magnum process brings the core up (it holds %s); waiting for it\n", inspTilde(path))
+		case wait >= hcUpWait:
+			return nil, true, fmt.Errorf("not started: another magnum process has held %s for %s while it brings the core up\n"+
+				"fix: `lsof %s` names it; run `magnum panes up herdr-core` once it ends", inspTilde(path), hcUpWait, path)
+		}
+		if err := daemonSys.Sleep(ctx, paneServerPoll); err != nil {
+			return nil, true, err
+		}
 	}
-	return hcRun(ctx, c, run, cmd, "started")
 }
 
 // hcAnswers says whether the core of [herdr_core] session answers on its
@@ -601,15 +681,21 @@ func hcAnswers(ctx context.Context, c *Context) bool {
 // (MAGNUM_SUPERVISOR=systemd, which the daemons' units set): a core then
 // starts only as its session's user unit (hcUnit), never as a child of
 // magnum, whose unit's cgroup would hold the core and every agent in it.
-func hcUnderSystemd() bool { return daemonSys.Getenv("MAGNUM_SUPERVISOR") == "systemd" }
+func hcUnderSystemd() bool { return daemonSys.Getenv(systemd.SupervisorEnv) == systemd.Name }
 
 // hcUnit is the systemd user unit of herdr-core session: hc-session@<session>.service.
 func hcUnit(session string) string { return "hc-session@" + session + ".service" }
 
 // hcUnitState is the user unit of a core session and what systemd says of
 // it: its LoadState and ActiveState ("" when systemd was not asked or did
-// not answer).
-type hcUnitState struct{ Name, Load, Active string }
+// not answer), whether it has an ExecStop (systemctl prints none for an
+// empty one), and its TasksCurrent as printed: a count, "[not set]" with
+// no cgroup (or no task accounting), "" when not printed.
+type hcUnitState struct {
+	Name, Load, Active string
+	ExecStop           bool
+	Tasks              string
+}
 
 // hcUserUnit reads the user unit of [herdr_core] session off macOS
 // (`systemctl --user show`). A loaded unit starts the core (hcUnitUp)
@@ -627,18 +713,10 @@ func hcUserUnit(ctx context.Context, c *Context, run execx.Runner) (hcUnitState,
 		return hcUnitState{}, err
 	}
 	u := hcUnitState{Name: hcUnit(h.Session)}
-	cmd := hcSystemctl(10*time.Second, false, "show", "--property=LoadState,ActiveState", u.Name)
+	cmd := hcSystemctl(10*time.Second, false, "show", "--property=LoadState,ActiveState,ExecStop,TasksCurrent", u.Name)
 	res, err := run.Run(ctx, cmd)
 	if err == nil {
-		for line := range strings.Lines(string(res.Stdout)) {
-			k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
-			switch k {
-			case "LoadState":
-				u.Load = v
-			case "ActiveState":
-				u.Active = v
-			}
-		}
+		u.read(res.Stdout)
 	}
 	if u.Load == "loaded" || !hcUnderSystemd() {
 		return u, nil
@@ -649,6 +727,46 @@ func hcUserUnit(ctx context.Context, c *Context, run execx.Runner) (hcUnitState,
 	}
 	return u, fmt.Errorf("the user unit %s is not loaded (%s), and under systemd magnum starts no core of its own\n"+
 		"fix: install hc-session@.service for this user (`systemctl --user cat %s` shows it)", u.Name, why, u.Name)
+}
+
+// read takes the properties hcUserUnit asks for from show's output.
+func (u *hcUnitState) read(out []byte) {
+	for line := range strings.Lines(string(out)) {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		switch k {
+		case "LoadState":
+			u.Load = v
+		case "ActiveState":
+			u.Active = v
+		case "ExecStop":
+			u.ExecStop = u.ExecStop || v != ""
+		case "TasksCurrent":
+			u.Tasks = v
+		}
+	}
+}
+
+// restartRisk says how a restart of the loaded unit u could end a core
+// that runs, "" when it cannot. The restart is harmless only while the
+// unit has no ExecStop (a restart runs it, and it could stop the core) and
+// its cgroup holds no process (a restart kills them): today hc runs the
+// core and its holder in units of their own, so the oneshot's cgroup is
+// empty once its `hc server start` ended, but a unit that kept the core
+// would still read "active (exited)". A unit whose count systemd did not
+// print counts as one that may hold the core.
+func (u hcUnitState) restartRisk() string {
+	switch {
+	case u.ExecStop:
+		return "has an ExecStop, which a restart runs"
+	case u.Tasks == "0" || u.Tasks == "[not set]":
+		return ""
+	case u.Tasks == "":
+		return "has no count of the processes in its cgroup (TasksCurrent)"
+	}
+	if _, err := strconv.ParseUint(u.Tasks, 10, 64); err != nil {
+		return fmt.Sprintf("has a count of the processes in its cgroup magnum cannot read (TasksCurrent=%s)", u.Tasks)
+	}
+	return "holds " + u.Tasks + " processes in its cgroup (TasksCurrent), which a restart ends"
 }
 
 // hcSystemctl is `systemctl --user args...` with the user's runtime
@@ -664,27 +782,26 @@ func hcSystemctl(timeout time.Duration, mutates bool, args ...string) execx.Cmd 
 }
 
 // hcUnitUp starts the core of [herdr_core] session through its loaded user
-// unit u, unless one answers on its socket, then waits for it to answer.
+// unit u (the caller found none answering), then waits for it to answer.
 // The unit is a oneshot that stays "active (exited)" after the core it
 // started dies, so a start would do nothing: `systemctl --user restart`
-// runs its `hc server start` again (it has no stop, and the core and its
-// holder run in units of their own), with the unit's environment, not
-// magnum's. A unit still activating (at boot) is only waited for: a restart
-// would kill its start. It needs no hc binary of magnum's: the unit names
-// its own.
+// runs its `hc server start` again, with the unit's environment, not
+// magnum's, but only where no core can run in it (restartRisk: no stop,
+// and the core and its holder in units of their own). A unit still
+// activating (at boot) is only waited for: a restart would kill its start.
+// It needs no hc binary of magnum's: the unit names its own.
 func hcUnitUp(ctx context.Context, c *Context, run execx.Runner, u hcUnitState, dry bool) error {
-	if err := socketTooLong("[herdr_core] socket", c.Config.HerdrCore.Socket); err != nil {
-		return err
-	}
-	if hcAnswers(ctx, c) {
-		return nil
-	}
 	if u.Active == "activating" {
 		fmt.Fprintf(c.Stdout, "herdr-core: the user unit %s is starting the core already (systemd); waiting for it\n", u.Name)
 		if dry {
 			return nil
 		}
-		return hcAwait(ctx, c, u.Name)
+		return hcUnitAwait(ctx, c, u.Name, true)
+	}
+	if risk := u.restartRisk(); risk != "" {
+		return fmt.Errorf("not restarted: the user unit %s %s: it could end a core that runs there and every agent in it\n"+
+			"fix: `systemctl --user status %s` shows what runs in it; once no core runs, `systemctl --user restart %s` starts one",
+			u.Name, risk, u.Name, u.Name)
 	}
 	cmd := hcSystemctl(60*time.Second, true, "restart", u.Name)
 	if dry {
@@ -695,7 +812,7 @@ func hcUnitUp(ctx context.Context, c *Context, run execx.Runner, u hcUnitState, 
 		return fmt.Errorf("not started: %s: %w\nfix: `journalctl --user -u %s` says why", cmd.Label, err, u.Name)
 	}
 	fmt.Fprintf(c.Stdout, "herdr-core: restarted the user unit %s (systemd)\n", u.Name)
-	return hcAwait(ctx, c, u.Name)
+	return hcUnitAwait(ctx, c, u.Name, false)
 }
 
 // hcRun runs `hc server start` or `restart` (cmd) and waits for the core to
@@ -711,14 +828,49 @@ func hcRun(ctx context.Context, c *Context, run execx.Runner, cmd execx.Cmd, did
 		return fmt.Errorf("%s: %w", cmd.Label, err)
 	}
 	fmt.Fprintf(c.Stdout, "herdr-core: %s the core of session %s (pid %d, hc %s)\n", did, h.Session, st.PID, st.Version)
-	return hcAwait(ctx, c, "")
+	if err := hcAwait(ctx, c); err != nil {
+		return fmt.Errorf("no core answers on %s ([herdr_core] socket) within %s: %w\nfix: %s", inspTilde(h.Socket), paneServerWait,
+			err, hcSocketHint(h))
+	}
+	return nil
+}
+
+// hcUnitAwait waits for the core that the user unit unit starts (starting:
+// one it was starting already) to answer on [herdr_core] socket. A core
+// that does not answer is "not started", with the unit's status and journal
+// as the places to look, and for a start that still runs the restart that
+// ends one that hangs: a oneshot has no start timeout. A start that went
+// well (the journal then says so) points at the socket too, when it is not
+// where hc keeps the session's.
+func hcUnitAwait(ctx context.Context, c *Context, unit string, starting bool) error {
+	h := c.Config.HerdrCore
+	err := hcAwait(ctx, c)
+	if err == nil {
+		return nil
+	}
+	fix := fmt.Sprintf("`systemctl --user status %s` and `journalctl --user -u %s` say why", unit, unit)
+	if starting {
+		return fmt.Errorf("not started: the user unit %s is still starting the core of session %s after %s, and none answers on %s: %w\n"+
+			"fix: %s; a start that hangs (a oneshot has no start timeout) ends with `systemctl --user restart %s`",
+			unit, h.Session, paneServerWait, inspTilde(h.Socket), err, fix, unit)
+	}
+	if h.Socket != config.HerdrCoreSocket(h.Session) {
+		fix += "; " + hcSocketHint(h)
+	}
+	return fmt.Errorf("not started: the user unit %s ran, but no core of session %s answers on %s within %s: %w\nfix: %s",
+		unit, h.Session, inspTilde(h.Socket), paneServerWait, err, fix)
+}
+
+// hcSocketHint is the fix of a core that started but answers on no
+// [herdr_core] socket: hc keeps the session's socket at its own path.
+func hcSocketHint(h config.HerdrCore) string {
+	return fmt.Sprintf("hc keeps session %s's socket at %s; set [herdr_core] socket to it, or leave it empty", h.Session,
+		inspTilde(config.HerdrCoreSocket(h.Session)))
 }
 
 // hcAwait waits for the core of [herdr_core] session to answer on its
-// socket. unit is the user unit that was to start it ("" for hc's own
-// start or restart): a core that does not answer is then "not started",
-// with the unit's journal as the place to look.
-func hcAwait(ctx context.Context, c *Context, unit string) error {
+// socket and says so; the error is the last hello's.
+func hcAwait(ctx context.Context, c *Context) error {
 	h := c.Config.HerdrCore
 	var hello hcterm.Hello
 	err := waitAnswer(ctx, func(ctx context.Context) error {
@@ -726,14 +878,8 @@ func hcAwait(ctx context.Context, c *Context, unit string) error {
 		hello, err = hcHello(ctx, h.Socket)
 		return err
 	})
-	if err != nil && unit != "" {
-		return fmt.Errorf("not started: the user unit %s ran, but no core of session %s answers on %s within %s: %w\n"+
-			"fix: `journalctl --user -u %s` says why", unit, h.Session, inspTilde(h.Socket), paneServerWait, err, unit)
-	}
 	if err != nil {
-		return fmt.Errorf("no core answers on %s ([herdr_core] socket) within %s: %w\nfix: hc keeps session %s's socket at %s; "+
-			"set [herdr_core] socket to it, or leave it empty", inspTilde(h.Socket), paneServerWait, err, h.Session,
-			inspTilde(config.HerdrCoreSocket(h.Session)))
+		return err
 	}
 	fmt.Fprintf(c.Stdout, "herdr-core: the core answers on %s (core %s)\n", inspTilde(h.Socket), hello.CoreID)
 	return nil
