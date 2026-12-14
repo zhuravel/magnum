@@ -140,6 +140,51 @@ func TestClearingAPauseWritesKindResumed(t *testing.T) {
 	}
 }
 
+// A login pause's record has no until: the pause ends at a passing login
+// check, not at the 60-second recheck kept in kv, so the watcher shows no
+// end time for it.
+func TestALoginPauseRecordHasNoUntil(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.e.pauseTool(h.ctx, pipeline.Pause{Tool: agents.KindClaude, Kind: string(agents.HealthLoginRequired)})
+	recs, _ := spooled(t, dir)
+	if len(recs) != 1 || recs[0].Kind != "kind_paused" || str(recs[0].Reason) != "login_required" {
+		t.Fatalf("records %v", kinds(recs))
+	}
+	if recs[0].Until != nil {
+		t.Fatalf("the login pause's record has until %q", *recs[0].Until)
+	}
+}
+
+// A run of low GitHub budget writes one github_low record with its end and
+// the percent of the window's budget left (300 of 5,000 points: 6); later
+// ticks of the run write nothing more.
+func TestALowGitHubBudgetWritesOneRecordWithThePercentLeft(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.startup()
+	reset := h.clock.Now().Add(30 * time.Minute)
+	h.metered("zhuravel", opRound, 1, 4800, reset)
+	h.tick()
+	h.metered("zhuravel", opRound, 4500, 300, reset)
+	h.tick()
+	h.tick()
+	var lows []spoolRec
+	recs, raw := spooled(t, dir)
+	for _, r := range recs {
+		if r.Kind == "github_low" {
+			lows = append(lows, r)
+		}
+	}
+	if len(lows) != 1 {
+		t.Fatalf("records %v, want one github_low", kinds(recs))
+	}
+	if r := lows[0]; r.Pct == nil || *r.Pct != 6 || str(r.Until) != reset.UTC().Format(time.RFC3339) || r.Tool != nil {
+		t.Fatalf("github_low %+v", r)
+	}
+	if bytes.Contains(raw, []byte("zhuravel")) {
+		t.Fatalf("the identity reached the spool: %s", raw)
+	}
+}
+
 // Codex's budget at codex_soft writes one codex_budget record (soft) per
 // window: a later reading of the same window, and one above, write none; the
 // next window crossing it writes another.

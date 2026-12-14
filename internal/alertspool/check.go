@@ -22,21 +22,37 @@ var recordFields = []string{"v", "at", "daemon", "kind", "tool", "reason", "unti
 // PR). It is the golden fixtures' test and what a new field must be added
 // to.
 func Check(data []byte) error {
+	_, _, err := parse(data)
+	return err
+}
+
+// parse is the record in data and its daemon, held to contract v1 as Check
+// holds it.
+func parse(data []byte) (Record, Daemon, error) {
 	if len(data) > MaxRecordBytes {
-		return refuse("%d bytes, over %d", len(data), MaxRecordBytes)
+		return Record{}, "", refuse("%d bytes, over %d", len(data), MaxRecordBytes)
 	}
 	m, err := object(data)
 	if err != nil {
-		return err
+		return Record{}, "", err
 	}
 	if keys := slices.Sorted(maps.Keys(m)); !slices.Equal(keys, slices.Sorted(slices.Values(recordFields))) {
-		return refuse("fields %s, want %s", strings.Join(keys, ","), strings.Join(recordFields, ","))
+		return Record{}, "", refuse("fields %s, want %s", strings.Join(keys, ","), strings.Join(recordFields, ","))
 	}
 	r := Record{}
 	var d Daemon
 	if err := common(m, &r.At, &d); err != nil {
-		return err
+		return Record{}, "", err
 	}
+	if err := fields(m, &r); err != nil {
+		return Record{}, "", err
+	}
+	return r, d, r.check()
+}
+
+// fields decodes the record's fields after v, at and daemon into r.
+func fields(m map[string]json.RawMessage, r *Record) error {
+	var err error
 	var kind, tool, reason, until *string
 	for name, dst := range map[string]**string{"kind": &kind, "tool": &tool, "reason": &reason, "until": &until} {
 		if err := strict(m[name], dst); err != nil {
@@ -74,7 +90,7 @@ func Check(data []byte) error {
 			return refuse("%s: %v", name, err)
 		}
 	}
-	return r.check()
+	return nil
 }
 
 // CheckHeartbeat validates a heartbeat file's bytes: exactly v, at, daemon

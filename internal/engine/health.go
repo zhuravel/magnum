@@ -335,7 +335,16 @@ func (e *Engine) pauseTool(ctx context.Context, p pipeline.Pause) {
 	e.event(ctx, "warn", "tool:"+tool, "tool.paused", fmt.Sprintf("%s paused (%s) until %s: %s", tool, p.Kind, until.Local().Format("15:04"), p.Detail), nil)
 	title, body := toolToast(tool, p.Kind, until)
 	e.urgent("pause:"+tool+":"+p.Kind, title, body, time.Hour)
-	e.spoolPause(alertspool.KindPaused, tool, p.Kind, until, nil, nil) // alerts.go
+	e.spoolPause(alertspool.KindPaused, tool, p.Kind, recordUntil(p.Kind, until), nil, nil) // alerts.go
+}
+
+// recordUntil is the until of a new pause's spool record: none for a login
+// pause, which ends at a passing login check, not at its recheck.
+func recordUntil(reason string, until time.Time) time.Time {
+	if reason == string(agents.HealthLoginRequired) {
+		return time.Time{}
+	}
+	return until
 }
 
 // setToolPause records a tool's pause where dispatch reads it

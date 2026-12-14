@@ -12,6 +12,7 @@ package engine
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"time"
 
@@ -57,6 +58,15 @@ func (e *Engine) spoolUntil(until time.Time) time.Time {
 // spoolPct is a percentage for a record, held to 0..100 (Codex can report
 // a window past 100% used).
 func spoolPct(v float64) *float64 { return new(min(max(v, 0), 100)) }
+
+// leftPct is the percent of a window's limit of GitHub points that is
+// left, to one decimal: github_low's pct.
+func leftPct(remaining, limit int) *float64 {
+	if limit <= 0 {
+		return nil
+	}
+	return spoolPct(math.Round(float64(remaining)*1000/float64(limit)) / 10)
+}
 
 // spoolSoftCap writes one codex_budget record (reason soft) per budget
 // window once its use reaches codex_soft (level Soft or Hard; an overruled

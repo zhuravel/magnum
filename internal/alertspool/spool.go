@@ -5,8 +5,9 @@
 // and posts from. magnum never holds the watcher's webhook and never posts:
 // it only writes these files. A record carries no free text (no pane line,
 // PR title, error string or repository name): enums, a tool's name,
-// numbers in fixed ranges and times. It imports the standard library and
-// fsx alone.
+// numbers in fixed ranges and times. Its one read (Unresumed) is a
+// daemon's own pauses that no resume followed, for the factory, whose
+// pauses a restart drops. It imports the standard library and fsx alone.
 package alertspool
 
 import (
@@ -14,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -334,7 +336,7 @@ func (s *Spool) put(at time.Time, name string, data []byte) error {
 	return prune(root, at)
 }
 
-var nameRE = regexp.MustCompile(`^([0-9]{1,20})-(review|factory)-[a-z_]{1,32}\.json$`)
+var nameRE = regexp.MustCompile(`^([0-9]{1,20})-(review|factory)-([a-z_]{1,32})\.json$`)
 
 // parseName is the time in a record's file name, false for any other file.
 func parseName(name string) (int64, bool) {
@@ -381,4 +383,90 @@ func prune(root *os.Root, at time.Time) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// The bounds of Unresumed's read: the most file names it lists, and the
+// most of its daemon's pause and resume records it reads, the newest.
+const (
+	listMax = 4 * KeepMax
+	scanMax = 200
+)
+
+// Unresumed is the newest kind_paused record of each tool that s's daemon
+// wrote with no later kind_resumed of the same tool: a pause that a
+// restart dropped from the daemon's memory, which the watcher still pages
+// for. It reads through an os.Root and never makes the directory: the
+// names of at most listMax files, then the newest scanMax of the daemon's
+// kind_paused and kind_resumed files, each a regular file of at most
+// MaxRecordBytes (fsx.ReadRegularIn: a FIFO is never waited on). A file
+// the contract refuses is skipped. An unset spool, or no directory, has
+// none.
+func (s *Spool) Unresumed() ([]Record, error) {
+	if !s.On() {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(s.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	names, err := pauseFiles(root, s.Daemon)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var open []Record
+	for _, name := range names[:min(len(names), scanMax)] {
+		data, err := fsx.ReadRegularIn(root, name, MaxRecordBytes)
+		if err != nil {
+			continue
+		}
+		r, d, err := parse(data)
+		if err != nil || d != s.Daemon || (r.Kind != KindPaused && r.Kind != KindResumed) || r.Tool == "" || seen[r.Tool] {
+			continue
+		}
+		seen[r.Tool] = true
+		if r.Kind == KindPaused {
+			open = append(open, r)
+		}
+	}
+	return open, nil
+}
+
+// pauseFiles are the names of daemon's kind_paused and kind_resumed files
+// in root, newest first, among the first listMax names the directory
+// lists.
+func pauseFiles(root *os.Root, daemon Daemon) ([]string, error) {
+	d, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	names, err := d.Readdirnames(listMax)
+	_ = d.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	type file struct {
+		name string
+		n    int64
+	}
+	var files []file
+	for _, name := range names {
+		m := nameRE.FindStringSubmatch(name)
+		if m == nil || Daemon(m[2]) != daemon || (Kind(m[3]) != KindPaused && Kind(m[3]) != KindResumed) {
+			continue
+		}
+		if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			files = append(files, file{name, n})
+		}
+	}
+	slices.SortFunc(files, func(a, b file) int { return cmp.Compare(b.n, a.n) }) // newest first
+	out := make([]string, len(files))
+	for i, f := range files {
+		out[i] = f.name
+	}
+	return out, nil
 }

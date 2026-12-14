@@ -1880,7 +1880,8 @@ keeps as a fingerprint (never a token, an email or a name). When it changes, the
 before restarts as a Codex one does, and one `claude.login_changed` event and toast say so; a usage limit
 hit by a session older than the change pauses no kind (`claude.stale_usage_limit`). The first read keeps
 the login and restarts nothing unless `.credentials.json` is a symlink (clauth's) repointed after a live
-session started. clauth empties `oauthAccount` at a switch and the next Claude Code process to start fills it
+session started. Without that symlink's time, the first read keeps no time of the login either, so a usage
+limit pauses `claude` as before until the account really changes. clauth empties `oauthAccount` at a switch and the next Claude Code process to start fills it
 in, so the lift comes then. The factory lifts its own Claude usage and login pauses on the same change,
 without restarting its sessions.
 
@@ -6148,8 +6149,8 @@ whatever `[herdr] notify`, the quiet hours and your screens' focus, and never in
 
 | kind | when | fields |
 |---|---|---|
-| `kind_paused` | an agent kind pauses (usage limit, login, overload, the Codex budget's hard cap); not again while the same pause runs | tool, reason, until (the cap's pct and cap) |
-| `kind_resumed` | that pause or hold ends, by itself, by a login change or by `magnum resume --tool` | tool, reason |
+| `kind_paused` | an agent kind pauses (usage limit, login, overload, the Codex budget's hard cap); not again while the same pause runs | tool, reason, until (none for a login pause, which ends at a passing login check; the cap's pct and cap) |
+| `kind_resumed` | that pause or hold ends, by itself, by a login change or by `magnum resume --tool`; the factory also writes it at its start for each pause its last process left open, since its pauses live in memory | tool, reason |
 | `codex_budget` | Codex's budget reaches codex_soft (once per window) or codex_hard | reason `soft` or `hard`, pct, cap, until (the window's reset) |
 | `kind_held` | new Codex sessions start waiting for the hooks review | tool, reason `hooks_review`, until |
 | `daemon_stalled`, `daemon_recovered` | the loop's watchdog finds it stalled, and the tick that ends the stall | |
@@ -6157,7 +6158,7 @@ whatever `[herdr] notify`, the quiet hours and your screens' focus, and never in
 | `infra_paused` | work pauses for the machine's infrastructure (DNS, the network) | until |
 | `service_down` | a service the work needs (MySQL, Redis) is down past its grace | tool (`mysql`) |
 | `identity_failed` | an identity's check or token refresh fails after it passed | |
-| `github_low` | an identity's GitHub budget falls below `[github] budget_floor` | until |
+| `github_low` | an identity's GitHub budget falls below `[github] budget_floor` | until, pct (the percent of the window's points left) |
 | `memory_critical` | the review daemon's memory sample reads critical, once per run of critical | |
 | `disk_low` | a slot cannot be provisioned for lack of disk (once until one can), or the factory's disk below half its floor | |
 | `factory_needs_you` | the number of the factory's waits on you changes (the first count after its start too, 0 included) | count |

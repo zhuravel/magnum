@@ -60,8 +60,9 @@ func (e *Engine) claudeKinds() []string { return ClaudeKinds(e.cfg) }
 // kind Claude backs is declared, and acts on a change (claudeLoginChanged):
 // a fingerprint other than the kept one, or, at the first read with none
 // kept, live Claude sessions started before clauth last repointed
-// .credentials.json. A first read with no such time keeps the login and
-// restarts nothing. No .claude.json, or one without an account (clauth
+// .credentials.json. A first read with no such time keeps the login, but
+// not its time (KVClaudeLoginAt), and restarts nothing: until a real
+// change, a usage limit pauses the kind as before (staleLimit). No .claude.json, or one without an account (clauth
 // empties it at a switch until a Claude Code process starts), changes
 // nothing.
 func (e *Engine) checkClaudeLogin(ctx context.Context) {
@@ -98,7 +99,9 @@ func (e *Engine) checkClaudeLogin(ctx context.Context) {
 		stale = e.sessionsBefore(ctx, kinds, since, "claude login")
 	}
 	if !had && len(stale) == 0 {
-		e.setKV(ctx, KVClaudeLoginAt, store.FormatTime(since))
+		if !login.ChangedAt.IsZero() { // with no switch time, a live session ran with the one login seen: staleLimit compares nothing
+			e.setKV(ctx, KVClaudeLoginAt, store.FormatTime(since))
+		}
 		e.setKV(ctx, KVClaudeLogin, login.Fingerprint)
 		return
 	}

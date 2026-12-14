@@ -8935,7 +8935,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   now covers Claude too (`claude.stale_usage_limit`), so an old session's limit before its restart does not pause
   the kind again. The first read keeps the login and restarts nothing, unless `.credentials.json` is a symlink
   whose own mtime (clauth's switch) is after a live session's start: `.claude.json` and a plain credentials file
-  change at every start and refresh, so no other time says when the account changed. The cost: clauth empties
+  change at every start and refresh, so no other time says when the account changed. Without that time the first
+read keeps no `claude.login_at` either: only one login was ever seen, and with the read's own time every
+session live before it counted as the old login's, so its first usage limit restarted it instead of pausing the
+kind (TestAUsageLimitAfterAFirstClaudeLoginReadWithoutASwitchTimePausesTheKind). The cost: clauth empties
   `oauthAccount` at a switch and the next Claude Code process to start fills it in (about 14 minutes later on
   2026-12-13), so the lift waits for that start, and while the file names no account nothing changes; a Claude
   session still running from before the switch could write the old account back (not seen). The factory lifts its
@@ -27024,9 +27027,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   cap (`kind_paused` budget_cap and `codex_budget` hard) and its soft cap once per window
   (`alerts.codex_soft_window` in kv), the hooks hold's start (`kind_held`; its end is `kind_resumed`), the stall
   watchdog, `noteHerdr` (not herdr up at the first reading), `pauseInfra`, `sayServiceDown`, an identity's
-  verdict or token refresh turning to a failure, GitHub's budget run beginning, the first critical memory sample
+  verdict or token refresh turning to a failure, GitHub's budget run beginning (with the percent of its points left),
+  the first critical memory sample
   of a run, a provision's low disk until one passes (in memory), and `autoPosted` (`self_approved` with the PR's
-  number); factory: the runtime's new pause and its lift or end, `raiseBlocker` for the herdr, disk, service and
+  number); a login pause's record has no until, since it ends at a passing login check, not at its 60-second
+  recheck. Factory: the runtime's new pause and its lift or end, which each observe pass also finds for a pause no
+  stage asks about again; its pauses live in memory alone, so at its start the runtime reads its own daemon's
+  records (`Spool.Unresumed`: through the `os.Root`, the newest 200 of its pause and resume files, each a regular
+  file of at most 1 KiB) and writes `kind_resumed` for each kind its last process left paused, and a limit that
+  still holds pauses the kind again at its next hit; `raiseBlocker` for the herdr, disk, service and
   infrastructure holds (the reboot drain and the panes' move have no kind), its stall watchdog, and the count of
   `needs.json`'s items at each change (0 included, and the first after a start, since the watcher pages while the
   latest count is above 0). The golden files of `internal/alertspool/testdata/v1` are the watcher's contract
@@ -27042,7 +27051,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAnAutoApprovalWritesOneSelfApprovedRecord (engine); TestBeatRunsOncePerTickInTheFactoryLoop,
   TestTheNumberOfWaitsOnYouWritesOnChange, TestAMachineBlockerWritesItsRecordOnce,
   TestAFactoryStallAndItsRecoveryWriteTheirRecords, TestAFactoryWithoutASpoolWritesNothing (factory);
-  TestAFactoryLoginPauseWritesOneRecordAndItsLiftOne (factory runtime).
+  TestAFactoryLoginPauseWritesOneRecordAndItsLiftOne, TestAnExpiredFactoryPauseWritesKindResumedByTheNextPass,
+  TestARestartedFactoryResumesThePausesItsSpoolLeftOpen (factory runtime); TestUnresumedIsEachToolsNewestPauseWithNoLaterResume,
+  TestUnresumedReadsABoundedNumberAndMakesNoDirectory (alertspool); TestALoginPauseRecordHasNoUntil,
+  TestALowGitHubBudgetWritesOneRecordWithThePercentLeft (engine).
 
 ## The factory (2026-11-03)
 

@@ -185,3 +185,36 @@ func TestAStaleClaudeSessionsUsageLimitPausesNoKind(t *testing.T) {
 		t.Fatalf("claude.stale_usage_limit events = %+v", evs)
 	}
 }
+
+// A first Claude login read with no switch time keeps no time of the login:
+// only one login was ever seen, so a session that was live before that read
+// runs with it, and its usage limit pauses the kind as before this daemon
+// read logins, with no claude.stale_usage_limit.
+func TestAUsageLimitAfterAFirstClaudeLoginReadWithoutASwitchTimePausesTheKind(t *testing.T) {
+	h, fl := newClaudeLoginHarness(t)
+	pr := h.reviewedPR(2, "b1")
+	h.withSessionIDs(pr.ID)
+	h.advance(2 * time.Minute)
+	fl.set(loginNew, time.Time{})
+	h.tick()
+	if v, _ := kvValue(h, KVClaudeLogin); v != loginNew {
+		t.Fatalf("kept login %q, want %q", v, loginNew)
+	}
+	if v, ok := kvValue(h, KVClaudeLoginAt); ok {
+		t.Fatalf("a first read with no switch time kept the login's time %q", v)
+	}
+	s := h.liveSessionOf(pr.ID, "claude-review")
+	run, err := h.st.CreateRun(h.ctx, store.Run{ID: "run-first", PRID: pr.ID, Round: 9, Role: s.Role, SessionID: &s.ID, Kind: "rereview",
+		TargetSHA: "b1", State: "working"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.pauseTool(h.ctx, pipeline.Pause{Tool: agents.KindClaude, Kind: string(agents.HealthUsageLimit), RunID: run.ID,
+		Until: h.clock.Now().Add(72 * time.Hour)})
+	if _, paused := h.e.toolPause(h.ctx, agents.KindClaude); !paused {
+		t.Fatal("the one Claude login's usage limit did not pause claude")
+	}
+	if evs := kindOf(subjectEvents(t, h, "pr:talkable/talkable#2"), "claude.stale_usage_limit"); len(evs) != 0 {
+		t.Fatalf("claude.stale_usage_limit events = %+v", evs)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -108,17 +109,63 @@ func (r *Runtime) spool(what alertspool.Kind, kind string, p *pause) {
 // or overload pause past its end lifts).
 func (r *Runtime) paused(kind string) *WaitError {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	p := r.pauses[kind]
-	if p == nil {
-		return nil
+	if p == nil || !p.ended(r.now()) {
+		r.mu.Unlock()
+		if p == nil {
+			return nil
+		}
+		return p.wait()
 	}
-	if p.ended(r.now()) {
-		delete(r.pauses, kind)
-		r.spool(alertspool.KindResumed, kind, p)
-		return nil
+	delete(r.pauses, kind)
+	r.mu.Unlock()
+	r.spool(alertspool.KindResumed, kind, p) // outside the lock: a file write and a prune
+	return nil
+}
+
+// endPauses ends every usage or overload pause past its end and writes
+// its kind_resumed, on each observe pass: a pause that no stage asks
+// about again (its task was cancelled, or it moved to its fallback) ends
+// on time too, and the watcher's page of it closes.
+func (r *Runtime) endPauses() {
+	now := r.now()
+	ended := map[string]*pause{}
+	r.mu.Lock()
+	for kind, p := range r.pauses {
+		if p.ended(now) {
+			ended[kind] = p
+			delete(r.pauses, kind)
+		}
 	}
-	return p.wait()
+	r.mu.Unlock()
+	for _, kind := range slices.Sorted(maps.Keys(ended)) {
+		r.spool(alertspool.KindResumed, kind, ended[kind])
+	}
+}
+
+// resumeDropped writes kind_resumed for each kind that this daemon's
+// spool left paused (alertspool.Unresumed), once, when the runtime
+// starts: the last process's pauses lived in its memory alone, so a
+// restart dropped them, and the watcher would page for them until the
+// records age out. A kind whose limit still holds pauses again at its
+// next limit, which writes kind_paused again.
+func (r *Runtime) resumeDropped() {
+	open, err := r.d.Alerts.Unresumed()
+	if err != nil {
+		r.log.Warn("alert spool: the pauses of the last factory process were not read", "err", err)
+		return
+	}
+	var kinds []string
+	for _, p := range open {
+		if err := r.d.Alerts.Write(alertspool.Record{At: r.now(), Kind: alertspool.KindResumed, Tool: p.Tool, Reason: p.Reason}); err != nil {
+			r.log.Warn("alert spool: record not written", "kind", alertspool.KindResumed, "err", err)
+			continue
+		}
+		kinds = append(kinds, p.Tool)
+	}
+	if len(kinds) > 0 {
+		r.log.Info("alert spool: the pauses the last factory process left open are resumed", "kinds", strings.Join(kinds, ","))
+	}
 }
 
 // Paused is the wait of agent kind's pause in force (a usage limit's, a
@@ -130,12 +177,15 @@ func (r *Runtime) Paused(kind string) *WaitError { return r.paused(kind) }
 // lift ends agent kind's pauses of the kinds in whos.
 func (r *Runtime) lift(kind, why string, whos ...string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if p := r.pauses[kind]; p != nil && slices.Contains(whos, p.who) {
-		delete(r.pauses, kind)
-		r.log.Info("an agent kind's pause is lifted", "kind", kind, "pause", p.who+": "+p.what, "because", why)
-		r.spool(alertspool.KindResumed, kind, p)
+	p := r.pauses[kind]
+	if p == nil || !slices.Contains(whos, p.who) {
+		r.mu.Unlock()
+		return
 	}
+	delete(r.pauses, kind)
+	r.mu.Unlock()
+	r.log.Info("an agent kind's pause is lifted", "kind", kind, "pause", p.who+": "+p.what, "because", why)
+	r.spool(alertspool.KindResumed, kind, p)
 }
 
 // Observe runs one observe pass over herdr's snapshot and returns its
@@ -153,6 +203,7 @@ func (r *Runtime) lift(kind, why string, whos ...string) {
 // back as the error.
 func (r *Runtime) Observe(ctx context.Context) (evs []Event, err error) {
 	defer contain("observe", r.log, &err)
+	r.endPauses() // before herdr's snapshot: a pass with herdr down ends them too
 	at := r.now()
 	snap, err := r.d.Herdr.Snapshot(ctx)
 	if err != nil {

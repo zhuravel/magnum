@@ -4638,14 +4638,15 @@ func RefusedRollout(tb testing.TB, home, sid string, at time.Time)
 ```text
 package alertspool // import "github.com/zhuravel/magnum/internal/alertspool"
 
-Package alertspool writes magnum's alert spool, contract v1: fixed-shape
-JSON records of the daemons' changes of state that need you (a kind paused,
-a stalled loop, a machine stop, an approval posted as you), and each daemon's
-heartbeat, into one directory a watcher of the server reads and posts from.
-magnum never holds the watcher's webhook and never posts: it only writes these
-files. A record carries no free text (no pane line, PR title, error string or
-repository name): enums, a tool's name, numbers in fixed ranges and times.
-It imports the standard library and fsx alone.
+Package alertspool writes magnum's alert spool, contract v1: fixed-shape JSON
+records of the daemons' changes of state that need you (a kind paused, a stalled
+loop, a machine stop, an approval posted as you), and each daemon's heartbeat,
+into one directory a watcher of the server reads and posts from. magnum never
+holds the watcher's webhook and never posts: it only writes these files. A
+record carries no free text (no pane line, PR title, error string or repository
+name): enums, a tool's name, numbers in fixed ranges and times. Its one read
+(Unresumed) is a daemon's own pauses that no resume followed, for the factory,
+whose pauses a restart drops. It imports the standard library and fsx alone.
 
 CONSTANTS
 
@@ -4775,6 +4776,16 @@ func (s *Spool) Beat(at time.Time, tick uint64) error
 
 func (s *Spool) On() bool
     On reports whether s writes.
+
+func (s *Spool) Unresumed() ([]Record, error)
+    Unresumed is the newest kind_paused record of each tool that s's daemon
+    wrote with no later kind_resumed of the same tool: a pause that a restart
+    dropped from the daemon's memory, which the watcher still pages for.
+    It reads through an os.Root and never makes the directory: the names of at
+    most listMax files, then the newest scanMax of the daemon's kind_paused
+    and kind_resumed files, each a regular file of at most MaxRecordBytes
+    (fsx.ReadRegularIn: a FIFO is never waited on). A file the contract refuses
+    is skipped. An unset spool, or no directory, has none.
 
 func (s *Spool) Write(r Record) error
     Write checks r against the contract and writes it as

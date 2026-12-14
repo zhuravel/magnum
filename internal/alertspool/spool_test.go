@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -401,5 +402,82 @@ func TestToolOfKeepsOnlyANameThatFitsThePattern(t *testing.T) {
 		if got := ToolOf(in); got != want {
 			t.Errorf("ToolOf(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Unresumed is the newest kind_paused of each tool that the spool's daemon
+// wrote with no later kind_resumed of the same tool: the pauses a restart
+// dropped. The other daemon's records, a file the contract refuses, a
+// file over 1 KiB and a FIFO are none of them, and a FIFO never blocks the
+// read.
+func TestUnresumedIsEachToolsNewestPauseWithNoLaterResume(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "alerts")
+	factory, review := New(dir, Factory), New(dir, Review)
+	for i, r := range []struct {
+		s *Spool
+		r Record
+	}{
+		{factory, Record{Kind: KindPaused, Tool: "claude", Reason: ReasonUsageLimit}},
+		{factory, Record{Kind: KindPaused, Tool: "codex", Reason: ReasonLoginRequired}},
+		{factory, Record{Kind: KindResumed, Tool: "codex", Reason: ReasonLoginRequired}},
+		{factory, Record{Kind: KindResumed, Tool: "claude", Reason: ReasonUsageLimit}},
+		{factory, Record{Kind: KindPaused, Tool: "claude", Reason: ReasonOverloaded}},
+		{factory, Record{Kind: PanesDown}},
+		{review, Record{Kind: KindPaused, Tool: "gemini", Reason: ReasonUsageLimit}},
+	} {
+		r.r.At = at.Add(time.Duration(i) * time.Minute)
+		if err := r.s.Write(r.r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := at.Add(time.Hour).UnixNano()
+	for name, data := range map[string]string{
+		fmt.Sprintf("%d-factory-kind_paused.json", later):   "not json\n",
+		fmt.Sprintf("%d-factory-kind_paused.json", later+1): `{"v":1}` + strings.Repeat(" ", MaxRecordBytes) + "\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Mkfifo(filepath.Join(dir, fmt.Sprintf("%d-factory-kind_resumed.json", later+2)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := factory.Unresumed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Tool != "claude" || got[0].Reason != ReasonOverloaded || got[0].Kind != KindPaused {
+		t.Fatalf("unresumed %+v, want claude's overload pause alone", got)
+	}
+	if got, _ := review.Unresumed(); len(got) != 1 || got[0].Tool != "gemini" {
+		t.Fatalf("the review daemon's unresumed %+v, want gemini", got)
+	}
+}
+
+// Unresumed reads at most the newest scanMax of its daemon's pause and
+// resume records, and an unset spool or an absent directory has none and
+// makes no directory.
+func TestUnresumedReadsABoundedNumberAndMakesNoDirectory(t *testing.T) {
+	s, dir := testSpool(t)
+	if got, err := s.Unresumed(); err != nil || got != nil {
+		t.Fatalf("no directory: %+v %v", got, err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("Unresumed made the directory: %v", err)
+	}
+	var unset *Spool
+	if got, err := unset.Unresumed(); err != nil || got != nil {
+		t.Fatalf("unset spool: %+v %v", got, err)
+	}
+	if err := s.Write(Record{At: at, Kind: KindPaused, Tool: "claude", Reason: ReasonUsageLimit}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range scanMax {
+		if err := s.Write(Record{At: at.Add(time.Duration(i+1) * time.Second), Kind: KindResumed, Tool: "codex"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.Unresumed(); err != nil || len(got) != 0 {
+		t.Fatalf("a pause past the newest %d records was read: %+v %v", scanMax, got, err)
 	}
 }

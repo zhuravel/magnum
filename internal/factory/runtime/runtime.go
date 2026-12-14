@@ -433,6 +433,7 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	// herdr its manager drives: off herdr the terminal bridge bound to the
 	// agents store's names; on herdr the same client.
 	r.d.Herdr = r.mgr.Herdr()
+	r.resumeDropped()
 	return r, nil
 }
 

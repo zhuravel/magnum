@@ -78,3 +78,72 @@ func TestAFactoryLoginPauseWritesOneRecordAndItsLiftOne(t *testing.T) {
 		t.Fatalf("records\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// A usage or overload pause past its end writes kind_resumed by the next
+// observe pass, though no stage asks about the kind again (its task was
+// cancelled, or it moved to a fallback): the watcher's page of the pause
+// would otherwise stay open.
+func TestAnExpiredFactoryPauseWritesKindResumedByTheNextPass(t *testing.T) {
+	g := newRig(t)
+	dir := filepath.Join(t.TempDir(), "alerts")
+	g.alerts = alertspool.New(dir, alertspool.Factory)
+	g.restart()
+	g.r.pause(g.ctx, agents.KindClaude, pauseUsage, g.clock.Now().Add(time.Hour))
+	g.r.pause(g.ctx, agents.KindCodex, pauseOverload, time.Time{})
+	g.r.pause(g.ctx, "gemini", pauseLogin, time.Time{})
+	g.observe()
+	if got := spooled(t, dir); len(got) != 3 {
+		t.Fatalf("a pass before any pause ended wrote %q", got)
+	}
+	g.clock.Add(time.Hour)
+	g.observe()
+	g.observe()
+	want := []string{
+		"factory kind_paused claude usage_limit until",
+		"factory kind_paused codex overloaded until",
+		"factory kind_paused gemini login_required",
+		"factory kind_resumed claude usage_limit",
+		"factory kind_resumed codex overloaded",
+	}
+	if got := spooled(t, dir); !slices.Equal(got, want) {
+		t.Fatalf("records\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if w := g.r.paused("gemini"); w == nil {
+		t.Fatal("a login pause ended by time; it ends at a login")
+	}
+}
+
+// A factory restart drops its pauses, which live in memory, so the new
+// runtime writes kind_resumed for each kind its daemon's spool left paused;
+// a pause whose cause still holds pauses the kind again at its next limit.
+// The review daemon's records are not the factory's to pair.
+func TestARestartedFactoryResumesThePausesItsSpoolLeftOpen(t *testing.T) {
+	g := newRig(t)
+	dir := filepath.Join(t.TempDir(), "alerts")
+	g.alerts = alertspool.New(dir, alertspool.Factory)
+	review := alertspool.New(dir, alertspool.Review)
+	if err := review.Write(alertspool.Record{At: g.clock.Now().Add(-time.Minute), Kind: alertspool.KindPaused, Tool: "gemini",
+		Reason: alertspool.ReasonLoginRequired}); err != nil {
+		t.Fatal(err)
+	}
+	g.restart()
+	g.r.pause(g.ctx, agents.KindClaude, pauseUsage, g.clock.Now().Add(time.Hour))
+	g.r.pause(g.ctx, agents.KindCodex, pauseLogin, time.Time{})
+	g.r.lift(agents.KindCodex, "its login check passes", pauseLogin)
+	g.restart()
+	g.restart()
+	want := []string{
+		"review kind_paused gemini login_required",
+		"factory kind_paused claude usage_limit until",
+		"factory kind_paused codex login_required",
+		"factory kind_resumed codex login_required",
+		"factory kind_resumed claude usage_limit",
+	}
+	if got := spooled(t, dir); !slices.Equal(got, want) {
+		t.Fatalf("records\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	g.r.pause(g.ctx, agents.KindClaude, pauseUsage, g.clock.Now().Add(time.Hour))
+	if got := spooled(t, dir); got[len(got)-1] != "factory kind_paused claude usage_limit until" {
+		t.Fatalf("the limit hit again after the restart wrote %q", got[len(got)-1])
+	}
+}
