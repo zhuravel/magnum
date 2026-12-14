@@ -19,6 +19,7 @@ import (
 	"github.com/zhuravel/magnum"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
 )
 
@@ -241,8 +242,16 @@ type Daemon struct {
 	// on disk (the one launchd starts) once it passes its configuration
 	// check: at the first tick no round is claiming, reviewing or
 	// verifying, it exits for launchd to start the new build. Dispatch never
-	// stops for it. Needs launchd (`magnum install`).
+	// stops for it. Needs launchd (`magnum install`), or off macOS the
+	// systemd unit SystemdUnit (Restart=always).
 	RestartOnNewBuild bool `toml:"restart_on_new_build"`
+	// SystemdUnit is the system unit that runs the review daemon off macOS
+	// (systemd.DefaultReviewUnit): daemon-restart and install send its main
+	// process SIGTERM and wait for the new one Restart=always starts, and
+	// status and doctor read it with `systemctl show`. The server's
+	// infrastructure writes the unit; magnum never writes, starts or stops
+	// one.
+	SystemdUnit string `toml:"systemd_unit"`
 	// ShellPath (default true): at its start, before it runs anything, the
 	// daemon asks the operator's login shell for its PATH (`$SHELL -ilc`, 20
 	// s at most) and appends the directories its own PATH lacks, which stays
@@ -1223,6 +1232,7 @@ func Defaults() *Config {
 			StraySweep:               true,
 			MemoryHoldAfter:          Duration{DefaultMemoryHoldAfter},
 			TestWorkers:              DefaultTestWorkers,
+			SystemdUnit:              systemd.DefaultReviewUnit,
 		},
 		Herdr:     Herdr{Socket: "~/.config/herdr/herdr.sock", Notify: true},
 		Terminal:  Terminal{App: "Terminal", Session: "default", Mouse: true, Icons: "unicode"},

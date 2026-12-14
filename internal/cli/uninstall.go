@@ -18,7 +18,8 @@ func newUninstallCmd(c *Context) *cobra.Command {
 		"Unload and delete the launchd agent, which stops the daemon it runs, and unlink the herdr plugin. The "+
 			"state directory (registry, logs, review reports) and the slots are kept. A broken config does not "+
 			"block it. While review rounds, a notes curation or critique, the retro, a skill edit or gate, a fix job or a whiteboard job are in flight it is refused, because stopping the daemon abandons them; "+
-			"--now uninstalls anyway.",
+			"--now uninstalls anyway. Off macOS systemd runs the daemon and only the server's admin may stop or remove "+
+			"its unit: uninstall refuses and names the admin's helper verb.",
 		func(pos []string) int { return runUninstallCmd(c, dry, now, pos) })
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "print what would be removed; change nothing")
 	cmd.Flags().BoolVar(&now, "now", false, "stop the daemon even while review rounds, a notes curation or critique, the retro, a skill edit or gate, a fix job or a whiteboard job are in flight (rounds start over)")
@@ -28,6 +29,12 @@ func newUninstallCmd(c *Context) *cobra.Command {
 func runUninstallCmd(c *Context, dry, now bool, pos []string) int {
 	if !daemonGroupNoArgs(c, "uninstall", uninstallUsage, pos) {
 		return 2
+	}
+	if daemonSys.underSystemd() {
+		_ = c.LoadConfig() // the unit's name; a broken config keeps the default
+		fmt.Fprintf(c.Stderr, "magnum uninstall: %s\n", reviewUnitDaemon(c).adminOnly(
+			"systemd runs the daemon from a unit the server's infrastructure writes: magnum neither stops nor removes it", "stop"))
+		return 1
 	}
 	// A broken config must not block removal; only the herdr socket comes
 	// from it, and the herdr CLI has its own default.

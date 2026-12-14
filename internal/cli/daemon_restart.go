@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/systemd"
 )
 
 const (
@@ -101,8 +101,11 @@ func newDaemonRestartCmd(c *Context) *cobra.Command {
 			"the registry, after the new daemon's start under a new pid); when either does not come it warns that the new daemon "+
 			"has not ticked (or has not ended its first tick), names a volume other than the boot volume the slots are on (macOS "+
 			"may be waiting for you to allow magnum access to it), keeps the restart and exits 3. With [nudge] on, it restarts "+
-			"the nudges' LaunchAgent (`magnum nudge`) on this build too, before that wait.",
-			launchdStartWait, launchdThrottle),
+			"the nudges' LaunchAgent (`magnum nudge`) on this build too, before that wait. Off macOS systemd runs the daemon "+
+			"([daemon] systemd_unit, which the server's infrastructure writes): after the same check and wait it sends SIGTERM "+
+			"to the unit's main process, which needs no privilege, waits %s for the new one Restart=always starts and for its "+
+			"first tick as above; a unit that is stopped is refused with the admin's helper verb that starts it.",
+			launchdStartWait, launchdThrottle, unitStartWait),
 		func(pos []string) int { return runDaemonRestartCmd(c, pos, f) })
 	addRestartFlags(cmd, &f)
 	cmd.Flags().Lookup("timeout").Usage = "with --drain or --when-idle: give up (and restart nothing) after this long"
@@ -127,6 +130,9 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 	}
 	endDrain := sync.OnceFunc(guarded)
 	defer endDrain()
+	if daemonSys.underSystemd() {
+		return restartReviewUnit(ctx, c, run, f, endDrain)
+	}
 	uid := daemonSys.UID()
 	label := launchd.DefaultLabel
 
@@ -139,24 +145,8 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 		fmt.Fprintf(c.Stderr, "magnum daemon-restart: warning: %v\n", err)
 		pid = 0
 	}
-	// --when-idle holds nothing: a round (or a notes curation, a retro) may
-	// have started since the wait ended. The restart must not abandon it, so
-	// the wait starts again.
-	for f.whenIdle && pid > 0 {
-		rounds, err := c.activeRounds(ctx)
-		if err == nil && rounds.none() {
-			break
-		}
-		if err == nil {
-			what := "a round"
-			if len(rounds.work) > 0 {
-				what = "work"
-			}
-			fmt.Fprintf(out, "%s started in between (%s); waiting again\n", what, rounds)
-		}
-		if !waitIdle(ctx, c, "daemon-restart", f.timeout) {
-			return 1
-		}
+	if !idleAgain(ctx, c, f, pid) {
+		return 1
 	}
 
 	// From here on the restart stops a daemon: an interrupt that cut the step
@@ -223,39 +213,90 @@ func runDaemonRestartCmd(c *Context, pos []string, f restartFlags) int {
 	return 1
 }
 
+// idleAgain is --when-idle's last look before the restart stops daemon pid
+// (0: none): --when-idle holds nothing, so a round (or a notes curation, a
+// retro) may have started since the wait ended. The restart must not
+// abandon it, so the wait starts again; false when a wait gives up.
+func idleAgain(ctx context.Context, c *Context, f restartFlags, pid int) bool {
+	for f.whenIdle && pid > 0 {
+		rounds, err := c.activeRounds(ctx)
+		if err == nil && rounds.none() {
+			break
+		}
+		if err == nil {
+			what := "a round"
+			if len(rounds.work) > 0 {
+				what = "work"
+			}
+			fmt.Fprintf(c.Stdout, "%s started in between (%s); waiting again\n", what, rounds)
+		}
+		if !waitIdle(ctx, c, "daemon-restart", f.timeout) {
+			return false
+		}
+	}
+	return true
+}
+
+// restartReviewUnit is daemon-restart under systemd, once the build check
+// and the drain (or --when-idle's wait) passed: the review daemon's unit
+// gets its restart (restartUnit: a SIGTERM to its main process and the wait
+// for the new one Restart=always starts), endDrain lifts the drain, and the
+// first tick's wait ends it. A unit systemd does not load stops a daemon
+// run by hand, as the Mac's fallback without launchd does, and says that
+// nothing starts it again.
+func restartReviewUnit(ctx context.Context, c *Context, run execx.Runner, f restartFlags, endDrain func()) int {
+	d := reviewUnitDaemon(c)
+	pid, err := daemonSys.DaemonPID(c.Layout)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum daemon-restart: warning: %v\n", err)
+		pid = 0
+	}
+	if !idleAgain(ctx, c, f, pid) {
+		return 1
+	}
+	u, err := showUnit(ctx, run, d.unit)
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum daemon-restart: %v\nfix: check that systemctl answers (`systemctl show %s`), then retry\n", err, d.unit)
+		return 1
+	}
+	step, cancelStep := context.WithTimeout(context.WithoutCancel(ctx), restartStepBudget)
+	defer cancelStep()
+	if !u.Loaded() {
+		return restartWithoutUnit(step, c, run, d, u, pid)
+	}
+	began := daemonSys.now() // first_tick.go: a tick after this moment is the new daemon's
+	r, code := restartUnit(step, c, run, "daemon-restart", d, u, time.Time{})
+	if code != 0 {
+		return code
+	}
+	endDrain()
+	return awaitFirstTick(ctx, c, "daemon-restart", reviewFirstTick(c, pid, r.old.MainPID), began)
+}
+
+// restartWithoutUnit is daemon-restart under systemd when systemd does not
+// load the review daemon's unit u: a daemon run by hand (pid) is stopped,
+// and the command says that nothing starts it again.
+func restartWithoutUnit(ctx context.Context, c *Context, run execx.Runner, d unitDaemon, u systemd.Unit, pid int) int {
+	if pid == 0 {
+		fmt.Fprintf(c.Stderr, "magnum daemon-restart: the daemon is not running and systemd does not run it (%s is %s)\n"+
+			"fix: the server's infrastructure installs the unit; until then start it in the foreground with `magnum daemon`\n", d.unit, u.State())
+		return 1
+	}
+	if err := stopMagnumDaemon(ctx, run, c.Layout, pid); err != nil {
+		fmt.Fprintf(c.Stderr, "magnum daemon-restart: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(c.Stderr, "magnum daemon-restart: stopped the daemon (pid %d), but systemd does not run magnum (%s is %s), so nothing starts it again\n"+
+		"fix: the server's infrastructure installs the unit, or start it again with `magnum daemon`\n", pid, d.unit, u.State())
+	return 1
+}
+
 // stopMagnumDaemon sends SIGTERM to pid after checking it really is a magnum
 // daemon (the pidfile may name a recycled pid), then waits for it to exit,
 // at most daemonStopTimeout, or until ctx ends (an error saying the wait was
 // interrupted; the SIGTERM stays sent).
 func stopMagnumDaemon(ctx context.Context, run execx.Runner, layout paths.Layout, pid int) error {
-	comm, args, err := engine.ProcessCommand(ctx, run, pid)
-	if err != nil {
-		// ps fails for a pid that is gone: the daemon may have exited
-		// between the pidfile read and ps (a clean exit removes the pidfile).
-		if cur, perr := daemonSys.DaemonPID(layout); perr == nil && cur != pid {
-			return nil
-		}
-		return fmt.Errorf("cannot check that pid %d from %s is a magnum daemon (%v)\nfix: remove the stale pidfile if that process is gone, then retry", pid, layout.Pid(), err)
-	}
-	if !engine.LooksLikeDaemon(comm, args) {
-		return fmt.Errorf("pid %d in %s is %q, not a magnum daemon; refusing to signal it\nfix: remove the stale pidfile %s, then retry",
-			pid, layout.Pid(), execx.Redact(args), layout.Pid())
-	}
-	if err := daemonSys.Kill(pid, syscall.SIGTERM); err != nil {
-		if errors.Is(err, syscall.ESRCH) {
-			return nil
-		}
-		return fmt.Errorf("signal daemon pid %d: %w", pid, err)
-	}
-	for waited := time.Duration(0); waited < daemonStopTimeout; waited += daemonPollEvery {
-		if cur, err := daemonSys.DaemonPID(layout); err == nil && cur != pid {
-			return nil
-		}
-		if err := daemonSys.Sleep(ctx, daemonPollEvery); err != nil {
-			return fmt.Errorf("interrupted while waiting for daemon pid %d to exit after SIGTERM: %w\nfix: `magnum status` shows whether it still runs", pid, err)
-		}
-	}
-	return fmt.Errorf("daemon pid %d did not exit within %s of SIGTERM\nfix: check %s, then `kill %d` again", pid, daemonStopTimeout, layout.DaemonLog(), pid)
+	return stopDaemonAs(ctx, run, layout, reviewProc(layout), pid)
 }
 
 // waitLaunchdStarted polls launchd until the job runs with a pid other than

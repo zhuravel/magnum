@@ -49,13 +49,12 @@ func readPaneServer(ctx context.Context, cfg *config.Config, run execx.Runner, u
 }
 
 // readRexServer looks at magnum's Rex server: its job, then the server on
-// its socket.
+// its socket. Off macOS no launchd job runs it (supervisor.go), so only
+// the server is looked at.
 func readRexServer(ctx context.Context, cfg *config.Config, run execx.Runner, uid int, userHome string) statusServer {
 	s := statusServer{Backend: terminal.BackendRex, Name: "magnum's server", Socket: cfg.Rex.Socket}
-	if st, err := launchd.Status(ctx, run, uid, rexLabel); err == nil {
-		s.Launchd = describeLaunchdState(st)
-	} else {
-		s.Launchd = "unknown (" + err.Error() + ")"
+	if !daemonSys.underSystemd() {
+		s.Launchd = rexJobState(ctx, run, uid)
 	}
 	cli, err := rexterm.FindCLI(cfg.Rex.Binary, userHome)
 	if err != nil {
@@ -69,6 +68,16 @@ func readRexServer(ctx context.Context, cfg *config.Config, run execx.Runner, ui
 	}
 	s.Answers, s.Version = true, v.Version
 	return s
+}
+
+// rexJobState is the state of magnum's Rex job (describeLaunchdState), or
+// why launchctl could not tell.
+func rexJobState(ctx context.Context, run execx.Runner, uid int) string {
+	st, err := launchd.Status(ctx, run, uid, rexLabel)
+	if err != nil {
+		return "unknown (" + err.Error() + ")"
+	}
+	return describeLaunchdState(st)
 }
 
 // text is the server's line: "rex (magnum's server) answers on

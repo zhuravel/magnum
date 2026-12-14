@@ -27241,6 +27241,64 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestStatusShowsTheMachinesMemory (a Linux case), TestProcCwdsReadsTheCwdLinksOfProc,
   TestOffMacOSAStrayUnderTheUsersSystemdManagerIsStopped, TestOffMacOSACwdLookupThatFailsNamesTheReapersOfLinux and
   TestTheSweepsReadsFollowTheSystem.
+- **Off macOS, systemd runs both daemons, and magnum only reads and signals its units** (2026-12-14). On the
+  Linux server two system units the server's infrastructure writes (`magnum-review.service`,
+  `magnum-factory.service`; `[daemon] systemd_unit` and `[factory] systemd_unit` name others) run the daemons
+  as the runtime account with `Restart=always`, `KillMode=process`, `OOMPolicy=continue`. magnum never writes,
+  enables, starts or stops a unit: the account cannot (polkit), and an account an agent works in should not.
+  What it can do needs no privilege, so that is the whole seam (`internal/systemd`,
+  `internal/cli/supervisor.go`): `systemctl show` reads a unit (`LoadState`, `ActiveState`, `SubState`,
+  `MainPID`, `NRestarts`, `Result`, and for doctor `User`, `KillMode`, `OOMPolicy`, `Restart` and, of
+  `Environment`, only `MAGNUM_SUPERVISOR`'s value), and a SIGTERM to the unit's main process restarts it,
+  since `Restart=always` starts it again after any exit, exit 0 included. So `daemon-restart`, `install` and
+  `factory install` keep their build check, drain and first-tick wait (exit 3 as before) and replace the
+  kickstart or the bootout and bootstrap by that SIGTERM and a wait for a new `MainPID`; a daemon started by
+  hand beside the unit is stopped first, a process at `MainPID` that ps does not show as magnum's daemon is
+  never signaled, a stopped unit is refused with the helper's `start` verb, and a unit systemd no longer loads
+  with the infrastructure's fix. The restart reads the unit again right before it signals (`restartUnit`),
+  never from a read taken before a drain that can last hours: a daemon that exited for the new build during
+  `install --drain` has a successor running that build, which install leaves alone while the binary keeps the
+  time it had when install checked it and no daemon run by hand holds the lock (beside one, the unit restarts
+  copies that exit at once, so a new main process proves nothing: the daemon run by hand is stopped first, as
+  on the Mac), and the hand-run check compares the pidfile with the main process of that moment, so the
+  successor is never taken for a daemon run by hand. The engine needs nothing new: its restarts for a build, a
+  saved config, a landed skill and a pane move already exit for the supervisor, and only wait for
+  `Supervised`, which is now also true for `MAGNUM_SUPERVISOR=systemd` beside systemd's `INVOCATION_ID` (the
+  unit sets the first, systemd the second; either alone could be a shell the operator exported it in).
+  `daemon-stop`, `uninstall` and `factory uninstall` refuse and name one verb of the root-owned helper
+  (`` `sudo magnum-units stop review` ``), never a command line: an agent can change what magnum prints, and
+  the admin types a password after it, so the README says never to paste one into an admin shell; the README's
+  Incident section names the helper's `incident` verb and the operator's revocation of the tokens. `status`
+  and doctor read the unit in place of launchd's job (doctor's fixes name a change in the infrastructure
+  repository, since that writes the units, and it warns for a unit whose `Environment` lacks
+  `MAGNUM_SUPERVISOR=systemd`, since status and the settings screen judge "restarts by itself" by the unit's
+  main process while the daemon judges it by that variable); the plist checks do not run; "the factory is
+  installed" for drain, pause and resume is the factory unit's `LoadState=loaded`, and when systemctl cannot
+  tell, a factory daemon that runs keeps it in, with a warning either way; the reboot drain reads the boot
+  from `/proc/sys/kernel/random/boot_id` and `/proc/stat`'s btime (`engine.ReadProcBoot`). The systemd path is
+  taken off darwin only, on both sides: a Mac shell that exported `MAGNUM_SUPERVISOR` changes nothing, so
+  macOS keeps every launchd line as it was, and its tests pass as they were (one call passes a nil config
+  more, and their TestMain pins darwin). Rejected: a user unit magnum writes (a unit the account can rewrite
+  is one an agent can rewrite, and lingering user managers are the infrastructure's call), `systemctl --user`
+  or polkit rules for stop and start (the same privilege by another door), and a restart through
+  `systemctl restart` (needs the privilege the SIGTERM does not). Left as is: the engine's and the factory's
+  words still say launchd where they mean the supervisor, and `magnum panes up rex`, the nudges' LaunchAgent
+  and the stray sweep stay macOS's (other slices). Tests: TestShowReadsTheUnitFromSystemctlShow,
+  TestSupervisedNeedsTheUnitsVariableAndSystemdsInvocationID, TestAdminLineIsOnlyTheHelpersVerb,
+  TestDaemonRestartUnderSystemdTermsTheUnitsMainProcessAndWaitsForTheNewOne,
+  TestDaemonRestartUnderSystemdRefusesAStoppedUnitNamingOnlyTheAdminsVerb,
+  TestDaemonRestartUnderSystemdRefusesToSignalAMainProcessThatIsNoDaemon,
+  TestInstallUnderSystemdRestartsTheUnitAndWritesNoPlist,
+  TestFactoryInstallUnderSystemdRestartsTheFactoryUnitAndWaitsForItsFirstTick,
+  TestStopAndUninstallUnderSystemdRefuseNamingOnlyTheAdminsVerb,
+  TestADaemonCountsAsSupervisedUnderLaunchdAndUnderASystemdUnit,
+  TestTheFactoryCountsAsInstalledWhileSystemdLoadsItsUnit, TestTheControlsReadTheBootFromProcOffMacOS,
+  TestReadProcBootReadsTheBootIDAndTheBootTime, TestARebootDrainEndsAtTheFirstStartOnAnotherLinuxBoot,
+  TestStatusReadsTheSystemdUnitOffMacOS, TestDoctorChecksTheSystemdUnitsOffMacOS,
+  TestDoctorNamesEachWrongUnitOptionAsAChangeInTheInfrastructure, TestSystemdUnitMustBeAServiceUnitsName,
+  TestInstallDrainUnderSystemdReadsTheUnitAgainAfterTheDrain,
+  TestShowKeepsOnlyTheSupervisorOfTheUnitsEnvironment, TestTheRestartKnowsTheDaemonsByLinuxsPs,
+  TestTheFactoryStaysInTheControlsWhenSystemctlCannotTell, TestTheMacIgnoresTheSystemdVariables.
 
 ## The factory (2026-11-03)
 

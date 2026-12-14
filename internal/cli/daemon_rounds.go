@@ -443,13 +443,17 @@ func roundsFix(cmd string) string {
 	return "wait for them (`magnum status --watch`), or pass --now to interrupt"
 }
 
-// daemonRunning reports whether a daemon runs now: launchd's job is running,
-// or the pidfile names a live process. install and uninstall only guard
+// daemonRunning reports whether a daemon runs now: launchd's job (under
+// systemd, the unit) is running, or the pidfile names a live process. install and uninstall only guard
 // rounds in flight when a daemon could be abandoning them (after a crash the
 // registry may still show stale in-flight states, which the next daemon
 // recovers).
 func daemonRunning(ctx context.Context, c *Context, run execx.Runner) bool {
-	if st, err := launchd.Status(ctx, run, daemonSys.UID(), launchd.DefaultLabel); err == nil && st.State == launchd.Running && st.PID > 0 {
+	if daemonSys.underSystemd() {
+		if u, err := showUnit(ctx, run, reviewUnitName(loadedConfig(c))); err == nil && u.Running() {
+			return true
+		}
+	} else if st, err := launchd.Status(ctx, run, daemonSys.UID(), launchd.DefaultLabel); err == nil && st.State == launchd.Running && st.PID > 0 {
 		return true
 	}
 	pid, err := daemonSys.DaemonPID(c.Layout)

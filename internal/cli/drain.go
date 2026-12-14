@@ -53,7 +53,7 @@ func newDrainCmd(c *Context) *cobra.Command {
 	var o drainOpts
 	cmd := newCommand(groupAct, drainUsage, "drain both daemons for a reboot: nothing new starts, then wait until they are quiet",
 		"Drain the review daemon and the factory daemon for a reboot of the Mac (the factory only while its launchd job "+
-			"is installed; --review or --factory narrows it): nothing new starts, not even what you ask for (a review, "+
+			"is installed, off macOS while systemd loads its unit; --review or --factory narrows it): nothing new starts, not even what you ask for (a review, "+
 			"a fix, a factory launch, prompt, push, check, claim, talk or QA run), while status, resume, abort and stop "+
 			"still work. The command waits until each daemon held the drain, nothing it runs is in flight (the review "+
 			"daemon's rounds, fix, merge and whiteboard jobs, background jobs, slot jobs and staging resolves; the "+

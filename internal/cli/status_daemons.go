@@ -11,6 +11,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -18,13 +19,15 @@ import (
 )
 
 // statusFactoryControl is the factory daemon's line for `magnum status`
-// (statusDeps.Factory): shown while its launchd job is installed, it runs,
-// or a pause or a drain of its holds.
-func statusFactoryControl(l paths.Layout) func(ctx context.Context) (daemonControl, bool) {
+// (statusDeps.Factory): shown while its launchd job is installed (under
+// systemd: its unit, the one cfg names, loaded), it runs, or a pause or a
+// drain of its holds.
+func statusFactoryControl(l paths.Layout, cfg *config.Config) func(ctx context.Context) (daemonControl, bool) {
 	return func(ctx context.Context) (daemonControl, bool) {
 		pid, _ := controlSys.FactoryPID(ctx, l)
 		dc := factoryControlOf(l, pid)
-		return dc, pid > 0 || dc.Pause != nil || dc.Drain != nil || controlSys.FactoryInstalled(l) || fsx.Exists(l.FactoryWork())
+		installed, _ := controlSys.factoryInstalled(ctx, l, func() *config.Config { return cfg }) // a failed read shows it while it runs
+		return dc, pid > 0 || dc.Pause != nil || dc.Drain != nil || installed || fsx.Exists(l.FactoryWork())
 	}
 }
 

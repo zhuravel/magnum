@@ -21,7 +21,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
@@ -46,12 +48,25 @@ func addScopeFlags(cmd *cobra.Command, s *controlScope) {
 
 // resolve is the scope a command acts on: the daemons its flags name, or,
 // with neither, the review daemon and the factory daemon when its launchd
-// job is installed.
+// job is installed (under systemd: its unit loaded). A systemctl that
+// cannot tell keeps the factory while its daemon runs, and says so either
+// way: the factory never drops out without a word.
 func (s controlScope) resolve(c *Context) controlScope {
 	if s.review || s.factory {
 		return s
 	}
-	return controlScope{review: true, factory: controlSys.FactoryInstalled(c.Layout)}
+	ctx := context.Background()
+	cfg := func() *config.Config { return loadedConfig(c) }
+	installed, err := controlSys.factoryInstalled(ctx, c.Layout, cfg)
+	if err != nil {
+		how := "no factory daemon runs, so it is left out (--factory includes it)"
+		if installed {
+			pid, _ := controlSys.FactoryPID(ctx, c.Layout)
+			how = fmt.Sprintf("the factory daemon runs (pid %d), so it is in", pid)
+		}
+		fmt.Fprintf(c.Stderr, "magnum: warning: cannot tell whether systemd loads %s (%v); %s\n", factoryUnitName(cfg()), err, how)
+	}
+	return controlScope{review: true, factory: installed}
 }
 
 // both reports whether the scope names both daemons: each line then says
@@ -62,8 +77,10 @@ func (s controlScope) both() bool { return s.review && s.factory }
 // commands; tests replace controlSys.
 type controlSeams struct {
 	// FactoryInstalled reports whether the factory daemon's launchd job is
-	// installed (its plist exists).
-	FactoryInstalled func(l paths.Layout) bool
+	// installed (its plist exists); FactoryUnitLoaded, under systemd,
+	// whether systemd loads its unit (factoryInstalled picks).
+	FactoryInstalled  func(l paths.Layout) bool
+	FactoryUnitLoaded func(ctx context.Context, unit string) (bool, error)
 	// FactoryPID is the running factory daemon's pid (0: none), its pidfile
 	// checked with ps; FactoryAlive the cheap check of the screens (the
 	// pidfile and a signal 0).
@@ -71,7 +88,8 @@ type controlSeams struct {
 	FactoryAlive func(l paths.Layout) int
 	// FactoryKick wakes the factory daemon (SIGUSR1).
 	FactoryKick func(l paths.Layout) (int, error)
-	// Boot reads the Mac's boot (kern.bootsessionuuid, kern.boottime).
+	// Boot reads the machine's boot (macOS: kern.bootsessionuuid,
+	// kern.boottime; Linux: /proc's boot id and btime).
 	Boot func(ctx context.Context) (engine.BootID, error)
 }
 
@@ -79,6 +97,10 @@ var controlSys = controlSeams{
 	FactoryInstalled: func(paths.Layout) bool {
 		home, err := daemonSys.UserHome()
 		return err == nil && fsx.Exists(launchd.AgentPath(home, factory.LaunchLabel))
+	},
+	FactoryUnitLoaded: func(ctx context.Context, unit string) (bool, error) {
+		u, err := showUnit(ctx, daemonSys.runner(false, nil), unit)
+		return err == nil && u.Loaded(), err
 	},
 	FactoryPID: func(ctx context.Context, l paths.Layout) (int, error) {
 		pid, err := daemonSys.factoryPID(l)
@@ -94,8 +116,43 @@ var controlSys = controlSeams{
 	FactoryAlive: factoryAlive,
 	FactoryKick:  factoryKickNow,
 	Boot: func(ctx context.Context) (engine.BootID, error) {
-		return engine.ReadBoot(ctx, daemonSys.runner(false, nil))
+		return machineBoot(daemonSys.runner(false, nil))(ctx)
 	},
+}
+
+// machineBoot reads this machine's boot, the one a drain for a reboot ends
+// at: sysctl through run on macOS, /proc anywhere else (engine.ReadSystemBoot
+// on daemonSys's system).
+func machineBoot(run execx.Runner) func(ctx context.Context) (engine.BootID, error) {
+	return func(ctx context.Context) (engine.BootID, error) {
+		root := daemonSys.ProcRoot
+		if root == "" {
+			root = engine.ProcRoot
+		}
+		return engine.ReadSystemBoot(ctx, run, daemonSys.goos(), root)
+	}
+}
+
+// factoryInstalled reports whether the factory daemon is installed: its
+// launchd job's plist exists (FactoryInstalled), or under systemd
+// (supervisor.go) systemd loads its unit, the one cfg names
+// (FactoryUnitLoaded; a seams without it asks launchd's question). When
+// systemctl cannot tell, the factory counts as installed while its pidfile
+// names a live factory daemon (FactoryPID), and the error says why it is
+// a guess.
+func (s controlSeams) factoryInstalled(ctx context.Context, l paths.Layout, cfg func() *config.Config) (bool, error) {
+	if !daemonSys.underSystemd() || s.FactoryUnitLoaded == nil {
+		return s.FactoryInstalled(l), nil
+	}
+	loaded, err := s.FactoryUnitLoaded(ctx, factoryUnitName(cfg()))
+	if err == nil {
+		return loaded, nil
+	}
+	pid := 0
+	if s.FactoryPID != nil {
+		pid, _ = s.FactoryPID(ctx, l)
+	}
+	return pid > 0, err
 }
 
 // factoryKickNow wakes the factory daemon through daemonSys as it is at the

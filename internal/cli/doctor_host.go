@@ -253,7 +253,7 @@ var doctorLaunchdJobs = []struct{ who, label, install string }{
 // not run the daemon); one it cannot read or parse is a WARN of its own.
 func doctorLaunchdClass(_ context.Context, d doctorDeps) []doctorCheck {
 	const name = "launchd class"
-	if d.UserHome == "" {
+	if d.UserHome == "" || d.Systemd != nil { // off macOS systemd units run the daemons (doctor_systemd.go)
 		return nil
 	}
 	out := make([]doctorCheck, 0, len(doctorLaunchdJobs))

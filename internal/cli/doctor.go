@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -34,7 +36,7 @@ const doctorUsage = "[--json] [--panes rex|herdr-core]"
 func newDoctorCmd(c *Context) *cobra.Command {
 	var asJSON bool
 	var panes string
-	cmd := newCommand(groupInspect, "doctor "+doctorUsage, "check herdr, the agent CLIs, prompts, gh, MySQL, clones, SSH, disk, launchd and the registry",
+	cmd := newCommand(groupInspect, "doctor "+doctorUsage, "check herdr, the agent CLIs, prompts, gh, MySQL, clones, SSH, disk, launchd (or systemd) and the registry",
 		"Check everything magnum depends on: config, herdr (the session of magnum's review panes and, while those run in "+
 			"[herdr] review_session, yours; a move of the panes that waits or is due; version and socket methods), every agent CLI the "+
 			"configured roles use (on PATH in zsh, logged in, shell wrapper), herdr's Codex session hook (the SessionStart hook in "+
@@ -63,7 +65,11 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"pressure and swap (a WARN at critical pressure; nothing in magnum acts on it), codex staging, the launchd agent, "+
 			"each daemon's launchd job class (its plist's ProcessType, read from the file with no launchctl: a WARN unless "+
 			"Interactive, since launchd then throttles its disk and CPU while the machine is busy, with the install that "+
-			"rewrites it) and the mise it starts the daemon through, bin/magnum's code signature (`codesign -dvv` and `security "+
+			"rewrites it) and the mise it starts the daemon through (off macOS, in their place, each daemon's systemd unit as "+
+			"`systemctl show` reads it: the review daemon's runs, and each loaded unit runs as doctor's account with "+
+			"KillMode=process, OOMPolicy=continue, Restart=always and MAGNUM_SUPERVISOR=systemd in its Environment, each fix "+
+			"a change in the server's infrastructure "+
+			"repository, which writes the units), bin/magnum's code signature (`codesign -dvv` and `security "+
 			"find-identity -p codesigning`, read only: when a slot or a factory copy is on a volume other than the boot volume, a WARN "+
 			"for a build signed ad hoc, as without the keychain identity `make build` signs with, or signed with an identity that is not "+
 			"valid for code signing, such as one whose certificate is not trusted for it, since then each rebuild makes macOS ask again "+
@@ -154,6 +160,12 @@ type doctorDeps struct {
 	DiskFree    func(path string) (uint64, error)
 	Getenv      func(string) string
 	UserHome    string
+	// Systemd reads a daemon's systemd unit off macOS, its state and its
+	// options (doctor_systemd.go); nil on macOS, where Launchd and the
+	// plists say what runs the daemons. RunUser is the account doctor runs
+	// as, which the units' User= must name ("" skips that check).
+	Systemd func(ctx context.Context, unit string) (systemd.Unit, error)
+	RunUser string
 	// Executable reports whether path is an executable file, as a lookup
 	// on the daemons' PATH reads it (doctorDaemonLookPath); nil: os.Stat.
 	Executable func(path string) bool
@@ -222,6 +234,13 @@ func runDoctor(c *Context, asJSON bool, panes string, pos []string) int {
 			return openScratch(cfg, inspHome(), backend, label)
 		},
 	}
+	if daemonSys.underSystemd() { // supervisor.go: systemd units, no launchd job or plist
+		d.Launchd = nil
+		d.Systemd = doctorUnitShow(a.Runner)
+		if u, err := user.Current(); err == nil {
+			d.RunUser = u.Username
+		}
+	}
 	if a.MySQL != nil {
 		d.MySQL = a.MySQL
 	}
@@ -279,7 +298,7 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
 		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorNudge, doctorMySQLCheck, doctorRedis, doctorQASignIn,
-		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
+		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorSystemd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}
 	out := make([][]doctorCheck, len(groups))
@@ -430,7 +449,11 @@ func doctorConfig(ctx context.Context, d doctorDeps) []doctorCheck {
 		if d.Layout.Home != "" {
 			fix = "cd " + inspTilde(d.Layout.Home) + " && go build -o bin/magnum ./cmd/magnum"
 		}
-		out = append(out, doctorWarned("binary", "no binary at "+inspTilde(d.Layout.Binary())+" (launchd runs it)", fix))
+		runs := "launchd"
+		if d.Systemd != nil {
+			runs = "its systemd unit"
+		}
+		out = append(out, doctorWarned("binary", "no binary at "+inspTilde(d.Layout.Binary())+" ("+runs+" runs it)", fix))
 	}
 	return out
 }

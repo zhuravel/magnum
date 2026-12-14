@@ -265,6 +265,18 @@ func TestDashboardRendersHeaderAndSections(t *testing.T) {
 	mustNotContain(t, v, "feature/x")
 }
 
+// Off macOS the daemon line names its systemd unit and the unit's state in
+// place of launchd's job.
+func TestDashboardDaemonLineNamesTheSystemdUnit(t *testing.T) {
+	m, _, _ := newDash(t, 140, 50)
+	d := dashData()
+	d.Daemon.Launchd, d.Daemon.Systemd = "", "magnum-review.service active (running), pid 4242"
+	m, _ = send(t, m, dashDataMsg{data: d})
+	v := viewOf(m)
+	mustContain(t, v, "running (pid 4242, up 3h12m) · systemd magnum-review.service active (running), pid 4242")
+	mustNotContain(t, v, "launchd")
+}
+
 // The header sums the repository notes up in a line of its own, only when
 // a repository has notes.
 func TestDashboardHeaderShowsTheNotesLine(t *testing.T) {

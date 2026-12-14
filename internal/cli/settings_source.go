@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,7 +18,6 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
-	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/settings"
 	"github.com/zhuravel/magnum/internal/store"
@@ -72,7 +70,8 @@ func (s *screenActions) registry() (*store.Store, error) {
 
 // daemonState reports whether a daemon runs (its pidfile, without waking
 // it) and whether it is launchd's job, as `magnum status` tells: launchd
-// runs the daemon's own pid.
+// runs the daemon's own pid (off macOS, its systemd unit's main process is
+// that pid: daemonSupervised).
 func (s *screenActions) daemonState(ctx context.Context) (running, supervised bool) {
 	s.mu.Lock()
 	d, err := s.deps()
@@ -84,8 +83,7 @@ func (s *screenActions) daemonState(ctx context.Context) (running, supervised bo
 	if pid <= 0 {
 		return false, false
 	}
-	info, err := launchd.Status(ctx, d.Run, os.Getuid(), launchd.DefaultLabel)
-	return true, err == nil && info.PID > 0 && info.PID == pid
+	return true, daemonSupervised(ctx, d.Run, d.Cfg, pid)
 }
 
 func (s *settingsSource) Load(ctx context.Context) (*tui.SettingsData, error) {
@@ -377,7 +375,7 @@ func (s *settingsSource) RequestRestart(ctx context.Context, saved tui.SettingsS
 	case !running:
 		return "no daemon is running: it reads the saved file when it starts", nil
 	case !supervised:
-		return "the daemon is not launchd's job, so it cannot restart by itself: run `magnum daemon-restart --when-idle`", nil
+		return notSupervisedText(), nil
 	}
 	return "the daemon restarts on the saved file at its first moment with nothing in flight", nil
 }
