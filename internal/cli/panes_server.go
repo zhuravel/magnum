@@ -18,6 +18,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -175,13 +176,15 @@ func hcServerCmd(hc, session, userHome, verb string) execx.Cmd {
 		args = append(args, k+"="+env[k])
 	}
 	args = append(args, hc, "server", verb, "--json")
-	return execx.Cmd{Name: "/usr/bin/env", Args: args, Timeout: 60 * time.Second, Mutates: true, NoTTY: true,
+	return execx.Cmd{Name: "/usr/bin/env", Args: args, Timeout: hcStartTimeout, Mutates: true, NoTTY: true,
 		Label: "hc server " + verb + " (session " + session + ")"}
 }
 
 // hcHello asks the core on socket for its hello (daemonSys.HCHello, else
-// hcterm's), which never starts a core.
+// hcterm's), which never starts a core, within hcHelloTimeout.
 func hcHello(ctx context.Context, socket string) (hcterm.Hello, error) {
+	ctx, cancel := context.WithTimeout(ctx, hcHelloTimeout)
+	defer cancel()
 	if daemonSys.HCHello != nil {
 		return daemonSys.HCHello(ctx, socket)
 	}
@@ -203,11 +206,16 @@ func hcBinary(cfg *config.Config) (string, error) {
 }
 
 // waitAnswer polls look every paneServerPoll until it answers, for at most
-// paneServerWait; the error is the last look's.
+// paneServerWait by the clock (daemonSys.now): a look that takes its whole
+// bound (a server that takes the connection and never answers) counts, so
+// no look starts more than a poll past the deadline. The polls are counted
+// too, so a clock that does not move (a test's) ends the wait as well. The
+// error is the last look's.
 func waitAnswer(ctx context.Context, look func(context.Context) error) error {
+	deadline := daemonSys.now().Add(paneServerWait)
 	var err error
 	for waited := time.Duration(0); ; waited += paneServerPoll {
-		if err = look(ctx); err == nil || waited >= paneServerWait {
+		if err = look(ctx); err == nil || waited >= paneServerWait || !daemonSys.now().Before(deadline) {
 			return err
 		}
 		if serr := daemonSys.Sleep(ctx, paneServerPoll); serr != nil {
@@ -631,15 +639,29 @@ func hcUpOffMac(ctx context.Context, c *Context, run execx.Runner, dry bool) err
 	return hcStart(ctx, c, run, hc, userHome, dry)
 }
 
-// hcUpWait bounds the wait for another magnum process's bring-up of the
-// core (hcUpLock): its unit's restart (60 s), then its wait for the core
-// (paneServerWait), and a margin.
-const hcUpWait = 2 * time.Minute
+// The bounds of a bring-up of herdr-core's core off macOS. hcHelloTimeout
+// bounds one hello to the core (hcHello), hcShowTimeout the unit's show,
+// and hcStartTimeout a command that starts the core: `hc server start` or
+// `restart`, or the unit's restart. hcUpHoldMax is the most a bring-up
+// holds its lock (hcUpLock): a look at the core after a wait for the lock,
+// the show, the start, and the wait for the core (paneServerWait by the
+// clock, whose last look starts at most a poll past its deadline:
+// waitAnswer). hcUpWait bounds another process's wait for the lock: longer
+// than any bring-up holds it, with a margin for a loaded machine, so a
+// waiter gives up only on a bring-up that hangs.
+const (
+	hcHelloTimeout = 10 * time.Second
+	hcShowTimeout  = 10 * time.Second
+	hcStartTimeout = 60 * time.Second
+	hcUpHoldMax    = hcHelloTimeout + hcShowTimeout + hcStartTimeout + paneServerWait + paneServerPoll + hcHelloTimeout
+	hcUpWait       = 3 * time.Minute
+)
 
 // hcUpLock takes the bring-up's lock (Layout.HerdrCoreUpLock), waiting
-// while another magnum process holds it, for at most hcUpWait; waited says
-// whether it waited, so the caller asks the core again, which that process
-// may have brought up.
+// while another magnum process holds it, for at most hcUpWait (its polls
+// counted: a loaded machine's slow sleeps only make the wait longer);
+// waited says whether it waited, so the caller asks the core again, which
+// that process may have brought up.
 func hcUpLock(ctx context.Context, c *Context) (unlock func(), waited bool, err error) {
 	path := c.Layout.HerdrCoreUpLock()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -655,8 +677,9 @@ func hcUpLock(ctx context.Context, c *Context) (unlock func(), waited bool, err 
 		case wait == 0:
 			fmt.Fprintf(c.Stdout, "herdr-core: another magnum process brings the core up (it holds %s); waiting for it\n", inspTilde(path))
 		case wait >= hcUpWait:
-			return nil, true, fmt.Errorf("not started: another magnum process has held %s for %s while it brings the core up\n"+
-				"fix: `lsof %s` names it; run `magnum panes up herdr-core` once it ends", inspTilde(path), hcUpWait, path)
+			return nil, true, fmt.Errorf("not started: another magnum process's bring-up of the core still runs after %s (it holds %s), "+
+				"and one takes %s at most, so it hangs\nfix: `lsof %s` names that process; once it ends, run `magnum panes up herdr-core`",
+				hcUpWait, inspTilde(path), hcUpHoldMax, path)
 		}
 		if err := daemonSys.Sleep(ctx, paneServerPoll); err != nil {
 			return nil, true, err
@@ -688,14 +711,27 @@ func hcUnit(session string) string { return "hc-session@" + session + ".service"
 
 // hcUnitState is the user unit of a core session and what systemd says of
 // it: its LoadState and ActiveState ("" when systemd was not asked or did
-// not answer), whether it has an ExecStop (systemctl prints none for an
-// empty one), and its TasksCurrent as printed: a count, "[not set]" with
-// no cgroup (or no task accounting), "" when not printed.
+// not answer), whether it has an ExecStop and an ExecStopPost (systemctl
+// prints none for an empty one), the units that are PartOf it (ConsistsOf)
+// and that BindsTo it (BoundBy), as printed, its TasksCurrent as printed: a
+// count, "[not set]" with no cgroup (or no task accounting), "" when not
+// printed, its ControlGroup, and the populated flag of that cgroup's
+// cgroup.events ("" unread: hcCgroupPopulated).
 type hcUnitState struct {
-	Name, Load, Active string
-	ExecStop           bool
-	Tasks              string
+	Name, Load, Active     string
+	ExecStop, ExecStopPost bool
+	ConsistsOf, BoundBy    string
+	Tasks                  string
+	Cgroup, Populated      string
 }
+
+// hcUnitProperties are the properties of the unit hcUserUnit reads, in one
+// show.
+const hcUnitProperties = "LoadState,ActiveState,ExecStop,ExecStopPost,ConsistsOf,BoundBy,TasksCurrent,ControlGroup"
+
+// hcCgroupDir is where the cgroup v2 tree is mounted, which
+// hcCgroupPopulated reads; tests give it a folder of their own.
+var hcCgroupDir = "/sys/fs/cgroup"
 
 // hcUserUnit reads the user unit of [herdr_core] session off macOS
 // (`systemctl --user show`). A loaded unit starts the core (hcUnitUp)
@@ -713,10 +749,11 @@ func hcUserUnit(ctx context.Context, c *Context, run execx.Runner) (hcUnitState,
 		return hcUnitState{}, err
 	}
 	u := hcUnitState{Name: hcUnit(h.Session)}
-	cmd := hcSystemctl(10*time.Second, false, "show", "--property=LoadState,ActiveState,ExecStop,TasksCurrent", u.Name)
+	cmd := hcSystemctl(hcShowTimeout, false, "show", "--property="+hcUnitProperties, u.Name)
 	res, err := run.Run(ctx, cmd)
 	if err == nil {
 		u.read(res.Stdout)
+		u.Populated = hcCgroupPopulated(u)
 	}
 	if u.Load == "loaded" || !hcUnderSystemd() {
 		return u, nil
@@ -740,25 +777,90 @@ func (u *hcUnitState) read(out []byte) {
 			u.Active = v
 		case "ExecStop":
 			u.ExecStop = u.ExecStop || v != ""
+		case "ExecStopPost":
+			u.ExecStopPost = u.ExecStopPost || v != ""
+		case "ConsistsOf":
+			u.ConsistsOf = v
+		case "BoundBy":
+			u.BoundBy = v
 		case "TasksCurrent":
 			u.Tasks = v
+		case "ControlGroup":
+			u.Cgroup = v
 		}
 	}
 }
 
+// hcCgroupPopulated is the populated flag of the cgroup.events of u's
+// cgroup ("1": a process runs in it or below it), read only where systemd
+// gives no count of its processes (TasksCurrent [not set]: no cgroup, or no
+// task accounting) and names its cgroup; "" when it is not read or does not
+// read (no such file: no cgroup left, or cgroup v1). The read goes through
+// an os.Root of hcCgroupDir, so no ControlGroup leads out of it.
+func hcCgroupPopulated(u hcUnitState) string {
+	if u.Tasks != "[not set]" || u.Cgroup == "" {
+		return ""
+	}
+	root, err := os.OpenRoot(hcCgroupDir)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	rel := strings.TrimPrefix(path.Clean("/"+u.Cgroup), "/")
+	b, err := root.ReadFile(filepath.Join(filepath.FromSlash(rel), "cgroup.events"))
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(b)) {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), " "); ok && k == "populated" {
+			return v
+		}
+	}
+	return ""
+}
+
 // restartRisk says how a restart of the loaded unit u could end a core
-// that runs, "" when it cannot. The restart is harmless only while the
-// unit has no ExecStop (a restart runs it, and it could stop the core) and
-// its cgroup holds no process (a restart kills them): today hc runs the
-// core and its holder in units of their own, so the oneshot's cgroup is
-// empty once its `hc server start` ended, but a unit that kept the core
-// would still read "active (exited)". A unit whose count systemd did not
-// print counts as one that may hold the core.
-func (u hcUnitState) restartRisk() string {
+// that runs, and the cure; "" when it cannot. The restart is harmless only
+// while nothing it runs, reaches or kills can hold the core: no ExecStop or
+// ExecStopPost (a restart runs both, and either could stop the core), no
+// unit that is PartOf it or BindsTo it (a restart stops or restarts them
+// too, so hc's serve and holder units must be neither), and no process in
+// its cgroup (a restart kills them): today hc runs the core and its holder
+// in units of their own, so the oneshot's cgroup is empty once its `hc
+// server start` ended, but a unit that kept the core would still read
+// "active (exited)". A unit whose count systemd did not print counts as
+// one that may hold the core.
+func (u hcUnitState) restartRisk() (why, fix string) {
+	cure := fmt.Sprintf("`systemctl --user status %s` shows what runs in it; once no core runs, `systemctl --user restart %s` starts one",
+		u.Name, u.Name)
+	linked := fmt.Sprintf("`systemctl --user list-dependencies --reverse %s` names them; no unit that runs the core or its holder may "+
+		"be PartOf or BindsTo %s: drop that from its unit file, then run `magnum panes up herdr-core` again", u.Name, u.Name)
 	switch {
 	case u.ExecStop:
-		return "has an ExecStop, which a restart runs"
-	case u.Tasks == "0" || u.Tasks == "[not set]":
+		return "has an ExecStop, which a restart runs", cure
+	case u.ExecStopPost:
+		return "has an ExecStopPost, which a restart runs", cure
+	case u.ConsistsOf != "":
+		return "has units that are PartOf it (ConsistsOf=" + u.ConsistsOf + "), which a restart stops or restarts too", linked
+	case u.BoundBy != "":
+		return "has units bound to it (BoundBy=" + u.BoundBy + "), which a restart stops or restarts too", linked
+	}
+	if why := u.taskRisk(); why != "" {
+		return why, cure
+	}
+	return "", ""
+}
+
+// taskRisk says how the processes in u's cgroup make its restart unsafe,
+// "" when none runs there: TasksCurrent 0, or [not set] (no cgroup, or no
+// task accounting) with a cgroup.events that does not say populated 1.
+func (u hcUnitState) taskRisk() string {
+	switch {
+	case u.Tasks == "0":
+		return ""
+	case u.Tasks == "[not set]" && u.Populated == "1":
+		return "holds processes in its cgroup (populated 1 in its cgroup.events; TasksCurrent [not set]), which a restart ends"
+	case u.Tasks == "[not set]":
 		return ""
 	case u.Tasks == "":
 		return "has no count of the processes in its cgroup (TasksCurrent)"
@@ -798,12 +900,11 @@ func hcUnitUp(ctx context.Context, c *Context, run execx.Runner, u hcUnitState, 
 		}
 		return hcUnitAwait(ctx, c, u.Name, true)
 	}
-	if risk := u.restartRisk(); risk != "" {
-		return fmt.Errorf("not restarted: the user unit %s %s: it could end a core that runs there and every agent in it\n"+
-			"fix: `systemctl --user status %s` shows what runs in it; once no core runs, `systemctl --user restart %s` starts one",
-			u.Name, risk, u.Name, u.Name)
+	if why, fix := u.restartRisk(); why != "" {
+		return fmt.Errorf("not restarted: the user unit %s %s: it could end a core that runs there and every agent in it\nfix: %s",
+			u.Name, why, fix)
 	}
-	cmd := hcSystemctl(60*time.Second, true, "restart", u.Name)
+	cmd := hcSystemctl(hcStartTimeout, true, "restart", u.Name)
 	if dry {
 		fmt.Fprintf(c.Stdout, "dry-run: would run %s %s\n", cmd.Name, strings.Join(cmd.Args, " "))
 		return nil

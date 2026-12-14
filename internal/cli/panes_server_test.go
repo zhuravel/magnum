@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,6 +61,9 @@ func panesTest(t *testing.T, rules ...execx.Rule) *daemonGroupTest {
 	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) {
 		return hcterm.Hello{}, errors.New("hc hello: no core")
 	}
+	cgroups := hcCgroupDir
+	hcCgroupDir = t.TempDir() // a cgroup tree of its own, empty: never the machine's /sys/fs/cgroup
+	t.Cleanup(func() { hcCgroupDir = cgroups })
 	return dt
 }
 
@@ -356,9 +360,11 @@ func TestPanesUpHerdrCoreOffMacOSRestartsTheSessionsLoadedUserUnit(t *testing.T)
 				t.Fatalf("systemctl ran %v, want a show in each run and one restart", calls)
 			}
 			show, restart := calls[1], calls[2]
-			if !slices.Equal(show.Args, []string{"--user", "show", "--property=LoadState,ActiveState,ExecStop,TasksCurrent",
+			if !slices.Equal(show.Args, []string{"--user", "show",
+				"--property=LoadState,ActiveState,ExecStop,ExecStopPost,ConsistsOf,BoundBy,TasksCurrent,ControlGroup",
 				"hc-session@magnum.service"}) || show.Mutates {
-				t.Errorf("the look ran %+v, want a read of the unit's load and active states, its ExecStop and its tasks", show)
+				t.Errorf("the look ran %+v, want a read of the unit's load and active states, its stops, the units a restart "+
+					"reaches, its tasks and its cgroup", show)
 			}
 			if !slices.Equal(restart.Args, []string{"--user", "restart", "hc-session@magnum.service"}) || !restart.Mutates {
 				t.Errorf("the start ran %+v, want systemctl --user restart hc-session@magnum.service", restart)
@@ -526,32 +532,73 @@ func TestPanesUpHerdrCoreUnderSystemdAsksTheCoreBeforeTheUnit(t *testing.T) {
 	}
 }
 
-// A restart of the loaded unit is harmless only while it has no ExecStop
-// and its cgroup holds no process: the core and its holder run in units of
-// their own, so the oneshot's cgroup is empty once its `hc server start`
-// ended. The bring-up reads both in the same show and restarts nothing,
-// saying why, when either could end a core that runs there and its agents
-// (an ExecStop the infrastructure added, an hc that leaves the core in the
-// oneshot's cgroup, which still reads "active (exited)"), or when systemd
-// does not say: a dry run too. No process (TasksCurrent 0, or [not set]:
-// no cgroup) and no ExecStop restart it.
+// A restart of the loaded unit is harmless only while nothing it stops,
+// runs or reaches can hold the core: the core and its holder run in units
+// of their own, so the oneshot's cgroup is empty once its `hc server start`
+// ended. The bring-up reads it all in the same show and restarts nothing,
+// saying why, when anything could end a core that runs and its agents: an
+// ExecStop or an ExecStopPost (a restart runs both), a unit that is PartOf
+// it or BindsTo it (ConsistsOf, BoundBy: a restart reaches them, so hc's
+// serve and holder units must be neither), processes in its cgroup (an hc
+// that leaves the core there, which still reads "active (exited)"), or a
+// count systemd does not give: a dry run too. TasksCurrent [not set] is no
+// cgroup, or no task accounting: then the cgroup's own cgroup.events says
+// whether a process runs in it (populated 1), and one that does not read
+// (no cgroup, cgroup v1) keeps the restart. No process and no stop restart
+// it.
 func TestPanesUpHerdrCoreRestartsTheUnitOnlyWhereNoCoreCanRunInIt(t *testing.T) {
-	const unit = "LoadState=loaded\nActiveState=active\n"
+	const (
+		unit   = "LoadState=loaded\nActiveState=active\n"
+		cgroup = "/user.slice/user-1001.slice/user@1001.service/app.slice/hc-session@magnum.service"
+		fix    = "fix: `systemctl --user status hc-session@magnum.service` shows what runs in it; once no core runs, " +
+			"`systemctl --user restart hc-session@magnum.service` starts one"
+		linkedFix = "fix: `systemctl --user list-dependencies --reverse hc-session@magnum.service` names them; no unit that runs " +
+			"the core or its holder may be PartOf or BindsTo hc-session@magnum.service: drop that from its unit file, then run " +
+			"`magnum panes up herdr-core` again"
+	)
 	for _, tc := range []struct {
-		name, show, why string
+		name, show string
+		events     string // the cgroup's cgroup.events, "" for none
+		why, fix   string
 	}{
-		{"an ExecStop", "ExecStop={ path=/usr/bin/hc ; argv[]=/usr/bin/hc server stop ; ignore_errors=no ; start_time=[n/a] ; " +
-			"stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\nTasksCurrent=[not set]\n" + unit, "has an ExecStop, which a restart runs"},
-		{"processes in its cgroup", "TasksCurrent=3\n" + unit, "holds 3 processes in its cgroup (TasksCurrent), which a restart ends"},
-		{"no count of its processes", unit, "has no count of the processes in its cgroup (TasksCurrent)"},
-		{"a count that does not read", "TasksCurrent=many\n" + unit, "has a count of the processes in its cgroup magnum cannot read (TasksCurrent=many)"},
-		{"no process", "TasksCurrent=0\n" + unit, ""},
-		{"no cgroup", "ExecStop=\nTasksCurrent=[not set]\n" + unit, ""},
+		{name: "an ExecStop", show: "ExecStop={ path=/usr/bin/hc ; argv[]=/usr/bin/hc server stop ; ignore_errors=no ; start_time=[n/a] ; " +
+			"stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\nTasksCurrent=[not set]\n" + unit,
+			why: "has an ExecStop, which a restart runs", fix: fix},
+		{name: "an ExecStopPost", show: "ExecStopPost={ path=/usr/bin/hc ; argv[]=/usr/bin/hc server stop ; ignore_errors=no ; " +
+			"start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\nTasksCurrent=0\n" + unit,
+			why: "has an ExecStopPost, which a restart runs", fix: fix},
+		{name: "a unit PartOf it", show: "ConsistsOf=hc-serve-c1e3.service\nTasksCurrent=0\n" + unit,
+			why: "has units that are PartOf it (ConsistsOf=hc-serve-c1e3.service), which a restart stops or restarts too", fix: linkedFix},
+		{name: "a unit that BindsTo it", show: "BoundBy=hc-hold-c1e3.service hc-serve-c1e3.service\nTasksCurrent=0\n" + unit,
+			why: "has units bound to it (BoundBy=hc-hold-c1e3.service hc-serve-c1e3.service), which a restart stops or restarts too",
+			fix: linkedFix},
+		{name: "processes in its cgroup", show: "TasksCurrent=3\n" + unit,
+			why: "holds 3 processes in its cgroup (TasksCurrent), which a restart ends", fix: fix},
+		{name: "no count, a cgroup that holds processes", show: "TasksCurrent=[not set]\nControlGroup=" + cgroup + "\n" + unit,
+			events: "populated 1\nfrozen 0\n",
+			why:    "holds processes in its cgroup (populated 1 in its cgroup.events; TasksCurrent [not set]), which a restart ends", fix: fix},
+		{name: "no count of its processes", show: unit, why: "has no count of the processes in its cgroup (TasksCurrent)", fix: fix},
+		{name: "a count that does not read", show: "TasksCurrent=many\n" + unit,
+			why: "has a count of the processes in its cgroup magnum cannot read (TasksCurrent=many)", fix: fix},
+		{name: "no process", show: "TasksCurrent=0\n" + unit},
+		{name: "no cgroup", show: "ExecStop=\nTasksCurrent=[not set]\n" + unit},
+		{name: "no count, an empty cgroup", show: "TasksCurrent=[not set]\nControlGroup=" + cgroup + "\n" + unit,
+			events: "populated 0\nfrozen 0\n"},
+		{name: "no count, a cgroup that does not read", show: "TasksCurrent=[not set]\nControlGroup=" + cgroup + "\n" + unit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			restarted := false
 			dt := panesTest(t, hcUnitRulesShowing(tc.show, &restarted)...)
 			t.Cleanup(execx.SetHostOS("linux"))
+			if tc.events != "" {
+				dir := filepath.Join(hcCgroupDir, filepath.FromSlash(cgroup))
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte(tc.events), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			hcAnswersOnceTrue(&restarted)
 			want := 0
 			if tc.why != "" {
@@ -567,9 +614,7 @@ func TestPanesUpHerdrCoreRestartsTheUnitOnlyWhereNoCoreCanRunInIt(t *testing.T) 
 			}
 			if tc.why != "" {
 				actContains(t, dt.stderr.String(), "not restarted: the user unit hc-session@magnum.service "+tc.why+
-					": it could end a core that runs there and every agent in it",
-					"fix: `systemctl --user status hc-session@magnum.service` shows what runs in it; once no core runs, "+
-						"`systemctl --user restart hc-session@magnum.service` starts one")
+					": it could end a core that runs there and every agent in it", tc.fix)
 			}
 		})
 	}
@@ -581,7 +626,8 @@ func TestPanesUpHerdrCoreRestartsTheUnitOnlyWhereNoCoreCanRunInIt(t *testing.T) 
 // then finds the core answering and restarts nothing, so it never cuts the
 // first's `hc server start` (systemd runs a restart job again when a
 // second restart merges into it, which stops the start under way). One that
-// waits past its bound says so and starts nothing.
+// waits past its bound, longer than any bring-up takes, says that the other
+// bring-up hangs (never that no core answers) and starts nothing.
 func TestPanesUpHerdrCoreOffMacOSTakesTurnsBringingTheCoreUp(t *testing.T) {
 	restarted := false
 	dt := panesTest(t, hcUnitRules("loaded", "active", &restarted)...)
@@ -626,7 +672,61 @@ func TestPanesUpHerdrCoreOffMacOSTakesTurnsBringingTheCoreUp(t *testing.T) {
 	if restarted || len(dt.fake.CallsWithPrefix("systemctl")) != 0 {
 		t.Fatalf("restarted %v, systemctl ran %v under another's lock", restarted, dt.fake.CallsWithPrefix("systemctl"))
 	}
-	actContains(t, dt.stderr.String(), "not started: another magnum process has held "+inspTilde(lock)+" for 2m0s while it brings the core up")
+	actContains(t, dt.stderr.String(), "not started: another magnum process's bring-up of the core still runs after "+hcUpWait.String()+
+		" (it holds "+inspTilde(lock)+"), and one takes "+hcUpHoldMax.String()+" at most, so it hangs",
+		"fix: `lsof "+lock+"` names that process; once it ends, run `magnum panes up herdr-core`")
+	if strings.Contains(dt.stderr.String(), "no core") {
+		t.Errorf("a waiter blamed the core: %s", dt.stderr)
+	}
+}
+
+// A core that takes the connection but never answers (it hangs: each hello
+// runs out its bound) ends the bring-up's wait for it at its deadline by
+// the clock (paneServerWait), not after 40 looks, about 7 minutes: so the
+// bring-up lets its lock go within the most a bring-up takes
+// (hcUpHoldMax), and another process waits for the lock longer than that
+// (hcUpWait), giving up only on a bring-up that hangs. Here each hello and
+// each systemctl takes its whole timeout.
+func TestPanesUpHerdrCoreWaitsForAHungCoreByTheClock(t *testing.T) {
+	clock := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	start, restarted := clock, false
+	dt := panesTest(t,
+		execx.Rule{Prefix: []string{"systemctl", "--user", "show"}, Fn: func(cmd execx.Cmd) (execx.Result, error) {
+			clock = clock.Add(cmd.Timeout)
+			return execx.Result{Stdout: []byte("TasksCurrent=0\nLoadState=loaded\nActiveState=active\n")}, nil
+		}},
+		execx.Rule{Prefix: []string{"systemctl", "--user", "restart"}, Fn: func(cmd execx.Cmd) (execx.Result, error) {
+			clock, restarted = clock.Add(cmd.Timeout), true
+			return execx.Result{}, nil
+		}})
+	t.Cleanup(execx.SetHostOS("linux"))
+	daemonSys.Now = func() time.Time { return clock }
+	daemonSys.Sleep = func(ctx context.Context, d time.Duration) error {
+		clock = clock.Add(d)
+		return ctx.Err()
+	}
+	hellos := 0
+	daemonSys.HCHello = func(ctx context.Context, _ string) (hcterm.Hello, error) {
+		hellos++
+		if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > hcHelloTimeout {
+			t.Errorf("a hello's context has no deadline within %s (%v, %v)", hcHelloTimeout, dl, ok)
+		}
+		clock = clock.Add(hcHelloTimeout)
+		return hcterm.Hello{}, fmt.Errorf("hc hello: %w", context.DeadlineExceeded)
+	}
+	if code := dt.run("panes", "up", "herdr-core"); code != 1 || !restarted {
+		t.Fatalf("exit %d (want 1), restarted %v; stderr: %s", code, restarted, dt.stderr)
+	}
+	actContains(t, dt.stderr.String(), "not started: the user unit hc-session@magnum.service ran, but no core of session magnum "+
+		"answers on "+testHCSocket+" within 20s")
+	// The look before the lock, then the bring-up under it.
+	if took := clock.Sub(start); took > hcHelloTimeout+hcUpHoldMax || hellos > 4 {
+		t.Errorf("the bring-up took %s and %d hellos, want at most %s (a look, then hcUpHoldMax)", took, hellos,
+			hcHelloTimeout+hcUpHoldMax)
+	}
+	if hcUpHoldMax+30*time.Second > hcUpWait { // a margin for a loaded machine's slow commands
+		t.Errorf("a waiter gives up after %s, too soon after a bring-up that holds the lock ends (%s at most)", hcUpWait, hcUpHoldMax)
+	}
 }
 
 // A core that answers is left as it is: the bring-up starts nothing.

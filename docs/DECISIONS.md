@@ -27352,23 +27352,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holds ops.lock, then magnum.lock, then factory.lock. A held ops.lock says that a command holds both, and the
     daemon exits 1 (`factory.ErrCommandHoldsLocks`), so launchd (KeepAlive, SuccessfulExit false) starts it again once
     the command ends. Before, it exited 0 as for a second daemon, and launchd left the factory down after a rehome. A
-    free ops.lock still means another factory daemon, and that exit stays 0.
+    free ops.lock still means another factory daemon, and that exit stays 0. systemd's units (`Restart=always`,
+    `RestartSec=10`) start it again too. The README's row of `magnum factory daemon` says so.
   - `registry rehome --reverse` and `--verify` refuse a layout whose data dir holds its state dir (MAGNUM_HOME's, or
     an XDG_STATE_HOME inside XDG_DATA_HOME), and say why: the check trusts the QA walkers' shims in the state dir
     (`Layout.FactoryShims()`), and a copy of the other machine's data dir would bring that machine's shims there.
   - `magnum panes up herdr-core` off macOS asks the core first (its hello) and reads the user unit only when none
-    answers. One `systemctl --user show` reads LoadState, ActiveState, ExecStop and TasksCurrent. It restarts a
-    loaded unit only when no core can run in it: a unit with an ExecStop (a restart runs it), or with a TasksCurrent
-    other than 0 or `[not set]` (a restart ends what runs in its cgroup), is not restarted, in a dry run too, and the
-    refusal names `systemctl --user status`. One bring-up runs at a time: `state/herdr-core-up.lock`
-    (`Layout.HerdrCoreUpLock()`), an flock that a second process waits up to 2 minutes for, says that it waits, then
-    asks the core again. A unit still activating after the wait names `systemctl --user status` and `journalctl
-    --user -u` (a oneshot has no start timeout). A unit that ran without a core that answers names the same two, and
-    the socket that hc keeps when `[herdr_core] socket` is another one. `hcUnderSystemd` reads `systemd.SupervisorEnv`
-    and `systemd.Name`. The macOS bring-up and its text are as before.
+    answers. One `systemctl --user show` reads LoadState, ActiveState, ExecStop, ExecStopPost, ConsistsOf, BoundBy,
+    TasksCurrent and ControlGroup. It restarts a loaded unit only when no core can run in it, and refuses otherwise,
+    in a dry run too, saying why:
+    - an ExecStop or an ExecStopPost, which a restart runs. The cure is `systemctl --user status`.
+    - a unit that is PartOf it or BindsTo it (ConsistsOf, BoundBy), which a restart stops or restarts too: hc's serve
+      and holder units must be neither. The cure is `systemctl --user list-dependencies --reverse` and the unit file.
+    - processes in its cgroup: a TasksCurrent other than 0, or `[not set]` with `populated 1` in the cgroup's
+      `cgroup.events`. `[not set]` is both no cgroup (an inactive or failed unit, the usual case) and no task
+      accounting, so magnum then reads `/sys/fs/cgroup<ControlGroup>/cgroup.events` through an `os.Root`. A file
+      that does not read (no cgroup left, cgroup v1) keeps the restart, as before.
+  - One bring-up runs at a time: `state/herdr-core-up.lock` (`Layout.HerdrCoreUpLock()`), an flock. A second process
+    says that it waits, then asks the core again. The wait for the core (`waitAnswer`) now ends by the clock at 20 s:
+    it counted its looks before, and a core that takes the connection but never answers made each hello run out its
+    10 s, about 7 minutes in all. So a bring-up holds the lock at most `hcUpHoldMax` (a hello, the show, the restart,
+    the wait and its last hello: 1m50.5s), and a waiter waits up to `hcUpWait` (3 minutes) before it says that the
+    other bring-up still runs and hangs. A unit still activating after the wait names `systemctl --user status` and
+    `journalctl --user -u` (a oneshot has no start timeout). A unit that ran without a core that answers names the
+    same two, and the socket that hc keeps when `[herdr_core] socket` is another one. `hcUnderSystemd` reads
+    `systemd.SupervisorEnv` and `systemd.Name`. The macOS bring-up and its text are as before.
   - `mise run dev` on Linux reads the review unit's ActiveState (`systemctl show`) and runs air only for inactive or
     failed. `systemctl is-active` also calls "activating (auto-restart)" not active, so air ran during RestartSec and
-    systemd then started the unit's daemon beside it. Any other state, or none read, refuses and names it.
+    systemd then started the unit's daemon beside it. Any other state, or none read, refuses and names it, except
+    where systemd does not run (a container that has the systemctl binary): when the show reads nothing and
+    `systemctl is-system-running` says offline, no unit starts a daemon again, so the task says so and runs air.
   - With `[nudge] needs_command` set, the Mac runs no daemon, and no `daemon-restart` or `factory install` restarts
     the nudges. Each nudge pass now looks for a new build, checks it once (`magnum version`, then `magnum config`) and,
     when it passes, exits 1 for launchd to start it. A build that fails its check is logged, and the nudges go on.
@@ -27385,7 +27398,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     before.
   Rejected: a factory daemon that waits for the rehome to end (launchd restarts it, as it does the review daemon), a
   unit restart decided by its ActiveState alone (a oneshot with RemainAfterExit reads active with no core left, and
-  only TasksCurrent says whether a process still runs in its cgroup), a longer production timeout for ps (the cause is
+  only TasksCurrent says whether a process still runs in its cgroup), a refusal of TasksCurrent `[not set]` (an
+  inactive or failed unit reads it, so the panes would stay down after every failure of the unit), a refusal of a
+  cgroup.events that does not read (the same, where no cgroup is left), a longer production timeout for ps (the cause is
   the machine's load, not magnum), and a quoting rule of make that parses the shell's quotes (make has none: a value
   that quotes goes to the shell as written, and an unbalanced quote is the shell's error, as before). Tests:
   TestFactoryRunTellsACommandThatHoldsTheLocksFromADaemon,
@@ -27394,7 +27409,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestPanesUpHerdrCoreUnderSystemdAsksTheCoreBeforeTheUnit,
   TestPanesUpHerdrCoreRestartsTheUnitOnlyWhereNoCoreCanRunInIt, TestPanesUpHerdrCoreOffMacOSTakesTurnsBringingTheCoreUp,
   TestPanesUpHerdrCoreNamesTheCureOfAUnitWhoseStartHangs,
-  TestPanesUpHerdrCoreSaysNotStartedWhenTheUnitsCoreDoesNotAnswer,
+  TestPanesUpHerdrCoreSaysNotStartedWhenTheUnitsCoreDoesNotAnswer, TestPanesUpHerdrCoreWaitsForAHungCoreByTheClock,
   TestTheDevTaskStopsTheDaemonOnlyWhereItsSupervisorLetsIt, TestANewBuildRestartsTheNudgesThatReadNeedsCommand, the
   selftest's check 31, and TestMakeHandsTESTFLAGSToGoTestAsWritten, which runs `make -n` for the three targets with
   only fakes on PATH and runs the printed command with a fake go (checked on GNU Make 3.81 and 4.4.1).
