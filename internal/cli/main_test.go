@@ -53,9 +53,9 @@ func TestMain(m *testing.M) {
 		"MAGNUM_SUPERVISOR", "INVOCATION_ID"} {
 		os.Unsetenv(k)
 	}
-	// The tests take macOS's paths (launchd, sysctl) on every host; a test
-	// of the Linux ones sets daemonSys.GOOS itself.
-	daemonSys.GOOS = func() string { return "darwin" }
+	// The tests take macOS's paths (launchd, sysctl) on every host
+	// (execx.HostOS is macOS in a test binary); a test of the Linux ones
+	// sets execx.SetHostOS itself.
 	// A screen's record and goto read a process's start from the process
 	// table: the tests' processes start when testScreenStarts says.
 	screenStart = func(_ context.Context, pid int) (string, error) {

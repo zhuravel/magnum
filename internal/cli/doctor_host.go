@@ -23,10 +23,6 @@ import (
 // doctorStagingWarn is the ~/.codex/.tmp/marketplaces/.staging size worth a warning.
 const doctorStagingWarn = 1 << 30
 
-// doctorGOOS is the OS doctor checks for (a seam for tests): the one magnum
-// acts for (execx.HostOS: macOS in a test binary).
-var doctorGOOS = execx.HostOS()
-
 // doctorTerminal names, on macOS, the Automation permission `magnum open`
 // and reveal_on_attention need to focus a herdr client in a terminal magnum
 // scripts with AppleScript (Terminal, iTerm2, Ghostty). It does not probe
@@ -39,7 +35,7 @@ var doctorGOOS = execx.HostOS()
 // reveal_on_attention. WezTerm (`wezterm cli`), a custom launcher and a
 // generic terminal need no permission: no line.
 func doctorTerminal(_ context.Context, d doctorDeps) []doctorCheck {
-	if doctorGOOS != "darwin" {
+	if !execx.OnMac() {
 		return nil
 	}
 	var app string
@@ -80,12 +76,12 @@ func doctorLoginShell(ctx context.Context, d doctorDeps) []doctorCheck {
 		}
 	}
 	shell, script := "zsh", "print -r -- $PATH"
-	if doctorGOOS != "darwin" {
+	if !execx.OnMac() {
 		getenv := d.Getenv
 		if getenv == nil {
 			getenv = func(string) string { return "" }
 		}
-		shell, script = execx.LoginShellOf(doctorGOOS, getenv), `printf '%s\n' "$PATH"`
+		shell, script = execx.LoginShellOf(execx.HostOS(), getenv), `printf '%s\n' "$PATH"`
 	}
 	as := "`" + filepath.Base(shell) + " -lc`"
 	out, err := doctorExec(ctx, d, 15*time.Second, "", nil, shell, "-lc", script)

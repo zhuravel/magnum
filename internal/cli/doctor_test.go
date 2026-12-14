@@ -331,10 +331,8 @@ func TestDoctorSaysWhetherCodexLaunchesPassNoDaemon(t *testing.T) {
 // bash's "file" (zsh's "command"), and a function that passes --no-daemon
 // itself still warns.
 func TestDoctorAgentChecksOffMacOSAskTheUsersShell(t *testing.T) {
-	storetest.Serial(t) // swaps doctorGOOS
-	goos := doctorGOOS
-	t.Cleanup(func() { doctorGOOS = goos })
-	doctorGOOS = "linux"
+	storetest.Serial(t) // sets the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
 	_, d, _, _ := doctorFixture(t)
 	d.Getenv = func(k string) string {
 		if k == "SHELL" {
@@ -656,10 +654,8 @@ func TestDoctorLoginShellSeesMiseShims(t *testing.T) {
 // ($SHELL: bash on the server), so doctor asks that shell as a login shell
 // for its PATH, and its fix names that shell's profile; zsh is never run.
 func TestDoctorLoginShellOffMacOSAsksTheUsersShell(t *testing.T) {
-	storetest.Serial(t) // swaps doctorGOOS
-	goos := doctorGOOS
-	t.Cleanup(func() { doctorGOOS = goos })
-	doctorGOOS = "linux"
+	storetest.Serial(t) // sets the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
 	_, d, _, _ := doctorFixture(t)
 	d.Getenv = func(k string) string {
 		if k == "SHELL" {
@@ -875,9 +871,8 @@ func TestDoctorWarnsWhenADaemonsJobIsThrottled(t *testing.T) {
 // line that names where the permission is granted; nothing runs osascript.
 // A terminal it does not script that way, or another OS, gets no line.
 func TestDoctorNamesTheAutomationPermissionWithoutScriptingTheTerminal(t *testing.T) {
+	storetest.Serial(t) // sets the host's system
 	_, d, _, _ := doctorFixture(t)
-	goos := doctorGOOS
-	t.Cleanup(func() { doctorGOOS = goos })
 	fake := d.Run.(*execx.Fake)
 	for _, tc := range []struct {
 		goos, app string
@@ -891,7 +886,7 @@ func TestDoctorNamesTheAutomationPermissionWithoutScriptingTheTerminal(t *testin
 		{"linux", "iTerm2", ""},
 	} {
 		t.Run(tc.goos+" "+tc.app, func(t *testing.T) {
-			doctorGOOS = tc.goos
+			t.Cleanup(execx.SetHostOS(tc.goos))
 			cfg := *d.Config
 			cfg.Terminal.App = tc.app
 			d := d

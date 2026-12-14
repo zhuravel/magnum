@@ -194,7 +194,7 @@ func TestNoRexJobIsReadOrNamedOffMacOS(t *testing.T) {
 	t.Run("status", func(t *testing.T) {
 		dt := panesTest(t)
 		dt.selectPanes("rex", "herdr-core")
-		daemonSys.GOOS = func() string { return "linux" }
+		t.Cleanup(execx.SetHostOS("linux"))
 		got := statusServersOf(dt.ctx.preset, dt.fake, 501, dt.userHome)(t.Context())
 		if len(got) != 2 || got[0].Backend != "rex" || got[0].Launchd != "" || strings.Contains(got[0].text(), "launchd") {
 			t.Fatalf("servers %+v", got)

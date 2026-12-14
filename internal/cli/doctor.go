@@ -352,14 +352,14 @@ func doctorShellProbe(ctx context.Context, d doctorDeps, timeout time.Duration, 
 // defines, the agents' panes' own: zsh on macOS, elsewhere the user's login
 // shell (execx.LoginShellOf: $SHELL, bash on a server).
 func doctorShell(d doctorDeps) string {
-	if doctorGOOS == "darwin" {
+	if execx.OnMac() {
 		return "zsh"
 	}
 	getenv := d.Getenv
 	if getenv == nil {
 		getenv = func(string) string { return "" }
 	}
-	return execx.LoginShellOf(doctorGOOS, getenv)
+	return execx.LoginShellOf(execx.HostOS(), getenv)
 }
 
 func doctorExec(ctx context.Context, d doctorDeps, timeout time.Duration, dir string, env map[string]string, name string, args ...string) (string, error) {

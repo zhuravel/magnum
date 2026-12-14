@@ -61,7 +61,7 @@ func soundHello() hcterm.Hello {
 // paths no test binds; the fakes answer for the servers.
 func doctorPanesFixture(t *testing.T) (doctorDeps, *execx.Fake) {
 	t.Helper()
-	storetest.Serial(t) // swaps daemonSys.HCHello and doctorGOOS
+	storetest.Serial(t) // swaps daemonSys.HCHello
 	_, d, _, _ := doctorFixture(t)
 	cfg := *d.Config
 	rex := filepath.Join(t.TempDir(), "rex")
@@ -85,10 +85,9 @@ func doctorPanesFixture(t *testing.T) (doctorDeps, *execx.Fake) {
 		daemonRuleOK([]string{rex, "-S", testRexSocket, "api", "list"}, rexAPIList(rexterm.Methods())),
 		daemonRuleOK([]string{rex, "config", "check"}, fmt.Sprintf(rexConfigCheck, rexInitPath(&cfg), 0)),
 	}, f.Rules...)
-	oldHello, oldGOOS := daemonSys.HCHello, doctorGOOS
-	t.Cleanup(func() { daemonSys.HCHello, doctorGOOS = oldHello, oldGOOS })
+	oldHello := daemonSys.HCHello
+	t.Cleanup(func() { daemonSys.HCHello = oldHello })
 	daemonSys.HCHello = func(context.Context, string) (hcterm.Hello, error) { return soundHello(), nil }
-	doctorGOOS = "linux" // no Rex for Mac bundle unless a test asks for it
 	return d, f
 }
 
@@ -257,7 +256,6 @@ func TestDoctorChecksTheResumeRulesOfMagnumsOwnInitLua(t *testing.T) {
 // app keeps up to date is newer than what magnum's server runs.
 func TestDoctorWarnsOfAServerOlderThanRexForMac(t *testing.T) {
 	d, f := doctorPanesFixture(t)
-	doctorGOOS = "darwin"
 	if c, ok := paneRows(d)["rex for mac"]; ok {
 		t.Fatalf("rex for mac without the app = %+v, want no row", c)
 	}
@@ -277,7 +275,7 @@ func TestDoctorWarnsOfAServerOlderThanRexForMac(t *testing.T) {
 	if c := paneRows(d)["rex for mac"]; c.Status != doctorPass {
 		t.Fatalf("rex for mac at the server's version = %+v, want a pass", c)
 	}
-	doctorGOOS = "linux" // Rex for Mac is macOS's alone: the same bundle elsewhere is no row
+	t.Cleanup(execx.SetHostOS("linux")) // Rex for Mac is macOS's alone: the same bundle elsewhere is no row
 	if c, ok := paneRows(d)["rex for mac"]; ok {
 		t.Fatalf("rex for mac off macOS = %+v, want no row", c)
 	}
