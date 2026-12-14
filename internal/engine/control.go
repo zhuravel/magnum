@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -75,9 +77,10 @@ type RebootDrain struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
-// BootID names a boot of the Mac: its boot session (kern.bootsessionuuid,
-// unique per boot) and its boot time (kern.boottime), either empty when it
-// could not be read.
+// BootID names a boot of the machine: its boot session (macOS's
+// kern.bootsessionuuid, Linux's /proc/sys/kernel/random/boot_id, unique
+// per boot) and its boot time (kern.boottime, /proc/stat's btime), either
+// empty when it could not be read.
 type BootID struct {
 	Session string    `json:"session,omitempty"`
 	Time    time.Time `json:"time,omitzero"`
@@ -251,6 +254,70 @@ func ReadBoot(ctx context.Context, r execx.Runner) (BootID, error) {
 		return b, errors.Join(errs...)
 	}
 	return b, nil
+}
+
+// ProcRoot is where Linux's /proc is mounted (ReadProcBoot).
+const ProcRoot = "/proc"
+
+// ReadSystemBoot reads the boot of a machine that runs goos: macOS's two
+// sysctl reads through r (ReadBoot), and anywhere else the files of the
+// /proc mounted at procRoot (ReadProcBoot), with no command run.
+func ReadSystemBoot(ctx context.Context, r execx.Runner, goos, procRoot string) (BootID, error) {
+	if goos == "darwin" {
+		return ReadBoot(ctx, r)
+	}
+	return ReadProcBoot(procRoot)
+}
+
+// ReadProcBoot reads Linux's boot from the /proc mounted at root, read
+// only: the kernel's boot id (sys/kernel/random/boot_id, a new UUID at
+// every boot) and the boot time (stat's "btime <seconds>" line). Either may
+// fail alone; an error when neither names the boot. The boot id decides
+// (BootID.Other): Linux's btime is the clock minus the uptime, so a step of
+// the clock moves it by a second or two on the same boot.
+func ReadProcBoot(root string) (BootID, error) {
+	var b BootID
+	var errs []error
+	idPath := filepath.Join(root, "sys", "kernel", "random", "boot_id")
+	switch raw, err := os.ReadFile(idPath); {
+	case err != nil:
+		errs = append(errs, err)
+	case bootSessionRe.MatchString(strings.TrimSpace(string(raw))):
+		b.Session = strings.TrimSpace(string(raw))
+	default:
+		errs = append(errs, fmt.Errorf("%s holds %q, not a boot id", idPath, strings.TrimSpace(string(raw))))
+	}
+	statPath := filepath.Join(root, "stat")
+	switch raw, err := os.ReadFile(statPath); {
+	case err != nil:
+		errs = append(errs, err)
+	default:
+		if t, err := parseBtime(string(raw)); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", statPath, err))
+		} else {
+			b.Time = t
+		}
+	}
+	if !b.Known() {
+		return b, errors.Join(errs...)
+	}
+	return b, nil
+}
+
+// parseBtime reads /proc/stat's "btime <seconds since the epoch>" line.
+func parseBtime(stat string) (time.Time, error) {
+	for line := range strings.Lines(stat) {
+		f := strings.Fields(line)
+		if len(f) != 2 || f[0] != "btime" {
+			continue
+		}
+		sec, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil || sec <= 0 {
+			return time.Time{}, fmt.Errorf("btime %q is not a boot time", f[1])
+		}
+		return time.Unix(sec, 0).UTC(), nil
+	}
+	return time.Time{}, errors.New("no btime line")
 }
 
 // bootRe matches kern.boottime's seconds and microseconds.
