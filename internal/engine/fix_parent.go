@@ -172,6 +172,8 @@ func (e *Engine) workflowsToken(ctx context.Context, id *config.Identity, at, fi
 	}
 	env, rel, err := dp.DaemonPushEnv(ctx, true)
 	switch {
+	case errors.Is(err, identity.ErrBrokerWorkflows): // never a grant: the key broker mints no Workflows
+		return nil, release, fmt.Sprintf("%s brings its workflow changes (%s): %s (%s)", at, files, identity.BrokerWorkflowsWords, id.Name), nil
 	case errors.Is(err, identity.ErrWorkflowsNotGranted):
 		return nil, release, fmt.Sprintf("%s brings its workflow changes (%s): %s (%s lacks it)", at, files, needsWorkflowsWords, id.Login), nil
 	case err != nil:

@@ -373,3 +373,35 @@ func TestAHandedMergeIsCheckedAgainstTheBaseAsGitHubHasIt(t *testing.T) {
 		})
 	}
 }
+
+// onTheKeyBroker makes the fixer App's daemon push token fail as an App on
+// the key broker does: the broker never mints Workflows
+// (identity.ErrBrokerWorkflows, an ErrWorkflowsNotGranted).
+func onTheKeyBroker(h *harness) {
+	id := h.ids[fixerAppName]
+	id.mu.Lock()
+	id.pushErr = fmt.Errorf("identity %s: mint a push token: %w", fixerAppName, identity.ErrBrokerWorkflows)
+	id.mu.Unlock()
+}
+
+// On the key broker, which never mints Workflows, a merge of the parent
+// that brings the base's workflow changes is refused in the broker's
+// words, and the attention says to merge it by hand, never to grant
+// Workflows on the App, which would change nothing.
+func TestAMergeThatBringsTheBasesWorkflowsOnTheKeyBrokerSaysToMergeItByHand(t *testing.T) {
+	h, mg := mergeHarness(t, withFixerApp, onTheKeyBroker)
+	fixablePR(h, "zhuravel", nil)
+	mg.behind, mg.workflows = true, []string{".github/workflows/ci.yml"}
+	id := h.fix(FixPayload{Mode: FixModeMerge})
+	h.handle()
+	h.wantDone(id)
+	if _, pushes := mg.made(); len(pushes) != 0 {
+		t.Errorf("pushes = %v, want none", pushes)
+	}
+	pr := h.wantState(2, store.PRNeedsAttention)
+	want := "fix: magnum did not merge the parent of talkable/talkable#2: the merge of master at c0c0c0c brings its workflow changes (1 file): " +
+		identity.BrokerWorkflowsWords + " (" + fixerAppName + "); merge it on GitHub (Update branch)"
+	if got := deref(pr.LastError); got != want {
+		t.Errorf("attention = %q, want %q", got, want)
+	}
+}
