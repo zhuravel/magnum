@@ -11484,8 +11484,9 @@ const (
 	MemoryWarn     = 2
 	MemoryCritical = 4
 )
-    The kernel's memory pressure levels (kern.memorystatus_vm_pressure_level);
-    MemoryUnknown is a sample without one.
+    The kernel's memory pressure levels (kern.memorystatus_vm_pressure_level; on
+    Linux the user slice's PSI mapped to them, MemoryPSI.level); MemoryUnknown
+    is a sample without one.
 
 const (
 	ApplyFinished = "finished" // the files held what the apply wrote (or part of it, completed): recorded applied
@@ -13714,9 +13715,10 @@ type Deps struct {
 	// read.
 	LookPath func(file string) (string, error)
 	// MemoryRunner runs the memory probe's two sysctl commands at the health
-	// checks (memory.go); FromApp sets the App's runner, which Runner is too.
-	// A port of its own keeps the probe out of the commands a test scripts
-	// for Runner. nil = no memory sample.
+	// checks (memory.go; on Linux the probe reads files and runs nothing, but
+	// samples only with a runner too); FromApp sets the App's runner, which
+	// Runner is too. A port of its own keeps the probe out of the commands a
+	// test scripts for Runner. nil = no memory sample.
 	MemoryRunner execx.Runner
 	// Boot reads the Mac's boot at the start, which ends a drain for a
 	// reboot begun on another boot (reboot_drain.go); nil reads it through
@@ -14781,9 +14783,14 @@ type MachineProcs struct {
 	// Table reads the process table with each process's resident memory and
 	// its start in ProcessStart's words (execx.ProcessTableRSS).
 	Table func(ctx context.Context) ([]execx.Process, error)
-	// Cwds reads the working directories of pids, within strayCwdTimeout
-	// (execx.ProcessCwds).
+	// Cwds reads the working directories of pids: lsof within
+	// strayCwdTimeout on macOS (execx.ProcessCwds), /proc's links on Linux
+	// (execx.ProcCwds).
 	Cwds func(ctx context.Context, pids []int) (map[int]string, error)
+	// Reapers are the pids an orphan of this user is reparented to
+	// (execx.OrphanReapers: launchd, or on Linux pid 1 and the user's systemd
+	// manager); nil reads execx.OrphanReapers.
+	Reapers func() []int
 	// Start reads when pid started (execx.ProcessStart).
 	Start func(ctx context.Context, pid int) (string, error)
 	// Signal sends sig to pid, or to the process group -pid
@@ -14825,30 +14832,70 @@ func (h MemoryHold) Line(now time.Time) string
     Line is the hold as the memory line says it: "new automatic rounds held
     since 09:17 (warn or critical since 09:07)".
 
+type MemoryPSI struct {
+	From   string  `json:"from"`
+	Some60 float64 `json:"some_avg60"`
+	Full60 float64 `json:"full_avg60"`
+}
+    MemoryPSI is the pressure stall information a Linux level was read
+    from: From names its cgroup ("user-1001.slice") or "machine" for
+    /proc/pressure/memory; Some60 and Full60 are the shares of the last minute,
+    in percent, that some task, or all of them at once, stalled on memory.
+
 type MemorySample struct {
 	// Level is kern.memorystatus_vm_pressure_level (MemoryNormal,
-	// MemoryWarn, MemoryCritical), MemoryUnknown when it could not be read;
-	// Pressure names it ("normal", "warn", "critical", "unknown").
+	// MemoryWarn, MemoryCritical) on macOS, PSI's level on Linux,
+	// MemoryUnknown when it could not be read; Pressure names it ("normal",
+	// "warn", "critical", "unknown").
 	Level    int    `json:"level"`
 	Pressure string `json:"pressure"`
-	// Swap is vm.swapusage; nil when it could not be read.
+	// Swap is vm.swapusage on macOS, /proc/meminfo's on Linux; nil when it
+	// could not be read.
 	Swap      *MemorySwap `json:"swap,omitempty"`
 	SampledAt time.Time   `json:"sampled_at"`
 	// Cause says why the level, the swap or both are unknown ("" when both
 	// were read).
 	Cause string `json:"cause,omitempty"`
+	// PSI is the stall shares a Linux level was read from, Slice the user
+	// slice's memory against its memory.high (memory_psi.go); nil on macOS,
+	// and when they could not be read.
+	PSI   *MemoryPSI   `json:"psi,omitempty"`
+	Slice *MemorySlice `json:"slice,omitempty"`
 }
     MemorySample is one reading of the machine's memory.
 
 func ReadMemory(ctx context.Context, r execx.Runner, now time.Time) MemorySample
     ReadMemory takes a memory sample at now through r: the pressure level and
     the swap, each read and parsed on its own, so one that fails leaves the
-    other's reading in the sample (`magnum doctor` reads it so).
+    other's reading in the sample (`magnum doctor` reads it so). On Linux it
+    reads this machine's files and runs nothing (memory_psi.go).
+
+func ReadMemoryIn(ctx context.Context, r execx.Runner, root fs.FS, now time.Time) MemorySample
+    ReadMemoryIn is ReadMemory with Linux's files (/proc, /sys/fs/cgroup) read
+    under root, nil for this machine's: a doctor test's fake root.
+
+func (s MemorySample) PSIText() string
+    PSIText is the stall shares a Linux level was read from, as the status
+    line and the doctor say them: "some 14.8%, full 2.1% of the last minute,
+    PSI of user-1001.slice"; "" without them (macOS).
+
+func (s MemorySample) SliceText() string
+    SliceText is the user slice's memory against its memory.high:
+    "user-1001.slice 46.9 of 47.0 GB (memory.high)", "user-1001.slice 21.4 GB
+    (no memory.high)"; "" without it (macOS).
 
 func (s MemorySample) SwapText() string
     SwapText is the swap as the status line, the doctor, the events and the
     toast say it: "swap 49.1 of 50.0 GB used" (GB of 2³⁰ bytes, as the disk line
     and Activity Monitor count them), or "swap unknown".
+
+type MemorySlice struct {
+	Name         string `json:"name"`
+	CurrentBytes int64  `json:"current_bytes"`
+	HighBytes    int64  `json:"high_bytes,omitempty"`
+}
+    MemorySlice is a Linux user slice's memory: its name, memory.current and
+    memory.high in bytes (HighBytes 0: none, "max").
 
 type MemorySwap struct {
 	UsedBytes  int64 `json:"used_bytes"`
@@ -17604,6 +17651,16 @@ func OrphanReapersOn(goos string, proc fs.FS, uid int) []int
     it, not to pid 1. The manager is read from proc (a /proc): a process named
     systemd whose real uid is uid and whose arguments hold --user. A nil proc,
     or none in it, leaves pid 1 alone.
+
+func ProcCwds(root fs.FS, pids []int) (map[int]string, error)
+    ProcCwds reads the working directory of each of pids from root, the
+    machine's file system (Linux), with no program run: the link proc/<pid>/cwd,
+    which the kernel resolves without touching the volume. A pid whose link
+    cannot be read (it ended, or is another user's) is left out. The kernel's
+    mark of a removed directory (" (deleted)") is cut, so the path reads as
+    macOS's lsof names it, by the path it had; the mark is kept when a folder of
+    the link's very name exists under root, a live folder so named. No pids, no
+    read; a root whose proc cannot be read at all (nil, or no proc) is an error.
 
 func ProcessCwds(ctx context.Context, r Runner, pids []int, timeout time.Duration) (map[int]string, error)
     ProcessCwds reads the working directory of each of pids through r, a probe

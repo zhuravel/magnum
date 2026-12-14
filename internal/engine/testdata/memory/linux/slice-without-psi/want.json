@@ -1,0 +1,4 @@
+{"sample": {"level": 1, "pressure": "normal", "swap": {"used_bytes": 0, "total_bytes": 0},
+  "psi": {"from": "machine", "some_avg60": 0.04, "full_avg60": 0},
+  "slice": {"name": "user-1001.slice", "current_bytes": 22981906432}},
+ "failures": []}

@@ -127,24 +127,31 @@ func doctorShimsFix(shell string) string {
 }
 
 // doctorMemory reads the machine's memory pressure level and swap now, as
-// the daemon samples them (engine.ReadMemory, two sysctl commands): a WARN
-// at critical pressure, which slows every agent, and a SKIP when the level
-// cannot be read (no such sysctl off macOS). Nothing in magnum acts on it.
+// the daemon samples them (engine.ReadMemoryIn: two sysctl commands on
+// macOS, the user slice's PSI and /proc/meminfo on Linux, with the slice
+// against its memory.high): a WARN at critical pressure, which slows every
+// agent, and a SKIP when the level cannot be read.
 func doctorMemory(ctx context.Context, d doctorDeps) []doctorCheck {
 	const name = "memory"
 	if d.Run == nil {
 		return nil
 	}
-	s := engine.ReadMemory(ctx, d.Run, time.Now())
+	s := engine.ReadMemoryIn(ctx, d.Run, d.MemoryRoot, time.Now())
 	pressure := "memory pressure " + engine.PressureName(s.Level)
-	swap := s.SwapText()
+	if psi := s.PSIText(); psi != "" {
+		pressure += " (" + psi + ")"
+	}
+	swap, slice := s.SwapText(), ""
+	if t := s.SliceText(); t != "" {
+		slice = ", " + t
+	}
 	switch {
 	case s.Level == engine.MemoryUnknown:
-		return []doctorCheck{doctorSkipped(name, pressure+" ("+s.Cause+"), "+swap)}
+		return []doctorCheck{doctorSkipped(name, pressure+" ("+s.Cause+"), "+swap+slice)}
 	case s.Swap == nil:
 		swap += " (" + s.Cause + ")"
 	}
-	detail := pressure + ", " + swap
+	detail := pressure + ", " + swap + slice
 	if s.Level == engine.MemoryCritical {
 		return []doctorCheck{doctorWarned(name, detail,
 			"quit what the machine does not need: it swaps, and every agent and test runs slower; `magnum status` counts magnum's live agents (idle ones park after [daemon] park_idle_after)")}

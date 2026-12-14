@@ -9,10 +9,11 @@ package engine
 // folder and the pane were still there. The health check starts a sweep at
 // most once a minute, as the memory sample, on a goroutine of its own (the
 // tick never waits for ps, lsof or the signals' wait), and a round's end asks
-// for one at the next check: a process group whose every member runs under
-// launchd in a scratch folder that is gone, or whose round ended
-// strayEnded ago, gets TERM, then KILL after strayTermWait, each signal only
-// while ProcessStart still reads the start each member had.
+// for one at the next check: a process group whose every member runs under a
+// reaper of orphans (launchd; on Linux pid 1 or the user's systemd manager)
+// in a scratch folder that is gone, or whose round ended strayEnded ago,
+// gets TERM, then KILL after strayTermWait, each signal only while
+// ProcessStart still reads the start each member had.
 
 import (
 	"cmp"
@@ -51,7 +52,8 @@ const (
 
 const (
 	// strayEvery bounds how often a sweep starts; strayCwdTimeout bounds
-	// lsof's read of the working directories (a slow volume can block it).
+	// lsof's read of the working directories on macOS (a slow volume can
+	// block it; Linux reads /proc's links, which touch no volume).
 	strayEvery      = time.Minute
 	strayCwdTimeout = 5 * time.Second
 	// strayTermWait is how long a group gets after its TERM before its
@@ -75,9 +77,14 @@ type MachineProcs struct {
 	// Table reads the process table with each process's resident memory and
 	// its start in ProcessStart's words (execx.ProcessTableRSS).
 	Table func(ctx context.Context) ([]execx.Process, error)
-	// Cwds reads the working directories of pids, within strayCwdTimeout
-	// (execx.ProcessCwds).
+	// Cwds reads the working directories of pids: lsof within
+	// strayCwdTimeout on macOS (execx.ProcessCwds), /proc's links on Linux
+	// (execx.ProcCwds).
 	Cwds func(ctx context.Context, pids []int) (map[int]string, error)
+	// Reapers are the pids an orphan of this user is reparented to
+	// (execx.OrphanReapers: launchd, or on Linux pid 1 and the user's systemd
+	// manager); nil reads execx.OrphanReapers.
+	Reapers func() []int
 	// Start reads when pid started (execx.ProcessStart).
 	Start func(ctx context.Context, pid int) (string, error)
 	// Signal sends sig to pid, or to the process group -pid
@@ -92,17 +99,31 @@ type MachineProcs struct {
 	Shell func(ctx context.Context, pane string) (int, error)
 }
 
-// systemProcs are the real ps, lsof and kill(2) over run, the scratch
-// roots of space, and the pane shells h reads (nil: none).
+// systemProcs are the real ps, lsof (macOS) or /proc (Linux) and kill(2)
+// over run, the scratch roots of space, and the pane shells h reads (nil:
+// none), for the system magnum acts for (execx.HostOS).
 func systemProcs(run execx.Runner, space *scratch.Space, h agents.Herdr) MachineProcs {
+	return systemProcsOn(execx.HostOS(), os.DirFS("/"), os.Getuid(), run, space, h)
+}
+
+// systemProcsOn is systemProcs on goos with root for the machine's file
+// system and uid for the user whose systemd manager reaps orphans: off macOS
+// the working directories are its /proc's cwd links (no lsof) and the
+// reapers are read from its /proc.
+func systemProcsOn(goos string, root fs.FS, uid int, run execx.Runner, space *scratch.Space, h agents.Herdr) MachineProcs {
+	proc, _ := fs.Sub(root, "proc") // a valid name: never an error
 	p := MachineProcs{
 		Table: func(ctx context.Context) ([]execx.Process, error) { return execx.ProcessTableRSS(ctx, run) },
 		Cwds: func(ctx context.Context, pids []int) (map[int]string, error) {
 			return execx.ProcessCwds(ctx, run, pids, strayCwdTimeout)
 		},
-		Start:  func(ctx context.Context, pid int) (string, error) { return execx.ProcessStart(ctx, run, pid) },
-		Signal: syscall.Kill,
-		Folder: space.FolderOf,
+		Reapers: func() []int { return execx.OrphanReapersOn(goos, proc, uid) },
+		Start:   func(ctx context.Context, pid int) (string, error) { return execx.ProcessStart(ctx, run, pid) },
+		Signal:  syscall.Kill,
+		Folder:  space.FolderOf,
+	}
+	if goos != "darwin" {
+		p.Cwds = func(_ context.Context, pids []int) (map[int]string, error) { return execx.ProcCwds(root, pids) }
 	}
 	if h != nil {
 		p.Shell = func(ctx context.Context, pane string) (int, error) {
@@ -159,10 +180,12 @@ func (e *Engine) checkStrays(ctx context.Context) {
 	})
 }
 
-// strayGroup is a process group whose every member runs under launchd.
+// strayGroup is a process group whose every member runs under a reaper of
+// orphans; under names that reaper as the events say it (strayReaper).
 type strayGroup struct {
 	pgid    int
 	members []execx.Process
+	under   string
 }
 
 // key names the group for EventStrayKept's once: its pgid and its first
@@ -170,9 +193,11 @@ type strayGroup struct {
 func (g strayGroup) key() string { return fmt.Sprintf("%d %s", g.pgid, g.members[0].Start) }
 
 // orphanGroups are the process groups of table whose every member (a
-// process that runs: no zombie) has launchd for its parent, ppid 1, and a
-// start, by pgid; never pid or group 1, nor this process or its group.
-func orphanGroups(table []execx.Process) []strayGroup {
+// process that runs: no zombie) has a reaper of orphans for its parent
+// (reapers: launchd, ppid 1, on macOS; on Linux pid 1 or the user's systemd
+// manager) and a start, by pgid, each with the reaper it runs under as goos
+// names it; never pid or group 1, a reaper, nor this process or its group.
+func orphanGroups(table []execx.Process, reapers []int, goos string) []strayGroup {
 	self, selfGroup := os.Getpid(), syscall.Getpgrp()
 	byGroup := map[int][]execx.Process{}
 	for _, p := range table {
@@ -184,29 +209,60 @@ func orphanGroups(table []execx.Process) []strayGroup {
 	for _, pgid := range slices.Sorted(maps.Keys(byGroup)) {
 		ms := byGroup[pgid]
 		if pgid == selfGroup || slices.ContainsFunc(ms, func(p execx.Process) bool {
-			return p.PPID != 1 || p.PID <= 1 || p.PID == self || p.Start == ""
+			return !slices.Contains(reapers, p.PPID) || p.PID <= 1 || p.PID == self || p.Start == "" || slices.Contains(reapers, p.PID)
 		}) {
 			continue
 		}
-		out = append(out, strayGroup{pgid: pgid, members: ms})
+		out = append(out, strayGroup{pgid: pgid, members: ms, under: strayReaper(goos, table, ms[0].PPID)})
 	}
 	return out
 }
 
+// strayReaper names the reaper of orphans ppid as the sweep's events say it:
+// launchd on macOS; elsewhere "systemd --user" for the user's manager (the
+// one reaper but pid 1, execx.OrphanReapersOn), else pid 1's name in table
+// ("systemd"), "init" when the table does not show it.
+func strayReaper(goos string, table []execx.Process, ppid int) string {
+	switch {
+	case goos == "darwin":
+		return "launchd"
+	case ppid != 1:
+		return "systemd --user"
+	}
+	if i := slices.IndexFunc(table, func(p execx.Process) bool { return p.PID == 1 }); i >= 0 && table[i].Name != "" {
+		return strayName(table[i].Name)
+	}
+	return "init"
+}
+
+// strayReapers names the reapers of orphans of goos as a warning says them:
+// "launchd" on macOS, "pid 1 or the user's systemd manager" elsewhere.
+func strayReapers(goos string) string {
+	if goos == "darwin" {
+		return "launchd"
+	}
+	return "pid 1 or the user's systemd manager"
+}
+
 // sweepStrays is one sweep: the process table, then the working directories
-// of the members of the groups whose every member runs under launchd (lsof
-// asks about no other pid), then each such group's verdict (vetStrays) and
-// the stop of a stray one (stopStrays). A table or a lookup that fails
-// stops nothing and is warned about once until a read works again.
+// of the members of the groups whose every member runs under a reaper of
+// orphans (no other pid is asked about), then each such group's verdict
+// (vetStrays) and the stop of a stray one (stopStrays). A table or a lookup
+// that fails stops nothing and is warned about once until a read works
+// again.
 func (e *Engine) sweepStrays(ctx context.Context) {
-	p, w := e.d.MachineProcs, &e.mem.strays
+	p, w, goos := e.d.MachineProcs, &e.mem.strays, execx.HostOS()
 	table, err := p.Table(ctx)
 	if err != nil {
 		e.strayWarn(ctx, &w.tableWarned, "stray sweep: cannot read the process table; nothing was stopped", err)
 		return
 	}
 	w.tableWarned = false
-	groups := orphanGroups(table)
+	reapers := execx.OrphanReapers
+	if p.Reapers != nil {
+		reapers = p.Reapers
+	}
+	groups := orphanGroups(table, reapers(), goos)
 	if len(groups) == 0 {
 		return
 	}
@@ -218,7 +274,7 @@ func (e *Engine) sweepStrays(ctx context.Context) {
 	}
 	cwds, err := p.Cwds(ctx, pids)
 	if err != nil {
-		e.strayWarn(ctx, &w.cwdWarned, "stray sweep: cannot read the working directories of the processes under launchd; nothing was stopped", err)
+		e.strayWarn(ctx, &w.cwdWarned, "stray sweep: cannot read the working directories of the processes under "+strayReapers(goos)+"; nothing was stopped", err)
 		return
 	}
 	w.cwdWarned = false
@@ -248,12 +304,13 @@ func (e *Engine) strayWarn(ctx context.Context, warned *bool, msg string, err er
 }
 
 // strayVerdict is what the sweep knows of a stray group: the working
-// directory of its first member, whether that is gone, its scratch folder
-// and that folder's owner.
+// directory of its first member, whether that is gone, its scratch folder,
+// that folder's owner and the reaper the group runs under
+// (strayGroup.under).
 type strayVerdict struct {
-	cwd, folder string
-	gone        bool
-	owner       strayOwner
+	cwd, folder, under string
+	gone               bool
+	owner              strayOwner
 }
 
 // vetStrays decides whether g is a stray group: every member's working
@@ -264,7 +321,7 @@ type strayVerdict struct {
 // (EventStrayKept) and kept.
 func (e *Engine) vetStrays(ctx context.Context, g strayGroup, cwds map[int]string, owners *strayOwners) (strayVerdict, bool) {
 	p := e.d.MachineProcs
-	var v strayVerdict
+	v := strayVerdict{under: g.under}
 	var inRoot, outside []execx.Process
 	stray := true
 	for _, m := range g.members {
@@ -323,8 +380,8 @@ func (e *Engine) keptStrays(ctx context.Context, g strayGroup, inRoot, outside [
 	w.kept[g.key()] = true
 	o := outside[0]
 	e.event(context.WithoutCancel(ctx), "info", "", EventStrayKept,
-		fmt.Sprintf("process group %d left alone: %s under launchd in a scratch folder, but %s (pid %d) runs outside the scratch roots, in %s",
-			g.pgid, strayNamesText(inRoot), strayName(o.Name), o.PID, strayPath(cwds[o.PID])),
+		fmt.Sprintf("process group %d left alone: %s under %s in a scratch folder, but %s (pid %d) runs outside the scratch roots, in %s",
+			g.pgid, strayNamesText(inRoot), g.under, strayName(o.Name), o.PID, strayPath(cwds[o.PID])),
 		map[string]any{"pgid": g.pgid, "in_scratch": len(inRoot), "outside": len(outside), "outside_pid": o.PID,
 			"outside_name": strayName(o.Name), "outside_cwd": strayPath(cwds[o.PID])})
 }
@@ -425,8 +482,8 @@ func (e *Engine) strayStopped(ctx context.Context, pgid int, members []execx.Pro
 	if killed > 0 {
 		signals += fmt.Sprintf(", then KILL to %d after %s", killed, humanDuration(strayTermWait))
 	}
-	msg := fmt.Sprintf("stopped %s under launchd (%s, %s, process group %d) in %s: %s", textx.Count(len(members), "stray process", "stray processes"),
-		strayNamesText(members), memSizeText(rss), pgid, where, signals)
+	msg := fmt.Sprintf("stopped %s under %s (%s, %s, process group %d) in %s: %s", textx.Count(len(members), "stray process", "stray processes"),
+		v.under, strayNamesText(members), memSizeText(rss), pgid, where, signals)
 	if w := v.owner.words(); w != "" {
 		msg += "; its scratch folder is " + w + "'s"
 	}

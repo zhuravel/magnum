@@ -7,7 +7,8 @@ package engine
 // nothing of memory. The health check starts a sample of the kernel's
 // pressure level and the swap at most once a minute, on a goroutine of its
 // own, and a later check records it. Lasting pressure holds new automatic
-// review rounds (memory_hold.go); the swap holds nothing.
+// review rounds (memory_hold.go); the swap holds nothing. On Linux the
+// sample reads files instead of sysctl (memory_psi.go).
 
 import (
 	"context"
@@ -39,7 +40,8 @@ const KVMachineMemory = "machine.memory"
 // level is unknown changes nothing.
 const EventMemoryPressure = "machine.memory_pressure"
 
-// The kernel's memory pressure levels (kern.memorystatus_vm_pressure_level);
+// The kernel's memory pressure levels (kern.memorystatus_vm_pressure_level;
+// on Linux the user slice's PSI mapped to them, MemoryPSI.level);
 // MemoryUnknown is a sample without one.
 const (
 	MemoryUnknown  = 0
@@ -59,36 +61,43 @@ const (
 	// level that flaps through normal does not toast again at once.
 	memoryToastKey    = "memory:critical"
 	memoryToastWindow = time.Hour
-	// The probe's fixed command: macOS's sysctl, at its absolute path as
-	// notify's osascript and reveal's commands are, and the two values it
-	// reads. Another system (Linux has neither value) answers with a
-	// failure.
+	// The probe's fixed command on macOS: its sysctl, at its absolute path
+	// as notify's osascript and reveal's commands are, and the two values it
+	// reads. Linux reads files instead (memory_psi.go).
 	sysctlPath  = "/usr/sbin/sysctl"
 	pressureOID = "kern.memorystatus_vm_pressure_level"
 	swapOID     = "vm.swapusage"
 )
 
-// The kinds of failure of a part of a sample (memoryFailure.kind).
+// The kinds of failure of a part of a sample (memoryFailure.kind; Linux
+// adds memoryFailRead).
 const (
 	memoryFailExit    = "exit"    // sysctl exited non-zero
 	memoryFailTimeout = "timeout" // sysctl did not answer within the timeout
 	memoryFailStart   = "start"   // sysctl did not run
-	memoryFailParse   = "parse"   // sysctl printed no level or swap reading
+	memoryFailParse   = "parse"   // sysctl printed, or a file holds, no level or swap reading
 )
 
 // MemorySample is one reading of the machine's memory.
 type MemorySample struct {
 	// Level is kern.memorystatus_vm_pressure_level (MemoryNormal,
-	// MemoryWarn, MemoryCritical), MemoryUnknown when it could not be read;
-	// Pressure names it ("normal", "warn", "critical", "unknown").
+	// MemoryWarn, MemoryCritical) on macOS, PSI's level on Linux,
+	// MemoryUnknown when it could not be read; Pressure names it ("normal",
+	// "warn", "critical", "unknown").
 	Level    int    `json:"level"`
 	Pressure string `json:"pressure"`
-	// Swap is vm.swapusage; nil when it could not be read.
+	// Swap is vm.swapusage on macOS, /proc/meminfo's on Linux; nil when it
+	// could not be read.
 	Swap      *MemorySwap `json:"swap,omitempty"`
 	SampledAt time.Time   `json:"sampled_at"`
 	// Cause says why the level, the swap or both are unknown ("" when both
 	// were read).
 	Cause string `json:"cause,omitempty"`
+	// PSI is the stall shares a Linux level was read from, Slice the user
+	// slice's memory against its memory.high (memory_psi.go); nil on macOS,
+	// and when they could not be read.
+	PSI   *MemoryPSI   `json:"psi,omitempty"`
+	Slice *MemorySlice `json:"slice,omitempty"`
 }
 
 // MemorySwap is the swap in use and the swap files' size, in bytes.
@@ -124,17 +133,32 @@ func (s MemorySample) SwapText() string {
 
 // ReadMemory takes a memory sample at now through r: the pressure level and
 // the swap, each read and parsed on its own, so one that fails leaves the
-// other's reading in the sample (`magnum doctor` reads it so).
+// other's reading in the sample (`magnum doctor` reads it so). On Linux it
+// reads this machine's files and runs nothing (memory_psi.go).
 func ReadMemory(ctx context.Context, r execx.Runner, now time.Time) MemorySample {
-	s, _ := readMemory(ctx, r, memoryProbe{}, now)
+	return ReadMemoryIn(ctx, r, nil, now)
+}
+
+// ReadMemoryIn is ReadMemory with Linux's files (/proc, /sys/fs/cgroup) read
+// under root, nil for this machine's: a doctor test's fake root.
+func ReadMemoryIn(ctx context.Context, r execx.Runner, root fs.FS, now time.Time) MemorySample {
+	s, _ := readMemory(ctx, r, memoryProbe{root: root}, now)
 	return s
 }
 
-// memoryProbe is the command a sample runs and its timeout; the zero value
-// is sysctlPath and memoryTimeout (tests set another).
+// memoryProbe is how a sample reads: on macOS the command it runs and its
+// timeout, on Linux the files' root and the user slice; the zero value is
+// the system magnum acts for (execx.HostOS), sysctlPath, memoryTimeout,
+// this machine's / and this uid's slice (tests set others).
 type memoryProbe struct {
 	bin     string
 	timeout time.Duration
+	// goos is the system the sample reads as; root is the file system
+	// Linux's files are read from and slice the user slice's folder under
+	// cgroupRoot ("user.slice/user-1001.slice").
+	goos  string
+	root  fs.FS
+	slice string
 }
 
 func (p memoryProbe) withDefaults() memoryProbe {
@@ -144,7 +168,10 @@ func (p memoryProbe) withDefaults() memoryProbe {
 	if p.timeout <= 0 {
 		p.timeout = memoryTimeout
 	}
-	return p
+	if p.goos == "" {
+		p.goos = execx.HostOS()
+	}
+	return p.linuxDefaults() // memory_psi.go
 }
 
 // memoryFailure is a part of a sample that could not be read: its oid and
@@ -157,11 +184,29 @@ type memoryFailure struct {
 }
 
 // readMemory is ReadMemory through probe p, with each part that is unknown
-// as a memoryFailure, in the order of the sample's Cause. A sysctl missing
-// at its path, or ctx ending, leaves the swap unread.
+// as a memoryFailure, in the order of the sample's Cause: Linux's files
+// (readLinux), else the sysctl commands (readSysctl).
 func readMemory(ctx context.Context, r execx.Runner, p memoryProbe, now time.Time) (MemorySample, []memoryFailure) {
 	p = p.withDefaults()
 	s := MemorySample{SampledAt: now}
+	var fails []memoryFailure
+	if p.goos == "linux" {
+		fails = p.readLinux(&s)
+	} else {
+		fails = p.readSysctl(ctx, r, &s)
+	}
+	s.Pressure = PressureName(s.Level)
+	texts := make([]string, len(fails))
+	for i, f := range fails {
+		texts[i] = f.text
+	}
+	s.Cause = strings.Join(texts, "; ")
+	return s, fails
+}
+
+// readSysctl reads s's level and swap with the two sysctl commands. A
+// sysctl missing at its path, or ctx ending, leaves the swap unread.
+func (p memoryProbe) readSysctl(ctx context.Context, r execx.Runner, s *MemorySample) []memoryFailure {
 	var fails []memoryFailure
 	if out, err := p.sysctl(ctx, r, pressureOID); err != nil {
 		fails = append(fails, p.failure(pressureOID, err))
@@ -179,13 +224,7 @@ func readMemory(ctx context.Context, r execx.Runner, p memoryProbe, now time.Tim
 			s.Swap = swap
 		}
 	}
-	s.Pressure = PressureName(s.Level)
-	texts := make([]string, len(fails))
-	for i, f := range fails {
-		texts[i] = f.text
-	}
-	s.Cause = strings.Join(texts, "; ")
-	return s, fails
+	return fails
 }
 
 // sysctl prints the value of oid (`sysctl -n <oid>`): a read-only probe

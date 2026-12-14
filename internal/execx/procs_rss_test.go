@@ -3,9 +3,12 @@ package execx
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"maps"
+	"os"
 	"slices"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -67,5 +70,45 @@ func TestProcessCwdsReadsLsofsNames(t *testing.T) {
 	none := &Fake{}
 	if got, err := ProcessCwds(context.Background(), none, nil, time.Second); err != nil || len(got) != 0 || len(none.Calls) != 0 {
 		t.Errorf("no pids: %v, %v, %d calls", got, err, len(none.Calls))
+	}
+}
+
+// On Linux the working directories are the links proc/<pid>/cwd of the
+// machine's file system, read without lsof: the kernel's mark of a removed
+// directory (" (deleted)") is cut, so the path reads as macOS's lsof names
+// it, unless a folder of that very name (" (deleted)" and all) exists, which
+// is a live folder so named; a pid whose link cannot be read (it ended, or
+// is another user's) is left out. No pids read nothing; a /proc that cannot
+// be read is an error.
+func TestProcCwdsReadsTheCwdLinksOfProc(t *testing.T) {
+	link := func(target string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(target), Mode: fs.ModeSymlink | 0o777}
+	}
+	root := fstest.MapFS{
+		"proc/410/cwd":  link("/home/alice/.ms/r/abcdefgh/copy"),
+		"proc/411/cwd":  link("/home/alice/.ms/r/bcdefghi/own-head (deleted)"),
+		"proc/412/comm": {Data: []byte("node\n")}, // a process whose cwd link is not readable: left out
+		"proc/413/cwd":  {Data: []byte("not a link")},
+		"proc/414/cwd":  link("/home/alice/.ms/r/cdefghij/live (deleted)"),
+		"home/alice/.ms/r/cdefghij/live (deleted)": {Mode: fs.ModeDir | 0o755}, // a live folder so named
+		"proc/415/cwd": link("/home/alice/.ms/r/defghijk/gone (deleted) (deleted)"), // such a folder, removed
+	}
+	got, err := ProcCwds(root, []int{411, 410, 412, 413, 414, 415, 999, 410})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{410: "/home/alice/.ms/r/abcdefgh/copy", 411: "/home/alice/.ms/r/bcdefghi/own-head",
+		414: "/home/alice/.ms/r/cdefghij/live (deleted)", 415: "/home/alice/.ms/r/defghijk/gone (deleted)"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("cwds = %v, want %v", got, want)
+	}
+	if got, err := ProcCwds(root, nil); err != nil || len(got) != 0 {
+		t.Errorf("no pids: %v, %v", got, err)
+	}
+	if _, err := ProcCwds(nil, []int{410}); err == nil {
+		t.Error("no file system read as an answer")
+	}
+	if _, err := ProcCwds(os.DirFS(t.TempDir()), []int{410}); err == nil {
+		t.Error("a /proc that does not exist read as an answer")
 	}
 }

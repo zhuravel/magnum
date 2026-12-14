@@ -317,8 +317,9 @@ func groupsUnderPanes(table []execx.Process, groups []*procGroup, owners *strayO
 }
 
 // groupsInScratch maps to the owner of its scratch folder each group still
-// unmapped of which a member's working directory is in one: lsof asked
-// about those groups' members, within strayCwdTimeout.
+// unmapped of which a member's working directory is in one, as
+// MachineProcs.Cwds reads those groups' members (lsof within
+// strayCwdTimeout on macOS, /proc's links on Linux).
 func (e *Engine) groupsInScratch(ctx context.Context, groups []*procGroup, owners *strayOwners, from map[int]string) {
 	p := e.d.MachineProcs
 	if p.Cwds == nil || p.Folder == nil {

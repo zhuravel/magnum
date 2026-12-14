@@ -167,6 +167,9 @@ type doctorDeps struct {
 	// Stat is how the scratch check asks whether a folder is there (the
 	// scratch roots it sizes with du); nil: os.Stat.
 	Stat func(path string) (fs.FileInfo, error)
+	// MemoryRoot is where the memory check reads Linux's files (/proc,
+	// /sys/fs/cgroup) off macOS (engine.ReadMemoryIn); nil: this machine's.
+	MemoryRoot fs.FS
 	// Volumes names the volumes other than the boot volume that paths are
 	// on (stall.Detector.Volumes: the mount table, nothing on a volume
 	// opened), which the signature check reads; nil names none.
