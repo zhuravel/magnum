@@ -391,9 +391,10 @@ type Deps struct {
 	// read.
 	LookPath func(file string) (string, error)
 	// MemoryRunner runs the memory probe's two sysctl commands at the health
-	// checks (memory.go); FromApp sets the App's runner, which Runner is too.
-	// A port of its own keeps the probe out of the commands a test scripts
-	// for Runner. nil = no memory sample.
+	// checks (memory.go; on Linux the probe reads files and runs nothing, but
+	// samples only with a runner too); FromApp sets the App's runner, which
+	// Runner is too. A port of its own keeps the probe out of the commands a
+	// test scripts for Runner. nil = no memory sample.
 	MemoryRunner execx.Runner
 	// Boot reads the Mac's boot at the start, which ends a drain for a
 	// reboot begun on another boot (reboot_drain.go); nil reads it through
