@@ -109,7 +109,7 @@ model_limit_cooldown = "5h"       # a model capped on its own (health pattern mo
 restart_on_new_build = false      # true: once a new bin/magnum on disk passes its config check, the daemon restarts
                                   # on it at the first tick with no round claiming, reviewing or verifying and no
                                   # notes curation or retro running (it exits for launchd to start the new build;
-                                  # dispatch never stops for it; needs launchd)
+                                  # dispatch never stops for it; needs launchd, or off macOS systemd_unit below)
 shell_path = true                 # at its start the daemon asks your login shell for its PATH ($SHELL -ilc, 20s at
                                   # most, once more for 40s when it answered nothing) and appends the directories
                                   # its own PATH lacks (launchd's stays first, mise's shims still win), so its
@@ -118,6 +118,13 @@ shell_path = true                 # at its start the daemon asks your login shel
                                   # a change of your shell's PATH takes effect at the next daemon-restart; event
                                   # daemon.shell_path, `magnum status` shows the count; the CLI keeps its own PATH;
                                   # the factory daemon does the same at its start and says it in logs/factory.log
+systemd_unit = "magnum-review.service" # off macOS: the system unit that runs the review daemon (User= you,
+                                  # Restart=always; the server's infrastructure writes it, magnum never writes,
+                                  # starts or stops one): daemon-restart and install send its main process SIGTERM
+                                  # and wait for the new one Restart=always starts, status and doctor read it with
+                                  # `systemctl show`; a daemon whose environment holds MAGNUM_SUPERVISOR=systemd and
+                                  # systemd's INVOCATION_ID counts as supervised (restart_on_new_build, a saved
+                                  # config's restart, a landed skill's, a move of the panes)
 open_hold = "30m"                 # `magnum open` (the board's o) that restores a parked PR in a slot holds the PR and
                                   # its slot for you as a pin does (no round, park, release or cleanup touches them)
                                   # until the later of the open plus this and human_cooldown after your last input in
@@ -1133,6 +1140,9 @@ heavy_stages = 1                  # heavy stages at once across tasks (a local r
 # herdr_socket = ""               # "" = the named session's own socket; else an absolute path (~ expands)
 herdr_session = "factory"         # the herdr session of the factory's panes (`herdr --session factory`): its own server
                                   # and windows, apart from the panes of magnum's reviews
+systemd_unit = "magnum-factory.service" # off macOS: the system unit that runs the factory daemon, as [daemon]
+                                  # systemd_unit is the review daemon's: `magnum factory install` restarts it, and
+                                  # drain, pause and resume reach the factory while systemd loads it
 # diff_pager = ""                 # the pager of the screen's d (GIT_PAGER): "" = git's own; "hunk pager" opens hunk on
                                   # the same diff, in the card's file order
 # browser = ""                    # the headless Chrome a qa stage starts for its walker: "" = the first of

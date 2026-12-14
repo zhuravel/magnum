@@ -18,6 +18,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/systemd"
 )
 
 // Factory is [factory]: the factory daemon that writes code from a Jira key
@@ -52,6 +53,11 @@ type Factory struct {
 	// <name>`): a separate server with its own windows, apart from the
 	// panes of magnum's reviews.
 	HerdrSession string `toml:"herdr_session"`
+	// SystemdUnit is the system unit that runs the factory daemon off macOS
+	// (systemd.DefaultFactoryUnit), as [daemon] systemd_unit is the review
+	// daemon's: `factory install` restarts it, and the factory counts as
+	// installed (drain, pause and resume reach it) while systemd loads it.
+	SystemdUnit string `toml:"systemd_unit"`
 	// Browser is the headless Chrome the factory starts for a qa stage and
 	// for staging QA, an absolute path after ~ expands; "" = the first of
 	// DefaultFactoryBrowsers that exists, else the first of
@@ -997,6 +1003,7 @@ func DefaultFactory() Factory {
 		MemoryGateSwap: 80,
 		HeavyStages:    1,
 		HerdrSession:   "factory",
+		SystemdUnit:    systemd.DefaultFactoryUnit,
 		Observe:        Duration{5 * time.Second},
 		Poll:           Duration{45 * time.Second},
 		HumanCooldown:  Duration{15 * time.Minute},
@@ -1444,6 +1451,9 @@ func (c *Config) validateFactory() []error {
 	}
 	if !herdrSessionRe.MatchString(f.HerdrSession) {
 		bad("factory.herdr_session %q must be a session name (letters, digits, . _ -)", f.HerdrSession)
+	}
+	if !systemd.ValidUnitName(f.SystemdUnit) {
+		bad("factory.systemd_unit %q must be a service unit's name (letters, digits, : _ . @ -, ending in .service)", f.SystemdUnit)
 	}
 	for _, d := range []struct {
 		key string

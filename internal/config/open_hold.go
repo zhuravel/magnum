@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/systemd"
 )
 
 // validateOpenHold checks [daemon] open_hold: 0 (a lasting pin) or a
@@ -10,6 +12,15 @@ import (
 func (d Daemon) validateOpenHold() []error {
 	if d.OpenHold.Duration < 0 {
 		return []error{fmt.Errorf("daemon.open_hold must be 0 (a lasting pin) or positive, got %s", d.OpenHold.Duration)}
+	}
+	return nil
+}
+
+// validateSystemdUnit checks [daemon] systemd_unit: a service unit's name,
+// which goes on systemctl's command line.
+func (d Daemon) validateSystemdUnit() []error {
+	if !systemd.ValidUnitName(d.SystemdUnit) {
+		return []error{fmt.Errorf("daemon.systemd_unit %q must be a service unit's name (letters, digits, : _ . @ -, ending in .service)", d.SystemdUnit)}
 	}
 	return nil
 }
