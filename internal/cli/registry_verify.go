@@ -236,7 +236,14 @@ type envRules struct {
 	keys  map[string]bool
 	known map[string]map[string]bool
 	paths map[string]bool
+	// dirs are the folders a PATH this machine writes holds: those of the
+	// frozen sessions' and the config's PATHs, and the system's.
+	dirs map[string]bool
 }
+
+// systemBinDirs are the system's folders of programs, which a PATH may
+// hold whatever this machine's sessions held.
+var systemBinDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin"}
 
 // refuse is why variable k with value v is refused, "" when it passes.
 func (r envRules) refuse(k, v string, m []store.PrefixMap) string {
@@ -244,6 +251,14 @@ func (r envRules) refuse(k, v string, m []store.PrefixMap) string {
 		return fmt.Sprintf("%s is no variable magnum writes", k)
 	}
 	if !executedEnv(k) {
+		return ""
+	}
+	if k == "PATH" {
+		for d := range strings.SplitSeq(v, ":") {
+			if d, _ = store.MapPath(d, m); !r.dirs[d] {
+				return fmt.Sprintf("PATH holds %q, a folder no PATH of this machine's magnum holds", d)
+			}
+		}
 		return ""
 	}
 	if r.paths[k] {
@@ -297,13 +312,21 @@ func executedEnv(k string) bool {
 // of the frozen registry's sessions (what this machine wrote before the
 // registry left).
 func macEnvRules(cfg *config.Config, l paths.Layout, frozen []store.SessionEnv) envRules {
-	r := envRules{keys: map[string]bool{}, known: map[string]map[string]bool{}, paths: map[string]bool{}}
+	r := envRules{keys: map[string]bool{}, known: map[string]map[string]bool{}, paths: map[string]bool{}, dirs: map[string]bool{}}
+	for _, d := range systemBinDirs {
+		r.dirs[d] = true
+	}
 	add := func(k, v string) {
 		r.keys[k] = true
 		if r.known[k] == nil {
 			r.known[k] = map[string]bool{}
 		}
 		r.known[k][v] = true
+		if k == "PATH" {
+			for d := range strings.SplitSeq(v, ":") {
+				r.dirs[d] = true
+			}
+		}
 	}
 	addAll := func(env map[string]string) {
 		for k, v := range env {

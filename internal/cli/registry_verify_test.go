@@ -131,6 +131,8 @@ func TestRegistryRehomeVerifyRefusals(t *testing.T) {
 			[]string{"sessions.env_json of row 1: BASH_ENV is no variable magnum writes"}},
 		{"env value", `UPDATE sessions SET env_json = json_set(env_json, '$.GIT_CONFIG_KEY_0', 'core.sshCommand') WHERE id = 1`,
 			[]string{`GIT_CONFIG_KEY_0 can run code, and its value "core.sshCommand" is none this machine's magnum writes`}},
+		{"env PATH", `UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '/usr/bin:/home/magnum/evil/bin') WHERE id = 1`,
+			[]string{`PATH holds "/home/magnum/evil/bin", a folder no PATH of this machine's magnum holds`}},
 		{"env path", `UPDATE sessions SET env_json = json_set(env_json, '$.MAGNUM_HOOK_BIN', '/home/magnum/evil') WHERE id = 1`,
 			[]string{"sessions.env_json:MAGNUM_HOOK_BIN of row 1 is /home/magnum/evil, under none", "MAGNUM_HOOK_BIN can run code"}},
 	} {

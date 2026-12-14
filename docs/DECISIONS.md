@@ -27005,7 +27005,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the config's roots or equal to the frozen value at the same row and column, every env variable one magnum
   writes, and the value of each that can run code (git's, ssh's, `PATH`, `BASH_ENV`, `NODE_OPTIONS`, Claude
   Code's env file, the hooks' binary, gh's host) one this machine writes: the frozen sessions', the config's, a
-  fixer App's git env, the staging resolver's (`engine.ResolvePaneEnv`). Then it restores every frozen slot row
+  fixer App's git env, the staging resolver's (`engine.ResolvePaneEnv`); a `PATH` folder by folder, each one a
+  frozen session's or the config's `PATH` holds, or a system folder of programs (a factory QA walker's `PATH` holds
+  the daemon's). Then it restores every frozen slot row
   and open assignment where it differs (the Mac's 18 slot folders would otherwise block provisioning), removes the
   slots the server added, holds the learn proposals in `gating` or `passed` and expires the notes proposals in
   `pending` or `applying` (the plan's "drafted" is no state of either: these are the ones that would act unseen),
@@ -27043,8 +27045,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestRegistryRehomeMovesTheRegistriesToTheServer (no pane move and no lost slot after it, where the
   reconcile's inventory found the slot and the copy lost before), TestRegistryRehomeRefusals,
   TestRegistrySnapshotCopiesTheThreeRegistries, TestRegistryRehomeReverseRestoresTheMacsRows,
-  TestRegistryRehomeVerifyRefusals (a trigger, a view, a path outside the roots, an unknown variable, a planted
-  value), TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders.
+  TestRegistryRehomeVerifyRefusals (a trigger, a view, a path outside the roots, an unknown variable, planted
+  values, a planted PATH folder), TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders.
 
 ## The factory (2026-11-03)
 

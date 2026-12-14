@@ -11422,8 +11422,8 @@ back. Build the same commit on both machines: a registry at another build's sche
   must be under this machine's roots (the data, state and config dirs, the checkout, the pools' and
   copies' folders, the clone roots, the scratch roots, the staging mirrors, each `--root`), or equal the
   frozen value. Every variable of a session's env must be one magnum writes, and a variable that can run
-  code (git's, ssh's, `PATH`, `BASH_ENV`, `NODE_OPTIONS` and the like) must have a value magnum writes
-  here. Then it restores the frozen registry's slots and copies and their open assignments, and removes
+  code (git's, ssh's, `BASH_ENV`, `NODE_OPTIONS` and the like) must have a value magnum writes here, and
+  each folder of a `PATH` must be one a `PATH` of this machine holds, or a system folder of programs. Then it restores the frozen registry's slots and copies and their open assignments, and removes
   the slots the other machine added. It holds the learn proposals that would land by themselves for you,
   expires the notes proposals that wait, and holds every factory push decision made after the snapshot:
   its card asks again.
