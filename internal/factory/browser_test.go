@@ -329,3 +329,22 @@ func TestStartBrowserThatCannotReadTheTableStopsItsBrowser(t *testing.T) {
 		t.Fatalf("the profile is still there: %v", err)
 	}
 }
+
+// Doctor's headless probe runs the factory's Chrome as the walk starts it,
+// less its DevTools: headless, its profile at the folder given, and a blank
+// page whose DOM it prints, so a machine where the probe runs is one where
+// the walk's browser starts.
+func TestHeadlessProbeArgsAreTheWalksLessItsDevTools(t *testing.T) {
+	got := HeadlessProbeArgs("/tmp/p")
+	for _, want := range []string{"--headless=new", "--user-data-dir=/tmp/p", "--disable-gpu", "--dump-dom"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("args %q lack %s", got, want)
+		}
+	}
+	if got[len(got)-1] != "about:blank" || slices.Index(got, "about:blank") != len(got)-1 {
+		t.Errorf("args %q, want one blank page, last", got)
+	}
+	if slices.ContainsFunc(got, func(a string) bool { return strings.HasPrefix(a, "--remote-debugging-") }) {
+		t.Errorf("args %q open DevTools", got)
+	}
+}
