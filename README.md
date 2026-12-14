@@ -2532,23 +2532,45 @@ push_as = "fixer-app"                # the publish pushes as the fixer App; the 
 
 `gh_config_dir` (kind `gh` only) is a gh config directory of the login's own, one block per owner when each
 owner needs a token of its own (`GH_CONFIG_DIR=<dir> gh auth login --hostname github.com --with-token`, the
-token on stdin). Every call as the identity runs there, with no `GH_TOKEN` or `GITHUB_TOKEN` of the
-environment over it: its reviews, approvals, CI dispatch (`ci_dispatch_as`) and the factory's PR open, which
-picks the gh identity of the repository's owner (the watch's identity or poll identity when that is `gh`, else
-its `auto_approve_as`, else the first `gh` identity). `magnum identities check` and `magnum doctor` check the
-login in that directory ("gh is logged in as … in …"), and doctor skips gh's default login when every `gh`
-identity has a directory of its own. Unset, the identity is gh's default login, as before. The key must be an
-absolute path after `~` expands (a relative one is under the config's directory) and is refused on an App,
-whose directory magnum keeps itself.
+token on stdin). On a Mac, add `--insecure-storage`: gh keeps a keyring token per host and login, not per
+directory, so a keyring login in another directory can replace the token of gh's default login. Every call as
+the identity runs there, with no `GH_TOKEN` or `GITHUB_TOKEN` of the environment over it: its reviews,
+approvals, CI dispatch (`ci_dispatch_as`), the factory's PR open and a local round. These pick the `gh`
+identity of the repository's owner, in this order:
+
+1. the watch's identity or poll identity, when that is `gh`
+2. the watch's `auto_approve_as`
+3. a `gh` identity with `gh_config_dir` that another watch of the same owner (its poll identity or
+   `auto_approve_as`) or a `[[repo]]` of that owner (`ci_dispatch_as`) names
+4. gh's default login: the first `gh` identity without `gh_config_dir`
+
+A directory never acts for an owner that no key ties it to. A watch that polls as an App and has no such
+identity gets an error from its local round and the factory's PR open, and `magnum doctor` warns that it
+needs your `gh` identity for the owner as the watch's `auto_approve_as`. Your login stays known there, because
+every `gh` identity is your own account. A config without any `gh_config_dir` (a Mac's) gets its first `gh`
+identity, as before.
+
+The factory's roles without an identity of their own act as you. These are every stage role, the QA walkers
+and the task's liaison. On a server their panes get the gh config directory of the owner's `gh` identity, with
+`GH_HOST` pinned and the GitHub tokens blank, and so does the overlap's `gh pr list`. The fixer keeps its own
+identity's environment. A `gh` identity without `gh_config_dir` leaves the panes on gh's default login, as
+before.
+
+`magnum identities check` and `magnum doctor` check the login in that directory ("gh is logged in as … in
+…"), and doctor skips gh's default login when every `gh` identity has a directory of its own. Unset, the
+identity is gh's default login, as before. The key must be an absolute path after `~` expands (a relative one
+is under the config's directory) and is refused on an App, whose directory magnum keeps itself.
 
 `former = true` (kind `app` only) declares an App whose login posted reviews that magnum still reads. A PR's
 former logins (the earlier reviews and threads its next round reads as its own after a watch moved to another
 identity) leave out an identity no longer declared; a former one stays declared without its key, so its login
 still counts. It takes only `name`, `kind`, `login` and `former`: no key, no `app_id` or `installation_id`, no
 token keys. It is never minted, polled or checked (`magnum identities` lists it as `former (never checked)`,
-doctor passes it with what it is for), and its reviews are never dismissed, with no warning: a change request
-it left stands until someone dismisses it. Validation refuses a watch, a repository, a role, `push_as` or
-`ci_dispatch_as` that names it.
+doctor passes it with what it is for), and its reviews are never dismissed. A change request it left stands
+until someone dismisses it, and GitHub's review decision stays "changes requested" after the new identity
+approves. When its latest review of a PR still requests changes, one `review.former_changes_requested_stays`
+event per PR names that review. Validation refuses a watch, a repository, a role, `push_as` or
+`ci_dispatch_as` that names it, `magnum review --as` refuses it, and no `--as` completion offers it.
 
 `[github] fetch_as_poll = true` runs every fetch, clone and `ls-remote` magnum makes of a github.com
 repository over HTTPS as the poll identity of its watch (the watch that covers the repository, else the first
@@ -2574,16 +2596,74 @@ same way when the key is on ("HTTPS through gh as <identity>").
 The empty `helper` drops the helpers set before it for github.com, and `useHttpPath` makes git name the
 repository. For `get` it finds the owner's poll identity as `fetch_as_poll` does and runs `gh auth
 git-credential get` in that identity's gh config directory, which the daemon keeps fresh for an App: it never
-mints a token, since agents' processes run it. An owner no watch names, a former identity, a host other than
-github.com, plain http, a request without a path and any error get no answer and exit 0, so git asks its
-next helper or fails cleanly; `store` and `erase` do nothing. It writes nothing to stderr and keeps no log.
+mints a token, since agents' processes run it. These get no answer and exit 0, so git asks its next helper or
+fails cleanly:
+
+- an owner no watch names, or a former identity
+- a host other than github.com, or plain http
+- a request without a path, or with an empty, `.` or `..` segment anywhere in it, as written or
+  percent-decoded
+- a `gh` poll identity without `gh_config_dir`, whose gh would read the caller's own directory or token
+- any error
+
+`store` and `erase` do nothing. It writes nothing to stderr and keeps no log.
 
 `[factory] push_as` names the fixer App (`kind = "app"`) the publish pushes a task's branch as, over HTTPS
 whatever form origin has, with that App's gh config directory and gh as git's only credential helper; a
 `[[factory.repo]] push_as` names its own for that repository. The PR still opens as you. Validation refuses a
 name that is not an App, a former one, an App whose `token_repositories` leave the repository out, and one
 whose `token_permissions` lack `contents = "write"`. Empty, the publish pushes with your git's own
-credentials, as before.
+credentials, as before. The publish mints the App's token only for a push that is still due, after it records
+the push's effect, and a failed mint ends that effect as failed. An App's token never carries Workflows: a
+publish whose branch changes `.github/workflows/` pushes nothing and waits for you at once. The wait names the
+App and the files, and you push the branch yourself (a retry finds it at the approved head) or drop
+`push_as`.
+
+#### The key broker
+
+On a server, the key broker holds the Apps' private keys, and no process of magnum's account can read one.
+The key broker is a root service with a Unix socket that mints an App's tokens for magnum. An App identity
+names its socket instead of a key file:
+
+```toml
+[[identity]]
+name = "reviewer-app"
+kind = "app"
+login = "your-app[bot]"
+app_id = 123456
+installation_id = 12345678
+key_broker = "/run/magnum-keys/keys.sock"
+token_repositories = ["your-app"]
+token_permissions = { contents = "write", pull_requests = "write" }
+```
+
+`key_broker` is for kind `app` only, an absolute path (`~` expands). It takes no `private_key_file` or
+`private_key_env`, and it needs `token_repositories` and `token_permissions`, because the broker refuses a
+mint that does not narrow both. Validation refuses `workflows`, `administration`, `secrets` and every
+`organization_*` permission in `token_permissions`: the broker never mints them. Unset, magnum signs with the
+key file, as before.
+
+Every token, the App's login and the check's reads of the App and its installation come from the broker. The client keeps these rules:
+
+- It asks only from the two daemons' units (`magnum-review.service`, `magnum-factory.service`) and an SSH
+  login's session scope, read from `/proc/self/cgroup` before it connects. A process in a pane never
+  connects. Its magnum commands (`git-credential`, `push`, `post-review`, `fix-reply`) read the App's gh
+  config directory that the daemon keeps fresh, and a command that names the App's login reads it from the
+  config.
+- It sends a hello about once a minute, on the daemons' ticks. A new broker instance means the broker
+  restarted and revoked its tokens, so every App on it drops its cached tokens.
+- A `rate` refusal holds that identity's asks until its `retry_after`. A refusal that pages the server's
+  admin (`policy`, `peer`, `bad_request`, `widened`) or `no_key` is not sent again for an hour, or until the
+  broker restarts. A `policy` refusal of Actions or Workflows reads as the permission not granted.
+- An identity whose Actions calls use a token of their own reuses one Actions token for the 5-minute hold,
+  instead of a mint per batch.
+- A fixer's merge of its base or a staging push that brings workflow changes asks for no Workflows token. It
+  holds, as for an App without Workflows, and its words say to push that merge by hand.
+
+`magnum doctor` asks each key broker for its hello ("the key broker answers"), and `magnum identities check`
+reads the broker's policy for the App: its installation, repositories and permissions must cover
+`token_repositories` and `token_permissions`. Both run from an SSH login. From a pane, the check runs nothing,
+records no verdict and says so.
 
 ### Watches, pools and repos: what to review and where
 

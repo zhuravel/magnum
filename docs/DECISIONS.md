@@ -235,6 +235,65 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAFormerIdentitysReviewsStayWithoutAWarning, TestNothingMayActAsAFormerIdentity,
   TestAGhIdentityWithItsOwnDirActsThere, TestALocalRoundRunsAsTheOwnersGhIdentity and
   TestCallsGoToTheAPIURLAndLinksKeepTheSite.
+- **On a server the key broker mints an App's tokens, the factory's roles act as the owner's gh identity,
+  and a gh_config_dir never acts for another owner** (2026-12-14, slice L5b of the Linux port). Everything new
+  is off by default, and a Mac's config, which names no `key_broker` and no `gh_config_dir`, behaves as
+  before. On the server no process of magnum's account can read an App's private key: a root service, the key
+  broker, holds them and mints narrowed installation tokens over a Unix socket, under the protocol document of
+  the infrastructure repository. `key_broker` on an App `[[identity]]` names that socket. Such an App takes no
+  key file or env and must narrow `token_repositories` and `token_permissions`, which may never name
+  workflows, administration, secrets or an organization permission. The client (`identity.Broker`) reads
+  `/proc/self/cgroup` before it connects and asks only from the two daemons' units and an SSH login's scope,
+  because every refusal pages the server's admin. It checks a request in full before the dial, sends a hello
+  about once a minute (a new instance means the broker restarted and revoked its tokens, so the Apps drop
+  theirs), holds an identity for a `rate` refusal's `retry_after`, and does not send a refusal that pages, or
+  `no_key`, again for an hour or until the broker restarts. A `policy` refusal of Actions or Workflows maps to
+  `ErrActionsNotGranted` and `ErrWorkflowsNotGranted`, so the holds keep working, and a merge that needs
+  Workflows says to push it by hand (`ErrBrokerWorkflows`), never to grant it. An identity whose Actions calls
+  use a token of their own reuses one Actions token for the 5-minute hold, because one awaited CI run could
+  otherwise use the broker's 120 requests an hour. In a pane the App falls back to the gh config dir the daemon
+  keeps fresh and to its configured login, and its check runs nothing and records no verdict. Doctor asks each
+  broker for its hello, and the check reads the broker's policy against the App's narrowing. Every command a
+  pane runs, and whether it mints today: none of them mints. `push`, `fix-reply`, `post-review` (its
+  `--gh-config-dir`) and `fix-sync` use the pane's own `GH_CONFIG_DIR`; `git-credential` reads the poll
+  identity's dir (`identity.PollDirEnv`); `db-lock`, `hook-event`, `factory call-guard` and `factory
+  answer|decide|retry` read no gh config; the call liaison's `fix --decide` asks the daemon, which posts. Some
+  commands could mint through `app.New` (`comment`, which refuses an agent pane by its env; `review`'s import;
+  `identities check`; a fetch under `fetch_as_poll` or a reauth after a 401), but no prompt runs them in a pane,
+  and with the broker they read the dir and never connect. The factory's roles without an identity of their
+  own (every stage role, the QA walkers, the task's liaison) act as the operator: their panes, and the
+  overlap's `gh pr list`, now get the gh config dir of the owner's gh identity with the GitHub tokens blank
+  (`factory.OperatorPaneEnv`, `runtime.Deps.OperatorEnv`), because gh's default login is empty on the
+  server; the fixer keeps its identity's env, and a gh identity without a dir leaves the env as before. The
+  operator's gh identity is picked by the watch's owner (`Config.OperatorIdentity`): the watch's gh identity,
+  its `auto_approve_as`, then a gh identity with a dir that another key of the owner names, then gh's default
+  login, never another owner's dir; `OperatorLogin` still falls back to the first gh identity, because every
+  gh identity is the operator's own account. A former identity's standing change request is said once per PR
+  (`review.former_changes_requested_stays`) and never dismissed. The other findings of L5a's review:
+  git-credential refuses a dot segment anywhere and a gh identity without its own dir; `review --as` refuses a
+  former identity and no completion offers one; `identities check --json` of a former one is JSON; doctor's
+  fixes log in to the right dir with `--insecure-storage` (gh keeps a Mac's keyring token per host and login);
+  a `push_as` publish of workflow changes waits at once and mints only for a push still due. Where this
+  differs from the plan: a key file and its env together stay allowed, as before (the plan said one of three);
+  the identity name sent to the broker is the `[[identity]]` name; the cgroup list is the protocol document's
+  defaults; the client adds the hour's memo of a paging refusal and a hello before its first ask, so the memo
+  knows the broker instance that refused and a restart clears it. Rejected: a client-side count of the hourly cap
+  (the broker counts, and a second count drifts); a retry of a refusal that pages (each one pages again); a
+  daemon proxy that mints for panes (the kept dir already serves them); a dismissal of a former App's review
+  with the current identity's token (it would withdraw a review the operator did not write); and the first gh
+  identity's token for an owner no key ties it to (another owner's token fails, or reaches what it should
+  not). Tests, failing first: TestABrokerAppMintsThroughTheBrokerNarrowed,
+  TestTheBrokerClientNeverConnectsFromAPane, TestTheBrokerClientAsksFromTheDaemonsUnitsAndSSHLogins,
+  TestAPaneReadsTheAppsGhDirInsteadOfMinting, TestABrokerRefusalMapsToTheErrorsTheHoldsKnow,
+  TestTheBrokerHoldsAnIdentityForItsRateRetryAfter, TestARefusalThatPagesIsNotAskedAgainForAnHour,
+  TestABrokerRestartDropsTheAppsTokens, TestHelloIsAskedAboutOnceAMinute,
+  TestActionsTokensAreReusedWithinTheHoldOnTheBroker, TestTheCheckOfABrokerAppGoesThroughTheBroker,
+  TestDoctorChecksThatTheKeyBrokerAnswers, TestAKeyBrokerAppIsCheckedAsTheBrokerRequires,
+  TestAMergeThatBringsTheBasesWorkflowsOnTheKeyBrokerSaysToMergeItByHand,
+  TestARoleWithoutAnIdentityActsAsTheOwnersGhIdentity, TestTheOverlapReadsAsTheOwnersGhIdentity,
+  TestTheOperatorIdentityIsPickedByTheWatchsOwner, TestYourLoginIsKnownWhereNoGhIdentityIsTiedToTheOwner,
+  TestAFormerIdentitysChangeRequestStayingIsSaidOncePerPR, TestGitCredentialRefusesADotSegmentAnywhereInThePath
+  and TestAPushAsPublishThatChangesWorkflowsWaitsForTheWorkflowsPermission.
 
 ## Checkouts and pools
 

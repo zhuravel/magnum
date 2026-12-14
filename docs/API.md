@@ -7001,6 +7001,11 @@ func AutofixStarts(v string) bool
     AutofixStarts reports whether autofix value v starts fix loops by itself
     (AutofixOwn or AutofixOpen).
 
+func BrokerNeverMints(perm string) bool
+    BrokerNeverMints reports whether the key broker refuses to mint permission
+    perm whatever its policy: workflows, administration, secrets and every
+    organization_* permission.
+
 func CheckHerdrAppHome(home string) error
     CheckHerdrAppHome refuses the home of the Herdr app's own window
     (herdrAppHomesYours: HerdrAppYours, and $XDG_CONFIG_HOME/herdr-app when that
@@ -7663,12 +7668,19 @@ func (c *Config) OperatorIdentity(w Watch) *Identity
     self-authored and whom the review footer names. It is w's poll identity
     when that is a gh identity (its identity when it has no poll_identity, as
     Normalize sets it), else w's auto_approve_as when that names a gh identity,
-    else the first gh identity declared; nil when the config declares none.
-    An App that polls is never the operator: GitHub offers no bot as a reviewer,
-    and its login authors no one's PRs.
+    else a gh identity with gh_config_dir that another key ties to w's owner
+    (ownerGhIdentity), else gh's default login: the first gh identity without
+    gh_config_dir; nil when none resolves. A gh identity with a gh_config_dir
+    is one owner's token (one per owner on a server), so it never stands for an
+    owner no key ties it to; a config without any (a Mac's) gets its first gh
+    identity, as before. An App that polls is never the operator: GitHub offers
+    no bot as a reviewer, and its login authors no one's PRs.
 
 func (c *Config) OperatorLogin(w Watch) string
-    OperatorLogin is OperatorIdentity's login, "" when none resolves.
+    OperatorLogin is OperatorIdentity's login; when none resolves, the first gh
+    identity's, as before: every gh identity is your own account (one token per
+    owner on a server), so its login is yours even where its token is another
+    owner's and acts for no other. "" when no gh identity is declared.
 
 func (c *Config) OwnPRsOnFactory() bool
     OwnPRsOnFactory reports whether your own open PRs are listed on the factory
@@ -9020,6 +9032,13 @@ type Identity struct {
 	// reads it: approvals, CI dispatch, the factory's PR open, its panes'
 	// gh. "" = gh's default login, as before.
 	GHConfigDir string `toml:"gh_config_dir"`
+	// KeyBroker is the Unix socket of the key broker that holds the App's
+	// key on a server (kind app only; ~ expanded, absolute): magnum asks it
+	// for the App's installation tokens and its GET /app instead of signing
+	// a JWT itself, so the App names no private_key_file or private_key_env,
+	// and token_repositories and token_permissions narrow every mint (the
+	// broker refuses one that does not). "" = the App's own key, as before.
+	KeyBroker string `toml:"key_broker"`
 	// Former marks an App identity magnum no longer posts, polls or mints
 	// as, declared only so that the reviews its login posted stay magnum's
 	// (a PR's former logins, engine.KVPRFormerIdentities): it takes only
@@ -17032,11 +17051,11 @@ func LocalIdentity(cfg *config.Config, w *config.Watch) (string, error)
     LocalIdentity is the name of the identity a local round runs as:
     the watch's when it is a gh identity, else your own account for the
     watch (config.Config.OperatorIdentity: its gh poll identity, else its gh
-    auto_approve_as, else the first gh identity configured), so each owner's
-    gh identity where every owner has one of its own (gh_config_dir). An App's
-    would have its token minted from GitHub, and the round reads nothing there.
-    A config without one is a ConfigError. The factory opens its PRs as the same
-    identity.
+    auto_approve_as, else a gh identity another key ties to its owner, else gh's
+    default login), so each owner's gh identity where every owner has one of its
+    own (gh_config_dir), never another owner's. An App's would have its token
+    minted from GitHub, and the round reads nothing there. A config without one
+    is a ConfigError. The factory opens its PRs as the same identity.
 
 func LocalNumber(taskID int64, round int) int
     LocalNumber is the synthetic PR number of round n of task taskID's local
@@ -18453,6 +18472,17 @@ func OnYouReason(spans []registry.Span) string
     a run with no declared words, or a task that does not wait on you, has none
     (""). `magnum factory retry --same-reason` retries the tasks of a repository
     that wait on you for the same words.
+
+func OperatorPaneEnv(cfg *config.Config, repo string) map[string]string
+    OperatorPaneEnv is the gh selection of what acts as you in repo and holds
+    no identity of its own: the panes of a task's roles without one and the
+    task's liaison (runtime.Deps.OperatorEnv), and the overlap's PR reads.
+    It is the gh_config_dir of the gh identity the publish of repo runs as
+    (operatorIdentity: the owner's on a server, one gh identity with its own
+    dir per owner), GH_HOST pinned and every GitHub token blank, which gh reads
+    as unset; nil when that identity has no gh_config_dir (gh's default login,
+    as on a Mac, where the env stays as it was) or none resolves. Its values are
+    a directory, a host and blanks, never a token.
 
 func OperatorReadEnv(ctx context.Context, id config.Identity, run execx.Runner) (map[string]string, error)
     OperatorReadEnv is the env of a read as you, gh identity id, for a caller
@@ -23734,6 +23764,13 @@ type Deps struct {
 	CodexOverrule func(ctx context.Context) (time.Time, error)
 	Clock         func() time.Time
 	Log           *slog.Logger
+	// OperatorEnv is the gh selection of the panes of a task in repo that
+	// act as you (every role without an identity of its own, the task's
+	// liaison): the gh config dir of the repository owner's gh identity
+	// with gh_config_dir, GH_HOST pinned and the GitHub tokens blank
+	// (factory.OperatorPaneEnv). nil, or an empty map for a repo, keeps the
+	// copy's env: gh's default login, as on a Mac.
+	OperatorEnv func(repo string) map[string]string
 	// Scratch is the factory's scratch space (scratch.New, root "f"),
 	// which the daemon shares with its local review rounds' apps: every
 	// pane the runtime's agents manager makes gets its copy's and role's
@@ -33529,6 +33566,10 @@ into reports.
 
 CONSTANTS
 
+const BrokerWorkflowsWords = "the key broker never mints Workflows: push the merge by hand"
+    BrokerWorkflowsWords are the words of DaemonPushEnv's refusal of Workflows
+    for an App whose tokens the key broker mints.
+
 const DefaultBaseURL = "https://api.github.com"
     DefaultBaseURL is the GitHub REST API root.
 
@@ -33547,6 +33588,17 @@ var ErrActionsNotGranted = errors.New("the App's installation lacks the Actions 
     with Actions write: the App, or its installation, lacks the permission (the
     operator grants Actions: write on the App's settings and accepts it on the
     installation).
+
+var ErrBrokerPlace = errors.New("the key broker refuses this process")
+    ErrBrokerPlace is the error of an ask from a process the key broker refuses
+    by its cgroup (a pane, a terminal, root): the client never connects from
+    there (BrokerPlaceError says where it runs).
+
+var ErrBrokerWorkflows = fmt.Errorf("%s (%w)", BrokerWorkflowsWords, ErrWorkflowsNotGranted)
+    ErrBrokerWorkflows is DaemonPushEnv's error, without a connection,
+    for a push with Workflows as an App on the key broker, which never mints the
+    permission. It is ErrWorkflowsNotGranted too, so the holds of an App that
+    lacks Workflows apply; its words say what to do instead.
 
 var ErrPlaceholderKey = errors.New("identity: placeholder private key")
     ErrPlaceholderKey matches (errors.Is) the error for a key variable that
@@ -33629,20 +33681,30 @@ type App struct {
     App is a GitHub App installation identity (kind = "app").
 
 func NewApp(cfg config.Identity, layout paths.Layout, client *http.Client, getenv func(string) string, now func() time.Time, opts ...AppOption) *App
-    NewApp returns the App identity described by cfg. The PEM comes from the
-    env var cfg.PrivateKeyEnv read through getenv (PEM text or a file path). Nil
-    client, getenv or now default to a 30 s http.Client, os.Getenv and time.Now.
+    NewApp returns the App identity described by cfg. The PEM comes from
+    private_key_file, else the env var cfg.PrivateKeyEnv read through getenv
+    (PEM text or a file path); an App with key_broker names no key, and the
+    key broker at that socket (SharedBroker) mints its tokens. Nil client,
+    getenv or now default to a 30 s http.Client, os.Getenv and time.Now.
 
 func (a *App) ActionsEnv(ctx context.Context) (map[string]string, func(), error)
     ActionsEnv mints a token for one batch of the daemon's Actions calls as
-    the App (engine ci_actions.go), narrowed to its token_repositories with its
-    token_permissions and actions = "write" added (write includes read), and
-    returns the env of those gh calls and the token's release as DaemonPushEnv
-    does: the token as GH_TOKEN, no file holding it, revoked once released or
-    past daemonPushHold. Its GH_CONFIG_DIR is not ConfigDir, which the pane can
-    write, but a dir made for the batch alone (batchConfigDir), removed with
-    the token; ConfigDir's hosts.yml keeps the pane's token without Actions.
-    GitHub's refusal of Actions is ErrActionsNotGranted.
+    the App (engine ci_actions.go), narrowed to its token_repositories with
+    its token_permissions and actions = "write" added (write includes read),
+    and returns the env of those gh calls and the token's release as
+    DaemonPushEnv does: the token as GH_TOKEN, no file holding it, revoked once
+    released or past daemonPushHold. Its GH_CONFIG_DIR is not ConfigDir, which
+    the pane can write, but a dir made for the batch alone (batchConfigDir),
+    removed with the token; ConfigDir's hosts.yml keeps the pane's token without
+    Actions. GitHub's refusal of Actions is ErrActionsNotGranted. An App on
+    the key broker reuses one Actions token for the batches that start within
+    daemonPushHold of its mint (reuseActions), so an awaited CI run's polls stay
+    within the broker's rate cap: its release keeps it for the next batch, and
+    it is revoked once no batch holds it past the hold, or at twice the hold.
+
+func (a *App) Broker() *Broker
+    Broker is the key broker that mints the App's tokens, nil for an App that
+    signs its own JWTs.
 
 func (a *App) Check(ctx context.Context) (Report, error)
     Check verifies, in order: the private key, the JWT (GET /app), the
@@ -33659,6 +33721,15 @@ func (a *App) Check(ctx context.Context) (Report, error)
     the daemon's cached token alone, a successful one replaces it only when it
     outlives it.
 
+    An App on the key broker is checked through it (brokercheck.go): the broker
+    answers its hello (in place of the private key), its app op (the JWT's
+    GET /app and the identity's policy), the policy covers token_repositories
+    and token_permissions (else the check stops before a mint the broker would
+    refuse), and its installation op; then the same steps as an App with its
+    key. Three requests count toward the broker's rate cap: app, installation
+    and the mint. In a process the broker refuses (a pane) the check does not
+    run: its error is ErrBrokerPlace.
+
 func (a *App) ConfigDir() string
     ConfigDir is the identity's private GH_CONFIG_DIR.
 
@@ -33666,13 +33737,15 @@ func (a *App) DaemonPushEnv(ctx context.Context, workflows bool) (map[string]str
     DaemonPushEnv mints a token for one push the daemon makes as the App,
     narrowed as the App's tokens are (token_repositories and token_permissions,
     config.Identity), with workflows = "write" added when workflows is set,
-    and returns the env of that push: Env's, with the token as GH_TOKEN,
-    which gh's credential helper answers git with before ConfigDir's hosts.yml
-    (the pane's token, which stays as narrow as it was), and no file written;
-    and the release that revokes the token (once; later calls do nothing).
-    A token never released is revoked at the first refresh after daemonPushHold.
-    GitHub's refusal of Workflows is ErrWorkflowsNotGranted. The token is never
-    logged; the env is for that one git command alone.
+    and returns the env of that push: Env's, with the token as GH_TOKEN, which
+    gh's credential helper answers git with before ConfigDir's hosts.yml (the
+    pane's token, which stays as narrow as it was), and no file written; and the
+    release that revokes the token (once; later calls do nothing). A token never
+    released is revoked at the first refresh after daemonPushHold. GitHub's
+    refusal of Workflows is ErrWorkflowsNotGranted. The token is never logged;
+    the env is for that one git command alone. The key broker never mints
+    Workflows: for an App on it, a push with workflows is ErrBrokerWorkflows (an
+    ErrWorkflowsNotGranted), without a connection.
 
 func (a *App) EnsureConfigDir(ctx context.Context) (string, error)
     EnsureConfigDir makes sure a fresh token exists and that ConfigDir holds
@@ -33682,6 +33755,11 @@ func (a *App) EnsureConfigDir(ctx context.Context) (string, error)
     It also drops the daemon's own tokens past their hold (DaemonPushEnv,
     ActionsEnv), and the gh config dirs of a batch's or a REST call's own that a
     process which died left behind (sweepDirs).
+
+    An App on the key broker says hello to it about once a minute here (a
+    restart of the broker revoked its tokens: syncBroker), and in a process the
+    broker refuses (a pane: Broker.Place) it mints nothing and returns ConfigDir
+    as the daemon keeps it (brokerPaneDir).
 
 func (a *App) Env(ctx context.Context) (map[string]string, error)
     Env implements Source: a fresh token written to ConfigDir, selected via
@@ -33708,7 +33786,9 @@ func (a *App) PostsAs(ctx context.Context) (string, error)
     PostsAs is the login GitHub shows as the author of what the App posts:
     the slug GET /app names, authenticated with a fresh JWT, and "[bot]",
     the login Check wants the identity's config to say. It mints no token and
-    writes nothing.
+    writes nothing. An App on the key broker reads it with the broker's app op,
+    and in a process the broker refuses (a pane) it is the login of the
+    identity's config, which the daemon's check holds to GET /app.
 
 func (a *App) Reauth(ctx context.Context) error
     Reauth discards the cached installation token (GitHub answered 401:
@@ -33731,6 +33811,10 @@ type AppOption func(*App)
 func WithBaseURL(u string) AppOption
     WithBaseURL points the REST calls at another API root (tests).
 
+func WithBroker(b *Broker) AppOption
+    WithBroker mints the App's tokens through b instead of the process's shared
+    client of cfg.KeyBroker's socket (tests).
+
 func WithFixer(fullNames ...string) AppOption
     WithFixer makes Check check the App as a fixer of the "owner/name"
     repositories fullNames (see FixRepos): contents write, its bot's user id,
@@ -33743,6 +33827,107 @@ func WithRepos(fullNames ...string) AppOption
 
 func WithRunner(run execx.Runner) AppOption
     WithRunner sets the runner Check uses for its `gh api repos/<repo>` probe.
+
+type Broker struct {
+	// Has unexported fields.
+}
+    Broker is the client of the key broker at one socket. Every App identity
+    that names the socket shares one (SharedBroker), so the hello, the broker's
+    instance and the holds are the socket's, not each App's.
+
+func NewBroker(socket string, opts ...BrokerOption) *Broker
+    NewBroker returns the client of the key broker at socket.
+
+func SharedBroker(socket string) *Broker
+    SharedBroker is the process's one client of the key broker at socket,
+    which every App identity naming it shares.
+
+func (b *Broker) App(ctx context.Context, identity string) (BrokerApp, error)
+    App asks for identity's App as GET /app shows it, and its policy.
+
+func (b *Broker) Generation() uint64
+    Generation counts the broker's restarts this client has seen: every token
+    minted before a change was revoked.
+
+func (b *Broker) Hello(ctx context.Context, force bool) (string, error)
+    Hello asks the broker's hello, unless it asked less than a minute ago (force
+    asks anyway), and returns its instance: a changed one bumps Generation.
+    It counts toward no rate cap and logs nothing at the broker.
+
+func (b *Broker) Installation(ctx context.Context, identity string) (installationInfo, error)
+    Installation asks for identity's installation, as GitHub shows it.
+
+func (b *Broker) Mint(ctx context.Context, identity string, repos []string, perms map[string]string) (brokerToken, error)
+    Mint asks for an installation token of identity for repos with perms.
+
+func (b *Broker) Place() error
+    Place reports whether this process may ask the broker (rule 1): nil when its
+    cgroup is one the broker allows, else a *BrokerPlaceError.
+
+func (b *Broker) Socket() string
+    Socket is the broker's socket path.
+
+type BrokerApp struct {
+	App           appInfo
+	IssuerMatches bool
+	Policy        BrokerPolicy
+}
+    BrokerApp is the key broker's app answer: the App as GET /app shows it,
+    whether the policy's client id or app id names it, and the identity's
+    policy.
+
+type BrokerError struct {
+	Op, Identity string
+	Word         string
+	Status       int
+	RetryAfter   time.Duration
+	Why          string
+	Local        bool
+}
+    BrokerError is a refusal of the key broker, or a failure to get its answer:
+    Word is the broker's error word (policy, peer, rate, bad_request, widened,
+    github, no_key, unavailable, internal); Status is GitHub's status (or 422
+    for policy) where the answer names one; RetryAfter what it asks to wait;
+    Why its reason for people (never matched, never a token). Local is a refusal
+    the client answered from memory, without a connection (a hold of rule 5).
+
+func (e *BrokerError) Error() string
+
+func (e *BrokerError) NotGranted() bool
+    NotGranted reports whether the refusal means "not granted": any answer with
+    status 422, whatever its word (the broker's policy, GitHub's own).
+
+type BrokerOption func(*Broker)
+    BrokerOption customizes a Broker (tests).
+
+func WithBrokerCgroup(read func() ([]byte, error), uid int) BrokerOption
+    WithBrokerCgroup reads the process's cgroup file with read (instead of
+    /proc/self/cgroup) and takes uid as the runtime account's.
+
+func WithBrokerClock(now func() time.Time) BrokerOption
+    WithBrokerClock sets the clock of the broker's holds and hellos.
+
+type BrokerPlaceError struct {
+	Cgroup string
+	Err    error // the read of /proc/self/cgroup that failed; nil when it was read
+}
+    BrokerPlaceError is ErrBrokerPlace with where the process runs: its cgroup
+    (the 0:: line of /proc/self/cgroup), or why that could not be read.
+
+func (e *BrokerPlaceError) Error() string
+
+func (e *BrokerPlaceError) Is(target error) bool
+    Is makes a BrokerPlaceError ErrBrokerPlace.
+
+type BrokerPolicy struct {
+	App            string            `json:"app"`
+	InstallationID int64             `json:"installation_id"`
+	Repositories   []string          `json:"repositories"`
+	Permissions    map[string]string `json:"permissions"`
+}
+    BrokerPolicy is an identity's policy in the key broker, as its app answer
+    names it: the App's credential name, the installation, and the ceilings of
+    every mint (repositories and permissions).
 
 type GH struct {
 	// Has unexported fields.

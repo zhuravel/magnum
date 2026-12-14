@@ -1596,9 +1596,11 @@ stages = [
 # login = "your-login"
 # gh_config_dir = ""                      # kind gh only: a gh config dir of this login's own (~ expands; a relative
 #                                         # path is under the config's directory; `GH_CONFIG_DIR=<dir> gh auth
-#                                         # login`), which approvals, CI dispatch, the factory's PR open and every
-#                                         # other call as this identity use, and doctor checks; one block per owner
-#                                         # on a server with a token per owner. "" = gh's default login
+#                                         # login`, with --insecure-storage on a Mac), which approvals, CI dispatch,
+#                                         # the factory's PR open, the panes of its roles without an identity and
+#                                         # every other call as this identity use, and doctor checks; one block per
+#                                         # owner on a server with a token per owner, picked by the owner (README: A
+#                                         # server's GitHub credentials), never for another. "" = gh's default login
 # no_findings_event = "APPROVE"           # APPROVE | COMMENT when the judge finds nothing; an APPROVE round is held to
 #                                         # the approval's gates (a draft, a muted PR, one its watch would not review
 #                                         # on its own, its own workflows or the agents' files changed, red CI that
@@ -1646,6 +1648,14 @@ stages = [
 # private_key_file = "~/.config/magnum/keys/reviewer-app.pem"   # the App's PEM (chmod 600); a relative path
 #                                         # is under the config's directory; or private_key_env = "NAME", an
 #                                         # env var holding the PEM's text or path (e.g. from a checkout's mise)
+# key_broker = ""                         # kind app only: the key broker's socket, an absolute path
+#                                         # ("/run/magnum-keys/keys.sock" on a server whose admin runs one), in
+#                                         # place of private_key_file and private_key_env: magnum never holds the
+#                                         # key and asks the broker for every token, from its daemons' units and SSH
+#                                         # logins only (a pane reads the gh config dir the daemon keeps fresh). It
+#                                         # needs token_repositories and token_permissions, never workflows,
+#                                         # administration, secrets or organization_* (README: The key broker).
+#                                         # "" = the key file, as before
 # no_findings_event = "COMMENT"           # never let a bot approval unlock a merge by accident
 # blocking_event = "REQUEST_CHANGES"
 # dismiss_own_stale_change_requests = true  # the default for an app (see above); false leaves a stale change request
