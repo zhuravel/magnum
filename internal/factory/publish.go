@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -356,7 +357,9 @@ func (e *Engine) pushTarget(ctx context.Context, git *gitx.Client, dir string, t
 
 // workflowsPushWait is the wait of a publish that pushes pub.sha as [factory]
 // push_as's App when the branch changes a file under .github/workflows/
-// (git diff of pub.diffBase...pub.sha in the copy at dir): GitHub refuses
+// (git diff of pub.diffBase...pub.sha in the copy at dir) or a commit of it
+// after pub.diffBase does against its first parent (a merge of a base
+// whose workflows moved): GitHub refuses
 // the push of such a commit unless the token has the Workflows permission,
 // which the App's token for the publish's push never has, so nothing is
 // pushed, and the wait says so, with the two ways out (push the branch
@@ -372,6 +375,14 @@ func (e *Engine) workflowsPushWait(ctx context.Context, t registry.Task, dir str
 	if err != nil {
 		return needsYou{}, fmt.Errorf("whether %s changes workflow files: %w", pub.branch, err)
 	}
+	// What a merge of the base brings counts too: GitHub compares each
+	// pushed commit, a merge with its first parent, and the diff against
+	// the base leaves out what the base has as well.
+	merged, err := e.d.Git.CommitPaths(ctx, dir, pub.diffBase, pub.sha, fixwork.WorkflowsPath)
+	if err != nil {
+		return needsYou{}, fmt.Errorf("whether a commit of %s changes workflow files: %w", pub.branch, err)
+	}
+	paths = slices.Compact(slices.Sorted(slices.Values(append(paths, merged...))))
 	if len(paths) == 0 {
 		return needsYou{}, nil
 	}

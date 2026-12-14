@@ -730,6 +730,33 @@ func TestChangedPaths(t *testing.T) {
 	}
 }
 
+// CommitPaths lists what each commit of head after base changes against
+// its first parent, once each: one git log, its range checked.
+func TestCommitPaths(t *testing.T) {
+	ctx := context.Background()
+	c, f := newFake(outRule("\x00.github/workflows/ci.yml\x00\x00.github/workflows/a b.yml\x00.github/workflows/ci.yml\x00", "git", "-C", slot, "log"))
+	got, err := c.CommitPaths(ctx, slot, "origin/master", "HEAD", ".github/workflows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".github/workflows/a b.yml", ".github/workflows/ci.yml"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	wantCall(t, f, 0, false, "git", "-C", slot, "log", "--no-show-signature", "--no-color", "--format=", "--name-only", "-z", "--no-renames",
+		"--full-history", "--sparse", "--diff-merges=first-parent", "origin/master..HEAD", "--", ".github/workflows")
+
+	c, _ = newFake(outRule("", "git"))
+	if got, err := c.CommitPaths(ctx, slot, "origin/master", "HEAD"); err != nil || len(got) != 0 {
+		t.Fatalf("no changes: %q %v", got, err)
+	}
+	if _, err := c.CommitPaths(ctx, slot, "-x", "y"); err == nil {
+		t.Error("option-looking base must be rejected")
+	}
+	if _, err := c.CommitPaths(ctx, slot, "a..b", "y"); err == nil {
+		t.Error("range syntax inside base must be rejected")
+	}
+}
+
 // ModifiedPaths is ChangedPaths without the files the head adds: those have
 // no history on the base.
 func TestModifiedPaths(t *testing.T) {
