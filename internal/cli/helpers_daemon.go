@@ -98,6 +98,20 @@ type daemonGroupSys struct {
 	// HCHello asks the herdr-core core on socket for its hello (panes_server.go);
 	// nil means hcterm's, over the socket, which never starts a core.
 	HCHello func(ctx context.Context, socket string) (hcterm.Hello, error)
+	// IsDir reports whether a folder exists, for the user's /run/user/<uid>
+	// off macOS (runtimeDir); nil means this machine's folders.
+	IsDir func(path string) bool
+}
+
+// runtimeDir is the user's runtime directory off macOS with the
+// environment getenv (execx.RuntimeDirOf: XDG_RUNTIME_DIR, else UID's
+// /run/user folder when IsDir finds it), "" on macOS and where there is none.
+func (s daemonGroupSys) runtimeDir(getenv func(string) string) string {
+	uid := os.Getuid
+	if s.UID != nil {
+		uid = s.UID
+	}
+	return execx.RuntimeDirOf(execx.HostOS(), getenv, uid(), s.IsDir)
 }
 
 // focusAgent focuses the pane of agent target in the herdr session on socket

@@ -75,6 +75,8 @@ func newDaemonGroupTest(t *testing.T, rules ...execx.Rule) *daemonGroupTest {
 			return factory.TickRecord{PID: 1, At: time.Now(), Ended: time.Now()}, true, nil
 		},
 		Volumes: func([]string) []string { return nil },
+		// No /run/user folder of the machine is read.
+		IsDir: func(string) bool { return false },
 	}
 	return dt
 }
