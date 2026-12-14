@@ -317,9 +317,14 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 		a.closers = append(a.closers, my.Close)
 	}
 
-	// Identities and their gh clients.
+	// Identities and their gh clients. A former identity gets neither: it
+	// is declared for its PRs' former logins alone, and nothing mints,
+	// checks or polls as it.
 	a.Identities = map[string]identity.Source{}
 	for _, id := range cfg.Identities {
+		if id.Former {
+			continue
+		}
 		a.Identities[id.Name], a.gh[id.Name] = newIdentity(cfg, layout, a.Runner, opts.HTTPClient, opts.Getenv, id)
 	}
 	a.GitHub = a.githubFor

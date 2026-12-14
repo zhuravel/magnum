@@ -983,3 +983,26 @@ func TestPreviousReviewCountsAFormerLoginsReview(t *testing.T) {
 		}
 	})
 }
+
+// A former identity ([[identity]] former = true: its login alone, which the
+// app never builds, so the engine has no source of it) still counts among a
+// PR's former logins, so the reviews it posted stay magnum's, while the
+// engine's token refresh and health checks never reach it.
+func TestAFormerIdentityStillCountsAsAFormerLogin(t *testing.T) {
+	m := newMigHarness(t)
+	pr := m.reviewedByA()
+	m.cfg.Identities = append(m.cfg.Identities, config.Identity{Name: "old-app", Kind: "app", Login: "old[bot]", Former: true})
+	if _, built := m.d.Identities["old-app"]; built {
+		t.Fatal("the harness built a source of the former identity")
+	}
+	m.e.setKV(m.ctx, KVPRFormerIdentities(pr.ID), `["old-app","talkable-app"]`)
+	pr.Identity = "zhuravel-app"
+	wantStrings(t, "formerLogins", m.e.formerLogins(m.ctx, pr), []string{"old[bot]", "talkable[bot]"})
+	m.e.refreshIdentities(m.ctx)
+	m.e.warmIdentities(m.ctx, true)
+	for _, key := range []string{store.KVIdentityCheck("old-app"), store.KVIdentityTickError("old-app")} {
+		if v, ok := m.e.getKV(m.ctx, key); ok {
+			t.Errorf("%s = %q: the engine checked or refreshed the former identity", key, v)
+		}
+	}
+}

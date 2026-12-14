@@ -34,3 +34,23 @@ func TestDoctorChecksAGhIdentityInItsOwnDir(t *testing.T) {
 		t.Errorf("checks %v, calls %d: want gh's default login unchecked", m, len(f.Calls))
 	}
 }
+
+// A former identity is never checked: doctor passes it with what it is for,
+// `magnum identities` lists it as former, and `identities check --name` on
+// it checks nothing.
+func TestAFormerIdentityIsNeverCheckedAndSaysSo(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Identities = []config.Identity{{Name: "old-app", Kind: "app", Login: "old-app[bot]", Former: true}}
+	m := doctorByName(doctorIdentities(context.Background(), doctorDeps{Config: cfg}))
+	if c := m["identity old-app"]; c.Status != doctorPass || !strings.Contains(c.Detail, "former: declared for the reviews its login posted") {
+		t.Errorf("identity old-app = %+v", c)
+	}
+	f := newInspFixture(t)
+	st := f.store()
+	if code := identitiesList(context.Background(), f.Ctx, st, cfg); code != 0 {
+		t.Fatalf("list code %d err %s", code, f.Err.String())
+	}
+	if out := f.Out.String(); !strings.Contains(out, "former (never checked)") || strings.Contains(out, "never (run") {
+		t.Errorf("list:\n%s", out)
+	}
+}

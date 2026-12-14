@@ -77,6 +77,10 @@ func doctorIdentities(ctx context.Context, d doctorDeps) []doctorCheck {
 	for _, id := range d.Config.Identities {
 		name := "identity " + id.Name
 		head := fmt.Sprintf("identity %s (%s, %s)", id.Name, id.Kind, id.Login)
+		if id.Former {
+			out = append(out, doctorOK(name, head+": former: "+formerWords))
+			continue
+		}
 		if id.Kind == "app" && id.PrivateKeyEnv != "" && d.Getenv != nil && d.Getenv(id.PrivateKeyEnv) == "" {
 			key := "~/.config/magnum/keys/" + id.Name + ".pem"
 			if dir := d.Layout.ConfigDir(); dir != "" {

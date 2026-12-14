@@ -46,6 +46,22 @@ include = ["*"]
 identity = "zhuravel"
 `
 
+// A former identity gets no source and no GitHub client: nothing mints,
+// checks, refreshes or polls as it (the engine walks App.Identities for
+// those), while the config keeps it for the PRs' former logins.
+func TestAFormerIdentityIsNeverBuilt(t *testing.T) {
+	a, _ := testAppWith(t, credentialsConfig, Options{})
+	if src, ok := a.Identities["old-app"]; ok {
+		t.Fatalf("former identity built: %T", src)
+	}
+	if a.GitHub("old-app") != nil || a.Pipeline["old-app"] != nil {
+		t.Fatal("former identity got a GitHub client or a pipeline runner")
+	}
+	if a.Config.IdentityByName("old-app") == nil {
+		t.Fatal("the config lost the former identity")
+	}
+}
+
 // A gh identity with gh_config_dir gets a GitHub client in that dir, the
 // GitHub tokens of the daemon's environment blanked: approvals and CI
 // dispatch as it go through its own login.
