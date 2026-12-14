@@ -1,7 +1,11 @@
 package app
 
 import (
+	"context"
+	"slices"
 	"testing"
+
+	"github.com/zhuravel/magnum/internal/execx"
 )
 
 // credentialsConfig is testConfig with a former App identity, a gh
@@ -73,5 +77,38 @@ func TestAGhIdentitysClientActsInItsOwnDir(t *testing.T) {
 	}
 	if env, ok := a.identityEnv("zhuravel"); !ok || env["GH_CONFIG_DIR"] != "/state/gh-self/talkable" {
 		t.Errorf("identityEnv(zhuravel) = %v, %v, want its own dir", env, ok)
+	}
+}
+
+// With [github] fetch_as_poll, the app's git fetches each github.com
+// repository as its watch's poll identity: an App's env (its gh config dir,
+// its token minted there first), a gh identity's own dir; an owner no
+// watch names fetches as before. Off, the git has no FetchAs.
+func TestFetchAsPollFetchesAsTheWatchsPollIdentity(t *testing.T) {
+	run := &execx.Fake{}
+	a, _ := testAppWith(t, credentialsConfig, Options{Runner: run})
+	if a.Git.FetchAs == nil {
+		t.Fatal("fetch_as_poll on, but the git has no FetchAs")
+	}
+	ctx := context.Background()
+	env, ok, err := a.Git.FetchAs(ctx, "zhuravel", "magnum")
+	if err != nil || !ok || env["GH_CONFIG_DIR"] != "/state/gh-self/talkable" {
+		t.Errorf("FetchAs(zhuravel/magnum) = %v, %v, %v; want the gh identity's dir", env, ok, err)
+	}
+	if env, ok, err := a.Git.FetchAs(ctx, "nobody", "x"); ok || err != nil || env != nil {
+		t.Errorf("FetchAs(nobody/x) = %v, %v, %v; want none", env, ok, err)
+	}
+	// The App's env mints its token into its gh config dir first; with no
+	// key in this test the mint fails, and so does the fetch, naming it.
+	if _, ok, err := a.Git.FetchAs(ctx, "talkable", "talkable"); ok || err == nil {
+		t.Errorf("FetchAs(talkable/talkable) = %v, %v; want the App's mint to fail without a key", ok, err)
+	}
+
+	off, _ := testApp(t, Options{})
+	if off.Git.FetchAs != nil {
+		t.Error("fetch_as_poll off, but the git has a FetchAs")
+	}
+	if slices.ContainsFunc(run.Calls, func(c execx.Cmd) bool { return c.Name == "git" }) {
+		t.Errorf("git ran: %v", run.Calls)
 	}
 }
