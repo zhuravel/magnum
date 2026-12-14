@@ -90,6 +90,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
+| [systemd](#systemd) | Package systemd reads the state of magnum's daemons' units off macOS, where systemd runs both daemons as system units (`magnum-review.service` and `magnum-factory.service`, `User=` the runtime account, `Restart=always`): `systemctl show` of a unit, which the runtime account runs without privileges. |
 | [terminal](#terminal) | Package terminal is the contract between magnum and the program that runs its panes (herdr, Rex or herdr-core, as [panes] selects): what any such backend must do, in magnum's own types. |
 | [hcterm](#hcterm) | Package hcterm is the terminal contract on herdr-core (`hc`, the core of the Herdr app), over the core's own socket: JSON-RPC 2.0, one request and one answer per connection, the API `hc schema` describes (protocol generation 1). |
 | [herdrshim](#herdrshim) | Package herdrshim is herdr's client as magnum's agents call it (agents.Herdr) and as a slot guard reads it (herdr.View), over any terminal.Backend: the bridge that lets the code written against herdr run its panes on another backend, unchanged. |
@@ -8136,8 +8137,16 @@ type Daemon struct {
 	// on disk (the one launchd starts) once it passes its configuration
 	// check: at the first tick no round is claiming, reviewing or
 	// verifying, it exits for launchd to start the new build. Dispatch never
-	// stops for it. Needs launchd (`magnum install`).
+	// stops for it. Needs launchd (`magnum install`), or off macOS the
+	// systemd unit SystemdUnit (Restart=always).
 	RestartOnNewBuild bool `toml:"restart_on_new_build"`
+	// SystemdUnit is the system unit that runs the review daemon off macOS
+	// (systemd.DefaultReviewUnit): daemon-restart and install send its main
+	// process SIGTERM and wait for the new one Restart=always starts, and
+	// status and doctor read it with `systemctl show`. The server's
+	// infrastructure writes the unit; magnum never writes, starts or stops
+	// one.
+	SystemdUnit string `toml:"systemd_unit"`
 	// ShellPath (default true): at its start, before it runs anything, the
 	// daemon asks the operator's login shell for its PATH (`$SHELL -ilc`, 20
 	// s at most) and appends the directories its own PATH lacks, which stays
@@ -8227,6 +8236,11 @@ type Factory struct {
 	// <name>`): a separate server with its own windows, apart from the
 	// panes of magnum's reviews.
 	HerdrSession string `toml:"herdr_session"`
+	// SystemdUnit is the system unit that runs the factory daemon off macOS
+	// (systemd.DefaultFactoryUnit), as [daemon] systemd_unit is the review
+	// daemon's: `factory install` restarts it, and the factory counts as
+	// installed (drain, pause and resume reach it) while systemd loads it.
+	SystemdUnit string `toml:"systemd_unit"`
 	// Browser is the headless Chrome the factory starts for a qa stage and
 	// for staging QA, an absolute path after ~ expands; "" = the first of
 	// DefaultFactoryBrowsers that exists, else the first of
@@ -12019,6 +12033,9 @@ const OpenFlagWords = "magnum opens no session of that kind on a flagged PR"
     kind a PR's Codex flag names (openRole), by which the CLI prints no hint to
     resume such a session by hand.
 
+const ProcRoot = "/proc"
+    ProcRoot is where Linux's /proc is mounted (ReadProcBoot).
+
 const QueuedRebootDrain = "reboot_drain"
     QueuedRebootDrain is why a curation waits (CurateQueued.Why) while the
     daemon drains for a reboot alone.
@@ -13143,15 +13160,29 @@ type BootID struct {
 	Session string    `json:"session,omitempty"`
 	Time    time.Time `json:"time,omitzero"`
 }
-    BootID names a boot of the Mac: its boot session (kern.bootsessionuuid,
-    unique per boot) and its boot time (kern.boottime), either empty when it
-    could not be read.
+    BootID names a boot of the machine: its boot session (macOS's
+    kern.bootsessionuuid, Linux's /proc/sys/kernel/random/boot_id, unique per
+    boot) and its boot time (kern.boottime, /proc/stat's btime), either empty
+    when it could not be read.
 
 func ReadBoot(ctx context.Context, r execx.Runner) (BootID, error)
     ReadBoot reads the Mac's boot through r, read only: `sysctl -n
     kern.bootsessionuuid` and `sysctl -n kern.boottime` ("{ sec = 1762940000,
     usec = 123456 } Wed Nov 12 10:13:20 2026"). Either may fail alone; an error
     when neither names the boot (another system, sysctl missing).
+
+func ReadProcBoot(root string) (BootID, error)
+    ReadProcBoot reads Linux's boot from the /proc mounted at root, read only:
+    the kernel's boot id (sys/kernel/random/boot_id, a new UUID at every boot)
+    and the boot time (stat's "btime <seconds>" line). Either may fail alone;
+    an error when neither names the boot. The boot id decides (BootID.Other):
+    Linux's btime is the clock minus the uptime, so a step of the clock moves it
+    by a second or two on the same boot.
+
+func ReadSystemBoot(ctx context.Context, r execx.Runner, goos, procRoot string) (BootID, error)
+    ReadSystemBoot reads the boot of a machine that runs goos: macOS's two
+    sysctl reads through r (ReadBoot), and anywhere else the files of the /proc
+    mounted at procRoot (ReadProcBoot), with no command run.
 
 func (b BootID) Known() bool
     Known reports whether b names a boot.
@@ -47754,6 +47785,113 @@ func (c *Clock) Set(t time.Time)
 
 ```
 
+## systemd
+
+```text
+package systemd // import "github.com/zhuravel/magnum/internal/systemd"
+
+Package systemd reads the state of magnum's daemons' units off macOS,
+where systemd runs both daemons as system units (`magnum-review.service` and
+`magnum-factory.service`, `User=` the runtime account, `Restart=always`):
+`systemctl show` of a unit, which the runtime account runs without privileges.
+magnum never writes, enables, starts, stops or disables a unit. The server's
+infrastructure writes them, a daemon's own exit (or a SIGTERM to its main pid)
+makes Restart=always start it again, and what only the admin may do magnum names
+as one verb of the admin's helper (AdminLine), never as a command line to paste.
+
+All systemctl calls go through execx.Runner; tests script them.
+
+CONSTANTS
+
+const (
+	// DefaultReviewUnit and DefaultFactoryUnit are the units of the review
+	// and the factory daemon ([daemon] and [factory] systemd_unit).
+	DefaultReviewUnit  = "magnum-review.service"
+	DefaultFactoryUnit = "magnum-factory.service"
+
+	// SupervisorEnv is the variable the units set to "systemd"
+	// (Environment=MAGNUM_SUPERVISOR=systemd), and InvocationEnv the one
+	// systemd sets for each run of every unit it starts.
+	SupervisorEnv = "MAGNUM_SUPERVISOR"
+	InvocationEnv = "INVOCATION_ID"
+	// Name is SupervisorEnv's value under systemd.
+	Name = "systemd"
+
+	// AdminHelper is the server's root-owned helper with fixed verbs
+	// (stop, start, restart, status for review, factory or all, and
+	// incident), the one way the admin stops or starts the units.
+	AdminHelper = "magnum-units"
+)
+
+VARIABLES
+
+var (
+	StateProps  = []string{"LoadState", "ActiveState", "SubState", "MainPID", "NRestarts", "Result"}
+	OptionProps = []string{"User", "KillMode", "OOMPolicy", "Restart"}
+)
+    StateProps are the properties a unit's state needs; OptionProps those of its
+    definition doctor checks.
+
+
+FUNCTIONS
+
+func AdminLine(verb, which string) string
+    AdminLine is the one line magnum prints for what only the server's admin
+    may do: the helper's verb ("stop", "start", "restart", "status") for which
+    daemon ("review", "factory", "all"), in backquotes, and nothing more: an
+    agent can change what magnum prints, and the admin types the sudo password
+    after it.
+
+func Supervised(getenv func(string) string) bool
+    Supervised reports whether this process is a unit's under systemd: the units
+    set MAGNUM_SUPERVISOR=systemd, and systemd sets INVOCATION_ID for every
+    unit it starts, which no login shell carries. Restart=always then starts the
+    daemon again whenever it exits.
+
+func ValidUnitName(name string) bool
+    ValidUnitName reports whether name is a service unit's name magnum accepts
+    ([daemon] and [factory] systemd_unit).
+
+
+TYPES
+
+type Unit struct {
+	Name                                     string
+	LoadState, ActiveState, SubState, Result string
+	MainPID, NRestarts                       int
+	User, KillMode, OOMPolicy, Restart       string
+}
+    Unit is the part of `systemctl show` magnum reads: the unit's name,
+    its load, active and sub state (LoadState "loaded" or "not-found",
+    ActiveState "active", "activating", "deactivating", "inactive" or "failed",
+    SubState such as "running", "auto-restart" or "dead"), its main process (0:
+    none), how many times systemd restarted it, the result of its last run,
+    and the options doctor checks. A property Show did not ask is empty.
+
+func Show(ctx context.Context, run execx.Runner, unit string, props ...string) (Unit, error)
+    Show runs `systemctl show --no-pager -p <props> -- <unit>` (read only) and
+    parses its Key=Value lines. systemd answers for a unit it does not know with
+    LoadState=not-found and exit 0; any failure of systemctl (none installed,
+    no bus, a timeout) is an error, the state unknown.
+
+func (u Unit) Loaded() bool
+    Loaded reports whether systemd knows the unit.
+
+func (u Unit) Running() bool
+    Running reports whether the unit is active with a main process.
+
+func (u Unit) State() string
+    State is the unit's state for people: "active (running), pid 4242",
+    "activating (auto-restart)", "failed (failed), result exit-code", "not
+    loaded (not-found)".
+
+func (u Unit) Stopped() bool
+    Stopped reports whether the unit is loaded with no process and no start to
+    come: inactive (the admin stopped it) or failed. A unit between its main
+    process's exit and Restart=always's start is activating, not stopped.
+
+```
+
 ## terminal
 
 ```text
@@ -50602,12 +50740,17 @@ type DaemonInfo struct {
 	PID     int
 	Uptime  string // preformatted ("3h12m"); empty when unknown
 	Launchd string // launchd job state ("running", "not loaded")
+	// Systemd is the daemon's systemd unit and its state off macOS
+	// ("magnum-review.service active (running), pid 4242"), which the line
+	// shows instead of Launchd.
+	Systemd string
 	// Skew says the daemon runs an older build than the CLI's or the one on
 	// disk ("daemon runs v1 since …; v2 is built: `magnum daemon-restart`");
 	// "" when it does not.
 	Skew string
 }
-    DaemonInfo is the daemon process and its launchd job.
+    DaemonInfo is the daemon process and its launchd job (off macOS, its systemd
+    unit).
 
 type DashboardActions interface {
 	Open(ctx context.Context, ref string) (ActionResult, error)

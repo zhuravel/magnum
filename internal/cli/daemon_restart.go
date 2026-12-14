@@ -101,8 +101,11 @@ func newDaemonRestartCmd(c *Context) *cobra.Command {
 			"the registry, after the new daemon's start under a new pid); when either does not come it warns that the new daemon "+
 			"has not ticked (or has not ended its first tick), names a volume other than the boot volume the slots are on (macOS "+
 			"may be waiting for you to allow magnum access to it), keeps the restart and exits 3. With [nudge] on, it restarts "+
-			"the nudges' LaunchAgent (`magnum nudge`) on this build too, before that wait.",
-			launchdStartWait, launchdThrottle),
+			"the nudges' LaunchAgent (`magnum nudge`) on this build too, before that wait. Off macOS systemd runs the daemon "+
+			"([daemon] systemd_unit, which the server's infrastructure writes): after the same check and wait it sends SIGTERM "+
+			"to the unit's main process, which needs no privilege, waits %s for the new one Restart=always starts and for its "+
+			"first tick as above; a unit that is stopped is refused with the admin's helper verb that starts it.",
+			launchdStartWait, launchdThrottle, unitStartWait),
 		func(pos []string) int { return runDaemonRestartCmd(c, pos, f) })
 	addRestartFlags(cmd, &f)
 	cmd.Flags().Lookup("timeout").Usage = "with --drain or --when-idle: give up (and restart nothing) after this long"

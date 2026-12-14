@@ -33,7 +33,7 @@ func newPauseCmd(c *Context) *cobra.Command {
 	var o pauseOpts
 	cmd := newCommand(groupAct, pauseUsage, "pause new automatic work on both daemons (what runs finishes; what you ask for still runs)",
 		"Pause new automatic work on the review daemon and the factory daemon (the factory only while its launchd job is "+
-			"installed); --review or --factory narrows it to one. It waits for nothing: what runs finishes. "+
+			"installed, off macOS while systemd loads its unit); --review or --factory narrows it to one. It waits for nothing: what runs finishes. "+
 			"Review: no automatic round starts, while a review you ask for "+
 			"(`magnum review`, the board's r/R/i, the picker) still runs. Under autofix = \"open\" it also holds the fix "+
 			"loops the look would start (a loop that runs goes on, and `magnum fix` or the board's f still starts one), and "+
@@ -304,7 +304,7 @@ func newResumeCmd(c *Context) *cobra.Command {
 	var o resumeOpts
 	cmd := newCommand(groupAct, resumeUsage, "lift the pause and the drain on both daemons, or an agent kind's or a watch's pause",
 		"Resume new work on the review daemon and the factory daemon (the factory only while its launchd job is "+
-			"installed; --review or --factory narrows it): lift `magnum pause` and the drain for a reboot (`magnum drain`) "+
+			"installed, off macOS while systemd loads its unit; --review or --factory narrows it): lift `magnum pause` and the drain for a reboot (`magnum drain`) "+
 			"on each, and on the review daemon the infrastructure pause too (whose probe would otherwise lift it). "+
 			"A `magnum drain` that still waits says the drain was lifted and exits 0; --keep-drain lifts the pauses "+
 			"alone and leaves a drain for a reboot as it is. It never lifts a restart's drain, "+

@@ -88,7 +88,10 @@ func newFactoryInstallCmd(c *Context) *cobra.Command {
 			"when either does not come it warns that the new daemon has not ticked (or has not ended its first tick), names a volume other than the boot volume the "+
 			"factory's copies are on (macOS may be waiting for you to allow magnum access to it), keeps the install and exits 3. "+
 			"With [nudge] on, it restarts the nudges' LaunchAgent (`magnum nudge`) on this build too. "+
-			"--dry-run prints the plist and the launchctl calls.",
+			"--dry-run prints the plist and the launchctl calls. Off macOS systemd runs the factory daemon ([factory] "+
+			"systemd_unit, which the server's infrastructure writes): after the same check and drain install sends SIGTERM to "+
+			"the unit's main process, waits for the new one Restart=always starts and for its first tick as above, and "+
+			"writes no plist; --dry-run says which process it would signal.",
 		func(pos []string) int { return runFactoryInstallCmd(c, dry, f, pos) })
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "print what would be written and run; change nothing")
 	addRestartFlags(cmd, &f)
@@ -237,7 +240,8 @@ func newFactoryUninstallCmd(c *Context) *cobra.Command {
 	cmd := newCommand("", factoryUninstallUsage, "unload and delete the factory daemon's launchd agent (keeps its state)",
 		"Unload and delete the factory daemon's launchd agent, which stops the factory daemon it runs (it drains "+
 			"first). The factory's registry, task directories, copies and log are kept, and the review daemon's job "+
-			"is left alone.",
+			"is left alone. Off macOS systemd runs the factory daemon, and only the server's admin may stop or remove "+
+			"its unit: uninstall refuses and names the admin's helper verb.",
 		func(pos []string) int { return runFactoryUninstallCmd(c, dry, pos) })
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "print what would be removed; change nothing")
 	return cmd

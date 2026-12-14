@@ -344,6 +344,10 @@ verifying, and launchd starts the new build (events `daemon.restart_pending`, th
 `daemon.restarted_for_build`). Dispatch is never held for it, and a daemon launchd does not run (started
 by hand) only says so: nothing would start it again.
 
+`[daemon] systemd_unit` (default `magnum-review.service`) and `[factory] systemd_unit` (default
+`magnum-factory.service`) name the systemd units that run the two daemons off macOS. magnum reads them with
+`systemctl show` and never writes one. [Under systemd](#under-systemd) says what changes there.
+
 `[daemon] shell_path` (default `true`): launchd gives the daemon a fixed `PATH` (`~/.local/bin`, mise's
 shims, Homebrew's and the system directories), and every command it runs inherits it: the pool hooks, the
 readiness commands, `mise exec`, gh and the agent CLIs. A tool only your shell's exports put on `PATH`, such
@@ -11776,12 +11780,47 @@ probing it: an AppleScript call would start the terminal or raise macOS's permis
 
 Nothing against it, just no time and no machine to test on yet, so it stays a todo. The code already
 cross-compiles (`GOOS=linux go build ./...`) and the daemon runs in the foreground anywhere; what is
-macOS-only is the plumbing around it: `magnum install` and the daemon commands drive launchd (a
-systemd user unit is the equivalent), `magnum open` focuses Terminal.app, iTerm2 and Ghostty with
+macOS-only is the plumbing around it: `magnum install` and the daemon commands drive launchd (off
+macOS, systemd: see [Under systemd](#under-systemd)), `magnum open` focuses Terminal.app, iTerm2 and Ghostty with
 AppleScript (the WezTerm path would work as is), the browser opens with `open`, the notification fallback is
 `osascript`, and the memory sample reads two macOS sysctl values, so `magnum status` says
 `memory:   unknown (…)` elsewhere. Contributions welcome; a small platform interface around those five spots
 is the whole job.
+
+### Under systemd
+
+Off macOS, systemd runs the two daemons in place of launchd. magnum also takes this path on any system
+when its environment holds `MAGNUM_SUPERVISOR=systemd`. The server's infrastructure writes two system
+units, `magnum-review.service` and `magnum-factory.service` (`[daemon] systemd_unit` and `[factory]
+systemd_unit` name others). Each unit runs as the runtime account with `Restart=always`, `KillMode=process`
+and `OOMPolicy=continue`. magnum never writes, enables, starts or stops a unit.
+
+- `magnum daemon-restart`, `magnum install` and `magnum factory install` check the build and drain as on
+  macOS. Then they send SIGTERM to the unit's main process, which needs no privilege, and wait for the new
+  process that `Restart=always` starts. `daemon-restart` and `factory install` then wait for the first tick
+  and exit 3 when it does not come, as on macOS. A daemon started by hand beside the unit is stopped first.
+- A daemon whose environment holds `MAGNUM_SUPERVISOR=systemd` and systemd's `INVOCATION_ID` counts as
+  supervised. A new build (`restart_on_new_build`), a saved config, a landed skill version and a move of
+  the panes restart it by itself, as launchd's job does.
+- Only the server's admin can stop, start or remove a unit. `magnum daemon-stop`, `magnum uninstall` and
+  `magnum factory uninstall` refuse and name one verb of the admin's helper, for example
+  `sudo magnum-units stop review`. `daemon-restart` of a stopped unit names `sudo magnum-units start review`.
+- `magnum status` shows the unit and its state (`systemd magnum-review.service active (running), pid
+  4242`) in place of the launchd job, and its JSON holds `systemd`, `systemd_unit` and `systemd_pid`.
+- `magnum doctor` checks that the review daemon's unit runs and reads the factory's when systemd loads it.
+  It checks that each loaded unit runs as the account doctor runs as, with `KillMode=process`,
+  `OOMPolicy=continue` and `Restart=always`. Each fix names a change in the server's infrastructure
+  repository, not a command. The checks of the LaunchAgents' plists do not run.
+- `magnum drain`, `pause` and `resume` reach the factory while systemd loads its unit.
+- The drain for a reboot (`magnum drain`) reads the boot from `/proc/sys/kernel/random/boot_id` and the
+  boot time from `/proc/stat` in place of macOS's sysctl values.
+
+Never paste a command from magnum's output into an admin shell. An agent can change what magnum prints,
+and you type the admin's password after it. magnum names only the helper's verb: run the helper yourself.
+
+If a daemon or an agent on the server goes wrong, the admin runs `sudo magnum-units incident`. It ends
+every process of both units at once, the processes the daemons started included. A plain stop leaves
+those running because of `KillMode=process`. The infrastructure's README lists what else it stops.
 
 ## License
 

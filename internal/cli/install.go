@@ -39,7 +39,10 @@ func newInstallCmd(c *Context) *cobra.Command {
 			"a job on the heavy worker or a GitHub write as you (an automatic approval or its withdrawal) are in flight it is "+
 			"refused (it abandons them); --drain starts nothing new and waits for those in flight (at most "+
 			"--timeout), --now installs at once. When [panes] runs magnum's panes on rex or herdr-core, install also brings that "+
-			"server up as `magnum panes up` does, and leaves one that runs as it is.",
+			"server up as `magnum panes up` does, and leaves one that runs as it is. Off macOS systemd runs the daemon "+
+			"([daemon] systemd_unit): install writes no LaunchAgent and no unit (the server's infrastructure writes the "+
+			"units), checks the build the same way and restarts the unit's daemon with a SIGTERM to its main process, "+
+			"which Restart=always starts again; it refuses while systemd loads no such unit.",
 		func(pos []string) int { return runInstallCmd(c, f, pos) })
 	fs := cmd.Flags()
 	fs.BoolVar(&f.plugin, "plugin", false, "also link the herdr plugin "+pluginID+" (a checkout's own, else the embedded one written to the data directory)")
