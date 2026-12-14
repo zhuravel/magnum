@@ -22,8 +22,13 @@ go_version="$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)"
 lint_version="$(sed -n 's/^golangci-lint = "\(.*\)"$/\1/p' mise.toml)"
 [ -n "$go_version" ] && [ -n "$lint_version" ] || { echo "test-linux: mise.toml pins no go or golangci-lint"; exit 1; }
 
-docker build --quiet --build-arg "GO_VERSION=$go_version" --build-arg "GOLANGCI_LINT_VERSION=$lint_version" \
-  -t "$image" -f scripts/test-linux.Dockerfile scripts >/dev/null
+# The image is built again only when the Dockerfile or a pinned version changed (its label holds them): a build
+# whose image is current still asks the registry for the base image, which can hang offline or behind a busy builder.
+key="$(git hash-object scripts/test-linux.Dockerfile)-go$go_version-lint$lint_version"
+if [ "$(docker image inspect -f '{{ index .Config.Labels "magnum.test-linux" }}' "$image" 2>/dev/null)" != "$key" ]; then
+  docker build --quiet --build-arg "GO_VERSION=$go_version" --build-arg "GOLANGCI_LINT_VERSION=$lint_version" \
+    --label "magnum.test-linux=$key" -t "$image" -f scripts/test-linux.Dockerfile scripts >/dev/null
+fi
 
 args=""
 for k in TEST_PKGS TESTFLAGS PKGS TEST_P; do
