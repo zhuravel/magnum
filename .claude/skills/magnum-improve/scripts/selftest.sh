@@ -50,7 +50,7 @@
 #     counted only for codex's runs, other processes, an old report, no crash and an unreadable one left out, nothing
 #     shown beyond app, signal, frames and times, launchd's denials counted from a fake log show cut at a day and at
 #     its time limit, and coredumpctl's core dumps on Linux, or a line without coredumpctl. No run reads the machine's
-#     crash reports, eval replays or unified log.
+#     crash reports, core dumps, eval replays or unified log, on macOS or on Linux.
 #   - BSD's and GNU's coreutils alike (macOS, and Linux with GNU's or uutils'): no script nor the skill's prose uses a
 #     flag of date, touch, stat or sed that only one reads, and evidence.sh and land.sh give the same results with a
 #     fake date, stat and touch of each kind first on PATH, each refusing the other kind's flags.
@@ -153,11 +153,13 @@ cp "$tmp/uname-Darwin/uname" "$tmp/bin/uname"
 chmod +x "$tmp/bin/mise" "$tmp/bin/go" "$tmp/fake-magnum"
 export PATH=$tmp/bin:$PATH FAKE_MAGNUM=$tmp/fake-magnum FAKE_MAGNUM_ARGS=$tmp/magnum-args FAKE_GO_PWD=$tmp/go-pwd
 export MAGNUM_DB=$tmp/no-registry.db
-# No evidence.sh run reads the machine's crash reports, eval replays or unified log: the crash folders and the eval
-# folder are empty, and a fake log records its arguments in $FAKE_LOG_ARGS and prints $FAKE_LOG_SHOW (nothing when it
-# is unset) or sleeps $FAKE_LOG_SLEEP seconds.
+# No evidence.sh run reads the machine's crash reports, core dumps, eval replays or unified log: the crash folders and
+# the eval folder are empty, and a fake log records its arguments in $FAKE_LOG_ARGS and prints $FAKE_LOG_SHOW (nothing
+# when it is unset) or sleeps $FAKE_LOG_SLEEP seconds. Every run reads crashes as on macOS, on Linux too (31 says Linux
+# where it means it), and the coredumpctl it would run is one that is not there (31 names its fake).
 mkdir -p "$tmp/no-crashes"
-export MAGNUM_CRASH_DIRS=$tmp/no-crashes MAGNUM_EVAL_DIR=$tmp/no-eval
+export MAGNUM_CRASH_DIRS=$tmp/no-crashes MAGNUM_EVAL_DIR=$tmp/no-eval MAGNUM_CRASH_OS=Darwin \
+    MAGNUM_CRASH_COREDUMPCTL=$tmp/no-coredumpctl/coredumpctl
 # Nor the machine's Claude transcripts: the projects folder is empty.
 mkdir -p "$tmp/no-projects"
 export MAGNUM_CLAUDE_PROJECTS=$tmp/no-projects
@@ -1440,8 +1442,8 @@ echo '[{"time":1796634000000000,"pid":101,"uid":1000,"gid":1000,"sig":11,"corefi
 EOF
 chmod +x "$cr/linux-bin/coredumpctl"
 crash_env[${#crash_env[@]} - 1]=MAGNUM_CRASH_OS=Linux
-run env PATH="$cr/linux-bin:$PATH" "${crash_env[@]}" FAKE_COREDUMP_ARGS="$cr/coredump-args" FAKE_LOG_ARGS="$cr/linux-log-args" \
-    "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux"
+run env MAGNUM_CRASH_COREDUMPCTL="$cr/linux-bin/coredumpctl" "${crash_env[@]}" FAKE_COREDUMP_ARGS="$cr/coredump-args" \
+    FAKE_LOG_ARGS="$cr/linux-log-args" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux"
 [[ $rc == 0 ]] && csect "$cr/linux/evidence.md" | grep -Fxq '| app-server | SIGSEGV | - | core dump | 2 | 2026-12-07 09:00 | 2026-12-07 09:10 | 1 | 1/2: claude-review |' &&
     ! grep -Eq 'SECRET|/home/alice|^\| old ' "$cr/linux/evidence.md" && [[ ! -e $cr/linux-log-args ]] &&
     [[ $(tr '\n' ' ' <"$cr/coredump-args") == "--no-pager --json=short list --since 2026-12-01 00:00:00 UTC " ]] ||

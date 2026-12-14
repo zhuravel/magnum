@@ -26,7 +26,8 @@
 # CLI or a shell started, or magnum's own, grouped by app, signal and top frames with the roles at work then, and
 # launchd's sandbox denials of the last day at most (log show, cut at MAGNUM_CRASH_LOG_TIMEOUT seconds: a finite number
 # above 0, else 120). On Linux it has the core dumps coredumpctl lists. MAGNUM_CRASH_DIRS (folders separated by colons) and
-# MAGNUM_EVAL_DIR replace the crash folders and the eval replays' folder, and MAGNUM_CRASH_OS the system's name.
+# MAGNUM_EVAL_DIR replace the crash folders and the eval replays' folder, MAGNUM_CRASH_OS the system's name, and
+# MAGNUM_CRASH_COREDUMPCTL the coredumpctl it runs (a path; one that is not there counts as no coredumpctl).
 # It reads the registries read-only (sqlite3 -readonly, and mode=ro in the crash section) and never writes to them.
 # It runs on macOS and on Linux: bash, sqlite3, git and python3 -I, which reads and writes every time, so no flag of date,
 # stat or touch that only BSD's or only GNU's (or uutils') coreutils read is needed (selftest.sh runs it with each).
@@ -1503,6 +1504,7 @@ since_s, crash_dirs, db, adb, ftasks, evaldir = sys.argv[1:7]
 since = datetime.strptime(since_s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 now = datetime.now(timezone.utc)
 system = os.environ.get("MAGNUM_CRASH_OS") or os.uname().sysname
+COREDUMPCTL = os.environ.get("MAGNUM_CRASH_COREDUMPCTL") or "coredumpctl"
 
 # A report is kept when its process ran in a pane (the responsible process is a pane host), when an agent CLI or a
 # shell started it (its parent), or when it is one of magnum's own binaries. The names compare in lower case.
@@ -1700,7 +1702,7 @@ def mac_crashes(groups):
 def linux_crashes(groups):
     """Counts of the core dumps coredumpctl lists since since, put into groups by program and signal. None without
     coredumpctl, and a count of timeout or no json when it took too long or printed no JSON."""
-    status, out, _ = command(["coredumpctl", "--no-pager", "--json=short", "list", "--since",
+    status, out, _ = command([COREDUMPCTL, "--no-pager", "--json=short", "list", "--since",
                                 since.strftime("%Y-%m-%d %H:%M:%S UTC")])
     if status == "missing":
         return None
