@@ -207,7 +207,8 @@ binary = ""                       # the hc CLI: "" = hc on PATH
 session = "magnum"                # the one core session that holds both daemons' panes (never "default", the
                                   # Herdr app's own: a restart of magnum's core would restart yours)
 # socket = ""                     # its core's socket: "" = ~/.local/state/herdr-core/<session>/<session>.sock
-                                  # (off macOS with XDG_RUNTIME_DIR set: $XDG_RUNTIME_DIR/herdr-core/<session>.sock);
+                                  # (off macOS: <runtime dir>/herdr-core/<session>.sock, the runtime dir being
+                                  # $XDG_RUNTIME_DIR, else /run/user/<uid> when that exists);
                                   # another session's (default's in any case) is refused
 review_space = "reviews"          # the review panes' space in the Herdr app
 factory_space = "factory"         # the factory's, apart from it

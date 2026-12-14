@@ -443,8 +443,9 @@ is rex on PATH, else on macOS the CLI inside Rex for Mac's server bundle, which 
 label in any case) and be labels Rex reads as names (not digits alone, not 4 or more hex characters). `max_windows` (256) is the windows per session.
 `[herdr_core]` describes the herdr-core session (the Herdr app's core) for `"herdr-core"`: `binary` is the
 hc CLI, `session` (`"magnum"`) is the one core session that holds both daemons' panes, `socket` is its
-core's socket (`""` is `~/.local/state/herdr-core/<session>/<session>.sock`, and off macOS with
-`XDG_RUNTIME_DIR` set `$XDG_RUNTIME_DIR/herdr-core/<session>.sock`, where hc keeps it there), and `review_space`
+core's socket (`""` is `~/.local/state/herdr-core/<session>/<session>.sock`, and off macOS
+`<runtime dir>/herdr-core/<session>.sock`, where hc keeps it there, the runtime directory being `$XDG_RUNTIME_DIR`,
+else `/run/user/<uid>` when that exists), and `review_space`
 (`"reviews"`) and `factory_space` (`"factory"`) are the two spaces, which must differ. A socket that hc lays
 out for another session is refused: `<name>/<name>.sock` or `herdr-core/<name>.sock` (its
 `$XDG_RUNTIME_DIR` form) with another name, and any socket named `default.sock` or in a folder `default`
@@ -11780,7 +11781,9 @@ probing it: an AppleScript call would start the terminal or raise macOS's permis
 
 magnum is moving to an Ubuntu 26.04 server, so the gate runs on Linux too: CI runs it and the engine's two halves
 on `ubuntu-26.04` under the race detector, and lints and runs govulncheck for linux beside darwin. `make test-linux`
-runs the gate in an Ubuntu 26.04 container on your Mac (Docker or OrbStack). The tests act for macOS on any machine
+runs the gate in an Ubuntu 26.04 container on your Mac (Docker or OrbStack). Its image checks the Go and
+golangci-lint downloads against the SHA-256 sums that `scripts/test-linux.sh` pins next to their versions: when you
+change a version in `mise.toml`, add its sums there. The tests act for macOS on any machine
 (`execx.HostOS` is `darwin` in a test binary), and a test of a Linux way says so (`execx.SetHostOS("linux")`).
 
 Off macOS, magnum works as follows:
@@ -11789,15 +11792,26 @@ Off macOS, magnum works as follows:
   the staging resolver's load lines, the wrapper probe, `magnum doctor`'s shell checks, the pane servers' `SHELL`
   and the daemon's `PATH` read use it. With bash, the wrapper probe asks `type -t <kind>`. A probe that cannot
   tell, or a shell that is neither zsh nor bash, counts as no wrapper there (macOS assumes one).
-- herdr-core's default socket is `$XDG_RUNTIME_DIR/herdr-core/<session>.sock` when `XDG_RUNTIME_DIR` is set, and
-  `magnum panes up herdr-core` passes `XDG_RUNTIME_DIR` to the core. Under systemd (`MAGNUM_SUPERVISOR=systemd`
-  in the daemons' environment), a missing core starts only as `systemctl --user start
-  hc-session@<session>.service`, never as a child of magnum.
-- `magnum goto` finds Rex's default server at `$XDG_RUNTIME_DIR/rex/server.sock`.
-- The posting guard also refuses a path under your home directory in posted text.
+- The runtime directory is `$XDG_RUNTIME_DIR`, else `/run/user/<uid>` when that exists, so a cron job or a
+  `sudo -u` without the variable still finds your sockets. herdr-core's default socket is
+  `<runtime dir>/herdr-core/<session>.sock`.
+- `magnum panes up herdr-core` and a daemon's start of a missing core use the session's user unit when systemd has
+  `hc-session@<session>.service` loaded, so the core gets the unit's environment. They run `systemctl --user
+  restart` on it: the unit is a oneshot that stays "active (exited)" after its core dies, and a `start` then does
+  nothing. While the unit is still starting its core, magnum only waits for it. A core that does not answer then is
+  "not started", and the error names `journalctl --user -u hc-session@<session>.service`.
+- With no loaded unit, the core starts as on macOS, `hc server start` in a clean environment that also holds the
+  runtime directory and `MISE_TRUSTED_CONFIG_PATHS`. Under systemd (`MAGNUM_SUPERVISOR=systemd` in the daemons'
+  environment), a missing unit is an error, and magnum never starts a core as its own child.
+- `magnum panes restart herdr-core` stays `hc server restart`. The new core has the environment of the command,
+  not the unit's, and the command says so.
+- `magnum goto` finds Rex's default server at `<runtime dir>/rex/server.sock`.
+- The posting guard also refuses a path under your home directory in posted text. A quoted `/home/<user>` path
+  from a repository is refused too, and the judge rewords its finding.
 - magnum runs no `open`, `osascript` or `lsappinfo`. A toast that herdr cannot show is not shown (an urgent one
-  still runs `[herdr] urgent_push`). `magnum open`, `reveal_on_attention`, the app raise and the `b` key run
-  nothing and say what to do on your Mac instead.
+  still runs `[herdr] urgent_push`). `magnum open`, the app raise and the `b` key run nothing and say what to do
+  on your Mac instead. The daemons open no herdr client of a session that does not answer, and
+  `reveal_on_attention` does nothing and logs nothing.
 - The memory hold counts a process whose parent is your `systemd --user` manager as orphaned, as it counts one
   whose parent is pid 1.
 
