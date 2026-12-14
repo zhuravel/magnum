@@ -262,8 +262,8 @@ func newPanesCmd(c *Context) *cobra.Command {
 			"its agents' conversations in their panes once it sees the restart, a factory stage whose turn it cut too (the "+
 			"drain waits for no stage's turn, which can run for hours); herdr-core: `hc "+
 			"server restart` of the session, whose programs keep running, and whose new core has this command's "+
-			"environment, as `panes up` passes it, not the one of a user unit off macOS. It waits for the server to answer and lifts the "+
-			"drains. On herdr there is nothing of magnum's to restart.",
+			"environment, as `panes up` passes it, not the one of a user unit off macOS. It waits for the server to "+
+			"answer and lifts the drains. On herdr there is nothing of magnum's to restart.",
 		func(pos []string) int { return runPanesRestart(c, rf, pos) })
 	addRestartFlags(restart, &rf)
 	cmd.AddCommand(up, restart)
