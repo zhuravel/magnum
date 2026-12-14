@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/identity"
@@ -453,9 +454,11 @@ func (e *Engine) forgetSend(ctx context.Context, key string) {
 // most once per key and attentionWindow (the daemon must not keep stealing
 // focus). Dry runs, a missing herdr client and a PR without a live session
 // do nothing. Off herdr (no Focus) it shows the session's pane by its id
-// through the backend instead (showAttention), under the same rule.
+// through the backend instead (showAttention), under the same rule. Off
+// macOS it does nothing and logs nothing: no app shows a pane on a
+// server's screen.
 func (e *Engine) revealAttention(ctx context.Context, prID int64, sess *store.Session, kind, key string) {
-	if !e.cfg.Terminal.RevealOnAttention || e.d.DryRun || e.d.Focus == nil && e.d.Show == nil && e.d.ShowRouted == nil {
+	if !e.cfg.Terminal.RevealOnAttention || e.d.DryRun || !execx.OnMac() || e.d.Focus == nil && e.d.Show == nil && e.d.ShowRouted == nil {
 		return
 	}
 	if sess == nil {

@@ -1374,9 +1374,11 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 			_, err := reveal.Reveal(ctx, a.Runner, term, herdrBin, reveal.Options{Session: session})
 			return err
 		}
-		if a.AgentTag == "" && !a.DryRun && !a.Panes.Binding.Same(a.Config.YourPanes()) {
+		if a.AgentTag == "" && !a.DryRun && execx.OnMac() && !a.Panes.Binding.Same(a.Config.YourPanes()) {
 			// The daemon opens a named session of its panes that does not
-			// answer (openHerdr), never yours.
+			// answer (openHerdr), never yours, and only on macOS: no
+			// herdr client opens on a screen off it (reveal.Reveal runs
+			// nothing there).
 			d.OpenHerdr = func(ctx context.Context) error {
 				_, err := reveal.Reveal(ctx, a.Runner, term, herdrBin, reveal.Options{Session: session, NewWindow: true})
 				return err
