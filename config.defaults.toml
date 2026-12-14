@@ -1690,7 +1690,10 @@ stages = [
 #                                         # key and asks the broker for every token, from its daemons' units and SSH
 #                                         # logins only (a pane reads the gh config dir the daemon keeps fresh). It
 #                                         # needs token_repositories and token_permissions, never workflows,
-#                                         # administration, secrets or organization_* (README: The key broker).
+#                                         # administration, secrets or organization_*, and only the broker's
+#                                         # allowlist: actions, contents, issues, pull_requests up to write;
+#                                         # checks, deployments, members, metadata, statuses at read. The units
+#                                         # are [daemon] and [factory] systemd_unit (README: The key broker).
 #                                         # "" = the key file, as before
 # no_findings_event = "COMMENT"           # never let a bot approval unlock a merge by accident
 # blocking_event = "REQUEST_CHANGES"

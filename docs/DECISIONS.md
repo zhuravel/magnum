@@ -295,6 +295,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAFormerIdentitysChangeRequestStayingIsSaidOncePerPR, TestGitCredentialRefusesADotSegmentAnywhereInThePath
   and TestAPushAsPublishThatChangesWorkflowsWaitsForTheWorkflowsPermission.
 
+- **The key broker client after L5b's review (2026-12-14, L5c).** The client and the config now follow the
+  broker's whole contract. The cgroups the client allows are `[daemon] systemd_unit` and `[factory]
+  systemd_unit` (`identity.BrokerUnits`), which L2 made configurable: a daemon under a unit of another name got
+  no token before, and doctor skipped its hello. The broker's admin allows the same names. Validation and the
+  client refuse a permission outside the broker's allowlist (actions, contents, issues and pull_requests up to
+  write; checks, deployments, members, metadata and statuses at read), as they refused the never-minted ones:
+  the broker answers both with a `policy` refusal that pages. Once connected, the client writes the whole
+  request line under a write deadline of its own, because a caller that gave up between the dial and the write
+  closed the connection with no line, a `bad_request` that pages. The cost: a mint whose caller left after the
+  write leaves one unread token until it expires or the broker restarts, as a cancel during the read did
+  before. An answer, a token or a refusal, from an instance before the current one is stale. The client never
+  uses or remembers it, and asks the new instance once more (twice stale is `unavailable`). A restart seen in a
+  refusal now clears the holds before the refusal sets its own. `syncBroker` takes the new generation as the
+  App's at once, so a mint that fails after a restart keeps its 30 s backoff. A `push_as` publish also waits
+  for a workflow change that a merge of the base brings (`gitx.CommitPaths`, each commit of base..head against
+  its first parent, every commit walked), because GitHub refuses such a merge from an App, while the diff
+  against the base leaves it out. Not done: the review's other way, a warning that the fixer's policy lacks
+  `actions: write`, because the config cannot read the broker's policy, and `magnum identities check` reads
+  it. Tests, failing first: TestACancelBetweenTheDialAndTheWriteStillSendsTheWholeLine,
+  TestABrokerRestartKeepsTheBackoffOfAFailedMint, TestALateAnswerOfTheBrokerBeforeItsRestartIsNeverUsed,
+  TestALateRefusalOfTheBrokerBeforeItsRestartIsNeverRemembered,
+  TestTheBrokerClientAsksFromTheConfiguredDaemonUnits, TestAnAppOfTheKeyBrokerAllowsTheConfiguredUnits,
+  TestDoctorsKeyBrokerAllowsTheConfiguredUnits, the allowlist cases of TestABadRequestNeverConnects and
+  TestAKeyBrokerAppIsCheckedAsTheBrokerRequires, TestAPushAsPublishOfAMergedBaseThatChangedWorkflowsWaits and
+  TestRealCommitPathsSeesWhatAMergeOfTheBaseBrings. TestATokenInAnAnswerNeverReachesTheError closes the test
+  gap of a token in a real answer.
+
 ## Checkouts and pools
 
 - **Always detached checkouts of `refs/magnum/pr/<N>`**, never the PR branch, so a PR you hold in a

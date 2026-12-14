@@ -2661,6 +2661,7 @@ name = "reviewer-app"
 kind = "app"
 login = "your-app[bot]"
 app_id = 123456
+client_id = "Iv23liXXXXXXXXXXXXXX"
 installation_id = 12345678
 key_broker = "/run/magnum-keys/keys.sock"
 token_repositories = ["your-app"]
@@ -2670,18 +2671,24 @@ token_permissions = { contents = "write", pull_requests = "write" }
 `key_broker` is for kind `app` only, an absolute path (`~` expands). It takes no `private_key_file` or
 `private_key_env`, and it needs `token_repositories` and `token_permissions`, because the broker refuses a
 mint that does not narrow both. Validation refuses `workflows`, `administration`, `secrets` and every
-`organization_*` permission in `token_permissions`: the broker never mints them. Unset, magnum signs with the
-key file, as before.
+`organization_*` permission in `token_permissions`: the broker never mints them. It also refuses a permission
+outside the broker's allowlist. The broker mints `actions`, `contents`, `issues` and `pull_requests` up to
+`write`, and `checks`, `deployments`, `members`, `metadata` and `statuses` at `read` only. Unset, magnum signs
+with the key file, as before.
 
 Every token, the App's login and the check's reads of the App and its installation come from the broker. The client keeps these rules:
 
-- It asks only from the two daemons' units (`magnum-review.service`, `magnum-factory.service`) and an SSH
-  login's session scope, read from `/proc/self/cgroup` before it connects. A process in a pane never
-  connects. Its magnum commands (`git-credential`, `push`, `post-review`, `fix-reply`) read the App's gh
+- It asks only from the two daemons' units and an SSH login's session scope, read from `/proc/self/cgroup`
+  before it connects. The units are `[daemon] systemd_unit` and `[factory] systemd_unit`
+  (`magnum-review.service` and `magnum-factory.service` by default), and the broker's admin allows the same
+  names. A process in a pane never connects. Its magnum commands (`git-credential`, `push`, `post-review`, `fix-reply`) read the App's gh
   config directory that the daemon keeps fresh, and a command that names the App's login reads it from the
   config.
 - It sends a hello about once a minute, on the daemons' ticks. A new broker instance means the broker
-  restarted and revoked its tokens, so every App on it drops its cached tokens.
+  restarted and revoked its tokens, so every App on it drops its cached tokens. A late answer from the
+  instance before the restart is never used: the client asks the new instance once more.
+- Once connected, it sends the whole request line, even when the caller gives up meanwhile, because the
+  broker pages its admin for a connection that closes without one. Only the wait for the answer ends early.
 - A `rate` refusal holds that identity's asks until its `retry_after`. A refusal that pages the server's
   admin (`policy`, `peer`, `bad_request`, `widened`) or `no_key` is not sent again for an hour, or until the
   broker restarts. A `policy` refusal of Actions or Workflows reads as the permission not granted.
