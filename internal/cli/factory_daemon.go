@@ -446,7 +446,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// The tickets of intake: the [jira] site's client, reading with curl
 	// (the token on stdin, never in a pane).
 	if cfg.Jira.On() {
-		d.Jira = &jira.Client{Runner: run, URL: cfg.Jira.URL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
+		d.Jira = &jira.Client{Runner: run, URL: cfg.Jira.URL, APIURL: cfg.Jira.APIURL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
 		deps.Jira = d.Jira
 	}
 	// The issues of Linear keys: Linear's client when [linear] is on, the

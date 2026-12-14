@@ -32,7 +32,7 @@ func doctorJira(ctx context.Context, d doctorDeps) []doctorCheck {
 	if d.Getenv == nil || d.Getenv("MAGNUM_LIVE_JIRA") != "1" {
 		return []doctorCheck{doctorOK(name, site+"; the token file is private (MAGNUM_LIVE_JIRA=1 also asks Jira whether it accepts it)")}
 	}
-	c := &jira.Client{Runner: d.Run, URL: j.URL, User: j.User, TokenFile: j.TokenFile}
+	c := &jira.Client{Runner: d.Run, URL: j.URL, APIURL: j.APIURL, User: j.User, TokenFile: j.TokenFile}
 	if err := c.Myself(ctx); err != nil {
 		fix := "check [jira] url and user, and the token in " + j.TokenFile
 		if je, ok := errors.AsType[*jira.Error](err); ok && je.Class == jira.ClassUnauthorized {

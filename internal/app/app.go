@@ -511,7 +511,7 @@ func (a *App) wire() {
 	// file problem warns once per daemon start (WarnTokenFile).
 	var tickets, linearTickets pipeline.Tickets
 	if cfg.Jira.On() {
-		tickets = &jira.Client{Runner: a.Runner, URL: cfg.Jira.URL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
+		tickets = &jira.Client{Runner: a.Runner, URL: cfg.Jira.URL, APIURL: cfg.Jira.APIURL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
 	}
 	if cfg.Linear.On() {
 		linearTickets = &linear.Client{Runner: a.Runner, TokenFile: cfg.Linear.TokenFile}
