@@ -588,6 +588,9 @@ type rig struct {
 	// Deps.FixerEnv (nil: none), which a test sets before restart.
 	identityEnv func(name string) (map[string]string, bool)
 	fixerEnv    func(identity string) map[string]string
+	// operatorEnv is the runtime's Deps.OperatorEnv (nil: none), which a
+	// test sets before restart.
+	operatorEnv func(repo string) map[string]string
 	slept       []time.Duration
 	signals     []int
 	turnReads   int   // the reads of a transcript's user turns
@@ -679,7 +682,8 @@ func (g *rig) restart() {
 	}
 	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: panes, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,
-		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch, Binding: g.binding}, seams{
+		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, OperatorEnv: g.operatorEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch,
+		Binding: g.binding}, seams{
 		sleep: func(ctx context.Context, d time.Duration) error {
 			g.mu.Lock()
 			g.slept = append(g.slept, d)

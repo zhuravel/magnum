@@ -32,6 +32,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/identity"
+	"github.com/zhuravel/magnum/internal/slots"
 )
 
 // ghTimeout bounds a gh command of the factory's GitHub.
@@ -108,6 +109,27 @@ func operatorIdentity(cfg *config.Config, repo string) (config.Identity, error) 
 		return config.Identity{}, fmt.Errorf("no [[identity]] named %s", name)
 	}
 	return *id, nil
+}
+
+// OperatorPaneEnv is the gh selection of what acts as you in repo and
+// holds no identity of its own: the panes of a task's roles without one
+// and the task's liaison (runtime.Deps.OperatorEnv), and the overlap's PR
+// reads. It is the gh_config_dir of the gh identity the publish of repo
+// runs as (operatorIdentity: the owner's on a server, one gh identity with
+// its own dir per owner), GH_HOST pinned and every GitHub token blank, which
+// gh reads as unset; nil when that identity has no gh_config_dir (gh's
+// default login, as on a Mac, where the env stays as it was) or none
+// resolves. Its values are a directory, a host and blanks, never a token.
+func OperatorPaneEnv(cfg *config.Config, repo string) map[string]string {
+	id, err := operatorIdentity(cfg, repo)
+	if err != nil || id.GHConfigDir == "" {
+		return nil
+	}
+	env := map[string]string{"GH_CONFIG_DIR": id.GHConfigDir, "GH_HOST": "github.com"}
+	for _, k := range slices.Concat(slots.DefaultStripEnv, ghTokens) {
+		env[k] = ""
+	}
+	return env
 }
 
 // StagingIdentity is the identity the staging status of repo reads as

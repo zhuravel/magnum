@@ -150,6 +150,13 @@ type Deps struct {
 	CodexOverrule func(ctx context.Context) (time.Time, error)
 	Clock         func() time.Time
 	Log           *slog.Logger
+	// OperatorEnv is the gh selection of the panes of a task in repo that
+	// act as you (every role without an identity of its own, the task's
+	// liaison): the gh config dir of the repository owner's gh identity
+	// with gh_config_dir, GH_HOST pinned and the GitHub tokens blank
+	// (factory.OperatorPaneEnv). nil, or an empty map for a repo, keeps the
+	// copy's env: gh's default login, as on a Mac.
+	OperatorEnv func(repo string) map[string]string
 	// Scratch is the factory's scratch space (scratch.New, root "f"),
 	// which the daemon shares with its local review rounds' apps: every
 	// pane the runtime's agents manager makes gets its copy's and role's
@@ -787,7 +794,7 @@ func (r *Runtime) Launch(ctx context.Context, t registry.Task, a registry.Attemp
 	if err != nil {
 		return err
 	}
-	env := paneEnv(t, c)
+	env := r.taskEnv(t, c)
 	if err := r.adopt(ctx, pr, a, label, run, c.Path, env); err != nil {
 		return fmt.Errorf("launch %s: %w", a.ID, err)
 	}
@@ -1120,7 +1127,7 @@ func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) erro
 // task's folder (internal/cli's TestTheLiaisonsCommandsLoadNoConfig holds
 // that); one of them that did would need it here.
 func (r *Runtime) liaisonEnv(t registry.Task) map[string]string {
-	env := paneEnv(t, Copy{})
+	env := r.taskEnv(t, Copy{})
 	if l := r.d.Layout; l.CheckoutLayout() && l.Home != "" {
 		env["MAGNUM_HOME"] = l.Home
 	}
@@ -1397,6 +1404,19 @@ func paneEnv(t registry.Task, c Copy) map[string]string {
 		env[k] = v
 	}
 	env["MAGNUM_FACTORY_TASK"] = strconv.FormatInt(t.ID, 10)
+	return env
+}
+
+// taskEnv is paneEnv with the gh selection of the panes of t's repository
+// that act as you laid over it (Deps.OperatorEnv), over a GH_CONFIG_DIR
+// the copy's env names: a role with an identity of its own (the fixer)
+// gets its identity's instead (agents.Manager drops the selection first).
+// Its values are a directory, a host and blanks, never a token.
+func (r *Runtime) taskEnv(t registry.Task, c Copy) map[string]string {
+	env := paneEnv(t, c)
+	if r.d.OperatorEnv != nil {
+		maps.Copy(env, r.d.OperatorEnv(t.Repo))
+	}
 	return env
 }
 

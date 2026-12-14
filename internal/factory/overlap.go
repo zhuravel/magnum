@@ -127,10 +127,15 @@ type ghPR struct {
 }
 
 // ghList runs gh pr list on the task's repository with args and decodes
-// its JSON: a read of github.com as your gh login.
+// its JSON: a read of github.com as your gh login, the owner's gh
+// identity's own gh config dir where it has one (OperatorPaneEnv).
 func (e *Engine) ghList(ctx context.Context, t registry.Task, what string, args ...string) ([]ghPR, error) {
 	argv := append([]string{"pr", "list", "--repo", t.Repo}, args...)
-	res, err := e.d.Run.Run(ctx, execx.Cmd{Name: "gh", Args: argv, Env: map[string]string{"GH_HOST": "github.com"},
+	env := OperatorPaneEnv(e.cfg, t.Repo)
+	if env == nil {
+		env = map[string]string{"GH_HOST": "github.com"}
+	}
+	res, err := e.d.Run.Run(ctx, execx.Cmd{Name: "gh", Args: argv, Env: env,
 		Timeout: overlapTimeout, Label: "gh pr list (overlap: " + what + ")"})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
