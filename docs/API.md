@@ -34,6 +34,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [agenthooks](#agenthooks) | Package agenthooks carries an agent's own hook events (a Claude Code or Codex Stop, StopFailure, PermissionRequest, SessionStart, SessionEnd, Interrupt or UserPromptSubmit) from a magnum pane to the daemon that started the pane. |
 | [agents](#agents) | Package agents runs magnum's review agents inside herdr: one workspace per PR with a pane per configured role (config.Role: the judge plus reviewers such as claude-review, the codex-review shell and claude-simplify), agent start (fresh or resumed) on any configured kind (config.Kind: codex, claude, droid, omp, ...), prompts, per-tick completion tracking, pane-output health classification, login preflight, quit, park and crash recovery. |
 | [agentstest](#agentstest) | Package agentstest writes Codex rollouts for the tests of the packages that drive an agents.Manager: a conversation whose turn Codex refused (agents.CodexCyberPolicy), in a Codex home of the test's own, which the gate of the manager reads before a Codex session of the work starts or gets a text. |
+| [alertspool](#alertspool) | Package alertspool writes magnum's alert spool, contract v1: fixed-shape JSON records of the daemons' changes of state that need you (a kind paused, a stalled loop, a machine stop, an approval posted as you), and each daemon's heartbeat, into one directory a watcher of the server reads and posts from. |
 | [app](#app) | Package app wires magnum's components from config.toml: the store, the subprocess runner (wrapped in execx.DryRun under --dry-run), the herdr, GitHub, MySQL and git clients, the identities, and the slots, inventory, agents, pipeline, cleanup and notify layers built on top of them. |
 | [attention](#attention) | Package attention explains why a PR needs the user. |
 | [cleanup](#cleanup) | Package cleanup builds and applies storage cleanup plans: releasing the slots of closed PRs, removing per-PR worktrees and surplus pool slots, dropping orphan per-worktree databases and resetting a manual worktree (talkable.repoN). |
@@ -4629,6 +4630,158 @@ func RefusedRollout(tb testing.TB, home, sid string, at time.Time)
     RefusedRollout writes, under Codex home home, the rollout of conversation
     sid started at at, as Codex writes one: its day folder, its file name,
     a user message and the turn's end with Codex's cybersecurity refusal.
+
+```
+
+## alertspool
+
+```text
+package alertspool // import "github.com/zhuravel/magnum/internal/alertspool"
+
+Package alertspool writes magnum's alert spool, contract v1: fixed-shape
+JSON records of the daemons' changes of state that need you (a kind paused,
+a stalled loop, a machine stop, an approval posted as you), and each daemon's
+heartbeat, into one directory a watcher of the server reads and posts from.
+magnum never holds the watcher's webhook and never posts: it only writes these
+files. A record carries no free text (no pane line, PR title, error string or
+repository name): enums, a tool's name, numbers in fixed ranges and times.
+It imports the standard library and fsx alone.
+
+CONSTANTS
+
+const (
+	KeepFor = 7 * 24 * time.Hour
+	KeepMax = 1000
+)
+    The spool's pruning: at each write, records older than KeepFor (by the time
+    in their names) go, and of the rest only the newest KeepMax of both daemons
+    stay.
+
+const MaxRecordBytes = 1024
+    MaxRecordBytes is the most a record file holds; the watcher's probe reads no
+    more.
+
+const Version = 1
+    Version is the contract's version, every record's and heartbeat's "v".
+    A new field is additive within it; a breaking change bumps it.
+
+
+FUNCTIONS
+
+func Check(data []byte) error
+    Check validates a record file's bytes against contract v1 the way the
+    watcher reads it: one JSON object with exactly the contract's fields,
+    version 1, RFC 3339 UTC times, the enums, the tool's pattern, and numbers in
+    their ranges (a bool or a string is no number, a fraction no count or PR).
+    It is the golden fixtures' test and what a new field must be added to.
+
+func CheckHeartbeat(data []byte) error
+    CheckHeartbeat validates a heartbeat file's bytes: exactly v, at, daemon and
+    tick, a whole number.
+
+func ToolOf(name string) string
+    ToolOf is name as a record's tool, lowercased ("MySQL" is "mysql"), or ""
+    (null) when it is no such name.
+
+
+TYPES
+
+type Daemon string
+    Daemon is a record's writer.
+
+const (
+	Review  Daemon = "review"
+	Factory Daemon = "factory"
+)
+    The daemons.
+
+type Kind string
+    Kind is what a record says.
+
+const (
+	KindPaused      Kind = "kind_paused"       // an agent kind paused (tool, reason, until)
+	KindResumed     Kind = "kind_resumed"      // its pause or hold ended (tool, reason)
+	CodexBudget     Kind = "codex_budget"      // Codex's budget crossed a cap (reason soft or hard, pct, cap, until)
+	KindHeld        Kind = "kind_held"         // new sessions of a kind wait for you (tool, reason, until)
+	DaemonStalled   Kind = "daemon_stalled"    // the daemon's loop stopped ticking
+	DaemonRecovered Kind = "daemon_recovered"  // and ticks again
+	PanesDown       Kind = "panes_down"        // the pane server stopped answering
+	PanesUp         Kind = "panes_up"          // and answers again
+	InfraPaused     Kind = "infra_paused"      // work pauses for the machine's infrastructure (until)
+	ServiceDown     Kind = "service_down"      // a service the work needs is down (tool: the service)
+	IdentityFailed  Kind = "identity_failed"   // a GitHub identity's check or token failed
+	GitHubLow       Kind = "github_low"        // an identity's GitHub budget is below its floor (pct, until)
+	MemoryCritical  Kind = "memory_critical"   // the machine's memory reads critical
+	DiskLow         Kind = "disk_low"          // a volume's free space is below its floor
+	FactoryNeedsYou Kind = "factory_needs_you" // the number of the factory's waits on you changed (count)
+	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
+)
+    The kinds of contract v1.
+
+func Kinds() []Kind
+    Kinds are the kinds of contract v1, in its order.
+
+type Reason string
+    Reason is why a kind paused or a cap was crossed.
+
+const (
+	ReasonLoginRequired Reason = "login_required"
+	ReasonUsageLimit    Reason = "usage_limit"
+	ReasonOverloaded    Reason = "overloaded"
+	ReasonBudgetCap     Reason = "budget_cap"
+	ReasonHooksReview   Reason = "hooks_review"
+	ReasonSoft          Reason = "soft"
+	ReasonHard          Reason = "hard"
+)
+    The reasons of contract v1.
+
+func ReasonOf(s string) Reason
+    ReasonOf is s as a reason of the contract, or "" (null) for a reason it does
+    not name (a pause for a model's limit, say).
+
+func Reasons() []Reason
+    Reasons are the reasons of contract v1, in its order.
+
+type Record struct {
+	At     time.Time // when the state changed; zero = the write's time
+	Kind   Kind
+	Tool   string    // an agent kind's name, or the service of ServiceDown: [a-z0-9_-]{1,32}
+	Reason Reason    // one of Reasons
+	Until  time.Time // when the state ends by itself, within 400 days of At
+	Pct    *float64  // a percentage used, 0..100
+	Cap    *float64  // the cap crossed, 0..100
+	Count  *int      // 0..10000
+	PR     *int      // a PR's number, 1..9999999
+}
+    Record is one record. A zero field is null in the file: a nil number,
+    an empty string, a zero time.
+
+type Spool struct {
+	Dir    string
+	Daemon Daemon
+
+	// Has unexported fields.
+}
+    Spool writes one daemon's records and heartbeat into Dir. A nil Spool is
+    off: it writes nothing and creates no directory. It is safe for concurrent
+    use.
+
+func New(dir string, daemon Daemon) *Spool
+    New is the spool of daemon in dir, nil (off) when dir is empty.
+
+func (s *Spool) Beat(at time.Time, tick uint64) error
+    Beat replaces heartbeat-<daemon>.json with the tick that just ended:
+    its number and at, when it ended.
+
+func (s *Spool) On() bool
+    On reports whether s writes.
+
+func (s *Spool) Write(r Record) error
+    Write checks r against the contract and writes it as
+    <unixnano>-<daemon>-<kind>.json, mode 0644, by a rename inside the directory
+    (a symlink at the name is replaced, never followed), creating the directory
+    0755 when it is missing; then it prunes (KeepFor, KeepMax). A record the
+    contract refuses writes nothing.
 
 ```
 
