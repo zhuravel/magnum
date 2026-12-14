@@ -34,6 +34,15 @@ func TestConnectionCause(t *testing.T) {
 		{"gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)", "rate limited"},
 		{"GET /installation/repositories: 403 API rate limit exceeded for installation ID 2.", "rate limited"},
 
+		// The key broker's words (identity.BrokerError): unavailable and
+		// internal pass, as its rate limit does; a refusal is a verdict.
+		{"identity kb: mint installation token: key broker mint of kb: key broker unavailable (unavailable): stopping", "key broker unavailable"},
+		{"key broker hello: key broker unavailable (internal)", "key broker unavailable"},
+		{"key broker mint of kb: key broker unavailable (GitHub gave no usable answer, status 0)", "key broker unavailable"},
+		{"key broker mint of kb: refused for the key broker's rate limit, retry after 30s", "rate limited"},
+		{"key broker mint of kb: refused by the key broker's policy (422: not granted): above the policy", ""},
+		{"key broker app of kb: the key broker holds no usable key for the App (the operator loads it: sudo magnum-keys set)", ""},
+
 		{"GitHub rejected the App JWT: GET /app: 401 Bad credentials", ""},
 		{"GET /app: 403 Forbidden", ""},
 		{"installation 502 not found for app talkable-reviewer", ""},

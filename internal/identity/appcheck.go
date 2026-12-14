@@ -50,11 +50,27 @@ type installationInfo struct {
 // Check proves minting works by minting a token itself; a failed mint leaves
 // the daemon's cached token alone, a successful one replaces it only when it
 // outlives it.
+//
+// An App on the key broker is checked through it (brokercheck.go): the
+// broker answers its hello (in place of the private key), its app op (the
+// JWT's GET /app and the identity's policy), the policy covers
+// token_repositories and token_permissions (else the check stops before a
+// mint the broker would refuse), and its installation op; then the same
+// steps as an App with its key. Three requests count toward the broker's
+// rate cap: app, installation and the mint. In a process the broker
+// refuses (a pane) the check does not run: its error is ErrBrokerPlace.
 func (a *App) Check(ctx context.Context) (Report, error) {
 	c := &appCheck{a: a}
-	for _, step := range []func(context.Context) (stop bool, err error){
+	steps := []func(context.Context) (stop bool, err error){
 		c.privateKey, c.appInfo, c.installation, c.permissions, c.token, c.configDir, c.repositories, c.ghProbe, c.fixerProfile,
-	} {
+	}
+	if a.broker != nil {
+		steps = []func(context.Context) (stop bool, err error){
+			c.brokerHello, c.brokerApp, c.brokerPolicy, c.brokerInstallation, c.permissions, c.token, c.configDir, c.repositories, c.ghProbe,
+			c.fixerProfile,
+		}
+	}
+	for _, step := range steps {
 		stop, err := step(ctx)
 		if err != nil {
 			return c.r.report(), err
@@ -71,13 +87,14 @@ func (a *App) Check(ctx context.Context) (Report, error) {
 // error when the check itself could not complete (network failure, cancelled
 // context).
 type appCheck struct {
-	a     *App
-	r     reporter
-	jwt   string
-	app   appInfo
-	inst  installationInfo
-	dir   string
-	repos repoList
+	a      *App
+	r      reporter
+	jwt    string
+	app    appInfo
+	inst   installationInfo
+	dir    string
+	repos  repoList
+	policy BrokerPolicy // the identity's policy in the key broker (brokerApp)
 }
 
 // transport turns a non-GitHub failure into a FAIL line plus the error.
@@ -139,12 +156,20 @@ func (c *appCheck) appInfo(ctx context.Context) (bool, error) {
 		}
 		return true, nil
 	}
-	app := c.app
+	c.reportApp("")
+	return false, nil
+}
+
+// reportApp reports the App c.app as GET /app named it (how: how it was
+// read, "" for the App's own JWT): its id against app_id, and its login
+// against the identity's.
+func (c *appCheck) reportApp(how string) {
+	a, r, app := c.a, &c.r, c.app
 	if a.cfg.AppID != 0 && app.ID != a.cfg.AppID {
 		r.fail(fmt.Sprintf("the JWT belongs to app %s (id %d), config app_id is %d", app.Slug, app.ID, a.cfg.AppID),
 			fmt.Sprintf("make app_id and client_id of identity %s in config.toml describe the same App", a.cfg.Name))
 	} else {
-		r.pass(fmt.Sprintf("app %s (id %d, owner %s)", app.Slug, app.ID, app.Owner.Login))
+		r.pass(fmt.Sprintf("app %s (id %d, owner %s)%s", app.Slug, app.ID, app.Owner.Login, how))
 	}
 	// Reviews by an App are authored by "<slug>[bot]"; a wrong login makes
 	// every posted review look like an identity leak.
@@ -152,7 +177,6 @@ func (c *appCheck) appInfo(ctx context.Context) (bool, error) {
 		r.fail(fmt.Sprintf("identity %s has login %q but the App posts as %q", a.cfg.Name, a.cfg.Login, want),
 			fmt.Sprintf("set login = %q for identity %s in config.toml", want, a.cfg.Name))
 	}
-	return false, nil
 }
 
 func (c *appCheck) installation(ctx context.Context) (bool, error) {
@@ -170,13 +194,19 @@ func (c *appCheck) installation(ctx context.Context) (bool, error) {
 		}
 		return true, nil
 	}
-	inst := c.inst
+	c.reportInstallation()
+	return false, nil
+}
+
+// reportInstallation reports the installation c.inst: suspended, or on
+// its account with its repository selection.
+func (c *appCheck) reportInstallation() {
+	a, r, inst := c.a, &c.r, c.inst
 	if inst.SuspendedAt != nil {
 		r.fail(fmt.Sprintf("installation %d is suspended", a.cfg.InstallationID), "unsuspend it at "+installationSettingsURL(inst.Account, a.cfg.InstallationID))
 	} else {
 		r.pass(fmt.Sprintf("installation %d on %s (repository selection: %s)", a.cfg.InstallationID, inst.Account.Login, inst.RepositorySelection))
 	}
-	return false, nil
 }
 
 func (c *appCheck) permissions(context.Context) (bool, error) {
@@ -211,6 +241,9 @@ func (c *appCheck) permissions(context.Context) (bool, error) {
 	if len(a.fixer) > 0 { // push_token.go: the daemon's own token for these merges; the pane's goes without Workflows
 		const use = "magnum's merges of a base that carries .github/workflows"
 		switch workflows := permission(inst.Permissions, "workflows"); {
+		case a.broker != nil:
+			r.warn("permission workflows: never through the key broker: "+use+" wait for you to push them by hand",
+				"push such a merge yourself when magnum names it (`magnum merge-parent` says which)")
 		case workflows == "write":
 			r.pass("permission workflows: write (" + use + " push with a token only the daemon holds)")
 		case permission(c.app.Permissions, "workflows") == "write":
@@ -256,6 +289,9 @@ func (c *appCheck) token(ctx context.Context) (bool, error) {
 	a := c.a
 	tok, exp, err := a.mint(ctx)
 	if err != nil {
+		if a.broker != nil {
+			return c.brokerFailed("mint installation token", err)
+		}
 		if _, ok := isAPIError(err); !ok || ctx.Err() != nil {
 			return c.transport("mint installation token", err)
 		}
