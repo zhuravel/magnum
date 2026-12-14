@@ -227,7 +227,7 @@ func factoryInstallUnit(ctx context.Context, c *Context, run execx.Runner, dry b
 	// than the daemon's the install stops, is the new daemon's.
 	began := daemonSys.now()
 	old, _ := daemonSys.factoryPID(c.Layout)
-	if _, code := restartUnit(context.WithoutCancel(ctx), c, run, "factory install", d, u); code != 0 {
+	if _, code := restartUnit(context.WithoutCancel(ctx), c, run, "factory install", d, u, time.Time{}); code != 0 {
 		lift()
 		return code
 	}

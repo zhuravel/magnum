@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -28,13 +30,14 @@ type fakeUnit struct {
 	restartPolls, shown int
 	user, killMode      string
 	oomPolicy, restart  string
+	env                 string // its Environment= line
 }
 
 // runningUnit is a loaded unit that runs pid and starts next after a
 // SIGTERM, with the server's options.
 func runningUnit(name string, pid, next int) *fakeUnit {
 	return &fakeUnit{name: name, load: "loaded", active: "active", sub: "running", pid: pid, next: next, restartPolls: 2,
-		user: "alice", killMode: "process", oomPolicy: "continue", restart: "always"}
+		user: "alice", killMode: "process", oomPolicy: "continue", restart: "always", env: "MAGNUM_SUPERVISOR=systemd"}
 }
 
 func (u *fakeUnit) show() string {
@@ -45,7 +48,8 @@ func (u *fakeUnit) show() string {
 		u.shown++
 	}
 	return fmt.Sprintf("LoadState=%s\nActiveState=%s\nSubState=%s\nMainPID=%d\nNRestarts=0\nResult=success\n"+
-		"User=%s\nKillMode=%s\nOOMPolicy=%s\nRestart=%s\n", u.load, u.active, u.sub, u.pid, u.user, u.killMode, u.oomPolicy, u.restart)
+		"User=%s\nKillMode=%s\nOOMPolicy=%s\nRestart=%s\nEnvironment=%s\n", u.load, u.active, u.sub, u.pid, u.user, u.killMode, u.oomPolicy,
+		u.restart, u.env)
 }
 
 // term is a SIGTERM to pid: the unit's main process ends and Restart=always
@@ -174,7 +178,7 @@ func TestDaemonRestartUnderSystemdRefusesAStoppedUnitNamingOnlyTheAdminsVerb(t *
 // A daemon started by hand holds the lock, so the unit's copy would exit at
 // once: it is stopped first, then the unit gets its restart.
 func TestDaemonRestartUnderSystemdStopsADaemonRunByHandFirst(t *testing.T) {
-	unit := &fakeUnit{name: "magnum-review.service", load: "loaded", active: "activating", sub: "auto-restart", next: 300, restartPolls: 1}
+	unit := &fakeUnit{name: "magnum-review.service", load: "loaded", active: "activating", sub: "auto-restart", next: 300, restartPolls: 2} // daemon-restart reads it twice before its wait
 	comm, args := psAt(250, serverBin, serverBin+" daemon")
 	dt := newSystemdTest(t, unit, nil, comm, args)
 	hand := 250
@@ -414,9 +418,13 @@ func TestDaemonStopUnderSystemdNamesTheAdminBeforeTheRoundsInFlight(t *testing.T
 
 // A daemon counts as supervised, so it may exit for a new build, a saved
 // config, a landed skill or a move of its panes, under launchd (its job's
-// label in XPC_SERVICE_NAME) and under a systemd unit (MAGNUM_SUPERVISOR=
-// systemd with systemd's INVOCATION_ID), and not in a terminal.
+// label in XPC_SERVICE_NAME) and, off macOS, under a systemd unit
+// (MAGNUM_SUPERVISOR=systemd with systemd's INVOCATION_ID), and not in a
+// terminal.
 func TestADaemonCountsAsSupervisedUnderLaunchdAndUnderASystemdUnit(t *testing.T) {
+	storetest.Serial(t) // newDaemonGroupTest swaps daemonSys
+	dt := newDaemonGroupTest(t)
+	daemonSys.GOOS = func() string { return "linux" }
 	for _, c := range []struct {
 		name string
 		env  map[string]string
@@ -434,13 +442,213 @@ func TestADaemonCountsAsSupervisedUnderLaunchdAndUnderASystemdUnit(t *testing.T)
 			}
 		})
 	}
-	storetest.Serial(t) // newDaemonGroupTest swaps daemonSys
-	dt := newDaemonGroupTest(t)
 	daemonSys.Getenv = func(k string) string {
 		return map[string]string{"MAGNUM_SUPERVISOR": "systemd", "INVOCATION_ID": "9f8e7d6c"}[k]
 	}
 	if o := daemonEngineOptions(dt.ctx, daemonOptions{DryRun: true}); !o.Supervised {
 		t.Fatalf("the review daemon under its systemd unit: %+v", o)
+	}
+}
+
+// On macOS the systemd variables change nothing, as on master: a shell
+// that exported MAGNUM_SUPERVISOR=systemd (and an INVOCATION_ID) leaves the
+// daemon unsupervised and the commands on launchd's path.
+func TestTheMacIgnoresTheSystemdVariables(t *testing.T) {
+	storetest.Serial(t) // newDaemonGroupTest swaps daemonSys
+	dt := newDaemonGroupTest(t,
+		daemonRuleOK([]string{"launchctl", "print"}, launchctlPrint("running", 100)),
+		daemonRuleOK([]string{"launchctl", "bootout"}, ""),
+	)
+	env := map[string]string{"MAGNUM_SUPERVISOR": "systemd", "INVOCATION_ID": "9f8e7d6c"}
+	daemonSys.Getenv = func(k string) string { return env[k] }
+	if daemonSys.underSystemd() {
+		t.Fatal("the Mac takes the systemd path for the variables alone")
+	}
+	if supervisedBy(func(k string) string { return env[k] }, "zhuravel.magnum") {
+		t.Fatal("a daemon on the Mac counts as supervised for the systemd variables")
+	}
+	if o := daemonEngineOptions(dt.ctx, daemonOptions{DryRun: true}); o.Supervised {
+		t.Fatalf("the review daemon on the Mac: %+v", o)
+	}
+	daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
+	if code := dt.run("daemon-stop"); code != 0 {
+		t.Fatalf("daemon-stop: exit %d, stderr %s", code, dt.stderr)
+	}
+	if n := len(dt.fake.CallsWithPrefix("launchctl", "bootout")); n != 1 || len(dt.fake.CallsWithPrefix("systemctl")) != 0 {
+		t.Fatalf("bootout %d, systemctl %d: the Mac's daemon-stop left launchd", n, len(dt.fake.CallsWithPrefix("systemctl")))
+	}
+}
+
+// After install --drain's wait the unit is read again: when systemd
+// started a new main process during the drain (the old daemon exited for
+// the new build), that process gets no SIGTERM, neither as the unit's nor
+// as "a daemon run by hand", since it runs the binary install checked; a
+// build that came during the drain restarts the new process as the unit's
+// main process, and a unit the admin stopped meanwhile is refused with the
+// helper's start verb.
+func TestInstallDrainUnderSystemdReadsTheUnitAgainAfterTheDrain(t *testing.T) {
+	setup := func(t *testing.T, during func(dt *daemonGroupTest, unit *fakeUnit)) (*daemonGroupTest, *fakeUnit) {
+		t.Helper()
+		unit := runningUnit("magnum-review.service", 100, 200)
+		c100, a100 := psAt(100, serverBin, serverBin+" daemon")
+		c300, a300 := psAt(300, serverBin, serverBin+" daemon")
+		dt := newSystemdTest(t, unit, nil, c100, a100, c300, a300)
+		dt.writeBinary(t)
+		seedRoundInFlight(t, dt)
+		sleeps := 0
+		daemonSys.Sleep = func(context.Context, time.Duration) error {
+			sleeps++
+			if sleeps == 1 {
+				during(dt, unit)
+				finishRound(t, dt)
+			}
+			return nil
+		}
+		return dt, unit
+	}
+	newBuild := func(_ *daemonGroupTest, unit *fakeUnit) {
+		unit.pid = 300 // the old daemon exited for the new build; Restart=always started 300
+	}
+
+	t.Run("a restart during the drain", func(t *testing.T) {
+		dt, _ := setup(t, newBuild)
+		if code := dt.run("install", "--drain"); code != 0 {
+			t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+		}
+		if len(dt.killed) != 0 {
+			t.Fatalf("signals = %v, want none: the unit's new main process runs the build install checked", dt.killed)
+		}
+		out := dt.stdout.String()
+		if strings.Contains(out, "outside systemd") {
+			t.Fatalf("the unit's own new daemon was taken for one run by hand:\n%s", out)
+		}
+		actContains(t, out, "systemd restarted magnum-review.service during the wait (pid 100, now pid 300) after the binary on disk was built: "+
+			"it runs that build, so nothing is restarted again")
+	})
+
+	t.Run("a build during the drain", func(t *testing.T) {
+		dt, _ := setup(t, func(dt *daemonGroupTest, unit *fakeUnit) {
+			newBuild(dt, unit)
+			later := time.Now().Add(time.Hour)
+			if err := os.Chtimes(dt.ctx.Layout.Binary(), later, later); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if code := dt.run("install", "--drain"); code != 0 {
+			t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+		}
+		if strings.Join(dt.killed, ",") != "terminated 300" {
+			t.Fatalf("signals = %v, want one SIGTERM to the unit's main process now", dt.killed)
+		}
+		out := dt.stdout.String()
+		if strings.Contains(out, "outside systemd") {
+			t.Fatalf("the unit's own new daemon was taken for one run by hand:\n%s", out)
+		}
+		actContains(t, out, "systemd's unit magnum-review.service runs pid 300 now (pid 100 before the wait)",
+			"restarted magnum-review.service via systemd (active (running), pid 200)")
+		if n := len(dt.fake.CallsWithPrefix(dt.ctx.Layout.Binary(), "config")); n != 2 {
+			t.Fatalf("the build was checked %d times, want again after the drain", n)
+		}
+	})
+
+	t.Run("a stop during the drain", func(t *testing.T) {
+		dt, _ := setup(t, func(_ *daemonGroupTest, unit *fakeUnit) {
+			unit.active, unit.sub, unit.pid = "inactive", "dead", 0
+		})
+		if code := dt.run("install", "--drain"); code != 1 {
+			t.Fatalf("exit %d, want 1; stdout: %s", code, dt.stdout)
+		}
+		if len(dt.killed) != 0 {
+			t.Fatalf("signals = %v", dt.killed)
+		}
+		if got := adminLines(dt.stderr.String()); len(got) != 1 || got[0] != "`sudo magnum-units start review`" {
+			t.Fatalf("admin lines = %q:\n%s", got, dt.stderr)
+		}
+	})
+
+	t.Run("a unit gone during the drain", func(t *testing.T) {
+		dt, _ := setup(t, func(_ *daemonGroupTest, unit *fakeUnit) {
+			unit.load, unit.active, unit.sub, unit.pid = "not-found", "inactive", "dead", 0
+		})
+		if code := dt.run("install", "--drain"); code != 1 {
+			t.Fatalf("exit %d, want 1; stdout: %s", code, dt.stdout)
+		}
+		if len(dt.killed) != 0 {
+			t.Fatalf("signals = %v", dt.killed)
+		}
+		if got := adminLines(dt.stderr.String()); len(got) != 1 || got[0] != "`sudo magnum-units start review`" {
+			t.Fatalf("admin lines = %q:\n%s", got, dt.stderr)
+		}
+	})
+}
+
+// The restart knows a daemon by Linux's ps too: procps prints comm as the
+// bare name (magnum) and the path only in args.
+func TestTheRestartKnowsTheDaemonsByLinuxsPs(t *testing.T) {
+	t.Run("review", func(t *testing.T) {
+		unit := runningUnit("magnum-review.service", 100, 200)
+		comm, args := psAt(100, "magnum", serverBin+" daemon")
+		dt := newSystemdTest(t, unit, nil, comm, args)
+		if code := dt.run("daemon-restart"); code != 0 {
+			t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+		}
+		if strings.Join(dt.killed, ",") != "terminated 100" {
+			t.Fatalf("signals = %v", dt.killed)
+		}
+	})
+	t.Run("factory", func(t *testing.T) {
+		unit := runningUnit("magnum-factory.service", 400, 500)
+		comm, args := psAt(400, "magnum", serverBin+" factory daemon")
+		dt := newSystemdTest(t, nil, unit, comm, args)
+		dt.writeBinary(t)
+		writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 400, Work: []factory.WorkItem{}})
+		if code := dt.run("factory", "install"); code != 0 {
+			t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+		}
+		if strings.Join(dt.killed, ",") != "terminated 400" {
+			t.Fatalf("signals = %v", dt.killed)
+		}
+	})
+	t.Run("not a daemon", func(t *testing.T) {
+		unit := runningUnit("magnum-review.service", 100, 200)
+		comm, args := psAt(100, "magnum", serverBin+" status --watch")
+		dt := newSystemdTest(t, unit, nil, comm, args)
+		if code := dt.run("daemon-restart"); code != 1 {
+			t.Fatalf("exit %d, want 1", code)
+		}
+		if len(dt.killed) != 0 {
+			t.Fatalf("signalled %v a magnum that is no daemon", dt.killed)
+		}
+	})
+}
+
+// When systemctl cannot tell whether systemd loads the factory's unit, the
+// controls keep the factory while its daemon runs and say why; with no
+// factory daemon running they leave it out and say so, naming --factory.
+func TestTheFactoryStaysInTheControlsWhenSystemctlCannotTell(t *testing.T) {
+	failing := execx.Rule{Prefix: []string{"systemctl", "show"}, Err: errors.New("Failed to connect to bus: No such file or directory")}
+	for _, c := range []struct {
+		name    string
+		pid     int
+		factory bool
+		words   string
+	}{
+		{"a factory daemon runs", 400, true, "the factory daemon runs (pid 400), so it is in"},
+		{"none runs", 0, false, "no factory daemon runs, so it is left out (--factory includes it)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			storetest.Serial(t) // newDaemonGroupTest swaps daemonSys
+			dt := newDaemonGroupTest(t, failing)
+			daemonSys.GOOS = func() string { return "linux" }
+			old := controlSys
+			t.Cleanup(func() { controlSys = old })
+			controlSys.FactoryPID = func(context.Context, paths.Layout) (int, error) { return c.pid, nil }
+			got := (controlScope{}).resolve(dt.ctx)
+			if !got.review || got.factory != c.factory {
+				t.Fatalf("scope = %+v, want the factory %v", got, c.factory)
+			}
+			actContains(t, dt.stderr.String(), "cannot tell whether systemd loads magnum-factory.service", "Failed to connect to bus", c.words)
+		})
 	}
 }
 

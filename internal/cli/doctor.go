@@ -67,7 +67,8 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"Interactive, since launchd then throttles its disk and CPU while the machine is busy, with the install that "+
 			"rewrites it) and the mise it starts the daemon through (off macOS, in their place, each daemon's systemd unit as "+
 			"`systemctl show` reads it: the review daemon's runs, and each loaded unit runs as doctor's account with "+
-			"KillMode=process, OOMPolicy=continue and Restart=always, each fix a change in the server's infrastructure "+
+			"KillMode=process, OOMPolicy=continue, Restart=always and MAGNUM_SUPERVISOR=systemd in its Environment, each fix "+
+			"a change in the server's infrastructure "+
 			"repository, which writes the units), bin/magnum's code signature (`codesign -dvv` and `security "+
 			"find-identity -p codesigning`, read only: when a slot or a factory copy is on a volume other than the boot volume, a WARN "+
 			"for a build signed ad hoc, as without the keychain identity `make build` signs with, or signed with an identity that is not "+

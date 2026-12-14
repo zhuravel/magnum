@@ -26,8 +26,8 @@ func statusFactoryControl(l paths.Layout, cfg *config.Config) func(ctx context.C
 	return func(ctx context.Context) (daemonControl, bool) {
 		pid, _ := controlSys.FactoryPID(ctx, l)
 		dc := factoryControlOf(l, pid)
-		return dc, pid > 0 || dc.Pause != nil || dc.Drain != nil ||
-			controlSys.factoryInstalled(ctx, l, func() *config.Config { return cfg }) || fsx.Exists(l.FactoryWork())
+		installed, _ := controlSys.factoryInstalled(ctx, l, func() *config.Config { return cfg }) // a failed read shows it while it runs
+		return dc, pid > 0 || dc.Pause != nil || dc.Drain != nil || installed || fsx.Exists(l.FactoryWork())
 	}
 }
 

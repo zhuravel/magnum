@@ -265,7 +265,7 @@ func restartReviewUnit(ctx context.Context, c *Context, run execx.Runner, f rest
 		return restartWithoutUnit(step, c, run, d, u, pid)
 	}
 	began := daemonSys.now() // first_tick.go: a tick after this moment is the new daemon's
-	r, code := restartUnit(step, c, run, "daemon-restart", d, u)
+	r, code := restartUnit(step, c, run, "daemon-restart", d, u, time.Time{})
 	if code != 0 {
 		return code
 	}

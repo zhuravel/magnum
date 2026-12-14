@@ -28,7 +28,7 @@ func doctorUnits(d *doctorDeps, units ...systemd.Unit) {
 // serverUnit is a running unit with the server's options.
 func serverUnit(name string, pid int) systemd.Unit {
 	u := activeUnit(name, pid)
-	u.User, u.KillMode, u.OOMPolicy, u.Restart = "alice", "process", "continue", "always"
+	u.User, u.KillMode, u.OOMPolicy, u.Restart, u.Supervisor = "alice", "process", "continue", "always", "systemd"
 	return u
 }
 
@@ -60,7 +60,7 @@ func TestDoctorChecksTheSystemdUnitsOffMacOS(t *testing.T) {
 	}
 	units := doctorChecksNamed(cs, "systemd unit")
 	if len(units) != 1 || units[0].Status != doctorPass ||
-		units[0].Detail != "magnum-review.service runs as alice with KillMode=process, OOMPolicy=continue and Restart=always" {
+		units[0].Detail != "magnum-review.service runs as alice with KillMode=process, OOMPolicy=continue, Restart=always and MAGNUM_SUPERVISOR=systemd in its Environment" {
 		t.Errorf("systemd unit = %+v", units)
 	}
 }
@@ -73,19 +73,20 @@ func TestDoctorChecksTheSystemdUnitsOffMacOS(t *testing.T) {
 func TestDoctorNamesEachWrongUnitOptionAsAChangeInTheInfrastructure(t *testing.T) {
 	_, d, _, _ := doctorFixture(t)
 	factory := serverUnit(systemd.DefaultFactoryUnit, 88)
-	factory.User, factory.KillMode, factory.OOMPolicy, factory.Restart = "", "control-group", "stop", "on-failure"
+	factory.User, factory.KillMode, factory.OOMPolicy, factory.Restart, factory.Supervisor = "", "control-group", "stop", "on-failure", ""
 	doctorUnits(&d, serverUnit(systemd.DefaultReviewUnit, 77), factory)
 	units := doctorChecksNamed(doctorSystemd(context.Background(), d), "systemd unit")
 	if len(units) != 2 || units[0].Status != doctorPass {
 		t.Fatalf("systemd unit = %+v", units)
 	}
 	c := units[1]
-	for _, want := range []string{"magnum-factory.service: it runs as root (no User=), not as alice", "KillMode=control-group", "OOMPolicy=stop", "Restart=on-failure"} {
+	for _, want := range []string{"magnum-factory.service: it runs as root (no User=), not as alice", "KillMode=control-group", "OOMPolicy=stop", "Restart=on-failure",
+		"its Environment has no MAGNUM_SUPERVISOR=systemd: the daemon never restarts by itself (for a new build, a saved config, a landed skill or a move of its panes), while status says it does"} {
 		if !strings.Contains(c.Detail, want) {
 			t.Errorf("detail misses %q: %s", want, c.Detail)
 		}
 	}
-	if c.Status != doctorWarn || c.Fix != doctorUnitInfra+": set User=alice, KillMode=process, OOMPolicy=continue, Restart=always in magnum-factory.service there and apply it" {
+	if c.Status != doctorWarn || c.Fix != doctorUnitInfra+": set User=alice, KillMode=process, OOMPolicy=continue, Restart=always, Environment=MAGNUM_SUPERVISOR=systemd in magnum-factory.service there and apply it" {
 		t.Errorf("check = %+v", c)
 	}
 	if strings.Contains(c.Fix, "sudo") || strings.Contains(c.Fix, "systemctl") {
@@ -98,6 +99,17 @@ func TestDoctorNamesEachWrongUnitOptionAsAChangeInTheInfrastructure(t *testing.T
 	doctorUnits(&d, serverUnit(systemd.DefaultReviewUnit, 77), factory)
 	c = doctorChecksNamed(doctorSystemd(context.Background(), d), "systemd unit")[1]
 	if strings.Contains(c.Detail, "KillMode") || !strings.HasSuffix(c.Fix, ": set Restart=always in magnum-factory.service there and apply it") {
+		t.Errorf("check = %+v", c)
+	}
+
+	// A unit whose Environment does not mark it: the daemon never counts as
+	// supervised, while its pid is the unit's main process.
+	review := serverUnit(systemd.DefaultReviewUnit, 77)
+	review.Supervisor = ""
+	doctorUnits(&d, review)
+	c = doctorChecksNamed(doctorSystemd(context.Background(), d), "systemd unit")[0]
+	if c.Status != doctorWarn || !strings.Contains(c.Detail, "magnum-review.service: its Environment has no MAGNUM_SUPERVISOR=systemd") ||
+		!strings.HasSuffix(c.Fix, ": set Environment=MAGNUM_SUPERVISOR=systemd in magnum-review.service there and apply it") {
 		t.Errorf("check = %+v", c)
 	}
 }
@@ -169,7 +181,7 @@ func TestDoctorReadsTheUnitsStateAndOptionsFromSystemctlShow(t *testing.T) {
 	}
 	calls := f.CallsWithPrefix("systemctl", "show")
 	if len(calls) != 2 || !slices.Equal(calls[0].Args, []string{"show", "--no-pager", "-p",
-		"LoadState,ActiveState,SubState,MainPID,NRestarts,Result,User,KillMode,OOMPolicy,Restart", "--", "review-example.service"}) ||
+		"LoadState,ActiveState,SubState,MainPID,NRestarts,Result,User,KillMode,OOMPolicy,Restart,Environment", "--", "review-example.service"}) ||
 		calls[1].Args[len(calls[1].Args)-1] != "factory-example.service" {
 		t.Errorf("systemctl calls = %+v", calls)
 	}

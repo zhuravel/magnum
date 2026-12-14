@@ -50,7 +50,7 @@ const (
 // its definition doctor checks.
 var (
 	StateProps  = []string{"LoadState", "ActiveState", "SubState", "MainPID", "NRestarts", "Result"}
-	OptionProps = []string{"User", "KillMode", "OOMPolicy", "Restart"}
+	OptionProps = []string{"User", "KillMode", "OOMPolicy", "Restart", "Environment"}
 )
 
 // Unit is the part of `systemctl show` magnum reads: the unit's name, its
@@ -59,11 +59,16 @@ var (
 // such as "running", "auto-restart" or "dead"), its main process (0: none),
 // how many times systemd restarted it, the result of its last run, and the
 // options doctor checks. A property Show did not ask is empty.
+//
+// Of the unit's Environment= only the value of MAGNUM_SUPERVISOR is kept
+// (Supervisor), the one a daemon needs to count as supervised: no other
+// variable's value is read into a Unit.
 type Unit struct {
 	Name                                     string
 	LoadState, ActiveState, SubState, Result string
 	MainPID, NRestarts                       int
 	User, KillMode, OOMPolicy, Restart       string
+	Supervisor                               string
 }
 
 // Loaded reports whether systemd knows the unit.
@@ -149,9 +154,47 @@ func parseShow(unit, out string) Unit {
 			u.OOMPolicy = val
 		case "Restart":
 			u.Restart = val
+		case "Environment":
+			u.Supervisor = envValue(val, SupervisorEnv)
 		}
 	}
 	return u
+}
+
+// envValue is the value of name among the assignments of an Environment=
+// line as systemctl show prints it ("A=1 \"B=two words\""): assignments
+// apart by spaces, one that holds a space in double quotes, a backslash
+// escaping the next character. "" when name is not assigned; the last
+// assignment wins, as in systemd.
+func envValue(line, name string) string {
+	var (
+		value           string
+		cur             strings.Builder
+		quoted, escaped bool
+	)
+	end := func() {
+		if k, v, ok := strings.Cut(cur.String(), "="); ok && k == name {
+			value = v
+		}
+		cur.Reset()
+	}
+	for _, r := range line {
+		switch {
+		case escaped:
+			cur.WriteRune(r)
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case r == '"':
+			quoted = !quoted
+		case r == ' ' && !quoted:
+			end()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	end()
+	return value
 }
 
 // Supervised reports whether this process is a unit's under systemd: the

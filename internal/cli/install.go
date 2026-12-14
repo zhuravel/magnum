@@ -220,6 +220,7 @@ func installUnitRestart(ctx context.Context, c *Context, run execx.Runner, dry b
 		fmt.Fprintf(c.Stderr, "magnum install: %s is missing\nfix: build it with `make build` in the checkout, then re-run magnum install\n", bin)
 		return 1
 	}
+	built := binaryBuilt(bin) // before the check: a later build shows as another time
 	if !verifyBuild(ctx, c, run, "install") {
 		return 1
 	}
@@ -243,10 +244,16 @@ func installUnitRestart(ctx context.Context, c *Context, run execx.Runner, dry b
 			return 1
 		}
 		defer endDrain()
+		// A drain can wait hours while the checkout is rebuilt: a new build
+		// is checked again before the restart puts the daemon on it.
+		// restartUnit reads the unit again itself.
+		if !binaryBuilt(bin).Equal(built) && !verifyBuild(ctx, c, run, "install") {
+			return 1
+		}
 	} else if daemonRunning(ctx, c, run) && !c.refuseWhileRoundsRun("install", rf.now) {
 		return 1
 	}
-	if _, code := restartUnit(context.WithoutCancel(ctx), c, run, "install", d, u); code != 0 {
+	if _, code := restartUnit(context.WithoutCancel(ctx), c, run, "install", d, u, built); code != 0 {
 		return code
 	}
 	fmt.Fprintf(out, "logs: %s (systemd's capture of its output: %s)\n", d.log, d.journal())

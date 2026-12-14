@@ -84,9 +84,12 @@ func doctorUnitState(name, who, verbOf string, u systemd.Unit, err error, must b
 // doctorUnitOptions checks a loaded unit's options as the daemons need
 // them: User the account doctor runs as (user; "" skips it), KillMode=process
 // (a restart leaves the processes the daemon started, as launchd does),
-// OOMPolicy=continue (one child's OOM death does not stop the daemon) and
+// OOMPolicy=continue (one child's OOM death does not stop the daemon),
 // Restart=always (every restart of magnum's is an exit the unit starts
-// again, exit 0 included).
+// again, exit 0 included) and MAGNUM_SUPERVISOR=systemd in its Environment
+// (without it the daemon never counts as supervised, so it never exits to
+// restart by itself, while status and the settings screen, which compare
+// its pid with the unit's main process, say it does).
 func doctorUnitOptions(u systemd.Unit, user string) doctorCheck {
 	const name = "systemd unit"
 	var wrong, want []string
@@ -110,8 +113,14 @@ func doctorUnitOptions(u systemd.Unit, user string) doctorCheck {
 			cmp.Or(u.Restart, "(none)")))
 		want = append(want, "Restart=always")
 	}
+	if u.Supervisor != systemd.Name {
+		wrong = append(wrong, "its Environment has no "+systemd.SupervisorEnv+"="+systemd.Name+": the daemon never restarts by itself "+
+			"(for a new build, a saved config, a landed skill or a move of its panes), while status says it does")
+		want = append(want, "Environment="+systemd.SupervisorEnv+"="+systemd.Name)
+	}
 	if len(wrong) == 0 {
-		return doctorOK(name, fmt.Sprintf("%s runs as %s with KillMode=process, OOMPolicy=continue and Restart=always", u.Name, cmp.Or(u.User, "root")))
+		return doctorOK(name, fmt.Sprintf("%s runs as %s with KillMode=process, OOMPolicy=continue, Restart=always and %s=%s in its Environment",
+			u.Name, cmp.Or(u.User, "root"), systemd.SupervisorEnv, systemd.Name))
 	}
 	return doctorWarned(name, u.Name+": "+strings.Join(wrong, "; "),
 		doctorUnitInfra+": set "+strings.Join(want, ", ")+" in "+u.Name+" there and apply it")

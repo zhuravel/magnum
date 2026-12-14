@@ -47,7 +47,7 @@ func TestShowReadsTheUnitFromSystemctlShow(t *testing.T) {
 	}
 	call := fake.Calls[0]
 	if got := strings.Join(append([]string{call.Name}, call.Args...), " "); got !=
-		"systemctl show --no-pager -p LoadState,ActiveState,SubState,MainPID,NRestarts,Result,User,KillMode,OOMPolicy,Restart -- magnum-review.service" {
+		"systemctl show --no-pager -p LoadState,ActiveState,SubState,MainPID,NRestarts,Result,User,KillMode,OOMPolicy,Restart,Environment -- magnum-review.service" {
 		t.Fatalf("command = %q", got)
 	}
 	if call.Mutates {
@@ -139,5 +139,38 @@ func TestValidUnitName(t *testing.T) {
 		if got := ValidUnitName(name); got != want {
 			t.Errorf("ValidUnitName(%q) = %v, want %v", name, got, want)
 		}
+	}
+}
+
+// Of the unit's Environment= doctor needs one value, MAGNUM_SUPERVISOR's,
+// and Show keeps that alone: no other variable's value is read into the
+// Unit. systemd quotes an assignment that holds a space, and a quoted one
+// is still read as one assignment.
+func TestShowKeepsOnlyTheSupervisorOfTheUnitsEnvironment(t *testing.T) {
+	for _, c := range []struct {
+		name, env, want string
+	}{
+		{"set", `PATH=/usr/bin:/bin MAGNUM_SUPERVISOR=systemd HOME=/home/alice`, "systemd"},
+		{"quoted beside a value with a space", `"NOTE=a b MAGNUM_SUPERVISOR=no" MAGNUM_SUPERVISOR=systemd`, "systemd"},
+		{"only inside another quoted value", `"NOTE=a b MAGNUM_SUPERVISOR=systemd" PATH=/usr/bin`, ""},
+		{"quoted itself", `"MAGNUM_SUPERVISOR=systemd"`, "systemd"},
+		{"another value", `MAGNUM_SUPERVISOR=launchd`, "launchd"},
+		{"absent", `PATH=/usr/bin`, ""},
+		{"no environment", ``, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fake := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"systemctl", "show"},
+				Result: execx.Result{Stdout: []byte(showRunning + "Environment=" + c.env + "\n")}}}}
+			u, err := Show(context.Background(), fake, DefaultReviewUnit, OptionProps...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if u.Supervisor != c.want {
+				t.Fatalf("Supervisor = %q, want %q", u.Supervisor, c.want)
+			}
+			if got := fake.Calls[0].Args[3]; !strings.Contains(got, "Environment") {
+				t.Fatalf("asked %q, want Environment among the options", got)
+			}
+		})
 	}
 }
