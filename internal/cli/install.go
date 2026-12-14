@@ -231,8 +231,7 @@ func installUnitRestart(ctx context.Context, c *Context, run execx.Runner, dry b
 		fmt.Fprintf(c.Stderr, "magnum install: %v\nfix: check that systemctl answers (`systemctl show %s`), then re-run magnum install\n", err, d.unit)
 		return 1
 	case !u.Loaded():
-		fmt.Fprintf(c.Stderr, "magnum install: systemd does not load %s (%s): the server's infrastructure writes the unit, and magnum never writes a unit\n"+
-			"fix: install the unit from the infrastructure repository, then re-run magnum install\n", d.unit, u.State())
+		fmt.Fprint(c.Stderr, unitNotLoaded("install", d.unit, u))
 		return 1
 	case dry:
 		fmt.Fprintln(out, unitDryRun(d, u))

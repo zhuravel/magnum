@@ -157,25 +157,28 @@ type unitRestart struct{ old, now systemd.Unit }
 // before it acts, since a drain can wait for hours while the unit restarts
 // or the admin stops it, and acts on that read alone (u only tells what
 // changed since): a unit stopped, failed or no longer loaded is refused
-// (only the admin starts it); a daemon run by hand that holds the lock is
-// stopped first (the unit's copy would exit at once as "already running");
-// the unit's main process gets SIGTERM once ps shows it is d, and the wait
-// for the new main process Restart=always starts ends it. built is the
-// binary's modification time the caller checked before it read u (zero:
-// none): a unit that started another main process since u while the binary
-// kept that time already runs that build, so nothing more is restarted
+// (only the admin starts a stopped one, and the infrastructure installs a
+// unit); a daemon run by hand that holds the lock is stopped first (the
+// unit's copy would exit at once as "already running"); the unit's main
+// process gets SIGTERM once ps shows it is d, and the wait for the new main
+// process Restart=always starts ends it. built is the binary's
+// modification time the caller checked before it read u (zero: none): a
+// unit that started another main process since u while the binary kept
+// that time already runs that build, so nothing more is restarted
 // (install --drain, whose daemon may exit for the new build during the
-// drain). ctx should outlive an interrupt (daemon-restart's step): once the
-// SIGTERM is sent, systemd starts the daemon again whatever the command
-// does.
+// drain), unless a daemon run by hand holds the lock: the unit's new main
+// process is then a copy about to exit "already running". ctx should
+// outlive an interrupt (daemon-restart's step): once the SIGTERM is sent,
+// systemd starts the daemon again whatever the command does.
 func restartUnit(ctx context.Context, c *Context, run execx.Runner, cmd string, d unitDaemon, u systemd.Unit, built time.Time) (unitRestart, int) {
 	cur, ok := unitNow(ctx, c, run, cmd, d)
 	r := unitRestart{old: cur}
 	if !ok {
 		return r, 1
 	}
+	hand, handErr := d.pid(c.Layout)
 	if cur.MainPID != u.MainPID {
-		if !built.IsZero() && cur.Running() && binaryBuilt(c.Layout.Binary()).Equal(built) {
+		if handErr == nil && (hand == 0 || hand == cur.MainPID) && runsBuild(c, cur, built) {
 			fmt.Fprintf(c.Stdout, "systemd restarted %s during the wait (%s, now pid %d) after the binary on disk was built: "+
 				"it runs that build, so nothing is restarted again\n", d.unit, mainText(u.MainPID), cur.MainPID)
 			r.now = cur
@@ -184,8 +187,8 @@ func restartUnit(ctx context.Context, c *Context, run execx.Runner, cmd string, 
 		fmt.Fprintf(c.Stdout, "systemd's unit %s runs %s now (%s before the wait)\n", d.unit, mainText(cur.MainPID), mainText(u.MainPID))
 	}
 	fmt.Fprintln(c.Stdout, "restarting: the restart finishes even after ctrl+c, so the daemon is not left down")
-	if hand, err := d.pid(c.Layout); err != nil {
-		fmt.Fprintf(c.Stderr, "magnum %s: warning: %v\n", cmd, err)
+	if handErr != nil {
+		fmt.Fprintf(c.Stderr, "magnum %s: warning: %v\n", cmd, handErr)
 	} else if hand > 0 && hand != cur.MainPID {
 		if err := stopDaemonAs(ctx, run, c.Layout, d.daemonProc(), hand); err != nil {
 			fmt.Fprintf(c.Stderr, "magnum %s: %v\n", cmd, err)
@@ -216,20 +219,37 @@ func restartUnit(ctx context.Context, c *Context, run execx.Runner, cmd string, 
 
 // unitNow reads d's unit right before restartUnit acts on it: false, with
 // the error printed, when systemctl does not answer or the unit runs no
-// daemon and none is coming (stopped, failed or no longer loaded: only the
-// admin starts it).
+// daemon and none is coming (stopped or failed: only the admin starts it;
+// no longer loaded: the infrastructure installs it).
 func unitNow(ctx context.Context, c *Context, run execx.Runner, cmd string, d unitDaemon) (systemd.Unit, bool) {
 	cur, err := showUnit(ctx, run, d.unit)
 	switch {
 	case err != nil:
 		fmt.Fprintf(c.Stderr, "magnum %s: %v\nfix: check that systemctl answers, then `magnum %s` again\n", cmd, err, cmd)
 		return cur, false
-	case !cur.Loaded() || cur.Stopped():
+	case !cur.Loaded():
+		fmt.Fprint(c.Stderr, unitNotLoaded(cmd, d.unit, cur))
+		return cur, false
+	case cur.Stopped():
 		fmt.Fprintf(c.Stderr, "magnum %s: %s\n", cmd, d.adminOnly(fmt.Sprintf("systemd's unit %s is %s: it runs no %s, and magnum does not start a unit",
 			d.unit, cur.State(), d.what), "start"))
 		return cur, false
 	}
 	return cur, true
+}
+
+// unitNotLoaded is cmd's refusal of a unit systemd does not load: the
+// admin's verbs cannot start it, and the infrastructure installs it.
+func unitNotLoaded(cmd, unit string, u systemd.Unit) string {
+	return fmt.Sprintf("magnum %s: systemd does not load %s (%s): the server's infrastructure writes the unit, and magnum never writes a unit\n"+
+		"fix: install the unit from the infrastructure repository, then re-run magnum %s\n", cmd, unit, u.State(), cmd)
+}
+
+// runsBuild reports whether the unit read as cur runs the binary that had
+// the modification time built (zero: none was checked): its main process
+// runs, and the binary kept that time.
+func runsBuild(c *Context, cur systemd.Unit, built time.Time) bool {
+	return !built.IsZero() && cur.Running() && binaryBuilt(c.Layout.Binary()).Equal(built)
 }
 
 // mainText names a unit's main process: "pid 4242", or "no main process".

@@ -484,15 +484,19 @@ func TestTheMacIgnoresTheSystemdVariables(t *testing.T) {
 // the new build), that process gets no SIGTERM, neither as the unit's nor
 // as "a daemon run by hand", since it runs the binary install checked; a
 // build that came during the drain restarts the new process as the unit's
-// main process, and a unit the admin stopped meanwhile is refused with the
-// helper's start verb.
+// main process. A daemon run by hand that holds the lock while the unit
+// restarts copies that exit at once is stopped first, as on the Mac: the
+// unit's new main process is then no proof of the build. A unit the admin
+// stopped meanwhile is refused with the helper's start verb, and one
+// systemd no longer loads with the infrastructure's fix.
 func TestInstallDrainUnderSystemdReadsTheUnitAgainAfterTheDrain(t *testing.T) {
 	setup := func(t *testing.T, during func(dt *daemonGroupTest, unit *fakeUnit)) (*daemonGroupTest, *fakeUnit) {
 		t.Helper()
 		unit := runningUnit("magnum-review.service", 100, 200)
 		c100, a100 := psAt(100, serverBin, serverBin+" daemon")
 		c300, a300 := psAt(300, serverBin, serverBin+" daemon")
-		dt := newSystemdTest(t, unit, nil, c100, a100, c300, a300)
+		c250, a250 := psAt(250, serverBin, serverBin+" daemon")
+		dt := newSystemdTest(t, unit, nil, c100, a100, c300, a300, c250, a250)
 		dt.writeBinary(t)
 		seedRoundInFlight(t, dt)
 		sleeps := 0
@@ -551,6 +555,33 @@ func TestInstallDrainUnderSystemdReadsTheUnitAgainAfterTheDrain(t *testing.T) {
 		}
 	})
 
+	t.Run("a daemon run by hand beside the unit's copies", func(t *testing.T) {
+		dt, _ := setup(t, newBuild) // the unit's copy 300 exits "already running" in a moment
+		hand := 250
+		daemonSys.DaemonPID = func(paths.Layout) (int, error) { return hand, nil }
+		kill := daemonSys.Kill
+		daemonSys.Kill = func(pid int, sig syscall.Signal) error {
+			if pid != hand {
+				return kill(pid, sig)
+			}
+			dt.killed = append(dt.killed, fmt.Sprintf("%s %d", sig, pid))
+			hand = 0
+			return nil
+		}
+		if code := dt.run("install", "--drain"); code != 0 {
+			t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+		}
+		if strings.Join(dt.killed, ",") != "terminated 250,terminated 300" {
+			t.Fatalf("signals = %v, want the daemon run by hand stopped first, then the unit's main process", dt.killed)
+		}
+		out := dt.stdout.String()
+		if strings.Contains(out, "nothing is restarted again") {
+			t.Fatalf("the restart was skipped while a daemon run by hand held the lock:\n%s", out)
+		}
+		actContains(t, out, "stopped the daemon running outside systemd (pid 250)",
+			"restarted magnum-review.service via systemd (active (running), pid 200)")
+	})
+
 	t.Run("a stop during the drain", func(t *testing.T) {
 		dt, _ := setup(t, func(_ *daemonGroupTest, unit *fakeUnit) {
 			unit.active, unit.sub, unit.pid = "inactive", "dead", 0
@@ -576,9 +607,11 @@ func TestInstallDrainUnderSystemdReadsTheUnitAgainAfterTheDrain(t *testing.T) {
 		if len(dt.killed) != 0 {
 			t.Fatalf("signals = %v", dt.killed)
 		}
-		if got := adminLines(dt.stderr.String()); len(got) != 1 || got[0] != "`sudo magnum-units start review`" {
-			t.Fatalf("admin lines = %q:\n%s", got, dt.stderr)
+		if got := adminLines(dt.stderr.String()); len(got) != 0 {
+			t.Fatalf("admin lines = %q, want none: the admin's start verb cannot start a unit systemd does not load:\n%s", got, dt.stderr)
 		}
+		actContains(t, dt.stderr.String(), "systemd does not load magnum-review.service (not loaded (not-found))",
+			"fix: install the unit from the infrastructure repository, then re-run magnum install")
 	})
 }
 
