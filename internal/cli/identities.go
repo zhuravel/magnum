@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -160,7 +161,7 @@ func identitiesCheck(ctx context.Context, c *Context, st *store.Store, srcs []id
 	}
 	results := []identitiesResult{}
 	var verdicts []identitiesVerdict
-	failed, warned := 0, 0
+	failed, warned, skipped := 0, 0, 0
 	for _, s := range srcs {
 		cctx, cancel := context.WithTimeout(ctx, identitiesCheckTimeout)
 		rep, err := s.Check(cctx)
@@ -168,6 +169,21 @@ func identitiesCheck(ctx context.Context, c *Context, st *store.Store, srcs []id
 		r := identitiesResult{Name: s.Name(), Kind: s.Kind(), Login: s.Login(), Checked: true, Pass: err == nil && rep.Pass, Lines: rep.Lines}
 		if r.Lines == nil {
 			r.Lines = []string{}
+		}
+		if errors.Is(err, identity.ErrBrokerPlace) {
+			// An App on the key broker, checked from a process the broker
+			// refuses (a pane): nothing was checked, so no verdict is
+			// recorded over the daemon's, and nothing counts as failed.
+			r.Checked, r.Reason = false, err.Error()
+			results = append(results, r)
+			skipped++
+			if !asJSON {
+				fmt.Fprintf(c.Stdout, "== %s (%s, %s)\n", r.Name, r.Kind, r.Login)
+				for _, l := range r.Lines {
+					fmt.Fprintln(c.Stdout, l)
+				}
+			}
+			continue
 		}
 		reason := ""
 		if err != nil {
@@ -206,6 +222,9 @@ func identitiesCheck(ctx context.Context, c *Context, st *store.Store, srcs []id
 		}
 	} else if failed > 0 {
 		fmt.Fprintf(c.Stdout, "%d of %d identities failed; PRs that post as them wait until this passes\n", failed, len(results))
+	} else if skipped > 0 {
+		fmt.Fprintf(c.Stdout, "%d of %d identities not checked here: the key broker refuses this process; run this from an SSH login as this account\n",
+			skipped, len(results))
 	} else if warned > 0 {
 		fmt.Fprintf(c.Stdout, "all %d identities pass; %d with warnings above, which hold no PR\n", len(results), warned)
 	} else {

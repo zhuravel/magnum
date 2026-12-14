@@ -3,12 +3,15 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -115,7 +118,47 @@ func doctorIdentities(ctx context.Context, d doctorDeps) []doctorCheck {
 			out = append(out, doctorWarned(name, head+": never checked", "magnum identities check --name "+id.Name))
 		}
 	}
+	out = append(out, doctorKeyBrokers(ctx, d.Config)...)
 	return append(out, doctorOperatorLogins(d.Config)...)
+}
+
+// doctorKeyBroker is the client of the key broker at a socket (tests
+// replace it).
+var doctorKeyBroker = identity.SharedBroker
+
+// doctorKeyBrokers checks that each key broker the App identities name
+// (key_broker) answers its hello, which counts toward no rate cap and
+// pages no one; whether its policy covers token_repositories and
+// token_permissions is the identity check's, whose verdict the identity's
+// line above shows. From a process the broker refuses (a pane) it does not
+// ask: a refusal there would page the operator.
+func doctorKeyBrokers(ctx context.Context, cfg *config.Config) []doctorCheck {
+	var out []doctorCheck
+	var seen []string
+	for _, id := range cfg.Identities {
+		if id.Kind != "app" || id.Former || id.KeyBroker == "" || slices.Contains(seen, id.KeyBroker) {
+			continue
+		}
+		seen = append(seen, id.KeyBroker)
+		name := "key broker " + id.KeyBroker
+		b := doctorKeyBroker(id.KeyBroker)
+		if err := b.Place(); err != nil {
+			out = append(out, doctorSkipped(name, "not asked from here: "+err.Error()+"; run `magnum doctor` from an SSH login as this account"))
+			continue
+		}
+		inst, err := b.Hello(ctx, true)
+		var be *identity.BrokerError
+		switch {
+		case err == nil:
+			out = append(out, doctorOK(name, fmt.Sprintf("the key broker answers (instance %s); `magnum identities check` reads its policy", inst[:min(8, len(inst))])))
+		case errors.As(err, &be) && be.Word == "peer":
+			out = append(out, doctorFailed(name, err.Error(), "run magnum's daemons as their system units, and magnum from an SSH login as this account"))
+		default:
+			out = append(out, doctorFailed(name, err.Error(),
+				"the server's admin checks the key broker (magnum-keys status: its socket unit runs, and this account is in the socket's group)"))
+		}
+	}
+	return out
 }
 
 // doctorOperatorLogins warns of each watch that polls as an App while no gh
