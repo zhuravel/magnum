@@ -1681,7 +1681,9 @@ func TestATaskCopysReleaseSavesItsChangesBeforeTheReset(t *testing.T) {
 	if err != nil || !strings.Contains(string(note), head) || !strings.Contains(string(note), "notes/") {
 		t.Fatalf("saved.txt = %q, %v, want the HEAD %s it was saved at and the untracked notes/ named", note, err, head)
 	}
-	if strings.Contains(string(note), "tmp/") {
+	// The untracked list's lines ("- notes/"), not the note's paths: the
+	// copy's own is under t.TempDir(), which is /tmp/... on Linux.
+	if strings.Contains(string(note), "\n- tmp/") {
 		t.Fatalf("saved.txt names an ignored file:\n%s", note)
 	}
 	b, err := os.ReadFile(filepath.Join(r.cfg.Layout.FactoryTaskDir(task.ID), HandoffFile))

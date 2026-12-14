@@ -60,7 +60,10 @@ const rolloutTail = 1 << 20
 // the rollout at path (the first one cut where the read starts), the last
 // line first, until fn says stop: the one reader of a rollout's end, for
 // TurnError (lastTurnError), the end of a turn (turnEndedSince) and a
-// first prompt Codex took (userMessageSince).
+// first prompt Codex took (userMessageSince). A path that holds no regular
+// file is an error: a folder's size is the file system's own (0 or a few
+// bytes on Linux's btrfs and tmpfs, where its read gives nothing and no
+// error), never a rollout's.
 func scanRolloutTail(path string, fn func(line []byte) (stop bool)) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -70,6 +73,9 @@ func scanRolloutTail(path string, fn func(line []byte) (stop bool)) error {
 	st, err := f.Stat()
 	if err != nil {
 		return err
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("the rollout %s is no regular file", path)
 	}
 	off := max(st.Size()-rolloutTail, 0)
 	b, err := io.ReadAll(io.NewSectionReader(f, off, st.Size()-off))

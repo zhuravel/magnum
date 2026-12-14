@@ -268,3 +268,22 @@ func TestTheRolloutWarningIsSaidOncePerSession(t *testing.T) {
 		t.Fatalf("warnings after another session's turn = %d, want two (one per session)", len(recs))
 	}
 }
+
+// A rollout path that holds no regular file (a folder in its place) is an
+// error to every reader of a rollout's end, whatever size the file system
+// gives a folder: on Linux's btrfs or tmpfs an empty one has a size of 0 or
+// a few bytes, whose read gives nothing and no error, so a folder there
+// read as a rollout without a turn's end and held an idle Codex turn open.
+func TestTheEndOfARolloutThatIsAFolderIsAnError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout-2026-12-14T10-00-00-"+codexSID+".jsonl")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	if err := scanRolloutTail(path, func([]byte) bool { called = true; return false }); err == nil || called {
+		t.Fatalf("scanRolloutTail of a folder: err %v, lines read %v; want an error and no line", err, called)
+	}
+	if err := scanRolloutTail(path, func([]byte) bool { return false }); !strings.Contains(err.Error(), "no regular file") {
+		t.Fatalf("the error %q does not say the path is no regular file", err)
+	}
+}

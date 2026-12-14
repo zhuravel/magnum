@@ -109,7 +109,9 @@ func TestASwitchSavesItsTrackedChangesBeforeItDiscardsThem(t *testing.T) {
 			t.Fatalf("saved.txt does not say %q:\n%s", want, note)
 		}
 	}
-	if strings.Contains(note, "tmp/") || strings.Contains(note, ".mise.local.toml") {
+	// The untracked list's lines ("- notes/"), not the note's paths: the
+	// checkout's own is under t.TempDir(), which is /tmp/... on Linux.
+	if strings.Contains(note, "\n- tmp/") || strings.Contains(note, ".mise.local.toml") {
 		t.Fatalf("saved.txt names an ignored file:\n%s", note)
 	}
 	if fi, err := os.Stat(save); err != nil || fi.Mode().Perm() != 0o700 {

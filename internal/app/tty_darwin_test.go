@@ -11,7 +11,7 @@ import (
 )
 
 // openPTY opens a pseudo-terminal pair the way posix_openpt, grantpt,
-// unlockpt and ptsname do on macOS.
+// unlockpt and ptsname do on macOS (tty_linux_test.go: on Linux).
 func openPTY(t *testing.T) (master, slave *os.File) {
 	t.Helper()
 	m, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
@@ -46,11 +46,4 @@ func openPTY(t *testing.T) (master, slave *os.File) {
 	}
 	t.Cleanup(func() { s.Close(); m.Close() })
 	return m, s
-}
-
-func TestInteractiveAcceptsAPseudoTerminal(t *testing.T) {
-	_, slave := openPTY(t)
-	if !Interactive(slave) {
-		t.Fatal("a pseudo-terminal is a terminal")
-	}
 }
