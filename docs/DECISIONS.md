@@ -27144,8 +27144,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `ExecStop`: it stays "active (exited)" after its core dies, where a `start` does nothing. So magnum runs `systemctl
   --user restart`, which runs `hc server start` again. A unit still activating (at boot) is only waited for, because a
   restart kills its start. A core that does not answer then is "not started", and the error names the unit's journal.
-  Under systemd (`MAGNUM_SUPERVISOR=systemd`) with no loaded unit, magnum starts no core of its own: the daemon unit's
-  cgroup then holds the core and its agents. `magnum panes restart herdr-core` stays `hc server restart`, whose new
+  Under systemd (`MAGNUM_SUPERVISOR=systemd`) with no loaded unit, magnum starts no core of its own, so the daemon unit's
+  cgroup never holds the core or its agents. `magnum panes restart herdr-core` stays `hc server restart`, whose new
   core takes the command's environment, and off macOS it says so in one line. The posting guard refuses paths under
   the user's home (not under `/Users` there). Its known limit: a quoted `/home/<user>` path from a repository is
   refused too, for example the `/home/magnum/...` paths of magnum's own test image on a server whose account is
