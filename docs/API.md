@@ -18348,6 +18348,14 @@ var (
 	// milestone 2) or a run link (CI tasks, milestone 3).
 	ErrLater = errors.New("factory: not in this milestone")
 )
+var ErrCommandHoldsLocks = errors.New("factory: a magnum command holds the factory lock and state/ops.lock (a registry rehome " +
+	"holds both); exiting non-zero so the factory daemon is started again once it ends")
+    ErrCommandHoldsLocks is Lock's answer when a magnum command, not a factory
+    daemon, holds the factory lock: it holds ops.lock too, as a registry rehome
+    does for its whole run. The daemon exits non-zero, so its supervisor
+    (launchd's KeepAlive restarts a failed exit only) starts it again once the
+    command ends, as the review daemon does (engine.ErrOpsLockHeld).
+
 var ErrDenied = errors.New("denied")
     ErrDenied marks a command the deny list refused (Guard): it never started.
 
@@ -18611,10 +18619,11 @@ func LocalJudgePromptHash(cfg *config.Config, candidate string, w *config.Watch)
     on the same build agree.
 
 func Lock(l paths.Layout) (unlock func(), err error)
-    Lock takes the factory daemon's lock (Layout.FactoryLock), held for the
-    daemon's whole life; another daemon holding it is ErrRunning, naming that
-    daemon's pid. The daemon command takes it before it opens its log or a
-    store, so a second daemon touches neither (RunLocked).
+    Lock takes the factory daemon's lock (Layout.FactoryLock), held for
+    the daemon's whole life; another daemon holding it is ErrRunning,
+    naming that daemon's pid, and a magnum command holding it with ops.lock is
+    ErrCommandHoldsLocks (commandHolds). The daemon command takes it before it
+    opens its log or a store, so a second daemon touches neither (RunLocked).
 
 func LooksLikeFactoryDaemon(comm, args string) bool
     LooksLikeFactoryDaemon reports whether a process is a magnum factory daemon
@@ -37816,6 +37825,12 @@ func (l Layout) GhConfigDir(id string) string
 
 func (l Layout) GhRoot() string
     GhRoot holds the identities' gh config directories under State.
+
+func (l Layout) HerdrCoreUpLock() string
+    HerdrCoreUpLock is the lock under State that a bring-up of herdr-core's
+    core holds off macOS (`magnum panes up`, a daemon's start), so two magnum
+    processes that start at once with the core down take turns instead of
+    restarting its user unit over each other.
 
 func (l Layout) HookSocket() string
     HookSocket is the review daemon's hook socket (run/hooks.sock under State):
