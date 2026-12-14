@@ -27555,6 +27555,71 @@ skill versions); people add theirs to the sections before it, at the end of the 
   calls `Runtime.EndPauses` itself); TestUnresumedIsEachToolsNewestPauseWithNoLaterResume,
   TestUnresumedReadsABoundedNumberAndMakesNoDirectory (alertspool); TestALoginPauseRecordHasNoUntil,
   TestALowGitHubBudgetWritesOneRecordWithThePercentLeft (engine).
+- **`magnum doctor` checks the whole machine: its tools, toolchains, databases, the QA browser and SSH**
+  (2026-12-14, L7a of the server move). A new server, or a new Mac, needs one command that says what is missing.
+  Each new check runs only where the config needs it, else it is one SKIP with the reason, and each group's probes
+  run at once with a time limit each, so doctor takes about as long as before.
+  - The machine's tools (`tool git`, `tool gh`, `tool clauth`, `tool mise`, `tool ps`, `process cwds`). git must be
+    2.40 or later, since base merges and the reads of a merge's conflicts run `git merge-tree --write-tree`
+    with `--merge-base` (gitx), and 2.51 or later while a repository has a staging env, since the hand-off of a resolved conflict
+    reads cat-file's `%(objectmode)`. gh must be 2.17.0 or later, for `gh auth token`. clauth is checked when it
+    is on PATH or a kind the roles use names it. ps must list doctor's own process as `execx.ProcessTable` reads
+    it, and the working directory of doctor's own process must be readable: lsof on macOS, `/proc/<pid>/cwd`
+    elsewhere.
+  - The toolchain of each `[[pool]]` and `[[factory.repo]]` (`toolchain <pool>`) is `mise -C <dir> ls --current
+    --no-global --json` in its first checkout (its `mise_tools` rendered there), else its main clone. A tool not
+    installed warns (the first `mise exec` installs it, minutes into a round). Config files mise does not trust
+    warn with the trust as the fix: mise refuses to read them, so `ls` fails with "not trusted". `mise trust
+    --show` is not used: it lists a folder with only a `.tool-versions` as untrusted, which mise reads anyway.
+    Every command doctor runs has `MISE_OFFLINE=1` (doctorCmd, doctorOfflineRunner on doctor's runner and on
+    its App's): for a pin that is not installed and not exact (`node = "22"`) mise otherwise fetches the tool's
+    versions and writes its cache, a `mise exec` installs the tool, and so does a mise shim (clauth and
+    agent-browser are shims on many machines) whose pinned version is missing.
+  - PostgreSQL (`postgres <addr>`), for each repository whose services list it, and Redis (`redis <addr>`), for
+    each one a services key lists that the redis rows (a `[[factory.repo]]` with Redis offsets) do not read,
+    with the connect-and-close probe of the daemons' services check (`services.Checker`, `doctorDeps.Dial`, none
+    in a test binary), at the address the config names, which can be another host. Docker (`docker`) runs only
+    when a command of the config runs docker or the work needs a database on a port, and then names a container
+    that publishes a needed database's port, with a WARN for one whose restart policy is `no`.
+  - The QA browser, while a `[factory.repo.qa]` or a staging env with QA exists: the Chrome the factory starts,
+    found by the factory's own lookup (`factory.FindBrowser`, now exported), on doctor's PATH and then the
+    factory daemon's, and its version; off macOS one headless run with the walk's flags less its DevTools
+    (`factory.HeadlessProbeArgs`, `--dump-dom about:blank`) and a profile doctor removes; and `agent-browser`.
+  - SSH, only when a main clone's remote or a submodule is an ssh URL, or `[nudge] needs_command` runs ssh. The
+    key check counts the agent's keys (`ssh-add -l`, its lines never printed) or looks, for each host ssh
+    reaches, for an identity file that `ssh -G` names (a stat). The host check finds each host's key with
+    `ssh-keygen -F`, under the name ssh files it (HostKeyAlias or HostName, `[host]:port` off port 22), in the
+    known-hosts files `ssh -G` names. `ssh -G` reads a URL's host with the URL's port (`-p`), and needs_command's
+    destination with needs_command's own arguments, so its `-i`, `-p` and `-o` count. Nothing connects, no
+    private key is read, and no fingerprint is printed.
+  - `[nudge] needs_command` runs once (`nudge needs`) as a pass runs it, and must print `magnum needs --json`'s
+    list. An empty key is a SKIP. Its ssh is the one host doctor reaches on its own: it proves the Mac's nudges
+    reach the server. The service probes connect where the config points, as the daemons do. An ssh there runs
+    with `-o BatchMode=yes` first unless it sets that itself, so it never asks for a password, a passphrase or a
+    new host key.
+  - Off macOS, the factory daemon's PATH that doctor looks programs up on is its unit's `Environment=` PATH
+    (`systemd.Unit.Path`), the signature check is a SKIP, and no line names launchd. One seam says which system
+    a command acts for: `daemonGroupSys.goos` reads `execx.HostOS`, and tests set it with `execx.SetHostOS`.
+  Rejected: a check of every tool on PATH whatever the config (noise on a machine that runs one side), `mise
+  trust --show` (wrong for `.tool-versions`), a connect to github.com over ssh (it reaches a host and can ask
+  questions), reading `~/.ssh/config` by hand (`ssh -G` resolves Include and Match as ssh does), and a headless
+  Chrome run on macOS (the factory's QA already runs it there, and it would cost doctor seconds). Tests:
+  TestDoctorChecksGitAndGHAgainstTheVersionsMagnumNeeds, TestDoctorChecksClauthWhereItRunsOrAKindNamesIt,
+  TestDoctorChecksMiseWhereSomethingUsesIt, TestDoctorReadsTheProcessTableWithItsOwnRow,
+  TestDoctorReadsProcessesCwdsByLsofOnMacOSAndProcOffIt, TestDoctorReadsEachPoolsToolchainWithMise,
+  TestDoctorReadsTheFactoryCopiesToolchain, TestDoctorProbesEachPostgresTheWorkNeeds,
+  TestDoctorChecksDockerWhereADatabaseOrACommandUsesIt, TestDoctorSkipsTheBrowserWhileQAIsOff,
+  TestDoctorFindsTheFactorysBrowserAndReadsItsVersion, TestDoctorRunsTheBrowserHeadlessOffMacOS,
+  TestDoctorChecksTheSSHKeyAndHostKeyOfAnSSHRemote, TestDoctorFailsSSHWithNoKeyOrNoKnownHost,
+  TestDoctorSkipsSSHWhenNothingUsesIt, TestDoctorChecksTheHostKeyOfAnSSHSubmodule,
+  TestDoctorChecksTheKeyOfTheHostNeedsCommandReaches, TestDoctorSSHTargetOfAnSSHURL,
+  TestDoctorSSHTargetOfTheNeedsCommand, TestDoctorRunsEveryCommandOffline, TestDoctorRunsAProbeOfflineAlone,
+  TestDoctorRunsTheCheckoutsGoOffline, TestDoctorCommandRuns,
+  TestDoctorProbesEachRedisAPoolListsThatNoRedisRowReads,
+  TestDoctorRunsTheNeedsCommandOnceAndReadsItsList, TestDoctorLooksRedisCLIUpOnTheFactoryUnitsPATHOffMacOS,
+  TestDoctorSkipsTheSignatureOffMacOS, TestDoctorOffMacOSNamesTheRealSupervisor,
+  TestHeadlessProbeArgsAreTheWalksLessItsDevTools and TestShowKeepsOnlyTheSupervisorAndThePATHOfTheUnitsEnvironment
+  (TestShowKeepsOnlyTheSupervisorOfTheUnitsEnvironment before, which the L2 entry names).
 
 ## The factory (2026-11-03)
 

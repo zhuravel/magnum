@@ -23,10 +23,6 @@ import (
 // doctorStagingWarn is the ~/.codex/.tmp/marketplaces/.staging size worth a warning.
 const doctorStagingWarn = 1 << 30
 
-// doctorGOOS is the OS doctor checks for (a seam for tests): the one magnum
-// acts for (execx.HostOS: macOS in a test binary).
-var doctorGOOS = execx.HostOS()
-
 // doctorTerminal names, on macOS, the Automation permission `magnum open`
 // and reveal_on_attention need to focus a herdr client in a terminal magnum
 // scripts with AppleScript (Terminal, iTerm2, Ghostty). It does not probe
@@ -39,7 +35,7 @@ var doctorGOOS = execx.HostOS()
 // reveal_on_attention. WezTerm (`wezterm cli`), a custom launcher and a
 // generic terminal need no permission: no line.
 func doctorTerminal(_ context.Context, d doctorDeps) []doctorCheck {
-	if doctorGOOS != "darwin" {
+	if !execx.OnMac() {
 		return nil
 	}
 	var app string
@@ -66,12 +62,17 @@ func doctorTerminal(_ context.Context, d doctorDeps) []doctorCheck {
 // Off macOS they run in the user's login shell (execx.LoginShellOf: $SHELL,
 // bash on a server), which reads its own profile (doctorShimsFix).
 //
-// Without mise (not on PATH, no [[pool]], a LaunchAgent that does not use
-// it) there is nothing to check and it reports SKIP.
+// Without mise (not on PATH, no [[pool]] or [[factory.repo]], a
+// LaunchAgent that does not use it) there is nothing to check and it
+// reports SKIP.
 func doctorLoginShell(ctx context.Context, d doctorDeps) []doctorCheck {
 	const name = "login shell"
 	if doctorMiseUse(ctx, d) == "" {
-		return []doctorCheck{doctorSkipped(name, "mise is not on PATH and neither a [[pool]] nor the LaunchAgent uses it: no shims to check")}
+		users := "no [[pool]], [[factory.repo]] or LaunchAgent uses it"
+		if !execx.OnMac() {
+			users = "no [[pool]] or [[factory.repo]] uses it"
+		}
+		return []doctorCheck{doctorSkipped(name, "mise is not on PATH and "+users+": no shims to check")}
 	}
 	shims := filepath.Join(d.UserHome, ".local", "share", "mise", "shims")
 	if d.Getenv != nil {
@@ -80,12 +81,12 @@ func doctorLoginShell(ctx context.Context, d doctorDeps) []doctorCheck {
 		}
 	}
 	shell, script := "zsh", "print -r -- $PATH"
-	if doctorGOOS != "darwin" {
+	if !execx.OnMac() {
 		getenv := d.Getenv
 		if getenv == nil {
 			getenv = func(string) string { return "" }
 		}
-		shell, script = execx.LoginShellOf(doctorGOOS, getenv), `printf '%s\n' "$PATH"`
+		shell, script = execx.LoginShellOf(execx.HostOS(), getenv), `printf '%s\n' "$PATH"`
 	}
 	as := "`" + filepath.Base(shell) + " -lc`"
 	out, err := doctorExec(ctx, d, 15*time.Second, "", nil, shell, "-lc", script)
@@ -136,7 +137,7 @@ func doctorMemory(ctx context.Context, d doctorDeps) []doctorCheck {
 	if d.Run == nil {
 		return nil
 	}
-	s := engine.ReadMemoryIn(ctx, d.Run, d.MemoryRoot, time.Now())
+	s := engine.ReadMemoryIn(ctx, d.Run, d.Root, time.Now())
 	pressure := "memory pressure " + engine.PressureName(s.Level)
 	if psi := s.PSIText(); psi != "" {
 		pressure += " (" + psi + ")"

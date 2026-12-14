@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/systemd"
 )
 
@@ -194,7 +195,7 @@ func TestNoRexJobIsReadOrNamedOffMacOS(t *testing.T) {
 	t.Run("status", func(t *testing.T) {
 		dt := panesTest(t)
 		dt.selectPanes("rex", "herdr-core")
-		daemonSys.GOOS = func() string { return "linux" }
+		t.Cleanup(execx.SetHostOS("linux"))
 		got := statusServersOf(dt.ctx.preset, dt.fake, 501, dt.userHome)(t.Context())
 		if len(got) != 2 || got[0].Backend != "rex" || got[0].Launchd != "" || strings.Contains(got[0].text(), "launchd") {
 			t.Fatalf("servers %+v", got)
@@ -214,4 +215,30 @@ func TestNoRexJobIsReadOrNamedOffMacOS(t *testing.T) {
 			t.Fatalf("rex server = %+v", got)
 		}
 	})
+}
+
+// Off macOS no line of doctor names launchd or a LaunchAgent: what runs
+// the daemons there is their systemd units, so a line that runs on both
+// systems (the shell PATH's, the login shell's, the PATH a redis-cli is
+// looked up on) names the supervisor of the system it runs on.
+func TestDoctorOffMacOSNamesTheRealSupervisor(t *testing.T) {
+	storetest.Serial(t) // sets the host's system
+	_, d, _, _ := doctorFixture(t)
+	t.Cleanup(execx.SetHostOS("linux"))
+	doctorUnits(&d, serverUnit(systemd.DefaultReviewUnit, 77))
+	cfg := *d.Config
+	cfg.Daemon.ShellPath = false
+	cfg.Pools = nil
+	d.Config = &cfg
+	cs := doctorRun(context.Background(), d)
+	for _, c := range cs {
+		if text := strings.ToLower(c.Name + " " + c.Detail + " " + c.Fix); strings.Contains(text, "launchd") || strings.Contains(text, "launchagent") {
+			t.Errorf("off macOS doctor says %+v", c)
+		}
+	}
+	// The fixture's file system stands for the machine's: the run read its
+	// /proc, not this machine's.
+	if c := doctorByName(cs)["process cwds"]; c.Status != doctorPass {
+		t.Errorf("process cwds off macOS = %+v, want the fixture's /proc read", c)
+	}
 }

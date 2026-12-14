@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/systemd"
 )
 
 // redisRepos are three [[factory.repo]]s: talkable/talkable, whose copies
@@ -499,6 +501,53 @@ func TestDoctorSaysWhichPATHItCheckedForRedisCLI(t *testing.T) {
 	c = check(execx.Rule{Prefix: []string{"zsh", "-ilc"}, Err: context.DeadlineExceeded})
 	if c.Status != doctorWarn || !strings.Contains(c.Detail, "launchd's PATH doctor checked: "+inspTilde(own)) {
 		t.Fatalf("redis-cli on no PATH, the shell silent = %+v, want a WARN that names launchd's PATH it checked", c)
+	}
+}
+
+// Off macOS no LaunchAgent starts the factory daemon, so while the daemon
+// recorded no PATH a redis-cli missing from doctor's own PATH is looked up on
+// the PATH the factory daemon's systemd unit sets in its Environment, never
+// on launchd's: a redis-cli only launchd's PATH would find is on no PATH
+// there. A unit that sets no PATH (systemd's default applies, which doctor
+// does not guess), or one systemctl does not show, leaves where the daemon
+// finds it unknown: a WARN that says why and names no PATH it checked.
+func TestDoctorLooksRedisCLIUpOnTheFactoryUnitsPATHOffMacOS(t *testing.T) {
+	storetest.Serial(t) // sets the host's system
+	_, d, _, _ := doctorFixture(t)
+	t.Cleanup(execx.SetHostOS("linux"))
+	fake := d.Run.(*execx.Fake)
+	cfg := *d.Config
+	cfg.Factory.Repos = redisRepos()[:1] // its claims flush with redis-cli
+	cfg.Daemon.ShellPath = false
+	d.Config = &cfg
+	missing := &execx.RunError{Cmd: execx.Cmd{Name: "redis-cli"}, Err: &exec.Error{Name: "redis-cli", Err: exec.ErrNotFound}}
+	unitBin, local := "/srv/redis/bin/redis-cli", filepath.Join(d.UserHome, ".local", "bin", "redis-cli")
+	d.Executable = func(p string) bool { return p == unitBin || p == local }
+	fake.Rules = append([]execx.Rule{{Prefix: []string{"redis-cli"}, Err: missing},
+		{Prefix: []string{unitBin}, Result: execx.Result{Stdout: []byte("databases\n96\n")}}}, fake.Rules...)
+	check := func(path string) doctorCheck {
+		t.Helper()
+		u := serverUnit(factoryUnitName(&cfg), 88)
+		u.Path = path
+		doctorUnits(&d, u)
+		return doctorByName(doctorRedis(context.Background(), d))["redis talkable/talkable"]
+	}
+	if c := check("/usr/bin:/srv/redis/bin"); c.Status != doctorPass || !strings.Contains(c.Detail, "the factory daemon's PATH finds at "+unitBin) {
+		t.Fatalf("redis-cli on the unit's PATH = %+v, want a PASS that reads the Redis with it", c)
+	}
+	if c := check("/usr/bin:/bin"); c.Status != doctorFail || !strings.Contains(c.Detail, "neither doctor's nor the factory daemon's") ||
+		!strings.Contains(c.Detail, "the factory daemon's PATH doctor checked: /usr/bin:/bin") || strings.Contains(c.Detail, ".local/bin") {
+		t.Fatalf("redis-cli on launchd's PATH alone, off macOS = %+v, want a FAIL that names the unit's PATH it checked", c)
+	}
+	c := check("")
+	if c.Status != doctorWarn || !strings.Contains(c.Detail, "magnum-factory.service sets no PATH in its Environment") ||
+		strings.Contains(c.Detail, "PATH doctor checked") || strings.Contains(c.Detail, "launchd") {
+		t.Fatalf("a unit that sets no PATH = %+v, want a WARN that says so and names no PATH", c)
+	}
+	d.Systemd = func(context.Context, string) (systemd.Unit, error) { return systemd.Unit{}, errors.New("no bus") }
+	c = doctorByName(doctorRedis(context.Background(), d))["redis talkable/talkable"]
+	if c.Status != doctorWarn || !strings.Contains(c.Detail, "systemd did not say the PATH of magnum-factory.service (no bus)") {
+		t.Fatalf("systemctl silent = %+v, want a WARN that says so", c)
 	}
 }
 

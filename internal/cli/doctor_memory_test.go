@@ -88,7 +88,7 @@ func TestDoctorOffMacOSReadsTheMemoryFromTheUserSlicesPSI(t *testing.T) {
 		write(dir+"/memory.pressure", "some avg10=0.00 avg60="+some+" avg300=0.00 total=1\nfull avg10=0.00 avg60="+full+" avg300=0.00 total=1\n")
 	}
 	run := &execx.Fake{}
-	d := doctorDeps{Run: run, MemoryRoot: os.DirFS(root)}
+	d := doctorDeps{Run: run, Root: os.DirFS(root)}
 	check := func() doctorCheck {
 		t.Helper()
 		checks := doctorMemory(context.Background(), d)

@@ -43,14 +43,11 @@ const (
 // ran within unitStartWait.
 var errUnitNotStarted = errors.New("no new daemon was running")
 
-// goos is the system the commands run on (GOOS), darwin when no seam sets
-// it: a test's daemonGroupSys takes launchd's paths on any host.
-func (s daemonGroupSys) goos() string {
-	if s.GOOS == nil {
-		return "darwin"
-	}
-	return s.GOOS()
-}
+// goos is the system the commands act for (execx.HostOS: this machine's,
+// macOS in a test binary, whose tests of Linux's ways set it with
+// execx.SetHostOS), which picks what runs the daemons (launchd on darwin,
+// systemd off it) and where the boot is read.
+func (s daemonGroupSys) goos() string { return execx.HostOS() }
 
 // underSystemd reports whether systemd runs the daemons: the system is not
 // macOS. On macOS launchd runs them whatever the environment holds, so a

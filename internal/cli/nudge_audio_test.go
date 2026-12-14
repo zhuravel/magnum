@@ -261,6 +261,7 @@ func TestDoctorChecksTheAudioCommandsProgram(t *testing.T) {
 				}
 			case "nudge audio":
 				audio, ok = c, true
+			case "nudge needs": // its own test
 			default:
 				t.Fatalf("a check of another name: %+v", c)
 			}

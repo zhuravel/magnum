@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -102,11 +101,6 @@ type daemonGroupSys struct {
 	// IsDir reports whether a folder exists, for the user's /run/user/<uid>
 	// off macOS (runtimeDir); nil means this machine's folders.
 	IsDir func(path string) bool
-	// GOOS is the system the commands run on (runtime.GOOS), which picks
-	// what runs the daemons (supervisor.go: launchd on darwin, systemd off
-	// it) and where the boot is read; nil means darwin, so a test's
-	// daemonGroupSys that sets none takes launchd's paths on any host.
-	GOOS func() string
 	// ProcRoot is where Linux's /proc is read off macOS (the boot's id and
 	// time, control.go: machineBoot); "" means /proc.
 	ProcRoot string
@@ -159,7 +153,6 @@ var daemonSys = daemonGroupSys{
 	Kill:      syscall.Kill,
 	DaemonPID: engine.DaemonPID,
 	Sleep:     actSleep,
-	GOOS:      func() string { return runtime.GOOS },
 }
 
 // now is the time (Now, else time.Now).

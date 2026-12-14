@@ -144,8 +144,7 @@ func redisCLIMissing(ctx context.Context, d doctorDeps, rc redisCheck) doctorChe
 		return c
 	case !look.known:
 		return doctorWarned(rc.name, fmt.Sprintf("%s; redis-cli is not on doctor's PATH, so how many the Redis at %s has is unknown, "+
-			"and whether the factory daemon's PATH finds it is unknown: the login shell, whose PATH [daemon] shell_path adds to it, "+
-			"did not answer%s%s", rc.needs, rc.addr, look.note(), look.checked()), fix)
+			"and whether the factory daemon's PATH finds it is unknown: %s%s%s", rc.needs, rc.addr, look.why, look.note(), look.checked()), fix)
 	}
 	detail := fmt.Sprintf("%s; redis-cli is not on PATH, neither doctor's nor the factory daemon's, so how many the Redis at %s has is unknown",
 		rc.needs, rc.addr)
@@ -161,25 +160,33 @@ func redisCLIMissing(ctx context.Context, d doctorDeps, rc redisCheck) doctorChe
 type daemonLook struct {
 	// at is the file's path there; "" for nowhere.
 	at string
-	// known is false when the shell did not answer and launchd's PATH lacks
-	// the file: where the daemon's PATH finds it is then unknown.
+	// known is false when where the daemon's PATH finds the file is
+	// unknown, and why says why: the login shell did not answer while its
+	// supervisor's PATH lacks the file, or off macOS its systemd unit could
+	// not be read or sets no PATH.
 	known bool
+	why   string
 	// recorded is true when the PATH is the running daemon's own record
 	// (factoryDaemonPATH), false when doctor rebuilt it.
 	recorded bool
 	// path is the PATH doctor looked in: the daemon's (recorded or
-	// rebuilt) when known, else launchd's alone.
-	path string
+	// rebuilt) when known, else its supervisor's alone ("" for none), which
+	// from names ("launchd's", "the unit magnum-factory.service's").
+	path, from string
 }
 
 // checked names the PATH l looked in, for a check that did not find the
-// file there: the factory daemon's when known, else launchd's, which is all
-// doctor could read (the login shell did not answer).
+// file there: the factory daemon's when known, else its supervisor's,
+// which is all doctor could read (the login shell did not answer); nothing
+// when doctor read none.
 func (l daemonLook) checked() string {
-	if !l.known {
-		return "; launchd's PATH doctor checked: " + tildePATH(l.path)
+	switch {
+	case l.known:
+		return "; the factory daemon's PATH doctor checked: " + tildePATH(l.path)
+	case l.path != "":
+		return "; " + l.from + " PATH doctor checked: " + tildePATH(l.path)
 	}
-	return "; the factory daemon's PATH doctor checked: " + tildePATH(l.path)
+	return ""
 }
 
 // tildePATH is path with each directory under your home shown from ~.
@@ -205,10 +212,11 @@ func (l daemonLook) note() string {
 // executable file: the PATH the running daemon recorded at its start
 // (factoryDaemonPATH of its pid), else, with no such record (an older
 // daemon, none running, an earlier daemon's), the PATH its start would build
-// from today's configuration: launchd's, the LaunchAgent's (launchdPATH),
-// then, with [daemon] shell_path on, the directories of the login shell's
-// PATH it lacks, which the daemon's start appends (daemonShellPATH); doctor
-// asks the shell as the daemon does.
+// from today's configuration: its supervisor's (doctorSupervisorPATH: the
+// LaunchAgent's on macOS, its systemd unit's off it), then, with [daemon]
+// shell_path on, the directories of the login shell's PATH it lacks, which
+// the daemon's start appends (daemonShellPATH); doctor asks the shell as the
+// daemon does.
 func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemonLook {
 	isExec := d.Executable
 	if isExec == nil {
@@ -218,9 +226,12 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 	if path, ok := doctorRecordedDaemonPATH(ctx, d); ok {
 		return daemonLook{at: lookIn(path), known: true, recorded: true, path: path}
 	}
-	own := launchdPATH(d.UserHome)
+	own, from, why := doctorSupervisorPATH(ctx, d)
+	if why != "" {
+		return daemonLook{why: why}
+	}
 	if at := lookIn(own); at != "" || d.Config == nil || !d.Config.Daemon.ShellPath {
-		return daemonLook{at: at, known: true, path: own}
+		return daemonLook{at: at, known: true, path: own, from: from}
 	}
 	shell := "zsh"
 	if d.Getenv != nil {
@@ -230,10 +241,35 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 		Label: "doctor"})
 	line, ok := lastPATHLine(out)
 	if err != nil || !ok {
-		return daemonLook{path: own}
+		return daemonLook{path: own, from: from, why: "the login shell, whose PATH [daemon] shell_path adds to it, did not answer"}
 	}
 	merged, added := mergePATH(own, line, daemonSys.Getenv("HOME"))
-	return daemonLook{at: lookIn(strings.Join(added, ":")), known: true, path: merged}
+	return daemonLook{at: lookIn(strings.Join(added, ":")), known: true, path: merged, from: from}
+}
+
+// doctorSupervisorPATH is the PATH the factory daemon's supervisor starts
+// it with, as doctor rebuilds the daemon's PATH from today's configuration:
+// on macOS the LaunchAgent's (launchdPATH), which from calls launchd's; off
+// it the PATH its systemd unit's Environment sets, the unit's. why says
+// why doctor has none: systemctl was not asked or did not answer, or the
+// unit sets no PATH (systemd's own default then applies, which doctor does
+// not guess).
+func doctorSupervisorPATH(ctx context.Context, d doctorDeps) (path, from, why string) {
+	if execx.OnMac() {
+		return launchdPATH(d.UserHome), "launchd's", ""
+	}
+	unit := factoryUnitName(d.Config)
+	if d.Systemd == nil {
+		return "", "", "doctor did not ask systemd for the PATH of " + unit
+	}
+	u, err := d.Systemd(ctx, unit)
+	switch {
+	case err != nil:
+		return "", "", "systemd did not say the PATH of " + unit + " (" + err.Error() + ")"
+	case u.Path == "":
+		return "", "", unit + " sets no PATH in its Environment, so its daemon runs with systemd's default, which doctor does not guess"
+	}
+	return u.Path, "the unit " + unit + "'s", ""
 }
 
 // doctorRecordedDaemonPATH is the PATH the running factory daemon recorded:

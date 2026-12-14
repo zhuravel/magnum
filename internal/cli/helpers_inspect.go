@@ -46,7 +46,7 @@ var (
 // inspOpenApp loads config.toml and builds the App. Read-only commands log
 // warnings to stderr only; mutating ones (verbose) use the App's default
 // logger: JSON to state/logs/daemon.log plus progress text on stderr.
-func inspOpenApp(c *Context, verbose bool) (*app.App, error) {
+func inspOpenApp(c *Context, verbose bool, adjust ...func(*app.Options)) (*app.App, error) {
 	if err := c.LoadConfig(); err != nil {
 		return nil, fmt.Errorf("%w (fix config.toml; `magnum config` validates it)", err)
 	}
@@ -56,6 +56,9 @@ func inspOpenApp(c *Context, verbose bool) (*app.App, error) {
 	}
 	if inspAppHook != nil {
 		inspAppHook(&opts)
+	}
+	for _, f := range adjust {
+		f(&opts)
 	}
 	a, err := app.New(c.Config, c.Layout, opts)
 	if err != nil {

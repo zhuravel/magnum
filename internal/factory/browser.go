@@ -260,27 +260,46 @@ func (c *copySet) runFolder(dir string) bool {
 	})
 }
 
-// browserBinary is the Chrome QA starts: [factory] browser, else the first
-// of config.DefaultFactoryBrowsers that exists (a Mac's), else the first of
-// config.DefaultFactoryBrowserNames on the daemon's PATH (a Linux
-// server's), as the path the lookup found.
+// browserBinary is the Chrome QA starts (FindBrowser), with the copies'
+// file check and the daemon's PATH.
 func (c *copySet) browserBinary() (string, error) {
-	if b := c.cfg.Factory.Browser; b != "" {
-		if !c.exists(b) {
-			return "", fmt.Errorf("[factory] browser is %s, which does not exist", b)
+	return FindBrowser(c.cfg.Factory.Browser, c.exists, c.lookPath)
+}
+
+// FindBrowser is the Chrome QA starts and doctor looks for: set, [factory]
+// browser, which must exist; else the first of config.DefaultFactoryBrowsers
+// that exists (a Mac's); else the first of config.DefaultFactoryBrowserNames
+// that lookPath finds (on the daemon's PATH, a Linux server's), as the
+// absolute path the lookup found. exists reports whether a path is a file.
+func FindBrowser(set string, exists func(string) bool, lookPath func(string) (string, error)) (string, error) {
+	if set != "" {
+		if !exists(set) {
+			return "", fmt.Errorf("[factory] browser is %s, which does not exist", set)
 		}
-		return b, nil
+		return set, nil
 	}
-	if i := slices.IndexFunc(config.DefaultFactoryBrowsers, c.exists); i >= 0 {
+	if i := slices.IndexFunc(config.DefaultFactoryBrowsers, exists); i >= 0 {
 		return config.DefaultFactoryBrowsers[i], nil
 	}
 	for _, name := range config.DefaultFactoryBrowserNames {
-		if p, err := c.lookPath(name); err == nil && filepath.IsAbs(p) && c.exists(p) {
+		if p, err := lookPath(name); err == nil && filepath.IsAbs(p) && exists(p) {
 			return p, nil
 		}
 	}
 	return "", fmt.Errorf("no Chrome for QA: none of %s exists and none of %s is on the PATH; set [factory] browser to a Chrome or Chromium binary",
 		strings.Join(config.DefaultFactoryBrowsers, ", "), strings.Join(config.DefaultFactoryBrowserNames, ", "))
+}
+
+// HeadlessProbeArgs are the flags of a one-shot Chrome that loads a blank
+// page and prints its DOM with its profile at profile: the flags of the
+// walk's browser (browserArgs) without its DevTools, so a Chrome that runs
+// with them runs the factory's. Doctor runs it off macOS to tell whether
+// the machine can run the factory's Chrome headless.
+func HeadlessProbeArgs(profile string) []string {
+	args := slices.DeleteFunc(browserArgs(profile), func(a string) bool {
+		return a == "about:blank" || strings.HasPrefix(a, "--remote-debugging-")
+	})
+	return append(args, "--dump-dom", "about:blank")
 }
 
 // spawnChrome starts the browser bin with args, with the daemon's

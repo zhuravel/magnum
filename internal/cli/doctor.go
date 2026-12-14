@@ -6,15 +6,19 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"maps"
 	"os"
 	"os/user"
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -24,6 +28,7 @@ import (
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/systemd"
@@ -36,7 +41,7 @@ const doctorUsage = "[--json] [--panes rex|herdr-core]"
 func newDoctorCmd(c *Context) *cobra.Command {
 	var asJSON bool
 	var panes string
-	cmd := newCommand(groupInspect, "doctor "+doctorUsage, "check herdr, the agent CLIs, prompts, gh, MySQL, clones, SSH, disk, launchd (or systemd) and the registry",
+	cmd := newCommand(groupInspect, "doctor "+doctorUsage, "check herdr, the agent CLIs, the machine's tools, prompts, gh, the databases, the QA browser, clones, SSH, disk, launchd (or systemd) and the registry",
 		"Check everything magnum depends on: config, herdr (the session of magnum's review panes and, while those run in "+
 			"[herdr] review_session, yours; a move of the panes that waits or is due; version and socket methods), every agent CLI the "+
 			"configured roles use (on PATH in zsh, logged in, shell wrapper), herdr's Codex session hook (the SessionStart hook in "+
@@ -50,7 +55,7 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"(whether [learn] editor can run, and why it is off), the Whiteboard "+
 			"CLI and server (when a watch has whiteboards on), the role prompts and "+
 			"prompts_dir, gh and each identity (and a watch that polls as an App with no gh identity to stand for your login), the Jira token file (when [jira] is on; MAGNUM_LIVE_JIRA=1 also asks Jira whether it "+
-			"accepts it), the Linear key file (when [linear] is on; MAGNUM_LIVE_LINEAR=1 also asks Linear whether it takes it), the nudges (when [nudge] is on: the notifier is an executable file, macOS did not refuse its last notification, else a WARN saying where to allow it: "+nudgeAllow+", and the voice names a program), MySQL (when a [[pool]] declares databases), the Redis databases the factory's copies need (for each "+
+			"accepts it), the Linear key file (when [linear] is on; MAGNUM_LIVE_LINEAR=1 also asks Linear whether it takes it), the nudges (when [nudge] is on: the notifier is an executable file, macOS did not refuse its last notification, else a WARN saying where to allow it: "+nudgeAllow+", and the voice names a program; [nudge] needs_command, run once with no terminal, must print `magnum needs --json`'s list within 15 s), MySQL (when a [[pool]] declares databases), the Redis databases the factory's copies need (for each "+
 			"[[factory.repo]] whose env uses Redis offsets, CONFIG GET databases on its Redis: a FAIL below the highest copy's "+
 			"offset plus 16, a WARN when that Redis does not answer), the sign-in program of each staging env whose QA is on "+
 			"(`sign_in` of a `[[factory.repo.staging]]` with qa and url: run once with --check as its last argument, no browser, "+
@@ -93,7 +98,23 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"against where the config puts them (a WARN when elsewhere); a WARN for Claude Code below 2.1.295 or Codex below 0.163.0, "+
 			"whose hook events those panes read; and magnum's agent hooks fail, rather than warn, when not current. herdr's Codex "+
 			"session hook is checked only while herdr runs either daemon's panes. "+
-			"Each check prints PASS, WARN, FAIL or SKIP with the exact fix. Read-only; exits 1 when a check fails.",
+			"The machine's tools: git (2.40 or later, and 2.51 or later while a [[factory.repo]] has a staging env), gh (2.17.0 "+
+			"or later), clauth (when it is on PATH or a [kinds.*] names it), mise's version, ps and the read of processes' "+
+			"working directories (lsof on macOS, /proc elsewhere), and the toolchain each [[pool]] and [[factory.repo]] pins with "+
+			"mise (`mise ls --current` in its first checkout, else its main clone: a WARN for a tool not installed, or for config "+
+			"files mise does not trust). Every command doctor runs has MISE_OFFLINE=1, so a mise shim installs nothing. Beside MySQL and Redis, each "+
+			"PostgreSQL a [[pool]] or [[factory.repo]] lists in its services, and each Redis it lists that no redis row reads (a "+
+			"connect closed at once to the address the config names, which can be another host, as the daemons probe it), and Docker when a command of the config runs it or the work needs "+
+			"a database on a port (a WARN for a container of one with no restart policy). The browser while QA is "+
+			"on: the Chrome the factory starts, found where it looks, its version and, off macOS, one headless run with a profile "+
+			"it removes after; and agent-browser, which the QA walker drives it with. SSH when a main clone's remote or submodule "+
+			"is an ssh URL or [nudge] needs_command runs ssh: a key the ssh agent holds or ssh would offer each host (counted or "+
+			"looked at, never read or printed) and each host's key in a known-hosts file, read with `ssh -G` (a URL's port, "+
+			"needs_command's own arguments) and no connection. "+
+			"Each check prints PASS, WARN, FAIL or SKIP with the exact fix. Read-only, except that it runs [nudge] needs_command "+
+			"once (an ssh there in batch mode: the one host doctor reaches on its own, while the service probes connect where the "+
+			"config points, as the daemons do) and, off macOS, the QA browser "+
+			"once; exits 1 when a check fails.",
 		func(pos []string) int { return runDoctor(c, asJSON, panes, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
 	cmd.Flags().StringVar(&panes, "panes", "", "also check magnum's own pane server of this backend (rex or herdr-core) before [panes] selects it")
@@ -179,9 +200,11 @@ type doctorDeps struct {
 	// Stat is how the scratch check asks whether a folder is there (the
 	// scratch roots it sizes with du); nil: os.Stat.
 	Stat func(path string) (fs.FileInfo, error)
-	// MemoryRoot is where the memory check reads Linux's files (/proc,
-	// /sys/fs/cgroup) off macOS (engine.ReadMemoryIn); nil: this machine's.
-	MemoryRoot fs.FS
+	// Root is the machine's file system off macOS, where the memory check
+	// reads Linux's files (/proc, /sys/fs/cgroup: engine.ReadMemoryIn) and
+	// the process check the cwd links of /proc (doctorCwds); nil: this
+	// machine's.
+	Root fs.FS
 	// Volumes names the volumes other than the boot volume that paths are
 	// on (stall.Detector.Volumes: the mount table, nothing on a volume
 	// opened), which the signature check reads; nil names none.
@@ -192,6 +215,10 @@ type doctorDeps struct {
 	// ScratchPane opens the volume probe's place on magnum's server of a
 	// backend (pane_volumes.go: openScratch); nil probes no server.
 	ScratchPane scratchOpener
+	// Dial connects to a database the work needs and closes at once, as the
+	// daemons' check of the machine's services does (services.Dial);
+	// nil probes none (doctor_databases.go).
+	Dial services.Dialer
 }
 
 // stat is d.Stat, or os.Stat when there is no seam.
@@ -205,6 +232,15 @@ func (d doctorDeps) stat(path string) (fs.FileInfo, error) {
 // doctorDiskFree reads the free bytes of a path (a seam for tests).
 var doctorDiskFree = inspDiskFree
 
+// doctorDial is how doctor connects to the databases the work needs: the
+// real dial outside a test binary, none in one (a test sets doctorDeps.Dial).
+var doctorDial = func() services.Dialer {
+	if testing.Testing() {
+		return nil
+	}
+	return services.Dial
+}()
+
 func runDoctor(c *Context, asJSON bool, panes string, pos []string) int {
 	if len(pos) > 0 {
 		return inspUsage(c, "doctor", "takes no arguments", doctorUsage)
@@ -212,7 +248,7 @@ func runDoctor(c *Context, asJSON bool, panes string, pos []string) int {
 	if panes != "" && !slices.Contains(paneServerBackends, panes) {
 		return inspUsage(c, "doctor", fmt.Sprintf("--panes takes rex or herdr-core, not %q", panes), doctorUsage)
 	}
-	a, err := inspOpenApp(c, false)
+	a, err := inspOpenApp(c, false, doctorOfflineApp)
 	if err != nil {
 		return doctorPrint(c, []doctorCheck{doctorOpenFailed(err)}, asJSON)
 	}
@@ -233,6 +269,7 @@ func runDoctor(c *Context, asJSON bool, panes string, pos []string) int {
 		ScratchPane: func(_ context.Context, cfg *config.Config, backend, label string) (scratchPlace, error) {
 			return openScratch(cfg, inspHome(), backend, label)
 		},
+		Dial: doctorDial,
 	}
 	if daemonSys.underSystemd() { // supervisor.go: systemd units, no launchd job or plist
 		d.Launchd = nil
@@ -293,12 +330,13 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 	return 0
 }
 
-// doctorRun runs every check group concurrently and returns the checks in
-// a fixed order.
+// doctorRun runs every check group concurrently, each command offline for
+// mise (doctorOfflineRunner), and returns the checks in a fixed order.
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
+	d.Run = doctorOfflineRun(d.Run)
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
-		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorNudge, doctorMySQLCheck, doctorRedis, doctorQASignIn,
-		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorSystemd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
+		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorNudge, doctorMySQLCheck, doctorRedis, doctorDatabases, doctorQASignIn,
+		doctorBrowser, doctorClones, doctorSSH, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorTools, doctorMise, doctorToolchains, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorSystemd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}
 	out := make([][]doctorCheck, len(groups))
@@ -352,28 +390,28 @@ func doctorShellProbe(ctx context.Context, d doctorDeps, timeout time.Duration, 
 // defines, the agents' panes' own: zsh on macOS, elsewhere the user's login
 // shell (execx.LoginShellOf: $SHELL, bash on a server).
 func doctorShell(d doctorDeps) string {
-	if doctorGOOS == "darwin" {
+	if execx.OnMac() {
 		return "zsh"
 	}
 	getenv := d.Getenv
 	if getenv == nil {
 		getenv = func(string) string { return "" }
 	}
-	return execx.LoginShellOf(doctorGOOS, getenv)
+	return execx.LoginShellOf(execx.HostOS(), getenv)
 }
 
 func doctorExec(ctx context.Context, d doctorDeps, timeout time.Duration, dir string, env map[string]string, name string, args ...string) (string, error) {
 	return doctorCmd(ctx, d, execx.Cmd{Name: name, Args: args, Dir: dir, Env: env, Timeout: timeout, Label: "doctor"})
 }
 
-// doctorCmd runs a read-only probe cmd through doctor's runner and returns
-// trimmed stdout; a failed exit's error is the first line of its stderr,
-// redacted, when it wrote one.
+// doctorCmd runs a read-only probe cmd through doctor's runner, offline for
+// mise (doctorOffline), and returns trimmed stdout; a failed exit's error is
+// the first line of its stderr, redacted, when it wrote one.
 func doctorCmd(ctx context.Context, d doctorDeps, cmd execx.Cmd) (string, error) {
 	if d.Run == nil {
 		return "", errors.New("no runner")
 	}
-	res, err := d.Run.Run(ctx, cmd)
+	res, err := d.Run.Run(ctx, doctorOffline(cmd))
 	if err != nil {
 		var ee *execx.ExitError
 		if errors.As(err, &ee) && strings.TrimSpace(ee.Stderr) != "" {
@@ -382,6 +420,47 @@ func doctorCmd(ctx context.Context, d doctorDeps, cmd execx.Cmd) (string, error)
 		return res.Out(), err
 	}
 	return res.Out(), nil
+}
+
+// doctorOffline returns cmd with MISE_OFFLINE=1 in a copy of its env, the
+// caller's keys kept. Doctor installs nothing, and a mise shim on PATH
+// (clauth, agent-browser, any tool a checkout pins) installs a pinned version
+// that is missing when it runs; offline, mise answers with what this machine
+// has and reaches no network. A program that is not mise ignores it.
+func doctorOffline(cmd execx.Cmd) execx.Cmd {
+	env := make(map[string]string, len(cmd.Env)+1)
+	maps.Copy(env, cmd.Env)
+	env["MISE_OFFLINE"] = "1"
+	cmd.Env = env
+	return cmd
+}
+
+// doctorOfflineRunner runs every command with doctorOffline: the ones
+// doctor runs without doctorCmd and the ones other packages build on its
+// runner (git, the process table, needs_command, the app's clients).
+type doctorOfflineRunner struct{ inner execx.Runner }
+
+func (r doctorOfflineRunner) Run(ctx context.Context, c execx.Cmd) (execx.Result, error) {
+	return r.inner.Run(ctx, doctorOffline(c))
+}
+
+// doctorOfflineRun is run wrapped in doctorOfflineRunner once; nil stays nil.
+func doctorOfflineRun(run execx.Runner) execx.Runner {
+	if _, ok := run.(doctorOfflineRunner); ok || run == nil {
+		return run
+	}
+	return doctorOfflineRunner{run}
+}
+
+// doctorOfflineApp gives the App doctor opens a runner that is offline for
+// mise, so the commands its own clients run (launchctl, the inventory's
+// git, the identities' gh) are too: the runner a test put in opts, else
+// app.New's own.
+func doctorOfflineApp(opts *app.Options) {
+	if opts.Runner == nil {
+		opts.Runner = &execx.Real{Log: app.Printf{Logger: opts.Logger, Level: slog.LevelInfo, Src: "exec"}}
+	}
+	opts.Runner = doctorOfflineRun(opts.Runner)
 }
 
 // doctorWhiteboard checks what the whiteboard job needs once a watch has

@@ -87,8 +87,9 @@ const serverBin = "/home/alice/Projects/magnum/bin/magnum"
 // onLinux makes dt's commands run on Linux, under systemd, with u's SIGTERM
 // delivered to the units and the pidfiles following them (review: the
 // review daemon's, factory: the factory daemon's).
-func onLinux(dt *daemonGroupTest, review, factory *fakeUnit) {
-	daemonSys.GOOS = func() string { return "linux" }
+func onLinux(t *testing.T, dt *daemonGroupTest, review, factory *fakeUnit) {
+	t.Helper()
+	t.Cleanup(execx.SetHostOS("linux"))
 	pidOf := func(u *fakeUnit) func(paths.Layout) (int, error) {
 		return func(paths.Layout) (int, error) {
 			if u == nil {
@@ -121,7 +122,7 @@ func newSystemdTest(t *testing.T, review, factory *fakeUnit, rules ...execx.Rule
 		}
 	}
 	dt := newDaemonGroupTest(t, append([]execx.Rule{systemctlUnits(units...)}, rules...)...)
-	onLinux(dt, review, factory)
+	onLinux(t, dt, review, factory)
 	return dt
 }
 
@@ -424,7 +425,7 @@ func TestDaemonStopUnderSystemdNamesTheAdminBeforeTheRoundsInFlight(t *testing.T
 func TestADaemonCountsAsSupervisedUnderLaunchdAndUnderASystemdUnit(t *testing.T) {
 	storetest.Serial(t) // newDaemonGroupTest swaps daemonSys
 	dt := newDaemonGroupTest(t)
-	daemonSys.GOOS = func() string { return "linux" }
+	t.Cleanup(execx.SetHostOS("linux"))
 	for _, c := range []struct {
 		name string
 		env  map[string]string
@@ -672,7 +673,7 @@ func TestTheFactoryStaysInTheControlsWhenSystemctlCannotTell(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			storetest.Serial(t) // newDaemonGroupTest swaps daemonSys
 			dt := newDaemonGroupTest(t, failing)
-			daemonSys.GOOS = func() string { return "linux" }
+			t.Cleanup(execx.SetHostOS("linux"))
 			old := controlSys
 			t.Cleanup(func() { controlSys = old })
 			controlSys.FactoryPID = func(context.Context, paths.Layout) (int, error) { return c.pid, nil }
@@ -700,7 +701,8 @@ func TestTheControlsReadTheBootFromProcOffMacOS(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "stat"), []byte("cpu  1 2 3\nbtime 1765200000\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	daemonSys.GOOS, daemonSys.ProcRoot = func() string { return "linux" }, root
+	t.Cleanup(execx.SetHostOS("linux"))
+	daemonSys.ProcRoot = root
 	b, err := controlSys.Boot(t.Context())
 	if err != nil || b.Session != "6f3c2a1e-9b8d-4c7e-a5f4-3e2d1c0b9a87" || b.Time.Unix() != 1765200000 {
 		t.Fatalf("boot = %+v, %v", b, err)

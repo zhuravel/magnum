@@ -18725,6 +18725,13 @@ func Expired(result string) bool
     expire, older than its TTL when it came to it: nothing ran it, and no daemon
     refused it.
 
+func FindBrowser(set string, exists func(string) bool, lookPath func(string) (string, error)) (string, error)
+    FindBrowser is the Chrome QA starts and doctor looks for: set, factory
+    browser, which must exist; else the first of config.DefaultFactoryBrowsers
+    that exists (a Mac's); else the first of config.DefaultFactoryBrowserNames
+    that lookPath finds (on the daemon's PATH, a Linux server's), as the
+    absolute path the lookup found. exists reports whether a path is a file.
+
 func Fingerprint(f evalrun.LocalFinding) string
     Fingerprint is how the factory follows a finding across rounds: its path,
     its line rounded down to a window of 10, and a hash of its title without its
@@ -18783,6 +18790,13 @@ func Guard(next execx.Runner, cfg *config.Config) execx.Runner
     every [[factory.repo]] of cfg: a command it denies never starts, and its
     error (ErrDenied) says why. A runner Guard made is returned as it is;
     nil stays nil. The factory daemon runs every command of its own through one.
+
+func HeadlessProbeArgs(profile string) []string
+    HeadlessProbeArgs are the flags of a one-shot Chrome that loads a blank
+    page and prints its DOM with its profile at profile: the flags of the walk's
+    browser (browserArgs) without its DevTools, so a Chrome that runs with them
+    runs the factory's. Doctor runs it off macOS to tell whether the machine can
+    run the factory's Chrome headless.
 
 func HoldWait(h Hold, now time.Time) (who, what string)
     HoldWait is the wait a hold gives the task it stops, at now: its who
@@ -48782,7 +48796,7 @@ type Unit struct {
 	LoadState, ActiveState, SubState, Result string
 	MainPID, NRestarts                       int
 	User, KillMode, OOMPolicy, Restart       string
-	Supervisor                               string
+	Supervisor, Path                         string
 }
     Unit is the part of `systemctl show` magnum reads: the unit's name,
     its load, active and sub state (LoadState "loaded" or "not-found",
@@ -48791,9 +48805,11 @@ type Unit struct {
     none), how many times systemd restarted it, the result of its last run,
     and the options doctor checks. A property Show did not ask is empty.
 
-    Of the unit's Environment= only the value of MAGNUM_SUPERVISOR is kept
-    (Supervisor), the one a daemon needs to count as supervised: no other
-    variable's value is read into a Unit.
+    Of the unit's Environment= only two values are kept: MAGNUM_SUPERVISOR's
+    (Supervisor), the one a daemon needs to count as supervised, and PATH's
+    (Path: folders, which doctor looks a program up in when the daemon recorded
+    no PATH of its own; "" when the unit sets none and systemd's default
+    applies). No other variable's value is read into a Unit.
 
 func Show(ctx context.Context, run execx.Runner, unit string, props ...string) (Unit, error)
     Show runs `systemctl show --no-pager -p <props> -- <unit>` (read only) and

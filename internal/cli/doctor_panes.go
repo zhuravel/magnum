@@ -201,7 +201,7 @@ func doctorRexForMac(ctx context.Context, d doctorDeps, srv rexterm.Version, res
 	if isExec == nil {
 		isExec = isExecutableFile
 	}
-	if doctorGOOS != "darwin" || !isExec(bundle) {
+	if !execx.OnMac() || !isExec(bundle) {
 		return doctorCheck{}, false
 	}
 	v, err := doctorRexVersion(ctx, d, bundle)

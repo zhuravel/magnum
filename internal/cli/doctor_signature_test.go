@@ -9,6 +9,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // codesignAdhoc and codesignIdentity are what `codesign -dvv` writes (to
@@ -215,5 +216,21 @@ func TestDoctorReadsAnUnsignedOrUnreadableBinary(t *testing.T) {
 	cs = doctorSignature(context.Background(), d)
 	if len(cs) != 1 || cs[0].Status != doctorSkip || !strings.Contains(cs[0].Detail, "keychain could not be found") {
 		t.Fatalf("keychain unreadable: %+v, want a SKIP naming why", cs)
+	}
+}
+
+// Off macOS the signature check is a SKIP that runs nothing: code signatures
+// and the access grant a rebuild loses are macOS's, and the server has no
+// codesign or security (L2's leftover), however the volumes lie.
+func TestDoctorSkipsTheSignatureOffMacOS(t *testing.T) {
+	storetest.Serial(t) // sets the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
+	d, asked := signatureDoctor(t, "/Volumes/Work/shop.review{n}", "/Volumes/Work/shop.factory{n}", codesignAdhoc, 0, identitiesNone)
+	cs := doctorSignature(context.Background(), d)
+	if len(cs) != 1 || cs[0].Status != doctorSkip || !strings.Contains(cs[0].Detail, "macOS") {
+		t.Fatalf("checks %+v, want one SKIP naming macOS", cs)
+	}
+	if n := len(d.Run.(*execx.Fake).Calls); n != 0 || len(*asked) != 0 {
+		t.Fatalf("ran %d commands and read the volumes %d times off macOS, want none", n, len(*asked))
 	}
 }

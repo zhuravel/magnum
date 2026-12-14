@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -137,6 +140,15 @@ func doctorFixture(t *testing.T) (*inspFixture, doctorDeps, *fakeDoctorHerdr, *f
 		{Prefix: []string{"whiteboard", "api", "whiteboard_status"}, Result: execx.Result{Stdout: []byte(`{"event":"whiteboard_status","running":true}` + "\n")}},
 		{Prefix: []string{"/usr/sbin/sysctl", "-n", "kern.memorystatus_vm_pressure_level"}, Result: execx.Result{Stdout: []byte("1\n")}},
 		{Prefix: []string{"/usr/sbin/sysctl", "-n", "vm.swapusage"}, Result: execx.Result{Stdout: []byte("total = 2048.00M  used = 0.00M  free = 2048.00M  (encrypted)\n")}},
+		{Prefix: []string{"git", "version"}, Result: execx.Result{Stdout: []byte("git version 2.52.0\n")}},
+		{Prefix: []string{"git", "-C", cfg.Pools[0].MainClone, "config", "--get-regexp"}, Result: execx.Result{Stdout: []byte("remote.origin.url https://github.com/talkable/talkable.git\n")}},
+		{Prefix: []string{"gh", "--version"}, Result: execx.Result{Stdout: []byte("gh version 2.83.1 (2026-11-20)\nhttps://github.com/cli/cli/releases/tag/v2.83.1\n")}},
+		{Prefix: []string{"clauth", "--version"}, Err: &execx.RunError{Cmd: execx.Cmd{Name: "clauth"}, Err: &exec.Error{Name: "clauth", Err: exec.ErrNotFound}}},
+		{Prefix: []string{"mise", "--version"}, Result: execx.Result{Stdout: []byte("2026.12.1 macos-arm64 (2026-12-10)\n")}},
+		{Prefix: []string{"mise", "-C", f.Home + "/talkable.review1", "ls", "--current"}, Result: execx.Result{Stdout: []byte(`{"ruby":[{"version":"3.4.1","requested_version":"3.4.1","installed":true}]}`)}},
+		{Prefix: []string{"ps", "-A"}, Result: execx.Result{Stdout: []byte(fmt.Sprintf("%6d     1 %6d S    Mon Dec 14 10:15:00 2026     magnum.test\n", os.Getpid(), os.Getpid()))}},
+		{Prefix: []string{"lsof", "-b", "-w", "-a", "-d", "cwd"}, Result: execx.Result{Stdout: []byte(fmt.Sprintf("p%d\nfcwd\nn%s\n", os.Getpid(), f.Home))}},
+		{Prefix: []string{"docker", "version"}, Err: &execx.RunError{Cmd: execx.Cmd{Name: "docker"}, Err: &exec.Error{Name: "docker", Err: exec.ErrNotFound}}},
 	}
 	h := &fakeDoctorHerdr{info: herdr.ServerInfo{Version: "0.9.1", Protocol: 22}, plugins: []string{"other.plugin", "zhuravel.magnum"}}
 	ag := &fakeDoctorAgents{wrapper: map[string]bool{"codex": true, "claude": true}}
@@ -150,6 +162,9 @@ func doctorFixture(t *testing.T) (*inspFixture, doctorDeps, *fakeDoctorHerdr, *f
 		DiskFree: func(string) (uint64, error) { return 30 << 30, nil },
 		Getenv:   func(string) string { return "" },
 		UserHome: f.Home + "/user",
+		// The machine's file system off macOS: a /proc with doctor's own cwd
+		// link, so no Linux run reads the real /proc or /sys/fs/cgroup.
+		Root: fstest.MapFS{fmt.Sprintf("proc/%d/cwd", os.Getpid()): {Data: []byte(f.Home), Mode: fs.ModeSymlink | 0o777}},
 	}
 	return f, d, h, ag
 }
@@ -331,10 +346,8 @@ func TestDoctorSaysWhetherCodexLaunchesPassNoDaemon(t *testing.T) {
 // bash's "file" (zsh's "command"), and a function that passes --no-daemon
 // itself still warns.
 func TestDoctorAgentChecksOffMacOSAskTheUsersShell(t *testing.T) {
-	storetest.Serial(t) // swaps doctorGOOS
-	goos := doctorGOOS
-	t.Cleanup(func() { doctorGOOS = goos })
-	doctorGOOS = "linux"
+	storetest.Serial(t) // sets the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
 	_, d, _, _ := doctorFixture(t)
 	d.Getenv = func(k string) string {
 		if k == "SHELL" {
@@ -567,6 +580,17 @@ func TestDoctorCommandRuns(t *testing.T) {
 	if last := got[len(got)-1].Name; got[0].Name != "config" || !strings.HasPrefix(last, "registry") {
 		t.Errorf("order: first %s last %s", got[0].Name, last)
 	}
+	// Every command the command runs is offline for mise, the app's own
+	// clients' (launchctl, the inventory's git) included: doctor installs
+	// nothing, not even through a mise shim.
+	if len(f.Runner.Calls) == 0 || len(f.Runner.CallsWithPrefix("launchctl")) == 0 {
+		t.Errorf("doctor ran %d commands and no launchctl", len(f.Runner.Calls))
+	}
+	for _, c := range f.Runner.Calls {
+		if c.Env["MISE_OFFLINE"] != "1" {
+			t.Errorf("doctor ran %s %q without MISE_OFFLINE=1", c.Name, c.Args)
+		}
+	}
 	if code := f.run("doctor", "extra"); code != 2 {
 		t.Fatalf("extra arg code %d", code)
 	}
@@ -656,10 +680,8 @@ func TestDoctorLoginShellSeesMiseShims(t *testing.T) {
 // ($SHELL: bash on the server), so doctor asks that shell as a login shell
 // for its PATH, and its fix names that shell's profile; zsh is never run.
 func TestDoctorLoginShellOffMacOSAsksTheUsersShell(t *testing.T) {
-	storetest.Serial(t) // swaps doctorGOOS
-	goos := doctorGOOS
-	t.Cleanup(func() { doctorGOOS = goos })
-	doctorGOOS = "linux"
+	storetest.Serial(t) // sets the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
 	_, d, _, _ := doctorFixture(t)
 	d.Getenv = func(k string) string {
 		if k == "SHELL" {
@@ -875,9 +897,8 @@ func TestDoctorWarnsWhenADaemonsJobIsThrottled(t *testing.T) {
 // line that names where the permission is granted; nothing runs osascript.
 // A terminal it does not script that way, or another OS, gets no line.
 func TestDoctorNamesTheAutomationPermissionWithoutScriptingTheTerminal(t *testing.T) {
+	storetest.Serial(t) // sets the host's system
 	_, d, _, _ := doctorFixture(t)
-	goos := doctorGOOS
-	t.Cleanup(func() { doctorGOOS = goos })
 	fake := d.Run.(*execx.Fake)
 	for _, tc := range []struct {
 		goos, app string
@@ -891,7 +912,7 @@ func TestDoctorNamesTheAutomationPermissionWithoutScriptingTheTerminal(t *testin
 		{"linux", "iTerm2", ""},
 	} {
 		t.Run(tc.goos+" "+tc.app, func(t *testing.T) {
-			doctorGOOS = tc.goos
+			t.Cleanup(execx.SetHostOS(tc.goos))
 			cfg := *d.Config
 			cfg.Terminal.App = tc.app
 			d := d
@@ -953,6 +974,28 @@ func TestDoctorWarnsAboutSchemaPathsWithoutResetDB(t *testing.T) {
 	d.Config = &cfg
 	if c, ok := doctorByName(doctorRun(context.Background(), d))["schema talkable/talkable"]; ok {
 		t.Fatalf("a pool without schema_paths got a schema check: %+v", c)
+	}
+}
+
+// The learn editor runs the checkout's go offline: a go that the checkout
+// pins and this machine lacks makes the row say so, and mise installs
+// nothing.
+func TestDoctorRunsTheCheckoutsGoOffline(t *testing.T) {
+	_, d, _, _ := doctorFixture(t)
+	home := d.Layout.Home
+	if err := os.MkdirAll(filepath.Join(home, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := d.Run.(*execx.Fake)
+	prefix := []string{"mise", "-C", home, "exec", "--", "go", "version"}
+	fake.Rules = append([]execx.Rule{{Prefix: prefix, Err: &execx.ExitError{Code: 1, Stderr: "mise ERROR offline mode is enabled"}}}, fake.Rules...)
+	c := doctorByName(doctorLearnEditor(t.Context(), d))["learn editor"]
+	if !strings.Contains(c.Detail, "go does not run") || !strings.Contains(c.Detail, "offline mode is enabled") {
+		t.Errorf("learn editor = %+v, want the go that does not run", c)
+	}
+	calls := fake.CallsWithPrefix(prefix...)
+	if len(calls) != 1 || calls[0].Env["MISE_OFFLINE"] != "1" {
+		t.Errorf("the learn editor ran %v, want one `mise exec -- go version` with MISE_OFFLINE=1", calls)
 	}
 }
 
