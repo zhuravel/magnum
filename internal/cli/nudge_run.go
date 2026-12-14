@@ -76,8 +76,10 @@ const (
 // replace (nudgeSys): the runner of the voice, the player, the notifier,
 // the call check and ioreg (nil: execx.Real), the clock (nil: time.Now),
 // the ticker of the passes (nil: time.NewTicker), the read of what waits on
-// you (nil: nudgeReadNeeds) and whether the factory daemon runs (nil: the
-// screens' cheap check, controlSys.FactoryAlive).
+// you from this machine's registries (nil: nudgeReadNeeds; [nudge]
+// needs_command reads it through the runner instead: nudgeNeedsNow) and
+// whether the factory daemon runs (nil: the screens' cheap check,
+// controlSys.FactoryAlive).
 type nudgeDeps struct {
 	Runner      execx.Runner
 	Now         func() time.Time
@@ -341,6 +343,9 @@ type nudgeLoop struct {
 	factoryOff bool
 	// cfgBroken: this run said that the config does not load.
 	cfgBroken bool
+	// needsFailed: the causes of needs_command giving no list that this
+	// run logged since it last gave one (nudgeLoop.needs).
+	needsFailed map[string]bool
 }
 
 // newNudgeLoop is the loop of c's config, its record read from nudge.json
@@ -423,7 +428,7 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	if err := n.reload(); err != nil {
 		return err
 	}
-	list, why := nudgeSys.needs(ctx, n.c)
+	list, why := n.needs(ctx, now)
 	if errors.Is(why, store.ErrSchemaNewer) {
 		if n.newBuild() {
 			n.log.Error("nudge: "+errNudgeNewBuild.Error(), "binary", n.bin)
@@ -568,11 +573,17 @@ var (
 // with why (the review daemon's registry did not open); a factory daemon
 // that does not run, once; a list whose daemons' own parts were read but
 // not the factory screen's home (list.HomeUnread), once an hour in words
-// of its own.
+// of its own. With needs_command a list it gave without the factory's part
+// says the factory daemon does not run where it read it, and a list it did
+// not give is logged by its cause alone (nudgeLoop.needs).
 func (n *nudgeLoop) trackUnread(list needyou.List, why error, now time.Time) {
 	unread := n.rec.State.Unread
 	if _, ok := unread[needyou.DaemonFactory]; !ok {
 		n.factoryOff = false
+	}
+	remote := len(n.cfg.NeedsCommand) > 0
+	if remote && why != nil {
+		return
 	}
 	for _, d := range slices.Sorted(maps.Keys(unread)) {
 		since := unread[d]
@@ -584,7 +595,7 @@ func (n *nudgeLoop) trackUnread(list needyou.List, why error, now time.Time) {
 				"its waits are kept for "+nudgeKeptFor, "since", since.Format(time.RFC3339))
 			continue
 		}
-		if d == needyou.DaemonFactory && !nudgeSys.factoryRuns(n.c) {
+		if d == needyou.DaemonFactory && (remote || !nudgeSys.factoryRuns(n.c)) {
 			if !n.factoryOff {
 				n.factoryOff = true
 				n.log.Info("nudge: the factory daemon does not run: "+nudgeKept+"; this is said once", "since", since.Format(time.RFC3339))
@@ -684,7 +695,7 @@ func nudgeNotifierDenied(res execx.Result) bool {
 // too). The refusal is kept in the record for `magnum nudge status` and
 // doctor, and a post that goes out clears it.
 func (n *nudgeLoop) notify(ctx context.Context, note nudge.Note, now time.Time) (sent, goOn bool) {
-	res, err := n.run.Run(ctx, nudgeNotifyCmd(n.cfg.Notifier, n.env, n.bin, note))
+	res, err := n.run.Run(ctx, nudgeNotifyCmd(n.cfg.Notifier, n.env, nudgeClickBin(n.cfg, n.bin), note))
 	switch {
 	case err == nil:
 		n.rec.NotifierDenied = time.Time{}
@@ -712,12 +723,15 @@ func nudgeNotifyArg(s string) string {
 // message, grouped by its item's key (a newer note of the same wait
 // replaces the older), a click that runs the item's goto command as
 // `magnum needs --json` gives it (gotoArgv: `<bin> goto <key>`), after env
-// (nudgeClickEnv's), shell-quoted since -execute runs a shell, and the
-// default sound on the item's first note.
+// (nudgeClickEnv's), shell-quoted since -execute runs a shell (none when
+// bin is "": nudgeClickBin), and the default sound on the item's first
+// note.
 func nudgeNotifyCmd(notifier, env, bin string, note nudge.Note) execx.Cmd {
-	click := gotoArgv(bin, note.Key)
-	args := []string{"-title", nudgeNotifyArg(note.Title), "-message", nudgeNotifyArg(note.Message), "-group", note.Key,
-		"-execute", env + execx.Cmd{Name: click[0], Args: click[1:]}.String()}
+	args := []string{"-title", nudgeNotifyArg(note.Title), "-message", nudgeNotifyArg(note.Message), "-group", note.Key}
+	if bin != "" {
+		click := gotoArgv(bin, note.Key)
+		args = append(args, "-execute", env+execx.Cmd{Name: click[0], Args: click[1:]}.String())
+	}
 	if note.Sound {
 		args = append(args, "-sound", "default")
 	}

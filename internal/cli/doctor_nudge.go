@@ -6,19 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/zhuravel/magnum/internal/execx"
 )
 
-// doctorNudge checks [nudge]: off is a SKIP; on, the nudge check says the
+// doctorNudge checks [nudge]: off macOS, where the nudges never run
+// (nudgeMacOnly), and off, it is a SKIP; on, the nudge check says the
 // voice names a program, the notifier is an executable file (when it names
 // a path), and macOS did not refuse it at the last post `magnum nudge run`
 // made (nudge.json's notifier_denied: a WARN naming where to allow it), the
 // first problem winning; and with on_call_command or audio_playing_command
-// set while the voice is on, a check of its own for each says whether its
-// program is found (doctorNudgeProgram), so it never hides the notifier's
-// warnings. A problem warns: the nudges go on with what works.
+// set while the voice is on, and with needs_command set, a check of its
+// own for each says whether its program is found (doctorNudgeProgram), so
+// it never hides the notifier's warnings. A problem warns: the nudges go on
+// with what works.
 func doctorNudge(_ context.Context, d doctorDeps) []doctorCheck {
 	const name = "nudge"
 	n := d.Config.Nudge
+	if !execx.OnMac() {
+		return []doctorCheck{doctorSkipped(name, nudgeMacOnly)}
+	}
 	if !n.Enabled {
 		return []doctorCheck{doctorSkipped(name, "the nudges are off ([nudge] enabled is false)")}
 	}
@@ -28,11 +35,13 @@ func doctorNudge(_ context.Context, d doctorDeps) []doctorCheck {
 	}
 	checks := []doctorCheck{doctorNudgeChannels(d, executable)}
 	for _, p := range []doctorNudgeCheck{
-		{name: "nudge call", key: "on_call_command", argv: n.OnCallCommand, none: "no call",
+		{name: "nudge call", key: "on_call_command", argv: n.OnCallCommand, none: "no call", voiceOnly: true,
 			missed: "the voice speaks during your calls", works: "the voice waits during your calls"},
-		{name: "nudge audio", key: "audio_playing_command", argv: n.AudioPlayingCommand, none: "no audio",
+		{name: "nudge audio", key: "audio_playing_command", argv: n.AudioPlayingCommand, none: "no audio", voiceOnly: true,
 			missed: "the voice speaks over your music and videos",
 			works:  "a line is shown as a notification alone while other audio plays"},
+		{name: "nudge needs", key: "needs_command", argv: n.NeedsCommand, none: "a list not read",
+			missed: "nothing new is said and no new wait is heard", works: "what waits on you is read from it"},
 	} {
 		if c, ok := doctorNudgeProgram(d, executable, p); ok {
 			checks = append(checks, c)
@@ -41,13 +50,15 @@ func doctorNudge(_ context.Context, d doctorDeps) []doctorCheck {
 	return checks
 }
 
-// doctorNudgeCheck is one of [nudge]'s checks that hold the voice, as
-// doctor checks its program: the check's name, the key and its argv, what
-// a pass counts as when the program is not found (none) and what that
-// does (missed), and what it does when found (works).
+// doctorNudgeCheck is one of [nudge]'s commands, as doctor checks its
+// program: the check's name, the key and its argv, what a pass counts as
+// when the program is not found (none) and what that does (missed), what it
+// does when found (works), and whether it runs only while the voice is on
+// (voiceOnly: the checks that hold the voice).
 type doctorNudgeCheck struct {
 	name, key, none, missed, works string
 	argv                           []string
+	voiceOnly                      bool
 }
 
 // doctorNudgeChannels is the nudge check: the voice, the notifier and
@@ -70,15 +81,15 @@ func doctorNudgeChannels(d doctorDeps, executable func(string) bool) doctorCheck
 }
 
 // doctorNudgeProgram is the check of the program of [nudge] p.key
-// (on_call_command, audio_playing_command): a path (one with a slash) must
+// (on_call_command, audio_playing_command, needs_command): a path (one with a slash) must
 // be an executable file, and a bare name is looked up on doctor's own PATH
 // (lookInPATH), which the shell you run doctor in shares with the login
 // shell the nudges' agent takes its PATH from ([daemon] shell_path). A
 // program not found warns: every pass then counts as p.none. ok is false,
-// with no check, while the key is empty or the voice is off (a call and
-// other audio hold the voice alone).
+// with no check, while the key is empty, or the voice is off for a check
+// that holds it (a call and other audio hold the voice alone).
 func doctorNudgeProgram(d doctorDeps, executable func(string) bool, p doctorNudgeCheck) (doctorCheck, bool) {
-	if len(p.argv) == 0 || !d.Config.Nudge.Voice {
+	if len(p.argv) == 0 || p.voiceOnly && !d.Config.Nudge.Voice {
 		return doctorCheck{}, false
 	}
 	prog := p.argv[0]

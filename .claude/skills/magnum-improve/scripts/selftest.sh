@@ -10,8 +10,9 @@
 #     section or has another conflicted file stops, golden files name `go test ./<pkg> -update`, a
 #     cherry-pick in progress is refused, --continue after a resolution by
 #     hand picks the rest and skips the resolved commit, a re-pick never
-#     duplicates an entry, and a migration the registry lacks is dry-run and
-#     not built;
+#     duplicates an entry, a migration the registry lacks is dry-run and
+#     not built, and off macOS (a fake uname) it lands, pushes and builds
+#     nothing;
 #   - restart.sh: its arguments and the drain it runs, and daemon-restart's exit 3 (restarted, no tick yet), after
 #     which --migration still resumes;
 #   - eval-at.sh: its arguments, run directory, worktree, build and log, the
@@ -49,12 +50,15 @@
 #     counted only for codex's runs, other processes, an old report, no crash and an unreadable one left out, nothing
 #     shown beyond app, signal, frames and times, launchd's denials counted from a fake log show cut at a day and at
 #     its time limit, and coredumpctl's core dumps on Linux, or a line without coredumpctl. No run reads the machine's
-#     crash reports, eval replays or unified log. evidence.sh uses no flag of date, touch or stat that only macOS has.
+#     crash reports, eval replays or unified log.
+#   - BSD's and GNU's coreutils alike (macOS, and Linux with GNU's or uutils'): no script nor the skill's prose uses a
+#     flag of date, touch, stat or sed that only one reads, and evidence.sh and land.sh give the same results with a
+#     fake date, stat and touch of each kind first on PATH, each refusing the other kind's flags.
 #   - evidence.sh's skills and subagents of the Claude agents, from synthetic transcripts: per role, the skills its
 #     sessions loaded (starred where the checkout's prompts name one) and its subagent calls by model, a Codex session,
 #     an old one and one without a transcript left out, no prompt, path or id printed, and a registry without the
 #     columns. No run reads the machine's transcripts.
-# git, make and sqlite3 are real. mise, go, log and bin/magnum are fakes on PATH.
+# git, make and sqlite3 are real. mise, go, log, uname (it says Darwin) and bin/magnum are fakes on PATH.
 # It prints one line per check and stops at the first failure.
 set -euo pipefail
 
@@ -138,6 +142,14 @@ eval)
 esac
 exit "${FAKE_MAGNUM_EXIT:-0}"
 EOF
+# uname -s says Darwin, so land.sh lands here on any machine, as on the Mac (5b says Linux, and land.sh refuses).
+real_uname=$(command -v uname)
+for os in Darwin Linux; do
+    mkdir -p "$tmp/uname-$os"
+    printf '#!/bin/sh\n[ "$*" = -s ] && { echo %s; exit 0; }\nexec %s "$@"\n' "$os" "$real_uname" >"$tmp/uname-$os/uname"
+    chmod +x "$tmp/uname-$os/uname"
+done
+cp "$tmp/uname-Darwin/uname" "$tmp/bin/uname"
 chmod +x "$tmp/bin/mise" "$tmp/bin/go" "$tmp/fake-magnum"
 export PATH=$tmp/bin:$PATH FAKE_MAGNUM=$tmp/fake-magnum FAKE_MAGNUM_ARGS=$tmp/magnum-args FAKE_GO_PWD=$tmp/go-pwd
 export MAGNUM_DB=$tmp/no-registry.db
@@ -345,6 +357,19 @@ if command -v sqlite3 >/dev/null; then
     ! has "0001_one.sql" || fail "a migration the registry has is not dry-run"
     ok "a migration above the registry's user_version is dry-run on a copy, and nothing is built"
 fi
+
+# 5b. Landing happens on the Mac: off macOS (a fake uname that says Linux) land.sh refuses before it touches master,
+#     so nothing lands, nothing is pushed and nothing is built.
+commit_on b8 "branch eight" "b8.txt=b"
+before=$(git rev-parse HEAD)
+pushed=$(git rev-parse origin/master)
+rm -f bin/magnum
+PATH=$tmp/uname-Linux:$PATH run "$scripts/land.sh" b8
+[[ $rc == 1 ]] && has "landing happens on the Mac" && has "never lands on master nor pushes it" ||
+    fail "land.sh off macOS refuses with exit 1 and says landing happens on the Mac (rc $rc)"
+[[ $(git rev-parse HEAD) == "$before" && $(git ls-remote "$tmp/origin.git" refs/heads/master | cut -f1) == "$pushed" &&
+    ! -e bin/magnum && ! -f b8.txt ]] || fail "land.sh off macOS left master, origin and bin/magnum as they were"
+ok "off macOS land.sh lands nothing on master, pushes nothing and builds nothing"
 
 # 6. restart.sh: its arguments and the drain.
 run "$scripts/restart.sh" --max-wait soon
@@ -1145,6 +1170,9 @@ TZ=America/New_York MAGNUM_DB=$ev/magnum.db MAGNUM_REVIEWS=$ev/reviews MAGNUM_FA
 [[ $rc == 0 ]] && grep -Fq '`magnum factory stats --since 2026-10-10 --markdown`' "$ev/f7out/evidence.md" ||
     fail "the stats command names the factory since's local date: $(grep -F 'factory stats' "$ev/f7out/evidence.md" || echo none)"
 ok "evidence.sh prints lens 13's stats command with the local date of the factory's since"
+grep -Fq '`magnum stats --since 2026-10-10 --json`' "$ev/f7out/evidence.md" ||
+    fail "the measures command names the since's local date: $(grep -F 'magnum stats' "$ev/f7out/evidence.md" || echo none)"
+ok "evidence.sh names the run log's measures command with the local date of the since, so landing.md needs no date call"
 
 # 22. A since is a real time: a month 13, an hour 99, a February 31 and a count of days past any date are refused
 #     before anything is written. --factory-since counts after the other arguments too, and an unknown flag or a third
@@ -1422,14 +1450,82 @@ run env "${crash_env[@]}" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux
 [[ $rc == 0 ]] && grep -Fxq '(crash reports were not read: this machine runs Linux and coredumpctl is not on PATH)' "$cr/linux-none/evidence.md" ||
     fail "on Linux without coredumpctl evidence.sh says it read no crash report (rc $rc): $(csect "$cr/linux-none/evidence.md" | tr '\n' ';')"
 ok "evidence.sh lists coredumpctl's core dumps on Linux, and says it read none without coredumpctl"
-# 32. evidence.sh runs on Linux too (the server move): no BSD date (-j, -v, -r), touch -t or stat -f, whose flags GNU
-#     coreutils reads otherwise or refuses. Python reads and writes its times.
+# 32. The scripts run on macOS and on Linux (the server move), whose coreutils are BSD's on the one and GNU's or uutils'
+#     on the other: no script (selftest.sh aside, which names the flags) nor the skill's prose uses a flag of date, touch
+#     or stat that only one of them reads or that they read otherwise: BSD's date -j, -v and -r and stat -f, GNU's date
+#     -d and stat -c, long options and sed -i. Python reads and writes the times.
 bsd='(^|[^[:alnum:]_-])(date([[:space:]]+-[[:alnum:]]+)*[[:space:]]+-[[:alnum:]]*[jvr]|touch[[:space:]]+-t|stat[[:space:]]+-f)'
-! grep -nE "$bsd" "$scripts/evidence.sh" | grep -vE '^[0-9]+:[[:space:]]*#' ||
-    fail "evidence.sh uses a macOS-only flag of date, touch or stat: $(grep -nE "$bsd" "$scripts/evidence.sh" | head -3 | tr '\n' ';')"
-printf 'x=$(date -u -v-3d +%%s)\nTZ=UTC touch -t 202601010000 f\nstat -f %%m f\n' | grep -cE "$bsd" | grep -qx 3 ||
-    fail "the check of macOS-only flags finds date -v, touch -t and stat -f"
-ok "evidence.sh uses no flag of date, touch or stat that only macOS has"
+gnu='(^|[^[:alnum:]_-])((date|stat|touch)([[:space:]]+-[[:alnum:]]+)*[[:space:]]+(--[[:alnum:]]|-[[:alnum:]]*[dc])|sed[[:space:]]+(-[[:alnum:]]+[[:space:]]+)*-[[:alnum:]]*i)'
+skill=$here/..
+for f in "$here"/*.sh "$skill"/*.md; do
+    [[ $(basename "$f") != selftest.sh ]] || continue
+    for flavour in bsd gnu; do
+        hit=$(grep -nE "${!flavour}" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' || true)
+        [[ -z $hit ]] || fail "$(basename "$f") uses a flag of date, touch, stat or sed that only one coreutils reads ($flavour): $(head -3 <<<"$hit" | tr '\n' ';')"
+    done
+done
+printf 'x=$(date -u -v-3d +%%s)\nTZ=UTC touch -t 202601010000 f\nstat -f %%m f\n' | grep -cE "$bsd" | grep -qx 3 &&
+    printf 'x=$(date -u -d "3 days ago" +%%s)\nstat -c %%Y f\ndate --iso-8601\nsed -i.bak s/a/b/ f\n' | grep -cE "$gnu" | grep -qx 4 ||
+    fail "the check of one coreutils' flags finds date -v, touch -t, stat -f, date -d, stat -c, a long option and sed -i"
+ok "no script nor the skill's prose uses a flag of date, touch, stat or sed that only BSD's or only GNU's coreutils read"
+# Then evidence.sh and land.sh run with a fake date, stat and touch of each kind first on PATH: each refuses the flags
+# only the other kind reads, or that the two read otherwise (date -r, stat -f and -t), records the refusal, and runs
+# the real program otherwise. Both kinds give the same evidence and the same landing.
+for tool in date stat touch; do real=$(command -v "$tool") && eval "real_$tool=\$real" || fail "no $tool on PATH"; done
+for flavour in bsd gnu; do
+    mkdir -p "$tmp/flavour/$flavour"
+    for tool in date stat touch; do
+        case $flavour:$tool in
+        bsd:date) refused=dIr long=refuse ;;
+        bsd:stat) refused=cft long=refuse ;;
+        bsd:touch) refused=d long=refuse ;;
+        gnu:date) refused=jvfr long=read ;;
+        gnu:stat) refused=xft long=read ;;
+        gnu:touch) refused=A long=read ;;
+        esac
+        real_var=real_$tool
+        cat >"$tmp/flavour/$flavour/$tool" <<EOF
+#!/bin/sh
+# $tool as $flavour's coreutils read it: a flag only the other kind reads is refused (exit 64), the rest runs $tool.
+for a in "\$@"; do
+    case \$a in
+    --) break ;;
+    --*) [ $long = read ] || { echo "$flavour $tool \$a" >>"\$FAKE_FLAVOUR_REFUSED"; exit 64; } ;;
+    -[a-zA-Z]*)
+        rest=\${a#-}
+        while [ -n "\$rest" ]; do
+            c=\${rest%"\${rest#?}"}
+            rest=\${rest#?}
+            case $refused in *"\$c"*) echo "$flavour $tool -\$c" >>"\$FAKE_FLAVOUR_REFUSED"; exit 64 ;; esac
+        done ;;
+    esac
+done
+exec ${!real_var} "\$@"
+EOF
+        chmod +x "$tmp/flavour/$flavour/$tool"
+    done
+    refusals=$tmp/flavour/$flavour.refused
+    : >"$refusals"
+    TZ=America/New_York PATH=$tmp/flavour/$flavour:$PATH FAKE_FLAVOUR_REFUSED=$refusals MAGNUM_DB=$ev/magnum.db \
+        MAGNUM_REVIEWS=$ev/reviews MAGNUM_FACTORY_DB=$fdb MAGNUM_FACTORY_TASKS=$ev/factory-tasks \
+        run "$scripts/evidence.sh" --factory-since 2026-10-11T02:00:00Z 2026-10-11T02:00:00Z "$ev/$flavour-out"
+    [[ $rc == 0 && ! -s $refusals ]] && grep -Fq '`magnum stats --since 2026-10-10 --json`' "$ev/$flavour-out/evidence.md" &&
+        grep -Fq '`magnum factory stats --since 2026-10-10 --markdown`' "$ev/$flavour-out/evidence.md" ||
+        fail "evidence.sh with $flavour's date, stat and touch (rc $rc): refused $(tr '\n' ';' <"$refusals")"
+    commit_on "flavour-$flavour" "branch for $flavour" "$flavour.txt=$flavour"
+    PATH=$tmp/flavour/$flavour:$PATH FAKE_FLAVOUR_REFUSED=$refusals run "$scripts/land.sh" "flavour-$flavour"
+    [[ $rc == 0 && ! -s $refusals && -f $flavour.txt && $(git rev-parse origin/master) == $(git rev-parse HEAD) ]] ||
+        fail "land.sh with $flavour's date, stat and touch (rc $rc): refused $(tr '\n' ';' <"$refusals")"
+done
+for f in reports.txt factory-reports.txt; do
+    [[ -s $ev/bsd-out/$f ]] && cmp -s "$ev/bsd-out/$f" "$ev/gnu-out/$f" || fail "evidence.sh's $f differs between BSD's and GNU's coreutils"
+done
+printf '#!/bin/sh\ndate -j -f %%s 0 +%%Y\n' >"$tmp/flavour/probe"
+chmod +x "$tmp/flavour/probe"
+: >"$tmp/flavour/gnu.refused"
+PATH=$tmp/flavour/gnu:$PATH FAKE_FLAVOUR_REFUSED=$tmp/flavour/gnu.refused run "$tmp/flavour/probe"
+[[ $rc == 64 ]] && grep -Fxq 'gnu date -j' "$tmp/flavour/gnu.refused" || fail "GNU's fake date refuses BSD's -j (rc $rc)"
+ok "evidence.sh and land.sh give the same evidence and landing with BSD's date, stat and touch as with GNU's"
 
 # 33. evidence.sh's skills and subagents of the Claude agents: per role, from the transcripts of the Claude sessions the
 #     review registry and the factory's agents store started since the since, the skills they loaded (a star where

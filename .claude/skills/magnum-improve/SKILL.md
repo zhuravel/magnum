@@ -60,7 +60,8 @@ PR" and "never a second CODEX_HOME".
    reports. A finding that arrives later (a later analyst, a builder's report) in files a running builder owns goes
    to that builder by message (SendMessage, with the evidence); any other becomes a new spec.
 7. **Land.** Follow [landing.md](landing.md) for each finished agent: read the diff, land, gate, push, tell the
-   running agents that master moved, restart the daemon the right way.
+   running agents that master moved, restart the daemon the right way. Only on the Mac: on the server (Linux)
+   `scripts/land.sh` refuses, and the run leaves its branches for the Mac to fetch, read and land.
 8. **Close.** Append the run to `runs.md` with [the run log format](landing.md#run-log). Remove finished worktrees
    with `scripts/clean-worktrees.sh`. Save a durable operator decision in the project memory. End with a short report:
    what landed, what is live, what waits for the operator, and what the next run should look at first.

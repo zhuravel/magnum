@@ -47,6 +47,17 @@ type Nudge struct {
 	// call is on (OnCallCommand). It needs a Notifier, which stands in for
 	// the voice.
 	AudioPlayingCommand []string `toml:"audio_playing_command"`
+	// NeedsCommand is the argv that prints what waits on you in the shape
+	// `magnum needs --json` prints it (~ expands in its first word; no
+	// shell; empty for none): `magnum nudge run` and `magnum nudge status`
+	// read the list from its stdout instead of this machine's registries,
+	// for nudges on the Mac while the daemons run on a server (an ssh to
+	// the server that runs `magnum needs --json` there). A run gets about
+	// 15 s and at most 4 MiB of output; a failure, a run past it, output
+	// that is not that shape or a key magnum never makes counts as a list
+	// not read (both daemons' lists unread: nothing new is said and the
+	// waits heard are kept for nudge.KeepUnread), never as nothing waiting.
+	NeedsCommand []string `toml:"needs_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
 	Notifier string `toml:"notifier"`
@@ -96,15 +107,15 @@ func (n Nudge) Settings() nudge.Settings {
 var nudgeSoundKinds = []string{needyou.KindPR, needyou.KindTask, needyou.KindFactory}
 
 // expandNudge expands ~ in the notifier's and the sounds' paths, and in the
-// first word of the voice's, the call check's, the audio check's and the
-// player's argv.
+// first word of the voice's, the call check's, the audio check's, the
+// list's and the player's argv.
 func (c *Config) expandNudge() {
 	n := &c.Nudge
 	n.Notifier = paths.Expand(n.Notifier)
 	for k, v := range n.Sounds {
 		n.Sounds[k] = paths.Expand(v)
 	}
-	for _, argv := range [][]string{n.VoiceCommand, n.OnCallCommand, n.AudioPlayingCommand, n.Player} {
+	for _, argv := range [][]string{n.VoiceCommand, n.OnCallCommand, n.AudioPlayingCommand, n.NeedsCommand, n.Player} {
 		if len(argv) > 0 {
 			argv[0] = paths.Expand(argv[0])
 		}
@@ -113,7 +124,8 @@ func (c *Config) expandNudge() {
 
 // validateNudge checks [nudge]: the quiet hours and days, rising positive
 // reminders and a positive remind_every, a voice command while the voice is
-// on, a program in a call check and in an audio check that are set, a
+// on, a program in a call check, an audio check and a list command that are
+// set, a
 // notifier with the audio check (its notification stands in for the voice),
 // something to tell you with while it is enabled, and sounds of known kinds
 // with a player.
@@ -143,6 +155,9 @@ func (c *Config) validateNudge() []error {
 	}
 	if len(n.AudioPlayingCommand) > 0 && strings.TrimSpace(n.AudioPlayingCommand[0]) == "" {
 		bad(`audio_playing_command must name a program, such as ["~/bin/audio-playing"], or be empty for none`)
+	}
+	if len(n.NeedsCommand) > 0 && strings.TrimSpace(n.NeedsCommand[0]) == "" {
+		bad(`needs_command must name a program, such as ["ssh", "-o", "BatchMode=yes", "server", "magnum needs --json"], or be empty for this machine's registries`)
 	}
 	if len(n.AudioPlayingCommand) > 0 && n.Notifier == "" {
 		bad("audio_playing_command needs a notifier: while other audio plays, a line is shown as its notification alone; " +

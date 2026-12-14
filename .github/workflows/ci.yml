@@ -11,7 +11,8 @@
 #             the same Go legs as test.
 #   - linux and linux-engine: the test job's gate and the engine job's two halves on Ubuntu 26.04, the system the
 #             server runs (where the daemons run off macOS: procps' ps, systemd, bash as the login shell), on the Go
-#             mise.toml pins; the tests act for macOS there too (execx.HostOS) except where they say otherwise.
+#             mise.toml pins; the tests act for macOS there too (execx.HostOS) except where they say otherwise. The
+#             linux job also runs the landing scripts' selftest, with the uutils coreutils Ubuntu 26.04 ships.
 #   - stress: weekly and on demand, the scheduling-sensitive packages at GOMAXPROCS 1 and 3 (the runner has
 #             3 vCPUs; a 16-core workstation hides these failures).
 #   - static: on ubuntu (no macOS queue): modules verified and tidy, gofmt over every tracked .go file,
@@ -133,6 +134,11 @@ jobs:
 
       - name: smoke
         run: bin/magnum version | grep -E '^magnum [^ ]+$'
+
+      - name: landing scripts selftest with Ubuntu's coreutils (uutils), as the server runs /magnum-improve
+        run: |
+          command -v sqlite3 >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends sqlite3; }
+          .claude/skills/magnum-improve/scripts/selftest.sh
 
   linux-engine:
     name: Linux engine (Go mise.toml, -run ${{ matrix.run }})

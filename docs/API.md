@@ -9669,6 +9669,17 @@ type Nudge struct {
 	// call is on (OnCallCommand). It needs a Notifier, which stands in for
 	// the voice.
 	AudioPlayingCommand []string `toml:"audio_playing_command"`
+	// NeedsCommand is the argv that prints what waits on you in the shape
+	// `magnum needs --json` prints it (~ expands in its first word; no
+	// shell; empty for none): `magnum nudge run` and `magnum nudge status`
+	// read the list from its stdout instead of this machine's registries,
+	// for nudges on the Mac while the daemons run on a server (an ssh to
+	// the server that runs `magnum needs --json` there). A run gets about
+	// 15 s and at most 4 MiB of output; a failure, a run past it, output
+	// that is not that shape or a key magnum never makes counts as a list
+	// not read (both daemons' lists unread: nothing new is said and the
+	// waits heard are kept for nudge.KeepUnread), never as nothing waiting.
+	NeedsCommand []string `toml:"needs_command"`
 	// Notifier is terminal-notifier's path (~ expands; a bare name is looked
 	// up on PATH); "" posts no notification.
 	Notifier string `toml:"notifier"`

@@ -17,6 +17,10 @@
 # --continue`, picks the rest of the range, skipping the commits whose subject
 # master already has (a resolved commit no longer matches its original patch,
 # so it would be picked again), then the gate, the push and the build.
+#
+# Only on the Mac (uname Darwin): both machines pull master from origin and
+# the Mac alone pushes it, so off macOS (the server) it refuses before it
+# touches anything, and the branch waits for the Mac to fetch, read and land.
 set -euo pipefail
 
 usage="usage: land.sh [--continue] <branch-or-sha>"
@@ -30,6 +34,11 @@ for arg in "$@"; do
     esac
 done
 [[ -n $target ]] || { echo "$usage" >&2; exit 2; }
+if [[ $(uname -s) != Darwin ]]; then
+    echo "land: landing happens on the Mac: off macOS land.sh never lands on master nor pushes it; leave $target on its" \
+        "branch, for the Mac to fetch, read and land" >&2
+    exit 1
+fi
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 db=${MAGNUM_DB:-$HOME/.local/share/magnum/magnum.db}

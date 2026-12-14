@@ -65,11 +65,17 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"for the reminder of each wait said before, and a wait that came in the hold gets its notification with it and "+
 			"is said next, as new. A shorter "+
 			"hold ends with an ordinary pass, which says what it held back. A call's end does the same, and posts no "+
-			"notification the call posted already. Off by default ([nudge] enabled). With no "+
-			"subcommand it prints the status.",
+			"notification the call posted already. With [nudge] needs_command set (an ssh to the server where the daemons "+
+			"run, which runs `magnum needs --json` there), the list comes from its output instead of this machine's "+
+			"registries, and a click on a notification runs nothing. The nudges run on the Mac. Off by default ([nudge] "+
+			"enabled). With no subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	run := newCommand("", "run", "the nudges' loop, in the foreground (the LaunchAgent runs it)",
-		"Every 30 seconds: read [nudge] in the config and what waits on you, ask the planner what to say, post its "+
+		"Every 30 seconds: read [nudge] in the config and what waits on you (this machine's registries, or the output of "+
+			"[nudge] needs_command when set: about 15s and 4 MiB at most; one that fails, runs out of time or prints what "+
+			"`magnum needs --json` does not leaves what waits on you unknown, never empty: nothing new is said, the waits "+
+			"heard are kept for 15 minutes, and each cause is logged once until it answers again), ask the planner what to "+
+			"say, post its "+
 			"notifications and say it. An edit of [nudge] applies from the next pass, with no `magnum nudge install`; enabled = "+
 			"false ends the run, and a config that does not load keeps the settings it has (logged once). A voice, "+
 			"a player or a notifier that fails or hangs (60s for the voice) is logged once an hour and never stops the loop; "+
@@ -105,14 +111,16 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"one), whether another app plays sound now (it runs [nudge] audio_playing_command, when set and no call is on: "+
 			"a line is shown as its notifications alone meanwhile), whether macOS refused terminal-notifier (and where to "+
 			"allow it: "+nudgeAllow+"), and what it "+
-			"would say next: the line of a pass now, or when the next reminder falls.",
+			"would say next: the line of a pass now, or when the next reminder falls (with [nudge] needs_command, which it "+
+			"runs, that what waits on you is unknown while it gives no list).",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	var dry bool
 	install := newCommand("", strings.TrimPrefix(nudgeInstallUsage, "nudge "), "write and load the nudges' launchd agent",
 		"Write the LaunchAgent ~/Library/LaunchAgents/"+nudgeLabel+".plist, which runs `magnum nudge run` in your GUI session "+
 			"(its output in logs/nudge.log; launchd restarts it after a crash), and load it, which restarts one that runs. It is "+
-			"refused while [nudge] enabled is false. The binary launchd will run checks the configuration first. --dry-run prints "+
-			"the plist and the launchctl calls.",
+			"refused while [nudge] enabled is false, and off macOS: the nudges run on the Mac, where [nudge] needs_command "+
+			"reads what waits on you from a server. The binary launchd will run checks the configuration first. --dry-run "+
+			"prints the plist and the launchctl calls.",
 		func(pos []string) int { return runNudgeInstall(c, dry, pos) })
 	install.Flags().BoolVar(&dry, "dry-run", false, "print what would be written and run; change nothing")
 	var udry bool
@@ -286,7 +294,7 @@ func runNudgeTest(c *Context, pos []string) int {
 	defer stop()
 	run, failed := nudgeSys.runner(), false
 	if n.Notifier != "" {
-		res, err := run.Run(ctx, nudgeNotifyCmd(n.Notifier, nudgeClickEnv(), c.Layout.Binary(),
+		res, err := run.Run(ctx, nudgeNotifyCmd(n.Notifier, nudgeClickEnv(), nudgeClickBin(n, c.Layout.Binary()),
 			nudge.Note{Key: "magnum-nudge-test", Title: "magnum nudge", Message: text, Sound: true}))
 		switch {
 		case err == nil:
@@ -429,7 +437,8 @@ func nudgeAudioNow(ctx context.Context, n config.Nudge, onCall bool) (playing bo
 }
 
 // nudgeChannels says how the nudges tell you: the voice's argv, what holds
-// it, and the notifier.
+// it, and the notifier; and needs_command's argv when the list comes from
+// it.
 func nudgeChannels(n config.Nudge) string {
 	voice := "voice off"
 	if n.Voice {
@@ -445,6 +454,9 @@ func nudgeChannels(n config.Nudge) string {
 	if n.Notifier != "" {
 		notes = "notifications: " + n.Notifier
 	}
+	if len(n.NeedsCommand) > 0 {
+		notes += "; the list from needs_command (" + strings.Join(n.NeedsCommand, " ") + ")"
+	}
 	return voice + "; " + notes
 }
 
@@ -452,8 +464,12 @@ func nudgeChannels(n config.Nudge) string {
 // when [nudge] is on and launchd has it loaded, so that it runs the build
 // cmd (daemon-restart, factory install) just installed: a landing's new
 // build may have migrated magnum's registry, which the old one cannot
-// read. It never fails cmd: a failure is a warning.
+// read. It never fails cmd: a failure is a warning. Off macOS there are no
+// nudges to restart (nudgeMacOnly).
 func restartNudges(ctx context.Context, c *Context, run execx.Runner, uid int, cmd string) {
+	if !execx.OnMac() {
+		return
+	}
 	if cfg := loadedConfig(c); cfg == nil || !cfg.Nudge.Enabled {
 		return
 	}
@@ -473,8 +489,11 @@ func restartNudges(ctx context.Context, c *Context, run execx.Runner, uid int, c
 }
 
 // nudgeLaunchdState says whether the nudges' LaunchAgent is loaded and
-// runs.
+// runs; off macOS there is none (nudgeMacOnly).
 func nudgeLaunchdState(ctx context.Context) string {
+	if !execx.OnMac() {
+		return "none: " + nudgeMacOnly
+	}
 	st, err := launchd.Status(ctx, daemonSys.runner(false, io.Discard), daemonSys.UID(), nudgeLabel)
 	switch {
 	case err != nil:
@@ -488,9 +507,13 @@ func nudgeLaunchdState(ctx context.Context) string {
 // nudgeNext is what a pass now would say, from the saved state, the snooze,
 // the quiet hours, whether a call is on and whether another app plays sound
 // (onCall, playing: its notifications alone); when it says nothing, why, or
-// when the next reminder falls.
+// when the next reminder falls; and that what waits on you is unknown while
+// needs_command gives no list.
 func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, snoozed, now time.Time, onCall, playing bool) string {
-	list, _ := nudgeSys.needs(ctx, c)
+	list, why := nudgeNeedsNow(ctx, c, c.Config.Nudge, nudgeSys.runner(), now)
+	if _, unknown := errors.AsType[*nudgeNeedsError](why); unknown {
+		return "unknown: " + why.Error() + "; nothing new is said while it gives none, and the waits heard are kept for " + nudgeKeptFor
+	}
 	st := rec.State.Clone()
 	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: snoozed, OnCall: onCall, Playing: playing, Unread: nudgeUnread(list)}
 	if hold := set.Hold(p); hold != "" {
@@ -522,6 +545,10 @@ func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRec
 func runNudgeInstall(c *Context, dry bool, pos []string) int {
 	if !daemonGroupNoArgs(c, "nudge install", nudgeInstallUsage, pos) {
 		return 2
+	}
+	if !execx.OnMac() {
+		fmt.Fprintln(c.Stderr, "magnum nudge install: "+nudgeMacOnly)
+		return 1
 	}
 	if !loadDaemonGroupConfig(c, "nudge install") {
 		return 1
