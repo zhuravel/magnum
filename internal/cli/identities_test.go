@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -255,5 +257,42 @@ func TestIdentitiesCheckRecordsItselfWhenNoDaemonAnswers(t *testing.T) {
 	}
 	if reqs, err := st.PendingRequests(ctx, 10); err != nil || len(reqs) != 0 {
 		t.Fatalf("requests left for a later daemon to replay: %+v %v", reqs, err)
+	}
+}
+
+// `identities check --name <former>` checks nothing and says so; with
+// --json it says so in the JSON shape of every other identity's check (a
+// list of rows), not in plain text: checked false, the reason the text
+// gives, no verdict recorded.
+func TestIdentitiesCheckOfAFormerIdentityIsJSONWithItsJSONFlag(t *testing.T) {
+	f := newInspFixture(t)
+	cfgPath := filepath.Join(f.Home, "config.toml")
+	body, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := "\n[[identity]]\nname = \"old-app\"\nkind = \"app\"\nlogin = \"old-app[bot]\"\nformer = true\n"
+	if err := os.WriteFile(cfgPath, append(body, extra...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.run("identities", "check", "--name", "old-app"); code != 0 {
+		t.Fatalf("text code %d err %s", code, f.Err.String())
+	}
+	if out := f.Out.String(); !strings.Contains(out, "identity old-app is former: "+formerWords) {
+		t.Errorf("text:\n%s", out)
+	}
+	if code := f.run("identities", "check", "--name", "old-app", "--json"); code != 0 {
+		t.Fatalf("json code %d err %s", code, f.Err.String())
+	}
+	var rows []identitiesResult
+	if err := json.Unmarshal(f.Out.Bytes(), &rows); err != nil {
+		t.Fatalf("the output is not JSON: %v\n%s", err, f.Out.String())
+	}
+	if len(rows) != 1 || rows[0].Name != "old-app" || rows[0].Kind != "app" || rows[0].Login != "old-app[bot]" ||
+		rows[0].Checked || rows[0].Pass || rows[0].Reason != formerWords || rows[0].Lines == nil {
+		t.Errorf("rows = %+v", rows)
+	}
+	if strings.Contains(f.Err.String(), "could not record") {
+		t.Errorf("stderr: %s", f.Err.String())
 	}
 }

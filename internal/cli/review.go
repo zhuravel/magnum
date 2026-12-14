@@ -84,7 +84,7 @@ func newReviewCmd(c *Context) *cobra.Command {
 	fs.StringVar(&o.workspace, "workspace", "", "herdr workspace id instead of a PR (plugin context)")
 	fs.StringVar(&o.cwd, "cwd", "", "directory inside a magnum slot instead of a PR (plugin context)")
 	completePluginContext(cmd)
-	_ = cmd.RegisterFlagCompletionFunc("as", completeFlag(c.completeIdentities))
+	_ = cmd.RegisterFlagCompletionFunc("as", completeFlag(c.completeLiveIdentities))
 	_ = cmd.RegisterFlagCompletionFunc("role", completeFlag(c.completeRequestableRoles))
 	cmd.ValidArgsFunction = completeFirst(c.completePRs)
 	return cmd
@@ -158,12 +158,21 @@ func reviewCheckOpts(c *Context, d *actDeps, o reviewOpts) (code int, ok bool) {
 				strings.Join(with, ", ")+", which ask for a full round", reviewUsage), false
 		}
 	}
-	if o.as != "" && d.Cfg.IdentityByName(o.as) == nil {
-		names := make([]string, 0, len(d.Cfg.Identities))
-		for _, id := range d.Cfg.Identities {
-			names = append(names, id.Name)
+	if o.as != "" {
+		id := d.Cfg.IdentityByName(o.as)
+		if id == nil {
+			names := make([]string, 0, len(d.Cfg.Identities))
+			for _, other := range d.Cfg.Identities {
+				if !other.Former {
+					names = append(names, other.Name)
+				}
+			}
+			return cmdFail(c, "review", fmt.Errorf("unknown identity %q: use one of %s ([[identity]] in config.toml)", o.as, strings.Join(names, ", "))), false
 		}
-		return cmdFail(c, "review", fmt.Errorf("unknown identity %q: use one of %s ([[identity]] in config.toml)", o.as, strings.Join(names, ", "))), false
+		if id.Former {
+			// No round runner exists for it: pinning the PR would fail every later round.
+			return cmdFail(c, "review", fmt.Errorf("identity %q is former: it is never polled, never posts and never mints; name a live identity", o.as)), false
+		}
 	}
 	for _, r := range o.roles {
 		if strings.TrimSpace(r) == "" {

@@ -84,6 +84,13 @@ func runIdentities(c *Context, sub, name string, asJSON bool) int {
 		return identitiesList(ctx, c, a.Store, a.Config)
 	}
 	if id := a.Config.IdentityByName(name); id != nil && id.Former {
+		if asJSON {
+			row := identitiesResult{Name: id.Name, Kind: id.Kind, Login: id.Login, Lines: []string{}, Reason: formerWords}
+			if err := writeJSON(c.Stdout, []identitiesResult{row}); err != nil {
+				return cmdFail(c, "identities check", err)
+			}
+			return 0
+		}
 		fmt.Fprintf(c.Stdout, "identity %s is former: %s\n", name, formerWords)
 		return 0
 	}
@@ -118,14 +125,18 @@ type identitiesVerdict struct {
 	pass         bool
 }
 
-// identitiesResult is one identity's check (the --json form).
+// identitiesResult is one identity's check (the --json form). Checked is
+// false for an identity nothing was checked of (a former one: Pass is false
+// then, Lines empty and Reason says why).
 type identitiesResult struct {
-	Name  string   `json:"name"`
-	Kind  string   `json:"kind"`
-	Login string   `json:"login"`
-	Pass  bool     `json:"pass"`
-	Lines []string `json:"lines"`
-	Error string   `json:"error,omitempty"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	Login   string   `json:"login"`
+	Checked bool     `json:"checked"`
+	Pass    bool     `json:"pass"`
+	Lines   []string `json:"lines"`
+	Error   string   `json:"error,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
 }
 
 // identitiesCheck runs Check for every identity (or the named one), prints
@@ -154,7 +165,7 @@ func identitiesCheck(ctx context.Context, c *Context, st *store.Store, srcs []id
 		cctx, cancel := context.WithTimeout(ctx, identitiesCheckTimeout)
 		rep, err := s.Check(cctx)
 		cancel()
-		r := identitiesResult{Name: s.Name(), Kind: s.Kind(), Login: s.Login(), Pass: err == nil && rep.Pass, Lines: rep.Lines}
+		r := identitiesResult{Name: s.Name(), Kind: s.Kind(), Login: s.Login(), Checked: true, Pass: err == nil && rep.Pass, Lines: rep.Lines}
 		if r.Lines == nil {
 			r.Lines = []string{}
 		}

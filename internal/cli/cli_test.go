@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
@@ -260,4 +261,23 @@ func nextPendingRequest(ctx context.Context, st *store.Store) (store.Request, er
 		return store.Request{}, store.ErrNotFound
 	}
 	return q[0], nil
+}
+
+// A former identity is never polled, never posts and never mints, so
+// review --as and approve --as do not offer it; `identities check --name`
+// still does, since it says the identity is not checked.
+func TestAsCompletionLeavesOutFormerIdentities(t *testing.T) {
+	c, _, _ := bareContext(t)
+	cfg := config.Defaults()
+	cfg.Identities = []config.Identity{{Name: "zhuravel", Kind: "gh", Login: "zhuravel"},
+		{Name: "old-app", Kind: "app", Login: "old-app[bot]", Former: true}}
+	c.preset = cfg
+	for _, args := range [][]string{{"review", "5", "--as", ""}, {"approve", "5", "--as", ""}} {
+		if got := strings.Join(complete(t, c, args...), "\n"); got != "zhuravel\tgh zhuravel" {
+			t.Errorf("%v completions = %q", args, got)
+		}
+	}
+	if got := strings.Join(complete(t, c, "identities", "check", "--name", ""), "\n"); !strings.Contains(got, "old-app") {
+		t.Errorf("identities --name completions = %q", got)
+	}
 }

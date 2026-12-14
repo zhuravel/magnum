@@ -54,3 +54,18 @@ func TestAFormerIdentityIsNeverCheckedAndSaysSo(t *testing.T) {
 		t.Errorf("list:\n%s", out)
 	}
 }
+
+// The login the fix of a gh_config_dir check asks for keeps the token in
+// that dir's hosts.yml: on macOS gh keeps keyring tokens per host and user,
+// not per config dir, so a login without --insecure-storage could replace
+// the default login's keychain token.
+func TestDoctorGHDirFixLogsInWithInsecureStorage(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Identities = []config.Identity{{Name: "self-other", Kind: "gh", Login: "alice", GHConfigDir: "/gh/other"}}
+	f := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api", "user"}, Result: execx.Result{Stdout: []byte("bob\n")}}}}
+	c := doctorByName(doctorGH(context.Background(), doctorDeps{Config: cfg, Run: f}))["gh self-other"]
+	want := "GH_CONFIG_DIR=/gh/other gh auth login --hostname github.com --with-token --insecure-storage"
+	if c.Status != doctorFail || !strings.Contains(c.Fix, want) || !strings.Contains(c.Fix, "alice") {
+		t.Errorf("fix = %q, want it to contain %q", c.Fix, want)
+	}
+}

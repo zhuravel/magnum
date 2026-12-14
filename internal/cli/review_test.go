@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
@@ -908,5 +909,25 @@ func TestReviewOfAReviewedHeadNeedsNoAgain(t *testing.T) {
 	}
 	if len(h.requests()) != 1 {
 		t.Errorf("--again queued a request")
+	}
+}
+
+// A former identity has no runner, so pinning a PR to it makes every later
+// round fail with "no round runner": --as refuses it before anything is
+// queued, and its message says why and to name a live identity.
+func TestReviewRefusesAFormerIdentityForAs(t *testing.T) {
+	h := newActHarness(t)
+	h.seedPR("talkable/talkable", 5, store.PRReviewed)
+	h.d.Cfg.Identities = append(h.d.Cfg.Identities, config.Identity{Name: "old-app", Kind: "app", Login: "old-app[bot]", Former: true})
+	if code := h.cmd("review", "talkable#5", "--as", "old-app"); code != 1 {
+		t.Fatalf("exit %d, want 1: %s", code, h.errb.String())
+	}
+	actContains(t, h.errb.String(), `identity "old-app" is former`, "never polled", "posts", "mints", "live identity")
+	if len(h.requests()) != 0 {
+		t.Errorf("a refused --as queued %d requests", len(h.requests()))
+	}
+	h.errb.Reset()
+	if code := h.cmd("review", "talkable#5", "--as", "zhuravel", "--dry-run"); code != 0 {
+		t.Errorf("a live identity: exit %d: %s", code, h.errb.String())
 	}
 }

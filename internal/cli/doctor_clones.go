@@ -54,8 +54,7 @@ func doctorClones(ctx context.Context, d doctorDeps) []doctorCheck {
 		got, err := doctorExecGit(ctx, d, 10*time.Second, env, args...)
 		switch {
 		case err != nil && as != "":
-			out = append(out, doctorFailed(check, "`git ls-remote --heads` ("+how+") for "+base+" failed: "+err.Error(),
-				"the daemon keeps the gh config dir of "+as+" fresh: start it, then `magnum identities check --name "+as+"`"))
+			out = append(out, doctorFailed(check, "`git ls-remote --heads` ("+how+") for "+base+" failed: "+err.Error(), doctorFetchAsFix(d, as)))
 		case err != nil:
 			fix := "check the network and `gh auth status` (magnum fetches github.com over HTTPS with gh's credentials)"
 			if how == "origin" && gitx.IsSSHURL(url) {
@@ -99,6 +98,22 @@ func doctorFetchAs(d doctorDeps, repo string, env map[string]string) string {
 	}
 	maps.Copy(env, dirEnv)
 	return d.Config.PollIdentityFor(owner, name).Name
+}
+
+// doctorFetchAsFix is the fix of a failed probe as poll identity as: an
+// App's gh config dir is the daemon's to keep fresh; a gh identity's own
+// gh_config_dir holds a personal token only you can log in (the daemon never
+// writes it), and one without gh_config_dir reads gh's default login.
+func doctorFetchAsFix(d doctorDeps, as string) string {
+	check := "`magnum identities check --name " + as + "`"
+	id := d.Config.IdentityByName(as)
+	switch {
+	case id == nil || id.Kind == "app":
+		return "the daemon keeps the gh config dir of " + as + " fresh: start it, then " + check
+	case id.GHConfigDir != "":
+		return "log in to the gh config dir of " + as + ": " + doctorGHDirLogin(inspTilde(id.GHConfigDir), id.Login) + ", then " + check
+	}
+	return "log " + id.Login + " in to gh's default login (`gh auth login --hostname github.com`), then " + check
 }
 
 // doctorSchemaReset checks that a pool which names schema_paths can load a

@@ -54,7 +54,7 @@ func doctorGHDir(ctx context.Context, d doctorDeps, id config.Identity) doctorCh
 	name, dir := "gh "+id.Name, inspTilde(id.GHConfigDir)
 	env := map[string]string{"GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "GH_CONFIG_DIR": id.GHConfigDir, "GH_TOKEN": "",
 		"GITHUB_TOKEN": "", "GH_HOST": "github.com"}
-	fix := "GH_CONFIG_DIR=" + dir + " gh auth login --hostname github.com --with-token (a token of " + id.Login + "'s on stdin)"
+	fix := doctorGHDirLogin(dir, id.Login)
 	login, err := doctorExec(ctx, d, 20*time.Second, "", env, "gh", "api", "user", "--jq", ".login")
 	if err != nil {
 		return doctorFailed(name, fmt.Sprintf("gh cannot read the GitHub API in %s (identity %s's gh_config_dir): %v", dir, id.Name, err), fix)
@@ -63,6 +63,15 @@ func doctorGHDir(ctx context.Context, d doctorDeps, id config.Identity) doctorCh
 		return doctorFailed(name, fmt.Sprintf("gh is logged in as %s in %s but identity %s expects %s", login, dir, id.Name, id.Login), fix)
 	}
 	return doctorOK(name, fmt.Sprintf("gh is logged in as %s in %s", login, dir))
+}
+
+// doctorGHDirLogin is the login that fills gh config dir dir (a gh
+// identity's gh_config_dir) with a token of login's, read from stdin. On
+// macOS gh keeps keyring tokens per host and user, not per config dir, so
+// without --insecure-storage the login could replace the default login's
+// keychain token; with it gh writes the token to the dir's hosts.yml.
+func doctorGHDirLogin(dir, login string) string {
+	return "GH_CONFIG_DIR=" + dir + " gh auth login --hostname github.com --with-token --insecure-storage (a token of " + login + "'s on stdin)"
 }
 
 func doctorIdentities(ctx context.Context, d doctorDeps) []doctorCheck {
