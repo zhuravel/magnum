@@ -1671,8 +1671,8 @@ stages = [
 #                                         # its commits' noreply email; `magnum identities check` checks it
 #
 # [[identity]]                            # a former App: kept only for the reviews its login posted, which a PR's
-# name = "old-app"                        # next round reads as its own history and dismisses (a watch moved to
-# kind = "app"                            # another identity). It takes only name, kind, login and former: no key,
+# name = "old-app"                        # next round reads as its own history (a watch moved to another identity)
+# kind = "app"                            # and never dismisses. It takes only name, kind, login and former: no key,
 # login = "old-app[bot]"                  # never minted, polled or checked, and nothing may act as it
 # former = true
 #

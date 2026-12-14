@@ -124,7 +124,8 @@ func (e *Engine) migrateIdentity(ctx context.Context, pr *store.PR, repo store.R
 // own CHANGES_REQUESTED reviews (when it dismisses its stale change
 // requests, dismiss_own_stale_change_requests) and an App's approvals
 // (unless keep_approvals), each dismissed with that identity's own
-// credentials. Other logins' reviews are never touched. Every review of
+// credentials (a former identity, which has none, dismisses nothing).
+// Other logins' reviews are never touched. Every review of
 // the PR is read (github.Client.AllReviews); a list cut at GitHub's page
 // limit dismisses nothing. Failures are warnings: the new review stands
 // either way. A post-merge review dismisses nothing: a verdict after the
@@ -138,7 +139,9 @@ func (e *Engine) dismissFormer(ctx context.Context, job *roundJob, pr store.PR, 
 	full := job.repo.FullName()
 	for _, name := range e.formerIdentities(ctx, pr.ID) {
 		id := e.cfg.IdentityByName(name)
-		if id == nil || id.Login == "" || github.SameAccount(id.Login, cur) {
+		// A former identity ([[identity]] former) has no key to dismiss
+		// with, by declaration: its reviews stay, with no warning a round.
+		if id == nil || id.Login == "" || id.Former || github.SameAccount(id.Login, cur) {
 			continue
 		}
 		app := id.Kind == "app"
