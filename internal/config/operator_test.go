@@ -67,3 +67,47 @@ func TestAGhPollersOperatorLoginIsItsPollLogin(t *testing.T) {
 		}
 	}
 }
+
+// One gh identity per owner on a server (gh_config_dir, each owner's own
+// token): the operator of a watch that polls as an App is a gh identity
+// another key ties to the watch's owner (another watch of the owner, a
+// [[repo]]'s ci_dispatch_as), else gh's default login (a gh identity
+// without gh_config_dir), never the first gh identity declared when that
+// is another owner's dir: that owner's token would act on this one's.
+func TestTheOperatorIdentityIsPickedByTheWatchsOwner(t *testing.T) {
+	selfAcme := Identity{Name: "self-acme", Kind: "gh", Login: "your-login", GHConfigDir: "/gh/acme"}
+	selfOther := Identity{Name: "self-other", Kind: "gh", Login: "your-login", GHConfigDir: "/gh/other"}
+	for _, tc := range []struct {
+		name string
+		edit func(*Config)
+		want string
+	}{
+		{"another watch of the owner approves as it", func(c *Config) {
+			c.Watches = append(c.Watches, Watch{Owner: "Example", Include: []string{"docs"}, Identity: "reviewer-app", AutoApproveAs: "self-acme"})
+		}, "self-acme"},
+		{"a repository of the owner dispatches CI as it", func(c *Config) {
+			c.Repos = append(c.Repos, Repo{Repo: "example/app", CIDispatch: "ci.yml", CIDispatchAs: "self-acme"})
+		}, "self-acme"},
+		{"another owner's repository dispatches as another", func(c *Config) {
+			c.Repos = append(c.Repos, Repo{Repo: "other/app", CIDispatch: "ci.yml", CIDispatchAs: "self-other"})
+		}, ""},
+		{"no tie: gh's default login", func(c *Config) { c.Identities = append(c.Identities, opMe) }, "me"},
+		{"no tie and only other owners' dirs", func(*Config) {}, ""},
+		{"no gh identity has a dir (a Mac): the first one, as before", func(c *Config) {
+			c.Identities = []Identity{opApp, {Name: "first", Kind: "gh", Login: "your-login"}, {Name: "second", Kind: "gh", Login: "your-login"}}
+			c.Watches = append(c.Watches, Watch{Owner: "example", Include: []string{"docs"}, Identity: "reviewer-app", AutoApproveAs: "second"})
+		}, "first"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := operatorConfig("reviewer-app", "", opApp, selfOther, selfAcme)
+			tc.edit(cfg)
+			got := cfg.OperatorIdentity(cfg.Watches[0])
+			switch {
+			case tc.want == "" && got != nil:
+				t.Fatalf("OperatorIdentity = %s, want none", got.Name)
+			case tc.want != "" && (got == nil || got.Name != tc.want):
+				t.Fatalf("OperatorIdentity = %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}

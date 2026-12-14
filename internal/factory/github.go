@@ -89,11 +89,15 @@ func asOperator(ctx context.Context, cfg *config.Config, id config.Identity, run
 }
 
 // operatorIdentity is the gh identity the publish of repo runs as: the one
-// its local review runs as (evalrun.LocalIdentity).
+// its local review runs as (evalrun.LocalIdentity); a repository no watch
+// covers runs as its owner's (config.Config.OperatorIdentity of a watch of
+// that owner alone).
 func operatorIdentity(cfg *config.Config, repo string) (config.Identity, error) {
 	var w config.Watch
 	if p := cfg.WatchFor(repo); p != nil {
 		w = *p
+	} else {
+		w.Owner, _, _ = strings.Cut(repo, "/")
 	}
 	name, err := evalrun.LocalIdentity(cfg, &w)
 	if err != nil {
