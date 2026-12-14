@@ -15,7 +15,7 @@ import (
 // The factory registry's rehome: the requests that wait are failed and,
 // on the way back, the push decisions made after the frozen registry match
 // no card any more, so the card asks again; the ones before it keep their
-// hashes. One event names it. Run again, it changes nothing.
+// hashes. One event per table names it. Run again, it changes nothing.
 func TestRehomeFailsRequestsAndHoldsTheDecisionsMadeSince(t *testing.T) {
 	clk := storetest.NewClock(t0)
 	path := filepath.Join(t.TempDir(), "factory", "factory.db")
@@ -73,8 +73,9 @@ func TestRehomeFailsRequestsAndHoldsTheDecisionsMadeSince(t *testing.T) {
 			rehomes = append(rehomes, e)
 		}
 	}
-	if len(rehomes) != 1 || !strings.Contains(rehomes[0].Text, "decisions: 1") {
-		t.Fatalf("rehome events = %+v", rehomes)
+	if len(rehomes) != 2 || !strings.Contains(rehomes[0].Text, ": requests: 1 pending ones failed") ||
+		!strings.Contains(rehomes[1].Text, ": decisions: 1 made after") || strings.Contains(rehomes[0].Text, "decisions") {
+		t.Fatalf("rehome events = %+v, want one per table", rehomes)
 	}
 	again, err := r.Rehome(ctx, registry.RehomeFactory{HoldAfter: frozenMax})
 	if err != nil || len(again) != 0 {

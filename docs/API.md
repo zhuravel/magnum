@@ -18592,6 +18592,10 @@ func StagingIdentity(cfg *config.Config, repo string) (config.Identity, error)
     reads as the gh identity the factory publishes as (operatorIdentity),
     as you (OperatorReadEnv).
 
+func StagingShims(l paths.Layout) string
+    StagingShims is the staging walker's folder of shims in l's state dir,
+    first on the walker's PATH.
+
 func TaskKey(t registry.Task) string
     TaskKey names a task as the screen and the waits do: its Jira key, else
     "task <id>" (stacklink.Key, which magnum's review side names a linked task
@@ -22934,9 +22938,8 @@ func (r *Registry) RecordShadow(ctx context.Context, id int64, label string, cit
     question citeID. Nothing is answered.
 
 func (r *Registry) Rehome(ctx context.Context, p RehomeFactory) ([]store.RehomeCount, error)
-    Rehome writes p in one transaction and returns its counts, one per change of
-    a row or more, and an event when it changed anything. Run again it changes
-    nothing.
+    Rehome writes p in one transaction and returns its counts, one per table it
+    changed, and an event per table. Run again it changes nothing.
 
 func (r *Registry) ReleasePRWorkLease(ctx context.Context, id int64, holder string) error
     ReleasePRWorkLease ends holder's lease on PR work row id; a lease of another
@@ -46439,6 +46442,12 @@ type Rehomed struct {
     Rehomed is KVRehomed's value: the data-dir prefixes of the last rehome and
     when it ran.
 
+func ReadRehome(ctx context.Context, q Querier) (Rehomed, bool, int64, error)
+    ReadRehome reads the last rehome of the registry q reads (KVRehomed; false
+    for none) and counts the rows written after it: slots changed, sessions
+    started and runs made since. The CLI refuses a rehome of a registry put
+    elsewhere than its --from-data, and one run again once they are not zero.
+
 type Reply struct {
 	At     time.Time `json:"at"`
 	By     string    `json:"by"`               // the author's login, Account form ("" = a ghost)
@@ -46679,13 +46688,19 @@ func MigratedSchema(ctx context.Context, set []Migration) ([]SchemaObject, error
     in memory.
 
 func SchemaObjects(ctx context.Context, q Querier) ([]SchemaObject, error)
-    SchemaObjects are the objects of the database's schema, by type and name,
-    but SQLite's own (sqlite_*: the automatic indexes, sqlite_sequence,
-    ANALYZE's statistics). The SQL of each is compared with its runs of blanks
-    made one space.
+    SchemaObjects are every row of the database's sqlite_master, by type
+    and name, but the ones SQLite makes by itself where the file's history
+    may differ from a fresh migration's and that run nothing: the tables
+    sqlite_sequence and ANALYZE's sqlite_stat1 to sqlite_stat4 (not virtual
+    ones), and the automatic indexes of UNIQUE and PRIMARY KEY constraints
+    (sqlite_autoindex_*, with no SQL). A trigger or a view is never skipped,
+    whatever its name: writable_schema lets a file hold one named sqlite_*,
+    which CREATE refuses, and it fires all the same. The SQL of each is compared
+    with its runs of blanks made one space.
 
 func (o SchemaObject) String() string
-    String is "type name".
+    String is "type name", the name quoted (a copy chose it), and the type too
+    when it is none of SQLite's four.
 
 type Session struct {
 	ID               int64             `json:"id"`
@@ -47550,10 +47565,7 @@ func (s *Store) Rehome(ctx context.Context, p RehomePlan) ([]RehomeCount, error)
     the registry alone: no file, folder or database is touched.
 
 func (s *Store) RehomeWrites(ctx context.Context) (Rehomed, bool, int64, error)
-    RehomeWrites reads the registry's last rehome (KVRehomed; false for none)
-    and counts the rows written after it: slots changed, sessions started and
-    runs made since. A rehome run again with the same prefixes is refused when
-    they are not zero.
+    RehomeWrites is ReadRehome of the registry.
 
 func (s *Store) ReleaseNotesClaim(ctx context.Context, id int64) (NotesProposal, error)
     ReleaseNotesClaim moves proposal id from applying back to pending, its

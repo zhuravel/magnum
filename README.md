@@ -11402,31 +11402,43 @@ back. Build the same commit on both machines: a registry at another build's sche
   three at one moment. The folders are 0700 and the files 0600.
 - **Rehome.** On the new machine, with both daemons stopped and the data dir copied into place, run
   `magnum registry rehome --from-data <the old data dir> --endpoint <backend>:<socket>`. `--to-data`
-  defaults to this install's data dir. The command holds the daemons' locks while it runs, and refuses
-  while either daemon runs. It forgets every pane id (live sessions become lost, and resume by their
-  conversation), drops the routed pane bindings and the moves that wait, and records where the config
-  puts the panes. The config must put both daemons' panes on `--endpoint`, so the first tick moves
-  nothing. It marks every pool slot and factory copy removed and closes their open assignments, with
-  no disk action: the new machine provisions its own at the same names. It rewrites the data dir's
-  prefix, and each `--map <from>=<to>`, in the report, proposal and critique folders, the sessions'
-  working directories and path variables, the assignments' paths and the clones' paths. It fails the
-  requests that wait for a daemon and keeps the drain record. It prints the rows it changed per table
-  and writes one `registry.rehome` event per table. Run again, it changes nothing. After a daemon ran
-  on the registry, a run with the same prefixes is refused.
-- **Back.** On the machine the registries left, `magnum registry rehome --reverse --frozen <dir>
-  --from-data <the other data dir> --endpoint <backend>:<socket> --map <its slot folder>=<yours>` brings
-  them back. `--frozen` is a snapshot of this machine's registries taken before they left. The command
-  first checks the copies, and writes nothing when a check fails. `--verify` runs the checks alone. A
-  copy passes when SQLite's `integrity_check` (with `trusted_schema` off) finds it whole, and its schema
-  equals a freshly migrated one of this build, with no extra trigger or view. Every path, after the maps,
-  must be under this machine's roots (the data, state and config dirs, the checkout, the pools' and
-  copies' folders, the clone roots, the scratch roots, the staging mirrors, each `--root`), or equal the
-  frozen value. Every variable of a session's env must be one magnum writes, and a variable that can run
-  code (git's, ssh's, `BASH_ENV`, `NODE_OPTIONS` and the like) must have a value magnum writes here, and
-  each folder of a `PATH` must be one a `PATH` of this machine holds, or a system folder of programs. Then it restores the frozen registry's slots and copies and their open assignments, and removes
-  the slots the other machine added. It holds the learn proposals that would land by themselves for you,
-  expires the notes proposals that wait, and holds every factory push decision made after the snapshot:
-  its card asks again.
+  defaults to this install's data dir. The command holds the slot commands' lock and the daemons' locks
+  while it runs, and refuses while either daemon runs. It forgets every pane id (live sessions become
+  lost, and resume by their conversation), drops the routed pane bindings and the moves that wait, and
+  records where the config puts the panes. The config must put both daemons' panes on `--endpoint`, so
+  the first tick moves nothing. It marks every pool slot and factory copy removed and closes their open
+  assignments, with no disk action: the new machine provisions its own at the same names. It rewrites
+  the data dir's prefix, and each `--map <from>=<to>`, in the report, proposal and critique folders, the
+  sessions' working directories and path variables, the assignments' paths and the clones' paths. It
+  fails the requests that wait for a daemon and keeps the drain record. It prints the rows it changed
+  per table and writes one `registry.rehome` event per table. Run again, it changes nothing. It refuses
+  a registry that was last rehomed to another place than `--from-data`, and it refuses to run the same
+  rehome again after a daemon wrote to the registry.
+- **Check.** Before the first start, `magnum status` warns when the registry records the panes elsewhere
+  than the config puts them. After the first start, it shows no "moving magnum's panes" pause.
+  `magnum daemon --once --dry-run` cannot show this: a dry run and `--once` never move panes.
+- **Back.** Take the snapshot for `--frozen` after both daemons stopped on this machine, right before the
+  copy leaves. A slot made after the snapshot comes back removed while its folder is still there, and
+  provisioning then refuses that folder. Copy the other machine's data dir back, never its state dir:
+  the check trusts this machine's own state dir. Then run `magnum registry rehome --reverse --frozen <dir>
+  --from-data <the other data dir> --endpoint <backend>:<socket> --map <its slot folder>=<yours>`. The
+  command first checks the copies, and writes nothing when a check fails. `--verify` runs the checks
+  alone and writes nothing, also beside `--reverse`. A copy passes these checks:
+  - Each registry records a rehome to `--from-data`: a registry that never left is refused.
+  - SQLite's `integrity_check` (with `trusted_schema` off) finds it whole.
+  - Every row of its schema equals a freshly migrated one of this build, with no extra trigger or view,
+    whatever its name.
+  - Every path, after the maps and with `~` expanded, is under this machine's roots (the data, state and
+    config dirs, the checkout, the pools' and copies' folders, the clone roots, the scratch roots, the
+    staging mirrors, each `--root`), or equals the frozen value.
+  - Every variable of a session's env is one magnum writes. A variable that can run code (git's, ssh's,
+    `BASH_ENV`, `NODE_OPTIONS` and the like) has a value magnum writes here. Each folder of a `PATH` is
+    one that a `PATH` of this machine holds, the factory's shims or a system folder of programs.
+
+  A refusal names its row and never shows an env value. Then the command restores the frozen registry's
+  slots and copies and their open assignments, and removes the slots the other machine added. It holds
+  the learn proposals that would land by themselves for you, expires the notes proposals that wait, and
+  holds every factory push decision made after the snapshot: its card asks again.
 
 Leave the factory's `focus.json` out of the copied data dir: it names a screen's pid on the old machine,
 and the factory holds its toasts while a magnum process has that pid. `work.json` and `tick.json` need

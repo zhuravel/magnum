@@ -62,15 +62,17 @@ func newRegistryCmd(c *Context) *cobra.Command {
 			"the other machine's), rewrites the --from-data prefix to --to-data (default: this install's data dir), and each "+
 			"--map's, in the run, proposal and critique folders, the sessions' working directories and path variables, the "+
 			"assignments' paths and the clones' paths, and fails the requests that wait for a daemon. The drain record stays. "+
-			"It prints the rows it changed per table and writes one event per table. Run again it changes nothing; once a "+
-			"daemon ran on the registry since, a run with the same prefixes is refused.\n\n"+
+			"It prints the rows it changed per table and writes one event per table. Run again it changes nothing; it refuses a "+
+			"registry last rehomed to another place than --from-data, unless it is this rehome again with no daemon run since.\n\n"+
 			"--reverse brings the registries back to the machine they left: --frozen names the copy of its own registries "+
-			"taken before they left (a `magnum registry snapshot` folder). It first checks the copies (also alone, writing "+
-			"nothing, with --verify): SQLite's integrity_check with trusted_schema off, a schema equal to a freshly migrated "+
-			"one of this build (no extra trigger or view), every path under this machine's roots (the data, state and config "+
-			"dirs, the checkout, the pools' and copies' folders and main clones, the clone roots, the scratch roots, the "+
-			"staging mirrors, each --root) once the maps are applied, or the frozen registry's own value, and every variable "+
-			"of a session's env one magnum writes, with the value magnum writes where the variable can run code. Then it "+
+			"taken after both daemons stopped, right before they left (a `magnum registry snapshot` folder). It first checks "+
+			"the copies, and --verify runs the checks alone, writing nothing, with --reverse too: a record of the rehome to "+
+			"--from-data (a registry that never left is refused), SQLite's integrity_check with trusted_schema off, a schema "+
+			"equal to a freshly migrated one of this build (no extra trigger or view, whatever its name), every path under "+
+			"this machine's roots (the data, state and config dirs, the checkout, the pools' and copies' folders and main "+
+			"clones, the clone roots, the scratch roots, the staging mirrors, each --root) once the maps are applied and ~ "+
+			"expanded, or the frozen registry's own value, and every variable of a session's env one magnum writes, with "+
+			"the value magnum writes where the variable can run code (a refusal never shows an env value). Then it "+
 			"restores the frozen registry's slots and copies and their open assignments, removes the slots the other machine "+
 			"added, holds the learn proposals that would land by themselves for you, expires the notes proposals that wait, "+
 			"and holds for you every factory push decision made after the frozen registry: its card asks again.",
@@ -80,8 +82,8 @@ func newRegistryCmd(c *Context) *cobra.Command {
 	rehome.Flags().StringVar(&f.endpoint, "endpoint", "", "where this machine's panes are: <backend>:<socket>")
 	rehome.Flags().StringArrayVar(&f.maps, "map", nil, "another path prefix to rewrite: <from>=<to> (repeatable)")
 	rehome.Flags().BoolVar(&f.reverse, "reverse", false, "bring the registries back to the machine they left (needs --frozen)")
-	rehome.Flags().BoolVar(&f.verify, "verify", false, "check the copies against --frozen and write nothing (--reverse checks them too)")
-	rehome.Flags().StringVar(&f.frozen, "frozen", "", "this machine's registries as they left it: a `magnum registry snapshot` folder")
+	rehome.Flags().BoolVar(&f.verify, "verify", false, "check the copies against --frozen and write nothing, also with --reverse")
+	rehome.Flags().StringVar(&f.frozen, "frozen", "", "this machine's registries as they left it, daemons stopped: a `magnum registry snapshot` folder")
 	rehome.Flags().StringArrayVar(&f.roots, "root", nil, "another folder a path of this machine may be under, for the check (repeatable)")
 	snapshot := newCommand("", strings.TrimPrefix(snapshotUsage, "registry "), "copy the three registries into a new folder, while the daemons run",
 		"Copy the three registries into dir (absent or empty), each with SQLite's VACUUM INTO over a read-only connection: a "+
@@ -166,8 +168,8 @@ func rehomeInputs(c *Context, f rehomeFlags) (rehomeInput, error) {
 
 // checkPrefixMaps cleans maps and refuses one that is not two absolute
 // paths, maps the file system's root, maps a prefix to itself, names a
-// prefix twice, or whose target is under a prefix (a second run would move
-// it again).
+// prefix twice, whose target is under a prefix, or whose prefix is under a
+// target (either way a second run would move its paths again).
 func checkPrefixMaps(maps []store.PrefixMap) ([]store.PrefixMap, error) {
 	out := make([]store.PrefixMap, 0, len(maps))
 	for _, m := range maps {
@@ -185,8 +187,11 @@ func checkPrefixMaps(maps []store.PrefixMap) ([]store.PrefixMap, error) {
 	}
 	for _, m := range out {
 		for _, o := range out {
-			if _, under := store.MapPath(m.To, []store.PrefixMap{o}); under {
+			if underAny(m.To, []string{o.From}) {
 				return nil, fmt.Errorf("%s is under %s, which is rewritten too: a second run would move its paths again", m.To, o.From)
+			}
+			if underAny(m.From, []string{o.To}) {
+				return nil, fmt.Errorf("%s is under %s, a target: a second run would move its paths again", m.From, o.To)
 			}
 		}
 	}
@@ -263,7 +268,7 @@ func runRegistryRehome(c *Context, f rehomeFlags, pos []string) int {
 			return 1
 		}
 		fmt.Fprintln(c.Stdout, "the copy passes the checks")
-		if !in.reverse {
+		if in.verify {
 			return 0
 		}
 	}
@@ -273,10 +278,14 @@ func runRegistryRehome(c *Context, f rehomeFlags, pos []string) int {
 	return 0
 }
 
-// holdDaemonsOff takes the review daemon's lock, the factory daemon's and
-// the operations' lock for the rehome's whole run, so that no daemon (a
+// holdDaemonsOff takes the operations' lock, the review daemon's lock and
+// the factory daemon's for the rehome's whole run, so that no daemon (a
 // unit's restart) and no slot operation starts on the registries while it
 // writes, and refuses when one is held or a pidfile names a live daemon.
+// ops.lock comes first, as acquireOps takes it: a review daemon that starts
+// while the rehome holds its lock then sees ops.lock held and exits
+// non-zero for launchd to start it again (engine's lockHeld), never 0 as
+// "already running".
 func holdDaemonsOff(l paths.Layout) (func(), error) {
 	for _, d := range []struct {
 		name string
@@ -298,27 +307,29 @@ func holdDaemonsOff(l paths.Layout) (func(), error) {
 	if err := os.MkdirAll(l.State(), 0o700); err != nil {
 		return nil, err
 	}
-	var held []func()
-	release := func() {
-		for _, u := range slices.Backward(held) {
-			u()
-		}
+	unlockOps, who, err := acquireOps(l)
+	switch {
+	case err != nil:
+		return nil, err
+	case who == opsBusy:
+		return nil, opsBusyErr(l)
+	case who == opsDaemon:
+		return nil, fmt.Errorf("the review daemon holds %s: stop both daemons first", l.Lock())
+	case who != opsMine:
+		return nil, opsHolderErr(who)
 	}
-	for _, lock := range []struct{ name, path string }{
-		{"the review daemon", l.Lock()}, {"the factory daemon", l.FactoryLock()}, {"a slot operation", l.OpsLock()},
-	} {
-		unlock, busy, err := engine.AcquireLock(lock.path)
+	unlockFactory, busy, err := engine.AcquireLock(l.FactoryLock())
+	if err != nil || busy {
+		unlockOps()
 		if err != nil {
-			release()
-			return nil, fmt.Errorf("lock %s: %w", lock.path, err)
+			return nil, fmt.Errorf("lock %s: %w", l.FactoryLock(), err)
 		}
-		if busy {
-			release()
-			return nil, fmt.Errorf("%s holds %s: stop both daemons, and wait for the slot command, first", lock.name, lock.path)
-		}
-		held = append(held, unlock)
+		return nil, fmt.Errorf("the factory daemon holds %s: stop both daemons first", l.FactoryLock())
 	}
-	return release, nil
+	return func() {
+		unlockFactory()
+		unlockOps()
+	}, nil
 }
 
 // refuseMigration is the registries' BeforeMigrate under a rehome: a
@@ -335,9 +346,9 @@ type rehomeTarget struct {
 }
 
 // applyRehome opens every registry (each refused at another build's
-// schema, and once a daemon wrote to it since a rehome with the same
-// prefixes) before it writes any, then rewrites each in a transaction of
-// its own: a run cut short between two finishes when run again.
+// schema, and by recordRefusal) before it writes any, then rewrites each in
+// a transaction of its own: a run cut short between two finishes when run
+// again.
 func applyRehome(ctx context.Context, c *Context, in rehomeInput) error {
 	l := c.Layout
 	targets := []rehomeTarget{{name: "magnum.db", path: l.DB(), panes: in.review}}
@@ -361,9 +372,8 @@ func applyRehome(ctx context.Context, c *Context, in rehomeInput) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", t.name, err)
 		}
-		if ok && rec.From == in.from && rec.To == in.to && writes > 0 {
-			return fmt.Errorf("%s was rehomed from %s to %s at %s, and a daemon wrote %d rows to it since: a second rehome would "+
-				"remove the slots it made and forget its panes", t.name, rec.From, rec.To, rec.At.Local().Format("2006-01-02 15:04"), writes)
+		if why := in.recordRefusal(t.name, rec, ok, writes); why != "" {
+			return errors.New(why)
 		}
 		if in.reverse {
 			t.frozen = filepath.Join(in.frozen, strings.TrimPrefix(t.path, l.Data()+string(filepath.Separator)))
@@ -405,6 +415,33 @@ func applyRehome(ctx context.Context, c *Context, in rehomeInput) error {
 	}
 	printRehome(c, "factory/factory.db", counts)
 	return nil
+}
+
+// recordRefusal is why a rehome of registry name, whose last rehome is
+// rec (ok: one is recorded) with writes rows written since, is refused, ""
+// when it may run. A registry with no record moves on its first trip, but
+// never comes back: one that never left would have its own rows overwritten
+// by the frozen ones. One last put at --from-data moves on (the rows a
+// daemon wrote there since are that machine's). This rehome again (the
+// same prefixes) changes nothing and finishes a run cut short, until a
+// daemon writes to the registry: then it would remove the slots that daemon
+// made and forget its panes. Any other record means --from-data is not
+// where the registry was put last.
+func (in rehomeInput) recordRefusal(name string, rec store.Rehomed, ok bool, writes int64) string {
+	at := rec.At.Local().Format("2006-01-02 15:04")
+	switch {
+	case !ok && (in.reverse || in.verify):
+		return fmt.Sprintf("%s holds no record of a rehome to %q: it never left this machine, and the frozen rows would "+
+			"overwrite its own", name, in.from)
+	case !ok, rec.To == in.from:
+		return ""
+	case rec.From == in.from && rec.To == in.to && writes == 0:
+		return ""
+	case rec.From == in.from && rec.To == in.to:
+		return fmt.Sprintf("%s was rehomed from %q to %q at %s, and a daemon wrote %d rows to it since: a second rehome would "+
+			"remove the slots it made and forget its panes", name, rec.From, rec.To, at, writes)
+	}
+	return fmt.Sprintf("%s was rehomed from %q to %q at %s: --from-data must be %q, where it was put last", name, rec.From, rec.To, at, rec.To)
 }
 
 // storePlan is the store's plan of target t: the reverse's restores the

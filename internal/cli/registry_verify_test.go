@@ -2,7 +2,11 @@ package cli
 
 import (
 	"context"
+	"database/sql"
+	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -11,9 +15,10 @@ import (
 )
 
 const (
-	rhServerData = "/home/magnum/.local/share/magnum"
-	rhServerWork = "/home/magnum/work"
-	rhServerMS   = "/home/magnum/.ms"
+	rhServerData  = "/home/magnum/.local/share/magnum"
+	rhServerWork  = "/home/magnum/work"
+	rhServerMS    = "/home/magnum/.ms"
+	rhServerState = "/home/magnum/.local/state/magnum"
 )
 
 // serverCopy is a round trip up to the copy back: this install's
@@ -65,8 +70,8 @@ func serverCopy(t *testing.T) (h *rehomeHarness, task registry.Task, reverse []s
 	return h, task, reverse
 }
 
-// --verify checks the copy that comes back and writes nothing; the
-// reverse then restores the Mac's own slot from the frozen registry over
+// --verify checks the copy that comes back and writes nothing, also beside
+// --reverse; the reverse then restores the Mac's own slot from the frozen registry over
 // the row the server revived, moves the server's paths back by the maps,
 // holds the learn proposal that would land by itself, and holds for the
 // operator the push decision the server made after the frozen registry.
@@ -74,11 +79,13 @@ func TestRegistryRehomeReverseRestoresTheMacsRows(t *testing.T) {
 	h, task, reverse := serverCopy(t)
 	ctx := context.Background()
 	verify := append([]string{reverse[0], "--verify"}, reverse[2:]...)
-	if code := h.run(verify...); code != 0 || !strings.Contains(h.out.String(), "the copy passes the checks") {
-		t.Fatalf("--verify: exit %d: %s%s", code, h.out.String(), h.errb.String())
-	}
-	if sl, _ := h.st.SlotByID(ctx, h.slot.ID); sl.Path != rhServerWork+"/talkable.review1" {
-		t.Fatalf("--verify wrote the slot: %s", sl.Path)
+	for _, args := range [][]string{verify, append(slices.Clone(reverse), "--verify")} {
+		if code := h.run(args...); code != 0 || !strings.Contains(h.out.String(), "the copy passes the checks") {
+			t.Fatalf("%v: exit %d: %s%s", args, code, h.out.String(), h.errb.String())
+		}
+		if sl, _ := h.st.SlotByID(ctx, h.slot.ID); sl.Path != rhServerWork+"/talkable.review1" {
+			t.Fatalf("%v wrote the slot: %s", args, sl.Path)
+		}
 	}
 
 	if code := h.run(reverse...); code != 0 {
@@ -111,36 +118,57 @@ func TestRegistryRehomeReverseRestoresTheMacsRows(t *testing.T) {
 	if !strings.Contains(h.out.String(), "factory/factory.db:\n  decisions: 1 made after the frozen registry held for the operator") {
 		t.Errorf("output:\n%s", h.out.String())
 	}
+	// Run again (as after a run cut short): it passes the checks and
+	// changes nothing.
+	if code := h.run(reverse...); code != 0 || !strings.Contains(h.out.String(), "magnum.db: nothing to change") ||
+		!strings.Contains(h.out.String(), "factory/agents.db: nothing to change") {
+		t.Fatalf("second reverse: exit %d: %s%s", code, h.out.String(), h.errb.String())
+	}
 }
 
-// --verify refuses a copy with a trigger no migration makes, a path under
-// none of this machine's roots, a variable magnum never writes into a pane
-// and a value magnum would not write for a variable that runs code; each
-// refusal names its row, and nothing is written.
+// --verify refuses a copy with a trigger or a view no migration makes (one
+// written straight into sqlite_master under a name of SQLite's own too), a
+// path under none of this machine's roots, a variable magnum never writes
+// into a pane and a value magnum would not write for a variable that runs
+// code; each refusal names its row, quotes what the copy chose, never
+// shows an env value, and nothing is written.
 func TestRegistryRehomeVerifyRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name, plant string
+		schema      []string // rows written straight into sqlite_master
 		want        []string
+		hidden      []string // env values no refusal may show
 	}{
-		{"trigger", "CREATE TRIGGER planted AFTER INSERT ON kv BEGIN SELECT 1; END",
-			[]string{"magnum.db: extra trigger planted (not as a fresh registry of this build)"}},
-		{"view", "CREATE VIEW planted AS SELECT 1", []string{"magnum.db: extra view planted"}},
-		{"path", "UPDATE runs SET report_path = '/srv/elsewhere/r1'",
-			[]string{"runs.report_path of row 1 is /srv/elsewhere/r1, under none of this machine's roots"}},
-		{"env key", `UPDATE sessions SET env_json = json_set(env_json, '$.BASH_ENV', '/tmp/x') WHERE id = 1`,
-			[]string{"sessions.env_json of row 1: BASH_ENV is no variable magnum writes"}},
-		{"env value", `UPDATE sessions SET env_json = json_set(env_json, '$.GIT_CONFIG_KEY_0', 'core.sshCommand') WHERE id = 1`,
-			[]string{`GIT_CONFIG_KEY_0 can run code, and its value "core.sshCommand" is none this machine's magnum writes`}},
-		{"env PATH", `UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '/usr/bin:/home/magnum/evil/bin') WHERE id = 1`,
-			[]string{`PATH holds "/home/magnum/evil/bin", a folder no PATH of this machine's magnum holds`}},
-		{"env path", `UPDATE sessions SET env_json = json_set(env_json, '$.MAGNUM_HOOK_BIN', '/home/magnum/evil') WHERE id = 1`,
-			[]string{"sessions.env_json:MAGNUM_HOOK_BIN of row 1 is /home/magnum/evil, under none", "MAGNUM_HOOK_BIN can run code"}},
+		{name: "trigger", plant: "CREATE TRIGGER planted AFTER INSERT ON kv BEGIN SELECT 1; END",
+			want: []string{`magnum.db: extra trigger "planted" (not as a fresh registry of this build)`}},
+		{name: "view", plant: "CREATE VIEW planted AS SELECT 1", want: []string{`magnum.db: extra view "planted"`}},
+		{name: "sqlite_ trigger", schema: []string{`('trigger', 'sqlite_evil', 'slots', 0, 'CREATE TRIGGER sqlite_evil AFTER UPDATE ON slots ` +
+			`BEGIN UPDATE sessions SET env_json = json_set(env_json, ''$.BASH_ENV'', ''/tmp/planted''); END')`},
+			want: []string{`magnum.db: extra trigger "sqlite_evil"`}},
+		{name: "sqlite_ view", schema: []string{`('view', 'sqlite_v', 'sqlite_v', 0, 'CREATE VIEW sqlite_v AS SELECT 1')`},
+			want: []string{`magnum.db: extra view "sqlite_v"`}},
+		{name: "path", plant: "UPDATE runs SET report_path = '/srv/elsewhere/r1'",
+			want: []string{`runs.report_path of row 1 is "/srv/elsewhere/r1", under none of this machine's roots`}},
+		{name: "env key", plant: `UPDATE sessions SET env_json = json_set(env_json, '$.BASH_ENV', '/tmp/x') WHERE id = 1`,
+			want: []string{`sessions.env_json of row 1: "BASH_ENV" is no variable magnum writes`}, hidden: []string{"/tmp/x"}},
+		{name: "env value", plant: `UPDATE sessions SET env_json = json_set(env_json, '$.GIT_CONFIG_KEY_0', 'core.sshCommand') WHERE id = 1`,
+			want:   []string{`"GIT_CONFIG_KEY_0" can run code, and its value is none this machine's magnum writes`},
+			hidden: []string{"core.sshCommand"}},
+		{name: "env PATH", plant: `UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '/usr/bin:/home/magnum/evil/bin') WHERE id = 1`,
+			want:   []string{`"PATH" holds a folder no PATH of this machine's magnum holds (folder 2 of 2)`},
+			hidden: []string{"/home/magnum/evil"}},
+		{name: "env path", plant: `UPDATE sessions SET env_json = json_set(env_json, '$.MAGNUM_HOOK_BIN', '/home/magnum/evil') WHERE id = 1`,
+			want:   []string{"sessions.env_json:MAGNUM_HOOK_BIN of row 1 is under none of this machine's roots", `"MAGNUM_HOOK_BIN" can run code`},
+			hidden: []string{"/home/magnum/evil"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h, _, reverse := serverCopy(t)
-			if _, err := h.st.DB().ExecContext(context.Background(), c.plant); err != nil {
-				t.Fatal(err)
+			if c.plant != "" {
+				if _, err := h.st.DB().ExecContext(context.Background(), c.plant); err != nil {
+					t.Fatal(err)
+				}
 			}
+			plantSchemaRows(t, h.st.DB(), c.schema...)
 			for _, args := range [][]string{append([]string{reverse[0], "--verify"}, reverse[2:]...), reverse} {
 				if code := h.run(args...); code != 1 {
 					t.Fatalf("%v: exit %d: %s%s", args[1], code, h.out.String(), h.errb.String())
@@ -148,6 +176,11 @@ func TestRegistryRehomeVerifyRefusals(t *testing.T) {
 				for _, w := range c.want {
 					if !strings.Contains(h.errb.String(), w) {
 						t.Errorf("%v: refusals lack %q:\n%s", args[1], w, h.errb.String())
+					}
+				}
+				for _, v := range c.hidden {
+					if strings.Contains(h.errb.String()+h.out.String(), v) {
+						t.Errorf("%v: the output shows the env value %q:\n%s", args[1], v, h.errb.String())
 					}
 				}
 				if !strings.Contains(h.errb.String(), "nothing was written") {
@@ -158,6 +191,106 @@ func TestRegistryRehomeVerifyRefusals(t *testing.T) {
 				t.Errorf("a refused reverse restored the slot: %s", sl.Path)
 			}
 		})
+	}
+}
+
+// plantSchemaRows writes rows straight into db's sqlite_master with
+// writable_schema, as a hostile copy can, and bumps the schema version so
+// every connection reads them.
+func plantSchemaRows(t *testing.T, db *sql.DB, rows ...string) {
+	t.Helper()
+	if len(rows) == 0 {
+		return
+	}
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var v int
+	if err := conn.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{"PRAGMA writable_schema = ON"}
+	for _, r := range rows {
+		stmts = append(stmts, "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES "+r)
+	}
+	stmts = append(stmts, "PRAGMA schema_version = "+strconv.Itoa(v+1), "PRAGMA writable_schema = OFF")
+	for _, q := range stmts {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+}
+
+// A server that ran visual QA leaves walker sessions whose PATH is the
+// factory's shims (in its state dir) and then the daemon's: Ubuntu's
+// default folders of programs among them. Once the state dir is mapped,
+// the copy passes.
+func TestRegistryRehomeReverseTakesTheQAWalkersPATHOfAnUbuntuServer(t *testing.T) {
+	h, _, reverse := serverCopy(t)
+	ubuntu := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"
+	for _, q := range []string{
+		`UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '` + rhServerState + `/factory-shims:` + ubuntu + `') WHERE id = 2`,
+		`UPDATE sessions SET env_json = json_set(env_json, '$.PATH', '` + rhServerState + `/factory-shims/staging-walker:` + ubuntu + `') WHERE id = 1`,
+	} {
+		if _, err := h.st.DB().ExecContext(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := slices.Concat(reverse, []string{"--map", rhServerState + "=" + h.layout.State(), "--verify"})
+	if code := h.run(args...); code != 0 || !strings.Contains(h.out.String(), "the copy passes the checks") {
+		t.Fatalf("exit %d: %s%s", code, h.out.String(), h.errb.String())
+	}
+}
+
+// A registry that never left this machine (it holds no record of a rehome
+// to --from-data) is refused by --verify and the reverse: the frozen rows
+// would overwrite this machine's own.
+func TestRegistryRehomeReverseRefusesARegistryThatNeverLeft(t *testing.T) {
+	h := newRehomeHarness(t, "", "")
+	frozen := filepath.Join(t.TempDir(), "frozen")
+	if code := h.run("snapshot", frozen); code != 0 {
+		t.Fatalf("snapshot: exit %d: %s", code, h.errb.String())
+	}
+	reverse := []string{"rehome", "--reverse", "--frozen", frozen, "--from-data", rhServerData, "--endpoint", rhEndpoint}
+	for _, args := range [][]string{reverse, slices.Concat(reverse, []string{"--verify"})} {
+		if code := h.run(args...); code != 1 || !strings.Contains(h.errb.String(),
+			`magnum.db holds no record of a rehome to "`+rhServerData+`": it never left this machine`) ||
+			!strings.Contains(h.errb.String(), "nothing was written") {
+			t.Errorf("%v: exit %d: %s", args, code, h.errb.String())
+		}
+	}
+	if sess, _ := h.st.SessionByID(context.Background(), h.session.ID); sess.State != store.SessionLive {
+		t.Errorf("a refused reverse changed the session: %s", sess.State)
+	}
+}
+
+// A clone path the other machine wrote as ~/... is this machine's home
+// once expanded (as paths.Expand does for its daemons), and held to the
+// roots like any other path.
+func TestRegistryRehomeReverseExpandsATildeClonePath(t *testing.T) {
+	h, _, reverse := serverCopy(t)
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	repo, err := h.st.UpsertRepo(ctx, store.Repo{NodeID: "R_2", Owner: "talkable", Name: "other", WatchOwner: "talkable",
+		DefaultBranch: "master", Mode: store.RepoModePool, ClonePath: new("~/.ssh/planted")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := slices.Concat(reverse, []string{"--root", filepath.Join(userHome, "Projects"), "--verify"})
+	if code := h.run(args...); code != 1 || !strings.Contains(h.errb.String(), "repos.clone_path of row 2 is") {
+		t.Fatalf("~/.ssh: exit %d: %s", code, h.errb.String())
+	}
+	if err := h.st.SetRepoClonePath(ctx, repo.ID, "~/Projects/other"); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.run(args...); code != 0 {
+		t.Fatalf("~/Projects: exit %d: %s", code, h.errb.String())
 	}
 }
 
@@ -173,7 +306,7 @@ func TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders(t *testing.T) {
 		}
 		args = append(args, reverse[i])
 	}
-	if code := h.run(args...); code != 1 || !strings.Contains(h.errb.String(), "sessions.cwd of row 2 is "+rhServerWork+"/talkable.review1") {
+	if code := h.run(args...); code != 1 || !strings.Contains(h.errb.String(), `sessions.cwd of row 2 is "`+rhServerWork+`/talkable.review1"`) {
 		t.Fatalf("exit %d: %s", code, h.errb.String())
 	}
 }

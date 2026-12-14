@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -87,7 +88,7 @@ func IntegrityCheck(ctx context.Context, q Querier) error {
 	if len(lines) == 1 && lines[0] == "ok" {
 		return nil
 	}
-	return fmt.Errorf("integrity_check: %s", strings.Join(lines, "; "))
+	return fmt.Errorf("integrity_check: %q", strings.Join(lines, "; ")) // names the copy chose
 }
 
 // UserVersion is the file's PRAGMA user_version: its schema version.
@@ -103,16 +104,31 @@ func UserVersion(ctx context.Context, q Querier) (int, error) {
 // or a view, with the SQL that made it.
 type SchemaObject struct{ Type, Name, Table, SQL string }
 
-// String is "type name".
-func (o SchemaObject) String() string { return o.Type + " " + o.Name }
+// String is "type name", the name quoted (a copy chose it), and the type
+// too when it is none of SQLite's four.
+func (o SchemaObject) String() string {
+	t := o.Type
+	if !slices.Contains([]string{"table", "index", "trigger", "view"}, t) {
+		t = strconv.Quote(t)
+	}
+	return t + " " + strconv.Quote(o.Name)
+}
 
-// SchemaObjects are the objects of the database's schema, by type and
-// name, but SQLite's own (sqlite_*: the automatic indexes, sqlite_sequence,
-// ANALYZE's statistics). The SQL of each is compared with its runs of
-// blanks made one space.
+// SchemaObjects are every row of the database's sqlite_master, by type and
+// name, but the ones SQLite makes by itself where the file's history may
+// differ from a fresh migration's and that run nothing: the tables
+// sqlite_sequence and ANALYZE's sqlite_stat1 to sqlite_stat4 (not virtual
+// ones), and the automatic indexes of UNIQUE and PRIMARY KEY constraints
+// (sqlite_autoindex_*, with no SQL). A trigger or a view is never skipped,
+// whatever its name: writable_schema lets a file hold one named sqlite_*,
+// which CREATE refuses, and it fires all the same. The SQL of each is
+// compared with its runs of blanks made one space.
 func SchemaObjects(ctx context.Context, q Querier) ([]SchemaObject, error) {
 	rows, err := q.QueryContext(ctx, `SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_master
-WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\' ORDER BY type, name`)
+WHERE NOT (type = 'table' AND name IN ('sqlite_sequence', 'sqlite_stat1', 'sqlite_stat2', 'sqlite_stat3', 'sqlite_stat4')
+           AND upper(COALESCE(sql, '')) NOT LIKE 'CREATE VIRTUAL%')
+  AND NOT (type = 'index' AND name LIKE 'sqlite\_autoindex\_%' ESCAPE '\' AND sql IS NULL)
+ORDER BY type, name`)
 	if err != nil {
 		return nil, fmt.Errorf("read the schema: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agenthooks"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/identity"
@@ -95,6 +96,13 @@ func checkCopyFile(ctx context.Context, f copyFile, local, frozen string, in reh
 	if len(out) > 0 || !f.rows {
 		return out, nil // the rows of a file of another schema are not read
 	}
+	rec, ok, writes, err := store.ReadRehome(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	if why := in.recordRefusal(f.name, rec, ok, writes); why != "" {
+		out = append(out, why)
+	}
 	paths, err := pathRefusals(ctx, f.name, db, fdb, in, roots)
 	if err != nil {
 		return nil, err
@@ -128,8 +136,10 @@ func schemaRefusals(ctx context.Context, what string, db *sql.DB, fresh []store.
 }
 
 // pathRefusals are the paths of db that, once the maps are applied, are
-// under none of roots and are not the frozen registry's value at the same
-// place.
+// not the frozen registry's value at the same place and, with a leading ~
+// expanded to this machine's home as its daemons expand it, are under none
+// of roots. A refusal quotes a column's value but never shows an env
+// variable's.
 func pathRefusals(ctx context.Context, name string, db, fdb *sql.DB, in rehomeInput, roots []string) ([]string, error) {
 	got, err := store.ReadPaths(ctx, db, rehomeEnvPathKeys)
 	if err != nil {
@@ -146,10 +156,18 @@ func pathRefusals(ctx context.Context, name string, db, fdb *sql.DB, in rehomeIn
 	var out []string
 	for _, p := range got {
 		v, _ := store.MapPath(p.Value, in.maps)
-		if frozen[p.Where()] == v || filepath.IsAbs(v) && underAny(filepath.Clean(v), roots) {
+		if frozen[p.Where()] == v {
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s: %s is %s, under none of this machine's roots (add a --map or a --root)", name, p.Where(), v))
+		if v = paths.Expand(v); filepath.IsAbs(v) && underAny(filepath.Clean(v), roots) {
+			continue
+		}
+		if strings.HasPrefix(p.Column, "env_json:") {
+			out = append(out, fmt.Sprintf("%s: %s is under none of this machine's roots once mapped (its value is not shown: "+
+				"add a --map or a --root)", name, p.Where()))
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s: %s is %q, under none of this machine's roots (add a --map or a --root)", name, p.Where(), v))
 	}
 	return out, nil
 }
@@ -241,22 +259,27 @@ type envRules struct {
 	dirs map[string]bool
 }
 
-// systemBinDirs are the system's folders of programs, which a PATH may
-// hold whatever this machine's sessions held.
-var systemBinDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/opt/homebrew/bin", "/opt/homebrew/sbin"}
+// systemBinDirs are the system's folders of programs (macOS's, Homebrew's
+// and Ubuntu's default PATH, which a Linux daemon's PATH and so a QA
+// walker's carry), which a PATH may hold whatever this machine's sessions
+// held: only root writes them.
+var systemBinDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin", "/usr/local/bin", "/usr/local/sbin", "/opt/homebrew/bin",
+	"/opt/homebrew/sbin", "/usr/games", "/usr/local/games", "/snap/bin"}
 
-// refuse is why variable k with value v is refused, "" when it passes.
+// refuse is why variable k with value v is refused, "" when it passes. It
+// quotes the variable's name (the copy chose it) and never shows its value.
 func (r envRules) refuse(k, v string, m []store.PrefixMap) string {
 	if !r.keys[k] {
-		return fmt.Sprintf("%s is no variable magnum writes", k)
+		return fmt.Sprintf("%q is no variable magnum writes", k)
 	}
 	if !executedEnv(k) {
 		return ""
 	}
 	if k == "PATH" {
-		for d := range strings.SplitSeq(v, ":") {
+		dirs := strings.Split(v, ":")
+		for i, d := range dirs {
 			if d, _ = store.MapPath(d, m); !r.dirs[d] {
-				return fmt.Sprintf("PATH holds %q, a folder no PATH of this machine's magnum holds", d)
+				return fmt.Sprintf("%q holds a folder no PATH of this machine's magnum holds (folder %d of %d)", k, i+1, len(dirs))
 			}
 		}
 		return ""
@@ -267,7 +290,7 @@ func (r envRules) refuse(k, v string, m []store.PrefixMap) string {
 	if r.known[k][v] {
 		return ""
 	}
-	return fmt.Sprintf("%s can run code, and its value %q is none this machine's magnum writes", k, v)
+	return fmt.Sprintf("%q can run code, and its value is none this machine's magnum writes", k)
 }
 
 // magnumEnvKeys are the variables magnum itself writes into a pane's env
@@ -313,7 +336,9 @@ func executedEnv(k string) bool {
 // registry left).
 func macEnvRules(cfg *config.Config, l paths.Layout, frozen []store.SessionEnv) envRules {
 	r := envRules{keys: map[string]bool{}, known: map[string]map[string]bool{}, paths: map[string]bool{}, dirs: map[string]bool{}}
-	for _, d := range systemBinDirs {
+	// The QA walkers' shims, in this machine's state dir, come first on
+	// their PATH (factory/qa.go qaWalkerCopy, staging_qa.go stagingWalkerEnv).
+	for _, d := range slices.Concat(systemBinDirs, []string{l.FactoryShims(), factory.StagingShims(l)}) {
 		r.dirs[d] = true
 	}
 	add := func(k, v string) {

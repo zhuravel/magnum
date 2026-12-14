@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -458,7 +460,7 @@ func TestRehomeCheckReadsTheSchemaThePathsAndTheEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = SchemaObjects(ctx, st.DB())
-	if d := SchemaDiff(got, fresh); !slices.Equal(d, []string{"extra trigger t1"}) {
+	if d := SchemaDiff(got, fresh); !slices.Equal(d, []string{`extra trigger "t1"`}) {
 		t.Fatalf("diff = %v, want the extra trigger", d)
 	}
 	if err := IntegrityCheck(ctx, st.DB()); err != nil {
@@ -486,6 +488,69 @@ func TestRehomeCheckReadsTheSchemaThePathsAndTheEnv(t *testing.T) {
 	envs, err := ReadSessionEnvs(ctx, st.DB())
 	if err != nil || len(envs) != 2 || envs[0].Bad == "" || envs[1].Env["MAGNUM_HOME"] != macData {
 		t.Fatalf("ReadSessionEnvs = %+v, %v", envs, err)
+	}
+}
+
+// A trigger or a view written straight into sqlite_master under a name of
+// SQLite's own (sqlite_*, which CREATE refuses but writable_schema lets in)
+// is extra like any other: it would fire on the reverse's own writes. What
+// SQLite makes by itself (ANALYZE's statistics) is no difference, and a
+// name or a type the copy chose is quoted.
+func TestSchemaObjectsNamesATriggerOrViewUnderSQLitesPrefix(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	fresh, err := FreshSchema(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.db.ExecContext(ctx, "ANALYZE"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := SchemaObjects(ctx, st.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := SchemaDiff(got, fresh); len(d) != 0 {
+		t.Fatalf("after ANALYZE: diff = %v, want none", d)
+	}
+	plantSchema(t, st.DB(),
+		`('trigger', 'sqlite_evil', 'slots', 0, 'CREATE TRIGGER sqlite_evil AFTER UPDATE ON slots BEGIN UPDATE sessions SET env_json = ''{}''; END')`,
+		`('view', 'sqlite_v', 'sqlite_v', 0, 'CREATE VIEW sqlite_v AS SELECT 1')`)
+	got, _ = SchemaObjects(ctx, st.DB())
+	want := []string{`extra trigger "sqlite_evil"`, `extra view "sqlite_v"`}
+	if d := SchemaDiff(got, fresh); !slices.Equal(d, want) {
+		t.Fatalf("diff = %q, want %q", d, want)
+	}
+	odd := []SchemaObject{{Type: "odd\nkind", Name: "x\ny"}}
+	if d := SchemaDiff(odd, nil); !slices.Equal(d, []string{`extra "odd\nkind" "x\ny"`}) {
+		t.Fatalf("diff = %q, want the copy's type and name quoted", d)
+	}
+}
+
+// plantSchema writes rows straight into db's sqlite_master with
+// writable_schema, as a hostile copy can, and bumps the schema version so
+// every connection reads them.
+func plantSchema(t *testing.T, db *sql.DB, rows ...string) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	var v int
+	if err := conn.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{"PRAGMA writable_schema = ON"}
+	for _, r := range rows {
+		stmts = append(stmts, "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES "+r)
+	}
+	stmts = append(stmts, fmt.Sprintf("PRAGMA schema_version = %d", v+1), "PRAGMA writable_schema = OFF")
+	for _, q := range stmts {
+		if _, err := conn.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
 	}
 }
 

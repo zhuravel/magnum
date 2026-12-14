@@ -26981,8 +26981,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   and rows hold its ids (`moveNoServer`); the factory's start does the same (`factoryPanesAt`). The copied slot
   rows push new slots to higher numbers (`slots.NextSlotNumber` skips every name not removed) and turn lost. No
   tool did this, and hand SQL across about 30 tables was the fallback. `rehome` runs with both daemons stopped: it
-  holds `magnum.lock`, `factory.lock` and `ops.lock` for its whole run (a unit's restart then exits at the lock)
-  and refuses when one is held or a pidfile names a live daemon. It opens each registry with a `BeforeMigrate`
+  holds `ops.lock`, `magnum.lock` and `factory.lock` for its whole run, in that order (`acquireOps`'s: a review
+  daemon that starts meanwhile sees `ops.lock` held and exits non-zero for launchd to start it again, where the
+  other order left a moment in which it exited 0 as "already running"), and refuses when one is held or a
+  pidfile names a live daemon. It opens each registry with a `BeforeMigrate`
   that refuses, so another build's schema is never migrated. In `magnum.db` and `factory/agents.db`
   (`store.Rehome`, one transaction each) it forgets every pane id as `ForgetHerdrIDs` does, drops
   `herdr.panes.*`, `herdr.panes_move` and `herdr.panes_move.*`, and records the config's place unbound, once the
@@ -26993,31 +26995,55 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `learn_proposals.scratch` and `run_dir`, `notes_critiques.run_dir` (the migrations' data-dir columns),
   `sessions.cwd`, `assignments.path`, `repos.clone_path` and the path variables of `sessions.env_json`, and
   fails the requests that wait (the other machine's CLI asked them). It keeps `daemon.reboot_drain`. It writes
-  one `registry.rehome` event per table and the record `registry.rehomed`; run again it changes nothing, and once
-  slots, sessions or runs were written after that record, a run with the same prefixes is refused: it would
-  remove the slots the new daemon made. A target under a source prefix is refused for the same reason. The
-  factory registry holds no pane id, slot or acted-on data-dir path (an artifact's path is relative to its task's
-  folder); its pending requests fail. `--reverse --frozen <snapshot>` brings the registries back and first checks
-  them (`--verify` alone writes nothing), since a hijacked agent on the server can write them and a dead launch's
+  one `registry.rehome` event per table and the record `registry.rehomed` (from, to, at). Run again it changes
+  nothing. The record decides what a run may do (`recordRefusal`): a registry with no record moves on its first
+  trip, and one last put at `--from-data` moves on (what a daemon wrote there since is that machine's); the same
+  rehome again finishes a run cut short, until slots, sessions or runs were written after the record, when it
+  would remove the slots the new daemon made; any other record means `--from-data` is not where the registry was
+  put last, and is refused (a first version refused only the same prefixes after a write, so another
+  `--from-data` got past it). A target under a source prefix, or a source under a target, is refused for the same
+  reason. The factory registry holds no pane id, slot or acted-on data-dir path (an artifact's path is relative to
+  its task's folder); its pending requests fail, and it writes one event per table too. `--reverse --frozen
+  <snapshot>` brings the registries back and first checks them (`--verify` runs the checks alone and writes
+  nothing, also beside `--reverse`), since a hijacked agent on the server can write them and a dead launch's
   replacement replays a session's cwd and env here (agents/dead_launch.go:144-158): each file opened `mode=ro`
-  with `trusted_schema` off, `integrity_check`, the schema version, `sqlite_master` against a freshly migrated
-  database of this build (blanks collapsed; an extra trigger or view is named), every path after the maps under
-  the config's roots or equal to the frozen value at the same row and column, every env variable one magnum
+  with `trusted_schema` off; a record of the rehome to `--from-data` in magnum.db and agents.db (the Mac's own
+  registry, which never left, has none, and the frozen rows would overwrite it); `integrity_check`; the schema
+  version; every row of `sqlite_master` against a freshly migrated database of this build (blanks collapsed),
+  skipping only what SQLite makes by itself and runs nothing (the tables `sqlite_sequence` and `sqlite_stat1` to
+  `sqlite_stat4`, not virtual, and the `sqlite_autoindex_*` indexes with no SQL), so a trigger or a view is extra
+  whatever its name (a first version skipped every `sqlite_*` name, and `PRAGMA writable_schema` writes a trigger
+  named `sqlite_evil` that CREATE refuses but that fires all the same, on the reverse's own slot restore); every
+  path, after the maps and with `~` expanded to this machine's home as `paths.Expand` does for its daemons, under
+  the config's roots or equal to the frozen value at the same row and column; every env variable one magnum
   writes, and the value of each that can run code (git's, ssh's, `PATH`, `BASH_ENV`, `NODE_OPTIONS`, Claude
   Code's env file, the hooks' binary, gh's host) one this machine writes: the frozen sessions', the config's, a
   fixer App's git env, the staging resolver's (`engine.ResolvePaneEnv`); a `PATH` folder by folder, each one a
-  frozen session's or the config's `PATH` holds, or a system folder of programs (a factory QA walker's `PATH` holds
-  the daemon's). Then it restores every frozen slot row
+  frozen session's or the config's `PATH` holds, the factory's shims in this machine's state dir (first on a QA
+  walker's `PATH`, factory/qa.go `qaWalkerCopy`, staging_qa.go `stagingWalkerEnv`), or a system folder of
+  programs, Ubuntu's defaults among them (`/usr/local/sbin`, `/usr/games`, `/usr/local/games`, `/snap/bin`: a
+  walker's `PATH` carries the Linux daemon's). A refusal quotes what the copy chose (names, types, paths) and
+  never shows an env value (a `PATH` folder by its position). Then it restores every frozen slot row
   and open assignment where it differs (the Mac's 18 slot folders would otherwise block provisioning), removes the
   slots the server added, holds the learn proposals in `gating` or `passed` and expires the notes proposals in
   `pending` or `applying` (the plan's "drafted" is no state of either: these are the ones that would act unseen),
   and clears the hashes of every factory decision above the frozen registry's highest id, so `pushApproved`
-  matches no card and the card asks again. `snapshot` uses `VACUUM INTO` over a `mode=ro` connection (refused
-  under `query_only`), one read transaction per registry, into files created 0600. Rejected: symlinks of the old
-  paths on the server (root, they hide the problem, a compat leftover), a reverse without the frozen registry (the
-  Mac's slots would be lost), a per-key allowlist alone (an allowed variable such as `GIT_CONFIG_KEY_0` or
-  `CLAUDE_ENV_FILE` runs code with a planted value, and a copied data dir can hold the file it names). Facts found
-  for the move:
+  matches no card and the card asks again. The frozen snapshot is taken after both daemons stopped, right
+  before the copy leaves: a slot made after it comes back removed while its folder is there, and provisioning
+  refuses the folder. The check trusts this machine's state dir (the shims), so the copy back brings the data
+  dir and never the state dir. Known limits: the factory registry's rows are not checked, only its schema (an
+  undelivered row of the prompt ledger written on the server is delivered here as it stands), and
+  `MAGNUM_CONFIG` and `GH_CONFIG_DIR` are held to the roots, not to the values magnum writes. The rehearsal of
+  "no pane move at the first tick" cannot be `magnum daemon --once --dry-run`: `panesMoveDue` is false for a dry
+  run and for `--once` (internal/engine/pane_move.go:148-150). The check is `magnum status` after the rehome and
+  before the start, which warns when the recorded place is not the config's (internal/cli/status_gather.go:281-292,
+  `panesMoveDue` of internal/cli/herdr_sessions.go:34), and after the first real start, `magnum status` shows no
+  "moving magnum's panes" pause (status_gather.go:268-277). `snapshot` uses `VACUUM INTO` over a `mode=ro`
+  connection (refused under `query_only`), one read transaction per registry, into files created 0600. Rejected:
+  symlinks of the old paths on the server (root, they hide the problem, a compat leftover), a reverse without the
+  frozen registry (the Mac's slots would be lost), a per-key allowlist alone (an allowed variable such as
+  `GIT_CONFIG_KEY_0` or `CLAUDE_ENV_FILE` runs code with a planted value, and a copied data dir can hold the file
+  it names). Facts found for the move:
   - `claude --resume <id>` and `codex resume <id>` with no transcript on the machine: Claude Code looks in the
     project and its worktrees, then every project on the machine, and reports "No conversation found with session
     ID: <id>" (https://code.claude.com/docs/en/sessions; a `-p` run exits 1, anthropics/claude-code#113867). Codex
@@ -27042,11 +27068,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestRehomeWritesCountsTheRowsADaemonWroteSince, TestRehomeRestoresTheFrozenSlotsAndHoldsTheProposals,
   TestRehomeCheckReadsTheSchemaThePathsAndTheEnv, TestOpenReadOnlyTrustsNoSchemaAndWritesNothing,
   TestRehomeFailsRequestsAndHoldsTheDecisionsMadeSince, TestFreshSchemaIsAMigratedRegistrys,
-  TestRegistryRehomeMovesTheRegistriesToTheServer (no pane move and no lost slot after it, where the
-  reconcile's inventory found the slot and the copy lost before), TestRegistryRehomeRefusals,
-  TestRegistrySnapshotCopiesTheThreeRegistries, TestRegistryRehomeReverseRestoresTheMacsRows,
-  TestRegistryRehomeVerifyRefusals (a trigger, a view, a path outside the roots, an unknown variable, planted
-  values, a planted PATH folder), TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders.
+  TestSchemaObjectsNamesATriggerOrViewUnderSQLitesPrefix,
+  TestRegistryRehomeMovesTheRegistriesToTheServer (no pane move as the daemon and status read it, and no lost slot
+  after it, where the reconcile's inventory found the slot and the copy lost before; another `--from-data` after a
+  daemon's write is refused), TestRegistryRehomeRefusals (under `ops.lock` it takes no daemon lock),
+  TestRegistrySnapshotCopiesTheThreeRegistries, TestRegistryRehomeReverseRestoresTheMacsRows (`--reverse --verify`
+  writes nothing, a second reverse changes nothing), TestRegistryRehomeVerifyRefusals (a trigger, a view, both
+  also named `sqlite_*` through `writable_schema`, a path outside the roots, an unknown variable, planted values, a
+  planted PATH folder, no env value shown), TestRegistryRehomeVerifyNeedsAMapOfTheServersFolders,
+  TestRegistryRehomeReverseTakesTheQAWalkersPATHOfAnUbuntuServer,
+  TestRegistryRehomeReverseRefusesARegistryThatNeverLeft, TestRegistryRehomeReverseExpandsATildeClonePath.
 
 ## The factory (2026-11-03)
 

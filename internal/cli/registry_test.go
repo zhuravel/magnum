@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -218,6 +220,9 @@ func TestRegistryRehomeMovesTheRegistriesToTheServer(t *testing.T) {
 	if lost := lostSlots(t, h.ag, h.cfg); len(lost) != 1 {
 		t.Fatalf("before the rehome the Mac's copy is lost: %v", lost)
 	}
+	if rec, _, _ := app.RecordedPanes(ctx, h.st); panesMoveDue(rec, h.cfg.ReviewPanes()) == "" {
+		t.Fatalf("before the rehome `magnum status` sees no pane move due: %+v", rec)
+	}
 
 	if code := h.run("rehome", "--from-data", rhMacData, "--endpoint", rhEndpoint); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, h.out.String(), h.errb.String())
@@ -256,6 +261,9 @@ func TestRegistryRehomeMovesTheRegistriesToTheServer(t *testing.T) {
 		if err != nil || !ok || !rec.Same(side.want) || rec.Socket != rhSocket || rec.Instance != "" {
 			t.Errorf("recorded panes = %+v, %v, %v; want %+v unbound", rec, ok, err, side.want)
 		}
+		if due := panesMoveDue(rec, side.want); due != "" { // what `magnum status` warns of before the start
+			t.Errorf("status sees a pane move due: %s", due)
+		}
 		if ids, err := side.st.PRsWithHerdrIDs(ctx); err != nil || len(ids) != 0 {
 			t.Errorf("rows holding pane ids = %v, %v", ids, err)
 		}
@@ -291,6 +299,12 @@ func TestRegistryRehomeMovesTheRegistriesToTheServer(t *testing.T) {
 		!strings.Contains(h.errb.String(), "a daemon wrote 1 rows to it since") {
 		t.Fatalf("after a daemon's write: exit %d: %s", code, h.errb.String())
 	}
+	// Another --from-data does not get past it: the registry was rehomed
+	// here, from rhMacData.
+	if code := h.run("rehome", "--from-data", "/Users/example/.local/share/magnum", "--endpoint", rhEndpoint); code != 1 ||
+		!strings.Contains(h.errb.String(), `magnum.db was rehomed from "`+rhMacData+`" to "`+data+`"`) {
+		t.Fatalf("another --from-data: exit %d: %s", code, h.errb.String())
+	}
 }
 
 // The rehome refuses while a daemon holds its lock, an endpoint the config
@@ -299,6 +313,24 @@ func TestRegistryRehomeMovesTheRegistriesToTheServer(t *testing.T) {
 func TestRegistryRehomeRefusals(t *testing.T) {
 	h := newRehomeHarness(t, rhMacData, rhMacHome)
 	ctx := context.Background()
+	// ops.lock comes first, as acquireOps takes it: under a slot command's
+	// ops.lock the rehome touches no daemon's lock (a daemon that starts
+	// while the rehome holds its lock then sees ops.lock held, and exits for
+	// launchd to start it again).
+	ops, held, err := engine.AcquireLock(h.layout.OpsLock())
+	if err != nil || held {
+		t.Fatal(err, held)
+	}
+	if code := h.run("rehome", "--from-data", rhMacData, "--endpoint", rhEndpoint); code != 1 ||
+		!strings.Contains(h.errb.String(), "another magnum command") {
+		t.Errorf("under a slot command's ops.lock: exit %d: %s", code, h.errb.String())
+	}
+	ops()
+	for _, p := range []string{h.layout.Lock(), h.layout.FactoryLock()} {
+		if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the rehome under ops.lock took %s first: %v", p, err)
+		}
+	}
 	unlock, held, err := engine.AcquireLock(h.layout.Lock())
 	if err != nil || held {
 		t.Fatal(err, held)
@@ -315,6 +347,8 @@ func TestRegistryRehomeRefusals(t *testing.T) {
 		{[]string{"--from-data", rhMacData, "--endpoint", "herdr-core:/run/other.sock"}, "the config puts the review panes on herdr-core at " + rhSocket},
 		{[]string{"--from-data", rhMacData, "--endpoint", "tmux:/x"}, "is not <backend>:<socket>"},
 		{[]string{"--from-data", rhMacData, "--to-data", rhMacData + "/sub", "--endpoint", rhEndpoint}, "a second run would move its paths again"},
+		{[]string{"--from-data", rhMacData, "--endpoint", rhEndpoint, "--map", h.layout.Data() + "/sub=/opt/elsewhere"},
+			"a second run would move its paths again"},
 		{[]string{"--from-data", "relative", "--endpoint", rhEndpoint}, "must be absolute paths"},
 		{[]string{"--from-data", rhMacData, "--endpoint", rhEndpoint, "--reverse"}, "need --frozen"},
 	} {

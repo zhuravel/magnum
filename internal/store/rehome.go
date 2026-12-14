@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -581,22 +582,31 @@ func execN(ctx context.Context, tx *sql.Tx, q string, args ...any) (int64, error
 	return res.RowsAffected()
 }
 
-// RehomeWrites reads the registry's last rehome (KVRehomed; false for
-// none) and counts the rows written after it: slots changed, sessions
-// started and runs made since. A rehome run again with the same prefixes
-// is refused when they are not zero.
+// RehomeWrites is ReadRehome of the registry.
 func (s *Store) RehomeWrites(ctx context.Context) (Rehomed, bool, int64, error) {
-	v, ok, err := s.GetKV(ctx, KVRehomed)
-	if err != nil || !ok {
-		return Rehomed{}, false, 0, err
+	return ReadRehome(ctx, s.db)
+}
+
+// ReadRehome reads the last rehome of the registry q reads (KVRehomed;
+// false for none) and counts the rows written after it: slots changed,
+// sessions started and runs made since. The CLI refuses a rehome of a
+// registry put elsewhere than its --from-data, and one run again once
+// they are not zero.
+func ReadRehome(ctx context.Context, q Querier) (Rehomed, bool, int64, error) {
+	var v string
+	switch err := q.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", KVRehomed).Scan(&v); {
+	case errors.Is(err, sql.ErrNoRows):
+		return Rehomed{}, false, 0, nil
+	case err != nil:
+		return Rehomed{}, false, 0, fmt.Errorf("read kv %s: %w", KVRehomed, err)
 	}
 	var rec Rehomed
 	if err := json.Unmarshal([]byte(v), &rec); err != nil || rec.At.IsZero() {
-		return Rehomed{}, false, 0, fmt.Errorf("kv %s holds no record of a rehome (%q)", KVRehomed, v)
+		return Rehomed{}, false, 0, fmt.Errorf("kv %s holds no record of a rehome", KVRehomed)
 	}
 	at := FormatTime(rec.At)
 	var n int64
-	err = s.db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM slots WHERE updated_at > ?) +
+	err := q.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM slots WHERE updated_at > ?) +
 (SELECT count(*) FROM sessions WHERE started_at > ?) + (SELECT count(*) FROM runs WHERE created_at > ?)`, at, at, at).Scan(&n)
 	if err != nil {
 		return rec, true, 0, fmt.Errorf("rows written since the rehome: %w", err)

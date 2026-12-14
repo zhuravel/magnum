@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -33,8 +32,7 @@ type RehomeFactory struct {
 const rehomeResult = "rehome: the registry moved to another machine; ask again"
 
 // Rehome writes p in one transaction and returns its counts, one per
-// change of a row or more, and an event when it changed anything. Run
-// again it changes nothing.
+// table it changed, and an event per table. Run again it changes nothing.
 func (r *Registry) Rehome(ctx context.Context, p RehomeFactory) ([]store.RehomeCount, error) {
 	var counts []store.RehomeCount
 	err := r.tx(ctx, func(tx *sql.Tx) error {
@@ -57,16 +55,13 @@ WHERE id > ? AND (head_sha <> '' OR report_hash <> '' OR diff_hash <> '')`, p.Ho
 				counts = append(counts, store.RehomeCount{Table: "decisions", What: "made after the frozen registry held for the operator", Rows: n})
 			}
 		}
-		if len(counts) == 0 {
-			return nil
+		for _, c := range counts { // one table per count
+			if _, err := tx.ExecContext(ctx, "INSERT INTO events (at, task_id, kind, phase, text) VALUES (?, NULL, ?, ?, ?)",
+				now, KindRehome, PhaseInfo, fmt.Sprintf("rehome from %s to %s: %s: %d %s", p.From, p.To, c.Table, c.Rows, c.What)); err != nil {
+				return mapErr(err)
+			}
 		}
-		var parts []string
-		for _, c := range counts {
-			parts = append(parts, fmt.Sprintf("%s: %d %s", c.Table, c.Rows, c.What))
-		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO events (at, task_id, kind, phase, text) VALUES (?, NULL, ?, ?, ?)",
-			now, KindRehome, PhaseInfo, fmt.Sprintf("rehome from %s to %s: %s", p.From, p.To, strings.Join(parts, "; ")))
-		return mapErr(err)
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rehome: %w", err)
