@@ -47829,7 +47829,7 @@ VARIABLES
 
 var (
 	StateProps  = []string{"LoadState", "ActiveState", "SubState", "MainPID", "NRestarts", "Result"}
-	OptionProps = []string{"User", "KillMode", "OOMPolicy", "Restart"}
+	OptionProps = []string{"User", "KillMode", "OOMPolicy", "Restart", "Environment"}
 )
     StateProps are the properties a unit's state needs; OptionProps those of its
     definition doctor checks.
@@ -47862,6 +47862,7 @@ type Unit struct {
 	LoadState, ActiveState, SubState, Result string
 	MainPID, NRestarts                       int
 	User, KillMode, OOMPolicy, Restart       string
+	Supervisor                               string
 }
     Unit is the part of `systemctl show` magnum reads: the unit's name,
     its load, active and sub state (LoadState "loaded" or "not-found",
@@ -47869,6 +47870,10 @@ type Unit struct {
     SubState such as "running", "auto-restart" or "dead"), its main process (0:
     none), how many times systemd restarted it, the result of its last run,
     and the options doctor checks. A property Show did not ask is empty.
+
+    Of the unit's Environment= only the value of MAGNUM_SUPERVISOR is kept
+    (Supervisor), the one a daemon needs to count as supervised: no other
+    variable's value is read into a Unit.
 
 func Show(ctx context.Context, run execx.Runner, unit string, props ...string) (Unit, error)
     Show runs `systemctl show --no-pager -p <props> -- <unit>` (read only) and

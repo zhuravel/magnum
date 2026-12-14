@@ -11789,9 +11789,8 @@ is the whole job.
 
 ### Under systemd
 
-Off macOS, systemd runs the two daemons in place of launchd. magnum also takes this path on any system
-when its environment holds `MAGNUM_SUPERVISOR=systemd`. The server's infrastructure writes two system
-units, `magnum-review.service` and `magnum-factory.service` (`[daemon] systemd_unit` and `[factory]
+Off macOS, systemd runs the two daemons in place of launchd. On macOS launchd runs them whatever the
+environment holds. The server's infrastructure writes two system units, `magnum-review.service` and `magnum-factory.service` (`[daemon] systemd_unit` and `[factory]
 systemd_unit` name others). Each unit runs as the runtime account with `Restart=always`, `KillMode=process`
 and `OOMPolicy=continue`. magnum never writes, enables, starts or stops a unit.
 
@@ -11799,8 +11798,12 @@ and `OOMPolicy=continue`. magnum never writes, enables, starts or stops a unit.
   macOS. Then they send SIGTERM to the unit's main process, which needs no privilege, and wait for the new
   process that `Restart=always` starts. `daemon-restart` and `factory install` then wait for the first tick
   and exit 3 when it does not come, as on macOS. A daemon started by hand beside the unit is stopped first.
-- A daemon whose environment holds `MAGNUM_SUPERVISOR=systemd` and systemd's `INVOCATION_ID` counts as
-  supervised. A new build (`restart_on_new_build`), a saved config, a landed skill version and a move of
+  Each command reads the unit again right before the SIGTERM, because a drain can last hours. If systemd
+  started a new daemon during `install --drain` and the binary did not change since install checked it,
+  install restarts nothing more. If the admin stopped the unit meanwhile, the command names
+  `sudo magnum-units start review`.
+- A daemon whose environment holds `MAGNUM_SUPERVISOR=systemd` (the unit's `Environment=`) and systemd's
+  `INVOCATION_ID` counts as supervised. A new build (`restart_on_new_build`), a saved config, a landed skill version and a move of
   the panes restart it by itself, as launchd's job does.
 - Only the server's admin can stop, start or remove a unit. `magnum daemon-stop`, `magnum uninstall` and
   `magnum factory uninstall` refuse and name one verb of the admin's helper, for example
@@ -11809,18 +11812,29 @@ and `OOMPolicy=continue`. magnum never writes, enables, starts or stops a unit.
   4242`) in place of the launchd job, and its JSON holds `systemd`, `systemd_unit` and `systemd_pid`.
 - `magnum doctor` checks that the review daemon's unit runs and reads the factory's when systemd loads it.
   It checks that each loaded unit runs as the account doctor runs as, with `KillMode=process`,
-  `OOMPolicy=continue` and `Restart=always`. Each fix names a change in the server's infrastructure
-  repository, not a command. The checks of the LaunchAgents' plists do not run.
-- `magnum drain`, `pause` and `resume` reach the factory while systemd loads its unit.
+  `OOMPolicy=continue`, `Restart=always` and `MAGNUM_SUPERVISOR=systemd` in its `Environment=`. Without
+  that variable the daemon never restarts by itself. Each fix names a change in the server's
+  infrastructure repository, not a command. The checks of the LaunchAgents' plists do not run.
+- `magnum drain`, `pause` and `resume` reach the factory while systemd loads its unit. If `systemctl`
+  cannot tell, they keep the factory while its daemon runs, and they print a warning either way.
 - The drain for a reboot (`magnum drain`) reads the boot from `/proc/sys/kernel/random/boot_id` and the
   boot time from `/proc/stat` in place of macOS's sysctl values.
 
 Never paste a command from magnum's output into an admin shell. An agent can change what magnum prints,
 and you type the admin's password after it. magnum names only the helper's verb: run the helper yourself.
 
-If a daemon or an agent on the server goes wrong, the admin runs `sudo magnum-units incident`. It ends
-every process of both units at once, the processes the daemons started included. A plain stop leaves
-those running because of `KillMode=process`. The infrastructure's README lists what else it stops.
+### Incident
+
+If a daemon or an agent on the server goes wrong, for example it leaks a token or acts outside its task:
+
+1. The admin runs `sudo magnum-units incident`. It stops the key broker, which revokes every token the
+   broker minted. Then it ends every process of both units at once, the processes the daemons started
+   included, and stops the runtime account's own services. A plain stop leaves the processes the daemons
+   started running, because of `KillMode=process`.
+2. You revoke the runtime account's personal access tokens on GitHub (Settings, Developer settings,
+   Personal access tokens).
+
+The infrastructure's README lists each step of the incident verb.
 
 ## License
 
