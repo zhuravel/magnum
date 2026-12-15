@@ -13,7 +13,8 @@ import (
 )
 
 // spool writes r (its time the engine's now when unset); a failed write is
-// a warning.
+// a warning, a failed prune after a record in place one warning while it
+// keeps failing (alertspool.WriteLogged).
 func (e *Engine) spool(r alertspool.Record) {
 	if !e.d.Alerts.On() {
 		return
@@ -21,7 +22,7 @@ func (e *Engine) spool(r alertspool.Record) {
 	if r.At.IsZero() {
 		r.At = e.now()
 	}
-	if err := e.d.Alerts.Write(r); err != nil {
+	if err := e.d.Alerts.WriteLogged(e.log, r); err != nil {
 		e.log.Warn("alert spool: record not written", "kind", r.Kind, "err", err)
 	}
 }
@@ -52,27 +53,30 @@ func (e *Engine) blockerRecord(key string) (alertspool.Record, bool) {
 
 // spoolNeeds writes factory_needs_you when the number of what waits on you
 // differs from the one it last wrote, the first count after the start
-// included (the watcher keeps paging while the latest count is above 0).
+// included (the watcher keeps paging while the latest count is above 0). A
+// write that fails is tried again at the next count, each tick; a record
+// whose prune alone failed is in place and counts as written
+// (alertspool.WriteLogged). A write that keeps failing is warned once,
+// again only when its failure changes kind, and its end once
+// (alertspool.Failing).
 func (e *Engine) spoolNeeds(n int) {
 	if !e.d.Alerts.On() || (e.needsSpooled != nil && *e.needsSpooled == n) {
 		return
 	}
+	err := e.d.Alerts.WriteLogged(e.log, alertspool.Record{At: e.now(), Kind: alertspool.FactoryNeedsYou, Count: new(min(n, 10000))})
+	if e.needsFailing.Log(e.log, err, "alert spool: factory_needs_you not written; tried again on the next tick",
+		"alert spool: factory_needs_you written again") {
+		return
+	}
 	e.needsSpooled = new(n)
-	e.spool(alertspool.Record{Kind: alertspool.FactoryNeedsYou, Count: new(min(n, 10000))})
 }
 
 // spoolBeat replaces the factory's heartbeat with the tick that ended; a
-// failure is warned once until it changes.
+// heartbeat that keeps failing is warned once, again only when its failure
+// changes kind, and its end once (alertspool.Failing).
 func (e *Engine) spoolBeat() {
 	if !e.d.Alerts.On() {
 		return
 	}
-	msg := ""
-	if err := e.d.Alerts.Beat(e.now(), e.ticks); err != nil {
-		msg = err.Error()
-	}
-	if msg != "" && msg != e.beatErr {
-		e.log.Warn("alert spool: heartbeat not written", "err", msg)
-	}
-	e.beatErr = msg
+	e.beatFailing.Log(e.log, e.d.Alerts.Beat(e.now(), e.ticks), "alert spool: heartbeat not written", "alert spool: heartbeat written again")
 }

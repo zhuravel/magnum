@@ -372,7 +372,7 @@ stale_after = "90s"               # no page for this long makes the stream unhea
 # holds no webhook. A record (contract v1, internal/alertspool) carries enums, a kind's name, numbers and times, never a
 # pane line, an error, a PR title or a repository name: a kind paused or resumed, Codex's budget at its caps, a hold on
 # new Codex sessions, a stalled loop, the panes down, an infrastructure pause, a service down, an identity's failure,
-# GitHub's budget low, critical memory, low disk, the number of the factory's waits on you and each approval magnum
+# GitHub's budget low, critical memory, low disk, the number of each daemon's waits on you and each approval magnum
 # posts as you. A record is written once per change of state, whatever [herdr] notify, the quiet hours and your
 # screens' focus, never in a dry run; each daemon also replaces heartbeat-<daemon>.json at the end of each tick. Records
 # older than 7 days and past the newest 1000 are pruned.

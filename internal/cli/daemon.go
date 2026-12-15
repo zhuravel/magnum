@@ -191,7 +191,7 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 			fmt.Fprintf(c.Stderr, "magnum daemon: refresh the herdr plugin in %s: %v\n", dir, err)
 		}
 	}
-	e := engine.FromApp(a, daemonGate(c, a), func(d *engine.Deps) {
+	e := engine.FromApp(a, daemonGate(c, a), daemonNeeds(c, a), func(d *engine.Deps) {
 		if a.Runner != nil {
 			d.Boot = machineBoot(a.Runner) // control.go: sysctl on macOS, /proc elsewhere
 		}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,7 +33,7 @@ type spoolRec struct {
 }
 
 // spooled are the spool's records, oldest first, each checked against the
-// contract.
+// contract. A directory at a record's name (unprunable's) is no record.
 func spooled(t *testing.T, dir string) []spoolRec {
 	t.Helper()
 	ents, err := os.ReadDir(dir)
@@ -44,7 +45,7 @@ func spooled(t *testing.T, dir string) []spoolRec {
 	}
 	var names []string
 	for _, e := range ents {
-		if !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), ".") {
 			names = append(names, e.Name())
 		}
 	}
@@ -222,5 +223,120 @@ func TestAPauseThatEndsDuringAHerdrHoldEndsOnThatTick(t *testing.T) {
 	}
 	if n := h.rt.observeCount(); n != 0 {
 		t.Fatalf("the runtime's observe pass ran %d times while herdr is held", n)
+	}
+}
+
+// spoolLog gives the factory a spool in dir and a log the test reads.
+func spoolLog(dir string, log *syncBuffer) func(*Deps) {
+	return func(d *Deps) {
+		d.Alerts = alertspool.New(dir, alertspool.Factory)
+		d.Log = slog.New(slog.NewTextHandler(log, nil))
+	}
+}
+
+// readOnlySpool makes the spool's directory dir with mode 0555: every
+// record and heartbeat written into it fails, each try naming a new
+// temporary file. writable gives it back its 0755.
+func readOnlySpool(t *testing.T, dir string) (writable func()) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a directory whatever its mode")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	return func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A heartbeat that keeps failing (a spool folder of the wrong owner) is
+// warned once, not at each tick, though each try names a new temporary
+// file, and its end once. Before, the warning was keyed on the error's
+// text, so on the server it came 2,880 times a day.
+func TestAFactoryHeartbeatThatKeepsFailingIsWarnedOnce(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "alerts")
+	log := &syncBuffer{}
+	h := newHarness(t, spoolLog(dir, log))
+	writable := readOnlySpool(t, dir)
+	for range 4 {
+		h.tick()
+	}
+	if n := strings.Count(log.String(), "alert spool: heartbeat not written"); n != 1 {
+		t.Fatalf("%d warnings of the heartbeat in 4 ticks, want 1:\n%s", n, log.String())
+	}
+	writable()
+	h.tick()
+	h.tick()
+	if n := strings.Count(log.String(), "alert spool: heartbeat written again"); n != 1 {
+		t.Fatalf("%d lines of the heartbeat's recovery, want 1:\n%s", n, log.String())
+	}
+	if heartbeat(t, dir) == 0 {
+		t.Fatal("no heartbeat once the folder is writable")
+	}
+}
+
+// A write of the number of what waits on you that fails is tried again at
+// the next count, warned once while it keeps failing, and the count is
+// written once a write works. Before, the count counted as written before
+// its write, so a failed write lost it until the number changed.
+func TestAFailedWriteOfTheFactoryCountIsTriedAgainAndWarnedOnce(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "alerts")
+	log := &syncBuffer{}
+	h := newHarness(t, spoolLog(dir, log))
+	writable := readOnlySpool(t, dir)
+	for range 3 {
+		h.e.spoolNeeds(2)
+	}
+	if n := strings.Count(log.String(), "factory_needs_you not written"); n != 1 {
+		t.Fatalf("%d warnings of the count's write in 3 tries, want 1:\n%s", n, log.String())
+	}
+	writable()
+	h.e.spoolNeeds(2)
+	h.e.spoolNeeds(2)
+	var counts []int
+	for _, r := range spooled(t, dir) {
+		counts = append(counts, *r.Count)
+	}
+	if !slices.Equal(counts, []int{2}) {
+		t.Fatalf("counts %v, want [2] once the folder is writable", counts)
+	}
+	if n := strings.Count(log.String(), "factory_needs_you written again"); n != 1 {
+		t.Fatalf("%d lines of the write's recovery, want 1:\n%s", n, log.String())
+	}
+}
+
+// A record whose prune failed is in place: the factory does not warn that
+// it was not written, does not write the same count again, and warns the
+// failed prune once, not at each record.
+func TestAFactoryRecordWhosePruneFailedIsWrittenAndThePruneWarnedOnce(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "alerts")
+	log := &syncBuffer{}
+	h := newHarness(t, spoolLog(dir, log))
+	old := filepath.Join(dir, "1-review-kind_paused.json") // a record no prune can remove: a directory with a file in it
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "held"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		h.e.spoolNeeds(1)
+	}
+	h.e.loopStalled(h.ctx, 10*time.Minute)
+	if got := spoolKinds(spooled(t, dir)); !slices.Equal(got, []string{"factory_needs_you", "daemon_stalled"}) {
+		t.Fatalf("records %v, want the count once and the stall", got)
+	}
+	if strings.Contains(log.String(), "not written") {
+		t.Fatalf("a record in place was warned as not written:\n%s", log.String())
+	}
+	if n := strings.Count(log.String(), "alert spool: old records not pruned"); n != 1 {
+		t.Fatalf("%d warnings of the prune, want 1:\n%s", n, log.String())
 	}
 }

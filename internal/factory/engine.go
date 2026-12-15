@@ -651,10 +651,11 @@ type Engine struct {
 	// needs.json (saveNeeds), its time left out; nil before the first write.
 	needsSaved []byte
 	// needsSpooled is the number of what waits on you the alert spool last
-	// got (spoolNeeds), nil before the first; beatErr the heartbeat's last
-	// failure ("" none).
-	needsSpooled *int
-	beatErr      string
+	// got (spoolNeeds), nil before the first; needsFailing and beatFailing
+	// are the warnings of its write and of the heartbeat's (spoolBeat):
+	// once while they keep failing.
+	needsSpooled              *int
+	needsFailing, beatFailing alertspool.Failing
 	// pruned is when the screen's own requests were last pruned
 	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves),
 	// keptPruned the fixers' kept commits (pruneKept), deliveriesPruned the

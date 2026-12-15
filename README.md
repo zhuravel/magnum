@@ -6464,12 +6464,18 @@ whatever `[herdr] notify`, the quiet hours and your screens' focus, and never in
 | `factory_needs_you` | the number of the factory's waits on you changes (the first count after its start too, 0 included) | count |
 | `self_approved` | magnum posts an approval as your own account (`auto_approve_as`) | pr |
 | `round_overdue` | a PR's review round has been due for `[daemon] round_overdue_after` and has not started, once per stall | pr, count (whole hours since it came due) |
+| `review_needs_you` | the number of the review daemon's waits on you changes (the first count after its start too, 0 included): its part of `magnum needs`, the items there that come from the review daemon (a PR the factory daemon lists too is the factory's, in `factory_needs_you`); read once a tick within 5 seconds, only while the spool is on, from the registries and local files alone; a read that fails (your own PRs not read included), panics or runs out of time writes nothing, never a 0 | count |
 
 Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
 (`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while
 its unit runs. Records older than 7 days, and past the newest 1000 of both daemons, go at each write. The
 golden files of `internal/alertspool/testdata/v1` are the contract the watcher's tests copy; a new field is
 additive within v1, a breaking change bumps `v`.
+
+A write that fails is a warning in the daemon's log. One made again each tick (the heartbeat, a count's
+record, which is tried again until it is written) warns once while it keeps failing, again only when it fails
+another way, and says once when it works again. A record whose prune alone failed is in place and counts as
+written; the failed prune warns once for the daemon until a prune works again.
 
 ### Factory: writing code from a Jira key or a prompt
 
@@ -10137,6 +10143,11 @@ are then still read from magnum's registry, and the red line says so right after
 magnum's registry was not read, the red line also says so after the count (`▲ 2 WAIT ON YOU (magnum's registry
 not read) · oldest …`), because the count then misses the waits of magnum's review daemon. When neither part was
 read, the line gives both notes (`(magnum's registry not read, the factory's home not read)`).
+
+With the alert spool on ([The alert spool](#the-alert-spool-what-needs-you-for-a-watcher-of-the-machine)), each
+daemon writes the number of its own items of this list whenever it changes: the factory daemon its list's
+(`factory_needs_you`), the review daemon the items here that come from it (`review_needs_you`; a PR the factory
+lists too is the factory's while the factory daemon runs, so no PR counts in both).
 
 The list joins three sources and gives each PR one item:
 

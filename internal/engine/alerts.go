@@ -36,7 +36,7 @@ func (e *Engine) spool(r alertspool.Record) {
 	if r.At.IsZero() {
 		r.At = e.now()
 	}
-	if err := e.d.Alerts.Write(r); err != nil {
+	if err := e.d.Alerts.WriteLogged(e.log, r); err != nil { // a failed prune alone is logged once there
 		e.log.Warn("alert spool: record not written", "kind", r.Kind, "err", err)
 	}
 }
@@ -87,19 +87,14 @@ func (e *Engine) spoolSoftCap(ctx context.Context, level usage.Level, snap usage
 }
 
 // spoolBeat replaces the daemon's heartbeat at the end of a tick, with the
-// tick's number; a failure is warned once until it changes.
+// tick's number; a heartbeat that keeps failing is warned once, again only
+// when its failure changes kind, and its end once (alertspool.Failing).
 func (e *Engine) spoolBeat() {
 	if e.d.DryRun || !e.d.Alerts.On() {
 		return
 	}
 	err := e.d.Alerts.Beat(e.now(), uint64(e.tickSeq.Load())) //nolint:gosec // G115: a count of ticks begun, never negative
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	if e.changed("alerts.beat", msg) && err != nil {
-		e.log.Warn("alert spool: heartbeat not written", "err", err)
-	}
+	e.beatFailing.Log(e.log, err, "alert spool: heartbeat not written", "alert spool: heartbeat written again")
 }
 
 // spoolLowDisk writes disk_low when provisioning a slot of repo first meets

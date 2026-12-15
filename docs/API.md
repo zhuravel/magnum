@@ -4733,6 +4733,13 @@ const Version = 1
     A new field is additive within it; a breaking change bumps it.
 
 
+VARIABLES
+
+var ErrNotPruned = errors.New("old records not pruned")
+    ErrNotPruned marks Write's error when the record is in place and only the
+    prune after it failed: the record counts as written.
+
+
 FUNCTIONS
 
 func Check(data []byte) error
@@ -4762,6 +4769,24 @@ const (
 )
     The daemons.
 
+type Failing struct {
+	// Has unexported fields.
+}
+    Failing is the warning state of a spool write that is made again and
+    again while it fails: the heartbeat and a count each tick, the prune at
+    each record. A write that keeps failing is warned once, not once per try:
+    Log warns when the writes start failing and when their failure changes kind,
+    and says once when they work again. The kind is the error without the
+    names of its files (an *fs.PathError's or *os.LinkError's Op and Err),
+    since each try names a new temporary file. The zero value has not failed;
+    it is safe for concurrent use.
+
+func (f *Failing) Log(log *slog.Logger, err error, failed, again string, attrs ...any) bool
+    Log takes err, the outcome of one try, and logs on log: failed (with err
+    and attrs) when err starts a failure or changes its kind, again (with attrs)
+    when err is nil after a failure, nothing otherwise. It reports whether err
+    is set.
+
 type Kind string
     Kind is what a record says.
 
@@ -4783,6 +4808,7 @@ const (
 	FactoryNeedsYou Kind = "factory_needs_you" // the number of the factory's waits on you changed (count)
 	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
 	RoundOverdue    Kind = "round_overdue"     // a PR's review round is due and has not started past its bound (pr, count: whole hours since it was due)
+	ReviewNeedsYou  Kind = "review_needs_you"  // the number of the review daemon's waits on you changed (count)
 )
     The kinds of contract v1.
 
@@ -4859,7 +4885,14 @@ func (s *Spool) Write(r Record) error
     <unixnano>-<daemon>-<kind>.json, mode 0644, by a rename inside the directory
     (a symlink at the name is replaced, never followed), creating the directory
     0755 when it is missing; then it prunes (KeepFor, KeepMax). A record the
-    contract refuses writes nothing.
+    contract refuses writes nothing. A prune that fails after the record is in
+    place is ErrNotPruned.
+
+func (s *Spool) WriteLogged(log *slog.Logger, r Record) error
+    WriteLogged is Write, its error the write's alone: nil once the record is
+    in place, whether the prune after it worked or not. A prune that failed
+    (ErrNotPruned) is logged on log once for every writer of s until a prune
+    works again (Failing), since every record prunes.
 
 ```
 
@@ -14294,6 +14327,14 @@ type Deps struct {
 	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
+	// ReviewNeeds counts the items of `magnum needs` that come from the
+	// review daemon: the CLI's own read of that list (the registries and
+	// local files only), which the daemon's wiring sets, since the engine
+	// imports neither the CLI nor the screens; an error when magnum's
+	// registry or your own PRs were not read. Read once a tick, only while the spool is on and
+	// within reviewNeedsTimeout, for the review_needs_you record
+	// (review_needs.go). nil = no record.
+	ReviewNeeds func(ctx context.Context) (n int, err error)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).

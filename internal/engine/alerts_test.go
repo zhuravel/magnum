@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +50,8 @@ func newSpoolHarness(t *testing.T, mods ...func(*harness)) (*harness, string) {
 }
 
 // spooled are the spool's records, oldest first, each checked against the
-// contract; raw holds their bytes together.
+// contract; raw holds their bytes together. A directory at a record's name
+// (unprunable's) is no record.
 func spooled(t *testing.T, dir string) (recs []spoolRec, raw []byte) {
 	t.Helper()
 	ents, err := os.ReadDir(dir)
@@ -61,7 +63,7 @@ func spooled(t *testing.T, dir string) (recs []spoolRec, raw []byte) {
 	}
 	var names []string
 	for _, e := range ents {
-		if !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), ".") {
 			names = append(names, e.Name())
 		}
 	}
@@ -98,6 +100,92 @@ func kinds(recs []spoolRec) []string {
 }
 
 func str(p *string) string { return deref(p) }
+
+// readOnlySpool makes the spool's directory dir with mode 0555: every
+// record and heartbeat written into it fails, each try naming a new
+// temporary file. writable gives it back its 0755.
+func readOnlySpool(t *testing.T, dir string) (writable func()) {
+	t.Helper()
+	skipAsRoot(t)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writable = func() {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	return writable
+}
+
+// unprunable leaves in the spool's directory dir an old record that no
+// prune can remove (a directory with a file in it, at a record's name), as
+// a record of another user in a shared folder would be.
+func unprunable(t *testing.T, dir string) {
+	t.Helper()
+	old := filepath.Join(dir, "1-factory-kind_paused.json")
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "held"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A heartbeat that keeps failing (a spool folder of the wrong owner) is
+// warned once, not on each tick, though each try names a new temporary
+// file, and its end once. Before, the warning was keyed on the error's
+// text, so on the server it came 2,880 times a day.
+func TestAHeartbeatThatKeepsFailingIsWarnedOnce(t *testing.T) {
+	logs := &syncBuffer{}
+	h, dir := newSpoolHarness(t, func(h *harness) {
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	writable := readOnlySpool(t, dir)
+	for range 4 {
+		h.tick()
+	}
+	if n := strings.Count(logs.String(), "alert spool: heartbeat not written"); n != 1 {
+		t.Fatalf("%d warnings of the heartbeat in 4 ticks, want 1:\n%s", n, logs.String())
+	}
+	writable()
+	h.tick()
+	h.tick()
+	if n := strings.Count(logs.String(), "alert spool: heartbeat written again"); n != 1 {
+		t.Fatalf("%d lines of the heartbeat's recovery, want 1:\n%s", n, logs.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "heartbeat-review.json")); err != nil {
+		t.Fatalf("no heartbeat once the folder is writable: %v", err)
+	}
+}
+
+// A record whose prune failed is in place, so the spool does not warn
+// that it was not written; the failed prune is warned once, not at each
+// record.
+func TestARecordWhosePruneFailedIsWrittenAndThePruneWarnedOnce(t *testing.T) {
+	logs := &syncBuffer{}
+	h, dir := newSpoolHarness(t, func(h *harness) {
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	unprunable(t, dir)
+	h.e.loopStalled(10 * time.Minute)
+	h.e.loopRecovered(12 * time.Minute)
+	h.e.spoolLowDisk("talkable/talkable", true)
+	recs, _ := spooled(t, dir)
+	if got := kinds(recs); !slices.Equal(got, []string{"daemon_stalled", "daemon_recovered", "disk_low"}) {
+		t.Fatalf("records %v", got)
+	}
+	if strings.Contains(logs.String(), "record not written") {
+		t.Fatalf("a record in place was warned as not written:\n%s", logs.String())
+	}
+	if n := strings.Count(logs.String(), "alert spool: old records not pruned"); n != 1 {
+		t.Fatalf("%d warnings of the prune, want 1:\n%s", n, logs.String())
+	}
+}
 
 // A kind's pause writes one kind_paused record, however often the same
 // pause is reported again while it runs, with the kind, the reason and
