@@ -1695,6 +1695,20 @@ stays pinned (magnum unpin)", `magnum status` lists every pin with the PR's stat
 age; `pins` in the JSON), and the board's summary pill adds how many of its pins hold a closed PR
 ("📌 4 pinned · 2 on closed PRs", only when there is one).
 
+A round that is due and does not start sets off the round alarm. The bound is `[daemon] round_overdue_after`
+(default `2h`; `"0"` turns the alarm off). Time inside `quiet_hours` does not count. When a PR's round has been
+due this long and has not started, magnum sends one urgent toast in the board's words: "repo#7:
+re-review overdue | re-review due 2h ago and not started: an agent of the PR is working or blocked". It also
+writes one `pr.round_overdue` event and one `round_overdue` record of the alert spool, and `magnum status` lists
+the PR under what needs you. Any gate counts: an agent of the PR still at work, a setup that fails and retries
+without a charge, a broken slot, a gate that never lifts. When the round starts, the stall ends by itself (with
+`pr.round_overdue_ended` if the alarm went off). Your own holds never count: a mute, a snooze, a pin, `magnum
+pause`, a drain, a paused or unwatched watch, a Codex flag, your typing in its panes. The timing rules, a fix or
+whiteboard at work and a move of the panes do not count either. Nor do the waits that alert on their own: a
+paused agent kind, the Codex and GitHub budgets, an identity, a service, herdr, the memory hold, an
+infrastructure pause. Review capacity, the pool's free slots and quiet hours neither start nor end a stall. The
+stall lives in the registry (`pr.<id>.overdue`), so a restart keeps its start.
+
 A slot its guard holds (`head_drift`: a commit made in it or a moved HEAD, `unpushed_commits`: commits on
 no remote, `dirty_worktree`: a person's changes) keeps its PR waiting, and every sentence that says so names
 the way back with the slot in quotes: "waiting: slot talkable/talkable-integration#867 is held: head_drift
@@ -6421,6 +6435,7 @@ whatever `[herdr] notify`, the quiet hours and your screens' focus, and never in
 | `disk_low` | a slot cannot be provisioned for lack of disk (once until one can), or the factory's disk below half its floor | |
 | `factory_needs_you` | the number of the factory's waits on you changes (the first count after its start too, 0 included) | count |
 | `self_approved` | magnum posts an approval as your own account (`auto_approve_as`) | pr |
+| `round_overdue` | a PR's review round has been due for `[daemon] round_overdue_after` and has not started, once per stall | pr, count (whole hours since it came due) |
 
 Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
 (`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while

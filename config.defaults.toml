@@ -145,6 +145,18 @@ test_workers = 2                  # every review pane gets VITEST_MAX_WORKERS (v
                                   # VITEST_MAX_FORKS (vitest 2 and 3) set to this, and VITEST_MIN_THREADS and
                                   # VITEST_MIN_FORKS to 1, unless its pool's, role's or kind's env sets one; jest 29
                                   # reads no such variable (0 = set none)
+# The round alarm (its own block, so it merges apart from the keys above).
+round_overdue_after = "2h"        # a PR whose review round has been due this long and has not started (quiet_hours do
+                                  # not count) gets one urgent toast, a pr.round_overdue event, a round_overdue alert
+                                  # spool record and a line in `magnum status`, each naming what holds it as the board
+                                  # does (an agent of the PR at work, a setup that fails and retries, a broken slot, a
+                                  # gate that never lifts); it ends by itself when the round starts. Your own holds
+                                  # (mute, snooze, pin, pause, drain, a paused or unwatched watch, a codex flag, your
+                                  # typing in its panes), the timing rules and the waits with an alert of their own (a
+                                  # paused agent kind, the Codex and GitHub budgets, an identity, a service, herdr,
+                                  # memory, an infrastructure pause, a fix or whiteboard at work) never count; review
+                                  # capacity, the pool's free slots and quiet_hours neither start nor end the count
+                                  # ("0" = off; else at least 30m)
 
 [herdr]
 socket = "~/.config/herdr/herdr.sock"  # your herdr session: toasts show there; the slot guards read your agents there

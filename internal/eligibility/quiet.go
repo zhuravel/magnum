@@ -38,3 +38,38 @@ func QuietHours(spec string, now time.Time) bool {
 func QuietHoursHold(spec string, now time.Time, judgeAlone bool) bool {
 	return !judgeAlone && QuietHours(spec, now)
 }
+
+// OutsideQuietHours is how much of the time from from to to the quiet-hours
+// window spec (QuietHours) does not cover: to-from less every quiet window's
+// part between them, each window laid out on the wall clock of from's
+// location. It is 0 when to is not after from, and to-from for an empty or
+// invalid spec. The round alarm counts a round's stall with it, since no
+// round of the timing rules starts inside quiet hours.
+func OutsideQuietHours(spec string, from, to time.Time) time.Duration {
+	if !to.After(from) {
+		return 0
+	}
+	total := to.Sub(from)
+	w, ok, err := config.ParseQuietHours(spec)
+	if err != nil || !ok {
+		return total
+	}
+	loc := from.Location()
+	for d := time.Date(from.Year(), from.Month(), from.Day()-1, 0, 0, 0, 0, loc); d.Before(to); d = d.AddDate(0, 0, 1) {
+		start := time.Date(d.Year(), d.Month(), d.Day(), w.Start/60, w.Start%60, 0, 0, loc)
+		end := time.Date(d.Year(), d.Month(), d.Day(), w.End/60, w.End%60, 0, 0, loc)
+		if !end.After(start) { // it crosses midnight
+			end = end.AddDate(0, 0, 1)
+		}
+		if start.Before(from) {
+			start = from
+		}
+		if end.After(to) {
+			end = to
+		}
+		if end.After(start) {
+			total -= end.Sub(start)
+		}
+	}
+	return total
+}

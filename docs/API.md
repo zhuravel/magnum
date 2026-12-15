@@ -4758,6 +4758,7 @@ const (
 	DiskLow         Kind = "disk_low"          // a volume's free space is below its floor
 	FactoryNeedsYou Kind = "factory_needs_you" // the number of the factory's waits on you changed (count)
 	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
+	RoundOverdue    Kind = "round_overdue"     // a PR's review round is due and has not started past its bound (pr, count: whole hours since it was due)
 )
     The kinds of contract v1.
 
@@ -7005,6 +7006,11 @@ const DefaultReviewFooter = "**Reviewed commit:** `{{.Short}}`\n" +
     reply; a review request), collapsed under <details> (config.defaults.toml
     documents it word for word).
 
+const DefaultRoundOverdueAfter = 2 * time.Hour
+    DefaultRoundOverdueAfter is [daemon] round_overdue_after's default: a PR's
+    round due this long, outside quiet_hours, and not started raises the round
+    alarm (engine round_overdue.go).
+
 const DefaultSimplifyRerunLines = 150
     DefaultSimplifyRerunLines is claude-simplify's rerun_min_lines: about two
     new functions' worth of code since it last looked.
@@ -8441,6 +8447,14 @@ type Daemon struct {
 	StraySweep      bool     `toml:"stray_sweep"`
 	MemoryHoldAfter Duration `toml:"memory_hold_after"`
 	TestWorkers     int      `toml:"test_workers"`
+
+	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
+	// bound: a PR whose review round has been due and not started this
+	// long, quiet_hours not counted, raises the alarm once per stall,
+	// whatever gate holds it, except the operator's own holds and the waits
+	// that are expected or have their own alert (engine round_overdue.go).
+	// 0 = off; else at least 30m.
+	RoundOverdueAfter Duration `toml:"round_overdue_after"`
 }
 
 func (d Daemon) CooldownUntil(at *time.Time) time.Time
@@ -11327,6 +11341,14 @@ func DeltaCheck(d config.Daemon, f PRFacts) bool
     than RereviewMinLines changed code lines. Whether the round is forced or
     requested (then it runs in full) is the caller's business.
 
+func OutsideQuietHours(spec string, from, to time.Time) time.Duration
+    OutsideQuietHours is how much of the time from from to to the quiet-hours
+    window spec (QuietHours) does not cover: to-from less every quiet window's
+    part between them, each window laid out on the wall clock of from's
+    location. It is 0 when to is not after from, and to-from for an empty or
+    invalid spec. The round alarm counts a round's stall with it, since no round
+    of the timing rules starts inside quiet hours.
+
 func QuietHours(spec string, now time.Time) bool
     QuietHours reports whether now falls inside the quiet-hours window spec,
     a local "HH:MM-HH:MM" such as "01:00-07:00" (config.ParseQuietHours).
@@ -12869,6 +12891,11 @@ func KVPROpen(prID int64) string
 func KVPROpenHold(prID int64) string
     KVPROpenHold holds the hold `magnum open` set on a PR it restored (OpenHold
     as JSON).
+
+func KVPROverdue(prID int64) string
+    KVPROverdue holds a waiting PR's stall: its round due and not started
+    (Overdue as JSON). noteOverdue writes it, and deletes it when the stall
+    ends.
 
 func KVPRReplyRound(prID int64) string
     KVPRReplyRound holds the last reply round of a PR (ReplyRound as JSON):
@@ -15490,6 +15517,28 @@ type Options struct {
 	Claim *Claim
 }
     Options tune Run.
+
+type Overdue struct {
+	// Since is the first tick that found the round due and not started.
+	Since time.Time `json:"since"`
+	// Kind is the round in words: "re-review", "forced review", "delta
+	// check", ...
+	Kind string `json:"kind"`
+	// Why is what holds it, as the board says it (overdueWhy), of the last
+	// wait the alarm counted.
+	Why string `json:"why"`
+	// Alerted is when the alarm went off; zero until it does.
+	Alerted time.Time `json:"alerted,omitzero"`
+}
+    Overdue is a waiting PR's stall (KVPROverdue).
+
+func ParseOverdue(s string) (Overdue, bool)
+    ParseOverdue reads a KVPROverdue value; ok is false for "" or a value it
+    cannot read.
+
+func (o Overdue) Sentence(now time.Time) string
+    Sentence is the alarm in words: "re-review due 40h ago and not started:
+    an agent of the PR is working or blocked".
 
 type PRTarget struct {
 	Ref    string `json:"ref,omitempty"`

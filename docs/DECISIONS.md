@@ -27835,6 +27835,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
   stays, TestTheAuthorListsStillRefuseATrustedAuthor, TestTheSkipListWinsOverTheTrustedListForAStandingApprovalToo
   (it fails with a trust that ignores the skip list), TestATrustedAuthorsPushOfTheAgentsInstructionsIsStillReReviewed
   and, in pipeline, TestJudgeEventsGiveATrustedAuthorWhatTheOtherListsGive. Every golden is unchanged.
+- **The round alarm: a round due and not started for 2 hours tells the operator, whatever holds it**
+  (2026-12-15). From 2026-12-13 to 2026-12-15 a PR's re-review was due (rereview_pending, its eligible time past)
+  for about 40 hours and never started: an agent of a finished round ran a shell loop, so it read "working", and
+  dispatch skipped the PR at every tick ("an agent of the PR is working or blocked"). The day before, another PR's
+  setup failed at every try on an idle agent that never parked, and the busy retry charges no attempt, so the PR
+  never needed attention. The board showed the reason both times, but nothing told the operator; they found both
+  by hand. `magnum heartbeat` rechecks the factory's fix loops, not review rounds. Now, after noteWaits records
+  every waiting PR's wait, the engine keeps a stall per PR (`pr.<id>.overdue`: since when, the round, and what
+  holds it in the board's words). Its time outside `[daemon] quiet_hours` is counted, and at `[daemon]
+  round_overdue_after` (default 2h; "0" = off, else at least 30m) the alarm goes off once per stall: one urgent
+  toast keyed by the stall's start ("re-review due 2h ago and not started: an agent of the PR is working or
+  blocked"), one `pr.round_overdue` event and a `round_overdue` record of the alert spool (pr, and the whole hours
+  since it came due; a new kind of contract v1, with its golden). `magnum status` lists the PR under what needs
+  you until the round starts. The stall ends by itself: at the first tick that finds the round started (a round
+  state past claiming, or `last_round_started_at` after the stall began), the PR no longer waiting, or a wait the
+  alarm does not count (with `pr.round_overdue_ended` when it had gone off). A setup in flight (claiming) keeps it,
+  so setups that fail and retry count as one stall. It counts any gate of a due round: the dispatcher's gates of
+  no reason of their own, a retry, a broken or guarded slot, and a round nothing holds that no dispatch starts. It
+  never counts the operator's holds (a mute, a snooze, a pin, `magnum pause`, a drain, a paused or unwatched watch,
+  a codex flag, the human cooldown), the timing rules (or a `next_eligible_at` still ahead), a fix or whiteboard at
+  work, a move of the panes, or the waits that have an alert of their own (a paused agent kind, the Codex budget,
+  GitHub's budget, an identity, a service, herdr, the memory hold, an infrastructure pause). Review capacity, the
+  pool's free slots and quiet hours neither start nor end a stall: they hold every PR in turn, and the busy gate of
+  2026-12-13 showed as capacity whenever three other rounds ran. The stall lives in the registry, so a restart
+  keeps its start. Rejected: moving the PR to needs_attention (no round starts there by itself, so the alarm could
+  not end when the gate lifts), an alarm in the factory's heartbeat (the review daemon knows the waits, the factory
+  does not), counting only the busy gate (the next stall will have another cause), and a separate low-key note for
+  capacity held for hours (rounds have timeouts, and the board shows the capacity wait). Left out: a mark on the
+  board's row and an item in `magnum needs` (the board's needs-you rule keeps its marks and items equal, so both
+  would change together). Tests, failing first: TestARoundDueButHeldByABusyAgentAlarmsOnceAfterTwoHoursAndEndsWhenTheRoundStarts,
+  TestTheRoundAlarmDoesNotCountQuietHours, TestARoundWhoseSetupFailsUnchargedAtEveryTryAlarmsAfterTwoHours,
+  TestTheRoundAlarmKeepsItsStallAcrossADaemonRestart, TestAMuteEndsTheStallAndItsClockStartsAgainAfterTheUnmute,
+  TestRoundOverdueAfterZeroKeepsNoStall, TestTheRoundAlarmCountsOnlyTheWaitsThatAreNeitherTheOperatorsNorExpected,
+  TestTheRoundAlarmSaysTheRoundHowLongAndTheBoardsReason (engine);
+  TestStatusListsAPRWhoseRoundIsOverdueAsNeedingYou (cli);
+  TestTheRoundOverdueAlarmIsTwoHoursByDefaultAndAUserConfigTurnsItOff, TestRoundOverdueAfterIsOffOrAtLeastThirtyMinutes
+  (config); TestOutsideQuietHoursLeavesOutEveryQuietWindowBetweenTheTwoTimes (eligibility); the round_overdue golden
+  (alertspool).
 - **The simplify reviewer waits for its subagents through the Agent tool, never with a polling loop**
   (2026-12-15). On 2026-12-13 a claude-simplify agent started its four subagents and then waited for their reports
   with a background shell loop (`sleep 5` until all four report files exist). The loop ran on after magnum cut the

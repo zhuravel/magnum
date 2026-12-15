@@ -280,6 +280,14 @@ type Daemon struct {
 	StraySweep      bool     `toml:"stray_sweep"`
 	MemoryHoldAfter Duration `toml:"memory_hold_after"`
 	TestWorkers     int      `toml:"test_workers"`
+
+	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
+	// bound: a PR whose review round has been due and not started this
+	// long, quiet_hours not counted, raises the alarm once per stall,
+	// whatever gate holds it, except the operator's own holds and the waits
+	// that are expected or have their own alert (engine round_overdue.go).
+	// 0 = off; else at least 30m.
+	RoundOverdueAfter Duration `toml:"round_overdue_after"`
 }
 
 // CooldownUntil is at + human_cooldown, the end of the human cooldown a
@@ -1255,6 +1263,7 @@ func Defaults() *Config {
 			StraySweep:               true,
 			MemoryHoldAfter:          Duration{DefaultMemoryHoldAfter},
 			TestWorkers:              DefaultTestWorkers,
+			RoundOverdueAfter:        Duration{DefaultRoundOverdueAfter},
 			SystemdUnit:              systemd.DefaultReviewUnit,
 		},
 		Herdr:     Herdr{Socket: "~/.config/herdr/herdr.sock", Notify: true},

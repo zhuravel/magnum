@@ -857,6 +857,7 @@ func statusGatherPRs(ctx context.Context, d statusDeps, now time.Time, r *status
 		}
 	}
 	statusStalemates(ctx, st, prs, repoByID, r)
+	statusOverdue(ctx, st, prs, repoByID, now, r)
 	statusQueueMarks(ctx, st, r.Queue, now)
 	statusSortQueue(r.Queue)
 	fixPRs := make([]fixPR, 0, len(prs))
@@ -907,6 +908,29 @@ func statusStalemates(ctx context.Context, st *store.Store, prs []store.PR, repo
 		r.Attention = append(r.Attention, statusAttention{Subject: ref, Message: tui.StalemateWhat(urls),
 			Fix: "decide it: `magnum review " + ref + "` has the judge re-decide, `magnum approve " + ref + "` or `magnum request-changes " +
 				ref + "` posts your verdict (the board's r, A/C)"})
+	}
+}
+
+// statusOverdue lists as attention rows the waiting PRs whose round alarm
+// went off (engine.KVPROverdue, round_overdue.go): their round has been
+// due past [daemon] round_overdue_after and has not started. The row says
+// it in the alarm's words; a stall that has not gone off yet, or one left on
+// a PR that no longer waits (the daemon ends it at its next tick), is not
+// listed. One read of every PR's stall.
+func statusOverdue(ctx context.Context, st *store.Store, prs []store.PR, repoByID map[int64]store.Repo, now time.Time, r *statusReport) {
+	stalls, err := st.KVValues(ctx, "pr.*.overdue")
+	if err != nil {
+		r.Warnings = append(r.Warnings, "round alarms: "+err.Error())
+		return
+	}
+	for _, pr := range prs {
+		o, ok := engine.ParseOverdue(stalls[engine.KVPROverdue(pr.ID)])
+		if !ok || o.Alerted.IsZero() || !slices.Contains(statusQueued, pr.State) {
+			continue
+		}
+		ref := inspPRLabel(repoByID[pr.RepoID].FullName(), pr.Number)
+		r.Attention = append(r.Attention, statusAttention{Subject: ref, Message: o.Sentence(now),
+			Fix: "`magnum status " + ref + "` and `magnum watch " + ref + "` show what holds it; the alarm ends when the round starts"})
 	}
 }
 

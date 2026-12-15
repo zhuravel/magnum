@@ -79,11 +79,13 @@ type prWait struct {
 }
 
 // noteOperatorWaits runs after noteWaits recorded every waiting PR's wait:
-// the held toasts of requested rounds and the pause's held requests.
+// the held toasts of requested rounds, the pause's held requests, the pin
+// waits and the round alarm (round_overdue.go).
 func (e *Engine) noteOperatorWaits(ctx context.Context, waits []prWait, now time.Time) {
 	e.noteHeldRequested(ctx, waits, now)
 	e.notePauseHeld(ctx, waits, now)
 	e.notePinWaits(ctx, waits, now)
+	e.noteOverdue(ctx, waits, now)
 }
 
 // notePinWaits toasts once per PR and pin when a round has waited

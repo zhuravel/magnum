@@ -75,3 +75,33 @@ func TestQuietHours(t *testing.T) {
 		})
 	}
 }
+
+// OutsideQuietHours is the time between from and to that quiet hours do not
+// cover: the round alarm counts only that much of a round's stall.
+func TestOutsideQuietHoursLeavesOutEveryQuietWindowBetweenTheTwoTimes(t *testing.T) {
+	day := func(d, h, m int) time.Time { return time.Date(2026, 1, d, h, m, 0, 0, time.UTC) }
+	for _, tc := range []struct {
+		name     string
+		spec     string
+		from, to time.Time
+		want     time.Duration
+	}{
+		{"no quiet hours", "", day(14, 1, 0), day(15, 1, 0), 24 * time.Hour},
+		{"a spec that does not read counts all", "3-10", day(14, 1, 0), day(14, 2, 0), time.Hour},
+		{"to before from", "03:00-10:00", day(14, 12, 0), day(14, 11, 0), 0},
+		{"no window between", "03:00-10:00", day(14, 11, 0), day(14, 13, 30), 2*time.Hour + 30*time.Minute},
+		{"one window inside", "03:00-10:00", day(14, 2, 0), day(14, 11, 0), 2 * time.Hour},
+		{"from inside a window", "03:00-10:00", day(14, 4, 0), day(14, 11, 0), time.Hour},
+		{"to inside a window", "03:00-10:00", day(14, 1, 0), day(14, 5, 0), 2 * time.Hour},
+		{"both inside one window", "03:00-10:00", day(14, 4, 0), day(14, 9, 0), 0},
+		{"three nights", "03:00-10:00", day(14, 1, 0), day(16, 12, 0), 38 * time.Hour},
+		{"a window across midnight", "22:00-06:00", day(14, 21, 0), day(15, 7, 0), 2 * time.Hour},
+		{"from inside a window across midnight", "22:00-06:00", day(15, 1, 0), day(15, 8, 0), 2 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := OutsideQuietHours(tc.spec, tc.from, tc.to); got != tc.want {
+				t.Fatalf("OutsideQuietHours(%q, %s, %s) = %s, want %s", tc.spec, tc.from.Format("02 15:04"), tc.to.Format("02 15:04"), got, tc.want)
+			}
+		})
+	}
+}
