@@ -419,7 +419,7 @@ func TestTheListsOtherPartsAreReadAtMostEveryFiveSeconds(t *testing.T) {
 	home.src.now = func() time.Time { return at }
 	for _, step := range []time.Duration{0, time.Second, needsRefresh - time.Second, needsRefresh} {
 		at = now.Add(step)
-		if items, ok := home.read(ctx, needsPID); len(items) != 1 || !ok {
+		if items, ok, own := home.read(ctx, needsPID); len(items) != 1 || !ok || !own {
 			t.Fatalf("home's items at +%v: %+v, want your PR", step, items)
 		}
 	}

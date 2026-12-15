@@ -9,6 +9,7 @@ import (
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
@@ -160,5 +161,29 @@ func TestTheCountFailsWhenTheRegistryIsNotReadOrItsTimeRanOut(t *testing.T) {
 	}
 	if n, err := d.ReviewNeeds(context.Background()); err != nil || n != 0 {
 		t.Fatalf("with an empty registry: %d, %v; want 0", n, err)
+	}
+}
+
+// The count fails, and so writes no record, when home's read of your own
+// PRs fails: those PRs are the review daemon's waits, so a count without
+// them could page 0 while one waits. A factory registry this build does
+// not read (one of another schema, at each factory install that brings a
+// migration) leaves your own PRs read, and the count stands: it is the
+// review part of `magnum needs`, your own PR included.
+func TestTheCountFailsWhenYourOwnPRsAreNotRead(t *testing.T) {
+	f, now := needsFixture(t)
+	withStatusMagnum(t, ownFailsMagnum{})
+	if n, err := daemonCount(t, f); !errors.Is(err, errOwnUnread) {
+		t.Fatalf("your own PRs not read: %d, %v; want errOwnUnread", n, err)
+	}
+
+	writeFactoryRegistryAt(t, loaded(t, f.Ctx).Layout.FactoryDB(), 1)
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{mergeIsYours(now)}})
+	want, _ := reviewItemsOfNeeds(t, f)
+	if want != 4 {
+		t.Fatalf("magnum needs: %d review items, want 4: the fixture's 3 and your own PR", want)
+	}
+	if n, err := daemonCount(t, f); err != nil || n != want {
+		t.Fatalf("a factory registry of another schema: %d, %v; want %d: your own PRs were read", n, err, want)
 	}
 }

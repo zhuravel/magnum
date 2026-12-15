@@ -181,6 +181,7 @@ type homeNeedsRows struct {
 	at    time.Time
 	items []needyou.Item
 	ok    bool
+	own   bool
 }
 
 func newHomeNeedsRows(c *Context) *homeNeedsRows {
@@ -188,15 +189,16 @@ func newHomeNeedsRows(c *Context) *homeNeedsRows {
 }
 
 // read is home's items while the factory daemon of pid runs (0: none),
-// and whether home was read in full: false when its registry is there but
-// does not open for a read (its tasks are then not read, your own PRs
-// are), or the read fails.
-func (h *homeNeedsRows) read(ctx context.Context, pid int) ([]needyou.Item, bool) {
+// whether home was read in full (ok: false when its registry is there but
+// does not open for a read, its tasks then not read and your own PRs
+// read, or the read fails), and whether your own PRs were read (own: false
+// when their read failed, whatever the factory's registry).
+func (h *homeNeedsRows) read(ctx context.Context, pid int) (items []needyou.Item, ok, own bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.src.now()
 	if fresh(h.at, now) {
-		return h.items, h.ok
+		return h.items, h.ok, h.own
 	}
 	h.at = now
 	whole := true
@@ -207,9 +209,9 @@ func (h *homeNeedsRows) read(ctx context.Context, pid int) ([]needyou.Item, bool
 			whole = false
 		}
 	}
-	items, ok := h.src.homeNeeds(ctx, pid, h.src.heldRegistry())
-	h.items, h.ok = items, ok && whole
-	return h.items, h.ok
+	items, ok, own = h.src.homeNeeds(ctx, pid, h.src.heldRegistry())
+	h.items, h.ok, h.own = items, ok && whole, own
+	return h.items, h.ok, h.own
 }
 
 // openFactoryRead is the factory's registry for a read that never migrates
@@ -233,6 +235,21 @@ func gatherNeeds(ctx context.Context, c *Context, st *store.Store) needyou.List 
 // gatherNeedsRows is gatherNeeds and the review daemon's rows it read,
 // which `magnum goto` routes a PR's wait by.
 func gatherNeedsRows(ctx context.Context, c *Context, st *store.Store) (needyou.List, []tui.PRBoardRow) {
+	r := gatherNeedsRead(ctx, c, st)
+	return r.list, r.rows
+}
+
+// needsRead is one read of what waits on you (gatherNeedsRead): the list,
+// the review daemon's rows it read, and whether home read your own PRs,
+// which the list's HomeUnread does not tell apart from a factory registry
+// this build does not read.
+type needsRead struct {
+	list    needyou.List
+	rows    []tui.PRBoardRow
+	ownRead bool
+}
+
+func gatherNeedsRead(ctx context.Context, c *Context, st *store.Store) needsRead {
 	pid := controlSys.FactoryAlive(c.Layout)
 	fitems, fok := readFactoryNeeds(c.Layout, pid)
 	home := newHomeNeedsRows(c)
@@ -240,30 +257,39 @@ func gatherNeedsRows(ctx context.Context, c *Context, st *store.Store) (needyou.
 	review := newReviewNeedsRows(c, st)
 	defer review.close()
 	rows, rok := review.read(ctx, inspNow())
-	hitems, hok := home.read(ctx, pid)
-	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow()), rows
+	hitems, hok, own := home.read(ctx, pid)
+	return needsRead{list: needsOf(fitems, fok, hitems, hok, rows, rok, inspNow()), rows: rows, ownRead: own}
 }
 
 // errReviewUnread is reviewNeedsCount's error when the list could not read
 // magnum's registry (the list's Review is false).
 var errReviewUnread = errors.New("magnum's registry was not read")
 
+// errOwnUnread is reviewNeedsCount's error when home's read of your own
+// PRs failed.
+var errOwnUnread = errors.New("your own PRs were not read")
+
 // reviewNeedsCount is the review daemon's part of what waits on you, as
 // `magnum needs` shows it: the items of gatherNeeds's list (the same read
 // of the same registries and local files, st magnum's; no GitHub, network,
 // git or gh) that come from the review daemon; a PR the factory daemon
 // lists too is the factory's (needyou.Merge). It fails when magnum's
-// registry was not read, and when ctx ended before the read did.
+// registry was not read, when home's read of your own PRs (review waits)
+// failed, and when ctx ended before the read did. A factory registry this
+// build does not read leaves your own PRs read, so the count stands.
 func reviewNeedsCount(ctx context.Context, c *Context, st *store.Store) (int, error) {
-	l := gatherNeeds(ctx, c, st)
+	r := gatherNeedsRead(ctx, c, st)
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if !l.Review {
+	if !r.list.Review {
 		return 0, errReviewUnread
 	}
+	if !r.ownRead {
+		return 0, errOwnUnread
+	}
 	n := 0
-	for _, it := range l.Items {
+	for _, it := range r.list.Items {
 		if it.Daemon == needyou.DaemonReview {
 			n++
 		}
@@ -337,7 +363,7 @@ func (b *boardNeeds) list(ctx context.Context) needyou.List {
 	} else {
 		rows, rok = b.review.read(ctx, inspNow())
 	}
-	hitems, hok := b.home.read(ctx, pid)
+	hitems, hok, _ := b.home.read(ctx, pid)
 	if b.c.Config.OwnPRsOnFactory() {
 		own := ownKeys(b.c.Config, hitems, rows)
 		b.own.Store(&own)
@@ -541,12 +567,14 @@ func (s *factoryScreenSource) reviewNeeds() *reviewNeedsRows {
 // homeNeeds is what home puts in NEEDS YOU (tui.HomeNeeds), read as a frame
 // reads home (Frame) from the factory's registry reg (nil: your own PRs
 // alone) while the factory daemon of pid runs (0: none), for a screen that
-// draws no home, and whether it read every row: a read of reg that fails
-// reads your own PRs alone, and a read of your PRs that fails leaves them
-// out, both reported as not read.
-func (s *factoryScreenSource) homeNeeds(ctx context.Context, pid int, reg *registry.Registry) ([]needyou.Item, bool) {
+// draws no home, whether it read every row (whole), and whether it read
+// your own PRs (own; true with no magnum registry to read them from): a
+// read of reg that fails reads your own PRs alone, and a read of your PRs
+// that fails leaves them out, both reported as not whole, the second as
+// not own too.
+func (s *factoryScreenSource) homeNeeds(ctx context.Context, pid int, reg *registry.Registry) (items []needyou.Item, whole, own bool) {
 	if reg == nil && s.magnum == nil {
-		return nil, true
+		return nil, true, true
 	}
 	agents, _ := s.agentsStore() // without them, home's rows still say what waits on you
 	read := func(reg *registry.Registry) ([]needyou.Item, bool, error) {
@@ -563,12 +591,12 @@ func (s *factoryScreenSource) homeNeeds(ctx context.Context, pid int, reg *regis
 	items, ok, err := read(reg)
 	switch {
 	case err == nil:
-		return items, ok
+		return items, ok, ok
 	case reg != nil && s.magnum != nil:
-		items, _, err = read(nil) // the registry did not read: your own PRs still do
+		items, ok, err = read(nil) // the registry did not read: your own PRs still do
 		if err == nil {
-			return items, false
+			return items, false, ok
 		}
 	}
-	return nil, false
+	return nil, false, s.magnum == nil
 }
