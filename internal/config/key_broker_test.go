@@ -59,6 +59,11 @@ func TestAKeyBrokerAppIsCheckedAsTheBrokerRequires(t *testing.T) {
 		}(), []string{"token_permissions organization_projects: the key broker never mints it"}},
 		"administration": {func() Identity { i := brokerApp("kb"); i.TokenPermissions["administration"] = "read"; return i }(),
 			[]string{"token_permissions administration: the key broker never mints it"}},
+		"a permission outside the broker's allowlist": {func() Identity { i := brokerApp("kb"); i.TokenPermissions["packages"] = "read"; return i }(),
+			[]string{"identity kb: token_permissions packages: the key broker mints only actions, checks, contents, deployments, issues, " +
+				"members, metadata, pull_requests and statuses"}},
+		"a level above the broker's allowlist": {func() Identity { i := brokerApp("kb"); i.TokenPermissions["statuses"] = "write"; return i }(),
+			[]string{`identity kb: token_permissions statuses = "write": the key broker mints it at read at most`}},
 		"a gh login": {Identity{Name: "kb", Kind: "gh", Login: "kb", KeyBroker: "/run/magnum-keys/keys.sock"},
 			[]string{"identity kb: key_broker is for kind app (magnum mints no token for your own gh login)"}},
 		"a former App": {func() Identity { i := formerApp("kb"); i.KeyBroker = "/run/magnum-keys/keys.sock"; return i }(),

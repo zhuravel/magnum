@@ -141,7 +141,7 @@ func doctorKeyBrokers(ctx context.Context, cfg *config.Config) []doctorCheck {
 		}
 		seen = append(seen, id.KeyBroker)
 		name := "key broker " + id.KeyBroker
-		b := doctorKeyBroker(id.KeyBroker)
+		b := doctorKeyBroker(id.KeyBroker, identity.BrokerUnits(cfg)...)
 		if err := b.Place(); err != nil {
 			out = append(out, doctorSkipped(name, "not asked from here: "+err.Error()+"; run `magnum doctor` from an SSH login as this account"))
 			continue

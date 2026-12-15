@@ -1431,11 +1431,27 @@ func BrokerNeverMints(perm string) bool {
 	return slices.Contains(brokerNeverMints, perm) || strings.HasPrefix(perm, "organization_")
 }
 
+// brokerAllowlist is the key broker's allowlist (in its code: a change is
+// a reviewed change of the broker, never a policy's): each permission it
+// mints, at most at this level. checks, deployments and statuses stop at
+// read: magnum only reads them, and a write could satisfy a required check
+// or start a deployment.
+var brokerAllowlist = map[string]string{
+	"actions": "write", "checks": "read", "contents": "write", "deployments": "read", "issues": "write",
+	"members": "read", "metadata": "read", "pull_requests": "write", "statuses": "read",
+}
+
+// BrokerMintsAtMost is the highest level ("read" or "write") at which the
+// key broker mints permission perm, "" for one outside its allowlist
+// (brokerAllowlist), every permission it never mints among them.
+func BrokerMintsAtMost(perm string) string { return brokerAllowlist[perm] }
+
 // validateKeyBroker checks the key broker of App id (key_broker; nothing
 // without one): it is the App's only key source, an absolute socket path,
 // and the broker's mints are narrowed (token_repositories and
-// token_permissions, without a permission it never mints), since the
-// broker refuses any other mint and each refusal pages the operator.
+// token_permissions, each permission one of its allowlist at most at its
+// level there), since the broker refuses any other mint and each refusal
+// pages the operator.
 func (id Identity) validateKeyBroker() []error {
 	if id.KeyBroker == "" {
 		return nil
@@ -1451,11 +1467,23 @@ func (id Identity) validateKeyBroker() []error {
 		errs = append(errs, fmt.Errorf("identity %s: key_broker needs token_repositories and token_permissions: the key broker refuses a mint that does not narrow both", id.Name))
 	}
 	for _, k := range slices.Sorted(maps.Keys(id.TokenPermissions)) {
-		if BrokerNeverMints(k) {
+		switch top := BrokerMintsAtMost(k); {
+		case BrokerNeverMints(k):
 			errs = append(errs, fmt.Errorf("identity %s: token_permissions %s: the key broker never mints it (workflows, administration, secrets, organization_*)", id.Name, k))
+		case top == "":
+			errs = append(errs, fmt.Errorf("identity %s: token_permissions %s: the key broker mints only %s", id.Name, k, brokerAllowlistWords()))
+		case top == "read" && id.TokenPermissions[k] == "write":
+			errs = append(errs, fmt.Errorf("identity %s: token_permissions %s = %q: the key broker mints it at read at most", id.Name, k, id.TokenPermissions[k]))
 		}
 	}
 	return errs
+}
+
+// brokerAllowlistWords names the permissions of the key broker's allowlist,
+// "actions, checks, … and statuses".
+func brokerAllowlistWords() string {
+	keys := slices.Sorted(maps.Keys(brokerAllowlist))
+	return strings.Join(keys[:len(keys)-1], ", ") + " and " + keys[len(keys)-1]
 }
 
 // appFieldsSet names the keys of a live App id sets: its ids, its key

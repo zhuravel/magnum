@@ -712,6 +712,34 @@ func (c *Client) ChangedPaths(ctx context.Context, dir, base, head string, paths
 	return c.diffNames(ctx, dir, base, head, nil, pathspecs)
 }
 
+// CommitPaths lists the paths that the commits of head not reachable from
+// base change, each against its first parent, sorted and once each: a
+// merge commit's are what it brings from its other parents, which
+// ChangedPaths misses when base has them too (a merge of base itself).
+// GitHub checks each pushed commit so when it refuses an App's push of
+// workflow files. One `git log --diff-merges=first-parent base..head`, with
+// every commit walked (--full-history --sparse): a pathspec otherwise
+// prunes a merge that keeps the paths of a later parent.
+func (c *Client) CommitPaths(ctx context.Context, dir, base, head string, pathspecs ...string) ([]string, error) {
+	if err := checkRange(base, head); err != nil {
+		return nil, err
+	}
+	args := append([]string{"log", "--no-show-signature", "--no-color", "--format=", "--name-only", "-z", "--no-renames",
+		"--full-history", "--sparse", "--diff-merges=first-parent", base + ".." + head, "--"}, pathspecs...)
+	res, err := c.git(ctx, dir, call{label: fmt.Sprintf("log --name-only %s..%s", base, head)}, args...)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for p := range strings.SplitSeq(string(res.Stdout), "\x00") {
+		if p = strings.TrimLeft(p, "\n"); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	slices.Sort(paths)
+	return slices.Compact(paths), nil
+}
+
 // ModifiedPaths is ChangedPaths without the files head adds: the paths that
 // exist at the merge base and that head modifies, deletes or changes the
 // type of (a rename counts as the deletion of its old path), whose history

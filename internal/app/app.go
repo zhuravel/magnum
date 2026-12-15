@@ -377,7 +377,8 @@ func newIdentity(cfg *config.Config, layout paths.Layout, run execx.Runner, http
 	}
 	httpClient = githubHTTPClient(cfg.GitHub.Transport, run, httpClient, layout, id.Name)
 	app := identity.NewApp(id, layout, httpClient, getenv, nil, identity.WithRunner(run),
-		identity.WithRepos(identity.WatchedRepos(cfg, id.Name)...), identity.WithFixer(identity.FixRepos(cfg, id.Name)...))
+		identity.WithRepos(identity.WatchedRepos(cfg, id.Name)...), identity.WithFixer(identity.FixRepos(cfg, id.Name)...),
+		identity.WithKeyBrokerUnits(identity.BrokerUnits(cfg)...))
 	// A 401 means the installation token was revoked: mint a new one and
 	// retry the call once.
 	return app, &github.Client{Run: run, Reauth: app.Reauth, Env: map[string]string{

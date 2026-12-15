@@ -784,6 +784,62 @@ func TestRealTreeFilesMatchesLikeChangedPaths(t *testing.T) {
 	}
 }
 
+// CommitPaths sees a change a merge of the base brings, against the
+// merge's first parent, which the diff against that base (ChangedPaths)
+// does not: the base has it too.
+func TestRealCommitPathsSeesWhatAMergeOfTheBaseBrings(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	dir := fx.origin
+	fx.git(dir, "checkout", "--quiet", "-b", "feature")
+	fx.commit(dir, "app/x.rb", "x\n", "Feature adds x")
+	fx.git(dir, "checkout", "--quiet", "main")
+	fx.commit(dir, ".github/workflows/ci.yml", "on: push\n", "Main moves its workflow")
+	fx.git(dir, "checkout", "--quiet", "feature")
+	fx.git(dir, "merge", "--quiet", "--no-edit", "main")
+	fx.commit(dir, "app/y.rb", "y\n", "Feature adds y")
+
+	if got, err := fx.c.ChangedPaths(ctx, dir, "main", "feature", ".github/workflows"); err != nil || len(got) != 0 {
+		t.Fatalf("ChangedPaths = %q, %v; want none (main has the workflow too)", got, err)
+	}
+	got, err := fx.c.CommitPaths(ctx, dir, "main", "feature", ".github/workflows")
+	if err != nil || !slices.Equal(got, []string{".github/workflows/ci.yml"}) {
+		t.Fatalf("CommitPaths = %q, %v; want the merge's ci.yml", got, err)
+	}
+	if got, err := fx.c.CommitPaths(ctx, dir, "main", "feature"); err != nil ||
+		!slices.Equal(got, []string{".github/workflows/ci.yml", "app/x.rb", "app/y.rb"}) {
+		t.Fatalf("CommitPaths() = %q, %v", got, err)
+	}
+	if got, err := fx.c.CommitPaths(ctx, dir, "feature", "main"); err != nil || len(got) != 0 {
+		t.Fatalf("CommitPaths of a merged base = %q, %v; want none", got, err)
+	}
+
+	// A merge that git could have fast-forwarded (no commit of the branch
+	// before it) keeps the workflow of its later parent alone, which a
+	// pathspec's history simplification prunes.
+	fx.git(dir, "checkout", "--quiet", "-b", "early", "main~1")
+	fx.git(dir, "merge", "--quiet", "--no-ff", "--no-edit", "main")
+	fx.commit(dir, "app/z.rb", "z\n", "Early adds z")
+	if got, err := fx.c.CommitPaths(ctx, dir, "main", "early", ".github/workflows"); err != nil ||
+		!slices.Equal(got, []string{".github/workflows/ci.yml"}) {
+		t.Fatalf("CommitPaths of a merge git could fast-forward = %q, %v; want the merge's ci.yml", got, err)
+	}
+
+	// A side branch that adds a workflow and removes it again pushes both
+	// commits, though the merge brings nothing.
+	fx.git(dir, "checkout", "--quiet", "-b", "side", "main")
+	fx.commit(dir, ".github/workflows/s.yml", "on: push\n", "Side adds s")
+	fx.git(dir, "rm", "--quiet", ".github/workflows/s.yml")
+	fx.git(dir, "commit", "--quiet", "-m", "Side drops s")
+	fx.git(dir, "checkout", "--quiet", "-b", "joined", "main")
+	fx.commit(dir, "app/j.rb", "j\n", "Joined adds j")
+	fx.git(dir, "merge", "--quiet", "--no-ff", "--no-edit", "side")
+	if got, err := fx.c.CommitPaths(ctx, dir, "main", "joined", ".github/workflows"); err != nil ||
+		!slices.Equal(got, []string{".github/workflows/s.yml"}) {
+		t.Fatalf("CommitPaths of a side branch's own workflow commits = %q, %v", got, err)
+	}
+}
+
 // FileLog lists the commits of a revision that changed one file, newest
 // first and at most n, never one that only another branch or a later base
 // has, and takes the path literally; ModifiedPaths leaves out the files the

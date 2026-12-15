@@ -252,6 +252,46 @@ func TestAPushAsPublishThatChangesWorkflowsWaitsForTheWorkflowsPermission(t *tes
 	}
 }
 
+// A workflow change that reaches the branch through a merge of its base
+// is in the push too: GitHub compares a merge commit with its first
+// parent, so the push_as App's push of a branch that merged a base whose
+// workflows moved is refused as well, though the branch's own diff against
+// the base leaves them alone. The publish waits, as for its own change.
+func TestAPushAsPublishOfAMergedBaseThatChangedWorkflowsWaits(t *testing.T) {
+	r := newReadyRig(t)
+	r.pushAsFixer()
+	pushes := r.pushCounter()
+	task := r.codingTask("PR-12384", "bug")
+	r.taskFile(task.ID, reportFile, planReport("app/credit.rb", "spec/models/"))
+	r.taskFile(task.ID, acceptanceFile, acceptanceJSON)
+	r.startStage(task)
+	// The writer merges the base, whose workflow moved, then commits.
+	r.moveMaster(".github/workflows/ci.yml", "name: ci\non: push\n")
+	r.git(r.copyDir, "fetch", "--quiet", "origin")
+	r.git(r.copyDir, "merge", "--quiet", "--no-ff", "--no-edit", "origin/master")
+	r.commit(task.JiraKey+" its change", map[string]string{
+		"app/credit.rb":                     strings.Replace(creditRB, "    0\n", "    10\n", 1),
+		"spec/models/credit_points_spec.rb": "expect: 10 in app/credit.rb\n",
+	})
+	r.taskFile(task.ID, proofFile, `{"specs": ["spec/models/credit_points_spec.rb"]}`)
+	r.ended(task, "fx-writer")
+	r.toBody(task)
+	if got := r.reload(task.ID); got.Stage != "ready" || got.State != registry.TaskNeedsYou {
+		t.Fatalf("%s at %s waits %q, want its ready card", got.State, got.Stage, got.WaitsWhat)
+	}
+	if q := r.decideOn(task.ID, r.card(task.ID), ChoicePush, "", ""); q.State != registry.RequestDone {
+		t.Fatalf("push request %s: %q", q.State, q.Result)
+	}
+	got := r.published(task.ID)
+	if got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, ".github/workflows/ci.yml") ||
+		!strings.Contains(got.WaitsWhat, fixwork.NeedsWorkflowsWords) {
+		t.Fatalf("task %s at %s waits %q, want the Workflows wait naming ci.yml", got.State, got.Stage, got.WaitsWhat)
+	}
+	if pushes() != 0 || r.remoteHead(task.Branch) != "" {
+		t.Errorf("%d pushes, remote %q; want nothing pushed", pushes(), r.remoteHead(task.Branch))
+	}
+}
+
 // Without push_as the publish pushes as you, who may push workflow files:
 // nothing of the check applies.
 func TestAPublishWithoutPushAsPushesAChangeToWorkflowsAsYouDo(t *testing.T) {

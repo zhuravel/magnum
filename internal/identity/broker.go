@@ -33,6 +33,7 @@ package identity
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,11 +51,19 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/systemd"
 )
 
 const (
 	// brokerLineMax is the most bytes of a request line, without its newline.
 	brokerLineMax = 16384
+	// brokerWriteTimeout bounds the write of a request line, which ctx
+	// cannot cut (exchange): one line of at most 16 KiB to a local socket.
+	brokerWriteTimeout = 5 * time.Second
+	// brokerDialTimeout bounds the dial, which ctx cannot cut either
+	// (exchange): a Unix socket's connect answers at once, a full backlog
+	// with an error.
+	brokerDialTimeout = 5 * time.Second
 	// brokerAnswerMax caps the read of an answer: every answer fits in it.
 	brokerAnswerMax = 64 << 10
 	// brokerTimeout is how long one request may take: a mint signs a JWT
@@ -87,7 +96,8 @@ var ErrBrokerWorkflows = fmt.Errorf("%s (%w)", BrokerWorkflowsWords, ErrWorkflow
 // read.
 type BrokerPlaceError struct {
 	Cgroup string
-	Err    error // the read of /proc/self/cgroup that failed; nil when it was read
+	Err    error    // the read of /proc/self/cgroup that failed; nil when it was read
+	Units  []string // the daemons' units the broker allows, beside an SSH login's scope
 }
 
 func (e *BrokerPlaceError) Error() string {
@@ -97,7 +107,8 @@ func (e *BrokerPlaceError) Error() string {
 	case strings.Contains(e.Cgroup, "/user@"):
 		return fmt.Sprintf("runs in a pane: the key broker refuses it (cgroup %s)", e.Cgroup)
 	}
-	return fmt.Sprintf("runs outside magnum's daemon units and SSH logins: the key broker refuses it (cgroup %s)", e.Cgroup)
+	return fmt.Sprintf("runs outside magnum's daemon units (%s) and SSH logins: the key broker refuses it (cgroup %s)",
+		strings.Join(e.Units, ", "), e.Cgroup)
 }
 
 // Is makes a BrokerPlaceError ErrBrokerPlace.
@@ -216,9 +227,11 @@ type Broker struct {
 	cgroup func() ([]byte, error)
 	uid    int
 	now    func() time.Time
+	units  []string // the daemons' system units whose cgroups the broker allows (WithBrokerUnits)
 
 	mu        sync.Mutex
 	instance  string               // the broker's instance as last answered ("" = none yet)
+	past      []string             // the instances before it, newest last: a late token of one is stale
 	gen       uint64               // counts the instances seen after the first: the broker's restarts
 	lastHello time.Time            // when Hello last asked
 	holds     map[string]time.Time // identity -> no op before (rate)
@@ -240,6 +253,31 @@ func WithBrokerCgroup(read func() ([]byte, error), uid int) BrokerOption {
 	return func(b *Broker) { b.cgroup, b.uid = read, uid }
 }
 
+// WithBrokerUnits names the daemons' system units the broker allows
+// beside an SSH login's session scope ([daemon] and [factory]
+// systemd_unit: BrokerUnits); none given, or only empty names, keep the
+// defaults (systemd.DefaultReviewUnit, systemd.DefaultFactoryUnit).
+func WithBrokerUnits(units ...string) BrokerOption {
+	return func(b *Broker) {
+		if named := slices.DeleteFunc(slices.Clone(units), func(u string) bool { return u == "" }); len(named) > 0 {
+			b.units = named
+		}
+	}
+}
+
+// BrokerUnits are the daemons' system units of cfg ([daemon] and [factory]
+// systemd_unit, their defaults where unset or cfg is nil), whose cgroups
+// the key broker allows.
+func BrokerUnits(cfg *config.Config) []string {
+	if cfg == nil {
+		return slices.Clone(defaultBrokerUnits)
+	}
+	return []string{cmp.Or(cfg.Daemon.SystemdUnit, systemd.DefaultReviewUnit), cmp.Or(cfg.Factory.SystemdUnit, systemd.DefaultFactoryUnit)}
+}
+
+// defaultBrokerUnits are the daemons' units when nothing names them.
+var defaultBrokerUnits = []string{systemd.DefaultReviewUnit, systemd.DefaultFactoryUnit}
+
 // WithBrokerClock sets the clock of the broker's holds and hellos.
 func WithBrokerClock(now func() time.Time) BrokerOption { return func(b *Broker) { b.now = now } }
 
@@ -254,6 +292,7 @@ func NewBroker(socket string, opts ...BrokerOption) *Broker {
 		cgroup: func() ([]byte, error) { return os.ReadFile("/proc/self/cgroup") },
 		uid:    os.Getuid(),
 		now:    time.Now,
+		units:  slices.Clone(defaultBrokerUnits),
 	}
 	for _, o := range opts {
 		o(b)
@@ -266,21 +305,27 @@ var (
 	sharedBrokers = map[string]*Broker{}
 )
 
-// SharedBroker is the process's one client of the key broker at socket,
-// which every App identity naming it shares.
-func SharedBroker(socket string) *Broker {
+// SharedBroker is the process's one client of the key broker at socket
+// that allows the daemons' units (WithBrokerUnits: none given, the
+// defaults), which every App identity naming it shares.
+func SharedBroker(socket string, units ...string) *Broker {
+	b := NewBroker(socket, WithBrokerUnits(units...))
+	key := strings.Join(append([]string{socket}, b.units...), "\x00") // the defaults named or not: one client
 	sharedMu.Lock()
 	defer sharedMu.Unlock()
-	if b := sharedBrokers[socket]; b != nil {
-		return b
+	if old := sharedBrokers[key]; old != nil {
+		return old
 	}
-	b := NewBroker(socket)
-	sharedBrokers[socket] = b
+	sharedBrokers[key] = b
 	return b
 }
 
 // Socket is the broker's socket path.
 func (b *Broker) Socket() string { return b.socket }
+
+// Units are the daemons' system units whose cgroups the broker allows
+// (WithBrokerUnits).
+func (b *Broker) Units() []string { return slices.Clone(b.units) }
 
 // instanceOf is the broker's instance as last answered ("" = none yet).
 func (b *Broker) instanceOf() string {
@@ -297,14 +342,19 @@ func (b *Broker) Generation() uint64 {
 	return b.gen
 }
 
-// brokerCgroups are the cgroups the key broker allows (its
-// magnum_keys_allowed_cgroups): the review and the factory daemon's system
-// units and an SSH login's session scope, in the runtime account's slice.
-// A '*' matches one or more characters within one part of the path.
-var brokerCgroups = []string{
-	"/user.slice/user-{uid}.slice/magnum-review.service",
-	"/user.slice/user-{uid}.slice/magnum-factory.service",
-	"/user.slice/user-{uid}.slice/session-*.scope",
+// cgroups are the cgroups the key broker allows (its
+// magnum_keys_allowed_cgroups): the daemons' system units (b.units: the
+// review and the factory daemon's) and an SSH login's session scope, in
+// the runtime account's slice. A '*' matches one or more characters within
+// one part of the path; a unit's name holds none (config's systemd_unit
+// check).
+func (b *Broker) cgroups() []string {
+	slice := "/user.slice/user-" + strconv.Itoa(b.uid) + ".slice/"
+	out := make([]string, 0, len(b.units)+1)
+	for _, u := range b.units {
+		out = append(out, slice+u)
+	}
+	return append(out, slice+"session-*.scope")
 }
 
 // inPane reports whether the broker refuses this process (Place): a pane,
@@ -328,13 +378,12 @@ func (b *Broker) Place() error {
 	if cg == "" {
 		return &BrokerPlaceError{Err: errors.New("no cgroup v2 line (0::)")}
 	}
-	uid := strconv.Itoa(b.uid)
-	for _, pat := range brokerCgroups {
-		if cgroupMatch(strings.ReplaceAll(pat, "{uid}", uid), cg) {
+	for _, pat := range b.cgroups() {
+		if cgroupMatch(pat, cg) {
 			return nil
 		}
 	}
-	return &BrokerPlaceError{Cgroup: cg}
+	return &BrokerPlaceError{Cgroup: cg, Units: slices.Clone(b.units)}
 }
 
 // cgroupMatch reports whether cgroup path cg matches pattern pat, part by
@@ -475,8 +524,15 @@ func (r brokerRequest) check() error {
 		if config.BrokerNeverMints(k) {
 			return fmt.Errorf("the key broker never mints %s", k)
 		}
-		if v := r.Permissions[k]; v != "read" && v != "write" {
+		v := r.Permissions[k]
+		if v != "read" && v != "write" {
 			return fmt.Errorf("permission %s: %q is not read or write", k, v)
+		}
+		switch top := config.BrokerMintsAtMost(k); {
+		case top == "":
+			return fmt.Errorf("the key broker mints no %s (outside its allowlist)", k)
+		case top == "read" && v == "write":
+			return fmt.Errorf("the key broker mints %s at read at most", k)
 		}
 	}
 	return nil
@@ -527,7 +583,29 @@ func (b *Broker) do(ctx context.Context, req brokerRequest, out any) (string, er
 	if err != nil || len(line) > brokerLineMax {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "bad_request", Why: "the request line is over 16384 bytes", Local: true}
 	}
-	raw, err := b.exchange(ctx, append(line, '\n'))
+	// A late token of the instance before a restart (a mint in flight
+	// across it, so revoked) is asked for once more, of the new instance.
+	for try := 0; ; try++ {
+		inst, err := b.ask(ctx, req, append(line, '\n'), out)
+		if !errors.Is(err, errBrokerStale) {
+			return inst, err
+		}
+		if try > 0 {
+			return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "unavailable", Why: "the broker answered twice from before its restart"}
+		}
+	}
+}
+
+// errBrokerStale is ask's error for a successful answer, a token above
+// all, of an instance from before the current one (observe).
+var errBrokerStale = errors.New("a token of the key broker from before its restart")
+
+// ask sends line, req encoded, and decodes the answer into out: its
+// instance, a refusal (refuse), or errBrokerStale for a late token of an
+// instance before the current one, whose out is left alone. A refusal
+// names no instance (the broker's protocol), so it is never stale.
+func (b *Broker) ask(ctx context.Context, req brokerRequest, line []byte, out any) (string, error) {
+	raw, err := b.exchange(ctx, line)
 	if err != nil {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "unavailable", Why: execx.Redact(err.Error())}
 	}
@@ -541,7 +619,9 @@ func (b *Broker) do(ctx context.Context, req brokerRequest, out any) (string, er
 	if !brokerInstanceRe.MatchString(ans.Instance) {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "internal", Why: "the answer names no instance"}
 	}
-	b.observe(ans.Instance)
+	if b.observe(ans.Instance) {
+		return "", errBrokerStale
+	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "internal", Why: "the answer has a field of an unexpected shape"}
 	}
@@ -555,19 +635,31 @@ func (b *Broker) do(ctx context.Context, req brokerRequest, out any) (string, er
 func (b *Broker) exchange(ctx context.Context, line []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, brokerTimeout)
 	defer cancel()
-	conn, err := b.dial(ctx, b.socket)
+	if err := ctx.Err(); err != nil {
+		return nil, err // no connection at all for a ctx that already ended
+	}
+	// The dial and the line go whole, whatever ctx does meanwhile: a
+	// connection closed with no bytes, or with part of a line, is a
+	// bad_request from an allowed peer, and the broker pages its admin for
+	// each one. Go's dialer closes a connection the kernel already queued
+	// on the broker when its ctx ends as connect returns, so the dial runs
+	// on a ctx of its own. Only the read of the answer ends with ctx.
+	dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), brokerDialTimeout)
+	conn, err := b.dial(dctx, b.socket)
+	dcancel()
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
-	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
-	defer stop()
+	_ = conn.SetWriteDeadline(time.Now().Add(brokerWriteTimeout))
 	if _, err := conn.Write(line); err != nil {
 		return nil, fmt.Errorf("write the request: %w", err)
 	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetReadDeadline(dl)
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
+	defer stop()
 	got, err := bufio.NewReaderSize(io.LimitReader(conn, brokerAnswerMax+1), 4096).ReadBytes('\n')
 	switch {
 	case len(got) > brokerAnswerMax:
@@ -654,17 +746,31 @@ func (b *Broker) remember(key string, e BrokerError, now time.Time) {
 
 // observe records the broker's instance: a change after the first means
 // it restarted, which revoked its tokens and cleared its rate window, so
-// Generation bumps and the holds and remembered refusals go.
-func (b *Broker) observe(instance string) {
+// Generation bumps and the holds and remembered refusals go. An instance
+// from before the current one is a late token of a mint sent before a
+// restart (revoked): stale, and nothing changes. Only successful answers
+// name an instance, so only they come here.
+func (b *Broker) observe(instance string) (stale bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	switch b.instance {
-	case instance:
-	case "":
+	switch {
+	case b.instance == instance:
+	case b.instance == "":
 		b.instance = instance
+	case slices.Contains(b.past, instance):
+		return true
 	default:
+		b.past = append(b.past, b.instance)
+		if len(b.past) > brokerPastMax {
+			b.past = b.past[len(b.past)-brokerPastMax:]
+		}
 		b.instance = instance
 		b.gen++
 		b.holds, b.refused = nil, nil
 	}
+	return false
 }
+
+// brokerPastMax is how many instances before the current one the client
+// remembers to tell a late token of an old instance from a restart.
+const brokerPastMax = 8

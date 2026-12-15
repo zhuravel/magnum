@@ -7222,6 +7222,11 @@ func AutofixStarts(v string) bool
     AutofixStarts reports whether autofix value v starts fix loops by itself
     (AutofixOwn or AutofixOpen).
 
+func BrokerMintsAtMost(perm string) string
+    BrokerMintsAtMost is the highest level ("read" or "write") at which
+    the key broker mints permission perm, "" for one outside its allowlist
+    (brokerAllowlist), every permission it never mints among them.
+
 func BrokerNeverMints(perm string) bool
     BrokerNeverMints reports whether the key broker refuses to mint permission
     perm whatever its policy: workflows, administration, secrets and every
@@ -32549,6 +32554,16 @@ func (c *Client) CommitAll(ctx context.Context, dir, message string, paths ...st
     with message, unsigned (commit.gpgsign=false whatever the repository says),
     and returns the new commit's id. Nothing to commit is an error.
 
+func (c *Client) CommitPaths(ctx context.Context, dir, base, head string, pathspecs ...string) ([]string, error)
+    CommitPaths lists the paths that the commits of head not reachable from
+    base change, each against its first parent, sorted and once each: a merge
+    commit's are what it brings from its other parents, which ChangedPaths
+    misses when base has them too (a merge of base itself). GitHub checks
+    each pushed commit so when it refuses an App's push of workflow files.
+    One `git log --diff-merges=first-parent base..head`, with every commit
+    walked (--full-history --sparse): a pathspec otherwise prunes a merge that
+    keeps the paths of a later parent.
+
 func (c *Client) CommitTime(ctx context.Context, dir, rev string) (time.Time, error)
     CommitTime is the committer time of revision rev in the repository at dir
     (git show -s --format=%ct, to the second).
@@ -34199,6 +34214,11 @@ var ErrWorkflowsNotGranted = errors.New("the App's installation lacks the Workfl
 
 FUNCTIONS
 
+func BrokerUnits(cfg *config.Config) []string
+    BrokerUnits are the daemons' system units of cfg ([daemon] and [factory]
+    systemd_unit, their defaults where unset or cfg is nil), whose cgroups the
+    key broker allows.
+
 func DirEnv(id config.Identity, layout paths.Layout) map[string]string
     DirEnv is the env that selects identity id's gh config dir without minting
     anything: an App's in layout's gh root (Layout.GhConfigDir), where the
@@ -34406,6 +34426,11 @@ func WithFixer(fullNames ...string) AppOption
     the installation's account as each repository's owner and an HTTPS probe of
     the first one. None = the App is no fixer.
 
+func WithKeyBrokerUnits(units ...string) AppOption
+    WithKeyBrokerUnits names the daemons' system units whose cgroups the
+    key broker allows (BrokerUnits of the config) for the shared client of
+    cfg.KeyBroker's socket. None given: the defaults.
+
 func WithRepos(fullNames ...string) AppOption
     WithRepos sets the "owner/name" repositories Check expects in the
     installation (see WatchedRepos); the first one is probed with gh.
@@ -34423,8 +34448,9 @@ type Broker struct {
 func NewBroker(socket string, opts ...BrokerOption) *Broker
     NewBroker returns the client of the key broker at socket.
 
-func SharedBroker(socket string) *Broker
-    SharedBroker is the process's one client of the key broker at socket,
+func SharedBroker(socket string, units ...string) *Broker
+    SharedBroker is the process's one client of the key broker at socket that
+    allows the daemons' units (WithBrokerUnits: none given, the defaults),
     which every App identity naming it shares.
 
 func (b *Broker) App(ctx context.Context, identity string) (BrokerApp, error)
@@ -34451,6 +34477,10 @@ func (b *Broker) Place() error
 
 func (b *Broker) Socket() string
     Socket is the broker's socket path.
+
+func (b *Broker) Units() []string
+    Units are the daemons' system units whose cgroups the broker allows
+    (WithBrokerUnits).
 
 type BrokerApp struct {
 	App           appInfo
@@ -34492,9 +34522,16 @@ func WithBrokerCgroup(read func() ([]byte, error), uid int) BrokerOption
 func WithBrokerClock(now func() time.Time) BrokerOption
     WithBrokerClock sets the clock of the broker's holds and hellos.
 
+func WithBrokerUnits(units ...string) BrokerOption
+    WithBrokerUnits names the daemons' system units the broker allows beside
+    an SSH login's session scope ([daemon] and [factory] systemd_unit:
+    BrokerUnits); none given, or only empty names, keep the defaults
+    (systemd.DefaultReviewUnit, systemd.DefaultFactoryUnit).
+
 type BrokerPlaceError struct {
 	Cgroup string
-	Err    error // the read of /proc/self/cgroup that failed; nil when it was read
+	Err    error    // the read of /proc/self/cgroup that failed; nil when it was read
+	Units  []string // the daemons' units the broker allows, beside an SSH login's scope
 }
     BrokerPlaceError is ErrBrokerPlace with where the process runs: its cgroup
     (the 0:: line of /proc/self/cgroup), or why that could not be read.

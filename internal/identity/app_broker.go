@@ -24,7 +24,11 @@ func (a *App) syncBroker(context.Context) {
 	gen := a.broker.Generation()
 	a.mu.Lock()
 	if a.token != "" && gen != a.brokerGen {
-		a.expires, a.retryAfter, a.failErr = time.Time{}, time.Time{}, nil
+		// Once per restart: the generation is the App's now, so the next
+		// Token keeps the backoff of a mint that fails meanwhile (a broker
+		// whose GitHub fails), and install takes the next token (expires
+		// is zero).
+		a.expires, a.retryAfter, a.failErr, a.brokerGen = time.Time{}, time.Time{}, nil, gen
 	}
 	a.mu.Unlock()
 	a.pmu.Lock()
