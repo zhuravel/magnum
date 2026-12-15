@@ -186,6 +186,11 @@ type Agents interface {
 	// work (ok false: unknown).
 	Tell(ctx context.Context, run store.Run, text string) error
 	BackgroundTasks(ctx context.Context, run store.Run) (int, bool)
+	// EndLeftovers ends the processes a reviewer's agent left running
+	// once its background work could not be stopped (round.endLeftovers):
+	// the shells its own process started, with what runs under them, never
+	// the agent itself; it returns how many it signalled.
+	EndLeftovers(ctx context.Context, run store.Run) (int, error)
 	// TurnError is the error a Codex turn ended with, from its session's
 	// rollout: how a refusal the pane scrolled past is still found
 	// (refused.go).

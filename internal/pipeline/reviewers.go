@@ -100,11 +100,12 @@ const timeUpText = timeUpAnchor + " this review had %s. Stop every background ta
 // timeUpMark names the report's first line in timeUpText.
 const timeUpMark = " (its first line: `%s`)"
 
-// stopBackgroundText is the one message an interrupted reviewer that left
+// StopBackgroundText is the one message an interrupted reviewer that left
 // background work running gets (stopBackground): one that timed out or
 // ended without its report (stopReviewer), or that the round's end cut
-// short (endStages).
-const stopBackgroundText = "This review is over. Stop every background task you started with TaskStop and do nothing else."
+// short (endStages). The engine tells it again to a finished round's agent
+// still at work (its busy_stale.go).
+const StopBackgroundText = "This review is over. Stop every background task you started with TaskStop and do nothing else."
 
 // headMovedStopText is that message for a reviewer a push cut short
 // (restart): the restart prompt follows it, so it does not say that the
@@ -417,7 +418,7 @@ func (rd *round) finishReviewer(ctx context.Context, role config.Role, run store
 // stopReviewer interrupts a reviewer whose run magnum ends without its
 // report (timed out, or ended without writing it), so it does not go on
 // working in the checkout once the round moves on, stops the background
-// work it left running (stopBackground, stopBackgroundText) and says what it
+// work it left running (stopBackground, StopBackgroundText) and says what it
 // did for the run's event.
 func (rd *round) stopReviewer(ctx context.Context, role config.Role, run store.Run) string {
 	if role.IsShell() {
@@ -425,7 +426,7 @@ func (rd *round) stopReviewer(ctx context.Context, role config.Role, run store.R
 	}
 	rd.interrupt(ctx, role, run, false)
 	note := "interrupted " + role.Name
-	if bg := rd.stopBackground(ctx, role, run, stopBackgroundText, true); bg.note != "" {
+	if bg := rd.stopBackground(ctx, role, run, StopBackgroundText, true); bg.note != "" {
 		note += "; " + bg.note
 	}
 	return note
@@ -472,13 +473,52 @@ type bgStop struct {
 // none is left or StopGrace passed (backgroundStopped). settle first waits
 // for the interrupted turn to end (waitIdle), so the message does not land
 // in it; a caller that waited already passes false. The note counts what
-// is left; magnum kills no process it did not start.
+// is left. Work the agent could not be told to stop, or left after
+// StopGrace, is ended (endLeftovers).
 func (rd *round) stopBackground(ctx context.Context, role config.Role, run store.Run, text string, settle bool) bgStop {
 	n, bg := rd.askStop(ctx, role, run, text, settle)
-	if n == 0 {
+	if n > 0 {
+		bg = rd.backgroundStopped(ctx, run, n)
+	}
+	return rd.endLeftovers(ctx, role, run, bg)
+}
+
+// eventLeftoversEnded is recorded (info) when the round ends the processes
+// an agent left running (endLeftovers): its role, its run and their count.
+const eventLeftoversEnded = "round.leftovers_ended"
+
+// endLeftovers ends the processes role's agent left running when its
+// background work could not be stopped (bg.failed: the stop note failed,
+// or the work ran on past StopGrace): the shells its own process started,
+// with what runs under them, never the agent itself (Agents.EndLeftovers).
+// A review round once ended with such a shell loop still polling, and its
+// agent stayed at work for some 40 hours, holding the PR's next round.
+// bg's note says how many it ended (or why it could not), and an event
+// names the role and the count.
+func (rd *round) endLeftovers(ctx context.Context, role config.Role, run store.Run, bg bgStop) bgStop {
+	if !bg.failed || !role.IsAgent() {
 		return bg
 	}
-	return rd.backgroundStopped(ctx, run, n)
+	n, err := rd.r.Agents.EndLeftovers(context.WithoutCancel(ctx), run)
+	switch {
+	case err != nil:
+		bg.note += fmt.Sprintf("; could not end its leftover processes: %v", err)
+	case n > 0:
+		bg.note += fmt.Sprintf("; ended its %s", leftoverProcesses(n))
+		rd.event(ctx, "info", eventLeftoversEnded,
+			fmt.Sprintf("%s: ended %s its agent left running after its run (SIGTERM to the shells it started, never the agent)",
+				role.Name, leftoverProcesses(n)),
+			map[string]any{"role": role.Name, "run": run.ID, "processes": n})
+	}
+	return bg
+}
+
+// leftoverProcesses spells n leftover processes.
+func leftoverProcesses(n int) string {
+	if n == 1 {
+		return "1 leftover process"
+	}
+	return fmt.Sprintf("%d leftover processes", n)
 }
 
 // askStop is stopBackground's message: it tells role's agent, when its

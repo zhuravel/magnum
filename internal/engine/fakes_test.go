@@ -1258,8 +1258,15 @@ type fakeAgents struct {
 	// with before sending (the run stays pending).
 	onSubmit  func(run store.Run, text string)
 	submitErr error
-	// onTell, when set, runs as Tell is called, with its run and text.
-	onTell func(run store.Run, text string)
+	// onTell, when set, runs as Tell is called, with its run and text;
+	// tellErr, when set, is what Tell then fails with (herdr's
+	// agent_not_ready, say: nothing typed).
+	onTell  func(run store.Run, text string)
+	tellErr error
+	// bgTasks is what BackgroundTasks counts for a run of each role (absent:
+	// none), and bgUnread makes it answer that the transcript cannot be read.
+	bgTasks  map[string]int
+	bgUnread bool
 	// onRetell, when set, runs as Retell is called, once the run is back
 	// at work, with its run and text; retellErr fails Retell first, as a
 	// session that is gone does.
@@ -1943,16 +1950,28 @@ func (f *fakeAgents) Compact(_ context.Context, s store.Session) error {
 	return err
 }
 
-// Tell records the text typed into run's agent and runs onTell.
+// Tell records the text typed into run's agent, runs onTell and fails with
+// tellErr when set.
 func (f *fakeAgents) Tell(_ context.Context, run store.Run, text string) error {
 	f.record("tell:" + run.Role + ":" + text)
 	f.mu.Lock()
-	hook := f.onTell
+	hook, err := f.onTell, f.tellErr
 	f.mu.Unlock()
 	if hook != nil {
 		hook(run, text)
 	}
-	return nil
+	return err
+}
+
+// BackgroundTasks counts what bgTasks gives run's role; ok is false with
+// bgUnread.
+func (f *fakeAgents) BackgroundTasks(_ context.Context, run store.Run) (int, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.bgUnread {
+		return 0, false
+	}
+	return f.bgTasks[run.Role], true
 }
 
 // Retell records the text typed into run's agent ("retell:<role>"), puts

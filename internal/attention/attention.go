@@ -55,12 +55,22 @@ const (
 	// ("review held: split: …", engine HeldReviewWords). It is no failure:
 	// the status comment shows the review in progress.
 	KindReviewHeld = "review_held"
+	// KindAgentBusy: an agent of a round, fix job or whiteboard job that
+	// ended still works or waits on a dialog long after that end, and holds
+	// the PR's next round (the engine's busy_stale.go): one at work kept on
+	// after its stop key and the stop note, one on a dialog got no key. Its
+	// message names the role, the round and what magnum did ("claude-simplify
+	// of round 5 still works 51m after the round ended: magnum pressed esc at
+	// 10:26 and could not tell it …"); the PR goes back in line by itself once
+	// the agent is idle.
+	KindAgentBusy = "agent_busy"
 )
 
 // Kinds are every kind above: Explain reads each as a message's leading
 // "<kind>: ", and the PR board names each in its attention pill.
 func Kinds() []string {
-	return []string{KindFailed, KindOverloaded, KindBlocked, KindNoReview, KindIdentityError, KindIdentityLeak, KindFix, KindShellHold, KindReviewHeld}
+	return []string{KindFailed, KindOverloaded, KindBlocked, KindNoReview, KindIdentityError, KindIdentityLeak, KindFix, KindShellHold, KindReviewHeld,
+		KindAgentBusy}
 }
 
 // OnMagnumsSide reports whether kind (a Reason's Kind) is a failure on
@@ -71,7 +81,7 @@ func Kinds() []string {
 // findings its fixer left, on the operator's own PR, and is not one.
 func OnMagnumsSide(kind string) bool {
 	switch kind {
-	case KindFailed, KindOverloaded, KindBlocked, KindNoReview, KindIdentityError, KindIdentityLeak, KindShellHold:
+	case KindFailed, KindOverloaded, KindBlocked, KindNoReview, KindIdentityError, KindIdentityLeak, KindShellHold, KindAgentBusy:
 		return true
 	}
 	return false
@@ -154,6 +164,9 @@ var (
 	// start (the engine's startRoles: "start <role>: …"), the only error
 	// cliChangeRe is read from. Group: the role.
 	launchRe = regexp.MustCompile(`^start ([\w.-]+): `)
+	// agentBusyRoleRe is the role a KindAgentBusy message names first
+	// ("claude-simplify of round 5 still works …"). Group: the role.
+	agentBusyRoleRe = regexp.MustCompile(`^([\w.-]+) of `)
 	// cliChangeRe is the note CLIChange writes at the end of an error.
 	cliChangeRe   = regexp.MustCompile(`; (the [\w.-]+ CLI changed at (?:[A-Z][a-z]{2} \d{1,2} )?\d{2}:\d{2})$`)
 	deadLaunchRes = []*regexp.Regexp{
@@ -333,6 +346,8 @@ func stageOf(kind, chain string) string {
 		return StageReview
 	case KindFix:
 		return StageFix
+	case KindAgentBusy:
+		return StageAgents
 	}
 	l := strings.ToLower(chain)
 	switch {
@@ -364,6 +379,13 @@ func cause(r Reason, chain, output string, lines []string, ref string) (string, 
 	case KindShellHold:
 		return textx.FirstLine(chain), "`magnum open " + ref + "` shows the PR's panes: end the command that keeps the shell pane busy (or wait for magnum's own to end); " +
 			"magnum looks again every 10 minutes and reviews the PR once the pane is free"
+	case KindAgentBusy:
+		open := "`magnum open " + ref + "`"
+		if m := agentBusyRoleRe.FindStringSubmatch(chain); m != nil {
+			open = "`magnum open " + ref + " --role " + m[1] + "`"
+		}
+		return textx.FirstLine(chain), open + " shows its pane: end what keeps it busy there (a background shell it left, or the dialog's answer), " +
+			"or press esc; magnum puts the PR back in line by itself once the agent is idle"
 	case KindBlocked, KindNoReview, KindOverloaded:
 		c := strings.TrimSpace(strings.TrimPrefix(textx.FirstLine(chain), "judge blocked:"))
 		fix := "`magnum open " + ref + "` shows the judge's pane; fix what it reports, then " + retry
@@ -452,8 +474,8 @@ func summary(r Reason) string {
 	switch r.Kind {
 	case KindBlocked:
 		return "judge blocked: " + r.Cause
-	case KindNoReview, KindShellHold, KindReviewHeld:
-		return r.Cause // the pipeline's, or the hold's, own sentence
+	case KindNoReview, KindShellHold, KindReviewHeld, KindAgentBusy:
+		return r.Cause // the pipeline's, the hold's or the engine's own sentence
 	case KindOverloaded:
 		return "agent API overloaded: " + r.Cause
 	case KindIdentityError:

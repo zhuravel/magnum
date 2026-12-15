@@ -960,6 +960,7 @@ func skipWord(r PRBoardRow) string {
 var attentionCauses = map[string]string{
 	"failed": "failed", "overloaded": "overload", "blocked": "blocked", "needs_attention": "no review",
 	"identity_error": "identity", "identity_leak": "identity", "fix": "fix", "shell_hold": "shell", "review_held": "held",
+	"agent_busy": "busy",
 }
 
 // attentionCause is the word after the attention pill of r ("failed"): its

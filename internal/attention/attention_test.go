@@ -104,6 +104,29 @@ func TestExplainsAShellHoldInItsPlainWords(t *testing.T) {
 	}
 }
 
+// A finished round's agent that stays at work or on a dialog (the engine's
+// busy_stale.go) says its own sentence as its summary, at the agents' stage,
+// and sends the operator to that role's pane: magnum puts the PR back in
+// line by itself once the agent is idle.
+func TestExplainsAStuckAgentOfAFinishedRoundInItsOwnWords(t *testing.T) {
+	msg := "claude-simplify of round 5 still works 51m after the round ended: magnum pressed esc at 10:26 and could not tell it to stop (6 tries)"
+	r := Explain(KindAgentBusy, msg, "owner/repo#7")
+	if r.Summary != msg || r.Cause != msg || r.Stage != StageAgents {
+		t.Errorf("summary %q, cause %q, stage %q, want the sentence at the agents' stage", r.Summary, r.Cause, r.Stage)
+	}
+	for _, want := range []string{"`magnum open owner/repo#7 --role claude-simplify`", "back in line"} {
+		if !strings.Contains(r.Fix, want) {
+			t.Errorf("fix %q lacks %q", r.Fix, want)
+		}
+	}
+	if !OnMagnumsSide(KindAgentBusy) {
+		t.Error("a stuck agent of magnum's round is the author's to fix")
+	}
+	if !slices.Contains(Kinds(), KindAgentBusy) {
+		t.Errorf("Kinds() = %v lacks %q", Kinds(), KindAgentBusy)
+	}
+}
+
 // A held review's attention says the hold's own sentence as its summary,
 // at the review stage, and the board's keys as its next step: T edits it
 // with the judge, P posts it.

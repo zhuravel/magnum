@@ -205,15 +205,19 @@ type Agents interface {
 	// stopped (hooks.go).
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
-	// NewRun, FixPrompt and Submit start the fix job's run (fix.go); Tell
-	// gives a fixer whose time ran out its last call within the run.
+	// NewRun, FixPrompt and Submit start the fix job's run (fix.go).
 	NewRun(ctx context.Context, pr store.PR, role agents.Role, kind string, round int) (store.Run, error)
 	FixPrompt(pr store.PR, role agents.Role, run store.Run, in agents.FixPromptInput) (string, error)
 	// WhiteboardPrompt renders the whiteboard job's prompt (whiteboard.go),
 	// whose run NewRun and Submit start as the fix job's.
 	WhiteboardPrompt(pr store.PR, role agents.Role, run store.Run, in agents.WhiteboardPromptInput) (string, error)
 	Submit(ctx context.Context, run store.Run, text string) error
+	// Tell gives a fixer whose time ran out its last call within the run,
+	// and a finished round's agent still at work the round's stop note
+	// (busy_stale.go), whose BackgroundTasks counts the background work
+	// its transcript shows still running (ok false: it cannot be read).
 	Tell(ctx context.Context, run store.Run, text string) error
+	BackgroundTasks(ctx context.Context, run store.Run) (int, bool)
 	// Retell is Tell for a run whose turn ended: the run goes back to
 	// work until the agent ends the turn the text starts (a fixer's
 	// rewrite of a report that does not fit the skill's format).
@@ -1745,7 +1749,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.noteWaits(ctx, ts)
 	e.noteStatusComments(ctx) // status_comment.go: after the waits it names
 	e.parkIdle(ctx, ts)
-	e.flagTick(ctx, ts) // codex_flag.go
+	e.tendStaleBusy(ctx, ts) // busy_stale.go: a finished round's agent still at work, after the park looked
+	e.flagTick(ctx, ts)      // codex_flag.go
 	e.maybeReconcile(ctx)
 	e.maybeRetro(ctx)
 	e.noteRetroRunning(ctx) // inflight.go

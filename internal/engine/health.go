@@ -44,6 +44,8 @@ type tickState struct {
 	snap         herdr.Snapshot
 	workingCodex int
 	busyPR       map[int64]bool // a live agent of the PR is working or blocked
+	// busy are those live sessions, by PR (busy_stale.go).
+	busy map[int64][]store.Session
 }
 
 // observe takes the tick's herdr snapshot and feeds agents.ObserveSnapshotAt
@@ -54,7 +56,7 @@ type tickState struct {
 // core in a new state) has the daemon ask at once whether it is
 // (checkGone).
 func (e *Engine) observe(ctx context.Context) tickState {
-	ts := tickState{busyPR: map[int64]bool{}}
+	ts := tickState{busyPR: map[int64]bool{}, busy: map[int64][]store.Session{}}
 	if e.d.Herdr == nil {
 		return ts
 	}
@@ -71,6 +73,7 @@ func (e *Engine) observe(ctx context.Context) tickState {
 			switch herdr.Status(deref(s.AgentStatus)) {
 			case herdr.StatusWorking, herdr.StatusBlocked:
 				ts.busyPR[s.PRID] = true
+				ts.busy[s.PRID] = append(ts.busy[s.PRID], s)
 			}
 		}
 	}
@@ -558,6 +561,11 @@ func (e *Engine) showAttentionWith(ctx context.Context, show func(context.Contex
 // by the attention's kind: the fix role of the PR's watch for the fix job's
 // (attention.KindFix: the fixer's report and work), else the PR's judge.
 func (e *Engine) attentionRole(ctx context.Context, prID int64, kind string) string {
+	if kind == attention.KindAgentBusy {
+		if r, ok := e.staleRecOf(ctx, prID); ok {
+			return r.Role // busy_stale.go: the finished round's agent that holds the PR
+		}
+	}
 	if kind == attention.KindFix {
 		if pr, err := e.st.PRByID(ctx, prID); err == nil {
 			if repo, err := e.st.RepoByID(ctx, pr.RepoID); err == nil {

@@ -109,6 +109,10 @@ type fakeAgents struct {
 	tellErr error
 	// background is what BackgroundTasks reports per role (absent: unknown).
 	background map[agents.Role]int
+	// endLeftovers are the EndLeftovers calls (the run of each); leftovers
+	// is how many processes a role's call ends (absent: none).
+	endLeftovers []store.Run
+	leftovers    map[agents.Role]int
 	// turnErrors is what TurnError reports per role (absent: none), the
 	// error a Codex turn's rollout records.
 	turnErrors map[agents.Role]agents.TurnError
@@ -242,6 +246,14 @@ func (f *fakeAgents) BackgroundTasks(ctx context.Context, run store.Run) (int, b
 	defer f.mu.Unlock()
 	n, ok := f.background[agents.Role(run.Role)]
 	return n, ok
+}
+
+// EndLeftovers records the call and reports leftovers[role].
+func (f *fakeAgents) EndLeftovers(ctx context.Context, run store.Run) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endLeftovers = append(f.endLeftovers, run)
+	return f.leftovers[agents.Role(run.Role)], nil
 }
 
 // TurnError reports turnErrors[role] (ok false when absent), after

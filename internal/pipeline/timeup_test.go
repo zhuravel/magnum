@@ -74,7 +74,8 @@ func TestAReviewerOutOfTimeIsAskedForItsReport(t *testing.T) {
 // interrupted and reported as timed out, as before. The background work it
 // started outlives the interrupt, so it is told once more to stop it with
 // TaskStop and do nothing else; what its transcript still shows running
-// StopGrace later is counted in the event (magnum kills nothing).
+// StopGrace later is counted in the event (its leftover processes are
+// ended then: TestTheLeftoversOfAReviewerThatIgnoresItsStopNoteAreEnded).
 func TestAReviewerThatIgnoresTheTimeUpIsInterruptedAfterTheGrace(t *testing.T) {
 	e := newEnv(t)
 	e.ag.behaviors[agents.RoleClaude] = []behavior{hang()}
@@ -92,8 +93,8 @@ func TestAReviewerThatIgnoresTheTimeUpIsInterruptedAfterTheGrace(t *testing.T) {
 		t.Fatalf("messages = %d, want the time-up and the stop after the interrupt", len(e.ag.tells))
 	}
 	run := e.runOf(agents.RoleClaude, store.RunInitial)
-	if stop := e.ag.tells[1]; stop.Run.ID != run.ID || stop.Text != stopBackgroundText {
-		t.Fatalf("after the interrupt: %+v, want %q to run %s", stop, stopBackgroundText, run.ID)
+	if stop := e.ag.tells[1]; stop.Run.ID != run.ID || stop.Text != StopBackgroundText {
+		t.Fatalf("after the interrupt: %+v, want %q to run %s", stop, StopBackgroundText, run.ID)
 	}
 	if elapsed := e.clock.Now().Sub(t0); elapsed < e.cfg.Daemon.ReviewerTimeout.Duration+TimeUpGrace+StopGrace {
 		t.Fatalf("elapsed %s, want the timeout, the grace and the stop's grace", elapsed)
@@ -120,7 +121,7 @@ func TestAnInterruptedReviewerIsToldToStopItsBackgroundTasks(t *testing.T) {
 	e.ag.behaviors[agents.RoleClaude] = []behavior{endSilently()}
 	e.ag.background = map[agents.Role]int{agents.RoleClaude: 1}
 	e.ag.onTell = func(f *fakeAgents, run store.Run, text string) error {
-		if text == stopBackgroundText {
+		if text == StopBackgroundText {
 			f.mu.Lock()
 			f.background[agents.RoleClaude] = 0
 			f.mu.Unlock()
@@ -139,10 +140,10 @@ func TestAnInterruptedReviewerIsToldToStopItsBackgroundTasks(t *testing.T) {
 	if len(e.keys.sends) != 1 {
 		t.Fatalf("interrupt keys = %v", e.keys.sends)
 	}
-	if len(e.ag.tells) != 1 || e.ag.tells[0].Text != stopBackgroundText {
+	if len(e.ag.tells) != 1 || e.ag.tells[0].Text != StopBackgroundText {
 		t.Fatalf("messages = %+v, want only the stop", e.ag.tells)
 	}
-	mustContain(t, "stop message", stopBackgroundText, "TaskStop", "do nothing else")
+	mustContain(t, "stop message", StopBackgroundText, "TaskStop", "do nothing else")
 	warns := e.reviewerWarnings(agents.RoleClaude)
 	if len(warns) != 1 || warns[0] != "claude-review report missing: finished without writing claude-review.md; "+
 		"interrupted claude-review; asked it to stop the 1 background task it started: it did" {
@@ -255,7 +256,7 @@ func TestARoundsEndTellsACutReviewerToStopItsBackgroundTasks(t *testing.T) {
 	e := newEnv(t)
 	in := e.cutClaude(false)
 	e.ag.background = map[agents.Role]int{agents.RoleClaude: 1}
-	seen := e.stopsWhenTold(stopBackgroundText)
+	seen := e.stopsWhenTold(StopBackgroundText)
 
 	res, err := e.r.RunRound(e.ctx, in)
 	if err != nil {
@@ -264,7 +265,7 @@ func TestARoundsEndTellsACutReviewerToStopItsBackgroundTasks(t *testing.T) {
 	if res.Outcome != OutcomeRefused {
 		t.Fatalf("result = %+v", res)
 	}
-	if len(e.ag.tells) != 1 || e.ag.tells[0].Text != stopBackgroundText {
+	if len(e.ag.tells) != 1 || e.ag.tells[0].Text != StopBackgroundText {
 		t.Fatalf("messages = %+v, want only the stop", e.ag.tells)
 	}
 	if want := []string{store.RunWorking + " esc=true"}; !slices.Equal(*seen, want) {

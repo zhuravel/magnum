@@ -9095,6 +9095,58 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestClaudesTopRuleIsDrawnAsTheRealPanesShowIt holds the widths' shape to the four real panes (testdata: 113, 53,
     37 and 38 columns).
 
+- **A finished round's agent that stays at work is stopped, and its leftover shells are ended** (2026-12-15): a review
+  round ended while its claude-simplify still ran four background tasks, one of them a shell loop that polled every
+  5 seconds for reports that never came. The round's note to stop them failed (herdr: `agent_not_ready`), the round
+  logged a warning, and nothing tried again. herdr showed the agent at work ("1 shell still running") for some 40
+  hours. Every tick's dispatch held the PR's re-review with "an agent of the PR is working or blocked", the idle park
+  refused the busy agent, and nothing on the board or in a toast said so.
+  - At the round's end (pipeline `endLeftovers`): when the stop note cannot be typed, or the transcript still shows
+    the work after `StopGrace`, the round ends what the agent left (`agents.Manager.EndLeftovers`). That is the
+    shells that the agent's own process started in its pane (its children named sh, bash, zsh, dash, fish, ksh, tcsh
+    or csh) and everything under them. The agent is the pane's foreground leader, and it must run under the pane's
+    shell. SIGTERM goes to a process group only when every running process of that group is to be ended (never
+    group 0 or 1), else to each process. Nothing is ended when herdr shows another agent in the pane, another run
+    of the session is in flight, the session is not live, or herdr names pid 1 as the pane's shell. The other
+    children of the agent (an MCP server) are spared. `pr.leftovers_end` names the processes (pid, group, name,
+    never argv) before the signals; `round.leftovers_ended` names the role and the count, and so does the warning.
+  - In the engine, the second line (`busy_stale.go`): an agent at work or on a dialog since before the PR's last
+    round, fix job or whiteboard job ended, with no run of its session in flight, is that round's agent, and the
+    re-review's wait names it ("claude-simplify of round 5 still works 40h after the round ended"). 20 minutes
+    (`staleBusyAfter`) after that end, when no person typed in the PR's panes since, nothing else was typed to it,
+    its slot is neither pinned nor held and herdr shows its agent in its pane, an agent at work gets the round's
+    stop key once (esc; ctrl+c for a judge), and a minute later the round's stop note. A refused note is tried
+    again, each wait longer (1, 2, 4, 8, then 10 minutes). 30 minutes (`staleBusyAttention`) after the key, an
+    agent still at work moves the PR whose round it holds (queued or rereview_pending, not forced) to
+    needs_attention, kind `agent_busy` (`busy` on the board). An agent on a dialog gets no key and raises the
+    attention at the 20 minutes, unless the dialog follows a command of magnum's own on a PR the park may take
+    (park_stuck quits that one). Once the agent is idle or no longer magnum's to stop, the episode ends and the PR
+    goes back in line. The episode is a KV record per PR, so it survives a restart. Events: `pr.busy_stale`,
+    `pr.busy_stale_told`, `pr.busy_stale_tell_failed` (the first refusal), `pr.busy_stale_ended`.
+  - The bounds: 20 minutes is well past the round's own stop (StopGrace and InterruptWait, about 3 minutes) and
+    short against the hours of the stall. 30 more minutes gives the note five tries before the operator is asked.
+  - Rejected: a hard quit of the working agent by the engine (it loses a conversation the next round resumes, and
+    the leftover shells are the cause, not the agent); a SIGTERM to the agent's whole process group (it is the
+    agent's own group, and Claude Code's Bash commands may share it); ending every child of the agent (an MCP
+    server is its own); raising the attention from a reviewed PR (no round waits; a push raises it then); raising it
+    for a forced PR (needs_attention would drop the request; its wait names the agent); a key to an agent on a
+    dialog (esc would answer it).
+  - Left open: a Codex agent at work with no run counts as a person typing (agents' humanTurn), so the engine
+    leaves it alone. An agent whose status changed after the work ended (a background notification woke it) is not
+    taken for a finished round's agent.
+  - Tests: TestEndLeftoversTermsTheShellsTheAgentStartedAndNothingElse,
+    TestEndLeftoversEndsNothingWhereThePaneMayNotBeTheRunsAgent, TestEndLeftoversSignalsAGroupOnlyWhenItHoldsNothingElse
+    (agents); TestTheLeftoversOfAReviewerThatIgnoresItsStopNoteAreEnded,
+    TestARoundsEndEndsTheLeftoversOfAReviewerItCouldNotTellToStop (pipeline);
+    TestAFinishedRoundsAgentStillAtWorkGetsItsStopKeyThenTheStopNote,
+    TestARefusedStopNoteIsTriedAgainAndTheStuckAgentThenNeedsAttention,
+    TestABlockedAgentOfAFinishedRoundGetsNoKeyAndItsPRNeedsAttention,
+    TestAStaleAgentIsLeftAloneWhenItIsNotAFinishedRoundsOrNotMagnumsToStop,
+    TestTheWaitBehindAFinishedRoundsAgentNamesItsRoleAndSince (engine);
+    TestExplainsAStuckAgentOfAFinishedRoundInItsOwnWords (attention); the `busy` case of
+    TestBoardShowsTheAttentionCause (tui). Each failed before the change; each guard of the two "leave alone" tests
+    fails when it is removed.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

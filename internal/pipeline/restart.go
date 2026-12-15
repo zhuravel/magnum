@@ -299,7 +299,7 @@ func (rd *round) endStages(ctx context.Context, runs map[string]*store.Run, op *
 		}
 		slices.SortStableFunc(turns, func(a, b cutTurn) int { return cmp.Compare(later(a), later(b)) })
 	}
-	rd.cut(ctx, turns, cutBy{what: "the round's end", status: ReportCancelled, why: cause.Error(), stop: stopBackgroundText})
+	rd.cut(ctx, turns, cutBy{what: "the round's end", status: ReportCancelled, why: cause.Error(), stop: StopBackgroundText})
 }
 
 // ownRun is the own pass's latest run: own, or its continuation on a
@@ -588,7 +588,8 @@ func (rd *round) settleSafely(ctx context.Context, role config.Role, run store.R
 // and the message is what ends it, else once it is idle, as before. What
 // is left of that work is read after the wait for idle (backgroundStopped).
 // A warning says when the agent still works InterruptWait after since, or
-// some of its work still runs, with what it was told; a stop that worked
+// some of its work still runs, with what it was told and the leftover
+// processes it ended (endLeftovers); a stop that worked
 // is said at info, with the time the agent took to be seen idle. A codex
 // agent and a shell role, whose transcript shows no background work, are
 // never told.
@@ -614,9 +615,11 @@ func (rd *round) settle(ctx context.Context, role config.Role, run store.Run, c 
 	took := rd.r.now().Sub(since).Round(time.Second)
 	switch {
 	case n > 0:
-		bg = rd.backgroundStopped(ctx, run, n)
+		bg = rd.endLeftovers(ctx, role, run, rd.backgroundStopped(ctx, run, n))
 	case bg.note == "":
 		bg = rd.stopBackground(ctx, role, run, c.stop, false)
+	default: // the note could not be typed
+		bg = rd.endLeftovers(ctx, role, run, bg)
 	}
 	switch {
 	case !idle:

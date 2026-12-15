@@ -745,6 +745,12 @@ const EventLaunchCleared = "pr.launch_cleared"
     it names the role, the agent, the pane, its replacement and the CLI's own
     last error line there (paneError), never the TUI's text.
 
+const EventLeftoversEnd = "pr.leftovers_end"
+    EventLeftoversEnd (warn) is recorded before EndLeftovers' first signal:
+    the role, the pane, the run and the processes it ends (pid, pgid and name
+    of each, never argv). The round that asked records what came of it (the
+    pipeline's round.leftovers_ended, or its warning).
+
 const EventPanesClosed = "pr.panes_closed"
     EventPanesClosed is recorded (info) when CloseRetiredPanes closed panes:
     how many, and which roles they served. Of a lost session's pane the close
@@ -2642,6 +2648,22 @@ func (m *Manager) ContextUsed(ctx context.Context, s store.Session) (percent int
     its "left" group as 100 minus it; a figure above 100 is no figure. ok is
     false when the kind has no pattern, the pane cannot be read, or no line
     shows a figure.
+
+func (m *Manager) EndLeftovers(ctx context.Context, run store.Run) (int, error)
+    EndLeftovers ends the processes the agent of run's session left running in
+    its pane once its round could not stop its background work (the pipeline's
+    round.endLeftovers): the shells the agent's own process started (its
+    children named in leftoverShells) and every process under them. The agent
+    is the pane's foreground leader, which must run under the pane's shell.
+    Never the agent itself, its other children, the pane's shell or a process
+    outside the pane's tree: SIGTERM goes to the process group such a shell
+    leads when every process of that group is one to end, else to each process
+    alone (EventLeftoversEnd first). It returns how many processes it signalled.
+
+    It ends nothing (0, nil) for a run without a live agent session, a pane
+    herdr no longer shows (or shows with another agent: beforeKeys), an idle
+    shell, or a session with another run in flight; and nothing, with the error,
+    when herdr or the process table cannot say.
 
 func (m *Manager) Ended() <-chan struct{}
     Ended returns a channel that is closed when an observe pass next ends a run
@@ -5592,6 +5614,15 @@ const (
 	// ("review held: split: …", engine HeldReviewWords). It is no failure:
 	// the status comment shows the review in progress.
 	KindReviewHeld = "review_held"
+	// KindAgentBusy: an agent of a round, fix job or whiteboard job that
+	// ended still works or waits on a dialog long after that end, and holds
+	// the PR's next round (the engine's busy_stale.go): one at work kept on
+	// after its stop key and the stop note, one on a dialog got no key. Its
+	// message names the role, the round and what magnum did ("claude-simplify
+	// of round 5 still works 51m after the round ended: magnum pressed esc at
+	// 10:26 and could not tell it …"); the PR goes back in line by itself once
+	// the agent is idle.
+	KindAgentBusy = "agent_busy"
 )
     Kinds: why the engine parked the PR (engine needsAttention's why).
 
@@ -13430,15 +13461,19 @@ type Agents interface {
 	// stopped (hooks.go).
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
-	// NewRun, FixPrompt and Submit start the fix job's run (fix.go); Tell
-	// gives a fixer whose time ran out its last call within the run.
+	// NewRun, FixPrompt and Submit start the fix job's run (fix.go).
 	NewRun(ctx context.Context, pr store.PR, role agents.Role, kind string, round int) (store.Run, error)
 	FixPrompt(pr store.PR, role agents.Role, run store.Run, in agents.FixPromptInput) (string, error)
 	// WhiteboardPrompt renders the whiteboard job's prompt (whiteboard.go),
 	// whose run NewRun and Submit start as the fix job's.
 	WhiteboardPrompt(pr store.PR, role agents.Role, run store.Run, in agents.WhiteboardPromptInput) (string, error)
 	Submit(ctx context.Context, run store.Run, text string) error
+	// Tell gives a fixer whose time ran out its last call within the run,
+	// and a finished round's agent still at work the round's stop note
+	// (busy_stale.go), whose BackgroundTasks counts the background work
+	// its transcript shows still running (ok false: it cannot be read).
 	Tell(ctx context.Context, run store.Run, text string) error
+	BackgroundTasks(ctx context.Context, run store.Run) (int, bool)
 	// Retell is Tell for a run whose turn ended: the run goes back to
 	// work until the agent ends the turn the text starts (a fixer's
 	// rewrite of a report that does not fit the skill's format).
@@ -38644,6 +38679,13 @@ const RelatedFile = "related.json"
 const RepeatPathsFile = "repeat-paths.json"
     RepeatPathsFile is the PR's repeat paths in the round's report directory.
 
+const StopBackgroundText = "This review is over. Stop every background task you started with TaskStop and do nothing else."
+    StopBackgroundText is the one message an interrupted reviewer that left
+    background work running gets (stopBackground): one that timed out or
+    ended without its report (stopReviewer), or that the round's end cut short
+    (endStages). The engine tells it again to a finished round's agent still at
+    work (its busy_stale.go).
+
 const TicketFile = "ticket.md"
     TicketFile is the PR's Jira issue (jira.Ticket.Markdown), in the round's
     report directory.
@@ -38846,6 +38888,11 @@ type Agents interface {
 	// work (ok false: unknown).
 	Tell(ctx context.Context, run store.Run, text string) error
 	BackgroundTasks(ctx context.Context, run store.Run) (int, bool)
+	// EndLeftovers ends the processes a reviewer's agent left running
+	// once its background work could not be stopped (round.endLeftovers):
+	// the shells its own process started, with what runs under them, never
+	// the agent itself; it returns how many it signalled.
+	EndLeftovers(ctx context.Context, run store.Run) (int, error)
 	// TurnError is the error a Codex turn ended with, from its session's
 	// rollout: how a refusal the pane scrolled past is still found
 	// (refused.go).

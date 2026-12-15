@@ -2039,6 +2039,26 @@ typed while the agent's background work still ran) is quit hard, alone, as `magn
 (ctrl+c, its exit keys, then its pane closed), with a `pr.park_stuck` warning that says why; the PR's other
 agents then park as usual. A dialog with no such command before it (a turn's permission prompt, the agent's
 own question), or one after you typed in the PR's panes since the command, stays yours to answer.
+
+An agent that a finished round, fix job or whiteboard job left at work holds the PR's next round, because
+dispatch waits while one of its agents works. Such an agent is one whose status has not changed since
+before the PR's last work ended, with no run of its session in flight. The PR's wait then names it:
+`re-review waits: claude-simplify of round 5 still works 40m after the round ended`. 20 minutes after that
+end, if the agent is Magnum's to stop, Magnum presses the key that the round stops it with, once (esc, or
+ctrl+c for a judge). An agent is Magnum's to stop when you have not typed in the PR's panes since the end,
+nothing else was typed to it since, its slot is neither pinned nor held, and herdr shows its agent in its
+pane. A minute later Magnum tells it the round's stop note (stop every background task with TaskStop). If
+herdr refuses the note, Magnum tries again at later ticks, each wait longer (1, 2, 4 and 8 minutes, then
+10). If the agent still works 30 minutes after the key, the PR whose round it holds (queued or waiting for
+its re-review, and not forced) needs attention, kind `agent_busy` (`busy` on the board). The words name the
+role, its round, how long it has worked since that round ended and what Magnum did. An agent on a dialog
+gets no key, because esc would answer the dialog. Its PR needs attention at the 20 minutes, unless the
+dialog follows a command of Magnum's own on a PR that the park may take: the park quits that one, as above.
+When the agent is idle, or is no longer Magnum's to stop, the episode ends, and a PR that it moved to needs
+attention goes back in line by itself. The events are `pr.busy_stale` (the key, or no key on a dialog),
+`pr.busy_stale_told`, `pr.busy_stale_tell_failed` (the first refusal) and `pr.busy_stale_ended`. A round's
+own end already ends such an agent's leftover shells (see "Roles and kinds: the review pipeline"); this is
+the second line, for what that leaves.
 The fixer's session is parked with the others; the next fix job resumes its conversation. A park closes the
 panes it parked (see below), and a resume starts the conversation in a new pane; `o` and `magnum open` open
 what is live, so a role whose pane is gone focuses a live agent pane of the PR, the judge's first. A park that
@@ -3776,7 +3796,15 @@ or the end of the round cuts short. An interrupt does not stop a claude agent's 
 agent whose transcript still shows some is told once more to stop it with TaskStop and do nothing else
 (after a push, that the head moved and the next message restarts the review on it), and the warning says
 whether it did within 2 minutes (for a turn a push or the round's end cut short, a stop that worked is
-said in a `round.cut_settled` info event instead); work that
+said in a `round.cut_settled` info event instead). If the agent could not be told (herdr refused the note,
+for example `agent_not_ready`) or the work still runs after those 2 minutes, Magnum ends what the agent left:
+the shells that the agent's own process started in its pane (its Bash tool's commands, such as a polling
+`while … sleep` loop) and everything under them, with SIGTERM to each such shell's process group, or to each
+process when another process shares the group. It never ends the agent process itself, its other children
+(an MCP server), the pane's shell or any process outside the pane's tree, and it ends nothing while herdr
+shows another agent in the pane or another run of the session is in flight. A `pr.leftovers_end` warning
+names the processes (pid, group and name, never their arguments) before the signals, a
+`round.leftovers_ended` event names the role and how many it ended, and the warning says so. Work that
 finishes later anyway resumes the agent, and that turn is not taken for someone typing into the pane. If
 its transcript shows a prompt typed after Magnum's last prompt to it, a claude agent at work with no Magnum
 prompt in flight counts as someone typing into its pane (prompts to the PR wait `human_cooldown`, and an
@@ -10525,8 +10553,9 @@ check failed, or a review carrying the run's marker came from another login), `a
 loop left findings to you, reached its cap or failed: the card's next step says what each finding the fixer
 left asks of you and links its thread, "reply in 1 thread, decide 1 finding" in the line, else read the
 fixer's report), `attention · overload`
-(the agent's API stayed overloaded) or `attention · no review` (the judge posted nothing after a nudge, or
-an inconsistent result). A reason Magnum does not know keeps the bare `attention`; the card gives the
+(the agent's API stayed overloaded), `attention · busy` (an agent of a finished round still works or waits
+on a dialog long after that round ended, and holds the next one: `magnum open <ref> --role <role>` shows its
+pane) or `attention · no review` (the judge posted nothing after a nudge, or an inconsistent result). A reason Magnum does not know keeps the bare `attention`; the card gives the
 cause, the next step and the end of the output, and a snooze's time gives way to the cause. When a launch
 that never came up held a role's agent name (herdr's `agent_name_taken`), the card's line names it, its
 pane and the agent, for example `agents failed 3× on abc1234: a dead launch holds the codex-judge's pane

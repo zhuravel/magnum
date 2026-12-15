@@ -51,19 +51,35 @@ func (e *Engine) stuckAfterCommand(ctx context.Context, pr store.PR, s store.Ses
 	if herdr.Status(deref(s.AgentStatus)) != herdr.StatusBlocked || s.AgentStatusAt == nil || now.Sub(*s.AgentStatusAt) < stuckBlockAfter {
 		return stuckSession{}, false
 	}
-	d, err := e.st.OpenDeliveryOf(ctx, s.ID)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return stuckSession{}, false
-	case err != nil:
-		e.warnUnlessStopped(ctx, err, "idle park: the delivery records", "session", s.ID)
-		return stuckSession{}, false
-	case d.What != store.DeliverCommand || d.CreatedAt.After(*s.AgentStatusAt):
-		return stuckSession{}, false
-	case pr.HumanActiveAt != nil && pr.HumanActiveAt.After(d.CreatedAt):
+	d, ok := e.commandBeforeBlock(ctx, pr, s)
+	if !ok {
 		return stuckSession{}, false
 	}
 	return stuckSession{s: s, command: d}, true
+}
+
+// commandBeforeBlock is stuckAfterCommand without its hour: the open
+// delivery record of session s, on a dialog, when it is a command of
+// magnum's own written before the block began, and no person was active in
+// the PR's panes since that command. busy_stale.go leaves such a dialog to
+// the park.
+func (e *Engine) commandBeforeBlock(ctx context.Context, pr store.PR, s store.Session) (store.Delivery, bool) {
+	if s.AgentStatusAt == nil {
+		return store.Delivery{}, false
+	}
+	d, err := e.st.OpenDeliveryOf(ctx, s.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return store.Delivery{}, false
+	case err != nil:
+		e.warnUnlessStopped(ctx, err, "idle park: the delivery records", "session", s.ID)
+		return store.Delivery{}, false
+	case d.What != store.DeliverCommand || d.CreatedAt.After(*s.AgentStatusAt):
+		return store.Delivery{}, false
+	case pr.HumanActiveAt != nil && pr.HumanActiveAt.After(d.CreatedAt):
+		return store.Delivery{}, false
+	}
+	return d, true
 }
 
 // quitStuck quits each stuck session of plan hard (Agents.QuitHard), with
