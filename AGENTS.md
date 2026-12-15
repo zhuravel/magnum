@@ -181,7 +181,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/waits` | the factory screen's closed sets of words (stdlib only): a staging env's facts as the review daemon records them, its word, the one reason it is not current and its card line |
 | `internal/screens` | the records of your running screens (stdlib and fsx only): the factory screen's and the PR board's pid, process start, last focus, pane as its environment names it, whether goto opened it and a narrowed board's scope, one file per pid under the state's `screens/`; the order goto tries them in, its lock (one goto at a time finds or opens a screen), and the requests it leaves a screen to show a wait |
 | `internal/usage` | how much of an agent CLI's budget is used, and its pace |
-| `internal/github`, `identity`, `herdr`, `gitx`, `mysqlx`, `execx` | the outside world, each behind a fake |
+| `internal/github`, `identity`, `herdr`, `gitx`, `mysqlx`, `execx`, `dockerx` | the outside world, each behind a fake; `dockerx` reads and ends the Docker Compose stacks agents start in their scratch folders, each command only once the docker CLI's socket answers a connect |
 | `internal/webhooks` | magnum-relay's journal of the GitHub App's deliveries, read with curl (the token on stdin): `[webhooks]` shadow mode's source |
 | `internal/jira` | the PR's Jira issue a round hands the judge as `ticket.md`, read with curl (the token on stdin): `[jira]`'s client |
 | `internal/linear` | a Linear issue read by its key as a `jira.Ticket` (one GraphQL query with curl, the API key on stdin), for the factory's start and a round's `ticket.md`: `[linear]`'s client |

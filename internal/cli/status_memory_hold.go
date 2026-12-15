@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
@@ -20,13 +21,20 @@ func statusMemoryHold(kv statusKV) (engine.MemoryHold, bool) {
 }
 
 // statusMemoryHoldPause is the hold as a line that needs you: since when it
-// holds, the largest process groups and what to do.
+// holds, what holds the memory (the swap, the top processes, the Docker
+// stacks magnum's agents left up, the largest process groups) and what to
+// do.
 func statusMemoryHoldPause(h engine.MemoryHold, now time.Time) statusPause {
-	reason := "memory pressure: " + h.Line(now)
-	if l := h.LargestText(); l != "" {
-		reason += "; " + l
+	parts := []string{h.Line(now)}
+	for _, p := range []string{h.Why(), h.StacksText(), h.LargestText()} {
+		if p != "" {
+			parts = append(parts, p)
+		}
 	}
-	return statusPause{Scope: "needs you", Reason: reason,
-		Fix: "stop what you do not need among the largest process groups (`kill -- -<pgid>`); " +
-			"new automatic rounds resume after two normal samples in a row, and `magnum review <ref>` runs one now"}
+	fix := "stop what you do not need among the largest process groups (`kill -- -<pgid>`)"
+	if len(h.Stacks) > 0 {
+		fix += " and end a Docker stack you do not need (`docker compose -p <project> down -v`)"
+	}
+	return statusPause{Scope: "needs you", Reason: "memory pressure: " + strings.Join(parts, "; "),
+		Fix: fix + "; new automatic rounds resume after two normal samples in a row, and `magnum review <ref>` runs one now"}
 }

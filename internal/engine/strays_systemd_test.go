@@ -99,7 +99,7 @@ func TestTheSweepsReadsFollowTheSystem(t *testing.T) {
 	}
 	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"lsof"}, Result: execx.Result{Stdout: []byte("p900\nfcwd\nn/Users/alice/.ms/r/abcdefgh\n")}}}}
 
-	linux := systemProcsOn("linux", root, 1001, run, nil, nil)
+	linux := systemProcsOn("linux", root, 1001, run, nil, nil, nil)
 	cwds, err := linux.Cwds(context.Background(), []int{900})
 	if err != nil || !maps.Equal(cwds, map[int]string{900: "/home/alice/.ms/r/abcdefgh"}) {
 		t.Fatalf("Linux cwds = %v, %v; want /proc's link without its deleted mark", cwds, err)
@@ -111,7 +111,7 @@ func TestTheSweepsReadsFollowTheSystem(t *testing.T) {
 		t.Fatalf("Linux reapers = %v, want pid 1 and the user's manager", got)
 	}
 
-	mac := systemProcsOn("darwin", root, 1001, run, nil, nil)
+	mac := systemProcsOn("darwin", root, 1001, run, nil, nil, nil)
 	cwds, err = mac.Cwds(context.Background(), []int{900})
 	if err != nil || !maps.Equal(cwds, map[int]string{900: "/Users/alice/.ms/r/abcdefgh"}) {
 		t.Fatalf("macOS cwds = %v, %v; want lsof's", cwds, err)

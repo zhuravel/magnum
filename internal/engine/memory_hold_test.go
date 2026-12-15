@@ -155,7 +155,9 @@ func TestTheMemoryHoldsNoticeNamesTheLargestGroupsOnce(t *testing.T) {
 		"Slack 1.5 GB (pgid 720)",
 	}
 	bodies := holdBodies(h)
-	if len(bodies) != 1 || !strings.Contains(bodies[0], "Largest: "+strings.Join(want, ", ")+".") ||
+	// The swap comes first, so the toast's 400 characters cut the fifth
+	// group; the record keeps them all.
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "Memory now: swap 49.1 of 50.0 GB used. Largest: "+strings.Join(want[:4], ", ")+", ") ||
 		!strings.HasPrefix(bodies[0], "Pressure warn or critical for 10m (since 10:01): new automatic reviews wait for 2 normal samples in a row; requested ones and `magnum review` run.") {
 		t.Fatalf("hold toasts = %q\nwant one naming %q", bodies, want)
 	}

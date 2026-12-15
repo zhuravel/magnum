@@ -1271,7 +1271,7 @@ func untaggedDeps(d *Deps, a *app.App) {
 		d.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.ReviewWorkPaths()) }
 	}
 	if a.Scratch != nil && a.Runner != nil && !a.DryRun {
-		d.MachineProcs = systemProcs(a.Runner, a.Scratch, appAgentsHerdr(a)) // strays.go
+		d.MachineProcs = systemProcs(a.Runner, a.Scratch, appAgentsHerdr(a), a.Stacks) // strays.go
 	}
 }
 

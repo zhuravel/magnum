@@ -21,9 +21,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/dockerx"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -422,9 +424,12 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// The factory's scratch space (root "f" on each copy's volume): its
 	// panes' TMPDIR, and its local review rounds' (the same space, so its
 	// sweep never takes a folder a round holds). None in a test binary.
+	// The Docker stacks its agents start in their folders end before the
+	// folders go (agents.Deps.Stacks), with the space.
 	var sp *scratch.Space
+	var stacks agents.Stacks
 	if home := inspHome(); home != "" && !testing.Testing() {
-		sp = scratch.New(scratch.Factory, home)
+		sp, stacks = scratch.New(scratch.Factory, home), dockerx.New(run)
 	}
 	// The alert spool ([alerts] spool_dir): the runtime's pauses, the
 	// engine's blockers, stalls, waits on you and heartbeat; nil = off.
@@ -435,7 +440,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// gh identity with its own gh_config_dir (gh's default login stays
 		// empty there); nil for a Mac's, whose panes keep gh's default login.
 		OperatorEnv:   func(repo string) map[string]string { return factory.OperatorPaneEnv(cfg, repo) },
-		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
+		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Stacks: stacks, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
 		Alerts: alerts}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
 	}
@@ -575,7 +580,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	deps.ReviewHerdrUp, deps.ReviewReveal = factoryReviewSession(reviewCfg, run,
 		app.Printf{Logger: d.Log, Level: slog.LevelDebug, Src: "herdr"})
 	deps.Review = factory.NewLocalReviewer(evalrun.Deps{Layout: l, Config: reviewCfg, Logger: d.Log, Stderr: io.Discard, Runner: run, Scratch: sp,
-		Warn: func(format string, args ...any) { d.Log.Warn("local review: " + fmt.Sprintf(format, args...)) }})
+		Docker: sp != nil, Warn: func(format string, args ...any) { d.Log.Warn("local review: " + fmt.Sprintf(format, args...)) }})
 	// The staging status of the published tasks' PRs, when a repository
 	// has staging envs: read only, no deploy.
 	if d.Staging = factoryStaging(cfg, l, d.Log); d.Staging != nil {

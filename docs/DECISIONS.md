@@ -27912,6 +27912,72 @@ skill versions); people add theirs to the sections before it, at the end of the 
   subagents' time depends on the diff). Test, failing first:
   TestTheSimplifyPromptWaitsForItsSubagentsThroughTheAgentToolNeverAPollingLoop; the six simplify*.golden files
   change in this one sentence, every other golden is unchanged.
+- **magnum ends the Docker stacks its agents started in a scratch folder before the folder goes** (2026-12-15). That
+  afternoon the 48 GB machine stayed at memory pressure warn, and the memory hold held every new automatic round for
+  2.5 hours. A third-party hook server held 5 GB; a Docker Compose stack (an app, postgres and redis) that a review
+  agent had started six days before held 7.5 GB in the Docker VM. Its compose working directory was in the review
+  daemon's scratch root (`.ms/r/<id>/...`). The PR had merged long ago, the round had ended, and magnum had emptied
+  and then removed the folder (`scratch.ok`, "scratch empty of ..." and "scratch remove of ..."), but nothing ended
+  the containers. Once the stack was removed and the hook server restarted, the pressure was normal within a minute.
+  Now the agents manager ends such a stack before its folder goes. A round's or a fix cycle's end, before it empties
+  or removes a folder no agent at work owns, and a retire, before it removes the folder, list the compose containers
+  once per pass (`docker ps -a` on the `com.docker.compose.project` label, one JSON object a container). Each project
+  whose every container has its `working_dir` label or one of its `config_files` in the folder is ended with
+  `docker compose -p <project> down --volumes --remove-orphans --timeout 10`, run from `/` so that compose reads no
+  compose file and finds the containers, networks and volumes by their labels. Before its sweep (at each daemon's
+  start and then daily), the sweep ends the stacks in its own roots whose folder no starting, live or lost session
+  owns, this process does not hold, and that is gone or at least an hour old: the folders it removes, and those that
+  went while Docker was stopped or under a build before this one. Each end is one `scratch.stack_ended` event (warn:
+  an agent left it up) naming the project, its containers, its working directory and the folder, on the PR's
+  subject (the sweep's: the PR whose retired session last named the folder, else the daemon's); a failed down is a
+  `scratch.stack_failed` warning, and the folder goes all the same. Guards: only a stack wholly inside one of the
+  daemon's own scratch folders (one container elsewhere keeps it, and the operator's stacks are never inside); never
+  a folder whose agent is at work, that another live session owns, or that the sweep keeps. Docker is reached only
+  through `internal/dockerx`, which runs every command on the socket the docker CLI would pick (`DOCKER_HOST`, else
+  the context `DOCKER_CONTEXT` or config.json's `currentContext` names, else `/var/run/docker.sock`), pinned in the
+  command's env, and only after a connect to that socket worked: no socket, a socket file nothing listens on (Docker
+  Desktop or OrbStack stopped) or a tcp or ssh host runs no command, so magnum never wakes a stopped Docker VM. A
+  list that fails is a warning and ends nothing. The review daemon's App (`app.Options.Docker`, with its scratch
+  space), the factory daemon's runtime and its local review rounds' apps end stacks; the CLI, a dry run and a test
+  binary never reach Docker. Rejected: ending every stack under a scratch root on a timer (a round at work may use
+  its stack); matching stacks by project name (a name says nothing of whose a stack is); `docker rm -f` by label
+  (compose's down also removes the project's networks and volumes, which are scratch data); running the CLI and
+  reading its error when Docker is down (a process per removal on a machine without Docker, and a stopped VM must
+  stay stopped). Left out: a pass more often than the daily sweep (every removal now ends its stacks first, so only a
+  stack whose down failed or that Docker restarted outlives its folder). Tests, failing first:
+  TestStacksGroupsTheComposeContainersByProjectFromTheCheckedSocket, TestNoDockerCommandRunsWhenTheSocketDoesNotAnswer,
+  TestTheSocketCheckConnectsToTheUnixSocket, TestTheEndpointIsTheOneTheDockerCLIPicks,
+  TestDownEndsTheProjectByNameWithItsVolumesFromOutsideItsFolder, TestDownRefusesAProjectNameComposeWouldNeverMake,
+  TestAStackIsWithinAFolderOnlyWhenEveryContainerIsInIt (dockerx);
+  TestARoundsEndEndsTheDockerStackAnAgentLeftInItsScratchFolderBeforeEmptyingIt,
+  TestARetiredSessionsFolderEndsItsDockerStackBeforeItGoes, TestTheSweepEndsTheStacksOfFoldersNoLiveRoundOwnsAndLeavesTheRest,
+  TestDockerStoppedOrFailingNeverHoldsTheScratchCleanup (agents).
+- **The memory hold says what holds the memory** (2026-12-15). In the 2.5 hours above the board's 16 held rows said
+  only "re-review waits for the memory pressure to ease (warn or critical since 14:24; ...)", so the operator could
+  not tell why or what to stop. The hold's notice had named the largest process groups once, at its start, by their
+  resident memory, which leaves out what macOS compressed: the Docker VM's helper keeps most of its memory that way.
+  Now a memory sample at warn or critical, while the hold holds or as it starts, also reads, on the sample's own
+  goroutine (so at most once a minute, never on the tick or per row, never at normal pressure or without a hold): the
+  three processes with the largest footprint (`top -l 1 -o mem -n 3 -stats pid,mem,command` in the C locale, about a
+  second of system time; top's MEM is the physical footprint, compressed memory included; off macOS the process
+  table's resident memory), and the compose stacks with a container running whose containers all started in one
+  scratch folder (`internal/dockerx`, behind its socket check), each with the round of the folder when the registry
+  knows it, else the folder. The hold keeps the newest reading with the sample's swap (kv `machine.memory_hold`:
+  `swap`, `top`, `stacks`); a read that fails keeps the last and is warned about once. The wait of every held row
+  says "the memory pressure to ease (warn or critical since 14:24; swap 16.9 of 17.4 GB used; top: OrbStack Helper
+  7.5 GB, hook-server 5.1 GB, WindowServer 3.8 GB; 1 Docker stack magnum's agents started is still up (`magnum
+  status` names them); new automatic rounds resume after 2 normal samples in a row)". `magnum status`'s needs-you
+  line names the stacks with their rounds ("shop-e2e (3 containers, example/shop#7 claude-review)") before the
+  largest groups, and its fix adds `docker compose -p <project> down -v`. The toast adds "Memory now: swap ...; top:
+  ..." and the stacks' projects before the largest groups, which its 400 characters may now cut sooner (the record
+  keeps them all). Rejected: reading top on each tick or for each row; reading it at normal pressure; replacing the
+  largest groups (they carry the pgid that `kill -- -<pgid>` needs and the pane a group runs under); ending stacks on
+  pressure (the sweep above ends the orphans, and a live round's stack is its own). Tests, failing first:
+  TestTopMemoryReadsTopsFootprintColumnLargestFirst, TestTopMemoryOffMacOSIsTheLargestResidentMemory (execx);
+  TestTheMemoryHoldNamesTheSwapTheTopProcessesAndTheAgentsDockerStacks,
+  TestTheMemoryHoldReadsWhatHoldsTheMemoryOnlyWhileItHoldsAndAtMostOnceAMinute (engine; and
+  TestTheMemoryHoldsNoticeNamesTheLargestGroupsOnce now finds the swap before the groups);
+  TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks (cli).
 
 ## The factory (2026-11-03)
 

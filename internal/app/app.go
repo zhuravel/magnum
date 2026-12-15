@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/dockerx"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
@@ -113,6 +114,11 @@ type Options struct {
 	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
 	// replay.
 	Scratch *scratch.Space
+	// Docker has the agents manager end, before a scratch folder goes, the
+	// Docker stacks an agent started in it (agents.Deps.Stacks: dockerx over
+	// the App's runner). The daemons set it with Scratch; false: the CLI, a
+	// dry run, a test, an eval replay, which never reach Docker.
+	Docker bool
 	// Services is the check of the machine's services (internal/services)
 	// the review daemon's command makes with the real dialer: the engine
 	// holds the work a down service needs (engine.Deps.Services), and the
@@ -146,6 +152,10 @@ type App struct {
 	Mise string
 	// Scratch is Options.Scratch, the agents manager's scratch space.
 	Scratch *scratch.Space
+	// Stacks are the machine's Docker stacks under Options.Docker (no dry
+	// run), nil otherwise: the agents manager's (agents.Deps.Stacks), and
+	// the memory hold's names of the stacks still up (engine.MachineProcs).
+	Stacks agents.Stacks
 	// Services is Options.Services, the check of the machine's services.
 	Services *services.Checker
 	// HookSocket is Options.HookSocket: the pane agents' managers the
@@ -277,6 +287,8 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	if opts.DryRun {
 		a.DryRunner = &execx.DryRun{Inner: base, Out: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "dry-run"}}
 		a.Runner = a.DryRunner
+	} else if opts.Docker {
+		a.Stacks = dockerx.New(a.Runner)
 	}
 
 	// Clients.
@@ -479,6 +491,7 @@ func (a *App) wire() {
 		HookSocket:   a.HookSocket, // the panes' MAGNUM_HOOK_SOCKET while the daemon listens
 		HookFailure:  a.hookFailure(),
 		Scratch:      a.Scratch,       // the panes' TMPDIR on their checkout's volume
+		Stacks:       a.Stacks,        // the Docker stacks an agent started in a folder end before it goes
 		HeldVolume:   HeldVolume(cfg), // a launch that timed out on Rex or herdr-core names the volume grant
 		Refusals:     a.refusals,      // the work's Codex sessions, read before every Codex start and text
 		// [daemon] test_workers: the test runners' worker cap in every pane.

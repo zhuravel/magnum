@@ -42,6 +42,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [confedit](#confedit) | Package confedit edits a TOML config file in place: a value replaced, a key or a table added, a key removed, and every other byte (comments, alignment, blank lines, line endings) kept as it was. |
 | [config](#config) | Package config loads and validates config.toml (kept in the repository). |
 | [dblock](#dblock) | Package dblock is the lock behind `magnum db-lock`: the roles of a review round (the judge's own pass and the reviewers run at the same time) take turns on a checkout's databases. |
+| [dockerx](#dockerx) | Package dockerx reads and ends the Docker Compose stacks that agents start in their scratch folders (DECISIONS "magnum ends the Docker stacks its agents started in a scratch folder before the folder goes"): the containers by compose's labels, through the docker CLI (execx), and a project's `docker compose down --volumes`. |
 | [eligibility](#eligibility) | Package eligibility is magnum's pure decision logic: which pull requests a watch picks up (Classify), when a picked-up PR may start its next review round (Throttle), whether the daemon is inside its quiet hours (QuietHours) and which rounds they hold (QuietHoursHold). |
 | [engine](#engine) | Package engine is magnum's daemon: one tick loop that polls GitHub, observes herdr, applies health pauses, consumes CLI requests, dispatches review rounds into slots (each round in its own goroutine), releases closed PRs after their grace and reconciles the registry with disk, MySQL and herdr. |
 | [escapes](#escapes) | Package escapes matches one review round's findings against another's by place: a finding of the other round escaped the local one when no local finding sits on its path within NearLines of its lines, at a head whose line numbers name the same code. |
@@ -588,6 +589,15 @@ const (
     its size in bytes and what the removal did (empty, remove, sweep), never its
     contents; and a pane that gets no folder (warn: its agent writes its scratch
     where it did before).
+
+const (
+	EventScratchStackEnded  = "scratch.stack_ended"
+	EventScratchStackFailed = "scratch.stack_failed"
+)
+    The events of a Docker stack an agent left in a scratch folder: its end
+    before the folder went (warn: an agent left it up), naming its project,
+    containers, working directory and folder; and an end that failed (warn),
+    the folder emptied or removed all the same.
 
 const (
 	CodexHookMissing  = "missing"  // no SessionStart hook names HerdrSessionHook
@@ -1863,6 +1873,12 @@ type Deps struct {
 	// them. nil = no scratch folders (a CLI process, a test): the panes keep
 	// the TMPDIR they inherit.
 	Scratch *scratch.Space
+	// Stacks are the machine's Docker Compose stacks (dockerx.New over the
+	// daemon's runner): before a scratch folder is emptied or removed, the
+	// stacks an agent started in it end, and the sweep ends those of the
+	// folders that went or that it removes (scratch_stacks.go). nil = none:
+	// the CLI, a dry run, a test.
+	Stacks Stacks
 	// HookFailure receives the class of API error a Claude turn ended on,
 	// as the session's own StopFailure hook names it and its screen, read
 	// again (at once, and a second later when it did not show it yet),
@@ -4414,6 +4430,14 @@ func (e *ShellHoldError) Error() string
 func (e *ShellHoldError) Is(target error) bool
     Is makes a ShellHoldError match ErrShellHold.
 
+type Stacks interface {
+	Stacks(ctx context.Context) ([]dockerx.Stack, error)
+	Down(ctx context.Context, s dockerx.Stack) error
+}
+    Stacks are the machine's Docker Compose stacks (*dockerx.Client): their
+    list, and one's end with its volumes. Both return dockerx.ErrNotRunning,
+    with no command run, while Docker does not answer.
+
 type StopFailure string
     StopFailure is the class of API error a turn ended on, as an agent's
     StopFailure hook names it (Wake, Deps.HookFailure): one of a fixed list,
@@ -5029,6 +5053,10 @@ type App struct {
 	Mise string
 	// Scratch is Options.Scratch, the agents manager's scratch space.
 	Scratch *scratch.Space
+	// Stacks are the machine's Docker stacks under Options.Docker (no dry
+	// run), nil otherwise: the agents manager's (agents.Deps.Stacks), and
+	// the memory hold's names of the stacks still up (engine.MachineProcs).
+	Stacks agents.Stacks
 	// Services is Options.Services, the check of the machine's services.
 	Services *services.Checker
 	// HookSocket is Options.HookSocket: the pane agents' managers the
@@ -5230,6 +5258,11 @@ type Options struct {
 	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
 	// replay.
 	Scratch *scratch.Space
+	// Docker has the agents manager end, before a scratch folder goes, the
+	// Docker stacks an agent started in it (agents.Deps.Stacks: dockerx over
+	// the App's runner). The daemons set it with Scratch; false: the CLI, a
+	// dry run, a test, an eval replay, which never reach Docker.
+	Docker bool
 	// Services is the check of the machine's services (internal/services)
 	// the review daemon's command makes with the real dialer: the engine
 	// holds the work a down service needs (engine.Deps.Services), and the
@@ -11300,6 +11333,107 @@ func (e *TimeoutError) Error() string
 
 ```
 
+## dockerx
+
+```text
+package dockerx // import "github.com/zhuravel/magnum/internal/dockerx"
+
+Package dockerx reads and ends the Docker Compose stacks that agents start
+in their scratch folders (DECISIONS "magnum ends the Docker stacks its agents
+started in a scratch folder before the folder goes"): the containers by
+compose's labels, through the docker CLI (execx), and a project's `docker
+compose down --volumes`.
+
+Every command goes to the socket the CLI would pick (Endpoint), and only
+once a connect to that socket worked: a socket that is not there, or that
+nothing listens on (Docker Desktop or OrbStack stopped, no Docker at all),
+runs no command, so magnum never wakes a stopped Docker VM. A host that is no
+unix socket (tcp, ssh) counts as not running: magnum checks only a local socket.
+
+CONSTANTS
+
+const (
+	LabelProject     = "com.docker.compose.project"
+	LabelWorkingDir  = "com.docker.compose.project.working_dir"
+	LabelConfigFiles = "com.docker.compose.project.config_files"
+)
+    The labels compose puts on every container of a project.
+
+
+VARIABLES
+
+var ErrNotRunning = errors.New("dockerx: no Docker daemon answers on a local socket")
+    ErrNotRunning is a Docker daemon that does not answer on its socket,
+    or a host that is no local socket: no command ran.
+
+
+FUNCTIONS
+
+func Endpoint(getenv func(string) string, home string) (string, error)
+    Endpoint is the unix socket the docker CLI talks to, picked as the CLI
+    picks it: DOCKER_HOST; else the context that DOCKER_CONTEXT, or else the
+    currentContext of config.json (in DOCKER_CONFIG, else <home>/.docker),
+    names, whose endpoint its contexts/meta/<sha256 of the name>/meta.json
+    holds; else the default context's /var/run/docker.sock. A host that is no
+    unix socket, or a context that cannot be read, is an error.
+
+
+TYPES
+
+type Client struct {
+	// Has unexported fields.
+}
+    Client runs the docker CLI through an execx runner, each command only after
+    its socket check.
+
+func New(run execx.Runner) *Client
+    New is a Client that runs docker through run.
+
+func (c *Client) Down(ctx context.Context, s Stack) error
+    Down ends project s.Project: `docker compose -p <project> down --volumes
+    --remove-orphans --timeout 10`, run from / so that compose reads no compose
+    file (it finds the project's containers, networks and volumes by their
+    labels), on the socket it checked. A name compose would never make is
+    refused, and a daemon that does not answer is ErrNotRunning; neither runs a
+    command.
+
+func (c *Client) Stacks(ctx context.Context) ([]Stack, error)
+    Stacks lists the compose projects whose containers the daemon has,
+    running or not (`docker ps -a` filtered on LabelProject), by project name.
+    A daemon that does not answer is ErrNotRunning, with no command run;
+    a line that does not parse is skipped.
+
+type Container struct {
+	ID, Name, State string
+	Dir             string
+	Files           []string
+}
+    Container is one container of a compose project: its name, its state
+    ("running", "exited", ...), its project's working directory and compose
+    files as its labels name them.
+
+type Stack struct {
+	Project    string
+	Dir        string
+	Containers []Container
+}
+    Stack is a compose project and its containers, sorted by name; Dir is the
+    working directory of the first that names one, else the folder of its first
+    compose file.
+
+func (s Stack) Names() []string
+    Names are its containers' names.
+
+func (s Stack) Running() int
+    Running counts its running containers.
+
+func (s Stack) Within(dir string) bool
+    Within reports whether every container of s has its working directory or one
+    of its compose files in dir (dir itself included); a stack with no container
+    is within nothing.
+
+```
+
 ## eligibility
 
 ```text
@@ -15176,25 +15310,42 @@ type MachineProcs struct {
 	// ShellPID), which names the pane a process runs under; nil = no pane is
 	// named that way.
 	Shell func(ctx context.Context, pane string) (int, error)
+	// Top reads the processes that hold the most memory, the largest first
+	// (execx.TopMemory: their footprint as top shows it on macOS, their
+	// resident memory elsewhere).
+	Top func(ctx context.Context) ([]execx.Footprint, error)
+	// Stacks lists the machine's Docker Compose stacks (App.Stacks; nil
+	// without Docker).
+	Stacks func(ctx context.Context) ([]dockerx.Stack, error)
 }
     MachineProcs are the machine's processes as the stray sweep and the memory
     hold's notice read and stop them; FromApp sets them for the daemon's own
     engine (an untagged App with a scratch space). The sweep runs only with
-    Table, Cwds, Start, Signal and Folder; the notice names no process without
-    Table.
+    Table, Cwds, Start, Signal and Folder; the notice names no process group
+    without Table, and the hold no top process without Top nor Docker stack
+    without Stacks and Folder (memory_hold_why.go).
 
 type MemoryHold struct {
-	Since     time.Time `json:"since"`
-	HighSince time.Time `json:"high_since"`
-	Pressure  string    `json:"pressure"`
-	Largest   []string  `json:"largest,omitempty"`
+	Since     time.Time   `json:"since"`
+	HighSince time.Time   `json:"high_since"`
+	Pressure  string      `json:"pressure"`
+	Largest   []string    `json:"largest,omitempty"`
+	Swap      *MemorySwap `json:"swap,omitempty"`
+	Top       []string    `json:"top,omitempty"`
+	Stacks    []string    `json:"stacks,omitempty"`
 }
     MemoryHold is a hold of new automatic review rounds on lasting memory
     pressure: when it began (Since), the first sample of the run of warn and
     critical that started it (HighSince), that sample's level and the largest
-    process groups by resident memory, each with the pane or round it came from
-    when magnum knows it (empty until they were read, or when the process table
-    could not be).
+    process groups by resident memory, each with the pane or round it came
+    from when magnum knows it (empty until they were read, or when the process
+    table could not be). Swap, Top and Stacks say what holds the memory as the
+    newest sample at warn or critical of the hold read it, at most once a minute
+    (memory_hold_why.go): the swap; the memoryHoldTop processes with the largest
+    footprint, compressed memory included, as top shows it ("OrbStack Helper 7.5
+    GB"); and the Docker Compose stacks with a container running that magnum's
+    agents started in a scratch folder ("shop-e2e (3 containers, example/shop#7
+    claude-review)"). Each is empty when it could not be read.
 
 func (h MemoryHold) LargestText() string
     LargestText is its largest process groups as one line: "largest: vitest ×9
@@ -15204,6 +15355,17 @@ func (h MemoryHold) LargestText() string
 func (h MemoryHold) Line(now time.Time) string
     Line is the hold as the memory line says it: "new automatic rounds held
     since 09:17 (warn or critical since 09:07)".
+
+func (h MemoryHold) StacksText() string
+    StacksText names the Docker stacks magnum's agents started that are still
+    up: "2 Docker stacks magnum's agents started are still up: shop-e2e (3
+    containers, example/shop#7 claude-review), ..." ("" for none).
+
+func (h MemoryHold) Why() string
+    Why is the swap and the processes that hold the most memory, as the wait,
+    the toast and the needs-you line say them: "swap 16.9 of 17.4 GB used; top:
+    OrbStack Helper 7.5 GB, hook-server 5.1 GB, WindowServer 3.8 GB" ("" when
+    neither was read).
 
 type MemoryPSI struct {
 	From   string  `json:"from"`
@@ -17681,6 +17843,10 @@ type Deps struct {
 	// never takes a folder a round of its holds. nil = none (`magnum eval`,
 	// the skill gate's replays: their panes keep the TMPDIR they inherit).
 	Scratch *scratch.Space
+	// Docker has a local round's agents end the Docker stacks they started
+	// in their scratch folders before the folders go (app.Options.Docker):
+	// the factory daemon's, with Scratch. false = never (an eval replay).
+	Docker bool
 	// Panes is the destination of the case's panes in a trial of another
 	// backend than herdr (`magnum eval run --panes`): herdr-core's space
 	// eval in magnum's core session, or Rex's session eval on magnum's own
@@ -18221,6 +18387,22 @@ func (f *Fake) CallsWithPrefix(prefix ...string) []Cmd
 
 func (f *Fake) Run(ctx context.Context, c Cmd) (Result, error)
     Run implements Runner.
+
+type Footprint struct {
+	PID   int
+	Name  string
+	Bytes int64
+}
+    Footprint is a process and the memory it holds: on macOS its physical
+    footprint as top's MEM column shows it, compressed memory included (which
+    ps's RSS leaves out: the Docker VM's helper held 7.5 GB that way), else its
+    resident memory.
+
+func TopMemory(ctx context.Context, r Runner, goos string, n int) ([]Footprint, error)
+    TopMemory reads the n processes that hold the most memory, the largest
+    first, on goos: on macOS one sample of `top -l 1 -o mem -n <n> -stats
+    pid,mem,command` in the C locale; elsewhere the process table's resident
+    memory (ProcessTableRSS), zombies left out. A row it cannot read is skipped.
 
 type LevelLogger interface {
 	Logger
@@ -24355,6 +24537,10 @@ type Deps struct {
 	// pane the runtime's agents manager makes gets its copy's and role's
 	// folder there as TMPDIR (agents.Deps.Scratch). nil = none.
 	Scratch *scratch.Space
+	// Stacks are the machine's Docker stacks: its agents manager ends those
+	// an agent started in a scratch folder before the folder goes
+	// (agents.Deps.Stacks). nil = none.
+	Stacks agents.Stacks
 	// Binding is where the panes Herdr drives are (app.Panes.Binding: the
 	// agents store's record, which differs from the config's while a move
 	// of the factory's panes waits): the heal stops a server only on herdr,

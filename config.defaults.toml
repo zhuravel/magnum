@@ -140,7 +140,9 @@ stray_sweep = true                # at most once a minute the daemon stops (TERM
 memory_hold_after = "10m"         # memory pressure at warn or critical this long holds new automatic review rounds
                                   # until two samples read normal (requested rounds and `magnum review` still run);
                                   # one toast and a `needs you` line in `magnum status` name the five largest
-                                  # process groups ("0" = no hold; the swap percentage is never the gate)
+                                  # process groups, and the held rows, the toast and status the swap, the three
+                                  # largest processes by footprint and the Docker stacks agents left up, read once a
+                                  # minute while it holds ("0" = no hold; the swap percentage is never the gate)
 test_workers = 2                  # every review pane gets VITEST_MAX_WORKERS (vitest 4), VITEST_MAX_THREADS and
                                   # VITEST_MAX_FORKS (vitest 2 and 3) set to this, and VITEST_MIN_THREADS and
                                   # VITEST_MIN_FORKS to 1, unless its pool's, role's or kind's env sets one; jest 29

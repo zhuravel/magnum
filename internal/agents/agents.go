@@ -278,6 +278,12 @@ type Deps struct {
 	// them. nil = no scratch folders (a CLI process, a test): the panes keep
 	// the TMPDIR they inherit.
 	Scratch *scratch.Space
+	// Stacks are the machine's Docker Compose stacks (dockerx.New over the
+	// daemon's runner): before a scratch folder is emptied or removed, the
+	// stacks an agent started in it end, and the sweep ends those of the
+	// folders that went or that it removes (scratch_stacks.go). nil = none:
+	// the CLI, a dry run, a test.
+	Stacks Stacks
 	// HookFailure receives the class of API error a Claude turn ended on,
 	// as the session's own StopFailure hook names it and its screen, read
 	// again (at once, and a second later when it did not show it yet),

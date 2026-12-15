@@ -8,7 +8,9 @@ package agents
 // folders of the PR's live panes whose agents are not at work and removes
 // those no live session owns (TidyScratch); a retired session's folder goes
 // with its retire; and the daemons' sweep removes the folders no starting,
-// live or lost session owns (SweepScratch).
+// live or lost session owns (SweepScratch). Each of them first ends the
+// Docker stacks an agent started in a folder it empties or removes
+// (scratch_stacks.go).
 
 import (
 	"context"
@@ -220,6 +222,7 @@ func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error {
 	}
 	subject := m.prSubject(ctx, pr.ID)
 	var errs []error
+	var stacks stackPass
 	seen := map[string]bool{}
 	for _, s := range sessions {
 		dir := m.scratchDir(s)
@@ -228,12 +231,13 @@ func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error {
 		}
 		seen[dir] = true
 		live := owners[dir]
-		switch {
-		case slices.ContainsFunc(live, busy):
+		if slices.ContainsFunc(live, busy) {
 			continue
-		case len(live) > 0:
+		}
+		m.endStacks(ctx, &stacks, subject, s.Role, dir) // scratch_stacks.go: before the files go
+		if len(live) > 0 {
 			errs = append(errs, sp.Empty(dir, gens[dir], m.scratchSteps(ctx, subject, s.Role)))
-		default:
+		} else {
 			errs = append(errs, sp.Remove(dir, gens[dir], m.scratchSteps(ctx, subject, s.Role)))
 		}
 	}
@@ -260,7 +264,9 @@ func (m *Manager) dropScratch(ctx context.Context, s store.Session) {
 	if slices.ContainsFunc(owners[dir], func(o store.Session) bool { return o.ID != s.ID }) {
 		return
 	}
-	if err := sp.Remove(dir, gen, m.scratchSteps(ctx, m.prSubject(ctx, s.PRID), s.Role)); err != nil {
+	subject := m.prSubject(ctx, s.PRID)
+	m.endStacks(ctx, &stackPass{}, subject, s.Role, dir) // scratch_stacks.go: before the files go
+	if err := sp.Remove(dir, gen, m.scratchSteps(ctx, subject, s.Role)); err != nil {
 		m.logErr(ctx, err, "agents: remove the scratch folder of session %d: %v", s.ID, err)
 	}
 }
@@ -293,6 +299,7 @@ func (m *Manager) SweepScratch(ctx context.Context, checkouts []string) error {
 			roots = append(roots, root)
 		}
 	}
+	m.endOrphanStacks(ctx, roots, owners) // scratch_stacks.go: before the folders go
 	keep := func(dir string) bool { return ctx.Err() != nil || len(owners[dir]) > 0 }
 	return sp.Sweep(roots, keep, m.now(), m.scratchSteps(context.WithoutCancel(ctx), "", ""))
 }

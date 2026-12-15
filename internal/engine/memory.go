@@ -349,6 +349,10 @@ type memoryRead struct {
 	sample   MemorySample
 	failures []memoryFailure
 	stopped  bool
+	// why is what holds the memory, read with a sample at warn or critical
+	// while the hold holds or starts (memory_hold_why.go); nil when not
+	// read.
+	why *memoryWhy
 }
 
 // checkMemory records the sample that finished since the last health check
@@ -376,13 +380,17 @@ func (e *Engine) checkMemory(ctx context.Context) {
 		e.mem.done = make(chan memoryRead, 1) // at most one sample in flight: its send never blocks
 	}
 	e.mem.started, e.mem.inflight = now, true
-	done, run, probe := e.mem.done, e.d.MemoryRunner, e.mem.probe
+	done, run, probe, why := e.mem.done, e.d.MemoryRunner, e.mem.probe, e.memoryWhyDue(now)
 	e.memWG.Go(func() {
 		read := memoryRead{stopped: true}
 		defer func() { done <- read }()
 		e.safely(ctx, "memory sample", "", func() {
 			s, fails := readMemory(ctx, run, probe, now)
 			read = memoryRead{sample: s, failures: fails, stopped: ctx.Err() != nil}
+			if why && s.Level >= MemoryWarn && ctx.Err() == nil {
+				w := e.readMemoryWhy(ctx) // memory_hold_why.go
+				read.why = &w
+			}
 		}, nil)
 	})
 }
@@ -416,8 +424,9 @@ func (e *Engine) recordMemory(ctx context.Context, r memoryRead) {
 	if err := writeKVJSON(ctx, e, KVMachineMemory, "memory sample", r.sample); err != nil {
 		e.warnUnlessStopped(ctx, err, "record the memory sample")
 	}
+	e.warnMemoryWhy(r.why) // memory_hold_why.go
 	e.noteMemoryLevel(ctx, r.sample)
-	e.noteMemoryHold(ctx, r.sample) // memory_hold.go
+	e.noteMemoryHold(ctx, r.sample, r.why) // memory_hold.go
 }
 
 // noteMemoryLevel records EventMemoryPressure when the level that counts

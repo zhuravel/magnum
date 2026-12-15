@@ -147,6 +147,7 @@ func daemonAppOptions(c *Context, o daemonOptions) app.Options {
 	}
 	if home := inspHome(); !o.DryRun && home != "" && !testing.Testing() { // a test binary never makes folders in the home folder
 		opts.Scratch = scratch.New(scratch.Review, home)
+		opts.Docker = true // the Docker stacks agents start in their folders end before the folders go
 	}
 	if !o.DryRun && !testing.Testing() { // the check of the machine's services (engine/services.go): only the daemon dials, a test never
 		opts.Services = services.New(services.Dial, os.Getenv("MAGNUM_MYSQL_DSN"), nil)

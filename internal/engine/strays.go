@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/dockerx"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/scrub"
@@ -71,8 +72,9 @@ const (
 // MachineProcs are the machine's processes as the stray sweep and the memory
 // hold's notice read and stop them; FromApp sets them for the daemon's own
 // engine (an untagged App with a scratch space). The sweep runs only with
-// Table, Cwds, Start, Signal and Folder; the notice names no process without
-// Table.
+// Table, Cwds, Start, Signal and Folder; the notice names no process group
+// without Table, and the hold no top process without Top nor Docker stack
+// without Stacks and Folder (memory_hold_why.go).
 type MachineProcs struct {
 	// Table reads the process table with each process's resident memory and
 	// its start in ProcessStart's words (execx.ProcessTableRSS).
@@ -97,20 +99,28 @@ type MachineProcs struct {
 	// ShellPID), which names the pane a process runs under; nil = no pane is
 	// named that way.
 	Shell func(ctx context.Context, pane string) (int, error)
+	// Top reads the processes that hold the most memory, the largest first
+	// (execx.TopMemory: their footprint as top shows it on macOS, their
+	// resident memory elsewhere).
+	Top func(ctx context.Context) ([]execx.Footprint, error)
+	// Stacks lists the machine's Docker Compose stacks (App.Stacks; nil
+	// without Docker).
+	Stacks func(ctx context.Context) ([]dockerx.Stack, error)
 }
 
-// systemProcs are the real ps, lsof (macOS) or /proc (Linux) and kill(2)
-// over run, the scratch roots of space, and the pane shells h reads (nil:
-// none), for the system magnum acts for (execx.HostOS).
-func systemProcs(run execx.Runner, space *scratch.Space, h agents.Herdr) MachineProcs {
-	return systemProcsOn(execx.HostOS(), os.DirFS("/"), os.Getuid(), run, space, h)
+// systemProcs are the real ps, lsof (macOS) or /proc (Linux), top and
+// kill(2) over run, the scratch roots of space, the pane shells h reads
+// (nil: none) and the Docker stacks (nil: none), for the system magnum acts
+// for (execx.HostOS).
+func systemProcs(run execx.Runner, space *scratch.Space, h agents.Herdr, stacks agents.Stacks) MachineProcs {
+	return systemProcsOn(execx.HostOS(), os.DirFS("/"), os.Getuid(), run, space, h, stacks)
 }
 
 // systemProcsOn is systemProcs on goos with root for the machine's file
 // system and uid for the user whose systemd manager reaps orphans: off macOS
 // the working directories are its /proc's cwd links (no lsof) and the
 // reapers are read from its /proc.
-func systemProcsOn(goos string, root fs.FS, uid int, run execx.Runner, space *scratch.Space, h agents.Herdr) MachineProcs {
+func systemProcsOn(goos string, root fs.FS, uid int, run execx.Runner, space *scratch.Space, h agents.Herdr, stacks agents.Stacks) MachineProcs {
 	proc, _ := fs.Sub(root, "proc") // a valid name: never an error
 	p := MachineProcs{
 		Table: func(ctx context.Context) ([]execx.Process, error) { return execx.ProcessTableRSS(ctx, run) },
@@ -121,6 +131,12 @@ func systemProcsOn(goos string, root fs.FS, uid int, run execx.Runner, space *sc
 		Start:   func(ctx context.Context, pid int) (string, error) { return execx.ProcessStart(ctx, run, pid) },
 		Signal:  syscall.Kill,
 		Folder:  space.FolderOf,
+		Top: func(ctx context.Context) ([]execx.Footprint, error) {
+			return execx.TopMemory(ctx, run, goos, memoryHoldTop)
+		},
+	}
+	if stacks != nil {
+		p.Stacks = stacks.Stacks
 	}
 	if goos != "darwin" {
 		p.Cwds = func(_ context.Context, pids []int) (map[int]string, error) { return execx.ProcCwds(root, pids) }

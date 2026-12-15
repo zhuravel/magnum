@@ -50,12 +50,22 @@ const (
 // critical that started it (HighSince), that sample's level and the largest
 // process groups by resident memory, each with the pane or round it came
 // from when magnum knows it (empty until they were read, or when the process
-// table could not be).
+// table could not be). Swap, Top and Stacks say what holds the memory as
+// the newest sample at warn or critical of the hold read it, at most once a
+// minute (memory_hold_why.go): the swap; the memoryHoldTop processes with
+// the largest footprint, compressed memory included, as top shows it
+// ("OrbStack Helper 7.5 GB"); and the Docker Compose stacks with a container
+// running that magnum's agents started in a scratch folder ("shop-e2e (3
+// containers, example/shop#7 claude-review)"). Each is empty when it could
+// not be read.
 type MemoryHold struct {
-	Since     time.Time `json:"since"`
-	HighSince time.Time `json:"high_since"`
-	Pressure  string    `json:"pressure"`
-	Largest   []string  `json:"largest,omitempty"`
+	Since     time.Time   `json:"since"`
+	HighSince time.Time   `json:"high_since"`
+	Pressure  string      `json:"pressure"`
+	Largest   []string    `json:"largest,omitempty"`
+	Swap      *MemorySwap `json:"swap,omitempty"`
+	Top       []string    `json:"top,omitempty"`
+	Stacks    []string    `json:"stacks,omitempty"`
 }
 
 // Line is the hold as the memory line says it: "new automatic rounds held
@@ -72,6 +82,40 @@ func (h MemoryHold) LargestText() string {
 		return ""
 	}
 	return "largest: " + strings.Join(h.Largest, ", ")
+}
+
+// Why is the swap and the processes that hold the most memory, as the
+// wait, the toast and the needs-you line say them: "swap 16.9 of 17.4 GB
+// used; top: OrbStack Helper 7.5 GB, hook-server 5.1 GB, WindowServer 3.8 GB"
+// ("" when neither was read).
+func (h MemoryHold) Why() string {
+	var parts []string
+	if h.Swap != nil {
+		parts = append(parts, MemorySample{Swap: h.Swap}.SwapText())
+	}
+	if len(h.Top) > 0 {
+		parts = append(parts, "top: "+strings.Join(h.Top, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// StacksText names the Docker stacks magnum's agents started that are still
+// up: "2 Docker stacks magnum's agents started are still up: shop-e2e (3
+// containers, example/shop#7 claude-review), ..." ("" for none).
+func (h MemoryHold) StacksText() string {
+	if len(h.Stacks) == 0 {
+		return ""
+	}
+	return h.stacksUp() + ": " + strings.Join(h.Stacks, ", ")
+}
+
+// stacksUp counts the stacks: "1 Docker stack magnum's agents started is
+// still up".
+func (h MemoryHold) stacksUp() string {
+	if len(h.Stacks) == 1 {
+		return "1 Docker stack magnum's agents started is still up"
+	}
+	return fmt.Sprintf("%d Docker stacks magnum's agents started are still up", len(h.Stacks))
 }
 
 // memoryHoldWatch is the hold's state (memoryWatch.hold): the tick's alone,
@@ -117,17 +161,26 @@ func (e *Engine) memoryWait() (Wait, bool) {
 	if h == nil {
 		return Wait{}, false
 	}
-	return Wait{Reason: WaitMemory, Detail: fmt.Sprintf("the memory pressure to ease (warn or critical since %s; "+
-		"new automatic rounds resume after %d normal samples in a row)", textx.Clock(h.HighSince, e.now()), memoryHoldNormals)}, true
+	parts := []string{"warn or critical since " + textx.Clock(h.HighSince, e.now())}
+	if why := h.Why(); why != "" {
+		parts = append(parts, why)
+	}
+	if len(h.Stacks) > 0 {
+		parts = append(parts, h.stacksUp()+" (`magnum status` names them)")
+	}
+	parts = append(parts, fmt.Sprintf("new automatic rounds resume after %d normal samples in a row", memoryHoldNormals))
+	return Wait{Reason: WaitMemory, Detail: "the memory pressure to ease (" + strings.Join(parts, "; ") + ")"}, true
 }
 
 // noteMemoryHold follows the level of a recorded sample: a sample at warn or
 // critical starts or extends the run, and memory_hold_after into it the hold
-// starts (startMemoryHold); two normal samples in a row end the run and the
-// hold. An unknown sample changes nothing. The first sample since the
-// daemon started deletes a hold a stopped daemon left recorded, and with
+// starts (startMemoryHold); while the hold lasts, such a sample's read of
+// what holds the memory (why, nil when not read) renews the hold's
+// (renewMemoryHold); two normal samples in a row end the run and the hold.
+// An unknown sample changes nothing. The first sample since the daemon
+// started deletes a hold a stopped daemon left recorded, and with
 // memory_hold_after 0 no hold starts and one that is on ends.
-func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample) {
+func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample, why *memoryWhy) {
 	w := &e.mem.hold
 	if !w.cleared {
 		w.cleared = true
@@ -152,17 +205,21 @@ func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample) {
 	case after <= 0:
 		e.endMemoryHold(ctx, s, "[daemon] memory_hold_after is 0")
 	case w.on.Load() == nil && s.SampledAt.Sub(w.highSince) >= after:
-		e.startMemoryHold(ctx, s)
+		e.startMemoryHold(ctx, s, why)
+	case w.on.Load() != nil:
+		e.renewMemoryHold(ctx, s, why) // memory_hold_why.go
 	}
 }
 
-// startMemoryHold starts the hold at sample s: it records it (KVMemoryHold,
+// startMemoryHold starts the hold at sample s, with what holds the memory as
+// the sample read it (why: memoryWhy.apply): it records it (KVMemoryHold,
 // EventMemoryHold) and reads the largest process groups for its notice on a
 // goroutine of its own (memWG; takeMemoryHoldNames sends the notice), or
 // sends the notice at once without a process table.
-func (e *Engine) startMemoryHold(ctx context.Context, s MemorySample) {
+func (e *Engine) startMemoryHold(ctx context.Context, s MemorySample, why *memoryWhy) {
 	w := &e.mem.hold
 	h := &MemoryHold{Since: s.SampledAt, HighSince: w.highSince, Pressure: s.Pressure}
+	why.apply(h, s)
 	w.on.Store(h)
 	e.recordMemoryHold(ctx, *h)
 	e.event(ctx, "warn", "", EventMemoryHold, fmt.Sprintf("new automatic review rounds held: the memory pressure has been warn or critical since %s (%s now); "+
@@ -232,11 +289,23 @@ func (e *Engine) recordMemoryHold(ctx context.Context, h MemoryHold) {
 }
 
 // noticeMemoryHold is the hold's one toast (keyed by its start): what it
-// holds, what still runs, when it ends, then the largest process groups,
-// which a toast's length may cut (the hold's record keeps them whole).
+// holds, what still runs, when it ends, the swap and the top processes, the
+// projects of the Docker stacks magnum's agents left up, then the largest
+// process groups, which a toast's length may cut (the hold's record keeps
+// them whole, and `magnum status` says them).
 func (e *Engine) noticeMemoryHold(h MemoryHold) {
 	body := fmt.Sprintf("Pressure warn or critical for %s (since %s): new automatic reviews wait for %d normal samples in a row; requested ones and `magnum review` run.",
 		humanDuration(e.cfg.Daemon.MemoryHoldAfter.Duration), textx.Clock(h.HighSince, h.Since), memoryHoldNormals)
+	if why := h.Why(); why != "" {
+		body += " Memory now: " + why + "."
+	}
+	if len(h.Stacks) > 0 {
+		projects := make([]string, len(h.Stacks))
+		for i, s := range h.Stacks {
+			projects[i], _, _ = strings.Cut(s, " (")
+		}
+		body += " " + h.stacksUp() + ": " + strings.Join(projects, ", ") + "."
+	}
 	if l := h.LargestText(); l != "" {
 		body += " L" + l[1:] + "."
 	}

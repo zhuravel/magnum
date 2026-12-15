@@ -143,6 +143,10 @@ type Deps struct {
 	// never takes a folder a round of its holds. nil = none (`magnum eval`,
 	// the skill gate's replays: their panes keep the TMPDIR they inherit).
 	Scratch *scratch.Space
+	// Docker has a local round's agents end the Docker stacks they started
+	// in their scratch folders before the folders go (app.Options.Docker):
+	// the factory daemon's, with Scratch. false = never (an eval replay).
+	Docker bool
 	// Panes is the destination of the case's panes in a trial of another
 	// backend than herdr (`magnum eval run --panes`): herdr-core's space
 	// eval in magnum's core session, or Rex's session eval on magnum's own

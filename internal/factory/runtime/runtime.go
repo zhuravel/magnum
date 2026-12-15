@@ -164,6 +164,10 @@ type Deps struct {
 	// pane the runtime's agents manager makes gets its copy's and role's
 	// folder there as TMPDIR (agents.Deps.Scratch). nil = none.
 	Scratch *scratch.Space
+	// Stacks are the machine's Docker stacks: its agents manager ends those
+	// an agent started in a scratch folder before the folder goes
+	// (agents.Deps.Stacks). nil = none.
+	Stacks agents.Stacks
 	// Binding is where the panes Herdr drives are (app.Panes.Binding: the
 	// agents store's record, which differs from the config's while a move
 	// of the factory's panes waits): the heal stops a server only on herdr,
@@ -434,7 +438,7 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	r.mgr = agents.New(agents.Deps{Herdr: d.Herdr, Store: d.Store, Runner: d.Runner, Config: &cfg, Layout: d.Layout,
 		Clock: d.Clock, Sleep: s.sleep, ClaudeDir: s.claudeDir, CodexHome: s.codexHome, Log: slogLogger{log},
 		Tag: Tag, OwnerName: r.ownerName, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
-		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, HeldVolume: d.HeldVolume,
+		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, Stacks: d.Stacks, HeldVolume: d.HeldVolume,
 		Refusals: r.refusals}) // gate.go: every Codex start and text reads the work's Codex sessions first
 	// The runtime's own reads (snapshots, screens, closes) go through the
 	// herdr its manager drives: off herdr the terminal bridge bound to the
