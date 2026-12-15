@@ -4759,6 +4759,7 @@ const (
 	FactoryNeedsYou Kind = "factory_needs_you" // the number of the factory's waits on you changed (count)
 	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
 	RoundOverdue    Kind = "round_overdue"     // a PR's review round is due and has not started past its bound (pr, count: whole hours since it was due)
+	ReviewNeedsYou  Kind = "review_needs_you"  // the number of the review daemon's waits on you changed (count)
 )
     The kinds of contract v1.
 

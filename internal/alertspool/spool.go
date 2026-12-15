@@ -76,12 +76,14 @@ const (
 	FactoryNeedsYou Kind = "factory_needs_you" // the number of the factory's waits on you changed (count)
 	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
 	RoundOverdue    Kind = "round_overdue"     // a PR's review round is due and has not started past its bound (pr, count: whole hours since it was due)
+	ReviewNeedsYou  Kind = "review_needs_you"  // the number of the review daemon's waits on you changed (count)
 )
 
 // Kinds are the kinds of contract v1, in its order.
 func Kinds() []Kind {
 	return []Kind{KindPaused, KindResumed, CodexBudget, KindHeld, DaemonStalled, DaemonRecovered, PanesDown, PanesUp,
-		InfraPaused, ServiceDown, IdentityFailed, GitHubLow, MemoryCritical, DiskLow, FactoryNeedsYou, SelfApproved, RoundOverdue}
+		InfraPaused, ServiceDown, IdentityFailed, GitHubLow, MemoryCritical, DiskLow, FactoryNeedsYou, SelfApproved, RoundOverdue,
+		ReviewNeedsYou}
 }
 
 // Reason is why a kind paused or a cap was crossed.
