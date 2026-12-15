@@ -478,12 +478,13 @@ type Deps struct {
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
 	// ReviewNeeds counts the items of `magnum needs` that come from the
-	// review daemon: the CLI's own read of that list, which the daemon's
-	// wiring sets, since the engine imports neither the CLI nor the screens;
-	// ok is false when magnum's registry was not read. Read once a tick, only
-	// while the spool is on, for the review_needs_you record (spoolNeeds,
-	// alerts.go). nil = no record.
-	ReviewNeeds func(ctx context.Context) (n int, ok bool)
+	// review daemon: the CLI's own read of that list (the registries and
+	// local files only), which the daemon's wiring sets, since the engine
+	// imports neither the CLI nor the screens; an error when magnum's
+	// registry was not read. Read once a tick, only while the spool is on and
+	// within reviewNeedsTimeout, for the review_needs_you record
+	// (review_needs.go). nil = no record.
+	ReviewNeeds func(ctx context.Context) (n int, err error)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -945,8 +946,11 @@ type Engine struct {
 	alertMu sync.Mutex
 	lowDisk map[string]bool
 	// needsSpooled is the count of the last review_needs_you record this
-	// engine wrote (spoolNeeds, alerts.go), nil before the first.
+	// engine wrote (spoolNeeds, review_needs.go), nil before the first;
+	// needsReading is set while a read of the count runs, which can outlive
+	// its tick past its timeout.
 	needsSpooled *int
+	needsReading atomic.Bool
 
 	// unwritten are the Codex flags a refused round could not write, by PR:
 	// they count as written and are written again every tick until the
@@ -1773,7 +1777,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// approval_gates.go: the needs-you words follow the files gate.
 	e.reviseNoApprovalReasons(ctx)
 	e.noteNeedsMe(ctx)
-	e.spoolNeeds(ctx) // alerts.go: after the attentions, waits and approvals the tick decided
+	e.spoolNeeds(ctx) // review_needs.go: after the attentions, waits and approvals the tick decided
 	e.noteMachine(ctx)
 	e.noteGitHubBudget(ctx)  // github_cost.go: a run of low budget begins or ends
 	e.noteGitHubOutside(ctx) // github_cost.go: a window's spend outside magnum reached a fifth

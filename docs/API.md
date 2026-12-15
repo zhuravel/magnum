@@ -14157,12 +14157,13 @@ type Deps struct {
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
 	// ReviewNeeds counts the items of `magnum needs` that come from the
-	// review daemon: the CLI's own read of that list, which the daemon's
-	// wiring sets, since the engine imports neither the CLI nor the screens;
-	// ok is false when magnum's registry was not read. Read once a tick, only
-	// while the spool is on, for the review_needs_you record (spoolNeeds,
-	// alerts.go). nil = no record.
-	ReviewNeeds func(ctx context.Context) (n int, ok bool)
+	// review daemon: the CLI's own read of that list (the registries and
+	// local files only), which the daemon's wiring sets, since the engine
+	// imports neither the CLI nor the screens; an error when magnum's
+	// registry was not read. Read once a tick, only while the spool is on and
+	// within reviewNeedsTimeout, for the review_needs_you record
+	// (review_needs.go). nil = no record.
+	ReviewNeeds func(ctx context.Context) (n int, err error)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).

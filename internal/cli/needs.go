@@ -11,6 +11,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -243,22 +244,31 @@ func gatherNeedsRows(ctx context.Context, c *Context, st *store.Store) (needyou.
 	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow()), rows
 }
 
+// errReviewUnread is reviewNeedsCount's error when the list could not read
+// magnum's registry (the list's Review is false).
+var errReviewUnread = errors.New("magnum's registry was not read")
+
 // reviewNeedsCount is the review daemon's part of what waits on you, as
 // `magnum needs` shows it: the items of gatherNeeds's list (the same read
-// of the same registries, st magnum's) that come from the review daemon;
-// a PR the factory daemon lists too is the factory's (needyou.Merge). ok is
-// false when magnum's registry was not read (the list's Review).
-func reviewNeedsCount(ctx context.Context, c *Context, st *store.Store) (n int, ok bool) {
+// of the same registries and local files, st magnum's; no GitHub, network,
+// git or gh) that come from the review daemon; a PR the factory daemon
+// lists too is the factory's (needyou.Merge). It fails when magnum's
+// registry was not read, and when ctx ended before the read did.
+func reviewNeedsCount(ctx context.Context, c *Context, st *store.Store) (int, error) {
 	l := gatherNeeds(ctx, c, st)
-	if !l.Review {
-		return 0, false
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
+	if !l.Review {
+		return 0, errReviewUnread
+	}
+	n := 0
 	for _, it := range l.Items {
 		if it.Daemon == needyou.DaemonReview {
 			n++
 		}
 	}
-	return n, true
+	return n, nil
 }
 
 // daemonNeeds gives the review daemon's own engine its count of what waits
@@ -273,7 +283,7 @@ func daemonNeeds(c *Context, a *app.App) func(*engine.Deps) {
 			return
 		}
 		st := a.Store
-		d.ReviewNeeds = func(ctx context.Context) (int, bool) { return reviewNeedsCount(ctx, c, st) }
+		d.ReviewNeeds = func(ctx context.Context) (int, error) { return reviewNeedsCount(ctx, c, st) }
 	}
 }
 

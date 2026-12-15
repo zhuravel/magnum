@@ -2,24 +2,48 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
-// needsCounter is a fake Deps.ReviewNeeds: the count it answers with, ok
-// false to fail the read, and how often it was asked.
+// needsCounter is a fake Deps.ReviewNeeds: the count it answers with or
+// the error it fails with (set), and how often it was asked. A read runs
+// on a goroutine of its own, so its fields are guarded.
 type needsCounter struct {
+	mu    sync.Mutex
 	n     int
-	fail  bool
+	err   error
 	calls int
 }
 
-func (c *needsCounter) count(context.Context) (int, bool) {
+func (c *needsCounter) set(n int, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n, c.err = n, err
+}
+
+func (c *needsCounter) asked() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+func (c *needsCounter) count(context.Context) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.calls++
-	return c.n, !c.fail
+	return c.n, c.err
 }
 
 func withNeeds(c *needsCounter) func(*harness) {
@@ -61,12 +85,12 @@ func TestReviewNeedsYouIsWrittenOnTheFirstTickAndAgainOnlyWhenTheCountChanges(t 
 	if got := needsCounts(t, dir); !slices.Equal(got, []int{0}) {
 		t.Fatalf("a count that held wrote again: %v", got)
 	}
-	c.n = 2
+	c.set(2, nil)
 	h.tick()
 	h.tick()
-	c.n = 3
+	c.set(3, nil)
 	h.tick()
-	c.n = 0
+	c.set(0, nil)
 	h.tick()
 	h.tick()
 	if got := needsCounts(t, dir); !slices.Equal(got, []int{0, 2, 3, 0}) {
@@ -97,8 +121,8 @@ func TestReviewNeedsYouIsNeverWrittenOrReadWhileTheSpoolIsOff(t *testing.T) {
 	h := newHarness(t, withNeeds(c), func(h *harness) { h.d.Alerts = alertspool.New("", alertspool.Review) })
 	h.tick()
 	h.tick()
-	if c.calls != 0 {
-		t.Fatalf("the count was read %d times with the spool off", c.calls)
+	if n := c.asked(); n != 0 {
+		t.Fatalf("the count was read %d times with the spool off", n)
 	}
 
 	dry := &needsCounter{n: 2}
@@ -108,29 +132,79 @@ func TestReviewNeedsYouIsNeverWrittenOrReadWhileTheSpoolIsOff(t *testing.T) {
 		h.d.DryRun = true
 	})
 	h.tick()
-	if got := needsCounts(t, dir); len(got) != 0 || dry.calls != 0 {
-		t.Fatalf("a dry run wrote %v and read the count %d times", got, dry.calls)
+	if got := needsCounts(t, dir); len(got) != 0 || dry.asked() != 0 {
+		t.Fatalf("a dry run wrote %v and read the count %d times", got, dry.asked())
 	}
 }
 
-// A read of the count that fails writes nothing and keeps the last count
-// written: the next read that works writes only if it differs, so a
-// failed read never pages and never ends a page.
-func TestAFailedReadOfTheCountWritesNothing(t *testing.T) {
-	c := &needsCounter{fail: true, n: 4}
-	h, dir := newSpoolHarness(t, withNeeds(c))
+// A read of the count that fails writes nothing that tick, never a 0, and
+// keeps the last count written: the next read that works writes only if it
+// differs, so a failed read never pages and never ends a page. The failure
+// is warned once until its error changes.
+func TestAFailedReadOfTheCountWritesNothingAndWarnsOnce(t *testing.T) {
+	logs := &syncBuffer{}
+	c := &needsCounter{}
+	c.set(4, errors.New("magnum's registry was not read"))
+	h, dir := newSpoolHarness(t, withNeeds(c), func(h *harness) {
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	h.tick()
 	h.tick()
 	if got := needsCounts(t, dir); len(got) != 0 {
 		t.Fatalf("a failed first read wrote %v", got)
 	}
-	c.fail = false
+	c.set(4, nil)
 	h.tick()
-	c.fail, c.n = true, 0
+	c.set(0, errors.New("magnum's registry was not read"))
 	h.tick()
-	c.fail, c.n = false, 4
+	h.tick()
+	c.set(0, errors.New("database is locked"))
+	h.tick()
+	c.set(4, nil)
 	h.tick()
 	if got := needsCounts(t, dir); !slices.Equal(got, []int{4}) {
-		t.Fatalf("counts %v, want [4]: the failed reads changed nothing", got)
+		t.Fatalf("counts %v, want [4]: the failed reads wrote nothing, not even their 0", got)
+	}
+	if n := strings.Count(logs.String(), "what waits on you not read"); n != 3 {
+		t.Fatalf("%d warnings of a failed read, want 3: one per run of one error\n%s", n, logs.String())
+	}
+}
+
+// A read that does not answer within reviewNeedsTimeout writes nothing, and
+// the tick does not wait for it. While a read that ignores its context
+// still runs, no second read starts beside it; once it returns, the next
+// tick reads again and writes its count.
+func TestASlowReadOfTheCountTimesOutAndWritesNothing(t *testing.T) {
+	storetest.Serial(t) // swaps reviewNeedsTimeout
+	old := reviewNeedsTimeout
+	t.Cleanup(func() { reviewNeedsTimeout = old })
+	reviewNeedsTimeout = 50 * time.Millisecond
+	release := make(chan struct{})
+	var calls atomic.Int32
+	slow := func(ctx context.Context) (int, error) {
+		if calls.Add(1) == 1 {
+			<-release // the first read ignores its context
+		}
+		return 3, nil
+	}
+	h, dir := newSpoolHarness(t, func(h *harness) { h.d.ReviewNeeds = slow })
+	start := time.Now()
+	h.tick()
+	if waited := time.Since(start); waited > 30*time.Second {
+		t.Fatalf("the tick waited %s for a read that did not answer", waited)
+	}
+	h.tick()
+	if got := needsCounts(t, dir); len(got) != 0 || calls.Load() != 1 {
+		t.Fatalf("counts %v after %d reads; want none, and no second read beside the first", got, calls.Load())
+	}
+	close(release)
+	deadline := time.Now().Add(10 * time.Second)
+	for h.e.needsReading.Load() && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	h.tick()
+	if got := needsCounts(t, dir); !slices.Equal(got, []int{3}) {
+		t.Fatalf("counts %v, want [3] once the slow read ended", got)
 	}
 }
 
@@ -140,7 +214,7 @@ func TestTheCountIsHeldToTheContractsCeiling(t *testing.T) {
 	c := &needsCounter{n: 12000}
 	h, dir := newSpoolHarness(t, withNeeds(c))
 	h.tick()
-	c.n = 11000
+	c.set(11000, nil)
 	h.tick()
 	if got := needsCounts(t, dir); !slices.Equal(got, []int{10000}) {
 		t.Fatalf("counts %v, want [10000] once: both counts read 10000", got)

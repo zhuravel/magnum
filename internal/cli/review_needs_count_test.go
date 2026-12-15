@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/app"
@@ -40,7 +41,7 @@ func reviewItemsOfNeeds(t *testing.T, f *inspFixture) (int, bool) {
 
 // daemonCount is the count the review daemon's wiring gives its engine
 // (daemonNeeds: engine.Deps.ReviewNeeds) over the registry of f's layout.
-func daemonCount(t *testing.T, f *inspFixture) (int, bool) {
+func daemonCount(t *testing.T, f *inspFixture) (int, error) {
 	t.Helper()
 	c := loaded(t, f.Ctx)
 	st := openMagnumQuery(c.Layout)
@@ -69,8 +70,8 @@ func TestTheReviewDaemonsCountIsTheReviewPartOfMagnumNeeds(t *testing.T) {
 	if !read || want != 3 {
 		t.Fatalf("magnum needs: %d review items (registry read %v), want 3", want, read)
 	}
-	if n, ok := daemonCount(t, f); !ok || n != want {
-		t.Fatalf("the daemon's count = %d (ok %v), want %d: magnum needs' review part", n, ok, want)
+	if n, err := daemonCount(t, f); err != nil || n != want {
+		t.Fatalf("the daemon's count = %d (%v), want %d: magnum needs' review part", n, err, want)
 	}
 
 	controlSys.FactoryAlive = func(paths.Layout) int { return 0 }
@@ -78,8 +79,8 @@ func TestTheReviewDaemonsCountIsTheReviewPartOfMagnumNeeds(t *testing.T) {
 	if want != 4 {
 		t.Fatalf("with no factory daemon magnum needs has %d review items, want 4", want)
 	}
-	if n, ok := daemonCount(t, f); !ok || n != want {
-		t.Fatalf("with no factory daemon the daemon's count = %d (ok %v), want %d", n, ok, want)
+	if n, err := daemonCount(t, f); err != nil || n != want {
+		t.Fatalf("with no factory daemon the daemon's count = %d (%v), want %d", n, err, want)
 	}
 }
 
@@ -118,9 +119,9 @@ func TestEachAttentionOnTheReviewSideRaisesTheCount(t *testing.T) {
 	want := func(n int) {
 		t.Helper()
 		listed, _ := reviewItemsOfNeeds(t, f)
-		got, ok := daemonCount(t, f)
-		if !ok || got != n || listed != n {
-			t.Fatalf("count %d (ok %v), magnum needs %d review items; want %d", got, ok, listed, n)
+		got, err := daemonCount(t, f)
+		if err != nil || got != n || listed != n {
+			t.Fatalf("count %d (%v), magnum needs %d review items; want %d", got, err, listed, n)
 		}
 	}
 	want(0)
@@ -133,5 +134,31 @@ func TestEachAttentionOnTheReviewSideRaisesTheCount(t *testing.T) {
 			t.Fatal(err)
 		}
 		want(i + 1)
+	}
+}
+
+// The count fails, and so writes no record, when magnum's registry is not
+// read (none yet: a fresh machine) and when its time ran out before the
+// read ended; it never stands for a 0 then.
+func TestTheCountFailsWhenTheRegistryIsNotReadOrItsTimeRanOut(t *testing.T) {
+	storetest.Serial(t) // swaps controlSys
+	f := newInspFixture(t)
+	old := controlSys
+	t.Cleanup(func() { controlSys = old })
+	controlSys.FactoryAlive = func(paths.Layout) int { return 0 }
+	c := loaded(t, f.Ctx)
+	var d engine.Deps
+	daemonNeeds(c, &app.App{Config: c.Config, Layout: c.Layout})(&d)
+	if n, err := d.ReviewNeeds(context.Background()); !errors.Is(err, errReviewUnread) {
+		t.Fatalf("without a registry: %d, %v; want errReviewUnread", n, err)
+	}
+	f.store().Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if n, err := d.ReviewNeeds(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("after its time ran out: %d, %v; want the context's error", n, err)
+	}
+	if n, err := d.ReviewNeeds(context.Background()); err != nil || n != 0 {
+		t.Fatalf("with an empty registry: %d, %v; want 0", n, err)
 	}
 }

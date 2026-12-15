@@ -86,40 +86,6 @@ func (e *Engine) spoolSoftCap(ctx context.Context, level usage.Level, snap usage
 	e.spoolPause(alertspool.CodexBudget, agents.KindCodex, string(alertspool.ReasonSoft), w.ResetsAt, spoolPct(snap.Used()), spoolPct(soft))
 }
 
-// spoolNeeds writes review_needs_you, the mirror of the factory's
-// factory_needs_you, when the number of what waits on the operator on the
-// review side (Deps.ReviewNeeds: the review daemon's part of `magnum
-// needs`) differs from the one this engine last wrote, the first count
-// after the start included, 0 too: the watcher keeps paging while the
-// latest count is above 0. The count is held to the contract's 10000. A
-// read that fails writes nothing and keeps the last count, and so does a
-// write that fails, which the next tick tries again (warned once until its
-// error changes). Off the spool, or in a dry run, the count is not read.
-func (e *Engine) spoolNeeds(ctx context.Context) {
-	if e.d.DryRun || !e.d.Alerts.On() || e.d.ReviewNeeds == nil {
-		return
-	}
-	n, ok := e.d.ReviewNeeds(ctx)
-	if !ok {
-		return
-	}
-	n = min(max(n, 0), 10000)
-	if e.needsSpooled != nil && *e.needsSpooled == n {
-		return
-	}
-	err := e.d.Alerts.Write(alertspool.Record{At: e.now(), Kind: alertspool.ReviewNeedsYou, Count: new(n)})
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	if e.changed("alerts.needs", msg) && err != nil {
-		e.log.Warn("alert spool: record not written; tried again on the next tick", "kind", alertspool.ReviewNeedsYou, "err", err)
-	}
-	if err == nil {
-		e.needsSpooled = new(n)
-	}
-}
-
 // spoolBeat replaces the daemon's heartbeat at the end of a tick, with the
 // tick's number; a failure is warned once until it changes.
 func (e *Engine) spoolBeat() {

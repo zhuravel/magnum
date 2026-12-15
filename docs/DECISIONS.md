@@ -27892,15 +27892,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   yours. On the server those toasts reach no one. The operator chose one new kind with a count, the mirror of
   `factory_needs_you`, over one kind per cause. `review_needs_you` (contract v1, with its golden) carries `count`
   alone. The review daemon writes it when the number differs from the one it last wrote, the first count after its
-  start included (0 too: the watcher keeps paging while the latest count is above 0). A failed read writes nothing
-  and keeps the last count, a failed write is tried again on the next tick, and the count is held to 10000. The
+  start included (0 too: the watcher keeps paging while the latest count is above 0). The read is bounded by 5
+  seconds; a read that fails or runs out of time writes nothing that tick (never a 0), keeps the last count and is
+  warned once until its error changes, and while a read that ignored its deadline still runs no second one starts.
+  A failed write is tried again on the next tick, and the count is held to 10000. The
   number is the review daemon's part of `magnum needs`: the items of that very list (gatherNeeds: the board's rows
   through `tui.ReviewNeeds`, home's own PRs and the factory daemon's list, joined by `needyou.Merge`) whose daemon
   is the review daemon, so while the factory daemon runs a PR it lists too counts in `factory_needs_you` alone
   (with no factory daemon, the review daemon counts it). The engine imports neither the CLI nor the screens, and the review
   side is the board's load (the factory's fix owners, your own PR's verdict, the stagings, the approvals), so the
   daemon's wiring hands the engine the CLI's own read (`engine.Deps.ReviewNeeds`, `daemonNeeds`; none for a dry
-  run or a tagged engine). The engine reads it once a tick, after noteNeedsMe, and only while the spool is on, so
+  run or a tagged engine). That read touches magnum's and the factory's registries and local files only (the
+  board's rows, the staging records, the merge facts and the factory screen's home all read what the daemons
+  recorded): no GitHub, network, git or gh. The engine reads it once a tick, after noteNeedsMe, and only while the spool is on, so
   the Mac, whose spool is off, never pays for the read. Rejected: a count of the engine's own (its predicates
   would drift from the board's, and the counts would disagree with the list the operator reads on the server),
   and a count that ignores the factory's list (a PR both daemons name would page twice). Left out, and not in
@@ -27909,13 +27913,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   itself, since a session's `blocked` status also covers the permission prompts it says No to), a stale staging
   resolution that waits for your word (not a PR's wait: `magnum staging` shows it), and a Codex flag (it holds a
   PR for good: with `judge_fallback` the rounds go on, and without it only a clear ends the wait, which brings
-  Codex back, so the watcher would page forever). Adding the first two to the list would change the red line of
-  both screens, the nudge and goto on the Mac too, so a later change adds them to the list and the count
-  together. Tests, failing first: TestReviewNeedsYouIsWrittenOnTheFirstTickAndAgainOnlyWhenTheCountChanges,
+  Codex back, so the watcher would page forever). Adding the first two to the list changes the red line of both
+  screens, the nudge and goto on the Mac too, and the dialog needs a record of its own, so the next change adds
+  them to the list and the count together. Tests, failing first:
+  TestReviewNeedsYouIsWrittenOnTheFirstTickAndAgainOnlyWhenTheCountChanges,
   TestARestartedDaemonWritesItsFirstCountAgain, TestReviewNeedsYouIsNeverWrittenOrReadWhileTheSpoolIsOff,
-  TestAFailedReadOfTheCountWritesNothing, TestTheCountIsHeldToTheContractsCeiling (engine);
-  TestTheReviewDaemonsCountIsTheReviewPartOfMagnumNeeds, TestEachAttentionOnTheReviewSideRaisesTheCount,
-  TestOnlyTheDaemonsOwnEngineGetsTheCount (cli); the review_needs_you golden (alertspool).
+  TestAFailedReadOfTheCountWritesNothingAndWarnsOnce, TestASlowReadOfTheCountTimesOutAndWritesNothing,
+  TestTheCountIsHeldToTheContractsCeiling (engine); TestTheReviewDaemonsCountIsTheReviewPartOfMagnumNeeds,
+  TestEachAttentionOnTheReviewSideRaisesTheCount, TestOnlyTheDaemonsOwnEngineGetsTheCount,
+  TestTheCountFailsWhenTheRegistryIsNotReadOrItsTimeRanOut (cli); the review_needs_you golden (alertspool).
 
 ## The factory (2026-11-03)
 
