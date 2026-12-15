@@ -20,7 +20,7 @@ It holds a JSON list of questions, each an object with `text` (the question, one
 {{- end}}
 
 {{define "merges" -}}
-{{with .MergeMethods}} {{$.Repo}} merges a pull request by {{.}} (its GitHub settings), so a PR reaches the base, and deploys, in one merge. One PR is the default. Offer a two-step deploy only for a migration or backfill that must run in production first, and name that reason in the option.{{end}}
+{{with .MergeMethods}} {{$.Repo}} merges a pull request by {{.}} (its GitHub settings), so a PR reaches the base, and deploys, in one merge. One PR is the default. Offer a two-step deploy only when one part must be live before another can ship: a migration or backfill that must run first, a manual data change or infrastructure apply, code an outside system must reach first, or a mixed-release rollout that no compatible change can solve (old and new pods run side by side during a deploy, and the new release writes data that the old release reads and cannot handle). Name that reason in the option. Never offer one for size alone or because the PR mixes kinds of change.{{end}}
 {{- end}}
 
 {{define "checks" -}}

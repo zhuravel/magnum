@@ -235,6 +235,27 @@ func TestATeamAuthorsChangeChangesTheInputs(t *testing.T) {
 	}
 }
 
+// [pipeline] strict_hold decides whether the judge holds a strict review for the operator's key, which no
+// prompt text records (a template reads it), so turning it on is another baseline of the judge's inputs
+// and leaves the reviewers' alone. Off, the default, hashes as before the switch counted.
+func TestAStrictHoldChangeChangesTheJudgeInputsButNotTheReviewers(t *testing.T) {
+	cfg := testConfig(t)
+	off, rev := Inputs(cfg), ReviewerInputs(cfg)
+	cfg.Pipeline.StrictHold = true
+	if on := Inputs(cfg); on == off {
+		t.Errorf("strict_hold on left the inputs at %s", on)
+	} else if again := Inputs(cfg); again != on {
+		t.Errorf("the same config gave inputs %s then %s: want them stable", on, again)
+	}
+	if r := ReviewerInputs(cfg); r != rev {
+		t.Errorf("strict_hold on changed the reviewer inputs to %s from %s: the reviewers do not read it", r, rev)
+	}
+	cfg.Pipeline.StrictHold = false
+	if got := Inputs(cfg); got != off {
+		t.Errorf("strict_hold off gave the inputs %s, want the %s of a config without the switch", got, off)
+	}
+}
+
 // The blocks' order in the file is not an input: two watches or repositories listed the other way round
 // read the same stakes.
 func TestTheStakesLinesCountInTheOrderOfTheirKeys(t *testing.T) {

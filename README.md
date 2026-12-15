@@ -3300,13 +3300,15 @@ list, when set (not empty), replaces the watch's for that repository alone; a po
 Every other human author's PRs get the strict review. A bot, your own PRs (your gh identities and the
 watch's posting identity, the ones a round counts `self_authored`) and the factory's local rounds never
 get it. Without the key, or with an empty list, nobody does, and every review is as before. Keep the real
-logins in your own `config.toml`, never in a tracked file.
+logins in your own `config.toml`, never in a tracked file. A strict review posts at once, like every other
+review, whatever it asks of the author: nothing waits for you unless you set `[pipeline] strict_hold = true`
+(The held review).
 
 The strict review asks why before it hunts bugs. The judge's own pass and its initial, re-review and
 recovery prompts tell it to check whether the change is needed and what on the base already does the
 job, to map each part of the diff to the ticket (`ticket`, its fields and comments), to name the approach
-the repository already uses, to ask for a split of a PR that mixes kinds of change, and to ask for the
-product owner's yes on each product or public API decision. Every new file, method, setting, column and
+the repository already uses, to ask for a split only when one part must be live before another can ship, and to
+ask for the product owner's yes on each product or public API decision. Every new file, method, setting, column and
 header needs a caller and a requirement, and each migration column is compared with the values it holds.
 A rule that the base's instruction files, ADRs, wiki or three or more siblings state counts as a finding,
 never as style. Old behaviour that the PR exposes to a new caller is the PR's, and so is a safety fix it
@@ -3315,12 +3317,27 @@ stated rules, unused code, parts outside the ticket and ownership; codex-review 
 it is. A post-merge round leaves these questions out, because a split or a ticket asked for after the
 merge only adds noise; its body keeps the voice below.
 
+A split is for one reason: one part must be live before another can ship. The reasons are a migration that must be
+deployed first, a manual data change, a manual infrastructure apply, code an outside system must reach first, and a
+mixed-release rollout. In a deploy web and workers (or old and new pods) run different releases side by side, so a
+new release that writes data the old release reads and cannot handle (job arguments, stored grid or export
+attributes, cache entries, serialized params, webhook payloads) breaks the old one, and a rollback brings the old
+one back to that data. For that rollout the review asks first for a compatible change inside the PR (the writer
+leaves out a new key while it is blank or unused, the reader tolerates unknown keys, a new job class or a
+versioned payload) and reports the problem as a finding at its own priority, P1 included. It asks for a split,
+readers first and writers second, only when no compatible change inside the PR can work, and says why in one
+line. It never asks for a split for size alone, because the PR mixes kinds of change, or so that a later
+contract change is easier to retest: a feature switch is the way to stage a release. The same reasons stand in
+the judge's skill (every review, strict or not, checks the old release can read what the new one writes) and in
+the factory's rule for a two-step deploy (The factory).
+
 The review is one review, posted on every push as usual. Its verdict line stays first, then a greeting by
 `@login` and one or two sentences of concrete thanks, a `**Before the code**` part with the why-first
 findings and any split plan, every P0 to P2 title, the `Description: ✗`, `Ticket: ✗` and `Product decisions
 needed:` lines, one sentence on the way forward and the Checks block. It is very polite: it explains each
 rule the first time it cites it, says "we" and "please", never blames, and stays within 400 words (900
-with a split or a new start). Its thread replies keep that voice.
+with a split or a new start). It explains a split by the order of the deploys and a new start by the precedent,
+never by the PR's size or the author's effort. Its thread replies keep that voice.
 
 A strict author's PR is never approved on Magnum's own: a clean review by an identity that approves when
 clean is a `COMMENT`, and the automatic approval refuses it (`auto_approve_refused` reads "the author is
@@ -3330,15 +3347,21 @@ strict review never reuses a baseline without it.
 
 #### The held review
 
-A strict review that asks the author for a split plan, a new start from a precedent or a product decision
-first waits for your key. Every other strict review still posts at once. The judge writes a `scope` in its
-result file: `go` (also when it is missing), `split`, `redo` or `decision`. For a scope other than `go`, its
+By default nothing waits for you: a strict review posts at once, like every other review, whatever it asks of the
+author. The judge's prompt tells it to post, never to add `--hold`, and a `scope` in its result file is ignored
+without a warning or a hold. Held reviews are off because they waited hours with no visible text, and the author saw
+"in progress" and thought Magnum was stuck. `[pipeline] strict_hold = true` brings them back, as below; the board's `P`
+and `T` and `post-review --hold` work for it as before.
+
+With `strict_hold = true`, a strict review that asks the author for a split plan, a new start from a precedent or a
+product decision first waits for your key. Every other strict review still posts at once. The judge writes a `scope`
+in its result file: `go` (also when it is missing), `split`, `redo` or `decision`. For a scope other than `go`, its
 prompt tells it to add `--hold` to its `post_review` line. `post-review --hold` checks the review as a post
 does (event, body, every inline line against the diff; exit 2 when the file needs fixing). Then it keeps the
 planned review in `held-review.json` beside the review file, posts nothing and prints `held`. The judge
 writes the status `held`. A round that is not strict ignores a `scope` and logs one warning. A held result
-in a round that is not strict, with the scope `go`, without the held file, in a dry run or of a merged PR
-needs attention instead.
+in a round that is not strict, with `strict_hold` off, with the scope `go`, without the held file, in a dry run or of a
+merged PR needs attention instead.
 
 The round ends held, with one `round.held` event. Magnum records the hold (`pr.<id>.scope_hold` in the
 registry's KV: the run, the round, the head, the judge, the scope, the review file and the `post_review`
@@ -4267,7 +4290,10 @@ post one review (`REQUEST_CHANGES`, `COMMENT` or the configured no-findings even
 write a machine-readable result. It reads every caller of a method whose behaviour changed, fixtures,
 generators and scripts included, lists what a replaced mechanism (DELETE for TRUNCATE, a rescue for a
 raise, another library) did implicitly (a rollback among it) and checks each effect against those callers, probes the real engine while it looks,
-replays a chance test failure to state its rate, and
+replays a chance test failure to state its rate, checks that the old release can still read what the new release
+writes (a deploy runs both side by side, and a rollback brings the old one back: job arguments, stored grid or
+export attributes, cache entries, serialized params, webhook payloads; if it cannot, a finding at its own priority
+whose fix is a compatible change inside the PR), and
 counts developers' time (local runs that diverge from CI, a new flaky test) as harm. It reads the
 changed files' recent commits (`history`) and checks that the PR does not undo or re-break an earlier
 fix, and it verifies the description's claims that bear on risk (a ticked "Can be reverted easily",
@@ -7941,8 +7967,13 @@ roles wrote first, ask none of their questions again in other words, and name a 
 text, so two questions on two subjects never share one. Their prompts (the points role's, the judge's,
 the critic's, the amend's) also name the merge methods the repository's GitHub settings allow (`gh api
 repos/<repo>` as your gh login, read once per repository while the factory daemon runs), with your rule: one
-PR is the default, and a two-step deploy is an option only for a migration or backfill that must run in
-production first, which the option names. A read that fails leaves them out, holds nothing up and is tried
+PR is the default, and a two-step deploy is an option only when one part must be live before another can ship (a
+migration or backfill that must run first, a manual data change or infrastructure apply, code an outside system must
+reach first, or a mixed-release rollout that no compatible change can solve), which the option names, never for size
+alone or a mix of kinds of change. The writer's prompt tells it to write data that the old release can still read
+(a deploy runs old and new releases side by side, and a rollback brings the old one back: leave out a new key while
+it is blank or unused, let a reader accept unknown keys, or use a versioned payload or a new job class), so a
+two-step deploy is rarely needed. A read that fails leaves them out, holds nothing up and is tried
 again after 10 minutes; `logs/factory.log` warns at its first failure and notes the read that goes through
 after it. A role that ends its turn with new questions in
 any stage (the writer in coding, an investigator with no findings yet) suspends its stage instead of getting a
@@ -11967,7 +11998,8 @@ ranks it lower. A case costs a whole review round, so `run` waits for real revie
 past `[usage] codex_soft` unless `--force`. Each run's `run.json` records `inputs`, a hash of the judge skill, the
 roles' prompts, the role config, the `stakes` lines of the `[[watch]]` and `[[repo]]` blocks (the judge and the
 reviewers size a harm against them, so editing one makes the next run replay its baseline once) and the
-`max_simplifications` caps of `[pipeline]` and the `[[repo]]` blocks (the judge's alone),
+`max_simplifications` caps of `[pipeline]` and the `[[repo]]` blocks and `[pipeline] strict_hold` when it is on (the
+judge's alone),
 `reviewer_inputs`, the same hash over the roles that are not judges (the stakes lines included, the caps
 left out), and per case the hash of each notes file its judge read and the Codex gauge
 before and after it: the report prints the points the cases used (`codex: +2 points (geo +1, copy +1)`) and,

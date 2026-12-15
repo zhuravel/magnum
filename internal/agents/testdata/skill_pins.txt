@@ -3,7 +3,7 @@
 # cap: 39998
 "blocker":null,"planned_review":null}
 "environment_failures":[{"cmd":"bin/rspec spec/y_spec.rb","error":"Table 'snapshots' doesn't exist"}],
-"findings":{"P0":0,"P1":0,"P2":1,"P3":1},
+"findings":{"P0":0,"P1":0,"P2":1,"P3":0},
 "harness_used":["run_spec.sh"],
 "previous_findings":{"fixed":0,"open":{"P0":0,"P1":1,"P2":0,"P3":0},
 "previous_findings":{"fixed":0,"open":{"P0":0,"P1":1,"P2":0,"P3":0},"answered":0},
@@ -37,11 +37,12 @@ A choice the PR states or copies (a predicate, a default, a fallback chain, a to
 A choice the PR states or copies (a predicate, a default, a fallback chain, a tool set, a sibling's guard) covers only what its text names: a consequence that breaks a goal the same text states stands at its priority, as does a copied guard that relaxes where its source restricts.
 A compatibility, upgrade or old-data finding needs that old state outside the branch: a table, format, command, config or caller this PR or its branch adds has no released rows or users; a file that never ships harms no one. Name the release that shipped it, or drop the finding.
 A defect that is an end state (a record left as the code cannot serve it, a value a reader cannot use) is fixed only when every write that reaches that state is covered: list them, and probe one the fix leaves untouched.
+A deploy runs old and new releases side by side (web before workers); a rollback restores the old one: what the new release writes (job arguments, stored grid or export attributes, cache entries, serialized params, webhook payloads) must stay readable by the old one.
 A false one with impact is a finding at its priority, else one body line `Description: ✗ <claim>: <why>`; never a ✓ line.
 A finding in a cleanup or backfill migration shows in its reproduction the read-only query that counts the rows it affects; its priority stays.
 A finding in a cleanup or backfill migration shows in its reproduction the read-only query that counts the rows it affects; its priority stays. Any other harm that needs stored rows of a shape (a stricter parser or validation on existing data) carries the query that counts them too.
 A finding in code written to fix an earlier one ends its title with `(in the fix for <earlier title>)`.
-A fix can rest on what another part writes (a comment: the editor saves disabled rows). Probe it on each shape those writers leave, built through them (a UI form, an API outside the diff), not by hand. What passed before the fix and fails now is a finding.
+A fix can rest on what another part writes. Probe it on each shape those writers leave, built through them (a UI form, an API outside the diff), not by hand. What passed before the fix and fails now is a finding.
 A harm that heals itself or ends with the request is P3.
 A limit a role has by design is neither a finding nor a machine failure: codex-review's unrun checks are no `environment_failures` and no Checks line; run what you need yourself.
 A missing guard in a set (a list, registry, validator or call sites): list the set once (`git grep`), prove each gap with the same probe, post them all and add the Checks line `swept N <things>: M gaps`; a member you cannot prove goes to Checks as `unproven: <what is missing>`.
@@ -70,13 +71,15 @@ Database specs on a merged tree whose base added migrations are such a limit too
 Databases: other roles use this worktree's suffixed databases (`WT_BRANCH` is exported) at the same time
 Docs (`docs`): base pages naming each changed file or its directory; read the relevant ones with `git show <base>:<page>` (`base` from the file).
 Each check in `failing_checks` gets one Checks line: caused by the PR (a P1 broken build) or unrelated, as its log shows (`gh run view --log-failed`, or the check's output).
+Example: an export stores a new filter key, an old worker raises `UnknownAttributeError`.
 For each optional or keep-current branch the PR adds (a skip, a retain, a force flag), name the state it keeps and every later step of the flow that assumes the skipped thing was created or replaced; probe the reachable combinations end to end.
-For what an external system sends, a recorded payload (the PR's QA evidence, fixtures, logs) outranks its docs.
+For what an external system sends, a recorded payload (QA evidence, fixtures, logs) outranks its docs.
 Give each missing report one line in Checks with its reason (`- claude-review: no report (usage_limit)`); a machine cause (section 7) only as `(machine)`, its detail in `environment_failures`.
 Harm includes developers' time
 Harm includes developers' time: local runs that diverge from CI, generated files that change, a new flaky test; `P1` when it breaks their normal work.
 History (`history`): each changed file's last commits on the base. If one, or a merged related PR, fixed the code or mechanism this PR touches, read it (`git show <sha>`): undoing or re-breaking that fix is a finding.
 Honour it unless you prove the reason wrong at `head_sha` (say, the impact is larger).
+If not, it is a finding at its own priority (P1 possible); **Fix**: a compatible change inside the PR (leave out a new key while unused, accept unknown keys, or use a versioned payload or a new job class).
 In a re-review, section 2 covers section 6's scope (the new commits; your earlier reviews cover the rest), and `own_findings` holds section 6's decisions too.
 In code that moves money or makes a call that cannot safely run twice, break each guard the PR adds, one at a time, and run its spec file through `db_lock`; a guard that leaves it green is such a gap.
 Its exit 75 is a timeout: the check did not run (`skipped (machine)`, section 7), not a finding;
@@ -116,10 +119,10 @@ Weighing the fix and turning it down (a negative score, "not worth it", "we acce
 What a page records as deliberate or as a known gap is `nearby` at most; a finding against documented behaviour needs a proof.
 When a finding turns on a third party's answer to an input you cannot send it from here, its docs or a recorded payload settle it; when neither does and a check before the call removes the doubt, post it at P3 naming the unverified answer.
 When a fix changes a predicate, regex, encoder or range check that routes values, run it and the base over its edge classes: empty, whitespace, control characters, the first and last member of each range; a class it routes differently than intended is a finding in the fix.
-When fixes of two or more of your findings patched one mechanism (a word list, a pattern set, a list of cases) and a new case still gets through, post it as one finding that the mechanism cannot be completed: name the structural fix and cite the rounds, even against a standing decision whose reason this answers.
+When fixes of two or more of your findings patched one mechanism and a new case still gets through, post it as one finding that the mechanism cannot be completed: name the structural fix and cite the rounds, even against a standing decision whose reason this answers.
 When the PR closes an access hole or adds an authorization check to an action, trace each request parameter of that action to its writes, dynamic dispatch included (`send`, `respond_to?(name, true)`, method names built from request keys).
 When the PR swaps a mechanism for a near-equivalent (DELETE for TRUNCATE, a rescue for a raise), list what the old one did implicitly (auto-increment ids, caches, statistics, ordering, locks, rollbacks, side effects, errors) and check each against every caller.
-When the PR, its ADR or docs say some customers already get this behaviour another way (a custom integration, a webhook consumer, a hand-run setup), check the switch: what still triggers the old way and which step turns it off; a second payment, credit, charge or message the rollout never stops is P1.
+When the PR, its ADR or docs say some customers already get this behaviour another way (a custom integration, a hand-run setup), check the switch: what still triggers the old way and which step turns it off; a second payment, credit, charge or message the rollout never stops is P1.
 When the reproduction also ran at the base, one line before **Fix** states the regression: `This PR introduced it: on <base_ref>, <result>; with this PR, <result>.`
 When the smallest fix would restore what this PR or a merged related PR deliberately removed or replaced (its diff, `history`, `related_prs`, the description), or two plausible fixes differ in what users or callers see (never only in rollout, staging or code structure), **Fix** names the options, each with what it keeps and costs, and ends `This is the author's call.`
 When the suite that covers the changed code was `skipped (machine)` and nothing ran in its place, the clean line reads `No problems found. <suite> not run on the review machine.` (a re-review's ends the same way).
@@ -225,7 +228,7 @@ as exactly `- P1: <title> (confirmed: <link>)` with a bare URL;
 calls the behaviour deliberate, answer that reason or drop the finding
 check each against every caller
 check it against the code, the infrastructure files and the PR's other pages. So is each code comment or doc sentence the PR adds about what its code does.
-check the real component; for an order of calls (a call before async data arrives), find what sets it there (a library's load queue, the boot sequence) and read it or run it with a `notes_dir` probe.
+check the real component; for an order of calls (a call before async data arrives), find what sets it there and read it or run it with a `notes_dir` probe.
 cites the rule's number and quotes its sentence
 covers only the consequences it names
 each with a link to its thread and one line why; the new findings, P0–P2 first (section 3's confirmed ones too), then any P3.
@@ -262,7 +265,7 @@ prove or reject a candidate
 read those your CLI did not load
 real use or an attacker reaches, with harm beyond the triggering request
 removed after); a clean merge whose specs fail there is a broken build. A textual conflict (GitHub shows it) is one body line, no finding, and needs no merged-tree specs.
-replay the input space (ids, seeds, orderings) and state its rate; one green run proves nothing
+replay the input space and state its rate; one green run proves nothing
 reread every comment once
 section 6
 skip the checks it blocks as `skipped (machine)` (section 7).
@@ -279,7 +282,6 @@ the verdict line; under it only the problems N counts, by priority, as `- P1: <t
 what consumes their output (generated files, snapshots, local runs, not only CI)
 with harm beyond the triggering request that the comment names and sizes: money, data or access lost, a task a user cannot finish, or a day of someone's work; or missing tests for changed business behaviour.
 {"id":"F1","title":"Total skips tax","severity":"P2","path":"app/models/order.rb","line":42,"sources":["claude-review","judge"],"verdict":"posted"},
-{"id":"F2","title":"Wrong field named","severity":"P3","path":"app/chat.ts","line":null,"sources":["judge"],"verdict":"posted"},
 {"id":"F3","title":"Export skips site check","severity":"P2","path":"lib/legacy.rb","line":3,"sources":["claude-review"],"verdict":"rejected","reason_code":"pre_existing","reason":"The base skips it too.","nearby":true}],
 {"status":"posted|replied|dry_run|
 {"status":"posted|replied|dry_run|blocked|identity_error|closed|stopped|error",

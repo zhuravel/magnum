@@ -22,8 +22,9 @@ import (
 // judge prompts' partials file (config.SharedPrompt) their blocks come from, each
 // judge's skill file, the stakes lines of the [[watch]] and [[repo]] blocks
 // (what the judge and the reviewers size a harm against) and their
-// team_authors lists (whose PRs get the strict review), and the
-// simplification caps the judge posts by: the pipeline table's
+// team_authors lists (whose PRs get the strict review), the judge's
+// [pipeline] strict_hold when on (whether that review waits for the operator),
+// and the simplification caps the judge posts by: the pipeline table's
 // max_simplifications in effect and each [[repo]] block's that is set
 // (config.Config.MaxSimplificationsFor), and with [jira] on the site and the
 // account the judge reads the PR's ticket from (not the token file). The
@@ -123,6 +124,12 @@ func inputsOf(cfg *config.Config, roles []config.Role, judges bool, mark string)
 		write("team_authors", l.key, l.line)
 	}
 	if judges {
+		// The judge's prompts hold a strict review for the operator's key only
+		// with [pipeline] strict_hold, which a template reads but no prompt
+		// text records; off (the default) writes nothing.
+		if cfg.Pipeline.StrictHold {
+			write("strict_hold", "on")
+		}
 		// A repository without a block of its own posts by the pipeline table's cap.
 		write("max_simplifications", "pipeline", strconv.Itoa(cfg.MaxSimplificationsFor("")))
 		for _, l := range simplificationCaps(cfg) {
