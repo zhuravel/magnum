@@ -2645,7 +2645,9 @@ name that is not an App, a former one, an App whose `token_repositories` leave t
 whose `token_permissions` lack `contents = "write"`. Empty, the publish pushes with your git's own
 credentials, as before. The publish mints the App's token only for a push that is still due, after it records
 the push's effect, and a failed mint ends that effect as failed. An App's token never carries Workflows: a
-publish whose branch changes `.github/workflows/` pushes nothing and waits for you at once. The wait names the
+publish whose branch changes `.github/workflows/` pushes nothing and waits for you at once. The publish also
+waits when a merge of the base brings a workflow change, and when a commit of the branch adds a workflow that
+a later commit drops, because GitHub checks each pushed commit against its first parent. The wait names the
 App and the files, and you push the branch yourself (a retry finds it at the approved head) or drop
 `push_as`.
 
@@ -2681,14 +2683,14 @@ Every token, the App's login and the check's reads of the App and its installati
 - It asks only from the two daemons' units and an SSH login's session scope, read from `/proc/self/cgroup`
   before it connects. The units are `[daemon] systemd_unit` and `[factory] systemd_unit`
   (`magnum-review.service` and `magnum-factory.service` by default), and the broker's admin allows the same
-  names. A process in a pane never connects. Its magnum commands (`git-credential`, `push`, `post-review`, `fix-reply`) read the App's gh
-  config directory that the daemon keeps fresh, and a command that names the App's login reads it from the
-  config.
+  names. A process in a pane never connects. Its magnum commands (`git-credential`, `push`, `post-review`,
+  `fix-reply`) read the App's gh config directory that the daemon keeps fresh, and a command that names the
+  App's login reads it from the config.
 - It sends a hello about once a minute, on the daemons' ticks. A new broker instance means the broker
-  restarted and revoked its tokens, so every App on it drops its cached tokens. A late answer from the
+  restarted and revoked its tokens, so every App on it drops its cached tokens. A late token from the
   instance before the restart is never used: the client asks the new instance once more.
-- Once connected, it sends the whole request line, even when the caller gives up meanwhile, because the
-  broker pages its admin for a connection that closes without one. Only the wait for the answer ends early.
+- It connects and sends the whole request line even when the caller gives up meanwhile, because the broker
+  pages its admin for a connection that closes without one. Only the wait for the answer ends early.
 - A `rate` refusal holds that identity's asks until its `retry_after`. A refusal that pages the server's
   admin (`policy`, `peer`, `bad_request`, `widened`) or `no_key` is not sent again for an hour, or until the
   broker restarts. A `policy` refusal of Actions or Workflows reads as the permission not granted.

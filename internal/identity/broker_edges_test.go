@@ -72,6 +72,37 @@ func TestACancelBetweenTheDialAndTheWriteStillSendsTheWholeLine(t *testing.T) {
 	}
 }
 
+// A ctx that ends during the dial ends neither the dial nor the write:
+// Go's dialer closes a connection the kernel already queued on the broker
+// when ctx ends as connect returns, which the broker reads as an empty
+// bad_request and pages. The dial runs on a ctx of its own, with a
+// timeout of its own, and the whole line goes.
+func TestACancelDuringTheDialStillSendsTheWholeLine(t *testing.T) {
+	kb := newFakeBroker(t, newClock())
+	b := NewBroker(kb.socket, WithBrokerCgroup(cgroupOf(reviewUnitCgroup), 1001), WithBrokerClock(kb.clock.Now))
+	ctx, cancel := context.WithCancel(t.Context())
+	dial := b.dial
+	var ended, bounded bool
+	b.dial = func(dctx context.Context, socket string) (net.Conn, error) {
+		cancel() // the caller gives up while the dial runs
+		ended = dctx.Err() != nil
+		dl, ok := dctx.Deadline()
+		bounded = ok && time.Until(dl) <= brokerDialTimeout
+		return dial(dctx, socket)
+	}
+	_, _ = b.Hello(ctx, true)
+	if ended || !bounded {
+		t.Errorf("the dial's ctx ended with the caller's: %v, has a deadline of its own: %v", ended, bounded)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for (kb.connCount() < 1 || len(kb.ops()) < kb.connCount()) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got, conns := kb.ops(), kb.connCount(); conns != 1 || !slices.Equal(got, []string{"hello"}) {
+		t.Fatalf("the broker saw %d connections and the requests %v, want one whole hello line", conns, got)
+	}
+}
+
 // After the broker restarts while GitHub fails, the App still waits the
 // backoff of a failed mint (30 s) before it asks again: the restart drops
 // the cached token once, not the backoff at every Token call, so the
@@ -157,45 +188,6 @@ func TestALateAnswerOfTheBrokerBeforeItsRestartIsNeverUsed(t *testing.T) {
 	}
 	if g, inst := b.Generation(), b.instanceOf(); g != 1 || inst != testInstanceB {
 		t.Fatalf("after the late answer: generation %d, instance %s; want 1 and the new instance", g, inst)
-	}
-}
-
-// A late refusal of the broker before its restart (a policy the admin
-// fixed with the restart) is neither returned nor remembered: the request
-// goes once more, to the new instance.
-func TestALateRefusalOfTheBrokerBeforeItsRestartIsNeverRemembered(t *testing.T) {
-	clock := newClock()
-	kb := newFakeBroker(t, clock)
-	b := NewBroker(kb.socket, WithBrokerCgroup(cgroupOf(reviewUnitCgroup), 1001), WithBrokerClock(clock.Now))
-	if _, err := b.Hello(t.Context(), true); err != nil {
-		t.Fatal(err)
-	}
-	asked, release := make(chan struct{}), make(chan struct{})
-	var answered atomic.Bool
-	kb.setAnswer(func(req map[string]any) string {
-		if req["op"] == "mint" && answered.CompareAndSwap(false, true) {
-			close(asked)
-			<-release
-			return fmt.Sprintf(`{"error":"policy","instance":%q,"status":422,"why":"identity kb: contents not allowed"}`, testInstanceA)
-		}
-		return kb.ok(req)
-	})
-	got := make(chan error, 1)
-	go func() {
-		_, err := b.Mint(context.Background(), "kb", []string{"example-repo"}, map[string]string{"contents": "read"})
-		got <- err
-	}()
-	<-asked
-	kb.setInstance(testInstanceB)
-	if _, err := b.Hello(t.Context(), true); err != nil {
-		t.Fatal(err)
-	}
-	close(release)
-	if err := <-got; err != nil {
-		t.Fatalf("Mint = %v, want a token of the new instance", err)
-	}
-	if _, err := b.Mint(t.Context(), "kb", []string{"example-repo"}, map[string]string{"contents": "read"}); err != nil {
-		t.Fatalf("the next Mint = %v: the late refusal was remembered", err)
 	}
 }
 

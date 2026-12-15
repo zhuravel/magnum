@@ -60,6 +60,10 @@ const (
 	// brokerWriteTimeout bounds the write of a request line, which ctx
 	// cannot cut (exchange): one line of at most 16 KiB to a local socket.
 	brokerWriteTimeout = 5 * time.Second
+	// brokerDialTimeout bounds the dial, which ctx cannot cut either
+	// (exchange): a Unix socket's connect answers at once, a full backlog
+	// with an error.
+	brokerDialTimeout = 5 * time.Second
 	// brokerAnswerMax caps the read of an answer: every answer fits in it.
 	brokerAnswerMax = 64 << 10
 	// brokerTimeout is how long one request may take: a mint signs a JWT
@@ -227,7 +231,7 @@ type Broker struct {
 
 	mu        sync.Mutex
 	instance  string               // the broker's instance as last answered ("" = none yet)
-	past      []string             // the instances before it, newest last: a late answer of one is stale
+	past      []string             // the instances before it, newest last: a late token of one is stale
 	gen       uint64               // counts the instances seen after the first: the broker's restarts
 	lastHello time.Time            // when Hello last asked
 	holds     map[string]time.Time // identity -> no op before (rate)
@@ -579,8 +583,8 @@ func (b *Broker) do(ctx context.Context, req brokerRequest, out any) (string, er
 	if err != nil || len(line) > brokerLineMax {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "bad_request", Why: "the request line is over 16384 bytes", Local: true}
 	}
-	// An answer of the instance before a restart (a mint in flight across
-	// it, its token revoked) is asked once more, of the new instance.
+	// A late token of the instance before a restart (a mint in flight
+	// across it, so revoked) is asked for once more, of the new instance.
 	for try := 0; ; try++ {
 		inst, err := b.ask(ctx, req, append(line, '\n'), out)
 		if !errors.Is(err, errBrokerStale) {
@@ -592,14 +596,14 @@ func (b *Broker) do(ctx context.Context, req brokerRequest, out any) (string, er
 	}
 }
 
-// errBrokerStale is ask's answer of an instance from before the current
-// one (observe).
-var errBrokerStale = errors.New("an answer of the key broker from before its restart")
+// errBrokerStale is ask's error for a successful answer, a token above
+// all, of an instance from before the current one (observe).
+var errBrokerStale = errors.New("a token of the key broker from before its restart")
 
 // ask sends line, req encoded, and decodes the answer into out: its
-// instance, a refusal (refuse), or errBrokerStale for a late answer (a
-// token or a refusal) of an instance before the current one, whose out is
-// left alone.
+// instance, a refusal (refuse), or errBrokerStale for a late token of an
+// instance before the current one, whose out is left alone. A refusal
+// names no instance (the broker's protocol), so it is never stale.
 func (b *Broker) ask(ctx context.Context, req brokerRequest, line []byte, out any) (string, error) {
 	raw, err := b.exchange(ctx, line)
 	if err != nil {
@@ -609,18 +613,14 @@ func (b *Broker) ask(ctx context.Context, req brokerRequest, line []byte, out an
 	if err := json.Unmarshal(raw, &ans); err != nil {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "internal", Why: "the answer is not one JSON object"}
 	}
-	// The instance first: a restart clears the holds and refusals before
-	// a refusal of the new instance sets its own, and a late refusal of an
-	// instance before it is as stale as a late token.
-	named := brokerInstanceRe.MatchString(ans.Instance)
-	if named && b.observe(ans.Instance) {
-		return "", errBrokerStale
-	}
 	if !ans.OK {
 		return "", b.refuse(req, ans)
 	}
-	if !named {
+	if !brokerInstanceRe.MatchString(ans.Instance) {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "internal", Why: "the answer names no instance"}
+	}
+	if b.observe(ans.Instance) {
+		return "", errBrokerStale
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return "", &BrokerError{Op: req.Op, Identity: req.Identity, Word: "internal", Why: "the answer has a field of an unexpected shape"}
@@ -638,15 +638,19 @@ func (b *Broker) exchange(ctx context.Context, line []byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err // no connection at all for a ctx that already ended
 	}
-	conn, err := b.dial(ctx, b.socket)
+	// The dial and the line go whole, whatever ctx does meanwhile: a
+	// connection closed with no bytes, or with part of a line, is a
+	// bad_request from an allowed peer, and the broker pages its admin for
+	// each one. Go's dialer closes a connection the kernel already queued
+	// on the broker when its ctx ends as connect returns, so the dial runs
+	// on a ctx of its own. Only the read of the answer ends with ctx.
+	dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), brokerDialTimeout)
+	conn, err := b.dial(dctx, b.socket)
+	dcancel()
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	// Once connected, the line goes whole, whatever ctx does meanwhile: a
-	// connection closed with no bytes, or with part of a line, is a
-	// bad_request from an allowed peer, and the broker pages its admin for
-	// each one. Only the read of the answer ends with ctx.
 	_ = conn.SetWriteDeadline(time.Now().Add(brokerWriteTimeout))
 	if _, err := conn.Write(line); err != nil {
 		return nil, fmt.Errorf("write the request: %w", err)
@@ -743,9 +747,9 @@ func (b *Broker) remember(key string, e BrokerError, now time.Time) {
 // observe records the broker's instance: a change after the first means
 // it restarted, which revoked its tokens and cleared its rate window, so
 // Generation bumps and the holds and remembered refusals go. An instance
-// from before the current one is a late answer of a request sent before a
-// restart (a mint in flight then, its token revoked): stale, and nothing
-// changes.
+// from before the current one is a late token of a mint sent before a
+// restart (revoked): stale, and nothing changes. Only successful answers
+// name an instance, so only they come here.
 func (b *Broker) observe(instance string) (stale bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -768,5 +772,5 @@ func (b *Broker) observe(instance string) (stale bool) {
 }
 
 // brokerPastMax is how many instances before the current one the client
-// remembers to tell a late answer from a restart.
+// remembers to tell a late token of an old instance from a restart.
 const brokerPastMax = 8

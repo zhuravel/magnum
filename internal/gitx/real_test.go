@@ -784,10 +784,6 @@ func TestRealTreeFilesMatchesLikeChangedPaths(t *testing.T) {
 	}
 }
 
-// FileLog lists the commits of a revision that changed one file, newest
-// first and at most n, never one that only another branch or a later base
-// has, and takes the path literally; ModifiedPaths leaves out the files the
-// head adds, which have no history on the base.
 // CommitPaths sees a change a merge of the base brings, against the
 // merge's first parent, which the diff against that base (ChangedPaths)
 // does not: the base has it too.
@@ -844,6 +840,10 @@ func TestRealCommitPathsSeesWhatAMergeOfTheBaseBrings(t *testing.T) {
 	}
 }
 
+// FileLog lists the commits of a revision that changed one file, newest
+// first and at most n, never one that only another branch or a later base
+// has, and takes the path literally; ModifiedPaths leaves out the files the
+// head adds, which have no history on the base.
 func TestRealFileLogAndModifiedPaths(t *testing.T) {
 	fx := newFixture(t)
 	ctx := context.Background()
