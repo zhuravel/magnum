@@ -100,14 +100,19 @@ func (e *Engine) readNeeds(ctx context.Context) (int, error) {
 	done := make(chan result, 1)
 	read := e.d.ReviewNeeds
 	go func() {
-		defer e.needsReading.Store(false)
+		// One deferred func, so the flag is clear before the answer goes:
+		// a read the tick starts right after this one answered never finds
+		// it still set.
+		r := result{err: errNeedsSlow()}
 		defer func() {
 			if p := recover(); p != nil {
-				done <- result{err: &needsPanic{value: oneLine(fmt.Sprint(p), 300), stack: debug.Stack()}}
+				r = result{err: &needsPanic{value: oneLine(fmt.Sprint(p), 300), stack: debug.Stack()}}
 			}
+			e.needsReading.Store(false)
+			done <- r
 		}()
 		n, err := read(ctx)
-		done <- result{n, err}
+		r = result{n, err}
 	}()
 	select {
 	case r := <-done:
