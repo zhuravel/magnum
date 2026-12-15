@@ -6436,6 +6436,7 @@ whatever `[herdr] notify`, the quiet hours and your screens' focus, and never in
 | `factory_needs_you` | the number of the factory's waits on you changes (the first count after its start too, 0 included) | count |
 | `self_approved` | magnum posts an approval as your own account (`auto_approve_as`) | pr |
 | `round_overdue` | a PR's review round has been due for `[daemon] round_overdue_after` and has not started, once per stall | pr, count (whole hours since it came due) |
+| `review_needs_you` | the number of the review daemon's waits on you changes (the first count after its start too, 0 included): its part of `magnum needs`, the items there that come from the review daemon (a PR the factory daemon lists too is the factory's, in `factory_needs_you`); read once a tick, only while the spool is on | count |
 
 Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
 (`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while
@@ -10109,6 +10110,11 @@ are then still read from magnum's registry, and the red line says so right after
 magnum's registry was not read, the red line also says so after the count (`▲ 2 WAIT ON YOU (magnum's registry
 not read) · oldest …`), because the count then misses the waits of magnum's review daemon. When neither part was
 read, the line gives both notes (`(magnum's registry not read, the factory's home not read)`).
+
+With the alert spool on ([The alert spool](#the-alert-spool-what-needs-you-for-a-watcher-of-the-machine)), each
+daemon writes the number of its own items of this list whenever it changes: the factory daemon its list's
+(`factory_needs_you`), the review daemon the items here that come from it (`review_needs_you`; a PR the factory
+lists too is the factory's while the factory daemon runs, so no PR counts in both).
 
 The list joins three sources and gives each PR one item:
 

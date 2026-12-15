@@ -477,6 +477,13 @@ type Deps struct {
 	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
+	// ReviewNeeds counts the items of `magnum needs` that come from the
+	// review daemon: the CLI's own read of that list, which the daemon's
+	// wiring sets, since the engine imports neither the CLI nor the screens;
+	// ok is false when magnum's registry was not read. Read once a tick, only
+	// while the spool is on, for the review_needs_you record (spoolNeeds,
+	// alerts.go). nil = no record.
+	ReviewNeeds func(ctx context.Context) (n int, ok bool)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -937,6 +944,9 @@ type Engine struct {
 	// met a disk below its floor (spoolLowDisk, alerts.go).
 	alertMu sync.Mutex
 	lowDisk map[string]bool
+	// needsSpooled is the count of the last review_needs_you record this
+	// engine wrote (spoolNeeds, alerts.go), nil before the first.
+	needsSpooled *int
 
 	// unwritten are the Codex flags a refused round could not write, by PR:
 	// they count as written and are written again every tick until the
@@ -1763,6 +1773,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// approval_gates.go: the needs-you words follow the files gate.
 	e.reviseNoApprovalReasons(ctx)
 	e.noteNeedsMe(ctx)
+	e.spoolNeeds(ctx) // alerts.go: after the attentions, waits and approvals the tick decided
 	e.noteMachine(ctx)
 	e.noteGitHubBudget(ctx)  // github_cost.go: a run of low budget begins or ends
 	e.noteGitHubOutside(ctx) // github_cost.go: a window's spend outside magnum reached a fifth

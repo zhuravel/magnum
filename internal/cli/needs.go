@@ -21,7 +21,9 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -239,6 +241,40 @@ func gatherNeedsRows(ctx context.Context, c *Context, st *store.Store) (needyou.
 	rows, rok := review.read(ctx, inspNow())
 	hitems, hok := home.read(ctx, pid)
 	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow()), rows
+}
+
+// reviewNeedsCount is the review daemon's part of what waits on you, as
+// `magnum needs` shows it: the items of gatherNeeds's list (the same read
+// of the same registries, st magnum's) that come from the review daemon;
+// a PR the factory daemon lists too is the factory's (needyou.Merge). ok is
+// false when magnum's registry was not read (the list's Review).
+func reviewNeedsCount(ctx context.Context, c *Context, st *store.Store) (n int, ok bool) {
+	l := gatherNeeds(ctx, c, st)
+	if !l.Review {
+		return 0, false
+	}
+	for _, it := range l.Items {
+		if it.Daemon == needyou.DaemonReview {
+			n++
+		}
+	}
+	return n, true
+}
+
+// daemonNeeds gives the review daemon's own engine its count of what waits
+// on you (engine.Deps.ReviewNeeds: reviewNeedsCount over the App's
+// registry), which its review_needs_you record of the alert spool carries;
+// the engine reads it only while the spool is on. A dry run, an engine of
+// another app (a tag: a replay, the factory's local review) and a config
+// that did not load get none.
+func daemonNeeds(c *Context, a *app.App) func(*engine.Deps) {
+	return func(d *engine.Deps) {
+		if a.DryRun || a.AgentTag != "" || a.Config == nil {
+			return
+		}
+		st := a.Store
+		d.ReviewNeeds = func(ctx context.Context) (int, bool) { return reviewNeedsCount(ctx, c, st) }
+	}
 }
 
 // rowsTap keeps the rows of a board source's last load, before any filter
