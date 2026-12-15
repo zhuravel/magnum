@@ -355,25 +355,22 @@ func composerAt(lines []string) int {
 }
 
 // framedComposerAt is the line of Claude Code's composer in lines, found by
-// its rules as bareComposer finds them, from column 0 and at least
-// composerRuleMin runes long: the last unlabelled one (plainRuleLine) is
-// its bottom rule, the composer rule next above it (composerRuleLine) its
-// top rule, and the line right under the top rule, an input line
-// (composerLine), the composer; -1 where the lines show no such frame. Any
-// number of lines may follow the bottom rule: the status lines and the
-// list of the session's agents.
+// its rules as bareComposer finds them, at least composerRuleMin runes
+// long: the last unlabelled one (isBottomRule) is its bottom rule, the
+// composer rule next above it (isComposerRule: from column 0, or a narrow
+// pane's label from column 1) its top rule, and the line right
+// under the top rule, an input line (composerLine), the composer; -1 where
+// the lines show no such frame. Any number of lines may follow the bottom
+// rule: the status lines and the list of the session's agents.
 func framedComposerAt(lines []string) int {
-	rule := func(i int, rx *regexp.Regexp) bool {
-		l := strings.TrimRightFunc(lines[i], unicode.IsSpace)
-		return utf8.RuneCountInString(l) >= composerRuleMin && rx.MatchString(l)
-	}
+	trimmed := func(i int) string { return strings.TrimRightFunc(lines[i], unicode.IsSpace) }
 	bottom := len(lines) - 1
-	for bottom >= 0 && !rule(bottom, plainRuleLine) {
+	for bottom >= 0 && !isBottomRule(trimmed(bottom)) {
 		bottom--
 	}
 	for top := bottom - 1; top >= 0; top-- {
-		if rule(top, composerRuleLine) {
-			if top+1 < bottom && composerLine.MatchString(strings.TrimRightFunc(lines[top+1], unicode.IsSpace)) {
+		if isComposerRule(trimmed(top)) {
+			if top+1 < bottom && composerLine.MatchString(trimmed(top+1)) {
 				return top + 1
 			}
 			break
@@ -479,16 +476,18 @@ func lastOutput(lines []string) []string {
 // outputLine reports whether line, a screen's above an agent's composer,
 // may be a turn's output: it is neither blank, nor a rule or a box's
 // border alone (stripBox), nor the composer's top rule labelled with the
-// session's name ("──── PR #12 claude-review - talkable ─": composerRuleLine,
-// at least composerRuleMin runes, as bareComposer reads it), nor Claude
-// Code's turn-duration line (turnDurationLine), which magnum's Claude
-// panes draw under every turn (the T4 review's P2-1).
+// session's name ("──── PR #12 claude-review - example ─", or a narrow
+// pane's label from column 1: isComposerRule, as bareComposer reads it, of
+// the line trimmed or of the line from column 0; Codex's "─ Worked for 2m
+// 05s ───" separator over a turn's final message reads as one too), nor
+// Claude Code's turn-duration line (turnDurationLine), which magnum's
+// Claude panes draw under every turn (the T4 review's P2-1).
 func outputLine(line string) bool {
 	t := strings.TrimSpace(line)
 	switch {
 	case stripBox(t) == "":
 		return false
-	case utf8.RuneCountInString(t) >= composerRuleMin && composerRuleLine.MatchString(t):
+	case isComposerRule(t), isComposerRule(strings.TrimRightFunc(line, unicode.IsSpace)):
 		return false
 	}
 	return !turnDurationLine.MatchString(t)

@@ -122,16 +122,15 @@ func leftIndent(line string) int {
 
 // promptTail reports whether line may follow a live prompt's last line:
 // blank, a rule, a key hint, a scroll marker (permScroll) or Claude Code's
-// composer rule labelled with the session's name (composerRuleLine, at
-// least composerRuleMin runes, as bareComposer reads it), which a short
-// pane shows under the dialog.
+// composer rule labelled with the session's name (isComposerRule, as
+// bareComposer reads it: a narrow pane's label from column 1 too), which a
+// short pane shows under the dialog.
 func promptTail(line string) bool {
 	t := stripBox(line)
 	if t == "" || permHint.MatchString(t) || permScroll.MatchString(t) {
 		return true
 	}
-	l := strings.TrimRightFunc(line, unicode.IsSpace)
-	return utf8.RuneCountInString(l) >= composerRuleMin && composerRuleLine.MatchString(l)
+	return isComposerRule(strings.TrimRightFunc(line, unicode.IsSpace))
 }
 
 // detectPermissionPrompt finds a live permission prompt at the bottom of a

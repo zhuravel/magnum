@@ -90,14 +90,15 @@ func TestTurnOutputReadsOnlyTheLinesTheTurnProduced(t *testing.T) {
 }
 
 // realClaudeRests are Claude Code's end of a turn as magnum's panes show it
-// (testdata: Claude Code 2.1.303 in a 113-column and a 53-column pane):
-// the composer's top rule labelled with the session's name, and above it,
-// in the wide pane, the turn-duration line ("✻ Cooked for 22m 46s · done
-// 1:06 AM"). Neither is the turn's output.
+// (testdata: Claude Code 2.1.303 in a 113-column and a 53-column pane,
+// 2.1.346 in a 37-column one, its top rule starting with the label at
+// column 1): the composer's top rule labelled with the session's
+// name, and above it, in the wide pane, the turn-duration line ("✻ Cooked
+// for 22m 46s · done 1:06 AM"). Neither is the turn's output.
 func realClaudeRests(t *testing.T) map[string]string {
 	t.Helper()
 	out := map[string]string{}
-	for _, f := range []string{"claude_idle_wide.txt", "claude_idle_narrow.txt"} {
+	for _, f := range []string{"claude_idle_wide.txt", "claude_idle_narrow.txt", "claude_idle_37.txt"} {
 		b, err := os.ReadFile(filepath.Join("testdata", f))
 		if err != nil {
 			t.Fatal(err)

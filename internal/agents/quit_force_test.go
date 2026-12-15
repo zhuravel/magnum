@@ -37,6 +37,7 @@ const claudeAsks = "⏺ Review written.\n\n" + composerTop + "\n❯ \n" + compos
 // bare composer. Before, a pane with no hook was LookUnproven whatever its
 // screen showed, and the engine forced it after three minutes.
 func TestTheLookRefusesWhatThePaneShowsBeforeItAsksForTheProof(t *testing.T) {
+	idle37, idle38 := claudeIdle37(t), claudeIdle38(t)
 	for _, on := range hintBackends {
 		for _, c := range []struct {
 			name  string
@@ -47,6 +48,8 @@ func TestTheLookRefusesWhatThePaneShowsBeforeItAsksForTheProof(t *testing.T) {
 			{"an agent at work", LookNotIdle, func(b *shellBackend, pane string) { b.SetStatus(pane, KindClaude, terminal.StatusWorking) }},
 			{"a dialog", LookDialog, func(b *shellBackend, pane string) { show(b, pane, claudeAsks) }},
 			{"a bare composer", LookUnproven, func(*shellBackend, string) {}},
+			{"a bare composer in a 37-column pane", LookUnproven, func(b *shellBackend, pane string) { show(b, pane, idle37) }},
+			{"a bare composer in a 38-column pane under a line of notices", LookUnproven, func(b *shellBackend, pane string) { show(b, pane, idle38) }},
 		} {
 			t.Run(on.name+", "+c.name, func(t *testing.T) {
 				e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits) // no hook named its conversation

@@ -341,17 +341,24 @@ func (m *Manager) restLook(ctx context.Context, s store.Session, pane string, a 
 }
 
 // The early park's composer (bareComposer): composerRuleLine is a rule of
-// Claude Code's composer, a run of rule characters from column 0, maybe
-// labelled with the session's name and closed by another run ("──── PR #12
-// claude-review - talkable ─", the top rule), plainRuleLine one without a
-// label (the bottom rule), each at least composerRuleMin runes long, the
-// label included (a 53-column pane's top rule starts with 16 rule
-// characters), so a short typed rule is content; barePrompt is its prompt
-// line with nothing typed, a prompt mark alone (composerLine's marks), maybe
-// between spaces, and promptStart a line that starts with one;
-// composerStatusMax bounds the status lines under the bottom rule.
+// Claude Code's composer, a run of rule characters from column 0 (3 or
+// more when unlabelled), maybe labelled with the session's name and closed
+// by another run ("──── PR #12 claude-review - example ─", the top rule,
+// its first run as long as the width leaves: 1 or 2 rule characters where
+// the pane is 4 or 5 columns wider than the label), or, in a pane too
+// narrow for a run before the label, the label alone from column 1 after a
+// space, closed by a run (a 37-column pane's " PR #12 claude-simplify -
+// examp… ─", the label cut with an ellipsis; its first character neither a
+// space nor a rule character, so an indented rule is none), plainRuleLine
+// one without a label (the bottom rule), each at least composerRuleMin
+// runes long, the label included (a 53-column pane's top rule starts with
+// 16 rule characters, a 37-column pane's with its label), so a short typed
+// rule is content; barePrompt is its prompt line with nothing typed, a
+// prompt mark alone (composerLine's marks), maybe between spaces, and
+// promptStart a line that starts with one; composerStatusMax bounds the
+// status lines under the bottom rule.
 var (
-	composerRuleLine = regexp.MustCompile(`^[─━═]{3,}(?: .* [─━═]+)?$`)
+	composerRuleLine = regexp.MustCompile(`^(?:[─━═]{3,}|[─━═]+ .* [─━═]+| [^\s─━═].* [─━═]+)$`)
 	plainRuleLine    = regexp.MustCompile(`^[─━═]+$`)
 	barePrompt       = regexp.MustCompile(`^[ \t]*[>❯›]$`)
 	promptStart      = regexp.MustCompile(`^\s*[>❯›]`)
@@ -362,14 +369,28 @@ const (
 	composerStatusMax = 6
 )
 
+// isComposerRule reports whether l, a screen's line without its trailing
+// whitespace (outputLine also asks it of the line without its leading
+// whitespace), is a rule of Claude Code's composer: composerRuleLine, at
+// least composerRuleMin runes long. Every reader of the composer's rules
+// asks it, so they all keep the one floor.
+func isComposerRule(l string) bool {
+	return utf8.RuneCountInString(l) >= composerRuleMin && composerRuleLine.MatchString(l)
+}
+
+// isBottomRule reports whether l, a screen's line without its trailing
+// whitespace, is the bottom rule of Claude Code's composer: a composer rule
+// (isComposerRule) without a label (plainRuleLine).
+func isBottomRule(l string) bool { return isComposerRule(l) && plainRuleLine.MatchString(l) }
+
 // bareComposer is the early park's strict test of an empty composer before
 // its keys, stricter than composerEmpty and read from the screen's
 // structure alone, its lines (screenText) split at LF with only their
 // trailing whitespace trimmed (a CRLF's CR goes with it, any other CR
 // stays): the bottom rule is the last unlabelled composer rule
-// (plainRuleLine), under which at most composerStatusMax non-blank status
+// (isBottomRule), under which at most composerStatusMax non-blank status
 // lines are skipped, none of them starting with a prompt mark; the top rule
-// is the composer rule (composerRuleLine) next above it; and the region
+// is the composer rule (isComposerRule) next above it; and the region
 // between them must hold exactly one line, a prompt mark alone
 // (barePrompt), as a session magnum prompted shows after its turn. A
 // placeholder (which a screen read cannot tell from typed text), a draft, a
@@ -388,11 +409,10 @@ func composerRegion(text string) ([]string, bool) {
 	for i, l := range lines {
 		lines[i] = strings.TrimRightFunc(l, unicode.IsSpace)
 	}
-	long := func(l string) bool { return utf8.RuneCountInString(l) >= composerRuleMin }
 	bottom, status := -1, 0
 	for i := len(lines) - 1; i >= 0 && bottom < 0; i-- {
 		switch l := lines[i]; {
-		case long(l) && plainRuleLine.MatchString(l):
+		case isBottomRule(l):
 			bottom = i
 		case l == "":
 		case promptStart.MatchString(l):
@@ -405,7 +425,7 @@ func composerRegion(text string) ([]string, bool) {
 	}
 	top := -1
 	for i := bottom - 1; i >= 0 && top < 0; i-- {
-		if long(lines[i]) && composerRuleLine.MatchString(lines[i]) {
+		if isComposerRule(lines[i]) {
 			top = i
 		}
 	}

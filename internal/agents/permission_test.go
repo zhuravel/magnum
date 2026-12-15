@@ -131,6 +131,10 @@ const (
 	// rule and a status line.
 	claudeComposer = "──────────────────────────────────────── PR #8 claude-review - example ─\n❯ \n" +
 		"────────────────────────────────────────────────────────────────────────\n  ? for shortcuts\n"
+	// codexWorkedFor is the full-width separator Codex draws over a turn's
+	// final message: one rule character, the time the turn took, and a run
+	// to the pane's edge, which composerRuleLine reads as a labelled rule.
+	codexWorkedFor = "─ Worked for 2m 05s ──────────────────────────────────────────────────"
 )
 
 func TestDetectPermissionPrompt(t *testing.T) {
@@ -160,6 +164,8 @@ func TestDetectPermissionPrompt(t *testing.T) {
 			"Do you want to proceed?", "2", "No"},
 		{"claude with the labelled composer rule under it", claudeRmPrompt + "────────────────────────────── PR #8 claude-review - example ─\n",
 			true, "Bash command · from the code-review agent", "2", "No"},
+		{"claude with a narrow pane's labelled composer rule under it", claudeRmPrompt + " PR #8 claude-review - exampl… ─\n",
+			true, "Bash command · from the code-review agent", "2", "No"},
 
 		{"transcript quoting the question", "⏺ The installer asks \"Do you want to proceed?\" before it deletes anything.\n\n> \n", false, "", "", ""},
 		{"question alone in output", "Do you want to proceed?\nThe script continues without asking.\n", false, "", "", ""},
@@ -172,6 +178,8 @@ func TestDetectPermissionPrompt(t *testing.T) {
 		{"quoted prompt and an indented labelled rule", claudeRmPrompt +
 			"  ────────────────────────────── PR #8 claude-review - example ─\n", false, "", "", ""},
 		{"quoted prompt and a short labelled rule of output", claudeRmPrompt + "─── note ─\n", false, "", "", ""},
+		{"quoted prompt, Codex's worked-for separator and its composer", codexCommandPrompt + "\n" + codexWorkedFor +
+			"\n\n• Installed the gems.\n\n› Ask Codex to do anything\n\n  100% context left · ? for shortcuts\n", false, "", "", ""},
 		{"quoted prompt and a labelled rule with text after it", claudeRmPrompt +
 			"────────────────────────────── PR #8 claude-review - example ─ and more\n", false, "", "", ""},
 		{"no cursor on any option", strings.Replace(claudeRmPrompt, "❯ 1. Yes", "  1. Yes", 1), false, "", "", ""},

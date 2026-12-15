@@ -9045,6 +9045,56 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheFirstClaudeLoginReadWithoutASwitchTimeRestartsNothing, TestAStaleClaudeSessionsUsageLimitPausesNoKind
   (engine); TestAChangedClaudeLoginLiftsTheFactorysClaudeUsagePause (factory runtime).
 
+- **A narrow pane's composer top rule starts with its label** (2026-12-12, 2026-12-15): on 2026-12-12 a review
+  round's setup failed 82 times and its PR went to needs attention. Its claude-simplify sat done in a 37-column
+  reviewer pane (the review layout gives the judge most of the width) with an empty composer, and magnum would not
+  quit it, so the round's checkout could not move. From 2026-12-14, before this change landed, the same refusal
+  ("its composer is not empty, and its screen shows no composer magnum can compare from one try to the next") held
+  the reviews of four PRs for hours each, from idle claude-review and claude-simplify sessions in 37- and
+  38-column panes; after three tries each PR went to needs attention, and every later round failed the same way.
+  In a pane that narrow, Claude Code 2.1.346 draws the composer's top rule as the session's label from column 1,
+  after a space, cut with an ellipsis, with one rule character after it and none before it
+  (` PR #12 claude-simplify - examp… ─`). A wider pane draws rule characters from column 0, then the label and one
+  rule character (`──── PR #12 claude-review - example ─`). `composerRuleLine` read only the wider
+  form (3 rule characters or more from column 0), so the look before a quit's keys (`restLook`) found no composer:
+  not bare, and no digest to compare, so the engine's quit before a checkout moves (`reload_quit.go`) could neither
+  go on nor clear the composer once its text stayed.
+  - The rule now: a top rule is either form, at least `composerRuleMin` runes long with the label. The wider form's
+    run before the label may be a single rule character; an unlabelled rule still needs 3 or more. The narrow form
+    is one space at column 0, a label whose first character is neither a space nor a rule character, a space, and a
+    run of rule characters to the line's end. The bottom rule stays a plain rule of `composerRuleMin` runes or
+    more, and a bare composer still holds exactly one line between them, a prompt mark alone. A label from column
+    2, a short line (a short labelled rule too) and an indented rule are no top rule. Every reader of the rules
+    asks the same test (`isComposerRule`, and `isBottomRule` for the bottom rule), so the floor of
+    `composerRuleMin` runes is kept in one place.
+  - The turn-end read (`outputLine`) reads that rule from the line as it stands too, not only from the trimmed
+    line. Before, a turn that ended on a usage limit, a logout or an overload in a narrow Claude pane read as the
+    label line alone, with no limit in it: the top rule was taken for the turn's last output.
+  - The permission dialog check (`promptTail`) takes the narrow rule under a dialog as it takes the wider one: a
+    dialog in a 37-column pane with the narrow top rule under it is now seen as a live prompt (before, it was not).
+  - Codex's separator over a turn's final message (`─ Worked for 2m 05s ───…`: one rule character, the time, a run
+    to the edge) is now a labelled composer rule to those readers, since one rule character may lead the label. The
+    turn-end read takes it for no output, as it takes Claude Code's turn-duration line: the final message under it
+    is read alone, and a limit, a logout or an overload under it is still read. Under a dialog it is a tail, but
+    Codex always draws its composer under it, which is no tail, so a quoted prompt above them is no live prompt.
+  - The widths between: the four real panes (113, 53, 37 and 38 columns) give the run before the label as the width
+    less the label less 3. So a pane 4 or 5 columns wider than the label draws 1 or 2 rule characters before it,
+    and one exactly 3 wider draws the whole label from column 1; both are read. No real screen of those widths has
+    been seen yet: their rules come from that shape.
+  - Open: the 38-column pane of 2026-12-15 also shows a line of notices right above the top rule (`new task? /cl… ·
+    ✔ Update install…`). The quit's look is not affected, since it reads only between the rules. But the turn-end
+    read takes that line for the turn's last output, so a usage limit above it would not be read. Add the notice
+    line to the turn-end read when a real screen shows a turn that ended on a limit under it.
+  - Tests: TestANarrowPanesTopRuleThatStartsWithItsLabelFramesTheComposer,
+    TestClaudesComposerIsFramedAtEachPaneWidth (the widths 3, 4 and 5 columns wider than the label among them), the
+    37-column cases of TestAnEarlyParkSendsTheExitKeysOnlyAtABareComposer,
+    TestTheLookRefusesWhatThePaneShowsBeforeItAsksForTheProof, TestTurnOutputReadsTheTurnsEndAboveARealComposer and
+    TestDetectPermissionPrompt, and the 38-column cases of the first and the two after it (testdata
+    `claude_idle_38.txt`, the 2026-12-15 screen with its names made generic), each failing before the change;
+    TestCodexsWorkedForSeparatorLeavesItsTurnsEndRead pins the separator's reading;
+    TestClaudesTopRuleIsDrawnAsTheRealPanesShowIt holds the widths' shape to the four real panes (testdata: 113, 53,
+    37 and 38 columns).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

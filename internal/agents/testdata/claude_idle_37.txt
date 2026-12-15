@@ -1,0 +1,6 @@
+
+ PR #12345 claude-simplify - examp… ─
+❯ 
+─────────────────────────────────────
+  Opus 5.5 (xhigh) | pr-12@1d84cc…
+  ⏵⏵ bypass permissions on · ← 1 a…

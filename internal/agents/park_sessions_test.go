@@ -661,19 +661,22 @@ func TestAnEarlyParkSendsTheExitKeysOnlyToItsAgentsIdlePrompt(t *testing.T) {
 
 // The exit keys need a bare composer, read from the screen's structure:
 // the region between the last two composer rules (full-width rules from
-// column 0, maybe labelled with the session's name; the status lines under
-// the bottom one skipped) holds exactly one line, and that raw line is a
-// prompt mark alone. Claude Code's idle layout is the only screen here
-// that gets the keys: two real idle panes of Claude 2.1.303 (testdata, read
-// from a 113-column pane and from talkable#12051's 53-column one, whose
-// labelled top rule starts with 16 rule characters, under three status
-// lines) and layouts like them. Typed text (the placeholder or one like
-// it, a draft, a pasted block, a continuation line that is a prompt mark, a
-// box character or a short rule), a stale prompt above a second rule, a
-// short rule as the top border, a screen without rules, a composer with
-// more lines under it than status lines, a labelled closing rule, a status
-// line that starts with a prompt mark and a carriage return before the mark
-// send no key at all and fail busy; CRLF line ends do not matter.
+// column 0, maybe labelled with the session's name, or a narrow pane's
+// label from column 1; the status lines under the bottom one skipped)
+// holds exactly one line, and that raw line is a prompt mark alone. Claude
+// Code's idle layout is the only screen here that gets the keys: two real
+// idle panes of Claude 2.1.303 (testdata, read from a 113-column pane and
+// from a 53-column one, whose labelled top rule starts with 16 rule
+// characters, under three status lines), two in 37- and 38-column panes,
+// whose top rule starts with its label at column 1, the 38-column one under
+// a line of notices (testdata too), and layouts like them. Typed text (the
+// placeholder or one like it, a draft, a pasted block, a continuation line
+// that is a prompt mark, a box character or a short rule), a stale prompt
+// above a second rule, a short rule as the top border, a screen without
+// rules, a composer with more lines under it than status lines, a labelled
+// closing rule, a status line that starts with a prompt mark and a carriage
+// return before the mark send no key at all and fail busy; CRLF line ends
+// do not matter.
 func TestAnEarlyParkSendsTheExitKeysOnlyAtABareComposer(t *testing.T) {
 	idle := func(file string) string {
 		b, err := os.ReadFile(filepath.Join("testdata", file))
@@ -692,6 +695,8 @@ func TestAnEarlyParkSendsTheExitKeysOnlyAtABareComposer(t *testing.T) {
 	}{
 		{"claude 2.1.303's idle pane, 113 columns", idle("claude_idle_wide.txt"), true},
 		{"claude 2.1.303's idle pane, 53 columns", idle("claude_idle_narrow.txt"), true},
+		{"claude 2.1.346's idle pane, 37 columns", idle("claude_idle_37.txt"), true},
+		{"claude's idle pane, 38 columns, under a line of notices", idle("claude_idle_38.txt"), true},
 		{"claude's idle layout", claudeAtPrompt, true},
 		{"a bare prompt with no top rule", "⏺ Review written.\n\n❯\n" + composerRule + "\n  ? for shortcuts\n", false},
 		{"a bare prompt between plain rules", "⏺ Review written.\n\n" + composerRule + "\n  ❯\n" + composerRule + "\n  ? for shortcuts\n", true},
