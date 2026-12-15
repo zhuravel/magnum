@@ -27726,6 +27726,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheQuestionRolesGetTheRepositorysMergeMethods, TestStrictHoldIsOffUnlessTheConfigTurnsItOn,
   TestAStrictHoldChangeChangesTheJudgeInputsButNotTheReviewers, the goldens judge_*_strict (post at once) and
   judge_*_strict_hold (the hold, with the entry of 2026-12-12's blocks unchanged), and every other golden unchanged.
+- **A strict review writes each Fix as a plain instruction, without "please"** (2026-12-15). The strict-voice
+  block of 2026-12-12 said "please" in a **Fix**, so every finding of a strict review asked "Please ..." and a
+  PR carried 45 of them in 4 rounds, against 1 in the 21 other PRs of the same two days. The operator found it
+  excessive and asked for the plain instruction of the other reviews. The voice stays polite through the greeting,
+  the concrete thanks, "we" for the team's conventions and the reason of each rule. The four judge_*_strict goldens
+  change in this one sentence; every other golden is unchanged.
 
 ## The factory (2026-11-03)
 
