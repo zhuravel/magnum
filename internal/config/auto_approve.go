@@ -6,7 +6,10 @@ package config
 // the operator's own approval (auto_approve, auto_approve_as) once its review
 // of the head found nothing that must be fixed before merging, except on the
 // PRs of the authors auto_approve_skip_authors lists and, where
-// auto_approve_authors is set, of every author it does not list.
+// auto_approve_authors is set, of every author it does not list. The authors
+// auto_approve_trusted_authors lists are trusted fully: their PRs are
+// approved also when they change the review agents' instructions or hooks
+// or their own workflows or actions.
 
 import (
 	"errors"
@@ -107,6 +110,27 @@ func (c *Config) AutoApproveRefusesAuthor(fullName, login string) bool {
 		c.StrictAuthor(fullName, login))
 }
 
+// AutoApproveTrustsAuthor reports whether the operator trusts repository
+// fullName's ("owner/name") PRs by login fully, so that magnum approves them
+// as the operator on its own also when they change the review agents'
+// instructions or hooks or the repository's own workflows or actions (the
+// engine's files gate): the covering watch's auto_approve_trusted_authors or
+// the repository's [[repo]] block's names login, in any case, with or
+// without "[bot]" (as AutoApproveSkipsAuthor matches; login in Account
+// form), and the author lists let magnum approve login's PRs at all
+// (AutoApproveRefusesAuthor is false): auto_approve_skip_authors wins, and
+// an author outside an auto_approve_authors or a team_authors that applies
+// is not trusted either. A blank login and a nil c trust nobody. The trust
+// lifts the files gate alone: every other gate still holds.
+func (c *Config) AutoApproveTrustsAuthor(fullName, login string) bool {
+	if c == nil || strings.TrimSpace(login) == "" {
+		return false
+	}
+	w, r := c.WatchFor(fullName), c.RepoFor(fullName)
+	listed := (w != nil && listsLogin(w.AutoApproveTrustedAuthors, login)) || (r != nil && listsLogin(r.AutoApproveTrustedAuthors, login))
+	return listed && !c.AutoApproveRefusesAuthor(fullName, login)
+}
+
 // AutoApproveBodyFor is the approval body template of repository
 // fullName's PRs: its watch's auto_approve_body, trimmed, else
 // DefaultAutoApproveBody.
@@ -137,7 +161,8 @@ func RenderAutoApproveBody(tmpl string, d AutoApproveData) (string, error) {
 // validateAutoApprove checks a watch's auto-approval keys: auto_approve
 // names repositories the watch covers (or "*") and needs auto_approve_as,
 // which names an identity of kind gh; auto_approve_body is one line that
-// renders; auto_approve_skip_authors and auto_approve_authors list logins.
+// renders; auto_approve_skip_authors, auto_approve_authors and
+// auto_approve_trusted_authors list logins.
 // ids are the declared identities by name.
 func (w Watch) validateAutoApprove(ids map[string]Identity) []error {
 	var errs []error
@@ -167,7 +192,8 @@ func (w Watch) validateAutoApprove(ids map[string]Identity) []error {
 		}
 	}
 	errs = append(errs, validateLogins(where, "auto_approve_skip_authors", w.AutoApproveSkipAuthors)...)
-	return append(errs, validateLogins(where, "auto_approve_authors", w.AutoApproveAuthors)...)
+	errs = append(errs, validateLogins(where, "auto_approve_authors", w.AutoApproveAuthors)...)
+	return append(errs, validateLogins(where, "auto_approve_trusted_authors", w.AutoApproveTrustedAuthors)...)
 }
 
 // validateAutoApproveBody checks an auto_approve_body template: one line of

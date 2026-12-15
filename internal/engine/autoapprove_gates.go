@@ -21,7 +21,9 @@ package engine
 // does not, is refused (authorRefusal), recorded once per head whatever
 // round reviewed it; a standing approval is not held to that one, so an
 // approval posted before the lists left the author out, and the operator's
-// own A, stand.
+// own A, stand. The files gate holds back no PR of an author the operator
+// trusts fully (auto_approve_trusted_authors, trustedAuthor), the judge's
+// own approval and every line that names its classes included.
 
 import (
 	"cmp"
@@ -203,6 +205,20 @@ func (e *Engine) authorRefusal(c store.RepoPR) autoRefusal {
 	return autoRefusal{}
 }
 
+// trustedAuthor reports whether the operator trusts c's author fully
+// (config.AutoApproveTrustsAuthor: auto_approve_trusted_authors names the
+// author, whom no author list refuses), so the files gate
+// (changedFilesRefusal) holds none of the author's PRs back: not for what
+// steers the review agents, not for its own workflows or actions, and not
+// for what magnum cannot tell of those two (no list of the head's files,
+// one of another base branch or cut short, a link it cannot follow), which
+// it asks only to find them. Every other gate stays, and the delta of a
+// push that changes the agents' instructions is re-reviewed as anyone's
+// (delta.go): the trust is the approval's alone.
+func (e *Engine) trustedAuthor(c store.RepoPR) bool {
+	return e.cfg.AutoApproveTrustsAuthor(c.Repo, github.Account(deref(c.PR.AuthorLogin), deref(c.PR.AuthorType)))
+}
+
 // autoGateRefusal says why auto-approval holds c back after magnum's round
 // sum although the registry lets it approve (autoApproveRefusal); "" when
 // it does not. In order: the review held its approval for a full pass of
@@ -238,7 +254,7 @@ func (e *Engine) autoGateRefusal(ctx context.Context, c store.RepoPR, sum store.
 		return autoRefusal{why: withoutCodexRefusal} // budget_fallback.go: a Codex round of the head decides
 	}
 	if r := e.missingReports(ctx, pr.ID, sum); r.why != "" {
-		if f, _ := e.changedFilesRefusal(ctx, pr); refusesForGood(f.public) {
+		if f, _ := e.changedFilesRefusal(ctx, c); refusesForGood(f.public) {
 			return f // the head is refused for good: its words, and no completion of the review (complete.go)
 		}
 		return r
@@ -246,7 +262,7 @@ func (e *Engine) autoGateRefusal(ctx context.Context, c store.RepoPR, sum store.
 	if why, _ := e.watchRefusal(ctx, c); why != "" {
 		return autoRefusal{why: why} // a filter's: nothing on GitHub names it
 	}
-	if r, _ := e.changedFilesRefusal(ctx, pr); r.why != "" {
+	if r, _ := e.changedFilesRefusal(ctx, c); r.why != "" {
 		return r
 	}
 	ci := e.ciGateOf(ctx, c) // autoapprove_ci_base.go
@@ -363,7 +379,7 @@ func (e *Engine) standingGateRefusal(ctx context.Context, a store.AutoApprovalPR
 // a path of the agents' config in its list. Each tick asks it again: a
 // registry read and the approved head's links, kept by head.
 func (e *Engine) movedHeadRefusal(ctx context.Context, a store.AutoApprovalPR) autoRefusal {
-	r, _ := e.filesRefusal(ctx, a.PR, a.HeadSHA)
+	r, _ := e.filesRefusal(ctx, store.RepoPR{PR: a.PR, Repo: a.Repo}, a.HeadSHA)
 	if !refusesForGood(r.public) {
 		return autoRefusal{}
 	}
@@ -391,11 +407,12 @@ func (e *Engine) baseGateRefusal(ctx context.Context, a store.AutoApprovalPR) au
 	case was == base:
 		return autoRefusal{}
 	}
-	if f, ok, err := e.st.PRFilesOf(ctx, a.PRID); err == nil && ok && f.HeadSHA == a.PR.HeadSHA && f.BaseRef != base {
+	c := store.RepoPR{PR: a.PR, Repo: a.Repo}
+	if f, ok, err := e.st.PRFilesOf(ctx, a.PRID); err == nil && ok && f.HeadSHA == a.PR.HeadSHA && f.BaseRef != base && !e.trustedAuthor(c) {
 		return autoRefusal{why: "Magnum cannot tell whether it changes " + agentConfigWhat + ", or its own workflows or actions: " +
 			"it has no list of the head's files against the base branch the PR now names"}
 	}
-	r, _ := e.changedFilesRefusal(ctx, a.PR)
+	r, _ := e.changedFilesRefusal(ctx, c)
 	if r.why == "" {
 		e.noteApprovalBase(ctx, a.ID, a.PR)
 	}
@@ -477,16 +494,24 @@ var filesGateWords = []string{filesUnknownShort, agentConfigShort, workflowsShor
 // Its classes are every class the head's files hit, each with its files
 // (refusedClass; a file of the agents' configuration is not one of its
 // workflows too), which the status comment's and the review's lines name;
-// its why and short stay the first class's.
-func (e *Engine) changedFilesRefusal(ctx context.Context, pr store.PR) (r autoRefusal, short string) {
-	return e.filesRefusal(ctx, pr, pr.HeadSHA)
+// its why and short stay the first class's. It refuses nothing of a PR
+// whose author the operator trusts fully (trustedAuthor), so none of its
+// readers (the approval as the operator and its standing checks, the
+// judge's dispatch gates, the needs-you words, the review's line, the
+// approval hold, the completion) says such a PR is refused for its files.
+func (e *Engine) changedFilesRefusal(ctx context.Context, c store.RepoPR) (r autoRefusal, short string) {
+	return e.filesRefusal(ctx, c, c.PR.HeadSHA)
 }
 
-// filesRefusal is changedFilesRefusal following the links of commit
-// linksAt's tree (configLinks), pr's head's or another's
+// filesRefusal is changedFilesRefusal of c following the links of commit
+// linksAt's tree (configLinks), c's head's or another's
 // (movedHeadRefusal's approved head).
-func (e *Engine) filesRefusal(ctx context.Context, pr store.PR, linksAt string) (r autoRefusal, short string) {
+func (e *Engine) filesRefusal(ctx context.Context, c store.RepoPR, linksAt string) (r autoRefusal, short string) {
 	const unknown = filesUnknownShort
+	if e.trustedAuthor(c) {
+		return autoRefusal{}, "" // the operator trusts the author fully: the gate finds nothing it would hold back
+	}
+	pr := c.PR
 	f, ok, err := e.st.PRFilesOf(ctx, pr.ID)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "auto approval: the PR's files", "pr", pr.ID)

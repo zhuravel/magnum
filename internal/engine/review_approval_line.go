@@ -78,11 +78,11 @@ func (e *Engine) reviewApprovalLineDue(ctx context.Context, job *roundJob, rs *r
 	if job.postMerge || job.evalHead != "" || dryRun || e.ownPR(pr) || !e.approvalPath(job, rs) {
 		return "", false
 	}
-	f, _ := e.changedFilesRefusal(ctx, pr)
+	c := store.RepoPR{PR: pr, Repo: job.repo.FullName()}
+	f, _ := e.changedFilesRefusal(ctx, c)
 	if !refusesForGood(f.public) {
 		return "", false
 	}
-	c := store.RepoPR{PR: pr, Repo: job.repo.FullName()}
 	if why, _ := prStateRefusal(pr); why != "" || e.authorRefusal(c).why != "" {
 		return "", false
 	}

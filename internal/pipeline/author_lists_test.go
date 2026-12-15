@@ -47,6 +47,24 @@ func TestJudgeEventsGiveNoApproveToAnAuthorTheAutoApprovalListsRefuse(t *testing
 	check("no lists, unknown author", "", "APPROVE")
 }
 
+// auto_approve_trusted_authors refuses nobody: a trusted author's clean
+// review keeps the configured APPROVE (the engine lifts its files gate, which
+// reaches the round as RoundInput.NoApproval), and a trusted author the
+// skip list names, or an allowlist that applies leaves out, gets the
+// COMMENT the other lists ask for.
+func TestJudgeEventsGiveATrustedAuthorWhatTheOtherListsGive(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Watches = []config.Watch{{Owner: "talkable", Include: []string{"*"}, AutoApproveTrustedAuthors: []string{"alice", "rev-ann", "bob-rev"},
+		AutoApproveSkipAuthors: []string{"alice"}}}
+	cfg.Repos = []config.Repo{{Repo: "talkable/talkable", AutoApproveAuthors: []string{"alice", "rev-ann"}}}
+	gh := &config.Identity{Name: "zhuravel", Kind: "gh", Login: "zhuravel"}
+	for author, want := range map[string]string{"rev-ann": "APPROVE", "alice": "COMMENT", "bob-rev": "COMMENT"} {
+		if nf, _ := JudgeEvents(cfg, "talkable/talkable", gh, author, false); nf != want {
+			t.Errorf("trusted author %s: no-findings event %s, want %s", author, nf, want)
+		}
+	}
+}
+
 // A round posted as a gh identity whose no_findings_event is APPROVE asks its
 // judge for a COMMENT on a clean review (the event post-review submits comes
 // from the prompt's no_findings_event) when the PR's author is on

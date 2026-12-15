@@ -12,7 +12,8 @@ package engine
 // author auto_approve_skip_authors lists or an auto_approve_authors that
 // applies does not, a review that did not hear every
 // reviewer, a PR its watch would not review on its own, one that changes
-// the review agents' instructions, a head whose checks fail or run; a later
+// the review agents' instructions or its own workflows (but for an author
+// auto_approve_trusted_authors lists), a head whose checks fail or run; a later
 // review of the head that those gates, the author's aside, refuse
 // withdraws the approval too, once that head's checks finished. The
 // operator's word wins: a changes request of theirs by hand (not a comment

@@ -960,7 +960,9 @@ const noApproveEvent = "COMMENT"
 // does not, or it gets the strict review: outside a team_authors that
 // applies): a clean review as a gh identity that approves is an approval of
 // the operator's account, which the lists keep from the author as they keep
-// the automatic one (the engine's authorRefusal).
+// the automatic one (the engine's authorRefusal). auto_approve_trusted_authors
+// refuses nobody here: it only lifts the engine's files gate, whose refusal
+// reaches the round as RoundInput.NoApproval.
 func JudgeEvents(cfg *config.Config, fullName string, id *config.Identity, author string, commentOnly bool, reports ...agents.Report) (noFindings, blocking string) {
 	if commentOnly {
 		return PostMergeEvent, PostMergeEvent

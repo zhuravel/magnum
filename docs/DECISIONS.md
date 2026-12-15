@@ -27732,6 +27732,57 @@ skill versions); people add theirs to the sections before it, at the end of the 
   excessive and asked for the plain instruction of the other reviews. The voice stays polite through the greeting,
   the concrete thanks, "we" for the team's conventions and the reason of each rule. The four judge_*_strict goldens
   change in this one sentence; every other golden is unchanged.
+- **Auto-approval trusts the authors `auto_approve_trusted_authors` lists with the agents' config and the
+  workflows** (2026-12-15). Auto-approval refused, for every author, a PR that changes the review agents'
+  instructions or hooks (an `AGENTS.md` or `CLAUDE.md` at any depth, a `.claude/` with its skills and hooks, the
+  root's `.codex/` or `.mcp.json`, what a link of them leads to) or its own workflows or actions: "it changes the
+  review agents' instructions or hooks (devops/k8s/CLAUDE.md)". The operator trusts some authors fully and wants
+  their PRs auto-approved even when they change the agents' instructions or the workflows. A new list of GitHub
+  logins, `auto_approve_trusted_authors`, on a `[[watch]]` and on a `[[repo]]` block, whose list adds to the
+  watch's for that repository alone, is shaped, matched and checked as `auto_approve_skip_authors` is (any case,
+  with or without `[bot]`; no empty entry, no whitespace, no `app/<name>`; a pooled repository may set it; the
+  settings screen offers both). `Config.AutoApproveTrustsAuthor` is true for a listed login that no author list
+  refuses (`AutoApproveRefusesAuthor` false): the skip list wins, and an author outside an `auto_approve_authors`
+  or a `team_authors` that applies is not trusted either, so the trust never reaches a PR magnum would not
+  approve on its own anyway, nor keeps a standing approval of such an author on a head the gate refuses. For a
+  trusted author the engine's files gate (`filesRefusal`, under `changedFilesRefusal` and the gate of a moved
+  head, and the retarget gate's own "no list against the new base" refusal) refuses nothing: not the two classes
+  and not what magnum cannot tell of them (no file list, a list of another base branch, a list GitHub cut short,
+  a link it cannot follow), which exist only to find the two. Since every reader asks that one gate, all of them
+  follow: the approval as the operator and its standing checks (a push or a retarget that brings such files
+  withdraws nothing; the new head's round decides), the judge's dispatch gates (`approvalGatesDue`: no
+  `NoApproval`, so an approving identity's clean review approves), the needs-you words (`reviseNoApprovalReasons`
+  turns a recorded files-gate reason into `noApprovalLifted` once the author is trusted), the review's line and the
+  status comment's (no class recorded, so neither names the files), the approval hold (a full pass can approve
+  the head, so the hold applies) and the completion (no gate refuses the head for good, so a missed reviewer runs
+  again). Every other gate stays: a review that leaves nothing to fix and heard every reviewer, the watch's
+  filters, a draft, a muted PR, the checks, and the withdrawal after a later P0 to P2. `JudgeEvents` is unchanged:
+  the trusted list refuses nobody. The delta logic (delta.go) is unchanged too: a push that changes the agents'
+  instructions is re-reviewed as anyone's, because the trust is about the approval alone. A config without the
+  key behaves as before. Rejected: a trust that lifts every gate (red CI or an unheard reviewer is no question of
+  who wrote the PR); a trust that overrides the skip list, the allowlist or the strict review (the skip list is
+  the operator's explicit keep-out, and a trusted login the lists refuse would only change when a standing
+  approval of the operator's `A` is withdrawn); a `[[repo]]` list that replaces the watch's, as
+  `auto_approve_authors` does (trust is a fact about a person, and a repository adds the people whose work there
+  the operator knows, as `auto_approve_skip_authors` adds); keeping the "Magnum cannot tell" refusals for a trusted
+  author (they hold a PR for an answer that could not change the outcome); lifting the delta re-review too (it is
+  the round whose gates decide a standing approval, and it costs one round); and a label on the PR (its author can
+  set it). Tests, failing first: in config TestAutoApproveTrustsAuthorMatchesTheListedLogins,
+  TestTheAuthorListsWinOverAutoApproveTrustedAuthors, TestAutoApproveTrustedAuthorsRefusesAnEmptyOrSpacedLogin,
+  TestAPooledRepositoryMaySetAutoApproveTrustedAuthors, TestAutoApproveTrustedAuthorsLoads,
+  TestAnAppPrefixedLoginIsRefused (a row for the key) and TestTheTextsOnAPooledReposKeysNameEveryKeyTheCodeAllows
+  (the error and both example files name the key), with TestWithoutAutoApproveTrustedAuthorsNobodyIsTrusted; in
+  settings TestTheSettingsOfferAutoApproveTrustedAuthors; in engine
+  TestATrustedAuthorsPRIsAutoApprovedThoughItChangesTheAgentsInstructionsOrItsWorkflows,
+  TestARepositorysTrustedAuthorsAddToTheWatchsList, TestTheJudgesApprovalOfATrustedAuthorsPRIsNotHeldToTheFilesGate,
+  TestATrustedAuthorsCleanReviewSaysNothingOfTheFilesItChanges, TestANeedsYouReasonOfTheFilesGateGoesOnceTheAuthorIsTrusted,
+  TestAPushThatChangesTheAgentsInstructionsLeavesATrustedAuthorsApprovalStanding,
+  TestARetargetOfATrustedAuthorsPRLeavesItsApprovalStanding,
+  TestATrustedAuthorsReviewThatMissedAReviewerIsCompletedThoughItChangesItsWorkflows and
+  TestATrustedAuthorsReReviewHoldsItsApprovalForAFullPassThoughItChangesItsWorkflows; and guards that pin what
+  stays, TestTheAuthorListsStillRefuseATrustedAuthor, TestTheSkipListWinsOverTheTrustedListForAStandingApprovalToo
+  (it fails with a trust that ignores the skip list), TestATrustedAuthorsPushOfTheAgentsInstructionsIsStillReReviewed
+  and, in pipeline, TestJudgeEventsGiveATrustedAuthorWhatTheOtherListsGive. Every golden is unchanged.
 
 ## The factory (2026-11-03)
 

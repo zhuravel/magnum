@@ -602,3 +602,69 @@ func TestTheSettingsOfferOwnPRs(t *testing.T) {
 		t.Errorf("own_prs by default = %+v, want board", v)
 	}
 }
+
+// The settings screen offers auto_approve_trusted_authors on a watch and on
+// a repository, a list of logins checked as the other author lists are (an
+// App's URL form refused): the watch's list says none when unset, and a
+// repository's list adds to the watch's for that repository alone, as
+// auto_approve_skip_authors does there.
+func TestTheSettingsOfferAutoApproveTrustedAuthors(t *testing.T) {
+	s := newSnapshot(t, `[[identity]]
+name = "zhuravel"
+kind = "gh"
+login = "zhuravel"
+
+[[watch]]
+owner = "talkable"
+include = ["web", "api"]
+identity = "zhuravel"
+auto_approve = ["web"]
+auto_approve_as = "zhuravel"
+auto_approve_trusted_authors = ["alice"]
+
+[[watch]]
+owner = "example"
+include = ["*"]
+identity = "zhuravel"
+
+[[repo]]
+repo = "talkable/web"
+auto_approve_trusted_authors = ["rev-ann"]
+`)
+	for _, c := range []struct {
+		id          FieldID
+		scope       Scope
+		def         string
+		description string
+	}{
+		{"watch.auto_approve_trusted_authors", ScopeWatch, "none", "agents' instructions"},
+		{"repo.auto_approve_trusted_authors", ScopeRepo, "none (adds to the watch's)", "adds to the watch's list"},
+	} {
+		f, ok := s.byID[c.id]
+		if !ok || f.Type != TypeLogins || f.Scope != c.scope || f.ValidateList == nil || f.DefaultText != c.def ||
+			f.Key != string(c.id) || !strings.Contains(f.Description, c.description) {
+			t.Errorf("field %s = %+v", c.id, f)
+		}
+	}
+	for _, c := range []struct {
+		t         Target
+		effective string
+		state     State
+	}{
+		{Target{Field: "watch.auto_approve_trusted_authors", Watch: 0}, "alice", StateSet},
+		{Target{Field: "watch.auto_approve_trusted_authors", Watch: 1}, "none", StateDefault},
+		{Target{Field: "repo.auto_approve_trusted_authors", Repo: "talkable/web"}, "rev-ann", StateSet},
+		{Target{Field: "repo.auto_approve_trusted_authors", Repo: "talkable/api"}, "none", StateDefault},
+	} {
+		if v := s.Value(c.t); v.Effective != c.effective || v.State != c.state {
+			t.Errorf("Value(%v) = %+v; want effective %q, state %d", c.t, v, c.effective, c.state)
+		}
+	}
+	tg := Target{Field: "watch.auto_approve_trusted_authors", Watch: 0}
+	if _, err := s.Plan(Draft{tg: {List: []string{"app/helper"}}}, true, testNow); err == nil {
+		t.Error("an App's URL form in auto_approve_trusted_authors planned")
+	}
+	if _, err := s.Plan(Draft{tg: {List: []string{"alice", "helper[bot]"}}}, true, testNow); err != nil {
+		t.Errorf("logins in auto_approve_trusted_authors: %v", err)
+	}
+}

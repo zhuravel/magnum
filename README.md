@@ -1251,10 +1251,11 @@ so you do not have to open an editor:
   merges them, so which one to change is not clear.
 - **Usage caps:** `[usage] codex_soft` and `codex_hard`.
 - **Each `[[watch]]`:** `roles`, `auto_approve`, `auto_approve_authors`, `auto_approve_skip_authors`,
-  `team_authors`, `manual_repos`, `ignore_checks`, `include_drafts`, `stakes` and `own_min_rereview_interval`.
+  `auto_approve_trusted_authors`, `team_authors`, `manual_repos`, `ignore_checks`, `include_drafts`, `stakes`
+  and `own_min_rereview_interval`.
 - **Each repository:** its `[[repo]]` block's `stakes`, `max_simplifications`, `auto_approve_authors`,
-  `auto_approve_skip_authors`, `team_authors`, `allow_bot_authors`, `required_checks` and `ignore_checks`. A watched
-  repository without a block gets a minimal one.
+  `auto_approve_skip_authors`, `auto_approve_trusted_authors`, `team_authors`, `allow_bot_authors`,
+  `required_checks` and `ignore_checks`. A watched repository without a block gets a minimal one.
 - **Schedule:** `quiet_hours`, `push_quiet_period`, `min_rereview_interval` and
   `own_min_rereview_interval`.
 - **Reviews & agents:** `[pipeline]` `status_comment`, `whiteboard`, `judge_fallback`, `fix_cycles`,
@@ -2803,9 +2804,10 @@ harm against it, never against a stakes block in the checkout, which is PR conte
 none. Unset, nothing renders. `max_simplifications` on the `[[repo]]` (0 to 10) is how many
 simplifications the judge posts at most on the repository's PRs, the most substantial first; 0 or unset
 keeps `[pipeline] max_simplifications` (1 to 10, default 5), and a pooled repository may set it too.
-`auto_approve_skip_authors` on the `[[repo]]` adds logins to the watch's for that repository, and
-`auto_approve_authors` there replaces the watch's allowlist for it (Approving as you); `team_authors`
-there replaces the watch's team for it (The strict review); a pooled repository may set all three.
+`auto_approve_skip_authors` on the `[[repo]]` adds logins to the watch's for that repository,
+`auto_approve_authors` there replaces the watch's allowlist for it, and `auto_approve_trusted_authors` there
+adds logins to the watch's trusted authors for it (Approving as you); `team_authors` there replaces the
+watch's team for it (The strict review); a pooled repository may set all four.
 `ignore_checks` on the `[[watch]]` (`["Vendor Gates"]`, say, a third-party app's check that fails on every
 PR), and on the `[[repo]]`, whose list adds to the watch's for that repository (a pooled one too), names
 checks Magnum treats as absent wherever it reads a PR's CI. Its entries are read as `required_checks`'
@@ -2956,9 +2958,9 @@ list the poll read of its head (up to 3,000 files), and one longer still is neve
 `allow_bot_authors` names the bots whose PRs are reviewed all the same, such as `["helper[bot]"]` above for
 an App that writes code for the team, while the dependency bots' PRs stay skipped: GitHub logins, matched as `skip_authors`
 matches them (any case, with or without `[bot]`; none empty or with a space; `helper` or `helper[bot]`, never
-`app/helper`, which the config refuses in this list, in `skip_authors`, in `auto_approve_skip_authors` and
-in `auto_approve_authors` because it would match no author), and a `[[repo]]` block's
-`allow_bot_authors` adds logins for that repository alone. Such a PR is reviewed as a person's would be,
+`app/helper`, which the config refuses in this list, in `skip_authors`, in `auto_approve_skip_authors`, in
+`auto_approve_authors` and in `auto_approve_trusted_authors` because it would match no author), and a
+`[[repo]]` block's `allow_bot_authors` adds logins for that repository alone. Such a PR is reviewed as a person's would be,
 under every other filter but `skip_departed_authors`, which reads only people's membership (an App's
 `authorAssociation` is `NONE` whatever its installation writes): `skip_authors` wins (a login on both lists is skipped), with
 `skip_bot_authors = false` the list changes nothing, and auto-approval treats it as any PR its watch
@@ -3000,6 +3002,8 @@ auto_approve_as = "me"             # an identity of kind gh: your own account
 # auto_approve_body = "Approved after Magnum's review of {{.Short}}."   # one line; magnum adds its marker
 # auto_approve_skip_authors = ["alice"]   # GitHub logins whose PRs Magnum never approves as you on its own
 # auto_approve_authors = ["rev-ann"]      # when set, the only GitHub logins whose PRs Magnum approves as you on its own
+# auto_approve_trusted_authors = ["alice"] # GitHub logins you trust fully: approved also when the PR changes the
+#                                          # agents' instructions or hooks or its own workflows or actions
 ```
 
 Magnum approves as `auto_approve_as`, on the head it reviewed, as soon as the round that posted the review
@@ -3026,8 +3030,9 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
 - its watch would review it on its own: a `magnum review` of a PR the watch's filters leave out (a
   `manual_repos` repository's, a bot's, one with a `skip_labels` label, one whose files all match
   `skip_paths`, ...) is not approved, however clean, nor is a PR Codex flagged;
-- it changes none of the review agents' instructions or hooks: no `AGENTS.md`, `AGENTS.override.md`,
-  `CLAUDE.md` or `CLAUDE.local.md` at any depth and in any case, nothing under a `.claude/` in any
+- it changes none of the review agents' instructions or hooks (unless `auto_approve_trusted_authors` lists
+  its author, below): no `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` or `CLAUDE.local.md` at any depth
+  and in any case, nothing under a `.claude/` in any
   directory (Claude Code loads the skills of a `packages/web/.claude/skills/` once it reads a file there,
   and a skill can declare hooks) or under the root's `.codex/`, and no root `.mcp.json` (the head's file
   list, as the poller read it: GitHub's list of what the PR's commits change, with the path each rename
@@ -3091,13 +3096,13 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   the gate refuses too); a push whose file list this gate refuses for good (the agents' config, its own
   workflows or actions, more files than GitHub lists) withdraws a standing approval at once, before the
   new head's round, naming the head;
-- it changes none of its own workflows or actions: nothing under `.github/workflows/` or `.github/actions/`
-  (in any case; the same file list). A workflow the PR adds may declare the CI workflow's name, and one
-  that edits the CI workflow or an action it runs controls what the checks below say, so such a PR waits
-  for you: the card reads "the PR changes its own workflows or actions: approve by hand". A file list
-  Magnum cannot read whole holds the PR for this too ("Magnum cannot tell whether it changes the review
-  agents' instructions or hooks, or its own workflows or actions: …"). An action elsewhere in the
-  repository that a workflow runs (`uses: ./tools/setup`) is not looked for;
+- it changes none of its own workflows or actions (unless `auto_approve_trusted_authors` lists its author):
+  nothing under `.github/workflows/` or `.github/actions/` (in any case; the same file list). A workflow the
+  PR adds may declare the CI workflow's name, and one that edits the CI workflow or an action it runs controls
+  what the checks below say, so such a PR waits for you: the card reads "the PR changes its own workflows or
+  actions: approve by hand". A file list Magnum cannot read whole holds the PR for this too ("Magnum cannot
+  tell whether it changes the review agents' instructions or hooks, or its own workflows or actions: …"). An
+  action elsewhere in the repository that a workflow runs (`uses: ./tools/setup`) is not looked for;
 - its head's checks pass, or it has none: while they fail or still run (the rollup `FAILURE`, `ERROR`,
   `PENDING` or `EXPECTED`) Magnum waits, and approves once they pass. A check that fails the same way on
   the base branch's tip (the same workflow file and check failed on the tip the poller last read) does not
@@ -3208,6 +3213,24 @@ refusal is recorded once per head (`auto_approve_refused` reads "the author is n
 "auto-approval: off for this author (not in auto_approve_authors)", and the row shows no `✔ auto`). As
 with the skip list, the board's `A` still approves it as you, an approval standing from before the list
 left the author out stays, and nothing on GitHub names the author or the list.
+
+`auto_approve_trusted_authors` names the authors you trust fully: Magnum approves their PRs as you on its
+own also when they change the review agents' instructions or hooks (an `AGENTS.md` or `CLAUDE.md` at any
+depth, a `.claude/` with its skills and hooks, the root's `.codex/` or `.mcp.json`, what a link of them
+leads to) or the repository's own workflows or actions, which it approves for nobody else. GitHub logins,
+matched and checked as `auto_approve_skip_authors` is; a `[[repo]]` block's list adds logins for that
+repository alone. For such an author the files gate holds nothing back: neither those two kinds of files
+nor what Magnum cannot tell of them (no list of the head's files, a list of another base branch or one
+GitHub cut short, a link it cannot follow), which it asks only to find them; the judge's own approval is
+held to that gate no more (its clean review approves where its identity approves), the status comment and
+the review say nothing of those files, a push or a retarget that brings them withdraws no standing approval,
+and a review that missed a reviewer is completed as any other. Every other condition above still holds: a
+review that leaves nothing to fix and heard every reviewer, the watch's filters, a draft, a muted PR, the
+checks. The trust lifts that gate alone and never another list: a login `auto_approve_skip_authors` names
+(it wins), one outside an `auto_approve_authors` that applies and one that gets the strict review (outside
+a `team_authors` that applies) is not trusted, so its PR is never approved on its own. It is about the
+approval alone: a push that changes the agents' instructions is re-reviewed as anyone's. Without the key
+nothing changes.
 
 The body is one line, `Auto-approved: Magnum's review of `<sha7>` found no blocking problems ([review](<url>)).`
 (or `auto_approve_body`, a template of `.Short`, `.SHA`, `.ReviewURL`, `.Repo` and `.Number`), with a hidden
@@ -4525,12 +4548,12 @@ What an author gets, every review alike:
   strict review, whose body differs too), whatever the identity (Approving as you),
   nor one the approval's gates refuse: a draft, a muted PR, one its watch would not review on its own, one
   that changes its own workflows or actions or the review agents' instructions or hooks, one whose files
-  Magnum cannot list, or one whose head's checks fail other than the way the base branch's tip fails them
-  when the judge's prompt is written (Approving as you: the judge's own approval). The prompt then says why
-  in a few words, and its `post_review` line passes the same event as `--no-findings-event COMMENT`, so
-  `post-review` refuses an `APPROVE` (exit 2) and the judge rewrites its file. A
-  PR the posting login (or the human behind it) opened gets `COMMENT` both ways, as a post-merge review
-  does.
+  Magnum cannot list (these two not for an author `auto_approve_trusted_authors` lists), or one whose head's
+  checks fail other than the way the base branch's tip fails them when the judge's prompt is written
+  (Approving as you: the judge's own approval). The prompt then says why in a few words, and its `post_review`
+  line passes the same event as `--no-findings-event COMMENT`, so `post-review` refuses an `APPROVE` (exit 2)
+  and the judge rewrites its file. A PR the posting login (or the human behind it) opened gets `COMMENT` both
+  ways, as a post-merge review does.
 - **Why it brings no approval**, under the verdict line, written by Magnum, never the judge, on a review
   that leaves nothing to fix (no P0 to P2, new or still open; only P3s or simplifications count as
   nothing to fix where Magnum approves as your login, only a clean verdict where only the judge's own

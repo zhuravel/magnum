@@ -659,6 +659,8 @@ func (s *Snapshot) watchEffective(f Field, t Target, v Value) string {
 		return listText(w.AutoApproveAuthors, "every author")
 	case "watch.auto_approve_skip_authors":
 		return listText(w.AutoApproveSkipAuthors, "none")
+	case "watch.auto_approve_trusted_authors":
+		return listText(w.AutoApproveTrustedAuthors, "none")
 	case "watch.team_authors":
 		return listText(w.TeamAuthors, "none")
 	case "watch.manual_repos":
@@ -711,6 +713,8 @@ func (s *Snapshot) repoEffective(f Field, t Target, v Value) string {
 		return "inherit (" + listText(wl, "every author") + ")"
 	case "repo.auto_approve_skip_authors":
 		return listText(rr.AutoApproveSkipAuthors, "none")
+	case "repo.auto_approve_trusted_authors":
+		return listText(rr.AutoApproveTrustedAuthors, "none")
 	case "repo.team_authors":
 		if len(rr.TeamAuthors) > 0 {
 			return listText(rr.TeamAuthors, "")

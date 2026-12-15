@@ -107,7 +107,7 @@ func (e *Engine) approvalHoldDue(ctx context.Context, job *roundJob, rs *roundSe
 	if n < after {
 		return ""
 	}
-	if f, _ := e.changedFilesRefusal(ctx, job.pr); refusesForGood(f.public) {
+	if f, _ := e.changedFilesRefusal(ctx, store.RepoPR{PR: job.pr, Repo: job.repo.FullName()}); refusesForGood(f.public) {
 		return "" // no full pass could approve the head, and its review says who must (review_approval_line.go)
 	}
 	since := "the first review"

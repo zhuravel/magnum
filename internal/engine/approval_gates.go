@@ -84,7 +84,7 @@ func (e *Engine) approvalGatesDue(ctx context.Context, job *roundJob, rs *roundS
 	if why, short := e.watchRefusal(ctx, c); why != "" {
 		return short
 	}
-	if _, short := e.changedFilesRefusal(ctx, job.pr); short != "" {
+	if _, short := e.changedFilesRefusal(ctx, c); short != "" {
 		return short
 	}
 	if rs.withoutCodex.changed() {
@@ -164,7 +164,8 @@ func (e *Engine) noteApprovalRefused(ctx context.Context, repo store.Repo, pr st
 // head, of a PR not open, or with another gate's words is left alone. Every
 // tick, after the approvals as the operator and before the needs-you
 // toasts (which a reason never moves): one read of the records, and a PR
-// read for each of the files gate's.
+// and repository read for each of the files gate's (the gate lets go of a
+// PR whose author the operator came to trust: auto_approve_trusted_authors).
 func (e *Engine) reviseNoApprovalReasons(ctx context.Context) {
 	recs, err := e.st.NoApprovalReviews(ctx)
 	if err != nil {
@@ -179,7 +180,11 @@ func (e *Engine) reviseNoApprovalReasons(ctx context.Context) {
 		if err != nil || pr.GHState != store.GHOpen || store.Deref(pr.LastReviewID) != r.ReviewID || store.Deref(pr.ReviewedSHA) != pr.HeadSHA {
 			continue
 		}
-		_, short := e.changedFilesRefusal(ctx, pr)
+		repo, err := e.st.RepoByID(ctx, pr.RepoID)
+		if err != nil {
+			continue
+		}
+		_, short := e.changedFilesRefusal(ctx, store.RepoPR{PR: pr, Repo: repo.FullName()})
 		if short = cmp.Or(short, noApprovalLifted); short == r.Reason {
 			continue
 		}
