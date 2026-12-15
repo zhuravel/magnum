@@ -2434,6 +2434,14 @@ type JudgeData struct {
 	// initial, rereview, recovery and continue prompts its strict-voice
 	// block (the body and a very polite voice); no <magnum> field.
 	Strict bool
+	// StrictHold: the operator's [pipeline] strict_hold is on, so a strict
+	// review whose scope is split, redo or decision waits for his key. The
+	// initial, rereview and recovery prompts then carry judge-shared.md's
+	// strict-hold block (the scope verdict, --hold, the status held) and the
+	// strict-scope block its scope definitions; false (the default) renders
+	// neither, and the judge posts every strict review at once. Only with
+	// Strict; no <magnum> field.
+	StrictHold bool
 	// MaxSimplifications is how many of claude-simplify's proposals the
 	// judge posts at most, the most substantial first, as the operator's
 	// config states it ([[repo]] or [pipeline] max_simplifications;
@@ -10001,6 +10009,15 @@ type Pipeline struct {
 	// comments, and no auto_approve names it). Default
 	// DefaultApproveAfterFullPass; 0 = off.
 	ApproveAfterFullPass int `toml:"approve_after_full_pass"`
+	// StrictHold: a strict review (its author is outside team_authors; see
+	// Config.StrictAuthor) whose judge gives the scope split, redo or
+	// decision waits for the operator's key (the board's P) instead of
+	// posting: the judge prompts' strict-hold block (JudgeData.StrictHold)
+	// tells it to add --hold to its post_review line, and the round ends
+	// held (engine held_review.go). Default false: every strict review
+	// posts at once whatever its scope, the block does not render, and a
+	// scope in the judge's result is ignored; nothing new is held.
+	StrictHold bool `toml:"strict_hold"`
 	// MaxSimplifications is how many of claude-simplify's proposals the
 	// judge posts at most, the most substantial first: the initial,
 	// rereview and recovery prompts render it (as
@@ -17330,20 +17347,21 @@ func GateWorktrees(l paths.Layout, cfg *config.Config) string
 func Inputs(cfg *config.Config) string
     Inputs is a hash (12 hex) of what a replay's review reads besides the PR
     and the notes (eval.Run.Inputs): every role's config with the model it
-    resolves to and its kind's config, the prompt files the roles name as they
-    resolve now (the checkout's prompts_dir, else the embedded ones), with the
-    judge prompts' partials file (config.SharedPrompt) their blocks come from,
-    each judge's skill file, the stakes lines of the [[watch]] and [[repo]]
-    blocks (what the judge and the reviewers size a harm against) and their
-    team_authors lists (whose PRs get the strict review), and the simplification
-    caps the judge posts by: the pipeline table's max_simplifications in effect
-    and each [[repo]] block's that is set (config.Config.MaxSimplificationsFor),
-    and with [jira] on the site and the account the judge reads the PR's ticket
-    from (not the token file). The texts count, not where they are: a judge's
-    skill path is left out of its role config, so a candidate directory with
-    the same texts as the checkout has its inputs (a landed candidate's replays
-    are the next baseline). magnum's own code is not part of it. "" without a
-    config.
+    resolves to and its kind's config, the prompt files the roles name as
+    they resolve now (the checkout's prompts_dir, else the embedded ones),
+    with the judge prompts' partials file (config.SharedPrompt) their blocks
+    come from, each judge's skill file, the stakes lines of the [[watch]] and
+    [[repo]] blocks (what the judge and the reviewers size a harm against) and
+    their team_authors lists (whose PRs get the strict review), the judge's
+    pipeline strict_hold when on (whether that review waits for the operator),
+    and the simplification caps the judge posts by: the pipeline table's
+    max_simplifications in effect and each [[repo]] block's that is set
+    (config.Config.MaxSimplificationsFor), and with [jira] on the site and
+    the account the judge reads the PR's ticket from (not the token file).
+    The texts count, not where they are: a judge's skill path is left out of its
+    role config, so a candidate directory with the same texts as the checkout
+    has its inputs (a landed candidate's replays are the next baseline).
+    magnum's own code is not part of it. "" without a config.
 
 func LocalCaseDir(l paths.Layout, name string) string
     LocalCaseDir is where local case name keeps its frozen inputs:

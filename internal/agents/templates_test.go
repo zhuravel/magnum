@@ -846,6 +846,11 @@ func TestRenderGolden(t *testing.T) {
 		{"judge_own_pass_strict", "judge-own-pass.md", strictJudge(ownPass("initial"))},
 		{"judge_initial_strict", "judge-initial.md", strictJudge(candidates(judgeFixture()))},
 		{"judge_rereview_strict", "judge-rereview.md", strictJudge(candidates(withNotes))},
+		// The same with [pipeline] strict_hold on: the scope definitions and the
+		// hold's scope verdict (judge_*_strict post at once, the default).
+		{"judge_own_pass_strict_hold", "judge-own-pass.md", holdingJudge(ownPass("initial"))},
+		{"judge_initial_strict_hold", "judge-initial.md", holdingJudge(candidates(judgeFixture()))},
+		{"judge_rereview_strict_hold", "judge-rereview.md", holdingJudge(candidates(withNotes))},
 		{"claude_initial_strict", "claude-review.md", strictReviewer(roleFixture())},
 		{"claude_rereview", "claude-rereview.md", roleFixture()},
 		{"claude_rereview_forced_effort", "claude-rereview.md", forcedRole},

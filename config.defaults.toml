@@ -666,6 +666,13 @@ approve_after_full_pass = 2       # a re-review of a PR with this many re-review
                                   # check never hold, nor does a repository where a clean review comments anyway
                                   # (no_findings_event COMMENT) and no auto_approve names it. 2 lets one round of
                                   # fixes approve on its delta. 0 = off
+strict_hold = false               # a strict review (an author outside a team_authors, see [[watch]] below) posts at
+                                  # once like every other review, whatever it asks of the author: nothing waits for
+                                  # you. true: one whose judge chooses the scope split (a part must be live before
+                                  # another can ship), redo (a new start from a precedent) or decision (a product
+                                  # decision without the owner's yes) is held instead: nothing is posted, the PR
+                                  # needs you with the kind review_held, and the board's P posts it (T edits it
+                                  # with the judge first). A scope in a judge's result is ignored while false
 max_simplifications = 5           # how many of claude-simplify's proposals the judge posts at most, the most
                                   # substantial first, each proven by its own equivalence probe; 1 to 10. A
                                   # [[repo]] block's own wins
@@ -1785,7 +1792,9 @@ stages = [
 #                                       # human author's PRs get the strict review, which asks why first, holds
 #                                       # them to every written rule, writes very politely and never approves;
 #                                       # bots and your own PRs never get it, and nothing magnum posts names it
-#                                       # (default: none = nobody; a [[repo]] block's replaces it there)
+#                                       # (default: none = nobody; a [[repo]] block's replaces it there). It posts
+#                                       # at once, whatever it asks of the author; [pipeline] strict_hold = true
+#                                       # holds one that asks for a split, a new start or a decision for your key
 # ignore_checks = ["Vendor Gates"]      # checks magnum treats as absent wherever it reads the CI of the watch's
 #                                       # PRs (a third-party app's check that fails on every PR): left out of the
 #                                       # judge's failing checks, the CI-red follow-up, the approval gates and the

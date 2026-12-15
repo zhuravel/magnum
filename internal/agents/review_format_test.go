@@ -1087,7 +1087,7 @@ func TestSkillDigsIntoChangedBehaviourAndReplacedMechanisms(t *testing.T) {
 		"prove or reject a candidate",
 		"calls the behaviour deliberate, answer that reason or drop the finding",
 		"covers only the consequences it names",
-		"replay the input space (ids, seeds, orderings) and state its rate; one green run proves nothing",
+		"replay the input space and state its rate; one green run proves nothing",
 		"Harm includes developers' time",
 	}, nil)
 }
@@ -1607,7 +1607,7 @@ func TestAMissingTestIsNeverSpeculative(t *testing.T) {
 func TestSkillCountsImpactNobodyMeasuredAsImpact(t *testing.T) {
 	skillSays(t, []string{
 		"never a ✓ line. Impact you did not measure is not \"no impact\": a false claim is a finding unless you proved it has none.",
-		"check the real component; for an order of calls (a call before async data arrives), find what sets it there (a library's load queue, the boot sequence) " +
+		"check the real component; for an order of calls (a call before async data arrives), find what sets it there " +
 			"and read it or run it with a `notes_dir` probe.",
 		"that reason covers only the consequences it names (section 3).",
 		"A choice the PR states or copies (a predicate, a default, a fallback chain, a tool set, a sibling's guard) covers only what its text names",
@@ -1712,7 +1712,7 @@ func TestNotesCuratorPointsCoveredLinesToTheDocsTheNotesName(t *testing.T) {
 // re-review posts that the mechanism cannot be completed.
 func TestSkillCallsAMechanismTwoFixesPatchedIncomplete(t *testing.T) {
 	skillSays(t, []string{
-		"When fixes of two or more of your findings patched one mechanism (a word list, a pattern set, a list of cases) and a new case still gets through, " +
+		"When fixes of two or more of your findings patched one mechanism and a new case still gets through, " +
 			"post it as one finding that the mechanism cannot be completed: name the structural fix and cite the rounds, even against a standing decision whose reason this answers.",
 	}, nil)
 }
@@ -1935,7 +1935,7 @@ func TestSkillRanksARaceByItsWindowAndItsWriter(t *testing.T) {
 func TestSkillTakesARecordedPayloadOverAnExternalSystemsDocs(t *testing.T) {
 	skillSays(t, []string{
 		"a test double that allows an ordering, timing, limit or value the real component never produces, proves nothing;",
-		"For what an external system sends, a recorded payload (the PR's QA evidence, fixtures, logs) outranks its docs.",
+		"For what an external system sends, a recorded payload (QA evidence, fixtures, logs) outranks its docs.",
 	}, []string{"an ordering, timing or limit the real component forbids"})
 }
 
@@ -2077,7 +2077,7 @@ func TestAFixOfAnEndStateIsJudgedAgainstEveryWriteThatReachesIt(t *testing.T) {
 // through them, and what passed before the fix and fails now is a finding.
 func TestAFixIsProbedOnTheShapesItsWritersLeave(t *testing.T) {
 	skillSays(t, []string{
-		"A fix can rest on what another part writes (a comment: the editor saves disabled rows). Probe it on each shape those writers leave, " +
+		"A fix can rest on what another part writes. Probe it on each shape those writers leave, " +
 			"built through them (a UI form, an API outside the diff), not by hand. What passed before the fix and fails now is a finding.",
 	}, nil)
 	if !strings.Contains(string(magnum.Skill), "probe one the fix leaves untouched. A fix can rest on what another part writes") {
@@ -2304,7 +2304,7 @@ func TestSkillDecidesAScoredDeclineByItsReason(t *testing.T) {
 // paths and no round asked which step turns the old one off.
 func TestSkillChecksTheSwitchFromAnOlderSetup(t *testing.T) {
 	skillSays(t, []string{
-		"When the PR, its ADR or docs say some customers already get this behaviour another way (a custom integration, a webhook consumer, " +
+		"When the PR, its ADR or docs say some customers already get this behaviour another way (a custom integration, " +
 			"a hand-run setup), check the switch: what still triggers the old way and which step turns it off; " +
 			"a second payment, credit, charge or message the rollout never stops is P1.",
 	}, nil)
@@ -2484,4 +2484,22 @@ func TestSimplificationsLeaveWhatALineHadBeforeAMechanicalEdit(t *testing.T) {
 		}
 	}
 	skillSays(t, nil, []string{"a swapped logger"})
+}
+
+// A deploy runs the old and the new release side by side (web before workers,
+// old and new pods), and a rollback brings the old one back, so what the new
+// release writes for the old one to read (job arguments, stored grid or
+// export attributes, cache entries, serialized params, webhook payloads) must
+// stay readable by it. The skill, for every review, strict or not, makes it a
+// finding at its own priority whose Fix is a compatible change inside the PR,
+// with a generic example; the strict scope and the factory's prompts give the
+// same reasons (TestTheMixedReleaseRuleReadsTheSameInTheStrictScopeTheSkillAndTheFactory).
+func TestSkillChecksThatTheOldReleaseCanReadWhatTheNewOneWrites(t *testing.T) {
+	skillSays(t, []string{
+		"A deploy runs old and new releases side by side (web before workers); a rollback restores the old one: what the new release writes " +
+			"(job arguments, stored grid or export attributes, cache entries, serialized params, webhook payloads) must stay readable by the old one.",
+		"If not, it is a finding at its own priority (P1 possible); **Fix**: a compatible change inside the PR " +
+			"(leave out a new key while unused, accept unknown keys, or use a versioned payload or a new job class).",
+		"Example: an export stores a new filter key, an old worker raises `UnknownAttributeError`.",
+	}, nil)
 }

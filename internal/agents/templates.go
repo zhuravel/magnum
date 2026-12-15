@@ -622,6 +622,14 @@ type JudgeData struct {
 	// initial, rereview, recovery and continue prompts its strict-voice
 	// block (the body and a very polite voice); no <magnum> field.
 	Strict bool
+	// StrictHold: the operator's [pipeline] strict_hold is on, so a strict
+	// review whose scope is split, redo or decision waits for his key. The
+	// initial, rereview and recovery prompts then carry judge-shared.md's
+	// strict-hold block (the scope verdict, --hold, the status held) and the
+	// strict-scope block its scope definitions; false (the default) renders
+	// neither, and the judge posts every strict review at once. Only with
+	// Strict; no <magnum> field.
+	StrictHold bool
 	// MaxSimplifications is how many of claude-simplify's proposals the
 	// judge posts at most, the most substantial first, as the operator's
 	// config states it ([[repo]] or [pipeline] max_simplifications;

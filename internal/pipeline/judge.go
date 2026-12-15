@@ -460,7 +460,10 @@ func (rd *round) warnScope(ctx context.Context, res judgeResult) {
 // dry run), res's scope holds the review and post_review kept a held review
 // of the run beside the review file (postreview.HeldFor); needs attention
 // otherwise, with why, since the judge holds a review only on a strict
-// round's scope verdict and its review is neither posted nor held then.
+// round's scope verdict and its review is neither posted nor held then. A
+// judge that holds with [pipeline] strict_hold off disobeyed its prompt
+// (or resumed a conversation from before the switch): nothing waits for the
+// operator, so the round needs attention and a retry posts the review.
 func (rd *round) heldVerdict(res judgeResult, marker string) (string, error) {
 	switch {
 	case rd.in.DryRun:
@@ -469,6 +472,8 @@ func (rd *round) heldVerdict(res judgeResult, marker string) (string, error) {
 		return OutcomeNeedsAttention, errors.New("the judge held its review of a merged PR: only an open PR's review waits for you")
 	case !rd.strict():
 		return OutcomeNeedsAttention, errors.New("the judge held its review in a round that is not strict: only a strict round's review waits for you")
+	case !rd.r.Config.Pipeline.StrictHold:
+		return OutcomeNeedsAttention, errors.New("the judge held its review while [pipeline] strict_hold is off: no review waits for the operator")
 	case !res.holds():
 		return OutcomeNeedsAttention, fmt.Errorf("the judge held its review with the scope %q: only split, redo or decision holds one", cmp.Or(res.Scope, ScopeGo))
 	case !postreview.HeldFor(filepath.Dir(agents.PostReviewFileOf(rd.post)), marker):
@@ -1015,7 +1020,7 @@ func (rd *round) judgeData(run store.Run, marker string) agents.JudgeData {
 		NotesPath: in.NotesPath, SameHead: rd.sameHead(), Replies: rd.replies(), CIRed: rd.ciRed(), HistoryFile: rd.historyFile, DocsFile: rd.docsFile, TicketFile: rd.ticketFile,
 		PrepassFile: rd.prepassFile, ColdJudge: cold, FullPass: in.FullPass && in.Kind == KindRecovery, HoldApproval: in.HoldApproval,
 		NoApproval:  noApproval,
-		EvidenceMap: rd.evidenceMap(), Stakes: rd.r.Config.StakesFor(rd.owner + "/" + rd.name), Strict: rd.strict(),
+		EvidenceMap: rd.evidenceMap(), Stakes: rd.r.Config.StakesFor(rd.owner + "/" + rd.name), Strict: rd.strict(), StrictHold: rd.r.Config.Pipeline.StrictHold,
 		MaxSimplifications: rd.r.Config.MaxSimplificationsFor(rd.owner + "/" + rd.name),
 	}
 	if c := rd.completion(); c != nil {

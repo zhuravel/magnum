@@ -102,6 +102,15 @@ type Pipeline struct {
 	// comments, and no auto_approve names it). Default
 	// DefaultApproveAfterFullPass; 0 = off.
 	ApproveAfterFullPass int `toml:"approve_after_full_pass"`
+	// StrictHold: a strict review (its author is outside team_authors; see
+	// Config.StrictAuthor) whose judge gives the scope split, redo or
+	// decision waits for the operator's key (the board's P) instead of
+	// posting: the judge prompts' strict-hold block (JudgeData.StrictHold)
+	// tells it to add --hold to its post_review line, and the round ends
+	// held (engine held_review.go). Default false: every strict review
+	// posts at once whatever its scope, the block does not render, and a
+	// scope in the judge's result is ignored; nothing new is held.
+	StrictHold bool `toml:"strict_hold"`
 	// MaxSimplifications is how many of claude-simplify's proposals the
 	// judge posts at most, the most substantial first: the initial,
 	// rereview and recovery prompts render it (as

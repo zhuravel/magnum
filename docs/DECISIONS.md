@@ -27620,6 +27620,62 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestDoctorSkipsTheSignatureOffMacOS, TestDoctorOffMacOSNamesTheRealSupervisor,
   TestHeadlessProbeArgsAreTheWalksLessItsDevTools and TestShowKeepsOnlyTheSupervisorAndThePATHOfTheUnitsEnvironment
   (TestShowKeepsOnlyTheSupervisorOfTheUnitsEnvironment before, which the L2 entry names).
+- **A strict review posts at once unless `[pipeline] strict_hold` holds it, and a split is asked only for a deploy
+  order** (2026-12-15). The entry of 2026-12-12 held a strict review that asks for a split, a new start or a
+  decision until the operator pressed `P` on the board. In use the held reviews waited for hours with no visible
+  text: the PR showed only magnum's "in progress" comment, so its author thought magnum was stuck, and the operator
+  had no plain way to see at a glance what was held. His words: "Either give me plain easy way to instantly see
+  what's held or don't hold at all." He chose not to hold. Now `[pipeline] strict_hold` (bool, default false; a
+  policy of the operator's, so the `[pipeline]` table like the other review policies, not a per-watch key) decides.
+  False: a strict review posts at once like every other review, whatever its scope. `JudgeData.StrictHold` carries
+  the switch; the `strict-hold` block of judge-shared.md then says to post at once, never to add `--hold` and to
+  write no `scope` (a judge that resumes a conversation from before the switch still remembers the old order), and
+  the `strict-scope` block leaves its scope definitions out. A `scope` in the result file is ignored, quietly:
+  no warning, no hold, no attention, no `review_held`, no `scope_hold` row. A judge that holds anyway (it ran
+  `post_review --hold` against its prompt) ends the round needs-attention with "held its review while [pipeline]
+  strict_hold is off", so nothing waits behind a held file. True: the blocks, the engine and the board's `P` and `T`
+  are the entry of 2026-12-12 byte for byte, and `post-review --hold` stays (it is magnum's tool, with no
+  config). An eval replay's inputs include the switch when it is on, for the judges alone (it changes what the
+  judge's prompts say, which no prompt text records), so a replay with the hold never reuses a baseline without it.
+  The strict split rule changes too, for either setting: a split is asked only when one part must be live before
+  another can ship, namely a migration that must be deployed first, a manual data change, a manual infrastructure
+  apply, code an outside system must reach first, or a mixed-release rollout. In a deploy web and workers (or old and
+  new pods) run different releases side by side and a rollback brings the old one back, so a new release that
+  writes what the old one reads and cannot handle (job arguments, stored grid or export attributes, cache entries,
+  serialized params, webhook payloads) breaks the old one: a new web pod stores an export with a new filter key and
+  an old worker raises `UnknownAttributeError` on it. For that case the review first asks for a compatible change
+  inside the PR (the writer leaves out a new key while it is blank or unused, the reader tolerates unknown keys, a
+  versioned payload or a new job class) and reports the problem as a finding at its own priority, P1 included; it
+  asks for a split, readers first and writers second, only when no compatible change inside the PR can work, and
+  says why in one line. Never for size alone, because the PR mixes kinds of change, or so that a later contract
+  change is easier to retest; a feature switch stages a release. The voice explains a split by the order of the
+  deploys and a new start by the precedent, never by size, and the 900-word allowance stays for the split plan and
+  the new start's list. The same rule lives in every committed text, since magnum is to run on a hosted Linux
+  server where no local memory exists: the review skill (every review, strict or not) checks that the old release
+  can read what the new one writes, with a generic example, and makes it a finding at its own priority whose Fix is
+  a compatible change inside the PR; the factory's `merges` block offers a two-step deploy only for the same
+  reasons (a migration or backfill that must run first, a manual data change or infrastructure apply, code an
+  outside system must reach first, or a mixed-release rollout that no compatible change can solve), and the
+  writer's prompt says to write data the old release can still read. This revises the entry of 2026-11-07 on the
+  merge methods ("a reader part and a writer part is no reason"): a reader part and a writer part is a reason only
+  when no compatible change can work. The skill stays under its 39,998-byte cap: the new check took the place of
+  examples inside six pinned sentences and of a few unpinned ones (the P3 list's, the example result's second
+  entry), and the tests and the pins file name the shorter sentences. Rejected: a visible line on the PR that says a
+  review is waiting (the review still waits for a person; "don't hold at all" is the operator's choice), a switch
+  per watch or repository (a policy of the operator, not of a repository),
+  posting a held review by itself after a delay (a review no one read posted under the bot), deleting the
+  hold (the machinery works, and a team that wants to read every review of a new colleague first may want it), and
+  the engine checking the switch (the pipeline decides what a round's result means, as it does for a round that
+  is not strict). Tests, failing first: TestAStrictRoundPostsItsScopeReviewAtOnceByDefault,
+  TestStrictHoldDecidesWhetherTheJudgeIsToldToHold, TestAHeldResultNeedsAttentionWhileStrictHoldIsOff (the held
+  tests of 2026-12-12 now set the switch: TestAStrictRoundWithScopeSplitEndsHeld,
+  TestAHeldResultOutsideAStrictScopeNeedsAttention, TestTheNextRoundAdoptsAHeldReviewPostedOnTheOperatorsKey),
+  TestTheStrictReviewRendersOnlyForAStrictAuthor (both settings), TestStrictHoldAloneRendersNothingForAnAuthorOnTheTeam,
+  TestTheStrictSplitRuleAsksOnlyForADeployOrder, TestTheMixedReleaseRuleReadsTheSameInTheStrictScopeTheSkillAndTheFactory,
+  TestSkillChecksThatTheOldReleaseCanReadWhatTheNewOneWrites, TestTheWriterIsToldToWriteDataTheOldReleaseCanRead,
+  TestTheQuestionRolesGetTheRepositorysMergeMethods, TestStrictHoldIsOffUnlessTheConfigTurnsItOn,
+  TestAStrictHoldChangeChangesTheJudgeInputsButNotTheReviewers, the goldens judge_*_strict (post at once) and
+  judge_*_strict_hold (the hold, with the entry of 2026-12-12's blocks unchanged), and every other golden unchanged.
 
 ## The factory (2026-11-03)
 

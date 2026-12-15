@@ -529,8 +529,11 @@ func (h *harness) renderInStageOn(ctx context.Context, t registry.Task, stage, n
 // methods the repository's GitHub settings allow, read once per repository:
 // the points role's, the judge's and the critic's prompts name them, with
 // the operator's rule: one PR is the default, and a two-step deploy is an
-// option only for a migration or backfill that must run in production
-// first.
+// option only when one part must be live before another can ship (a
+// migration or backfill that must run first, a manual data change or
+// infrastructure apply, code an outside system must reach first, a
+// mixed-release rollout that no compatible change can solve), never for size
+// alone or a mix of kinds of change.
 func TestTheQuestionRolesGetTheRepositorysMergeMethods(t *testing.T) {
 	gh := &fakeGitHub{merges: MergeMethods{Squash: true}}
 	h := newHarness(t, func(d *Deps) { d.GitHub = gh })
@@ -538,7 +541,8 @@ func TestTheQuestionRolesGetTheRepositorysMergeMethods(t *testing.T) {
 	for _, rs := range [][2]string{{"investigate", "fx-points"}, {"judge", "fx-judge"}, {"critic", "fx-critic"}} {
 		text := h.renderInStage(task, rs[0], rs[1])
 		for _, want := range []string{"example/shop merges a pull request by squash (its GitHub settings)", "One PR is the default.",
-			"Offer a two-step deploy only for a migration or backfill that must run in production first, and name that reason in the option."} {
+			"Offer a two-step deploy only when one part must be live before another can ship: a migration or backfill that must run first, a manual data change or infrastructure apply, code an outside system must reach first, or a mixed-release rollout that no compatible change can solve",
+			"Name that reason in the option. Never offer one for size alone or because the PR mixes kinds of change."} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s's prompt lacks %q:\n%s", rs[1], want, text)
 			}
@@ -561,6 +565,26 @@ func TestTheQuestionRolesGetTheRepositorysMergeMethods(t *testing.T) {
 	h.renderInStage(task, "judge", "fx-judge")
 	if n := gh.mergeReads(); n != 2 {
 		t.Fatalf("%d reads a day later, want the two repositories' reads kept", n)
+	}
+}
+
+// The writer is told to write data that the old release can still read, so a
+// two-step deploy is rarely needed: during a deploy the old and new releases
+// run side by side, and a rollback brings the old one back. It reads the rule
+// whether or not the repository's merge methods were read.
+func TestTheWriterIsToldToWriteDataTheOldReleaseCanRead(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.GitHub = &fakeGitHub{mergesErr: errors.New("no merge methods")} })
+	text := h.renderInStage(h.kindTask("PR-12388", "feature", "coding"), "coding", "fx-writer")
+	for _, want := range []string{
+		"Write data that the old release can still read",
+		"the old and new releases run side by side (web before workers, old and new pods), and a rollback brings the old release back",
+		"job arguments, stored grid or export attributes, cache entries, serialized params or webhook payloads",
+		"leave out a new key while it is blank or unused, let each reader accept unknown keys, or use a versioned payload or a new job class",
+		"Then a two-step deploy is rarely needed.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the writer's prompt lacks %q:\n%s", want, text)
+		}
 	}
 }
 
