@@ -1049,6 +1049,27 @@ func TestSimplifyPromptIsReadOnlyWithFourAnglesAndRemovals(t *testing.T) {
 	}
 }
 
+// On 2026-12-13 a simplify reviewer waited for its four subagents with a
+// background shell loop that polled for their report files every five
+// seconds; the loop ran on after magnum cut the round, its agent stayed
+// "working", and the PR's next round never started for about 40 hours. The
+// prompt says to wait through the Agent tool's own results, never with a
+// shell loop that polls for files, and to give any wait a time limit.
+func TestTheSimplifyPromptWaitsForItsSubagentsThroughTheAgentToolNeverAPollingLoop(t *testing.T) {
+	got, err := RenderPrompt(prompt(t, "claude-simplify.md"), roleFixture())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Wait for the subagents through the Agent tool's own results, never with a shell loop that polls for files,",
+		"and put a time limit on any wait you start.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("claude-simplify.md lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 // claude-review's reports name the trigger, so the judge proves a candidate
 // faster and one without a trigger reads as speculative.
 func TestClaudeReviewPromptsAskForTheTrigger(t *testing.T) {

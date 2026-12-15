@@ -27835,6 +27835,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   stays, TestTheAuthorListsStillRefuseATrustedAuthor, TestTheSkipListWinsOverTheTrustedListForAStandingApprovalToo
   (it fails with a trust that ignores the skip list), TestATrustedAuthorsPushOfTheAgentsInstructionsIsStillReReviewed
   and, in pipeline, TestJudgeEventsGiveATrustedAuthorWhatTheOtherListsGive. Every golden is unchanged.
+- **The simplify reviewer waits for its subagents through the Agent tool, never with a polling loop**
+  (2026-12-15). On 2026-12-13 a claude-simplify agent started its four subagents and then waited for their reports
+  with a background shell loop (`sleep 5` until all four report files exist). The loop ran on after magnum cut the
+  round, so the agent's pane read "working" for good, and the PR's next re-review, due, did not start for about 40
+  hours: dispatch skips a PR while an agent of it is working or blocked. The prompt's step 1 now says, in one
+  sentence, to wait for the subagents through the Agent tool's own results, never with a shell loop that polls for
+  files, and to put a time limit on any wait the agent starts. claude-simplify is the only prompt that tells an
+  agent to start subagents (`grep -l 'Agent tool' prompts/`); the review prompts allow background work only within
+  the time budget and say to wait for it before the report, so they keep their words. Rejected: forbidding
+  background commands in every prompt (the reviewers' long spec runs need them), and a fixed number of seconds (the
+  subagents' time depends on the diff). Test, failing first:
+  TestTheSimplifyPromptWaitsForItsSubagentsThroughTheAgentToolNeverAPollingLoop; the six simplify*.golden files
+  change in this one sentence, every other golden is unchanged.
 
 ## The factory (2026-11-03)
 
