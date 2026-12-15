@@ -27893,10 +27893,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `factory_needs_you`, over one kind per cause. `review_needs_you` (contract v1, with its golden) carries `count`
   alone. The review daemon writes it when the number differs from the one it last wrote, the first count after its
   start included (0 too: the watcher keeps paging while the latest count is above 0). The read is bounded by 5
-  seconds; a read that fails or runs out of time writes nothing that tick (never a 0), keeps the last count and is
-  warned once until its error changes, and while a read that ignored its deadline still runs no second one starts.
-  A failed write is tried again on the next tick, and the count is held to 10000. The
-  number is the review daemon's part of `magnum needs`: the items of that very list (gatherNeeds: the board's rows
+  seconds and runs on a goroutine of its own, which recovers its own panic (the tick cannot); a read that fails,
+  panics or runs out of time writes nothing that tick (never a 0) and keeps the last count, and while a read that
+  ignored its deadline still runs no second one starts. The read fails when magnum's registry was not read and
+  when home's read of your own PRs (review waits) failed; a factory registry of another schema does not fail it
+  (the list's HomeUnread would, at each `factory install` that brings a migration). A failed write is tried again
+  on the next tick; a record whose prune alone failed is in place and counts as written (`alertspool.ErrNotPruned`,
+  `WriteLogged`), so the watcher does not get the same count every tick. The count is held to 10000. A read or a
+  write made again each tick that keeps failing is warned once, again when its failure changes kind, and its end
+  once (`alertspool.Failing`); the kind is the error without its file names, since each try of an atomic write
+  names a new temporary file, so a warning keyed on the error's text came every tick (2,880 lines a day at a 30 s
+  tick on the server). A slow read is one failure, whether it ran out of time, answered at or past its deadline or
+  still runs at the next tick, so it never warns again at a switch between those texts. Both daemons' heartbeats
+  had the same flaw and take the same helper, and a failed prune is warned once for every writer of a spool (the
+  factory's engine and runtime share it), not at each record. The factory's `factory_needs_you` counted as written
+  before its write, so a failed write lost the count until the number changed: it now counts once written and is
+  tried again each tick, as `review_needs_you` is. The number is the review daemon's part of `magnum needs`: the items of that very list (gatherNeeds: the board's rows
   through `tui.ReviewNeeds`, home's own PRs and the factory daemon's list, joined by `needyou.Merge`) whose daemon
   is the review daemon, so while the factory daemon runs a PR it lists too counts in `factory_needs_you` alone
   (with no factory daemon, the review daemon counts it). The engine imports neither the CLI nor the screens, and the review
@@ -27919,9 +27931,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestReviewNeedsYouIsWrittenOnTheFirstTickAndAgainOnlyWhenTheCountChanges,
   TestARestartedDaemonWritesItsFirstCountAgain, TestReviewNeedsYouIsNeverWrittenOrReadWhileTheSpoolIsOff,
   TestAFailedReadOfTheCountWritesNothingAndWarnsOnce, TestASlowReadOfTheCountTimesOutAndWritesNothing,
-  TestTheCountIsHeldToTheContractsCeiling (engine); TestTheReviewDaemonsCountIsTheReviewPartOfMagnumNeeds,
-  TestEachAttentionOnTheReviewSideRaisesTheCount, TestOnlyTheDaemonsOwnEngineGetsTheCount,
-  TestTheCountFailsWhenTheRegistryIsNotReadOrItsTimeRanOut (cli); the review_needs_you golden (alertspool).
+  TestTheCountIsHeldToTheContractsCeiling, TestAWriteOfTheCountThatKeepsFailingIsWarnedOnce,
+  TestACountWhosePruneFailedIsWrittenOnce, TestAReadOfTheCountThatPanicsWritesNothingAndTheDaemonGoesOn,
+  TestAReadThatEndsAtItsDeadlineIsWarnedOnce, TestAHeartbeatThatKeepsFailingIsWarnedOnce,
+  TestARecordWhosePruneFailedIsWrittenAndThePruneWarnedOnce (engine);
+  TestAFactoryHeartbeatThatKeepsFailingIsWarnedOnce, TestAFailedWriteOfTheFactoryCountIsTriedAgainAndWarnedOnce,
+  TestAFactoryRecordWhosePruneFailedIsWrittenAndThePruneWarnedOnce (factory);
+  TestTheReviewDaemonsCountIsTheReviewPartOfMagnumNeeds, TestEachAttentionOnTheReviewSideRaisesTheCount,
+  TestOnlyTheDaemonsOwnEngineGetsTheCount, TestTheCountFailsWhenTheRegistryIsNotReadOrItsTimeRanOut,
+  TestTheCountFailsWhenYourOwnPRsAreNotRead (cli); the review_needs_you golden,
+  TestAFailedPruneLeavesTheRecordInPlaceAndSaysSo, TestAFailedWriteIsNotAFailedPrune,
+  TestFailingWarnsOnceForAWriteThatKeepsFailing, TestWriteLoggedWarnsAFailedPruneOnce,
+  TestWriteLoggedReturnsAFailedWrite (alertspool).
 
 ## The factory (2026-11-03)
 

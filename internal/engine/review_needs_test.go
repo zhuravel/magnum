@@ -172,8 +172,9 @@ func TestAFailedReadOfTheCountWritesNothingAndWarnsOnce(t *testing.T) {
 
 // A read that does not answer within reviewNeedsTimeout writes nothing, and
 // the tick does not wait for it. While a read that ignores its context
-// still runs, no second read starts beside it; once it returns, the next
-// tick reads again and writes its count.
+// still runs, no second read starts beside it, and the slow read is warned
+// once, not once for its timeout and again for each tick it still runs;
+// once it returns, the next tick reads again and writes its count.
 func TestASlowReadOfTheCountTimesOutAndWritesNothing(t *testing.T) {
 	storetest.Serial(t) // swaps reviewNeedsTimeout
 	old := reviewNeedsTimeout
@@ -187,15 +188,23 @@ func TestASlowReadOfTheCountTimesOutAndWritesNothing(t *testing.T) {
 		}
 		return 3, nil
 	}
-	h, dir := newSpoolHarness(t, func(h *harness) { h.d.ReviewNeeds = slow })
+	logs := &syncBuffer{}
+	h, dir := newSpoolHarness(t, func(h *harness) {
+		h.d.ReviewNeeds = slow
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
 	start := time.Now()
 	h.tick()
 	if waited := time.Since(start); waited > 30*time.Second {
 		t.Fatalf("the tick waited %s for a read that did not answer", waited)
 	}
 	h.tick()
+	h.tick()
 	if got := needsCounts(t, dir); len(got) != 0 || calls.Load() != 1 {
 		t.Fatalf("counts %v after %d reads; want none, and no second read beside the first", got, calls.Load())
+	}
+	if n := strings.Count(logs.String(), "what waits on you not read"); n != 1 {
+		t.Fatalf("%d warnings of one slow read, want 1:\n%s", n, logs.String())
 	}
 	close(release)
 	deadline := time.Now().Add(10 * time.Second)
@@ -218,5 +227,132 @@ func TestTheCountIsHeldToTheContractsCeiling(t *testing.T) {
 	h.tick()
 	if got := needsCounts(t, dir); !slices.Equal(got, []int{10000}) {
 		t.Fatalf("counts %v, want [10000] once: both counts read 10000", got)
+	}
+}
+
+// A write of the count that keeps failing (a spool folder of the wrong
+// owner, a full disk) is tried again on each tick and warned once, not on
+// each tick, though each try names a new temporary file; once a write
+// works its count is written and that is said once. Before, the warning
+// was keyed on the error's text, so it came on every tick.
+func TestAWriteOfTheCountThatKeepsFailingIsWarnedOnce(t *testing.T) {
+	logs := &syncBuffer{}
+	c := &needsCounter{n: 1}
+	h, dir := newSpoolHarness(t, withNeeds(c), func(h *harness) {
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	writable := readOnlySpool(t, dir)
+	for range 4 {
+		h.tick()
+	}
+	if n := strings.Count(logs.String(), "review_needs_you not written"); n != 1 {
+		t.Fatalf("%d warnings of the count's write in 4 ticks, want 1:\n%s", n, logs.String())
+	}
+	writable()
+	h.tick()
+	h.tick()
+	if got := needsCounts(t, dir); !slices.Equal(got, []int{1}) {
+		t.Fatalf("counts %v, want [1] once the folder is writable", got)
+	}
+	if n := strings.Count(logs.String(), "review_needs_you written again"); n != 1 {
+		t.Fatalf("%d lines of the write's recovery, want 1:\n%s", n, logs.String())
+	}
+}
+
+// A record of the count whose prune failed is in place: it counts as
+// written, so the same count is not written again on each tick while the
+// prune fails, and the prune is warned once. Before, every error of the
+// write was "not written", and the watcher got a new record every tick.
+func TestACountWhosePruneFailedIsWrittenOnce(t *testing.T) {
+	logs := &syncBuffer{}
+	c := &needsCounter{n: 1}
+	h, dir := newSpoolHarness(t, withNeeds(c), func(h *harness) {
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	unprunable(t, dir)
+	for range 4 {
+		h.tick()
+	}
+	if got := needsCounts(t, dir); !slices.Equal(got, []int{1}) {
+		t.Fatalf("counts %v, want [1]: the record whose prune failed is written", got)
+	}
+	if strings.Contains(logs.String(), "review_needs_you not written") {
+		t.Fatalf("a record in place was warned as not written:\n%s", logs.String())
+	}
+	if n := strings.Count(logs.String(), "alert spool: old records not pruned"); n != 1 {
+		t.Fatalf("%d warnings of the prune, want 1:\n%s", n, logs.String())
+	}
+}
+
+// A read of the count that panics does not take the daemon down: the read
+// runs on a goroutine of its own for its time limit, where the tick cannot
+// recover it, so the read recovers itself. The panic is an error: no
+// record, one warning while it keeps panicking, and the next read starts
+// on the next tick; once a read works its count is written.
+func TestAReadOfTheCountThatPanicsWritesNothingAndTheDaemonGoesOn(t *testing.T) {
+	logs := &syncBuffer{}
+	var calls atomic.Int32
+	panics := atomic.Bool{}
+	panics.Store(true)
+	read := func(context.Context) (int, error) {
+		calls.Add(1)
+		if panics.Load() {
+			panic("runtime error: index out of range [3] with length 0")
+		}
+		return 2, nil
+	}
+	h, dir := newSpoolHarness(t, func(h *harness) {
+		h.d.ReviewNeeds = read
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	for range 3 {
+		h.tick()
+	}
+	if got := needsCounts(t, dir); len(got) != 0 {
+		t.Fatalf("a read that panicked wrote %v", got)
+	}
+	if n := calls.Load(); n != 3 {
+		t.Fatalf("%d reads in 3 ticks, want 3: a panic leaves no read in flight", n)
+	}
+	if n := strings.Count(logs.String(), "what waits on you not read"); n != 1 || !strings.Contains(logs.String(), "panic") {
+		t.Fatalf("%d warnings of the read, want 1 that names the panic:\n%s", n, logs.String())
+	}
+	panics.Store(false)
+	h.tick()
+	if got := needsCounts(t, dir); !slices.Equal(got, []int{2}) {
+		t.Fatalf("counts %v, want [2] once the read works", got)
+	}
+}
+
+// A read that keeps to its context (as the CLI's read does) ends with the
+// context's error right as its deadline fires: whichever of the two the
+// tick sees first, it is the one slow read (errNeedsSlow), warned once
+// however many ticks it recurs, never again at a switch between two
+// texts.
+func TestAReadThatEndsAtItsDeadlineIsWarnedOnce(t *testing.T) {
+	storetest.Serial(t) // swaps reviewNeedsTimeout
+	old := reviewNeedsTimeout
+	t.Cleanup(func() { reviewNeedsTimeout = old })
+	reviewNeedsTimeout = 20 * time.Millisecond
+	logs := &syncBuffer{}
+	h, dir := newSpoolHarness(t, func(h *harness) {
+		h.d.ReviewNeeds = func(ctx context.Context) (int, error) {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		}
+		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	for range 8 {
+		h.tick()
+		deadline := time.Now().Add(10 * time.Second)
+		for h.e.needsReading.Load() && time.Now().Before(deadline) {
+			runtime.Gosched()
+		}
+	}
+	if got := needsCounts(t, dir); len(got) != 0 {
+		t.Fatalf("reads that ran out of time wrote %v", got)
+	}
+	if n := strings.Count(logs.String(), "what waits on you not read"); n != 1 {
+		t.Fatalf("%d warnings of a read that keeps running out of time, want 1:\n%s", n, logs.String())
 	}
 }

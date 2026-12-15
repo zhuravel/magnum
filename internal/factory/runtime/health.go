@@ -94,13 +94,14 @@ var spoolReasons = map[string]alertspool.Reason{
 
 // spool writes the alert spool's record of kind's pause p beginning
 // (kind_paused, with its end) or ending (kind_resumed); a failed write is
-// a warning.
+// a warning, a failed prune after a record in place one warning while it
+// keeps failing, shared with the engine's records (alertspool.WriteLogged).
 func (r *Runtime) spool(what alertspool.Kind, kind string, p *pause) {
 	rec := alertspool.Record{At: r.now(), Kind: what, Tool: kind, Reason: spoolReasons[p.who]}
 	if what == alertspool.KindPaused && p.until.After(rec.At) {
 		rec.Until = p.until
 	}
-	if err := r.d.Alerts.Write(rec); err != nil {
+	if err := r.d.Alerts.WriteLogged(r.log, rec); err != nil {
 		r.log.Warn("alert spool: record not written", "kind", what, "err", err)
 	}
 }
@@ -158,7 +159,7 @@ func (r *Runtime) resumeDropped() {
 	}
 	var kinds []string
 	for _, p := range open {
-		if err := r.d.Alerts.Write(alertspool.Record{At: r.now(), Kind: alertspool.KindResumed, Tool: p.Tool, Reason: p.Reason}); err != nil {
+		if err := r.d.Alerts.WriteLogged(r.log, alertspool.Record{At: r.now(), Kind: alertspool.KindResumed, Tool: p.Tool, Reason: p.Reason}); err != nil {
 			r.log.Warn("alert spool: record not written", "kind", alertspool.KindResumed, "err", err)
 			continue
 		}

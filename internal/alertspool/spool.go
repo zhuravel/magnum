@@ -254,8 +254,9 @@ type Spool struct {
 	Dir    string
 	Daemon Daemon
 
-	mu   sync.Mutex
-	last int64 // the newest record's name time, so two records never share a name
+	mu      sync.Mutex
+	last    int64   // the newest record's name time, so two records never share a name
+	pruning Failing // the prunes' warnings, which every writer of the spool shares (WriteLogged)
 }
 
 // New is the spool of daemon in dir, nil (off) when dir is empty.
@@ -273,7 +274,8 @@ func (s *Spool) On() bool { return s != nil && s.Dir != "" }
 // <unixnano>-<daemon>-<kind>.json, mode 0644, by a rename inside the
 // directory (a symlink at the name is replaced, never followed), creating
 // the directory 0755 when it is missing; then it prunes (KeepFor,
-// KeepMax). A record the contract refuses writes nothing.
+// KeepMax). A record the contract refuses writes nothing. A prune that
+// fails after the record is in place is ErrNotPruned.
 func (s *Spool) Write(r Record) error {
 	if !s.On() {
 		return nil
@@ -336,7 +338,10 @@ func (s *Spool) put(at time.Time, name string, data []byte) error {
 	if err := fsx.WriteFileAtomicIn(root, name, data, 0o644); err != nil {
 		return err
 	}
-	return prune(root, at)
+	if err := prune(root, at); err != nil {
+		return fmt.Errorf("%w: %w", ErrNotPruned, err)
+	}
+	return nil
 }
 
 var nameRE = regexp.MustCompile(`^([0-9]{1,20})-(review|factory)-([a-z_]{1,32})\.json$`)

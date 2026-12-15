@@ -481,7 +481,7 @@ type Deps struct {
 	// review daemon: the CLI's own read of that list (the registries and
 	// local files only), which the daemon's wiring sets, since the engine
 	// imports neither the CLI nor the screens; an error when magnum's
-	// registry was not read. Read once a tick, only while the spool is on and
+	// registry or your own PRs were not read. Read once a tick, only while the spool is on and
 	// within reviewNeedsTimeout, for the review_needs_you record
 	// (review_needs.go). nil = no record.
 	ReviewNeeds func(ctx context.Context) (n int, err error)
@@ -948,9 +948,12 @@ type Engine struct {
 	// needsSpooled is the count of the last review_needs_you record this
 	// engine wrote (spoolNeeds, review_needs.go), nil before the first;
 	// needsReading is set while a read of the count runs, which can outlive
-	// its tick past its timeout.
-	needsSpooled *int
-	needsReading atomic.Bool
+	// its tick past its timeout. needsRead and needsWrite are the warnings
+	// of the count's read and write, beatFailing the heartbeat's
+	// (spoolBeat, alerts.go): once while they keep failing.
+	needsSpooled                       *int
+	needsReading                       atomic.Bool
+	needsRead, needsWrite, beatFailing alertspool.Failing
 
 	// unwritten are the Codex flags a refused round could not write, by PR:
 	// they count as written and are written again every tick until the
