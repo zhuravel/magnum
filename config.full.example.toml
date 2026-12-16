@@ -17,6 +17,8 @@ default_repo = "talkable/talkable"    # what a bare PR number means (`magnum rev
 # round_overdue_after = "4h"      # the round alarm later than the default 2h ("0" = off): a PR whose round has been
                                   # due this long and has not started, quiet_hours not counted, toasts once and shows
                                   # in `magnum status` with what holds it
+# slot_auto_repair_every = "24h"  # repair the same broken pool slot by itself at most once a day, not every 6h
+                                  # ("0" = never: a broken slot waits for `magnum slots repair`)
 
 [terminal]
 app = "iTerm2"                    # Terminal | iTerm2 | Ghostty | WezTerm | custom

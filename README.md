@@ -3001,7 +3001,19 @@ So add the line after `make build`, check it with `bin/magnum config`, then run 
 `magnum factory install --drain`, magnum first; the daemons read the config at their start, so a line added
 later needs both restarted again. Before going back to an older build, remove the lines.
 
-`magnum slots repair <slot>` provisions the slot again and puts it back in the pool. A release that
+`magnum slots repair <slot>` provisions the slot again and puts it back in the pool. The daemon runs
+that repair by itself on a broken pool slot: at a tick when its heavy worker has nothing else to do (no
+provisioning, release or slot request queued or running), on one slot at a time, the one broken longest
+first, and on the same slot again no sooner than `[daemon] slot_auto_repair_every` (default `6h`; `"0"`
+turns it off) after its last automatic repair began. It waits while the memory hold is on, the daemon
+drains, an infrastructure pause holds or a service the pool needs is down, it leaves a pinned or held slot
+to you, and the provisioning's `min_free_disk_gb` check still refuses it. The events `slot.auto_repair`,
+`slot.auto_repaired` and `slot.auto_repair_failed` record each one. A failed repair leaves the slot broken
+with its error, and the slot's line in `magnum status` says when the next one runs ("broken: <cause>; the
+automatic repair failed at 12:40; next at 18:40"; before that "magnum repairs it by itself, one broken slot
+at a time", and "magnum repairs it by itself at 18:40" while a slot that broke again waits), beside
+`magnum slots repair review4`, which runs at once whatever the wait. The wait is kept in the registry
+(`slot.<id>.auto_repair`), so a restart does not start it over. A release that
 stalled half way (an eviction a restart cut, a fetch that failed in a GitHub outage) leaves its slot
 `releasing` (or `dirty_schema`), out of the pool: a PR waiting for a slot with none evictable resumes it,
 and so does the reconcile on its own (every `reconcile_interval`), one slot per reconcile, the one stalled

@@ -271,6 +271,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.Daemon.validateSystemdUnit()...)
 	errs = append(errs, c.Daemon.validateMachineGuards()...)
 	errs = append(errs, c.Daemon.validateRoundOverdue()...)
+	errs = append(errs, c.Daemon.validateSlotAutoRepair()...)
 	errs = append(errs, validateQuietHours(c.Daemon.QuietHours)...)
 	errs = append(errs, validateKeep("daemon.keep_events", c.Daemon.KeepEvents)...)
 	errs = append(errs, validateKeep("daemon.keep_requests", c.Daemon.KeepRequests)...)

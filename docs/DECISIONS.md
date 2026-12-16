@@ -1134,6 +1134,55 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAPooledCaseWorktreeGetsThePoolsMiseTools (mutants: no tools in the case's plan; a bare plan returns
   before the render; no render without the main clone's file), TestValidatePools' and TestPoolMiseToolsLoad's
   empty tool name and version (mutant: no check).
+- **A broken pool slot is repaired by the daemon itself, one at a time, the same slot at most every 6 hours**
+  (2026-12-16). On 2026-12-15 between 17:23 and 21:00 all 17 slots of a pool went broken: their databases had
+  been dropped, so each slot's readiness schema reset (`db:schema:load` of its suffixed databases) failed twice
+  with ActiveRecord::NoDatabaseError. magnum then only listed each slot under what needs you ("fix: magnum slots
+  repair reviewN") and waited. Nobody ran it for about 18 hours, so every review of the repository (24 PRs) waited
+  for a slot. On 2026-12-16 `magnum slots repair` (provisioning again: render, setup, which made the databases,
+  the checks) fixed each slot in about 2 minutes: the repair needs nobody's judgment, only somebody to start it.
+  Now a tick queues that same repair (repairSlot, the request's path, on the heavy worker) for one broken pool
+  slot, and only when the heavy worker has nothing else to do (heavyIdle: no provisioning, release, eviction or
+  slot request queued or running, a reconcile aside). So at most one automatic repair is queued or runs across
+  the daemon, and it never runs beside another setup. The slot broken longest (its `updated_at`) goes first. A
+  pinned slot, or one a guard holds, is the operator's and is skipped; picking it would keep the others waiting
+  at every tick, since its repair refuses it. Nothing starts while the memory hold is on (read through its wait,
+  memoryWait: the engine exports no accessor, and memory_hold*.go is unchanged), the daemon stops or drains, an
+  infrastructure pause holds, or a service the pool needs is down (poolWaits): the repair would fail on each. The
+  provisioning's own disk check (`min_free_disk_gb`) still refuses a repair without room. The same slot is
+  repaired by itself again no sooner than `[daemon] slot_auto_repair_every` (default 6h; "0" = off, negative
+  refused) after its last automatic repair began. The record is in the registry (`slot.<id>.auto_repair`: began,
+  ended, the failure), as the stalled releases' is, because the daemon restarts often and a wait in memory would
+  start over at each start. Each repair writes `slot.auto_repair` when it begins and `slot.auto_repaired` or
+  `slot.auto_repair_failed` (with when the next one runs) when it ends, in place of the request's `slot.repaired`
+  and `slot.repair_failed`. A failed repair leaves the slot broken with the repair's error: a slot the slot
+  manager left provisioning (a setup step failed, the disk check refused) goes back to broken. Otherwise the
+  reconcile (maintainPool) and a PR waiting for a slot (needSlot) resume its provisioning every 10 minutes, which
+  skips the wait and runs a failing setup all day. `magnum status` says it on the slot's line: "broken: <cause>;
+  magnum repairs it by itself, one broken slot at a time" when one is due, "…; magnum repairs it by itself at
+  18:40" while a slot that broke again waits, "…; the automatic repair failed at 12:40; next at 18:40" after a
+  failure, and the fix stays `magnum slots repair reviewN`. With the key 0, no daemon running, or a pinned slot,
+  the line is as before. `magnum slots repair` is unchanged: it runs at once whatever the wait and leaves the
+  record alone. Why 6 hours: a repair takes minutes, and a cause it cannot clear (a setup a commit broke, a
+  missing tool) fails the same way at every try, so four tries a day bring the pool back after a passing outage
+  without running a failing setup all day. The factory's copies retry sooner (10 minutes, 30, then hourly,
+  internal/factory/repair.go) because a task waits on its one copy, where a review round takes any slot of the
+  pool. Rejected: the repair in the reconcile, as the stalled releases' (one slot per `reconcile_interval`: 17
+  slots in about three hours); several repairs at once (each runs the repository's setup); a failed repair left
+  provisioning (above); a toast per failure (a pool's slots that fail together would toast once each; the status
+  line and the warning event say it). Left out: a PR's wait on a broken slot it holds still names only `magnum
+  slots repair` (unusableSlotSentence). Tests, failing first: TestTheDaemonRepairsABrokenPoolSlotByItselfAtItsTick
+  (mutant: no wait; the slot that broke again is repaired again within 6h),
+  TestOnlyOneAutomaticRepairIsInFlightAndTheSlotBrokenLongestGoesFirst (mutant: no heavyIdle; the repair is
+  queued beside a provisioning), TestAFailedAutomaticRepairLeavesTheSlotBrokenUntilItsWaitEnds (mutant: the slot
+  left provisioning), TestSlotAutoRepairEveryZeroLeavesABrokenSlotToYou (mutant: no off check),
+  TestNoAutomaticRepairStartsUnderTheMemoryHoldOrADrain (mutant: no hold check),
+  TestTheAutomaticRepairLeavesAPinnedOrHeldSlotToYou (mutant: the pick takes the pinned slot, whose job does
+  nothing at every tick), TestAQueuedAutomaticRepairFindsTheSlotRepairedOrPinnedAndDoesNothing (mutant: the job
+  does not look at the slot again), TestAManualRepairIsNotHeldByTheAutomaticRepairsWait (engine);
+  TestStatusSaysWhenTheDaemonRepairsABrokenSlotByItself (cli);
+  TestTheSlotAutoRepairIsEverySixHoursByDefaultAndAUserConfigTurnsItOff, TestSlotAutoRepairEveryIsOffOrPositive
+  (config). TestBrokenPoolSlotHoldsThePRWithAReason turns the key off, since it tests the dispatcher's wait.
 
 ## Scheduling
 

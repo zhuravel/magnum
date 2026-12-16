@@ -163,6 +163,15 @@ round_overdue_after = "2h"        # a PR whose review round has been due this lo
                                   # memory, an infrastructure pause, a fix or whiteboard at work) never count; review
                                   # capacity, the pool's free slots and quiet_hours neither start nor end the count
                                   # ("0" = off; else at least 30m)
+# The pool slots' own repair (its own block, so it merges apart from the keys above).
+slot_auto_repair_every = "6h"     # a broken pool slot is repaired by the daemon itself with `magnum slots repair`'s
+                                  # repair, one slot at a time, the one broken longest first, when the heavy worker
+                                  # has nothing else to do and no memory hold, drain, infrastructure pause or down
+                                  # service of the pool holds it (a pinned or held slot is yours; the provisioning's
+                                  # min_free_disk_gb check still refuses it); the same slot again no sooner than this
+                                  # after its last automatic repair began. A repair that fails leaves the slot broken,
+                                  # and `magnum status` says when the next one runs beside `magnum slots repair`
+                                  # (events slot.auto_repair, slot.auto_repaired, slot.auto_repair_failed; "0" = off)
 
 [herdr]
 socket = "~/.config/herdr/herdr.sock"  # your herdr session: toasts show there; the slot guards read your agents there

@@ -7085,6 +7085,12 @@ const DefaultSimplifyRerunLines = 150
 const DefaultSkill = "{{repo}}/skills/magnum-review/SKILL.md"
     DefaultSkill is the judge's default skill path ({{repo}} = magnum's home).
 
+const DefaultSlotAutoRepairEvery = 6 * time.Hour
+    DefaultSlotAutoRepairEvery is [daemon] slot_auto_repair_every's default:
+    the daemon repairs the same broken pool slot by itself at most once in this
+    long (engine slot_auto_repair.go). A repair takes minutes; a cause that a
+    repair cannot clear is then tried four times a day, not at every tick.
+
 const DefaultTriagePrompt = "triage.md"
     DefaultTriagePrompt is the triage prompt file.
 
@@ -8532,6 +8538,14 @@ type Daemon struct {
 	// that are expected or have their own alert (engine round_overdue.go).
 	// 0 = off; else at least 30m.
 	RoundOverdueAfter Duration `toml:"round_overdue_after"`
+
+	// SlotAutoRepairEvery (default 6h, slot_auto_repair.go) is how often at
+	// most the daemon repairs the same broken pool slot by itself: it runs
+	// `magnum slots repair`'s repair on one broken slot at a time, the one
+	// broken longest first, and repairs that slot again no sooner than this
+	// after its last automatic repair began (engine slot_auto_repair.go).
+	// 0 = off; never negative.
+	SlotAutoRepairEvery Duration `toml:"slot_auto_repair_every"`
 }
 
 func (d Daemon) CooldownUntil(at *time.Time) time.Time
@@ -12792,6 +12806,16 @@ func AutoApprovalMarker(head string) string
     AutoApprovalMarker is the marker of an automatic approval of head: "<!--
     magnum:auto-approval head=<sha7> -->".
 
+func AutoRepairNote(r SlotAutoRepair, ok bool, every time.Duration, now time.Time) string
+    AutoRepairNote is what a broken pool slot's line in `magnum status` says of
+    the daemon's own repair of it, at now, with slot_auto_repair_every every and
+    the slot's last automatic repair r (ok: it has one): "magnum repairs it by
+    itself, one broken slot at a time" once one is due, "magnum repairs it by
+    itself at 18:40" while the last one's wait lasts, and "the automatic repair
+    failed at 12:40; next at 18:40" after one failed ("…; magnum tries again by
+    itself, one broken slot at a time" once the next is due). "" when every is
+    0: the daemon repairs nothing by itself.
+
 func BudgetKinds(cfg *config.Config) []string
     BudgetKinds are cfg's declared agent kinds backed by Codex: the usage caps
     hold them (their pause holds every role whose AgentKind is one of them,
@@ -13122,6 +13146,11 @@ func KVPRWhiteboard(prID int64) string
 func KVRepoRules(full string) string
     KVRepoRules holds RepoRules of repository full (owner/name), written by the
     poll.
+
+func KVSlotAutoRepair(slotID int64) string
+    KVSlotAutoRepair holds the daemon's last automatic repair of pool slot
+    slotID (SlotAutoRepair as JSON): autoRepairJob writes it when the repair
+    begins and again when it ends.
 
 func KVStagingDeploy(id string) string
     KVStagingDeploy is effect id's record: StagingDeployRecord as JSON,
@@ -16164,6 +16193,24 @@ func (s ShellPATH) Message() string
 func (s ShellPATH) Retrying() bool
     Retrying reports that the read failed and the daemon reads the shell's PATH
     again at Next.
+
+type SlotAutoRepair struct {
+	// Started is when it began; the slot's next one waits until Started
+	// plus [daemon] slot_auto_repair_every.
+	Started time.Time `json:"started"`
+	// Ended is when it ended: zero while it runs, and when the daemon's
+	// stop cut it.
+	Ended time.Time `json:"ended,omitzero"`
+	// Failed is its error when it failed ("" when it repaired the slot).
+	Failed string `json:"failed,omitempty"`
+}
+    SlotAutoRepair is the daemon's last automatic repair of a pool slot
+    (KVSlotAutoRepair).
+
+func ReadSlotAutoRepair(ctx context.Context, st *store.Store, slotID int64) (r SlotAutoRepair, ok bool, err error)
+    ReadSlotAutoRepair is pool slot slotID's last automatic repair; ok is false
+    when it has none, or a record that cannot be read (the next repair writes a
+    new one). err is the registry's read error.
 
 type Slots interface {
 	Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)

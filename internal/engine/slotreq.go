@@ -99,9 +99,10 @@ func provisioned(names []string) string {
 	return "provisioned " + strings.Join(names, ", ") + " (free)"
 }
 
-// repairSlot re-runs provisioning of a pool slot (the `magnum slots repair`
-// request).
-func (e *Engine) repairSlot(ctx context.Context, name string) (string, error) {
+// repairSlot re-runs provisioning of a pool slot: the `magnum slots repair`
+// request, and the daemon's own repair of a broken slot (auto,
+// slot_auto_repair.go), whose events autoRepairJob writes.
+func (e *Engine) repairSlot(ctx context.Context, name string, auto bool) (string, error) {
 	if e.d.Slots == nil {
 		return "", errors.New("slot management is not available")
 	}
@@ -121,10 +122,14 @@ func (e *Engine) repairSlot(ctx context.Context, name string) (string, error) {
 		return "dry run: would repair " + name, nil
 	}
 	if err := e.d.Slots.Repair(ctx, sl, *pool); err != nil {
-		e.event(ctx, "warn", "slot:"+name, "slot.repair_failed", err.Error(), nil)
+		if !auto {
+			e.event(ctx, "warn", "slot:"+name, "slot.repair_failed", err.Error(), nil)
+		}
 		return "", fmt.Errorf("%s: %w (setup log: %s)", name, err, filepath.Join(e.d.Layout.Logs(), "provision-"+name+".log"))
 	}
-	e.event(ctx, "info", "slot:"+name, "slot.repaired", name+" repaired (request)", nil)
+	if !auto {
+		e.event(ctx, "info", "slot:"+name, "slot.repaired", name+" repaired (request)", nil)
+	}
 	return name + " is repaired (free)", nil
 }
 

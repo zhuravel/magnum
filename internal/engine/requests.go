@@ -366,7 +366,7 @@ func (e *Engine) handleRequest(ctx context.Context, req store.Request) {
 		e.heavyRequest(req.ID, func(ctx context.Context) (string, error) { return e.provisionSlots(ctx, pool, p.Count) })
 	case ReqRepair:
 		if p, ok := payload[RepairPayload](e, ctx, req); ok {
-			e.heavyRequest(req.ID, func(ctx context.Context) (string, error) { return e.repairSlot(ctx, p.Slot) })
+			e.heavyRequest(req.ID, func(ctx context.Context) (string, error) { return e.repairSlot(ctx, p.Slot, false) })
 		}
 	case ReqAdopt:
 		if p, ok := payload[AdoptPayload](e, ctx, req); ok {

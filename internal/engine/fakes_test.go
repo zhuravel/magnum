@@ -2254,6 +2254,13 @@ type fakeSlots struct {
 	onRelease func(slot store.Slot)
 	// emptyErr is what EmptyDatabases fails with, after recording the call.
 	emptyErr error
+	// repairErr makes Repair fail with it as a failed setup step does: the
+	// slot is left provisioning with the error as its last error
+	// (slots.Manager.Repair revives the slot, then provisions it).
+	// onRepair runs inside Repair, after it recorded the call (a repair
+	// under way).
+	repairErr error
+	onRepair  func(slot store.Slot)
 }
 
 func (f *fakeSlots) record(s string) {
@@ -2606,7 +2613,19 @@ func (f *fakeSlots) Repair(ctx context.Context, slot store.Slot, _ config.Pool) 
 	if f.holdErr != nil {
 		return f.holdErr
 	}
-	return f.st.TransitionSlot(ctx, slot.ID, []string{store.SlotFree, store.SlotBroken, store.SlotProvisioning, store.SlotLost}, store.SlotFree, nil)
+	if f.onRepair != nil {
+		f.onRepair(slot)
+	}
+	from := []string{store.SlotFree, store.SlotBroken, store.SlotProvisioning, store.SlotLost}
+	if f.repairErr != nil {
+		if err := f.st.TransitionSlot(ctx, slot.ID, from, store.SlotProvisioning, func(u *store.SlotUpdate) {
+			u.Set("last_error", f.repairErr.Error())
+		}); err != nil {
+			return err
+		}
+		return f.repairErr
+	}
+	return f.st.TransitionSlot(ctx, slot.ID, from, store.SlotFree, func(u *store.SlotUpdate) { u.Set("last_error", nil) })
 }
 
 func (f *fakeSlots) Adopt(ctx context.Context, pool config.Pool, path string) (store.Slot, error) {
