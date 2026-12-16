@@ -28035,6 +28035,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAFailedPruneLeavesTheRecordInPlaceAndSaysSo, TestAFailedWriteIsNotAFailedPrune,
   TestFailingWarnsOnceForAWriteThatKeepsFailing, TestWriteLoggedWarnsAFailedPruneOnce,
   TestWriteLoggedReturnsAFailedWrite (alertspool).
+- **At warn the memory hold still runs one automatic round at a time** (2026-12-16). On a 48 GB machine the pressure
+  sat at warn from 08:00 to past 12:30 while magnum ran no round and no agent at all: the memory was the operator's
+  own apps (a browser 6.3 GB, the Docker VM 4.8 GB, the window server 3.3 GB), and macOS keeps the swap near full, so
+  the level flaps at warn and two normal samples in a row never came. 24 PRs waited for hours, and the hold relieved
+  nothing, since magnum held almost none of the memory. Now `[daemon] memory_hold_rounds` (default 1; 0 = the hold of
+  every automatic round, as before) is how many review rounds may run while the hold is on and the level that counts
+  is warn: dispatch still starts an automatic round while fewer run, counted as `max_concurrent_reviews` counts them
+  (a dry run's planned rounds included), so a round started earlier in the same pass counts and one pass starts no
+  more than that. The level is the engine's settled one (two samples in a row), read on the tick, so a single critical
+  sample in a level that flaps changes nothing. At critical no automatic round starts. A forced or requested round
+  still passes the hold, and counts. The hold records `rounds` (kv `machine.memory_hold`), and its wait, its start
+  event, `magnum status`'s memory and needs-you lines and the critical toast say "at warn 1 automatic round still runs
+  at a time, at critical none"; the hold's toast says it shorter ("new automatic reviews run 1 at a time at warn, none
+  at critical, until 2 normal samples in a row") and now cuts its largest groups one sooner (the record keeps them
+  all). A record without `rounds`, an older daemon's, says nothing of it. Rejected: no hold at warn (on 2026-12-12 the
+  warn was the agents' own orphaned test workers, some 40 GB, and one round at a time keeps that small); the newest
+  sample's level (a level that flaps would hold and free new rounds each minute); counting only automatic rounds (a
+  requested round's agents take the same memory). Tests, each failing without its guard:
+  TestAtWarnTheMemoryHoldStillRunsOneAutomaticRoundAtATime (engine; TestLastingMemoryPressureHoldsNewAutomaticRounds
+  now runs with `memory_hold_rounds = 0`); TestValidateMachineGuards, TestTheMachineGuardsAreOnByDefault (config);
+  TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks (cli).
 
 ## The factory (2026-11-03)
 

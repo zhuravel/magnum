@@ -11,6 +11,13 @@ package engine
 // largest process groups by resident memory with the pane or round each came
 // from. The swap is no gate: macOS shrinks its swap files, so their use
 // stays over 90% at normal pressure.
+//
+// At warn the hold still lets [daemon] memory_hold_rounds rounds run at a
+// time (DECISIONS "At warn the memory hold still runs one automatic round
+// at a time"): on 2026-12-16 the pressure sat at warn for more than four
+// hours on the operator's own apps, macOS kept the swap near full, and the
+// hold held 24 PRs while magnum ran no agent at all, which relieved
+// nothing. At critical it holds every automatic round.
 
 import (
 	"cmp"
@@ -57,11 +64,14 @@ const (
 // ("OrbStack Helper 7.5 GB"); and the Docker Compose stacks with a container
 // running that magnum's agents started in a scratch folder ("shop-e2e (3
 // containers, example/shop#7 claude-review)"). Each is empty when it could
-// not be read.
+// not be read. Rounds is [daemon] memory_hold_rounds as the hold began: how
+// many review rounds may run at a time while the pressure is at warn (0: a
+// hold of every automatic round, as a record of an older daemon reads).
 type MemoryHold struct {
 	Since     time.Time   `json:"since"`
 	HighSince time.Time   `json:"high_since"`
 	Pressure  string      `json:"pressure"`
+	Rounds    int         `json:"rounds,omitempty"`
 	Largest   []string    `json:"largest,omitempty"`
 	Swap      *MemorySwap `json:"swap,omitempty"`
 	Top       []string    `json:"top,omitempty"`
@@ -69,9 +79,29 @@ type MemoryHold struct {
 }
 
 // Line is the hold as the memory line says it: "new automatic rounds held
-// since 09:17 (warn or critical since 09:07)".
+// since 09:17 (warn or critical since 09:07; at warn 1 automatic round
+// still runs at a time, at critical none)", without the part after the
+// semicolon when Rounds is 0.
 func (h MemoryHold) Line(now time.Time) string {
-	return fmt.Sprintf("new automatic rounds held since %s (warn or critical since %s)", textx.Clock(h.Since, now), textx.Clock(h.HighSince, now))
+	since := "warn or critical since " + textx.Clock(h.HighSince, now)
+	if f := memoryHoldFloor(h.Rounds); f != "" {
+		since += "; " + f
+	}
+	return fmt.Sprintf("new automatic rounds held since %s (%s)", textx.Clock(h.Since, now), since)
+}
+
+// memoryHoldFloor says what still runs while a hold with rounds holds: "at
+// warn 1 automatic round still runs at a time, at critical none" ("" for
+// 0).
+func memoryHoldFloor(rounds int) string {
+	if rounds <= 0 {
+		return ""
+	}
+	verb := "runs"
+	if rounds > 1 {
+		verb = "run"
+	}
+	return fmt.Sprintf("at warn %s still %s at a time, at critical none", textx.Count(rounds, "automatic round", "automatic rounds"), verb)
 }
 
 // LargestText is its largest process groups as one line: "largest: vitest
@@ -144,15 +174,28 @@ type memoryHoldNames struct {
 	stopped bool
 }
 
-// memoryHolds reports whether the memory hold holds pr's next round: a hold
-// is on and the round is automatic, neither forced (`magnum review`) nor
-// requested (pendingRequest).
+// memoryHolds reports, on the tick, whether the memory hold holds pr's
+// next round: a hold is on, the round is automatic, neither forced (`magnum
+// review`) nor requested (pendingRequest), and the hold lets no more
+// automatic rounds start (memoryHoldFull).
 func (e *Engine) memoryHolds(ctx context.Context, pr store.PR) bool {
-	if e.mem.hold.on.Load() == nil || pr.Forced {
+	h := e.mem.hold.on.Load()
+	if h == nil || pr.Forced {
 		return false
 	}
-	_, requested := e.pendingRequest(ctx, pr)
-	return !requested
+	if _, requested := e.pendingRequest(ctx, pr); requested {
+		return false
+	}
+	return e.memoryHoldFull(*h)
+}
+
+// memoryHoldFull reports, on the tick, whether hold h lets no automatic
+// round start now: the level that counts (memoryWatch.level, which a
+// single sample does not move) is not warn, or h.Rounds review rounds run
+// already, counted as max_concurrent_reviews counts them, so a round this
+// dispatch started counts and one pass starts no more than the hold lets.
+func (e *Engine) memoryHoldFull(h MemoryHold) bool {
+	return e.mem.level != MemoryWarn || e.reviewRounds()+e.plannedRounds() >= h.Rounds
 }
 
 // memoryWait is the Wait of a round the memory hold holds.
@@ -167,6 +210,9 @@ func (e *Engine) memoryWait() (Wait, bool) {
 	}
 	if len(h.Stacks) > 0 {
 		parts = append(parts, h.stacksUp()+" (`magnum status` names them)")
+	}
+	if f := memoryHoldFloor(h.Rounds); f != "" {
+		parts = append(parts, f)
 	}
 	parts = append(parts, fmt.Sprintf("new automatic rounds resume after %d normal samples in a row", memoryHoldNormals))
 	return Wait{Reason: WaitMemory, Detail: "the memory pressure to ease (" + strings.Join(parts, "; ") + ")"}, true
@@ -218,13 +264,17 @@ func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample, why *memory
 // sends the notice at once without a process table.
 func (e *Engine) startMemoryHold(ctx context.Context, s MemorySample, why *memoryWhy) {
 	w := &e.mem.hold
-	h := &MemoryHold{Since: s.SampledAt, HighSince: w.highSince, Pressure: s.Pressure}
+	h := &MemoryHold{Since: s.SampledAt, HighSince: w.highSince, Pressure: s.Pressure, Rounds: e.cfg.Daemon.MemoryHoldRounds}
 	why.apply(h, s)
 	w.on.Store(h)
 	e.recordMemoryHold(ctx, *h)
+	floor := memoryHoldFloor(h.Rounds)
+	if floor != "" {
+		floor += "; "
+	}
 	e.event(ctx, "warn", "", EventMemoryHold, fmt.Sprintf("new automatic review rounds held: the memory pressure has been warn or critical since %s (%s now); "+
-		"requested rounds and `magnum review` still run, and %d normal samples in a row resume them", textx.Clock(h.HighSince, s.SampledAt), s.Pressure, memoryHoldNormals),
-		map[string]any{"pressure": s.Pressure, "high_since": h.HighSince, "after": e.cfg.Daemon.MemoryHoldAfter.String()})
+		"%srequested rounds and `magnum review` still run, and %d normal samples in a row resume them", textx.Clock(h.HighSince, s.SampledAt), s.Pressure, floor, memoryHoldNormals),
+		map[string]any{"pressure": s.Pressure, "high_since": h.HighSince, "after": e.cfg.Daemon.MemoryHoldAfter.String(), "rounds": h.Rounds})
 	if e.d.MachineProcs.Table == nil {
 		e.noticeMemoryHold(*h)
 		return
@@ -289,13 +339,17 @@ func (e *Engine) recordMemoryHold(ctx context.Context, h MemoryHold) {
 }
 
 // noticeMemoryHold is the hold's one toast (keyed by its start): what it
-// holds, what still runs, when it ends, the swap and the top processes, the
-// projects of the Docker stacks magnum's agents left up, then the largest
-// process groups, which a toast's length may cut (the hold's record keeps
-// them whole, and `magnum status` says them).
+// holds, what still runs (at warn its Rounds), when it ends, the swap and
+// the top processes, the projects of the Docker stacks magnum's agents left
+// up, then the largest process groups, which a toast's length may cut (the
+// hold's record keeps them whole, and `magnum status` says them).
 func (e *Engine) noticeMemoryHold(h MemoryHold) {
-	body := fmt.Sprintf("Pressure warn or critical for %s (since %s): new automatic reviews wait for %d normal samples in a row; requested ones and `magnum review` run.",
-		humanDuration(e.cfg.Daemon.MemoryHoldAfter.Duration), textx.Clock(h.HighSince, h.Since), memoryHoldNormals)
+	wait := fmt.Sprintf("new automatic reviews wait for %d normal samples in a row", memoryHoldNormals)
+	if h.Rounds > 0 { // the floor's words kept short: the largest groups come after them
+		wait = fmt.Sprintf("new automatic reviews run %d at a time at warn, none at critical, until %d normal samples in a row", h.Rounds, memoryHoldNormals)
+	}
+	body := fmt.Sprintf("Pressure warn or critical for %s (since %s): %s; requested ones and `magnum review` run.",
+		humanDuration(e.cfg.Daemon.MemoryHoldAfter.Duration), textx.Clock(h.HighSince, h.Since), wait)
 	if why := h.Why(); why != "" {
 		body += " Memory now: " + why + "."
 	}

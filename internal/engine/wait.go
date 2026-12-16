@@ -60,7 +60,7 @@ const (
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
 	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down, or its answer unknown (services.go)
-	WaitMemory        = "memory"         // the memory pressure stayed at warn or critical: no new automatic round until it is normal (memory_hold.go)
+	WaitMemory        = "memory"         // the memory pressure stayed at warn or critical: no new automatic round until it is normal, but [daemon] memory_hold_rounds at a time at warn (memory_hold.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after

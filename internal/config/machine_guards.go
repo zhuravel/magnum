@@ -7,18 +7,23 @@ import (
 )
 
 // The defaults of [daemon]'s guards against the agents' test runs
-// (Daemon.StraySweep, MemoryHoldAfter, TestWorkers).
+// (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, TestWorkers).
 const (
-	DefaultMemoryHoldAfter = 10 * time.Minute
-	DefaultTestWorkers     = 2
+	DefaultMemoryHoldAfter  = 10 * time.Minute
+	DefaultMemoryHoldRounds = 1
+	DefaultTestWorkers      = 2
 )
 
-// validateMachineGuards checks [daemon] memory_hold_after and test_workers:
-// neither may be negative (0 turns each off).
+// validateMachineGuards checks [daemon] memory_hold_after,
+// memory_hold_rounds and test_workers: none may be negative (0 turns the
+// hold, the rounds it lets run at warn and the cap off).
 func (d Daemon) validateMachineGuards() []error {
 	var errs []error
 	if d.MemoryHoldAfter.Duration < 0 {
 		errs = append(errs, fmt.Errorf("daemon.memory_hold_after must be 0 (no hold) or positive, got %s", d.MemoryHoldAfter.Duration))
+	}
+	if d.MemoryHoldRounds < 0 {
+		errs = append(errs, fmt.Errorf("daemon.memory_hold_rounds must be 0 (the hold holds every automatic round) or positive, got %d", d.MemoryHoldRounds))
 	}
 	if d.TestWorkers < 0 {
 		errs = append(errs, fmt.Errorf("daemon.test_workers must be 0 (no cap) or positive, got %d", d.TestWorkers))

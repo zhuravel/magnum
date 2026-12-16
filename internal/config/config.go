@@ -274,12 +274,17 @@ type Daemon struct {
 	// groups an agent left behind under launchd in a scratch folder that is
 	// gone or whose round ended 10 minutes ago. MemoryHoldAfter (default
 	// 10m) holds new automatic review rounds once the memory pressure stayed
-	// at warn or critical that long (0 = never). TestWorkers (default 2)
-	// caps the workers of the test runners the review panes start, through
-	// the env they read (TestWorkerEnv; 0 = no cap).
-	StraySweep      bool     `toml:"stray_sweep"`
-	MemoryHoldAfter Duration `toml:"memory_hold_after"`
-	TestWorkers     int      `toml:"test_workers"`
+	// at warn or critical that long (0 = never). MemoryHoldRounds (default
+	// 1) is how many review rounds may run while the hold holds and the
+	// pressure is at warn: dispatch still starts an automatic round while
+	// fewer run (at critical none; 0 = the hold holds every automatic
+	// round). TestWorkers (default 2) caps the workers of the test runners
+	// the review panes start, through the env they read (TestWorkerEnv; 0 =
+	// no cap).
+	StraySweep       bool     `toml:"stray_sweep"`
+	MemoryHoldAfter  Duration `toml:"memory_hold_after"`
+	MemoryHoldRounds int      `toml:"memory_hold_rounds"`
+	TestWorkers      int      `toml:"test_workers"`
 
 	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
 	// bound: a PR whose review round has been due and not started this
@@ -1262,6 +1267,7 @@ func Defaults() *Config {
 			OpenHold:                 Duration{30 * time.Minute},
 			StraySweep:               true,
 			MemoryHoldAfter:          Duration{DefaultMemoryHoldAfter},
+			MemoryHoldRounds:         DefaultMemoryHoldRounds,
 			TestWorkers:              DefaultTestWorkers,
 			RoundOverdueAfter:        Duration{DefaultRoundOverdueAfter},
 			SystemdUnit:              systemd.DefaultReviewUnit,

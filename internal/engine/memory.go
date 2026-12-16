@@ -490,6 +490,9 @@ func (e *Engine) toastCriticalMemory(ctx context.Context, s MemorySample) {
 	held := "magnum holds nothing on it"
 	if after := e.cfg.Daemon.MemoryHoldAfter.Duration; after > 0 {
 		held = "new automatic review rounds wait once it stays at warn or critical for " + humanDuration(after)
+		if f := memoryHoldFloor(e.cfg.Daemon.MemoryHoldRounds); f != "" {
+			held += " (" + f + ")"
+		}
 	}
 	e.urgent(memoryToastKey, "magnum: memory pressure critical",
 		"The machine's memory pressure is critical: "+what+". "+held+"; `magnum status` shows the memory line.",
