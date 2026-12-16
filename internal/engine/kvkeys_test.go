@@ -121,6 +121,7 @@ func TestEveryKVKeyTheEngineWritesKeepsItsString(t *testing.T) {
 		{"kvAutoWithdrawPending", kvAutoWithdrawPending(id), "pr.7.auto_withdraw_pending"},
 		{"KVDaemonWork", KVDaemonWork, "daemon.work"},
 		{"kvSlotReleaseResumes", kvSlotReleaseResumes(id), "slot.7.release_resumes"},
+		{"KVSlotAutoRepair", KVSlotAutoRepair(id), "slot.7.auto_repair"},
 		{"kvApprovalKept", kvApprovalKept(id), "pr.7.approval_kept"},
 		{"kvApprovalRefused", kvApprovalRefused(id), "pr.7.approval_refused"},
 		{"kvApprovalPending", kvApprovalPending(id), "pr.7.approval_pending"},

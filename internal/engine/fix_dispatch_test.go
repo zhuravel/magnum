@@ -125,9 +125,10 @@ func TestLostPerPRWorktreeIsRecreated(t *testing.T) {
 
 // A broken pool slot is not the dispatcher's to fix: the PR waits and the
 // reason (the slot's last error and the repair command) shows on the gate and
-// on the PR.
+// on the PR. The daemon's own repair is off here (slot_auto_repair_test.go
+// has it), so the slot stays broken past the tick.
 func TestBrokenPoolSlotHoldsThePRWithAReason(t *testing.T) {
-	h := newHarness(t)
+	h := newHarness(t, func(h *harness) { h.cfg.Daemon.SlotAutoRepairEvery.Duration = 0 })
 	pr := h.reviewedPR(2, "b1")
 	sl := h.slot("review1")
 	if sl.State != store.SlotHeld || deref(sl.PRID) != pr.ID {

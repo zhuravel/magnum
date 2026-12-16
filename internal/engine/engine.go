@@ -1769,6 +1769,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.tendStaleBusy(ctx, ts) // busy_stale.go: a finished round's agent still at work, after the park looked
 	e.flagTick(ctx, ts)      // codex_flag.go
 	e.maybeReconcile(ctx)
+	e.autoRepairSlots(ctx) // slot_auto_repair.go: one broken pool slot at a time, once the heavy worker is idle
 	e.maybeRetro(ctx)
 	e.noteRetroRunning(ctx) // inflight.go
 	e.maybeCurate(ctx)

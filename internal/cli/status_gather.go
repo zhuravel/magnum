@@ -1070,6 +1070,9 @@ func statusGatherInventory(ctx context.Context, d statusDeps, o statusOptions, r
 			if e := store.Deref(sv.Slot.LastError); e != "" {
 				msg += ": " + e
 			}
+			if note := statusAutoRepairNote(ctx, d, r, sv.Slot); note != "" {
+				msg += "; " + note
+			}
 			r.Attention = append(r.Attention, statusAttention{Subject: "slot " + sv.Slot.Name, Message: msg,
 				Fix: "magnum slots repair " + sv.Slot.Name})
 		}
@@ -1081,6 +1084,22 @@ func statusGatherInventory(ctx context.Context, d statusDeps, o statusOptions, r
 		r.Attention = append(r.Attention, statusAttention{Subject: f.Subject, Message: f.Kind + ": " + f.Message})
 	}
 	return nil
+}
+
+// statusAutoRepairNote is what broken slot sl's line says of the daemon's
+// own repair of it (engine.AutoRepairNote), from the slot's last automatic
+// repair and [daemon] slot_auto_repair_every: "" when the daemon does not
+// repair it by itself (the key is 0, no daemon runs, sl is pinned or not a
+// slot of a configured pool), and when its record cannot be read.
+func statusAutoRepairNote(ctx context.Context, d statusDeps, r *statusReport, sl store.Slot) string {
+	if d.Config == nil || !r.Daemon.Running || sl.Kind != store.SlotKindPool || sl.Pinned || d.Config.PoolFor(sl.RepoFullName) == nil {
+		return ""
+	}
+	rec, ok, err := engine.ReadSlotAutoRepair(ctx, d.Store, sl.ID)
+	if err != nil {
+		return ""
+	}
+	return engine.AutoRepairNote(rec, ok, d.Config.Daemon.SlotAutoRepairEvery.Duration, r.GeneratedAt)
 }
 
 // statusGatherPins lists the pins: the slots pinned or holding a pinned PR,

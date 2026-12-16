@@ -288,6 +288,14 @@ type Daemon struct {
 	// that are expected or have their own alert (engine round_overdue.go).
 	// 0 = off; else at least 30m.
 	RoundOverdueAfter Duration `toml:"round_overdue_after"`
+
+	// SlotAutoRepairEvery (default 6h, slot_auto_repair.go) is how often at
+	// most the daemon repairs the same broken pool slot by itself: it runs
+	// `magnum slots repair`'s repair on one broken slot at a time, the one
+	// broken longest first, and repairs that slot again no sooner than this
+	// after its last automatic repair began (engine slot_auto_repair.go).
+	// 0 = off; never negative.
+	SlotAutoRepairEvery Duration `toml:"slot_auto_repair_every"`
 }
 
 // CooldownUntil is at + human_cooldown, the end of the human cooldown a
@@ -1264,6 +1272,7 @@ func Defaults() *Config {
 			MemoryHoldAfter:          Duration{DefaultMemoryHoldAfter},
 			TestWorkers:              DefaultTestWorkers,
 			RoundOverdueAfter:        Duration{DefaultRoundOverdueAfter},
+			SlotAutoRepairEvery:      Duration{DefaultSlotAutoRepairEvery},
 			SystemdUnit:              systemd.DefaultReviewUnit,
 		},
 		Herdr:     Herdr{Socket: "~/.config/herdr/herdr.sock", Notify: true},
