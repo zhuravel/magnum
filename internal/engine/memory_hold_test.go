@@ -47,9 +47,11 @@ func holdBodies(h *harness) []string {
 // new PR past its quiet period waits, and says it waits for the memory),
 // while a review request and `magnum review` still run; two normal samples
 // in a row resume them, with the swap still 98% used, which is no gate.
+// memory_hold_rounds 0 holds every automatic round at warn too, as the
+// hold did before it.
 func TestLastingMemoryPressureHoldsNewAutomaticRounds(t *testing.T) {
 	s := newFakeSysctl()
-	h := newHarness(t, s.install)
+	h := newHarness(t, s.install, func(h *harness) { h.cfg.Daemon.MemoryHoldRounds = 0 })
 	sample := memorySampler(h, s)
 	h.open(prSpec{n: 1, head: "base1"})
 	h.startup()
@@ -155,10 +157,12 @@ func TestTheMemoryHoldsNoticeNamesTheLargestGroupsOnce(t *testing.T) {
 		"Slack 1.5 GB (pgid 720)",
 	}
 	bodies := holdBodies(h)
-	// The swap comes first, so the toast's 400 characters cut the fifth
-	// group; the record keeps them all.
-	if len(bodies) != 1 || !strings.Contains(bodies[0], "Memory now: swap 49.1 of 50.0 GB used. Largest: "+strings.Join(want[:4], ", ")+", ") ||
-		!strings.HasPrefix(bodies[0], "Pressure warn or critical for 10m (since 10:01): new automatic reviews wait for 2 normal samples in a row; requested ones and `magnum review` run.") {
+	// The words of what still runs at warn and the swap come first, so the
+	// toast's 400 characters cut the fourth group; the record keeps them
+	// all.
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "Memory now: swap 49.1 of 50.0 GB used. Largest: "+strings.Join(want[:3], ", ")+", ") ||
+		!strings.HasPrefix(bodies[0], "Pressure warn or critical for 10m (since 10:01): new automatic reviews run 1 at a time at warn, none at critical, "+
+			"until 2 normal samples in a row; requested ones and `magnum review` run.") {
 		t.Fatalf("hold toasts = %q\nwant one naming %q", bodies, want)
 	}
 	if hold, ok := memoryHeld(h); !ok || !slices.Equal(hold.Largest, want) {
@@ -185,4 +189,109 @@ func TestTheMemoryHoldsNoticeNamesTheLargestGroupsOnce(t *testing.T) {
 	if n := len(holdBodies(h)); n != 2 {
 		t.Fatalf("%d hold toasts after a second hold, want 2", n)
 	}
+}
+
+// The 2026-12-16 case: the pressure sat at warn for more than four hours on
+// the operator's own apps, macOS kept the swap near full, and the hold held
+// 24 PRs while magnum ran no agent at all, which relieved nothing. At warn
+// the hold now starts an automatic round while fewer than
+// memory_hold_rounds (default 1) review rounds run: one dispatch pass
+// starts one of three waiting PRs although three slots are free, the others
+// say they wait for the memory and what still runs, and nothing else starts
+// while that round runs. `magnum review` still starts one past it. At
+// critical nothing automatic starts, even with no round running, and back
+// at warn the waiting PR starts.
+func TestAtWarnTheMemoryHoldStillRunsOneAutomaticRoundAtATime(t *testing.T) {
+	s := newFakeSysctl()
+	h := newHarness(t, s.install, func(h *harness) { h.cfg.Pools[0].Max = 3 })
+	pool := h.cfg.Pools[0]
+	for n := 2; n <= 3; n++ {
+		if _, err := h.st.CreateSlot(h.ctx, store.Slot{Name: pool.Slot(n), RepoFullName: pool.Repo, Kind: store.SlotKindPool,
+			Path: pool.Path(n), MainClone: pool.MainClone, State: store.SlotFree}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sample := memorySampler(h, s)
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick() // the first sync: #1 is the baseline
+	for range 11 {
+		sample("2\n")
+	}
+	if hold, ok := memoryHeld(h); !ok || hold.Rounds != 1 {
+		t.Fatalf("hold after 10 minutes at warn = %+v (%v), want one that lets 1 round run at warn", hold, ok)
+	}
+	if evs := h.events(EventMemoryHold); len(evs) != 1 || !strings.Contains(evs[0].Message, "at warn 1 automatic round still runs at a time, at critical none") {
+		t.Fatalf("hold events = %+v, want the start to say what still runs", evs)
+	}
+
+	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1"}, prSpec{n: 3, head: "c1"}, prSpec{n: 4, head: "d1"})
+	h.tick()
+	h.advance(10 * time.Minute) // past the quiet period: only the hold holds #2, #3 and #4
+	gate := make(chan struct{})
+	h.rd.gate = gate
+	released := false
+	defer func() {
+		if !released {
+			close(gate)
+			h.settle()
+		}
+	}()
+	if err := h.e.Tick(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.e.reviewRounds(); n != 1 {
+		t.Fatalf("one dispatch pass at warn started %d rounds, want 1", n)
+	}
+	h.awaitRound(0)
+	first := h.rd.all()[0].PR.Number
+	var waiting []int
+	for _, n := range []int{2, 3, 4} {
+		if n != first {
+			waiting = append(waiting, n)
+		}
+	}
+	for _, n := range waiting {
+		if w := waitOf(t, h, n); w.Reason != WaitMemory || !strings.Contains(w.Detail, "; at warn 1 automatic round still runs at a time, at critical none; ") {
+			t.Fatalf("PR #%d wait = %+v, want the memory hold and what still runs", n, w)
+		}
+	}
+
+	h.advance(time.Minute)
+	if err := h.e.Tick(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.e.reviewRounds(); n != 1 {
+		t.Fatalf("%d rounds while one runs at warn, want 1", n)
+	}
+	h.enqueue(ReqReview, ReviewPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: waiting[0]}})
+	if err := h.e.Tick(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.e.reviewRounds(); n != 2 {
+		t.Fatalf("%d rounds after `magnum review` of #%d, want 2: the hold never holds a forced round", n, waiting[0])
+	}
+	h.awaitRound(1)
+	close(gate)
+	released = true
+	h.settle()
+	h.rd.gate = nil
+	h.wantState(first, store.PRReviewed)
+	h.wantState(waiting[0], store.PRReviewed)
+
+	last := waiting[1]
+	sample("4\n")
+	sample("4\n") // critical counts once two samples in a row read it
+	h.tick()
+	reqWantRounds(t, h, 2)
+	h.wantState(last, store.PRQueued)
+	if w := waitOf(t, h, last); w.Reason != WaitMemory {
+		t.Fatalf("PR #%d wait at critical = %+v, want the memory hold", last, w)
+	}
+
+	sample("2\n")
+	sample("2\n")
+	h.tick()
+	h.wantState(last, store.PRReviewed)
+	reqWantRounds(t, h, 3)
 }

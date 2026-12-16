@@ -75,7 +75,9 @@ func TestStatusShowsTheMemoryHold(t *testing.T) {
 // last read it: the swap, the three processes with the largest footprint
 // (compressed memory included), and the Docker stacks magnum's agents
 // started that are still up, each with its round, and its fix says how to
-// end a stack; --json has them in memory.hold.
+// end a stack; --json has them in memory.hold. A hold that still runs
+// rounds at warn (memory_hold_rounds) says how many on both lines, and
+// --json has them as memory.hold.rounds.
 func TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks(t *testing.T) {
 	_, st, d, now := statusFixture(t)
 	ctx := context.Background()
@@ -87,7 +89,7 @@ func TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks(t *testing.T) 
 		t.Fatal(err)
 	}
 	since, high := now.Add(-5*time.Minute), now.Add(-15*time.Minute)
-	hold := engine.MemoryHold{Since: since, HighSince: high, Pressure: "warn",
+	hold := engine.MemoryHold{Since: since, HighSince: high, Pressure: "warn", Rounds: 1,
 		Swap:    &engine.MemorySwap{UsedBytes: 169 * (1 << 30) / 10, TotalBytes: 174 * (1 << 30) / 10},
 		Top:     []string{"OrbStack Helper 7.5 GB", "hook-server 5.1 GB", "WindowServer 3.8 GB"},
 		Stacks:  []string{"shop-e2e (3 containers, example/shop#7 claude-review)"},
@@ -105,8 +107,10 @@ func TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks(t *testing.T) 
 	}
 	var b bytes.Buffer
 	statusRender(&b, r)
-	held := "new automatic rounds held since " + textx.Clock(since, now) + " (warn or critical since " + textx.Clock(high, now) + ")"
+	held := "new automatic rounds held since " + textx.Clock(since, now) + " (warn or critical since " + textx.Clock(high, now) +
+		"; at warn 1 automatic round still runs at a time, at critical none)"
 	actContains(t, b.String(),
+		"sampled 20s ago; "+held+"\n",
 		"needs you: memory pressure: "+held+"; swap 16.9 of 17.4 GB used; top: OrbStack Helper 7.5 GB, hook-server 5.1 GB, WindowServer 3.8 GB; "+
 			"1 Docker stack magnum's agents started is still up: shop-e2e (3 containers, example/shop#7 claude-review); largest: Safari 3.0 GB (pgid 700)\n",
 		"fix: stop what you do not need among the largest process groups (`kill -- -<pgid>`) and end a Docker stack you do not need "+
@@ -121,7 +125,7 @@ func TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks(t *testing.T) 
 		} `json:"memory"`
 	}
 	if err := json.Unmarshal(js, &got); err != nil || got.Memory.Hold == nil || len(got.Memory.Hold.Top) != 3 ||
-		len(got.Memory.Hold.Stacks) != 1 || got.Memory.Hold.Swap == nil {
+		len(got.Memory.Hold.Stacks) != 1 || got.Memory.Hold.Swap == nil || got.Memory.Hold.Rounds != 1 {
 		t.Fatalf("json memory.hold = %+v (%v)", got.Memory.Hold, err)
 	}
 }

@@ -6711,11 +6711,12 @@ const (
     The values of [learn] restart.
 
 const (
-	DefaultMemoryHoldAfter = 10 * time.Minute
-	DefaultTestWorkers     = 2
+	DefaultMemoryHoldAfter  = 10 * time.Minute
+	DefaultMemoryHoldRounds = 1
+	DefaultTestWorkers      = 2
 )
     The defaults of [daemon]'s guards against the agents' test runs
-    (Daemon.StraySweep, MemoryHoldAfter, TestWorkers).
+    (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, TestWorkers).
 
 const (
 	CurateOverLimit = "over_limit" // a repository past a limit, once its notes changed since the last curation
@@ -8512,12 +8513,17 @@ type Daemon struct {
 	// groups an agent left behind under launchd in a scratch folder that is
 	// gone or whose round ended 10 minutes ago. MemoryHoldAfter (default
 	// 10m) holds new automatic review rounds once the memory pressure stayed
-	// at warn or critical that long (0 = never). TestWorkers (default 2)
-	// caps the workers of the test runners the review panes start, through
-	// the env they read (TestWorkerEnv; 0 = no cap).
-	StraySweep      bool     `toml:"stray_sweep"`
-	MemoryHoldAfter Duration `toml:"memory_hold_after"`
-	TestWorkers     int      `toml:"test_workers"`
+	// at warn or critical that long (0 = never). MemoryHoldRounds (default
+	// 1) is how many review rounds may run while the hold holds and the
+	// pressure is at warn: dispatch still starts an automatic round while
+	// fewer run (at critical none; 0 = the hold holds every automatic
+	// round). TestWorkers (default 2) caps the workers of the test runners
+	// the review panes start, through the env they read (TestWorkerEnv; 0 =
+	// no cap).
+	StraySweep       bool     `toml:"stray_sweep"`
+	MemoryHoldAfter  Duration `toml:"memory_hold_after"`
+	MemoryHoldRounds int      `toml:"memory_hold_rounds"`
+	TestWorkers      int      `toml:"test_workers"`
 
 	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
 	// bound: a PR whose review round has been due and not started this
@@ -12329,7 +12335,7 @@ const (
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
 	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down, or its answer unknown (services.go)
-	WaitMemory        = "memory"         // the memory pressure stayed at warn or critical: no new automatic round until it is normal (memory_hold.go)
+	WaitMemory        = "memory"         // the memory pressure stayed at warn or critical: no new automatic round until it is normal, but [daemon] memory_hold_rounds at a time at warn (memory_hold.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -15370,6 +15376,7 @@ type MemoryHold struct {
 	Since     time.Time   `json:"since"`
 	HighSince time.Time   `json:"high_since"`
 	Pressure  string      `json:"pressure"`
+	Rounds    int         `json:"rounds,omitempty"`
 	Largest   []string    `json:"largest,omitempty"`
 	Swap      *MemorySwap `json:"swap,omitempty"`
 	Top       []string    `json:"top,omitempty"`
@@ -15380,13 +15387,16 @@ type MemoryHold struct {
     critical that started it (HighSince), that sample's level and the largest
     process groups by resident memory, each with the pane or round it came
     from when magnum knows it (empty until they were read, or when the process
-    table could not be). Swap, Top and Stacks say what holds the memory as the
-    newest sample at warn or critical of the hold read it, at most once a minute
-    (memory_hold_why.go): the swap; the memoryHoldTop processes with the largest
-    footprint, compressed memory included, as top shows it ("OrbStack Helper 7.5
-    GB"); and the Docker Compose stacks with a container running that magnum's
-    agents started in a scratch folder ("shop-e2e (3 containers, example/shop#7
-    claude-review)"). Each is empty when it could not be read.
+    table could not be). Swap, Top and Stacks say what holds the memory as
+    the newest sample at warn or critical of the hold read it, at most once a
+    minute (memory_hold_why.go): the swap; the memoryHoldTop processes with the
+    largest footprint, compressed memory included, as top shows it ("OrbStack
+    Helper 7.5 GB"); and the Docker Compose stacks with a container running
+    that magnum's agents started in a scratch folder ("shop-e2e (3 containers,
+    example/shop#7 claude-review)"). Each is empty when it could not be read.
+    Rounds is [daemon] memory_hold_rounds as the hold began: how many review
+    rounds may run at a time while the pressure is at warn (0: a hold of every
+    automatic round, as a record of an older daemon reads).
 
 func (h MemoryHold) LargestText() string
     LargestText is its largest process groups as one line: "largest: vitest ×9
@@ -15395,7 +15405,9 @@ func (h MemoryHold) LargestText() string
 
 func (h MemoryHold) Line(now time.Time) string
     Line is the hold as the memory line says it: "new automatic rounds held
-    since 09:17 (warn or critical since 09:07)".
+    since 09:17 (warn or critical since 09:07; at warn 1 automatic round still
+    runs at a time, at critical none)", without the part after the semicolon
+    when Rounds is 0.
 
 func (h MemoryHold) StacksText() string
     StacksText names the Docker stacks magnum's agents started that are still

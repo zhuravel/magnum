@@ -143,6 +143,10 @@ memory_hold_after = "10m"         # memory pressure at warn or critical this lon
                                   # process groups, and the held rows, the toast and status the swap, the three
                                   # largest processes by footprint and the Docker stacks agents left up, read once a
                                   # minute while it holds ("0" = no hold; the swap percentage is never the gate)
+memory_hold_rounds = 1            # while that hold holds and the pressure is at warn, an automatic review round still
+                                  # starts when fewer review rounds than this run (any round counts), so a machine
+                                  # whose own apps keep the pressure at warn still gets its reviews; at critical none
+                                  # starts (0 = the hold holds every automatic round)
 test_workers = 2                  # every review pane gets VITEST_MAX_WORKERS (vitest 4), VITEST_MAX_THREADS and
                                   # VITEST_MAX_FORKS (vitest 2 and 3) set to this, and VITEST_MIN_THREADS and
                                   # VITEST_MIN_FORKS to 1, unless its pool's, role's or kind's env sets one; jest 29
