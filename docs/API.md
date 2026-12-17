@@ -12090,6 +12090,20 @@ const (
     pause.
 
 const (
+	// EventLeftoverBegin (info) is recorded before the sweep ends an agent.
+	EventLeftoverBegin = "learn.leftover_begin"
+	// EventLeftoverEnded (info) says it was ended.
+	EventLeftoverEnded = "learn.leftover_ended"
+	// EventLeftoverFailed (warn) says it could not be; the next sweep tries
+	// again, and says nothing more while the same agent stays.
+	EventLeftoverFailed = "learn.leftover_failed"
+	// EventLeftoverInterrupted (info) says an agent still at work got its
+	// esc; it is ended at a later sweep once herdr shows it idle.
+	EventLeftoverInterrupted = "learn.leftover_interrupted"
+)
+    The events of the learn jobs' leftover agents, on the learn subject.
+
+const (
 	// KVHerdrPanesMove is the move of magnum's panes that waits (PanesMove
 	// as JSON): written by each idle tick whose try stopped short, read by
 	// `magnum status` and doctor, deleted once the move is done or no longer

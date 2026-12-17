@@ -10939,7 +10939,15 @@ stops, drains for a restart or holds dispatch for an infrastructure pause, and o
 counts as neither done nor failed (`magnum status` keeps the last finished retro, and the next start runs
 the day's again). Trust dialogs, permission prompts (answered No) and Codex's hooks review behave as in
 rounds. The agent works in `~/.local/share/magnum/learn/retro/` and is closed when the retro ends, quit if
-it is still busy; an agent an earlier retro left running is ended before a new one starts.
+it is still busy; an agent an earlier retro left running is ended before a new one starts. An agent that is
+still at work when the job that ran it ends (its answer was read while it ran background tasks) gets one esc
+and is parked, as the other learn jobs' agents (the notes curation's, the critique's, the skill editor's) do.
+One that stays all the same, or that a crash or a stop left, belongs to no job: while no learn job runs, the
+daemon looks at the agents of the four learn workspaces (`learn retro`, `learn notes`, `learn critic`,
+`learn skill`) at its first tick and then every 5 minutes. It sends an agent that works an esc, and ends one that
+does not (idle, done, on a dialog nobody answers) by closing its workspace, or by quitting it with ctrl+c
+twice when you split the workspace. `magnum logs` shows `learn.leftover_begin`, `learn.leftover_ended`,
+`learn.leftover_failed` (once per agent) and `learn.leftover_interrupted`.
 
 The registry keeps one row per comment in its `misses` table: the comment's URL, reviewer, file and line,
 the reviewed commit and the commit the comment was made on, the class (for `outside`, why), whether Magnum

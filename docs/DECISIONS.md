@@ -28105,6 +28105,49 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAtWarnTheMemoryHoldStillRunsOneAutomaticRoundAtATime (engine; TestLastingMemoryPressureHoldsNewAutomaticRounds
   now runs with `memory_hold_rounds = 0`); TestValidateMachineGuards, TestTheMachineGuardsAreOnByDefault (config);
   TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks (cli).
+- **A learn job's agent never outlives its job: Close interrupts one still at work, and the tick ends the ones no job
+  owns** (2026-12-17; amends "A Cancel of the staging resolver parks its agent after herdr shows it idle", which kept
+  these four agents from being forced). A notes curation that started on 2026-12-12 at 07:10 ended "ready" at 08:04,
+  and its agent sat in its pane, `done`, for 5.4 days (`hc ls` showed it on 2026-12-17, outside the registry's
+  sessions). The agent had started eight background tasks ("waiting for 8 background tasks"), and its pane showed it
+  at work for minutes after its transcript said idle. When the proposal was valid the job closed it: Park refused ("is
+  working: agent busy"), and so did Quit ("working before its ctrl+c, no key sent"), a `notes.curate_close` warning
+  said so, and nothing looked again. The only look for such an agent was `clearLeftover`, at the next agent start of
+  the same kind: it finds an agent by its tagged name, and off herdr (herdr-core, Rex) a name comes only from the
+  job's own scratch registry, a new one for every job, so it never lists an earlier job's agent. Four paths let an
+  agent outlive its job: (1) a Close with no run open to interrupt (`release` interrupted only runs still pending,
+  submitted or working) while the agent still works: its answer was read while its background tasks ran, or the
+  run of a turn that timed out or sat on a dialog was abandoned with its esc a moment ago; (2) a daemon that crashed
+  or whose stop left before the Close ended (`shutdownWait`), which runs no deferred Close; (3) a turn that ends on a
+  dialog nobody answers (Park refuses a blocked agent); (4) `clearLeftover`'s blindness off herdr. Now `release`
+  sends the agent one esc when Park refuses it as busy though none of its runs is open, waits for herdr to show it
+  idle (`paneQuietWait`) and parks it with Park's tries, as for a turn it interrupted; Quit, and the never-force rule
+  at Close, stay. And the tick sweeps (`sweepLearnPanes`, pane_leftovers.go): at its first tick and then every
+  5 minutes, while herdr answers and no learn job runs (it holds `learnMu` while it looks and acts, so no job starts
+  in between, and a tick that finds one running looks at the next), an agent in one of the four workspaces `learn
+  retro`, `learn notes`, `learn critic` and `learn skill` belongs to no job: one at work gets an esc, once per sweep,
+  and any other (idle, done, blocked, unknown) is ended as `clearLeftover` ends one (now the same code,
+  `paneEnds.end`): its workspace closed when it is its own (the label, its pane alone), else ctrl+c twice, the
+  workspace left to whoever split it. A workspace of a place the snapshot could not list is left alone. The sweep
+  records `learn.leftover_begin`, `learn.leftover_ended`, `learn.leftover_failed` (warn) and
+  `learn.leftover_interrupted`, each once for an agent that stays. A dry run and `--once` sweep nothing; the staging
+  resolver's agent is not swept (its job is in the registry, and a restarted daemon finds it again or ends it with
+  the job). Rejected: forcing the close of a busy agent at Close for these four (the 2026-11-09 reason holds: only the
+  resolver's slot goes back right after its Close; the sweep ends them at most 5 minutes later, and the editor's
+  worktree check already refuses an edit written after the Close); finding them by the tagged name (herdr only);
+  reading the stale scratch registries a failed Close keeps (one row each, which a workspace's label shows on every
+  backend); a config key (the sweep touches four labelled workspaces no job owns, and clearLeftover reaches as far);
+  a second look before ending (no job runs while the lock is held). Risks, accepted: a daemon of another checkout in
+  the same herdr session with a learn job of its own would be swept (clearLeftover reaches as far), and text typed
+  into the composer of an orphaned learn agent is lost with it (nobody types there). Tests, each failing without its
+  guard: TestAPaneAgentStillAtWorkAfterItsAnswerWasReadIsInterruptedAndParked (the 2026-12-12 refusal text, on
+  master); TestTheSweepEndsAnAgentOfALearnWorkspaceNoJobOwns (four workspaces, four statuses),
+  TestTheSweepLeavesTheAgentOfARunningLearnJobAlone, TestTheSweepInterruptsAnAgentAtWorkAndEndsItOnceIdle,
+  TestTheSweepQuitsAnAgentBesideAPaneOfYoursWithoutClosingTheWorkspace, TestTheSweepLeavesEveryOtherWorkspaceAlone,
+  TestTheSweepRunsAtTheFirstTickAndThenEveryFiveMinutes, TestTheSweepRecordsAnAgentItCannotEndOnce,
+  TestTheSweepLeavesAWorkspaceOfAPlaceThatDidNotAnswer, TestTheSweepDoesNothingInADryRun,
+  TestATickEndsTheLearnAgentAnEarlierDaemonLeft; TestPaneClassifierClearsALeftoverAgent passes unchanged. No new
+  dependencies.
 
 ## The factory (2026-11-03)
 
