@@ -459,6 +459,9 @@ func stagingQAOn(repo config.FactoryRepo) []config.FactoryStaging {
 // (herdr answers). A task's record is written only when it changed.
 func (e *Engine) stagingQAPass(ctx context.Context, tasks []registry.Task, refs map[int64]PRRef, states map[PRRef]PRState,
 	stagings map[int64]taskStaging, mayStart bool) {
+	if mayStart {
+		e.parkOwedWalkers(ctx)
+	}
 	left := e.endLeftWalks(ctx, tasks)
 	if states == nil {
 		return
@@ -1706,6 +1709,7 @@ func (e *Engine) endRun(ctx context.Context, q *qaSubject, env config.FactorySta
 	if e.d.Runtime != nil && run.CDP != "" { // a walker may have been asked: no session parks nothing
 		if err := e.endWalkerAsk(ctx, q, config.FactoryStagingWalkerRole); err != nil {
 			e.log.Warn("staging QA: park the walker", "task", q.t.ID, "pr", prLabel(q.pr), "env", env.Name, "err", err)
+			e.oweWalkerPark(q, err) // its own turn outlasts the walk by seconds: staging_qa_park.go
 		}
 	}
 	if e.d.Copies != nil {

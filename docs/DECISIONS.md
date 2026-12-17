@@ -47637,6 +47637,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestFactoryParkIdleAfterDefaultsToFifteenMinutes`, `TestValidateFactoryParkIdleAfter` (internal/config). New
     key `[factory] park_idle_after`, new exports `Runtime.ParkIdle`, `Factory.ParkIdleAfter`. No new dependency.
 
+- **A walker's park the walk's end could not make is tried again** (2026-12-17).
+  - Why. Two staging walkers of the operator's own PRs were live and idle for 2 and 6 days. The walker writes
+    its verdict last, so the factory ends the walk and parks the walker 4 to 7 seconds before the walker's own
+    turn ends. That park met a run still working (`agents.ErrBusy`), was logged once and never tried again. Only
+    the next walk of the same PR parks an older walker first, so the last walk of every PR left its walker live.
+  - The rule (internal/factory/staging_qa_park.go). A walk's end that the walker's turn or you in its pane refused
+    owes the park (`oweWalkerPark`); each tick's staging pass tries it again (`parkOwedWalkers`) until it works.
+    A subject that has a walk in flight again is let go (that walk parks the old walker before it asks a fresh one),
+    and any other failure is logged once and given up. The debt is in memory: a restart drops it, and the idle park
+    above takes the walker once it idled.
+  - Not covered: a task's idle park never sees a fix row (the walker of your own PR hangs on one), so this retry is
+    the only park of that walker. The retake walker's park is only logged and no leak of it was found.
+  - Tests, failing first: `internal/factory/staging_qa_park_test.go` (a task's walker, a taskless one of your own PR,
+    your being in its pane against any other failure, a let go on the next walk, a give-up on another error, the
+    walk-in-flight unit test). No configuration key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

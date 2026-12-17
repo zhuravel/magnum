@@ -988,6 +988,7 @@ type Engine struct {
 	// loop's own.
 	walkMu       sync.Mutex
 	walks        map[string]*stagingWalk
+	walkerOwed   map[string]*qaSubject // the walkers whose park a walk's end could not make (staging_qa_park.go), by qaSubject.mem
 	signInDrops  []string
 	signInRun    func(ctx context.Context, argv, extra, unset []string, out string) (int, error)
 	stagingQAFix func(ctx context.Context, id int64, ref PRRef, env, head string, run int, bugs string) (string, error)

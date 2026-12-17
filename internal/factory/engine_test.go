@@ -164,9 +164,12 @@ type fakeRuntime struct {
 	askErr    error
 	endAsks   []string
 	endAskErr error
-	againAsks []askCall
-	onAsk     func(t registry.Task, role config.Role, prompt string)
-	askWait   func(ctx context.Context)
+	// endAskQueue are the answers of the next EndAsk calls, before
+	// endAskErr's.
+	endAskQueue []error
+	againAsks   []askCall
+	onAsk       func(t registry.Task, role config.Role, prompt string)
+	askWait     func(ctx context.Context)
 	// askFixes are the AskFix calls in order (askFixCall), askFixErr what
 	// AskFix answers, endAskFixes the EndAskFix calls (the role's name) and
 	// endAskFixErr what they answer, onAskFix runs at each AskFix that
@@ -396,6 +399,11 @@ func (f *fakeRuntime) EndAsk(_ context.Context, t registry.Task, role string) er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.endAsks = append(f.endAsks, fmt.Sprintf("%d/%s", t.ID, role))
+	if len(f.endAskQueue) > 0 {
+		err := f.endAskQueue[0]
+		f.endAskQueue = f.endAskQueue[1:]
+		return err
+	}
 	return f.endAskErr
 }
 

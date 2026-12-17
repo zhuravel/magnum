@@ -9471,7 +9471,10 @@ is, `void has recorded no deployment since Nov 20 09:14`, and 90 minutes after i
 wait goes on), and the env's `settle` past that deployment (`QA on void starts at 14:05, once its deployment of
 a1b2c3d settles (15m)`); one walk per env at a time across the tasks, and one per task. A walk ends when its task
 leaves published (its PR merged or closed, the task stopped or let go): interrupted, counted toward nothing, its
-browser stopped and its walker parked, and the env is free at once for another task's walk.
+browser stopped and its walker parked, and the env is free at once for another task's walk. The walker
+writes its verdict last, a few seconds before its own turn ends, so the park at the walk's end can meet that turn
+still running: that park, and one that your being in its pane refuses, is tried again at each tick until it works
+(the list is in memory: a restart drops it, and the idle park above then takes the walker).
 
 The walk: the factory starts its own headless Chrome (`[factory] browser`, on a Linux server the first Chrome or
 Chromium on the `PATH`) and runs the env's `sign_in` command outside any pane, with the browser's DevTools address,
