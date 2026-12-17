@@ -8637,6 +8637,14 @@ type Factory struct {
 	// HumanCooldown is how long the factory leaves a pane alone after you
 	// type into it.
 	HumanCooldown Duration `toml:"human_cooldown"`
+	// ParkIdleAfter parks the agents of a task that waits on you, or on
+	// nothing the factory runs now (its PR open and waiting for CI, a
+	// review or a merge window, a usage limit's reset), once each of them
+	// has been idle this long: no turn in flight, no prompt pending, no
+	// dialog or question open, no background work, and you out of its pane
+	// for HumanCooldown. Its conversation stays: the next prompt resumes it
+	// (3 to 11 seconds on a Claude role). 0 = never; 15m by default.
+	ParkIdleAfter Duration `toml:"park_idle_after"`
 
 	// ProvisionalLoneAnswer lets the no_open_questions gate pass on the
 	// recommended option of a lone question (the only question of its batch,
@@ -22032,6 +22040,10 @@ type Runtime interface {
 	Verify(ctx context.Context, runID string, ok bool, why string) error
 	Void(ctx context.Context, runID, why string) error
 	Park(ctx context.Context, t registry.Task) error
+	// ParkIdle parks the agents of a task that waits once each has idled
+	// for the time given ([factory] park_idle_after), and reports whether
+	// it parked one (parkIdleTasks).
+	ParkIdle(ctx context.Context, t registry.Task, after time.Duration) (parked bool, err error)
 	Reconcile(ctx context.Context, e registry.LedgerEntry) (string, error)
 	Watchdog(ctx context.Context, now time.Time) ([]runtime.Event, error)
 	RecoverLost(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role) error
@@ -25265,6 +25277,22 @@ func (r *Runtime) ParkForReboot(ctx context.Context, t registry.Task) error
     ParkForReboot is Park for a drain for a reboot (drain.go): a liaison at work
     refuses it with agents.ErrBusy too, since the reboot would cut its turn,
     where Park leaves such a liaison live and goes through.
+
+func (r *Runtime) ParkIdle(ctx context.Context, t registry.Task, after time.Duration) (parked bool, err error)
+    ParkIdle parks task t's agents, its owner row's and its liaison's,
+    when every one of them has been idle for at least after: its agent neither
+    at work nor on a dialog or a question, no run of its row pending, submitted
+    or working (a prompt in flight, and background work an idle agent started,
+    which the observer holds its run open for: agents.Observation.Background),
+    no background work its transcript still shows (a run told to stop it has
+    ended with it running), and you out of its pane for the human cooldown
+    (operatorOn). One agent that does not meet them keeps the whole task live,
+    so a parked liaison never leaves its task's writer live beside it, and the
+    task is looked at again at the next call. A session whose idle time no
+    record tells counts from its start. It parks as Park does (the same guards),
+    and reports whether it parked a session; an error wrapping agents.ErrBusy
+    says an agent worked after all (herdr's reading is the guard's, fresher than
+    the store's). after <= 0 parks nothing.
 
 func (r *Runtime) ParkLeft(ctx context.Context, f FixerLeft) (FixerParked, error)
     ParkLeft parks the fixer of PR work f.Work that an earlier loop left live in

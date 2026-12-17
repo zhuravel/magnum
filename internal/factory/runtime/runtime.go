@@ -1819,17 +1819,41 @@ func (r *Runtime) parkFailed(t registry.Task, err error) {
 }
 
 // liaisonIdleSince is when s, the live session of a liaison on row pr, went
-// idle: the later of the time its agent's status last changed, while herdr
-// shows it neither at work nor blocked on a dialog (agent_status_at), and
-// the end of the row's newest run that ended. Not idle (false) while its
-// agent works or waits on a dialog. A time neither tells is the pass that
-// first saw it so (now, kept until its session is live no more or works
-// again), so it waits a whole cooldown from then.
+// idle (idleSince). Not idle (false) while its agent works or waits on a
+// dialog. A time neither tells is the pass that first saw it so (now, kept
+// until its session is live no more or works again), so it waits a whole
+// cooldown from then.
 func (r *Runtime) liaisonIdleSince(ctx context.Context, pr store.PR, s store.Session, now time.Time) (time.Time, bool, error) {
-	if st := herdr.Status(store.Deref(s.AgentStatus)); st == herdr.StatusWorking || st == herdr.StatusBlocked {
+	since, idle, err := r.idleSince(ctx, pr, s)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if !idle {
 		r.mu.Lock()
 		delete(r.idleSeen, s.ID)
 		r.mu.Unlock()
+		return time.Time{}, false, nil
+	}
+	if since.IsZero() {
+		r.mu.Lock()
+		at, ok := r.idleSeen[s.ID]
+		if !ok {
+			at = now
+			r.idleSeen[s.ID] = at
+		}
+		r.mu.Unlock()
+		since = at
+	}
+	return since, true, nil
+}
+
+// idleSince is when s, a live session on row pr, went idle: the later of
+// the time its agent's status last changed, while herdr shows it neither at
+// work nor blocked on a dialog (agent_status_at), and the end of the row's
+// newest run that ended; zero when neither is known. Not idle (false) while
+// its agent works or waits on a dialog.
+func (r *Runtime) idleSince(ctx context.Context, pr store.PR, s store.Session) (time.Time, bool, error) {
+	if st := herdr.Status(store.Deref(s.AgentStatus)); st == herdr.StatusWorking || st == herdr.StatusBlocked {
 		return time.Time{}, false, nil
 	}
 	var since time.Time
@@ -1844,16 +1868,6 @@ func (r *Runtime) liaisonIdleSince(ctx context.Context, pr store.PR, s store.Ses
 		if run.EndedAt != nil && run.EndedAt.After(since) {
 			since = *run.EndedAt
 		}
-	}
-	if since.IsZero() {
-		r.mu.Lock()
-		at, ok := r.idleSeen[s.ID]
-		if !ok {
-			at = now
-			r.idleSeen[s.ID] = at
-		}
-		r.mu.Unlock()
-		since = at
 	}
 	return since, true, nil
 }

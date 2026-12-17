@@ -82,6 +82,14 @@ type Factory struct {
 	// HumanCooldown is how long the factory leaves a pane alone after you
 	// type into it.
 	HumanCooldown Duration `toml:"human_cooldown"`
+	// ParkIdleAfter parks the agents of a task that waits on you, or on
+	// nothing the factory runs now (its PR open and waiting for CI, a
+	// review or a merge window, a usage limit's reset), once each of them
+	// has been idle this long: no turn in flight, no prompt pending, no
+	// dialog or question open, no background work, and you out of its pane
+	// for HumanCooldown. Its conversation stays: the next prompt resumes it
+	// (3 to 11 seconds on a Claude role). 0 = never; 15m by default.
+	ParkIdleAfter Duration `toml:"park_idle_after"`
 
 	// ProvisionalLoneAnswer lets the no_open_questions gate pass on the
 	// recommended option of a lone question (the only question of its batch,
@@ -1018,6 +1026,7 @@ func DefaultFactory() Factory {
 		Observe:        Duration{5 * time.Second},
 		Poll:           Duration{45 * time.Second},
 		HumanCooldown:  Duration{15 * time.Minute},
+		ParkIdleAfter:  Duration{15 * time.Minute},
 		Sensitive:      []string{"Gemfile.lock", ".github/workflows/**", "config/**"},
 		LocalReview:    FactoryLocalReview{Cycles: 3, ExtraCycles: 2, CapGoOn: 2, MaxRounds: 8, LaterWithout: []string{RoleClaudeSimplify}, SecondJudge: FactorySecondJudgeWide},
 		Heartbeat:      FactoryHeartbeat{Enabled: true},
@@ -1484,6 +1493,9 @@ func (c *Config) validateFactory() []error {
 	}
 	if d := f.HumanCooldown.Duration; d < 0 {
 		bad("factory.human_cooldown must not be negative, got %s", d)
+	}
+	if p := f.ParkIdleAfter.Duration; p != 0 && p < time.Minute {
+		bad("factory.park_idle_after must be 0 (off) or at least 1m, got %s", p)
 	}
 	for _, g := range f.Sensitive {
 		if err := ValidatePathGlob(g); err != nil {

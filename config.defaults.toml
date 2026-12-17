@@ -1231,6 +1231,11 @@ poll = "45s"                      # how often its main tick runs: the holds, you
                                   # magnum's registry has them, then a step of each task (a request kicks a tick at
                                   # once); must be positive
 human_cooldown = "15m"            # after you type into a factory pane the factory leaves it alone this long
+park_idle_after = "15m"           # park the agents of a task that waits on you, or on nothing the factory runs now
+                                  # (its PR open and waiting for CI, a review or a merge window; a usage limit's
+                                  # reset), once each has been idle this long: no turn or prompt in flight, no dialog
+                                  # or question open, no background work, and you out of its pane for human_cooldown.
+                                  # The next prompt resumes the conversation (3 to 11 s); "0" = never; else at least 1m
 provisional_lone_answer = true    # the questions gate passes on the recommended option of a lone question: the only
                                   # question of its batch, asked after you answered an earlier batch, with a
                                   # recommended option, neither the reproduction question nor intake's. Coding
