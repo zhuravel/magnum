@@ -2055,7 +2055,10 @@ then `pr.session_parked` ("quit with its exit keys" when they quit it) or `pr.se
 for a composer that is not bare names its shape, never its text: "no composer on screen" and the part that is
 missing (the top or the closing rule, a prompt line met first), or "its composer holds 1 line of 23 characters"
 (a draft, or the next-prompt suggestion Claude Code shows there as dim text, which a screen read cannot tell
-from one). This
+from one). Claude panes start with Claude Code's next-prompt suggestion off (`[kinds.claude.env]`
+`CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false"`, built in; an env table of yours replaces it, so keep the
+line there; a role's `env` wins), so a finished Claude agent shows a bare composer, and the small model call
+that each suggestion makes is saved. This
 covers a reviewed PR, an ineligible one (a draft, a mute or a skip after its review), and a PR whose review
 or re-review waits behind `magnum pause`, a drain, the daily cap, or anything else that ends more than
 `park_idle_after` from now. A PR that needs attention keeps its agents, since its pane shows what went

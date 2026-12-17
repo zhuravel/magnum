@@ -673,6 +673,13 @@ func DefaultKinds() map[string]Kind {
 			// command goes one key at a time.
 			ExitKeys:       []string{"/", "e", "x", "i", "t", "enter"},
 			ContextPattern: DefaultClaudeContextPattern,
+			// Claude Code shows a dim next-prompt suggestion in the empty
+			// composer after a turn (docs "Prompt suggestions"), which a
+			// screen read cannot tell from a draft: the park's look found a
+			// composer that was not bare and the idle agent stayed. No one
+			// reads a suggestion in magnum's panes, and each costs a model
+			// call; the variable outranks the setting.
+			Env: map[string]string{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"},
 		}),
 		KindDroid: base(Kind{Resume: []string{"--resume", PlaceholderSession}}),
 		KindOMP: base(Kind{

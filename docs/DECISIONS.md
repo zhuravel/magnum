@@ -1880,6 +1880,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
   of this fix), reading "← 1 agent" as busy or as idle (it appears in parked and refused panes alike), and
   recording the composer's text or a prefix of it (it is private). Tests, failing first:
   TestAnEarlyParkSaysWhatShapeOfComposerItRefused.
+- **Claude panes show no next-prompt suggestion** (2026-12-17, follows "A park that refuses a composer says its
+  shape"). Claude Code shows a dim next-prompt suggestion in the empty composer after a turn that has a likely
+  next step (docs "Prompt suggestions": a background model call, skipped on a cold cache, and shown less often
+  when many go unused). The park's look reads the screen as text and cannot tell it from a draft, and must not,
+  because typed text may be a person's: the composer is "not bare", no key goes, and the idle agent stays for as
+  long as the pane does (about 160 MB each). Now the built-in `[kinds.claude]` carries
+  `env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false" }` (the variable outranks the `promptSuggestionEnabled`
+  setting), so every pane of the kind starts without it; nobody reads a suggestion in magnum's panes, and each
+  one cost a model call. A `[kinds.claude.env]` of the operator's replaces the map, as every kind's env does, and
+  a role's own env wins. Open: it is the likeliest cause of the 15 sessions that never parked, not a proven one
+  (the pane that was captured was already bare when read, after a compaction and a plugin reload); the shape in
+  the refusal tells at the next failure. A session that already holds a suggestion keeps it until a person types
+  or the session ends. Rejected: a ctrl+c to clear the suggestion (it clears a draft the same way), treating a
+  composer whose text stays the same across tries as a suggestion (a decision about unknown text; the engine's
+  hard quit saves a draft first and is the operator's to extend), and `promptSuggestionEnabled` in the user's
+  settings file (it would change the operator's own sessions too). Tests, failing first:
+  TestClaudePanesStartWithoutPromptSuggestions.
 
 ## Agents in panes
 
