@@ -1858,6 +1858,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex, TestARoundWithoutCodexNeverApproves,
   TestAReviewWithoutCodexIsNotApprovedAsTheOperator, TestAtTheCodexHardCapARoundGetsNoSecondOpinionFromItsOwnJudge,
   TestUsageAndParkIdleDefaults.
+- **A park that refuses a composer says its shape** (2026-12-17, amends "An early park quits an agent with its
+  kind's exit keys, so Claude agents park"). From 12-15 to 12-17 the early park looked at 277 idle sessions: 262
+  parked at the first try and 15 never did, 303 `pr.session_park_failed` rows, every one "composer is not bare
+  before its ctrl+c", 192 of them two sessions of one PR. A session that fails once fails at every try, since its
+  screen does not change, so "most early parks fail" was wrong: a few sessions never park, and each idle Claude
+  holds about 160 MB for as long as that lasts. The layout is not the cause. The idle pane of one such session (a
+  200-column pane: a transcript, two `∷` notices, the labelled top rule, a bare prompt, the bottom rule, two status
+  lines, the second ending in "← 1 agent") reads as a bare composer through the same path
+  (`testdata/claude_idle_200.txt`, a new case of TestAnEarlyParkSendsTheExitKeysOnlyAtABareComposer, which passes
+  before and after this entry and pins the layout), so neither the background-agent marker, nor notices above the
+  rule, nor a second status line refuses a park, and the marker needs no fact of its own: the run that ended
+  the session's turn already waited for its background work (`backgroundWait`), so the marker left on the
+  screen afterwards is not work the park would cut. What the event could not say was what the refusing screen held. Now the refusal
+  says it (`composerShape`, in the message and `QuitLookError.What`): "no composer on screen" and the missing part,
+  or how many lines the composer holds and how long the first is, never the text. The likeliest text in an idle
+  composer is Claude Code's next-prompt suggestion, dim text that a screen read cannot tell from a draft
+  (code.claude.com/docs "Prompt suggestions"); the next failure's event will say whether that is so. Rejected:
+  a ctrl+c or an exit into a composer whose text is unknown (a person may have typed it; the engine's hard quit
+  saves such a draft first and waits for the same digest twice, a choice for the operator and not a side effect
+  of this fix), reading "← 1 agent" as busy or as idle (it appears in parked and refused panes alike), and
+  recording the composer's text or a prefix of it (it is private). Tests, failing first:
+  TestAnEarlyParkSaysWhatShapeOfComposerItRefused.
 
 ## Agents in panes
 

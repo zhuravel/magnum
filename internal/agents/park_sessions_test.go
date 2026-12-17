@@ -697,6 +697,7 @@ func TestAnEarlyParkSendsTheExitKeysOnlyAtABareComposer(t *testing.T) {
 		{"claude 2.1.303's idle pane, 53 columns", idle("claude_idle_narrow.txt"), true},
 		{"claude 2.1.346's idle pane, 37 columns", idle("claude_idle_37.txt"), true},
 		{"claude's idle pane, 38 columns, under a line of notices", idle("claude_idle_38.txt"), true},
+		{"claude 2.1.346's idle pane, 200 columns, a background agent in its status line under two notices", idle("claude_idle_200.txt"), true},
 		{"claude's idle layout", claudeAtPrompt, true},
 		{"a bare prompt with no top rule", "⏺ Review written.\n\n❯\n" + composerRule + "\n  ? for shortcuts\n", false},
 		{"a bare prompt between plain rules", "⏺ Review written.\n\n" + composerRule + "\n  ❯\n" + composerRule + "\n  ? for shortcuts\n", true},
