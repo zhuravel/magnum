@@ -633,6 +633,9 @@ type Deps struct {
 	// without herdr, and a job then fails).
 	stagingResolver *stagingResolver
 	stagingAgents   func(stagingAgentJob) (stagingAgent, error)
+	// paneEnds ends the learn jobs' agents no job owns (pane_leftovers.go);
+	// zero without herdr, which sweeps nothing.
+	paneEnds paneEnds
 	// whiteboardReserved runs right after a whiteboard job reserved its PR,
 	// before its drain's re-check (startWhiteboard); nil but in tests,
 	// which answer requests on that reservation there.
@@ -1074,6 +1077,12 @@ type Engine struct {
 	landRetry    time.Time  // a landing that failed short of a hold tries again after it (the tick's goroutine only)
 	corpusMu     sync.Mutex // one rewrite of the learned corpus at a time (learn_corpus.go)
 
+	// leftoverChecked is the last sweep of the learn jobs' leftover agents
+	// (sweepLearnPanes), and leftoverSaid what it recorded of those it found
+	// (the tick's goroutine only).
+	leftoverChecked time.Time
+	leftoverSaid    map[leftoverKey]bool
+
 	usageMu   sync.Mutex // the Codex budget (budget.go)
 	usageRead time.Time
 	usageSnap *usage.Snapshot
@@ -1360,6 +1369,8 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		d.Critic = paneCritics(pd)
 		d.Editor = paneEditors(pd)
 		d.stagingAgents = paneStagingAgents(pd) // staging_resolve_agent.go: the staging resolver's agent
+		// pane_leftovers.go: the agents of the learn jobs no job owns.
+		d.paneEnds = paneEnds{Keys: pd.Keys, CloseWorkspace: pd.CloseWorkspace}
 	}
 	if a.Layout.Home != "" && !a.DryRun && a.AgentTag == "" && a.Git != nil && a.Runner != nil && a.Config != nil {
 		// The skill editor works on the checkout the daemon runs from.
@@ -1770,6 +1781,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.flagTick(ctx, ts)      // codex_flag.go
 	e.maybeReconcile(ctx)
 	e.autoRepairSlots(ctx) // slot_auto_repair.go: one broken pool slot at a time, once the heavy worker is idle
+	// pane_leftovers.go: the learn jobs' agents no job owns, before a job starts its own.
+	e.sweepLearnPanes(ctx, ts)
 	e.maybeRetro(ctx)
 	e.noteRetroRunning(ctx) // inflight.go
 	e.maybeCurate(ctx)

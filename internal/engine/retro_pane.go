@@ -163,7 +163,9 @@ func (d paneDeps) withDefaults() paneDeps {
 // Quit ends at Close, still at work after its interrupt, is ended by closing
 // its workspace when that is its own (ownWorkspace: the spec's label, its
 // pane alone): the staging resolver's, whose slot goes back right after its
-// Close. The retro, the curator, the critic and the editor never force it.
+// Close. The retro, the curator, the critic and the editor never force it at
+// their Close; an agent that stays is the tick's to end once no job runs
+// (sweepLearnPanes).
 type paneSpec struct {
 	what        string
 	workspace   string
@@ -602,15 +604,7 @@ func (c *paneAgent) clearLeftover(ctx context.Context) error {
 		}
 		if attempt == 0 {
 			c.d.Logger.Warn(c.spec.what+": ending an agent an earlier run left behind", "agent", name, "workspace", a.WorkspaceID)
-			switch {
-			case ownWorkspace(snap, a.WorkspaceID, a.PaneID, c.spec.workspace) && c.d.CloseWorkspace != nil:
-				err = c.d.CloseWorkspace(ctx, a.WorkspaceID)
-			case c.d.Keys != nil:
-				err = c.d.Keys(ctx, name, "ctrl+c")
-				if err == nil && c.d.Sleep(ctx, time.Second) == nil {
-					err = c.d.Keys(ctx, name, "ctrl+c")
-				}
-			}
+			err = paneEnds{Keys: c.d.Keys, CloseWorkspace: c.d.CloseWorkspace}.end(ctx, c.d.Sleep, snap, a, c.spec.workspace)
 			if err != nil && !herdrGone(err) {
 				return fmt.Errorf("end the leftover agent %s: %w", name, err)
 			}
@@ -729,11 +723,20 @@ func (c *paneAgent) wait(ctx context.Context, id string) paneTurn {
 // interrupt stops the agent's turn (esc), so it neither writes late nor
 // keeps the workspace busy. It reports whether the esc was sent.
 func (c *paneAgent) interrupt(ctx context.Context, run store.Run) bool {
-	if c.d.Keys == nil || run.SessionID == nil {
+	if run.SessionID == nil {
 		return false
 	}
 	s, err := c.st.SessionByID(context.WithoutCancel(ctx), *run.SessionID)
 	if err != nil {
+		return false
+	}
+	return c.interruptSession(ctx, s, run.ID)
+}
+
+// interruptSession sends session s's agent the esc, for run (the log's: ""
+// for none). It reports whether the esc was sent.
+func (c *paneAgent) interruptSession(ctx context.Context, s store.Session, run string) bool {
+	if c.d.Keys == nil {
 		return false
 	}
 	target := store.Deref(s.AgentName)
@@ -744,7 +747,7 @@ func (c *paneAgent) interrupt(ctx context.Context, run store.Run) bool {
 		return false
 	}
 	if err := c.d.Keys(context.WithoutCancel(ctx), target, "esc"); err != nil {
-		c.d.Logger.Warn(c.spec.what+": interrupt the agent", "run", run.ID, "err", err)
+		c.d.Logger.Warn(c.spec.what+": interrupt the agent", "run", run, "err", err)
 		return false
 	}
 	return true
@@ -1035,7 +1038,11 @@ func (c *paneAgent) Close(ctx context.Context) error {
 // agent herdr shows working, so a Park right after the esc fails on an
 // agent that stops a second later. Park is then tried again while it
 // reports the agent busy (abortParkTries, 2 s apart). Without a turn in
-// flight nothing waits.
+// flight nothing waits, unless Park finds the agent busy all the same (its
+// answer was read while its background tasks ran, or an abandoned turn's
+// esc is a moment old): then the agent gets one esc, now, and the same wait
+// and tries. What still stays after the Quit is the sweep's
+// (pane_leftovers.go).
 func (c *paneAgent) release(ctx context.Context) error {
 	runs, err := c.st.RunsByPR(ctx, c.pr.ID)
 	if err != nil {
@@ -1062,6 +1069,20 @@ func (c *paneAgent) release(ctx context.Context) error {
 	}
 	if err != nil {
 		return errors.Join(perr, err)
+	}
+	if !interrupted && errors.Is(perr, agents.ErrBusy) && c.interruptSession(ctx, s, "") {
+		// No run of ours was open to interrupt, yet the agent works: its
+		// answer was read while it still ran background tasks (the
+		// curation of 2026-12-12 ended "ready" with eight of them), or a
+		// timed-out or blocked turn's run was abandoned with its esc a
+		// moment ago. Its work is over, so it is interrupted now, and
+		// parked once herdr shows it idle.
+		if c.d.Herdr != nil && !c.obs.waitAgentsQuietFor(ctx, c.pr.ID, paneQuietWait) {
+			c.d.Logger.Warn(c.spec.what+": the agent still works after its interrupt", "run", c.id, "waited", paneQuietWait)
+		}
+		if perr = c.park(ctx, true); perr == nil {
+			return nil
+		}
 	}
 	if qerr := c.mgr.Quit(ctx, s); qerr != nil {
 		if !c.spec.closeBusy {

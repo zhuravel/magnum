@@ -147,6 +147,12 @@ memory_hold_rounds = 1            # while that hold holds and the pressure is at
                                   # starts when fewer review rounds than this run (any round counts), so a machine
                                   # whose own apps keep the pressure at warn still gets its reviews; at critical none
                                   # starts (0 = the hold holds every automatic round)
+memory_hold_park_after = "2m"     # while that hold holds, an idle agent parks after idling this long instead of
+                                  # park_idle_after, when that is shorter, under the park's own guards (a reviewed or
+                                  # ineligible PR, or one whose round waits behind the hold; nothing in a run, at
+                                  # work or blocked; no slot you pinned or hold; no key you pressed within
+                                  # human_cooldown); a judge keeps judge_fresh_after until the pressure is critical
+                                  # ("0" = the hold parks no sooner; park_idle_after "0" turns every idle park off)
 test_workers = 2                  # every review pane gets VITEST_MAX_WORKERS (vitest 4), VITEST_MAX_THREADS and
                                   # VITEST_MAX_FORKS (vitest 2 and 3) set to this, and VITEST_MIN_THREADS and
                                   # VITEST_MIN_FORKS to 1, unless its pool's, role's or kind's env sets one; jest 29

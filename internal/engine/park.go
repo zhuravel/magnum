@@ -20,7 +20,9 @@ package engine
 // agents idle for up to 2 hours). A park that fails is tried again only
 // after twice the last wait, and its cause is recorded once (parkBackoff);
 // after one that failed because an agent did not quit, the PR's park tries
-// the hard mode.
+// the hard mode. While the memory hold is on (memory_hold.go) the thresholds
+// shrink to [daemon] memory_hold_park_after (2m), a judge's only at critical,
+// and a PR that waits for the hold's end is parked too (memoryParkAfter).
 
 import (
 	"context"
@@ -127,6 +129,14 @@ type parkPlan struct {
 	wait  []store.Session
 	keep  []store.Session
 	idle  time.Time
+	// ahead are the sessions of take that the memory hold's shorter
+	// threshold took before their normal one (park_idle_after, a judge's
+	// judge_fresh_after) would have, and waits says the PR's next round waits
+	// for the hold's end; memory says the plan is the hold's: it has either
+	// (memoryParkAfter).
+	ahead  []store.Session
+	waits  bool
+	memory bool
 	// stuck are the sessions blocked on a dialog after a command of
 	// magnum's own (stuckAfterCommand): a plan with any takes them alone,
 	// hard (quitStuck), and nothing else.
@@ -188,7 +198,12 @@ func (e *Engine) planPark(ctx context.Context, prID int64, sessions []store.Sess
 		if since := idleClock(s, ended); since.After(plan.idle) {
 			plan.idle = since
 		}
+		if now.Sub(idleClock(s, ended)) < e.parkNormalAfter(s.Role) {
+			plan.ahead = append(plan.ahead, s)
+		}
 	}
+	plan.waits = len(plan.take) > 0 && e.waitsForMemory(ctx, prID)
+	plan.memory = len(plan.ahead) > 0 || plan.waits
 	return plan, len(plan.take) > 0
 }
 
@@ -236,12 +251,29 @@ func (e *Engine) parkAfter(role string) time.Duration {
 	return after
 }
 
+// parkNormalAfter is parkAfter without the memory hold.
+func (e *Engine) parkNormalAfter(role string) time.Duration {
+	_, after := e.parkNormalThreshold(role)
+	return after
+}
+
 // parkThreshold is the key and the time a session of role idles before the
-// idle park takes it: [daemon] park_idle_after, or for a judge role
-// [pipeline] judge_fresh_after when that is longer (a live judge is reused
-// up to it, and the cold-judge rule starts the judge fresh after it; "0",
-// always resume, leaves the judge park_idle_after).
+// idle park takes it: parkNormalThreshold's, or while the memory hold is on
+// [daemon] memory_hold_park_after when that is shorter (memoryParkAfter).
 func (e *Engine) parkThreshold(role string) (key string, after time.Duration) {
+	key, after = e.parkNormalThreshold(role)
+	if early, ok := e.memoryParkAfter(e.judgeRole(role)); ok && early < after {
+		return "memory_hold_park_after", early
+	}
+	return key, after
+}
+
+// parkNormalThreshold is the key and the time a session of role idles before
+// the idle park takes it with no memory hold: [daemon] park_idle_after, or
+// for a judge role [pipeline] judge_fresh_after when that is longer (a live
+// judge is reused up to it, and the cold-judge rule starts the judge fresh
+// after it; "0", always resume, leaves the judge park_idle_after).
+func (e *Engine) parkNormalThreshold(role string) (key string, after time.Duration) {
 	after = e.cfg.Daemon.ParkIdleAfter.Duration
 	if fresh := e.cfg.Pipeline.JudgeFreshAfter.Duration; fresh > after && e.judgeRole(role) {
 		return "judge_fresh_after", fresh
@@ -325,8 +357,19 @@ func (e *Engine) waitsLong(ctx context.Context, prID int64, now time.Time, after
 	switch w.Reason {
 	case WaitPaused, WaitInfra, WaitDraining, WaitCap:
 		return true
+	case WaitMemory: // the hold's end is no time the park can measure: while its early park is on, the agents park
+		return e.memoryParking()
 	}
 	return w.Until.Sub(now) > after
+}
+
+// waitsForMemory reports whether the PR's wait is for the memory hold's end,
+// the wait waitsLong lets the park take while the hold's early park is on (a
+// PR the park may take at all, so the early park is on).
+func (e *Engine) waitsForMemory(ctx context.Context, prID int64) bool {
+	v, _ := e.getKV(ctx, KVPRWait(prID))
+	w, ok := ParseWait(v)
+	return ok && w.Reason == WaitMemory
 }
 
 // parkJob parks what planPark gives for the PR under its slot-work
@@ -373,16 +416,19 @@ func (e *Engine) parkJob(prID int64, at time.Time) func(ctx context.Context) err
 		if hard {
 			park = e.d.Agents.ParkHard
 		}
+		e.beginMemoryPark(ctx, subject, plan)
 		if err := park(ctx, pr); err != nil {
 			e.parkFailed(ctx, pr, subject, at, err, false)
+			e.endMemoryPark(ctx, plan, 0, err)
 			return nil
 		}
 		e.parkWorked(prID)
+		e.endMemoryPark(ctx, plan, len(plan.take), nil)
 		msg := fmt.Sprintf("parked %d idle agents (idle since %s); the next round resumes them", len(plan.take), plan.idle.Local().Format("15:04"))
 		if hard {
 			msg += " (hard: an agent did not quit at the plain park)"
 		}
-		e.event(ctx, "info", subject, "pr.parked", msg, nil)
+		e.event(ctx, "info", subject, "pr.parked", msg+e.memoryParkNote(plan), parkedData(plan, nil))
 		e.closeRetiredPanes(ctx, pr) // retired_panes.go: the next round resumes them in new panes
 		return nil
 	}
@@ -403,7 +449,9 @@ func (e *Engine) parkEarly(ctx context.Context, plan parkPlan, at time.Time) {
 	for i, s := range plan.take {
 		ids[i] = s.ID
 	}
+	e.beginMemoryPark(ctx, subject, plan)
 	parked, err := e.d.Agents.ParkSessions(ctx, plan.pr, ids)
+	e.endMemoryPark(ctx, plan, len(parked), err)
 	if len(parked) > 0 {
 		if err == nil {
 			e.parkWorked(plan.pr.ID)
@@ -413,7 +461,7 @@ func (e *Engine) parkEarly(ctx context.Context, plan parkPlan, at time.Time) {
 		if stays := e.parkStays(plan); len(stays) > 0 {
 			msg += "; " + strings.Join(stays, "; ")
 		}
-		e.event(ctx, "info", subject, "pr.parked", msg+"; the next round resumes them", map[string]any{"roles": roles, "partial": true})
+		e.event(ctx, "info", subject, "pr.parked", msg+"; the next round resumes them"+e.memoryParkNote(plan), parkedData(plan, map[string]any{"roles": roles, "partial": true}))
 		e.closeRetiredPanes(ctx, plan.pr) // retired_panes.go: a pane the early park had to leave, the workspace stays
 	}
 	if err != nil {
@@ -441,6 +489,73 @@ func (e *Engine) parkedThresholds(sessions []store.Session) string {
 		groups[i] = fmt.Sprintf("%s (%s)", strings.Join(roles[label], ", "), label)
 	}
 	return strings.Join(groups, " and ")
+}
+
+// parkedData is the data of a pr.parked event: data (nil: none), and
+// memory_hold when the plan is the memory hold's.
+func parkedData(plan parkPlan, data map[string]any) map[string]any {
+	if !plan.memory {
+		return data
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	data["memory_hold"] = true
+	return data
+}
+
+// memoryParkWords says why a memory-hold plan parks now: each group of the
+// sessions it took ahead, with the threshold it would have waited for
+// ("claude-review, claude-simplify idled past memory_hold_park_after (2m),
+// not park_idle_after (15m)"), and the PR's wait for the hold's end.
+func (e *Engine) memoryParkWords(plan parkPlan) string {
+	var labels []string
+	roles := map[string][]string{}
+	for _, s := range plan.ahead {
+		key, after := e.parkNormalThreshold(s.Role)
+		label := key + " (" + humanDuration(after) + ")"
+		if _, ok := roles[label]; !ok {
+			labels = append(labels, label)
+		}
+		roles[label] = append(roles[label], s.Role)
+	}
+	early := humanDuration(e.cfg.Daemon.MemoryHoldParkAfter.Duration)
+	var groups []string
+	for _, label := range labels {
+		groups = append(groups, fmt.Sprintf("%s idled past memory_hold_park_after (%s), not %s", strings.Join(roles[label], ", "), early, label))
+	}
+	if plan.waits {
+		groups = append(groups, "its next round waits for the memory pressure to ease")
+	}
+	return strings.Join(groups, "; ")
+}
+
+// memoryParkNote is memoryParkWords as the PR's park says it after its
+// event ("" for a plan that is not the hold's).
+func (e *Engine) memoryParkNote(plan parkPlan) string {
+	if !plan.memory {
+		return ""
+	}
+	return " (memory hold: " + e.memoryParkWords(plan) + ")"
+}
+
+// beginMemoryPark records, before the park of a memory-hold plan, that it
+// begins and why (pr.memory_park_begin); any other plan records nothing.
+func (e *Engine) beginMemoryPark(ctx context.Context, subject string, plan parkPlan) {
+	if !plan.memory {
+		return
+	}
+	e.event(ctx, "info", subject, "pr.memory_park_begin", "memory hold: "+e.memoryParkWords(plan)+"; parking "+strings.Join(sessionRoles(plan.take), ", "),
+		map[string]any{"roles": sessionRoles(plan.take), "park_after": e.cfg.Daemon.MemoryHoldParkAfter.String()})
+}
+
+// endMemoryPark counts the agents a memory-hold plan's park took (n, beside
+// a failure too) and its failure, in the hold's record. A park the daemon's
+// stop cut short counts no failure.
+func (e *Engine) endMemoryPark(ctx context.Context, plan parkPlan, n int, err error) {
+	if plan.memory {
+		e.noteMemoryParked(ctx, plan.pr.ID, n, err != nil && ctx.Err() == nil)
+	}
 }
 
 // parkPlanned is what a dry run records of plan: how many agents the PR's

@@ -18,6 +18,14 @@ package engine
 // hours on the operator's own apps, macOS kept the swap near full, and the
 // hold held 24 PRs while magnum ran no agent at all, which relieved
 // nothing. At critical it holds every automatic round.
+//
+// The hold also parks idle agents early (DECISIONS "While the memory hold
+// holds, idle agents park after memory_hold_park_after"): the idle park
+// takes a session that idled park_idle_after (15m), and on a machine short of
+// memory that wait is memory held for nothing, so while the hold is on a
+// session parks after [daemon] memory_hold_park_after (2m) of idling. The
+// guards of the idle park stay, a judge keeps judge_fresh_after except at
+// critical, and the hold's record counts what the early park took.
 
 import (
 	"cmp"
@@ -26,6 +34,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -67,27 +76,75 @@ const (
 // not be read. Rounds is [daemon] memory_hold_rounds as the hold began: how
 // many review rounds may run at a time while the pressure is at warn (0: a
 // hold of every automatic round, as a record of an older daemon reads).
+// ParkAfter is [daemon] memory_hold_park_after as the hold began ("2m"): how
+// long an agent idles before the hold's early park takes it (empty: none, as a
+// record of an older daemon reads), and ParkedAgents, ParkedPRs and ParkFailures what
+// that park took and failed since the hold began (ParkedPRs counts each PR
+// once).
 type MemoryHold struct {
-	Since     time.Time   `json:"since"`
-	HighSince time.Time   `json:"high_since"`
-	Pressure  string      `json:"pressure"`
-	Rounds    int         `json:"rounds,omitempty"`
-	Largest   []string    `json:"largest,omitempty"`
-	Swap      *MemorySwap `json:"swap,omitempty"`
-	Top       []string    `json:"top,omitempty"`
-	Stacks    []string    `json:"stacks,omitempty"`
+	Since        time.Time   `json:"since"`
+	HighSince    time.Time   `json:"high_since"`
+	Pressure     string      `json:"pressure"`
+	Rounds       int         `json:"rounds,omitempty"`
+	ParkAfter    string      `json:"park_after,omitempty"`
+	ParkedAgents int         `json:"parked_agents,omitempty"`
+	ParkedPRs    int         `json:"parked_prs,omitempty"`
+	ParkFailures int         `json:"park_failures,omitempty"`
+	Largest      []string    `json:"largest,omitempty"`
+	Swap         *MemorySwap `json:"swap,omitempty"`
+	Top          []string    `json:"top,omitempty"`
+	Stacks       []string    `json:"stacks,omitempty"`
 }
 
 // Line is the hold as the memory line says it: "new automatic rounds held
 // since 09:17 (warn or critical since 09:07; at warn 1 automatic round
-// still runs at a time, at critical none)", without the part after the
-// semicolon when Rounds is 0.
+// still runs at a time, at critical none; idle agents park after 2m, a judge
+// only at critical; 3 agents of 2 PRs parked so far, 1 park failed)", each
+// part after the first without its own words when Rounds or ParkAfter is 0.
 func (h MemoryHold) Line(now time.Time) string {
 	since := "warn or critical since " + textx.Clock(h.HighSince, now)
-	if f := memoryHoldFloor(h.Rounds); f != "" {
-		since += "; " + f
+	for _, part := range []string{memoryHoldFloor(h.Rounds), h.parkWords()} {
+		if part != "" {
+			since += "; " + part
+		}
 	}
 	return fmt.Sprintf("new automatic rounds held since %s (%s)", textx.Clock(h.Since, now), since)
+}
+
+// parkWords says when the hold's early park takes an idle agent and what it
+// took so far: "idle agents park after 2m, a judge only at critical; 3
+// agents of 2 PRs parked so far, 1 park failed" ("" without ParkAfter).
+func (h MemoryHold) parkWords() string {
+	words := h.parkPolicy()
+	if words == "" {
+		return ""
+	}
+	if sum := memoryHoldParkedSum(h.ParkedAgents, h.ParkedPRs, h.ParkFailures); sum != "" {
+		words += "; " + sum + " so far"
+	}
+	return words
+}
+
+// parkPolicy is "idle agents park after 2m, a judge only at critical" ("" for
+// a hold without the early park).
+func (h MemoryHold) parkPolicy() string {
+	if h.ParkAfter == "" {
+		return ""
+	}
+	return fmt.Sprintf("idle agents park after %s, a judge only at critical", h.ParkAfter)
+}
+
+// memoryHoldParkedSum is what the early park took and failed: "3 agents of 2
+// PRs parked, 1 park failed" ("" for none of either).
+func memoryHoldParkedSum(agents, prs, failures int) string {
+	var parts []string
+	if agents > 0 {
+		parts = append(parts, fmt.Sprintf("%s of %s parked", textx.Count(agents, "agent", "agents"), textx.Count(prs, "PR", "PRs")))
+	}
+	if failures > 0 {
+		parts = append(parts, textx.Count(failures, "park", "parks")+" failed")
+	}
+	return strings.Join(parts, ", ")
 }
 
 // memoryHoldFloor says what still runs while a hold with rounds holds: "at
@@ -161,9 +218,23 @@ type memoryHoldWatch struct {
 	normals   int
 	// on is the hold while it lasts.
 	on atomic.Pointer[MemoryHold]
+	// critical says the level that counts is critical (memoryWatch.level,
+	// which the tick alone reads): the heavy worker's park plans read it.
+	critical atomic.Bool
+	// recMu orders the writes of the hold's record, and guards parked, what
+	// the early park took since the hold began: the park jobs add to it on
+	// the heavy worker.
+	recMu  sync.Mutex
+	parked memoryHoldParked
 	// names is the read of the largest process groups for the notice of
 	// the hold that began at its since; nil when none is in flight.
 	names chan memoryHoldNames
+}
+
+// memoryHoldParked is what the hold's early park took and failed.
+type memoryHoldParked struct {
+	agents, failures int
+	prs              map[int64]bool
 }
 
 // memoryHoldNames are the largest process groups read for the notice of the
@@ -218,6 +289,49 @@ func (e *Engine) memoryWait() (Wait, bool) {
 	return Wait{Reason: WaitMemory, Detail: "the memory pressure to ease (" + strings.Join(parts, "; ") + ")"}, true
 }
 
+// memoryParkAfter is how long a session idles before the idle park takes it
+// while the memory hold is on (ok false: the hold is not on, or
+// memory_hold_park_after is 0, and the park keeps its own thresholds): [daemon]
+// memory_hold_park_after, for a judge only at critical. It runs on the heavy
+// worker as well as on the tick.
+func (e *Engine) memoryParkAfter(judge bool) (after time.Duration, ok bool) {
+	w := &e.mem.hold
+	after = e.cfg.Daemon.MemoryHoldParkAfter.Duration
+	if after <= 0 || w.on.Load() == nil || (judge && !w.critical.Load()) {
+		return 0, false
+	}
+	return after, true
+}
+
+// memoryParking reports whether the hold's early park is on: a PR that waits
+// for the hold's end has no round to keep its agents warm for (waitsLong).
+func (e *Engine) memoryParking() bool {
+	_, ok := e.memoryParkAfter(false)
+	return ok
+}
+
+// noteMemoryParked adds what a park job took of PR prID under the hold (n
+// agents; failed: the park failed, with or beside the agents it took) to the
+// hold's count and records it, while the hold is on.
+func (e *Engine) noteMemoryParked(ctx context.Context, prID int64, n int, failed bool) {
+	w := &e.mem.hold
+	w.recMu.Lock()
+	defer w.recMu.Unlock()
+	if n > 0 {
+		if w.parked.prs == nil {
+			w.parked.prs = map[int64]bool{}
+		}
+		w.parked.agents += n
+		w.parked.prs[prID] = true
+	}
+	if failed {
+		w.parked.failures++
+	}
+	if h := w.on.Load(); h != nil {
+		e.writeMemoryHold(ctx, *h)
+	}
+}
+
 // noteMemoryHold follows the level of a recorded sample: a sample at warn or
 // critical starts or extends the run, and memory_hold_after into it the hold
 // starts (startMemoryHold); while the hold lasts, such a sample's read of
@@ -265,16 +379,24 @@ func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample, why *memory
 func (e *Engine) startMemoryHold(ctx context.Context, s MemorySample, why *memoryWhy) {
 	w := &e.mem.hold
 	h := &MemoryHold{Since: s.SampledAt, HighSince: w.highSince, Pressure: s.Pressure, Rounds: e.cfg.Daemon.MemoryHoldRounds}
+	if after := e.cfg.Daemon.MemoryHoldParkAfter.Duration; after > 0 {
+		h.ParkAfter = humanDuration(after)
+	}
 	why.apply(h, s)
+	w.recMu.Lock()
+	w.parked = memoryHoldParked{} // the early park's count starts again
+	w.recMu.Unlock()
 	w.on.Store(h)
 	e.recordMemoryHold(ctx, *h)
-	floor := memoryHoldFloor(h.Rounds)
-	if floor != "" {
-		floor += "; "
+	policy := ""
+	for _, part := range []string{memoryHoldFloor(h.Rounds), h.parkPolicy()} {
+		if part != "" {
+			policy += part + "; "
+		}
 	}
 	e.event(ctx, "warn", "", EventMemoryHold, fmt.Sprintf("new automatic review rounds held: the memory pressure has been warn or critical since %s (%s now); "+
-		"%srequested rounds and `magnum review` still run, and %d normal samples in a row resume them", textx.Clock(h.HighSince, s.SampledAt), s.Pressure, floor, memoryHoldNormals),
-		map[string]any{"pressure": s.Pressure, "high_since": h.HighSince, "after": e.cfg.Daemon.MemoryHoldAfter.String(), "rounds": h.Rounds})
+		"%srequested rounds and `magnum review` still run, and %d normal samples in a row resume them", textx.Clock(h.HighSince, s.SampledAt), s.Pressure, policy, memoryHoldNormals),
+		map[string]any{"pressure": s.Pressure, "high_since": h.HighSince, "after": e.cfg.Daemon.MemoryHoldAfter.String(), "rounds": h.Rounds, "park_after": h.ParkAfter})
 	if e.d.MachineProcs.Table == nil {
 		e.noticeMemoryHold(*h)
 		return
@@ -327,12 +449,36 @@ func (e *Engine) endMemoryHold(ctx context.Context, s MemorySample, why string) 
 	}
 	e.mem.hold.names = nil
 	e.delKV(ctx, KVMemoryHold)
-	e.event(ctx, "info", "", EventMemoryHold, fmt.Sprintf("new automatic review rounds resume: %s (held since %s)", why, textx.Clock(h.Since, s.SampledAt)),
-		map[string]any{"pressure": s.Pressure, "since": h.Since})
+	msg := fmt.Sprintf("new automatic review rounds resume: %s (held since %s)", why, textx.Clock(h.Since, s.SampledAt))
+	if sum := e.memoryParkedSum(); sum != "" {
+		msg += "; its early park: " + sum
+	}
+	e.event(ctx, "info", "", EventMemoryHold, msg, map[string]any{"pressure": s.Pressure, "since": h.Since})
 }
 
-// recordMemoryHold writes h to KVMemoryHold.
+// memoryParkedSum is what the hold's early park took and failed since the
+// hold began, as the hold's end says it ("3 agents of 2 PRs parked, 1 park
+// failed"; "" for none).
+func (e *Engine) memoryParkedSum() string {
+	w := &e.mem.hold
+	w.recMu.Lock()
+	defer w.recMu.Unlock()
+	return memoryHoldParkedSum(w.parked.agents, len(w.parked.prs), w.parked.failures)
+}
+
+// recordMemoryHold writes h to KVMemoryHold, with what the early park took
+// so far.
 func (e *Engine) recordMemoryHold(ctx context.Context, h MemoryHold) {
+	w := &e.mem.hold
+	w.recMu.Lock()
+	defer w.recMu.Unlock()
+	e.writeMemoryHold(ctx, h)
+}
+
+// writeMemoryHold is recordMemoryHold under recMu.
+func (e *Engine) writeMemoryHold(ctx context.Context, h MemoryHold) {
+	p := e.mem.hold.parked
+	h.ParkedAgents, h.ParkedPRs, h.ParkFailures = p.agents, len(p.prs), p.failures
 	if err := writeKVJSON(ctx, e, KVMemoryHold, "memory hold", h); err != nil {
 		e.warnUnlessStopped(ctx, err, "record the memory hold")
 	}
@@ -350,6 +496,9 @@ func (e *Engine) noticeMemoryHold(h MemoryHold) {
 	}
 	body := fmt.Sprintf("Pressure warn or critical for %s (since %s): %s; requested ones and `magnum review` run.",
 		humanDuration(e.cfg.Daemon.MemoryHoldAfter.Duration), textx.Clock(h.HighSince, h.Since), wait)
+	if h.ParkAfter != "" { // short: the swap and the stacks come after it, and the toast's length cuts the end
+		body += " Idle agents park after " + h.ParkAfter + "."
+	}
 	if why := h.Why(); why != "" {
 		body += " Memory now: " + why + "."
 	}

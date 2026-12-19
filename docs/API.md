@@ -6711,12 +6711,14 @@ const (
     The values of [learn] restart.
 
 const (
-	DefaultMemoryHoldAfter  = 10 * time.Minute
-	DefaultMemoryHoldRounds = 1
-	DefaultTestWorkers      = 2
+	DefaultMemoryHoldAfter     = 10 * time.Minute
+	DefaultMemoryHoldRounds    = 1
+	DefaultMemoryHoldParkAfter = 2 * time.Minute
+	DefaultTestWorkers         = 2
 )
     The defaults of [daemon]'s guards against the agents' test runs
-    (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, TestWorkers).
+    (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, MemoryHoldParkAfter,
+    TestWorkers).
 
 const (
 	CurateOverLimit = "over_limit" // a repository past a limit, once its notes changed since the last curation
@@ -8523,13 +8525,17 @@ type Daemon struct {
 	// 1) is how many review rounds may run while the hold holds and the
 	// pressure is at warn: dispatch still starts an automatic round while
 	// fewer run (at critical none; 0 = the hold holds every automatic
-	// round). TestWorkers (default 2) caps the workers of the test runners
-	// the review panes start, through the env they read (TestWorkerEnv; 0 =
-	// no cap).
-	StraySweep       bool     `toml:"stray_sweep"`
-	MemoryHoldAfter  Duration `toml:"memory_hold_after"`
-	MemoryHoldRounds int      `toml:"memory_hold_rounds"`
-	TestWorkers      int      `toml:"test_workers"`
+	// round). MemoryHoldParkAfter (default 2m) is how long an idle agent
+	// idles before the idle park takes it while the hold holds, when that is
+	// shorter than park_idle_after (a judge keeps judge_fresh_after until
+	// the pressure is critical; 0 = the hold parks no sooner). TestWorkers
+	// (default 2) caps the workers of the test runners the review panes
+	// start, through the env they read (TestWorkerEnv; 0 = no cap).
+	StraySweep          bool     `toml:"stray_sweep"`
+	MemoryHoldAfter     Duration `toml:"memory_hold_after"`
+	MemoryHoldRounds    int      `toml:"memory_hold_rounds"`
+	MemoryHoldParkAfter Duration `toml:"memory_hold_park_after"`
+	TestWorkers         int      `toml:"test_workers"`
 
 	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
 	// bound: a PR whose review round has been due and not started this
@@ -12098,6 +12104,20 @@ const (
     pause.
 
 const (
+	// EventLeftoverBegin (info) is recorded before the sweep ends an agent.
+	EventLeftoverBegin = "learn.leftover_begin"
+	// EventLeftoverEnded (info) says it was ended.
+	EventLeftoverEnded = "learn.leftover_ended"
+	// EventLeftoverFailed (warn) says it could not be; the next sweep tries
+	// again, and says nothing more while the same agent stays.
+	EventLeftoverFailed = "learn.leftover_failed"
+	// EventLeftoverInterrupted (info) says an agent still at work got its
+	// esc; it is ended at a later sweep once herdr shows it idle.
+	EventLeftoverInterrupted = "learn.leftover_interrupted"
+)
+    The events of the learn jobs' leftover agents, on the learn subject.
+
+const (
 	// KVHerdrPanesMove is the move of magnum's panes that waits (PanesMove
 	// as JSON): written by each idle tick whose try stopped short, read by
 	// `magnum status` and doctor, deleted once the move is done or no longer
@@ -15410,14 +15430,18 @@ type MachineProcs struct {
     without Stacks and Folder (memory_hold_why.go).
 
 type MemoryHold struct {
-	Since     time.Time   `json:"since"`
-	HighSince time.Time   `json:"high_since"`
-	Pressure  string      `json:"pressure"`
-	Rounds    int         `json:"rounds,omitempty"`
-	Largest   []string    `json:"largest,omitempty"`
-	Swap      *MemorySwap `json:"swap,omitempty"`
-	Top       []string    `json:"top,omitempty"`
-	Stacks    []string    `json:"stacks,omitempty"`
+	Since        time.Time   `json:"since"`
+	HighSince    time.Time   `json:"high_since"`
+	Pressure     string      `json:"pressure"`
+	Rounds       int         `json:"rounds,omitempty"`
+	ParkAfter    string      `json:"park_after,omitempty"`
+	ParkedAgents int         `json:"parked_agents,omitempty"`
+	ParkedPRs    int         `json:"parked_prs,omitempty"`
+	ParkFailures int         `json:"park_failures,omitempty"`
+	Largest      []string    `json:"largest,omitempty"`
+	Swap         *MemorySwap `json:"swap,omitempty"`
+	Top          []string    `json:"top,omitempty"`
+	Stacks       []string    `json:"stacks,omitempty"`
 }
     MemoryHold is a hold of new automatic review rounds on lasting memory
     pressure: when it began (Since), the first sample of the run of warn and
@@ -15432,8 +15456,12 @@ type MemoryHold struct {
     that magnum's agents started in a scratch folder ("shop-e2e (3 containers,
     example/shop#7 claude-review)"). Each is empty when it could not be read.
     Rounds is [daemon] memory_hold_rounds as the hold began: how many review
-    rounds may run at a time while the pressure is at warn (0: a hold of every
-    automatic round, as a record of an older daemon reads).
+    rounds may run at a time while the pressure is at warn (0: a hold of
+    every automatic round, as a record of an older daemon reads). ParkAfter is
+    [daemon] memory_hold_park_after as the hold began ("2m"): how long an agent
+    idles before the hold's early park takes it (empty: none, as a record of an
+    older daemon reads), and ParkedAgents, ParkedPRs and ParkFailures what that
+    park took and failed since the hold began (ParkedPRs counts each PR once).
 
 func (h MemoryHold) LargestText() string
     LargestText is its largest process groups as one line: "largest: vitest ×9
@@ -15443,8 +15471,9 @@ func (h MemoryHold) LargestText() string
 func (h MemoryHold) Line(now time.Time) string
     Line is the hold as the memory line says it: "new automatic rounds held
     since 09:17 (warn or critical since 09:07; at warn 1 automatic round still
-    runs at a time, at critical none)", without the part after the semicolon
-    when Rounds is 0.
+    runs at a time, at critical none; idle agents park after 2m, a judge only at
+    critical; 3 agents of 2 PRs parked so far, 1 park failed)", each part after
+    the first without its own words when Rounds or ParkAfter is 0.
 
 func (h MemoryHold) StacksText() string
     StacksText names the Docker stacks magnum's agents started that are still

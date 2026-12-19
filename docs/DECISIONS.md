@@ -28144,6 +28144,85 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAtWarnTheMemoryHoldStillRunsOneAutomaticRoundAtATime (engine; TestLastingMemoryPressureHoldsNewAutomaticRounds
   now runs with `memory_hold_rounds = 0`); TestValidateMachineGuards, TestTheMachineGuardsAreOnByDefault (config);
   TestStatusNamesTheMemoryHoldsSwapTopProcessesAndDockerStacks (cli).
+- **A learn job's agent never outlives its job: Close interrupts one still at work, and the tick ends the ones no job
+  owns** (2026-12-17; amends "A Cancel of the staging resolver parks its agent after herdr shows it idle", which kept
+  these four agents from being forced). A notes curation that started on 2026-12-12 at 07:10 ended "ready" at 08:04,
+  and its agent sat in its pane, `done`, for 5.4 days (`hc ls` showed it on 2026-12-17, outside the registry's
+  sessions). The agent had started eight background tasks ("waiting for 8 background tasks"), and its pane showed it
+  at work for minutes after its transcript said idle. When the proposal was valid the job closed it: Park refused ("is
+  working: agent busy"), and so did Quit ("working before its ctrl+c, no key sent"), a `notes.curate_close` warning
+  said so, and nothing looked again. The only look for such an agent was `clearLeftover`, at the next agent start of
+  the same kind: it finds an agent by its tagged name, and off herdr (herdr-core, Rex) a name comes only from the
+  job's own scratch registry, a new one for every job, so it never lists an earlier job's agent. Four paths let an
+  agent outlive its job: (1) a Close with no run open to interrupt (`release` interrupted only runs still pending,
+  submitted or working) while the agent still works: its answer was read while its background tasks ran, or the
+  run of a turn that timed out or sat on a dialog was abandoned with its esc a moment ago; (2) a daemon that crashed
+  or whose stop left before the Close ended (`shutdownWait`), which runs no deferred Close; (3) a turn that ends on a
+  dialog nobody answers (Park refuses a blocked agent); (4) `clearLeftover`'s blindness off herdr. Now `release`
+  sends the agent one esc when Park refuses it as busy though none of its runs is open, waits for herdr to show it
+  idle (`paneQuietWait`) and parks it with Park's tries, as for a turn it interrupted; Quit, and the never-force rule
+  at Close, stay. And the tick sweeps (`sweepLearnPanes`, pane_leftovers.go): at its first tick and then every
+  5 minutes, while herdr answers and no learn job runs (it holds `learnMu` while it looks and acts, so no job starts
+  in between, and a tick that finds one running looks at the next), an agent in one of the four workspaces `learn
+  retro`, `learn notes`, `learn critic` and `learn skill` belongs to no job: one at work gets an esc, once per sweep,
+  and any other (idle, done, blocked, unknown) is ended as `clearLeftover` ends one (now the same code,
+  `paneEnds.end`): its workspace closed when it is its own (the label, its pane alone), else ctrl+c twice, the
+  workspace left to whoever split it. A workspace of a place the snapshot could not list is left alone. The sweep
+  records `learn.leftover_begin`, `learn.leftover_ended`, `learn.leftover_failed` (warn) and
+  `learn.leftover_interrupted`, each once for an agent that stays. A dry run and `--once` sweep nothing; the staging
+  resolver's agent is not swept (its job is in the registry, and a restarted daemon finds it again or ends it with
+  the job). Rejected: forcing the close of a busy agent at Close for these four (the 2026-11-09 reason holds: only the
+  resolver's slot goes back right after its Close; the sweep ends them at most 5 minutes later, and the editor's
+  worktree check already refuses an edit written after the Close); finding them by the tagged name (herdr only);
+  reading the stale scratch registries a failed Close keeps (one row each, which a workspace's label shows on every
+  backend); a config key (the sweep touches four labelled workspaces no job owns, and clearLeftover reaches as far);
+  a second look before ending (no job runs while the lock is held). Risks, accepted: a daemon of another checkout in
+  the same herdr session with a learn job of its own would be swept (clearLeftover reaches as far), and text typed
+  into the composer of an orphaned learn agent is lost with it (nobody types there). Tests, each failing without its
+  guard: TestAPaneAgentStillAtWorkAfterItsAnswerWasReadIsInterruptedAndParked (the 2026-12-12 refusal text, on
+  master); TestTheSweepEndsAnAgentOfALearnWorkspaceNoJobOwns (four workspaces, four statuses),
+  TestTheSweepLeavesTheAgentOfARunningLearnJobAlone, TestTheSweepInterruptsAnAgentAtWorkAndEndsItOnceIdle,
+  TestTheSweepQuitsAnAgentBesideAPaneOfYoursWithoutClosingTheWorkspace, TestTheSweepLeavesEveryOtherWorkspaceAlone,
+  TestTheSweepRunsAtTheFirstTickAndThenEveryFiveMinutes, TestTheSweepRecordsAnAgentItCannotEndOnce,
+  TestTheSweepLeavesAWorkspaceOfAPlaceThatDidNotAnswer, TestTheSweepDoesNothingInADryRun,
+  TestATickEndsTheLearnAgentAnEarlierDaemonLeft; TestPaneClassifierClearsALeftoverAgent passes unchanged. No new
+  dependencies.
+- **While the memory hold holds, idle agents park after `memory_hold_park_after`, not `park_idle_after`** (2026-12-17;
+  builds on "Lasting memory pressure holds new automatic review rounds" and the idle park). The hold stops new rounds
+  when the pressure stays at warn or critical, but the agents already live kept their warmth: a reviewed PR's
+  reviewers park 15 minutes after its round (`park_idle_after`) and its judge after 90 (`judge_fresh_after`), so a
+  machine short of memory held idle agents for up to an hour and a half longer than the hold needed. Now, while the
+  hold is on, `parkThreshold` returns [daemon] `memory_hold_park_after` (default `"2m"`; `"0"` = no change, else at
+  least `"1m"`) for a session when that is shorter than its normal threshold (`parkNormalThreshold`, the old rule). A
+  judge keeps `judge_fresh_after` unless the level that counts is critical (`memoryHoldWatch.critical`, stored where
+  `memoryWatch.level` is, because the park plans run on the heavy worker). Nothing else of the park changes:
+  `planPark` stays the one rule, so a PR that needs attention, a pinned or held slot, a keystroke within
+  `human_cooldown`, a round, fix job or whiteboard job in flight, an agent at work or blocked, and a session without a
+  conversation to resume keep their meaning. The idle clock still starts at the end of the PR's last round, fix job or
+  whiteboard job (`idleClock`), so the 2m floor is what keeps the fix cycle that follows a round from meeting a park in
+  the gap (`reserveParkWork` stays as well). A PR whose next round waits for the hold (`WaitMemory`) is parkable
+  while the early park is on (`waitsLong`): its wait has no end that the park can measure, so its agents never
+  parked, and a round that cannot start has nothing to keep them warm for. The early park lasts as long as the hold:
+  two normal samples in a row end both. `park_idle_after = "0"` still turns every idle park off. A park the hold
+  hurries (a session taken before its normal threshold, or a PR that waits for the hold) records
+  `pr.memory_park_begin` before it (info: the roles, the threshold each would have waited for, and the wait), then
+  `pr.parked` with `memory_hold: true` in its data and the reason after its words, or the usual `pr.park_failed`.
+  The hold's record (`machine.memory_hold`, which `magnum status` shows) gains `park_after` and counts
+  `parked_agents`, `parked_prs` and `park_failures` since the hold began; its start event, its toast and the
+  status line say when idle agents park, and its end event sums up what the park took. Rejected: parking once, at
+  the hold's start (an agent that ends a turn during the hold would wait the long wait); parking every agent at
+  once when the hold starts (the floor protects the fix cycle's gap and a human's next look); a second park
+  mechanism beside the threshold (the guards, the backoff and the early park of Claude sessions would each need a
+  copy); a 0 floor (a round ends on a tick, and the fix cycle starts a tick later). Tests, each failing without its
+  guard: TestTheMemoryHoldParksIdleReviewersBeforeParkIdleAfter (the judge stays at warn; begin, event, record,
+  the hold's end sum), TestTheMemoryHoldParksTheJudgeAtCriticalToo,
+  TestTheMemoryHoldsEarlyParkKeepsEveryGuardOfTheIdlePark (attention, pin, hold, keystroke, work, `0`),
+  TestTheMemoryHoldsEarlyParkWaitsItsFloorAfterTheWorkEnded, TestTheEarlyParkEndsWithTheMemoryHold,
+  TestTheMemoryHoldNeverDelaysThePark, TestAPRThatWaitsForTheMemoryHoldParksItsIdleAgents (warn, critical, `0`),
+  TestAFailedEarlyParkOfTheMemoryHoldIsRecordedAndCounted, TestTheMemoryHoldLineSaysWhenIdleAgentsParkAndWhatItParked
+  (engine); TestStatusSaysWhenTheMemoryHoldParksIdleAgentsAndWhatItParked (cli); the TestMachineGuards cases
+  (config). The two hold-toast tests changed their expected text: the toast gained one sentence, and its 400
+  characters now cut the third largest group, which the record keeps. No new dependencies.
 
 ## The factory (2026-11-03)
 

@@ -278,13 +278,17 @@ type Daemon struct {
 	// 1) is how many review rounds may run while the hold holds and the
 	// pressure is at warn: dispatch still starts an automatic round while
 	// fewer run (at critical none; 0 = the hold holds every automatic
-	// round). TestWorkers (default 2) caps the workers of the test runners
-	// the review panes start, through the env they read (TestWorkerEnv; 0 =
-	// no cap).
-	StraySweep       bool     `toml:"stray_sweep"`
-	MemoryHoldAfter  Duration `toml:"memory_hold_after"`
-	MemoryHoldRounds int      `toml:"memory_hold_rounds"`
-	TestWorkers      int      `toml:"test_workers"`
+	// round). MemoryHoldParkAfter (default 2m) is how long an idle agent
+	// idles before the idle park takes it while the hold holds, when that is
+	// shorter than park_idle_after (a judge keeps judge_fresh_after until
+	// the pressure is critical; 0 = the hold parks no sooner). TestWorkers
+	// (default 2) caps the workers of the test runners the review panes
+	// start, through the env they read (TestWorkerEnv; 0 = no cap).
+	StraySweep          bool     `toml:"stray_sweep"`
+	MemoryHoldAfter     Duration `toml:"memory_hold_after"`
+	MemoryHoldRounds    int      `toml:"memory_hold_rounds"`
+	MemoryHoldParkAfter Duration `toml:"memory_hold_park_after"`
+	TestWorkers         int      `toml:"test_workers"`
 
 	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
 	// bound: a PR whose review round has been due and not started this
@@ -1276,6 +1280,7 @@ func Defaults() *Config {
 			StraySweep:               true,
 			MemoryHoldAfter:          Duration{DefaultMemoryHoldAfter},
 			MemoryHoldRounds:         DefaultMemoryHoldRounds,
+			MemoryHoldParkAfter:      Duration{DefaultMemoryHoldParkAfter},
 			TestWorkers:              DefaultTestWorkers,
 			RoundOverdueAfter:        Duration{DefaultRoundOverdueAfter},
 			SlotAutoRepairEvery:      Duration{DefaultSlotAutoRepairEvery},
