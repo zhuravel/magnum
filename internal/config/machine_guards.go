@@ -7,16 +7,20 @@ import (
 )
 
 // The defaults of [daemon]'s guards against the agents' test runs
-// (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, TestWorkers).
+// (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, MemoryHoldParkAfter,
+// TestWorkers).
 const (
-	DefaultMemoryHoldAfter  = 10 * time.Minute
-	DefaultMemoryHoldRounds = 1
-	DefaultTestWorkers      = 2
+	DefaultMemoryHoldAfter     = 10 * time.Minute
+	DefaultMemoryHoldRounds    = 1
+	DefaultMemoryHoldParkAfter = 2 * time.Minute
+	DefaultTestWorkers         = 2
 )
 
 // validateMachineGuards checks [daemon] memory_hold_after,
-// memory_hold_rounds and test_workers: none may be negative (0 turns the
-// hold, the rounds it lets run at warn and the cap off).
+// memory_hold_rounds, memory_hold_park_after and test_workers: none may be
+// negative (0 turns the hold, the rounds it lets run at warn, its early
+// park and the cap off), and the early park's idle time is at least 1m, as
+// park_idle_after's is.
 func (d Daemon) validateMachineGuards() []error {
 	var errs []error
 	if d.MemoryHoldAfter.Duration < 0 {
@@ -24,6 +28,9 @@ func (d Daemon) validateMachineGuards() []error {
 	}
 	if d.MemoryHoldRounds < 0 {
 		errs = append(errs, fmt.Errorf("daemon.memory_hold_rounds must be 0 (the hold holds every automatic round) or positive, got %d", d.MemoryHoldRounds))
+	}
+	if p := d.MemoryHoldParkAfter.Duration; p != 0 && p < time.Minute {
+		errs = append(errs, fmt.Errorf("daemon.memory_hold_park_after must be 0 (the hold parks no sooner) or at least 1m, got %s", p))
 	}
 	if d.TestWorkers < 0 {
 		errs = append(errs, fmt.Errorf("daemon.test_workers must be 0 (no cap) or positive, got %d", d.TestWorkers))

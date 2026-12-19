@@ -459,6 +459,7 @@ func (e *Engine) noteMemoryLevel(ctx context.Context, s MemorySample) {
 		return
 	}
 	e.mem.level, e.mem.pending = s.Level, MemoryUnknown
+	e.mem.hold.critical.Store(s.Level == MemoryCritical) // the heavy worker's park plans read it
 	level, msg := "info", fmt.Sprintf("memory pressure %s (the first reading since the daemon started)", s.Pressure)
 	switch {
 	case prev == MemoryUnknown:

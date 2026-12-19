@@ -28148,6 +28148,42 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheSweepLeavesAWorkspaceOfAPlaceThatDidNotAnswer, TestTheSweepDoesNothingInADryRun,
   TestATickEndsTheLearnAgentAnEarlierDaemonLeft; TestPaneClassifierClearsALeftoverAgent passes unchanged. No new
   dependencies.
+- **While the memory hold holds, idle agents park after `memory_hold_park_after`, not `park_idle_after`** (2026-12-17;
+  builds on "Lasting memory pressure holds new automatic review rounds" and the idle park). The hold stops new rounds
+  when the pressure stays at warn or critical, but the agents already live kept their warmth: a reviewed PR's
+  reviewers park 15 minutes after its round (`park_idle_after`) and its judge after 90 (`judge_fresh_after`), so a
+  machine short of memory held idle agents for up to an hour and a half longer than the hold needed. Now, while the
+  hold is on, `parkThreshold` returns [daemon] `memory_hold_park_after` (default `"2m"`; `"0"` = no change, else at
+  least `"1m"`) for a session when that is shorter than its normal threshold (`parkNormalThreshold`, the old rule). A
+  judge keeps `judge_fresh_after` unless the level that counts is critical (`memoryHoldWatch.critical`, stored where
+  `memoryWatch.level` is, because the park plans run on the heavy worker). Nothing else of the park changes:
+  `planPark` stays the one rule, so a PR that needs attention, a pinned or held slot, a keystroke within
+  `human_cooldown`, a round, fix job or whiteboard job in flight, an agent at work or blocked, and a session without a
+  conversation to resume keep their meaning. The idle clock still starts at the end of the PR's last round, fix job or
+  whiteboard job (`idleClock`), so the 2m floor is what keeps the fix cycle that follows a round from meeting a park in
+  the gap (`reserveParkWork` stays as well). A PR whose next round waits for the hold (`WaitMemory`) is parkable
+  while the early park is on (`waitsLong`): its wait has no end that the park can measure, so its agents never
+  parked, and a round that cannot start has nothing to keep them warm for. The early park lasts as long as the hold:
+  two normal samples in a row end both. `park_idle_after = "0"` still turns every idle park off. A park the hold
+  hurries (a session taken before its normal threshold, or a PR that waits for the hold) records
+  `pr.memory_park_begin` before it (info: the roles, the threshold each would have waited for, and the wait), then
+  `pr.parked` with `memory_hold: true` in its data and the reason after its words, or the usual `pr.park_failed`.
+  The hold's record (`machine.memory_hold`, which `magnum status` shows) gains `park_after` and counts
+  `parked_agents`, `parked_prs` and `park_failures` since the hold began; its start event, its toast and the
+  status line say when idle agents park, and its end event sums up what the park took. Rejected: parking once, at
+  the hold's start (an agent that ends a turn during the hold would wait the long wait); parking every agent at
+  once when the hold starts (the floor protects the fix cycle's gap and a human's next look); a second park
+  mechanism beside the threshold (the guards, the backoff and the early park of Claude sessions would each need a
+  copy); a 0 floor (a round ends on a tick, and the fix cycle starts a tick later). Tests, each failing without its
+  guard: TestTheMemoryHoldParksIdleReviewersBeforeParkIdleAfter (the judge stays at warn; begin, event, record,
+  the hold's end sum), TestTheMemoryHoldParksTheJudgeAtCriticalToo,
+  TestTheMemoryHoldsEarlyParkKeepsEveryGuardOfTheIdlePark (attention, pin, hold, keystroke, work, `0`),
+  TestTheMemoryHoldsEarlyParkWaitsItsFloorAfterTheWorkEnded, TestTheEarlyParkEndsWithTheMemoryHold,
+  TestTheMemoryHoldNeverDelaysThePark, TestAPRThatWaitsForTheMemoryHoldParksItsIdleAgents (warn, critical, `0`),
+  TestAFailedEarlyParkOfTheMemoryHoldIsRecordedAndCounted, TestTheMemoryHoldLineSaysWhenIdleAgentsParkAndWhatItParked
+  (engine); TestStatusSaysWhenTheMemoryHoldParksIdleAgentsAndWhatItParked (cli); the TestMachineGuards cases
+  (config). The two hold-toast tests changed their expected text: the toast gained one sentence, and its 400
+  characters now cut the third largest group, which the record keeps. No new dependencies.
 
 ## The factory (2026-11-03)
 
