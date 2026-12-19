@@ -1267,6 +1267,13 @@ type fakeAgents struct {
 	// none), and bgUnread makes it answer that the transcript cannot be read.
 	bgTasks  map[string]int
 	bgUnread bool
+	// endLeftovers are the EndLeftovers calls (the run of each; not a call
+	// of calls, which the tests of the other calls compare whole), leftovers
+	// is how many processes a role's call ends (absent: none) and
+	// leftoversErr is what it fails with.
+	endLeftovers []store.Run
+	leftovers    map[string]int
+	leftoversErr error
 	// onRetell, when set, runs as Retell is called, once the run is back
 	// at work, with its run and text; retellErr fails Retell first, as a
 	// session that is gone does.
@@ -1972,6 +1979,22 @@ func (f *fakeAgents) BackgroundTasks(_ context.Context, run store.Run) (int, boo
 		return 0, false
 	}
 	return f.bgTasks[run.Role], true
+}
+
+// EndLeftovers notes run and answers leftovers for its role, or
+// leftoversErr.
+func (f *fakeAgents) EndLeftovers(_ context.Context, run store.Run) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endLeftovers = append(f.endLeftovers, run)
+	return f.leftovers[run.Role], f.leftoversErr
+}
+
+// endedLeftovers are the runs EndLeftovers was called for, in order.
+func (f *fakeAgents) endedLeftovers() []store.Run {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.endLeftovers)
 }
 
 // Retell records the text typed into run's agent ("retell:<role>"), puts

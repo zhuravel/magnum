@@ -246,23 +246,19 @@ func TestABlockedAgentOfAFinishedRoundGetsNoKeyAndItsPRNeedsAttention(t *testing
 	}
 	h.advance(2 * time.Hour)
 	h.tick()
-	if keys, n := kh.all(), h.staleTells(); len(keys) != 0 || n != 0 {
-		t.Fatalf("a blocked agent got keys %v and %d notes", keys, n)
+	if keys, n, ends := kh.all(), h.staleTells(), h.ag.endedLeftovers(); len(keys) != 0 || n != 0 || len(ends) != 0 {
+		t.Fatalf("a blocked agent got keys %v, %d notes and the leftovers ended for runs %+v", keys, n, ends)
 	}
 	h.agentStatus(pr.ID, "claude-simplify", herdr.StatusIdle)
 	h.tick()
 	h.wantState(2, store.PRRereviewPending)
 }
 
-// What is not a finished round's agent, or not magnum's to stop, is left
-// alone, however long it works: an agent a person typed into after the
-// round, one whose run is in flight (a job prompted it), one whose pane
-// herdr shows with another agent in it, one in a slot `magnum open`
-// pinned, and one of a PR a round holds. None gets a key or a note, and no
-// PR needs attention for it.
-func TestAStaleAgentIsLeftAloneWhenItIsNotAFinishedRoundsOrNotMagnumsToStop(t *testing.T) {
-	storetest.Parallel(t)
-	for name, set := range map[string]func(h *harness, pr store.PR, s store.Session, ended time.Time) func(){
+// notMagnumsToStop are the ways an agent at work stops being a finished
+// round's, or magnum's to stop: each sets one up (and may return what undoes
+// it) for the PR, the session of its agent and the end of its round.
+func notMagnumsToStop() map[string]func(h *harness, pr store.PR, s store.Session, ended time.Time) func() {
+	return map[string]func(h *harness, pr store.PR, s store.Session, ended time.Time) func(){
 		"a person typed after the round": func(h *harness, pr store.PR, _ store.Session, ended time.Time) func() {
 			if err := h.st.UpdatePR(h.ctx, pr.ID, func(u *store.PRUpdate) { u.Set("human_active_at", ended.Add(time.Minute)) }); err != nil {
 				h.t.Fatal(err)
@@ -298,7 +294,18 @@ func TestAStaleAgentIsLeftAloneWhenItIsNotAFinishedRoundsOrNotMagnumsToStop(t *t
 			}
 			return func() { h.e.unreserve(pr.ID) }
 		},
-	} {
+	}
+}
+
+// What is not a finished round's agent, or not magnum's to stop, is left
+// alone, however long it works: an agent a person typed into after the
+// round, one whose run is in flight (a job prompted it), one whose pane
+// herdr shows with another agent in it, one in a slot `magnum open`
+// pinned, and one of a PR a round holds. None gets a key or a note, and no
+// PR needs attention for it.
+func TestAStaleAgentIsLeftAloneWhenItIsNotAFinishedRoundsOrNotMagnumsToStop(t *testing.T) {
+	storetest.Parallel(t)
+	for name, set := range notMagnumsToStop() {
 		t.Run(name, func(t *testing.T) {
 			var kh *keyHerdr
 			h := newHarness(t, withKeys(&kh))
@@ -312,8 +319,8 @@ func TestAStaleAgentIsLeftAloneWhenItIsNotAFinishedRoundsOrNotMagnumsToStop(t *t
 				h.advance(10 * time.Minute)
 				h.tick()
 			}
-			if keys, n := kh.all(), h.staleTells(); len(keys) != 0 || n != 0 {
-				t.Errorf("keys %v and %d notes", keys, n)
+			if keys, n, ends := kh.all(), h.staleTells(), h.ag.endedLeftovers(); len(keys) != 0 || n != 0 || len(ends) != 0 {
+				t.Errorf("keys %v, %d notes and the leftovers ended for runs %+v", keys, n, ends)
 			}
 			if got := h.pr(2); got.State == store.PRNeedsAttention {
 				t.Errorf("the PR needs attention: %q", deref(got.LastError))
@@ -359,5 +366,357 @@ func TestTheWaitBehindAFinishedRoundsAgentNamesItsRoleAndSince(t *testing.T) {
 	}
 	if got := fmt.Sprint(w.Reason); got != WaitOther {
 		t.Fatalf("reason %q", got)
+	}
+}
+
+// lastEndedRun is the run the stale agent of session s last ended, which
+// the leftovers step names to Agents.EndLeftovers.
+func (h *harness) lastEndedRun(pr store.PR, s store.Session) store.Run {
+	h.t.Helper()
+	run, err := h.st.LastEndedRun(h.ctx, pr.ID, s.ID)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return run
+}
+
+// stalePressed ticks claude-simplify's PR to the stop key's moment (the
+// round ended staleBusyAfter and a minute before) and returns that moment.
+func (h *harness) stalePressed(ended time.Time) time.Time {
+	h.t.Helper()
+	h.at(ended.Add(staleBusyAfter + time.Minute))
+	h.tick()
+	return h.clock.Now()
+}
+
+// notReady is herdr's refusal of a note typed to an agent it shows at work.
+var notReady = &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentNotReady, Message: "agent is working"}
+
+// A review round ended while its claude-simplify still ran a background
+// shell: a bat pager that read a stdin that never closed, under a zsh the
+// agent started. The round's own end saw the agent idle by its transcript
+// and ended nothing. herdr showed it at work ("1 shell still running") for
+// 16 hours: the key did nothing, herdr refused every note, and magnum then
+// asked the operator, who killed the pager by hand and unblocked the PR in
+// a minute. Now staleLeftoversAfter after the key, the agent still at work,
+// magnum ends the processes it left (Agents.EndLeftovers, the agent's last
+// ended run), once, and when the agent is idle after that the PR is never
+// raised and its re-review starts.
+func TestAnAgentStillAtWorkAfterItsKeyAndRefusedNotesHasItsLeftoverProcessesEnded(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	pr, s, ended := h.staleRig()
+	run := h.lastEndedRun(pr, s)
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.tellErr = notReady
+	h.ag.leftovers = map[string]int{"claude-simplify": 1}
+	h.ag.mu.Unlock()
+	h.pushB2()
+
+	pressed := h.stalePressed(ended)
+	for h.clock.Now().Before(pressed.Add(staleLeftoversAfter - time.Minute)) {
+		h.advance(time.Minute)
+		h.tick()
+	}
+	if n := h.staleTells(); n < 2 {
+		t.Fatalf("stop notes tried %d times, want the refused ones tried again", n)
+	}
+	if got, evs := h.ag.endedLeftovers(), h.events(eventBusyStaleLeftoversBegin); len(got) != 0 || len(evs) != 0 {
+		t.Fatalf("leftovers ended before staleLeftoversAfter: calls %+v, events %+v", got, evs)
+	}
+
+	h.advance(time.Minute)
+	h.tick()
+	if got := h.ag.endedLeftovers(); len(got) != 1 || got[0].ID != run.ID || got[0].SessionID == nil || *got[0].SessionID != s.ID {
+		t.Fatalf("EndLeftovers calls = %+v, want one for run %s of session %d", got, run.ID, s.ID)
+	}
+	if evs := h.events(eventBusyStaleLeftoversBegin); len(evs) != 1 || evs[0].Level != "warn" || !strings.Contains(evs[0].Message, "claude-simplify of round 1 still works") {
+		t.Fatalf("%s events = %+v", eventBusyStaleLeftoversBegin, evs)
+	}
+	if evs := h.events(eventBusyStaleLeftovers); len(evs) != 1 || evs[0].Level != "info" || !strings.Contains(evs[0].Message, "ended 1 leftover process") {
+		t.Fatalf("%s events = %+v", eventBusyStaleLeftovers, evs)
+	}
+	if evs := h.events(eventBusyStaleLeftoversFailed); len(evs) != 0 {
+		t.Fatalf("%s events = %+v", eventBusyStaleLeftoversFailed, evs)
+	}
+	h.wantState(2, store.PRRereviewPending)
+
+	before := len(h.rd.all())
+	h.advance(time.Minute)
+	h.agentStatus(pr.ID, "claude-simplify", herdr.StatusIdle)
+	h.tick()
+	if evs := h.events(eventBusyStaleEnded); len(evs) != 1 {
+		t.Fatalf("%s events = %+v", eventBusyStaleEnded, evs)
+	}
+	if got := len(h.rd.all()); got != before+1 {
+		t.Fatalf("rounds = %d, want the re-review started (%d)", got, before+1)
+	}
+	h.at(pressed.Add(staleBusyAttention + 5*time.Minute))
+	h.tick()
+	if got := h.pr(2); got.State == store.PRNeedsAttention {
+		t.Fatalf("the PR needs attention after the agent went idle: %q", deref(got.LastError))
+	}
+	if got := h.ag.endedLeftovers(); len(got) != 1 {
+		t.Fatalf("EndLeftovers calls = %+v, want it once", got)
+	}
+}
+
+// A stop note that was typed gets StopGrace, the round's wait for the work
+// to stop, before the leftovers are ended: here the first two notes are
+// refused and the third typed at 4 minutes, so the leftovers wait for the
+// 6th minute, not the 5th.
+func TestTheLeftoversWaitForATypedStopNotesGrace(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	_, _, ended := h.staleRig()
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.tellErr = notReady
+	h.ag.mu.Unlock()
+	h.pushB2()
+
+	pressed := h.stalePressed(ended)
+	for range 3 { // notes refused at 1 and 2 minutes, the next due at 4
+		h.advance(time.Minute)
+		h.tick()
+	}
+	h.ag.mu.Lock()
+	h.ag.tellErr = nil
+	h.ag.mu.Unlock()
+	h.advance(time.Minute)
+	h.tick() // 4 minutes: the note is typed
+	if evs := h.events(eventBusyStaleTold); len(evs) != 1 {
+		t.Fatalf("%s events = %+v, want the note typed at %s", eventBusyStaleTold, evs, h.clock.Now().Sub(pressed))
+	}
+	h.advance(time.Minute)
+	h.tick() // 5 minutes: the note was typed a minute ago
+	if got := h.ag.endedLeftovers(); len(got) != 0 {
+		t.Fatalf("EndLeftovers calls = %+v a minute after the note was typed, want none", got)
+	}
+	h.advance(time.Minute)
+	h.tick()
+	if got := h.ag.endedLeftovers(); len(got) != 1 {
+		t.Fatalf("EndLeftovers calls = %+v StopGrace after the note, want one", got)
+	}
+}
+
+// An agent that still works after its leftovers were ended, which the stop
+// note did not stop either, moves the PR to needs_attention at
+// staleBusyAttention as before; the words say what magnum ended, and the
+// leftovers are ended once, not at every tick.
+func TestAnAgentStillAtWorkAfterItsLeftoversWereEndedNeedsAttentionWithWhatWasEnded(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	pr, _, ended := h.staleRig()
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.leftovers = map[string]int{"claude-simplify": 2}
+	h.ag.mu.Unlock()
+	h.pushB2()
+
+	pressed := h.stalePressed(ended)
+	for h.clock.Now().Before(pressed.Add(staleBusyAttention - time.Minute)) {
+		h.advance(time.Minute)
+		h.tick()
+	}
+	if got := h.ag.endedLeftovers(); len(got) != 1 {
+		t.Fatalf("EndLeftovers calls = %+v, want one in %s", got, staleBusyAttention)
+	}
+	h.wantState(2, store.PRRereviewPending)
+	h.at(pressed.Add(staleBusyAttention + time.Minute))
+	h.tick()
+	got := h.wantState(2, store.PRNeedsAttention)
+	for _, want := range []string{"claude-simplify of round 1 still works", "told it", "ended its 2 leftover processes"} {
+		if !strings.Contains(deref(got.LastError), want) {
+			t.Errorf("last_error %q lacks %q", deref(got.LastError), want)
+		}
+	}
+	h.advance(time.Hour)
+	h.tick()
+	if got := h.ag.endedLeftovers(); len(got) != 1 {
+		t.Fatalf("EndLeftovers calls = %+v while the PR needs attention, want the one", got)
+	}
+	h.agentStatus(pr.ID, "claude-simplify", herdr.StatusIdle)
+	h.tick()
+	h.wantState(2, store.PRRereviewPending)
+}
+
+// A daemon that slept through the whole window finds the key pressed
+// staleBusyAttention ago and the leftovers not yet ended: it ends them
+// first, and the PR needs attention only when the agent still works
+// staleLeftoversSettle later, not at the very next tick.
+func TestTheLeftoversAreEndedBeforeAnAgentIsRaisedAfterALongSleep(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	pr, _, ended := h.staleRig()
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.tellErr = notReady
+	h.ag.leftovers = map[string]int{"claude-simplify": 1}
+	h.ag.mu.Unlock()
+	h.pushB2()
+
+	pressed := h.stalePressed(ended)
+	h.at(pressed.Add(2 * staleBusyAttention))
+	h.tick()
+	if got := h.ag.endedLeftovers(); len(got) != 1 {
+		t.Fatalf("EndLeftovers calls = %+v, want the leftovers ended first", got)
+	}
+	h.wantState(2, store.PRRereviewPending)
+	h.tick()
+	h.wantState(2, store.PRRereviewPending)
+	h.advance(staleLeftoversSettle - time.Second)
+	h.agentStatus(pr.ID, "claude-simplify", herdr.StatusIdle)
+	h.tick()
+	if evs := h.events(eventBusyStaleEnded); len(evs) != 1 {
+		t.Fatalf("%s events = %+v, want the episode ended with the agent idle", eventBusyStaleEnded, evs)
+	}
+	if got := h.pr(2); got.State == store.PRNeedsAttention {
+		t.Fatalf("the PR needs attention after the agent went idle: %q", deref(got.LastError))
+	}
+}
+
+// The same long sleep, with an agent that still works a settle after its
+// leftovers were ended: the PR then needs attention.
+func TestAnAgentThatStillWorksASettleAfterALongSleepsLeftoversIsRaised(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	_, _, ended := h.staleRig()
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.leftovers = map[string]int{"claude-simplify": 1}
+	h.ag.mu.Unlock()
+	h.pushB2()
+
+	pressed := h.stalePressed(ended)
+	h.at(pressed.Add(2 * staleBusyAttention))
+	h.tick()
+	h.advance(staleLeftoversSettle)
+	h.tick()
+	h.wantState(2, store.PRNeedsAttention)
+	if got := h.ag.endedLeftovers(); len(got) != 1 {
+		t.Fatalf("EndLeftovers calls = %+v, want the one", got)
+	}
+}
+
+// What EndLeftovers cannot do is said and not tried again: the failure is a
+// warning, the PR's words carry it, and the PR needs attention at
+// staleBusyAttention as before.
+func TestALeftoversStepThatFailsIsSaidOnceAndTheOperatorIsAskedAtTheUsualTime(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	_, _, ended := h.staleRig()
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.tellErr = notReady
+	h.ag.leftoversErr = fmt.Errorf("agents: end the leftovers of claude-simplify: process table: boom")
+	h.ag.mu.Unlock()
+	h.pushB2()
+
+	pressed := h.stalePressed(ended)
+	h.at(pressed.Add(staleLeftoversAfter + time.Minute))
+	h.tick()
+	h.at(pressed.Add(staleBusyAttention + 2*time.Minute))
+	h.tick()
+	if got := h.ag.endedLeftovers(); len(got) != 1 {
+		t.Fatalf("EndLeftovers calls = %+v, want one: a failure is not tried again", got)
+	}
+	if evs := h.events(eventBusyStaleLeftoversFailed); len(evs) != 1 || evs[0].Level != "warn" || !strings.Contains(evs[0].Message, "process table: boom") {
+		t.Fatalf("%s events = %+v", eventBusyStaleLeftoversFailed, evs)
+	}
+	if evs := h.events(eventBusyStaleLeftovers); len(evs) != 0 {
+		t.Fatalf("%s events = %+v after a failure", eventBusyStaleLeftovers, evs)
+	}
+	got := h.wantState(2, store.PRNeedsAttention)
+	if !strings.Contains(deref(got.LastError), "could not end its leftover processes (agents: end the leftovers of claude-simplify: process table: boom)") {
+		t.Fatalf("last_error = %q", deref(got.LastError))
+	}
+}
+
+// An agent that finds nothing to end (EndLeftovers: 0, nil: its work is not
+// a shell of its own, say) is said so, and the PR is raised as before.
+func TestALeftoversStepThatFindsNothingToEndSaysSo(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	_, _, ended := h.staleRig()
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.mu.Unlock()
+	h.pushB2()
+
+	pressed := h.stalePressed(ended)
+	h.at(pressed.Add(staleLeftoversAfter))
+	h.tick()
+	if evs := h.events(eventBusyStaleLeftovers); len(evs) != 1 || !strings.Contains(evs[0].Message, "found no leftover process") {
+		t.Fatalf("%s events = %+v", eventBusyStaleLeftovers, evs)
+	}
+	h.at(pressed.Add(staleBusyAttention + 2*time.Minute))
+	h.tick()
+	got := h.wantState(2, store.PRNeedsAttention)
+	if !strings.Contains(deref(got.LastError), "found no leftover process to end") {
+		t.Fatalf("last_error = %q", deref(got.LastError))
+	}
+}
+
+// An agent that waits on a dialog, a person may need to answer: whatever
+// brought it there, its leftovers are never ended. Here the key was pressed
+// and the agent then showed a dialog, on a PR that waits for no round (so
+// nothing is raised, and only the leftovers step could act).
+func TestAnAgentThatShowsADialogAfterTheKeyHasNoLeftoversEnded(t *testing.T) {
+	var kh *keyHerdr
+	h := newHarness(t, withKeys(&kh))
+	pr, _, ended := h.staleRig()
+	h.ag.mu.Lock()
+	h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+	h.ag.leftovers = map[string]int{"claude-simplify": 1}
+	h.ag.mu.Unlock()
+
+	pressed := h.stalePressed(ended)
+	if keys := kh.all(); len(keys) != 1 {
+		t.Fatalf("keys = %v, want the one esc", keys)
+	}
+	h.agentStatus(pr.ID, "claude-simplify", herdr.StatusBlocked)
+	for h.clock.Now().Before(pressed.Add(2 * staleBusyAttention)) {
+		h.advance(5 * time.Minute)
+		h.tick()
+	}
+	if got := h.ag.endedLeftovers(); len(got) != 0 {
+		t.Fatalf("EndLeftovers calls = %+v for an agent on a dialog", got)
+	}
+}
+
+// An agent that stops being magnum's to stop after the key (a person typed,
+// a run began, the slot was pinned, another agent shows in its pane, a
+// round took the PR) gets no leftovers ended.
+func TestAnAgentThatStopsBeingMagnumsToStopAfterTheKeyHasNoLeftoversEnded(t *testing.T) {
+	storetest.Parallel(t)
+	for name, set := range notMagnumsToStop() {
+		t.Run(name, func(t *testing.T) {
+			var kh *keyHerdr
+			h := newHarness(t, withKeys(&kh))
+			pr, s, ended := h.staleRig()
+			h.ag.mu.Lock()
+			h.ag.bgTasks = map[string]int{"claude-simplify": 4}
+			h.ag.tellErr = notReady
+			h.ag.leftovers = map[string]int{"claude-simplify": 1}
+			h.ag.mu.Unlock()
+			h.pushB2()
+			pressed := h.stalePressed(ended)
+			done := set(h, pr, s, ended)
+			for h.clock.Now().Before(pressed.Add(staleBusyAttention + 10*time.Minute)) {
+				h.advance(time.Minute)
+				h.tick()
+			}
+			if got := h.ag.endedLeftovers(); len(got) != 0 {
+				t.Errorf("EndLeftovers calls = %+v", got)
+			}
+			if got := h.pr(2); got.State == store.PRNeedsAttention {
+				t.Errorf("the PR needs attention: %q", deref(got.LastError))
+			}
+			if done != nil {
+				done()
+			}
+		})
 	}
 }

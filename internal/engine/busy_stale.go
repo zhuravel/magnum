@@ -20,17 +20,28 @@ package engine
 // the round uses, once (esc; a judge ctrl+c). staleTellWait later it is
 // told the round's stop note (pipeline.StopBackgroundText); a note herdr
 // refuses is tried again at later ticks, each wait longer, until
-// staleBusyAttention after the key. An agent still at work then, or one on
-// a dialog (it gets no key: esc would answer the dialog) at
-// staleBusyAfter, moves the PR whose round it holds (queued or
-// rereview_pending, not forced) to needs_attention, kind agent_busy, with
-// words that name the role, the round and what magnum did. Once the agent
-// is idle, or is no longer magnum's to stop, the episode ends, and a PR it
-// moved goes back in line. Each step is an event on the PR. A dialog after
-// a command of magnum's own on a PR the idle park may take is the park's
-// (park_stuck.go). The pipeline ends the leftover background processes at
-// the round's end already (agents.Manager.EndLeftovers): this is the second
-// line, for what that leaves.
+// staleBusyAttention after the key. staleLeftoversAfter after the key (and
+// pipeline.StopGrace after a note that was typed), an agent still at work
+// has the processes it left running ended, once: Agents.EndLeftovers for
+// its last ended run, the shells its own process started and what runs
+// under them, never the agent (a bat pager that read a stdin that never
+// closed, under a zsh the agent started, kept one agent at work for 16
+// hours after its round ended, with herdr refusing every note; killing the
+// pager by hand unblocked the PR in a minute). An agent on a dialog never
+// gets that step: a person may need to answer. An agent still at work
+// staleBusyAttention after the key and staleLeftoversSettle after its
+// leftovers were ended, or one on a dialog (it gets no key: esc would
+// answer the dialog) at staleBusyAfter, moves the PR whose round it holds
+// (queued or rereview_pending, not forced) to needs_attention, kind
+// agent_busy, with words that name the role, the round and what magnum did.
+// Once the agent is idle, or is no longer magnum's to stop, the episode
+// ends, and a PR it moved goes back in line. Each step is an event on the
+// PR. A dialog after a command of magnum's own on a PR the idle park may
+// take is the park's (park_stuck.go). The pipeline ends the leftover
+// background processes at the round's end already, but only when the round
+// could not stop that work (its note failed, or the work ran on past
+// StopGrace); an agent that looks idle by its transcript there, with a shell
+// still running, is this second line's.
 
 import (
 	"context"
@@ -62,6 +73,17 @@ const (
 	// staleTellWait is how long after the stop key the stop note follows:
 	// the round's own wait for an interrupted agent.
 	staleTellWait = pipeline.InterruptWait
+	// staleLeftoversAfter is how long after the stop key an agent that still
+	// works has its leftover processes ended: the note had its tries (the
+	// first at staleTellWait, refused ones again after 1 and 2 minutes more)
+	// and, once typed, StopGrace to act on it. staleBusyAttention comes
+	// long after.
+	staleLeftoversAfter = 5 * time.Minute
+	// staleLeftoversSettle is how long after the leftovers were ended the
+	// agent may still show at work before the PR needs attention: its
+	// shell's end has to reach the agent, and herdr's status the observe
+	// pass.
+	staleLeftoversSettle = time.Minute
 	// staleTellRetryMax caps the wait between two refused notes (1, 2, 4
 	// and 8 minutes, then 10).
 	staleTellRetryMax = 10 * time.Minute
@@ -75,6 +97,10 @@ const (
 	eventBusyStaleTold       = "pr.busy_stale_told"        // info: the stop note was typed
 	eventBusyStaleTellFailed = "pr.busy_stale_tell_failed" // warn: the first refused note
 	eventBusyStaleEnded      = "pr.busy_stale_ended"       // info: the agent is idle, or no longer magnum's to stop
+	// The leftovers step: its begin (warn), what it ended (info) and its failure (warn).
+	eventBusyStaleLeftoversBegin  = "pr.busy_stale_leftovers_begin"
+	eventBusyStaleLeftovers       = "pr.busy_stale_leftovers"
+	eventBusyStaleLeftoversFailed = "pr.busy_stale_leftovers_failed"
 )
 
 // kvPRBusyStale is the PR's episode (staleRec, JSON).
@@ -84,7 +110,8 @@ func kvPRBusyStale(prID int64) string { return fmt.Sprintf("pr.%d.busy_stale", p
 // "the fix job"), the work end it outlived, when the episode started, the
 // key pressed and when (KeyErr: herdr refused it), the background tasks the
 // note named (0: unknown), the notes tried, the last refusal, when the next
-// try is due and when one was typed.
+// try is due and when one was typed, and the leftovers step: when it ran
+// (once an episode), how many processes it signalled and why it failed.
 type staleRec struct {
 	Session  int64     `json:"session"`
 	Role     string    `json:"role"`
@@ -101,6 +128,10 @@ type staleRec struct {
 	LastErr  string    `json:"last_err,omitempty"`
 	NextTell time.Time `json:"next_tell,omitzero"`
 	Told     time.Time `json:"told,omitzero"`
+
+	Leftovers      time.Time `json:"leftovers,omitzero"`
+	LeftoversEnded int       `json:"leftovers_ended,omitempty"`
+	LeftoversErr   string    `json:"leftovers_err,omitempty"`
 }
 
 // staleAgent is a finished round's agent: its session, its last ended run,
@@ -299,7 +330,10 @@ const (
 	staleStart = "start" // a dialog seen first: no key, the event
 	stalePress = "press" // the stop key
 	staleTell  = "tell"  // the stop note
-	staleRaise = "raise" // the PR needs attention
+	// staleLeftovers ends the processes the agent left running, once the key
+	// and the note had their chance.
+	staleLeftovers = "leftovers"
+	staleRaise     = "raise" // the PR needs attention
 )
 
 // stalePlan is the step due now for a PR's agent a, with its episode rec
@@ -314,15 +348,16 @@ type stalePlan struct {
 }
 
 // tendStale takes the step due for the PR's finished round's agent
-// (planStale). A key or a note goes under the PR's slot-work reservation,
-// planned again there (a round may have taken the PR, the agent may be
-// idle); a dry run records what it would do.
+// (planStale). A key, a note or the ending of its leftover processes goes
+// under the PR's slot-work reservation, planned again there (a round may
+// have taken the PR, the agent may be idle or on a dialog); a dry run
+// records what it would do.
 func (e *Engine) tendStale(ctx context.Context, prID int64) {
 	p, ok := e.planStale(ctx, prID)
 	if !ok {
 		return
 	}
-	if p.step == stalePress || p.step == staleTell {
+	if p.step == stalePress || p.step == staleTell || p.step == staleLeftovers {
 		if !e.reserveSlotWork(prID, "magnum stops a finished round's agent that still works") {
 			return
 		}
@@ -345,6 +380,8 @@ func (e *Engine) tendStale(ctx context.Context, prID int64) {
 		e.pressStale(ctx, p, subject)
 	case staleTell:
 		e.tellStale(ctx, p, subject)
+	case staleLeftovers:
+		e.endStaleLeftovers(ctx, p, subject)
 	case staleRaise:
 		e.raiseStale(ctx, p)
 	}
@@ -353,13 +390,15 @@ func (e *Engine) tendStale(ctx context.Context, prID int64) {
 // planStale is the step due now for the PR's finished round's agent (ok
 // false: none). An episode ends when its agent is idle, another is the
 // stale one, the work end moved, a round or job of the PR began, or the
-// agent is no longer magnum's to stop. staleBusyAfter after the end, an agent at work gets the key, then
-// the note (staleTellWait after the key, each refused try waiting longer)
-// until staleBusyAttention after the key, and then the PR's attention; an
-// agent on a dialog gets no key, and the PR's attention at once, unless the
-// dialog follows a command of magnum's own on a PR the idle park may take
-// (stuckAfterCommand quits it). The attention is raised only from a PR
-// that waits for a round (raisableStale).
+// agent is no longer magnum's to stop. staleBusyAfter after the end, an
+// agent at work gets the key, then the note (staleTellWait after the key,
+// each refused try waiting longer), then its leftover processes ended
+// (leftoversDue), and staleBusyAttention after the key, once those had
+// staleLeftoversSettle, the PR's attention. An agent on a dialog gets no
+// key, no leftovers step and the PR's attention at once, unless the dialog
+// follows a command of magnum's own on a PR the idle park may take
+// (stuckAfterCommand quits it). The attention is raised only from a PR that
+// waits for a round (raisableStale).
 func (e *Engine) planStale(ctx context.Context, prID int64) (stalePlan, bool) {
 	pr, err := e.st.PRByID(ctx, prID)
 	if err != nil {
@@ -433,8 +472,10 @@ func (e *Engine) planStale(ctx context.Context, prID int64) (stalePlan, bool) {
 		return p, false
 	case p.rec.Pressed.IsZero():
 		p.step = stalePress
+	case leftoversDue(p.rec, now):
+		p.step = staleLeftovers
 	case now.Sub(p.rec.Pressed) >= staleBusyAttention:
-		if !raisable {
+		if !raisable || p.rec.Leftovers.IsZero() || now.Sub(p.rec.Leftovers) < staleLeftoversSettle {
 			return p, false
 		}
 		p.step = staleRaise
@@ -568,6 +609,52 @@ func staleTasks(n int) string {
 	return fmt.Sprintf("the %d background tasks it started", n)
 }
 
+// leftoversDue reports whether the processes an agent left running are to
+// be ended now: its key was pressed staleLeftoversAfter ago, a note typed to
+// it had StopGrace (the round's wait for the work to stop), and it was not
+// done in this episode already.
+func leftoversDue(r staleRec, now time.Time) bool {
+	return r.Leftovers.IsZero() && !r.Pressed.IsZero() && now.Sub(r.Pressed) >= staleLeftoversAfter &&
+		(r.Told.IsZero() || now.Sub(r.Told) >= pipeline.StopGrace)
+}
+
+// endStaleLeftovers ends the processes the agent left running, within its
+// last ended run (Agents.EndLeftovers: the shells its own process started
+// and what runs under them, never the agent; nothing for a session that is
+// not live or whose pane herdr shows another agent in), when the key and the
+// note did not stop it: pr.busy_stale_leftovers_begin, then
+// pr.busy_stale_leftovers or pr.busy_stale_leftovers_failed. The step is
+// recorded first and never repeated in an episode, whatever comes of it. An
+// agent on a dialog never gets here (planStale).
+func (e *Engine) endStaleLeftovers(ctx context.Context, p stalePlan, subject string) {
+	now := e.now()
+	r := p.rec
+	r.Leftovers = now
+	e.saveStaleRec(ctx, p.pr.ID, r)
+	data := map[string]any{"role": r.Role, "session": r.Session, "run": p.a.run.ID}
+	e.event(ctx, "warn", subject, eventBusyStaleLeftoversBegin,
+		fmt.Sprintf("%s, past its stop key and note: magnum ends the processes it left running (SIGTERM to the shells its own process started and what runs under them, never the agent)",
+			p.a.words(now)), data)
+	n, err := e.d.Agents.EndLeftovers(ctx, p.a.run)
+	r.LeftoversEnded = n
+	if err != nil {
+		r.LeftoversErr = err.Error()
+	}
+	e.saveStaleRec(ctx, p.pr.ID, r)
+	data["processes"] = n
+	if err != nil {
+		e.event(ctx, "warn", subject, eventBusyStaleLeftoversFailed,
+			fmt.Sprintf("could not end the leftover processes of %s (%d signalled): %v; the PR needs your attention if it still works %s after the key",
+				r.Role, n, err, humanDuration(staleBusyAttention)), data)
+		return
+	}
+	msg := fmt.Sprintf("%s: found no leftover process to end", r.Role)
+	if n > 0 {
+		msg = fmt.Sprintf("%s: ended %s its agent left running (SIGTERM to the shells it started, never the agent)", r.Role, pipeline.LeftoverProcesses(n))
+	}
+	e.event(ctx, "info", subject, eventBusyStaleLeftovers, msg, data)
+}
+
 // raiseStale moves the PR whose round the agent holds to needs_attention,
 // kind agent_busy, with what holds it and what magnum did (staleMessage);
 // one toast an episode.
@@ -599,11 +686,28 @@ func staleMessage(a staleAgent, r staleRec, now time.Time) string {
 	}
 	switch {
 	case !r.Told.IsZero():
-		return fmt.Sprintf("%s: %s and told it at %s to stop %s", msg, did, r.Told.Local().Format("15:04"), staleTasks(r.Tasks))
+		msg = fmt.Sprintf("%s: %s and told it at %s to stop %s", msg, did, r.Told.Local().Format("15:04"), staleTasks(r.Tasks))
 	case r.Tries > 0:
-		return fmt.Sprintf("%s: %s and could not tell it to stop %s (%d tries; the last: %s)", msg, did, staleTasks(r.Tasks), r.Tries, r.LastErr)
+		msg = fmt.Sprintf("%s: %s and could not tell it to stop %s (%d tries; the last: %s)", msg, did, staleTasks(r.Tasks), r.Tries, r.LastErr)
+	default:
+		msg += ": " + did
 	}
-	return msg + ": " + did
+	return msg + leftoversWords(r)
+}
+
+// leftoversWords is what the leftovers step did, for the PR's attention
+// ("" before it ran).
+func leftoversWords(r staleRec) string {
+	at := " at " + r.Leftovers.Local().Format("15:04")
+	switch {
+	case r.Leftovers.IsZero():
+		return ""
+	case r.LeftoversErr != "":
+		return "; magnum could not end its leftover processes (" + r.LeftoversErr + ")" + at
+	case r.LeftoversEnded > 0:
+		return "; magnum ended its " + pipeline.LeftoverProcesses(r.LeftoversEnded) + at
+	}
+	return "; magnum found no leftover process to end" + at
 }
 
 // endStale ends the PR's episode, and puts the PR it moved to

@@ -504,17 +504,18 @@ func (rd *round) endLeftovers(ctx context.Context, role config.Role, run store.R
 	case err != nil:
 		bg.note += fmt.Sprintf("; could not end its leftover processes: %v", err)
 	case n > 0:
-		bg.note += fmt.Sprintf("; ended its %s", leftoverProcesses(n))
+		bg.note += fmt.Sprintf("; ended its %s", LeftoverProcesses(n))
 		rd.event(ctx, "info", eventLeftoversEnded,
 			fmt.Sprintf("%s: ended %s its agent left running after its run (SIGTERM to the shells it started, never the agent)",
-				role.Name, leftoverProcesses(n)),
+				role.Name, LeftoverProcesses(n)),
 			map[string]any{"role": role.Name, "run": run.ID, "processes": n})
 	}
 	return bg
 }
 
-// leftoverProcesses spells n leftover processes.
-func leftoverProcesses(n int) string {
+// LeftoverProcesses spells n leftover processes (the engine's second line,
+// busy_stale.go, words its count the same way).
+func LeftoverProcesses(n int) string {
 	if n == 1 {
 		return "1 leftover process"
 	}
