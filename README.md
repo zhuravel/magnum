@@ -6527,6 +6527,7 @@ herdr_session = "factory"            # the herdr session of the factory's panes:
 observe = "5s"                       # how often it reads its panes (a turn's end there moves the task on at once)
 poll = "45s"                         # how often its main tick moves the tasks (a request kicks one at once)
 human_cooldown = "15m"               # it leaves a pane alone this long after you type into it
+park_idle_after = "15m"             # the agents of a task that waits park after idling this long (0 = never)
 provisional_lone_answer = true       # a lone question after a batch you answered: coding starts on its recommendation
 push_when_recommended = false        # your standing rule: true pushes a card the factory recommends pushing, without your y
 past_answers = "on"                  # the questions gate answers a question your own past answers decide (fx-answerer)
@@ -6598,7 +6599,7 @@ stages = [
 - **Limits and intervals.** `max_active`, `heavy_stages` and `[factory.local_review] cycles` (1 to 10) are
   at least 1; `[factory.local_review] extra_cycles` is 0 to 10 (default 2, 0 turns the extra rounds off); `[factory.local_review] cap_go_on` is an integer from 0 to 5 (default 2, 0 turns the go-on at the cap off); `[factory.local_review] max_rounds` is an integer from 0 to 30 (default 8, 0 turns the round limit off); `fix_go_on`
   is 0 to 10 (default 2, 0 turns the go-ons off; the one fresh session with 2 fix turns still comes before the question); `memory_gate_swap` is 0 to 100; `observe` and `poll` are positive and `human_cooldown` is not
-  negative. `herdr_socket` is empty (the named session's own socket) or an absolute path.
+  negative; `park_idle_after` is `0` (off) or at least `1m`. `herdr_socket` is empty (the named session's own socket) or an absolute path.
   `[factory.local_review] second_judge` is `"wide"`, `"always"` or `"never"`; any other word is refused, naming them.
   `[factory.heartbeat] off` lists rules of the heartbeat, each once: `dead_lease`, `rereview_posted`,
   `default_proven`, `moved_on`, `review_waits` and `raise_gone`; any other entry is refused, naming them.
@@ -9167,6 +9168,17 @@ minutes while it lasts, and stops no process. At most `heavy_stages` heavy stage
 review rounds, local QA, servers) run at once, and a task that waits for one says whose runs. A request
 that waited 30 minutes expires.
 
+The agents of a task that waits do not stay alive. A task that needs you, one that is published (its PR open and
+waiting for CI, a review or a merge window), and one whose launch the runtime holds back (a usage limit's reset, a
+login, an overload) have their agents and their liaison parked once every one has idled `park_idle_after`
+(default `15m`, `0` never). The conversation stays: the next prompt to the task resumes it, or starts a fresh
+session when its transcript is gone. An agent counts as idle when it is not at work, shows no dialog or
+question, has no prompt of its row pending or in flight, shows no background work still running in its
+transcript, and you have not typed into or focused its pane within `human_cooldown`. One agent that does not meet
+these keeps the whole task live until the next tick. A park is a `park` event of the task (`parked its agents:
+idle for 15 minutes while the task waits on you`); a park that fails is one `fail` event for as long as the same
+words repeat. A server whose memory is shared with other work needs this: a waiting task then holds no CLI.
+
 An agent that fails is recovered before the task is yours. A turn past its role's timeout whose transcript and
 screen stay still for 10 minutes climbs three steps, 10 still minutes apart (the shell stopped and a nudge, the
 session quit and resumed, a fresh session from the attempt's first prompt), then the task needs you (`the <role>
@@ -9466,7 +9478,10 @@ is, `void has recorded no deployment since Nov 20 09:14`, and 90 minutes after i
 wait goes on), and the env's `settle` past that deployment (`QA on void starts at 14:05, once its deployment of
 a1b2c3d settles (15m)`); one walk per env at a time across the tasks, and one per task. A walk ends when its task
 leaves published (its PR merged or closed, the task stopped or let go): interrupted, counted toward nothing, its
-browser stopped and its walker parked, and the env is free at once for another task's walk.
+browser stopped and its walker parked, and the env is free at once for another task's walk. The walker
+writes its verdict last, a few seconds before its own turn ends, so the park at the walk's end can meet that turn
+still running: that park, and one that your being in its pane refuses, is tried again at each tick until it works
+(the list is in memory: a restart drops it, and the idle park above then takes the walker).
 
 The walk: the factory starts its own headless Chrome (`[factory] browser`, on a Linux server the first Chrome or
 Chromium on the `PATH`) and runs the env's `sign_in` command outside any pane, with the browser's DevTools address,

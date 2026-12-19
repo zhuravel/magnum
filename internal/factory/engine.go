@@ -105,6 +105,10 @@ type Runtime interface {
 	Verify(ctx context.Context, runID string, ok bool, why string) error
 	Void(ctx context.Context, runID, why string) error
 	Park(ctx context.Context, t registry.Task) error
+	// ParkIdle parks the agents of a task that waits once each has idled
+	// for the time given ([factory] park_idle_after), and reports whether
+	// it parked one (parkIdleTasks).
+	ParkIdle(ctx context.Context, t registry.Task, after time.Duration) (parked bool, err error)
 	Reconcile(ctx context.Context, e registry.LedgerEntry) (string, error)
 	Watchdog(ctx context.Context, now time.Time) ([]runtime.Event, error)
 	RecoverLost(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role) error
@@ -691,7 +695,10 @@ type Engine struct {
 	// (nil: nothing); a tick herdr answers runs it once due (retryRecovery).
 	recovery *agentsRecovery
 	parked   map[int64]bool
-	servers  map[int64]server
+	// idleParkFails is the words of each task's last failed idle park
+	// (parkIdleTasks), said once while they stay: the loop's own.
+	idleParkFails map[int64]string
+	servers       map[int64]server
 	// beforeMark runs right before codexRefused writes its mark (a test's
 	// seam: another writer moving the task meanwhile); nil in a daemon.
 	beforeMark func()
@@ -981,6 +988,7 @@ type Engine struct {
 	// loop's own.
 	walkMu       sync.Mutex
 	walks        map[string]*stagingWalk
+	walkerOwed   map[string]*qaSubject // the walkers whose park a walk's end could not make (staging_qa_park.go), by qaSubject.mem
 	signInDrops  []string
 	signInRun    func(ctx context.Context, argv, extra, unset []string, out string) (int, error)
 	stagingQAFix func(ctx context.Context, id int64, ref PRRef, env, head string, run int, bugs string) (string, error)
@@ -1078,6 +1086,7 @@ func New(d Deps) *Engine {
 		periods:       map[string]*services.Period{},
 		recent:        map[string]recentFailure{},
 		parked:        map[int64]bool{},
+		idleParkFails: map[int64]string{},
 		repairCauses:  map[string]string{},
 		servers:       map[int64]server{},
 		heavyHeld:     map[int64]*heavySlot{},
@@ -1584,6 +1593,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 		e.payParkDebts(ctx)
 	}
 	e.pressure(ctx, now, tasks)
+	if herdrUp { // park_idle.go: a park reads herdr's panes
+		e.parkIdleTasks(ctx, tasks)
+	}
 	e.repairCopies(ctx)   // after the disk hold's check: none starts under it
 	e.copyHolds(ctx, now) // after the repair that ended: a copy back in the pool lifts its repository's hold
 	// A cause with a cheap probe that answers again makes the hold's try due now, not at its schedule (holds.go).

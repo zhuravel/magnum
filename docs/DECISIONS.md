@@ -47647,6 +47647,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and `TestPushStillRefusesWhatACarryDoesNotBring` (internal/cli; its hand-made lone merge row was exit 4 before
     the handover asked for the base). No factory change, no new export, configuration key or dependency.
 
+- **A factory agent that does nothing parks** (2026-12-17).
+  - Why. A task that waits on you, or on nothing the factory runs (its PR open for CI, a review or a merge window,
+    a usage limit's reset), left its agents live and idle for hours or days, each holding the memory of a CLI.
+    That is fine on a Mac with spare memory; on a 64 GB server shared with the review daemon it is not. The
+    pressure park (internal/factory/holds.go) acts only under a disk or memory hold.
+  - The rule (`[factory] park_idle_after`, default `15m`, `0` off, `1m` the least). Each tick, for a task that
+    needs you, is published, or waits on a hold of the runtime's (`heldWait`), the engine asks
+    `Runtime.ParkIdle`, which parks the owner row's agents and the liaison when every live one has idled that long.
+    Idle is the liaison's test (`idleSince`): the agent not at work or on a dialog, and the later of its status
+    time and its newest run's end; a session no record times counts from its start. It is never parked with a run
+    pending, submitted or working (so an idle agent that started background work stays), with background work its
+    transcript still shows (a run told to stop it ends with it running), or with you in its pane within
+    `human_cooldown`. One agent that fails the test keeps the task whole, so a parked liaison never leaves its
+    writer live. The park is the task's (`park`): the conversation stays and the next prompt resumes it through
+    `Launch` and `bringBack`, or starts fresh when the transcript is gone.
+  - Rejected: parking every task that is not at work (a plain `waiting` task waits on its own checks or a copy, and
+    its next stage is seconds away: a park there is a resume per tick); a per-role time (one key is enough until
+    a role proves it needs its own); parking the agents of a fix row (no leak of one was found).
+  - Cost. The next prompt of a parked task starts a CLI again (seconds), and a quit after the cooldown clears an
+    unsent composer draft nobody has typed into for 15 minutes.
+  - Tests, failing first: `TestAnIdleAgentOfATaskThatWaitsParksAfterTheIdleTimeAndTheNextPromptResumesIt`,
+    `TestTheIdleParkLeavesAnAgentAtWorkOnADialogOrWithAPromptInFlight`, `TestTheIdleParkLeavesAnAgentYouAreIn`,
+    `TestTheIdleParkLeavesAnAgentWithBackgroundWork`, `TestTheIdleParkLeavesAnAgentWhoseBackgroundWorkWasToldToStop`,
+    `TestTheIdleParkTakesTheTasksLiaisonWithItsAgents`, `TestTheIdleParkCountsASessionWithNoStatusTimeFromItsStart`
+    (internal/factory/runtime); `TestTheIdleParkIsAskedOfTheTasksThatWaitAndOfNoOther`, `TestAZeroParkIdleAfterAsksNothing`,
+    `TestTheIdleParkSaysWhatItParkedAndAFailureOnce` (internal/factory);
+    `TestFactoryParkIdleAfterDefaultsToFifteenMinutes`, `TestValidateFactoryParkIdleAfter` (internal/config). New
+    key `[factory] park_idle_after`, new exports `Runtime.ParkIdle`, `Factory.ParkIdleAfter`. No new dependency.
+
+- **A walker's park the walk's end could not make is tried again** (2026-12-17).
+  - Why. Two staging walkers of the operator's own PRs were live and idle for 2 and 6 days. The walker writes
+    its verdict last, so the factory ends the walk and parks the walker 4 to 7 seconds before the walker's own
+    turn ends. That park met a run still working (`agents.ErrBusy`), was logged once and never tried again. Only
+    the next walk of the same PR parks an older walker first, so the last walk of every PR left its walker live.
+  - The rule (internal/factory/staging_qa_park.go). A walk's end that the walker's turn or you in its pane refused
+    owes the park (`oweWalkerPark`); each tick's staging pass tries it again (`parkOwedWalkers`) until it works.
+    A subject that has a walk in flight again is let go (that walk parks the old walker before it asks a fresh one),
+    and any other failure is logged once and given up. The debt is in memory: a restart drops it, and the idle park
+    above takes the walker once it idled.
+  - Not covered: a task's idle park never sees a fix row (the walker of your own PR hangs on one), so this retry is
+    the only park of that walker. The retake walker's park is only logged and no leak of it was found.
+  - Tests, failing first: `internal/factory/staging_qa_park_test.go` (a task's walker, a taskless one of your own PR,
+    your being in its pane against any other failure, a let go on the next walk, a give-up on another error, the
+    walk-in-flight unit test). No configuration key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

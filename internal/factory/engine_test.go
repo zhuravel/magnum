@@ -55,6 +55,11 @@ type fakeRuntime struct {
 	watched      int
 	// parkErr is what Park answers once it recorded the park.
 	parkErr error
+	// idleParks are the ParkIdle calls; idleParked and idleParkErr what it
+	// answers.
+	idleParks   []idleParkCall
+	idleParked  bool
+	idleParkErr error
 	// letGo records the LetGo calls, "<task key>/<role>"; drained is
 	// whether BeginDrain was called.
 	letGo   []string
@@ -159,9 +164,12 @@ type fakeRuntime struct {
 	askErr    error
 	endAsks   []string
 	endAskErr error
-	againAsks []askCall
-	onAsk     func(t registry.Task, role config.Role, prompt string)
-	askWait   func(ctx context.Context)
+	// endAskQueue are the answers of the next EndAsk calls, before
+	// endAskErr's.
+	endAskQueue []error
+	againAsks   []askCall
+	onAsk       func(t registry.Task, role config.Role, prompt string)
+	askWait     func(ctx context.Context)
 	// askFixes are the AskFix calls in order (askFixCall), askFixErr what
 	// AskFix answers, endAskFixes the EndAskFix calls (the role's name) and
 	// endAskFixErr what they answer, onAskFix runs at each AskFix that
@@ -391,6 +399,11 @@ func (f *fakeRuntime) EndAsk(_ context.Context, t registry.Task, role string) er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.endAsks = append(f.endAsks, fmt.Sprintf("%d/%s", t.ID, role))
+	if len(f.endAskQueue) > 0 {
+		err := f.endAskQueue[0]
+		f.endAskQueue = f.endAskQueue[1:]
+		return err
+	}
 	return f.endAskErr
 }
 
@@ -958,6 +971,35 @@ func (f *fakeRuntime) Park(_ context.Context, t registry.Task) error {
 	defer f.mu.Unlock()
 	f.parks = append(f.parks, t.ID)
 	return f.parkErr
+}
+
+// ParkIdle records the call (the task and the idle time it was asked for)
+// and answers idleParked and idleParkErr.
+func (f *fakeRuntime) ParkIdle(_ context.Context, t registry.Task, after time.Duration) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.idleParks = append(f.idleParks, idleParkCall{task: t.ID, after: after})
+	return f.idleParked, f.idleParkErr
+}
+
+// idleParkCall is one ParkIdle call of the fake.
+type idleParkCall struct {
+	task  int64
+	after time.Duration
+}
+
+// idleParkCalls are the ParkIdle calls so far.
+func (f *fakeRuntime) idleParkCalls() []idleParkCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.idleParks)
+}
+
+// setIdlePark makes ParkIdle answer parked and err.
+func (f *fakeRuntime) setIdlePark(parked bool, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.idleParked, f.idleParkErr = parked, err
 }
 
 // setPaneFocus is what the observe passes saw of you in the factory's
