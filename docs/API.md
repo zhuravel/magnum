@@ -13736,6 +13736,12 @@ type Agents interface {
 	// its transcript shows still running (ok false: it cannot be read).
 	Tell(ctx context.Context, run store.Run, text string) error
 	BackgroundTasks(ctx context.Context, run store.Run) (int, bool)
+	// EndLeftovers ends the processes the agent of run's session left
+	// running in its pane (the shells its own process started and what runs
+	// under them, never the agent), and says how many it signalled: a
+	// finished round's agent that still works after its stop key and note
+	// (busy_stale.go).
+	EndLeftovers(ctx context.Context, run store.Run) (int, error)
 	// Retell is Tell for a run whose turn ended: the run goes back to
 	// work until the agent ends the turn the text starts (a fixer's
 	// rewrite of a report that does not fit the skill's format).
@@ -39249,6 +39255,10 @@ func LateReview(path string, runIDs ...string) (reviewID int64, ok bool)
     posted for one of runIDs, the runs of a round that ended without its result
     (agents.JudgeNoResult): its late, complete result, which the next round on
     the head adopts (findUnverified); ok is false for none.
+
+func LeftoverProcesses(n int) string
+    LeftoverProcesses spells n leftover processes (the engine's second line,
+    busy_stale.go, words its count the same way).
 
 func OwnHistory(login, typ, reviewer string, reviewerBot bool, former []string) bool
     OwnHistory reports whether an author (login, GraphQL __typename typ) is

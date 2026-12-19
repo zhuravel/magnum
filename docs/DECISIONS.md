@@ -9261,6 +9261,43 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestBoardShowsTheAttentionCause (tui). Each failed before the change; each guard of the two "leave alone" tests
     fails when it is removed.
 
+- **A stale agent's leftover processes are ended before the operator is asked** (2026-12-19): review round 10 of a
+  PR ended, and its claude-simplify looked idle by its transcript, so the round's own `endLeftovers` (which acts only
+  when its stop note failed or the work ran past `StopGrace`) did nothing. But a background shell of the agent had a
+  child, a pager that read a stdin that never closed, under a zsh the agent's own process started. herdr showed the
+  agent "working, 1 shell still running" for 16 hours. The second line (`busy_stale.go`) pressed esc, could not type
+  its note (refused each time) and then moved the PR to needs_attention. It never ended the process, although
+  `agents.Manager.EndLeftovers` does that safely. Ending the pager by hand unblocked the PR within a minute.
+  - The rule: an agent that magnum may stop (the same guards as the key: no person in the PR's panes since the end,
+    nothing typed to it, an agent role, a slot neither pinned nor held, its agent in its pane), still at work
+    `staleLeftoversAfter` (5 minutes) after the stop key, and `pipeline.StopGrace` (2 minutes) after a note that was
+    typed, has `EndLeftovers` called for its last ended run, once an episode. That is after the note's first tries
+    (the first at 1 minute, refused ones again at 2 and 4) and long before `staleBusyAttention` (30 minutes). The step
+    is recorded in the episode before the call, so a restart never repeats it.
+  - Events on the PR: `pr.busy_stale_leftovers_begin` (warn) before the call, then `pr.busy_stale_leftovers` (info,
+    with the count, or "found no leftover process") or `pr.busy_stale_leftovers_failed` (warn). The attention's
+    words name what it ended.
+  - The attention stays the last step. It waits `staleLeftoversSettle` (1 minute) after the leftovers step, so that
+    an agent that goes idle on its own right after is not raised: a daemon that slept through the window ends the
+    leftovers first and raises only an agent that still works a minute later. When the agent goes idle after the
+    step, the existing episode end puts the PR back in line.
+  - An agent on a dialog never gets the step, whatever came before: a person may need to answer, and esc or a
+    signal could answer it. A dialog after the key goes to the attention (a PR that waits for a round) or waits
+    (any other), as before.
+  - Rejected: ending the leftovers at the same tick as the key (the agent's own note may still work, and the key
+    alone ends a turn); repeating the step each tick (a process that survives SIGTERM would be signalled for
+    ever, and the PR's attention is the next step); a hard quit of the agent (see the entry above).
+  - Left open: a leftover that is not a child shell of the agent (an MCP server's helper) is still the operator's.
+  - Tests (engine): TestAnAgentStillAtWorkAfterItsKeyAndRefusedNotesHasItsLeftoverProcessesEnded,
+    TestTheLeftoversWaitForATypedStopNotesGrace,
+    TestAnAgentStillAtWorkAfterItsLeftoversWereEndedNeedsAttentionWithWhatWasEnded,
+    TestTheLeftoversAreEndedBeforeAnAgentIsRaisedAfterALongSleep,
+    TestAnAgentThatStillWorksASettleAfterALongSleepsLeftoversIsRaised,
+    TestALeftoversStepThatFailsIsSaidOnceAndTheOperatorIsAskedAtTheUsualTime,
+    TestALeftoversStepThatFindsNothingToEndSaysSo, TestAnAgentThatShowsADialogAfterTheKeyHasNoLeftoversEnded,
+    TestAnAgentThatStopsBeingMagnumsToStopAfterTheKeyHasNoLeftoversEnded, and the two "leave alone" tests, which now
+    also assert no `EndLeftovers`. Each guard fails its test when it is removed.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

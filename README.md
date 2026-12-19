@@ -2081,16 +2081,22 @@ ctrl+c for a judge). An agent is Magnum's to stop when you have not typed in the
 nothing else was typed to it since, its slot is neither pinned nor held, and herdr shows its agent in its
 pane. A minute later Magnum tells it the round's stop note (stop every background task with TaskStop). If
 herdr refuses the note, Magnum tries again at later ticks, each wait longer (1, 2, 4 and 8 minutes, then
-10). If the agent still works 30 minutes after the key, the PR whose round it holds (queued or waiting for
-its re-review, and not forced) needs attention, kind `agent_busy` (`busy` on the board). The words name the
-role, its round, how long it has worked since that round ended and what Magnum did. An agent on a dialog
-gets no key, because esc would answer the dialog. Its PR needs attention at the 20 minutes, unless the
+10). Five minutes after the key (two minutes after a note that was typed, when that is later) an agent that
+still works has the processes it left running ended, once: the shells its own process started and what runs
+under them, never the agent, as the round's end does it. A background shell that the agent does not know
+about, such as a pager that reads a stdin that never closes, held a PR that way for 16 hours. If the agent
+still works 30 minutes after the key, and a minute after that step, the PR whose round it holds (queued or
+waiting for its re-review, and not forced) needs attention, kind `agent_busy` (`busy` on the board). The
+words name the role, its round, how long it has worked since that round ended and what Magnum did, the
+leftover processes it ended included. An agent on a dialog gets no key and no such step, because esc would
+answer the dialog and a person may need to. Its PR needs attention at the 20 minutes, unless the
 dialog follows a command of Magnum's own on a PR that the park may take: the park quits that one, as above.
 When the agent is idle, or is no longer Magnum's to stop, the episode ends, and a PR that it moved to needs
 attention goes back in line by itself. The events are `pr.busy_stale` (the key, or no key on a dialog),
-`pr.busy_stale_told`, `pr.busy_stale_tell_failed` (the first refusal) and `pr.busy_stale_ended`. A round's
-own end already ends such an agent's leftover shells (see "Roles and kinds: the review pipeline"); this is
-the second line, for what that leaves.
+`pr.busy_stale_told`, `pr.busy_stale_tell_failed` (the first refusal), `pr.busy_stale_leftovers_begin`,
+`pr.busy_stale_leftovers` (the count it ended), `pr.busy_stale_leftovers_failed` and `pr.busy_stale_ended`. A
+round's own end already ends such an agent's leftover shells when its note failed (see "Roles and kinds: the
+review pipeline"); this is the second line, for what that leaves.
 The fixer's session is parked with the others; the next fix job resumes its conversation. A park closes the
 panes it parked (see below), and a resume starts the conversation in a new pane; `o` and `magnum open` open
 what is live, so a role whose pane is gone focuses a live agent pane of the PR, the judge's first. A park that
