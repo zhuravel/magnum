@@ -334,7 +334,7 @@ func (m *Manager) restLook(ctx context.Context, s store.Session, pane string, a 
 	}
 	region, ok := composerRegion(text)
 	if digest := composerDigest(text); !ok || allow == "" || digest != allow {
-		return look, false, &QuitLookError{SessionID: s.ID, Cause: LookComposer, What: label + "'s composer is not bare", When: when, Digest: digest}
+		return look, false, &QuitLookError{SessionID: s.ID, Cause: LookComposer, What: label + "'s composer is not bare (" + composerShape(text) + ")", When: when, Digest: digest}
 	}
 	look.composer = region
 	return look, false, nil
@@ -405,6 +405,16 @@ func bareComposer(text string) bool {
 // shows, between its top and bottom rules as bareComposer finds them; false
 // when it shows no two such rules (or a prompt mark under the bottom one).
 func composerRegion(text string) ([]string, bool) {
+	region, why := composerRegionWhy(text)
+	return region, why == ""
+}
+
+// composerRegionWhy is composerRegion, with the reason there is none ("" when
+// there is): no closing rule (a bottom rule within the last composerStatusMax
+// status lines), a prompt line met first, going up from the bottom, or no top
+// rule above the closing one. The reasons name a shape, never the screen's
+// text (composerShape).
+func composerRegionWhy(text string) (region []string, why string) {
 	lines := strings.Split(screenText(text), "\n")
 	for i, l := range lines {
 		lines[i] = strings.TrimRightFunc(l, unicode.IsSpace)
@@ -416,12 +426,15 @@ func composerRegion(text string) ([]string, bool) {
 			bottom = i
 		case l == "":
 		case promptStart.MatchString(l):
-			return nil, false
+			return nil, "a prompt line under no closing rule"
 		default:
 			if status++; status > composerStatusMax {
-				return nil, false
+				return nil, fmt.Sprintf("no closing rule within the last %d lines", composerStatusMax)
 			}
 		}
+	}
+	if bottom < 0 {
+		return nil, "no closing rule"
 	}
 	top := -1
 	for i := bottom - 1; i >= 0 && top < 0; i-- {
@@ -429,10 +442,30 @@ func composerRegion(text string) ([]string, bool) {
 			top = i
 		}
 	}
-	if bottom <= 0 || top < 0 {
-		return nil, false
+	if bottom == 0 || top < 0 {
+		return nil, "no top rule"
 	}
-	return lines[top+1 : bottom], true
+	return lines[top+1 : bottom], ""
+}
+
+// composerShape says what restLook found in a composer that is not bare,
+// for the refusal's words and so the park's event: how the screen's layout
+// failed (composerRegionWhy), or how many lines the composer holds and how
+// long the first is, in characters. Never the text: a person may have typed
+// it, and the look cannot tell it from a suggestion Claude Code shows there
+// as dim text, so the shape is what tells a misread screen from text left
+// in the composer.
+func composerShape(text string) string {
+	region, why := composerRegionWhy(text)
+	switch {
+	case why != "":
+		return "no composer on screen: " + why
+	case len(region) == 0:
+		return "its composer holds no line"
+	case len(region) == 1:
+		return fmt.Sprintf("its composer holds 1 line of %d characters", utf8.RuneCountInString(region[0]))
+	}
+	return fmt.Sprintf("its composer holds %d lines, the first %d characters long", len(region), utf8.RuneCountInString(region[0]))
 }
 
 // composerDigest is the SHA-256, in hex, of the composer's lines the

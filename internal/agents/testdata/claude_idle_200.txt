@@ -1,0 +1,18 @@
+  • Two proposals are in the report; the checkout has no changes.
+
+  Nothing waits on you.
+
+  🟢 Simplify report written: 2 proposals, checkout untouched
+
+✻ Cooked for 13m 12s · done 4:02 AM
+  ⎿  Referenced file reports/claude-simplify.md
+
+∷ Compacted while idle, before the prompt cache expired · turn off with "idleCompaction": false in settings.json
+
+∷ example-hook: plugin.json changed — reloaded (2 hooks: prompt.suggest, prompt.edit)
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── PR #12 claude-simplify - example ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5 (xhigh) | example.review4@7abe00b8 | 0/1m (0%) | 5h - | 7d - | v2.1.346
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent

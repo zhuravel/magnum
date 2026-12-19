@@ -1858,6 +1858,45 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAtTheCodexHardCapAFixCyclesLocalRoundRunsWithoutCodex, TestARoundWithoutCodexNeverApproves,
   TestAReviewWithoutCodexIsNotApprovedAsTheOperator, TestAtTheCodexHardCapARoundGetsNoSecondOpinionFromItsOwnJudge,
   TestUsageAndParkIdleDefaults.
+- **A park that refuses a composer says its shape** (2026-12-17, amends "An early park quits an agent with its
+  kind's exit keys, so Claude agents park"). From 12-15 to 12-17 the early park looked at 277 idle sessions: 262
+  parked at the first try and 15 never did, 303 `pr.session_park_failed` rows, every one "composer is not bare
+  before its ctrl+c", 192 of them two sessions of one PR. A session that fails once fails at every try, since its
+  screen does not change, so "most early parks fail" was wrong: a few sessions never park, and each idle Claude
+  holds about 160 MB for as long as that lasts. The layout is not the cause. The idle pane of one such session (a
+  200-column pane: a transcript, two `∷` notices, the labelled top rule, a bare prompt, the bottom rule, two status
+  lines, the second ending in "← 1 agent") reads as a bare composer through the same path
+  (`testdata/claude_idle_200.txt`, a new case of TestAnEarlyParkSendsTheExitKeysOnlyAtABareComposer, which passes
+  before and after this entry and pins the layout), so neither the background-agent marker, nor notices above the
+  rule, nor a second status line refuses a park, and the marker needs no fact of its own: the run that ended
+  the session's turn already waited for its background work (`backgroundWait`), so the marker left on the
+  screen afterwards is not work the park would cut. What the event could not say was what the refusing screen held. Now the refusal
+  says it (`composerShape`, in the message and `QuitLookError.What`): "no composer on screen" and the missing part,
+  or how many lines the composer holds and how long the first is, never the text. The likeliest text in an idle
+  composer is Claude Code's next-prompt suggestion, dim text that a screen read cannot tell from a draft
+  (code.claude.com/docs "Prompt suggestions"); the next failure's event will say whether that is so. Rejected:
+  a ctrl+c or an exit into a composer whose text is unknown (a person may have typed it; the engine's hard quit
+  saves such a draft first and waits for the same digest twice, a choice for the operator and not a side effect
+  of this fix), reading "← 1 agent" as busy or as idle (it appears in parked and refused panes alike), and
+  recording the composer's text or a prefix of it (it is private). Tests, failing first:
+  TestAnEarlyParkSaysWhatShapeOfComposerItRefused.
+- **Claude panes show no next-prompt suggestion** (2026-12-17, follows "A park that refuses a composer says its
+  shape"). Claude Code shows a dim next-prompt suggestion in the empty composer after a turn that has a likely
+  next step (docs "Prompt suggestions": a background model call, skipped on a cold cache, and shown less often
+  when many go unused). The park's look reads the screen as text and cannot tell it from a draft, and must not,
+  because typed text may be a person's: the composer is "not bare", no key goes, and the idle agent stays for as
+  long as the pane does (about 160 MB each). Now the built-in `[kinds.claude]` carries
+  `env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false" }` (the variable outranks the `promptSuggestionEnabled`
+  setting), so every pane of the kind starts without it; nobody reads a suggestion in magnum's panes, and each
+  one cost a model call. A `[kinds.claude.env]` of the operator's replaces the map, as every kind's env does, and
+  a role's own env wins. Open: it is the likeliest cause of the 15 sessions that never parked, not a proven one
+  (the pane that was captured was already bare when read, after a compaction and a plugin reload); the shape in
+  the refusal tells at the next failure. A session that already holds a suggestion keeps it until a person types
+  or the session ends. Rejected: a ctrl+c to clear the suggestion (it clears a draft the same way), treating a
+  composer whose text stays the same across tries as a suggestion (a decision about unknown text; the engine's
+  hard quit saves a draft first and is the operator's to extend), and `promptSuggestionEnabled` in the user's
+  settings file (it would change the operator's own sessions too). Tests, failing first:
+  TestClaudePanesStartWithoutPromptSuggestions.
 
 ## Agents in panes
 

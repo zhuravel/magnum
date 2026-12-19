@@ -1012,6 +1012,12 @@ status_comment_note = ""          # a line of yours under the status comment whi
 #                                     # apply: to keep some, write them to a JSON file ({"mcpServers": {...}})
 #                                     # and add "--mcp-config", "<its absolute path>" here. Claude Code refuses
 #                                     # --strict-mcp-config under a managed-mcp.json: set mcp_off = false there
+#   [kinds.claude.env]                # built in: CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false". Claude Code shows
+#   CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false"   # a dim next-prompt suggestion in the empty composer
+#                                     # after a turn, which a screen read cannot tell from a draft: the park's
+#                                     # look found a composer that was not bare and the idle agent stayed.
+#                                     # An env table of yours replaces this one, so keep the line in it;
+#                                     # a role's own env wins over the kind's
 #
 # [kinds.droid]                       # droid 0.232: no model, effort or name flag in interactive mode
 # resume = ["--resume", "{session}"]
