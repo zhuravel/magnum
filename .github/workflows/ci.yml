@@ -1,14 +1,16 @@
-# CI for magnum. Six jobs:
+# CI for magnum. Seven jobs:
 #   - test:   on macOS (magnum is a macOS tool: launchd, AppleScript; its tests run where it runs), the gate
 #             `make test` under the race detector with shuffled order (GOFLAGS carries the flags into the
 #             gate, so the gate stays one definition; its tests run in the Makefile's TEST_TZ, and its
 #             complexity ratchet lints the whole tree with the golangci-lint the setup puts on PATH) on
-#             every package but internal/engine, the build, a smoke run of the built binary, an Intel
-#             cross-compile and the landing scripts' selftest. The weekly run adds Go "stable" (Homebrew
+#             every package but internal/engine, internal/factory and internal/cli, the build, a smoke run of
+#             the built binary, an Intel cross-compile and the landing scripts' selftest. The weekly run adds Go "stable" (Homebrew
 #             builds the formula with its own, newest Go).
 #   - engine: internal/engine under the race detector, shuffled, in two halves on runners of their own
 #             (`make test-race` with -run ^TestA and -run ^Test[B-Z], the split the local gate uses), with
 #             the same Go legs as test.
+#   - heavy:  internal/factory and internal/cli under the race detector, shuffled, each on a runner of its own
+#             (`make test-race`), with the same Go legs as test.
 #   - linux and linux-engine: the test job's gate and the engine job's two halves on Ubuntu 26.04, the system the
 #             server runs (where the daemons run off macOS: procps' ps, systemd, bash as the login shell), on the Go
 #             mise.toml pins; the tests act for macOS there too (execx.HostOS) except where they say otherwise. The
@@ -59,17 +61,18 @@ jobs:
         with:
           go-version: ${{ matrix.go == 'stable' && 'latest' || '' }}
 
-      - name: gate under the race detector without internal/engine (complexity ratchet, gofmt, modules, vet, tests; the private-name checks skip without local patterns and registry)
+      - name: gate under the race detector without internal/engine, internal/factory and internal/cli (complexity ratchet, gofmt, modules, vet, tests; the private-name checks skip without local patterns and registry)
         env:
           # The engine, which took 34 minutes and more here under -race beside the other 54 test binaries
           # (2100 s on 729bb7d5, past this step's 35m), runs in the engine job. -gcflags turns checkptr off for
-          # the SQLite driver alone (Makefile RACE_GCFLAGS). The slowest binary left, internal/factory, took
-          # 783 s beside the engine; 25m bounds one binary well before the job's 60 minutes, so a hang still
-          # fails here with its goroutines' stacks. The 25m goes through TESTFLAGS, not GOFLAGS: the gate's own
+          # the SQLite driver alone (Makefile RACE_GCFLAGS). internal/factory and internal/cli run in the heavy
+          # job: beside the other binaries here they took 1431 s and 773 s on 30563d5f, and then both ran past
+          # 25m on every master push from 2026-12-14 with no test hung. 25m bounds one binary well before the
+          # job's 60 minutes, so a hang still fails here with its goroutines' stacks. The 25m goes through TESTFLAGS, not GOFLAGS: the gate's own
           # -timeout 30m is on go test's command line, which overrides GOFLAGS, and TESTFLAGS comes after it.
           GOFLAGS: -race -gcflags=modernc.org/...=-d=checkptr=0 -shuffle=on
         run: |
-          pkgs="$(go list ./... | grep -v '/internal/engine$' | paste -sd ' ' -)"
+          pkgs="$(go list ./... | grep -Ev '/internal/(engine|factory|cli)$' | paste -sd ' ' -)"
           make test TEST_PKGS="$pkgs" TESTFLAGS=-timeout=25m
 
       - name: build
@@ -110,6 +113,33 @@ jobs:
         env:
           RUN: ${{ matrix.run }}
         run: make test-race PKGS=./internal/engine TESTFLAGS="-run=$RUN -shuffle=on -timeout=20m"
+
+  heavy:
+    name: Heavy (Go ${{ matrix.go }}, ${{ matrix.pkg }})
+    runs-on: macos-latest
+    # On the Linux runner, beside the other binaries, internal/factory takes about 10 minutes under -race and
+    # internal/cli 9 (608 s and 550 s on 7aad15fe); this runner was 2 to 3.3 times as slow for the engine, so
+    # up to 33 minutes alone. -timeout 40m leaves room above that, and the job's 50 minutes leave the panic
+    # with the hung goroutines' stacks room after the setup and the race build.
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ${{ fromJSON(github.event_name == 'schedule' && '["mise.toml","stable"]' || '["mise.toml"]') }}
+        pkg: [./internal/factory, ./internal/cli]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-environment
+        with:
+          go-version: ${{ matrix.go == 'stable' && 'latest' || '' }}
+
+      - name: one heavy package under the race detector
+        env:
+          PKG: ${{ matrix.pkg }}
+        run: make test-race PKGS="$PKG" TESTFLAGS="-shuffle=on -timeout=40m"
 
   linux:
     name: Linux test (Go mise.toml)
