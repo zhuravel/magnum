@@ -115,12 +115,13 @@ func (e *Engine) continueBeside(ctx context.Context, w registry.PRWork, l fixLoo
 // foundBeside is how many findings magnum's last review sum posted beyond
 // the reversals of check, its posted round's: matched when sum is that
 // round's review on GitHub (the same review id, which neither may lack),
-// and then its counts by priority less one at each reversal's priority.
+// and then its counts by priority that are work (sum.WorkCounts: no P3 in
+// the loop's own fixes) less one at each reversal's priority.
 func foundBeside(sum store.ReviewSummary, check fixEscapeCheck) (int, bool) {
 	if sum.ReviewID == 0 || sum.ReviewID != check.ReviewID {
 		return 0, false
 	}
-	counts := sum.Counts
+	counts := sum.WorkCounts()
 	for _, r := range check.Reversals {
 		if i := slices.Index([]string{"P0", "P1", "P2", "P3"}, r.Priority); i >= 0 && counts[i] > 0 {
 			counts[i]--

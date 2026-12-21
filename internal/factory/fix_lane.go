@@ -407,8 +407,9 @@ func (e *Engine) fixAtWork(ctx context.Context) int {
 // fixAskable is PR pr as a fix of it may be asked: magnum's owner row read
 // now names the factory, its records are imported for that handover, you
 // did not take it out of the factory's fixes, magnum's registry has it open
-// with a review whose findings the fixer fixes, and no loop is at work on
-// it; else why not, as the refusal says it. In a manual repository, a head
+// with a review whose findings the fixer fixes (a P3 in the code of an
+// earlier fix is none: store.ReviewSummary.WorkFindings), and no loop is at
+// work on it; else why not, as the refusal says it. In a manual repository, a head
 // that no review of magnum's stands at is asked for the other reviewers'
 // items alone (fix_manual.go: foundNothing, unreviewed), on your own PR its
 // watch's other filters cover.
@@ -436,7 +437,7 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 	switch {
 	case !fp.HasReview:
 		return FixPR{}, w, fmt.Errorf("magnum has posted no review on %s: nothing to fix", prLabel(pr))
-	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(pr.Repo, pr.Number, fp.Review.SHA):
+	case fp.Review.WorkFindings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(pr.Repo, pr.Number, fp.Review.SHA):
 		// fix_others.go: the other reviewers' items, then a conflict with the base, are work (askNothing, fixQueue and Plan's)
 		return FixPR{}, w, foundNothing{fp: fp, w: w, why: fmt.Sprintf("nothing to fix: the review on %s found nothing",
 			textx.ShortSHA(fp.Review.SHA))}

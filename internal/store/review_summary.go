@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -42,10 +43,33 @@ type ReviewSummary struct {
 	OpenCounts *[4]int `json:"open_counts,omitempty"`
 	Answered   int     `json:"answered"` // earlier findings answered with a reason
 	Verdict    string  `json:"verdict"`  // VerdictBlocking, VerdictNonBlocking or VerdictClean
+	// FalloutP3 is how many of the round's posted P3s (Counts[3]) carry
+	// the judge's fallout mark in their titles (FindingOrigin: a P3 in code
+	// written to fix an earlier finding), counted from the result's
+	// provenance; 0 for a result without one. They are no fix work
+	// (WorkCounts).
+	FalloutP3 int `json:"fallout_p3,omitempty"`
 }
 
 // Findings is the number of findings posted this round.
 func (s ReviewSummary) Findings() int { return s.Counts[0] + s.Counts[1] + s.Counts[2] + s.Counts[3] }
+
+// WorkCounts is Counts without the fallout P3s (FalloutP3, at most
+// Counts[3]): the round's new findings that are fix work. A P3 in the code
+// of a fix of an earlier finding is polish: it starts no fix cycle and no
+// fix loop, under every autofix value.
+func (s ReviewSummary) WorkCounts() [4]int {
+	c := s.Counts
+	c[3] -= min(max(s.FalloutP3, 0), max(c[3], 0))
+	return c
+}
+
+// WorkFindings is the number of the round's new findings that are fix
+// work (WorkCounts).
+func (s ReviewSummary) WorkFindings() int {
+	c := s.WorkCounts()
+	return c[0] + c[1] + c[2] + c[3]
+}
 
 // OpenProblems is how many earlier findings the review keeps open that its
 // verdict counts as problems to fix before merging: the P0, P1 and P2 of
@@ -198,10 +222,11 @@ ORDER BY r.created_at, r.rowid LIMIT 1`, prID, target, prID).Scan(&at)
 }
 
 // ParseReviewResult fills sum from a judge result file (the skill's section
-// 8 JSON): new findings by priority, simplifications suggested (the
-// candidates' `suggested`), earlier findings (previous_findings.open by
-// priority, or, in an older result, their number), the posted event and the
-// verdict. A result without a verdict (written before the skill had one)
+// 8 JSON): new findings by priority, the posted P3s among them that are
+// fallout of a fix (CountFalloutP3, at most the P3s), simplifications
+// suggested (the candidates' `suggested`), earlier findings
+// (previous_findings.open by priority, or, in an older result, their
+// number), the posted event and the verdict. A result without a verdict (written before the skill had one)
 // gets it from the counts: a P0 or P1, new or still open, blocks, other
 // findings or still-open earlier ones comment, none is clean. It reports
 // false when data is not a result.
@@ -218,6 +243,7 @@ func ParseReviewResult(data []byte, sum *ReviewSummary) bool {
 		Candidates map[string]struct {
 			Suggested int `json:"suggested"`
 		} `json:"candidates"`
+		Provenance json.RawMessage `json:"provenance"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil || r.Findings == nil {
 		return false
@@ -225,6 +251,7 @@ func ParseReviewResult(data []byte, sum *ReviewSummary) bool {
 	for i, k := range []string{"P0", "P1", "P2", "P3"} {
 		sum.Counts[i] = max(r.Findings[k], 0)
 	}
+	sum.FalloutP3 = min(CountFalloutP3(r.Provenance), sum.Counts[3])
 	for _, c := range r.Candidates {
 		sum.Simplifications += max(c.Suggested, 0)
 	}
@@ -247,6 +274,37 @@ func ParseReviewResult(data []byte, sum *ReviewSummary) bool {
 		}
 	}
 	return true
+}
+
+// CountFalloutP3 counts the entries of a judge result's provenance list
+// (provenance: its `provenance`, the skill's section 8) that are a P3 the
+// round posted whose title carries the fallout mark (FindingOrigin):
+// severity P3, verdict posted (or accepted, which the pipeline's ledger
+// reads as posted). An entry that does not read is skipped; a list that
+// does not parse, and none, count 0.
+func CountFalloutP3(provenance json.RawMessage) int {
+	var items []json.RawMessage
+	if len(provenance) == 0 || json.Unmarshal(provenance, &items) != nil {
+		return 0
+	}
+	n := 0
+	for _, it := range items {
+		var f struct {
+			Title    string `json:"title"`
+			Severity string `json:"severity"`
+			Verdict  string `json:"verdict"`
+		}
+		if json.Unmarshal(it, &f) != nil || !strings.EqualFold(strings.TrimSpace(f.Severity), "P3") {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(f.Verdict)) {
+		case FindingPosted, "accepted":
+			if FindingOrigin(f.Title) == OriginFallout {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // parseOpen reads previous_findings.open: counts by priority ({"P0":0,

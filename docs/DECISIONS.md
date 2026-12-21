@@ -47867,6 +47867,58 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `agents.Stopping`, `agents.WaitQuiet`, `agents.AtRest`, `agents.StopQuietWait`, `agents.StopParkTries` and
     `agents.StopParkGap`.
 
+- **A P3 in the fix loop's own fixes is polish: it starts no cycle and no loop** (2026-12-21, amends rule A1 of
+  "`autofix = "open"`: a fix loop starts on anything open on your own PR once the reviewers settle" for these P3s
+  alone, under every autofix value).
+  - Why. A factory fix loop on a PR (autofix = "open", `fix_cycles` 5) never converged. The review of 58f6b13
+    posted 3 P2 and 6 P3; cycle 1 fixed the P2s and pushed 91bf509, and you held 4 of the 6 P3s as optional calls.
+    The re-review of 91bf509 posted no P0 to P2 and 2 new P3s, both titled "… (in the fix for <earlier title>)
+    (optional, no reply needed)", and kept the 4 calls open (`previous_findings.open` = {P3: 4}); cycle 2 started by
+    itself and pushed 680ae00. Its re-review again posted 2 such P3s and nothing else, and cycle 3 started by
+    itself. Cycle 3 (fc619b3) fixed one of them, and magnum's re-review of fc619b3 found a P2 in that fix: taps near
+    the Send button's edge submitted 18 of 48 times, against 48 of 48 before. You reverted it by hand. Every fix
+    adds code that the next review picks at, so a chain of P3s in the fixes' own code never ends before the cap,
+    and here it shipped a regression. Your standing rule: such a chain is polish; freeze the loop and leave the
+    P3s optional. Under "open" an end as done did not help either: the look counted the review's new P3s as work
+    (rule A1) and started a new loop on it.
+  - The rule. A fallout P3 is a P3 the round posted whose title carries the judge's mark "(in the fix for"
+    (`store.FindingOrigin`, which a title cut at 120 runes, its closing parenthesis gone, still matches).
+    `ParseReviewResult` counts them from the result's `provenance` (severity P3, verdict posted; at most the round's
+    P3s: `ReviewSummary.FalloutP3`), and the round's result carries the same count (`RoundResult.FalloutP3`, one
+    reader: `store.CountFalloutP3`). A result without provenance counts none and reads as before. They are no fix
+    work under any autofix value, in both loops and on every start: a loop's next cycle (the factory's
+    `reviewLeftOf` and `foundBeside`, the engine's `roundWork` in `continueFixLoop` and `fixRemains`),
+    `fixwork.ReviewWork`, which the look under "open" and the start (`prepareFix`, `fixStartable`) share, so the
+    look never starts what the start refuses; autofix = "own"'s start in both daemons; and a `magnum fix` by hand,
+    for which a review whose only findings are such P3s is one that found nothing (the other reviewers' items or a
+    conflict are its work then; its refusal's words still say the review "found nothing"). A loop whose re-review
+    leaves only them ends as done, at info, raising nothing: "the fix loop ends after 2 fix cycles: the re-review of
+    a1b2c3d left only 2 optional P3s in the loop's own fixes ("in the fix for …"), which start no cycle"
+    (`fixwork.FalloutEnd`; the engine's toast says "PR #7: done after 2 fix cycles, 2 optional P3s left in its
+    fixes"). A round with other work beside them runs the next cycle as before: a P0 to P2, a `Description: ✗`
+    line, a change request, an earlier P0 to P2 kept open, and under "open" a plain new P3, a simplification or an
+    earlier P3 that is no optional call of yours. Calls the loop carries still end it as needs you. The P3s stay
+    posted as optional findings, and the fixer of a cycle that runs for other work still gets them in the review
+    file, as before. A call of the review's own may sit on such a P3's thread, so `ReviewWork` lets the calls hide
+    no plain new P3. A job's start counts only the work in its words ("fixes the 1 finding of the review"); the
+    cap's words still count every finding, and the engine's split names them ("2 fallout of the fixes").
+  - The limit. Earlier fallout P3s that a later review keeps open come only as counts by priority
+    (`previous_findings.open` has no titles), so they cannot be told from other open P3s and count as before under
+    "open". It stays bounded: the fallout of their fixes starts nothing. A reversal of the cycle's local fix that is
+    itself such a P3 is counted out twice (`foundBeside`), which can leave one plain P3 to the look in place of the
+    loop's next cycle.
+  - Rejected: a lower `fix_cycles` for such loops (the cycles it still allows can ship a regression, as cycle 3
+    did); reading each thread's title to tell where a call sits (a read of GitHub per decision, for a rare case).
+  - Tests, failing first: `TestParseReviewResultCountsThePostedFalloutP3s`, `TestTheFalloutCountSurvivesTheRegistryAndJSON`
+    (internal/store); `TestAFalloutP3IsNoFixersWork` (internal/fixwork); `TestAPostedRoundCountsItsFalloutP3s`
+    (internal/pipeline); `TestALoopWhoseReReviewLeavesOnlyFalloutP3sEndsDone`,
+    `TestTheLookStartsNoLoopOnAReviewOfOnlyFalloutP3s`, `TestAutofixOwnStartsNoLoopOnAReviewOfOnlyFalloutP3s`
+    (internal/factory); `TestAnEngineLoopWhoseReReviewLeavesOnlyFalloutP3sEndsDone`,
+    `TestEngineAutofixStartsNoLoopOnAReviewOfOnlyFalloutP3s` (internal/engine). No migration (the count is parsed
+    again from the stored result, `runs.result_json`), no new configuration key, no new dependency; new exports
+    `store.ReviewSummary.FalloutP3`, `WorkCounts`, `WorkFindings`, `store.CountFalloutP3`,
+    `pipeline.RoundResult.FalloutP3`, `fixwork.FalloutEnd`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

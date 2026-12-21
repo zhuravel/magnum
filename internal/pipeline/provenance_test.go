@@ -271,3 +271,37 @@ func TestFindingsAreRecordedOnlyForAPostedRoundWithProvenance(t *testing.T) {
 		t.Fatalf("findings of a dry run = %+v", got)
 	}
 }
+
+// A posted re-review's P3s in the code of a fix of an earlier finding (the
+// judge's "(in the fix for …)" on a posted P3) reach the fix loop as the
+// round's FalloutP3 and the PR's review summary alike; an unmarked P3, a
+// rejected marked one and a marked P2 are not.
+func TestAPostedRoundCountsItsFalloutP3s(t *testing.T) {
+	e := newEnv(t)
+	p := e.judgePosts(603, "COMMENTED", "COMMENT")
+	p.findings = map[string]int{"P0": 0, "P1": 0, "P2": 1, "P3": 2}
+	p.extra = map[string]any{
+		"verdict": "non_blocking",
+		"provenance": []any{
+			map[string]any{"id": "F1", "title": "A tap misses Send (in the fix for Send moves) (optional, no reply needed)", "severity": "P3",
+				"path": "app/views/form.js", "line": 7, "sources": []string{"judge"}, "verdict": "posted"},
+			map[string]any{"id": "F2", "title": "A label is misspelt (optional, no reply needed)", "severity": "P3", "path": "app/views/form.js",
+				"line": 9, "sources": []string{"judge"}, "verdict": "posted"},
+			map[string]any{"id": "F3", "title": "Send stays enabled (in the fix for The form submits twice)", "severity": "P2",
+				"path": "app/views/form.js", "line": 12, "sources": []string{"judge"}, "verdict": "posted"},
+			map[string]any{"id": "F4", "title": "A focus ring flickers (in the fix for Send moves)", "severity": "P3", "sources": []string{"judge"},
+				"verdict": "rejected", "reason_code": "speculative"},
+		},
+	}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{p.behavior(t)}
+	in := e.input(KindRereview)
+	in.Previous = &PreviousReview{ID: 901, Event: "COMMENTED", SHA: prevSHA, SubmittedAt: t0.Add(-time.Hour)}
+	res, err := e.r.RunRound(e.ctx, in)
+	if err != nil || res.Outcome != OutcomePosted || res.FalloutP3 != 1 {
+		t.Fatalf("RunRound = %+v, %v; want 1 fallout P3", res, err)
+	}
+	sums, err := e.st.LastReviewSummaries(e.ctx, []int64{e.pr.ID})
+	if err != nil || sums[e.pr.ID].FalloutP3 != 1 || sums[e.pr.ID].WorkFindings() != 2 {
+		t.Fatalf("summary = %+v, %v; want 1 fallout P3 of 3 findings", sums[e.pr.ID], err)
+	}
+}

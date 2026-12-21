@@ -226,6 +226,7 @@ func (rd *round) adoptUnverified(ctx context.Context) func() (RoundResult, error
 		rd.res.Event = normalizeEvent(u.result.Event)
 	}
 	rd.res.Findings, rd.res.PreviousOpen = u.result.Findings, u.result.PreviousOpen
+	rd.res.FalloutP3 = min(u.result.FalloutP3, max(u.result.Findings["P3"], 0))
 	res := rd.res
 	rd.mu.Unlock()
 

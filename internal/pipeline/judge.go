@@ -807,6 +807,7 @@ func (rd *round) finalizeJudge(ctx context.Context, runIDs []string, v verdict) 
 	}
 	if v.result != nil && v.outcome != OutcomeReplied { // a replied round's verdict stays its last review's
 		rd.res.Findings, rd.res.PreviousOpen = v.result.Findings, v.result.PreviousOpen
+		rd.res.FalloutP3 = min(v.result.FalloutP3, max(v.result.Findings["P3"], 0))
 		rd.res.HarnessUsed = v.result.HarnessUsed
 		if rd.res.Event == "" {
 			rd.res.Event = normalizeEvent(v.result.Event)

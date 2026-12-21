@@ -168,7 +168,10 @@ func (e *Engine) roundIgnored(ctx context.Context, job *fixJob, res pipeline.Rou
 // that left no optional work either: optionalLeft); findings, and a
 // `Description: ✗` line of the review's body (reviewDescribes), start the next cycle (startFix) while
 // cycles are left, and end it as needs attention at the cap, which says what
-// is left (capMessage); a next cycle that cannot start ends it as needs attention with why, unless the PR moved
+// is left (capMessage); new P3s in the code of the loop's own fixes
+// (RoundResult.FalloutP3) are polish, no cycle's work under any autofix
+// value (roundWork), and a review whose work they alone were ends the loop
+// as done in those words (fixLoopDone); a next cycle that cannot start ends it as needs attention with why, unless the PR moved
 // on since the re-review (closed, or a newer head the operator pushed:
 // loopMovedOn), which ends it quietly with fix.ended. A re-review whose
 // judge turn a usage or login pause cut short after its judge was prompted
@@ -188,8 +191,7 @@ func (e *Engine) roundIgnored(ctx context.Context, job *fixJob, res pipeline.Rou
 // goes on with it (recoverReviewingLoop).
 func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, res pipeline.RoundResult) {
 	st := job.state
-	found := roundFindings(res)
-	// fix.go: the re-review's `Description: ✗` line is the next cycle's work
+	found, work := roundFindings(res), roundWork(res) // the cap's words count every finding, the cycles only the work
 	described := res.Outcome == pipeline.OutcomePosted && e.reviewDescribed(job.repo, job.pr.Number, cmp.Or(res.TargetSHA, st.Head))
 	remains, optional := fixRemains(res) || described, 0
 	fctx := github.WithOp(ctx, opFix)
@@ -223,7 +225,7 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 	}
 	// New findings, or the description line, are the next cycle's work while
 	// cycles are left, whatever calls the loop carries (fix_carry.go).
-	next := (found > 0 || described) && st.Cycle < st.Cap
+	next := (work > 0 || described) && st.Cycle < st.Cap
 	switch {
 	case paused:
 		e.log.Info(fmt.Sprintf("fix: the re-review's turn continues after a %s pause; the loop waits for it", res.Outcome),
@@ -241,7 +243,7 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 	case calls && !next:
 		e.endLoopForAttention(ctx, job, raw, "fix.needs_you", "fix: "+callsText())
 	case !remains && optional == 0:
-		e.fixLoopDone(ctx, job, raw, cmp.Or(res.TargetSHA, st.Head))
+		e.fixLoopDone(ctx, job, raw, cmp.Or(res.TargetSHA, st.Head), found-work)
 	case st.Cycle >= st.Cap:
 		e.endLoopForAttention(ctx, job, raw, "fix.capped", e.capMessage(ctx, job, res, found, left))
 	default:
@@ -369,12 +371,14 @@ func (e *Engine) loopMovedOn(ctx context.Context, prID int64, head string) (stri
 
 // fixLoopDone ends a loop whose re-review of head found nothing: its row
 // goes (while it is still raw, endFixRowIf), fix.done is recorded and an
-// info toast says how many cycles it took. A loop whose last fixer did not
+// info toast says how many cycles it took. One whose re-review left as work
+// only fallout P3s, P3s in the code of its own fixes, says so
+// (falloutEnd) where it says clean. A loop whose last fixer did not
 // get all the other reviewers' items is clean for magnum's findings only,
 // and its event and toast say so (othersUnread). A loop whose first cycle's
 // merge of the parent was refused needs the operator for it instead of
 // the toast (parentRefusedNote).
-func (e *Engine) fixLoopDone(ctx context.Context, job *fixJob, raw, head string) {
+func (e *Engine) fixLoopDone(ctx context.Context, job *fixJob, raw, head string, fallout int) {
 	st, pr := job.state, job.pr
 	if !e.endFixRowIf(ctx, job, raw) {
 		return
@@ -383,6 +387,12 @@ func (e *Engine) fixLoopDone(ctx context.Context, job *fixJob, raw, head string)
 	msg := fmt.Sprintf("the fix loop ends clean after %s: the re-review of %s found nothing", cycles, textx.ShortSHA(head))
 	what := fmt.Sprintf("PR #%d: clean after %s", pr.Number, cycles)
 	body, line := pr.URL+"\nthe re-review of "+textx.ShortSHA(head)+" found nothing", ""
+	if fallout > 0 {
+		left := textx.Count(fallout, "optional P3", "optional P3s")
+		msg = falloutEnd(st.Cycle, head, fallout)
+		what = fmt.Sprintf("PR #%d: done after %s, %s left in its fixes", pr.Number, cycles, left)
+		body = pr.URL + "\nthe re-review of " + textx.ShortSHA(head) + " left only " + left + " in the loop's own fixes"
+	}
 	if unread := job.othersUnread(); unread != "" { // fix_external.go
 		msg += "; " + unread
 		what = fmt.Sprintf("PR #%d: clean for magnum's findings after %s", pr.Number, cycles)
@@ -580,7 +590,7 @@ func (e *Engine) postedReReview(ctx context.Context, pr store.PR, head string) (
 		event = "COMMENTED"
 	}
 	res := pipeline.RoundResult{Outcome: pipeline.OutcomePosted, TargetSHA: head, ReviewURL: sum.URL, ReviewID: sum.ReviewID, Event: event,
-		Findings: map[string]int{"P0": sum.Counts[0], "P1": sum.Counts[1], "P2": sum.Counts[2], "P3": sum.Counts[3]}}
+		Findings: map[string]int{"P0": sum.Counts[0], "P1": sum.Counts[1], "P2": sum.Counts[2], "P3": sum.Counts[3]}, FalloutP3: sum.FalloutP3}
 	if o := sum.OpenCounts; o != nil {
 		res.PreviousOpen = map[string]int{"P0": o[0], "P1": o[1], "P2": o[2], "P3": o[3]}
 	}
@@ -591,7 +601,8 @@ func (e *Engine) postedReReview(ctx context.Context, pr store.PR, head string) (
 }
 
 // autofix starts a fix loop by itself after a round that posted a review
-// with findings, not an approval, on a PR whose watch says autofix = "own",
+// with findings (beyond P3s in the code of earlier fixes: roundWork), not
+// an approval, on a PR whose watch says autofix = "own",
 // whose author is the operator and which was not switched out of autofix
 // (KVPRFixOff). startFix's refusals (a head that moved since the review, a
 // fork, a slot that is not free to use, ...) are logged, never toasted: the
@@ -600,7 +611,7 @@ func (e *Engine) postedReReview(ctx context.Context, pr store.PR, head string) (
 func (e *Engine) autofix(ctx context.Context, repo store.Repo, pr store.PR, res pipeline.RoundResult) {
 	w := e.cfg.WatchFor(repo.FullName())
 	if w == nil || e.cfg.AutofixFor(w) != config.AutofixOwn || res.Outcome != pipeline.OutcomePosted ||
-		roundFindings(res) == 0 || res.Event == "APPROVED" || !e.ownPR(pr) {
+		roundWork(res) == 0 || res.Event == "APPROVED" || !e.ownPR(pr) {
 		return
 	}
 	subject := prSubject(repo, pr.Number)
@@ -708,11 +719,12 @@ func (j *fixJob) loopData() map[string]any {
 }
 
 // fixRemains reports whether a posted re-review leaves something to fix:
-// new findings, a changes request with none, which keeps earlier findings
-// open, or earlier P0 to P2 findings it keeps open (roundOpenProblems: a
-// comment that says "Fix 1 problem before merging" with nothing new).
+// new findings that are work (roundWork), a changes request with none,
+// which keeps earlier findings open, or earlier P0 to P2 findings it keeps
+// open (roundOpenProblems: a comment that says "Fix 1 problem before
+// merging" with nothing new).
 func fixRemains(res pipeline.RoundResult) bool {
-	return roundFindings(res) > 0 || res.Event == "CHANGES_REQUESTED" || roundOpenProblems(res) > 0
+	return roundWork(res) > 0 || res.Event == "CHANGES_REQUESTED" || roundOpenProblems(res) > 0
 }
 
 // optionalLeft is how many optional items the posted re-review res left
@@ -747,4 +759,12 @@ func roundOpenProblems(res pipeline.RoundResult) int {
 // roundFindings is how many findings (P0 to P3) a round's review posted.
 func roundFindings(res pipeline.RoundResult) int {
 	return res.Findings["P0"] + res.Findings["P1"] + res.Findings["P2"] + res.Findings["P3"]
+}
+
+// roundWork is how many of the findings a round's review posted are fix
+// work: all but its P3s in the code of a fix of an earlier finding
+// (RoundResult.FalloutP3, at most its P3s), which are polish
+// (store.ReviewSummary.WorkCounts).
+func roundWork(res pipeline.RoundResult) int {
+	return roundFindings(res) - min(max(res.FalloutP3, 0), max(res.Findings["P3"], 0))
 }

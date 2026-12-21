@@ -38,6 +38,10 @@ type judgeResult struct {
 	// was posted and why it was rejected (nil in a result file written
 	// before the skill asked for it).
 	Provenance []findingRecord
+	// FalloutP3 counts the posted P3s of Provenance whose titles carry the
+	// judge's fallout mark (store.CountFalloutP3, over the titles as
+	// written).
+	FalloutP3 int
 	// HarnessUsed are the files of the repository notes' harness the judge
 	// ran or read this round (SKILL.md section 8), as written.
 	HarnessUsed []string
@@ -325,6 +329,7 @@ func parseResult(b []byte) (judgeResult, bool) {
 	}
 	if f, ok := raw["provenance"]; ok {
 		r.Provenance = parseProvenance(f)
+		r.FalloutP3 = store.CountFalloutP3(f)
 	}
 	if f, ok := raw["harness_used"]; ok {
 		r.HarnessUsed = parseHarnessUsed(f)

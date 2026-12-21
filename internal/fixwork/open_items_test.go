@@ -454,3 +454,41 @@ func TestAnOptionalCallIsNoFixersWork(t *testing.T) {
 		t.Error("reviewWork leaves a later review's new P3 out for an earlier review's call, or keeps its own call in")
 	}
 }
+
+// A P3 in the code of a fix of an earlier finding (the judge's "(in the fix
+// for …)", store.ReviewSummary.FalloutP3) is no fixer's work: a review
+// whose only new findings are such P3s leaves none, beside the earlier P3s
+// it keeps open that are your optional calls too (the live case: 2 of them
+// beside 4 calls), so the look and prepareFix start nothing on it; a
+// simplification, a plain new P3 or an earlier P3 that is no call beside
+// them is still work. A call of the review's own may sit on a fallout P3's
+// thread: it hides no plain P3.
+func TestAFalloutP3IsNoFixersWork(t *testing.T) {
+	sum := *cleanSum()
+	sum.Counts[3], sum.FalloutP3, sum.Open, sum.OpenCounts = 2, 2, 4, &[4]int{0, 0, 0, 4}
+	if ReviewWork(sum, P3Calls{Kept: 4}, false) {
+		t.Error("2 fallout P3s beside 4 optional calls: work, want none")
+	}
+	if !ReviewWork(sum, P3Calls{Kept: 3}, false) {
+		t.Error("an earlier P3 that is no call beside the fallout: no work")
+	}
+	simplified := sum
+	simplified.Simplifications = 1
+	if !ReviewWork(simplified, P3Calls{Kept: 4}, false) {
+		t.Error("a simplification beside the fallout: no work")
+	}
+	plain := sum
+	plain.Counts[3], plain.FalloutP3 = 3, 2
+	if !ReviewWork(plain, P3Calls{Kept: 4}, false) || !ReviewWork(plain, P3Calls{Fresh: 1, Kept: 4}, false) {
+		t.Error("a plain new P3 beside the fallout (a call of the review's own beside it): no work")
+	}
+	if ReviewWork(plain, P3Calls{Fresh: 3, Kept: 4}, false) {
+		t.Error("every new P3 a call: work")
+	}
+	only := sum
+	only.Open, only.OpenCounts = 0, &[4]int{}
+	read := readFor(nil, nil, nil, nil, nil)
+	if got := itemKeys(OpenItemsOf(ItemsInput{Read: read, Sum: &only, Head: fixHead})); len(got) != 0 {
+		t.Errorf("the look's items on a fallout-only review = %v, want none", got)
+	}
+}

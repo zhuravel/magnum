@@ -78,7 +78,11 @@ func DecisionOf(items []Item, root int64) bool {
 // the operator's, never the fixer's again. A call counts against the P3s
 // of its own review alone (calls.fresh against sum's new P3s, calls.kept
 // against the earlier ones sum keeps open), so a call of an earlier review
-// never hides a P3 a later review posts. described: its body's
+// never hides a P3 a later review posts. A new P3 in the code of a fix of
+// an earlier finding (sum.FalloutP3) is polish, no work under any autofix
+// value (store.ReviewSummary.WorkCounts); a call of sum's own may sit on
+// its thread, so the calls hide no plain new P3. Earlier P3s it keeps open
+// come by number alone and count as before. described: its body's
 // `Description: ✗` line (reviewDescribes), which the fixer of the
 // operator's own PR fixes (skills/magnum-fix/SKILL.md, section 5), is work
 // too. prepareFix starts a job on such a review without asking the other
@@ -87,8 +91,18 @@ func DecisionOf(items []Item, root int64) bool {
 // same rule with the calls its read shows open, so the look never starts
 // what prepareFix refuses.
 func ReviewWork(sum store.ReviewSummary, calls P3Calls, described bool) bool {
-	p3 := max(sum.Counts[3]-calls.Fresh, 0) + max(OpenP3(sum)-calls.Kept, 0)
-	return described || sum.Counts[0]+sum.Counts[1]+sum.Counts[2]+sum.Simplifications+sum.OpenProblems()+p3 > 0
+	work := sum.WorkCounts()
+	p3 := min(work[3], max(sum.Counts[3]-calls.Fresh, 0)) + max(OpenP3(sum)-calls.Kept, 0)
+	return described || work[0]+work[1]+work[2]+sum.Simplifications+sum.OpenProblems()+p3 > 0
+}
+
+// FalloutEnd is the words of a fix loop's end as done after cycles fix
+// cycles whose re-review of head left, as work, only fallout P3s, n of them
+// (store.ReviewSummary.FalloutP3): optional P3s in code its own fixes
+// wrote, which start no cycle, in both daemons' loops.
+func FalloutEnd(cycles int, head string, n int) string {
+	return fmt.Sprintf("the fix loop ends after %s: the re-review of %s left only %s in the loop's own fixes (\"in the fix for …\"), "+
+		"which start no cycle", textx.Count(cycles, "fix cycle", "fix cycles"), textx.ShortSHA(head), textx.Count(n, "optional P3", "optional P3s"))
 }
 
 // P3Calls counts the operator's open optional calls against a review's

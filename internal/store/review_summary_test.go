@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -122,5 +124,72 @@ func TestVerdictWordsFollowTheSkillsVerdictLine(t *testing.T) {
 		if got := tc.sum.VerdictWords(); got != tc.want {
 			t.Errorf("%s: VerdictWords = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A round's fallout P3s are the P3s it posted whose titles carry the
+// judge's mark "(in the fix for" (FindingOrigin), counted from the
+// result's provenance: a rejected one, a P2 with the mark, an unmarked P3
+// and a "(missed earlier)" one are not, and a marked title the registry
+// cut at 120 runes, its closing parenthesis gone, still is. A result
+// without provenance counts none, so it reads as before; WorkCounts leaves
+// them out of the round's work, never more than its P3s.
+func TestParseReviewResultCountsThePostedFalloutP3s(t *testing.T) {
+	cut := "Field validation stays paused after a touch release without a click (in the fix for A second pointer can move S"
+	if n := len([]rune(cut)); n > 120 {
+		t.Fatalf("the cut title has %d runes", n)
+	}
+	var got ReviewSummary
+	if !ParseReviewResult([]byte(`{"event":"COMMENT","verdict":"non_blocking","findings":{"P0":0,"P1":0,"P2":1,"P3":4},
+		"provenance":[
+		 {"id":"N1","title":"Field validation stays paused (in the fix for A second pointer can move Send) (optional, no reply needed)","severity":"P3","verdict":"posted"},
+		 {"id":"N2","title":"`+cut+`","severity":"P3","verdict":"posted"},
+		 {"id":"N3","title":"Send stays enabled (in the fix for The form submits twice)","severity":"P2","verdict":"posted"},
+		 {"id":"N4","title":"A label is misspelt (optional, no reply needed)","severity":"P3","verdict":"posted"},
+		 {"id":"N5","title":"The total skips tax (missed earlier) (optional, no reply needed)","severity":"P3","verdict":"posted"},
+		 {"id":"N6","title":"A focus ring flickers (in the fix for The form submits twice)","severity":"P3","verdict":"rejected","reason_code":"speculative"}
+		]}`), &got) {
+		t.Fatal("the result did not parse")
+	}
+	if got.FalloutP3 != 2 || got.WorkCounts() != [4]int{0, 0, 1, 2} || got.WorkFindings() != 3 || got.Findings() != 5 {
+		t.Fatalf("fallout %d, work %v (%d of %d findings); want the 2 posted marked P3s out of the work", got.FalloutP3, got.WorkCounts(),
+			got.WorkFindings(), got.Findings())
+	}
+
+	got = ReviewSummary{}
+	if !ParseReviewResult([]byte(`{"event":"COMMENT","findings":{"P3":2}}`), &got) || got.FalloutP3 != 0 || got.WorkFindings() != 2 {
+		t.Fatalf("no provenance: fallout %d, work %d; want none, every P3 work", got.FalloutP3, got.WorkFindings())
+	}
+
+	if c := (ReviewSummary{Counts: [4]int{0, 0, 0, 1}, FalloutP3: 3}).WorkCounts(); c != [4]int{} {
+		t.Fatalf("more fallout than P3s: work %v, want none and no negative count", c)
+	}
+}
+
+// The fallout count survives the way a summary is stored and read back:
+// the registry keeps the judge's result as written (runs.result_json),
+// LastReviewSummaries parses it again, and the summary's JSON carries it.
+func TestTheFalloutCountSurvivesTheRegistryAndJSON(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	pr := mustPR(t, st, mustRepo(t, st).ID, 7, PRReviewed)
+	result := `{"event":"COMMENT","verdict":"non_blocking","findings":{"P3":1},"provenance":[{"id":"N1",` +
+		`"title":"A tap misses Send (in the fix for Send moves) (optional, no reply needed)","severity":"P3","verdict":"posted"}]}`
+	if _, err := st.DB().ExecContext(ctx, `INSERT INTO runs (id, pr_id, round, role, kind, target_sha, identity, reviewer_login, state, outcome, review_id, review_url, prompt_text, result_json, created_at)
+		VALUES ('r1', ?, 1, 'codex-judge', 'initial', 'sha-7', 'talkable-app', 'talkable[bot]', 'verified', 'posted', 345, 'u345', 'p', ?, ?)`,
+		pr.ID, result, FormatTime(t0)); err != nil {
+		t.Fatal(err)
+	}
+	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
+	if err != nil || sums[pr.ID].FalloutP3 != 1 || sums[pr.ID].WorkFindings() != 0 {
+		t.Fatalf("summary = %+v, %v; want its one P3 the fallout of a fix", sums[pr.ID], err)
+	}
+	b, err := json.Marshal(sums[pr.ID])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back ReviewSummary
+	if err := json.Unmarshal(b, &back); err != nil || back.FalloutP3 != 1 {
+		t.Fatalf("JSON %s read back as %+v, %v", b, back, err)
 	}
 }

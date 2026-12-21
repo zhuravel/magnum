@@ -265,7 +265,7 @@ func (j *fixJob) work() string {
 		note += "; " + kept
 	}
 	open := j.review.OpenProblems()
-	n := j.review.Findings() + open
+	n := j.review.WorkFindings() + open // a P3 in the code of an earlier fix is no work
 	optional := j.review.Simplifications + openP3(j.review)
 	switch {
 	case j.mode == FixModeCI: // ci_fix.go

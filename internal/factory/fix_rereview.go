@@ -235,7 +235,10 @@ const (
 // engine's continueFixLoop): a re-review that posted with findings, or a
 // `Description: ✗` line in its body, runs the next cycle while cycles are
 // left (the calls the loop has so far carried on to its end); one that
-// found nothing and keeps nothing open ends it as done; at the cap it
+// found nothing and keeps nothing open ends it as done, and so does one
+// whose only new findings are P3s in the code of the loop's own fixes
+// (store.ReviewSummary.WorkFindings: polish, which starts no cycle under
+// any autofix value; fixwork.FalloutEnd says so); at the cap it
 // ends as capped, the cap's words before any calls; with calls and no next
 // cycle it ends as needs you; a stop ends it quietly (with calls: needs
 // you), a close quietly, and any other outcome as failed. A posted review
@@ -304,14 +307,15 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		return
 	}
 	found, open := work.found, work.open
+	fallout := sum.Findings() - sum.WorkFindings() // P3s in the loop's own fixes: no cycle's work, but the cap's words count them
 	remains := found > 0 || work.requests || open > 0 || described
 	optional := 0
 	if !remains {
 		optional = e.optionalLeft(w, l, fp, read)
 	}
-	left := textx.Count(found, "finding", "findings") + " left"
+	left := textx.Count(found+fallout, "finding", "findings") + " left"
 	switch {
-	case found > 0:
+	case found+fallout > 0:
 	case open > 0:
 		left = textx.Count(open, "earlier finding", "earlier findings") + " still open"
 	case optional > 0:
@@ -340,6 +344,8 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends after %s: the re-review of %s keeps open only %s "+
 			"whose safer option the fixer took by default", textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head),
 			textx.Count(work.defaulted, "finding", "findings"))})
+	case !remains && optional == 0 && fallout > 0:
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fixwork.FalloutEnd(w.Cycle, head, fallout)})
 	case !remains && optional == 0:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends clean after %s: the re-review of %s found nothing",
 			textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head))})

@@ -5396,7 +5396,12 @@ skill = "/Users/you/.config/magnum/skills/my-fix/SKILL.md"
   neither. A re-review whose body says a claim of your description is untrue (its `Description: ✗` line) is
   not clean either: the next cycle hands the fixer that line as a finding ("fixes the description finding of
   the review on <sha7>"), and at the cap the line says "the description finding left"; `magnum fix`, `f` and
-  Autofix on anything open count such a line as work too.
+  Autofix on anything open count such a line as work too. A P3 in the code of the loop's own fixes (its title
+  says "(in the fix for <earlier title>)") is polish: a re-review whose only new findings are such P3s ends the
+  loop as done, under every autofix value ("the fix loop ends after 2 fix cycles: the re-review of <sha7> left only
+  2 optional P3s in the loop's own fixes ("in the fix for …"), which start no cycle"). They stay posted as optional
+  findings, and no next cycle, autofix, look or `magnum fix` counts them as work; beside other work the next cycle
+  runs as before.
 - **Replies only.** The fixer pushed nothing and left nothing to you. It answered every finding in the
   threads. An info toast says "PR #N: claude-fix pushed nothing, replied to 3 findings". The judge reads the
   replies in its usual reply round.
@@ -5583,7 +5588,8 @@ autofix. The status dashboard has the same `f`, `c`, `F`, `P`, `E` and `e` keys,
 out, as the board's does.
 
 **Autofix on anything open.** `autofix = "open"` starts a loop on your own PR whenever something on it is
-open: Magnum's findings (simplifications, optional findings and a `Description: ✗` line of its review's body included), another reviewer's unanswered
+open: Magnum's findings (simplifications, optional findings and a `Description: ✗` line of its review's body included;
+a P3 in the code of a loop's own fix, "(in the fix for …)", is none), another reviewer's unanswered
 thread, review body (one that comments or requests changes: an approval asks for nothing) or comment, or a
 conflict with the PR's own base. It starts only once the reviewers
 settled on the head: Magnum reviewed it (waited for without a cap; `magnum_late_after` past the time its
@@ -6784,7 +6790,8 @@ stages = [
   finds the push on GitHub within a day settles it late); the loop stays in phase `fixing`, holding Magnum's rounds,
   until Magnum's requests table holds the forced re-review of the push (its FixRef: the work, the cycle and the
   head) and Magnum answered it, then waits in `reviewing`. It reads the re-review's end only from Magnum's
-  `fix.factory_round` naming that FixRef: findings start the next cycle, in line, up to `fix_cycles` (the PR's
+  `fix.factory_round` naming that FixRef: findings start the next cycle (a P3 in the code of the loop's own fixes does
+  not), in line, up to `fix_cycles` (the PR's
   `[[watch]]`'s, else `[pipeline]`'s), a clean review ends the loop, the cap, the fixer's calls, a failed run, a
   re-review that did not post or that Magnum refused (an older build), and no end within `[pipeline]
   magnum_late_after`, end it held for you: each raises the PR's attention in Magnum by request, the cap's words

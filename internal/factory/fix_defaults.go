@@ -327,7 +327,8 @@ func postedRoundReview(sum store.ReviewSummary, end FixRoundEnd) (int64, string)
 // reviewLeftOf is the work sum, magnum's last review (the re-review's,
 // posted as end says), leaves a loop whose cycle's local rounds found the
 // reversals of check and whose fixers took defaults, in one place, each
-// finding counted out once: the reversals out of its new findings at their
+// finding counted out once: its new findings without the P3s in the loop's
+// own fixes (sum.WorkCounts: polish, no cycle's), the reversals out of them at their
 // priorities (foundBeside, when sum is check's review), and each of
 // defaults the review keeps open (ties, by thread: defaultTiesOf) out of
 // the earlier findings it keeps open, at the default's priority (or of
@@ -337,7 +338,7 @@ func postedRoundReview(sum store.ReviewSummary, end FixRoundEnd) (int64, string)
 // is counted out, and the loop ends on them (FR1). A change request whose
 // every finding was counted out requests nothing more.
 func reviewLeftOf(sum store.ReviewSummary, end FixRoundEnd, check fixEscapeCheck, defaults []fixwork.DefaultCall, ties defaultTies) reviewLeft {
-	left := reviewLeft{found: sum.Findings(), open: sum.OpenProblems()}
+	left := reviewLeft{found: sum.WorkFindings(), open: sum.OpenProblems()}
 	out := 0
 	if len(check.Reversals) > 0 {
 		var found int

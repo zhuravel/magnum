@@ -313,10 +313,11 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		if no := e.ciStartRefusal(ctx, w, ref, ci); no.why != "" { // fix_ci.go: rule 11 again, as the ask decided it
 			return FixPR{}, "", no
 		}
-	case w.Cycle <= 1 && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA) &&
+	case w.Cycle <= 1 && fp.Review.WorkFindings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA) &&
 		!e.conflictQueued(w) && !(asked && ask.Others): // a fix asked for a conflict alone, or for the other reviewers' items (fix_others.go)
 		// a loop's next cycle is never a fix of nothing (the engine's prepareFix: no job of a cycle after the first is
-		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it
+		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it; a P3 in
+		// the code of an earlier fix is nothing to fix (store.ReviewSummary.WorkFindings)
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA))}
 	}
 	by = "magnum fix"

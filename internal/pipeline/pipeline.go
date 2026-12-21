@@ -634,6 +634,11 @@ type RoundResult struct {
 	ReviewCommit string
 	Event        string         // APPROVED | COMMENTED | CHANGES_REQUESTED (dry run: the planned event)
 	Findings     map[string]int // P0..P3 from the judge's result file
+	// FalloutP3 is how many of the P3s of Findings the result's provenance
+	// gives as posted with the judge's fallout mark in their titles (a P3
+	// in code written to fix an earlier finding: store.CountFalloutP3); 0
+	// for a result without provenance.
+	FalloutP3 int
 	// PreviousOpen is the earlier findings the review keeps open, P0..P3
 	// (the result file's previous_findings.open); nil when the result gives
 	// only their number, or none.

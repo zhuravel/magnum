@@ -28003,6 +28003,12 @@ func FactoryFixes(raw string, found bool) bool
     a reader fails open and shows magnum's records, where an action refuses a
     row that does not parse.
 
+func FalloutEnd(cycles int, head string, n int) string
+    FalloutEnd is the words of a fix loop's end as done after cycles fix
+    cycles whose re-review of head left, as work, only fallout P3s, n of them
+    (store.ReviewSummary.FalloutP3): optional P3s in code its own fixes wrote,
+    which start no cycle, in both daemons' loops.
+
 func FixCalls(st FixState, prURL, ref string) []attention.FixCall
     FixCalls are the calls of the findings the fixer of the loop st left to
     the author when it pushed (FixState.NeedsYou, kept while the loop waits
@@ -28491,7 +28497,11 @@ func ReviewWork(sum store.ReviewSummary, calls P3Calls, described bool) bool
     the operator's, never the fixer's again. A call counts against the P3s
     of its own review alone (calls.fresh against sum's new P3s, calls.kept
     against the earlier ones sum keeps open), so a call of an earlier review
-    never hides a P3 a later review posts. described: its body's `Description:
+    never hides a P3 a later review posts. A new P3 in the code of a fix of an
+    earlier finding (sum.FalloutP3) is polish, no work under any autofix value
+    (store.ReviewSummary.WorkCounts); a call of sum's own may sit on its thread,
+    so the calls hide no plain new P3. Earlier P3s it keeps open come by
+    number alone and count as before. described: its body's `Description:
     ✗` line (reviewDescribes), which the fixer of the operator's own PR fixes
     (skills/magnum-fix/SKILL.md, section 5), is work too. prepareFix starts a
     job on such a review without asking the other reviewers (no calls: a start
@@ -40225,6 +40235,11 @@ type RoundResult struct {
 	ReviewCommit string
 	Event        string         // APPROVED | COMMENTED | CHANGES_REQUESTED (dry run: the planned event)
 	Findings     map[string]int // P0..P3 from the judge's result file
+	// FalloutP3 is how many of the P3s of Findings the result's provenance
+	// gives as posted with the judge's fallout mark in their titles (a P3
+	// in code written to fix an earlier finding: store.CountFalloutP3); 0
+	// for a result without provenance.
+	FalloutP3 int
 	// PreviousOpen is the earlier findings the review keeps open, P0..P3
 	// (the result file's previous_findings.open); nil when the result gives
 	// only their number, or none.
@@ -46034,6 +46049,14 @@ func CopyInto(ctx context.Context, src, dst string) error
     (VACUUM INTO is refused under query_only): one read transaction, so the copy
     is consistent, and a writer in WAL mode never waits for it.
 
+func CountFalloutP3(provenance json.RawMessage) int
+    CountFalloutP3 counts the entries of a judge result's provenance list
+    (provenance: its `provenance`, the skill's section 8) that are a P3 the
+    round posted whose title carries the fallout mark (FindingOrigin): severity
+    P3, verdict posted (or accepted, which the pipeline's ledger reads as
+    posted). An entry that does not read is skipped; a list that does not parse,
+    and none, count 0.
+
 func DayKey(t time.Time) string
     DayKey is the local calendar day of t ("2006-01-02"), the value stored in
     prs.rounds_day next to rounds_today.
@@ -46264,13 +46287,14 @@ func OpenReadOnly(path string) (*sql.DB, error)
 
 func ParseReviewResult(data []byte, sum *ReviewSummary) bool
     ParseReviewResult fills sum from a judge result file (the skill's section 8
-    JSON): new findings by priority, simplifications suggested (the candidates'
-    `suggested`), earlier findings (previous_findings.open by priority, or,
-    in an older result, their number), the posted event and the verdict. A
-    result without a verdict (written before the skill had one) gets it from the
-    counts: a P0 or P1, new or still open, blocks, other findings or still-open
-    earlier ones comment, none is clean. It reports false when data is not a
-    result.
+    JSON): new findings by priority, the posted P3s among them that are fallout
+    of a fix (CountFalloutP3, at most the P3s), simplifications suggested
+    (the candidates' `suggested`), earlier findings (previous_findings.open by
+    priority, or, in an older result, their number), the posted event and the
+    verdict. A result without a verdict (written before the skill had one) gets
+    it from the counts: a P0 or P1, new or still open, blocks, other findings or
+    still-open earlier ones comment, none is clean. It reports false when data
+    is not a result.
 
 func ParseTime(s string) (time.Time, error)
     ParseTime parses any RFC3339 timestamp (with or without a fraction) and
@@ -47897,6 +47921,12 @@ type ReviewSummary struct {
 	OpenCounts *[4]int `json:"open_counts,omitempty"`
 	Answered   int     `json:"answered"` // earlier findings answered with a reason
 	Verdict    string  `json:"verdict"`  // VerdictBlocking, VerdictNonBlocking or VerdictClean
+	// FalloutP3 is how many of the round's posted P3s (Counts[3]) carry
+	// the judge's fallout mark in their titles (FindingOrigin: a P3 in code
+	// written to fix an earlier finding), counted from the result's
+	// provenance; 0 for a result without one. They are no fix work
+	// (WorkCounts).
+	FalloutP3 int `json:"fallout_p3,omitempty"`
 }
     ReviewSummary is what a PR's latest posted review round concluded,
     read from the judge's result file the round stored (runs.result_json):
@@ -47931,6 +47961,16 @@ func (s ReviewSummary) VerdictWords() string
     the optional ones (P3s, new or still open, and simplifications) counted
     after a comma ("Fix 1 problem before merging, 4 optional"). The PR status
     comment's posted line carries it; it names no score and no event.
+
+func (s ReviewSummary) WorkCounts() [4]int
+    WorkCounts is Counts without the fallout P3s (FalloutP3, at most Counts[3]):
+    the round's new findings that are fix work. A P3 in the code of a fix
+    of an earlier finding is polish: it starts no fix cycle and no fix loop,
+    under every autofix value.
+
+func (s ReviewSummary) WorkFindings() int
+    WorkFindings is the number of the round's new findings that are fix work
+    (WorkCounts).
 
 type ReviewedPR struct {
 	ID       int64

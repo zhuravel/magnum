@@ -240,6 +240,7 @@ var (
 	magnumItemsOf     = fixwork.MagnumItemsOf
 	decisionOf        = fixwork.DecisionOf
 	reviewWork        = fixwork.ReviewWork
+	falloutEnd        = fixwork.FalloutEnd
 	openP3            = fixwork.OpenP3
 	optionalSplit     = fixwork.OptionalSplit
 	optionalLinks     = fixwork.OptionalLinks

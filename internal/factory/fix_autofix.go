@@ -3,8 +3,9 @@ package factory
 // autofix = "own" in the factory (DECISIONS "The look's starts"; the port
 // of the engine's autofix after a round, fix_loop.go). Each tick, with
 // [factory] fix on, a review magnum posted with findings at the head of a
-// PR the factory fixes, whose watch's autofix is "own" and whose event is
-// no approval, queues one loop by autofix, once per review (autofix.json in
+// PR the factory fixes (beyond P3s in the code of earlier fixes,
+// store.ReviewSummary.WorkFindings), whose watch's autofix is "own" and
+// whose event is no approval, queues one loop by autofix, once per review (autofix.json in
 // the PR work's folder, written before the queue moves). Never under
 // "open" (the look's), never over your opt-out, never without a fixer role
 // (said once per PR), never over a loop record that does not read, never
@@ -79,7 +80,7 @@ func (e *Engine) autofixOwnPR(ctx context.Context, w registry.PRWork, watch *con
 		return
 	}
 	r := fp.Review
-	if r.SHA != fp.Head || r.Findings() == 0 || approval(r.Event) || e.autofixDone(w, r.RunID) {
+	if r.SHA != fp.Head || r.WorkFindings() == 0 || approval(r.Event) || e.autofixDone(w, r.RunID) {
 		return
 	}
 	if slices.ContainsFunc(w.Pushed, func(p fixwork.CIPush) bool { return p.Head == r.SHA }) { // a loop's own re-review: its cycles take it
@@ -126,7 +127,7 @@ func (e *Engine) autofixOwnPR(ctx context.Context, w registry.PRWork, watch *con
 	}
 	delete(e.fixNotes, w.ID)
 	e.event(ctx, w.TaskID, "fix.queued", registry.PhaseInfo, fmt.Sprintf("%s: autofix queues a fix of magnum's review at %s, which found %s "+
-		"(cycle 1 of %d)", workKey(w), textx.ShortSHA(fp.Head), textx.Count(r.Findings(), "finding", "findings"), cycles))
+		"(cycle 1 of %d)", workKey(w), textx.ShortSHA(fp.Head), textx.Count(r.WorkFindings(), "finding", "findings"), cycles))
 }
 
 // approval reports whether event is a review's approval, in GitHub's and
