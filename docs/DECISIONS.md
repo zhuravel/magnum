@@ -47832,6 +47832,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
     while the skill still says "keep the newer, clearer version"; the old sentence's pin left
     `TestTheFixSkillMergesTheBaseWhenThePRConflicts`. No Go change, no configuration key, no new dependency.
 
+- **`magnum abort` stops a factory fix loop whose fixer is at work** (2026-12-21, spec 04 of the 2026-12-21 run;
+  amends the factory's stop of its fix loop).
+  - Why. On a PR, the factory's fix cycle 3 ran for one optional P3. The operator ran `magnum fix <pr> --off --yes`,
+    then `magnum abort <pr>` 6 times over about 4 minutes, and each answered "the factory did not stop the fix loop
+    of <pr>: the fixer of <pr> could not be parked (agents: park pr 74: run r-20261221T204114-8ce591 is working:
+    agent busy): its loop runs on". `stopFix` called `Runtime.ParkFixer` once, and `agents.Manager.Park` refuses a
+    run in flight and an agent herdr shows at work. So while a fixer worked, nothing stopped its loop.
+  - The rule. `stopFix` calls the new `Runtime.StopFixer` (internal/factory/runtime/fixer_stop.go). The fix row's
+    runs in flight are abandoned ("you stopped its fix loop"), each after an `esc` to its agent. Then
+    `agents.ParkStopped` waits up to `agents.StopQuietWait` (10 s, a look a second) for herdr to show the row's
+    agents at rest, and tries Park while it reports them busy (`agents.StopParkTries`, 3, `agents.StopParkGap`, 2 s
+    apart). With no run open and Park still busy, each live agent of the row gets one `esc`, and the same wait and
+    tries follow. Only a fixer still at work after that refuses the stop, in the same words as before, so the CLI's
+    refusal and its `--off` hint stand. `ParkFixer`, which a loop's own end calls, is unchanged.
+  - One implementation. The engine's Close of a pane agent (`paneAgent.release`) did this already. Its wait, its
+    tries and its second `esc` move into `agents.ParkStopped`, and the engine's `waitAgentsQuietFor` and
+    `agentsQuiet` into `agents.WaitQuiet` and `agents.AtRest`, so both daemons run the same code with the same
+    bounds (`paneQuietWait` and `abortParkTries` are the agents constants). The end of the runs and the `esc` stay
+    each caller's: their stores and key senders differ.
+  - The cut turn. Its run is abandoned, the work idle and the loop record ended stopped. No pass reads the turn
+    record of an idle work (`tendFix` tends only a loop at work), and the next loop's start retires it
+    (`beginLoop`), so no push, reply or report is taken from it. A refused stop leaves the run abandoned too: the
+    loop's next pass ends the turn as failed ("its run is abandoned: you stopped its fix loop"), as the engine's
+    refused Close leaves its runs ended.
+  - Cost. A fixer that stays at work holds the factory's tick for about 16 s (the 10 s wait and two 2 s gaps). The
+    CLI waits up to 3 minutes for the answer.
+  - Tests, failing first: `TestStopFixerInterruptsAFixerAtWorkAndParksIt` and
+    `TestStopFixerRefusesAFixerStillAtWorkAfterTheEscAndTheTries` (internal/factory/runtime, with the fake herdr's
+    `escRests`); `TestTheStopOfALoopWhoseFixerIsAtWorkInterruptsAndParksIt` and
+    `TestAStopThatCutATurnShortTakesNothingFromIt` (internal/factory, whose `busyFixer` refuses the plain park while
+    the run works). `TestTheStopOfALoopWhoseFixerStaysAtWorkRefusesInTodaysWords` pins the refusal's words. No
+    migration, no configuration key, no new dependency; new exports `Runtime.StopFixer`, `agents.ParkStopped`,
+    `agents.Stopping`, `agents.WaitQuiet`, `agents.AtRest`, `agents.StopQuietWait`, `agents.StopParkTries` and
+    `agents.StopParkGap`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

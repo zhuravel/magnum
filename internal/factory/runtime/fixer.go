@@ -784,8 +784,9 @@ func (r *Runtime) RetellFixer(ctx context.Context, id, text string) error {
 	return err
 }
 
-// ParkFixer parks the fixer of PR work id (its live sessions: a stop of its
-// loop); a fix work whose row was never made has none.
+// ParkFixer parks the fixer of PR work id (its live sessions: the end of
+// its loop; your stop of it is StopFixer's); a fix work whose row was never
+// made has none.
 func (r *Runtime) ParkFixer(ctx context.Context, id int64) error {
 	pr, err := fixRowIn(ctx, r.st, id)
 	if errors.Is(err, store.ErrNotFound) {

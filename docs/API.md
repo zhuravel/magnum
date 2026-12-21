@@ -635,6 +635,20 @@ const (
     Events of StopShell and of RunShell's move to a new pane, on the PR.
 
 const (
+	// StopQuietWait bounds the wait, a look a second (WaitQuiet), for herdr
+	// to show the interrupted agent neither working nor blocked.
+	StopQuietWait = 10 * time.Second
+	// StopParkTries is how often a stop tries Park while Park reports the
+	// agent busy, StopParkGap apart.
+	StopParkTries = 3
+	StopParkGap   = 2 * time.Second
+)
+    The bounds of a stop's park of an agent it interrupted (ParkStopped):
+    herdr shows an agent at work for a moment after its esc, and Park refuses an
+    agent herdr shows working, so a park right after the esc fails on an agent
+    that stops a second later.
+
+const (
 	PhaseOwnPass    = "own_pass"   // the judge's own pass, while the reviewers work
 	PhaseCandidates = "candidates" // the judge judges the reviewers' reports against its own pass
 )
@@ -1022,6 +1036,12 @@ func AgentName(repo string, number int, role Role) string
     stays unique per (owner, repo, number, role) and always matches herdr's
     ^[a-z][a-z0-9_-]{0,31}$.
 
+func AtRest(snap herdr.Snapshot, sessions []store.Session) bool
+    AtRest reports whether no starting or live session of sessions has an agent
+    (by its agent name, else its pane) that snap shows working or blocked;
+    a session whose pane's destination did not answer (Snapshot.Unknown) is as
+    unread as a snapshot that failed: not at rest.
+
 func CodexFileName(home, file string) string
     CodexFileName names file of the Codex home home for a message that must
     not name a pane env value: "~/.codex/<file>" for the default home, else
@@ -1329,6 +1349,16 @@ func PaneErrorOf(msg string) string
     run's error: Prompt appends paneError's line after "; the pane shows: "),
     as pr.launch_cleared's last_line carries it; "" when it carries none.
 
+func ParkStopped(ctx context.Context, s Stopping, interrupted bool) error
+    ParkStopped parks s's agent once the stop ended the PR's runs in flight,
+    interrupted when it sent their agents an esc: it waits for the agent
+    to rest (s.WaitQuiet), then tries Park while it reports the agent busy
+    (StopParkTries, StopParkGap apart). Without an esc nothing waits and Park is
+    tried once, unless it finds the agent busy all the same (its answer was read
+    while background tasks still ran, or an abandoned turn's esc is a moment
+    old): then the agent gets one esc now (s.Interrupt), and the same wait and
+    tries. It returns Park's last error.
+
 func PostRepliesLine(d JudgeData) string
     PostRepliesLine is the shell line the judge of a reply round runs to answer
     in its threads instead of posting a review (JudgeData.PostRepliesCommand,
@@ -1635,6 +1665,10 @@ func UnderTarget(f, t string) bool
     UnderTarget reports whether f may be the link target t or lie under it
     (MatchTarget: Under or MaybeUnder): a name magnum cannot fold counts,
     so the session and the reload check err toward the config.
+
+func WaitQuiet(ctx context.Context, wait time.Duration, quiet func(context.Context) bool, sleep func(context.Context, time.Duration) error) bool
+    WaitQuiet asks quiet once a second, wait at most, until it reports true,
+    waiting with sleep; it reports quiet's last answer (false when ctx ended).
 
 func WrapperProbe(shell, kind string) (line string, ok bool)
     WrapperProbe is the line an interactive shell (`<shell> -ic`, which reads
@@ -4453,6 +4487,22 @@ const (
     The classes of StopFailure: Claude Code's error names, and StopFailureOther
     for any other (invalid_request, server_error, max_output_tokens, unknown,
     anything an agent made up).
+
+type Stopping interface {
+	// Interrupt sends the PR's live agent an esc and reports whether it was
+	// sent.
+	Interrupt(ctx context.Context) bool
+	// WaitQuiet waits, StopQuietWait at most, for herdr to show the PR's
+	// agents at rest.
+	WaitQuiet(ctx context.Context)
+	// Park parks the PR's agents (Manager.Park).
+	Park(ctx context.Context) error
+	// Sleep waits d, or until ctx ends.
+	Sleep(ctx context.Context, d time.Duration) error
+}
+    Stopping is the agent of one PR that a stop parks (ParkStopped): the
+    engine's pane agent at its Close, the factory's fixer at the stop of its fix
+    loop.
 
 type TargetMatch int
     TargetMatch says whether a path is a link's target or lies under it
@@ -22144,6 +22194,9 @@ type Runtime interface {
 	// rewrite of a report that does not fit the skill's format).
 	RetellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	// StopFixer is ParkFixer for your stop of the loop (stopFix): a fixer
+	// at work is interrupted first, its run abandoned.
+	StopFixer(ctx context.Context, work int64) error
 	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
 	// once nobody is at work in it (fix_park.go).
 	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)
@@ -25287,8 +25340,9 @@ func (r *Runtime) ParkCalls(ctx context.Context, owed func(LiveCall) bool) []Liv
     per PR and daemon start.
 
 func (r *Runtime) ParkFixer(ctx context.Context, id int64) error
-    ParkFixer parks the fixer of PR work id (its live sessions: a stop of its
-    loop); a fix work whose row was never made has none.
+    ParkFixer parks the fixer of PR work id (its live sessions: the end of its
+    loop; your stop of it is StopFixer's); a fix work whose row was never made
+    has none.
 
 func (r *Runtime) ParkForMove(ctx context.Context) (held string, err error)
     ParkForMove parks, in the panes the runtime drives, the sessions of every
@@ -25543,6 +25597,16 @@ func (r *Runtime) StartOver(ctx context.Context, t registry.Task, a registry.Att
     back as a launch would. Under a drain for a reboot (mayPrompt) it changes
     nothing and answers the drain's *WaitError: the role stays lost, and the
     stage applies your answer once the drain is lifted.
+
+func (r *Runtime) StopFixer(ctx context.Context, id int64) error
+    StopFixer parks the fixer of PR work id at your stop of its fix loop
+    (`magnum abort`: the fix lane's stopFix), as the engine's stop of a pane
+    agent does: the plain park (ParkFixer) refuses a run in flight and an agent
+    herdr shows at work, so a loop whose fixer worked could not be stopped.
+    The row's runs in flight are abandoned (fixerStoppedWhy), each after an
+    esc to its agent, and agents.ParkStopped waits for herdr to show the row's
+    agents at rest and tries Park while it reports them busy. A work whose row
+    was never made has none. The error is Park's last: the stop refuses with it.
 
 func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error
     SweepScratch sweeps the factory's scratch roots (agents.Manager.

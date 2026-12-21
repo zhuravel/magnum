@@ -77,7 +77,8 @@ const paneBlockedWait = 2 * time.Minute
 // the Close of an agent that stays at work fits in the wait of the daemon
 // stop (shutdownWait) that closes a retro, a curator, a critic or an editor
 // mid-turn: the stop does not leave while the Close still ends the agent.
-const paneQuietWait = 10 * time.Second
+// It is agents.StopQuietWait, the factory's stop of a fix loop's bound too.
+const paneQuietWait = agents.StopQuietWait
 
 // paneAgents is the part of *agents.Manager the retro's classifier drives.
 type paneAgents interface {
@@ -1031,18 +1032,16 @@ func (c *paneAgent) Close(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// release ends the agent's runs, then parks it, else quits it and closes
-// its workspace. A turn it interrupted (esc) is waited for as a round's stop
-// waits (waitAgentsQuietFor, up to paneQuietWait): herdr shows the agent at
-// work for a moment after the esc, and Park, and a Claude's Quit, refuse an
-// agent herdr shows working, so a Park right after the esc fails on an
-// agent that stops a second later. Park is then tried again while it
-// reports the agent busy (abortParkTries, 2 s apart). Without a turn in
-// flight nothing waits, unless Park finds the agent busy all the same (its
-// answer was read while its background tasks ran, or an abandoned turn's
-// esc is a moment old): then the agent gets one esc, now, and the same wait
-// and tries. What still stays after the Quit is the sweep's
-// (pane_leftovers.go).
+// release ends the agent's runs, each after an esc, then parks it as a
+// stop parks an agent it interrupted (agents.ParkStopped: the wait for
+// herdr to show it idle, waitAgentsQuietFor up to paneQuietWait, and Park's
+// tries; with no turn in flight, one esc when Park finds the agent busy all
+// the same: its answer was read while it still ran background tasks, as
+// the curation of 2026-12-12 ended "ready" with eight of them, or a
+// timed-out or blocked turn's run was abandoned with its esc a moment ago),
+// else quits it and closes its workspace: Park, and a Claude's Quit, refuse
+// an agent herdr shows working. What still stays after the Quit is the
+// sweep's (pane_leftovers.go).
 func (c *paneAgent) release(ctx context.Context) error {
 	runs, err := c.st.RunsByPR(ctx, c.pr.ID)
 	if err != nil {
@@ -1056,10 +1055,7 @@ func (c *paneAgent) release(ctx context.Context) error {
 			c.finish(ctx, r.ID, errors.New("the "+c.spec.what+" ended"))
 		}
 	}
-	if interrupted && c.d.Herdr != nil && !c.obs.waitAgentsQuietFor(ctx, c.pr.ID, paneQuietWait) {
-		c.d.Logger.Warn(c.spec.what+": the agent still works after its interrupt", "run", c.id, "waited", paneQuietWait)
-	}
-	perr := c.park(ctx, interrupted)
+	perr := agents.ParkStopped(ctx, paneStop{c}, interrupted)
 	if perr == nil {
 		return nil
 	}
@@ -1069,20 +1065,6 @@ func (c *paneAgent) release(ctx context.Context) error {
 	}
 	if err != nil {
 		return errors.Join(perr, err)
-	}
-	if !interrupted && errors.Is(perr, agents.ErrBusy) && c.interruptSession(ctx, s, "") {
-		// No run of ours was open to interrupt, yet the agent works: its
-		// answer was read while it still ran background tasks (the
-		// curation of 2026-12-12 ended "ready" with eight of them), or a
-		// timed-out or blocked turn's run was abandoned with its esc a
-		// moment ago. Its work is over, so it is interrupted now, and
-		// parked once herdr shows it idle.
-		if c.d.Herdr != nil && !c.obs.waitAgentsQuietFor(ctx, c.pr.ID, paneQuietWait) {
-			c.d.Logger.Warn(c.spec.what+": the agent still works after its interrupt", "run", c.id, "waited", paneQuietWait)
-		}
-		if perr = c.park(ctx, true); perr == nil {
-			return nil
-		}
 	}
 	if qerr := c.mgr.Quit(ctx, s); qerr != nil {
 		if !c.spec.closeBusy {
@@ -1137,23 +1119,24 @@ func (c *paneAgent) closeOwn(ctx context.Context, s store.Session) error {
 	return nil
 }
 
-// park parks the agent (agents.Manager.Park); after an interrupt
-// (retrying), it tries again while Park reports the agent busy, at most
-// abortParkTries times, 2 s apart, as a round's stop does (parkForStop,
-// though never hard: the hard park refuses a working agent too).
-func (c *paneAgent) park(ctx context.Context, retrying bool) error {
-	tries := 1
-	if retrying {
-		tries = abortParkTries
-	}
-	var err error
-	for try := 1; try <= tries; try++ {
-		if err = c.mgr.Park(ctx, c.pr); err == nil || !errors.Is(err, agents.ErrBusy) || try == tries {
-			break
-		}
-		if c.d.Sleep(ctx, 2*time.Second) != nil {
-			break
-		}
-	}
-	return err
+// paneStop is pane agent c as release's park drives it
+// (agents.ParkStopped): its role's live session interrupted, the wait for
+// herdr to show it idle, its Park, never hard (the hard park refuses a
+// working agent too), and the daemon's sleep.
+type paneStop struct{ c *paneAgent }
+
+func (p paneStop) Interrupt(ctx context.Context) bool {
+	s, err := p.c.st.LiveSessionByPRRole(ctx, p.c.pr.ID, p.c.role.Name)
+	return err == nil && p.c.interruptSession(ctx, s, "")
 }
+
+func (p paneStop) WaitQuiet(ctx context.Context) {
+	c := p.c
+	if c.d.Herdr != nil && !c.obs.waitAgentsQuietFor(ctx, c.pr.ID, paneQuietWait) {
+		c.d.Logger.Warn(c.spec.what+": the agent still works after its interrupt", "run", c.id, "waited", paneQuietWait)
+	}
+}
+
+func (p paneStop) Park(ctx context.Context) error { return p.c.mgr.Park(ctx, p.c.pr) }
+
+func (p paneStop) Sleep(ctx context.Context, d time.Duration) error { return p.c.d.Sleep(ctx, d) }

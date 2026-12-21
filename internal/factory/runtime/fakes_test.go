@@ -89,6 +89,9 @@ type fakeHerdr struct {
 	// with no conversation, as herdr's agent detection does a while after
 	// the CLI exited.
 	lingers bool
+	// escRests has an esc put the agent of its pane at rest (idle), as an
+	// interrupted turn ends; without it an esc changes nothing.
+	escRests bool
 
 	creates []herdr.WorkspaceCreateOptions
 	splits  []herdr.SplitOptions
@@ -288,6 +291,12 @@ func (f *fakeHerdr) keysLocked(target string, keys []string) {
 				end()
 			}
 			f.typed[pane] = ""
+		case k == "esc" && f.escRests:
+			for i := range f.agents {
+				if f.agents[i].PaneID == pane {
+					f.agents[i].AgentStatus = herdr.StatusIdle
+				}
+			}
 		case len(k) == 1:
 			f.typed[pane] += k
 		}

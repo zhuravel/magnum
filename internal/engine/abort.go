@@ -36,8 +36,10 @@ const (
 	// abortQuietWait bounds the wait for the PR's agents to stop working
 	// after they were interrupted (Park refuses while one works).
 	abortQuietWait = 20 * time.Second
-	// abortParkTries is how often a stop tries Park while it reports busy.
-	abortParkTries = 3
+	// abortParkTries is how often a stop tries Park while it reports busy
+	// (agents.StopParkTries, a pane agent's Close's and the factory's stop
+	// of a fix loop's too).
+	abortParkTries = agents.StopParkTries
 	// abortTimeout bounds a stop that runs after its round's context ended.
 	abortTimeout = 3 * time.Minute
 )
@@ -640,21 +642,15 @@ func (e *Engine) waitAgentsQuiet(ctx context.Context, prID int64) bool {
 	return e.waitAgentsQuietFor(ctx, prID, abortQuietWait)
 }
 
-// waitAgentsQuietFor is waitAgentsQuiet bounded by wait, not abortQuietWait.
+// waitAgentsQuietFor is waitAgentsQuiet bounded by wait, not abortQuietWait
+// (agents.WaitQuiet).
 func (e *Engine) waitAgentsQuietFor(ctx context.Context, prID int64, wait time.Duration) bool {
-	for range int(wait / time.Second) {
-		if e.agentsQuiet(ctx, prID) {
-			return true
-		}
-		if e.d.Sleep(ctx, time.Second) != nil {
-			return false
-		}
-	}
-	return e.agentsQuiet(ctx, prID)
+	return agents.WaitQuiet(ctx, wait, func(ctx context.Context) bool { return e.agentsQuiet(ctx, prID) }, e.d.Sleep)
 }
 
 // agentsQuiet reports whether no live session of the PR has an agent herdr
-// shows working or blocked (an unreadable snapshot counts as not quiet).
+// shows working or blocked (agents.AtRest; an unreadable snapshot counts as
+// not quiet).
 func (e *Engine) agentsQuiet(ctx context.Context, prID int64) bool {
 	sessions, err := e.st.SessionsByPR(ctx, prID)
 	if err != nil {
@@ -664,18 +660,7 @@ func (e *Engine) agentsQuiet(ctx context.Context, prID int64) bool {
 	if err != nil {
 		return false
 	}
-	for _, s := range sessions {
-		if s.State != store.SessionLive && s.State != store.SessionStarting {
-			continue
-		}
-		if snap.Unknown(deref(s.HerdrPaneID)) {
-			return false // its destination did not answer: as unread as a snapshot that failed
-		}
-		if a, ok := sessionAgent(snap, s); ok && (a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked) {
-			return false
-		}
-	}
-	return true
+	return agents.AtRest(snap, sessions)
 }
 
 // activeRuns are the run states a stop abandons.

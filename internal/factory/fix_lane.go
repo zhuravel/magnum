@@ -655,7 +655,12 @@ func (e *Engine) switchWork(ctx context.Context, p FixSwitchPayload) (registry.P
 }
 
 // stopFix stops the fix loop on pr: its fixer parked, its checkout let go,
-// its lease released and its work back to idle, with fix.stopped. A queued
+// its lease released and its work back to idle, with fix.stopped. A fixer
+// at work is interrupted first (Runtime.StopFixer: its run abandoned, an
+// esc, the wait for it to rest and Park's tries), and only one still at
+// work after that refuses the stop; the turn it cut is never settled, since
+// the idle work's turn is read by no pass and the next loop's start retires
+// it (beginLoop). A queued
 // fix is dropped as the engine's `magnum abort` drops its held fix: the
 // answer and fix.stopped say what it waited for (queuedWaitOf). A loop
 // whose forced re-review may be in magnum's requests table (reReviewAsked:
@@ -688,7 +693,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if w.Phase == registry.PRWorkQueued {
 		waited = e.queuedWaitOf(ctx, w)
 	}
-	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
+	if err := e.d.Runtime.StopFixer(ctx, w.ID); err != nil {
 		return "", fmt.Errorf("the fixer of %s could not be parked (%w): its loop runs on", prLabel(pr), err)
 	}
 	e.clearParkDebt(w) // fix_park.go: the park an earlier end owed is made

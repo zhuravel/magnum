@@ -6036,7 +6036,10 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   `magnum abort` and `K` stop the factory's loop
   (`fix_stop`, which takes back the re-review it forced) in any phase but idle, and when its record does not read,
   so "the fix row … cannot be read: `magnum abort` clears it" holds; Magnum's abort goes too only for a round of
-  Magnum's that is not that re-review. `magnum ignore` and `I` stop the factory's loop first, then ignore the PR:
+  Magnum's that is not that re-review. A fixer at work is interrupted first: its run ends, it gets `esc`, and the
+  factory waits up to 10 seconds for it to rest, then tries the park 3 times, 2 seconds apart. Only a fixer still at
+  work after that refuses the stop (`the fixer of … could not be parked (…): its loop runs on`).
+  `magnum ignore` and `I` stop the factory's loop first, then ignore the PR:
   when the factory's half does not happen nothing of Magnum's is sent, when Magnum's does not the command says the
   loop is stopped and the PR not ignored, and either exits 1. With `[factory] fix = "off"` the factory refuses its
   stop of a loop that rests (held, queued, reviewing), so `magnum ignore` and `magnum abort` exit 1 with nothing of
