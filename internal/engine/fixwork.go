@@ -241,6 +241,7 @@ var (
 	decisionOf        = fixwork.DecisionOf
 	reviewWork        = fixwork.ReviewWork
 	falloutEnd        = fixwork.FalloutEnd
+	offEnd            = fixwork.OffEnd
 	openP3            = fixwork.OpenP3
 	optionalSplit     = fixwork.OptionalSplit
 	optionalLinks     = fixwork.OptionalLinks

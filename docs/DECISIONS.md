@@ -47919,6 +47919,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `store.ReviewSummary.FalloutP3`, `WorkCounts`, `WorkFindings`, `store.CountFalloutP3`,
     `pipeline.RoundResult.FalloutP3`, `fixwork.FalloutEnd`.
 
+- **`magnum fix --off` ends a fix loop at work at its next cycle boundary** (2026-12-21, amends "The factory's fix
+  lane up to the fixer's turn", where `--off` left "a loop at work runs on").
+  - Why. On the PR of the entry above, during cycle 2 of 5, you ran `magnum fix <pr> --off --yes` to freeze the
+    loop. The answer said that the loop at work runs on, cycle 3 then ran, and its fix shipped the regression. To
+    stop a loop at a cycle boundary you had to watch for the push and run `magnum abort`. The help said that --off
+    leaves the PR's findings to you, but a loop at work went on fixing them.
+  - The rule, one in both loops (`fixwork.FixOff.EndsLoop`): an opt-out made after the loop started ends the loop
+    at its next cycle boundary. The loop compares the opt-out's time (`since`) with its own start (magnum's
+    `FixState.StartedAt`, the factory's `started_at` in loop.json; both from the daemon's clock, in UTC) and reads
+    the opt-out at the boundary (magnum's `pr.<id>.fix_off` row, the factory's `pr_work.fix_off`), so an --on
+    before then keeps the loop. An opt-out from before the start (a `magnum fix` you asked for on a PR that was
+    off, which runs with its note) leaves the loop its cycles. Where a re-review would start the next cycle
+    (findings, a description line, under "open" optional work), the loop ends instead, in the cap's form
+    (`fixwork.OffEnd`): "the fix loop ends after 2 fix cycles: you took the PR out of autofix (`magnum fix
+    --off`); 1 finding left: <report>" (the PR's cycles when earlier loops ran some, and magnum's split of the
+    findings, as at the cap; the factory says "the factory's fixes"). It ends as `fix.ended` at info and raises
+    nothing, since you chose to keep the findings; with calls the loop carries, it ends as `fix.needs_you`, the
+    calls after the words, as at the cap, and the factory's end beside a reversal says the reversal too. Every
+    other end (done, capped, needs you, failed) is as before, and the cycle at work is never cut: its fixer's
+    turn, its local review and its push finish. In the factory a loop's next cycle that already waits in line
+    ends at once, as before, and the start of such a cycle reads the same rule.
+  - The words. magnum's answer to --off adds "; the fix loop at work (cycle 2 of 5) ends after its current cycle's
+    re-review" while a loop row exists. The factory's says "; the loop at work (fixing, cycle 2 of 5) ends after its
+    current cycle's re-review: stop it to end it now", also in phase reviewing. The CLI's y/N asks "Leave the
+    findings of talkable#5 to you (no autofix; a fix loop at work ends after its current cycle's re-review)?", and
+    the help and the flag say the same. The `--wait` follower's "the fix loop goes on" is about `--timeout` and
+    stays. The board's `F` keeps its question; the daemon's answer, which the board shows, says it.
+  - The limits. The factory refuses a `magnum fix` on a PR you took out ("switch them on first"), so its loops never
+    start while the PR is off: the rule's second half keeps the one rule there. A fix magnum held (a drain, the
+    GitHub budget) that starts after an --off counts as started then, and keeps its cycles. A read of the opt-out
+    that fails at the boundary leaves the loop its next cycle, with a warning in the log.
+  - Rejected: a flag in the loop's record set at its start (a new field in two records and their readers, where
+    both times are there already); ending the loop at once (it cuts a fixer's turn in the middle of a push, which
+    `magnum abort` does when you want it).
+  - Tests, failing first: `TestFixOffDuringALoopEndsItAtItsCycleBoundary`, `TestALoopThatStartedAfterFixOffKeepsItsCycles`
+    (internal/factory); `TestFixOffDuringAnEngineLoopEndsItAtItsCycleBoundary` (internal/engine);
+    `TestFixOffAndOnQueueTheirRequests` and `TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches` (internal/cli, the
+    question). `TestFixOnBeforeTheBoundaryKeepsTheLoop` (internal/factory) and
+    `TestAnEngineLoopAskedForWhileThePRWasOffKeepsItsCycles` (internal/engine) pin behavior that held before and fail
+    when the boundary ignores the opt-out's time or an --on. No migration, no new configuration key, no new
+    dependency; new exports `fixwork.FixOff.EndsLoop`, `fixwork.OffEnd`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

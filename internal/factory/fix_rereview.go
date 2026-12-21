@@ -240,7 +240,11 @@ const (
 // (store.ReviewSummary.WorkFindings: polish, which starts no cycle under
 // any autofix value; fixwork.FalloutEnd says so); at the cap it
 // ends as capped, the cap's words before any calls; with calls and no next
-// cycle it ends as needs you; a stop ends it quietly (with calls: needs
+// cycle it ends as needs you; a review that would start the next cycle of a
+// loop whose PR you took out of the factory's fixes after it started
+// (`magnum fix --off`, fixwork.FixOff.EndsLoop, w read at this boundary)
+// ends it there, quietly in the cap's form (offWords), with calls as needs
+// you; a stop ends it quietly (with calls: needs
 // you), a close quietly, and any other outcome as failed. A posted review
 // magnum's registry no longer has as its last at the head the round
 // reviewed (the PR moved on since) ends the loop quietly. A reversal of
@@ -351,6 +355,10 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 			textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head))})
 	case w.Cycle >= w.Cap:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: e.capWords(w, l, left)})
+	case w.FixOff.EndsLoop(l.StartedAt) && calls: // you took the PR out after the loop started: no next cycle, the calls yours
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: offWords(w, l, left) + "; " + callsText(), calls: true})
+	case w.FixOff.EndsLoop(l.StartedAt):
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: offWords(w, l, left)})
 	default:
 		e.nextCycle(ctx, w, l, head)
 	}
@@ -442,11 +450,27 @@ func (e *Engine) openOptionalAt(w registry.PRWork, l fixLoop, fp FixPR, read fun
 // titles, which this build does not read: no split is better than a
 // guessed one.
 func (e *Engine) capWords(w registry.PRWork, l fixLoop, left string) string {
+	return fmt.Sprintf("%s, %s: %s", fixCycleWords(w, l), left, l.Report)
+}
+
+// fixCycleWords is PR work w's loop l's fix cycles as the cap's words say them
+// (capWords), and the end of a loop you took out of the factory's fixes
+// (offWords): "5 fix cycles (14 on this PR)".
+func fixCycleWords(w registry.PRWork, l fixLoop) string {
 	cycles := textx.Count(w.Cycle, "fix cycle", "fix cycles")
 	if l.Runs > w.Cycle {
 		cycles += fmt.Sprintf(" (%d on this PR)", l.Runs)
 	}
-	return fmt.Sprintf("%s, %s: %s", cycles, left, l.Report)
+	return cycles
+}
+
+// offWords is the words of the end of PR work w's loop l at its cycle
+// boundary because you took the PR out of the factory's fixes after the
+// loop started (fixwork.FixOff.EndsLoop): why, and what the re-review
+// left (left) with the fixer's last report, in the cap's form
+// (fixwork.OffEnd).
+func offWords(w registry.PRWork, l fixLoop, left string) string {
+	return fixwork.OffEnd(fixCycleWords(w, l), "the factory's fixes", left, l.Report)
 }
 
 // nextCycle puts PR work w's loop l back in line for its next cycle, at

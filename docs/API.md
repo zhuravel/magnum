@@ -28304,6 +28304,13 @@ func NeedsYourCall(entries []string, report string) string
     an entry magnum cannot read so is only counted ("1 entry magnum could not
     read").
 
+func OffEnd(cycles, out, left, report string) string
+    OffEnd is the words of a fix loop that ends at its cycle boundary,
+    where its next cycle would start, because you took its PR out (out:
+    "autofix", magnum's; "the factory's fixes", the factory's) after it started
+    (FixOff.EndsLoop): its fix cycles ("2 fix cycles (11 on this PR)") and what
+    its re-review left with the fixer's last report, in the cap's form.
+
 func OpenApproved(g *store.ReviewGate) bool
     OpenApproved reports whether GitHub's review gate g allows the merge of an
     own PR: approved, or read with no decision (a base that requires no review);
@@ -29599,6 +29606,13 @@ type FixOff struct {
 func ParseFixOff(s string) (FixOff, bool)
     ParseFixOff reads a KVPRFixOff value; ok is false for one that is not an
     opt-out.
+
+func (o *FixOff) EndsLoop(started time.Time) bool
+    EndsLoop reports whether the opt-out o (nil: none) ends a fix loop that
+    started at started at its next cycle boundary: it does when it was made
+    after the loop started. An opt-out from before (a `magnum fix` you asked
+    for on a PR that was off) leaves the loop its cycles, and an --on clears it.
+    Both daemons' loops read their PR's opt-out at the boundary with this rule.
 
 type FixOwner struct {
 	Owner   string    `json:"owner"`

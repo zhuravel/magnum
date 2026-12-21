@@ -581,7 +581,9 @@ func (e *Engine) endMovedCycle(ctx context.Context, w registry.PRWork, head stri
 }
 
 // switchFix sets your opt-out of the factory's fixes on pr (off), or clears
-// it. A loop at work runs on; a queued fix goes back to idle. A dry run
+// it. A loop at work ends after its current cycle's re-review, where its
+// next cycle would start (continueLoop; --on before then keeps it); a
+// loop's next cycle in line ends now; a queued fix goes back to idle. A dry run
 // (p.DryRun) answers in the words of magnum's (engine/fix.go: "dry run:
 // would switch fix off for …"; on, "would switch fix on again", since the
 // factory's opt-out holds every fix, not autofix alone) and changes
@@ -635,8 +637,9 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		e.cycleNotStarted(ctx, w, "you took the PR out of the factory's fixes")
 	}
 	answer := fmt.Sprintf("the factory no longer fixes %s", prLabel(p.PRRef))
-	if registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkHeld {
-		answer += fmt.Sprintf("; the loop at work (%s) runs on: stop it to end it now", w.Phase)
+	if registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkHeld || w.Phase == registry.PRWorkReviewing {
+		answer += fmt.Sprintf("; the loop at work (%s, cycle %d of %d) ends after its current cycle's re-review: stop it to end it now",
+			w.Phase, w.Cycle, w.Cap)
 	}
 	return answer, nil
 }

@@ -144,6 +144,16 @@ type FixOff struct {
 	By    string    `json:"by"`
 }
 
+// EndsLoop reports whether the opt-out o (nil: none) ends a fix loop that
+// started at started at its next cycle boundary: it does when it was made
+// after the loop started. An opt-out from before (a `magnum fix` you asked
+// for on a PR that was off) leaves the loop its cycles, and an --on clears
+// it. Both daemons' loops read their PR's opt-out at the boundary with this
+// rule.
+func (o *FixOff) EndsLoop(started time.Time) bool {
+	return o != nil && o.Since.After(started)
+}
+
 // ParseFixState reads a KVPRFix value; ok is false for one that is not a
 // fix loop.
 func ParseFixState(s string) (FixState, bool) {

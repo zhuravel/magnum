@@ -105,6 +105,15 @@ func FalloutEnd(cycles int, head string, n int) string {
 		"which start no cycle", textx.Count(cycles, "fix cycle", "fix cycles"), textx.ShortSHA(head), textx.Count(n, "optional P3", "optional P3s"))
 }
 
+// OffEnd is the words of a fix loop that ends at its cycle boundary, where
+// its next cycle would start, because you took its PR out (out: "autofix",
+// magnum's; "the factory's fixes", the factory's) after it started
+// (FixOff.EndsLoop): its fix cycles ("2 fix cycles (11 on this PR)") and
+// what its re-review left with the fixer's last report, in the cap's form.
+func OffEnd(cycles, out, left, report string) string {
+	return fmt.Sprintf("the fix loop ends after %s: you took the PR out of %s (`magnum fix --off`); %s: %s", cycles, out, left, report)
+}
+
 // P3Calls counts the operator's open optional calls against a review's
 // P3s (ReviewWork): fresh are those in threads of the review's own new
 // P3s, kept those of an earlier review's, which it may keep open.

@@ -395,7 +395,11 @@ func (e *Engine) requestFix(ctx context.Context, p FixPayload, carried *external
 			return "", err
 		}
 		e.event(ctx, "info", subject, "fix.off", "fix switched off by "+fixOffBy+": autofix leaves the PR alone", map[string]any{"by": fixOffBy})
-		return fmt.Sprintf("fix is off for PR #%d: autofix leaves it to you; `magnum fix --on` lifts it", pr.Number), nil
+		answer := fmt.Sprintf("fix is off for PR #%d: autofix leaves it to you; `magnum fix --on` lifts it", pr.Number)
+		if st, _, ok, err := e.fixRow(ctx, pr.ID); err == nil && ok { // fix_loop.go: offEnds, at the loop's cycle boundary
+			answer += fmt.Sprintf("; the fix loop at work (cycle %d of %d) ends after its current cycle's re-review", st.Cycle, st.Cap)
+		}
+		return answer, nil
 	case p.On:
 		if p.DryRun {
 			return fmt.Sprintf("dry run: would switch autofix on again for PR #%d", pr.Number), nil

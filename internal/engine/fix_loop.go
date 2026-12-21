@@ -171,7 +171,10 @@ func (e *Engine) roundIgnored(ctx context.Context, job *fixJob, res pipeline.Rou
 // is left (capMessage); new P3s in the code of the loop's own fixes
 // (RoundResult.FalloutP3) are polish, no cycle's work under any autofix
 // value (roundWork), and a review whose work they alone were ends the loop
-// as done in those words (fixLoopDone); a next cycle that cannot start ends it as needs attention with why, unless the PR moved
+// as done in those words (fixLoopDone); a review that would start the next
+// cycle of a loop whose PR you took out of autofix after it started
+// (`magnum fix --off`, offEnds) ends it there instead, in the cap's form
+// (endLoopForOff); a next cycle that cannot start ends it as needs attention with why, unless the PR moved
 // on since the re-review (closed, or a newer head the operator pushed:
 // loopMovedOn), which ends it quietly with fix.ended. A re-review whose
 // judge turn a usage or login pause cut short after its judge was prompted
@@ -246,6 +249,9 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 		e.fixLoopDone(ctx, job, raw, cmp.Or(res.TargetSHA, st.Head), found-work)
 	case st.Cycle >= st.Cap:
 		e.endLoopForAttention(ctx, job, raw, "fix.capped", e.capMessage(ctx, job, res, found, left))
+	case e.offEnds(ctx, job): // you took the PR out of autofix after the loop started: no next cycle
+		cycles, left := e.loopTally(ctx, job, res, found, left)
+		e.endLoopForOff(ctx, job, raw, calls, callsText, offEnd(cycles, "autofix", left, st.Report))
 	default:
 		// The next cycle carries the calls left so far to the loop's end, with
 		// no details: the factory screen reads no carried record of magnum's
@@ -294,15 +300,23 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 // fixer's last report. found is the review's finding count and left its
 // words (findingsSplit adds the split).
 func (e *Engine) capMessage(ctx context.Context, job *fixJob, res pipeline.RoundResult, found int, left string) string {
-	st := job.state
-	cycles := textx.Count(st.Cycle, "fix cycle", "fix cycles")
-	if total := e.fixRunsOf(ctx, job.pr.ID); total > st.Cycle {
+	cycles, left := e.loopTally(ctx, job, res, found, left)
+	return fmt.Sprintf("%s, %s: %s", cycles, left, job.state.Report)
+}
+
+// loopTally is the two parts of the cap's words (capMessage), which the end
+// of a loop you took out of autofix uses too (offEnd): the loop's fix
+// cycles, with the PR's once earlier loops ran some, and left with the
+// split of the review's found findings.
+func (e *Engine) loopTally(ctx context.Context, job *fixJob, res pipeline.RoundResult, found int, left string) (string, string) {
+	cycles := textx.Count(job.state.Cycle, "fix cycle", "fix cycles")
+	if total := e.fixRunsOf(ctx, job.pr.ID); total > job.state.Cycle {
 		cycles += fmt.Sprintf(" (%d on this PR)", total)
 	}
 	if split := e.findingsSplit(ctx, job.pr.ID, res.Round, found); split != "" {
 		left += ": " + split
 	}
-	return fmt.Sprintf("%s, %s: %s", cycles, left, st.Report)
+	return cycles, left
 }
 
 // fixRunsOf is how many fix runs the PR has had, across all its loops: 0
@@ -440,6 +454,35 @@ func (e *Engine) endLoopForHandover(ctx context.Context, job *fixJob, raw string
 	if e.endFixRowIf(ctx, job, raw) {
 		e.event(ctx, "info", job.subject(), "fix.ended", fmt.Sprintf("the fix loop ends at its cycle boundary: the PR hands over to the factory, "+
 			"which takes what is left (%s)", left), job.loopData())
+	}
+}
+
+// offEnds reports whether you took the job's PR out of autofix (`magnum fix
+// --off`) after its loop started (FixOff.EndsLoop), read at the cycle
+// boundary: an --on since clears it, and an opt-out from before the start
+// (a `magnum fix` you asked for on a PR that was off) leaves the loop its
+// cycles. A read that fails leaves them too, logged.
+func (e *Engine) offEnds(ctx context.Context, job *fixJob) bool {
+	off, ok, err := e.fixOff(ctx, job.pr.ID)
+	if err != nil {
+		e.log.Warn("fix: read the PR's opt-out at the cycle boundary", "subject", job.subject(), "err", err)
+	}
+	return ok && off.EndsLoop(job.state.StartedAt)
+}
+
+// endLoopForOff ends, at its cycle boundary, a loop whose PR you took out of
+// autofix after it started (offEnds), where its next cycle would start, as
+// endLoopForHandover does: its row goes (while it is still raw) and
+// fix.ended says msg, why and what the re-review left (offEnd). Calls the
+// loop carried, which its next cycle would have carried on (calls,
+// callsText), are yours, after msg, as at the cap (fix.needs_you).
+func (e *Engine) endLoopForOff(ctx context.Context, job *fixJob, raw string, calls bool, callsText func() string, msg string) {
+	if calls {
+		e.endLoopForAttention(ctx, job, raw, "fix.needs_you", msg+"; "+callsText())
+		return
+	}
+	if e.endFixRowIf(ctx, job, raw) {
+		e.event(ctx, "info", job.subject(), "fix.ended", msg, job.loopData())
 	}
 }
 

@@ -98,6 +98,11 @@ func (e *Engine) continueBeside(ctx context.Context, w registry.PRWork, l fixLoo
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: withCalls(msg, l, prURL, key)})
 		return
 	}
+	if w.FixOff.EndsLoop(l.StartedAt) { // you took the PR out after the loop started: no next cycle, the reversal yours as before
+		msg := offWords(w, l, work+" left") + "; " + strings.TrimPrefix(why, attention.KindFix+": ")
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCalls(msg, l, prURL, key)})
+		return
+	}
 	holds, ok := e.reversalHolds(w, fp, check, read)
 	if !ok || !e.carryHolds(w, &l, holds, e.now().UTC()) {
 		asBefore()

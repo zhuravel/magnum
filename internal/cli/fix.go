@@ -125,8 +125,10 @@ func newFixCmd(c *Context) *cobra.Command {
 			"(clean after N fix cycles, needs you, pushed nothing, aborted or ended, and when the last fixer did not get the "+
 			"other reviewers' threads and comments, that they were not read); --timeout (default 2h, 0 = no limit) "+
 			"stops following it after that long, and the loop goes on; `magnum abort` stops a loop. --off takes the PR out "+
-			"of autofix ([pipeline] autofix = \"own\"), so its findings stay yours (a `magnum fix` you ask for still runs, "+
-			"with a note), and --on puts it back; both ask y/N and start no loop. --done says you did what a loop left you "+
+			"of autofix ([pipeline] autofix = \"own\"), so its findings stay yours: a loop at work ends after its current "+
+			"cycle's re-review, where its next cycle would start (one you asked for while the PR was already off keeps its "+
+			"cycles, and a `magnum fix` you ask for still runs, with a note), and --on puts it back, before that re-review "+
+			"keeping the loop; both ask y/N and start no loop. --done says you did what a loop left you "+
 			"(its Needs you, such as a change to the PR's description you made on GitHub): it shows that attention, asks y/N, "+
 			"and the PR goes back from needs attention to reviewed at the head magnum reviewed, with no review and no loop. "+
 			"The daemon refuses it for an attention that is not the fixer's calls (its cap, a failed run, a round's), one whose "+
@@ -179,7 +181,7 @@ func newFixCmd(c *Context) *cobra.Command {
 			"magnum keeps for its late settle (up to 24h), which the morning list names when the PR's head moved past it.",
 		func(pos []string) int { return runFix(c, o, pos) })
 	fs := cmd.Flags()
-	fs.BoolVar(&o.off, "off", false, "take the PR out of autofix: its findings stay yours (starts no loop)")
+	fs.BoolVar(&o.off, "off", false, "take the PR out of autofix: its findings stay yours (starts no loop; a loop at work ends after its current cycle's re-review)")
 	fs.BoolVar(&o.on, "on", false, "put the PR back into autofix (starts no loop)")
 	fs.BoolVar(&o.done, "done", false, "you did what the fix loop left you: back to reviewed with no review (starts no loop)")
 	fs.BoolVar(&o.ci, "ci", false, "fix your PR's failed required CI (a CI fix, at most 3 a PR; asks y/N with the daemon's plan)")
@@ -674,7 +676,8 @@ func fixConfirm(ctx context.Context, c *Context, d *actDeps, label, login, quest
 	}
 	switch {
 	case o.off:
-		question, declined = fmt.Sprintf("Leave the findings of %s to you (no autofix)?", label), "nothing changed"
+		question, declined = fmt.Sprintf("Leave the findings of %s to you (no autofix; a fix loop at work ends after its current cycle's re-review)?",
+			label), "nothing changed"
 	case o.on:
 		question, declined = fmt.Sprintf("Autofix %s again?", label), "nothing changed"
 	case o.done:

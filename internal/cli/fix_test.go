@@ -567,7 +567,8 @@ func TestFixOnAFactoryPRSaysNothingOfUnpinning(t *testing.T) {
 }
 
 // --off and --on ask their own y/N, send the payload's Off or On, and exclude
-// --wait (they start no loop to follow) and each other.
+// --wait (they start no loop to follow) and each other; --off's question
+// says that a loop at work ends at its cycle boundary.
 func TestFixOffAndOnQueueTheirRequests(t *testing.T) {
 	h := newActHarness(t)
 	h.pid = 4242
@@ -581,7 +582,7 @@ func TestFixOffAndOnQueueTheirRequests(t *testing.T) {
 	if code := h.cmd("fix", "5", "--off"); code != 1 {
 		t.Fatalf("exit %d: %s", code, h.errb.String())
 	}
-	actContains(t, h.out.String(), "Leave the findings of talkable#5 to you (no autofix)? [y/N]")
+	actContains(t, h.out.String(), "Leave the findings of talkable#5 to you (no autofix; a fix loop at work ends after its current cycle's re-review)? [y/N]")
 	actContains(t, h.errb.String(), "nothing changed")
 	h.stdin("\n")
 	h.out.Reset()
@@ -658,7 +659,7 @@ func TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches(t *testing.T) {
 	if code := fh.cmd("fix", shopRef, "--off"); code != 1 {
 		t.Fatalf("exit %d: %s", code, fh.errb.String())
 	}
-	actContains(t, fh.out.String(), "Leave the findings of zhuravel/trial#5 to you (no autofix)? [y/N]")
+	actContains(t, fh.out.String(), "Leave the findings of zhuravel/trial#5 to you (no autofix; a fix loop at work ends after its current cycle's re-review)? [y/N]")
 	actContains(t, fh.errb.String(), "nothing changed")
 	fh.stdin("\n")
 	if code := fh.cmd("fix", shopRef, "--on"); code != 1 {
