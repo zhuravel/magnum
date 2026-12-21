@@ -533,7 +533,6 @@ func TestTheFixSkillMergesTheBaseWhenThePRConflicts(t *testing.T) {
 		"When the prompt says that this run is the base merge alone, the merge is your whole work: there is no review, finding or external item, you post no reply",
 		"If the prompt says that magnum merged the base before this run, do not merge it again: the head is that merge, and its changes are the base's.",
 		"Where both sides added different lines in one place, keep both, in an order that reads well.",
-		"Where both rewrote the same code toward the same goal, keep the newer, clearer version, and add `; dropped <what> in <path>` to the merge's line (step 6).",
 		"Where one side renamed a file that the other changed, apply the change at the new path.",
 		"or it is in a binary file, or both sides renamed one file to two different paths, resolve nothing:",
 		"7. If the prompt says that the PR conflicts with its base branch, merge the base now, before you judge any finding (the base merge, below).",
@@ -584,6 +583,48 @@ func TestTheFixSkillMergesTheBaseWhenThePRConflicts(t *testing.T) {
 	}
 	if i, j := strings.Index(skill, "### The base merge"), strings.Index(skill, "## 3. Judge each finding"); i < 0 || j < i {
 		t.Error("the base merge does not come before the findings")
+	}
+}
+
+// On a PR, the factory held the fixer's commits for its local review while
+// someone else pushed a hand fix of the same finding. The fixer's carry
+// merge kept the hand fix's side, as step 2's "keep the newer, clearer
+// version" said, and dropped the cases that only the fixer's side handled:
+// the re-review reopened the finding for exactly those cases, and the next
+// cycle built them again. Where both sides rewrote the same code toward the
+// same goal, the merge now starts from one side's version (someone else's
+// in a carry merge), keeps in it every case only the other side handles,
+// and drops only code whose behavior the kept version has, naming the kept
+// code that does it. Before a carry merge is committed, the fixer checks
+// that the merged code still handles every case of each finding and thread
+// its held commits fix.
+func TestTheFixSkillsMergeKeepsTheCasesOnlyOneSideHandles(t *testing.T) {
+	skill := string(magnum.FixSkill)
+	for _, want := range []string{
+		"Where both rewrote the same code toward the same goal, start from one side's version: the newer, clearer one, and in a carry merge someone else's.",
+		"Keep in that version every case that only the other side handles.",
+		"Drop only code whose behavior the kept version already has, and add `; dropped <what> in <path>: <the kept code that does it>` " +
+			"to the merge's line (step 6).",
+	} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the fix skill lacks %q", want)
+		}
+	}
+	if strings.Contains(skill, "keep the newer, clearer version") {
+		t.Error("the fix skill still keeps the newer version of code both sides rewrote, and drops the cases only the other side handles")
+	}
+	carry, judge := strings.Index(skill, "\n### The carry merge\n"), strings.Index(skill, "\n## 3. Judge each finding\n")
+	if carry < 0 || judge < carry {
+		t.Fatal("the fix skill has no carry merge before section 3")
+	}
+	for _, want := range []string{
+		"Before you commit the merge (step 5), take each finding and thread that your held commits fix, and check that the merged code " +
+			"still handles every case that it names.",
+		"Keep each piece of your fix that one of them needs, even where someone else rewrote that code.",
+	} {
+		if !strings.Contains(skill[carry:judge], want) {
+			t.Errorf("the fix skill's carry merge lacks %q", want)
+		}
 	}
 }
 

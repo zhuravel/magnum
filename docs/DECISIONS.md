@@ -47808,6 +47808,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     your being in its pane against any other failure, a let go on the next walk, a give-up on another error, the
     walk-in-flight unit test). No configuration key, no new dependency.
 
+- **A merge keeps every case of the fixer's own fix when both sides rewrote the same code** (2026-12-21, spec 03 of
+  the 2026-12-21 run; amends "The fixer merges the base when the PR conflicts with it" and "A push to the PR while
+  the factory holds the fixer's commits is merged into them").
+  - Why. On a PR, the factory's fix cycle 1 started at 18:17Z on bfbbae2 and held the fixer's commits for its local
+    review. A hand fix of the same finding (96c02a6) was pushed to the PR's branch at 18:44Z, and the fixer's carry
+    merge (2574336) kept the hand fix's side in two files and dropped four pieces of its own fix in one of them.
+    The fixer followed the skill: the base merge's step 2, which the carry merge reuses, kept "the newer, clearer
+    version" of code that both sides rewrote toward the same goal, and that drops the cases only the other side
+    handles. magnum's re-review of 2574336 reopened the original P2 for exactly the cases those pieces covered, and
+    cycle 2 built them again.
+  - The rule (skills/magnum-fix/SKILL.md, section 2). Step 2 starts from one side's version, the newer, clearer
+    one, and in a carry merge someone else's, and keeps in it every case that only the other side handles. It drops
+    only code whose behavior the kept version already has, and the merge's note names the kept code that does it:
+    `; dropped <what> in <path>: <the kept code that does it>`. The carry merge checks before the merge is
+    committed (step 5) that the merged code still handles every case each finding and thread of the held commits
+    names, and keeps each piece of the fix that one of them needs, even where someone else rewrote that code.
+  - Left alone: the factory's carry prompt (`carryText`) sends the fixer to the skill's carry merge and does not
+    restate step 2; prompts/staging-resolve.md, the resolver of a staging branch's conflicts, keeps its own copy of
+    the old sentence. The fix skill has no byte cap: it grows from 53,984 to 54,460 bytes. No eval applies:
+    `magnum eval` replays reviews, not fixer turns.
+  - Test, failing first: `TestTheFixSkillsMergeKeepsTheCasesOnlyOneSideHandles` (internal/agents), which also fails
+    while the skill still says "keep the newer, clearer version"; the old sentence's pin left
+    `TestTheFixSkillMergesTheBaseWhenThePRConflicts`. No Go change, no configuration key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
