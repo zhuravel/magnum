@@ -90,11 +90,12 @@ jobs:
   engine:
     name: Engine (Go ${{ matrix.go }}, -run ${{ matrix.run }})
     runs-on: macos-latest
-    # A half takes about 3.5 minutes at GOMAXPROCS 3 on a workstation (209 s and 175 s). Under -race the runner
-    # was 2 to 3.3 times as slow (the engine's earlier times in the test job), so 7 to 12 minutes here;
-    # -timeout 20m is 1.7 times the slowest, and the job's 30 minutes leave the panic with the hung goroutines'
-    # stacks room after the setup and the race build.
-    timeout-minutes: 30
+    # A half took about 3.5 minutes at GOMAXPROCS 3 on a workstation (209 s and 175 s), and 7 to 12 minutes was
+    # the estimate here. The ^TestA job took 12 to 22 minutes from 2026-12-15 to 12-21, and on d623d290 its tests
+    # ran past -timeout 20m with no test hung (the timeout's "running tests" were 1 s old). -timeout 35m leaves
+    # room above that, and the job's 45 minutes leave the panic with the hung goroutines' stacks room after the
+    # setup and the race build.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -112,7 +113,7 @@ jobs:
       - name: internal/engine under the race detector, one half (TestEveryTestFallsInOneHalfOfTheRaceGatesSplit keeps every test in one)
         env:
           RUN: ${{ matrix.run }}
-        run: make test-race PKGS=./internal/engine TESTFLAGS="-run=$RUN -shuffle=on -timeout=20m"
+        run: make test-race PKGS=./internal/engine TESTFLAGS="-run=$RUN -shuffle=on -timeout=35m"
 
   heavy:
     name: Heavy (Go ${{ matrix.go }}, ${{ matrix.pkg }})
