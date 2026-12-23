@@ -1,6 +1,7 @@
 package postreview
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -263,5 +264,49 @@ func TestARoundThatCannotApproveRefusesAnApproveOnly(t *testing.T) {
 	odd.NoFindingsEvent = "REQUEST_CHANGES"
 	if err := odd.Check(); err == nil || !strings.Contains(err.Error(), `the no-findings event "REQUEST_CHANGES" is not APPROVE or COMMENT`) {
 		t.Fatalf("Check of no-findings event REQUEST_CHANGES: %v", err)
+	}
+}
+
+// The judge writes a finding's Fix in either form the skill shows: its text
+// on the head's line, or under it. Posted, the head is always on a line of
+// its own, so every review reads the same.
+func TestParsePutsTheHeadOfAFixOnALineOfItsOwn(t *testing.T) {
+	const want = "**[P2] wrong total**\n\nThe sum skips the tax.\n\n**Fix**\n\nAdd the tax before the discount."
+	for name, body := range map[string]string{
+		"text on the head's line": "**[P2] wrong total**\n\nThe sum skips the tax.\n\n**Fix** Add the tax before the discount.",
+		"a colon after the head":  "**[P2] wrong total**\n\nThe sum skips the tax.\n\n**Fix**: Add the tax before the discount.",
+		"a colon in the head":     "**[P2] wrong total**\n\nThe sum skips the tax.\n\n**Fix:** Add the tax before the discount.",
+		"already on its own line": want,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, _, problems := Parse([]byte(review("COMMENT", body, comment("app/x.rb", 14, fmt.Sprintf(`"body":%q`, body)))), opts())
+			if len(problems) > 0 {
+				t.Fatal(problems)
+			}
+			if got := r.Comments[0].Body; got != want {
+				t.Errorf("comment body = %q, want %q", got, want)
+			}
+			if !strings.HasPrefix(r.Body, want+"\n\n") {
+				t.Errorf("review body = %q, want it to start with %q", r.Body, want)
+			}
+		})
+	}
+}
+
+// A reproduction or a suggestion may quote a Fix line: code in a fenced
+// block is posted as the judge wrote it, as is a Fix inside a sentence.
+func TestParseLeavesAFixLineInAFencedBlockAsItIs(t *testing.T) {
+	for _, body := range []string{
+		"**Reproduce**\n\n```md\n**Fix** inline in the sample\n```\n\n**Fix**\n\nKeep the sample.",
+		"**Reproduce**\n\n~~~md\n**Fix**: inline in the sample\n~~~\n\n**Fix**\n\nKeep the sample.",
+		"The comment's **Fix** names no line.",
+	} {
+		r, _, problems := Parse([]byte(review("COMMENT", "x", comment("app/x.rb", 14, fmt.Sprintf(`"body":%q`, body)))), opts())
+		if len(problems) > 0 {
+			t.Fatal(problems)
+		}
+		if got := r.Comments[0].Body; got != body {
+			t.Errorf("comment body = %q, want it unchanged: %q", got, body)
+		}
 	}
 }

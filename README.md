@@ -4579,8 +4579,9 @@ there and runs the line, which:
    why a clean review brings no approval), no local path (one starting `/private/`,
    `/var/folders/`, `/Users/` or `~/`, or a `/tmp/` or `/Volumes/` path that is there on this machine, as
    the judge's scratch files and checkouts are; outside a repository path or URL; the problem names it, in
-   a reply too), and appends
-   the run marker when the body lacks it;
+   a reply too), puts the head of each `**Fix**` on a line of its own with a blank line before the Fix's
+   text (the judge writes the text on the head's line in some rounds; a line in a fenced block stays as
+   written), and appends the run marker when the body lacks it;
 2. checks every inline comment against the PR's diff as GitHub shows it (`pulls/{n}/files`, both sides,
    context lines included; a multi-line comment within one hunk). A file GitHub sends without a patch
    is checked against `git diff` from the merge base in the checkout; a line neither can check is kept

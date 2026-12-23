@@ -90,9 +90,10 @@ func markerRe(runID string) *regexp.Regexp {
 
 // Parse decodes and checks the judge's review file for the run o names. It
 // returns the review to post, with each comment's side (RIGHT unless
-// given) and a multi-line comment's start side filled in and the run's
-// marker appended as the body's last line when the body lacks it
-// (appended reports that), or the problems found, each naming its field.
+// given) and a multi-line comment's start side filled in, the head of each
+// Fix on a line of its own (fixOnItsOwnLine) and the run's marker appended
+// as the body's last line when the body lacks it (appended reports that),
+// or the problems found, each naming its field.
 // An APPROVE in a round whose no-findings event is COMMENT
 // (Options.NoFindingsEvent) is one of them.
 func Parse(data []byte, o Options) (r Review, appended bool, problems []string) {
@@ -103,6 +104,10 @@ func Parse(data []byte, o Options) (r Review, appended bool, problems []string) 
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Review{}, false, []string{"the file holds more than one JSON value"}
+	}
+	r.Body = fixOnItsOwnLine(r.Body)
+	for i := range r.Comments {
+		r.Comments[i].Body = fixOnItsOwnLine(r.Comments[i].Body)
 	}
 	switch r.Event {
 	case EventApprove:
@@ -141,6 +146,53 @@ func Parse(data []byte, o Options) (r Review, appended bool, problems []string) 
 		r.Comments = []github.DraftComment{}
 	}
 	return r, appended, nil
+}
+
+// fixInlineRe is the head of a finding's Fix with the Fix's text on the same
+// line: "**Fix** Check the session first.", "**Fix**: …" or "**Fix:** …".
+var fixInlineRe = regexp.MustCompile(`^\*\*Fix:?\*\*:?[ \t]+(\S.*)$`)
+
+// fixOnItsOwnLine is text with the head of each Fix on a line of its own
+// and a blank line before the Fix's text, as the skill's example comment
+// has it: the skill's rule names the other form too, so a judge writes
+// either, and posted reviews differed. A line in a fenced block (a
+// reproduction, a suggestion) stays as the judge wrote it.
+func fixOnItsOwnLine(text string) string {
+	if !strings.Contains(text, "**Fix") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines)+2)
+	fence := ""
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		switch {
+		case fence != "":
+			if strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "" {
+				fence = ""
+			}
+		case fenceRun(t) != "":
+			fence = fenceRun(t)
+		default:
+			if m := fixInlineRe.FindStringSubmatch(line); m != nil {
+				out = append(out, "**Fix**", "", m[1])
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// fenceRun is the run of three or more backticks or tildes that line, a
+// fenced block's first line, starts with; "" for any other line.
+func fenceRun(line string) string {
+	for _, mark := range []string{"`", "~"} {
+		if run := line[:len(line)-len(strings.TrimLeft(line, mark))]; len(run) >= 3 {
+			return run
+		}
+	}
+	return ""
 }
 
 // localPathRe finds a path that may be on the judge's machine (no local path
