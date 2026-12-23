@@ -28260,6 +28260,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
   (engine); TestStatusSaysWhenTheMemoryHoldParksIdleAgentsAndWhatItParked (cli); the TestMachineGuards cases
   (config). The two hold-toast tests changed their expected text: the toast gained one sentence, and its 400
   characters now cut the third largest group, which the record keeps. No new dependencies.
+- **The memory hold goes on across a daemon restart** (2026-12-23; builds on "Lasting memory pressure holds new
+  automatic review rounds"). The hold's record (kv `machine.memory_hold`) was only for `magnum status`: the next
+  daemon deleted it at its first sample and counted `memory_hold_after` from zero. A daemon restarted at 04:01, with
+  the hold on since 03:47, started 5 automatic rounds at its first tick, before any sample existed; its first sample
+  read warn at 04:02, and the hold came back only at 04:12. Now the start (`takeOverMemoryHold`, before the first
+  tick) reads the record and puts the hold on with its `since`, `high_since` and what its early park took. `rounds`
+  and `park_after` come from the config the new daemon runs (`memoryHoldPolicy`, as at a hold's start), because a
+  restart is how a changed config is applied, and the record is written again with them. It ends as any hold ends:
+  two normal samples in a row, or `memory_hold_after` 0, which ends it at the start. It also ends when the new daemon
+  cannot read the level (no sysctl, or no level read within `memory_hold_after` of the start; `endUnreadMemoryHold`),
+  since it would else hold restart after restart; a hold that began in the daemon still stays through unknown
+  samples. Until the first sample reads a level no automatic round starts, also with `memory_hold_rounds` 1, since a
+  level nobody read is not known to be warn; requested and forced rounds run. The start records one info
+  `machine.memory_hold` event and sends no toast. So the hold's toast is lost when the daemon stops between the
+  hold's start and the toast, which waits for the read of the process table and a later health check: the record does
+  not say whether it went out, and `magnum status` shows the hold either way. A record that does not parse, or has no
+  `since`, is deleted with a warning; a failed read of the registry leaves it. The hold's end now takes it off and
+  deletes the record under one lock (`recMu`), because a park job on the heavy worker could write the record back
+  after the delete, and the next daemon would take over a hold that had ended. The record names no PRs, so one that
+  the early park takes both before and after the restart counts twice in `parked_prs`. Rejected: waiting for the first
+  sample before the first dispatch (at warn the hold would still start 10 minutes late). Tests that failed before the
+  code they cover: TestAMemoryHoldGoesOnAcrossADaemonRestart, TestADaemonStartsWithoutAMemoryHoldItCannotTakeOver,
+  TestAMemoryHoldTakenOverKeepsWhatItsEarlyParkTook, TestAMemoryHoldTakenOverFollowsTheConfigOfTheNewDaemon,
+  TestAMemoryHoldTakenOverEndsWhenNoLevelCanBeRead, TestAMemoryHoldThatEndedIsNotRecordedAgainByAPark and
+  TestAFailedReadOfTheMemoryHoldKeepsItsRecord. Written after it, or for behaviour that did not change:
+  TestAMemoryHoldTakenOverStartsNoRoundBeforeTheFirstSample and TestAMemoryHoldOfThisDaemonStaysThroughUnknownSamples.
 
 ## The factory (2026-11-03)
 

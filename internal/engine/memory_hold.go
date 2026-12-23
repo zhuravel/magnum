@@ -26,10 +26,16 @@ package engine
 // session parks after [daemon] memory_hold_park_after (2m) of idling. The
 // guards of the idle park stay, a judge keeps judge_fresh_after except at
 // critical, and the hold's record counts what the early park took.
+//
+// A hold that is on when the daemon stops goes on in the next one (DECISIONS
+// "The memory hold goes on across a daemon restart"): on 2026-12-23 a restart
+// at warn started 5 automatic rounds at its first tick, before any sample, and
+// the hold came back only 10 minutes later (takeOverMemoryHold).
 
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -44,12 +50,13 @@ import (
 )
 
 // KVMemoryHold holds the memory hold while it lasts (MemoryHold, JSON),
-// which `magnum status` shows on its memory line and as a needs-you line;
-// the hold's end, and the daemon's first memory sample, delete it.
+// which `magnum status` shows on its memory line and as a needs-you line, and
+// which the daemon's start takes over (takeOverMemoryHold); the hold's end
+// deletes it.
 const KVMemoryHold = "machine.memory_hold"
 
-// EventMemoryHold is recorded when the memory hold starts (warn) and ends
-// (info).
+// EventMemoryHold is recorded when the memory hold starts (warn), goes on in
+// a daemon that starts (info) and ends (info).
 const EventMemoryHold = "machine.memory_hold"
 
 const (
@@ -73,14 +80,15 @@ const (
 // ("OrbStack Helper 7.5 GB"); and the Docker Compose stacks with a container
 // running that magnum's agents started in a scratch folder ("shop-e2e (3
 // containers, example/shop#7 claude-review)"). Each is empty when it could
-// not be read. Rounds is [daemon] memory_hold_rounds as the hold began: how
-// many review rounds may run at a time while the pressure is at warn (0: a
-// hold of every automatic round, as a record of an older daemon reads).
-// ParkAfter is [daemon] memory_hold_park_after as the hold began ("2m"): how
-// long an agent idles before the hold's early park takes it (empty: none, as a
-// record of an older daemon reads), and ParkedAgents, ParkedPRs and ParkFailures what
-// that park took and failed since the hold began (ParkedPRs counts each PR
-// once).
+// not be read. Rounds is [daemon] memory_hold_rounds as the hold began, or as
+// the daemon that took it over started: how many review rounds may run at a
+// time while the pressure is at warn (0: a hold of every automatic round, as a
+// record of an older daemon reads). ParkAfter is [daemon]
+// memory_hold_park_after as of the same time ("2m"): how long an agent idles
+// before the hold's early park takes it (empty: none, as a record of an older
+// daemon reads), and ParkedAgents, ParkedPRs and ParkFailures what that park
+// took and failed since the hold began (ParkedPRs counts each PR once, and
+// once more when it parks again after a daemon restart).
 type MemoryHold struct {
 	Since        time.Time   `json:"since"`
 	HighSince    time.Time   `json:"high_since"`
@@ -209,19 +217,23 @@ func (h MemoryHold) stacksUp() string {
 // but on, which waitFor reads off the tick too (a re-review that follows a
 // round).
 type memoryHoldWatch struct {
-	// cleared says the hold a stopped daemon left recorded was deleted.
-	cleared bool
 	// highSince is the first sample of the current run of warn and
-	// critical (zero: none), which two normal samples in a row end;
+	// critical (zero: none), a taken over hold's HighSince at the daemon's
+	// start, which two normal samples in a row end;
 	// normals counts the normal samples in a row.
 	highSince time.Time
 	normals   int
+	// takenOver is this daemon's start while the hold that is on is one it
+	// took over (takeOverMemoryHold); zero for a hold of its own and for
+	// none.
+	takenOver time.Time
 	// on is the hold while it lasts.
 	on atomic.Pointer[MemoryHold]
 	// critical says the level that counts is critical (memoryWatch.level,
 	// which the tick alone reads): the heavy worker's park plans read it.
 	critical atomic.Bool
-	// recMu orders the writes of the hold's record, and guards parked, what
+	// recMu orders the writes and the delete of the hold's record, the end's
+	// Swap of on with its delete included, and guards parked, what
 	// the early park took since the hold began: the park jobs add to it on
 	// the heavy worker.
 	recMu  sync.Mutex
@@ -231,11 +243,16 @@ type memoryHoldWatch struct {
 	names chan memoryHoldNames
 }
 
-// memoryHoldParked is what the hold's early park took and failed.
+// memoryHoldParked is what the hold's early park took and failed; earlierPRs
+// counts the PRs it parked before a daemon restart, whose ids the hold's
+// record does not name.
 type memoryHoldParked struct {
-	agents, failures int
-	prs              map[int64]bool
+	agents, failures, earlierPRs int
+	prs                          map[int64]bool
 }
+
+// prCount is how many PRs the early park took agents of.
+func (p memoryHoldParked) prCount() int { return p.earlierPRs + len(p.prs) }
 
 // memoryHoldNames are the largest process groups read for the notice of the
 // hold that began at since; stopped says the daemon's stop cut the read.
@@ -332,20 +349,103 @@ func (e *Engine) noteMemoryParked(ctx context.Context, prID int64, n int, failed
 	}
 }
 
+// takeOverMemoryHold puts on, at the daemon's start, the hold that was on when
+// the last daemon stopped (KVMemoryHold), with its times, what held the memory
+// and what its early park took, under this daemon's config (memoryHoldPolicy).
+// So the first tick holds what that daemon held; until the first sample reads
+// a level it lets no automatic round start (memoryHoldFull). It ends as any
+// hold ends (noteMemoryHold), at once with memory_hold_after 0, and also when
+// this daemon cannot read the level (endUnreadMemoryHold). It sends no notice:
+// the one of a daemon that stopped between the hold's start and its notice
+// (takeMemoryHoldNames) is lost, since the record does not say whether it went
+// out. A record that does not parse, or has no Since, is deleted; a failed
+// read of the registry leaves it. A daemon that takes no samples (checkMemory)
+// takes no hold over.
+func (e *Engine) takeOverMemoryHold(ctx context.Context) {
+	if e.d.DryRun || e.d.MemoryRunner == nil {
+		return
+	}
+	raw, ok, err := e.st.GetKV(ctx, KVMemoryHold) // not readKVJSON, whose error does not tell a failed read from a bad record
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "read the memory hold of the daemon that stopped; it does not go on")
+		return
+	}
+	if !ok {
+		return
+	}
+	var h MemoryHold
+	if err := json.Unmarshal([]byte(raw), &h); err != nil || h.Since.IsZero() {
+		e.log.Warn("the memory hold of the daemon that stopped has no readable record; dropping it", "err", err)
+		e.delKV(ctx, KVMemoryHold)
+		return
+	}
+	e.memoryHoldPolicy(&h)
+	w := &e.mem.hold
+	now := e.now()
+	w.highSince, w.takenOver = h.HighSince, now
+	w.recMu.Lock()
+	w.parked = memoryHoldParked{agents: h.ParkedAgents, failures: h.ParkFailures, earlierPRs: h.ParkedPRs}
+	w.recMu.Unlock()
+	w.on.Store(&h)
+	if e.cfg.Daemon.MemoryHoldAfter.Duration <= 0 {
+		e.endMemoryHold(ctx, unreadMemory(now), "[daemon] memory_hold_after is 0")
+		return
+	}
+	e.recordMemoryHold(ctx, h)
+	e.event(ctx, "info", "", EventMemoryHold, "the memory hold of the daemon that stopped goes on: "+h.Line(now),
+		map[string]any{"pressure": h.Pressure, "since": h.Since, "high_since": h.HighSince})
+}
+
+// unreadMemory is a sample at now that read nothing.
+func unreadMemory(now time.Time) MemorySample {
+	return MemorySample{Pressure: PressureName(MemoryUnknown), SampledAt: now}
+}
+
+// memoryHoldPolicy sets what h lets run and when it parks to [daemon]
+// memory_hold_rounds and memory_hold_park_after.
+func (e *Engine) memoryHoldPolicy(h *MemoryHold) {
+	h.Rounds, h.ParkAfter = e.cfg.Daemon.MemoryHoldRounds, ""
+	if after := e.cfg.Daemon.MemoryHoldParkAfter.Duration; after > 0 {
+		h.ParkAfter = humanDuration(after)
+	}
+}
+
+// endUnreadMemoryHold ends, on the tick, a hold taken over at the start that
+// no sample of this daemon could end: the probing stopped (memoryWatch.off),
+// or no sample read a level within memory_hold_after of the start. Without it
+// a machine whose level cannot be read holds its automatic rounds restart
+// after restart. It waits for the sample in flight, and the run of warn and
+// critical ends with the hold, since nobody read that it went on. A hold that
+// began in this daemon stays.
+func (e *Engine) endUnreadMemoryHold(ctx context.Context) {
+	w := &e.mem.hold
+	if w.takenOver.IsZero() || e.mem.inflight || e.mem.started.IsZero() {
+		return
+	}
+	now, after := e.now(), e.cfg.Daemon.MemoryHoldAfter.Duration
+	why := ""
+	switch {
+	case e.mem.off:
+		why = "this daemon cannot read the memory pressure and samples it no more until it restarts"
+	case e.mem.level == MemoryUnknown && now.Sub(w.takenOver) >= after:
+		why = fmt.Sprintf("no memory pressure level read for %s since the daemon started", humanDuration(after))
+	default:
+		return
+	}
+	w.highSince, w.normals = time.Time{}, 0
+	e.endMemoryHold(ctx, unreadMemory(now), why)
+}
+
 // noteMemoryHold follows the level of a recorded sample: a sample at warn or
 // critical starts or extends the run, and memory_hold_after into it the hold
 // starts (startMemoryHold); while the hold lasts, such a sample's read of
 // what holds the memory (why, nil when not read) renews the hold's
 // (renewMemoryHold); two normal samples in a row end the run and the hold.
-// An unknown sample changes nothing. The first sample since the daemon
-// started deletes a hold a stopped daemon left recorded, and with
-// memory_hold_after 0 no hold starts and one that is on ends.
+// An unknown sample changes nothing here (endUnreadMemoryHold ends a hold
+// taken over that only such samples follow), and with memory_hold_after 0 no
+// hold starts and one that is on ends.
 func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample, why *memoryWhy) {
 	w := &e.mem.hold
-	if !w.cleared {
-		w.cleared = true
-		e.delKV(ctx, KVMemoryHold)
-	}
 	after := e.cfg.Daemon.MemoryHoldAfter.Duration
 	switch s.Level {
 	case MemoryUnknown:
@@ -378,10 +478,8 @@ func (e *Engine) noteMemoryHold(ctx context.Context, s MemorySample, why *memory
 // sends the notice at once without a process table.
 func (e *Engine) startMemoryHold(ctx context.Context, s MemorySample, why *memoryWhy) {
 	w := &e.mem.hold
-	h := &MemoryHold{Since: s.SampledAt, HighSince: w.highSince, Pressure: s.Pressure, Rounds: e.cfg.Daemon.MemoryHoldRounds}
-	if after := e.cfg.Daemon.MemoryHoldParkAfter.Duration; after > 0 {
-		h.ParkAfter = humanDuration(after)
-	}
+	h := &MemoryHold{Since: s.SampledAt, HighSince: w.highSince, Pressure: s.Pressure}
+	e.memoryHoldPolicy(h)
 	why.apply(h, s)
 	w.recMu.Lock()
 	w.parked = memoryHoldParked{} // the early park's count starts again
@@ -443,12 +541,21 @@ func (e *Engine) takeMemoryHoldNames(ctx context.Context) {
 
 // endMemoryHold ends the hold that is on, if one is, at sample s, for why.
 func (e *Engine) endMemoryHold(ctx context.Context, s MemorySample, why string) {
-	h := e.mem.hold.on.Swap(nil)
+	w := &e.mem.hold
+	// One step under recMu: a park job that counts what it took
+	// (noteMemoryParked) reads on and writes the record under it too, and
+	// would otherwise write the record back after the delete, for the next
+	// daemon to take over. memoryParkedSum below takes recMu itself.
+	w.recMu.Lock()
+	h := w.on.Swap(nil)
+	if h != nil {
+		e.delKV(ctx, KVMemoryHold)
+	}
+	w.recMu.Unlock()
 	if h == nil {
 		return
 	}
-	e.mem.hold.names = nil
-	e.delKV(ctx, KVMemoryHold)
+	w.names, w.takenOver = nil, time.Time{}
 	msg := fmt.Sprintf("new automatic review rounds resume: %s (held since %s)", why, textx.Clock(h.Since, s.SampledAt))
 	if sum := e.memoryParkedSum(); sum != "" {
 		msg += "; its early park: " + sum
@@ -463,7 +570,7 @@ func (e *Engine) memoryParkedSum() string {
 	w := &e.mem.hold
 	w.recMu.Lock()
 	defer w.recMu.Unlock()
-	return memoryHoldParkedSum(w.parked.agents, len(w.parked.prs), w.parked.failures)
+	return memoryHoldParkedSum(w.parked.agents, w.parked.prCount(), w.parked.failures)
 }
 
 // recordMemoryHold writes h to KVMemoryHold, with what the early park took
@@ -478,7 +585,7 @@ func (e *Engine) recordMemoryHold(ctx context.Context, h MemoryHold) {
 // writeMemoryHold is recordMemoryHold under recMu.
 func (e *Engine) writeMemoryHold(ctx context.Context, h MemoryHold) {
 	p := e.mem.hold.parked
-	h.ParkedAgents, h.ParkedPRs, h.ParkFailures = p.agents, len(p.prs), p.failures
+	h.ParkedAgents, h.ParkedPRs, h.ParkFailures = p.agents, p.prCount(), p.failures
 	if err := writeKVJSON(ctx, e, KVMemoryHold, "memory hold", h); err != nil {
 		e.warnUnlessStopped(ctx, err, "record the memory hold")
 	}

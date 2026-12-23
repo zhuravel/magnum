@@ -1852,6 +1852,7 @@ func (e *Engine) startup(ctx context.Context) {
 	e.checkCLIVersions(ctx)   // cli_version.go: on the PATH just recorded
 	e.loadBudgetOverrule(ctx) // budget.go: a resume the CLI recorded while no daemon ran
 	e.loadGitHubCost(ctx)     // github_cost.go: the hours and rate limits an earlier daemon metered
+	e.takeOverMemoryHold(ctx) // memory_hold.go: a hold that was on when the daemon stopped, before anything starts a round
 	e.noteLearnRestarted(ctx) // learn_land.go: this start runs the landed skill version
 	e.expireRequests(ctx, lastTick)
 	// A drain (daemon-restart --drain) ends with the restart: this daemon

@@ -2251,7 +2251,10 @@ critical no automatic round starts; the level is the one two samples in a row re
 changes nothing. A review request and `magnum review` still run, and a waiting PR says `memory pressure`. Two
 normal samples in a row end the hold, and an unknown sample changes nothing. The swap is not a gate, because macOS
 shrinks its swap files, so their use stays over 90% at normal pressure. The hold's start is a
-`machine.memory_hold` event (warn), its end another (info). At its start the daemon reads the process table once
+`machine.memory_hold` event (warn), its end another (info). A hold that is on when the daemon stops goes on in the
+next one from its first tick, under the `memory_hold_*` settings that daemon starts with (one more info event, no
+second toast), and until that daemon's first sample no automatic round starts; the hold also ends when that daemon
+cannot read the pressure level within `memory_hold_after` of its start. At the hold's start the daemon reads the process table once
 and sends one toast ("magnum: new reviews held for memory") that names the five process groups that hold the most
 memory, each with the pane it runs under or the round whose scratch folder it runs in, when magnum knows it
 ("vitest ×2 13.0 GB (pgid 510, example/shop#7 claude-review)"). While the hold holds, each sample at warn or

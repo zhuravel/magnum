@@ -12517,8 +12517,8 @@ const EventKindVersionUnknown = "kind.version_unknown"
     check.
 
 const EventMemoryHold = "machine.memory_hold"
-    EventMemoryHold is recorded when the memory hold starts (warn) and ends
-    (info).
+    EventMemoryHold is recorded when the memory hold starts (warn), goes on in a
+    daemon that starts (info) and ends (info).
 
 const EventMemoryPressure = "machine.memory_pressure"
     EventMemoryPressure is recorded at each change of the machine's memory
@@ -12626,8 +12626,9 @@ const KVMachineMemory = "machine.memory"
 
 const KVMemoryHold = "machine.memory_hold"
     KVMemoryHold holds the memory hold while it lasts (MemoryHold, JSON),
-    which `magnum status` shows on its memory line and as a needs-you line;
-    the hold's end, and the daemon's first memory sample, delete it.
+    which `magnum status` shows on its memory line and as a needs-you line,
+    and which the daemon's start takes over (takeOverMemoryHold); the hold's end
+    deletes it.
 
 const KVRetroRunning = "learn.retro_running"
     KVRetroRunning holds the start of the retro running now (store.FormatTime),
@@ -15511,13 +15512,15 @@ type MemoryHold struct {
     Helper 7.5 GB"); and the Docker Compose stacks with a container running
     that magnum's agents started in a scratch folder ("shop-e2e (3 containers,
     example/shop#7 claude-review)"). Each is empty when it could not be read.
-    Rounds is [daemon] memory_hold_rounds as the hold began: how many review
-    rounds may run at a time while the pressure is at warn (0: a hold of
-    every automatic round, as a record of an older daemon reads). ParkAfter is
-    [daemon] memory_hold_park_after as the hold began ("2m"): how long an agent
-    idles before the hold's early park takes it (empty: none, as a record of an
-    older daemon reads), and ParkedAgents, ParkedPRs and ParkFailures what that
-    park took and failed since the hold began (ParkedPRs counts each PR once).
+    Rounds is [daemon] memory_hold_rounds as the hold began, or as the daemon
+    that took it over started: how many review rounds may run at a time while
+    the pressure is at warn (0: a hold of every automatic round, as a record
+    of an older daemon reads). ParkAfter is [daemon] memory_hold_park_after
+    as of the same time ("2m"): how long an agent idles before the hold's
+    early park takes it (empty: none, as a record of an older daemon reads),
+    and ParkedAgents, ParkedPRs and ParkFailures what that park took and failed
+    since the hold began (ParkedPRs counts each PR once, and once more when it
+    parks again after a daemon restart).
 
 func (h MemoryHold) LargestText() string
     LargestText is its largest process groups as one line: "largest: vitest ×9
@@ -40975,10 +40978,11 @@ type Review struct {
 func Parse(data []byte, o Options) (r Review, appended bool, problems []string)
     Parse decodes and checks the judge's review file for the run o names.
     It returns the review to post, with each comment's side (RIGHT unless
-    given) and a multi-line comment's start side filled in and the run's marker
-    appended as the body's last line when the body lacks it (appended reports
-    that), or the problems found, each naming its field. An APPROVE in a round
-    whose no-findings event is COMMENT (Options.NoFindingsEvent) is one of them.
+    given) and a multi-line comment's start side filled in, the head of each
+    Fix on a line of its own (fixOnItsOwnLine) and the run's marker appended
+    as the body's last line when the body lacks it (appended reports that),
+    or the problems found, each naming its field. An APPROVE in a round whose
+    no-findings event is COMMENT (Options.NoFindingsEvent) is one of them.
 
 type ReviewRequestPart struct {
 	Requested []string `json:"requested"`

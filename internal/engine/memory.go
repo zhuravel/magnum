@@ -372,6 +372,7 @@ func (e *Engine) checkMemory(ctx context.Context) {
 	default:
 	}
 	e.takeMemoryHoldNames(ctx) // memory_hold.go: the notice of a hold, once its largest groups were read
+	e.endUnreadMemoryHold(ctx) // memory_hold.go: a hold taken over whose level this daemon cannot read
 	now := e.now()
 	if e.mem.inflight || e.mem.off || ctx.Err() != nil || (!e.mem.started.IsZero() && now.Sub(e.mem.started) < memoryEvery) {
 		return
