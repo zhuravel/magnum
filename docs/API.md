@@ -56617,6 +56617,39 @@ type MergeFacts struct {
 	MergePast                  *MergePastFacts
 	Draft                      bool
 	NoOperator                 bool
+type MergeAnswer string
+    MergeAnswer is the line's answer to "can I merge?".
+
+const (
+	MergeYes      MergeAnswer = "yes"
+	MergeNotYet   MergeAnswer = "not yet"
+	MergeNotKnown MergeAnswer = "not known yet"
+)
+    The answers.
+
+type MergeCI string
+    MergeCI is the required checks at the PR's head, as magnum's CI wait reads
+    them.
+
+const (
+	MergeCIUnknown MergeCI = ""
+	MergeCIPassed  MergeCI = "passed"
+	MergeCINone    MergeCI = "none"
+	MergeCIFailed  MergeCI = "failed"
+	MergeCIRuns    MergeCI = "runs"
+	MergeCIMissing MergeCI = "missing"
+)
+    The CI states. MergeCIUnknown: the head's checks are not read. MergeCINone:
+    the head has no check to pass. MergeCIMissing: a required check has no run
+    at the head.
+
+type MergeCall struct {
+	URL, Question string
+}
+    MergeCall is a call the fix loop left the author: the link of its thread
+    ("" when not known) and the fixer's question in one sentence ("" for none),
+    which only the local form shows.
+
 	OtherBase                  string
 }
     MergeFacts are what JudgeMerge decides from: GitHub's review decision
@@ -56669,6 +56702,91 @@ func (v MergeVerdict) Long() string
 type Push struct {
 	Head string
 	At   time.Time
+type MergeFix struct {
+	State      MergeFixState
+	Cycle, Cap int
+	Head       string
+}
+    MergeFix is the PR's fix loop: its state, its cycle of at most Cap (0:
+    not known) and, for MergeFixPushed, the head its fixer pushed ("": the PR's
+    head).
+
+type MergeFixState string
+    MergeFixState is where the PR's fix loop is, as the line says it.
+
+const (
+	MergeFixNone    MergeFixState = ""
+	MergeFixWorks   MergeFixState = "works"
+	MergeFixPushed  MergeFixState = "pushed"
+	MergeFixQueued  MergeFixState = "queued"
+	MergeFixHeld    MergeFixState = "held"
+	MergeFixCapped  MergeFixState = "capped"
+	MergeFixStopped MergeFixState = "stopped"
+	MergeFixFailed  MergeFixState = "failed"
+	MergeFixOff     MergeFixState = "off"
+)
+    The fix loop's states. MergeFixNone: no loop, or one that ended with nothing
+    to say. MergeFixWorks: its fixer works on the PR now. MergeFixPushed:
+    its fixer pushed and the loop waits for magnum's re-review. MergeFixQueued:
+    it waits in line (its first cycle, its next one, or a start that waits;
+    a paused factory's too, which no fixed field tells apart). MergeFixHeld:
+    it stopped for the author's decision. MergeFixCapped: it stopped at its
+    limit of cycles. MergeFixStopped: the author stopped it. MergeFixFailed:
+    it stopped on an error. MergeFixOff: automatic fixes are off for the PR.
+
+type MergeLine struct {
+	Answer MergeAnswer
+	Public string
+	Local  string
+	Short  string
+}
+    MergeLine is the merge line in its forms: the answer, GitHub's form (Public,
+    markdown, in the third person), the long local form (Local, in the second
+    person, for the board's card and `magnum status`), the board's word (Short:
+    "yes", "review", "fixing 2/5", "your call", "cap 5/5", "stopped", "off", "2
+    to fix", "CI red", "CI runs", "no CI", "approval", "changes", "conflicts",
+    "draft", "behind", "deploy", "deploying", "retrying", "looking"): the
+    longest fits the board's narrowest title column beside "merge: ".
+
+func MergeLineOf(f MergeLineFacts) MergeLine
+    MergeLineOf is the merge line of f. "yes" needs all of these: the head
+    reviewed, no round in flight or due, no loop at work or in line, no call
+    open, no P0 to P2 open, the checks passed (or none to pass), the merge the
+    author's by the merge judge, no staging deploy first, and fresh facts.
+    While magnum reviews the head, or waits to, the line names no block and
+    no optional count: that review says them. A loop that stopped (its cap,
+    the author's stop, an error, fixes off) is named only while a problem or
+    a call is left for it. Facts that are not fresh say nothing of the PR:
+    the line is not known yet, and names neither who works on it nor a block,
+    which may be over.
+
+type MergeLineFacts struct {
+	Head     string
+	Reviewed bool
+	Round    MergeRound
+	Fix      MergeFix
+	Problems int
+	Optional int
+	Calls    []MergeCall
+	CI       MergeCI
+	Decision string
+	Verdict  MergeVerdict
+	Staging  MergeStaging
+	Fresh    bool
+}
+    MergeLineFacts are what MergeLineOf decides from: the PR's head;
+    whether magnum's last review is of it, with a result that reads (Reviewed);
+    the review round of the head (Round); the fix loop (Fix); the open P0 to
+    P2 the last review recorded beyond the calls (Problems) and its optional
+    items (Optional: the P3s, new or still open, and the simplifications,
+    the number the status comment's posted line says); the calls the loop left
+    the author (Calls); the required checks at the head (CI); GitHub's review
+    decision (Decision: APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED, "" when
+    the base requires no review) and the merge judge's verdict over the same
+    facts (Verdict); the staging deploy before the merge (Staging); and whether
+    all of it was read (Fresh: false when the registry, the factory's registry
+    or a loop's record did not read).
+
 }
     Push is a head a PR's branch moved to, and when magnum saw it.
 
@@ -56682,6 +56800,35 @@ type RequiredCI struct {
     ignore_checks names. Owed are the required checks that have not passed there
     (failed, still running, or with no run that GitHub requires), in words;
     PassedAt is when the last of them passed (zero while one is owed, and before
+type MergeRound string
+    MergeRound is the review round of the PR's head: none, one that waits to
+    start (due: queued, or a reply its judge has not re-decided), or one in
+    flight.
+
+const (
+	MergeRoundNone MergeRound = ""
+	MergeRoundDue  MergeRound = "due"
+	MergeRoundRuns MergeRound = "runs"
+)
+    The rounds.
+
+type MergeStaging string
+    MergeStaging is the staging deploy the PR owes before its merge.
+
+const (
+	MergeStagingNone      MergeStaging = ""
+	MergeStagingFirst     MergeStaging = "first"
+	MergeStagingDeploying MergeStaging = "deploying"
+	MergeStagingRetrying  MergeStaging = "retrying"
+	MergeStagingUnread    MergeStaging = "unread"
+)
+    The staging states. MergeStagingNone: no deploy comes before the merge.
+    MergeStagingFirst: the head changes a migration no staging env holds.
+    MergeStagingDeploying: a deploy of the head is on its way.
+    MergeStagingRetrying: magnum's own deploy waits to try again.
+    MergeStagingUnread: magnum cannot read the stagings yet, so it cannot tell
+    whether a deploy comes first.
+
     magnum read the head's checks).
 
 type RulesFacts struct {
