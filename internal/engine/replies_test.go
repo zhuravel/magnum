@@ -293,6 +293,12 @@ func TestOnlyRepliesThatMayAnswerMagnumStartARound(t *testing.T) {
 			r.Bot = true
 			return r
 		}, false},
+		// The factory posts it as the PR's reviewing identity (seen_note_test.go).
+		"the fix loop's seen note": {func(h *harness) github.Remark {
+			r := threadReply(h, magnumApp)
+			r.Bot, r.Association = true, "NONE"
+			return r
+		}, false},
 		"a teammate's review elsewhere": {func(h *harness) github.Remark {
 			return github.Remark{Review: true, At: h.clock.Now(), Author: "bob-rev", Answers: []string{"alice"}, AnswersKnown: true}
 		}, false},

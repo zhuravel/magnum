@@ -5159,8 +5159,9 @@ from the code, which a P0 to P2 finding whose **Fix** ends "This is the author's
 never picks one of its options, and its entry asks which to take. Those go under `Needs you` in its report, so
 the call stays yours, and so does a finding it fixed and pushed but could not answer (its thread is answered already, or its reply failed); each entry
 says `fixed in <sha7>.` or `not fixed.` after the finding's place. A P3 whose **Fix** ends so is optional:
-the fixer leaves the code as it is, posts no reply (its title says none is needed) and lists it under `Optional
-calls` in its report, with its options. Magnum raises no attention for it and the loop ends without you; the
+the fixer leaves the code as it is, posts no reply (on a PR the factory fixes, the factory posts the seen note in
+its thread: "A finding nobody works on", below) and lists it under `Optional calls` in its report, with its
+options. Magnum raises no attention for it and the loop ends without you; the
 call is yours to take or leave at the merge (Autofix on anything open names it in the idle verdict, and
 `magnum fix --decide` builds the option you pick). It never resolves or minimizes a thread
 someone else started, never force-pushes or rebases what is on GitHub (`magnum fix-sync` replays only its own commits, below), never touches another branch, merges nothing but the base's tip when the PR conflicts with it (below), and adds no dependency.
@@ -7230,6 +7231,26 @@ stages = [
   gh identity asks none, and the event says why. Your stop's hold of the head holds the answer and the request too,
   until the hold ends (a failed start's backoff holds neither). A body edited after the judgment, one the fixer
   judged to ask something of its own, and every such body on a watch with no look wait for you as before.
+- **A finding nobody works on.** On your own PR that the factory fixes, every finding of Magnum's gets an answer
+  in its thread, also when no fixer turn follows: once Magnum's review of the head is 10 minutes old, each
+  unresolved thread of Magnum's that holds no reply at all gets one seen note, when the PR's loop is not at work
+  (idle or held, or waiting 15 minutes or more under `magnum pause`); a thread the loop left you as a call gets
+  it while the loop works too. The note says that the loop saw the finding and, in fixed words, why nobody works
+  on it now: "**Fix loop:** seen. This one is optional: no reply is owed and it does not block the merge." for a
+  P3 or a simplification, "**Fix loop:** seen, not fixed yet." for a P0 to P2, then one of "Not worked on now: the
+  loop waits for the author's decision on another finding of this PR.", "… the loop stopped at its limit of 5
+  cycles.", "… the author stopped the loop.", "… automatic fixes are off for this PR.", "… the loop stopped on
+  an error and waits for the author.", "… the factory's fixes are paused.", "… the loop ended. It stays open for
+  the author." (for a P3 in the code of the loop's own fix: "Not worked on: the loop ended, and a finding in the
+  code of the loop's own fix starts no new fix cycle. It stays open for the author."). A call whose choice the
+  review leaves to you gets "**Fix loop:** seen. The review leaves this choice to the author, so the fixer changed
+  nothing. Reply here with the choice." (a P3's: "This one is optional and the choice is the author's, so the
+  fixer changed nothing."). The daemon posts it with no agent, as the identity that reviews the PR, with the
+  judge's reply marker of kind `ack` and no fix marker, so it answers no finding and starts no fix cycle, no reply
+  round and no re-review: the finding stays as open as it was, and your reply under the note counts as before.
+  Each thread gets it once (`seen-notes.json` in the PR's folder; `fix.seen_notes`), at most 10 a tick and 20 a
+  review, never edited. A colleague's PR, a thread someone else started and a PR reviewed as your own login get
+  none.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

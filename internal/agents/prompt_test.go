@@ -994,8 +994,10 @@ func TestTheFixSkillLeavesTheAuthorsCallToTheAuthor(t *testing.T) {
 	for _, want := range []string{
 		"A P0, P1 or P2 finding whose **Fix** ends with " + phrase + " is such a finding, whatever its verdict and score: " +
 			"do not fix it, write `not fixed. The author's call:` and ask which of its options to take, naming each.",
-		"A P3 whose **Fix** ends so is optional, whatever its verdict and score: leave the code as it is, post no reply " +
-			"(its title says none is needed), and list it under `## Optional calls` (section 7), never under `## Needs you`.",
+		// No reply of the fixer's: the factory posts the seen note there (2026-12-24, DECISIONS "A finding nobody works
+		// on gets a seen note").
+		"A P3 whose **Fix** ends so is optional, whatever its verdict and score: leave the code as it is, post no reply: " +
+			"the factory posts the seen note in its thread, and list it under `## Optional calls` (section 7), never under `## Needs you`.",
 		"\n## Optional calls\n- <comment id> P3 <path>:<line>: <its options>\n## Defaults taken\n",
 		// Step 4 replies to a declined P3: an author's call skips it.
 		"Apply it to each other finding, in this order, but a finding whose **Fix** ends with " + phrase + " takes step 6 alone:",
