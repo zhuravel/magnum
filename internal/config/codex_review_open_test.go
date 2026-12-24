@@ -91,8 +91,14 @@ func TestFullAccessIsTheKindsData(t *testing.T) {
 // reads the PR as data and proves a security problem with the repository's
 // tests, never with attack tooling: without the sandbox, that rule is all
 // that keeps it off live hosts. As a blind replay must, it reads nothing of
-// the PR on GitHub. The docs' style holds: no semicolon, no em-dash.
+// the PR on GitHub. As every role's prompt says, it prints no environment
+// value and lists the names alone with the one exact command. The docs' style
+// holds: no semicolon, no em-dash.
 func TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub(t *testing.T) {
+	// The command the rules name for the names of the environment, as the
+	// prompts name it (there in backticks, which a typed shell line leaves
+	// out).
+	const envNamesCommand = "awk 'BEGIN{for(k in ENVIRON)print k}'"
 	for _, want := range []string{
 		"Your commands may run without a sandbox, as the operator's user.",
 		"Review the diff in this checkout, and read nothing of the PR on GitHub.",
@@ -104,6 +110,8 @@ func TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub(t *testing.T)
 		"Run tests only with the repository's own test command",
 		"(--runInBand or --maxWorkers=2)",
 		"write the data to a file in a folder made with mktemp -d and point the test at it.",
+		"Never print an environment value",
+		"or list names only (" + envNamesCommand + ", never a cut of env, which prints the later lines of a multi-line value).",
 		"use a headless browser only",
 		"mktemp -d",
 		"with --use-mock-keychain and --password-store=basic",
@@ -122,8 +130,23 @@ func TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub(t *testing.T)
 			t.Errorf("the rules say %q, which is not true on every machine or with the sandbox put back:\n%s", bad, CodexReviewRules)
 		}
 	}
-	if strings.ContainsAny(CodexReviewRules, ";\u2014{}") {
-		t.Errorf("the rules hold a semicolon, an em-dash or braces:\n%s", CodexReviewRules)
+	// The one phrase with braces is the command that lists the names of the
+	// environment: its awk program needs them, and `env | cut -d= -f1`, which
+	// needs none, prints every later line of a value with line breaks. Single
+	// braces inside the rules change nothing on their way to Codex: the
+	// command's template prints the rules as a value (.FullAccess), never
+	// parses them, and Kind.FullAccessArgs replaces {rules} in one pass, which
+	// does not read the text it put in (asserted below). The ban holds for
+	// the rest of the rules.
+	if n := strings.Count(CodexReviewRules, envNamesCommand); n != 1 {
+		t.Errorf("the rules name the command that lists the names alone %d times, want once:\n%s", n, CodexReviewRules)
+	}
+	if rest := strings.Replace(CodexReviewRules, envNamesCommand, "", 1); strings.ContainsAny(rest, ";\u2014{}") {
+		t.Errorf("the rules hold a semicolon, an em-dash or braces outside %s:\n%s", envNamesCommand, CodexReviewRules)
+	}
+	if got := DefaultKinds()[KindCodex].FullAccessArgs(); len(got) != 4 || strings.Count(got[3], envNamesCommand) != 1 ||
+		strings.Contains(got[3], PlaceholderRules) {
+		t.Errorf("codex full access = %q, want the rules' braces as they are and no placeholder left", got)
 	}
 	if !strings.Contains(defaultCodexReviewCommand, "{{range .FullAccess}} {{.}}{{end}}") {
 		t.Errorf("the default command leaves .FullAccess out: %s", defaultCodexReviewCommand)

@@ -14,6 +14,12 @@
 - A new migration takes the next free number on master when you commit.
 - Never run `bin/magnum`, herdr, launchctl, mysql, or git against any directory but your worktree. Never start a real
   agent session (codex, claude); `--help` is fine.
+- Never print an environment value: run no `env`, `printenv`, `set`, `export -p`, `declare -x` or `ps e`, whole or
+  through a filter that keeps values, and echo no variable that may hold a key, a token or a password. The shell holds
+  the operator's keys, and every output stays in your transcript. Read one variable by its name, or list names only
+  (`awk 'BEGIN{for(k in ENVIRON)print k}'`, never a `cut` of `env`, which prints the later lines of a multi-line
+  value). If a value is printed anyway, say which variable in your report, never the value. Helper subagents get the
+  same rule.
 - Temporary files go only in `<run-dir>/tmp/<your-slug>/`. Delete them before you finish. No `.bak` files.
 - Helper subagents you start work in your own worktree (no `isolation`); one started with its own worktree has that
   worktree and its branch removed before you report.

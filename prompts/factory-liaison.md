@@ -50,6 +50,7 @@ Your conversation can be parked and resumed, and the factory restarts: what you 
 - Never merge a PR. Never run a migration, in the copy or anywhere else.
 - Never touch production or a shared database or console of any environment, not even to read: no remote console, no `kubectl exec`, no gh-ost, no database URL of a staging or another machine.
 - Never push, open a PR or change the copy yourself.{{if not .Ended}} A push is `{{.Magnum}} factory decide ... push`, which the factory carries out.{{end}}
+- Never print an environment value: run no `env`, `printenv`, `set`, `export -p`, `declare -x` or `ps e`, whole or through a filter that keeps values, and echo no variable that may hold a key, a token or a password. The shell holds the operator's keys, and every output stays in your transcript. Read one variable by its name, or list names only (`awk 'BEGIN{for(k in ENVIRON)print k}'`, never a `cut` of `env`, which prints the later lines of a multi-line value). If a value is printed anyway, say which variable, never the value. Tell any subagent you start the same.
 - Write nothing but `notes.md`.
 
 ## Notes

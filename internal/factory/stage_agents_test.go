@@ -381,6 +381,30 @@ func TestEveryFactoryPromptRenders(t *testing.T) {
 	}
 }
 
+// On 2026-12-24 a fixer listed its environment through a filter of its own
+// and printed an API key of the operator's shell into its transcript. Every
+// factory prompt says once that an environment value is never printed, with
+// the one command that lists the names alone: through the rules block of
+// factory-shared.md, or in its own words where it includes no such block
+// (the liaisons, the answerer, the staging walker). The liaison says it of a
+// task that goes on and of one that ended. A new factory prompt cannot leave
+// the rule out: this walks every embedded one.
+func TestEveryFactoryPromptKeepsEnvironmentValuesUnprinted(t *testing.T) {
+	cfg := config.Defaults()
+	ended := fullPromptData()
+	ended.Ended = "done"
+	for _, name := range factoryPrompts() {
+		for what, d := range map[string]PromptData{"": fullPromptData(), " of a task that ended": ended} {
+			text := renderFactory(t, cfg, name, d)
+			for _, say := range []string{"Never print an environment value", "`awk 'BEGIN{for(k in ENVIRON)print k}'`"} {
+				if n := strings.Count(text, say); n != 1 {
+					t.Errorf("%s%s says %d times, want once: %s", name, what, n, say)
+				}
+			}
+		}
+	}
+}
+
 // The roles that write questions read the questions the other roles wrote
 // first and ask none of them again in other words: a question they share
 // keeps its text word for word, so the factory asks it once (askQuestions),

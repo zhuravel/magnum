@@ -6967,6 +6967,13 @@ const CodexReviewRules = "Your commands may run without a sandbox, as the operat
 	"Run tests only with the repository's own test command (its package script or bin stub, such as yarn jest with the files), " +
 	"with a worker limit where the runner starts workers (--runInBand or --maxWorkers=2), " +
 	"and to give a test generated data, write the data to a file in a folder made with mktemp -d and point the test at it. " +
+	"Never print an environment value: run no env, printenv, set, export -p, declare -x or ps e, " +
+	"whole or through a filter that keeps values, and echo no variable that may hold a key, a token or a password. " +
+	"The shell holds the operator's keys, and every output stays in your transcript. " +
+	"Read one variable by its name, or list names only (awk 'BEGIN{for(k in ENVIRON)print k}', " +
+	"never a cut of env, which prints the later lines of a multi-line value). " +
+	"If a value is printed anyway, say which variable, never the value. " +
+	"Tell any subagent you start the same. " +
 	"To see a page, use a headless browser only. " +
 	"Give it a new profile folder made with mktemp -d, passed as --user-data-dir to Chrome, " +
 	"with --use-mock-keychain and --password-store=basic, or as -profile to Firefox. " +
@@ -6989,11 +6996,14 @@ const CodexReviewRules = "Your commands may run without a sandbox, as the operat
     with the repository's own tests, never with attack tooling. On 2026-12-24
     a review ran Jest through `node -e`, whose workers ran the script again
     without end, so they keep test runners to the repository's own command.
-    As a blind replay's prompt says, they read nothing of the PR on GitHub,
-    now that the network is open. The first sentence holds whether or not the
-    role's args put the sandbox back, and on any machine. A browser's profile
-    folder comes from `mktemp -d`, which uses TMPDIR: the pane's scratch folder
-    when magnum could make one, else the system's.
+    The same day a role's filtered listing of its environment printed a key of
+    the operator's shell into its transcript, so they say that no environment
+    value is printed, with the command that lists the names alone, as every
+    role's prompt does. As a blind replay's prompt says, they read nothing of
+    the PR on GitHub, now that the network is open. The first sentence holds
+    whether or not the role's args put the sandbox back, and on any machine.
+    A browser's profile folder comes from `mktemp -d`, which uses TMPDIR:
+    the pane's scratch folder when magnum could make one, else the system's.
 
 const CriticRoleName = "notes-critic"
     CriticRoleName is the name of the role the critic runs as (CriticRole).

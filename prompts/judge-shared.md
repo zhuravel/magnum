@@ -99,9 +99,14 @@ In a re-review, list under `**Before the code**` only what changed, and never re
 Never run Jest or any other test runner through `node -e`, `node -p` or another inline or one-off wrapper script: its child processes inherit the inline script, run it again and start workers of their own, without end. Run tests only with the repository's own test command (its package script or bin stub, such as `yarn jest <files>`), with a worker limit where the runner starts workers (`--runInBand` or `--maxWorkers=2`), and to give a test generated data, write the data to a file in your scratch folder and point the test at it.
 {{- end}}
 
+{{define "env-values" -}}
+Never print an environment value: run no `env`, `printenv`, `set`, `export -p`, `declare -x` or `ps e`, whole or through a filter that keeps values, and echo no variable that may hold a key, a token or a password. The shell holds the operator's keys, and every output stays in your transcript. Read one variable by its name, or list names only (`awk 'BEGIN{for(k in ENVIRON)print k}'`, never a `cut` of `env`, which prints the later lines of a multi-line value). If a value is printed anyway, say which variable, never the value. Tell any subagent you start the same.
+{{- end}}
+
 {{define "review-rules"}}
 
 {{template "test-runner" .}}
+{{template "env-values" .}}
 {{- template "notes-line-limit" .}}
 {{- if .PrepassFile}}
 

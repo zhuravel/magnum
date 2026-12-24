@@ -13,6 +13,13 @@ sha are in your task). You are read-only:
   front of the command (on Linux `flock /tmp/magnum-make-test.lock`, which has no `lockf`); never two at once.
   The registry may be read with `sqlite3 -readonly ~/.local/share/magnum/magnum.db` (read `.schema` first). `gh api`
   only for GET requests, at most 30 calls (the operator's token also serves the daemon).
+- Never print an environment value: run no `env`, `printenv`, `set`, `export -p`, `declare -x` or `ps e`, whole or
+  through a filter that keeps values, and echo no variable that may hold a key, a token or a password. The shell holds
+  the operator's keys, and every output stays in your transcript. Read one variable by its name, or list names only
+  (`awk 'BEGIN{for(k in ENVIRON)print k}'`, never a `cut` of `env`, which prints the later lines of a multi-line
+  value). A transcript or a log may hold the output of such a listing: never print that output, and work from the
+  command's text, the variables' names and counts. If a value is printed anyway, say which variable in your report,
+  never the value.
 - Read first: `AGENTS.md`, `docs/DECISIONS.md` (do not propose a rejected alternative without new evidence), the run's
   plan at `<run-dir>/plan.md` when there is one, and the run log `~/.local/share/magnum/improve/runs.md`, so you do not
   re-propose what is built, queued or rejected. Your task names what the operator declined; do not propose it again.

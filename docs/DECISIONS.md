@@ -9368,6 +9368,60 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - A prompt is a request, not a limit: a guard in the daemon follows in a separate change.
   - Tests: TestEveryRoleThatRunsTestsKeepsTestRunnersOffInlineScripts (agents) and
     TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub (config).
+- **No role prints an environment value** (2026-12-24). A fixer looked for its `MAGNUM_*` variables with a filtered
+  listing of its environment (`env | grep`, then a mask of its own for the names that hold TOKEN) and printed an API
+  key of the operator's shell, whose name holds KEY, into its transcript. It was not one case. In three days 142
+  Claude transcripts of magnum's roles held such a value, each from a filtered listing and none from a whole dump.
+  Of the 320 sessions that listed the environment, 178 printed names only or masked well, and about 30 wrote a mask
+  that matches the value side and never the name. The Codex roles printed none. A pane's shell is the operator's
+  login shell, both CLIs give their whole environment to a tool's command, the prompts name
+  `${MAGNUM_SCRATCH:-$TMPDIR}`, so an agent has a reason to look, and no prompt or skill said a word about it.
+  - The rule, the same words in every prompt: "Never print an environment value: run no `env`, `printenv`, `set`,
+    `export -p`, `declare -x` or `ps e`, whole or through a filter that keeps values, and echo no variable that may
+    hold a key, a token or a password. The shell holds the operator's keys, and every output stays in your
+    transcript. Read one variable by its name, or list names only (`awk 'BEGIN{for(k in ENVIRON)print k}'`, never a
+    `cut` of `env`, which prints the later lines of a multi-line value). If a value is printed anyway, say which
+    variable, never the value. Tell any subagent you start the same."
+  - Why it names the safe command: the agents have a reason to list, and most of them already tried to be careful.
+    A ban alone leaves each one to write its own filter: every leak came through a filter, and about a fifth of
+    them through a mask the agent wrote to hide the values. One command that prints the names alone gives every
+    agent the careful way, and the sentence after the ban says why it matters (the keys are the operator's, and a
+    transcript keeps every output).
+  - Why the command is awk's and not `env | cut -d= -f1`, the usual line for the names: `cut` passes a line
+    without `=` whole, so it prints every later line of a value that holds line breaks (a PEM key, a JSON blob). A
+    probe on an empty environment with one fake variable shows it: `env -i FOO=$'first\nsecond' env | cut -d= -f1`
+    prints `FOO` and `second`. A rule whose own command can print most of a key is the wrong rule to pin. awk reads
+    the names from `ENVIRON` and prints them alone, whatever a value holds, and the rule says in a few words why a
+    `cut` of `env` is not that command.
+  - It names no place for the note of a printed value ("say which variable"): what the judge writes is a review on
+    GitHub, the fixer's and the whiteboard's report files have a fixed form, and the liaisons have no report.
+  - Where: the claude-review prompts (initial, rereview, restart, local) and claude-simplify, each in a paragraph of
+    its own; the judge's prompts through the `env-values` block of `judge-shared.md`, included where `test-runner`
+    is (the judge skill is 2 bytes under its cap); the fix skill, beside its test-runner rule (it has no byte cap:
+    54,995 to 55,565 bytes); `staging-resolve.md`; the factory prompts' shared `rules` block, and the four factory
+    prompts without it (`factory-liaison.md`, `factory-call-liaison.md`, `factory-answer.md`,
+    `factory-qa-staging.md`); the one-off agents' prompts (`whiteboard.md` in its one paragraph, `retro.md`,
+    `notes-curate.md`, `notes-critic.md`, `skill-edit.md`, `held-edit.md`); `config.CodexReviewRules`, without the
+    backticks; and the improvement loop's briefs (`common-rules.md`, `analyst-rules.md`, where the analysts are also
+    told never to print such an output from a transcript). An operator's own `full_access_rules` replaces
+    codex-review's and has to say it itself.
+  - codex-review's rules held no brace until now, and their test forbade one. The ban was written against template
+    braces, and neither of its reasons holds for a single brace inside the rules: the command's template prints the
+    rules as a value (`.FullAccess`) and never parses them, and `Kind.FullAccessArgs` replaces `{rules}` in one
+    pass, which does not read the text it put in. The typed line keeps the awk program inside single quotes. So the
+    test lets this one phrase through, checks that the rules reach the args with their braces and no placeholder
+    left, and keeps the ban for the rest of the rules.
+  - Not in: `fix.md` (its first words send the fixer to the fix skill), `judge-nudge.md` and `model-fallback.md`
+    (typed into a session whose prompt carries the rule), `triage.md` (one model call with no tools).
+  - The measure is the count in transcripts: per role and day, the sessions whose tool output shows a
+    secret-looking name with a value. It was 142 in the three days before the rule. The improvement loop's scan
+    prints names and classes, never a value.
+  - A prompt is a request, not a limit. Taking the login shell's secrets out of a pane, the detection of an exposure
+    and a hook that refuses the listing are separate changes.
+  - Tests: TestEveryRolesPromptKeepsEnvironmentValuesUnprinted and
+    TestEveryPromptFileCarriesTheEnvironmentRuleOrSaysWhyNot (agents: a prompt file added to `prompts/` carries the
+    rule or names its reason there), TestEveryFactoryPromptKeepsEnvironmentValuesUnprinted (factory: every embedded
+    factory prompt, rendered) and TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub (config).
 
 ## Screens and commands
 

@@ -46,4 +46,6 @@ Write your decision to `{{.Decision}}` as JSON, with these fields and no others:
 - `losses`: the removed lines or files that you accept to lose, one line each. Empty when there are none.
 - `checked`: the items that you examined, one line each. The operator reads `losses` and `checked` with your decision.
 
+Never print an environment value: run no `env`, `printenv`, `set`, `export -p`, `declare -x` or `ps e`, whole or through a filter that keeps values, and echo no variable that may hold a key, a token or a password. The shell holds the operator's keys, and every output stays in your transcript. Read one variable by its name, or list names only (`awk 'BEGIN{for(k in ENVIRON)print k}'`, never a `cut` of `env`, which prints the later lines of a multi-line value). If a value is printed anyway, say which variable, never the value. Tell any subagent you start the same.
+
 Write the file to `{{.Decision}}.tmp` first, then move it into place. Then stop. Do not edit other files, post nothing, and change no repository.

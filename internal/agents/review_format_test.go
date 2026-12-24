@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -2351,6 +2353,142 @@ func TestEveryRoleThatRunsTestsKeepsTestRunnersOffInlineScripts(t *testing.T) {
 		t.Fatal("factory-shared.md has no rules block")
 	}
 	check("the factory's rules block", rules, append(says, data)...)
+}
+
+// envRuleSays are the two phrases of the rule that keeps environment values
+// out of an agent's output: its first words, and the one command that lists
+// the names alone. It is awk's, which prints the names whatever the values
+// hold: `env | cut -d= -f1` prints every later line of a value with line
+// breaks (a PEM key), since cut passes a line without `=` whole.
+var envRuleSays = []string{"Never print an environment value", "`awk 'BEGIN{for(k in ENVIRON)print k}'`"}
+
+// saysTheEnvRuleOnce fails the test unless text holds each phrase of the
+// rule exactly once.
+func saysTheEnvRuleOnce(t *testing.T, name, text string) {
+	t.Helper()
+	for _, w := range envRuleSays {
+		if n := strings.Count(text, w); n != 1 {
+			t.Errorf("%s says %d times, want once: %s", name, n, w)
+		}
+	}
+}
+
+// envRulePrompts are the prompt files whose own text carries the rule, each
+// with the data it renders with. The factory's prompts (factory-*.md) render
+// with the factory's data and are held to the rule in internal/factory.
+func envRulePrompts() map[string]any {
+	return map[string]any{
+		"claude-review.md":       roleFixture(),
+		"claude-rereview.md":     roleFixture(),
+		"claude-restart.md":      roleFixture(),
+		"claude-review-local.md": localReviewer(),
+		"claude-simplify.md":     roleFixture(),
+		"judge-own-pass.md":      judgeFixture(),
+		"judge-initial.md":       judgeFixture(),
+		"judge-rereview.md":      judgeFixture(),
+		"judge-recovery.md":      judgeFixture(),
+		"judge-continue.md":      judgeFixture(),
+		"staging-resolve.md":     stagingResolveFixture(1, ""),
+		"whiteboard.md":          whiteboardFixture(""),
+		"retro.md":               retroFixtureWith("a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0"),
+		"notes-curate.md":        curateFixtureWith(),
+		"notes-critic.md":        criticFixtureWith(false, false),
+		"skill-edit.md":          skillEditFixture(),
+		"held-edit.md":           heldEditFixture(),
+	}
+}
+
+// envRuleElsewhere are the files of prompts/ whose own text does not carry
+// the rule, each with the reason: no agent with a shell reads it, or the
+// session it reaches holds the rule already.
+var envRuleElsewhere = map[string]string{
+	"README.md":         "the documentation of the prompts: no agent is sent it",
+	"judge-shared.md":   "the judge prompts' blocks, env-values among them: no prompt of its own",
+	"factory-shared.md": "the factory prompts' blocks, the rules block among them: no prompt of its own",
+	"fix.md":            "its first words send the fixer to the fix skill, which carries the rule",
+	"judge-nudge.md":    "typed into a judge's session after its prompt, which carries the rule",
+	"model-fallback.md": "typed into a session after its role's prompt, which carries the rule",
+	"triage.md":         "one model call with no tools ([triage] command): it has no shell to print from",
+}
+
+// On 2026-12-24 a fixer listed its environment through a filter of its own
+// and printed an API key of the operator's shell into its transcript. In
+// three days 142 transcripts of magnum's roles held such a value, each from a
+// filtered listing (`env | grep`), never from a whole dump, and no prompt
+// said a word about it. Every prompt a role or a one-off agent reads now
+// says the rule once, with the one command that lists the names alone: the
+// reviewers', the judge's through the env-values block, the staging
+// resolver's and the one-off agents' in their rendered prompt, the fixer in
+// its skill, the factory's roles in their rules block, and the improvement
+// loop's builders and analysts in their briefs.
+func TestEveryRolesPromptKeepsEnvironmentValuesUnprinted(t *testing.T) {
+	data := envRulePrompts()
+	for _, name := range slices.Sorted(maps.Keys(data)) {
+		got, err := RenderPrompt(prompt(t, name), data[name])
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		saysTheEnvRuleOnce(t, name, got)
+	}
+	saysTheEnvRuleOnce(t, "the fix skill", string(magnum.FixSkill))
+	factory, ok := prompts.Read("factory-shared.md")
+	if !ok {
+		t.Fatal("no embedded factory-shared.md")
+	}
+	_, rules, ok := strings.Cut(factory, `{{define "rules" -}}`)
+	if !ok {
+		t.Fatal("factory-shared.md has no rules block")
+	}
+	saysTheEnvRuleOnce(t, "the factory's rules block", rules)
+	for _, name := range []string{"common-rules.md", "analyst-rules.md"} {
+		brief, err := os.ReadFile(filepath.Join("..", "..", ".claude", "skills", "magnum-improve", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		saysTheEnvRuleOnce(t, "the improvement loop's "+name, string(brief))
+	}
+}
+
+// A prompt file added to prompts/ cannot leave the rule out unseen: every
+// Markdown file there carries it in its own text (envRulePrompts, rendered
+// above), is a factory prompt (internal/factory renders those), or is named
+// in envRuleElsewhere with the reason it needs none. Each file but the
+// README is embedded, so the factory's test, which walks the embedded names,
+// sees every factory prompt.
+func TestEveryPromptFileCarriesTheEnvironmentRuleOrSaysWhyNot(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join("..", "..", "prompts", "*.md"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("prompts/*.md = %v, %v", files, err)
+	}
+	carries, seen := envRulePrompts(), map[string]bool{}
+	for _, file := range files {
+		name := filepath.Base(file)
+		seen[name] = true
+		if _, ok := prompts.Read(name); !ok && name != "README.md" {
+			t.Errorf("%s is not embedded (prompts.go): a role that names it reads it from disk alone", name)
+		}
+		_, own := carries[name]
+		_, elsewhere := envRuleElsewhere[name]
+		switch factory := strings.HasPrefix(name, "factory-") && name != prompts.FactoryShared; {
+		case own && elsewhere:
+			t.Errorf("%s is in envRulePrompts and in envRuleElsewhere: keep one", name)
+		case factory && (own || elsewhere):
+			t.Errorf("%s is a factory prompt, which internal/factory holds to the rule: list it in neither", name)
+		case !own && !elsewhere && !factory:
+			t.Errorf("%s renders without the rule that keeps environment values unprinted: "+
+				"add the rule to it and its data to envRulePrompts, or its reason to envRuleElsewhere", name)
+		}
+	}
+	for name := range carries {
+		if !seen[name] {
+			t.Errorf("envRulePrompts names %s, which prompts/ does not hold", name)
+		}
+	}
+	for name := range envRuleElsewhere {
+		if !seen[name] {
+			t.Errorf("envRuleElsewhere names %s, which prompts/ does not hold", name)
+		}
+	}
 }
 
 // On talkable#12032 two P3s were declined at net 0 and +2.2 and a P2 at net
