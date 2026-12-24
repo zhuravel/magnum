@@ -67,7 +67,7 @@ func (k kvColumnWidths) SaveWidths(ctx context.Context, screen string, w map[str
 // each refresh, and nothing that only `magnum status` prints (the shadow
 // tally, the delivery records).
 func statusScreenOptions(o statusOptions) statusOptions {
-	o.NoGitHub, o.Shadow, o.Deliveries = true, false, false
+	o.NoGitHub, o.Shadow, o.Deliveries, o.Incidents = true, false, false, false
 	return o
 }
 

@@ -36,7 +36,7 @@ import (
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
-const statsUsage = "[--since 7d] [--repo X] [--json]"
+const statsUsage = "[--since 7d] [--repo X | --incidents] [--json]"
 
 // Audit events `stats` reads (written by the pipeline and the agents manager).
 const (
@@ -122,12 +122,16 @@ func newStatsCmd(c *Context) *cobra.Command {
 			"those runs belong to and the share of all the window's agent time (--json: top_prs, agent_seconds "+
 			"and share as a fraction). A run counts from its submission to its end, to now while it is going, "+
 			"and only when it was created in the window.\n\n"+
+			"--incidents prints something else: one line per local day since --since (that whole day), with the "+
+			"incidents code repaired by itself and those that stayed broken after a repair and needed you, then their "+
+			"count over the period. An incident counts once a day per subject and cause.\n\n"+
 			"--since takes N days (7d), a Go duration (36h, 90m) or a date (2026-10-01, local midnight).",
 		func(pos []string) int { return runStats(c, f, pos) })
 	fs := cmd.Flags()
 	fs.StringVar(&f.since, "since", "7d", "how far back: 7d, 36h, 90m or a date such as 2026-10-01 (local midnight)")
 	fs.StringVar(&f.repo, "repo", "", "only this repository (owner/name, or name in daemon.default_repo's owner)")
 	fs.BoolVar(&f.json, "json", false, "the report as JSON")
+	fs.BoolVar(&f.incidents, "incidents", false, "a line per day of what broke: repaired by code, or stayed broken and needed you")
 	_ = cmd.RegisterFlagCompletionFunc("repo", completeFlag(c.completeRepos))
 	return cmd
 }
@@ -136,11 +140,15 @@ func newStatsCmd(c *Context) *cobra.Command {
 type statsFlags struct {
 	since, repo string
 	json        bool
+	incidents   bool
 }
 
 func runStats(c *Context, f statsFlags, pos []string) int {
 	if len(pos) > 0 {
 		return inspUsage(c, "stats", "no arguments expected", statsUsage)
+	}
+	if f.incidents && f.repo != "" {
+		return inspUsage(c, "stats", "--incidents takes no --repo: a slot or an agent CLI belongs to none", statsUsage)
 	}
 	now := inspNow()
 	since, err := statsParseSince(f.since, now)
@@ -154,6 +162,9 @@ func runStats(c *Context, f statsFlags, pos []string) int {
 		return cmdFail(c, "stats", err)
 	}
 	defer a.Close()
+	if f.incidents {
+		return runStatsIncidents(ctx, c, a.Store, since, now, f.json) // incidents.go
+	}
 	repo := ""
 	if f.repo != "" {
 		if repo, err = rolesRepo(c.Config, f.repo); err != nil {

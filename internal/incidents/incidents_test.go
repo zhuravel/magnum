@@ -194,3 +194,41 @@ func TestAPersonsOwnRepairIsNotTheCodes(t *testing.T) {
 	lift.Data = []byte(`{"probes":1,"by":"probe"}`)
 	wantClasses(t, day(t, 24, lift), "codex launches repaired")
 }
+
+// The daily line names each incident that needed a person, three at most,
+// and counts the rest; tries that failed stay out of it, as nobody has to
+// act on them yet.
+func TestTheDailyLine(t *testing.T) {
+	need := func(n int) Event {
+		return ev(at(24, 9), "pr:example/app#"+strconv.Itoa(n), "pr.needs_attention", "failed: PR text that must not show")
+	}
+	repaired := ev(at(24, 9), "slot:review1", "slot.auto_repaired", "x")
+	const words = " (its rounds failed on every try)"
+	for _, c := range []struct {
+		events []Event
+		want   string
+	}{
+		{nil, "incidents today: none"},
+		{[]Event{ev(at(24, 9), "slot:review1", "slot.auto_repair_failed", "x")}, "incidents today: none"},
+		{[]Event{repaired}, "incidents today: 1 repaired by code"},
+		{[]Event{need(12)}, "incidents today: 1 stayed broken and needed you: example/app#12" + words},
+		{[]Event{repaired, need(12)}, "incidents today: 1 repaired by code, 1 stayed broken and needed you: example/app#12" + words},
+		{[]Event{need(1), need(2), need(3), need(4), need(5)}, "incidents today: 5 stayed broken and needed you: example/app#1" + words +
+			", example/app#2" + words + ", example/app#3" + words + " and 2 more"},
+	} {
+		if got := day(t, 24, c.events...).Line("incidents today"); got != c.want {
+			t.Errorf("line %q\nwant %q", got, c.want)
+		}
+	}
+}
+
+// Over a period each day's incidents add up, and the things behind them
+// count once: a slot broken for two days is two incidents of one thing.
+func TestSumAddsTheDaysAndCountsAThingOnce(t *testing.T) {
+	broken := func(d int, subject string) Event { return ev(at(d, 9), subject, "slot.release_given_up", "x") }
+	s := Sum(Days([]Event{broken(24, "slot:review1"), ev(at(24, 9), "slot:review3", "slot.auto_repaired", "x"),
+		ev(at(24, 10), pr12, "slot.auto_repair_failed", "x"), broken(25, "slot:review1"), broken(25, "slot:review2")}, at(24, 0), at(26, 0)))
+	if want := (Total{NeedsPerson: 3, Things: 2, Repaired: 1, FailedTries: 1}); s != want {
+		t.Fatalf("total %+v, want %+v", s, want)
+	}
+}

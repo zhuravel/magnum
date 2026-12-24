@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -80,7 +81,7 @@ func runStatus(c *Context, f statusFlags, pos []string) int {
 	defer cancel()
 
 	d := newStatusDeps(a, c.Version)
-	o := statusOptions{All: f.all, Sizes: f.sizes, NoGitHub: f.watch, Shadow: true, Deliveries: true}
+	o := statusOptions{All: f.all, Sizes: f.sizes, NoGitHub: f.watch, Shadow: true, Deliveries: true, Incidents: true}
 	if len(pos) == 1 {
 		o.Ref = pos[0]
 	}
@@ -218,6 +219,9 @@ type statusOptions struct {
 	// `magnum status` and --json alone, never a screen
 	// (statusScreenOptions).
 	Deliveries bool
+	// Incidents folds today's events into the daily incident line
+	// (statusGatherIncidents), under the same rule.
+	Incidents bool
 }
 
 // statusReport is everything `magnum status` shows (and prints with --json).
@@ -240,6 +244,7 @@ type statusReport struct {
 	// ([[watch]] auto_approve); nil when no watch auto-approves and none
 	// stands or was posted today.
 	AutoApproved *statusAutoApproved `json:"auto_approved,omitempty"`
+	Incidents    *incidents.Day      `json:"incidents,omitempty"` // today's (incidents.go)
 	Machine      []statusMachine     `json:"machine,omitempty"`
 	Rounds       statusRounds        `json:"rounds"`
 	Agents       *statusAgents       `json:"agents,omitempty"`

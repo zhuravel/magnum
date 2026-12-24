@@ -71,6 +71,9 @@ func statusGather(ctx context.Context, d statusDeps, o statusOptions) (statusRep
 	statusGatherLearn(ctx, d, kv, &r)
 	statusGatherNotes(ctx, d, &r)
 	statusGatherAutoApproved(ctx, d, &r)
+	if o.Incidents { // `magnum status` and --json alone: no screen shows them
+		statusGatherIncidents(ctx, d, &r) // incidents.go
+	}
 	statusGatherMachine(ctx, d, &r)
 	statusGatherPauses(d, kv, &r)
 	statusGatherDisk(d, &r)

@@ -128,6 +128,7 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 	if a := r.AutoApproved; a != nil {
 		fmt.Fprintf(w, "approvals: auto-approved: %d today, %d standing\n", a.Today, a.Standing)
 	}
+	statusRenderIncidents(w, r.Incidents) // incidents.go
 	for _, m := range r.Machine {
 		fmt.Fprintf(w, "machine:  %s\n", statusMachineText(m, now))
 	}
