@@ -9632,6 +9632,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestEveryRolesPromptKeepsEnvironmentValuesUnprinted, which renders both (agents). The goldens of the fix
     prompt (10) and of the triage prompt (2) changed by the sentence alone.
 
+- **The Codex rollout reader takes events alone, and doctor's `codex proof` judges by the newest records** (2026-12-24).
+  Two holes the review of the entry above found. Neither was live.
+  - `agents.rolloutMessageOf` did not look at the type of the line itself. Rollouts of Codex 0.179 and 0.180 hold
+    `response_item` lines whose payload has the type `agent_message`: a message between agents, with an `author`, a
+    `recipient`, a `content` and an `id`, and no `message`. The reader took each as a message of the agent's with no
+    text, which the three sites skip. A response item of payload type `user_message` with a `message` would have counted
+    as a typed turn: a proof of a text nobody typed. Now only a line of type `event_msg` is read, as `refusalOf` reads
+    an `error`.
+  - The reason the response items of role `user` stay unread has its test now. A helper's rollout, forked from its
+    parent's, holds the parent's prompt as such an item, with a stamp of its own. A rollout that holds the prompt's
+    exact text only that way, in a `UserMessage` item that only started, in an item of another type and in a message
+    between agents gives no proof, no user turn, no first prompt taken and no end of a turn. The test fails against a
+    reader made to read the response items (checked by hand).
+  - `codex proof` passed on one proven record anywhere in the 24 hours. Case: Codex updates at 10:00 to a third shape.
+    The records proven before 10:00 keep the check green until 10:00 of the next day, while every new text stays
+    unproven. Now the check judges by the newest 20 records that settled, of the same 24 hours, or by all of them when
+    they are fewer. None proven, of 5 or more, is the WARN: "none of the last 20 texts magnum typed into Codex panes was
+    proven by its rollout (codex-cli 0.180.0): magnum may not read the record this Codex writes of a typed turn, so each
+    text to a Codex pane stays unproven, and the session's next text waits 2 minutes and is then refused as busy". One
+    proven is a PASS ("the rollouts proved 14 of the last 20 texts magnum typed into Codex panes"). Fewer than 5 with
+    none proven is the SKIP as before, and with no record there is no check. `store.CountTranscriptDeliveries` takes the
+    number and counts no record still open. At December's rate (2,111 texts in 17 days) the newest 20 are the texts of
+    about 4 hours.
+  - Tests: TestALineThatIsNoEventProvesNothing (failing first) and TestAPromptsTextAsAResponseItemAloneProvesNothing
+    (agents); TestCountTranscriptDeliveriesCountsTheNewestSettledTextsOfAKindOffHerdr, the store's test under its new
+    name (store); TestDoctorJudgesTheCodexProofByTheNewestSettledRecords (failing first) and the words of
+    TestDoctorWarnsWhenNoCodexPromptOfTheDayIsProvenByTranscript (cli).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

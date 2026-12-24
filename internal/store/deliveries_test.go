@@ -306,11 +306,13 @@ func TestCountDeliveriesCountsTheWindowByProof(t *testing.T) {
 	}
 }
 
-// CountTranscriptDeliveries counts the records only a transcript proves, of
-// one agent kind: its texts on a backend whose records decide. A command
-// (the backend's ack settles it), a record on herdr (its ack settles it at
-// once), another kind's record and one from before the window are left out.
-func TestCountTranscriptDeliveriesCountsOneKindsTextsOffHerdr(t *testing.T) {
+// CountTranscriptDeliveries counts the newest settled records only a
+// transcript proves, of one agent kind: its texts on a backend whose records
+// decide. A command (the backend's ack settles it), a record on herdr (its
+// ack settles it at once), another kind's record, one from before the window
+// and one still open are left out, and so is a record older than the newest
+// the caller asks for.
+func TestCountTranscriptDeliveriesCountsTheNewestSettledTextsOfAKindOffHerdr(t *testing.T) {
 	st, c, claude, run := deliveryFixture(t)
 	ctx := context.Background()
 	codex, err := st.CreateSession(ctx, Session{PRID: claude.PRID, Role: RoleCodexReview, State: SessionLive, AgentKind: new("codex"),
@@ -344,16 +346,23 @@ func TestCountTranscriptDeliveriesCountsOneKindsTextsOffHerdr(t *testing.T) {
 	record(claude, "herdr-core", DeliverPrompt, DeliveryYes, ProofTranscript) // another kind
 	record(codex, "herdr-core", DeliverPrompt, DeliveryIntent, "")
 
-	got, err := st.CountTranscriptDeliveries(ctx, since, "codex")
+	got, err := st.CountTranscriptDeliveries(ctx, since, "codex", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Proven[ProofTranscript] != 1 || len(got.Proven) != 1 || got.Abandoned != 2 || got.No != 1 || got.Pending != 1 ||
+	if got.Proven[ProofTranscript] != 1 || len(got.Proven) != 1 || got.Abandoned != 2 || got.No != 1 || got.Pending != 0 ||
 		got.Unknown != 0 || got.HerdrAcks != 0 {
-		t.Fatalf("CountTranscriptDeliveries(codex) = %+v", got)
+		t.Fatalf("CountTranscriptDeliveries(codex, 20) = %+v", got)
 	}
-	if got, err := st.CountTranscriptDeliveries(ctx, since, "claude"); err != nil || got.Proven[ProofTranscript] != 1 || got.Abandoned != 0 {
-		t.Fatalf("CountTranscriptDeliveries(claude) = %+v, %v", got, err)
+	// The newest three that settled: the one not typed, the one proven and the note given up.
+	if got, err := st.CountTranscriptDeliveries(ctx, since, "codex", 3); err != nil || got.Proven[ProofTranscript] != 1 || got.No != 1 || got.Abandoned != 1 {
+		t.Fatalf("CountTranscriptDeliveries(codex, 3) = %+v, %v", got, err)
+	}
+	if got, err := st.CountTranscriptDeliveries(ctx, since, "codex", 1); err != nil || len(got.Proven) != 0 || got.No != 1 || got.Abandoned != 0 {
+		t.Fatalf("CountTranscriptDeliveries(codex, 1) = %+v, %v", got, err)
+	}
+	if got, err := st.CountTranscriptDeliveries(ctx, since, "claude", 20); err != nil || got.Proven[ProofTranscript] != 1 || got.Abandoned != 0 {
+		t.Fatalf("CountTranscriptDeliveries(claude, 20) = %+v, %v", got, err)
 	}
 }
 

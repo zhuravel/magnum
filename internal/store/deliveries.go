@@ -290,16 +290,20 @@ func (s *Store) CountDeliveries(ctx context.Context, since time.Time) (DeliveryC
 		FormatTime(since))
 }
 
-// CountTranscriptDeliveries counts the records created at or after since
-// that only their agent's transcript proves, of sessions of agent kind kind
+// CountTranscriptDeliveries counts the newest settled records, newest of
+// them at most, among those created at or after since that only their
+// agent's transcript proves, of sessions of agent kind kind
 // (sessions.agent_kind): its texts (a prompt, a continuation, a note; a
 // command is settled by the backend's ack) on a backend whose records decide
-// (any but herdr, whose ack settles a record at once). Proven[ProofTranscript]
-// of them were proven; with texts settled and none proven, the kind's
-// transcript no longer shows magnum what was typed.
-func (s *Store) CountTranscriptDeliveries(ctx context.Context, since time.Time, kind string) (DeliveryCounts, error) {
-	return s.countDeliveries(ctx, `SELECT d.state, COALESCE(d.proof, ''), 0, COUNT(*) FROM deliveries d JOIN sessions s ON s.id = d.session_id
-WHERE d.created_at >= ? AND d.what != ? AND d.backend != 'herdr' AND s.agent_kind = ? GROUP BY 1, 2`, FormatTime(since), DeliverCommand, kind)
+// (any but herdr, whose ack settles a record at once). A record still in
+// intent or sent is not counted, so Pending is 0. Proven[ProofTranscript] of
+// them were proven; with none proven, the kind's transcript no longer shows
+// magnum what was typed, however many older records it proved.
+func (s *Store) CountTranscriptDeliveries(ctx context.Context, since time.Time, kind string, newest int) (DeliveryCounts, error) {
+	return s.countDeliveries(ctx, `SELECT state, proof, 0, COUNT(*) FROM (
+SELECT d.state AS state, COALESCE(d.proof, '') AS proof FROM deliveries d JOIN sessions s ON s.id = d.session_id
+WHERE d.created_at >= ? AND d.what != ? AND d.backend != 'herdr' AND s.agent_kind = ? AND d.state NOT IN (?, ?)
+ORDER BY d.id DESC LIMIT ?) GROUP BY 1, 2`, FormatTime(since), DeliverCommand, kind, DeliveryIntent, DeliverySent, newest)
 }
 
 // countDeliveries runs query, whose rows are a state, a proof ("" for

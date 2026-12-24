@@ -48870,14 +48870,16 @@ func (s *Store) CountMisses(ctx context.Context, f MissFilter) (int, error)
 func (s *Store) CountNotesProposals(ctx context.Context, state string) (int, error)
     CountNotesProposals counts the proposals in state.
 
-func (s *Store) CountTranscriptDeliveries(ctx context.Context, since time.Time, kind string) (DeliveryCounts, error)
-    CountTranscriptDeliveries counts the records created at or after since
-    that only their agent's transcript proves, of sessions of agent kind
-    kind (sessions.agent_kind): its texts (a prompt, a continuation, a note;
-    a command is settled by the backend's ack) on a backend whose records decide
-    (any but herdr, whose ack settles a record at once). Proven[ProofTranscript]
-    of them were proven; with texts settled and none proven, the kind's
-    transcript no longer shows magnum what was typed.
+func (s *Store) CountTranscriptDeliveries(ctx context.Context, since time.Time, kind string, newest int) (DeliveryCounts, error)
+    CountTranscriptDeliveries counts the newest settled records, newest of
+    them at most, among those created at or after since that only their agent's
+    transcript proves, of sessions of agent kind kind (sessions.agent_kind):
+    its texts (a prompt, a continuation, a note; a command is settled by the
+    backend's ack) on a backend whose records decide (any but herdr, whose ack
+    settles a record at once). A record still in intent or sent is not counted,
+    so Pending is 0. Proven[ProofTranscript] of them were proven; with none
+    proven, the kind's transcript no longer shows magnum what was typed, however
+    many older records it proved.
 
 func (s *Store) CreateLearnProposal(ctx context.Context, in LearnProposalInput) (LearnProposal, error)
     CreateLearnProposal stores a proposal and what it did with every input it

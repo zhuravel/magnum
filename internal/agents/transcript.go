@@ -364,10 +364,18 @@ func rolloutMessageLine(line []byte) bool {
 //     parts joined (itemText).
 //
 // ok is false for any other event; a message with no text (an image alone)
-// has Text "". The response items of role user are never read: beside the
-// typed text they hold what Codex adds itself (the environment's context,
-// the instructions of AGENTS.md), which nobody typed.
+// has Text "". Only an event is read (a line of type event_msg, as
+// refusalOf reads an error): a response item is none whatever its payload
+// calls itself, and rollouts of Codex 0.179 and 0.180 hold response items of
+// payload type agent_message, the messages between agents, which nobody said
+// to the session. The response items of role user are never read either:
+// beside the typed text they hold what Codex adds itself (the environment's
+// context, the instructions of AGENTS.md) and, in a helper's rollout forked
+// from its parent's, the parent's prompt, which nobody typed here.
 func rolloutMessageOf(ev rolloutEvent) (msg rolloutMessage, ok bool) {
+	if ev.Type != "event_msg" {
+		return msg, false
+	}
 	msg.At = ev.Timestamp
 	switch it := ev.Payload.Item; {
 	case ev.Payload.Type == "user_message":

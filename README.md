@@ -843,8 +843,9 @@ records after `[daemon] keep_events`, as the review daemon prunes its registry's
 (`talkable/talkable#123 codex-judge: a prompt typed at 12:04 is not proven yet; its next prompt waits`, the
 wait only off herdr). The screens do not show them. A Codex rollout shows a typed turn as a `UserMessage`
 item (Codex 0.175 to 0.180) or as a `user_message` event (an older Codex), and magnum reads both. `magnum
-doctor` warns (`codex proof`) when 5 or more texts that magnum typed into Codex panes off herdr settled in
-the last 24 hours and no rollout proved one of them. The warning names the Codex version: that Codex may
+doctor` warns (`codex proof`) when no rollout proved one of the last 20 texts that magnum typed into Codex
+panes off herdr. It looks at the texts of the last 24 hours whose records settled, at all of them when they
+are fewer than 20, and it needs 5 or more to warn. The warning names the Codex version: that Codex may
 record a typed turn in a shape that magnum does not read yet.
 
 On Rex and herdr-core the pane's status is the agent program's own report, a hint. There magnum decides an

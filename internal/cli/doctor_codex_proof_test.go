@@ -19,11 +19,11 @@ import (
 // next text waited 2 minutes and was refused, and nothing said so for 17
 // days.
 // Doctor warns when the last 24 hours hold five or more Codex texts whose
-// record settled and not one proven by its rollout, and names the Codex
-// version the daemon read. It counts the records only a rollout proves: a
-// command, a record on herdr (its ack settles it) and a Claude record are
-// none. Fewer than five say too little, one proven record passes, and with
-// no such record there is no check.
+// record settled and not one of the newest of them is proven by its rollout,
+// and names the Codex version the daemon read. It counts the records only a
+// rollout proves: a command, a record on herdr (its ack settles it) and a
+// Claude record are none. Fewer than five say too little, a proven record
+// among the newest passes, and with no such record there is no check.
 func TestDoctorWarnsWhenNoCodexPromptOfTheDayIsProvenByTranscript(t *testing.T) {
 	ctx := context.Background()
 	home := t.TempDir()
@@ -77,7 +77,7 @@ func TestDoctorWarnsWhenNoCodexPromptOfTheDayIsProvenByTranscript(t *testing.T) 
 	if c.Status != doctorWarn || c.Fix == "" {
 		t.Fatalf("five records, none proven: %+v, want a WARN with its fix", c)
 	}
-	for _, want := range []string{"none of the 5 texts", "Codex", "proven by its rollout", "version not recorded", "waits 2 minutes"} {
+	for _, want := range []string{"none of the last 5 texts", "Codex", "proven by its rollout", "version not recorded", "waits 2 minutes"} {
 		if !strings.Contains(c.Detail, want) {
 			t.Fatalf("the warning %q does not say %q", c.Detail, want)
 		}
@@ -90,8 +90,57 @@ func TestDoctorWarnsWhenNoCodexPromptOfTheDayIsProvenByTranscript(t *testing.T) 
 	}
 
 	statusDeliveryRecord(t, st, judge, "herdr-core", store.DeliverContinue, now.Add(-30*time.Second), store.DeliveryYes, store.ProofTranscript)
-	if c := check(); c.Status != doctorPass || !strings.Contains(c.Detail, "1 of the 6 texts") {
+	if c := check(); c.Status != doctorPass || !strings.Contains(c.Detail, "1 of the last 6 texts") {
 		t.Fatalf("one proven record: %+v, want a PASS that counts it", c)
+	}
+}
+
+// One proven record anywhere in the day kept the check green. A Codex that
+// updates at 10:00 to a shape magnum does not read leaves the records proven
+// before 10:00 in the day's count until 10:00 of the next day, while every
+// text typed since stays unproven. The check judges by the newest records
+// that settled, 20 at most: one proven among them passes, and with none it
+// warns, of "the last 20".
+func TestDoctorJudgesTheCodexProofByTheNewestSettledRecords(t *testing.T) {
+	ctx := context.Background()
+	home := t.TempDir()
+	st := storetest.Open(t, filepath.Join(home, "state", "magnum.db"))
+	d := doctorDeps{Layout: paths.Layout{Home: home}, Store: st}
+	inspSeedPR(t, st, "talkable/talkable", 11940, store.PRReviewing, nil)
+	judge := statusDeliverySession(t, st, 11940, "codex-judge")
+	second := statusDeliverySession(t, st, 11940, "codex-review")
+	now := time.Now()
+	records := func(n int, at time.Time, state, proof string) {
+		t.Helper()
+		for range n {
+			statusDeliveryRecord(t, st, judge, "herdr-core", store.DeliverPrompt, at, state, proof)
+		}
+	}
+	check := func() doctorCheck {
+		t.Helper()
+		got := doctorCodexProof(ctx, d)
+		if len(got) != 1 || got[0].Name != "codex proof" {
+			t.Fatalf("checks %+v, want the one of the Codex proof", got)
+		}
+		return got[0]
+	}
+
+	records(30, now.Add(-10*time.Hour), store.DeliveryYes, store.ProofTranscript) // before the update
+	records(doctorCodexProofNewest-1, now.Add(-2*time.Hour), store.DeliveryAbandoned, "")
+	if c := check(); c.Status != doctorPass || !strings.Contains(c.Detail, "1 of the last 20 texts") {
+		t.Fatalf("one proven record among the newest 20: %+v, want a PASS that counts it", c)
+	}
+
+	records(1, now.Add(-time.Hour), store.DeliveryAbandoned, "")
+	statusDeliveryRecord(t, st, second, "herdr-core", store.DeliverPrompt, now.Add(-time.Minute), store.DeliverySent, "") // still open: not settled
+	c := check()
+	if c.Status != doctorWarn || c.Fix == "" || !strings.Contains(c.Detail, "none of the last 20 texts") {
+		t.Fatalf("the newest 20 settled records unproven, 30 proven before them: %+v, want a WARN of the last 20", c)
+	}
+
+	records(1, now.Add(-30*time.Second), store.DeliveryYes, store.ProofTranscript) // the reader reads the shape again
+	if c := check(); c.Status != doctorPass || !strings.Contains(c.Detail, "1 of the last 20 texts") {
+		t.Fatalf("a proven record after them: %+v, want a PASS", c)
 	}
 }
 

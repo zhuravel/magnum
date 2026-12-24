@@ -262,3 +262,89 @@ func TestAFirstPromptCodexTookShowsInARolloutInIts0180Shape(t *testing.T) {
 func TestAFirstPromptCodexTookStillShowsInTheOldRolloutShape(t *testing.T) {
 	firstPromptIn(t, rolloutShapes["old"])
 }
+
+// provesNothing writes a record of text typed into a Codex session, then the
+// lines turn gives into the session's rollout, each stamped after the
+// record, and fails when a read takes one of them for the text typed: the
+// record's proof, a user turn, a first prompt Codex took, a turn's end.
+func provesNothing(t *testing.T, text string, turn func(at time.Time) []map[string]any) {
+	t.Helper()
+	var at time.Time
+	got, path := provenByRollout(t, text, func(now time.Time) []map[string]any {
+		at = now
+		return turn(now)
+	})
+	if got.State == store.DeliveryYes || proofOf(got) == store.ProofTranscript {
+		t.Errorf("record %s by %q, want it left unproven", got.State, proofOf(got))
+	}
+	if turns, err := CodexUserTurns(path, time.Time{}); err != nil || len(turns) != 0 {
+		t.Errorf("user turns = %+v, %v; want none", turns, err)
+	}
+	if found, err := userMessageSince(path, at.Add(-time.Minute)); err != nil || found {
+		t.Errorf("a first prompt taken: %v, %v; want none", found, err)
+	}
+	if end, ok, err := codexTurnEnd(path, 0, at.Add(-time.Minute), PromptDigest(text)); err != nil || ok {
+		t.Errorf("the turn's end = %+v, %v, %v; want no turn of the text found", end, ok, err)
+	}
+}
+
+// Only an event (a line of type event_msg) records a text typed or said,
+// whatever another line's payload calls itself. Rollouts of Codex 0.179 and
+// 0.180 hold response items whose payload has the type agent_message (a
+// message between agents: an author, a recipient and a content, no
+// message), and a response item that held the prompt's text under a type
+// the reader knows would prove a text nobody typed into the session.
+func TestALineThatIsNoEventProvesNothing(t *testing.T) {
+	const text = "Review the PR.\nPost the review."
+	noEvent := func(at time.Time, payload map[string]any) map[string]any {
+		return map[string]any{"timestamp": stamp(at), "type": "response_item", "payload": payload}
+	}
+	provesNothing(t, text, func(now time.Time) []map[string]any {
+		return []map[string]any{
+			noEvent(now, map[string]any{"type": "user_message", "message": text}),
+			noEvent(now, codexUserItem(now, text)["payload"].(map[string]any)),
+			taskComplete(now.Add(time.Minute), "", ""),
+		}
+	})
+
+	// Nor is such a line what the agent said before the next turn.
+	path := filepath.Join(t.TempDir(), "r.jsonl")
+	writeLines(t, path,
+		noEvent(t0, map[string]any{"type": "agent_message", "id": "msg-1", "author": "agent-a", "recipient": "agent-b",
+			"message": "Between two agents.", "content": []any{map[string]any{"type": "input_text", "text": "Between two agents."}}}),
+		noEvent(t0, codexAgentItem(t0, "Between two agents.")["payload"].(map[string]any)),
+		codexUserItem(t0.Add(time.Minute), "go on"))
+	turns, err := CodexUserTurns(path, time.Time{})
+	if err != nil || len(turns) != 1 || turns[0].Text != "go on" || len(turns[0].Before) != 0 {
+		t.Fatalf("turns = %+v, %v; want the one typed turn, with nothing the agent said before it", turns, err)
+	}
+}
+
+// The prompt's exact text as a response item of role user is no typed turn,
+// which is why the reader leaves the response items alone: a helper's
+// rollout, forked from its parent's, holds the parent's prompt that way
+// with a stamp of its own, as every rollout holds what Codex adds itself.
+// Only a completed UserMessage item (or the older event) says the text was
+// typed into this session: neither an item that only started, nor an item
+// of another type that holds the text, nor a message between agents does.
+func TestAPromptsTextAsAResponseItemAloneProvesNothing(t *testing.T) {
+	const text = "Review the PR.\nPost the review."
+	event := func(at time.Time, typ string, item map[string]any) map[string]any {
+		return map[string]any{"timestamp": stamp(at), "type": "event_msg", "payload": map[string]any{"type": typ,
+			"thread_id": codexSID, "turn_id": "turn-1", "item": item}}
+	}
+	parts := func(part string) []any { return []any{map[string]any{"type": part, "text": text}} }
+	provesNothing(t, text, func(now time.Time) []map[string]any {
+		return []map[string]any{
+			{"timestamp": stamp(now), "type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": "turn-1"}},
+			codexResponse(now, "user", "input_text", text),
+			{"timestamp": stamp(now), "type": "response_item", "payload": map[string]any{"type": "agent_message", "id": "msg-1",
+				"author": "agent-a", "recipient": "agent-b", "content": parts("input_text")}},
+			event(now, "item_started", map[string]any{"type": "UserMessage", "id": "item-user", "content": parts("text")}),
+			event(now, "item_completed", map[string]any{"type": "CommandExecution", "id": "item-command", "command": "echo UserMessage",
+				"content": parts("text")}),
+			codexAgentItem(now.Add(30*time.Second), "The helper is done."),
+			taskComplete(now.Add(time.Minute), "", ""),
+		}
+	})
+}
