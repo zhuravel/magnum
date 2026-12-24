@@ -36,6 +36,8 @@ var (
 	// errEmpty is an environment that is empty where the kernel hides none
 	// (Linux): it proves nothing and is not ErrHidden.
 	errEmpty = errors.New("it is empty")
+	// errUnproven is the refusal of a group for members that are not proven.
+	errUnproven = errors.New("not proven")
 	// errNotOurs is a group of which no member shows the marker: another
 	// program's, as far as the guard can tell.
 	errNotOurs = errors.New("no marker: not magnum's")
@@ -116,15 +118,19 @@ type proof struct {
 	accepted int
 }
 
-// minProven is the share of a group's members, in percent, that must carry
-// the marker themselves; the accepted ones do not count toward it.
-const minProven = 90
+// Of a group's members at most hiddenPercent, or hiddenFew when that is more,
+// may be accepted by parentage; the others carry the marker themselves. The
+// few are the shells around a small group: two large processes under zsh.
+const (
+	hiddenPercent = 10
+	hiddenFew     = 3
+)
 
 // prove is the ownership proof of a group's live members, all of them. Two
 // facts must hold for each. The marker: it is this user's process and
 // carries one same scratch folder (proven), or the kernel hides its
-// environment and parentage ties it to a proven one (tie); at least
-// minProven percent are proven. And the place: it works in that folder or in
+// environment and parentage ties it to a proven one (tie), which holds for a
+// few at most (hiddenPercent, hiddenFew). And the place: it works in that folder or in
 // the checkout the folder was made for (inPane), because an environment is
 // inherited by everything a marked process ever starts, a gpg-agent or a
 // terminal's server among them.
@@ -134,17 +140,32 @@ const minProven = 90
 // errGone. Any other error names every member that is not proven, by pid and
 // program alone. The proof returned with an error holds what was found so
 // far. It ends early once ctx does.
-func (g *Guard) prove(ctx context.Context, live []Proc, known map[ident]facts) (proof, error) {
-	var pr proof
+//
+// folder is the marker that the members must carry, "" for the first
+// proven one's. found gets the first refusal as soon as it is certain: one
+// member is enough, whatever becomes of the reads of the others (bounded).
+func (g *Guard) prove(ctx context.Context, live []Proc, folder string, known map[ident]facts, found func(error)) (proof, error) {
+	pr := proof{Env: Env{Folder: folder}}
+	at := g.inPane(folder)
 	var bad unproven
-	var present, hidden, proven []Proc
+	refuse := func(reason string, p Proc) {
+		if bad.add(reason, p); len(bad.reasons) == 1 && len(bad.by[reason]) == 1 {
+			found(bad.err())
+		}
+	}
+	place := func(p Proc) {
+		if !at(known[p.ident()].cwd) {
+			refuse("works outside the pane's checkout", p)
+		}
+	}
+	var present, hidden, proven, unplaced []Proc
 	for _, p := range live {
 		if ctx.Err() != nil {
 			return pr, ctx.Err()
 		}
 		if p.UID != g.uid {
 			present = append(present, p)
-			bad.add("another user's", p)
+			refuse("another user's", p)
 			continue
 		}
 		f, ok := known[p.ident()]
@@ -155,7 +176,7 @@ func (g *Guard) prove(ctx context.Context, live []Proc, known map[ident]facts) (
 				continue
 			} else if err != nil {
 				present = append(present, p)
-				bad.add(err.Error(), p)
+				refuse(err.Error(), p)
 				continue
 			}
 			known[p.ident()] = f
@@ -164,19 +185,28 @@ func (g *Guard) prove(ctx context.Context, live []Proc, known map[ident]facts) (
 		switch {
 		case f.hidden:
 			hidden = append(hidden, p)
+			if pr.Folder == "" {
+				unplaced = append(unplaced, p)
+			} else {
+				place(p)
+			}
 		case f.env.Folder == "":
-			bad.add(noMarker, p)
+			refuse(noMarker, p)
 		case f.env.Folder == noFolder:
-			bad.add("a marker that is no scratch folder of magnum's", p)
-		case len(proven) > 0 && f.env.Folder != pr.Folder:
-			bad.add("the marker of another folder", p)
+			refuse("a marker that is no scratch folder of magnum's", p)
+		case pr.Folder != "" && f.env.Folder != pr.Folder:
+			refuse("the marker of another folder", p)
 		default:
+			if pr.Folder == "" {
+				at = g.inPane(f.env.Folder)
+			}
 			if len(proven) == 0 {
 				pr.Env = f.env
 			} else if f.env.PR != pr.PR {
 				pr.PR = ""
 			}
 			proven = append(proven, p)
+			place(p)
 		}
 	}
 	if len(present) == 0 {
@@ -188,19 +218,16 @@ func (g *Guard) prove(ctx context.Context, live []Proc, known map[ident]facts) (
 	accepted, untied := tie(present, hidden, proven)
 	pr.accepted = len(accepted)
 	for _, p := range untied {
-		bad.add("no environment shown and no tie to a proven member", p)
+		refuse("no environment shown and no tie to a proven member", p)
 	}
-	at := g.inPane(pr.Folder)
-	for _, p := range slices.Concat(proven, accepted) {
-		if !at(known[p.ident()].cwd) {
-			bad.add("works outside the pane's checkout", p)
-		}
+	for _, p := range unplaced {
+		place(p)
 	}
 	if err := bad.err(); err != nil {
 		return pr, err
 	}
-	if len(proven)*100 < len(present)*minProven {
-		return pr, fmt.Errorf("only %d of %d members carry magnum's marker themselves, under %d%%", len(proven), len(present), minProven)
+	if n := len(accepted); len(proven) == 0 || n > hiddenFew && n*100 > len(present)*hiddenPercent {
+		return pr, fmt.Errorf("%d of %d members show no environment, over %d%% and more than %d", n, len(present), hiddenPercent, hiddenFew)
 	}
 	return pr, nil
 }
@@ -345,7 +372,7 @@ func (u *unproven) err() error {
 		}
 		out = append(out, r+": "+strings.Join(ids, ", "))
 	}
-	return errors.New("not proven: " + strings.Join(out, "; "))
+	return fmt.Errorf("%w: %s", errUnproven, strings.Join(out, "; "))
 }
 
 // alive reports whether p still runs in its group: listed there with the

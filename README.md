@@ -2323,14 +2323,18 @@ A group counts as magnum's only if two things hold for every live member. It car
 folder in its environment, of the review daemon's agents or of the factory's. And it works in that folder or in
 the checkout the folder was made for. macOS hides the environment of its own programs (`/bin/sh`, `/bin/bash`,
 `/bin/zsh`, `/bin/sleep`) and of some others: such a member is accepted by parentage when its parent carries the
-marker, or when all its children in the group do, directly or through other hidden members; at least 90% of the
-group must carry the marker themselves. If that is not known of one member, nothing is signalled and the guard
-warns once.
+marker, or when all its children in the group do, directly or through other hidden members; such members may be
+at most 10% of the group, or 3 when that is more. If that is not known of one member, nothing is signalled and
+the guard warns once.
 
-The guard freezes the group (SIGSTOP), proves it again, and only then sends SIGKILL. When the second proof
-fails, or does not finish within 10 seconds, it thaws the group and tries again after 1 minute and after 5 more,
-then no more. The limits hold in a pane that `magnum open` restored too, also for what you start there by hand:
-the pane has the agent's environment. That is a choice that can be reversed (see docs/DECISIONS.md).
+Right before it acts, the guard checks that the group is still over the limit. It freezes the group (SIGSTOP),
+proves it again, and only then sends SIGKILL. When the second proof fails, it thaws the group and tries again
+after 1 minute and after 5 more, then no more. A proof that does not finish within 60 seconds, as on a machine
+deep in swap, thaws the group too and is tried again a minute later, without a limit. With such slow reads a
+group can be frozen for up to a minute per try, about half of the time in all, and one slow proof holds up the
+guard's look at other groups for as long. The limits hold in a pane that `magnum open` restored too, also for
+what you start there by hand: the pane has the agent's environment. That is a choice that can be reversed (see
+docs/DECISIONS.md).
 
 Each stop and each warning is a line of `daemon.log` and of `runaway.jsonl` in the state directory (the newest
 200). `magnum status` shows the limits, and the stops and warnings of the last 24 hours, also while the daemon's

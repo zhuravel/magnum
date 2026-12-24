@@ -10,8 +10,8 @@
 // A group is magnum's only when two facts hold for every live member
 // (prove). It carries MAGNUM_SCRATCH with one same value that has the shape
 // of a scratch folder, or is a program whose environment macOS hides and
-// that parentage ties to such a member (at least 90% must carry it
-// themselves). And it works in that folder or in the checkout the folder was
+// that parentage ties to such a member (for at most 10% of the members, or
+// 3). And it works in that folder or in the checkout the folder was
 // made for. One member of which that is not known, and the guard signals
 // nothing and warns once. A proven group that is over a limit in two samples
 // in a row is frozen (SIGSTOP), proven again, and only then killed (stop).
@@ -52,9 +52,12 @@ const (
 	// of each.
 	maxNames = 6
 	maxName  = 32
-	// maxFreezes is how often a group that a second proof kept is frozen in
-	// all (backoff says when).
+	// maxFreezes is how often a group that a second proof refused is frozen
+	// in all (backoff says when).
 	maxFreezes = 3
+	// slowRetry is how long after a proof that ran out of time the next may
+	// come. Such a proof refused nothing: it is tried without an end.
+	slowRetry = time.Minute
 )
 
 // Proc is one process as the kernel's table shows it.
@@ -71,7 +74,7 @@ type Proc struct {
 	Name string
 }
 
-// backoff is how long after the nth freeze that ended without a kill the
+// backoff is how long after the nth freeze that a failed proof ended the
 // next may come: a STOP can cost a pane's foreground job its terminal, which
 // no CONT gives back.
 var backoff = [maxFreezes - 1]time.Duration{time.Minute, 5 * time.Minute}
@@ -130,7 +133,7 @@ type Guard struct {
 	// by pgid.
 	counted, heavy map[int]*run
 	// warned are the warnings said, by group and reason, and freezes the
-	// freezes that ended without a kill, by group; both until the group is
+	// tries that ended without a kill, by group; both until the group is
 	// gone from the table.
 	warned  map[warning]bool
 	freezes map[int]*freezes
@@ -160,11 +163,12 @@ type run struct {
 	members map[ident]bool
 }
 
-// freezes are the freezes of a group that ended without a kill, and when the
-// next may come.
+// freezes are the tries to stop a group that ended without a kill: all its
+// freezes, those of them that count toward maxFreezes, and when the next try
+// may come.
 type freezes struct {
-	n    int
-	next time.Time
+	n, failed int
+	next      time.Time
 }
 
 type warning struct {
@@ -254,10 +258,11 @@ func (g *Guard) look(ctx context.Context) {
 	for _, m := range due {
 		g.handle(ctx, m)
 	}
-	for _, f := range g.later {
+	later := g.later
+	g.later = nil // first: a write that panics is not repeated
+	for _, f := range later {
 		f()
 	}
-	g.later = nil
 }
 
 // group is a process group's live members (no zombie).
@@ -288,6 +293,8 @@ type match struct {
 	*group
 	rule   string
 	memory int64 // 0: not read
+	// rss is the reading that memory is the sum of, by pid.
+	rss map[int]int64
 	// churned says that no member was there in the sample before: it may be
 	// another group with the same id, so it is never stopped.
 	churned bool
@@ -329,15 +336,17 @@ func (g *Guard) overMemory(ctx context.Context, groups map[int]*group) []match {
 	if !got {
 		return nil
 	}
-	limit := g.physical * int64(g.percent) / 100
 	return streak(&g.heavy, groups, func(gr *group) (match, bool) {
 		var sum int64
 		for _, p := range gr.live {
 			sum += rss[p.PID]
 		}
-		return match{group: gr, rule: RuleMemory, memory: sum}, sum >= limit
+		return match{group: gr, rule: RuleMemory, memory: sum, rss: rss}, sum >= g.memoryLimit()
 	})
 }
+
+// memoryLimit is the memory rule's limit in bytes.
+func (g *Guard) memoryLimit() int64 { return g.physical * int64(g.percent) / 100 }
 
 // readMemory starts a read of the resident memory on its own goroutine.
 func (g *Guard) readMemory(ctx context.Context) {
@@ -399,7 +408,7 @@ func streak(seen *map[int]*run, groups map[int]*group, over func(*group) (match,
 // certainly magnum's. A panic on the way is logged with what was sent and
 // recorded.
 func (g *Guard) handle(ctx context.Context, m match) {
-	if f := g.freezes[m.pgid]; f != nil && (f.n >= maxFreezes || time.Now().Before(f.next)) || g.stuck() {
+	if f := g.freezes[m.pgid]; f != nil && (f.failed >= maxFreezes || time.Now().Before(f.next)) {
 		return
 	}
 	rec := Record{PGID: m.pgid, Procs: len(m.live), Rule: m.rule, MemoryBytes: m.memory, Names: names(m.live)}
@@ -424,9 +433,18 @@ func (g *Guard) handle(ctx context.Context, m match) {
 		g.kept(rec, "churned", errors.New("no process of it was there in two samples in a row: it may be another group with the same id"))
 		return
 	}
-	pr, err := bounded(ctx, g, func(ctx context.Context) (proof, error) { return g.prove(ctx, m.live, map[ident]facts{}) })
+	if g.stuck() {
+		g.kept(rec, "stuck", errors.New("the guard waits for a read of an earlier proof that is stuck and can prove no group meanwhile"))
+		return
+	}
+	pr, err := bounded(ctx, g, func(ctx context.Context, found func(error)) (proof, error) {
+		return g.prove(ctx, m.live, "", map[ident]facts{}, found)
+	})
 	rec.Folder, rec.PR, rec.Accepted = pr.Folder, pr.PR, pr.accepted
-	if err != nil {
+	if errors.Is(err, errSlow) && !errors.Is(err, errUnproven) {
+		g.kept(rec, "slow", err)
+		return
+	} else if err != nil {
 		g.kept(rec, "unproven", err)
 		return
 	}
@@ -440,7 +458,7 @@ func (g *Guard) handle(ctx context.Context, m match) {
 // stopped logs and records rec, a group that got the KILL.
 func (g *Guard) stopped(rec Record) {
 	rec.Kind, rec.At = KindStopped, time.Now().UTC()
-	if f := g.freezes[rec.PGID]; f != nil {
+	if f := g.freezes[rec.PGID]; f != nil && f.n > 0 {
 		rec.Tries = f.n + 1
 	}
 	g.later = append(g.later, func() {
@@ -451,29 +469,17 @@ func (g *Guard) stopped(rec Record) {
 
 // kept logs and records rec as the warning that why kept the group from
 // being killed, once for each group and kind. A freeze that ended so counts
-// (freezes): a later one says nothing new, and its record takes the place of
-// the one before with the tries counted. A group that is gone is no news.
+// (tried): a later one says nothing new, and its record takes the place of
+// the one before with the tries counted. A group that is gone or no longer
+// over its limit is no news.
 func (g *Guard) kept(rec Record, kind string, why error) {
-	if errors.Is(why, errGone) {
+	if errors.Is(why, errGone) || errors.Is(why, errUnder) {
 		return
 	}
 	rec.Kind, rec.Why, rec.At = KindKept, why.Error(), time.Now().UTC()
-	if slices.Contains(rec.Signals, stopName) {
-		f := g.freezes[rec.PGID]
-		if f == nil {
-			f = &freezes{}
-			if g.freezes == nil {
-				g.freezes = map[int]*freezes{}
-			}
-			g.freezes[rec.PGID] = f
-		}
-		if f.n++; f.n < maxFreezes {
-			f.next = time.Now().Add(backoff[f.n-1])
-		}
-		if rec.Tries = f.n; f.n > 1 {
-			g.later = append(g.later, func() { g.save(rec) })
-			return
-		}
+	if rec.Tries = g.tried(rec, why); rec.Tries > 1 {
+		g.later = append(g.later, func() { g.save(rec) })
+		return
 	}
 	w := warning{rec.PGID, kind}
 	if g.warned[w] {
@@ -487,6 +493,38 @@ func (g *Guard) kept(rec Record, kind string, why error) {
 		g.log.Warn("runaway guard: a process group is over the limit and was not killed", rec.attrs()...)
 		g.save(rec)
 	})
+}
+
+// tried notes rec's try and when the group's next may come, and returns the
+// freezes of the group so far when this one froze it, else 0. A slow proof
+// comes again after slowRetry, however often; a freeze that ended for
+// another reason counts toward maxFreezes, also when the proof found that
+// reason and then ran out of time. A refusal before a freeze costs nothing
+// and is not noted, but for a slow one, which holds up the other groups.
+func (g *Guard) tried(rec Record, why error) int {
+	froze := slices.Contains(rec.Signals, stopName)
+	slow := errors.Is(why, errSlow) && !(froze && errors.Is(why, errUnproven))
+	if !froze && !slow {
+		return 0
+	}
+	f := g.freezes[rec.PGID]
+	if f == nil {
+		f = &freezes{}
+		if g.freezes == nil {
+			g.freezes = map[int]*freezes{}
+		}
+		g.freezes[rec.PGID] = f
+	}
+	if slow {
+		f.next = time.Now().Add(slowRetry)
+	} else if f.failed++; f.failed < maxFreezes {
+		f.next = time.Now().Add(backoff[f.failed-1])
+	}
+	if !froze {
+		return 0
+	}
+	f.n++
+	return f.n
 }
 
 // save puts rec in the record file; a failure is logged.

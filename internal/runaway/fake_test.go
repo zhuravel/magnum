@@ -54,6 +54,8 @@ type world struct {
 	tableErr error
 	// onEnv runs once, at the next read of an environment.
 	onEnv func()
+	// slow is how long each read of an environment takes.
+	slow time.Duration
 	// envPanics makes the next read of an environment panic.
 	envPanics bool
 	// ghosts are listed by Table alone: they ended before their read.
@@ -100,7 +102,14 @@ func (w *world) Group(pgid int) ([]Proc, error) {
 	return slices.DeleteFunc(slices.Clone(w.procs), func(p Proc) bool { return p.PGID != pgid }), nil
 }
 
+func (w *world) slowness() time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.slow
+}
+
 func (w *world) Env(pid int) (Env, error) {
+	time.Sleep(w.slowness())
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.reads++

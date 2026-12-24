@@ -58,7 +58,7 @@ func TestAReadThatHangsEndsTheProofInTime(t *testing.T) {
 		w.add(testPGID, 500, "node", folderA)
 		c := make(chan struct{})
 		w.hangs[testPGID+7] = c
-		g, _ := w.guard()
+		g, log := w.guard()
 		at := time.Now()
 		looks(t, g, 2)
 		if d := time.Since(at); d != proofTimeout {
@@ -71,14 +71,19 @@ func TestAReadThatHangsEndsTheProofInTime(t *testing.T) {
 		if d := time.Since(at); d != proofTimeout {
 			t.Fatalf("a proof began beside the one that is stuck (%s)", d)
 		}
-		if rs := records(t, g); len(rs) != 1 || rs[0].Why != errSlow.Error() {
-			t.Fatalf("records %+v, want one: %v", rs, errSlow)
+		rs := records(t, g)
+		if len(rs) != 2 || rs[0].Why != errSlow.Error() || rs[1].PGID != 6000 || !strings.Contains(rs[1].Why, "waits for a read of an earlier proof that is stuck") {
+			t.Fatalf("records %+v, want the slow proof's and one of the group that waits", rs)
+		}
+		if n := strings.Count(log.String(), "level=WARN"); n != 2 {
+			t.Fatalf("%d warnings, want 2:\n%s", n, log)
 		}
 		delete(w.hangs, testPGID+7)
 		close(c)
 		if synctest.Wait(); w.reads != 7 {
 			t.Fatalf("%d environments were read, want none after the 7th, which hung", w.reads)
 		}
+		time.Sleep(slowRetry)
 		looks(t, g, 2)
 		w.wantSent(stopSent, killSent, "STOP -6000", "KILL -6000")
 	})
@@ -133,6 +138,288 @@ func TestADaemonStopDuringTheFreezeThaws(t *testing.T) {
 		g.look(ctx)
 		g.look(ctx)
 		w.wantSent(stopSent, contSent)
+	})
+}
+
+// Slow reads, as of a machine in swap, end no group's tries: a proof within
+// proofTimeout stops the group, one beyond is tried again each minute, before
+// a freeze and after it, until the reads are quick enough.
+func TestSlowReadsNeverEndTheTries(t *testing.T) {
+	const quick, slow = 100 * time.Millisecond, 200 * time.Millisecond // of 500: 50 s, 100 s
+	minutes := func(t *testing.T, g *Guard, n int) {
+		t.Helper()
+		for at := time.Now(); time.Since(at) < time.Duration(n)*time.Minute; time.Sleep(Every) {
+			looks(t, g, 1)
+		}
+	}
+	for name, frozen := range map[string]bool{"before the freeze": false, "while frozen": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.add(testPGID, 500, "node", folderA)
+				g, log := w.guard()
+				freezes := 0
+				var turn func()
+				turn = func() { // slow while it is frozen alone
+					freezes++
+					w.slow, w.onStop = slow, turn
+				}
+				if frozen {
+					w.onStop = turn
+					g.sig.kill = func(pid int, sig syscall.Signal) error {
+						err := w.kill(pid, sig)
+						if sig == syscall.SIGCONT {
+							w.mu.Lock()
+							w.slow = 0
+							w.mu.Unlock()
+						}
+						return err
+					}
+				} else {
+					w.slow = slow
+				}
+				minutes(t, g, 30)
+				if frozen && (freezes < 10 || freezes > 20) || !frozen && len(w.sent) != 0 || slices.Contains(w.sent, killSent) {
+					t.Fatalf("%d freezes in 30 minutes, sent %q", freezes, w.sent)
+				}
+				rs := records(t, g)
+				if len(rs) != 1 || rs[0].Why != errSlow.Error() || rs[0].Tries != freezes || strings.Count(log.String(), "level=WARN") != 1 {
+					t.Fatalf("records %+v, want one with %d tries and one warning:\n%s", rs, freezes, log)
+				}
+				synctest.Wait()
+				w.slow, w.onStop = quick, nil
+				minutes(t, g, 5)
+				tries := 0 // a kill at the first freeze
+				if frozen {
+					tries = freezes + 1
+				}
+				if rs := records(t, g); rs[len(rs)-1].Kind != KindStopped || rs[len(rs)-1].Tries != tries {
+					t.Fatalf("records %+v, want a stop at try %d", rs, tries)
+				}
+				if len(w.procs) != 0 || w.sent[len(w.sent)-1] != killSent {
+					t.Fatalf("%d processes left after the reads got quick, sent %q", len(w.procs), w.sent)
+				}
+			})
+		})
+	}
+}
+
+// A proof of a frozen group that found an unproven member and then ran out
+// of time, by slow reads or by one that hangs, is a refusal: it counts
+// toward the three tries.
+func TestARefusalFoundBeforeTheTimeRanOutCounts(t *testing.T) {
+	const first = testPGID + 1
+	for name, tc := range map[string]struct {
+		hang bool
+		set  func(*world)
+		want string
+	}{
+		"no marker, slow reads":         {false, func(w *world) { w.envs[first] = Env{} }, "no marker of magnum's: 5001 (node)"},
+		"no marker, a read that hangs":  {true, func(w *world) { w.envs[first] = Env{} }, "no marker of magnum's: 5001 (node)"},
+		"works elsewhere":               {false, func(w *world) { w.cwds[first] = "/Users/alice" }, "works outside the pane's checkout: 5001 (node)"},
+		"a hidden one, works elsewhere": {false, func(w *world) { w.hide(first, first+1, "sh"); w.cwds[first] = "/" }, "works outside the pane's checkout: 5001 (sh)"},
+		"another folder":                {false, func(w *world) { w.envs[first] = Env{Folder: folderB} }, "the marker of another folder: 5001 (node)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.add(testPGID, 500, "node", folderA)
+				g, _ := w.guard()
+				freezes := 0
+				var release chan struct{}
+				var turn func()
+				turn = func() {
+					freezes++
+					w.onStop = turn
+					tc.set(w)
+					if tc.hang {
+						release = make(chan struct{})
+						w.hangs[testPGID+7] = release
+					} else {
+						w.slow = 200 * time.Millisecond
+					}
+				}
+				w.onStop = turn
+				g.sig.kill = func(pid int, sig syscall.Signal) error {
+					err := w.kill(pid, sig)
+					if sig == syscall.SIGCONT { // as it was: the next first proof passes
+						w.mu.Lock()
+						w.slow = 0
+						w.envs[first], w.bad[first] = Env{Folder: folderA}, nil
+						delete(w.cwds, first)
+						delete(w.hangs, testPGID+7)
+						if release != nil {
+							close(release)
+							release = nil
+						}
+						w.mu.Unlock()
+					}
+					return err
+				}
+				for at := time.Now(); time.Since(at) < 30*time.Minute; time.Sleep(Every) {
+					looks(t, g, 1)
+				}
+				if freezes != maxFreezes {
+					t.Fatalf("%d freezes in 30 minutes, want %d", freezes, maxFreezes)
+				}
+				rs := records(t, g)
+				if len(rs) != 1 || rs[0].Tries != maxFreezes || !strings.Contains(rs[0].Why, tc.want) || !strings.Contains(rs[0].Why, errSlow.Error()) {
+					t.Fatalf("records %+v, want one with %q", rs, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// A first proof that found an unproven member and ran out of time froze
+// nothing: it comes again only after a minute, since it holds up the others.
+func TestASlowRefusalBeforeTheFreezeWaitsAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.add(testPGID, 500, "node", folderA)
+		w.envs[testPGID+1] = Env{}
+		w.slow = 200 * time.Millisecond
+		g, _ := w.guard()
+		looks(t, g, 2)
+		at := time.Now()
+		looks(t, g, 4)
+		if d := time.Since(at); d != 0 {
+			t.Fatalf("another proof ran at once, for %s", d)
+		}
+		w.wantSent()
+		if rs := records(t, g); len(rs) != 1 || !strings.Contains(rs[0].Why, "no marker of magnum's: 5001 (node)") {
+			t.Fatalf("records %+v", rs)
+		}
+		time.Sleep(slowRetry)
+		if looks(t, g, 2); time.Since(at) < slowRetry+proofTimeout {
+			t.Fatal("no proof after a minute")
+		}
+		time.Sleep(Every) // its last read ends
+	})
+}
+
+// The limit is asked for again right before the STOP: a group whose peak
+// passed during the first proof gets no signal and no record, and needs two
+// samples over the limit again.
+func TestACountThatFellDuringTheFirstProofStopsNothing(t *testing.T) {
+	for left, stopped := range map[int]bool{215: false, 399: false, 400: true} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld(t)
+			w.add(testPGID, 420, "node", folderA)
+			all := slices.Clone(w.procs)
+			g, log := w.guard()
+			looks(t, g, 1)
+			g.read = afterCwd{w, testPGID + 420, func() { w.remove(func(p Proc) bool { return p.PID > testPGID+left }) }}
+			looks(t, g, 1)
+			if stopped {
+				w.wantSent(stopSent, killSent)
+				return
+			}
+			w.wantSent()
+			if len(records(t, g)) != 0 || log.Len() != 0 {
+				t.Fatalf("records %+v, log:\n%s", records(t, g), log)
+			}
+			g.read, w.procs = w, all
+			looks(t, g, 1)
+			w.wantSent()
+			looks(t, g, 1)
+			w.wantSent(stopSent, killSent)
+		})
+	}
+}
+
+// The same for the memory rule: the pressure is still up, and the members
+// that held the memory are still there.
+func TestMemoryThatWasFreedDuringTheFirstProofStopsNothing(t *testing.T) {
+	const large = testPGID + 1
+	for name, tc := range map[string]struct {
+		ends, up, unread, stopped bool
+	}{
+		"nothing changed":                    {up: true, stopped: true},
+		"the large one ended, pressure gone": {ends: true},
+		"the large one ended":                {ends: true, up: true},
+		"the pressure is gone":               {},
+		"the pressure cannot be read":        {up: true, unread: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.add(testPGID, 3, "node", folderA)
+				g, _ := w.guard()
+				up, unread := true, false
+				g.pressure = func() (bool, error) {
+					if unread {
+						return up, errDenied
+					}
+					return up, nil
+				}
+				g.rss = func(context.Context) (map[int]int64, error) {
+					return map[int]int64{large: 40 * gib, large + 1: gib, large + 2: gib}, nil
+				}
+				g.read = afterCwd{w, testPGID + 3, func() {
+					up, unread = tc.up, tc.unread
+					if tc.ends {
+						w.remove(func(p Proc) bool { return p.PID == large })
+					}
+				}}
+				pace(t, g, 5) // the second reading is judged once
+				if tc.stopped {
+					w.wantSent(stopSent, killSent)
+					return
+				}
+				if w.wantSent(); len(records(t, g)) != 0 {
+					t.Fatalf("records %+v, want none", records(t, g))
+				}
+			})
+		})
+	}
+}
+
+// The first proof may take a minute: a group that ended meanwhile and whose
+// id is another's gets no STOP.
+func TestAGroupIDUsedAgainDuringTheFirstProofGetsNoSignal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.add(testPGID, 500, "node", folderA)
+		g, _ := w.guard()
+		looks(t, g, 1)
+		var other []Proc // as large as the group before
+		for i := range 500 {
+			other = append(other, Proc{PID: 9000 + i, PPID: 1, PGID: testPGID, UID: testUID, Start: 9000, Name: "vim"})
+		}
+		g.read = afterCwd{w, testPGID + 500, func() { w.procs = other }}
+		looks(t, g, 1)
+		if w.wantSent(); len(w.procs) != 500 || len(records(t, g)) != 0 {
+			t.Fatalf("%d processes, records %+v", len(w.procs), records(t, g))
+		}
+	})
+}
+
+// afterCwd is a reader that runs f after the read of pid's directory.
+type afterCwd struct {
+	Reader
+	pid int
+	f   func()
+}
+
+func (a afterCwd) Cwd(pid int) (string, error) {
+	d, err := a.Reader.Cwd(pid)
+	if pid == a.pid {
+		a.f()
+	}
+	return d, err
+}
+
+// A write that panics is not repeated by the samples after it.
+func TestAWriteThatPanicsIsNotRepeated(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g, _ := newWorld(t).guard()
+		n := 0
+		g.later = append(g.later, func() { n++; panic("a write that panics") })
+		g.safeLook(t.Context())
+		if g.safeLook(t.Context()); n != 1 {
+			t.Fatalf("written %d times, want once", n)
+		}
 	})
 }
 

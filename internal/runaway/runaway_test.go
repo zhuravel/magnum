@@ -152,9 +152,10 @@ func TestAGroupThatIsNotCertainlyMagnumsIsNeverSignalled(t *testing.T) {
 				w.hide(w.procs[i].PID, 1, "sh")
 			}
 		}, "no environment shown and no tie to a proven member: 5001 (sh)"},
-		"works elsewhere":                   {func(w *world) { w.cwds[odd] = "/Users/alice/project" }, "not proven: works outside the pane's checkout: 5250 (node)"},
-		"a hidden one that works elsewhere": {func(w *world) { w.hide(odd, testPGID+1, "sh"); w.cwds[odd] = "/" }, "works outside the pane's checkout: 5250 (sh)"},
-		"no directory read":                 {func(w *world) { w.badCwd[odd] = errDenied }, "a working directory that cannot be read (operation not permitted): 5250 (node)"},
+		"works elsewhere":                        {func(w *world) { w.cwds[odd] = "/Users/alice/project" }, "not proven: works outside the pane's checkout: 5250 (node)"},
+		"a hidden one that works elsewhere":      {func(w *world) { w.hide(odd, testPGID+1, "sh"); w.cwds[odd] = "/" }, "works outside the pane's checkout: 5250 (sh)"},
+		"the first one, hidden, works elsewhere": {func(w *world) { w.hide(testPGID+1, testPGID+2, "sh"); w.cwds[testPGID+1] = "/" }, "works outside the pane's checkout: 5001 (sh)"},
+		"no directory read":                      {func(w *world) { w.badCwd[odd] = errDenied }, "a working directory that cannot be read (operation not permitted): 5250 (node)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -245,25 +246,42 @@ func TestAHiddenMemberWithoutATieRefusesTheStop(t *testing.T) {
 	}
 }
 
-// 90% of the members must carry the marker themselves: the accepted ones do
-// not count.
-func TestNinetyPercentMustCarryTheMarkerThemselves(t *testing.T) {
-	for hidden, stopped := range map[int]bool{50: true, 51: false, 55: false} { // of 500: 90%, 89.8%, 89%
-		synctest.Test(t, func(t *testing.T) {
-			w := newWorld(t)
-			w.add(testPGID, 500, "node", folderA)
-			for i := range hidden {
-				w.hide(testPGID+500-i, testPGID+1, "sh")
-			}
-			g, _ := w.guard()
-			looks(t, g, 2)
-			rs := records(t, g)
-			if len(rs) != 1 || rs[0].Accepted != hidden || (rs[0].Kind == KindStopped) != stopped || (len(w.sent) > 0) != stopped {
-				t.Fatalf("%d hidden of 500: records %+v, sent %q; want stopped %v", hidden, rs, w.sent, stopped)
-			}
-			if want := fmt.Sprintf("only %d of 500 members carry magnum's marker themselves, under 90%%", 500-hidden); !stopped && rs[0].Why != want {
-				t.Fatalf("why %q, want %q", rs[0].Why, want)
-			}
+// At most 10% of the members, or 3 when that is more, may be accepted by
+// parentage. The small groups are the memory rule's: a shell and a few large
+// processes.
+func TestOnlyAFewMembersMayBeAcceptedByParentage(t *testing.T) {
+	for _, tc := range []struct {
+		nodes, hidden int
+		stopped       bool
+	}{
+		{1, 1, true}, {2, 1, true}, {5, 1, true}, {8, 1, true}, {9, 1, true},
+		{1, 3, true}, {1, 4, false}, {8, 4, false}, {35, 4, false}, {36, 4, true},
+		{450, 50, true}, {449, 51, false},
+	} {
+		t.Run(fmt.Sprintf("%d node, %d hidden", tc.nodes, tc.hidden), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				all := tc.nodes + tc.hidden
+				w.add(testPGID, all, "node", folderA)
+				node := testPGID + all // the last of the members; the hidden come first
+				w.hide(testPGID+1, 1, "zsh")
+				for i := range all - 1 {
+					w.proc(testPGID + 2 + i).PPID = testPGID + 1
+				}
+				for i := range tc.hidden - 1 {
+					w.hide(testPGID+2+i, node, "sh")
+				}
+				g, _ := w.guard()
+				g.procs = all
+				looks(t, g, 2)
+				rs := records(t, g)
+				if len(rs) != 1 || rs[0].Accepted != tc.hidden || (rs[0].Kind == KindStopped) != tc.stopped || (len(w.sent) > 0) != tc.stopped {
+					t.Fatalf("records %+v, sent %q; want stopped %v", rs, w.sent, tc.stopped)
+				}
+				if want := fmt.Sprintf("%d of %d members show no environment, over 10%% and more than 3", tc.hidden, all); !tc.stopped && rs[0].Why != want {
+					t.Fatalf("why %q, want %q", rs[0].Why, want)
+				}
+			})
 		})
 	}
 }
@@ -601,6 +619,20 @@ func TestAHungMemoryReadDoesNotHoldUpTheCountRule(t *testing.T) {
 		looks(t, g, 2)
 		w.wantSent(stopSent, killSent)
 		g.mem.wg.Wait()
+	})
+}
+
+// The likely memory runaway: a shell with two processes that hold most of
+// the memory.
+func TestTheMemoryRuleStopsAFewLargeProcessesUnderAShell(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.add(testPGID, 3, "node", folderA)
+		w.hide(testPGID+1, 1, "zsh")
+		w.proc(testPGID+2).PPID, w.proc(testPGID+3).PPID = testPGID+1, testPGID+1
+		up, each, reads := true, 20*gib, 0
+		pace(t, memoryGuard(w, &up, &each, &reads), 8)
+		w.wantSent(stopSent, killSent)
 	})
 }
 

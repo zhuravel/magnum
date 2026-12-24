@@ -160,9 +160,9 @@ test_workers = 2                  # every review pane gets VITEST_MAX_WORKERS (v
 runaway_procs = 400               # a process group that magnum's agents started is killed once it has this many live
                                   # processes in two samples in a row (every 5s, beside the daemon's loop, no command
                                   # run). It is magnum's only if every member carries the same MAGNUM_SCRATCH folder of
-                                  # an agent's pane in its environment and works in that folder or its checkout (at
-                                  # least 90% carry it, and the rest are programs such as /bin/sh, whose environment
-                                  # macOS hides, tied to them as parent or child); it is frozen, proven again, then
+                                  # an agent's pane in its environment and works in that folder or its checkout
+                                  # (programs such as /bin/sh, whose environment macOS hides, count when tied to them as
+                                  # parent or child, at most 10% of the group or 3); it is frozen, proven again, then
                                   # killed. Any other member: nothing is signalled, one warning. `magnum status` shows
                                   # both for 24 hours on its `runaway:` lines (0 = off, else at least 100)
 runaway_memory_percent = 50       # the same stop for such a group whose resident memory is at least this share of the

@@ -21,8 +21,11 @@ import (
 )
 
 // guardStopWait is how long the daemon's stop waits for the guard to end:
-// its last kill takes up to 3 s. With the engine's own stop (30 s and 10 s
-// for the toasts) that stays under launchd's exit timeout of 45 s.
+// its last kill takes up to 3 s. It comes after the engine's own stop, which
+// can take 62 s (30 s for the rounds, 22 s for the toasts, 10 s for staging)
+// and so more than launchd's exit timeout of 45 s: a daemon that launchd
+// kills then leaves a group frozen that the guard had just stopped. The next
+// daemon's guard kills it if it is still over a limit.
 const guardStopWait = 4 * time.Second
 
 // startRunawayGuard starts the guard and returns its stop (guardBeside). A

@@ -41921,7 +41921,7 @@ no registry, no pane server.
 A group is magnum's only when two facts hold for every live member (prove).
 It carries MAGNUM_SCRATCH with one same value that has the shape of a scratch
 folder, or is a program whose environment macOS hides and that parentage ties
-to such a member (at least 90% must carry it themselves). And it works in that
+to such a member (for at most 10% of the members, or 3). And it works in that
 folder or in the checkout the folder was made for. One member of which that is
 not known, and the guard signals nothing and warns once. A proven group that
 is over a limit in two samples in a row is frozen (SIGSTOP), proven again,

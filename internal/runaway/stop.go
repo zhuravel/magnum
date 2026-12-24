@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"slices"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -18,8 +19,10 @@ const (
 	// proofRounds bounds the reads of the frozen group until one shows no
 	// member that was not proven.
 	proofRounds = 5
-	// proofTimeout bounds one proof; the group may be frozen meanwhile.
-	proofTimeout = 10 * time.Second
+	// proofTimeout bounds one proof, also of a frozen group. It is long: a
+	// read of a process that was swapped out waits for the disk, and a
+	// runaway of thousands on a thrashing machine is what the guard is for.
+	proofTimeout = 60 * time.Second
 	// killTries and killPoll bound the KILLs: 3 s.
 	killTries = 10
 	killPoll  = 300 * time.Millisecond
@@ -33,7 +36,16 @@ const (
 // used again while a member lives, and verify wants a frozen member of the
 // match that holds it. Whatever ends stop before its first KILL, a panic and
 // the end of ctx included, thaws the group. All of it is bounded.
+//
+// The group is read once more before the STOP: the proof may have taken a
+// minute, in which it can end, its id go to another, or its peak pass
+// (match.still).
 func (g *Guard) stop(ctx context.Context, m match, own Env, rec *Record) (err error) {
+	if gr, err := g.members(m.pgid); err != nil {
+		return err
+	} else if err := g.still(m, gr); err != nil {
+		return err
+	}
 	if err := g.signal(m.pgid, syscall.SIGSTOP, rec); err != nil {
 		return err
 	}
@@ -48,7 +60,9 @@ func (g *Guard) stop(ctx context.Context, m match, own Env, rec *Record) (err er
 	if err := g.freeze(ctx, m.pgid); err != nil {
 		return err
 	}
-	v, err := bounded(ctx, g, func(ctx context.Context) (verified, error) { return g.verify(ctx, m, own) })
+	v, err := bounded(ctx, g, func(ctx context.Context, found func(error)) (verified, error) {
+		return g.verify(ctx, m, own.Folder, found)
+	})
 	if err != nil {
 		return err
 	}
@@ -65,6 +79,38 @@ func (g *Guard) stop(ctx context.Context, m match, own Env, rec *Record) (err er
 	return nil
 }
 
+// still is nil when gr, m's group read again, is still the group that
+// matched and over the limit that it matched. errUnder: it is no more, and
+// the next samples judge it anew. The memory rule asks for the pressure
+// again and adds up, by the reading that matched, what the members that are
+// still there held: a new reading would take a command. That sum leaves out
+// what they grew or gave back since and any new member, so it can miss a
+// stop, which the next readings make up for.
+func (g *Guard) still(m match, gr *group) error {
+	matched := identsOf(m.live)
+	var same int
+	var memory int64
+	for _, p := range gr.live {
+		if matched[p.ident()] {
+			same++
+			memory += m.rss[p.PID]
+		}
+	}
+	if same == 0 {
+		return errGone
+	}
+	if m.rule == RuleCount {
+		if len(gr.live) < g.procs {
+			return errUnder
+		}
+		return nil
+	}
+	if up, err := g.pressure(); err != nil || !up || memory < g.memoryLimit() {
+		return errUnder
+	}
+	return nil
+}
+
 func plural(n int) string {
 	if n == 1 {
 		return "1 process"
@@ -77,6 +123,8 @@ var (
 	// cut short.
 	errSlow   = errors.New("the proof did not finish in time")
 	errEnding = errors.New("the daemon stopped before the proof ended")
+	// errUnder is a group that is no longer over the limit it matched.
+	errUnder = errors.New("no longer over the limit")
 )
 
 // bounded runs a proof, f, on a goroutine of its own and waits for it at most
@@ -84,9 +132,10 @@ var (
 // makes the kernel look at that directory, so on a volume that hangs it does
 // not return: the guard goes on without its answer, and a frozen group is
 // thawed. f ends at its next member once its context ended; while it is
-// still stuck the guard starts no other proof (stuck). A panic in f is the
-// caller's.
-func bounded[T any](ctx context.Context, g *Guard, f func(ctx context.Context) (T, error)) (T, error) {
+// still stuck the guard starts no other proof (stuck). A refusal that f
+// found before its time ran out is in the error beside errSlow. A panic in f
+// is the caller's.
+func bounded[T any](ctx context.Context, g *Guard, f func(ctx context.Context, found func(error)) (T, error)) (T, error) {
 	type answer struct {
 		v        T
 		err      error
@@ -95,6 +144,7 @@ func bounded[T any](ctx context.Context, g *Guard, f func(ctx context.Context) (
 	within, cancel := context.WithTimeout(ctx, proofTimeout)
 	defer cancel()
 	done, ended := make(chan answer, 1), make(chan struct{})
+	var refusal atomic.Pointer[error] // f may still run when this returns
 	go func() {
 		defer close(ended)
 		var a answer
@@ -104,7 +154,7 @@ func bounded[T any](ctx context.Context, g *Guard, f func(ctx context.Context) (
 			}
 			done <- a
 		}()
-		a.v, a.err = f(within)
+		a.v, a.err = f(within, func(err error) { refusal.CompareAndSwap(nil, &err) })
 	}()
 	var a answer
 	select {
@@ -120,6 +170,9 @@ func bounded[T any](ctx context.Context, g *Guard, f func(ctx context.Context) (
 		a.err = errEnding
 	case errors.Is(a.err, context.DeadlineExceeded):
 		a.err = errSlow
+		if r := refusal.Load(); r != nil {
+			a.err = fmt.Errorf("%w; and %w", *r, errSlow)
+		}
 	}
 	return a.v, a.err
 }
@@ -210,7 +263,7 @@ type verified struct {
 // the whole proof (prove) holds with the same folder. It reads the group
 // until a read shows no member that was not read before, so the KILL that
 // follows hits members of that proof only.
-func (g *Guard) verify(ctx context.Context, m match, own Env) (verified, error) {
+func (g *Guard) verify(ctx context.Context, m match, folder string, found func(error)) (verified, error) {
 	matched := identsOf(m.live)
 	known := map[ident]facts{}
 	for range proofRounds {
@@ -228,15 +281,13 @@ func (g *Guard) verify(ctx context.Context, m match, own Env) (verified, error) 
 			return verified{}, fmt.Errorf("the group shrank from %d to %d processes by itself", len(m.live), len(gr.live))
 		}
 		fresh := slices.ContainsFunc(gr.live, func(p Proc) bool { _, ok := known[p.ident()]; return !ok })
-		pr, err := g.prove(ctx, gr.live, known)
+		pr, err := g.prove(ctx, gr.live, folder, known, found)
 		switch {
 		case errors.Is(err, errGone): // they ended: look again
 		case ctx.Err() != nil:
 			return verified{}, ctx.Err()
 		case err != nil:
 			return verified{}, fmt.Errorf("the frozen group: %w", err)
-		case pr.Folder != own.Folder:
-			return verified{}, errors.New("the frozen group carries the marker of another folder")
 		case !fresh:
 			return verified{pr, identsOf(gr.live)}, nil
 		}
