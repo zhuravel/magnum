@@ -15,9 +15,10 @@ import (
 // one line a day over a period in `magnum stats --incidents`. Both read the
 // events the review daemon records anyway, when you ask.
 
-// incidentDays are the days from from's to now's with their incidents.
+// incidentDays are the days from from's to now's with their incidents, read
+// with the day before them, which the rules look back on.
 func incidentDays(ctx context.Context, st *store.Store, from, now time.Time) ([]incidents.Day, error) {
-	evs, err := st.EventsOfKindsSince(ctx, dayStart(from), incidents.Kinds()...)
+	evs, err := st.EventsOfKindsOrLevelsSince(ctx, dayStart(from).Add(-incidents.Lookback), incidents.Kinds(), incidents.Levels())
 	if err != nil {
 		return nil, err
 	}

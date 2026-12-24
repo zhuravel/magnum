@@ -63,6 +63,28 @@ func (s *Store) EventsOfKindsSince(ctx context.Context, since time.Time, kinds .
 	return evs, nil
 }
 
+// EventsOfKindsOrLevelsSince returns the events at or after since that are of
+// one of kinds or of one of levels, each once, oldest first; neither returns
+// nil. A level has no index: with levels it reads the whole table.
+func (s *Store) EventsOfKindsOrLevelsSince(ctx context.Context, since time.Time, kinds, levels []string) ([]Event, error) {
+	if len(levels) == 0 {
+		return s.EventsOfKindsSince(ctx, since, kinds...)
+	}
+	where, args := "level IN ("+placeholders(len(levels))+")", append([]any{FormatTime(since)}, anys(levels)...)
+	if len(kinds) > 0 {
+		where, args = where+" OR kind IN ("+placeholders(len(kinds))+")", append(args, anys(kinds)...)
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+cols("", eventColumns)+" FROM events WHERE at >= ? AND ("+where+") ORDER BY id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("events and levels since %s: %w", FormatTime(since), err)
+	}
+	evs, err := collect(rows, scanEvent)
+	if err != nil {
+		return nil, fmt.Errorf("events and levels since %s: %w", FormatTime(since), err)
+	}
+	return evs, nil
+}
+
 // PostedReview is one review a PR's round posted, read from the earliest
 // run that carries its review id (outcome posted): a nudge, a continue or a
 // recovery that posted the same review adds nothing.

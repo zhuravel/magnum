@@ -120,3 +120,28 @@ func TestStatsIncidentsSaysWhereItsEventsEnd(t *testing.T) {
 		t.Fatalf("--repo: exit %d, want a usage error", code)
 	}
 }
+
+// The line reads what the rules count besides the table's kinds: a warning
+// no row names, and the failures of the evening before.
+func TestStatusSaysWhatTheIncidentRulesFind(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	for i := range 120 {
+		subject := "slot:review1"
+		if _, err := st.AppendEvent(context.Background(), store.Event{At: now.Add(-time.Duration(i) * time.Second), Level: "warn",
+			Subject: &subject, Kind: "slot.evict_failed", Message: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	midnight := dayStart(now)
+	for _, at := range []time.Time{midnight.Add(-12 * time.Hour), midnight.Add(-6 * time.Hour), midnight.Add(time.Minute)} {
+		statsEvent(t, st, at, "slot:review2", "slot.auto_repair_failed", "x", "")
+	}
+	r, err := statusGather(context.Background(), d, statusOptions{Incidents: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "incidents today: 1 stayed broken and needed you: slot review2 (a broken slot); the warning slot.evict_failed repeated 120 times"
+	if got := r.Incidents.Line("incidents today"); got != want {
+		t.Fatalf("line %q\nwant %q", got, want)
+	}
+}

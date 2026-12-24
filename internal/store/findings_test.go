@@ -179,6 +179,44 @@ func TestEventsOfKindsSince(t *testing.T) {
 	}
 }
 
+// An event read by its kind and by its level comes once, oldest first.
+func TestEventsOfKindsOrLevelsSince(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	for i, e := range []Event{
+		{At: t0.Add(-time.Hour), Level: "warn", Kind: "slot.evict_failed", Message: "old"},
+		{At: t0, Kind: "slot.auto_repaired", Message: "a"},
+		{At: t0.Add(time.Minute), Kind: "round.start", Message: "other kind"},
+		{At: t0.Add(2 * time.Minute), Level: "warn", Kind: "slot.auto_repaired", Message: "b"},
+		{At: t0.Add(3 * time.Minute), Level: "error", Kind: "engine.panic", Message: "c"},
+	} {
+		if _, err := st.AppendEvent(ctx, e); err != nil {
+			t.Fatalf("event %d: %v", i, err)
+		}
+	}
+	for _, c := range []struct {
+		kinds, levels []string
+		want          string
+	}{
+		{[]string{"slot.auto_repaired"}, []string{"warn", "error"}, "a,b,c"},
+		{[]string{"slot.auto_repaired"}, nil, "a,b"},
+		{nil, []string{"error"}, "c"},
+		{nil, nil, ""},
+	} {
+		got, err := st.EventsOfKindsOrLevelsSince(ctx, t0, c.kinds, c.levels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var msgs []string
+		for _, e := range got {
+			msgs = append(msgs, e.Message)
+		}
+		if strings.Join(msgs, ",") != c.want {
+			t.Errorf("kinds %q, levels %q: %v, want %s", c.kinds, c.levels, msgs, c.want)
+		}
+	}
+}
+
 // TestMigrationV4ToV5Findings reopens a registry the v4 binary wrote: the
 // findings table and the stats indexes appear and the runs stay.
 func TestMigrationV4ToV5Findings(t *testing.T) {

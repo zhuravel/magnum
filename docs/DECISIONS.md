@@ -29735,6 +29735,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestUpsertKeepsTheLastActivity (its older Details), github's
   TestLastReviewsFindsTheReplyTwoOwnRepliesHideFromDetails and TestLastReviewsReadsTenPullRequestsACall;
   TestAPRWhoseLastTwoReviewsAreAPersonsOrAllItHasCostsNoWiderRead pins the cost. No new dependencies.
+- **A daily line counts what stayed broken after its repair** (2026-12-24). Magnum repairs much by itself, and
+  nothing said how often a repair was not enough, so whether a stronger repair is worth building was a guess.
+  `internal/incidents` now classes the audit events magnum records anyway: *repaired* by code, a *failed try* with
+  more to follow, or *needs a person*, for a thing that stayed broken after its repair. `magnum status` prints
+  today's line, and `magnum stats --incidents --since <date>` a line per local day and the period's count. No new
+  loop, no agent, no migration: the events are read when you ask, so `keep_events` (30 days) bounds the period.
+  An incident is one subject and one cause on one day. Within the day an incident that needed a person stays one;
+  otherwise its last result counts. An attention the code takes back by itself (`pr.retried_agent_fault`,
+  `round.late_result`) stops counting as one that needed a person, and a new raise counts again.
+  The choice for each kind of attention: *failed* (every retry failed), *overloaded* (every wait met the overload),
+  *needs_attention* (nothing posted after the nudge), *agent_busy* (the stop key and note did not end it) and
+  *shell_hold* (the pane's cleanup and 15 minutes of looks did not free it) count. *blocked* and *identity_error*
+  do not, since they are raised at once, with no repair before; *identity_leak* is a stop for safety;
+  *review_held* and *fix* wait for a decision (a failed fix run is raised as *fix* too, and only its message tells it
+  apart, so it is missed). A retry after a restart leaves its raise counted: a new build or config, a person's work,
+  made it possible. Two events are classed against their look: `pr.park_stuck` is a repair, because it is written
+  once the hard quit worked, and `slot.repaired` is one only as a warning, because the info event is a repair you
+  asked for. For the same reason `kind.hold_lifted` now says `by` (`probe` or `request`), and one from an older
+  build counts nowhere. A wait that ends by itself is no repair: `infra.resumed`, `tool.resumed`,
+  `github.budget_recovered` and `daemon.service_up` are out, with their reasons, in `NotCounted`.
+  `rules.go` holds the rules on repetition: three failed repairs of one slot in 24 hours and an agent CLI held for
+  over 6 hours need a person; a kind of warning written 100 times in 24 hours, a slot repaired three times, a PR
+  whose park failed for three causes and five outages are mentioned. The limit of 100 lies between the usual days
+  (under 70 of any kind) and the bad ones (190 to 811 of one kind) of three weeks of logs. A paused tool gets no
+  rule, though one was planned: a usage limit can last days and is not broken, and a login needs a person from its
+  first minute, with no repair before it.
+  Rejected: counting raises alone (a raise the next round took back would count); reading the factory's events (free
+  text, no class); a stored daily row (a class corrected later would leave the old counts wrong).
+  A test fails when a kind of the table is written by no code any more, and another when a kind of attention is
+  neither counted nor named as not counted. Tests: internal/incidents; TestEveryAttentionKindIsDecidedInTheIncidentsTable,
+  TestABusyAgentsEndIsARepairOnlyWhenItIsIdle (engine); TestStatusSaysTodaysIncidents,
+  TestStatusSaysWhatTheIncidentRulesFind, TestStatsIncidentsPrintsALineADayAndTheTotal,
+  TestStatsIncidentsSaysWhereItsEventsEnd (cli); TestEventsOfKindsOrLevelsSince (store). No new dependencies.
 
 - **A detail read GitHub could not answer in time is asked again in smaller parts (2026-12-25).** The first poll after
   a restart with a new `detailsEpoch` asked for the Details of 69 pull requests of one repository. GitHub ended the

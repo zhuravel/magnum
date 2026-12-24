@@ -232,3 +232,90 @@ func TestSumAddsTheDaysAndCountsAThingOnce(t *testing.T) {
 		t.Fatalf("total %+v, want %+v", s, want)
 	}
 }
+
+// Each rule names what it counts, a limit and what follows, and what
+// follows is one thing: a class with its words, or a mention.
+func TestEveryRuleIsWhole(t *testing.T) {
+	for _, r := range Rules {
+		if r.Name == "" || r.Why == "" || r.Window <= 0 || (r.Limit <= 0) == (r.Until == "") {
+			t.Errorf("rule %+v lacks its name, reason, window or its one limit", r)
+		}
+		if r.Class != "" && (r.Mention != "" || r.Cause == "" || r.Words == "") || r.Class == "" && r.Mention == "" {
+			t.Errorf("rule %s: want a class with its cause and words, or a mention", r.Name)
+		}
+		if (len(r.Kinds) == 0) == (len(r.Levels) == 0) {
+			t.Errorf("rule %s counts kinds %q and levels %q, want one of them", r.Name, r.Kinds, r.Levels)
+		}
+		if r.Window > Lookback {
+			t.Errorf("rule %s looks back %s, more than Lookback", r.Name, r.Window)
+		}
+	}
+}
+
+// Three failed repairs of one slot within 24 hours needed a person, once a
+// day, on the day of the third; two, three slots' one each, or three over
+// more than a day do not.
+func TestARepairThatFailsThreeTimesInADayNeedsAPerson(t *testing.T) {
+	fail := func(d, h int, slot string) Event { return ev(at(d, h), "slot:"+slot, "slot.auto_repair_failed", "x") }
+	wantClasses(t, day(t, 24, fail(24, 1, "review1"), fail(24, 7, "review1")), "slot review1 slot failed_try")
+	wantClasses(t, day(t, 24, fail(24, 1, "review1"), fail(24, 7, "review1"), fail(24, 13, "review1"), fail(24, 19, "review1")),
+		"slot review1 slot needs_person")
+	wantClasses(t, day(t, 24, fail(24, 1, "review1"), fail(24, 1, "review2"), fail(24, 1, "review3")),
+		"slot review1 slot failed_try", "slot review2 slot failed_try", "slot review3 slot failed_try")
+
+	across := []Event{fail(23, 13, "review1"), fail(23, 19, "review1"), fail(24, 1, "review1")}
+	wantClasses(t, day(t, 24, across...), "slot review1 slot needs_person")
+	wantClasses(t, day(t, 23, across...), "slot review1 slot failed_try")
+	wantClasses(t, day(t, 24, fail(22, 13, "review1"), fail(23, 19, "review1"), fail(24, 1, "review1")), "slot review1 slot failed_try")
+}
+
+// A CLI held for longer than 6 hours needed a person, on the day the limit
+// passed; a hold lifted before it, or one that has not lasted yet, did not.
+func TestAnAgentCLIHeldForLongNeedsAPerson(t *testing.T) {
+	held := func(d, h int) Event { return ev(at(d, h), "tool:codex", "kind.held", "x") }
+	lifted := ev(at(24, 12), "tool:codex", "kind.hold_lifted", "x")
+	wantClasses(t, day(t, 24, held(24, 9), lifted))
+	wantClasses(t, day(t, 24, held(24, 5), lifted), "codex launches needs_person")
+	wantClasses(t, day(t, 24, held(23, 20), lifted), "codex launches needs_person")
+	wantClasses(t, day(t, 23, held(23, 20), lifted))
+	wantClasses(t, Days([]Event{held(24, 9)}, at(24, 0), at(24, 14))[0])
+	wantClasses(t, Days([]Event{held(24, 9)}, at(24, 0), at(24, 16))[0], "codex launches needs_person")
+}
+
+// A kind of warning over the limit within 24 hours, whatever its subjects,
+// is mentioned with its largest count; info events and fewer warnings are not.
+func TestAWarningThatRepeatsIsMentioned(t *testing.T) {
+	many := func(n int, level, kind string) []Event {
+		var out []Event
+		for i := range n {
+			e := ev(at(24, 9).Add(time.Duration(i)*time.Second), "pr:example/app#"+strconv.Itoa(i), kind, "")
+			e.Level = level
+			out = append(out, e)
+		}
+		return out
+	}
+	if d := day(t, 24, append(many(99, "warn", "slot.evict_failed"), many(300, "info", "pr.queued")...)...); len(d.Mentions) != 0 {
+		t.Fatalf("mentions %q, want none", d.Mentions)
+	}
+	d := day(t, 24, append(many(400, "warn", "slot.evict_failed"), many(120, "error", "engine.panic")...)...)
+	if got, want := d.Line("incidents today"), "incidents today: none; the warning slot.evict_failed repeated 400 times; the warning engine.panic repeated 120 times"; got != want {
+		t.Fatalf("line %q\nwant %q", got, want)
+	}
+}
+
+// A repair that works and does not hold, and a network that drops again and
+// again, are mentioned: each single event looks like good news.
+func TestARepairThatDoesNotHoldIsMentioned(t *testing.T) {
+	repaired := func(h int) Event { return ev(at(24, h), "slot:review1", "slot.auto_repaired", "x") }
+	if got, want := day(t, 24, repaired(1), repaired(8), repaired(15)).Line("incidents today"),
+		"incidents today: 1 repaired by code; slot review1 broke again after its repair: 3 repairs in 24 h"; got != want {
+		t.Fatalf("line %q\nwant %q", got, want)
+	}
+	var down []Event
+	for h := range 5 {
+		down = append(down, ev(at(24, h), "", "infra.paused", "x"))
+	}
+	if got, want := day(t, 24, down...).Mentions, []string{"the network or git host failed 5 times in 24 h"}; !slices.Equal(got, want) {
+		t.Fatalf("mentions %q, want %q", got, want)
+	}
+}

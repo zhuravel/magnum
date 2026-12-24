@@ -902,6 +902,13 @@ same line for each local day since that date and ends with the count over the pe
 since 2026-12-24: 2 incidents stayed broken after a repair and needed you (1 thing), 1 repaired by code
 ```
 
+A short table of rules adds what no single event says. A slot whose own repair failed three times in 24 hours, and
+an agent CLI held for more than 6 hours after its launches failed, count as broken and needing you. Four things are
+only mentioned at the end of the line (`...; the warning slot.evict_failed repeated 400 times`): one kind of warning
+or error written 100 times or more in 24 hours, a slot repaired three times in 24 hours (its repair does not hold),
+a PR whose agents could not be parked for three causes, and five network or git host pauses. The rules run when the
+line is read, and the table is `internal/incidents/rules.go`.
+
 Both read the review daemon's audit events when you ask, so a period reaches back as far as `keep_events` (30
 days by default); a longer one says from which day on it is whole. The factory daemon is not in them: its events
 hold free text and no class to count by.

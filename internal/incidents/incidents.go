@@ -3,7 +3,8 @@
 // failed and more follow, or it stayed broken after its repair and needed a
 // person (stdlib only, pure). The table of events is table.go; Days folds a
 // period's events into one Day per local day, in which an incident (one
-// subject, one cause) counts once however often its event repeats.
+// subject, one cause) counts once however often its event repeats, and
+// evaluates the rules on repeated events (rules.go).
 package incidents
 
 import (
@@ -59,11 +60,26 @@ type Row struct {
 // Skip is an event that is no incident, and why.
 type Skip struct{ Kind, Lead, Why string }
 
-// Kinds are the event kinds Days reads, sorted.
+// Kinds are the event kinds Days reads by name, sorted.
 func Kinds() []string {
 	var out []string
 	for _, r := range Rows {
 		out = append(out, r.Kind)
+	}
+	for _, r := range Rules {
+		if out = append(out, r.Kinds...); r.Until != "" {
+			out = append(out, r.Until)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Levels are the event levels whose every event Days reads, sorted.
+func Levels() []string {
+	var out []string
+	for _, r := range Rules {
+		out = append(out, r.Levels...)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
@@ -95,10 +111,12 @@ type Incident struct {
 	Words   string `json:"words"`
 }
 
-// Day is a local day's incidents, in the order they began.
+// Day is a local day's incidents, in the order they began, those of a rule
+// last.
 type Day struct {
 	Date      string     `json:"date"` // 2006-01-02
 	Incidents []Incident `json:"incidents"`
+	Mentions  []string   `json:"mentions,omitempty"` // what the rules say besides
 }
 
 // Count is how many of the day's incidents are of class c.
@@ -126,6 +144,8 @@ type dayFold struct {
 	date string
 	keys []key // in the order they began
 	hits map[key][]hit
+	// mentions are the rules' words.
+	mentions []string
 }
 
 func (f *dayFold) add(k key, h hit) {
@@ -149,7 +169,7 @@ func (f *dayFold) takeBack(k key, h hit) bool {
 // day is the fold's result: an incident that needed a person stays one, else
 // its last result counts.
 func (f *dayFold) day() Day {
-	d := Day{Date: f.date, Incidents: []Incident{}}
+	d := Day{Date: f.date, Incidents: []Incident{}, Mentions: f.mentions}
 	for _, k := range f.keys {
 		hits := f.hits[k]
 		h := hits[len(hits)-1]
@@ -163,7 +183,8 @@ func (f *dayFold) day() Day {
 
 // Days folds events, oldest first, into one Day for each local day from
 // from's to to's, the days without an incident too. A raise the code took
-// back is taken back on the day it was raised.
+// back is taken back on the day it was raised. The rules need the events
+// from Lookback before the first day on.
 func Days(events []Event, from, to time.Time) []Day {
 	var folds []*dayFold
 	byDate := map[string]*dayFold{}
@@ -190,6 +211,7 @@ func Days(events []Event, from, to time.Time) []Day {
 			f.add(k, h)
 		}
 	}
+	applyRules(byDate, events, to)
 	out := make([]Day, len(folds))
 	for i, f := range folds {
 		out[i] = f.day()

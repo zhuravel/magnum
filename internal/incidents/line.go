@@ -10,7 +10,7 @@ const lineNames = 3
 
 // Line is the day in one line after label: what code repaired and what
 // stayed broken and needed you, by name. A failed try is left out: more
-// tries follow, and nobody has to act yet.
+// tries follow, and nobody has to act yet. The rules' mentions follow.
 func (d Day) Line(label string) string {
 	var parts, names []string
 	if n := d.Count(Repaired); n > 0 {
@@ -31,7 +31,7 @@ func (d Day) Line(label string) string {
 	if len(parts) == 0 {
 		parts = []string{"none"}
 	}
-	return label + ": " + strings.Join(parts, ", ")
+	return label + ": " + strings.Join(append([]string{strings.Join(parts, ", ")}, d.Mentions...), "; ")
 }
 
 // Total adds up the days of a period: an incident counts once a day, so one
