@@ -887,7 +887,9 @@ func (e *Engine) requestPause(ctx context.Context, p PausePayload, pause bool) (
 	}
 	e.delKV(ctx, store.KVDaemonPaused, store.KVDaemonPausedReason, store.KVDaemonPausedUntil, KVDaemonPausedAt, KVDaemonPausedHeld)
 	if _, ok := e.infraPause(ctx); ok {
-		e.clearInfraPause(ctx, false)
+		// With its backoff, as a probe that passes: kept, it doubled the pause of
+		// the next failure, however much later that came.
+		e.clearInfraPause(ctx, true)
 		e.event(ctx, "info", "", "infra.resumed", "infrastructure pause lifted (magnum resume)", nil)
 	}
 	e.event(ctx, "info", "", "daemon.resumed", "automation resumed", nil)

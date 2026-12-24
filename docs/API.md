@@ -12455,7 +12455,8 @@ const (
 	// KVInfraPausedUntil holds when the infrastructure probe runs next while
 	// dispatch is paused for an infrastructure failure (infra.go);
 	// KVInfraPausedReason names the cause, KVInfraPausedDetail is the
-	// failure's redacted text and KVInfraBackoff the current wait.
+	// failure's redacted text and KVInfraBackoff the current wait with
+	// when it began ("16m0s 2026-12-23T07:46:00.000000000Z", growInfraBackoff).
 	KVInfraPausedUntil  = "daemon.infra_paused_until"
 	KVInfraPausedReason = "daemon.infra_paused_reason"
 	KVInfraPausedDetail = "daemon.infra_paused_detail"

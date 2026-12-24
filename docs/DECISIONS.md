@@ -28919,6 +28919,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
   (a token that lost its scope would read as "no rules", and a blocked merge would be called yours). Tests,
   failing first: TestAPlanWithoutRulesetsReadsAsNoRules (github), TestNoRulesetsIsNotReadAgainEveryFiveMinutes
   (engine, through the real client on a fake gh). No new dependencies.
+- **A resume by hand resets the infra backoff, and an old backoff does not count** (2026-12-24). An
+  infrastructure pause doubles its wait while its probe fails (`daemon.infra_backoff`, 2 minutes up to 30), and
+  only a probe that passed deleted that backoff. `magnum resume` lifted the pause and kept it
+  (`clearInfraPause(ctx, false)`): three probes failed one morning (16 minutes), the operator resumed, and one
+  failed fetch a day later doubled the backoff and paused every review for 30 minutes. Now a resume by hand
+  deletes the backoff with the pause, as a probe that passes does: the operator says the outside world answers
+  again. And a pause that begins counts a recorded backoff only within 30 minutes of the end of its wait
+  (`infraBackoffKeep`), else it starts at 2 minutes (`infraBackoffFirst`): the record holds the wait and when it
+  began ("16m0s 2026-12-23T07:46:00.000000000Z", `growInfraBackoff`), and a value an older build wrote, which
+  holds no time, does not count for a new pause. A probe that fails still doubles whatever is recorded: it is of
+  the pause in force, whose wait just ended. Why from the end of the wait and not from when it was written: a
+  pause that ends with nothing to probe keeps its backoff so that a failure right after pauses longer, and a
+  30-minute wait is 30 minutes old when it ends. Left as it is: `magnum resume` with no infrastructure pause in
+  force deletes no backoff (one left by a pause that ended with nothing to probe ages out by the rule above), and
+  `magnum resume --tool` and `--watch` do not touch the infrastructure pause. An older build that reads the new
+  record cannot parse it and starts at 2 minutes. Tests, failing first: TestAHandResumeResetsTheInfraBackoff (the
+  resume kept the backoff of 16 minutes), TestAnOldInfraBackoffStartsAtTheFirstStep (30 minutes in place of 2)
+  (engine). No new dependencies.
 
 ## The factory (2026-11-03)
 

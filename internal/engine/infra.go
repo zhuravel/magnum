@@ -27,6 +27,10 @@ import (
 const (
 	infraBackoffFirst = 2 * time.Minute  // the first pause, and the first probe
 	infraBackoffMax   = 30 * time.Minute // a failing probe doubles the wait up to this
+	// infraBackoffKeep is how long a backoff counts after its wait ended: a
+	// failure within it pauses twice as long, a later one starts at
+	// infraBackoffFirst again.
+	infraBackoffKeep = 30 * time.Minute
 	// depsWindow: the same dependency-step error on two different PRs within
 	// this window is an infrastructure failure, not the PRs'.
 	depsWindow       = 10 * time.Minute
@@ -127,28 +131,47 @@ func (e *Engine) infraPause(ctx context.Context) (infraPauseRec, bool) {
 	return infraPauseRec{Until: until, Reason: reason, Detail: detail}, true
 }
 
+// growInfraBackoff doubles the recorded wait (KVInfraBackoff:
+// infraBackoffFirst with none, infraBackoffMax at most), records it with
+// the time and returns it. The record is "<wait> <when it began>". A pause
+// that begins (fresh) counts a recorded wait only within infraBackoffKeep
+// of its end: an older one, and one an older build recorded without its
+// time, start at infraBackoffFirst again (a 16-minute backoff a resume by
+// hand left made one failed fetch a day later a 30-minute pause). A probe
+// that failed is of the pause in force, whose wait just ended, so it always
+// counts. The caller holds infraMu.
+func (e *Engine) growInfraBackoff(ctx context.Context, fresh bool) time.Duration {
+	now, d := e.now(), infraBackoffFirst
+	if v, ok := e.getKV(ctx, KVInfraBackoff); ok {
+		wait, began, _ := strings.Cut(v, " ")
+		prev, perr := time.ParseDuration(wait)
+		at, terr := store.ParseTime(began)
+		if perr == nil && prev > 0 && (!fresh || (terr == nil && !now.After(at.Add(prev).Add(infraBackoffKeep)))) {
+			d = min(prev*2, infraBackoffMax)
+		}
+	}
+	e.setKV(ctx, KVInfraBackoff, d.String()+" "+store.FormatTime(now))
+	return d
+}
+
 // pauseInfra closes dispatch after an infrastructure failure and returns
 // when its probe runs. A pause already in force is kept as is: concurrent
 // failures pause once and toast once. probeDir is a clone whose origin the
-// probe asks (""= any watched clone).
+// probe asks (""= any watched clone). Its wait is twice the last one's
+// while that one ended within infraBackoffKeep, else infraBackoffFirst
+// (growInfraBackoff).
 func (e *Engine) pauseInfra(ctx context.Context, cause string, err error, probeDir string) time.Time {
 	e.infraMu.Lock()
 	defer e.infraMu.Unlock()
 	if p, ok := e.infraPause(ctx); ok {
 		return p.Until
 	}
-	d := infraBackoffFirst
-	if v, ok := e.getKV(ctx, KVInfraBackoff); ok {
-		if prev, perr := time.ParseDuration(v); perr == nil && prev > 0 {
-			d = min(prev*2, infraBackoffMax)
-		}
-	}
+	d := e.growInfraBackoff(ctx, true)
 	until := e.now().Add(d)
 	detail := clipRunes(execx.Redact(err.Error()), infraDetailRunes)
 	e.setKV(ctx, KVInfraPausedUntil, store.FormatTime(until))
 	e.setKV(ctx, KVInfraPausedReason, cause)
 	e.setKV(ctx, KVInfraPausedDetail, detail)
-	e.setKV(ctx, KVInfraBackoff, d.String())
 	if probeDir != "" {
 		e.setKV(ctx, kvInfraProbeDir, probeDir)
 	}
@@ -163,7 +186,7 @@ func (e *Engine) pauseInfra(ctx context.Context, cause string, err error, probeD
 // success lifts the pause (and its toast's dedup record), failure waits
 // twice as long (up to infraBackoffMax). Without a probe or a clone to
 // probe the pause lifts when its wait ends, keeping the backoff, so a
-// failure right after pauses longer.
+// failure right after (within infraBackoffKeep) pauses longer.
 func (e *Engine) probeInfra(ctx context.Context) {
 	p, ok := e.infraPause(ctx)
 	if !ok || e.now().Before(p.Until) {
@@ -184,13 +207,7 @@ func (e *Engine) probeInfra(ctx context.Context) {
 	cancel()
 	if err != nil {
 		e.infraMu.Lock()
-		d := infraBackoffFirst
-		if v, ok := e.getKV(ctx, KVInfraBackoff); ok {
-			if prev, perr := time.ParseDuration(v); perr == nil && prev > 0 {
-				d = min(prev*2, infraBackoffMax)
-			}
-		}
-		e.setKV(ctx, KVInfraBackoff, d.String())
+		d := e.growInfraBackoff(ctx, false)
 		e.setKV(ctx, KVInfraPausedUntil, store.FormatTime(e.now().Add(d)))
 		if cause := infraCause(err); cause != "" {
 			e.setKV(ctx, KVInfraPausedReason, cause)
@@ -205,7 +222,8 @@ func (e *Engine) probeInfra(ctx context.Context) {
 }
 
 // clearInfraPause lifts the infrastructure pause; recovered (a probe
-// succeeded) also resets the backoff.
+// succeeded, or `magnum resume` said the outside world answers again) also
+// resets the backoff, so the next failure pauses for infraBackoffFirst.
 func (e *Engine) clearInfraPause(ctx context.Context, recovered bool) {
 	e.infraMu.Lock()
 	defer e.infraMu.Unlock()
