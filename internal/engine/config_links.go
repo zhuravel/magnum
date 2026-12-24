@@ -58,31 +58,58 @@ var errLinksFoldUnknown = errors.New("a link's path or text has a byte outside A
 
 // linkRetryAfter is how long configLinks keeps a head's failure that a
 // fetch or a git that works again may heal (a commit the clone lacks yet,
-// a git that failed) before it reads the head again.
-const linkRetryAfter = 2 * time.Minute
+// a git that failed) before it reads the head again; each read that fails
+// after it doubles the wait, up to linkRetryMax (2, 4, 8, 16 and 32
+// minutes, then every hour): a head no fetch brings is not read every two
+// minutes for good.
+const (
+	linkRetryAfter = 2 * time.Minute
+	linkRetryMax   = time.Hour
+)
 
 // headLinks keeps, by head, configLinks' answer: a commit's tree never
 // changes, so neither does where its links lead, nor a failure the tree
 // itself gives (too large to list, links too many to follow or outside
 // ASCII: lastingLinkFailure); any other failure is kept for
-// linkRetryAfter. The dispatch gates, the needs-you words (every tick),
-// auto-approval, the trivial-delta check and the reload check all ask it,
-// so a head that cannot be read costs at most one read per head and
-// linkRetryAfter (the reload check still quits a session that reloads the
-// config on each such head: no proof). Its own mutex: they read it on
-// their goroutines.
+// linkRetryAfter, and twice as long after each read that fails again
+// (linkRetryMax at most). The dispatch gates, the needs-you words (every
+// tick), auto-approval, the trivial-delta check and the reload check all
+// ask it, so a head that cannot be read costs at most one read per head
+// and wait (the reload check still quits a session that reloads the config
+// on each such head: no proof). Its own mutex: they read it on their
+// goroutines.
 type headLinks struct {
 	mu      sync.Mutex
 	targets map[string]map[string]string // head -> target -> label
 	failed  map[string]linkFailure       // head -> why its links cannot be read
-	warned  map[int64]string             // pr -> the last read error logged
+	// warned is, by head, the last read error logged: a PR is asked for
+	// its head and for the head it was reviewed at, and an error kept by
+	// PR was logged again at every read once both failed.
+	warned map[string]string
 }
 
 // linkFailure is a head's failure configLinks keeps: until the zero time,
-// for good.
+// for good; wait is how long it was kept for (0 for good), which the next
+// read that fails doubles.
 type linkFailure struct {
 	err   error
 	until time.Time
+	wait  time.Duration
+}
+
+// nextWait is how long a failure a fetch may heal is kept from now on, f
+// being what was kept of the head before (the zero value: nothing):
+// linkRetryAfter for a first failure, twice f's wait (linkRetryMax at
+// most) when the read failed again after it, and f's own for a second
+// goroutine's read within it.
+func (f linkFailure) nextWait(now time.Time) time.Duration {
+	switch {
+	case f.wait <= 0:
+		return linkRetryAfter
+	case now.Before(f.until):
+		return f.wait
+	}
+	return min(2*f.wait, linkRetryMax)
 }
 
 // lastingLinkFailure reports whether err is one a commit's tree always
@@ -98,8 +125,9 @@ func lastingLinkFailure(err error) bool {
 // with the label of the link or instruction file it is reached from;
 // an error when they cannot be read (no git, no clone, a clone without the
 // head, a tree too large to list, links too many to follow or outside
-// ASCII, a context that ended), logged once per PR and error. Answers and
-// failures are kept by head (headLinks), but for a context that ended.
+// ASCII, a context that ended), logged once per head and error, with the
+// clone it was read in. Answers and failures are kept by head (headLinks),
+// but for a context that ended.
 func (e *Engine) configLinks(ctx context.Context, pr store.PR) (map[string]string, error) {
 	head := pr.HeadSHA
 	e.links.mu.Lock()
@@ -113,10 +141,11 @@ func (e *Engine) configLinks(ctx context.Context, pr store.PR) (map[string]strin
 		return nil, f.err
 	}
 	var err error
+	var clone string
 	if e.d.Git == nil {
 		err = errors.New("no git")
 	} else {
-		clone := e.headClone(ctx, pr)
+		clone = e.headClone(ctx, pr)
 		var tree gitx.Tree
 		if tree, err = e.d.Git.Tree(ctx, clone, head, func(string) bool { return true }); err == nil {
 			kinds := e.projectKinds()
@@ -135,21 +164,23 @@ func (e *Engine) configLinks(ctx context.Context, pr store.PR) (map[string]strin
 		}
 		f := linkFailure{err: err}
 		if !lastingLinkFailure(err) {
-			f.until = e.now().Add(linkRetryAfter)
+			now := e.now()
+			f.wait = e.links.failed[head].nextWait(now)
+			f.until = now.Add(f.wait)
 		}
 		e.links.failed[head] = f
-		if e.links.warned == nil {
-			e.links.warned = map[int64]string{}
+		if e.links.warned == nil || len(e.links.warned) >= maxHeadLinks {
+			e.links.warned = map[string]string{}
 		}
-		if e.links.warned[pr.ID] != err.Error() {
-			e.links.warned[pr.ID] = err.Error()
+		if e.links.warned[head] != err.Error() {
+			e.links.warned[head] = err.Error()
 			e.log.Warn("project config: cannot read where the links of the head's tree lead, so the gates cannot tell what it changes",
-				"pr", pr.ID, "head", head, "err", err)
+				"pr", pr.ID, "head", head, "clone", clone, "err", err)
 		}
 		return nil, err
 	}
 	delete(e.links.failed, head)
-	delete(e.links.warned, pr.ID)
+	delete(e.links.warned, head)
 	if e.links.targets == nil || len(e.links.targets) >= maxHeadLinks {
 		e.links.targets = map[string]map[string]string{}
 	}
@@ -161,7 +192,8 @@ func (e *Engine) configLinks(ctx context.Context, pr store.PR) (map[string]strin
 // tree itself gives it (lastingLinkFailure): a fetch or a checkout just
 // brought head into the clone, which may have lacked it when a tick asked
 // (a fork's head before any round), so its links are read again rather
-// than taken as unreadable until linkRetryAfter.
+// than taken as unreadable until its wait ends, and that wait starts at
+// linkRetryAfter again.
 func (e *Engine) headFetched(head string) {
 	e.links.mu.Lock()
 	defer e.links.mu.Unlock()
@@ -170,16 +202,30 @@ func (e *Engine) headFetched(head string) {
 	}
 }
 
-// headClone is the clone that holds pr's head: its repository's main
-// clone, into which a round's checkout fetches the head (a pool slot's and
-// a per-PR worktree's alike), else the main clone of the slot the PR holds;
-// "" when the registry names neither.
+// cloneMoved drops what configLinks keeps of every head's failure, unless
+// the tree itself gives it (lastingLinkFailure): the poll just recorded
+// another main clone for a repository (clonePath), so a head the old
+// folder lacked is read again, in the new one, rather than once its wait
+// ends.
+func (e *Engine) cloneMoved() {
+	e.links.mu.Lock()
+	defer e.links.mu.Unlock()
+	maps.DeleteFunc(e.links.failed, func(_ string, f linkFailure) bool { return !f.until.IsZero() })
+}
+
+// headClone is the clone that holds pr's head: the main clone of the slot
+// the PR holds, into which a round's checkout fetches the head (a pool
+// slot's and a per-PR worktree's alike), else its repository's recorded
+// main clone, for a PR that holds no slot; "" when the registry names
+// neither. The slot's comes first: the recorded clone of a repository
+// whose clone moved (a new clone_root) was still the old folder, which no
+// round fetched into, and every head read there failed.
 func (e *Engine) headClone(ctx context.Context, pr store.PR) string {
-	if repo, err := e.st.RepoByID(ctx, pr.RepoID); err == nil && deref(repo.ClonePath) != "" {
-		return deref(repo.ClonePath)
-	}
-	if sl, err := e.st.SlotByPR(ctx, pr.ID); err == nil {
+	if sl, err := e.st.SlotByPR(ctx, pr.ID); err == nil && sl.MainClone != "" {
 		return sl.MainClone
+	}
+	if repo, err := e.st.RepoByID(ctx, pr.RepoID); err == nil {
+		return deref(repo.ClonePath)
 	}
 	return ""
 }

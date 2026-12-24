@@ -544,31 +544,46 @@ func (e *Engine) noteTruncatedLabels(ctx context.Context, w config.Watch, repo s
 }
 
 // clonePath decides repos.clone_path of a per-PR repository: nil keeps the
-// recorded one while it is still a git repository; otherwise the clone
-// gitx FindClone discovers under the watch's clone_root (named <name>,
-// <owner>-<name>, <owner>_<name> or anything whose origin matches) is
-// persisted. stale reports a recorded path that is not a repository (a
-// same-named folder): the caller clears it when nothing was found, so
-// nothing keeps pointing at it.
+// recorded one while it is still a git repository under the watch's
+// clone_root; otherwise the clone gitx FindClone discovers under that root
+// (named <name>, <owner>-<name>, <owner>_<name> or anything whose origin
+// matches) is persisted. A recorded repository outside the root (the
+// clone_root moved, and the old folder is still a repository) so gives way
+// to the clone under the root, where the rounds' worktrees are made and
+// their heads fetched, once one is there, and stays until then. stale
+// reports a recorded path that is not a repository (a same-named folder):
+// the caller clears it when nothing was found, so nothing keeps pointing
+// at it.
 func (e *Engine) clonePath(ctx context.Context, w config.Watch, existing store.Repo, owner, name string) (path *string, stale bool) {
-	if p := deref(existing.ClonePath); p != "" {
-		if gitx.IsRepo(paths.Expand(p)) {
+	recorded, root := deref(existing.ClonePath), slots.CloneRoot(w)
+	outside := false
+	if recorded != "" {
+		switch dir := paths.Expand(recorded); {
+		case !gitx.IsRepo(dir):
+			stale = true
+		case dirUnder(dir, root):
 			return nil, false
+		default:
+			outside = true
 		}
-		stale = true
 	}
 	if e.d.Git == nil {
 		return nil, stale
 	}
-	found, err := e.d.Git.FindClone(ctx, slots.CloneRoot(w), owner, name)
+	found, err := e.d.Git.FindClone(ctx, root, owner, name)
 	if err != nil {
 		if !errors.Is(err, gitx.ErrNoClone) && (isStop(ctx, err) || e.changed("clone:"+owner+"/"+name, err.Error())) {
 			e.warnUnlessStopped(ctx, err, "find clone", "repo", owner+"/"+name)
 		}
 		return nil, stale
 	}
-	if found != deref(existing.ClonePath) {
-		e.event(ctx, "info", "repo:"+owner+"/"+name, "repo.clone_found", "main clone: "+found, nil)
+	if found != recorded {
+		msg := "main clone: " + found
+		if outside {
+			msg += " (it replaces " + recorded + ", a repository outside clone_root " + root + ")"
+		}
+		e.event(ctx, "info", "repo:"+owner+"/"+name, "repo.clone_found", msg, nil)
+		e.cloneMoved() // config_links.go: the heads the other folder lacked are read again
 	}
 	return &found, stale
 }

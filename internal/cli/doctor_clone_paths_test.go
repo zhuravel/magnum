@@ -9,6 +9,8 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // clonePathsFixture is a clone_root with a folder widget (a git repository
@@ -83,6 +85,129 @@ func TestDoctorRunsTheCloneStepsOriginCheck(t *testing.T) {
 			t.Errorf("origin %q: %+v, want a PASS", tc.origin, cs)
 		case tc.want != "" && (c.Status != doctorWarn || !strings.Contains(c.Detail, tc.want) || !strings.Contains(c.Fix, tc.fix)):
 			t.Errorf("origin %q: %+v, want a WARN saying %q with %q", tc.origin, c, tc.want, tc.fix)
+		}
+	}
+}
+
+// A round fetches a PR's head into the main clone of its worktree. Four
+// repositories recorded another folder as their main clone for five weeks
+// (an older clone_root's), and nothing said so: doctor warns of a per-PR
+// repository whose recorded main clone is not its worktrees' main clone,
+// naming both folders, what it costs and the fix. A removed worktree, a
+// pool's repository and a recorded clone that is the worktrees' own (in any
+// spelling) warn of nothing.
+func TestDoctorWarnsOfARecordedCloneThatIsNotTheSlotsMainClone(t *testing.T) {
+	ctx := context.Background()
+	fixture := func(t *testing.T, recorded func(clone string) string, mains func(clone string) []string) (doctorDeps, string) {
+		t.Helper()
+		d, clone := clonePathsFixture(t, "git@github.com:zhuravel/widget.git", "zhuravel")
+		d.Store = storetest.Open(t, filepath.Join(t.TempDir(), "magnum.db"))
+		repo := store.Repo{NodeID: "R_widget", Owner: "zhuravel", Name: "widget", WatchOwner: "zhuravel", Mode: store.RepoModePerPR}
+		if r := recorded(clone); r != "" {
+			repo.ClonePath = new(r)
+		}
+		if _, err := d.Store.UpsertRepo(ctx, repo); err != nil {
+			t.Fatal(err)
+		}
+		for i, main := range mains(clone) {
+			name := "zhuravel/widget#" + string(rune('7'+i))
+			if _, err := d.Store.CreateSlot(ctx, store.Slot{Name: name, RepoFullName: "zhuravel/widget", Kind: store.SlotKindPerPR,
+				Path: filepath.Join(main+"__worktrees", "pr-"+string(rune('7'+i))), MainClone: main, State: store.SlotFree}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return d, clone
+	}
+	one := func(clone string) []string { return []string{clone} }
+	elsewhere := filepath.Join(t.TempDir(), "widget") // a repository still, as the folder of an older clone_root is
+	if err := os.MkdirAll(filepath.Join(elsewhere, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const name = "recorded clone zhuravel/widget"
+
+	// The recorded folder is outside clone_root and the worktrees' clone is under it: the daemon heals it.
+	d, clone := fixture(t, func(string) string { return elsewhere }, func(clone string) []string { return []string{clone, clone} })
+	cs := doctorClonePaths(ctx, d)
+	c := doctorByName(cs)[name]
+	wantDetail := "the registry records " + inspTilde(elsewhere) + " as the main clone of zhuravel/widget, but its 2 worktrees are of " +
+		inspTilde(clone) + ": a PR that holds no worktree is read in the recorded clone, where no round fetches its head"
+	wantFix := "nothing to do while the review daemon runs (`magnum status`): its next poll of zhuravel/widget records " + inspTilde(clone) +
+		", the clone under clone_root " + inspTilde(filepath.Dir(clone))
+	if c.Status != doctorWarn || c.Detail != wantDetail || c.Fix != wantFix {
+		t.Fatalf("recorded clone = %+v\nwant a WARN saying %q\nwith the fix %q (all %+v)", c, wantDetail, wantFix, cs)
+	}
+	if ok := doctorByName(cs)["clone paths"]; ok.Status != doctorPass || len(cs) != 2 {
+		t.Fatalf("checks = %+v, want the clone paths' PASS beside the WARN", cs)
+	}
+
+	// The worktrees' clone is outside clone_root: the worktrees, or the watch's clone_root, are the fix.
+	d, clone = fixture(t, func(clone string) string { return clone }, func(string) []string { return []string{elsewhere} })
+	c = doctorByName(doctorClonePaths(ctx, d))[name]
+	wantDetail = "the registry records " + inspTilde(clone) + " as the main clone of zhuravel/widget, but its worktree zhuravel/widget#7 is of " +
+		inspTilde(elsewhere) + ": a PR that holds no worktree is read in the recorded clone, where no round fetches its head"
+	wantFix = "remove the worktrees (`magnum cleanup --slot <name> --remove`): the next rounds make theirs of the clone found under clone_root " +
+		inspTilde(filepath.Dir(clone)) + " of watch zhuravel; to keep the worktrees' clone, set that clone_root to " + inspTilde(filepath.Dir(elsewhere)) + " instead"
+	if c.Status != doctorWarn || c.Detail != wantDetail || c.Fix != wantFix {
+		t.Fatalf("recorded clone = %+v\nwant a WARN saying %q\nwith the fix %q", c, wantDetail, wantFix)
+	}
+
+	// Both are under clone_root: the poll keeps a recorded repository there, so the worktrees are the fix.
+	d, clone = fixture(t, func(clone string) string {
+		second := filepath.Join(filepath.Dir(clone), "zhuravel-widget")
+		if err := os.MkdirAll(filepath.Join(second, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return second
+	}, one)
+	c = doctorByName(doctorClonePaths(ctx, d))[name]
+	wantFix = "remove the worktrees (`magnum cleanup --slot <name> --remove`): the next rounds make theirs of the clone found under clone_root " +
+		inspTilde(filepath.Dir(clone)) + " of watch zhuravel"
+	if c.Status != doctorWarn || c.Fix != wantFix {
+		t.Fatalf("two clones under clone_root: %+v\nwant a WARN with the fix %q", c, wantFix)
+	}
+
+	// No recorded clone at all, with worktrees of one: the same warning.
+	d, clone = fixture(t, func(string) string { return "" }, one)
+	c = doctorByName(doctorClonePaths(ctx, d))[name]
+	wantDetail = "the registry records no main clone of zhuravel/widget, but its worktree zhuravel/widget#7 is of " + inspTilde(clone) +
+		": a PR that holds no worktree has no clone to be read in"
+	if c.Status != doctorWarn || c.Detail != wantDetail || !strings.HasPrefix(c.Fix, "nothing to do while the review daemon runs") {
+		t.Fatalf("no recorded clone = %+v\nwant a WARN saying %q, which the daemon heals", c, wantDetail)
+	}
+
+	// Nothing to warn of.
+	for what, quiet := range map[string]func(t *testing.T) doctorDeps{
+		"the recorded clone is the worktrees'": func(t *testing.T) doctorDeps {
+			t.Helper()
+			d, _ := fixture(t, func(clone string) string { return clone + string(filepath.Separator) }, one)
+			return d
+		},
+		"no worktree": func(t *testing.T) doctorDeps {
+			t.Helper()
+			d, _ := fixture(t, func(string) string { return elsewhere }, func(string) []string { return nil })
+			return d
+		},
+		"a removed worktree": func(t *testing.T) doctorDeps {
+			t.Helper()
+			d, _ := fixture(t, func(clone string) string { return clone }, func(string) []string { return []string{elsewhere} })
+			sl, err := d.Store.SlotByName(ctx, "zhuravel/widget#7")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.Store.DB().ExecContext(ctx, "UPDATE slots SET state = ? WHERE id = ?", store.SlotRemoved, sl.ID); err != nil {
+				t.Fatal(err)
+			}
+			return d
+		},
+		"a pool's repository": func(t *testing.T) doctorDeps {
+			t.Helper()
+			d, clone := fixture(t, func(string) string { return elsewhere }, one)
+			d.Config.Pools = []config.Pool{{Repo: "zhuravel/widget", MainClone: clone}}
+			return d
+		},
+	} {
+		if c, warned := doctorByName(doctorClonePaths(ctx, quiet(t)))[name]; warned {
+			t.Errorf("%s: %+v, want no warning", what, c)
 		}
 	}
 }

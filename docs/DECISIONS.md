@@ -1183,6 +1183,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestStatusSaysWhenTheDaemonRepairsABrokenSlotByItself (cli);
   TestTheSlotAutoRepairIsEverySixHoursByDefaultAndAUserConfigTurnsItOff, TestSlotAutoRepairEveryIsOffOrPositive
   (config). TestBrokenPoolSlotHoldsThePRWithAReason turns the key off, since it tests the dispatcher's wait.
+- **A head is read in its worktree's main clone, and a recorded clone outside the clone_root gives way**
+  (2026-12-24). Four per-PR repositories recorded the folder of an older `clone_root` as their main clone
+  (`repos.clone_path`) for five weeks: `clonePath` kept any recorded path that was still a git repository, so
+  discovery never ran again after the root moved, and `headClone` read every head in the recorded folder, which no
+  round fetched into. In three days: 1,358 `git ls-tree` "not a tree object" warnings, three automatic approvals
+  refused ("it cannot read where the head's links lead"), all 19 sessions quit before a move for no proof
+  (`round.project_reload_parked`) and 12 of 16 `engine.setup_failed`. Now `headClone` reads a head in the main
+  clone of the slot the PR holds, where its round's checkout fetched it, and in the recorded clone only for a PR
+  that holds no slot. `clonePath` keeps a recorded repository only under the watch's `clone_root`; for one outside
+  it the poll looks under the root and records the clone found there ("main clone: <found> (it replaces <old>, a
+  repository outside clone_root <root>)", `repo.clone_found`), and keeps the old one while the root holds none.
+  When the recorded clone changes, the failures kept for heads are dropped (`cloneMoved`), so they are read in
+  the new folder at once. A head no clone has is no longer read every 2 minutes for good: each read that fails
+  again doubles its wait (2, 4, 8, 16 and 32 minutes, then every hour, `linkRetryMax`), a fetch that brings the
+  head starts the wait over (`headFetched`, as before), and a failure the tree itself gives stays for good. The
+  warning "cannot read where the links of the head's tree lead" is kept by head, not by PR, and names the clone:
+  a PR is asked for its head and for the head it was reviewed at, and once both failed each read logged the
+  other's error again. `magnum doctor` warns of a per-PR repository whose recorded clone is not the main clone of
+  its worktrees (`recorded clone <repo>`: "the registry records <path> as the main clone of <repo>, but its 2
+  worktrees are of <path>: a PR that holds no worktree is read in the recorded clone, where no round fetches its
+  head"), in the clone paths group. Its fix says "nothing to do while the review daemon runs" when the poll
+  records the worktrees' clone by itself, and otherwise names the worktrees to remove or the `clone_root` to set.
+  The other readers of `repos.clone_path` want the clone the slots share objects with, so none depends on the
+  old folder: the inventory's list of main clones, the fix loop's look at a PR without a slot (`cloneOf`), the
+  directories of a held merge and the infra probe. Why an hour: a head that arrives with no fetch of magnum's
+  (another PR's fetch, a fetch by hand) is rare, and every path that brings one resets its wait. Rejected: a
+  `git rev-parse` before each read, to tell a missing commit from a git that failed (the tests' fake clones know no
+  commit, and one more process per read buys only a quieter log line); a new registry column for the clone's
+  root (out of scope: no schema change). Tests, failing first:
+  TestTheHeadsLinksAreReadInTheSlotsMainCloneWhenTheRecordedCloneIsAnotherFolder,
+  TestARecordedCloneOutsideTheCloneRootIsReplacedByTheFoundOne, TestAHeadTheCloneLacksIsReadAgainWithAGrowingWait
+  (mutant: the logged error kept by PR; one head is logged 8 times in 8 reads),
+  TestAHeadTheCloneGetsWithoutAFetchIsReadOnceItsWaitEnds (engine),
+  TestDoctorWarnsOfARecordedCloneThatIsNotTheSlotsMainClone (cli). No new dependencies.
 
 ## Scheduling
 

@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // cloneOf is where a watched repository's main clone is, as a round finds it
@@ -67,12 +70,19 @@ func doctorKnownRepos(ctx context.Context, d doctorDeps) ([]string, error) {
 // that repository would refuse, and warns in its words with its fix, so you
 // see it before a round fails. A pool's main_clone is configured by hand and
 // no round checks its origin, so neither does this; it only counts among the
-// paths (its reachability is doctorClones').
+// paths (its reachability is doctorClones'). Last come the repositories
+// whose recorded main clone is not their worktrees' (doctorRecordedClones).
 func doctorClonePaths(ctx context.Context, d doctorDeps) []doctorCheck {
-	const name = "clone paths"
 	if d.Config == nil || d.Run == nil {
 		return nil
 	}
+	return append(doctorMappedClones(ctx, d), doctorRecordedClones(ctx, d)...)
+}
+
+// doctorMappedClones are doctorClonePaths' checks of where each repository
+// maps to.
+func doctorMappedClones(ctx context.Context, d doctorDeps) []doctorCheck {
+	const name = "clone paths"
 	repos, err := doctorKnownRepos(ctx, d)
 	var out []doctorCheck
 	if err != nil {
@@ -161,4 +171,110 @@ func doctorSharedClone(g []cloneOf) doctorCheck {
 	fix := fmt.Sprintf("give one of the watches (%s) a clone_root of its own, or exclude one of the repositories in its [[watch]]",
 		strings.Join(owners, ", "))
 	return doctorWarned("clone path "+path, detail, fix)
+}
+
+// doctorRecordedClones warns of each per-PR repository a watch covers whose
+// recorded main clone (repos.clone_path, which the poll finds under the
+// watch's clone_root) is not the main clone of its worktrees (its per-PR
+// slots that are not removed), or that records none while it has
+// worktrees: a round fetches a PR's head into its worktree's main clone,
+// and a PR that holds no worktree is read in the recorded one (the gates'
+// read of a head's links, a look at a PR without a slot), so there its
+// head is missing, and with none recorded it has no clone to be read in.
+// Four repositories recorded the folder of an older
+// clone_root for five weeks, and nothing said so. The fix depends on where
+// the worktrees' clone is: under the watch's clone_root, the review daemon
+// records it by itself at its next poll (engine's clonePath); elsewhere,
+// the watch's clone_root or the worktrees are yours to change. Nothing is
+// said of a repository without worktrees, nor of a pool's, whose main clone
+// is the config's.
+func doctorRecordedClones(ctx context.Context, d doctorDeps) []doctorCheck {
+	if d.Config == nil || d.Store == nil {
+		return nil
+	}
+	repos, err := d.Store.ListRepos(ctx)
+	if err != nil {
+		return nil // doctorMappedClones said so
+	}
+	worktrees, err := d.Store.ListSlots(ctx, store.SlotFilter{Kind: store.SlotKindPerPR})
+	if err != nil {
+		return []doctorCheck{doctorWarned("recorded clones", "could not list the registry's slots: "+err.Error(), "run `magnum doctor` again")}
+	}
+	key := func(p string) string { return strings.ToLower(fsx.Canon(paths.Expand(p))) } // as doctorClonePaths compares paths
+	var out []doctorCheck
+	for _, r := range repos {
+		full := r.FullName()
+		w := d.Config.WatchFor(full)
+		if w == nil || d.Config.PoolFor(full) != nil || r.Mode != store.RepoModePerPR {
+			continue
+		}
+		recorded := store.Deref(r.ClonePath)
+		byMain := map[string][]store.Slot{} // a main clone that is not the recorded one -> its worktrees
+		var mains []string
+		for _, sl := range worktrees {
+			if !strings.EqualFold(sl.RepoFullName, full) || sl.State == store.SlotRemoved || sl.MainClone == "" ||
+				(recorded != "" && key(sl.MainClone) == key(recorded)) {
+				continue
+			}
+			if _, ok := byMain[sl.MainClone]; !ok {
+				mains = append(mains, sl.MainClone)
+			}
+			byMain[sl.MainClone] = append(byMain[sl.MainClone], sl)
+		}
+		for _, main := range mains {
+			out = append(out, doctorRecordedClone(*w, full, recorded, main, byMain[main]))
+		}
+	}
+	return out
+}
+
+// doctorRecordedClone is the WARN for repository full of watch w, whose
+// recorded main clone ("" for none) is not main, the main clone of its
+// worktrees of. Its fix says what the review daemon does by itself: the
+// poll records the clone it finds right in the watch's clone_root, unless
+// the recorded folder is a repository under that root, which it keeps
+// (engine's clonePath). Otherwise the worktrees are yours to remove (a
+// round makes a PR's worktree of the clone found under the clone_root), or
+// the clone_root yours to point at their clone.
+func doctorRecordedClone(w config.Watch, full, recorded, main string, of []store.Slot) doctorCheck {
+	records, cost := "no main clone of "+full, "has no clone to be read in"
+	if recorded != "" {
+		records = inspTilde(paths.Expand(recorded)) + " as the main clone of " + full
+		cost = "is read in the recorded clone, where no round fetches its head"
+	}
+	trees := "worktree " + of[0].Name + " is"
+	if len(of) > 1 {
+		trees = fmt.Sprintf("%d worktrees are", len(of))
+	}
+	detail := fmt.Sprintf("the registry records %s, but its %s of %s: a PR that holds no worktree %s", records, trees, inspTilde(main), cost)
+	root := slots.CloneRoot(w)
+	found := doctorUnder(filepath.Dir(filepath.Clean(main)), root, true) // right in the root, where discovery looks
+	kept := recorded != "" && gitx.IsRepo(paths.Expand(recorded)) && doctorUnder(paths.Expand(recorded), root, false)
+	var fix string
+	switch {
+	case found && !kept:
+		fix = fmt.Sprintf("nothing to do while the review daemon runs (`magnum status`): its next poll of %s records %s, the clone under clone_root %s",
+			full, inspTilde(main), inspTilde(root))
+	default:
+		fix = fmt.Sprintf("remove the worktrees (`magnum cleanup --slot <name> --remove`): the next rounds make theirs of the clone found under clone_root %s of watch %s",
+			inspTilde(root), w.Owner)
+		if !found {
+			fix += "; to keep the worktrees' clone, set that clone_root to " + inspTilde(filepath.Dir(filepath.Clean(main))) + " instead"
+		}
+	}
+	return doctorWarned("recorded clone "+full, detail, fix)
+}
+
+// doctorUnder reports whether dir is root or, unless exact, a folder below
+// it, as written or with symlinks resolved, in any case: the engine's own
+// test of a recorded clone under a clone_root (dirUnder).
+func doctorUnder(dir, root string, exact bool) bool {
+	within := func(d, r string) bool {
+		rel, err := filepath.Rel(strings.ToLower(r), strings.ToLower(d))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false
+		}
+		return !exact || rel == "."
+	}
+	return within(filepath.Clean(dir), filepath.Clean(root)) || within(fsx.Canon(dir), fsx.Canon(root))
 }
