@@ -31826,8 +31826,10 @@ func (c *Client) BranchRules(ctx context.Context, owner, repo, branch string) (B
     /repos/{o}/{r}/rules/branches/{branch}, readable with read access):
     its pull_request rules. Several rulesets can apply to one branch, and GitHub
     enforces each: the rules merge to the highest count of approvals and any
-    flag one sets. A branch no such rule covers requires nothing. One page of
-    100 rules is read. Any failure is an error, a 403 or a 404 too (matching
+    flag one sets. A branch no such rule covers requires nothing, and neither
+    does a branch of a repository whose plan has no rulesets (noRulesetsPlan:
+    GitHub's 403 for it is an answer, logged at Debug). One page of 100 rules
+    is read. Any other failure is an error, another 403 or a 404 too (matching
     ErrForbidden or ErrNotFound): GitHub did not say which rules apply.
 
 func (c *Client) CIStates(ctx context.Context, prs []PRRadar) (map[string]CIState, RateLimit, error)

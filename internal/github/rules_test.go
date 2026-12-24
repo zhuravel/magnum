@@ -92,6 +92,47 @@ func TestBranchRulesWithNoPullRequestRuleRequireNothing(t *testing.T) {
 	}
 }
 
+// GitHub answers the rules of a private repository on a plan without
+// rulesets with 403 "Upgrade to GitHub Pro or make this repository public
+// to enable this feature." (two repositories, read again every 5 minutes
+// as a failure: 1,624 warnings in three days). That is an answer: no
+// ruleset applies, so the branch requires nothing, and the call is taken
+// for an answer (logged at Debug). Any other 403 stays a failure: a token
+// without the permission, a rate limit, and a 404 too.
+func TestAPlanWithoutRulesetsReadsAsNoRules(t *testing.T) {
+	for _, body := range []string{upgradeBody,
+		`{"message":"Upgrade to GitHub Team or make this repository public to enable this feature.","documentation_url":"https://docs.github.com/rest","status":"403"}`} {
+		r := &answerRunner{Runner: requiredFake(t, 403, body, 0, "")}
+		got, err := (&Client{Run: r}).BranchRules(context.Background(), "example", "repo", "main")
+		if err != nil || got != (BranchRules{}) {
+			t.Fatalf("%s: rules = %+v, %v; want no rules and no error", body, got, err)
+		}
+		if !reflect.DeepEqual(r.expected, []bool{true}) {
+			t.Errorf("%s: failed calls taken for answers = %v, want the one", body, r.expected)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   error
+	}{
+		{"a token without the permission", 403, `{"message":"Resource not accessible by personal access token","documentation_url":"https://docs.github.com/rest","status":"403"}`, ErrForbidden},
+		{"an App without the permission", 403, `{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest","status":"403"}`, ErrForbidden},
+		{"a rate limit", 403, `{"message":"API rate limit exceeded for installation"}`, ErrRateLimited},
+		{"the plan's words under another status", 404, upgradeBody, ErrNotFound},
+		{"not found", 404, notFoundBody, ErrNotFound},
+	} {
+		r := &answerRunner{Runner: requiredFake(t, tc.status, tc.body, 0, "")}
+		if got, err := (&Client{Run: r}).BranchRules(context.Background(), "example", "repo", "main"); !errors.Is(err, tc.want) || got != (BranchRules{}) {
+			t.Errorf("%s: rules = %+v, %v; want an error matching %v", tc.name, got, err, tc.want)
+		}
+		if !reflect.DeepEqual(r.expected, []bool{false}) {
+			t.Errorf("%s: failed calls taken for answers = %v, want none: it warns", tc.name, r.expected)
+		}
+	}
+}
+
 // Whether the identity that asks can merge a pull request past what blocks
 // it (an admin's power over the branch rules) is GitHub's
 // viewerCanMergeAsAdmin of the pull request, read as that identity: true

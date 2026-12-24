@@ -28903,6 +28903,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
   that replay a hit never counted. Tests: TestANewHitCountsOnlyWhenTheSecondReplayReportsItToo and
   TestANewHitBothReplaysReportFailsTheProposal (learn), TestANewHitCountsOnlyWhenTheSecondReplayReportsItToo and
   TestANewHitBothReplaysReportFailsTheGate (engine, counting the replays). No new dependencies.
+- **A plan without rulesets reads as no rules** (2026-12-24). GitHub answers the rules of a branch of a private
+  repository on a plan without rulesets with 403 "Upgrade to GitHub Pro or make this repository public to enable
+  this feature.". `github.Client.BranchRules` took every 403 for a failure, so the poll's read of the merge facts
+  (`keepRepoRules`) recorded a failed read and tried again every 5 minutes for good: two repositories, 1,624
+  warnings in three days and about 20 REST calls an hour, and a blocked merge there would read "magnum's read of
+  the branch rules failed". That 403 is an answer: no ruleset applies, so the branch asks nothing of a pull request.
+  `BranchRules` now returns no rules and no error for it (`noRulesetsPlan`: status 403 and a message that starts
+  "Upgrade to GitHub " and holds "or make this repository public to enable this feature", whichever plan it
+  names), and the call is taken for an answer, so it is logged at Debug. `keepRepoRules` needs no change: the
+  record says read, and the next read comes an hour later (`mergeRulesEvery`). A 403 for a missing permission
+  ("Resource not accessible by personal access token", "… by integration"), a rate limit and a 404 stay
+  failures: there GitHub did not say which rules apply. The required checks' read of the same endpoint
+  (`RequiredChecksOf`) already took any 403 or 404 for "GitHub does not say". Rejected: any 403 as an answer
+  (a token that lost its scope would read as "no rules", and a blocked merge would be called yours). Tests,
+  failing first: TestAPlanWithoutRulesetsReadsAsNoRules (github), TestNoRulesetsIsNotReadAgainEveryFiveMinutes
+  (engine, through the real client on a fake gh). No new dependencies.
 
 ## The factory (2026-11-03)
 

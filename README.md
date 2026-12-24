@@ -5774,7 +5774,10 @@ them), never a colleague's. The required checks are the ones Magnum's CI wait re
 GitHub's list for the default branch (its rulesets, else its classic branch protection), without the checks
 `ignore_checks` names. After each poll of a repository with open PRs, Magnum reads, off the tick, the rules
 GitHub applies to its default branch beside those checks (kv `repo.<owner>/<repo>.rules`: the approvals,
-whether the last push must be approved; once an hour). For your own PR whose review decision is APPROVED, whose
+whether the last push must be approved; once an hour). A private repository on a plan without rulesets answers
+that read with 403 "Upgrade to GitHub Pro or make this repository public to enable this feature.": that is an
+answer, no rule applies, so it is recorded as read and read again an hour later (a 403 for a missing permission
+stays a failed read). For your own PR whose review decision is APPROVED, whose
 merge GitHub marks BLOCKED at its head and whose required checks passed there, it then reads as your gh
 identity (never the App) whether you can merge past the block (kv `pr.<id>.merge_past`: the head, the answer
 and when, and when a read was last tried and why it failed; once per head and again after an hour; none while

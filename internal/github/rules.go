@@ -2,8 +2,11 @@ package github
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/zhuravel/magnum/internal/execx"
 )
 
 // BranchRules are what the rulesets that apply to a branch ask of a pull
@@ -26,9 +29,12 @@ type BranchRules struct {
 // /repos/{o}/{r}/rules/branches/{branch}, readable with read access): its
 // pull_request rules. Several rulesets can apply to one branch, and GitHub
 // enforces each: the rules merge to the highest count of approvals and any
-// flag one sets. A branch no such rule covers requires nothing. One page of
-// 100 rules is read. Any failure is an error, a 403 or a 404 too (matching
-// ErrForbidden or ErrNotFound): GitHub did not say which rules apply.
+// flag one sets. A branch no such rule covers requires nothing, and neither
+// does a branch of a repository whose plan has no rulesets (noRulesetsPlan:
+// GitHub's 403 for it is an answer, logged at Debug). One page of 100 rules
+// is read. Any other failure is an error, another 403 or a 404 too
+// (matching ErrForbidden or ErrNotFound): GitHub did not say which rules
+// apply.
 func (c *Client) BranchRules(ctx context.Context, owner, repo, branch string) (BranchRules, error) {
 	if err := checkRepo(owner, repo); err != nil {
 		return BranchRules{}, err
@@ -47,7 +53,21 @@ func (c *Client) BranchRules(ctx context.Context, owner, repo, branch string) (B
 		} `json:"parameters"`
 	}
 	op := fmt.Sprintf("rules %s/%s %s", owner, repo, branch)
-	if err := c.rest(ctx, op, "GET", fmt.Sprintf("repos/%s/%s/rules/branches/%s?per_page=100", owner, repo, branch), nil, false, &rules); err != nil {
+	path := fmt.Sprintf("repos/%s/%s/rules/branches/%s?per_page=100", owner, repo, branch)
+	// gh exits 1 for the plan's answer as for a 500, so its status and words decide.
+	answer := func(res execx.Result) bool {
+		return noRulesetsPlan(ghFailure(op, res, &execx.ExitError{Code: res.Code}))
+	}
+	err := c.restOnce(ctx, op, "GET", path, nil, nil, false, &rules, answer)
+	if retry, rerr := c.reauthorize(ctx, err); retry {
+		err = c.restOnce(ctx, op, "GET", path, nil, nil, false, &rules, answer)
+	} else {
+		err = rerr
+	}
+	switch {
+	case noRulesetsPlan(err):
+		return BranchRules{}, nil
+	case err != nil:
 		return BranchRules{}, err
 	}
 	var out BranchRules
@@ -61,6 +81,22 @@ func (c *Client) BranchRules(ctx context.Context, owner, repo, branch string) (B
 		}
 	}
 	return out, nil
+}
+
+// noRulesetsPlan reports whether err is GitHub's answer for a repository
+// whose plan has no rulesets (a private repository on a free plan): HTTP
+// 403 with the message "Upgrade to GitHub Pro or make this repository
+// public to enable this feature.", whichever plan it names. That is no
+// refusal of the identity that asks: a 403 for a missing permission reads
+// "Resource not accessible by ..." and a rate limit names the limit, and
+// both stay failures.
+func noRulesetsPlan(err error) bool {
+	api, ok := errors.AsType[*APIError](err)
+	if !ok || api.Status != 403 {
+		return false
+	}
+	msg := strings.ToLower(api.Message)
+	return strings.HasPrefix(msg, "upgrade to github ") && strings.Contains(msg, " or make this repository public to enable this feature")
 }
 
 // canMergeAsAdminQuery reads whether the viewer can merge a pull request

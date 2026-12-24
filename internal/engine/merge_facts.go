@@ -197,7 +197,10 @@ func (e *Engine) operatorReader(w config.Watch) (string, mergePastReader) {
 // failure, a read that ran out of time too), records the read, and returns
 // the record; ok is false when no rules of branch were ever read. Only ctx
 // ending (the daemon stopping) leaves no record. A failure is logged once
-// while its cause stays.
+// while its cause stays. A repository whose plan has no rulesets is no
+// failure: github.Client.BranchRules reads GitHub's 403 for it as no rules,
+// so the record says read and the next read comes mergeRulesEvery later (it
+// was tried again every mergeRetryEvery for good).
 func (e *Engine) keepRepoRules(ctx, read context.Context, rr branchRulesReader, repo store.Repo, branch string, now time.Time) (RepoRules, bool) {
 	full := repo.FullName()
 	key := KVRepoRules(full)
