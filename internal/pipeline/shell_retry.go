@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // A shell role's command whose stop magnum could not prove when it ended
@@ -20,36 +21,69 @@ import (
 // (round.unresolved). On 2026-12-24 such a command had in fact stopped: the
 // pane's server answered nothing for ten minutes, nothing looked again once
 // it did, and the operator aborted the round 26 minutes later. The round
-// now tries the stop again while it waits for its other roles (retryStops,
-// every shellRetryEvery), once more at its end (lastStops), and at a
-// restart as before (retryUnresolved), and a stop proven then writes one
-// event (eventShellStopped).
+// now looks again while it waits for its other roles (retryStops, after
+// shellRetryAfter), once more at its end (lastStops), and at a restart as
+// before (retryUnresolved), and a stop proven then writes one event
+// (eventShellStopped).
+//
+// A look is not the run's stop over again (lookAgain): it waits for nothing,
+// sends no key, repeats no event of the stop and ends when the round is
+// cancelled. Only a restart, which decides about the checkout, stops as the
+// run's end did (stopShell).
 
-// shellRetryEvery is how long after a stop that proved nothing, the run's
-// own or a later try, a waiting round tries it again.
-const shellRetryEvery = 30 * time.Second
+// shellRetryAfter is how long after a stop that proved nothing a waiting
+// round looks again, for a run that had tries looks so far: 30 seconds
+// after the run's own stop, then 1 and 2 minutes after the looks, then
+// every 5 minutes. A pane server that was slow for a moment is looked at
+// soon; a process that outlives SIGKILL is not signalled twice a minute for
+// the length of a judge's turn.
+func shellRetryAfter(tries int) time.Duration {
+	steps := [...]time.Duration{30 * time.Second, time.Minute, 2 * time.Minute}
+	if tries < len(steps) {
+		return steps[tries]
+	}
+	return 5 * time.Minute
+}
 
 // eventShellStopped is recorded (info) once for a shell role's run whose
 // command magnum could not prove stopped when it ended the run and proved
 // stopped later in the round: the role, the run, the seconds since the run's
-// end and the tries it took.
+// end and the looks it took.
 const eventShellStopped = "round.shell_stopped"
 
 // unstopped is a shell role's run on the round's books: magnum ended it at
-// ended and has not proven since, in tries more tries, that its command
-// stopped. err is why the last try of a pass proved nothing
-// (stopUnresolved's answer; not kept on the books).
+// ended and has not proven since, in tries looks, that its command stopped;
+// a wait's next look is due at next. err is why the last look of a pass
+// proved nothing (stopUnresolved's answer; not kept on the books).
 type unstopped struct {
 	run   store.Run
 	ended time.Time
 	tries int
+	next  time.Time
 	err   error
 }
 
+// pass is who looks at the round's books (stopUnresolved).
+type pass int
+
+const (
+	// passWait is a waiting role's: the runs whose look is due, each by
+	// lookAgain, under the round's cancel.
+	passWait pass = iota
+	// passEnd is the round's end's: every run, by lookAgain, under the
+	// round's cancel.
+	passEnd
+	// passRestart is a restart's: every run, by stopShell (its waits, its
+	// presses, the stop's own events), which ends even when the round does,
+	// as the stop at the run's end.
+	passRestart
+)
+
 // keepUnresolved puts run, role's, on the round's books: magnum ended it at
 // ended and could not prove that its command stopped. A run already there
-// keeps its first end and its tries (a role that panicked after its stop is
-// stopped again). The next try of a wait is due shellRetryEvery from now.
+// keeps its first end, its tries and its next look (a role that panicked
+// after its stop is stopped again). A wait's first look is due
+// shellRetryAfter(0) from now.
 func (rd *round) keepUnresolved(role string, run store.Run, ended time.Time) {
 	rd.mu.Lock()
 	defer rd.mu.Unlock()
@@ -57,27 +91,34 @@ func (rd *round) keepUnresolved(role string, run store.Run, ended time.Time) {
 		rd.unresolved = map[string]unstopped{}
 	}
 	if cur, ok := rd.unresolved[role]; !ok || cur.run.ID != run.ID {
-		rd.unresolved[role] = unstopped{run: run, ended: ended}
+		rd.unresolved[role] = unstopped{run: run, ended: ended, next: rd.r.now().Add(shellRetryAfter(0))}
 	}
-	rd.retryAt = rd.r.now().Add(shellRetryEvery)
 }
 
-// retryDue reports whether a wait's try is due: a run is on the books and
-// shellRetryEvery passed since the last stop that proved nothing.
+// retryDue reports whether a wait's look is due: a run on the books whose
+// next look's time has come.
 func (rd *round) retryDue() bool {
 	rd.mu.Lock()
 	defer rd.mu.Unlock()
-	return len(rd.unresolved) > 0 && !rd.r.now().Before(rd.retryAt)
+	now := rd.r.now()
+	for _, u := range rd.unresolved {
+		if !now.Before(u.next) {
+			return true
+		}
+	}
+	return false
 }
 
 // retryStops is a wait's look at the round's books before each of its
-// sleeps (round.wait): when a try is due it makes a pass over them
-// (stopUnresolved) on the waiting goroutine, so its role's next poll waits
-// for the pass, which stopShell bounds (its waits, its presses, StopShell).
-// One pass runs at a time: the other roles' waits find it in flight and go
-// on polling. A try that proves nothing is a log line, not a warning (the
-// run's own stop said it once). A wait whose stage was cut makes none: the
-// restart or the round's end looks.
+// sleeps (round.wait): when a look is due it makes a pass over the runs it
+// is due for (stopUnresolved) on the waiting goroutine, so its role's next
+// poll waits for the pass, which is one read of each such run's pane where
+// nothing is to stop, and ends at once when ctx does (a cut stage, an
+// abort, a shutdown). One pass runs at a time: the other roles' waits find
+// it in flight and go on polling. A look that proves nothing writes no
+// event and no warning (the run's own stop said it), only a debug line. A
+// wait whose stage was cut makes none: the restart or the round's end
+// looks.
 func (rd *round) retryStops(ctx context.Context) {
 	if ctx.Err() != nil || !rd.retryDue() || !rd.stopMu.TryLock() {
 		return
@@ -86,15 +127,19 @@ func (rd *round) retryStops(ctx context.Context) {
 	if !rd.retryDue() { // a pass that ended meanwhile
 		return
 	}
-	rd.logUnproven(rd.stopUnresolved(ctx), "")
+	for _, u := range rd.stopUnresolved(ctx, passWait) {
+		rd.logAt(slog.LevelDebug, "pipeline: %s: %s (run %s) is still not proven stopped, %s after its run ended (look %d): %s",
+			rd.subject, u.run.Role, u.run.ID, rd.r.now().Sub(u.ended).Round(time.Second), u.tries, execx.Redact(u.err.Error()))
+	}
 }
 
 // lastStops is the round's last pass over its books, at its end (done), for
 // the runs whose stop no wait proved: a round whose other roles ended
-// within shellRetryEvery, or whose only waits were other shell commands',
-// looks once all the same. What is still unproven then is the PR's next
-// round's to look at, before its checkout (agents.Manager.ClearShellPanes).
-// A round whose context ended makes no pass.
+// before a look was due, or whose only waits were other shell commands',
+// looks once all the same. A run still unproven then gets one warning that
+// says so, with its looks; it is the PR's next round's to look at, before
+// its checkout (agents.Manager.ClearShellPanes). A round whose context
+// ended makes no pass, and one cancelled during the pass says nothing.
 func (rd *round) lastStops(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
@@ -106,42 +151,57 @@ func (rd *round) lastStops(ctx context.Context) {
 		return
 	}
 	rd.stopMu.Lock()
-	defer rd.stopMu.Unlock()
-	rd.logUnproven(rd.stopUnresolved(ctx), " at the round's end")
-}
-
-// logUnproven logs the runs a pass left on the books, when (" at the
-// round's end", or "" for a wait's try).
-func (rd *round) logUnproven(left []unstopped, when string) {
+	left := rd.stopUnresolved(ctx, passEnd)
+	rd.stopMu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	for _, u := range left {
-		rd.logf("pipeline: %s: %s (run %s) is still not proven stopped%s, %s after its run ended (try %d): %s",
-			rd.subject, u.run.Role, u.run.ID, when, rd.r.now().Sub(u.ended).Round(time.Second), u.tries, execx.Redact(u.err.Error()))
+		rd.warn(ctx, "%s (run %s) is still not proven stopped at the round's end, %s after its run ended (%s): %s",
+			u.run.Role, u.run.ID, rd.r.now().Sub(u.ended).Round(time.Second), textx.Count(u.tries, "look", "looks"), execx.Redact(u.err.Error()))
 	}
 }
 
-// stopUnresolved makes one pass over the round's books: stopShell again
-// for each run on them, in the roles' order. A run whose stop is proven now
-// leaves the books and gets its one event (eventShellStopped), which says
-// how long after the run's end. It returns the runs still on the books,
-// each with why its try proved nothing, and sets when a wait's next try is
-// due. The caller holds stopMu: passes never overlap, so no run is stopped
-// twice at once and none gets two events.
-func (rd *round) stopUnresolved(ctx context.Context) []unstopped {
+// stopUnresolved makes one pass over the round's books, as p says: for each
+// run in the roles' order (passWait: each whose look is due), lookAgain, or
+// stopShell for a restart. A run whose stop is proven now leaves the books
+// and gets its one event (eventShellStopped), which says how long after the
+// run's end. It returns the runs it looked at that are still on the books,
+// each with why its look proved nothing, and sets when a wait's next look
+// at each is due (shellRetryAfter). A look that the round's cancel cut
+// (passWait, passEnd) ends the pass and counts as none. The caller holds
+// stopMu: passes never overlap, so no run is stopped twice at once and none
+// gets two events.
+func (rd *round) stopUnresolved(ctx context.Context, p pass) []unstopped {
 	rd.mu.Lock()
 	books := maps.Clone(rd.unresolved)
 	rd.mu.Unlock()
+	now := rd.r.now()
+	stop := rd.lookAgain
+	if p == passRestart {
+		stop = rd.stopShell
+	}
 	var left []unstopped
 	for _, role := range slices.Sorted(maps.Keys(books)) {
 		u := books[role]
-		u.err = rd.stopShellSafely(ctx, u.run)
+		if p == passWait && now.Before(u.next) {
+			continue
+		}
+		if p != passRestart && ctx.Err() != nil {
+			break
+		}
+		u.err = rd.stopShellSafely(ctx, stop, u.run)
+		if u.err != nil && p != passRestart && ctx.Err() != nil {
+			break // the round's cancel cut the look: it says nothing about the command
+		}
 		u.tries++
 		rd.mu.Lock()
 		cur, ok := rd.unresolved[role]
-		if ok = ok && cur.run.ID == u.run.ID; ok { // still the run this pass tried
+		if ok = ok && cur.run.ID == u.run.ID; ok { // still the run this pass looked at
 			if u.err == nil {
 				delete(rd.unresolved, role)
 			} else {
-				cur.tries = u.tries
+				cur.tries, cur.next = u.tries, rd.r.now().Add(shellRetryAfter(u.tries))
 				rd.unresolved[role] = cur
 			}
 		}
@@ -156,22 +216,36 @@ func (rd *round) stopUnresolved(ctx context.Context) []unstopped {
 				map[string]any{"run": u.run.ID, "role": role, "seconds": int(after / time.Second), "tries": u.tries})
 		}
 	}
-	rd.mu.Lock()
-	rd.retryAt = rd.r.now().Add(shellRetryEvery)
-	rd.mu.Unlock()
 	return left
 }
 
-// stopShellSafely is stopShell for a pass over the books, which runs on a
-// waiting role's goroutine or at the round's end: a stop that panics there
-// would fail a role that did nothing wrong, or take the daemon down, so it
-// is logged with its stack and counts as a stop that proved nothing.
-func (rd *round) stopShellSafely(ctx context.Context, run store.Run) (err error) {
+// lookAgain is a later look at run, whose stop the round could not prove:
+// Agents.StopShellAgain, which reads the run's pane once, proves the stop
+// where the command and its job are gone, and signals what is still the
+// run's own (its token in the pane's foreground). Unlike the run's stop
+// (stopShell) it waits for no idle shell and sends no key: the run's end
+// made its presses, and InterruptShell's plain ctrl+c for a custom role's
+// line without the run token would key whatever runs in the role's pane at
+// every look. It repeats no event of the stop (StopShellAgain), and it runs
+// under ctx: a round that is cancelled ends it at once.
+func (rd *round) lookAgain(ctx context.Context, run store.Run) error {
+	if !rd.r.Agents.ShellLaunched(run.ID) {
+		return nil
+	}
+	return rd.r.Agents.StopShellAgain(ctx, run)
+}
+
+// stopShellSafely is stop (lookAgain, stopShell) for a pass over the books,
+// which runs on a waiting role's goroutine or at the round's end: a stop
+// that panics there would fail a role that did nothing wrong, or take the
+// daemon down, so it is logged with its stack and counts as a stop that
+// proved nothing.
+func (rd *round) stopShellSafely(ctx context.Context, stop func(context.Context, store.Run) error, run store.Run) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			rd.logAt(slog.LevelError, "pipeline: %s: the stop of %s (run %s) panicked: %v\n%s", rd.subject, run.Role, run.ID, r, debug.Stack())
 			err = errors.New("the stop panicked")
 		}
 	}()
-	return rd.stopShell(ctx, run)
+	return stop(ctx, run)
 }

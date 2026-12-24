@@ -84,8 +84,8 @@ func (rd *round) submitAndWait(ctx context.Context, run store.Run, text string, 
 // id, does not count), or timeout passes. The observe pass's run-ended
 // broadcast (Runner.Ended) cuts a poll's sleep short: the channel is taken
 // before each read of the run, so an end between the read and the sleep
-// wakes it too. Before each sleep the wait also tries again, when a try is
-// due, to stop a shell command whose stop the round could not prove
+// wakes it too. Before each sleep the wait also looks again, when a look is
+// due, at a shell command whose stop the round could not prove
 // (retryStops).
 func (rd *round) wait(ctx context.Context, runID string, timeout time.Duration, resultFile string, ids map[string]bool) turn {
 	deadline := rd.r.now().Add(timeout)

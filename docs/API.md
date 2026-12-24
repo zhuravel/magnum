@@ -3410,6 +3410,18 @@ func (m *Manager) StopShell(ctx context.Context, run store.Run) error
     running. Without Deps.Signal nothing is signalled. It never marks a human at
     work.
 
+func (m *Manager) StopShellAgain(ctx context.Context, run store.Run) error
+    StopShellAgain is StopShell for a later look at a run whose stop proved
+    nothing: a round looks every half minute to five minutes while it
+    goes on (pipeline's shell_retry.go). The proof, the signals and the
+    success are StopShell's, and it sends no key. It differs in its events:
+    a look records an EventShellStopBegin only when the run has none yet,
+    and an EventShellStopFailed only for a cause the run has not failed with
+    (saysStop), so a process that outlives SIGKILL is said once, not at every
+    look, while a look that is the first to signal still leaves its trace.
+    EventShellStopped is recorded as ever, once, by the stop that works. It runs
+    under ctx: a round that is cancelled ends its look.
+
 func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error
     Submit sends text to the live agent of run's role and records the
     outcome. The run must be pending (a run once submitted is observed,
@@ -39682,6 +39694,9 @@ type Agents interface {
 	// run whose line was never typed gets no key and needs no stop).
 	StopShell(ctx context.Context, run store.Run) error
 	InterruptShell(ctx context.Context, run store.Run) error
+	// StopShellAgain is StopShell for a later look at a run whose stop
+	// proved nothing (round.lookAgain): it repeats no event of the stop.
+	StopShellAgain(ctx context.Context, run store.Run) error
 	ShellLaunched(runID string) bool
 	ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
 	PreflightRole(ctx context.Context, role config.Role) error
@@ -51019,10 +51034,11 @@ const DefaultPoll = 250 * time.Millisecond
     zero: herdr's client polls its idle shell this often.
 
 const FailedReadsLimit = 10 * time.Minute
-    FailedReadsLimit is how long WaitIdleShell and PaneWaitOutput go on while
-    every read of their pane fails as a request that timed out or a server that
-    could not be reached (passing): a wait whose own bound is longer gives up
-    then, with the last read's error.
+    FailedReadsLimit is how long PaneWaitOutput goes on while every read of
+    its pane fails as a request that timed out or a server that could not be
+    reached (passing): a wait whose own bound is longer gives up then. It is
+    the long wait, for a shell command's done marker on a round's goroutine,
+    and a pane server may answer nothing for minutes while the command works.
 
 
 FUNCTIONS
@@ -51268,17 +51284,20 @@ func (s *Shim) PaneWaitOutput(ctx context.Context, paneID string, o herdr.WaitOu
     matches o.Match, a literal substring or, with o.Regex, a regular expression
     (Go's syntax, which takes magnum's patterns as herdr's Rust one does). The
     text already there counts. The source is o.Source ("" is herdr's default,
-    recent) and its last o.Lines lines. A pattern that does not compile,
-    or a source the contract has no word for, is refused before the backend
-    is called (invalid_request). o.Timeout bounds the wait (zero: until ctx
-    is done); running out of it is herdr's own timeout code, and so is a read
-    that fails once it has run out (the caller's context still live), whatever
-    its error's class but a pane gone (pane_not_found), as WaitIdleShell's.
-    A read that fails while the wait has time, as a request that timed out
-    or a server that could not be reached, does not end the wait either,
-    as WaitIdleShell's: it ends when a read answers with the match, at its bound
-    or after FailedReadsLimit of failed reads in a row, with the last read's
-    error in its own class. MatchedLine is the whole line the match starts on.
+    recent) and its last o.Lines lines. A pattern that does not compile, or a
+    source the contract has no word for, is refused before the backend is called
+    (invalid_request). o.Timeout bounds the wait (zero: until ctx is done);
+    running out of it is herdr's own timeout code, and so is a read that fails
+    once it has run out (the caller's context still live) after a read that
+    answered, whatever its error's class but a pane gone (pane_not_found),
+    as WaitIdleShell's. A read that fails while the wait has time, as a request
+    that timed out or a server that could not be reached, does not end the
+    wait either: it reads again after failedReadPause until a read answers,
+    its bound runs out or its reads failed for FailedReadsLimit in a row.
+    A wait that gives up then, or whose bound runs out after a read that failed
+    or with no read answered, is no timeout, as WaitIdleShell's (readsFailed):
+    the role whose command it waits for does not end as timed out. MatchedLine
+    is the whole line the match starts on.
 
 func (s *Shim) Restarts() Restart
     Restarts is every restart of the backend's server the shim and its copies
@@ -51316,22 +51335,25 @@ func (s *Shim) WaitIdleShell(ctx context.Context, paneID string, timeout time.Du
     expires at once, before any call. Its timeout is herdr.ErrTimeout naming
     the wait, its bound and the foreground of the last poll that answered
     (idleTimeoutErr); it returns the last process info seen. A poll that fails
-    once the wait's own bound has run out (the caller's context still live) is
-    that timeout, whatever its error's class: a dial at the wait's end fails in
-    the backend's words ("i/o timeout", which herdr-core's adapter once classed
-    unavailable), and a quit whose agent stayed in its pane must read as one,
-    not as an outage. A pane gone (pane_not_found) is the exception, checked
-    first: it stays gone, which a quit reads as its agent quit. No poll starts
-    once the bound has run out.
+    once the wait's own bound has run out (the caller's context still live),
+    after a poll that answered, is that timeout, whatever its error's class:
+    a dial at the wait's end fails in the backend's words ("i/o timeout",
+    which herdr-core's adapter once classed unavailable), and a quit whose
+    agent stayed in its pane must read as one, not as an outage. A pane gone
+    (pane_not_found) is the exception, checked first: it stays gone, which a
+    quit reads as its agent quit. No poll starts once the bound has run out.
 
     A poll that fails while the wait has time, as a request that timed out
     or a server that could not be reached (passing), does not end the wait:
-    it polls again after failedReadPause, until a poll answers, its bound
-    runs out or its polls failed for FailedReadsLimit in a row. The error
-    is then the last poll's, in its own class, with the wait and its bound
-    (failedReads.ranOut) or those minutes (gaveUp) named: a wait that ends in
-    such a row is no timeout of its own, since no poll says what the pane ran.
-    Any other error ends the wait at once, and so does the caller's context.
+    it polls again after failedReadPause, and gives up at the second such poll
+    in a row (idleFailedReads): one slow answer is survived, an outage is not
+    waited out, since some callers are on a daemon's loop. A wait that gives up,
+    or whose bound runs out after a poll that failed or with no poll answered
+    (atBound), is no timeout: no poll says what the pane runs, and the callers
+    read a timeout as a busy pane. Its error is an unreachable pane server's
+    (readsFailed: herdr.ErrUnavailable, never herdr.IsTimeout) and names the
+    wait, the reads or the bound, and the last poll's error. Any other error
+    ends the wait at once, and so does the caller's context.
 
 func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error
     WorkspaceClose closes a group and its panes (CloseGroup): their going is no

@@ -308,11 +308,13 @@ func lineTagged(line, runID string) bool {
 	return runID != "" && strings.Contains(line, shellLine([]string{"--run", runID}))
 }
 
-// shellDone drops run runID from the launched runs: its command ended (its
-// done marker came) or its stop was proven.
+// shellDone drops run runID from the launched runs, and what its stops
+// recorded with it (stopSaid): its command ended (its done marker came) or
+// its stop was proven.
 func (m *Manager) shellDone(runID string) {
 	m.mu.Lock()
 	delete(m.launched, runID)
+	delete(m.stopSaid, runID)
 	m.mu.Unlock()
 }
 
@@ -494,6 +496,54 @@ func (m *Manager) StopShell(ctx context.Context, run store.Run) error {
 	return nil
 }
 
+// StopShellAgain is StopShell for a later look at a run whose stop proved
+// nothing: a round looks every half minute to five minutes while it goes on
+// (pipeline's shell_retry.go). The proof, the signals and the success are
+// StopShell's, and it sends no key. It differs in its events: a look
+// records an EventShellStopBegin only when the run has none yet, and an
+// EventShellStopFailed only for a cause the run has not failed with
+// (saysStop), so a process that outlives SIGKILL is said once, not at every
+// look, while a look that is the first to signal still leaves its trace.
+// EventShellStopped is recorded as ever, once, by the stop that works. It
+// runs under ctx: a round that is cancelled ends its look.
+func (m *Manager) StopShellAgain(ctx context.Context, run store.Run) error {
+	return m.StopShell(context.WithValue(ctx, againKey{}, true), run)
+}
+
+// againKey marks the context of StopShellAgain's stop.
+type againKey struct{}
+
+// saysStop reports whether a stop records its event what
+// (EventShellStopBegin, or EventShellStopFailed and its cause) for run now,
+// and notes that the run has it. Every stop of StopShell's records its
+// events; a later look (StopShellAgain) records only what the run has not
+// recorded yet. A stop that names no run always records.
+func (m *Manager) saysStop(ctx context.Context, run, what string) bool {
+	if run == "" {
+		return true
+	}
+	again, _ := ctx.Value(againKey{}).(bool)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	said := m.stopSaid[run][what]
+	if m.stopSaid == nil {
+		m.stopSaid = map[string]map[string]bool{}
+	}
+	if m.stopSaid[run] == nil {
+		m.stopSaid[run] = map[string]bool{}
+	}
+	m.stopSaid[run][what] = true
+	return !again || !said
+}
+
+// stopBegin records EventShellStopBegin for run's command in pane, msg and
+// data as its stop says them (saysStop: a later look does not repeat it).
+func (m *Manager) stopBegin(ctx context.Context, pr store.PR, run, msg string, data map[string]any) {
+	if m.saysStop(ctx, run, EventShellStopBegin) {
+		m.event(ctx, m.prSubject(ctx, pr.ID), "warn", EventShellStopBegin, msg, data)
+	}
+}
+
 // stopShell is StopShell for the command in session sess's pane; cut is
 // the run that may still be in flight ("": none).
 func (m *Manager) stopShell(ctx context.Context, pr store.PR, sess store.Session, cut string) error {
@@ -520,7 +570,7 @@ func (m *Manager) stopShell(ctx context.Context, pr store.PR, sess store.Session
 	}
 	m.remember(o)
 	o, _ = m.remembered(o.run.ID) // with what an earlier look captured
-	m.event(ctx, m.prSubject(ctx, pr.ID), "warn", EventShellStopBegin,
+	m.stopBegin(ctx, pr, o.run.ID,
 		fmt.Sprintf("%s: the command of run %s still runs in pane %s: SIGTERM to its process group %d and the %d processes of its job, SIGKILL when it goes on",
 			sess.Role, o.run.ID, pane, o.pgid, len(o.job)),
 		map[string]any{"role": sess.Role, "pane": pane, "run": o.run.ID, "pgid": o.pgid, "tree": o.job})
@@ -547,7 +597,7 @@ func (m *Manager) stopRemembered(ctx context.Context, pr store.PR, runID string)
 		m.forget(runID)
 		return nil
 	}
-	m.event(ctx, m.prSubject(ctx, pr.ID), "warn", EventShellStopBegin,
+	m.stopBegin(ctx, pr, o.run.ID,
 		fmt.Sprintf("%s: the shell of pane %s is idle, but %d processes of run %s's job still run (%s): SIGTERM to each, SIGKILL when it goes on",
 			o.sess.Role, o.pane, len(o.job), o.run.ID, jobNames(o.job)),
 		map[string]any{"role": o.sess.Role, "pane": o.pane, "run": o.run.ID, "pgid": o.pgid, "tree": o.job})
@@ -960,8 +1010,12 @@ func (m *Manager) stopFailedOwn(ctx context.Context, pr store.PR, o ownedShell, 
 }
 
 // stopFailed records EventShellStopFailed with cause; run is the run the
-// registry names ("" = none).
+// registry names ("" = none). A later look at a run does not repeat a cause
+// the run failed with before (saysStop).
 func (m *Manager) stopFailed(ctx context.Context, pr store.PR, sess store.Session, pane, run, cause string, err error) {
+	if !m.saysStop(ctx, run, EventShellStopFailed+" "+cause) {
+		return
+	}
 	data := map[string]any{"role": sess.Role, "pane": pane, "cause": cause}
 	if run != "" {
 		data["run"] = run

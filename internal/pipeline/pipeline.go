@@ -167,6 +167,9 @@ type Agents interface {
 	// run whose line was never typed gets no key and needs no stop).
 	StopShell(ctx context.Context, run store.Run) error
 	InterruptShell(ctx context.Context, run store.Run) error
+	// StopShellAgain is StopShell for a later look at a run whose stop
+	// proved nothing (round.lookAgain): it repeats no event of the stop.
+	StopShellAgain(ctx context.Context, run store.Run) error
 	ShellLaunched(runID string) bool
 	ReadRecent(ctx context.Context, s store.Session, lines int) (string, error)
 	PreflightRole(ctx context.Context, role config.Role) error
@@ -818,14 +821,13 @@ type round struct {
 	cont map[string]store.Run
 	// unresolved is each shell role's run whose command may still run in
 	// the checkout although magnum ended the run (it timed out, its wait
-	// failed): magnum could not prove it stopped (endShell). The round tries
+	// failed): magnum could not prove it stopped (endShell). The round looks
 	// again while it waits for its other roles and at its end
 	// (shell_retry.go); a restart tries again too and does not switch the
-	// checkout while one is left. retryAt is when the next try of a wait is
-	// due. Both guarded by mu; stopMu is held by the one pass over them at
+	// checkout while one is left. Each run holds when a wait's next look at
+	// it is due. Guarded by mu; stopMu is held by the one pass over them at
 	// a time.
 	unresolved map[string]unstopped
-	retryAt    time.Time
 	stopMu     sync.Mutex
 	// marks is the run each role's report must name in its first line
 	// (agents.ReportMarker): the run whose prompt or shell line named that
@@ -1413,10 +1415,12 @@ type HeldReview struct {
 
 // done records the outcome and returns the result. err is returned only for
 // OutcomeError; for other outcomes it only fills Error. A shell command
-// whose stop is still unproven is tried once more first (lastStops), unless
-// the round was stopped.
+// whose stop is still unproven is looked at once more first (lastStops),
+// unless the round was stopped, or a restart just looked and ended the
+// round over it (ErrShellRunning): a second look right after could prove a
+// stop that the round's error says is not proven.
 func (rd *round) done(ctx context.Context, outcome string, err error) (RoundResult, error) {
-	if outcome != OutcomeStopped { // a round cut short ends at once: the PR's next round looks at its shell panes
+	if outcome != OutcomeStopped && !errors.Is(err, ErrShellRunning) { // a round cut short ends at once: the PR's next round looks at its shell panes
 		rd.lastStops(ctx)
 	}
 	rd.mu.Lock()

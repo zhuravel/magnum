@@ -131,6 +131,11 @@ type fakeAgents struct {
 	// what the stop does (nil: it stops nothing, and says it stopped).
 	stopShells  []store.Run
 	onStopShell func(f *fakeAgents, run store.Run) error
+	// looks are the StopShellAgain calls, a round's later looks at a run
+	// whose stop proved nothing: the run, the clock and the call's context.
+	// onLook is what a look does; nil: what onStopShell does.
+	looks  []shellLook
+	onLook func(ctx context.Context, f *fakeAgents, run store.Run) error
 	// launched marks the runs whose shell line RunShell "typed": all but
 	// those of a role in unsent (RunShell then waits for a busy pane and
 	// never types). foreign marks the panes whose command is not the run's
@@ -159,6 +164,57 @@ func (f *fakeAgents) StopShell(ctx context.Context, run store.Run) error {
 		return nil
 	}
 	return hook(f, run)
+}
+
+// shellLook is one StopShellAgain call.
+type shellLook struct {
+	run store.Run
+	at  time.Time
+	ctx context.Context
+}
+
+// StopShellAgain records the look and runs onLook; without one, the real
+// one's read of the run's pane fails while the pane's server answers
+// nothing (fakeKeys.waitErr), and else it does what onStopShell does. A run
+// whose line was never typed needs no look.
+func (f *fakeAgents) StopShellAgain(ctx context.Context, run store.Run) error {
+	f.mu.Lock()
+	launched, keys := f.launched[run.ID], f.keys
+	f.mu.Unlock()
+	if !launched {
+		return nil
+	}
+	var away error
+	var at time.Time
+	if keys != nil && run.SessionID != nil {
+		if s, err := f.st.SessionByID(context.WithoutCancel(ctx), *run.SessionID); err == nil {
+			keys.mu.Lock()
+			away = keys.waitErr[store.Deref(s.HerdrPaneID)]
+			keys.mu.Unlock()
+		}
+		at = keys.clock.Now()
+	}
+	f.mu.Lock()
+	f.looks = append(f.looks, shellLook{run: run, at: at, ctx: ctx})
+	f.order = append(f.order, "look:"+run.Role)
+	look, stop := f.onLook, f.onStopShell
+	f.mu.Unlock()
+	switch {
+	case look != nil:
+		return look(ctx, f, run)
+	case away != nil:
+		return away
+	case stop != nil:
+		return stop(f, run)
+	}
+	return nil
+}
+
+// looked are the StopShellAgain calls.
+func (f *fakeAgents) looked() []shellLook {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.looks)
 }
 
 // ShellLaunched reports whether RunShell "typed" the run's line.
@@ -1120,6 +1176,9 @@ type fakeKeys struct {
 	waitErr map[string]error
 	sendErr map[string]error
 	gone    map[string]bool
+	// onWait, when set, answers the n-th WaitIdleShell (from 1) in place of
+	// the fake when it returns an error, with the call's context.
+	onWait func(ctx context.Context, paneID string, n int) error
 }
 
 // PaneGet finds every pane but the gone ones.
@@ -1167,8 +1226,16 @@ func (k *fakeKeys) PaneSendKeys(ctx context.Context, paneID string, keys ...stri
 // runs it waits timeout on the clock and returns herdr's timeout.
 func (k *fakeKeys) WaitIdleShell(ctx context.Context, paneID string, timeout time.Duration) (herdr.ProcessInfo, error) {
 	k.mu.Lock()
-	defer k.mu.Unlock()
 	k.waits = append(k.waits, paneID)
+	n, hook := len(k.waits), k.onWait
+	k.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, paneID, n); err != nil {
+			return herdr.ProcessInfo{}, err
+		}
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	if err := k.waitErr[paneID]; err != nil {
 		return herdr.ProcessInfo{}, err
 	}

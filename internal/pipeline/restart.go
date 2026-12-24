@@ -410,12 +410,13 @@ func (rd *round) restart(ctx context.Context, head string, runs map[string]*stor
 // retryUnresolved tries again to stop the shell commands the round's runs
 // left unresolved (endShell: magnum ended their runs before they stopped),
 // and returns the roles whose command still may run; a stop that worked
-// takes its run off the books and writes its event (stopUnresolved: the
-// pass the round's waits and its end make too). The runs keep their
-// outcomes.
+// takes its run off the books and writes its event (stopUnresolved, whose
+// passes the round's waits and its end make too; this one stops as the
+// run's end did, passRestart, since the checkout hangs on it). The runs
+// keep their outcomes.
 func (rd *round) retryUnresolved(ctx context.Context) []string {
 	rd.stopMu.Lock()
-	left := rd.stopUnresolved(ctx)
+	left := rd.stopUnresolved(ctx, passRestart)
 	rd.stopMu.Unlock()
 	var running []string
 	for _, u := range left {

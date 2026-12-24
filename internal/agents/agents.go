@@ -403,9 +403,13 @@ type Manager struct {
 	// line carried the run's token (a built-in role's line does; a custom
 	// role's without the db-lock line does not). jobs is the job captured
 	// for a shell run (at its interrupt, or at a stop that did not finish),
-	// until every process of it is proven gone (remember, forget).
+	// until every process of it is proven gone (remember, forget). stopSaid
+	// holds, per shell run, the begin event and the failed events' causes
+	// its stops recorded (saysStop), until shellDone: a later look at the
+	// run (StopShellAgain) records none of them twice.
 	launched map[string]bool
 	jobs     map[string]ownedShell
+	stopSaid map[string]map[string]bool
 	// endCh is the channel Ended hands out until an observe pass ends a
 	// run or loses a session and closes it (nil: none handed out since);
 	// endMu guards it.

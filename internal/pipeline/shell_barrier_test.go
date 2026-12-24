@@ -184,6 +184,15 @@ func TestAShellTimeoutThenAPushKeepsTheCheckout(t *testing.T) {
 				if len(sw.asked()) != 0 || !errors.Is(err, ErrShellRunning) {
 					t.Fatalf("switches %v, err %v: want none under the command that may run", sw.asked(), err)
 				}
+				// The restart looked and ended the round over it: no second
+				// look at the round's end, which could prove a stop that the
+				// round's error says is not proven.
+				if stops, looks := e.ag.stopped(), e.ag.looked(); len(stops) != 2 || len(looks) != 0 {
+					t.Errorf("%d StopShell calls and %d looks, want the run's own stop and the restart's, no look after", len(stops), len(looks))
+				}
+				if evs := e.eventsOf(shellStoppedKind); len(evs) != 0 {
+					t.Errorf("%s events = %+v, want none beside an error that says it still runs", shellStoppedKind, evs)
+				}
 				return
 			}
 			if err != nil || !slices.Equal(sw.asked(), []string{head2}) {

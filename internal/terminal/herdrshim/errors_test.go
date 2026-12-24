@@ -66,6 +66,10 @@ type shimCall struct {
 	do                           func(r *rig, pane, group string) error
 }
 
+// isWait reports whether c is one of the shim's two waits, which read their
+// pane again after a read that failed.
+func (c shimCall) isWait() bool { return c.name == "PaneWaitOutput" || c.name == "WaitIdleShell" }
+
 func shimCalls() []shimCall {
 	return []shimCall{
 		{"Snapshot", "List", "", "invalid request", func(r *rig, _, _ string) error { _, err := r.shim.Snapshot(r.ctx); return err }},
@@ -113,7 +117,10 @@ func shimCalls() []shimCall {
 // where the backend's own or the caller's deadline ran out (herdr's client
 // gives that, and herdr.ErrTimeout is what a caller asks to hold), a cancel
 // where the caller cancelled (herdr's client keeps it), and herdr's own
-// timeout code otherwise (an answer lost).
+// timeout code otherwise (an answer lost). The two waits are the exception
+// for the timeouts: a wait all of whose reads fail as one ends as an
+// unreachable pane server (herdr.ErrUnavailable), never as a timeout, which
+// its callers read as a busy pane.
 func TestTerminalErrorsComeBackInHerdrsShape(t *testing.T) {
 	says := herdrSays(t)
 	for name, want := range map[string]shape{
@@ -151,6 +158,9 @@ func TestTerminalErrorsComeBackInHerdrsShape(t *testing.T) {
 			meaning := cl.herdr(c)
 			if meaning == "" {
 				continue // herdr has no not-found answer for a call that names nothing
+			}
+			if c.isWait() && (meaning == "timeout" || meaning == "uncertain") {
+				meaning = "unavailable" // no read said what the pane ran
 			}
 			t.Run(c.name+"/"+cl.name, func(t *testing.T) {
 				r := newRig(t)

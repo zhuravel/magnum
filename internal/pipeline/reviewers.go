@@ -436,9 +436,9 @@ func (rd *round) stopReviewer(ctx context.Context, role config.Role, run store.R
 // the command did (it timed out, its wait failed, its goroutine panicked):
 // the run's interrupt, then stopShell's waits, presses and StopShell, as a
 // cut gets. A command magnum cannot prove stopped stays on the round's
-// books (rd.unresolved, keepUnresolved): the round tries again while it
-// waits for its other roles and at its end (shell_retry.go), and so does a
-// restart, which does not switch the checkout while it may run. The run
+// books (rd.unresolved, keepUnresolved): the round looks again while it
+// waits for its other roles and at its end (shell_retry.go), and a restart
+// stops it again, and does not switch the checkout while it may run. The run
 // keeps its outcome. It says what it did for the run's event.
 func (rd *round) endShell(ctx context.Context, role config.Role, run store.Run) string {
 	ended := rd.r.now()
