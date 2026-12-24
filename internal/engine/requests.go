@@ -930,7 +930,7 @@ func (e *Engine) liftToolPause(ctx context.Context, tool string) string {
 	p, paused := e.toolPause(ctx, tool)
 	e.clearToolPause(ctx, tool)
 	e.noteLift(ctx, tool)
-	e.liftKindHold(ctx, tool, "lifted by magnum resume --tool "+tool) // kind_hold.go
+	e.liftKindHold(ctx, tool, liftRequest, "lifted by magnum resume --tool "+tool) // kind_hold.go
 	note := e.overruleOnLift(ctx, tool, p, paused)
 	if tool == agents.KindCodex && e.overruleHooksHold(ctx) {
 		note += " (" + HooksOverruledNote + ")"

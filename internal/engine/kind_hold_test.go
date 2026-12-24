@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -148,6 +149,9 @@ func TestAKindHoldRenewsOnAFailedProbeAndEndsAtItsFirstGoodOne(t *testing.T) {
 	if evs := h.events(EventKindHoldLifted); len(evs) != 1 || !strings.Contains(evs[0].Message, "first good probe") {
 		t.Fatalf("kind.hold_lifted events %+v", evs)
 	}
+	if got := h.incidentClasses(EventKindHoldLifted); !slices.Equal(got, []incidents.Class{incidents.Repaired}) {
+		t.Fatalf("a hold a probe lifted is classed %q, want repaired", got)
+	}
 	h.wantToasts("codex launches again", 1)
 	h.wantState(2, store.PRReviewed)
 }
@@ -188,6 +192,9 @@ func TestAKindHoldWithoutAFallbackWaitsUntilResumed(t *testing.T) {
 	}
 	if _, held := h.e.kindHoldOf(h.ctx, agents.KindCodex); held {
 		t.Fatal("magnum resume --tool codex left the hold")
+	}
+	if got := h.incidentClasses(EventKindHoldLifted); len(got) != 0 {
+		t.Fatalf("a hold the operator lifted is classed %q, want none", got)
 	}
 	reqWantRounds(t, h, 2)
 	h.wantState(2, store.PRReviewed)

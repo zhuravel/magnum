@@ -272,7 +272,7 @@ func (e *Engine) settleProbes(ctx context.Context, prID int64, label string, rou
 func (e *Engine) settleProbe(ctx context.Context, kind string, h KindHold, label string, roundEnded bool) {
 	switch {
 	case e.probeLaunched(ctx, kind, h):
-		e.liftKindHold(ctx, kind, fmt.Sprintf("%s's %s agent took its prompt: the hold ended at its first good probe", label, kind))
+		e.liftKindHold(ctx, kind, liftProbe, fmt.Sprintf("%s's %s agent took its prompt: the hold ended at its first good probe", label, kind))
 		e.urgent("kind-lift:"+kind, "magnum: "+kind+" launches again",
 			fmt.Sprintf("The hold on %s ended at its first good probe (%s): rounds run it again.", kind, label), kindHoldSpan)
 	case !roundEnded && e.roundActive(h.ProbePR):
@@ -328,9 +328,16 @@ func (e *Engine) probeFailed(ctx context.Context, kind string, h KindHold) bool 
 	})
 }
 
-// liftKindHold ends kind's hold, why says how (kind.hold_lifted), and
-// records when (KVKindHoldLifted).
-func (e *Engine) liftKindHold(ctx context.Context, kind, why string) bool {
+// Who lifted a hold, in kind.hold_lifted's data: internal/incidents counts a
+// probe's lift as a repair by code, and yours as none.
+const (
+	liftProbe   = "probe"
+	liftRequest = "request"
+)
+
+// liftKindHold ends kind's hold, by says who did (liftProbe, liftRequest)
+// and why how (kind.hold_lifted), and records when (KVKindHoldLifted).
+func (e *Engine) liftKindHold(ctx context.Context, kind, by, why string) bool {
 	h, ok := e.kindHoldOf(ctx, kind)
 	if !ok || e.d.DryRun {
 		return false
@@ -339,7 +346,7 @@ func (e *Engine) liftKindHold(ctx context.Context, kind, why string) bool {
 	e.setKV(ctx, KVKindHoldLifted(kind), store.FormatTime(e.now()))
 	e.event(ctx, "info", "tool:"+kind, EventKindHoldLifted,
 		fmt.Sprintf("%s hold lifted after %s (%s): %s", kind, humanDuration(e.now().Sub(h.Since)), textx.Count(h.Probes, "failed probe", "failed probes"), why),
-		map[string]any{"probes": h.Probes})
+		map[string]any{"probes": h.Probes, "by": by})
 	return true
 }
 
