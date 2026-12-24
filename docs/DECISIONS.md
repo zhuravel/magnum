@@ -9483,6 +9483,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestDoctorWarnsWhenNoCodexPromptOfTheDayIsProvenByTranscript and TestDoctorRunsTheCodexProofCheck (cli). The
     old shape stays under test: TestTheOldRolloutShapeStillProves, TestATurnsEndIsStillReadFromTheOldRolloutShape,
     TestAFirstPromptCodexTookStillShowsInTheOldRolloutShape.
+- **A wait on a pane goes on after a read that failed** (2026-12-24). A `codex-review` run with a timeout of 40
+  minutes ended as `failed/timeout` after 12m47s. One read of its pane had timed out (10 seconds) while the pane
+  server was slow. `PaneWaitOutput` returned at that read, `agents.mapHerdr` turned the request's timeout into "agent
+  timed out", and the round took it for the role's timeout. The command ran on, and the review lost that reviewer's
+  findings.
+  - The rule (`internal/terminal/herdrshim/wait.go`): `PaneWaitOutput` and `WaitIdleShell` poll again after a read
+    that fails as a request that timed out or as a server that could not be reached (`passing`; a server that does
+    not run counts, since its panes can outlive it). The wait ends when a read answers what it waits for, at its own
+    bound, or after `FailedReadsLimit` (10 minutes) of failed reads in a row. A read that answers starts the count
+    over.
+  - After a failed read the wait sleeps `failedReadPause` (2 seconds), not the poll's 250 ms: a server too slow to
+    answer is not asked four times a second.
+  - The error keeps the class of the last read's error. After the 10 minutes: "herdr pane p3: the wait for output
+    gave up after 10m0s of failed reads of the pane in a row (247), the last one: herdr pane.wait_for_output: herdr
+    request timed out: ...". At the wait's own bound, when no read answered to its end: "herdr pane p3: the wait for
+    an idle shell ran out after 10s while its reads of the pane failed (3 in a row), the last one: ...". That is not the
+    wait's timeout, because no read says what the pane did. The callers read the timeout of an idle-shell wait as
+    a busy pane (a shell role then moves to a new pane, a quit goes on to the hard quit), and an outage must never
+    read as one. A wait whose polls answered and whose last poll failed past its bound is its timeout, as before.
+  - Final, as before: a pane that is gone (`pane_not_found`, which a quit reads as its agent quit), the caller's
+    context, and any other error.
+  - The callers' bounds hold. Every `WaitIdleShell` call passes 60 seconds at most (`IdleShellTimeout`,
+    `QuitIdleTimeout`, the stops' 5 and 10 seconds), and in an outage such a call now takes its bound where it
+    failed at once. The 10 minutes bound `RunShell`'s wait for the done marker alone.
+  - Not changed: herdr's own client (`internal/herdr`). Both daemons run on the bridge.
+  - Tests (herdrshim): TestAWaitForOutputGoesOnAfterARequestTimedOut,
+    TestAWaitForOutputGivesUpAfterTenMinutesOfFailedReads, TestAWaitForOutputStopsAtOnceWhenThePaneIsGone, and
+    the same three for an idle shell (TestAWaitForAnIdleShell...). The live case over the bridge (agents):
+    TestAShellRunGoesOnAfterOnePaneReadTimedOut.
+- **A shell command whose stop is unproven is tried again in the same round** (2026-12-24). In the same case the
+  stop after the run sent two ctrl+c, and its third look failed with another pane timeout. Magnum recorded
+  "codex-review still runs after magnum ended its run ..., and magnum could not stop it". The command had in fact
+  stopped. Nothing looked again: `retryUnresolved` ran only at a push's restart, and the busy-stale sweep takes
+  agent roles only. The operator aborted the round by hand 26 minutes later.
+  - The rule (`internal/pipeline/shell_retry.go`): each poll of a role's wait (`round.wait`: every agent reviewer's
+    and the judge's) looks at the round's books. Once 30 seconds (`shellRetryEvery`) passed since the last stop
+    that proved nothing, it runs `stopShell` again for each run on them. The round's end (`done`) makes one more
+    pass, before `round.end`.
+  - A pass runs on the goroutine of the role that waits, and one pass runs at a time. That role's next poll waits
+    for the pass, which `stopShell` bounds; the waits of the other roles find it in flight and go on. A goroutine
+    of its own was rejected: it would have to end with the round on every path, and in a round's tests each of
+    its sleeps would move the one clock that the fakes share, under the other roles' timeouts.
+  - A stop proven later takes the run off the books and writes one `round.shell_stopped` (info): "codex-review (run
+    r-...): its command is proven stopped 9m12s after its run ended", with the run, the role, the seconds and the
+    tries. The try of a restart writes it too. A try that proves nothing writes a log line ("... is still not proven
+    stopped, 1m0s after its run ended (try 2): ..."), never another warning.
+  - A round that was stopped (a shutdown, an abort) makes no last pass, as its shell roles get one ctrl+c and no
+    more. The PR's next round looks at the pane before its checkout (`ClearShellPanes`).
+  - Not covered: a round whose only waits are other shell commands' (they block in `RunShell`) looks at its next
+    agent's wait or at its end. A command that a cut could not stop (the restart's, the round's end's) is not on
+    these books, as before.
+  - Tests (pipeline): TestAnUnprovenShellStopIsTriedAgainWhileTheRoundRuns,
+    TestAnUnprovenShellStopIsTriedAtTheRoundsEnd, TestAShellStopProvenLaterWritesOneEvent,
+    TestARoundCutShortTriesNoStopAtItsEnd, and TestAShellTimeoutThenAPushKeepsTheCheckout for the restart's event.
+- **An idle-shell wait that ran out names the wait and its bound** (2026-12-24). The bridge's `WaitIdleShell`
+  timeout read "herdr pane p3: shell not idle after 1m0s (foreground: codex): herdr request timed out". The tail is
+  the text of `herdr.ErrTimeout`. It read as a request that herdr was slow to answer, when every request had been
+  answered and the wait's own bound had run out (5 events in 3 days).
+  - Now: "herdr pane p3: the wait for an idle shell ran out after 1m0s (foreground: codex)". The error is still
+    `herdr.ErrTimeout` to `errors.Is` and to `herdr.IsTimeout` (`waitRanOut.Is`), so every caller decides as before.
+  - herdr's own client keeps its words.
+  - Test (herdrshim): TestAnIdleShellWaitThatRanOutNamesTheWaitAndItsBound.
 
 ## Screens and commands
 

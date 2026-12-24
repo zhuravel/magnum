@@ -145,7 +145,7 @@ func TestAProbeThatAnswersOnTheRetryIsTheShellsAnswer(t *testing.T) {
 	}
 	namesGrant(t, err, false, "was not ready within")
 	b.SetForeground(pane, terminal.Proc{PID: 999, Name: "mise", Argv: []string{"mise", "hook-env"}}) // the shell is busy at the next launch
-	namesGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), false, "not idle")
+	namesGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), false, "the wait for an idle shell ran out")
 	if len(*asked) != 0 {
 		t.Fatalf("HeldVolume was asked %+v after the retry's probe answered", *asked)
 	}
@@ -181,7 +181,7 @@ func TestTheShimsProbeIsTheShellsAnswer(t *testing.T) {
 			t.Fatalf("err = %v lost its timeout", err)
 		}
 		b.SetForeground(pane, terminal.Proc{PID: 999, Name: "mise", Argv: []string{"mise", "hook-env"}}) // the shell is busy at the next launch
-		namesGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), false, "not idle")
+		namesGrant(t, e.m.StartAgent(e.ctx, e.pr, e.spec(RoleJudge), pane, ""), false, "the wait for an idle shell ran out")
 		if len(*asked) != 0 {
 			t.Fatalf("HeldVolume was asked %+v after the probe's answer", *asked)
 		}

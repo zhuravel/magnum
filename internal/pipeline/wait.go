@@ -84,7 +84,9 @@ func (rd *round) submitAndWait(ctx context.Context, run store.Run, text string, 
 // id, does not count), or timeout passes. The observe pass's run-ended
 // broadcast (Runner.Ended) cuts a poll's sleep short: the channel is taken
 // before each read of the run, so an end between the read and the sleep
-// wakes it too.
+// wakes it too. Before each sleep the wait also tries again, when a try is
+// due, to stop a shell command whose stop the round could not prove
+// (retryStops).
 func (rd *round) wait(ctx context.Context, runID string, timeout time.Duration, resultFile string, ids map[string]bool) turn {
 	deadline := rd.r.now().Add(timeout)
 	var fileSeen time.Time
@@ -131,6 +133,7 @@ func (rd *round) wait(ctx context.Context, runID string, timeout time.Duration, 
 			return turn{kind: waitTimeout, run: run, err: fmt.Errorf("pipeline: %s run %s: no result after %s", run.Role, run.ID, timeout)}
 		}
 		rd.noticePush(ctx) // a reviewer's wait: a push cancels ctx, so the sleep below ends the wait
+		rd.retryStops(ctx) // a shell command whose stop is unproven is looked at again (shell_retry.go)
 		if err := rd.r.sleepUntil(ctx, rd.r.poll(), ended); err != nil {
 			return turn{kind: waitCancelled, run: run, err: err}
 		}

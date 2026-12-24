@@ -937,6 +937,23 @@ The new line's db-lock then waits for the lock that the busy command may hold, u
 minutes) or the role's timeout, rather than failing as busy after a minute. Without a recorded environment
 the run fails as busy, as before.
 
+The stop of a shell reviewer that timed out, or whose wait failed, can prove nothing: the pane server answers
+none of its looks, or a process of the command outlives its signals. A warning then says "codex-review still
+runs after magnum ended its run r-…, and magnum could not stop it". The round tries the stop again every 30
+seconds while it waits for its other roles, and once more at its end. A stop proven later writes one
+`round.shell_stopped` event ("codex-review (run r-…): its command is proven stopped 9m12s after its run
+ended") and takes the run off the round's books, so a later push finds no command that may still run. A try
+that proves nothing writes a log line, not another warning. A round that you abort, or that a shutdown ends,
+makes no last try: the PR's next round looks at the pane before its checkout (see below).
+
+A wait on a pane does not end at one failed read. While a shell command runs, Magnum reads its pane for the
+done marker, and it reads a pane's process when it waits for an idle shell. A read that times out, or that
+finds the pane server away, is tried again 2 seconds later. The wait ends when a read answers what it waits
+for, at its own bound (the role's timeout for a command), or after 10 minutes of failed reads in a row, with
+an error that names the wait, those 10 minutes and the last read's cause. So one slow answer of the pane
+server no longer ends a reviewer's run as timed out. A pane that is gone ends the wait at once. This holds
+on Rex and herdr-core, where Magnum's bridge makes these waits; on herdr they are its client's, as before.
+
 Nothing switches a slot's checkout while a command still runs in a shell pane of its PR there. Before a
 round checks the PR out, before the fixer starts, before `magnum open` checks a PR out and before a release
 resets the slot, Magnum closes the runs a crashed daemon left open and looks at the PR's shell panes in that

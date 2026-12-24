@@ -52,7 +52,7 @@ func TestAWaitThatRanOutDuringAFailedPollIsItsTimeout(t *testing.T) {
 	}}
 	shim := herdrshim.New(late, herdrshim.Options{Programs: programs, Clock: r.clock})
 	if _, err := shim.WaitIdleShell(r.ctx, p[0], time.Second); !herdr.IsTimeout(err) || errors.Is(err, herdr.ErrUnavailable) ||
-		!strings.Contains(err.Error(), "shell not idle after 1s (foreground: claude)") {
+		!strings.Contains(err.Error(), "the wait for an idle shell ran out after 1s (foreground: claude)") {
 		t.Fatalf("WaitIdleShell = %v, want its timeout naming claude, no outage", err)
 	}
 	r.fake.Fail("Process", nil)

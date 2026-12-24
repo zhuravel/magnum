@@ -124,7 +124,8 @@ func TestHerdrErrorsWhileTheCommandRunsKeepTheCheckout(t *testing.T) {
 // stop a cut gets before its run is finished (the run keeps its timeout),
 // and when the stop cannot prove it gone, a push that comes later restarts
 // nothing under it, though its run is no longer in flight. A stop that
-// works the second time lets the restart go on.
+// works the second time lets the restart go on, and writes the event of a
+// stop proven after its run ended.
 func TestAShellTimeoutThenAPushKeepsTheCheckout(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -187,6 +188,9 @@ func TestAShellTimeoutThenAPushKeepsTheCheckout(t *testing.T) {
 			}
 			if err != nil || !slices.Equal(sw.asked(), []string{head2}) {
 				t.Fatalf("switches %v, err %v: want the restart on %s", sw.asked(), err, head2)
+			}
+			if evs := e.eventsOf(shellStoppedKind); len(evs) != 1 {
+				t.Errorf("%s events = %+v, want the one of the restart's try that proved the stop", shellStoppedKind, evs)
 			}
 		})
 	}

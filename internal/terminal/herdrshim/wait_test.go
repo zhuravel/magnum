@@ -48,7 +48,7 @@ func TestWaitIdleShellTimesOutNamingTheForeground(t *testing.T) {
 	_, p := r.open("talkable-1", 1)
 	r.runs(p[0], "codex", 4001, terminal.StatusWorking)
 	pi, err := r.shim.WaitIdleShell(r.ctx, p[0], time.Second)
-	if !herdr.IsTimeout(err) || !errors.Is(err, herdr.ErrTimeout) || !strings.Contains(err.Error(), "shell not idle after 1s (foreground: codex)") {
+	if !herdr.IsTimeout(err) || !errors.Is(err, herdr.ErrTimeout) || !strings.Contains(err.Error(), "the wait for an idle shell ran out after 1s (foreground: codex)") {
 		t.Fatalf("a busy shell: err = %v, want herdr's timeout naming codex", err)
 	}
 	if pi.ForegroundPGID != 4001 || len(pi.Foreground) != 1 || pi.Foreground[0].Name != "codex" {

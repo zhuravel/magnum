@@ -410,22 +410,17 @@ func (rd *round) restart(ctx context.Context, head string, runs map[string]*stor
 // retryUnresolved tries again to stop the shell commands the round's runs
 // left unresolved (endShell: magnum ended their runs before they stopped),
 // and returns the roles whose command still may run; a stop that worked
-// takes its run off the books. The runs keep their outcomes.
+// takes its run off the books and writes its event (stopUnresolved: the
+// pass the round's waits and its end make too). The runs keep their
+// outcomes.
 func (rd *round) retryUnresolved(ctx context.Context) []string {
-	rd.mu.Lock()
-	left := maps.Clone(rd.unresolved)
-	rd.mu.Unlock()
+	rd.stopMu.Lock()
+	left := rd.stopUnresolved(ctx)
+	rd.stopMu.Unlock()
 	var running []string
-	for _, role := range slices.Sorted(maps.Keys(left)) {
-		run := left[role]
-		if err := rd.stopShell(ctx, run); err != nil {
-			rd.warn(ctx, "%s (run %s, ended before) still runs in the checkout: %s", role, run.ID, execx.Redact(err.Error()))
-			running = append(running, role)
-			continue
-		}
-		rd.mu.Lock()
-		delete(rd.unresolved, role)
-		rd.mu.Unlock()
+	for _, u := range left {
+		rd.warn(ctx, "%s (run %s, ended before) still runs in the checkout: %s", u.run.Role, u.run.ID, execx.Redact(u.err.Error()))
+		running = append(running, u.run.Role)
 	}
 	return running
 }

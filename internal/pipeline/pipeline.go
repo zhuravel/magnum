@@ -818,10 +818,15 @@ type round struct {
 	cont map[string]store.Run
 	// unresolved is each shell role's run whose command may still run in
 	// the checkout although magnum ended the run (it timed out, its wait
-	// failed): magnum could not prove it stopped (endShell). A restart tries
-	// again and does not switch the checkout while one is left. Guarded by
-	// mu.
-	unresolved map[string]store.Run
+	// failed): magnum could not prove it stopped (endShell). The round tries
+	// again while it waits for its other roles and at its end
+	// (shell_retry.go); a restart tries again too and does not switch the
+	// checkout while one is left. retryAt is when the next try of a wait is
+	// due. Both guarded by mu; stopMu is held by the one pass over them at
+	// a time.
+	unresolved map[string]unstopped
+	retryAt    time.Time
+	stopMu     sync.Mutex
 	// marks is the run each role's report must name in its first line
 	// (agents.ReportMarker): the run whose prompt or shell line named that
 	// marker, also for its continuations on fallback models; a role
@@ -1407,8 +1412,13 @@ type HeldReview struct {
 }
 
 // done records the outcome and returns the result. err is returned only for
-// OutcomeError; for other outcomes it only fills Error.
+// OutcomeError; for other outcomes it only fills Error. A shell command
+// whose stop is still unproven is tried once more first (lastStops), unless
+// the round was stopped.
 func (rd *round) done(ctx context.Context, outcome string, err error) (RoundResult, error) {
+	if outcome != OutcomeStopped { // a round cut short ends at once: the PR's next round looks at its shell panes
+		rd.lastStops(ctx)
+	}
 	rd.mu.Lock()
 	rd.res.Outcome = outcome
 	if err != nil && rd.res.Error == "" {
