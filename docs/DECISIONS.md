@@ -9537,17 +9537,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and the judge's) looks at the round's books, and a run whose look is due gets one. The first look is due 30
     seconds after the run's stop, the next ones 1 and 2 minutes after the look before, then every 5 minutes
     (`shellRetryAfter`). The round's end (`done`) makes one more pass over every run, before `round.end`.
-  - A look is not the stop over again (`round.lookAgain`, `agents.Manager.StopShellAgain`). It reads the pane once.
-    The stop is proven where the pane is an idle shell, or gone, and the job captured for the run is gone too; a
-    command that still runs under the run's token gets `StopShell`'s signals. A look waits for no idle shell and
-    sends no key: the run's end made its presses, and `InterruptShell`'s plain ctrl+c for a custom role's line
-    without the run token would go, at every look, to whatever runs in the role's pane by then. A restart's pass
-    stops as the run's end did (`stopShell`): the checkout hangs on its answer.
-  - A look repeats no event of the stop. `pr.shell_stop_begin` is recorded once per run and `pr.shell_stop_failed`
-    once per run and cause (`Manager.saysStop`); a look that is the first to signal a run's job still records its
-    begin, so a signal never goes without a trace. With the stop over again every 30 seconds, a process that
-    outlives SIGKILL wrote both rows at every look, about 90 warn rows in a judge's turn of 30 minutes.
-    `StopShell` itself records every stop, as before (a restart, the factory's watchdog).
+  - A look is not the stop over again (`round.lookAgain`, `agents.Manager.StopShellAgain`): it sends no key. The
+    run's end made its presses, and `InterruptShell`'s plain ctrl+c for a custom role's line without the run token
+    would go, at every look, to whatever runs in the role's pane by then. A restart's pass stops as the run's end
+    did (`stopShell`): the checkout hangs on its answer.
+  - A look that finds nothing of the run's to stop reads the pane once. The stop is proven where the pane is an
+    idle shell, or gone, and the job captured for the run is gone too. A pane that cannot be read, or that runs
+    what is not the run's, is sent nothing.
+  - A look that finds the run's own job signals it: a command that still runs under the run's token, or captured
+    processes that are still alive behind an idle shell. The signals are `StopShell`'s, with no ctrl+c first:
+    SIGTERM, then SIGKILL, to the job's process group and to each captured process that the table shows as itself
+    (pid and start). After each of the two it waits up to 5 seconds for an idle shell and for the job's processes
+    to be gone (`shellStopWait`): four reads of the pane's process and two idle-shell waits per look. A pane that
+    SIGKILL leaves busy is then replaced (`replaceShell`), with calls of its own. Measured through the real
+    Manager with a child that outlives SIGKILL: 3 looks made 12 reads of the pane's process and 6 idle-shell
+    waits, and sent no key.
+  - A look repeats no event of the stop. It records `pr.shell_stop_begin` only when the run has none yet, and
+    `pr.shell_stop_failed` only for a cause that the run has not failed with (`Manager.saysStop`). So the looks of
+    a run write at most one begin and one failed per cause, and a look that is the first to signal a run's job
+    still records its begin: the first signal never goes without a trace. With the stop over again every 30
+    seconds, a process that outlives SIGKILL wrote both rows at every look, about 90 warn rows in a judge's turn
+    of 30 minutes. `StopShell` itself records every stop, as before (a restart, the factory's watchdog).
+  - Known and left, two things about those events. First, once the run's own stop wrote its begin and its failed,
+    a later look that signals the job again writes no event: the pipeline's debug line per look and the one
+    warning at the round's end (with the count of looks) carry it. Second, `saysStop` keys a failure by its cause,
+    one of three words (`not_own`, `signal`, `close`), not by its reason. After an outage's "herdr cannot say what
+    pane ... runs" (`not_own`), a later look's "pane ... runs another job now" (`not_own` too) is not recorded.
+    That reason is in the look's debug line, and in the round-end warning when the last look gave it.
   - A look runs under the round's context: an abort or a shutdown ends it at once (the engine waits 30 seconds for
     its rounds, and a pass took 10 to 40 seconds per run while the pane server answered nothing). A look that the
     cancel cut counts as none. The stop at a run's end and a restart's stop still end by themselves
@@ -9558,9 +9574,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     one clock that the fakes share, under the other roles' timeouts.
   - A stop proven later takes the run off the books and writes one `round.shell_stopped` (info): "codex-review (run
     r-...): its command is proven stopped 9m12s after its run ended", with the run, the role, the seconds and the
-    looks (`tries`). The pass of a restart writes it too. A look that proves nothing writes a debug line, no event
-    and no warning. A run still unproven at the round's end gets one warning: "codex-review (run r-...) is still
-    not proven stopped at the round's end, 26m0s after its run ended (6 looks): ...".
+    looks (`tries`). The pass of a restart writes it too. A look that proves nothing writes a debug line and no
+    warning, and no event but the begin and the failed that the run has not recorded yet (above). A run still
+    unproven at the round's end gets one warning: "codex-review (run r-...) is still not proven stopped at the
+    round's end, 26m0s after its run ended (6 looks): ...".
   - No last pass: a round that was stopped (a shutdown, an abort), as its shell roles get one ctrl+c and no more;
     and a round that a restart ended with `ErrShellRunning`, since the restart just looked, and a second look right
     after could prove a stop that the round's error says is not proven. The PR's next round looks at the pane

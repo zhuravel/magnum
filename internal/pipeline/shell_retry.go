@@ -26,10 +26,12 @@ import (
 // before (retryUnresolved), and a stop proven then writes one event
 // (eventShellStopped).
 //
-// A look is not the run's stop over again (lookAgain): it waits for nothing,
-// sends no key, repeats no event of the stop and ends when the round is
-// cancelled. Only a restart, which decides about the checkout, stops as the
-// run's end did (stopShell).
+// A look is not the run's stop over again (lookAgain): it sends no key,
+// repeats no event of the stop and ends when the round is cancelled. Where
+// it finds nothing of the run's to stop, it reads the pane once. Where it
+// finds the run's own job, it signals it and waits up to five seconds after
+// each of the two signals. Only a restart, which decides about the checkout,
+// stops as the run's end did (stopShell).
 
 // shellRetryAfter is how long after a stop that proved nothing a waiting
 // round looks again, for a run that had tries looks so far: 30 seconds
@@ -112,13 +114,15 @@ func (rd *round) retryDue() bool {
 // retryStops is a wait's look at the round's books before each of its
 // sleeps (round.wait): when a look is due it makes a pass over the runs it
 // is due for (stopUnresolved) on the waiting goroutine, so its role's next
-// poll waits for the pass, which is one read of each such run's pane where
-// nothing is to stop, and ends at once when ctx does (a cut stage, an
-// abort, a shutdown). One pass runs at a time: the other roles' waits find
-// it in flight and go on polling. A look that proves nothing writes no
-// event and no warning (the run's own stop said it), only a debug line. A
-// wait whose stage was cut makes none: the restart or the round's end
-// looks.
+// poll waits for the pass. For each such run the pass is one read of its
+// pane where nothing of the run's is to stop, and two signals with a wait
+// of up to five seconds after each where the run's own job still runs
+// (lookAgain). It ends at once when ctx does (a cut stage, an abort, a
+// shutdown). One pass runs at a time: the other roles' waits find it in
+// flight and go on polling. A look that proves nothing writes a debug line
+// and no warning, and no event but a begin or a failed of the stop that the
+// run has not recorded yet (lookAgain). A wait whose stage was cut makes
+// none: the restart or the round's end looks.
 func (rd *round) retryStops(ctx context.Context) {
 	if ctx.Err() != nil || !rd.retryDue() || !rd.stopMu.TryLock() {
 		return
@@ -220,13 +224,30 @@ func (rd *round) stopUnresolved(ctx context.Context, p pass) []unstopped {
 }
 
 // lookAgain is a later look at run, whose stop the round could not prove:
-// Agents.StopShellAgain, which reads the run's pane once, proves the stop
-// where the command and its job are gone, and signals what is still the
-// run's own (its token in the pane's foreground). Unlike the run's stop
-// (stopShell) it waits for no idle shell and sends no key: the run's end
-// made its presses, and InterruptShell's plain ctrl+c for a custom role's
-// line without the run token would key whatever runs in the role's pane at
-// every look. It repeats no event of the stop (StopShellAgain), and it runs
+// Agents.StopShellAgain. Unlike the run's stop (stopShell) it sends no key:
+// the run's end made its presses, and InterruptShell's plain ctrl+c for a
+// custom role's line without the run token would key whatever runs in the
+// role's pane at every look.
+//
+// A look that finds nothing of the run's to stop reads the run's pane once.
+// It proves the stop where the pane is an idle shell, or gone, and the job
+// captured for the run is gone too; a pane it cannot read, or one that runs
+// what is not the run's, is sent nothing.
+//
+// A look that finds the run's own job (a command under the run's token in
+// the pane's foreground, or captured processes still alive behind an idle
+// shell) signals it as agents' StopShell does, with no ctrl+c first:
+// SIGTERM, then SIGKILL, to the job's process group and to each captured
+// process the table shows as itself (pid and start). After each of the two
+// it waits up to five seconds for an idle shell and the job's processes
+// gone, which is four reads of the pane's process and two idle-shell waits
+// per look, and a pane that SIGKILL leaves busy is replaced.
+//
+// It repeats no event of the stop: a look records pr.shell_stop_begin only
+// when the run has none yet, and pr.shell_stop_failed only for a cause the
+// run has not failed with, so the looks of a run write at most one begin
+// and one failed per cause. A later look that signals again writes no
+// event: the wait's debug line and the round-end warning carry it. It runs
 // under ctx: a round that is cancelled ends it at once.
 func (rd *round) lookAgain(ctx context.Context, run store.Run) error {
 	if !rd.r.Agents.ShellLaunched(run.ID) {

@@ -941,12 +941,19 @@ The stop of a shell reviewer that timed out, or whose wait failed, can prove not
 none of its looks, or a process of the command outlives its signals. A warning then says "codex-review still
 runs after magnum ended its run r-…, and magnum could not stop it". The round looks again while it waits for
 its other roles: 30 seconds after the stop, then 1 and 2 minutes later, then every 5 minutes, and once more at
-its end. A look reads the pane once. It sends no key, and it signals only a command that still runs under the
-run's own token. A stop proven later writes one `round.shell_stopped` event ("codex-review (run r-…): its
-command is proven stopped 9m12s after its run ended") and takes the run off the round's books, so a later push
-finds no command that may still run. A look that proves nothing writes no event; a run still unproven at the
-round's end gets one more warning that says so. A round that you abort, or that a shutdown ends, ends its look
-at once and makes no last one: the PR's next round looks at the pane before its checkout (see below).
+its end. A look sends no key. A look that finds nothing of the run's to stop reads the pane once. A look that
+finds the run's own job (a command that still runs under the run's token, or noted processes of it that are
+still alive) signals it as the stop above does, without a ctrl+c first: SIGTERM, then SIGKILL, to the job's
+process group and to each noted process that the table still shows by its pid and start time. It waits up to
+5 seconds for an idle shell after each of the two signals, and it replaces a pane that SIGKILL leaves busy. A
+stop proven later writes one `round.shell_stopped` event ("codex-review (run r-…): its command is proven
+stopped 9m12s after its run ended") and takes the run off the round's books, so a later push finds no command
+that may still run. A look writes `pr.shell_stop_begin` only when the run has none yet, and
+`pr.shell_stop_failed` only for a cause (`not_own`, `signal`, `close`) that the run has not failed with. So
+the looks of a run write at most one begin and one failure per cause, and a look that finds only what was
+said before writes no event. A run still unproven at the round's end gets one more warning that says so. A
+round that you abort, or that a shutdown ends, ends its look at once and makes no last one: the PR's next
+round looks at the pane before its checkout (see below).
 
 A wait on a pane does not end at one failed read. While a shell command runs, Magnum reads its pane for the
 done marker, and it reads a pane's process when it waits for an idle shell. A read that times out, or that
