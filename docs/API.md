@@ -13388,6 +13388,24 @@ func MachineOthers(n int) string
     others errors than the one it shows (MachineGroup.Others), "" for none:
     the toast's words and the status line's.
 
+func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, loops MergeLoops, full string, pr store.PR,
+	now time.Time) waits.MergeLineFacts
+    MergeLineFacts are the facts of the merge line (waits.MergeLineOf) of
+    pr in repository full ("owner/name") at now, from magnum's registry st,
+    the merge facts the poll recorded there and loops, the caller's read of the
+    factory's fix loops; it calls GitHub for none of them. The round is the PR's
+    state (a round under way, or one that waits: queued, a re-review pending,
+    claimed). The counts are those of magnum's last review when it is of the
+    head and its result reads (store.LastReviewSummaries): the open P0 to P2,
+    new and still open, without the calls that are among them, and the optional
+    items the status comment's posted line counts. The fix loop is the factory's
+    of a PR it fixes (its owner row, fixwork.FactoryFixes), else magnum's own
+    rows. The checks are the required checks at the head as the merge judge
+    reads them, the verdict the judge's (waits.JudgeMerge over ReadMergeFacts),
+    and the staging deploy what the registry's staging record and the head's
+    file list say comes before the merge. Fresh is false when a read failed,
+    the factory's registry or a loop's record included.
+
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
     without ".md". "" under the same conditions as NotesPath.
@@ -15761,6 +15779,14 @@ type MergeAsked struct {
     conflicts in (0: none, a merge the daemon makes), the merge commit magnum
     holds for your y whose push the plan names (Merge, fix_held_merge.go;
     "" for a plan of a merge to make) and when the daemon planned it.
+
+type MergeLoops func() (*factoryread.FixLoops, error)
+    MergeLoops gives the factory's fix loops (factoryread.ReadFixLoops,
+    ReadEveryFixLoop) to MergeLineFacts, which asks only for a PR the factory
+    fixes: a caller with several PRs answers every call from one read of the
+    factory's registry (a tick's, a refresh's). Its error is why that registry
+    could not be read: the PR then reads "not known yet", never by magnum's rows
+    of it, which are from before the flip. nil: no loops.
 
 type MergePast struct {
 	Head    string    `json:"head"`
@@ -54498,8 +54524,9 @@ type PRBoardRow struct {
 	ApproveAs *ApproveAs
 	// Open is autofix = "open"'s verdict on your own open PR (the engine's
 	// pr.<id>.open); nil on another's PR and on one without a verdict. The
-	// title's tags mark the row with it ("open: needs you") and the card
-	// says it ("verdict: ...").
+	// title's tags mark the row with its merge line's word ("merge: yes",
+	// "merge: your call": PROpen.Short) and the card says the line
+	// ("merge: not yet · ...": PROpen.Line).
 	Open *PROpen
 	// Stagings is where the PR stands on its repository's staging envs, in
 	// the config's order, as the daemon last told it (engine.KVPRStaging,
@@ -54614,6 +54641,15 @@ type PROpen struct {
 	// Since is since when the verdict has said the same (OpenVerdict.Since,
 	// else its At): what waits on you of the PR waits since then (ReviewNeeds).
 	Since time.Time
+	// Line and Short are the PR's merge line (waits.MergeLineOf over
+	// engine.MergeLineFacts: the answer to "can I merge?" its status comment
+	// leads with on GitHub), read at the board's refresh: Line its long
+	// local form ("merge: not yet · waits for you: decide \"...\" · 5 optional
+	// left"), which the card shows, and Short the board's word ("yes",
+	// "review", "fixing 2/5", "your call", "cap 5/5", "CI red", "approval",
+	// "looking"; waits.MergeLine.Short), which the row's tag says. "" from a
+	// source that reads none: the tag then says "looking".
+	Line, Short string
 }
     PROpen is autofix = "open"'s verdict on your own PR as the board shows it:
     fixing, waits, needs_you, idle, unknown or off, why in magnum's plain
@@ -56581,6 +56617,39 @@ func EnvReason(f EnvFacts) (EnvWhy, string)
     deploy of the head speaks only where the read of a pushed head has no detail
     of its own (lastClass).
 
+type MergeAnswer string
+    MergeAnswer is the line's answer to "can I merge?".
+
+const (
+	MergeYes      MergeAnswer = "yes"
+	MergeNotYet   MergeAnswer = "not yet"
+	MergeNotKnown MergeAnswer = "not known yet"
+)
+    The answers.
+
+type MergeCI string
+    MergeCI is the required checks at the PR's head, as magnum's CI wait reads
+    them.
+
+const (
+	MergeCIUnknown MergeCI = ""
+	MergeCIPassed  MergeCI = "passed"
+	MergeCINone    MergeCI = "none"
+	MergeCIFailed  MergeCI = "failed"
+	MergeCIRuns    MergeCI = "runs"
+	MergeCIMissing MergeCI = "missing"
+)
+    The CI states. MergeCIUnknown: the head's checks are not read. MergeCINone:
+    the head has no check to pass. MergeCIMissing: a required check has no run
+    at the head.
+
+type MergeCall struct {
+	URL, Question string
+}
+    MergeCall is a call the fix loop left the author: the link of its thread
+    ("" when not known) and the fixer's question in one sentence ("" for none),
+    which only the local form shows.
+
 type MergeClass string
     MergeClass is what JudgeMerge says of a PR's merge.
 
@@ -56617,39 +56686,6 @@ type MergeFacts struct {
 	MergePast                  *MergePastFacts
 	Draft                      bool
 	NoOperator                 bool
-type MergeAnswer string
-    MergeAnswer is the line's answer to "can I merge?".
-
-const (
-	MergeYes      MergeAnswer = "yes"
-	MergeNotYet   MergeAnswer = "not yet"
-	MergeNotKnown MergeAnswer = "not known yet"
-)
-    The answers.
-
-type MergeCI string
-    MergeCI is the required checks at the PR's head, as magnum's CI wait reads
-    them.
-
-const (
-	MergeCIUnknown MergeCI = ""
-	MergeCIPassed  MergeCI = "passed"
-	MergeCINone    MergeCI = "none"
-	MergeCIFailed  MergeCI = "failed"
-	MergeCIRuns    MergeCI = "runs"
-	MergeCIMissing MergeCI = "missing"
-)
-    The CI states. MergeCIUnknown: the head's checks are not read. MergeCINone:
-    the head has no check to pass. MergeCIMissing: a required check has no run
-    at the head.
-
-type MergeCall struct {
-	URL, Question string
-}
-    MergeCall is a call the fix loop left the author: the link of its thread
-    ("" when not known) and the fixer's question in one sentence ("" for none),
-    which only the local form shows.
-
 	OtherBase                  string
 }
     MergeFacts are what JudgeMerge decides from: GitHub's review decision
@@ -56666,42 +56702,6 @@ type MergeCall struct {
     read the merge past the block with, and OtherBase: the PR's base when it is
     not the branch whose rules magnum reads (the default branch), "" otherwise.
 
-type MergePastFacts struct {
-	Head    string
-	Can     bool
-	At      time.Time
-	TriedAt time.Time
-	Err     string
-}
-    MergePastFacts are magnum's read of whether you can merge a PR past GitHub's
-    block: the head it was read at, the last answer GitHub gave at that head and
-    when (At; zero when no read of the head worked), when a read was last tried
-    (TriedAt) and why that try failed (Err, "" when it worked). A failed try
-    keeps the answer before it: it says nothing itself.
-
-type MergeVerdict struct {
-	Class MergeClass
-	Why   string
-	Facts []string
-	Login string
-}
-    MergeVerdict is JudgeMerge's answer: the class, its words ("" for
-    MergeYours, whose words are each surface's own "merge is yours"), the facts
-    beside them (BlockedUnknown: what magnum read and when, the last one "magnum
-    last read it at <clock>" when it read any), and the login the class names
-    (NewApproval: whom to ask again).
-
-func JudgeMerge(f MergeFacts, now time.Time) MergeVerdict
-    JudgeMerge is the class of f's merge at now, with its words.
-
-func (v MergeVerdict) Long() string
-    Long is v's words with its facts after them, " · " between each: the long
-    form of a wait on a merge the judge does not leave to you; "" for a verdict
-    without facts.
-
-type Push struct {
-	Head string
-	At   time.Time
 type MergeFix struct {
 	State      MergeFixState
 	Cycle, Cap int
@@ -56787,19 +56787,19 @@ type MergeLineFacts struct {
     all of it was read (Fresh: false when the registry, the factory's registry
     or a loop's record did not read).
 
+type MergePastFacts struct {
+	Head    string
+	Can     bool
+	At      time.Time
+	TriedAt time.Time
+	Err     string
 }
-    Push is a head a PR's branch moved to, and when magnum saw it.
+    MergePastFacts are magnum's read of whether you can merge a PR past GitHub's
+    block: the head it was read at, the last answer GitHub gave at that head and
+    when (At; zero when no read of the head worked), when a read was last tried
+    (TriedAt) and why that try failed (Err, "" when it worked). A failed try
+    keeps the answer before it: it says nothing itself.
 
-type RequiredCI struct {
-	Owed     []string
-	PassedAt time.Time
-}
-    RequiredCI is what magnum's CI wait reads of the checks a PR must pass at
-    its head: the configured required_checks, else GitHub's list for the base
-    (its rulesets, else its classic branch protection), without the checks
-    ignore_checks names. Owed are the required checks that have not passed there
-    (failed, still running, or with no run that GitHub requires), in words;
-    PassedAt is when the last of them passed (zero while one is owed, and before
 type MergeRound string
     MergeRound is the review round of the PR's head: none, one that waits to
     start (due: queued, or a reply its judge has not re-decided), or one in
@@ -56829,6 +56829,42 @@ const (
     MergeStagingUnread: magnum cannot read the stagings yet, so it cannot tell
     whether a deploy comes first.
 
+type MergeVerdict struct {
+	Class MergeClass
+	Why   string
+	Facts []string
+	Login string
+}
+    MergeVerdict is JudgeMerge's answer: the class, its words ("" for
+    MergeYours, whose words are each surface's own "merge is yours"), the facts
+    beside them (BlockedUnknown: what magnum read and when, the last one "magnum
+    last read it at <clock>" when it read any), and the login the class names
+    (NewApproval: whom to ask again).
+
+func JudgeMerge(f MergeFacts, now time.Time) MergeVerdict
+    JudgeMerge is the class of f's merge at now, with its words.
+
+func (v MergeVerdict) Long() string
+    Long is v's words with its facts after them, " · " between each: the long
+    form of a wait on a merge the judge does not leave to you; "" for a verdict
+    without facts.
+
+type Push struct {
+	Head string
+	At   time.Time
+}
+    Push is a head a PR's branch moved to, and when magnum saw it.
+
+type RequiredCI struct {
+	Owed     []string
+	PassedAt time.Time
+}
+    RequiredCI is what magnum's CI wait reads of the checks a PR must pass at
+    its head: the configured required_checks, else GitHub's list for the base
+    (its rulesets, else its classic branch protection), without the checks
+    ignore_checks names. Owed are the required checks that have not passed there
+    (failed, still running, or with no run that GitHub requires), in words;
+    PassedAt is when the last of them passed (zero while one is owed, and before
     magnum read the head's checks).
 
 type RulesFacts struct {

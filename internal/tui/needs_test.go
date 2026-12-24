@@ -113,15 +113,16 @@ func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 // source fills them: magnum's approval of an open PR that is not a draft,
 // a verdict and a stalemate of an open one), the board's own
 // painter says what the row shows (its state cell: the needs-you pill,
-// the attention pill, "argued"; the "open: needs you" tag), and a row
-// shows it exactly when ReviewNeeds lists it, but for an attention or a
-// stalemate whose fix waits in line, which the fixer takes (the factory
-// screen's rule).
+// the attention pill, "argued"; the merge tag drawn yellow, whatever its
+// word, a fixer's included), and a row shows it exactly when ReviewNeeds
+// lists it, but for an attention or a stalemate whose fix waits in line,
+// which the fixer takes (the factory screen's rule).
 func TestEveryRowTheBoardMarksAsNeedingYouHasAnItem(t *testing.T) {
 	st := newStyles(true)
 	p := &prbPainter{st: st, pal: newPRBPalette(st), g: newGlyphs(IconsASCII), now: boardNow}
-	opens := []*PROpen{nil, {Verdict: "needs_you", Why: "1 reply"}, {Verdict: "needs_you", Stale: true},
-		{Verdict: "idle", Approved: true}, {Verdict: "idle", Merge: true, Approved: true}, {Verdict: "fixing"}}
+	opens := []*PROpen{nil, {Verdict: "needs_you", Why: "1 reply", Short: "your call"}, {Verdict: "needs_you", Stale: true},
+		{Verdict: "idle", Approved: true, Short: "approval"}, {Verdict: "idle", Merge: true, Approved: true, Short: "yes"},
+		{Verdict: "fixing", Short: "fixing 1/3"}, {Verdict: "needs_you", Why: "1 reply", Short: "fixing 1/3"}}
 	var rows []PRBoardRow
 	n := 0
 	for _, state := range []string{"reviewed", "needs_attention", "queued", "reviewing", "paused", "baseline"} {
@@ -166,11 +167,11 @@ func TestEveryRowTheBoardMarksAsNeedingYouHasAnItem(t *testing.T) {
 	bad := 0
 	for _, r := range rows {
 		cell := ansi.Strip(p.stateWaitCell(r).render(nil))
-		tag, _, tagged := p.openTag(r)
+		tag, tagStyle, tagged := p.mergeTag(r)
+		yours := tagged && tagStyle.Render(tag) == p.pal.yellow.Render(tag) // the tag drawn as waiting on you
 		marked := strings.Contains(cell, "needs you") || strings.Contains(cell, "lift your") || strings.Contains(cell, "attention") ||
-			strings.Contains(cell, "argued") || tagged && strings.Contains(tag, "needs you")
-		inLine := r.FixHeld != "" && (normState(rowState(r)) == "needs_attention" || arguedShown(r)) && !needsMeShown(r) &&
-			!(tagged && strings.Contains(tag, "needs you"))
+			strings.Contains(cell, "argued") || yours
+		inLine := r.FixHeld != "" && (normState(rowState(r)) == "needs_attention" || arguedShown(r)) && !needsMeShown(r) && !yours
 		key := "example/shop#" + strconv.Itoa(r.Number)
 		if want := marked && !inLine; want != listed[key] && bad < 10 {
 			bad++

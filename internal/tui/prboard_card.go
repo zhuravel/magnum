@@ -286,12 +286,14 @@ func (p *prbPainter) cardContent(r PRBoardRow, inner int) []string {
 		}
 	}
 	if o := r.Open; o != nil && !mergedOnGitHub(r) && !closedUnmerged(r) {
-		line := "verdict: " + r.openWord() + p.g.sep + oneLine(o.Why)
-		if o.Stale {
-			line = "verdict: looking" + p.g.sep + "magnum's last word (" + strings.ReplaceAll(oneLine(o.Verdict), "_", " ") +
-				") no longer tells the PR's state"
+		// The merge line in full (PROpen.Line), wrapped: the call's question
+		// is long. Under it, what the look says needs you, which may be no
+		// part of the merge (a thread of a person, a stalemate).
+		line := cmp.Or(oneLine(o.Line), "merge: not known yet")
+		add(strings.Split(lipgloss.NewStyle().Width(max(inner, 10)).Render(line), "\n")...)
+		if !o.Stale && o.Verdict == "needs_you" && o.Why != "" {
+			add(p.pal.yellow.Render(truncate("needs you: "+oneLine(o.Why), inner)))
 		}
-		add(truncate(line, inner))
 	}
 	title := lipgloss.NewStyle().Bold(true).Width(inner).Render(orDim(oneLine(r.Title)))
 	tl := strings.Split(title, "\n")

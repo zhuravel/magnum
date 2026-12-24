@@ -32,8 +32,8 @@ func cardLine(p prbPainter, r PRBoardRow, width int, s string) string {
 // While magnum's own deploy of the head waits to try again after a failed
 // try (Retrying: an env reads Auto "retry", no deploy of the head runs and
 // no plan is on its way), your PR whose fresh verdict is idle reads
-// "retrying", never plain "deploying": its tag and its verdict line, a
-// wait on others. The env's line says when and which try, once, in the
+// "retrying", never plain "deploying": its tag, a wait on others, over a
+// merge line that says a deploy is on its way. The env's line says when and which try, once, in the
 // waits words. A wait for the default branch's CI reads deploying, its
 // env saying what it waits for.
 func TestYourPRReadsRetryingWhileMagnumsOwnDeployWaitsToTryAgain(t *testing.T) {
@@ -41,13 +41,13 @@ func TestYourPRReadsRetryingWhileMagnumsOwnDeployWaitsToTryAgain(t *testing.T) {
 	p := m.painter()
 	retry := waits.RetryWords(1, 4, "14:20", "its plan failed: exit 1")
 	r := waitsRow()
-	r.Deploying, r.Retrying = true, true
+	r.Deploying, r.Retrying, r.Open = true, true, stagingMerge(*r.Open, waits.MergeStagingRetrying, nil)
 	r.Stagings = []StagingInfo{{Env: "staging-a", State: "none", Auto: "retry", AutoWhy: retry}, {Env: "staging-b", State: "none"}}
-	if tag := ansi.Strip(p.titleCell(r).render(nil)); !strings.Contains(tag, "open: retrying Add the index") || r.DeployNeedsYou() {
-		t.Errorf("title cell %q (needs you %v), want the retrying tag", tag, r.DeployNeedsYou())
+	if tag := ansi.Strip(p.titleCell(r).render(nil)); !strings.Contains(tag, "merge: retrying Add the index") || r.DeployNeedsYou() || yellowTag(p, r) {
+		t.Errorf("title cell %q (needs you %v, yellow %v), want the plain retrying tag", tag, r.DeployNeedsYou(), yellowTag(p, r))
 	}
-	if l := ansi.Strip(cardLine(p, r, 160, "verdict: ")); l != "verdict: retrying · nothing open at abc1234 · approved, merge is yours" {
-		t.Errorf("verdict line %q", l)
+	if l := strings.TrimRight(ansi.Strip(cardLine(p, r, 160, "merge: ")), " "); l != "merge: not yet · waits for staging: a deploy of the head is on its way · 2 optional left" {
+		t.Errorf("merge line %q", l)
 	}
 	card := ansi.Strip(strings.Join(p.cardContent(r, 200), "\n"))
 	if strings.Count(card, "once") != 1 || !strings.Contains(card, "magnum's deploy failed once; it tries again at 14:20 (try 2 of 4)") {
@@ -55,9 +55,9 @@ func TestYourPRReadsRetryingWhileMagnumsOwnDeployWaitsToTryAgain(t *testing.T) {
 	}
 
 	ci := waitsRow()
-	ci.Deploying = true
+	ci.Deploying, ci.Open = true, stagingMerge(*ci.Open, waits.MergeStagingDeploying, nil)
 	ci.Stagings = []StagingInfo{{Env: "staging-a", State: "none", Auto: "master_ci", AutoWhy: "ci.yml runs on master at e4e4e4e"}, {Env: "staging-b", State: "none"}}
-	if tag := ansi.Strip(p.titleCell(ci).render(nil)); !strings.Contains(tag, "open: deploying Add the index") {
+	if tag := ansi.Strip(p.titleCell(ci).render(nil)); !strings.Contains(tag, "merge: deploying Add the index") {
 		t.Errorf("a wait for the default branch's CI: title cell %q, want deploying", tag)
 	}
 	if !strings.Contains(ansi.Strip(strings.Join(p.cardContent(ci, 200), "\n")),

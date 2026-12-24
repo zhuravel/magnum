@@ -878,15 +878,16 @@ func (e *Engine) statusResumes(ctx context.Context, pr store.PR, rec statusRecor
 }
 
 // writeStatus posts or edits pr's status comment (reads: what the tick read
-// for it) when what it says changed, magnum's lines or its factory part
-// (factoryPart), and its last write is statusEvery old (a last edit goes at
-// once, unless its attempt just failed), and reports whether it called
-// GitHub. A comment that ended is left alone until statusResumes. A draft's
-// comment opens only for a review someone asked for, or once magnum posted
-// a review on it that it follows (statusReads.draftOn). An edit that finds the
-// comment gone posts it once more, the first time a person deleted it (a
-// last edit posts nothing, and an edit only the factory part asked for
-// leaves the post to the next change of magnum's lines: statusRecord.
+// for it) when what it says changed, magnum's lines, its factory part
+// (factoryPart) or the merge line of an own PR (statusMergeLine), and its
+// last write is statusEvery old (a last edit goes at once, unless its
+// attempt just failed), and reports whether it called GitHub. A comment
+// that ended is left alone until statusResumes. A draft's comment opens
+// only for a review someone asked for, or once magnum posted a review on it
+// that it follows (statusReads.draftOn). An edit that finds the comment
+// gone posts it once more, the first time a person deleted it (a last edit
+// posts nothing, and an edit only the factory part or the merge line asked
+// for leaves the post to the next change of magnum's lines: statusRecord.
 // Repost); after a second deletion the PR gets no comment until another
 // head.
 func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, reads statusReads, now time.Time) bool {
@@ -929,7 +930,10 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	// edits nothing.
 	shown, _ := e.getKV(ctx, kvPRFactoryStatus(pr.ID))
 	part, partSum := e.factoryPart(repo, pr, factoryEnd(pr, v), now)
-	if rec.ID != 0 && sum == rec.Sum && partSum == shown {
+	// The merge line of an own PR (status_comment_merge.go) leads the
+	// comment and is kept apart the same way, by a sum of its own.
+	merge := e.statusMergeLine(ctx, repo, pr, v, now)
+	if rec.ID != 0 && sum == rec.Sum && partSum == shown && !merge.changed() {
 		if v.ends { // the comment says it already: it ends as it stands
 			endStatus(&rec, pr, now)
 			e.saveStatus(ctx, pr.ID, rec)
@@ -948,7 +952,7 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	if part != "" {
 		full += "\n\n" + part
 	}
-	text := statusText(full, changed)
+	text := merge.lead(statusText(full, changed))
 	ident := pr.Identity
 	if rec.ID != 0 {
 		ident = cmp.Or(rec.Identity, pr.Identity)
@@ -1010,6 +1014,7 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	}
 	e.saveStatus(ctx, pr.ID, rec)
 	e.saveFactoryShown(ctx, pr.ID, shown, partSum)
+	e.saveMergeShown(ctx, pr.ID, merge)
 	verb := "updated"
 	if posted {
 		verb = "posted"

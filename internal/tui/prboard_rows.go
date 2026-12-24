@@ -459,8 +459,9 @@ type PRBoardRow struct {
 	ApproveAs *ApproveAs
 	// Open is autofix = "open"'s verdict on your own open PR (the engine's
 	// pr.<id>.open); nil on another's PR and on one without a verdict. The
-	// title's tags mark the row with it ("open: needs you") and the card
-	// says it ("verdict: ...").
+	// title's tags mark the row with its merge line's word ("merge: yes",
+	// "merge: your call": PROpen.Short) and the card says the line
+	// ("merge: not yet · ...": PROpen.Line).
 	Open *PROpen
 	// Stagings is where the PR stands on its repository's staging envs, in
 	// the config's order, as the daemon last told it (engine.KVPRStaging,
@@ -640,38 +641,20 @@ type PROpen struct {
 	// Since is since when the verdict has said the same (OpenVerdict.Since,
 	// else its At): what waits on you of the PR waits since then (ReviewNeeds).
 	Since time.Time
+	// Line and Short are the PR's merge line (waits.MergeLineOf over
+	// engine.MergeLineFacts: the answer to "can I merge?" its status comment
+	// leads with on GitHub), read at the board's refresh: Line its long
+	// local form ("merge: not yet · waits for you: decide \"...\" · 5 optional
+	// left"), which the card shows, and Short the board's word ("yes",
+	// "review", "fixing 2/5", "your call", "cap 5/5", "CI red", "approval",
+	// "looking"; waits.MergeLine.Short), which the row's tag says. "" from a
+	// source that reads none: the tag then says "looking".
+	Line, Short string
 }
 
-// openWord is r's verdict as the board says it: "needs you" while its
-// staging deploy before the merge is yours (DeployNeedsYou), "deploying"
-// for a fresh idle one while a deploy of the head is on its way
-// (Deploying: a wait on others; "retrying" while magnum's own deploy only
-// waits to try again, Retrying), else the verdict's own word.
-func (r PRBoardRow) openWord() string {
-	switch o := r.Open; {
-	case r.DeployNeedsYou():
-		return "needs you"
-	case r.Deploying && r.Retrying && !o.Stale && o.Verdict == "idle":
-		return "retrying"
-	case r.Deploying && !o.Stale && o.Verdict == "idle":
-		return "deploying"
-	}
-	return r.Open.word()
-}
-
-// word is the verdict as the board says it: "looking" when stale or
-// unknown, "none" (nothing open) when idle.
-func (o PROpen) word() string {
-	switch {
-	case o.Stale, o.Verdict == "unknown":
-		return "looking"
-	case o.Verdict == "idle":
-		return "none"
-	case o.Verdict == "needs_you":
-		return "needs you"
-	}
-	return o.Verdict
-}
+// mergeWord is the word r's merge tag says (PROpen.Short); "looking" from
+// a source that read no merge line.
+func (o PROpen) mergeWord() string { return cmp.Or(o.Short, "looking") }
 
 // ApproveAs is the operator's own account A approves a row that needs them
 // as: the identity the approval names, its login (the question names it),
@@ -1112,6 +1095,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	if r.Open != nil {
 		o := *r.Open
 		o.Verdict, o.Why, o.Head = cleanText(o.Verdict), cleanText(o.Why), cleanText(o.Head)
+		o.Line, o.Short = cleanText(o.Line), cleanText(o.Short) // the call's question is the fixer's words
 		r.Open = &o
 	}
 	if r.Whiteboard != nil {

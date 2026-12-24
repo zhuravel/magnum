@@ -237,15 +237,21 @@ func prsJSONStagingOf(s tui.StagingInfo) prsJSONStaging {
 // magnum is looking at the PR, never idle), and whether it needs you for a
 // staging deploy before the merge (tui.PRBoardRow.DeployNeedsYou: an idle
 // verdict whose merge is yours, tui.PROpen.Merge, on a PR whose
-// deploy_before_merge says the deploy comes first).
+// deploy_before_merge says the deploy comes first). merge and merge_line
+// are the PR's merge line, the answer to "can I merge?" its status comment
+// leads with on GitHub: the board's word (tui.PROpen.Short: "yes",
+// "review", "your call", "looking") and the long local form
+// (tui.PROpen.Line).
 type prsJSONOpen struct {
-	Verdict  string    `json:"verdict"`
-	Why      string    `json:"why"`
-	Head     string    `json:"head"`
-	Stale    bool      `json:"stale"`
-	Approved bool      `json:"approved"` // idle at the merge step: GitHub's review gate allows the merge, whatever the merge judge says
-	Deploy   bool      `json:"deploy"`
-	Since    time.Time `json:"since,omitzero"` // since when the verdict says what it says (the review daemon's since, else its write)
+	Verdict   string    `json:"verdict"`
+	Why       string    `json:"why"`
+	Head      string    `json:"head"`
+	Stale     bool      `json:"stale"`
+	Approved  bool      `json:"approved"` // idle at the merge step: GitHub's review gate allows the merge, whatever the merge judge says
+	Deploy    bool      `json:"deploy"`
+	Since     time.Time `json:"since,omitzero"` // since when the verdict says what it says (the review daemon's since, else its write)
+	Merge     string    `json:"merge"`
+	MergeLine string    `json:"merge_line"`
 }
 
 type prsJSONApproveAs struct {
@@ -475,7 +481,8 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 			return prsJSONApproveAs{Identity: a.Identity, Login: a.Login, Refusal: a.Refusal}
 		}),
 		Open: mapPtr(r.Open, func(o tui.PROpen) prsJSONOpen {
-			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Approved: o.Approved, Deploy: r.DeployNeedsYou(), Since: o.Since}
+			return prsJSONOpen{Verdict: o.Verdict, Why: o.Why, Head: o.Head, Stale: o.Stale, Approved: o.Approved, Deploy: r.DeployNeedsYou(), Since: o.Since,
+				Merge: o.Short, MergeLine: o.Line}
 		}),
 		Stagings:          mapList(r.Stagings, prsJSONStagingOf),
 		StagingDeploys:    mapList(r.StagingDeploys, prsJSONStagingDeployOf),

@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/needyou"
@@ -89,9 +90,10 @@ func newPRsCmd(c *Context) *cobra.Command {
 			"A red line under the title counts what waits on you from both daemons (the same list as `magnum needs`: the "+
 			"factory's tasks, fix calls and blockers, and the PRs above, attentions and your own PRs' verdicts that need you "+
 			"too) and names the oldest with what it is about; dim, it says nothing waits. "+
-			"Your own open PRs carry autofix = \"open\"'s verdict as a tag before the title (open: needs you, open: waits, "+
-			"open: none for nothing open, open: looking while the verdict no longer tells the PR's state) and on the card "+
-			"(verdict: ...; open in the JSON); with [board] own_prs = \"factory\" they are left out (your drafts and closed PRs "+
+			"Your own open PRs with autofix = \"open\"'s verdict carry their merge line, the answer to \"can I merge?\": its "+
+			"word as a tag before the title (merge: yes, merge: review, merge: fixing 2/5, merge: your call, merge: CI red, "+
+			"merge: approval, merge: looking while magnum cannot tell; yellow where the PR waits on you) and the line in full "+
+			"on the card (merge: not yet · ...; open.merge and open.merge_line in the JSON); with [board] own_prs = \"factory\" they are left out (your drafts and closed PRs "+
 			"stay), since the factory screen lists them, and the board's footer counts them. "+
 			"--repo shows one repository, --all adds every closed and merged PR, --limit caps the rows once they are "+
 			"sorted (on the live board too, so a starred PR is never left out for its age). --sort picks the "+
@@ -716,8 +718,9 @@ func prsJudged(ctx context.Context, st *store.Store, cfg *config.Config, r store
 // past); Approved marks a verdict idle whose review gate allows the merge,
 // whatever the judge says (engine.OpenApproved), where the board puts a
 // staging deploy first (tui.PRBoardRow.DeployNeedsYou: the desk's rule 8
-// before its rules 9 and 10). A registry that cannot say leaves them
-// unmarked rather than the board.
+// before its rules 9 and 10). Each marked row also gets its merge line
+// (prsMergeLine: Line, Short), which the row's tag and the card say. A
+// registry that cannot say leaves them unmarked rather than the board.
 func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, mc daemonClock,
 	rows []store.BoardRow, out []tui.PRBoardRow, mine func(string) bool) {
 	now := inspNow()
@@ -738,11 +741,44 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 			continue
 		}
 		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
+		line := prsMergeLine(ctx, st, cfg, owners, mc.looks(now) && (!owned || owners.look.looks(now)), pr, out[i], now)
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head, Since: cmp.Or(v.Since, v.At),
 			Stale:    v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
 			Merge:    v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now)),
-			Approved: v.Verdict == engine.OpenIdle && engine.OpenApproved(pr.ReviewGate)}
+			Approved: v.Verdict == engine.OpenIdle && engine.OpenApproved(pr.ReviewGate),
+			Line:     line.Local, Short: line.Short}
 	}
+}
+
+// prsMergeLine is the merge line of your open PR pr as the board says it
+// on row (waits.MergeLineOf: "can I merge?"), from the facts its status
+// comment's line on GitHub is built from (engine.MergeLineFacts: magnum's
+// registry and the factory's fix loops as this refresh read them, owners;
+// no call to GitHub), with two things the board knows better: the staging
+// deploy before the merge as the row shows it (boardStagings: the live
+// deploys too, and why magnum's own deploy left an env to you), and
+// whether the daemons that record the facts still look (looks: magnum's
+// last tick, and the factory's last look for a PR it fixes, within four
+// polls): facts of a daemon that stopped are not current, and the line
+// then says "not known yet", never "yes".
+func prsMergeLine(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, looks bool, pr store.PR, row tui.PRBoardRow,
+	now time.Time) waits.MergeLine {
+	loops := func() (*factoryread.FixLoops, error) { return owners.loops, owners.err }
+	f := engine.MergeLineFacts(ctx, st, cfg, loops, row.Owner+"/"+row.Repo, pr, now)
+	switch {
+	case row.DeployFirst != "":
+		f.Staging = waits.MergeStagingFirst
+	case row.Deploying && row.Retrying:
+		f.Staging = waits.MergeStagingRetrying
+	case row.Deploying:
+		f.Staging = waits.MergeStagingDeploying
+	case row.StagingUnread != "":
+		f.Staging = waits.MergeStagingUnread
+	default:
+		f.Staging = waits.MergeStagingNone
+	}
+	f.Fresh = f.Fresh && looks
+	return waits.MergeLineOf(f)
 }
 
 // ownVerdict is the verdict of your PR r by who fixes it (owners): the

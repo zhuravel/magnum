@@ -6,22 +6,29 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // deployFirstRow is your own open PR whose head changes migration words
 // names, with the look's idle verdict that leaves the merge to you, as
-// the engine writes it for that PR (the factory's wait on your merge).
+// the engine writes it for that PR (the factory's wait on your merge), and
+// its merge line: the staging deploy first for words, clear for none.
 func deployFirstRow(words string) PRBoardRow {
+	st := waits.MergeStagingNone
+	if words != "" {
+		st = waits.MergeStagingFirst
+	}
 	return PRBoardRow{Ref: "talkable/talkable#2", Owner: "talkable", Repo: "talkable", Number: 2, State: "reviewed", GHState: "OPEN",
 		Title: "Add the index", Author: "zhuravel", DeployFirst: words,
-		Open: &PROpen{Verdict: "idle", Why: "nothing open at abc1234 · approved, merge is yours", Head: "abc1234", Merge: true}}
+		Open: stagingMerge(PROpen{Verdict: "idle", Why: "nothing open at abc1234 · approved, merge is yours", Head: "abc1234", Merge: true}, st, nil)}
 }
 
 // A PR that must go to a staging before its merge says so on its card in
 // staging's words: in yellow with E's offer on your own PR whose fresh
 // verdict leaves the merge to you (DeployNeedsYou: the look's idle verdict,
-// approved or no review required), whose tag and verdict line then say it
-// needs you; dimmed with E's offer on another own PR (no approval yet, a
+// approved or no review required), whose tag is then yellow and whose merge
+// line says the deploy waits for you; dimmed with E's offer on another own PR (no approval yet, a
 // verdict that needs you for something else first, no verdict, a stale
 // one); dimmed without it on a colleague's, whose merge is its author's:
 // its "needs you" for your approval stays, and E refuses others' PRs. A row
@@ -46,20 +53,23 @@ func TestTheCardSaysDeployBeforeMerge(t *testing.T) {
 	if l := find(own, offer); l == "" || l != p.pal.yellow.Render(ansi.Strip(l)) || !own.DeployNeedsYou() {
 		t.Errorf("your approved PR's deploy line %q (needs you %v), want it yellow with E", l, own.DeployNeedsYou())
 	}
-	if title := tag(own); !strings.Contains(title, "open: needs you Add the index") {
-		t.Errorf("your approved PR's title cell = %q, want the needs-you tag", title)
+	if title := tag(own); !strings.Contains(title, "merge: deploy Add the index") || !yellowTag(p, own) {
+		t.Errorf("your approved PR's title cell = %q (yellow %v), want the yellow tag merge: deploy", title, yellowTag(p, own))
 	}
-	if l := find(own, "verdict: "); ansi.Strip(l) != "verdict: needs you · nothing open at abc1234 · approved, merge is yours" {
-		t.Errorf("your approved PR's verdict line = %q, want it to need you", ansi.Strip(l))
+	if l := strings.TrimRight(ansi.Strip(find(own, "merge: ")), " "); l != "merge: not yet · waits for you: deploy to a staging before the merge · 2 optional left" {
+		t.Errorf("your approved PR's merge line = %q, want the deploy to wait for you", l)
 	}
 
 	waiting := own
-	waiting.Open = &PROpen{Verdict: "idle", Why: "nothing open at abc1234 · no approval yet", Head: "abc1234"}
+	waiting.Open = stagingMerge(PROpen{Verdict: "idle", Why: "nothing open at abc1234 · no approval yet", Head: "abc1234"}, waits.MergeStagingFirst,
+		func(f *waits.MergeLineFacts) {
+			f.Decision, f.Verdict = "REVIEW_REQUIRED", waits.MergeVerdict{Class: waits.NoApproval}
+		})
 	if l := find(waiting, offer); !dim(l) || waiting.DeployNeedsYou() {
 		t.Errorf("your unapproved PR's deploy line %q (needs you %v), want it dimmed with E", l, waiting.DeployNeedsYou())
 	}
-	if title := tag(waiting); !strings.Contains(title, "open: none Add the index") {
-		t.Errorf("your unapproved PR's title cell = %q, want the verdict's own tag", title)
+	if title := tag(waiting); !strings.Contains(title, "merge: approval Add the index") || yellowTag(p, waiting) {
+		t.Errorf("your unapproved PR's title cell = %q (yellow %v), want the plain tag of what blocks the merge first", title, yellowTag(p, waiting))
 	}
 	red := own
 	red.Open = &PROpen{Verdict: "needs_you", Why: "required check rspec failed at abc1234", Head: "abc1234"}
@@ -78,7 +88,7 @@ func TestTheCardSaysDeployBeforeMerge(t *testing.T) {
 	}
 	gone := own
 	gone.DeployFirst = "" // the board's read no longer says it: a pushed env
-	if gone.DeployNeedsYou() || find(gone, "deploys it") != "" || strings.Contains(tag(gone), "needs you") {
+	if gone.DeployNeedsYou() || find(gone, "deploys it") != "" || yellowTag(p, gone) {
 		t.Errorf("a PR a staging holds needs you for the deploy, or offers E")
 	}
 
@@ -117,38 +127,41 @@ func TestTheDeployLineWrapsOnANarrowCard(t *testing.T) {
 
 // While a deploy of the head is on its way (Deploying: magnum deploys it by
 // itself, or a deploy of it is live), your PR whose fresh verdict is idle
-// reads "deploying", a wait on others: its tag and verdict line, never
+// reads "deploying", a wait on others: its tag and merge line, never
 // needs you (the board leaves the deploy line out meanwhile). A verdict
-// that needs you for something else still does, and a stale one is still
-// looking.
+// that needs you for something else still does, and a stale one never
+// does.
 func TestYourPRReadsDeployingWhileADeployOfItsHeadIsOnItsWay(t *testing.T) {
 	m, _ := snoozeBoard(t, snzOpen, time.Time{})
 	p := m.painter()
 	r := deployFirstRow("")
-	r.Deploying = true
-	if tag := ansi.Strip(p.titleCell(r).render(nil)); !strings.Contains(tag, "open: deploying Add the index") || r.DeployNeedsYou() {
+	r.Deploying, r.Open = true, stagingMerge(*r.Open, waits.MergeStagingDeploying, nil)
+	if tag := ansi.Strip(p.titleCell(r).render(nil)); !strings.Contains(tag, "merge: deploying Add the index") || r.DeployNeedsYou() {
 		t.Errorf("title cell %q (needs you %v), want the deploying tag", tag, r.DeployNeedsYou())
 	}
-	if l := p.titleCell(r).render(nil); strings.Contains(l, p.pal.yellow.Render("open: deploying")) {
-		t.Errorf("the deploying tag is drawn as needing you: %q", l)
+	if yellowTag(p, r) {
+		t.Errorf("the deploying tag is drawn as needing you: %q", p.titleCell(r).render(nil))
 	}
-	verdict := ""
+	line := ""
 	for _, l := range p.cardContent(r, 160) {
-		if s := ansi.Strip(l); strings.HasPrefix(s, "verdict: ") {
-			verdict = s
+		if s := strings.TrimRight(ansi.Strip(l), " "); strings.HasPrefix(s, "merge: ") {
+			line = s
 		}
 	}
-	if verdict != "verdict: deploying · nothing open at abc1234 · approved, merge is yours" {
-		t.Errorf("verdict line %q", verdict)
+	if line != "merge: not yet · waits for staging: a deploy of the head is on its way · 2 optional left" {
+		t.Errorf("merge line %q", line)
 	}
 	red := r
-	red.Open = &PROpen{Verdict: "needs_you", Why: "required check rspec failed at abc1234", Head: "abc1234"}
-	if tag := ansi.Strip(p.titleCell(red).render(nil)); !strings.Contains(tag, "open: needs you") {
-		t.Errorf("a verdict that needs you while deploying: %q", tag)
+	red.Open = stagingMerge(PROpen{Verdict: "needs_you", Why: "required check rspec failed at abc1234", Head: "abc1234"}, waits.MergeStagingDeploying,
+		func(f *waits.MergeLineFacts) {
+			f.CI, f.Verdict = waits.MergeCIFailed, waits.MergeVerdict{Class: waits.ChecksOwed}
+		})
+	if tag := ansi.Strip(p.titleCell(red).render(nil)); !strings.Contains(tag, "merge: CI red") || !yellowTag(p, red) {
+		t.Errorf("a verdict that needs you while deploying: %q (yellow %v)", tag, yellowTag(p, red))
 	}
 	stale := r
-	stale.Open = &PROpen{Verdict: "idle", Head: "0000000", Stale: true}
-	if tag := ansi.Strip(p.titleCell(stale).render(nil)); !strings.Contains(tag, "open: looking") {
-		t.Errorf("a stale verdict while deploying: %q", tag)
+	stale.Open = stagingMerge(PROpen{Verdict: "needs_you", Head: "0000000", Stale: true}, waits.MergeStagingDeploying, nil)
+	if tag := ansi.Strip(p.titleCell(stale).render(nil)); !strings.Contains(tag, "merge: deploying") || yellowTag(p, stale) {
+		t.Errorf("a stale verdict while deploying: %q (yellow %v), want the merge word, not drawn as needing you", tag, yellowTag(p, stale))
 	}
 }

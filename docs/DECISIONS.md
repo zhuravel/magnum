@@ -29157,6 +29157,79 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestOneBadItemLeavesItsCommentUnclassifiedAndNotThePRFailed and
   TestPaneClassifierTakesAPartlyValidAnswerAfterTheNudge (engine). No new dependencies.
 
+- **One line answers "can I merge?" on your own PR, in the status comment and on the board** (2026-12-24; extends "A
+  status comment on the PR says where its review stands" and "The screens read the factory's fix loop of a PR it
+  fixes"). The status comment of an own PR kept its posted line ("Review of `a1b2c3d` posted ...") while a fix loop
+  worked on the PR, waited in line or was held for a decision, and nothing on the PR said whether it could merge: the
+  operator asked an agent for that answer, PR by PR. Now one line says it, built once (`waits.MergeLineOf`, pure,
+  stdlib only) and shown on every surface from the same facts (`engine.MergeLineFacts`).
+  - The grammar: `**Merge:** <answer>. <work>[: <blocks>]. [<optional>.]`. The answer is "yes", "not yet" or "not
+    known yet". The work is who works on the PR now: "Magnum reviews `<sha7>` now", "The fixer works on it now (cycle
+    N of M)", "The fixer pushed `<sha7>` and Magnum reviews it now (cycle N of M)", "The fixer waits in line" or
+    "Nobody works on it". The blocks are at most three, in this order: the author's decision, a fix loop that stopped,
+    the open problems, CI, the approval, the branch (conflicts, a draft, behind its base), the staging deploy. The
+    optional count is the last review's P3s and simplifications. The ten lines of the design are the test's table,
+    word for word.
+  - "yes" needs all of it: the head reviewed, no round in flight or due, no loop at work or in line, no call open, no
+    P0 to P2 open, the checks passed, the merge judge's verdict that the merge is the author's, no staging deploy
+    first, and fresh facts. A known block says "not yet". Anything unread says "not known yet", never "yes": a head
+    magnum has not reviewed, checks it has not read, a merge state it cannot judge, stagings it cannot read. Facts
+    that are not fresh (a registry read that failed; on the board, a daemon whose last tick is four polls old) say
+    only "Magnum's facts of this PR are not current": a block from them may be over. While magnum reviews the head, or
+    waits to, the line names no block and no count, since that review says them. A loop that stopped is named only
+    while a problem or a call is left for it.
+  - No form holds a clock or a duration, so the line changes only when the PR's state does. GitHub's form says "the
+    author" and carries only fixed words, a sha, a count and the link of a thread: never the fixer's question, which
+    is not public text of magnum's. The local form (the board's card, later `magnum status <pr>`) says "you", quotes
+    the first call's question (one line, 120 runes) and says "waits for you" only where the next step is the
+    operator's alone (a call, a loop that stopped, a staging deploy); a failed CI or a change request is said plainly,
+    since a fix loop may take it a moment later.
+  - The facts come from magnum's registry (the PR's state, the last review's stored result, the fix rows, the merge
+    facts and required checks the poll recorded, the staging record) and from the factory's fix loops, read once a
+    tick and only in a tick that has an own PR the factory fixes (`factoryread.ReadEveryFixLoop`). No call to GitHub
+    is made for the line. The problems count leaves out the calls that are magnum's own P0 to P2: the line says them
+    as the decision.
+  - The status comment (`writeStatus`): the line comes right after the marker line, a blank line under it, on the
+    operator's own open PR only. Its sum is kept in `pr.<id>.merge_line`, beside the body's and the factory part's: an
+    equal sum edits nothing, a new one edits the comment under the same limits (one write per PR in 2 minutes, 10 a
+    tick). The line never opens a comment, a read that failed leaves the line the comment carries (one bad read never
+    flips it and back), and the comment's last edit drops the line. A colleague's PR gets none.
+  - The board: the row stays one line. The tag `open: <word>` is now `merge: <word>`: "yes", "review", "fixing 2/5",
+    "your call", "cap 5/5", "stopped", "off", "CI red", "CI runs", "approval", "changes", "conflicts", "looking", and,
+    beyond the design's list, "2 to fix", "no CI", "draft", "behind", "deploy", "deploying", "retrying". The longest
+    fits the title column's floor of 18 cells. The card's verdict line is the local form, wrapped; while the look's
+    verdict needs you, its own words follow in yellow ("needs you: ..."), because they may name what is no part of the
+    merge (a thread of a person, a stalemate). `magnum tui --json` has the two as `merge` and `merge_line` in a PR's
+    `open` object. The board reads the staging deploy from its row, which knows the live deploys too.
+  - The tag is yellow on the rows the look's verdict marks as waiting on you (it needs you, or a staging deploy before
+    the merge is yours), as before, and not by the word alone. The red line at the top counts those rows, and "every
+    row the board marks as needing you has an item" (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem) must hold: a
+    yellow "merge: yes" that the line does not count would break it. Counting a merge that is yours as a wait on the
+    review board is a change of the needs list, left for its own decision. The tag is hidden where the row says the
+    same and does not wait on you: the fixer's cell (fixing) and the fix off tag.
+  - Beyond the design: "Magnum's review of `<sha7>` waits in line" and "The fixer pushed `<sha7>` and Magnum's review
+    of it waits in line" for a round that is due and not running, the staging deploy as a seventh block (the board
+    already puts a deploy before the merge), and "no checks to pass" and "no review required" in a "yes". A reply that
+    starts a round moves the PR to a state that waits for it, so "no reply pending" is read from the PR's state alone.
+  - Known and left. No fixed field tells the review side that the factory's fixes are paused, so a paused loop reads
+    "The fixer waits in line". The last cycle's question of a factory loop is not read (its record's details are not
+    among what `factoryread` reads), so the local form then says "decide 1 finding". The tag shows on the rows that
+    carry autofix = "open"'s verdict, as the old tag did. `magnum status <pr>` gets the line in its own step; the
+    factory screen, a colleague's PR and a second line on the board are out of scope.
+  - Rejected: a time or an age in the line (every tick would edit the comment); the fixer's question on GitHub; one
+    more GitHub read per tick for a fact of "yes" (everything it needs is in the registry); a second line per PR on
+    the board.
+  - The measure: status comment edits per own PR per day (it must not grow past the state changes); lines that said
+    "yes" at a head where magnum later posted a problem (none); how often the operator asks an agent whether a PR can
+    merge.
+  - Tests: TestMergeLineExamples, TestMergeLineHasNoClock, TestMergeLineSaysYesOnlyWhenAllIsKnown,
+    TestMergeLineOrdersItsBlocks, TestMergeLineLocalFormNamesTheCall (waits);
+    TestTheStatusCommentLeadsWithTheMergeLine, TestAnUnchangedMergeLineWritesNothing,
+    TestAHeldLoopShowsInTheStatusComment, TestAColleaguesPRGetsNoMergeLine, TestAFailedReadLeavesTheMergeLine,
+    TestTheLastEditDropsTheMergeLine (engine); TestTheBoardTagSaysTheMergeWord, TestTheBoardRowStaysOneLine,
+    TestTheCardSaysTheMergeLine, TestTheBoardCleansTheMergeLine (tui); TestTheBoardsOwnRowsCarryTheMergeLine,
+    TestPrsJSONCarriesTheVerdict (cli). No new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

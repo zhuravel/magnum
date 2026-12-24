@@ -616,7 +616,7 @@ func (p *prbPainter) titleCell(r PRBoardRow) cell {
 	if r.FixOff {
 		c = append(c, seg{"fix off", p.pal.tag}, seg{" ", lipgloss.Style{}})
 	}
-	if tag, st, ok := p.openTag(r); ok {
+	if tag, st, ok := p.mergeTag(r); ok {
 		c = append(c, seg{tag, st}, seg{" ", lipgloss.Style{}})
 	}
 	if r.Panes != "" && !mergedOnGitHub(r) && !closedUnmerged(r) {
@@ -642,24 +642,30 @@ func panesTag(backend string) string {
 	return oneLine(backend)
 }
 
-// openTag is the tag that marks your own PR with its autofix = "open"
-// verdict ("open: needs you" in yellow, also for an idle one whose staging
-// deploy before the merge is yours, DeployNeedsYou; "open: waits", "open:
-// none" for nothing open, "open: deploying" for nothing open while a deploy
-// of the head is on its way, "open: looking" for a stale one); none on another's PR,
-// on a PR GitHub merged or closed, while the fixer's cell shows (fixing),
-// or for fix off, which its own tag says.
-func (p *prbPainter) openTag(r PRBoardRow) (string, lipgloss.Style, bool) {
+// mergeTag is the tag that marks your own PR with its merge line's word
+// (PROpen.Short): "merge: yes", "merge: review", "merge: fixing 2/5",
+// "merge: your call", "merge: cap 5/5", "merge: CI red", "merge: approval",
+// "merge: looking" while magnum cannot tell. It is the short answer to
+// "can I merge?": the card says the line in full, and the PR's status
+// comment says it on GitHub. The tag is yellow on a row that waits on you
+// by the needs line's rule (reviewWait: a fresh verdict that needs you, or
+// a staging deploy before the merge that is yours, DeployNeedsYou), as the
+// tag was before it said the merge word. None on another's PR, on a PR
+// GitHub merged or closed, and where the row says the same already and
+// does not wait on you: the fixer's cell (fixing) and the fix off tag.
+func (p *prbPainter) mergeTag(r PRBoardRow) (string, lipgloss.Style, bool) {
 	o := r.Open
-	switch {
-	case o == nil, mergedOnGitHub(r), closedUnmerged(r):
+	if o == nil || mergedOnGitHub(r) || closedUnmerged(r) {
 		return "", lipgloss.Style{}, false
-	case !o.Stale && o.Verdict == "fixing" && fixingShown(r), !o.Stale && o.Verdict == "off" && r.FixOff:
-		return "", lipgloss.Style{}, false
-	case !o.Stale && o.Verdict == "needs_you", r.DeployNeedsYou():
-		return "open: " + r.openWord(), p.pal.yellow, true
 	}
-	return "open: " + r.openWord(), p.pal.tag, true
+	word := o.mergeWord()
+	switch {
+	case !o.Stale && o.Verdict == "needs_you", r.DeployNeedsYou():
+		return "merge: " + word, p.pal.yellow, true
+	case strings.HasPrefix(word, "fixing") && fixingShown(r), word == "off" && r.FixOff:
+		return "", lipgloss.Style{}, false
+	}
+	return "merge: " + word, p.pal.tag, true
 }
 
 // pinStyle colors a pin that is a word or a monochrome icon; 📌 brings

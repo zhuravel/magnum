@@ -269,7 +269,9 @@ func TestTheBoardsVerdictOfAPRTheFactoryFixesIsTheFactorys(t *testing.T) {
 
 // magnum prs --json gains each PR's verdict as "open" (verdict, why, head,
 // stale, and since when it says so: its record's time when it names no
-// since of its own), null for a PR without one; the existing keys stay.
+// since of its own; and the PR's merge line: its word as merge, its long
+// local form as merge_line), null for a PR without one; the existing keys
+// stay.
 func TestPrsJSONCarriesTheVerdict(t *testing.T) {
 	f := newInspFixture(t)
 	st := prsSeedOwn(t, f)
@@ -310,7 +312,9 @@ func TestPrsJSONCarriesTheVerdict(t *testing.T) {
 		switch r["number"] {
 		case float64(20):
 			seen++
-			want := map[string]any{"verdict": "waits", "why": "settling until 21:13", "head": pr20.HeadSHA, "stale": false, "approved": false, "deploy": false}
+			want := map[string]any{"verdict": "waits", "why": "settling until 21:13", "head": pr20.HeadSHA, "stale": false, "approved": false, "deploy": false,
+				"merge":      "looking",
+				"merge_line": "merge: not known yet · nobody works on it · magnum has not reviewed abcdef0, magnum has not read the checks of abcdef0"}
 			got, _ := open.(map[string]any)
 			if len(got) != len(want)+1 {
 				t.Errorf("#20's open = %v, want %v and since", open, want)
@@ -357,9 +361,10 @@ func TestThePrintedBoardHidesOwnPRsUnderOwnPRsFactory(t *testing.T) {
 	}
 }
 
-// openSansSince is o without its Since, which these tests check apart: the
-// verdict record's time, so not a literal.
+// openSansSince is o without its Since, which these tests check apart (the
+// verdict record's time, so not a literal), and without its merge line,
+// which is no part of the verdict (TestTheBoardsOwnRowsCarryTheMergeLine).
 func openSansSince(o tui.PROpen) tui.PROpen {
-	o.Since = time.Time{}
+	o.Since, o.Line, o.Short = time.Time{}, "", ""
 	return o
 }
