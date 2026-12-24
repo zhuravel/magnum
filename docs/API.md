@@ -54668,7 +54668,7 @@ type PROpen struct {
 	// waits.MergeShortMax cells), which the row's tag says. "" from a
 	// source that reads none: the tag then says "looking". The card says
 	// Verdict and Why under the line where the look waits, fixes, is off
-	// or needs you (lookLine).
+	// or needs you (LookLine).
 	Line, Short string
 }
     PROpen is autofix = "open"'s verdict on your own PR as the board shows it:
@@ -54676,6 +54676,19 @@ type PROpen struct {
     words (never the PR's text), the head magnum decided at, and whether it is
     stale (magnum's last tick long ago, another head, a PR row changed since):
     magnum is then looking at the PR, never idle.
+
+func (o PROpen) LookLine() (line string, needsYou bool)
+    LookLine is the line under the merge line, on the board's card and in
+    `magnum status <pr>`: the look's own word and reason (Verdict and Why, the
+    words `magnum prs --json` has in open.why), which the merge line does not
+    repeat. needsYou marks a verdict that needs you, whose reason may be no part
+    of the merge (a thread of a person, a stalemate): the card draws it yellow.
+    The others are a look that waits ("waits: ...": why it does not start a fix
+    yet), that fixes ("fixing: ...": what the fixer works on) or that is off
+    ("off: ...": why automatic fixes are off for the PR). "" for an idle look
+    and one that could not tell, which the merge line says in full, for a stale
+    verdict (its reason is of another state of the PR) and for a look that gave
+    no reason.
 
 type PRRow struct {
 	Ref, Title, Author, State, Next, Age, URL string

@@ -706,6 +706,9 @@ type statusDetail struct {
 	// autofix (magnum fix --off); nil when it has none.
 	Fix    *statusFixLoop `json:"fix,omitempty"`
 	FixOff *engine.FixOff `json:"fix_off,omitempty"`
+	// The answer to "can I merge?" of your own open PR: merge_line and
+	// look in --json (status_merge.go).
+	statusMerge
 
 	isJudge func(role string) bool // a configured judge's role name (actIsJudge)
 }

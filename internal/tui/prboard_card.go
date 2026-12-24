@@ -211,30 +211,6 @@ func (p *prbPainter) card(r PRBoardRow, width, height, scroll int) ([]string, in
 	return strings.Split(box.Render(strings.Join(lines[scroll:end], "\n")), "\n"), len(lines) - end
 }
 
-// lookLine is the card's line under the merge line: the look's own word
-// and reason (PROpen.Verdict and Why, the words `magnum prs --json` has
-// in open.why), which the merge line does not repeat. It is yellow for a
-// verdict that needs you, whose reason may be no part of the merge (a
-// thread of a person, a stalemate), and plain for one that waits (why the
-// look does not start a fix yet), that fixes (what the fixer works on) or
-// that is off (why automatic fixes are off for the PR). None for an idle
-// look and one that could not tell, which the merge line says in full, for
-// a stale verdict (its reason is of another state of the PR) and for a
-// look that gave no reason.
-func (p *prbPainter) lookLine(o PROpen) (string, lipgloss.Style, bool) {
-	why := oneLine(o.Why)
-	if o.Stale || why == "" {
-		return "", lipgloss.Style{}, false
-	}
-	switch o.Verdict {
-	case "needs_you":
-		return "needs you: " + why, p.pal.yellow, true
-	case "waits", "fixing", "off":
-		return o.Verdict + ": " + why, lipgloss.Style{}, true
-	}
-	return "", lipgloss.Style{}, false
-}
-
 // cardContent is the card's lines, each at most inner cells wide.
 func (p *prbPainter) cardContent(r PRBoardRow, inner int) []string {
 	var lines []string
@@ -311,10 +287,15 @@ func (p *prbPainter) cardContent(r PRBoardRow, inner int) []string {
 	}
 	if o := r.Open; o != nil && !mergedOnGitHub(r) && !closedUnmerged(r) {
 		// The merge line in full (PROpen.Line), wrapped: the call's question
-		// is long. Under it, the look's own reason (lookLine).
+		// is long. Under it, the look's own reason (PROpen.LookLine), in
+		// yellow where it needs you.
 		line := cmp.Or(oneLine(o.Line), "merge: not known yet")
 		add(strings.Split(lipgloss.NewStyle().Width(max(inner, 10)).Render(line), "\n")...)
-		if why, st, ok := p.lookLine(*o); ok {
+		if why, needsYou := o.LookLine(); why != "" {
+			st := lipgloss.Style{}
+			if needsYou {
+				st = p.pal.yellow
+			}
 			add(st.Render(truncate(why, inner)))
 		}
 	}

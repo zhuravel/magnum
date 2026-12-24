@@ -29209,7 +29209,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     gate that was never read is "Magnum has not read GitHub's review decision yet", as `OpenMergeIsYours` refuses it.
   - No form holds a clock or a duration, so the line changes only when the PR's state does. GitHub's form says "the
     author" and carries only fixed words, a sha, a count and the link of a thread: never the fixer's question, which
-    is not public text of magnum's. The local form (the board's card, later `magnum status <pr>`) says "you", quotes
+    is not public text of magnum's. The local form (the board's card and `magnum status <pr>`) says "you", quotes
     the first call's question (one line, 120 runes) and says "waits for you" only where the next step is the
     operator's alone (a call, a loop that stopped, a staging deploy); a failed CI or a change request is said plainly,
     since a fix loop may take it a moment later.
@@ -29259,8 +29259,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     factory, "due" is inferred from the review's time against the loop record's (`factoryread` does not read the
     factory's own record of which review it queued on), by the rule the factory applies: a review that left work a
     loop fixes and is no approval. The tag shows on the rows that carry autofix = "open"'s verdict, as the old tag
-    did. `magnum status <pr>` gets the line in its own step; the factory screen, a colleague's PR and a second line on
-    the board are out of scope.
+    did. The factory screen, a colleague's PR and a second line on the board are out of scope.
+  - `magnum status <pr>` says the line of your own open PR right after the card's url (`statusMergeOf`,
+    status_merge.go): "  merge:     not yet · waits for you: decide "..." · then a reviewer's change request · 5
+    optional left", the local form the board's card shows, from the same gatherer (`engine.MergeLineFacts`) over the
+    factory's loops the report already read, with no call to GitHub. Unlike the board's tag it needs no look's
+    verdict: every own open PR has the line, as its status comment has. Under it the look's own word and reason
+    follow as on the card ("waits: ...", "fixing: ...", "off: ...", "needs you: ..."), one rule for both
+    (`tui.PROpen.LookLine`). `--json` has `merge_line` (the line whole, "merge: ...", as `magnum tui --json`'s
+    `open.merge_line`) and `look` in the PR's `detail`. As on the board, facts of a daemon whose last tick is four
+    polls old are not current. The staging deploy is read from the registry's staging record, as the comment reads
+    it: the board's row alone knows a live deploy a moment earlier. A colleague's PR and a PR GitHub merged or closed
+    have no line.
   - Rejected: a time or an age in the line (every tick would edit the comment); the fixer's question on GitHub; one
     more GitHub read per tick for a fact of "yes" (everything it needs is in the registry); a second line per PR on
     the board.
@@ -29280,7 +29290,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestMagnumsOwnLoopReadsInItsTrueWords, TestMagnumsOwnLoopEndSaysItsTrueWords,
     TestTheFactorysLoopReadsInItsTrueWords, TestAFactorysPRReadWithoutTheFactoryIsNeverYes,
     TestADryRunLeavesTheMergeLine, TestTheMergeLineSaysTheStagingDeployFirst (engine);
-    TestTheCardSaysWhyTheLookWaits (tui). No new dependencies.
+    TestTheCardSaysWhyTheLookWaits (tui). For `magnum status <pr>`: TestStatusOfAPRShowsTheMergeLine (the ten
+    examples, each from the registry's rows of that state, and the JSON key) and TestStatusOfAPRSaysWhyTheLookWaits
+    (cli). No new dependencies.
 
 ## The factory (2026-11-03)
 

@@ -1635,6 +1635,7 @@ func statusGatherDetail(ctx context.Context, d statusDeps, r statusReport, ref s
 		det.HeldUntil = statusHeldUntil(d.Config, h, pr)
 	}
 	det.Fix, det.FixOff = statusFixBy(ctx, d, r.fixOwners, statusFixerPanes(ctx, d, r, now), det.Attention, pr, det.Repo)
+	det.statusMerge = statusMergeOf(ctx, d, r, pr, det.Repo, now) // status_merge.go: "can I merge?" of your own open PR
 	det.Next = statusNextWithGate(ctx, d.Store, pr, now)
 	if w, ok := statusWait(ctx, d.Store, pr); ok && t.Repo != nil {
 		det.Next = w.Sentence(actRefLabel(defRepo, t.Repo.FullName(), pr.Number), now)

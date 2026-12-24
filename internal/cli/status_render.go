@@ -1003,6 +1003,7 @@ func statusRenderDetail(w io.Writer, d statusDetail, now time.Time) {
 	pr := d.PR
 	fmt.Fprintf(w, "%s#%d  %s\n", statusSafe(d.Repo, 0), pr.Number, statusSafe(store.Deref(pr.Title), 0))
 	fmt.Fprintf(w, "  url:       %s\n", statusSafe(pr.URL, 0))
+	statusRenderMerge(w, d.statusMerge) // status_merge.go: "can I merge?" of your own open PR
 	state := fmt.Sprintf("%s (GitHub %s", pr.State, statusSafe(pr.GHState, 0))
 	if pr.IsDraft {
 		state += ", draft"

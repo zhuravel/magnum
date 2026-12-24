@@ -651,13 +651,38 @@ type PROpen struct {
 	// waits.MergeShortMax cells), which the row's tag says. "" from a
 	// source that reads none: the tag then says "looking". The card says
 	// Verdict and Why under the line where the look waits, fixes, is off
-	// or needs you (lookLine).
+	// or needs you (LookLine).
 	Line, Short string
 }
 
 // mergeWord is the word r's merge tag says (PROpen.Short); "looking" from
 // a source that read no merge line.
 func (o PROpen) mergeWord() string { return cmp.Or(o.Short, "looking") }
+
+// LookLine is the line under the merge line, on the board's card and in
+// `magnum status <pr>`: the look's own word and reason (Verdict and Why,
+// the words `magnum prs --json` has in open.why), which the merge line does
+// not repeat. needsYou marks a verdict that needs you, whose reason may be
+// no part of the merge (a thread of a person, a stalemate): the card draws
+// it yellow. The others are a look that waits ("waits: ...": why it does
+// not start a fix yet), that fixes ("fixing: ...": what the fixer works on)
+// or that is off ("off: ...": why automatic fixes are off for the PR). ""
+// for an idle look and one that could not tell, which the merge line says
+// in full, for a stale verdict (its reason is of another state of the PR)
+// and for a look that gave no reason.
+func (o PROpen) LookLine() (line string, needsYou bool) {
+	why := oneLine(o.Why)
+	if o.Stale || why == "" {
+		return "", false
+	}
+	switch o.Verdict {
+	case "needs_you":
+		return "needs you: " + why, true
+	case "waits", "fixing", "off":
+		return o.Verdict + ": " + why, false
+	}
+	return "", false
+}
 
 // ApproveAs is the operator's own account A approves a row that needs them
 // as: the identity the approval names, its login (the question names it),
