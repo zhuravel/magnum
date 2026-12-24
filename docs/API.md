@@ -4598,10 +4598,11 @@ type UserTurn struct {
 	Origin string
 	// Before is what the agent said in its two turns before this one, oldest
 	// first, each turn's texts joined by a line break: the text of the
-	// assistant's messages (Claude) or of the agent_message events (Codex)
-	// between two prompts. A turn that said nothing is skipped, and a
-	// session's first turns have fewer. ClaudeUserTurns and CodexUserTurns
-	// read it in the same pass over the file; ClaudeQueuedTurns leaves it nil.
+	// assistant's messages (Claude) or of the agent's (Codex, in either
+	// shape a rollout holds them) between two prompts. A turn that said
+	// nothing is skipped, and a session's first turns have fewer.
+	// ClaudeUserTurns and CodexUserTurns read it in the same pass over the
+	// file; ClaudeQueuedTurns leaves it nil.
 	Before []string
 }
     UserTurn is a prompt typed into an agent's pane, by a person or by magnum
@@ -4639,11 +4640,13 @@ func ClaudeUserTurns(path string, since time.Time) ([]UserTurn, error)
 func CodexUserTurns(path string, since time.Time) ([]UserTurn, error)
     CodexUserTurns reads the user turns of the Codex rollout at path that
     are stamped at or after since (the zero time: all of them), in order:
-    its user_message events, with the text of payload.message, each with the
-    agent_message texts of the agent's two turns before it (Before). Unlike the
-    tail scan TurnError makes, it reads the whole file, so a long turn's output
-    never pushes a prompt out of reach. An empty message and a line that is no
-    JSON are skipped.
+    the texts typed into the session, in either shape Codex records them
+    (rolloutMessageOf: a user_message event, or a UserMessage item), a turn
+    written in both counted once (rolloutMessages), each with what the agent
+    said in its two turns before it (Before). Unlike the tail scan TurnError
+    makes, it reads the whole file, so a long turn's output never pushes a
+    prompt out of reach. An empty message and a line that is no JSON are
+    skipped.
 
 type WhiteboardPromptInput struct {
 	Owner, Repo, Checkout, BaseRef, ReviewURL, ReviewFile, Session string
@@ -4750,8 +4753,11 @@ FUNCTIONS
 
 func RefusedRollout(tb testing.TB, home, sid string, at time.Time)
     RefusedRollout writes, under Codex home home, the rollout of conversation
-    sid started at at, as Codex writes one: its day folder, its file name,
-    a user message and the turn's end with Codex's cybersecurity refusal.
+    sid started at at, as Codex 0.175 to 0.180 writes one: its day folder,
+    its file name, a typed turn (the response item the model gets, then the
+    item_completed event whose item is a UserMessage; no user_message event,
+    which an older Codex wrote) and the turn's end with Codex's cybersecurity
+    refusal.
 
 ```
 
@@ -48848,6 +48854,15 @@ func (s *Store) CountMisses(ctx context.Context, f MissFilter) (int, error)
 
 func (s *Store) CountNotesProposals(ctx context.Context, state string) (int, error)
     CountNotesProposals counts the proposals in state.
+
+func (s *Store) CountTranscriptDeliveries(ctx context.Context, since time.Time, kind string) (DeliveryCounts, error)
+    CountTranscriptDeliveries counts the records created at or after since
+    that only their agent's transcript proves, of sessions of agent kind
+    kind (sessions.agent_kind): its texts (a prompt, a continuation, a note;
+    a command is settled by the backend's ack) on a backend whose records decide
+    (any but herdr, whose ack settles a record at once). Proven[ProofTranscript]
+    of them were proven; with texts settled and none proven, the kind's
+    transcript no longer shows magnum what was typed.
 
 func (s *Store) CreateLearnProposal(ctx context.Context, in LearnProposalInput) (LearnProposal, error)
     CreateLearnProposal stores a proposal and what it did with every input it

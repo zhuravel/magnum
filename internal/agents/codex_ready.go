@@ -19,7 +19,6 @@ package agents
 // fails the run with ErrNotTaken.
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -309,14 +308,20 @@ func (m *Manager) codexPromptLogged(ctx context.Context, s store.Session, sid st
 }
 
 // userMessageSince reports whether the end of the rollout at path (its last
-// rolloutTail bytes) holds a user_message event stamped at or after since.
+// rolloutTail bytes) holds the record of a text typed into the session, in
+// either shape Codex writes it (rolloutMessageOf), stamped at or after
+// since.
 func userMessageSince(path string, since time.Time) (found bool, err error) {
 	err = scanRolloutTail(path, func(line []byte) bool {
-		if !bytes.Contains(line, []byte(`"user_message"`)) {
+		if !rolloutMessageLine(line) {
 			return false // most lines: no JSON decoding
 		}
 		var ev rolloutEvent
-		found = json.Unmarshal(line, &ev) == nil && ev.Payload.Type == "user_message" && !ev.Timestamp.Before(since)
+		if json.Unmarshal(line, &ev) != nil {
+			return false
+		}
+		msg, ok := rolloutMessageOf(ev)
+		found = ok && msg.User && !msg.At.Before(since)
 		return found
 	})
 	if err != nil {

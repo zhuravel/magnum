@@ -286,8 +286,26 @@ type DeliveryCounts struct {
 
 // CountDeliveries counts the records created at or after since.
 func (s *Store) CountDeliveries(ctx context.Context, since time.Time) (DeliveryCounts, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT state, COALESCE(proof, ''), backend = 'herdr', COUNT(*) FROM deliveries WHERE created_at >= ? GROUP BY 1, 2, 3",
+	return s.countDeliveries(ctx, "SELECT state, COALESCE(proof, ''), backend = 'herdr', COUNT(*) FROM deliveries WHERE created_at >= ? GROUP BY 1, 2, 3",
 		FormatTime(since))
+}
+
+// CountTranscriptDeliveries counts the records created at or after since
+// that only their agent's transcript proves, of sessions of agent kind kind
+// (sessions.agent_kind): its texts (a prompt, a continuation, a note; a
+// command is settled by the backend's ack) on a backend whose records decide
+// (any but herdr, whose ack settles a record at once). Proven[ProofTranscript]
+// of them were proven; with texts settled and none proven, the kind's
+// transcript no longer shows magnum what was typed.
+func (s *Store) CountTranscriptDeliveries(ctx context.Context, since time.Time, kind string) (DeliveryCounts, error) {
+	return s.countDeliveries(ctx, `SELECT d.state, COALESCE(d.proof, ''), 0, COUNT(*) FROM deliveries d JOIN sessions s ON s.id = d.session_id
+WHERE d.created_at >= ? AND d.what != ? AND d.backend != 'herdr' AND s.agent_kind = ? GROUP BY 1, 2`, FormatTime(since), DeliverCommand, kind)
+}
+
+// countDeliveries runs query, whose rows are a state, a proof ("" for
+// none), whether the backend is herdr and a count, and sums them up.
+func (s *Store) countDeliveries(ctx context.Context, query string, args ...any) (DeliveryCounts, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return DeliveryCounts{}, fmt.Errorf("count deliveries: %w", err)
 	}

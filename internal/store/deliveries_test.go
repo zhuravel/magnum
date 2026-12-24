@@ -306,6 +306,57 @@ func TestCountDeliveriesCountsTheWindowByProof(t *testing.T) {
 	}
 }
 
+// CountTranscriptDeliveries counts the records only a transcript proves, of
+// one agent kind: its texts on a backend whose records decide. A command
+// (the backend's ack settles it), a record on herdr (its ack settles it at
+// once), another kind's record and one from before the window are left out.
+func TestCountTranscriptDeliveriesCountsOneKindsTextsOffHerdr(t *testing.T) {
+	st, c, claude, run := deliveryFixture(t)
+	ctx := context.Background()
+	codex, err := st.CreateSession(ctx, Session{PRID: claude.PRID, Role: RoleCodexReview, State: SessionLive, AgentKind: new("codex"),
+		SessionID: new("conv-2"), HerdrPaneID: new("p2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(s Session, backend, what, state, proof string) {
+		t.Helper()
+		d := newDelivery(s, &run, what)
+		d.Backend = backend
+		d, err := st.OpenDelivery(ctx, d, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state != DeliveryIntent {
+			if err := st.SettleDelivery(ctx, d.ID, state, proof, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	record(codex, "herdr-core", DeliverPrompt, DeliveryYes, ProofTranscript) // before the window
+	c.Add(time.Hour)
+	since := c.Now()
+	record(codex, "herdr-core", DeliverPrompt, DeliveryAbandoned, "")
+	record(codex, "herdr-core", DeliverTell, DeliveryAbandoned, "")
+	record(codex, "rex", DeliverContinue, DeliveryYes, ProofTranscript)
+	record(codex, "herdr-core", DeliverPrompt, DeliveryNo, ProofScreen)
+	record(codex, "herdr-core", DeliverCommand, DeliveryYes, ProofAck)        // a command
+	record(codex, "herdr", DeliverPrompt, DeliveryYes, ProofAck)              // herdr's ack
+	record(claude, "herdr-core", DeliverPrompt, DeliveryYes, ProofTranscript) // another kind
+	record(codex, "herdr-core", DeliverPrompt, DeliveryIntent, "")
+
+	got, err := st.CountTranscriptDeliveries(ctx, since, "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Proven[ProofTranscript] != 1 || len(got.Proven) != 1 || got.Abandoned != 2 || got.No != 1 || got.Pending != 1 ||
+		got.Unknown != 0 || got.HerdrAcks != 0 {
+		t.Fatalf("CountTranscriptDeliveries(codex) = %+v", got)
+	}
+	if got, err := st.CountTranscriptDeliveries(ctx, since, "claude"); err != nil || got.Proven[ProofTranscript] != 1 || got.Abandoned != 0 {
+		t.Fatalf("CountTranscriptDeliveries(claude) = %+v, %v", got, err)
+	}
+}
+
 // The open records and a run's records are read through their indexes.
 func TestTheDeliveryQueriesUseTheirIndexes(t *testing.T) {
 	st, _ := newStore(t)

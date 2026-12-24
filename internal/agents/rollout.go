@@ -332,16 +332,21 @@ type rolloutEvent struct {
 			Info    any    `json:"codex_error_info"`
 		} `json:"error"`
 		// Item is an item_completed event's item: a SubAgentActivity names
-		// the thread of the helper agent started or messaged.
+		// the thread of the helper agent started or messaged, and a
+		// UserMessage or an AgentMessage holds a text typed into the
+		// session or one the agent said in its Content (rolloutMessageOf),
+		// kept raw: another item's content has a shape of its own.
 		Item *struct {
-			Type   string `json:"type"`
-			Thread string `json:"agent_thread_id"`
+			Type    string          `json:"type"`
+			Thread  string          `json:"agent_thread_id"`
+			Content json.RawMessage `json:"content"`
 		} `json:"item"`
 		// ParentThreadID is a helper's session_meta's parent session.
 		ParentThreadID string `json:"parent_thread_id"`
 		// Message is the text of a user_message event (what was typed into
-		// the session) or of an agent_message one (what the agent said):
-		// CodexUserTurns; an error event's message.
+		// the session) or of an agent_message one (what the agent said), as
+		// a Codex before 0.175 wrote them (rolloutMessageOf); an error
+		// event's message.
 		Message string `json:"message"`
 		// Info is an error event's codex_error_info (its error beside its
 		// type: Codex's ErrorEvent), as task_complete's error carries it.

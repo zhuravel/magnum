@@ -9423,6 +9423,67 @@ skill versions); people add theirs to the sections before it, at the end of the 
     rule or names its reason there), TestEveryFactoryPromptKeepsEnvironmentValuesUnprinted (factory: every embedded
     factory prompt, rendered) and TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub (config).
 
+- **A Codex prompt is proven by its rollout again: one reader of both shapes of a typed turn** (2026-12-24). The
+  delivery record's proof, the read of a turn's end and the check of a first prompt read a typed turn from a Codex
+  rollout as an `event_msg` of type `user_message`, and what the agent said as `agent_message`. Codex 0.175.0 to
+  0.180.0 write neither: none of 996 rollouts of six sampled days (12-09 to 12-24) holds a `user_message`. Which
+  version dropped the events is not known, since the older rollouts are pruned. On herdr-core, since 2026-12-07,
+  2,098 of 2,111 records of a text typed into a Codex pane ended `abandoned`, and none was proven by transcript
+  (since 12-21: 635 of 635 judge prompts, open 590 s on average). Claude's prompts are proven in 3 to 9 s.
+  `magnum status` said of every Codex run that its prompt "is not proven yet". A second text in a run (a Tell, the
+  continuation after a deny, `/model`) waited 2 minutes and got `ErrDeliveryOpen`. `TurnEnd` and
+  `codexPromptTaken` had no rollout proof, and the factory saw no human turn in a Codex pane. No test failed: the
+  fixtures wrote the old event.
+  - The shape Codex writes now. A typed turn is an `event_msg` of type `item_completed` whose `item` has the type
+    `UserMessage` and a `content` of parts of type `text`. A message of the agent's is the same event with an
+    `AgentMessage` item and parts of type `Text`. The text is the parts' texts joined with nothing between them, as
+    Codex made the old events' `message` of them.
+  - One reader, `agents.rolloutMessageOf`, takes both shapes. The three sites use it: `codexUserTurnsFrom` (and
+    through it `FindPrompt`, `CodexUserTurns`, and the factory's `runtime/typed.go` and `stats/baseline.go`, which
+    need no change of their own), `codexTurnEnd` and `userMessageSince`.
+  - A turn that a rollout holds in both shapes counts once (`rolloutMessages`): the record right after a
+    message's, from the same side, with the same text, in the other shape, is that message again. The same text in
+    the same shape is typed twice. Accepted: a session that was upgraded between two prompts of the same text, with
+    nothing from the agent between them, counts the two as one in a read of the whole file. The delivery proof reads
+    from the record's cursor, so it does not see the first.
+  - The digest holds. In the rollouts of three days (12-10, 12-23, 12-24), the text of each of the 482
+    `UserMessage` items of an interactive session (`codex-tui`) is, by digest, the text of a `response_item` of role
+    `user` of the same rollout, which the analysis matched against four delivery records. A turn's error is still
+    in its `task_complete` (`cyber_policy`, `usage_limit_exceeded`, `other` in December's rollouts), so
+    `codexTurnEnd`, which finds its turns again, reads a limit as before.
+  - Not read: the `response_item` messages of role `user`. They hold the typed text too, but also what Codex adds
+    itself (the environment's context, the instructions of AGENTS.md), which nobody typed: the factory would count
+    those as your turns. In a `codex exec` session about half of the items have a text that no response item holds,
+    and magnum types into no such session.
+  - A message with no text (an image alone) still begins a turn for `codexTurnEnd`, as the old event did, and is
+    still no user turn for `CodexUserTurns`.
+  - Fixtures. `agentstest.RefusedRollout` and the agents tests' `codexUserMessage` write the new shape, and the
+    fixture's own test holds it to the reader. `codexUserMessageOld` and the tests that write the event by hand
+    keep the old shape read.
+  - Recovery net 1: `magnum status` counts the abandoned records on its deliveries line (`deliveries (24 h): 212
+    proven by transcript, 14 by ack (herdr), 3 abandoned, 0 unknown`). The line said `0 unknown` of the 2,098
+    records for 17 days, because it left the abandoned ones to `--json`.
+  - Recovery net 2: `magnum doctor` has the check `codex proof`. It counts the records of the last 24 hours that
+    only a rollout proves (`store.CountTranscriptDeliveries`: a prompt, a continuation or a note to a session of
+    kind codex, off herdr, whose ack settles its records). With 5 or more settled and none by its rollout it warns
+    and names the Codex version the daemon read (`kind.codex.version`): "none of the 635 texts magnum typed into
+    Codex panes in the last 24 hours was proven by its rollout (codex-cli 0.180.0): magnum may not read the record
+    this Codex writes of a typed turn, so each text to a Codex pane stays unproven, and the session's next text
+    waits 2 minutes and is then refused as busy". One proven record is a PASS ("the rollouts proved 412 of the 420
+    texts magnum typed into Codex panes in the last 24 hours"), fewer than 5 with none proven a SKIP, and with no
+    such record there is no check. It reads magnum.db alone: the same reader proves the factory's Codex texts.
+  - Rejected: a time bound between the two shapes of one turn (one more constant for a case no Codex in use
+    produces).
+  - Tests, failing first: TestARolloutInCodexs0180ShapeProvesATypedPrompt, TestATurnWrittenInBothShapesCountsOnce,
+    TestATurnsEndIsReadFromARolloutInCodexs0180Shape, TestAFirstPromptCodexTookShowsInARolloutInIts0180Shape and
+    the 0.180 case of TestAStalledFirstCodexPromptCodexTookIsNotSentAgain, which now also checks that a prompt
+    Codex took leaves no `agents.first_prompt_stalled` event (agents);
+    TestRefusedRolloutWritesATypedTurnAsCodex0180Does (agentstest);
+    TestCountTranscriptDeliveriesCountsOneKindsTextsOffHerdr (store); TestStatusCountsTheAbandonedDeliveryRecords,
+    TestDoctorWarnsWhenNoCodexPromptOfTheDayIsProvenByTranscript and TestDoctorRunsTheCodexProofCheck (cli). The
+    old shape stays under test: TestTheOldRolloutShapeStillProves, TestATurnsEndIsStillReadFromTheOldRolloutShape,
+    TestAFirstPromptCodexTookStillShowsInTheOldRolloutShape.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

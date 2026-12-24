@@ -214,14 +214,18 @@ func TestAFirstCodexPromptLostTwiceFailsTheRunWithTheReason(t *testing.T) {
 
 // herdr not seeing a first prompt taken is no loss when Codex shows it
 // took it: a free composer and no dialog, or a user message in its rollout
-// since the run. The run is observed as before, never sent again.
+// since the run, in the shape Codex 0.175 to 0.180 writes it (a UserMessage
+// item) or the older one (a user_message event). The run is observed as
+// before, never sent again.
 func TestAStalledFirstCodexPromptCodexTookIsNotSentAgain(t *testing.T) {
 	for name, tc := range map[string]struct {
 		screen  string
-		rollout bool
+		rollout string // the payload of the rollout's line that records the prompt; "" for no rollout
 	}{
 		"free composer": {screen: codexIdleScreen},
-		"rollout":       {screen: "› review\n\n  esc to interrupt\n", rollout: true},
+		"rollout":       {screen: "› review\n\n  esc to interrupt\n", rollout: `{"type":"user_message","message":"review"}`},
+		"rollout in Codex 0.180's shape": {screen: "› review\n\n  esc to interrupt\n", rollout: `{"type":"item_completed","thread_id":"th-1",` +
+			`"turn_id":"turn-1","item":{"type":"UserMessage","id":"item-1","content":[{"type":"text","text":"review","text_elements":[]}]}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, agent := codexFirstPrompt(t)
@@ -235,13 +239,13 @@ func TestAStalledFirstCodexPromptCodexTookIsNotSentAgain(t *testing.T) {
 					&herdr.AgentSession{Kind: "id", Value: "01a0fe66-0000-7000-8000-000000000001"}
 			}
 			e.h.mu.Unlock()
-			if tc.rollout {
+			if tc.rollout != "" {
 				dir := filepath.Join(home, "sessions", "2026", "10", "03")
 				if err := os.MkdirAll(dir, 0o700); err != nil {
 					t.Fatal(err)
 				}
 				line := `{"timestamp":"` + e.clock.Now().Add(CodexPromptSettle).UTC().Format(time.RFC3339Nano) +
-					`","type":"event_msg","payload":{"type":"user_message","message":"review"}}` + "\n"
+					`","type":"event_msg","payload":` + tc.rollout + "}\n"
 				if err := os.WriteFile(filepath.Join(dir, "rollout-2026-10-03T12-00-00-01a0fe66-0000-7000-8000-000000000001.jsonl"),
 					[]byte(line), 0o600); err != nil {
 					t.Fatal(err)
@@ -259,6 +263,9 @@ func TestAStalledFirstCodexPromptCodexTookIsNotSentAgain(t *testing.T) {
 			}
 			if evs := e.retriedEvents(); len(evs) != 0 {
 				t.Fatalf("retried %+v", evs)
+			}
+			if evs := e.eventsOf(EventFirstPromptStalled); len(evs) != 0 {
+				t.Fatalf("%s events %+v: Codex took the prompt, so nothing stalled", EventFirstPromptStalled, evs)
 			}
 		})
 	}

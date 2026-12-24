@@ -85,8 +85,8 @@ func statusDeliveryLines(t *testing.T, d statusDeps, o statusOptions) (statusRep
 }
 
 // `magnum status` says how the delivery records of the last 24 hours
-// settled (proven by the transcript, by herdr's ack, unknown; an ack of
-// another backend is in --json alone) and names each
+// settled (proven by the transcript, by herdr's ack, abandoned, unknown; an
+// ack of another backend is in --json alone) and names each
 // record still open a minute after it was written, with the wait it holds
 // where the backend holds the session's next text (every backend but
 // herdr); a record older than the window and a younger open one say
@@ -116,7 +116,7 @@ func TestStatusCountsTheDeliveryRecordsOfTheLastDay(t *testing.T) {
 	r, lines := statusDeliveryLines(t, d, o)
 	clock := func(at time.Time) string { return at.Local().Format("15:04") }
 	want := []string{
-		"deliveries (24 h): 2 proven by transcript, 1 by ack (herdr), 1 unknown",
+		"deliveries (24 h): 2 proven by transcript, 1 by ack (herdr), 0 abandoned, 1 unknown",
 		"  talkable/talkable#11940 claude-reviewer: a note typed at " + clock(now.Add(-20*time.Hour)) + " is not proven yet",
 		"  talkable/talkable#11940 codex-judge: a continuation typed at " + clock(now.Add(-5*time.Minute)) +
 			" is not proven yet; its next prompt waits",
@@ -136,6 +136,25 @@ func TestStatusCountsTheDeliveryRecordsOfTheLastDay(t *testing.T) {
 		if !strings.Contains(string(js), part) {
 			t.Fatalf("--json lacks %s: %s", part, js)
 		}
+	}
+}
+
+// From 2026-12-07 on, 2,098 of 2,111 records of a text typed into a Codex
+// pane ended abandoned, none proven, and the line said "0 unknown" of them
+// for 17 days: it counted the proven and the unknown records and left the
+// abandoned ones to --json. The line counts them too.
+func TestStatusCountsTheAbandonedDeliveryRecords(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	judge := statusDeliverySession(t, st, 11940, "codex-judge")
+	reviewer := statusDeliverySession(t, st, 11940, "claude-reviewer")
+	statusDeliveryRecord(t, st, judge, "herdr-core", store.DeliverPrompt, now.Add(-3*time.Hour), store.DeliveryAbandoned, "")
+	statusDeliveryRecord(t, st, judge, "herdr-core", store.DeliverTell, now.Add(-2*time.Hour), store.DeliveryAbandoned, "")
+	statusDeliveryRecord(t, st, reviewer, "herdr-core", store.DeliverPrompt, now.Add(-time.Hour), store.DeliveryYes, store.ProofTranscript)
+	statusDeliveryRecord(t, st, judge, "herdr-core", store.DeliverPrompt, now.Add(-25*time.Hour), store.DeliveryAbandoned, "")
+
+	_, lines := statusDeliveryLines(t, d, statusOptions{Deliveries: true})
+	if want := []string{"deliveries (24 h): 1 proven by transcript, 0 by ack (herdr), 2 abandoned, 0 unknown"}; !slices.Equal(lines, want) {
+		t.Fatalf("lines:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -167,7 +186,7 @@ func TestStatusPrintsTheDeliveriesLine(t *testing.T) {
 	if code := f.run("status"); code != 0 {
 		t.Fatalf("code %d, stderr %s", code, f.Err.String())
 	}
-	for _, want := range []string{"deliveries (24 h): 0 proven by transcript, 0 by ack (herdr), 0 unknown\n",
+	for _, want := range []string{"deliveries (24 h): 0 proven by transcript, 0 by ack (herdr), 0 abandoned, 0 unknown\n",
 		"  talkable/talkable#11940 codex-judge: a prompt typed at " + at.Local().Format("15:04") + " is not proven yet; its next prompt waits\n"} {
 		if !strings.Contains(f.Out.String(), want) {
 			t.Fatalf("status lacks %q:\n%s", want, f.Out.String())

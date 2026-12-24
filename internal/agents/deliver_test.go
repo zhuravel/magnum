@@ -344,8 +344,11 @@ func (e *env) restart() {
 	e.m.started = e.clock.Now()
 }
 
+// codexUserMessage is the record of text typed into a Codex session at at,
+// as Codex 0.175 to 0.180 writes it (codexUserItem); codexUserMessageOld
+// writes the older user_message event.
 func codexUserMessage(at time.Time, text string) map[string]any {
-	return map[string]any{"timestamp": stamp(at), "type": "event_msg", "payload": map[string]any{"type": "user_message", "message": text}}
+	return codexUserItem(at, text)
 }
 
 func codexMeta(at time.Time) map[string]any {

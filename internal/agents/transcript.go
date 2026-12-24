@@ -32,10 +32,11 @@ type UserTurn struct {
 	Origin string
 	// Before is what the agent said in its two turns before this one, oldest
 	// first, each turn's texts joined by a line break: the text of the
-	// assistant's messages (Claude) or of the agent_message events (Codex)
-	// between two prompts. A turn that said nothing is skipped, and a
-	// session's first turns have fewer. ClaudeUserTurns and CodexUserTurns
-	// read it in the same pass over the file; ClaudeQueuedTurns leaves it nil.
+	// assistant's messages (Claude) or of the agent's (Codex, in either
+	// shape a rollout holds them) between two prompts. A turn that said
+	// nothing is skipped, and a session's first turns have fewer.
+	// ClaudeUserTurns and CodexUserTurns read it in the same pass over the
+	// file; ClaudeQueuedTurns leaves it nil.
 	Before []string
 }
 
@@ -325,13 +326,117 @@ func (e *tEntry) originName() string {
 	return str(o["kind"])
 }
 
+// rolloutMessage is what a line of a Codex rollout records of the
+// conversation: a text typed into the session, by a person or by magnum, or
+// one the agent said.
+type rolloutMessage struct {
+	At   time.Time // the line's stamp
+	User bool      // typed into the session; else the agent's
+	Text string
+	// item says the line is an item_completed event, the newer of the two
+	// shapes; else it is a user_message or agent_message event, the older
+	// (rolloutMessageOf).
+	item bool
+}
+
+// rolloutMessageMarks are the names one of which a line that records a
+// rolloutMessage holds: the two events of the older shape and the two items
+// of the newer (rolloutMessageOf).
+var rolloutMessageMarks = [][]byte{[]byte(`"user_message"`), []byte(`"agent_message"`), []byte(`"UserMessage"`), []byte(`"AgentMessage"`)}
+
+// rolloutMessageLine reports whether line, a rollout's, may record a
+// rolloutMessage: most lines record none and are never decoded.
+func rolloutMessageLine(line []byte) bool {
+	return slices.ContainsFunc(rolloutMessageMarks, func(mark []byte) bool { return bytes.Contains(line, mark) })
+}
+
+// rolloutMessageOf reads rollout event ev as a text typed into the session
+// or one the agent said, in either shape Codex has written them: the one
+// reader of both, for the user turns (CodexUserTurns), a turn's end
+// (codexTurnEnd) and a first prompt Codex took (userMessageSince).
+//   - The older (Codex 0.160 wrote it): an event of type user_message or
+//     agent_message, the text its message.
+//   - The newer (Codex 0.175.0 to 0.180.0 write it alone: on 2026-12-24
+//     none of 996 of their rollouts held the older events, and no text
+//     typed into a Codex pane since 12-07 had been proven; which version
+//     dropped the events is not known): an item_completed event whose item
+//     is a UserMessage or an AgentMessage, the text its content's text
+//     parts joined (itemText).
+//
+// ok is false for any other event; a message with no text (an image alone)
+// has Text "". The response items of role user are never read: beside the
+// typed text they hold what Codex adds itself (the environment's context,
+// the instructions of AGENTS.md), which nobody typed.
+func rolloutMessageOf(ev rolloutEvent) (msg rolloutMessage, ok bool) {
+	msg.At = ev.Timestamp
+	switch it := ev.Payload.Item; {
+	case ev.Payload.Type == "user_message":
+		msg.User, msg.Text = true, ev.Payload.Message
+	case ev.Payload.Type == "agent_message":
+		msg.Text = ev.Payload.Message
+	case ev.Payload.Type == "item_completed" && it != nil && (it.Type == "UserMessage" || it.Type == "AgentMessage"):
+		msg.User, msg.Text, msg.item = it.Type == "UserMessage", itemText(it.Content), true
+	default:
+		return msg, false
+	}
+	return msg, true
+}
+
+// itemText is the text of the content of a UserMessage or AgentMessage item
+// (rolloutMessageOf): its parts of type text (a UserMessage's "text", an
+// AgentMessage's "Text"), joined with nothing between them, as Codex made
+// the older events' message of them; an image or a mention is no text. ""
+// for a content of another shape.
+func itemText(content json.RawMessage) string {
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &parts) != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if strings.EqualFold(p.Type, "text") {
+			b.WriteString(p.Text)
+		}
+	}
+	return b.String()
+}
+
+// rolloutMessages reads the messages of a rollout as its lines come, each
+// once: a Codex that writes a message in both shapes (rolloutMessageOf)
+// wrote one message. The record right after a message's, of the same side
+// and the same text in the other shape, is that message again and is
+// dropped; the same text in the same shape is typed, or said, twice.
+type rolloutMessages struct {
+	last *rolloutMessage // the last message returned, until its other shape came
+}
+
+// next reads ev (rolloutMessageOf) and reports whether it is a message not
+// returned yet.
+func (r *rolloutMessages) next(ev rolloutEvent) (rolloutMessage, bool) {
+	msg, ok := rolloutMessageOf(ev)
+	if !ok {
+		return msg, false
+	}
+	if l := r.last; l != nil && l.User == msg.User && l.item != msg.item && l.Text == msg.Text {
+		r.last = nil
+		return msg, false
+	}
+	r.last = &msg
+	return msg, true
+}
+
 // CodexUserTurns reads the user turns of the Codex rollout at path that are
-// stamped at or after since (the zero time: all of them), in order: its
-// user_message events, with the text of payload.message, each with the
-// agent_message texts of the agent's two turns before it (Before). Unlike
-// the tail scan TurnError makes, it reads the whole file, so a long turn's
-// output never pushes a prompt out of reach. An empty message and a line
-// that is no JSON are skipped.
+// stamped at or after since (the zero time: all of them), in order: the
+// texts typed into the session, in either shape Codex records them
+// (rolloutMessageOf: a user_message event, or a UserMessage item), a turn
+// written in both counted once (rolloutMessages), each with what the agent
+// said in its two turns before it (Before). Unlike the tail scan TurnError
+// makes, it reads the whole file, so a long turn's output never pushes a
+// prompt out of reach. An empty message and a line that is no JSON are
+// skipped.
 func CodexUserTurns(path string, since time.Time) ([]UserTurn, error) {
 	return codexUserTurnsFrom(path, 0, since)
 }
@@ -341,18 +446,24 @@ func CodexUserTurns(path string, since time.Time) ([]UserTurn, error) {
 func codexUserTurnsFrom(path string, from int64, since time.Time) ([]UserTurn, error) {
 	var out []UserTurn
 	var said replies
-	err := eachLineFrom(path, from, `_message"`, func(line []byte) bool { // "user_message" and "agent_message"
+	var msgs rolloutMessages
+	err := eachLineFrom(path, from, "", func(line []byte) bool {
+		if !rolloutMessageLine(line) {
+			return true // most lines: no JSON decoding
+		}
 		var ev rolloutEvent
-		if json.Unmarshal(line, &ev) != nil || ev.Payload.Message == "" {
+		if json.Unmarshal(line, &ev) != nil {
 			return true
 		}
-		switch ev.Payload.Type {
-		case "agent_message":
-			said.say(ev.Payload.Message)
-		case "user_message":
+		msg, ok := msgs.next(ev)
+		switch {
+		case !ok, msg.Text == "":
+		case !msg.User:
+			said.say(msg.Text)
+		default:
 			before := said.turn()
-			if !ev.Timestamp.Before(since) {
-				out = append(out, UserTurn{At: ev.Timestamp, Text: ev.Payload.Message, Before: before})
+			if !msg.At.Before(since) {
+				out = append(out, UserTurn{At: msg.At, Text: msg.Text, Before: before})
 			}
 		}
 		return true

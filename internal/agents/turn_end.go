@@ -205,15 +205,18 @@ var codexTurnRead = codexTurnEnd
 
 // codexTurnEnd reads the Codex rollout at path from byte from on for the
 // end of the turn of the text of digest typed at or after since (TurnEnd):
-// a task_complete or a turn_aborted after the turn's user_message, with
-// the turn's error: its task_complete's, else the last error event the
-// turn recorded (Codex's separate record of an error: an event_msg of type
-// error, its message and codex_error_info beside its type), else none.
+// a task_complete or a turn_aborted after the record of the turn's typed
+// text, in either shape Codex writes it (rolloutMessageOf; a turn written
+// in both begins once: rolloutMessages), with the turn's error: its
+// task_complete's, else the last error event the turn recorded (Codex's
+// separate record of an error: an event_msg of type error, its message and
+// codex_error_info beside its type), else none.
 func codexTurnEnd(path string, from int64, since time.Time, digest string) (end TurnError, ok bool, err error) {
 	found, ended := false, false
 	var failed TurnError // the turn's last error event
+	var msgs rolloutMessages
 	err = eachLineFrom(path, from, "", func(line []byte) bool {
-		if !bytes.Contains(line, []byte(`"user_message"`)) && !bytes.Contains(line, []byte(`"task_complete"`)) &&
+		if !rolloutMessageLine(line) && !bytes.Contains(line, []byte(`"task_complete"`)) &&
 			!bytes.Contains(line, []byte(`"turn_aborted"`)) && !bytes.Contains(line, []byte(`"error"`)) {
 			return true // most lines: no JSON decoding
 		}
@@ -221,12 +224,16 @@ func codexTurnEnd(path string, from int64, since time.Time, digest string) (end 
 		if json.Unmarshal(line, &ev) != nil {
 			return true
 		}
-		switch ev.Payload.Type {
-		case "user_message":
-			if !ev.Timestamp.Before(since) && PromptDigest(ev.Payload.Message) == digest {
-				found = true
+		if msg, is := msgs.next(ev); is {
+			if msg.User {
+				if !msg.At.Before(since) && PromptDigest(msg.Text) == digest {
+					found = true
+				}
+				end, ended, failed = TurnError{}, false, TurnError{} // a turn begins: the run's, or a newer one
 			}
-			end, ended, failed = TurnError{}, false, TurnError{} // a turn begins: the run's, or a newer one
+			return true
+		}
+		switch ev.Payload.Type {
 		case "error":
 			if ev.Type == "event_msg" {
 				failed = errorOf(ev.Payload.Message, ev.Payload.Info)

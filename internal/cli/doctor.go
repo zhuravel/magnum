@@ -338,6 +338,7 @@ func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 		doctorConfig, doctorHerdrChecks, doctorPaneServers, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorNudge, doctorMySQLCheck, doctorRedis, doctorDatabases, doctorQASignIn,
 		doctorBrowser, doctorClones, doctorSSH, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorTools, doctorMise, doctorToolchains, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorSystemd, doctorLaunchdClass, doctorLaunchdMise, doctorSignature, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
+		doctorCodexProof,
 	}
 	out := make([][]doctorCheck, len(groups))
 	var wg sync.WaitGroup
