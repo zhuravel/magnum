@@ -64,6 +64,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [gitxtest](#gitxtest) | Package gitxtest is what the real git of a test's fixture runs with: the global configuration that keeps its repositories free of background work, and the read of git's trace that proves it. |
 | [herdr](#herdr) | Package herdr is magnum's client for the herdr terminal multiplexer's Unix-socket API (verified against herdr 0.9.x, protocol 22). |
 | [identity](#identity) | Package identity provides the GitHub identities magnum acts as. |
+| [incidents](#incidents) | Package incidents says what became of each thing that broke, from the audit events magnum records anyway: code repaired it, a try of the repair failed and more follow, or it stayed broken after its repair and needed a person (stdlib only, pure). |
 | [inventory](#inventory) | Package inventory is the read-mostly reconciliation view: the registry (slots, assignments, sessions) compared with what is really on disk (`git worktree list` of every watched main clone), in MySQL (per-worktree databases), in herdr (agents per path) and, on request, on GitHub (states of PRs checked out in manual worktrees). |
 | [jira](#jira) | Package jira reads the Jira issue a pull request names, for a review round (DECISIONS "A round hands the judge the PR's Jira ticket"): GET <url>/rest/api/2/issue/<KEY>?expand=names&fields=*all with curl through execx, as internal/webhooks reads the relay (the operator's outbound firewall blocks Go's own HTTP client in a rebuilt, unsigned binary). |
 | [launchd](#launchd) | Package launchd writes and manages magnum's LaunchAgent (label zhuravel.magnum): rendering the plist, installing it into the user's GUI domain, and querying, restarting and removing the job. |
@@ -5079,6 +5080,10 @@ engine) and the CLI share one App per process.
 CONSTANTS
 
 const (
+	// LogRepeatWindow is the window a message's warnings are counted in.
+	LogRepeatWindow = time.Hour
+)
+const (
 	LogMaxBytes = 10 << 20 // rotate state/logs/daemon.log at 10 MB
 	LogKeep     = 3        // keep daemon.log.1 … daemon.log.3
 )
@@ -5330,6 +5335,9 @@ type App struct {
 	Sidebar *notify.Notifier
 
 	Logger *slog.Logger
+	// LogRepeats counts Logger's repeated warnings for the engine's tick;
+	// nil outside the daemon and with Options.Logger.
+	LogRepeats *LogRepeats
 
 	// Has unexported fields.
 }
@@ -5400,6 +5408,30 @@ type HookFailure struct {
     own StopFailure hook named it and its screen, read again, proved it
     (agents.Deps.HookFailure): the session's row, the class (never the hook's
     text) and the screen's verdict.
+
+type LogRepeat struct {
+	Line  string
+	Count int
+}
+    LogRepeat is one message the daemon's log took again and again: its first 80
+    characters, redacted, and how often it came within LogRepeatWindow.
+
+type LogRepeats struct {
+	// Has unexported fields.
+}
+    LogRepeats counts, in memory, the warnings and errors of the daemon's log
+    by message. It only counts: a log call can come from inside a write to the
+    registry, so the engine's tick takes the reports (Take) and writes them.
+
+func NewLogRepeats() *LogRepeats
+    NewLogRepeats returns a counter that has seen nothing.
+
+func (c *LogRepeats) Handler(inner slog.Handler) slog.Handler
+    Handler is inner with its records counted.
+
+func (c *LogRepeats) Take() []LogRepeat
+    Take returns the messages whose window ended with logRepeatLimit records or
+    more, each at most once in 24 hours, and starts their count again.
 
 type Options struct {
 	// DryRun wraps the runner in execx.DryRun, puts slots in dry-run mode,
@@ -14577,6 +14609,9 @@ type Deps struct {
 	Layout paths.Layout
 	Store  *store.Store
 	Logger *slog.Logger
+	// LogRepeats takes the log warnings that repeated (log_repeats.go; nil =
+	// not counted). FromApp sets the App's counter.
+	LogRepeats func() []app.LogRepeat
 	// Now is the clock (nil = time.Now); Sleep waits honouring ctx (nil = a
 	// timer). Tests replace both.
 	Now   func() time.Time
@@ -35809,6 +35844,266 @@ type Source interface {
 
 ```
 
+## incidents
+
+```text
+package incidents // import "github.com/zhuravel/magnum/internal/incidents"
+
+Package incidents says what became of each thing that broke, from the audit
+events magnum records anyway: code repaired it, a try of the repair failed and
+more follow, or it stayed broken after its repair and needed a person (stdlib
+only, pure). The table of events is table.go; Days folds a period's events into
+one Day per local day, in which an incident (one subject, one cause) counts
+once however often its event repeats, and evaluates the rules on repeated events
+(rules.go).
+
+CONSTANTS
+
+const Lookback = 24 * time.Hour
+    Lookback is how long before a period's first day Days needs its events:
+    the longest window of a rule.
+
+
+VARIABLES
+
+var NotCounted = []Skip{
+	{Kind: "pr.needs_attention", Lead: "blocked", Why: "the judge reports a blocker or waits on a dialog: no repair was tried"},
+	{Kind: "pr.needs_attention", Lead: "identity_error", Why: "raised at the first failed check: no repair was tried"},
+	{Kind: "pr.needs_attention", Lead: "identity_leak", Why: "a stop for safety, which only a person may lift"},
+	{Kind: "pr.needs_attention", Lead: "fix", Why: "mostly a decision on a finding; its message alone tells a failed fix run apart"},
+	{Kind: "pr.needs_attention", Lead: "review_held", Why: "a decision: the review waits for your word"},
+	{Kind: "pr.retried_after_restart", Why: "a new build or config, a person's work, made the retry possible: the raise stays counted"},
+	{Kind: "pr.shell_hold_ended", Why: "the command mostly ended by itself: a wait, not a repair"},
+	{Kind: "pr.session_park_failed", Why: "one session's part of a park, whose failure pr.park_failed records"},
+	{Kind: "pr.codex_flagged", Why: "a stop for safety, for good"},
+	{Kind: "slot.auto_repair", Why: "a repair's start: its result has an event of its own"},
+	{Kind: "slot.repair_failed", Why: "a repair you asked for"},
+	{Kind: "agent.restarted", Why: "a repair's start: no event says whether the next prompt worked"},
+	{Kind: "agents.prompt_retried", Why: "a repair's start: no event says whether the second prompt worked"},
+	{Kind: "round.judge_restarted", Why: "a repair's start: a round that still fails is raised as failed"},
+	{Kind: "round.model_fallback", Why: "a configured switch at a model's limit"},
+	{Kind: "tool.paused", Why: "a usage limit or a login: a wait or a person's step, with no repair before it"},
+	{Kind: "tool.resumed", Why: "the wait ended, or a person logged in or resumed it"},
+	{Kind: "infra.resumed", Why: "the network came back by itself"},
+	{Kind: "github.budget_recovered", Why: "the budget's hour ended"},
+	{Kind: "daemon.service_down", Why: "magnum does not start services: no repair was tried"},
+	{Kind: "daemon.service_up", Why: "something else started the service"},
+	{Kind: "identity.unhealthy", Why: "no repair was tried"},
+}
+    NotCounted are the events a reader may miss in Rows, each with why it is no
+    incident: a test holds each attention kind to one of the two lists.
+
+var Rows = []Row{
+
+	{Kind: "slot.auto_repaired", Class: Repaired, Cause: "slot", Words: "a broken slot",
+		Why: "the daemon's own repair of a broken slot ended with the slot free"},
+	{Kind: "slot.repaired", Level: "warn", Class: Repaired, Cause: "slot_busy", Words: "a slot left busy without a round",
+		Why: "dispatch put a slot left busy back to held; the info event of the same kind is a repair you asked for"},
+	{Kind: "kind.hold_lifted", Data: Field{"by", "probe"}, Class: Repaired, Cause: "launches", Words: "an agent CLI that did not launch",
+		Why: "a probe launched the held CLI again; a hold you lifted has by = request"},
+	{Kind: "pr.park_stuck", Class: Repaired, Cause: "park", Words: "an agent that did not quit",
+		Why: "written once the hard quit of an agent stuck on a dialog worked; a quit that failed is pr.park_failed"},
+	{Kind: "pr.busy_stale_ended", Says: ": it is idle ", Class: Repaired, Cause: "agent_busy", Words: "an agent that did not stop",
+		Why: "the agent of a finished round is idle after the stop key and note; the other ends say that it is no longer magnum's"},
+	{Kind: "agent.resumed", Class: Repaired, Cause: "lost_agent", Words: "a session the pane server's restart ended",
+		Why: "the session resumed its conversation in its pane"},
+	{Kind: "engine.recovered", Class: Repaired, Cause: "interrupted", Words: "a round the daemon's stop cut",
+		Why: "the daemon's start put the PR of a cut round back in line"},
+	{Kind: "machine.stray_stopped", Class: Repaired, Cause: "strays", Words: "stray processes",
+		Why: "the sweep ended processes a finished round left"},
+	{Kind: "round.late_result", TakesBack: true, Class: Repaired, Cause: "needs_attention", Words: "a judge that left no review",
+		Why: "the judge's review landed after the round gave up, and the PR went back in line by itself"},
+
+	{Kind: "slot.auto_repair_failed", Class: FailedTry, Cause: "slot", Words: "a broken slot",
+		Why: "the daemon repairs the slot again after slot_auto_repair_every"},
+	{Kind: "kind.hold_renewed", Class: FailedTry, Cause: "launches", Words: "an agent CLI that did not launch",
+		Why: "the probe failed as the launches before it, and the next round probes again"},
+	{Kind: "pr.park_failed", Class: FailedTry, Cause: "park", Words: "an agent that did not quit",
+		Why: "the park is tried again with a longer wait"},
+	{Kind: "pr.busy_stale_tell_failed", Class: FailedTry, Cause: "agent_busy", Words: "an agent that did not stop",
+		Why: "the stop note was refused, and the next tick types it again"},
+	{Kind: "pr.busy_stale_leftovers_failed", Class: FailedTry, Cause: "agent_busy", Words: "an agent that did not stop",
+		Why: "its leftover processes could not be ended; the attention follows if it still works"},
+	{Kind: "pr.retried_agent_fault", TakesBack: true, Class: FailedTry, Cause: "failed", Words: "its rounds failed on every try",
+		Why: "the daemon runs one more round by itself; if that fails, a new raise counts"},
+
+	{Kind: "pr.needs_attention", Lead: "failed", Class: NeedsPerson, Cause: "failed", Words: "its rounds failed on every try",
+		Why: "raised once every retry of the round failed on one head"},
+	{Kind: "pr.needs_attention", Lead: "overloaded", Class: NeedsPerson, Cause: "overloaded", Words: "the agent API stayed overloaded",
+		Why: "raised once every retry with its longer wait met the overload"},
+	{Kind: "pr.needs_attention", Lead: "needs_attention", Class: NeedsPerson, Cause: "needs_attention", Words: "a judge that left no review",
+		Why: "the judge posted nothing after the nudge, or its result does not hold together"},
+	{Kind: "pr.needs_attention", Lead: "agent_busy", Class: NeedsPerson, Cause: "agent_busy", Words: "an agent that did not stop",
+		Why: "the stop key, the stop note and the end of its leftovers did not free the PR"},
+	{Kind: "pr.needs_attention", Lead: "shell_hold", Class: NeedsPerson, Cause: "shell_hold", Words: "a command that kept its shell pane busy",
+		Why: "the cleanup of the pane and the looks of 15 minutes did not free it"},
+	{Kind: "pr.complete_gave_up", Class: NeedsPerson, Cause: "incomplete", Words: "a review that stayed without a reviewer",
+		Why: "the rounds that should add the missing reviewer are spent, and the approval stays refused"},
+	{Kind: "slot.release_given_up", Class: NeedsPerson, Cause: "release", Words: "a slot that does not release",
+		Why: "the resumed release failed as often as it may, and magnum stops resuming it"},
+}
+    Rows is the table: which event says what of an incident. The first row
+    that matches an event counts it; an event no row matches counts nowhere.
+    To count a new incident, add a row with the event's kind (and, when the kind
+    alone does not say enough, one of its fixed words or data fields).
+
+    The line between the classes: code repaired it when a step of its own (a
+    repair, a quit, a new launch, a resumed conversation) was followed by proof
+    that the thing works again. A wait that ended by itself (a usage limit's
+    reset, a network or a service that came back) is no repair. An incident
+    needed a person when that step, or its retries, had failed first.
+
+var Rules = []Rule{
+	{Name: "slot repair keeps failing", Kinds: []string{"slot.auto_repair_failed"}, Window: 24 * time.Hour, Limit: 3,
+		Class: NeedsPerson, Cause: "slot", Words: "a broken slot",
+		Why: "the daemon tries every 6 hours by default: three failures are most of a day without the slot"},
+	{Name: "agent CLI held for long", Kinds: []string{"kind.held"}, Until: "kind.hold_lifted", Window: 6 * time.Hour,
+		Class: NeedsPerson, Cause: "launches", Words: "an agent CLI that did not launch",
+		Why: "a round probes the CLI every 15 minutes at the soonest: after 6 hours the cause is not a passing one"},
+	{Name: "slot repair does not hold", Kinds: []string{"slot.auto_repaired"}, Window: 24 * time.Hour, Limit: 3,
+		Mention: "{subject} broke again after its repair: {n} repairs in 24 h",
+		Why:     "each repair alone reads as good news"},
+	{Name: "agents do not park", Kinds: []string{"pr.park_failed"}, Window: 24 * time.Hour, Limit: 3,
+		Mention: "the agents of {subject} could not be parked: {n} causes in 24 h",
+		Why:     "the event is written once per change of cause, and the park goes on by itself: worth a look, not a person's work yet"},
+	{Name: "outages repeat", Kinds: []string{"infra.paused"}, Window: 24 * time.Hour, Limit: 5,
+		Mention: "the network or git host failed {n} times in 24 h",
+		Why:     "each pause ends by itself, a line that drops all day does not"},
+	{Name: "a warning repeats", Levels: []string{"warn", "error"}, Window: 24 * time.Hour, Limit: 100,
+		Mention: "the warning {kind} repeated {n} times",
+		Why:     "a warning written a hundred times a day has a cause nobody looked at"},
+	{Name: "a log line repeats", Kinds: []string{"log.repeated"}, Window: 24 * time.Hour, Limit: 1,
+		Mention: `the log warning "{subject}" came {count} times in an hour`,
+		Why:     "it is in the daemon's log alone, which nobody reads; the daemon writes the event once a day per line"},
+}
+    Rules is the rule table.
+
+
+FUNCTIONS
+
+func Kinds() []string
+    Kinds are the event kinds Days reads by name, sorted.
+
+func Levels() []string
+    Levels are the event levels whose every event Days reads, sorted.
+
+
+TYPES
+
+type Class string
+    Class is what became of an incident.
+
+const (
+	Repaired    Class = "repaired"     // code repaired it by itself
+	FailedTry   Class = "failed_try"   // one try of its repair failed, more follow
+	NeedsPerson Class = "needs_person" // it stayed broken after its repair and needed a person
+)
+    The classes.
+
+type Day struct {
+	Date      string     `json:"date"` // 2006-01-02
+	Incidents []Incident `json:"incidents"`
+	Mentions  []string   `json:"mentions,omitempty"` // what the rules say besides
+}
+    Day is a local day's incidents, in the order they began, those of a rule
+    last.
+
+func Days(events []Event, from, to time.Time) []Day
+    Days folds events, oldest first, into one Day for each local day from from's
+    to to's, the days without an incident too. A raise the code took back is
+    taken back on the day it was raised. The rules need the events from Lookback
+    before the first day on.
+
+func (d Day) Count(c Class) int
+    Count is how many of the day's incidents are of class c.
+
+func (d Day) Line(label string) string
+    Line is the day in one line after label: what code repaired and what stayed
+    broken and needed you, by name. A failed try is left out: more tries follow,
+    and nobody has to act yet. The rules' mentions follow.
+
+type Event struct {
+	At      time.Time
+	Level   string
+	Subject string // "pr:owner/name#N", "slot:<name>", "tool:<kind>", or ""
+	Kind    string
+	Message string
+	Data    json.RawMessage
+}
+    Event is the part of an audit event the table reads.
+
+type Field struct{ Name, Value string }
+    Field is a string field of an event's data and the value it must have;
+    the zero Field asks nothing.
+
+type Incident struct {
+	Subject string `json:"subject"` // "example/app#12", "slot review1", "codex"; "magnum" for the daemon itself
+	Cause   string `json:"cause"`
+	Class   Class  `json:"class"`
+	Words   string `json:"words"`
+}
+    Incident is one subject and cause on one local day.
+
+type Row struct {
+	Kind  string
+	Level string // the event's level
+	Lead  string // the message starts with "<Lead>: ": an attention's kind
+	Says  string // the message holds these fixed words of magnum's own
+	Data  Field  // the event's data has this field
+	Class Class
+	// Cause names the incident with its subject: the rows of one cause are
+	// one incident, so a repair ends what its failed tries began.
+	Cause string
+	// TakesBack says that the code took back the last raise of the subject
+	// and cause by itself: that raise becomes this row's class.
+	TakesBack bool
+	Words     string // the incident in the daily line
+	Why       string // why it has its class
+}
+    Row counts the events of Kind that pass its filters as Class. Every filter
+    left empty passes.
+
+type Rule struct {
+	Name string
+	// Kinds counts the events of these kinds per subject, Levels every kind
+	// of event of these levels per kind, whatever its subjects.
+	Kinds, Levels []string
+	// Limit events within Window trip the rule. With Until instead, one of
+	// Kinds trips it when no event of that kind follows for the subject
+	// within Window.
+	Window time.Duration
+	Limit  int
+	Until  string
+	// What follows: an incident (Class, Cause and Words as in a Row), or
+	// Mention, with {subject}, {kind}, {n}, the day's largest count, and
+	// {count}, the number the event's data gives.
+	Class        Class
+	Cause, Words string
+	Mention      string
+	Why          string
+}
+    Rule turns events that repeat, or a hold that lasts, into an incident of
+    Class or a mention in the daily line. Days evaluates the rules when the line
+    is read; nothing runs in the daemon.
+
+type Skip struct{ Kind, Lead, Why string }
+    Skip is an event that is no incident, and why.
+
+type Total struct {
+	NeedsPerson int `json:"needs_person"`
+	Things      int `json:"things"`
+	Repaired    int `json:"repaired"`
+	FailedTries int `json:"failed_tries"`
+}
+    Total adds up the days of a period: an incident counts once a day, so one
+    that lasts counts each day it is seen again, and Things counts each subject
+    and cause that needed a person once.
+
+func Sum(days []Day) Total
+    Sum is the total of days.
+
+```
+
 ## inventory
 
 ```text
@@ -50051,6 +50346,11 @@ func (s *Store) EventsMatching(ctx context.Context, matches []SubjectMatch, afte
     EventsMatching returns the events with id > after whose subject satisfies
     any of matches, oldest first; limit > 0 keeps only the newest limit rows.
     Without any usable match it returns nil.
+
+func (s *Store) EventsOfKindsOrLevelsSince(ctx context.Context, since time.Time, kinds, levels []string) ([]Event, error)
+    EventsOfKindsOrLevelsSince returns the events at or after since that are of
+    one of kinds or of one of levels, each once, oldest first; neither returns
+    nil. A level has no index: with levels it reads the whole table.
 
 func (s *Store) EventsOfKindsSince(ctx context.Context, since time.Time, kinds ...string) ([]Event, error)
     EventsOfKindsSince returns the events of the given kinds at or after since,
