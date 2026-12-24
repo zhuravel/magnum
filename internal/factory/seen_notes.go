@@ -42,13 +42,14 @@ import (
 //   - the look has decided on this review and starts nothing: its verdict
 //     (open.json) is of this head, not older than the review nor than
 //     magnum's row of the PR, and says needs_you, idle or off. One that
-//     waits or fixes means a loop will answer the threads, and a note is
-//     activity on the PR, which would restart the look's settle. A watch
-//     whose autofix is not "open" has no look, so its PRs get no note;
+//     waits or fixes means a loop will answer the threads. A watch whose
+//     autofix is not "open" has no look, so its PRs get no note;
 //   - magnum's poll of the watch is not behind (the look's pollBehind) and
 //     answered a whole interval after the PR last changed in magnum's row,
 //     after its fixer last worked and after the pass's last note on it, and
-//     no thread of the PR holds a comment newer than that;
+//     no thread of the PR holds a comment newer than that, nor one newer
+//     than GitHub's updatedAt in the row (seenNoteThreads: the poll's radar
+//     can answer while its read of the PR's details fails);
 //   - the thread is magnum's, unresolved, and holds its first comment
 //     alone.
 //
@@ -71,7 +72,10 @@ import (
 //
 // The note starts nothing: no fix cycle, no reply round, no re-review (the
 // loop of 2026-12-21, whose fixes and re-reviews fed each other cycle after
-// cycle, must not come back through a reply). It is by the reviewing
+// cycle, must not come back through a reply), and it is no activity on the
+// PR: magnum's poll leaves it out of the PR's last activity
+// (github.PRDetails.ActivityAt), so the look's settle does not begin again
+// and an idle PR stays idle through its notes. It is by the reviewing
 // identity, whose own replies magnum's poll counts as no reply
 // (engine.repliesOf: the fixer's App's reply, or yours, starts a reply
 // round, whose review the factory reads as a new one); it carries no fix
@@ -478,9 +482,11 @@ func (e *Engine) seenNoteCand(w registry.PRWork, now time.Time) *seenNotesStep {
 // loop's record and when its fixer last worked, the look's verdict, the
 // seen notes' record and the pass's time; what magnum's last poll has read
 // (polled: seenNotePolled); and the facts of magnum's registry
-// (seenNoteFacts): the review that stands at the head, the loop's state for
-// that review, the PR's fingerprint, the reviewing identity's name and the
-// posting tool's options and client as that identity.
+// (seenNoteFacts): GitHub's updatedAt of the PR as the row holds it (shown:
+// the poll's last read of the PR's details), the review that stands at the
+// head, the loop's state for that review, the PR's fingerprint, the
+// reviewing identity's name and the posting tool's options and client as
+// that identity.
 type seenNotesStep struct {
 	w       registry.PRWork
 	watch   *config.Watch
@@ -492,6 +498,7 @@ type seenNotesStep struct {
 
 	polled time.Time
 
+	shown    time.Time
 	review   int64
 	state    seenNoteState
 	print    string
@@ -580,9 +587,9 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 		return false
 	}
 	owner, name, _ := strings.Cut(w.Repo, "/")
-	s.review, s.identity, s.print = sum.ReviewID, id.Name, openPrint(pr)
+	s.review, s.identity, s.print, s.shown = sum.ReviewID, id.Name, openPrint(pr), store.Deref(pr.GHUpdatedAt)
 	s.state = seenNoteStateOf(w, s.loop, e.seenNoteLoopSaw(w, s.loop, sum.RunID, pr.HeadSHA))
-	s.opts = postreview.Options{Owner: owner, Repo: name, Number: w.Number, HeadSHA: pr.HeadSHA, RunID: "seen-" + strconv.FormatInt(sum.ReviewID, 10),
+	s.opts = postreview.Options{Owner: owner, Repo: name, Number: w.Number, HeadSHA: pr.HeadSHA, RunID: postreview.SeenNoteRun(sum.ReviewID),
 		Login: id.Login, FormerLogins: e.formerLogins(look.fixPR())}
 	if s.opts.Check() != nil {
 		return false // a head or a name the posting tool refuses: nothing is read for it
@@ -599,7 +606,13 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 // identity, under the fix lane's bound, and whether GitHub listed them all.
 // A read that fails is logged, and one that shows a comment magnum's poll
 // has not read yet (a reply its row of the PR does not show) gives no
-// threads either: the PR waits seenNoteRetry.
+// threads either: the PR waits seenNoteRetry. A comment is unread when it is
+// newer than what the watch's last good poll covers (polled), or newer than
+// GitHub's updatedAt in the row (shown). The second holds where the first
+// does not: the poll record is the radar's, which GitHub can answer while
+// the read of the PRs' details fails, and then the row stays as it was;
+// its updatedAt moves only with a details read, and is GitHub's clock, as a
+// comment's time is. A row with no such time shows nothing.
 func (e *Engine) seenNoteThreads(ctx context.Context, s *seenNotesStep) (threads []github.Thread, complete, ok bool) {
 	s.rec.Looked = s.now
 	rd, _, err := e.threadReader(s.w)
@@ -609,7 +622,9 @@ func (e *Engine) seenNoteThreads(ctx context.Context, s *seenNotesStep) (threads
 		threads, complete, err = rd.AllReviewThreads(rctx, s.opts.Owner, s.opts.Repo, s.w.Number)
 	}
 	unread := func(t github.Thread) bool {
-		return slices.ContainsFunc(t.AllComments(), func(c github.ThreadComment) bool { return c.CreatedAt.After(s.polled) })
+		return slices.ContainsFunc(t.AllComments(), func(c github.ThreadComment) bool {
+			return c.CreatedAt.After(s.polled) || c.CreatedAt.After(s.shown)
+		})
 	}
 	switch {
 	case err != nil:
@@ -633,7 +648,8 @@ func (s *seenNotesStep) own(c github.ThreadComment) bool {
 // a seen note of magnum's (some), and one of the step's review (mine).
 func (s *seenNotesStep) noted(replies []github.ThreadComment) (some, mine bool) {
 	for _, c := range replies {
-		if run, kind, ok := postreview.ParseReplyMarker(c.Body); ok && kind == postreview.ReplyAck && strings.HasPrefix(run, "seen-") && s.own(c) {
+		if postreview.IsSeenNote(c.Body) && s.own(c) {
+			run, _, _ := postreview.ParseReplyMarker(c.Body)
 			some, mine = true, mine || run == s.opts.RunID
 		}
 	}

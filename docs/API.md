@@ -32541,8 +32541,9 @@ type PRDetails struct {
 	// for review or back to draft, a title rename, a base change, a close, a
 	// reopen and a merge (activityTypes; bots count, checks do not). Unlike
 	// UpdatedAt it does not move for what a reviewer never sees (a project
-	// field, a resolved thread, someone's pending review, a deleted comment).
-	// Zero when GitHub returned no timeline.
+	// field, a resolved thread, someone's pending review, a deleted comment),
+	// nor for the fix loop's seen note (seenNoteMarker), which says only
+	// that the loop saw a finding. Zero when GitHub returned no timeline.
 	ActivityAt time.Time
 	// ReviewGate is what GitHub's merge gate says of the reviews; nil when
 	// GitHub returned no reviewDecision or latestOpinionatedReviews.
@@ -40925,6 +40926,14 @@ func IsOwnAnswer(body string) bool
     of a comment by one of magnum's logins (or, for a fix reply, the author's,
     whom a gh fixer posts as).
 
+func IsSeenNote(body string) bool
+    IsSeenNote reports whether body is a seen note: its reply marker's run id
+    is a SeenNoteRun and its kind ack. A seen note says only that the fix loop
+    saw a finding: it answers nothing, it is no activity on the pull request
+    (the poll's reader matches the same marker: github's seenNoteMarker) and
+    no new round for `magnum comment` (reviewedSince). As with every marker,
+    it means that only in a comment of one of magnum's logins.
+
 func ParseReplyMarker(body string) (runID, kind string, ok bool)
     ParseReplyMarker reads the reply marker in body: its run id and kind;
     ok is false when body has none.
@@ -40937,6 +40946,12 @@ func ReplyMarker(runID, kind string) string
 func RunMarker(runID, head string) string
     RunMarker is the line every review of run carries, on head: `<!--
     magnum:run=<run id> head=<first 7 of head> -->`.
+
+func SeenNoteRun(reviewID int64) string
+    SeenNoteRun is the run id of the fix loop's seen notes of magnum's review
+    reviewID ("seen-<review id>"): the factory posts, through RunReplies with
+    that run id and the kind ack, one note in each thread of the review that
+    nobody answered and nobody works on (internal/factory/seen_notes.go).
 
 func WriteHeld(dir string, o Options, req github.ReviewRequest) (string, error)
     WriteHeld keeps req, the review a hold planned for the run o names, in dir's

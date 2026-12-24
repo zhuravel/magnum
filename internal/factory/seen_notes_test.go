@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -331,11 +333,15 @@ func (r *seenRig) cycle(w registry.PRWork, review string, at time.Time) {
 	}
 }
 
-// verdict writes the look's verdict of w (open.json): verdict of head,
-// decided at at.
+// seenByHand is the reason of a verdict of the look's that a test wrote
+// (seenRig.verdict): the look itself never says it.
+const seenByHand = "as the test says"
+
+// verdict writes the look's verdict of w (open.json) by hand: verdict of
+// head, decided at at.
 func (r *seenRig) verdict(w registry.PRWork, verdict, head string, at time.Time) {
 	r.t.Helper()
-	v := fixwork.OpenVerdict{Verdict: verdict, Why: "as the test says", Head: head, At: at, Since: at}
+	v := fixwork.OpenVerdict{Verdict: verdict, Why: seenByHand, Head: head, At: at, Since: at}
 	if verdict == fixwork.OpenOff {
 		v.Off = fixwork.OpenOffFixOff
 	}
@@ -370,8 +376,8 @@ func (r *seenRig) pass() {
 	r.e.seenNotes(r.ctx)
 }
 
-// passes runs the pass a minute apart, as ticks with a poll of magnum's
-// between them, until two in a row post nothing: every note the PRs get.
+// passes runs the pass a minute apart, each after a poll of magnum's
+// (polled), until two in a row post nothing: every note the PRs get.
 func (r *seenRig) passes() {
 	r.t.Helper()
 	for quiet := 0; quiet < 2; {
@@ -379,12 +385,147 @@ func (r *seenRig) passes() {
 		if n > 200 {
 			r.t.Fatal("the passes never go quiet")
 		}
+		r.polled()
 		r.pass()
 		r.clock.Add(time.Minute)
 		if quiet++; len(r.gh.posted()) != n {
 			quiet = 0
 		}
 	}
+}
+
+// polled is magnum's poll reading the PRs' details from GitHub now (details).
+// A row whose PR GitHub changed since the row's read takes GitHub's updatedAt
+// and the activity the poll's reader tells, and is written now; a verdict of
+// the look's that a test wrote by hand is decided the same again, as the look
+// after such a poll does.
+func (r *seenRig) polled() {
+	r.t.Helper()
+	r.fixes.mu.Lock()
+	looks := maps.Clone(r.fixes.looks)
+	r.fixes.mu.Unlock()
+	rows, err := r.reg.PRWorkIn(r.ctx, allPRWorkPhases...)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	now := r.clock.Now()
+	for ref, l := range looks {
+		d := r.details(ref, l)
+		if l.PR.GHUpdatedAt != nil && !d.UpdatedAt.After(*l.PR.GHUpdatedAt) {
+			continue
+		}
+		r.edit(ref, func(l *FixLook) {
+			l.PR.GHUpdatedAt, l.PR.ActivityAt, l.PR.UpdatedAt = new(d.UpdatedAt), new(d.ActivityAt), now
+		})
+		for _, w := range rows {
+			if v, ok := readOpenFile(r.e.openPath(w)); ok && w.Repo == ref.Repo && w.Number == ref.Number && v.Why == seenByHand {
+				r.verdict(w, v.Verdict, v.Head, now)
+			}
+		}
+	}
+}
+
+// details is what magnum's poll reads of ref's PR, which magnum holds as l,
+// from GitHub now: the poll's own reader (github.Client.Details) over the
+// answer GitHub gives for the fake's threads. The first comments of the
+// reviewing identity's threads are magnum's review, which the timeline
+// lists; every other comment is a review of its own, as GitHub makes one of
+// each reply, which the timeline does not list; the reader gets the last two
+// reviews, and each account's latest one but the author's. GitHub's
+// updatedAt is the time of the newest of them all.
+func (r *seenRig) details(ref PRRef, l FixLook) github.PRDetails {
+	r.t.Helper()
+	type review struct {
+		at   time.Time
+		by   string // the account
+		node map[string]any
+	}
+	actor := func(account string) map[string]any {
+		if login, bot := strings.CutSuffix(account, "[bot]"); bot {
+			return map[string]any{"login": login, "__typename": "Bot"}
+		}
+		return map[string]any{"login": account, "__typename": "User"}
+	}
+	stamp := func(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+	pr, sum := l.PR, l.Review
+	author := github.Account(store.Deref(pr.AuthorLogin), store.Deref(pr.AuthorType))
+	reviewer := ""
+	if id := r.cfg.IdentityByName(pr.Identity); id != nil {
+		reviewer = id.Login
+	}
+	magnums := review{at: sum.At, by: reviewer}
+	var roots []any
+	var reviews []review
+	r.gh.mu.Lock()
+	for _, th := range r.gh.threads[ref.Number] {
+		root := github.Account(th.Comments[0].AuthorLogin, th.Comments[0].AuthorType)
+		for i, c := range th.Comments {
+			by := github.Account(c.AuthorLogin, c.AuthorType)
+			node := map[string]any{"body": c.Body, "replyTo": nil}
+			if i > 0 {
+				node["replyTo"] = map[string]any{"author": actor(root)}
+			} else if l.HasReview && by == reviewer {
+				roots = append(roots, node)
+				continue
+			}
+			reviews = append(reviews, review{at: c.CreatedAt, by: by, node: map[string]any{"id": fmt.Sprintf("PRR_c%d", c.ID),
+				"submittedAt": stamp(c.CreatedAt), "author": actor(by), "authorAssociation": "NONE", "comments": map[string]any{"nodes": []any{node}}}})
+		}
+	}
+	r.gh.mu.Unlock()
+	timeline := []any{}
+	if l.HasReview {
+		magnums.node = map[string]any{"id": fmt.Sprintf("PRR_%d", sum.ReviewID), "submittedAt": stamp(sum.At), "author": actor(reviewer),
+			"authorAssociation": "NONE", "comments": map[string]any{"nodes": roots}}
+		reviews = append(reviews, magnums)
+		timeline = append(timeline, map[string]any{"__typename": "PullRequestReview", "id": magnums.node["id"], "submittedAt": stamp(sum.At),
+			"author": actor(reviewer), "authorAssociation": "NONE"})
+	}
+	slices.SortStableFunc(reviews, func(a, b review) int { return a.at.Compare(b.at) })
+	updated := store.Deref(pr.GHUpdatedAt)
+	last, latest := []any{}, map[string]review{}
+	for i, rv := range reviews {
+		if rv.at.After(updated) {
+			updated = rv.at
+		}
+		if i >= len(reviews)-2 {
+			last = append(last, rv.node)
+		}
+		if rv.by != author {
+			latest[rv.by] = rv
+		}
+	}
+	latestNodes := []any{}
+	for _, by := range slices.Sorted(maps.Keys(latest)) {
+		latestNodes = append(latestNodes, map[string]any{"state": "COMMENTED", "submittedAt": stamp(latest[by].at), "author": actor(by),
+			"commit": map[string]any{"oid": pr.HeadSHA}})
+	}
+	none := map[string]any{"nodes": []any{}}
+	body, err := json.Marshal(map[string]any{"data": map[string]any{
+		"rateLimit": map[string]any{"limit": 5000, "cost": 1, "remaining": 4990, "used": 10, "resetAt": stamp(r.clock.Now().Add(time.Hour))},
+		"repository": map[string]any{fmt.Sprintf("p%d", ref.Number): map[string]any{
+			"id": fmt.Sprintf("PR_%d", ref.Number), "number": ref.Number, "title": "t", "url": pr.URL, "author": actor(author),
+			"authorAssociation": "MEMBER", "labels": map[string]any{"totalCount": 0, "pageInfo": map[string]any{"hasNextPage": false}, "nodes": []any{}},
+			"headRefName": store.Deref(pr.HeadRef), "baseRefName": store.Deref(pr.BaseRef), "isCrossRepository": false, "state": "OPEN",
+			"merged": false, "mergedAt": nil, "closedAt": nil, "createdAt": stamp(pr.HeadChangedAt), "updatedAt": stamp(updated),
+			"lastEditedAt": nil, "isDraft": false, "headRefOid": pr.HeadSHA, "baseRefOid": strings.Repeat("b0", 20), "additions": 1,
+			"deletions": 1, "changedFiles": 1, "commits": map[string]any{"totalCount": 1}, "assignees": none, "reviewRequests": none,
+			"latestReviews": map[string]any{"totalCount": len(latestNodes), "pageInfo": map[string]any{"hasNextPage": false}, "nodes": latestNodes},
+			"timelineItems": none, "activity": map[string]any{"nodes": timeline}, "replies": map[string]any{"nodes": last},
+			"headCommit": map[string]any{"nodes": []any{map[string]any{"commit": map[string]any{"oid": pr.HeadSHA,
+				"committedDate": stamp(pr.HeadChangedAt), "statusCheckRollup": nil}}}},
+		}},
+	}})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	owner, name, _ := strings.Cut(ref.Repo, "/")
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api", "graphql"}, Result: execx.Result{Stdout: body}}}}
+	got, missing, err := (&github.Client{Run: run}).Details(r.ctx, owner, name, []int{ref.Number})
+	if err != nil || len(missing) != 0 {
+		r.t.Fatalf("the poll's read of %s#%d: missing %v, err %v", ref.Repo, ref.Number, missing, err)
+	}
+	return got[ref.Number]
 }
 
 // wantNoFix fails if anything of the fix lane moved: a fix queued or
@@ -507,6 +648,7 @@ func TestAStoppedLoopNotesEveryUnansweredThreadOnce(t *testing.T) {
 
 	for range 9 {
 		before := len(r.gh.posted())
+		r.polled()
 		r.tick()
 		if n := len(r.gh.posted()) - before; n > 1 {
 			t.Fatalf("one tick posted %d notes on the PR, want one at most: two would fill the two reviews magnum's poll reads", n)
@@ -553,8 +695,8 @@ func TestAStoppedLoopNotesEveryUnansweredThreadOnce(t *testing.T) {
 	// look reads the threads that hold them: its verdict stays what it was,
 	// and over these ticks nothing of the fix lane moves either.
 	before, ok := readOpenFile(r.e.openPath(r.w))
-	if !ok {
-		t.Fatal("the look left no verdict")
+	if !ok || before.Why == seenByHand {
+		t.Fatalf("the look left no verdict of its own: %+v", before)
 	}
 	reads := r.gh.pollReads()
 	r.edit(appPR, func(l *FixLook) {
@@ -604,6 +746,71 @@ func TestAStoppedLoopNotesEveryUnansweredThreadOnce(t *testing.T) {
 		t.Fatalf("%d notes once the record is gone, want the same 6: a thread that holds a reply gets no note", n)
 	}
 	r.wantNoFix(registry.PRWorkHeld)
+}
+
+// A seen note is no activity (github.PRDetails.ActivityAt leaves it out). On
+// a PR the look calls idle, magnum's poll of a note leaves the PR's last
+// activity where it was, so the look's settle does not begin again. Through
+// whole ticks a poll interval apart, the lane's look before the notes at
+// each one, and magnum's poll before each tick through the poll's own
+// reader (polled): a loop that ended clean left four optional calls to the
+// author, which nobody answered. The look says idle at every tick, the
+// notes go out one a tick, and nothing of the fix lane moves. Counted as
+// activity, a note made the next look say "settling" for settle_quiet: the
+// next note waited that long, and so did a CI fix's start.
+func TestTheNotesLeaveAnIdlePRIdle(t *testing.T) {
+	r := newSeenRig(t)
+	calls := []int64{1701, 1702, 1703, 1704}
+	var threads []github.Thread
+	want := map[int64]string{}
+	r.state(r.w, registry.PRWorkIdle, func(l *fixLoop) {
+		l.Ended = "done"
+		for _, id := range calls {
+			l.Optional = append(l.Optional, fixwork.OptionalCall{Thread: id, URL: fmt.Sprintf("%s#discussion_r%d", appPage, id),
+				At: r.clock.Now().Add(-30 * time.Minute)})
+			threads = append(threads, seenThread(id, seenHeadP3, seenAuthorsCall))
+			want[id] = noteOptionalCall
+		}
+	})
+	r.gh.set(7, threads...)
+	r.edit(appPR, func(l *FixLook) { // magnum's review: four optional P3s, nothing that blocks
+		sum := *l.Stands
+		sum.Counts, sum.Simplifications, sum.Event, sum.Verdict = [4]int{0, 0, 0, len(calls)}, 0, "COMMENT", store.VerdictNonBlocking
+		l.Stands, l.Review = &sum, sum
+	})
+	if err := os.Remove(r.e.openPath(r.w)); err != nil { // the look decides by itself
+		t.Fatal(err)
+	}
+	if quiet := r.cfg.Pipeline.SettleQuiet.Duration; quiet <= 2*r.poll() {
+		t.Fatalf("settle_quiet is %s and a poll interval %s: a settle the notes began would not show", quiet, r.poll())
+	}
+
+	activity := *r.fixes.looks[appPR].PR.ActivityAt
+	for tick := 1; tick <= len(calls)+4; tick++ {
+		r.polled()
+		r.tick()
+		v, ok := readOpenFile(r.e.openPath(r.w))
+		if !ok || v.Verdict != fixwork.OpenIdle || v.Why == seenByHand {
+			t.Fatalf("tick %d, after %d notes: the look's verdict is %s (%s, %v), want its own idle at every tick: a note is no activity",
+				tick, len(r.gh.posted()), v.Verdict, v.Why, ok)
+		}
+		// The first tick sees the work at rest; each one after it posts a note.
+		if got, want := len(r.gh.posted()), min(tick-1, len(calls)); got != want {
+			t.Fatalf("tick %d: %d notes so far, want %d: one a poll interval", tick, got, want)
+		}
+		r.wantNoFix(registry.PRWorkIdle)
+		r.clock.Add(r.poll())
+	}
+	r.wantNotes(want)
+	pr := r.fixes.looks[appPR].PR
+	if !pr.ActivityAt.Equal(activity) {
+		t.Errorf("the PR's last activity in magnum's row moved from %s to %s over the notes, want it to stay", activity, *pr.ActivityAt)
+	}
+	if last := r.gh.thread(t, 7, calls[len(calls)-1]).Comments[1].CreatedAt; !pr.GHUpdatedAt.Equal(last) {
+		t.Errorf("GitHub's updatedAt in magnum's row is %s, want the last note's %s: the poll read the notes", *pr.GHUpdatedAt, last)
+	}
+	v, _ := readOpenFile(r.e.openPath(r.w))
+	t.Logf("the look's verdict over the notes: %s (%s)", v.Verdict, v.Why)
 }
 
 // The look reads a thread that holds a seen note as it reads the thread
@@ -926,6 +1133,7 @@ func TestNoNoteGoesOutInTheTickTheLaneBroughtTheWorkToRest(t *testing.T) {
 		l.Ended = "done"
 		l.Spans = []loopSpan{{From: r.clock.Now().Add(-40 * time.Minute), To: r.clock.Now().Add(-10 * time.Minute)}}
 	})
+	r.polled()
 	r.pass()
 	r.wantNotes(map[int64]string{511: noteOpen + whyFailed})
 	r.clock.Add(time.Minute)
@@ -999,6 +1207,7 @@ func TestANoteWaitsUntilMagnumPolledPastTheLastWordOnThePR(t *testing.T) {
 			t.Fatalf("nine minutes later the pass read the threads %d times more and posted %d notes, want it to wait", got-reads, len(r.gh.posted()))
 		}
 		r.clock.Add(time.Minute)
+		r.polled() // magnum's row shows the reply by now
 		r.pass()
 		r.wantNotes(map[int64]string{531: noteOpen + whyFailed})
 	})
@@ -1012,12 +1221,12 @@ func TestAPRGetsOneNoteBetweenTwoPolls(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
 	r.gh.set(7, seenThread(541, seenHeadP2), seenThread(542, seenHeadP3), seenThread(543, seenHeadSimplify))
-	polled := func(at time.Time) {
+	radar := func(at time.Time) { // magnum's last good poll of the watch
 		r.fixes.mu.Lock()
 		defer r.fixes.mu.Unlock()
 		r.fixes.polls = map[string]engine.WatchPoll{"example": {LastOK: at}}
 	}
-	polled(r.clock.Now())
+	radar(r.clock.Now())
 	r.pass() // sees the work at rest
 	r.pass()
 	if n := len(r.gh.posted()); n != 1 {
@@ -1028,7 +1237,8 @@ func TestAPRGetsOneNoteBetweenTwoPolls(t *testing.T) {
 	reads := r.gh.threadReads()
 	for _, wait := range []time.Duration{0, 10 * time.Second, r.poll() - 11*time.Second} { // up to a second short of the interval
 		r.clock.Add(wait)
-		polled(r.clock.Now())
+		radar(r.clock.Now())
+		r.polled()
 		r.pass()
 	}
 	if n := len(r.gh.posted()); n != 1 {
@@ -1040,7 +1250,7 @@ func TestAPRGetsOneNoteBetweenTwoPolls(t *testing.T) {
 
 	// A poll that answered a whole interval after the note has read it.
 	r.clock.Add(time.Second)
-	polled(posted.Add(r.poll()))
+	radar(posted.Add(r.poll()))
 	r.pass()
 	if n := len(r.gh.posted()); n != 2 {
 		t.Fatalf("%d notes once magnum polled a whole interval past the first, want the second", n)
@@ -1091,6 +1301,64 @@ func TestNoNoteGoesOutWhileMagnumsPollIsBehind(t *testing.T) {
 			r.wantNotes(map[int64]string{551: noteOpen + whyFailed})
 		})
 	}
+}
+
+// GitHub can answer magnum's radar and fail its read of the PRs' details:
+// the watch's poll record is fresh, and the PR's row is what it was. A reply
+// made in those minutes is older than what the last good poll covers and
+// still unread, and two notes after it would push it out of the two reviews
+// the next details read shows: no reply round would ever answer it. So a
+// thread comment newer than GitHub's updatedAt in the row, which only a
+// details read moves, holds the PR's notes until the row shows it.
+func TestNoNoteGoesOutOverAReplyMagnumsRowDoesNotShow(t *testing.T) {
+	r := newSeenRig(t)
+	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
+	replied := r.clock.Now().Add(-time.Minute) // two poll intervals ago: magnum's radar answered since, its details read failed
+	r.gh.set(7,
+		seenAnsweredAt(seenThread(561, seenHeadP2), "alice", "The old orders are frozen: it stays.", replied),
+		seenThread(562, seenHeadP3), seenThread(563, seenHeadSimplify))
+	shown := *r.fixes.looks[appPR].PR.GHUpdatedAt
+	if !shown.Before(replied) {
+		t.Fatalf("the row's GitHub time is %s, want one before the reply at %s", shown, replied)
+	}
+
+	r.pass() // sees the work at rest
+	r.pass()
+	r.wantNotes(nil)
+	reads := r.gh.threadReads()
+	if reads != 1 {
+		t.Fatalf("the pass read the threads %d times, want once: the reply is found by its own read", reads)
+	}
+	// Two and a half minutes of radar answers without a details read, then
+	// the wait after a held look: the row still does not show the reply.
+	for range 5 {
+		r.clock.Add(30 * time.Second)
+		r.pass()
+	}
+	r.clock.Add(seenNoteRetry)
+	r.pass()
+	r.wantNotes(nil)
+	if got := r.gh.threadReads(); got != reads+1 {
+		t.Errorf("the later passes read the threads %d times more, want once more, after the wait", got-reads)
+	}
+
+	// The details read recovers: the row shows the reply, and the two
+	// threads nobody answered get their notes, one between two polls.
+	r.clock.Add(seenNoteRetry)
+	r.polled()
+	if got := *r.fixes.looks[appPR].PR.GHUpdatedAt; !got.Equal(replied) {
+		t.Fatalf("after magnum's poll the row's GitHub time is %s, want the reply's %s", got, replied)
+	}
+	r.pass()
+	r.wantNotes(map[int64]string{562: noteOptional + whyFailed})
+	// The same holds for the note: while the row does not show it, the
+	// second one stays in, whatever the radar's record says.
+	r.clock.Add(seenNoteRetry)
+	r.pass()
+	r.wantNotes(map[int64]string{562: noteOptional + whyFailed})
+	r.clock.Add(seenNoteRetry)
+	r.passes()
+	r.wantNotes(map[int64]string{562: noteOptional + whyFailed, 563: noteOptional + whyFailed})
 }
 
 func TestAnAnsweredThreadGetsNoNote(t *testing.T) {
@@ -1262,6 +1530,7 @@ func TestTheCapsHold(t *testing.T) {
 
 	for range 30 {
 		a, b := r.count(7), r.count(8)
+		r.polled()
 		r.pass()
 		if da, db := r.count(7)-a, r.count(8)-b; da > 1 || db > 1 {
 			t.Fatalf("one pass posted %d and %d notes on the two PRs, want one a PR at most", da, db)
@@ -1450,6 +1719,7 @@ func TestAThreadListCutShortIsReadAgain(t *testing.T) {
 	r.gh.threads[7] = append(r.gh.threads[7], seenThread(1302, seenHeadP3))
 	r.gh.mu.Unlock()
 	r.clock.Add(10 * time.Minute)
+	r.polled()
 	r.pass()
 	if got := r.gh.threadReads(); got == reads {
 		t.Fatal("the pass after a list cut short read no thread, want it to look again")

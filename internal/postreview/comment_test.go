@@ -645,6 +645,106 @@ func TestCommentPostsTheSameAgainAfterSomeoneElsesReview(t *testing.T) {
 	}
 }
 
+// The fix loop's seen note is no new round. The factory posts it as the
+// reviewing identity in a thread of magnum's that nobody answered, as a
+// review of its own with no body. Case: the fixer App posted its
+// conversation comment, its loop rested as failed, a note went out, you
+// started the loop again and its turn posts the same comment: it is a
+// retry's, found and not posted twice. A review after the comment that is
+// anything else is a new round as before: the judge's rebuttal or its ack of
+// a reply round in its own thread, a review that holds a note and a new
+// finding, the note's words under another login, a review whose comments
+// the threads do not show, and a colleague's review beside a note. Threads
+// that cannot be read leave it unknown: exit 1, nothing posted.
+func TestCommentTakesASeenNoteForNoNewRound(t *testing.T) {
+	text := "Addressed the review, please take another look."
+	found := fakeComment{ID: 77, Author: "fixer-app", Bot: true, Body: text + "\n\n" + CommentMarker, At: "2026-10-06T12:00:00Z"}
+	const later, later2 = "2026-10-06T13:00:00Z", "2026-10-06T13:05:00Z"
+	note := func(id, review int64) fakeComment {
+		return fakeComment{ID: id, Author: "talkable", Bot: true, At: later, Review: review,
+			Body: "**Fix loop:** seen, not fixed yet. Not worked on now: the loop stopped on an error and waits for the author.\n\n" +
+				ReplyMarker(SeenNoteRun(900), ReplyAck)}
+	}
+	finding := func(id int64) fakeComment {
+		return fakeComment{ID: id, Author: "talkable", Bot: true, Body: "**[P2] The total is wrong**"}
+	}
+	magnums := func(id int64, at string) node { return node{ID: id, Author: "talkable", Bot: true, At: at} }
+	for name, tc := range map[string]struct {
+		nodes   []node
+		threads []fakeThread
+		post    bool
+	}{
+		"a seen note after it": {nodes: []node{magnums(902, later)}, threads: []fakeThread{thread(finding(11), note(12, 902))}},
+		"two seen notes after it": {nodes: []node{magnums(902, later), magnums(903, later2)},
+			threads: []fakeThread{thread(finding(11), note(12, 902)), thread(finding(21), note(22, 903))}},
+		"the judge's rebuttal after it": {nodes: []node{magnums(902, later)}, post: true,
+			threads: []fakeThread{thread(finding(11), human(12, "It stays."), fakeComment{ID: 13, Author: "talkable", Bot: true, At: later, Review: 902,
+				Body: "Still wrong at the head.\n\n" + ReplyMarker("r-review-2", ReplyRebuttal)})}},
+		"the judge's ack of a reply round after it": {nodes: []node{magnums(902, later)}, post: true,
+			threads: []fakeThread{thread(finding(11), human(12, "Fixed."), fakeComment{ID: 13, Author: "talkable", Bot: true, At: later, Review: 902,
+				Body: "Confirmed.\n\n" + ReplyMarker("r-review-2", ReplyAck)})}},
+		"a review that holds a note and a new finding": {nodes: []node{magnums(902, later)}, post: true,
+			threads: []fakeThread{thread(finding(11), note(12, 902)), thread(fakeComment{ID: 31, Author: "talkable", Bot: true, At: later, Review: 902,
+				Body: "**[P2] The refund is counted twice**"})}},
+		"a review of magnum's with a body": {nodes: []node{{ID: 902, Author: "talkable", Bot: true, At: later, Body: "Two findings."}}, post: true,
+			threads: []fakeThread{thread(finding(11), note(12, 902))}},
+		"a note's words under another login": {nodes: []node{{ID: 902, Author: "rev-ann", At: later}}, post: true,
+			threads: []fakeThread{thread(finding(11), fakeComment{ID: 12, Author: "rev-ann", At: later, Review: 902, Body: note(12, 902).Body})}},
+		"a review whose comments the threads do not show": {nodes: []node{magnums(902, later)}, post: true,
+			threads: []fakeThread{thread(finding(11), note(12, 905))}},
+		"a note and a colleague's review after it": {nodes: []node{magnums(902, later), {ID: 904, State: "CHANGES_REQUESTED", Author: "rev-ann", At: later2}},
+			post: true, threads: []fakeThread{thread(finding(11), note(12, 902))}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, _ := commentWorld(t)
+			w.issueComments = []fakeComment{found}
+			w.nodes, w.threads = tc.nodes, tc.threads
+			out, _ := w.runComment(copts(0), text)
+			switch {
+			case tc.post && (out.Status != StatusPosted || out.Comment == nil || out.Comment.ID != 7001 || len(w.issuePosts) != 1):
+				t.Errorf("outcome = %+v (comment %+v), posts %q: want it posted again", out, out.Comment, w.issuePosts)
+			case !tc.post && (out.Status != StatusAlreadyPosted || out.Comment == nil || out.Comment.ID != 77 || len(w.issuePosts) != 0):
+				t.Errorf("outcome = %+v (comment %+v), posts %q: want 77 found and nothing posted twice", out, out.Comment, w.issuePosts)
+			}
+		})
+	}
+
+	w, _ := commentWorld(t)
+	w.issueComments = []fakeComment{found}
+	w.nodes, w.threads = []node{magnums(902, later)}, []fakeThread{thread(finding(11), note(12, 902))}
+	w.threadsErr = errors.New("connection reset")
+	if out, posted := w.runComment(copts(0), text); out.Status != StatusError || out.ExitCode() != 1 ||
+		!strings.Contains(out.Message, "read the pull request's review threads") || w.writes() != 0 || len(posted) != 0 {
+		t.Errorf("the threads unread: outcome = %+v, %d writes, posted %+v", out, w.writes(), posted)
+	}
+}
+
+// A seen note is told by its marker: the judge's reply marker with a run id
+// "seen-<review id>" and the kind ack. The line is pinned word for word:
+// the poll's reader of a PR's last activity (internal/github, which cannot
+// import this package) matches the same line (its seenNoteMarker and
+// TestTheFixLoopsSeenNoteIsNoActivity), so a change of the marker's form
+// here must change it there.
+func TestASeenNoteIsToldByItsMarker(t *testing.T) {
+	const line = "<!-- magnum:reply run=seen-900 kind=ack -->"
+	if got := ReplyMarker(SeenNoteRun(900), ReplyAck); got != line {
+		t.Fatalf("a seen note's marker = %q, want %q", got, line)
+	}
+	for body, want := range map[string]bool{
+		"**Fix loop:** seen, not fixed yet.\n\n" + line:                                    true,
+		"Confirmed.\n\n" + ReplyMarker("r-review-2", ReplyAck):                             false, // a reply round's ack
+		"Still wrong.\n\n" + ReplyMarker(SeenNoteRun(900), ReplyRebuttal):                  false,
+		"Fixed in abc1234.\n\n" + FixReplyMarker:                                           false,
+		"**Fix loop:** seen, not fixed yet.":                                               false,
+		"Addressed the review.\n\n" + CommentMarker:                                        false,
+		"The marker is <!-- magnum:reply run=seenish kind=ack -->, as the judge writes it": false,
+	} {
+		if got := IsSeenNote(body); got != want {
+			t.Errorf("IsSeenNote(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
 // A comment is needed for the conversation and for a reply; with only a
 // title or review requests it may be left out, and a comment given with
 // them goes on the conversation first.

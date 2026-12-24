@@ -553,7 +553,7 @@ func TestDetailsReadsTheTimelinesRemarksAndTheThreadsTheyAnswer(t *testing.T) {
 	q := oneLine(decodeReq(t, f.Calls[0]).Query)
 	for _, want := range []string{
 		"... on PullRequestReview { id submittedAt author { login __typename } authorAssociation } ... on IssueComment { createdAt author { login __typename } authorAssociation }",
-		"replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { replyTo { author { login __typename } } } } } }",
+		"replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { body replyTo { author { login __typename } } } } } }",
 	} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query lacks %q: %s", want, q)
@@ -609,7 +609,7 @@ func TestDetailsReadsAReplyOnlyReviewTheTimelineLeavesOut(t *testing.T) {
 		t.Fatalf("got %d, missing %v, err %v", len(got), missing, err)
 	}
 	q := oneLine(decodeReq(t, f.Calls[0]).Query)
-	if want := "replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { replyTo { author { login __typename } } } } } }"; !strings.Contains(q, want) {
+	if want := "replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { body replyTo { author { login __typename } } } } } }"; !strings.Contains(q, want) {
 		t.Errorf("query lacks %q: %s", want, q)
 	}
 	at := func(s string) time.Time {
@@ -650,6 +650,56 @@ func TestTheLastActivityCountsAReplyTheTimelineLeavesOut(t *testing.T) {
 		if at := got[n].ActivityAt.Format(time.RFC3339); at != want {
 			t.Errorf("#%d activity = %s, want %s", n, at, want)
 		}
+	}
+}
+
+// The fix loop's seen note (the factory's seen_notes.go: a reply by the
+// reviewing identity in a thread of magnum's that nobody answered, whose
+// marker is the judge's reply marker with a run id "seen-<review id>" and
+// the kind ack) is no activity: it says that the loop saw a finding, and a
+// PR on which nothing else happened is as quiet as before it. Counted, it
+// restarted autofix's settle after every note, so an idle PR waited between
+// two notes and its merge line went "not yet" with each. details_seen_note.json
+// holds, as the last two reviews: two notes (the reviewing App's latest
+// review is the newer one); a note and then a person's reply; the fixer's
+// fix reply and the judge's acknowledgement of it in a reply round (a run
+// id of a round, not "seen-"); a review that holds a note and a comment
+// that is none; a rebuttal under a seen run id; a note and then the fixer's
+// reply; a note and then a reply of the PR's author that carries the note's
+// marker (no note goes out under the author's account). Only the notes are
+// left out, and each is still a remark.
+func TestTheFixLoopsSeenNoteIsNoActivity(t *testing.T) {
+	f := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api", "graphql"}, Result: execx.Result{Stdout: fixture(t, "details_seen_note.json")}}}}
+	got, missing, err := (&Client{Run: f}).Details(context.Background(), "talkable", "talkable", []int{601, 602, 603, 604, 605, 606, 607})
+	if err != nil || len(missing) != 0 || len(got) != 7 {
+		t.Fatalf("got %d, missing %v, err %v", len(got), missing, err)
+	}
+	for _, tc := range []struct {
+		n          int
+		what, want string
+	}{
+		{601, "two seen notes", "2026-12-21T09:00:00Z"}, // magnum's review, the last thing that happened
+		{602, "a person's reply after a note", "2026-12-21T09:25:00Z"},
+		{603, "the fixer's reply and the judge's ack of a reply round", "2026-12-21T09:35:00Z"},
+		{604, "a review with a note and a comment that is none", "2026-12-21T09:40:00Z"},
+		{605, "a rebuttal under a seen run id", "2026-12-21T09:45:00Z"},
+		{606, "the fixer's reply after a note", "2026-12-21T09:50:00Z"},
+		{607, "the PR's author's own reply that carries the note's marker", "2026-12-21T09:55:00Z"},
+	} {
+		if at := got[tc.n].ActivityAt.Format(time.RFC3339); at != tc.want {
+			t.Errorf("#%d (%s): activity = %s, want %s", tc.n, tc.what, at, tc.want)
+		}
+	}
+	// The notes stay remarks: the poll still sees them as the reviewing
+	// identity's own replies, which start no reply round.
+	var notes int
+	for _, r := range got[601].Remarks {
+		if r.Review && r.Author == "magnum-app[bot]" && len(r.Answers) == 1 && r.Answers[0] == "magnum-app[bot]" {
+			notes++
+		}
+	}
+	if notes != 2 {
+		t.Errorf("#601 remarks hold %d of the two notes: %+v", notes, got[601].Remarks)
 	}
 }
 

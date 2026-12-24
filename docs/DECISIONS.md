@@ -49013,20 +49013,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     rest, so no note goes out in the tick in which the lane settled a turn. (4) The look has decided on this
     review and starts nothing: its verdict (`open.json`) is of this head, not older than the review nor than
     magnum's row of the PR, and says `needs_you`, `idle` or `off`. A verdict that waits or fixes means a loop will
-    answer the threads, and a note is activity on the PR, which would restart the look's `settle_quiet`. A watch
-    whose autofix is not "open" has no look, so its PRs get no note. (5) Magnum's poll of the watch is not behind
-    (the look's `pollBehind`: the review daemon down, two failed polls, a last good poll over four intervals old),
-    and it answered a whole poll interval after the PR last changed in magnum's row (its head, its activity,
-    GitHub's updatedAt), after the PR's fixer last worked (the latest end of a span in the loop's record) and
-    after the pass's last note on the PR; and the pass's own read of the threads shows no comment newer than
-    that. (6) The thread is magnum's (the reviewing identity's or a former login's), is unresolved, and holds its
-    first comment alone.
+    answer the threads. A watch whose autofix is not "open" has no look, so its PRs get no note. (5) Magnum's poll
+    of the watch is not behind (the look's `pollBehind`: the review daemon down, two failed polls, a last good
+    poll over four intervals old), and it answered a whole poll interval after the PR last changed in magnum's row
+    (its head, its activity, GitHub's updatedAt), after the PR's fixer last worked (the latest end of a span in
+    the loop's record) and after the pass's last note on the PR; and the pass's own read of the threads shows no
+    comment newer than that, nor one newer than GitHub's updatedAt in the row (below). (6) The thread is magnum's
+    (the reviewing identity's or a former login's), is unresolved, and holds its first comment alone.
   - One note a PR between two polls. Magnum's poll learns of a reply in a thread from the PR's two newest reviews
     (`reviews(last: 2)`, internal/github/details.go), and a note is a review of its own, as every reply through
     REST is. Two notes posted after a person's reply, before the poll reads the PR, would push that reply out of
     the poll's sight, and no reply round would answer it. So a pass posts one note on a PR, and the next only once
     magnum's poll answered a whole interval after it; by condition 5 a reply that is already there holds the note
-    back. The review of the first build named two ways to close the race that is left, and neither fits this
+    back. The watch's poll record alone does not say that the PR was read: the engine writes it when GitHub
+    answered the radar, also when the read of the PRs' details failed, and then the row stays as it was. A reply
+    made in such minutes is older than what the record covers and still unread; two notes after it, a poll
+    interval apart, made the two newest reviews the notes by the time the details read came back, and no reply
+    round answered the reply. So the pass's read also holds on a thread comment newer than GitHub's updatedAt in
+    magnum's row (`seenNoteThreads`): that time moves only with a details read (engine/poll.go), and it is
+    GitHub's clock, as a comment's time is. The pass's own note is held to the same: the next one waits until the
+    row shows the last. A row with no such time shows nothing. The PR waits 10 minutes after such a look.
+    The review of the first build named two ways to close the race that is left, and neither fits this
     slice's files: all notes of a PR as one review needs a pending review built through GraphQL in
     internal/github and the posting tool, and a pending review a crash leaves behind would block the judge's own
     post; a poll that reads further back is a change of internal/github and the engine. What stays open: a
@@ -49034,6 +49041,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
     back to back, each bounded at 30 seconds), followed by one more review of anyone's (a second reply, a
     colleague's review) before magnum's next poll reads the PR. Then the poll's two newest reviews are the note
     and that other review. Without any note, three reviews in one poll gap lose the first the same way.
+  - A note is no activity. The PR's last activity (`github.PRDetails.ActivityAt`, which the board's UPDATED shows
+    and from which autofix's `settle_quiet` counts) took a note for activity, as it takes every reply in a thread:
+    it is one of the last two reviews, and its author's latest review. On a PR the look calls idle the next look
+    then said `waits`, "settling", for `settle_quiet`. So the notes came one per about 4 minutes instead of one a
+    poll interval (20 threads: about 80 minutes), a CI fix's start waited up to `settle_quiet` after each note,
+    and a reader of the look's verdict (the status comment's merge line, spec 09b) would have gone yes, not yet,
+    yes with every note. Now the poll's reader leaves a seen note out (`detailsJSON.activityAt`,
+    internal/github/details.go): a review among the last two whose comments are all replies in a thread that end
+    with the note's marker (`seenNoteMarker`: the judge's reply marker with a run id `seen-…` and the kind `ack`),
+    and that is not by the PR's author, under whose account no note goes out; the same review is left out where
+    it is its author's latest. An older note needs no telling: the two reviews after it are later. A person's
+    reply, the fixer's replies and the judge's replies of a reply round count as before. The reader has the
+    marker alone, since it does not know which identity reviews the PR: a reply of someone else that copies the
+    marker is no activity either, and it still starts a reply round, which goes by the reply's author
+    (`repliesOf`). To tell a note, the `replies` connection reads its comments' text (at most ten comments of
+    each of the last two reviews); GitHub prices connections, not fields, so the details query costs what it
+    did (by GitHub's rule; no dry run priced it again), and its answer grows by those texts. It is fixed in the
+    reader and not in the look, since the row holds one activity time and the look cannot
+    get back the time before a note. GitHub's updatedAt still moves with a note, so the look reads the PR once
+    more after each and says the same.
+  - `magnum comment` takes no note for a new round. The same conversation comment of the fixer App is a retry
+    while nobody else's comment or review follows it (`reviewedSince`, internal/postreview/comment.go), and a
+    note is a review by the reviewing identity. A fixer whose loop rested, got a note and was started again
+    would have posted its comment a second time. A review after the comment is none there when it is a seen
+    note: no body, state COMMENTED, by one of magnum's logins, and every comment of it that the PR's review
+    threads show is a seen note (`postreview.IsSeenNote`) by such a login. The threads are read only when every
+    review since the comment can be one; threads that cannot be read fail the command with nothing posted, and
+    a review whose comments the threads do not show counts as a review.
   - Once. With the note there condition 6 fails. `postreview.RunReplies` reads the threads again and skips a thread
     that holds the run's marker. `seen-notes.json` in the PR work's folder holds: the review and the threads a note
     of it was planned in (written before the call; the review's cap counts them); the threads a note was posted
@@ -49089,10 +49124,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     its note when the loop rests, not while it works (the look's verdict is fixing then), and no note says "the
     factory's fixes are paused" (a fix queued under a pause is a verdict that waits, so its threads get no note
     until it ran). A note says the state at its post and is not edited when the state changes. A note does not
-    delay the look, with one bound: when another reviewer's item landed after magnum's last poll and the note
-    follows it, the PR's activity time, from which `settle_quiet` counts, is the note's, later by the time between
-    the two, which is under the age of magnum's last good poll (four poll intervals at most, else no note).
-    The pass compares GitHub's comment times with this machine's clock, with a poll interval's margin.
+    delay the look: it is no activity (above), so `settle_quiet` counts from what a person, a reviewer or the
+    fixer last did, also when a note follows it. The first builds counted it, and said here that it delayed
+    nothing: that was wrong for a PR the look calls idle. The pass compares GitHub's comment times with this
+    machine's clock, with a poll interval's margin, and with GitHub's own updatedAt of the PR, where the clock is
+    one.
   - The fix skill's section 4, step 6, says of a P3 optional call "post no reply: the factory posts the seen note in
     its thread" (it said "(its title says none is needed)"); the P3's title "(optional, no reply needed)" stays.
   - The measure: threads of magnum's with no reply on your own PRs whose loop is at rest and on which the look
@@ -49114,13 +49150,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAFailedPostIsTriedAgainLater`, `TestAFailedReadOfTheThreadsPostsNothing`,
     `TestAThreadListCutShortIsReadAgain`, `TestAThreadTheRecordSaysWasNotedGetsNoSecondNote`,
     `TestNoNoteGoesOutWhileTheFactoryFixesNothingOrDrains`, `TestAPRTheLookLeftGetsNoRecord`,
-    `TestTheNotesWaitForTheGitHubBudget` (internal/factory); `TestTheFixSkillLeavesTheAuthorsCallToTheAuthor`
-    (internal/agents, the skill's clause).
+    `TestTheNotesWaitForTheGitHubBudget`, `TestNoNoteGoesOutOverAReplyMagnumsRowDoesNotShow` (the radar answers,
+    the details read fails) and `TestTheNotesLeaveAnIdlePRIdle` (whole ticks on an idle PR, magnum's poll read by
+    the poll's own reader between them: idle at every tick, one note a poll interval) (internal/factory);
+    `TestTheFixLoopsSeenNoteIsNoActivity` (internal/github); `TestCommentTakesASeenNoteForNoNewRound` and
+    `TestASeenNoteIsToldByItsMarker` (internal/postreview); `TestTheFixSkillLeavesTheAuthorsCallToTheAuthor`
+    (internal/agents, the skill's clause). The factory's tests say when magnum polled (`seenRig.polled`): a row
+    shows a note only after it.
     The pins, which hold with `ack` and fail when a reader takes the note for an answer:
     `TestASeenNoteLeavesTheFindingOpen` (internal/fixwork), `TestASeenNoteIsNoRebuttal` and
     `TestTheJudgeReadsASeenNoteAsNoAnswer` (internal/pipeline), `TestASeenNoteIsNoReply` and the case "the fix
     loop's seen note" of `TestOnlyRepliesThatMayAnswerMagnumStartARound` (internal/engine). No migration, no new
-    configuration key, no new dependency, no new export; a new event kind, `fix.seen_notes`.
+    configuration key, no new dependency; two exports, `postreview.SeenNoteRun` and `postreview.IsSeenNote`, the
+    one definition of the note's run id and marker for the factory and the comment tool (internal/github cannot
+    import it and matches the same line, which both packages' tests pin); a new event kind, `fix.seen_notes`.
 
 ## Learned rules
 

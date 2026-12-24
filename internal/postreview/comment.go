@@ -582,19 +582,67 @@ func (o CommentOptions) alreadyByOther(found signedFound) string {
 // round taken for a retry's. It reads the reviews from the newest back to
 // the first one submitted before at, so a pull request's many reviews never
 // hide one; a list cut short before it reached one may: true. A review not
-// submitted yet has no time and counts for nothing.
+// submitted yet has no time and counts for nothing, and neither does the fix
+// loop's seen note (seenNotes): the factory posts it while no fixer works,
+// and it is no round of anyone's.
 func (o CommentOptions) reviewedSince(ctx context.Context, gh CommentGitHub, at time.Time) (bool, error) {
 	before := func(r github.Review) bool { return !r.SubmittedAt.IsZero() && r.SubmittedAt.Before(at) }
 	reviews, complete, err := gh.RecentReviews(ctx, o.Owner, o.Repo, o.Number, before)
 	if err != nil {
 		return false, fmt.Errorf("read the pull request's reviews: %w", err)
 	}
-	if slices.ContainsFunc(reviews, func(r github.Review) bool {
-		return r.SubmittedAt.After(at) && !github.SameAccount(github.Account(r.AuthorLogin, r.AuthorType), o.Login)
-	}) {
+	var since []github.Review // submitted after at by someone other than the App
+	for _, r := range reviews {
+		if r.SubmittedAt.After(at) && !github.SameAccount(github.Account(r.AuthorLogin, r.AuthorType), o.Login) {
+			since = append(since, r)
+		}
+	}
+	if len(since) == 0 {
+		return !complete, nil
+	}
+	switch notes, err := o.seenNotes(ctx, gh, since); {
+	case err != nil:
+		return false, err
+	case !notes:
 		return true, nil
 	}
 	return !complete, nil
+}
+
+// seenNotes reports whether every one of reviews is the fix loop's seen
+// note: a review with no body by one of magnum's logins (o.MagnumLogins)
+// whose comments, as the pull request's review threads show them, are at
+// least one and all seen notes (IsSeenNote) by that login. Only reviews that
+// can be one cost the read of the threads; any other review answers false
+// without it. A review whose comments the threads do not show (a list cut
+// short) is none. Threads that cannot be read leave it unknown: an error.
+func (o CommentOptions) seenNotes(ctx context.Context, gh CommentGitHub, reviews []github.Review) (bool, error) {
+	magnums := func(account string) bool {
+		return slices.ContainsFunc(o.MagnumLogins, func(l string) bool { return github.SameAccount(l, account) })
+	}
+	for _, r := range reviews {
+		if r.DatabaseID == 0 || r.State != "COMMENTED" || strings.TrimSpace(r.Body) != "" || !magnums(github.Account(r.AuthorLogin, r.AuthorType)) {
+			return false, nil
+		}
+	}
+	threads, _, err := gh.AllReviewThreads(ctx, o.Owner, o.Repo, o.Number)
+	if err != nil {
+		return false, fmt.Errorf("read the pull request's review threads: %w", err)
+	}
+	noted := map[int64]bool{} // the reviews whose comments are all seen notes, so far
+	for _, t := range threads {
+		for _, c := range t.AllComments() {
+			if c.ReviewID == 0 {
+				continue
+			}
+			note := IsSeenNote(c.Body) && magnums(github.Account(c.AuthorLogin, c.AuthorType))
+			if was, seen := noted[c.ReviewID]; seen {
+				note = note && was
+			}
+			noted[c.ReviewID] = note
+		}
+	}
+	return !slices.ContainsFunc(reviews, func(r github.Review) bool { return !noted[r.DatabaseID] }), nil
 }
 
 // mine reports whether author (Account form) is the App o.Login.

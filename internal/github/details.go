@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -78,8 +79,9 @@ type PRDetails struct {
 	// for review or back to draft, a title rename, a base change, a close, a
 	// reopen and a merge (activityTypes; bots count, checks do not). Unlike
 	// UpdatedAt it does not move for what a reviewer never sees (a project
-	// field, a resolved thread, someone's pending review, a deleted comment).
-	// Zero when GitHub returned no timeline.
+	// field, a resolved thread, someone's pending review, a deleted comment),
+	// nor for the fix loop's seen note (seenNoteMarker), which says only
+	// that the loop saw a finding. Zero when GitHub returned no timeline.
 	ActivityAt time.Time
 	// ReviewGate is what GitHub's merge gate says of the reviews; nil when
 	// GitHub returned no reviewDecision or latestOpinionatedReviews.
@@ -141,14 +143,44 @@ func (r *Remark) Resolve(a ReviewAnswer) {
 // connection and ReviewAnswers.
 const reviewCommentsFields = `comments(first: 10) { nodes { replyTo { author { login __typename } } } }`
 
+// repliesCommentsFields selects, for Details' replies connection, what
+// reviewCommentsFields does and each comment's text, by which the fix
+// loop's seen note is told (seenNote). GitHub prices connections, not
+// fields, so the text costs no point (detailsFragment's doc); it is the
+// text of at most ten comments of each of a pull request's last two reviews.
+const repliesCommentsFields = `comments(first: 10) { nodes { body replyTo { author { login __typename } } } }`
+
 // reviewCommentsJSON is a review's inline comments as reviewCommentsFields
-// reads them.
+// reads them; Body only as repliesCommentsFields does.
 type reviewCommentsJSON struct {
 	Nodes []struct {
+		Body    string `json:"body"`
 		ReplyTo *struct {
 			Author *actorJSON `json:"author"`
 		} `json:"replyTo"`
 	} `json:"nodes"`
+}
+
+// seenNoteMarker is the marker that ends the fix loop's seen note (the
+// factory's seen_notes.go): the judge's reply marker (postreview.ReplyMarker)
+// with a run id "seen-<review id>" and the kind ack (postreview.IsSeenNote,
+// which this package cannot import; both packages' tests pin the same line).
+var seenNoteMarker = regexp.MustCompile(`<!-- magnum:reply run=seen-\S+ kind=ack -->`)
+
+// seenNote reports whether the comments are those of a review that is a
+// seen note and nothing else: at least one comment, each a reply in a thread
+// that carries seenNoteMarker. Such a review is no activity (activityAt). A
+// comment that starts a thread or carries no such marker (a person's reply,
+// the fixer's, the judge's reply of a reply round) makes the review count.
+// The marker is all this reader has: it does not know which identity
+// reviews the pull request.
+func (c reviewCommentsJSON) seenNote() bool {
+	for _, n := range c.Nodes {
+		if n.ReplyTo == nil || !seenNoteMarker.MatchString(n.Body) {
+			return false
+		}
+	}
+	return len(c.Nodes) > 0
 }
 
 // answer is what the comments answer: the threads' authors in Account form
@@ -331,7 +363,7 @@ const detailsFragment = `fragment PRDetails on PullRequest {
   latestOpinionatedReviews(first: 100, writersOnly: true) { totalCount pageInfo { hasNextPage } nodes { state submittedAt author { login __typename } commit { oid } } }
   timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 10) { nodes { ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } } } }
   activity: timelineItems(last: 10, itemTypes: [` + activityTypes + `]) { nodes { __typename ... on PullRequestReview { id submittedAt author { login __typename } authorAssociation } ... on IssueComment { createdAt author { login __typename } authorAssociation } ` + activityEvents + ` } }
-  replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation ` + reviewCommentsFields + ` } }
+  replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation ` + repliesCommentsFields + ` } }
   headCommit: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount pageInfo { hasNextPage } ` + stateCountFields + ` ` + contextNodes + ` } } committedDate } } }
 }`
 
@@ -771,22 +803,48 @@ func (d detailsJSON) reviewGate() *ReviewGate {
 // merge, the close, the opening and the head commit, whose committer date
 // is no push time but never after one: capped at updatedAt, which every push
 // moves, in case the committer's clock ran ahead. Zero when the timeline is
-// missing.
+// missing. One of the last two reviews that is the fix loop's seen note
+// (seenNote, and not by the pull request's author, under whose account no
+// note goes out) is left out, in the latest reviews too, where it is its
+// author's review of the same time: autofix's settle counts from the last
+// activity, and a note is the loop's own word on a PR nobody else touched.
+// An older note needs no telling: the two reviews after it are later.
 func (d detailsJSON) activityAt() time.Time {
 	if d.Activity == nil {
 		return time.Time{}
 	}
+	type submitted struct {
+		by string
+		at time.Time
+	}
+	by := func(a *actorJSON) string {
+		if a == nil {
+			return ""
+		}
+		return Account(a.Login, a.Typename)
+	}
+	noteIDs, notes := map[string]bool{}, map[submitted]bool{}
 	at := latest(d.CreatedAt, d.LastEditedAt, d.MergedAt, d.ClosedAt)
+	if d.Replies != nil {
+		for _, r := range d.Replies.Nodes {
+			if who := by(r.Author); r.Comments.seenNote() && who != by(d.Author) {
+				noteIDs[r.ID], notes[submitted{who, r.SubmittedAt}] = r.ID != "", true
+				continue
+			}
+			at = latest(at, r.SubmittedAt)
+		}
+	}
 	for _, n := range d.Activity.Nodes {
+		if n.ID != "" && noteIDs[n.ID] {
+			continue
+		}
 		at = latest(at, n.CreatedAt, n.SubmittedAt)
 	}
 	for _, r := range d.LatestReviews.Nodes {
-		at = latest(at, r.SubmittedAt)
-	}
-	if d.Replies != nil {
-		for _, r := range d.Replies.Nodes {
-			at = latest(at, r.SubmittedAt)
+		if notes[submitted{by(r.Author), r.SubmittedAt}] {
+			continue
 		}
+		at = latest(at, r.SubmittedAt)
 	}
 	if nodes := d.HeadCommit.Nodes; len(nodes) > 0 {
 		c := nodes[len(nodes)-1].Commit.CommittedDate

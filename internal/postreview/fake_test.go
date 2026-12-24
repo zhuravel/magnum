@@ -1,6 +1,7 @@
 package postreview
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -319,6 +320,7 @@ type fakeComment struct {
 	Bot    bool
 	Body   string
 	At     string // createdAt (RFC 3339); "" is 2026-10-06T12:00:00Z
+	Review int64  // the review it belongs to; 0 is 77
 }
 
 // sentReply is a reply as the client posted it.
@@ -355,7 +357,7 @@ func (w *world) listThreads() (execx.Result, error) {
 			comments = append(comments, map[string]any{"databaseId": c.ID, "body": c.Body,
 				"url":       fmt.Sprintf("https://github.com/talkable/talkable/pull/5#discussion_r%d", c.ID),
 				"createdAt": cmpOr(c.At, "2026-10-06T12:00:00Z"), "author": map[string]any{"login": c.Author, "__typename": typ},
-				"pullRequestReview": map[string]any{"databaseId": 77}})
+				"pullRequestReview": map[string]any{"databaseId": cmp.Or(c.Review, 77)}})
 		}
 		nodes = append(nodes, map[string]any{"id": fmt.Sprintf("PRRT_%d", i), "isResolved": false, "isOutdated": false,
 			"path": "app/x.rb", "line": 12, "originalLine": 12, "diffSide": "RIGHT",

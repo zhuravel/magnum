@@ -5100,7 +5100,8 @@ the fixer's form: a quote of the remark's first line, then the remark's own link
 inside a sentence or a Markdown link answers nothing. It is never your word, never a rebuttal, a decision or a
 reply that starts a round or a loop, and a reviewer's answer after it counts as usual. A retry with the same
 text posts nothing twice: the same marked comment of the App, with nobody else's comment after it (and, on the
-conversation, nobody else's review either, the reviews read from the newest back to the first one before it),
+conversation, nobody else's review either, the reviews read from the newest back to the first one before it;
+the fix loop's seen note, which the factory posts while no fixer works, is no such review),
 is taken for the earlier run's; after someone else's word the same text goes out again. When GitHub still shows
 the comment by another account than the App (a person's login), the run stops there with exit 2 and says to
 delete it, and the post is recorded, as a warning; the same marked comment found there by another account is
@@ -7251,10 +7252,13 @@ stages = [
   and the choice is the author's, so the fixer changed nothing."). The daemon posts it with no agent, as the
   identity that reviews the PR, with the judge's reply marker of kind `ack` and no fix marker, so it answers no
   finding and starts no fix cycle, no reply round and no re-review: the finding stays as open as it was, and your
-  reply under the note counts as before. The notes go out one at a time: a PR gets its next note only after
-  Magnum polled it again (each note is a review on GitHub, and Magnum's poll reads a PR's two newest reviews, so a
-  burst would hide your reply from it), none while Magnum's poll is behind or something on the PR is newer than
-  its last poll, and one tick reads the threads of 4 PRs at most. Each thread gets it once (`seen-notes.json` in
+  reply under the note counts as before. A note is no activity on the PR either: the board's UPDATED and
+  autofix's `settle_quiet` count from what happened before it, so a PR that is idle stays idle through its
+  notes, and `magnum comment` takes no note for a new round. The notes go out one at a time: a PR gets its next
+  note only after Magnum polled it again (each note is a review on GitHub, and Magnum's poll reads a PR's two
+  newest reviews, so a burst would hide your reply from it), none while Magnum's poll is behind or something on
+  the PR is newer than its last poll or than what Magnum's row of the PR shows, and one tick reads the threads
+  of 4 PRs at most. Each thread gets it once (`seen-notes.json` in
   the PR's folder; `fix.seen_notes`), at most 20 a review, never edited. A colleague's PR, a muted PR, a thread
   someone else started and a PR reviewed as your own login get none.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
