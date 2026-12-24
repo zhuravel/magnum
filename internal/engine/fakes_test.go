@@ -1163,10 +1163,13 @@ func (f *fakeNotifyHerdr) all() []string {
 type fakeAgents struct {
 	st *store.Store
 
-	mu         sync.Mutex
-	calls      []string
-	obs        []agents.Observation
-	loggedOut  map[string]bool
+	mu        sync.Mutex
+	calls     []string
+	obs       []agents.Observation
+	loggedOut map[string]bool
+	// onLogin names the roles whose live sessions LoggedOut reports on
+	// their login error.
+	onLogin    map[string]bool
 	loginStamp map[string]string // LoginStamp per kind ("" = no login file)
 	resumeIDs  map[agents.Role]string
 	// resumeParked: ResumeID answers, for a role resumeIDs leaves out, the
@@ -1603,6 +1606,13 @@ func (f *fakeAgents) LoginStamp(kind string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.loginStamp[kind]
+}
+
+// LoggedOut answers for the roles onLogin names.
+func (f *fakeAgents) LoggedOut(_ context.Context, s store.Session) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.onLogin[s.Role], nil
 }
 
 func (f *fakeAgents) Preflight(_ context.Context, kind string) error {

@@ -87,7 +87,13 @@ type Pane struct {
 	RestoreError          string            `json:"restore_error"`
 	Revision              uint64            `json:"revision"`
 	Tokens                map[string]string `json:"tokens,omitempty"`
+	// BlockKind is AgentInfo.BlockKind of the pane's agent.
+	BlockKind string `json:"-"`
 }
+
+// BlockAuth is the BlockKind of an agent whose CLI lost its login: it waits
+// for a login, not on a dialog a key answers.
+const BlockAuth = "auth"
 
 // AgentInfo is a pane that carries an agent (agent.get/list, snapshot agents).
 type AgentInfo struct {
@@ -118,6 +124,11 @@ type AgentInfo struct {
 	// agents on a backend that stamps reports (terminal.Pane.StatusAt).
 	// herdr sends none: zero on herdr's agents.
 	StatusAt time.Time `json:"-"`
+	// BlockKind is what a blocked agent says it waits for, where its program
+	// says it (terminal.Pane.Kind, through the terminal shim: "permission",
+	// "question", BlockAuth); "" when it is not blocked or says nothing.
+	// herdr sends none.
+	BlockKind string `json:"-"`
 }
 
 // Snapshot is the whole live session (session.snapshot). Layouts are omitted.

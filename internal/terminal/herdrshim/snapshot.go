@@ -243,6 +243,9 @@ func (s *Shim) agentIn(p terminal.Pane, fg foreground, names map[string]Named) (
 	}
 	a := herdr.AgentInfo{PaneID: p.ID, WorkspaceID: p.Group, TabID: p.Group, AgentStatus: agentStatus(p.Status),
 		StatusAt: p.StatusAt, Cwd: p.Cwd, ForegroundCwd: p.ForegroundCwd, TerminalTitleStripped: p.Title}
+	if p.Status == terminal.StatusBlocked {
+		a.BlockKind = p.Kind
+	}
 	if n, ok := names[p.ID]; ok && (!n.Starting || s.runs(fg, n.Kind)) {
 		a.Name, a.Agent = n.Name, n.Kind
 		return a, true
@@ -266,7 +269,7 @@ func (s *Shim) agentIn(p terminal.Pane, fg foreground, names map[string]Named) (
 func herdrPane(p terminal.Pane, a herdr.AgentInfo, runs bool) herdr.Pane {
 	hp := shellPane(p)
 	if runs {
-		hp.Agent, hp.AgentStatus = a.Agent, a.AgentStatus
+		hp.Agent, hp.AgentStatus, hp.BlockKind = a.Agent, a.AgentStatus, a.BlockKind
 	}
 	return hp
 }

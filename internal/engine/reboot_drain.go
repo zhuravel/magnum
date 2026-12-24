@@ -355,7 +355,7 @@ func (e *Engine) blockedSessions(ctx context.Context) []string {
 	}
 	var out []string
 	for _, s := range live {
-		if herdr.Status(deref(s.AgentStatus)) != herdr.StatusBlocked {
+		if herdr.Status(deref(s.AgentStatus)) != herdr.StatusBlocked || e.onLoginError(ctx, s) {
 			continue
 		}
 		pr := e.prWords(ctx, s.PRID)

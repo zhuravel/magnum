@@ -289,6 +289,11 @@ type Runner struct {
 	// finishReviewerRun), before the round ends: the engine's PauseTool.
 	// nil = the round's settle pauses it from the reports.
 	OnPause func(ctx context.Context, p Pause)
+	// LoginPaused reports whether an agent kind is paused now for a lost
+	// login (the engine's LoginPaused): what a role's agent of that kind
+	// then fails on is the login, whatever it looks like (loginVerdict,
+	// loginGone). nil = never.
+	LoginPaused func(ctx context.Context, kind string) bool
 
 	Clock        func() time.Time                                 // nil = time.Now
 	Sleep        func(ctx context.Context, d time.Duration) error // nil = a timer honouring ctx
@@ -624,6 +629,11 @@ type RoleReport struct {
 	// health status only when this, if known, is after the kind's pause was
 	// last lifted on purpose.
 	CarriedFrom time.Time
+	// Unsent: the run's prompt never reached the agent (it refused it), so
+	// a login_required status rests on what its session shows, which may be
+	// older than the current login, and proves no failed call: its pause
+	// holds the kind for a login check only (Pause.Proven).
+	Unsent bool
 }
 
 // RoundResult is the round's verdict. The engine decides the PR state from

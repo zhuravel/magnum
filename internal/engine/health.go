@@ -43,9 +43,12 @@ type tickState struct {
 	herdrUp      bool
 	snap         herdr.Snapshot
 	workingCodex int
-	busyPR       map[int64]bool // a live agent of the PR is working or blocked
+	busyPR       map[int64]bool // a live agent of the PR is working or blocked on a dialog
 	// busy are those live sessions, by PR (busy_stale.go).
 	busy map[int64][]store.Session
+	// loggedOut are the live sessions blocked on their login error, by PR:
+	// they wait for a login, at work on nothing (login_wait.go).
+	loggedOut map[int64][]store.Session
 }
 
 // observe takes the tick's herdr snapshot and feeds agents.ObserveSnapshotAt
@@ -56,7 +59,7 @@ type tickState struct {
 // core in a new state) has the daemon ask at once whether it is
 // (checkGone).
 func (e *Engine) observe(ctx context.Context) tickState {
-	ts := tickState{busyPR: map[int64]bool{}, busy: map[int64][]store.Session{}}
+	ts := tickState{busyPR: map[int64]bool{}, busy: map[int64][]store.Session{}, loggedOut: map[int64][]store.Session{}}
 	if e.d.Herdr == nil {
 		return ts
 	}
@@ -72,6 +75,10 @@ func (e *Engine) observe(ctx context.Context) tickState {
 		for _, s := range live {
 			switch herdr.Status(deref(s.AgentStatus)) {
 			case herdr.StatusWorking, herdr.StatusBlocked:
+				if e.onLoginError(ctx, s) {
+					ts.loggedOut[s.PRID] = append(ts.loggedOut[s.PRID], s)
+					continue
+				}
 				ts.busyPR[s.PRID] = true
 				ts.busy[s.PRID] = append(ts.busy[s.PRID], s)
 			}
@@ -375,7 +382,8 @@ func toolToast(tool, kind string, until time.Time) (string, string) {
 }
 
 // clearToolPause ends tool's pause, whatever its reason; one that was
-// there writes kind_resumed to the alert spool (alerts.go).
+// there writes kind_resumed to the alert spool (alerts.go), and the end of
+// a login's restarts the agents that sit on its error (restartAfterLogin).
 func (e *Engine) clearToolPause(ctx context.Context, tool string) {
 	reason, paused := e.getKV(ctx, store.KVToolPausedReason(tool))
 	paused = paused && reason != ""
@@ -386,6 +394,9 @@ func (e *Engine) clearToolPause(ctx context.Context, tool string) {
 		store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool))
 	if paused {
 		e.spoolPause(alertspool.KindResumed, tool, reason, time.Time{}, nil, nil)
+	}
+	if paused && reason == string(agents.HealthLoginRequired) {
+		e.restartAfterLogin(ctx, tool)
 	}
 }
 
@@ -587,7 +598,8 @@ func (e *Engine) attentionRole(ctx context.Context, prID int64, kind string) str
 // versions (checkCLIVersions), says when PRs' launches end the same way
 // and holds their kind (noteSharedFailures), settles the probes of held
 // kinds (checkKindHolds), puts back in line the PRs whose judge's late
-// review landed (checkLateResults), samples the machine's memory
+// review landed (checkLateResults) and those only a lost login parked, once
+// it is back (requeueLoginBlocked), samples the machine's memory
 // (checkMemory) and sweeps the stray test processes (checkStrays).
 func (e *Engine) health(ctx context.Context) {
 	now := e.now()
@@ -644,12 +656,13 @@ func (e *Engine) health(ctx context.Context) {
 	e.checkClaudeLogin(ctx) // claude_login.go
 	e.checkCodexHook(ctx)   // codex_session_hook.go: the sessions' ids and hooks.json, once a minute
 	e.checkBudget(ctx)
-	e.checkCLIVersions(ctx)   // cli_version.go
-	e.noteSharedFailures(ctx) // shared_failure.go: after the versions it names
-	e.checkKindHolds(ctx)     // kind_hold.go: the probes of the kinds a shared failure holds
-	e.checkLateResults(ctx)   // late_result.go: a judge's review posted after its round gave up
-	e.checkMemory(ctx)        // memory.go: at most once a minute
-	e.checkStrays(ctx)        // strays.go: at most once a minute, or after a round emptied its scratch
+	e.checkCLIVersions(ctx)    // cli_version.go
+	e.noteSharedFailures(ctx)  // shared_failure.go: after the versions it names
+	e.checkKindHolds(ctx)      // kind_hold.go: the probes of the kinds a shared failure holds
+	e.checkLateResults(ctx)    // late_result.go: a judge's review posted after its round gave up
+	e.requeueLoginBlocked(ctx) // login_wait.go: the PRs only a lost login parked
+	e.checkMemory(ctx)         // memory.go: at most once a minute
+	e.checkStrays(ctx)         // strays.go: at most once a minute, or after a round emptied its scratch
 }
 
 // userPause is `magnum pause` ("" = none): it holds automatic reviews,

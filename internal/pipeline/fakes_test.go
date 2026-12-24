@@ -90,6 +90,9 @@ type fakeAgents struct {
 	// blocked: the next n Submits of a role are rejected before sending
 	// (herdr agent_blocked): run failed, agents.ErrBlocked.
 	blocked map[agents.Role]int
+	// loginGone: a role's rejected Submit (blocked) says that the agent
+	// waits for its login (agents.ErrLoginRequired beside ErrBlocked).
+	loginGone map[agents.Role]bool
 	// notReady: the next n Submits of a role are rejected before sending
 	// because herdr never registered its agent (agent_not_ready after
 	// Submit's wait): run failed.
@@ -385,6 +388,10 @@ func (f *fakeAgents) Submit(ctx context.Context, run store.Run, text string) err
 	f.order = append(f.order, "submit:"+run.Role)
 	if f.blocked[role] > 0 {
 		f.blocked[role]--
+		refusal := agents.ErrBlocked
+		if f.loginGone[role] {
+			refusal = fmt.Errorf("%w: %w", agents.ErrLoginRequired, agents.ErrBlocked)
+		}
 		f.mu.Unlock()
 		if err := f.st.TransitionRun(ctx, run.ID, []string{store.RunPending}, store.RunFailed, func(u *store.RunUpdate) {
 			u.Set("error", "herdr agent.prompt: agent_blocked: agent is blocked")
@@ -392,7 +399,7 @@ func (f *fakeAgents) Submit(ctx context.Context, run store.Run, text string) err
 		}); err != nil {
 			return err
 		}
-		return fmt.Errorf("agents: prompt %s: %w", run.Role, agents.ErrBlocked)
+		return fmt.Errorf("agents: prompt %s: %w", run.Role, refusal)
 	}
 	if f.notReady[role] > 0 {
 		f.notReady[role]--

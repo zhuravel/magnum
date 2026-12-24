@@ -164,7 +164,9 @@ func (m *Manager) Prompt(ctx context.Context, pr store.PR, role Role, kind, text
 //   - herdr agent_blocked (rejected before sending): run failed, ErrBlocked.
 //     Within TrustWindow of the session's start and before its first
 //     prompt, a first-launch trust dialog on screen is answered first
-//     (AnswerTrustDialog) and the prompt re-sent once.
+//     (AnswerTrustDialog) and the prompt re-sent once. Both ErrBlocked
+//     come with ErrLoginRequired when the agent waits for its login and
+//     not on a dialog (LoggedOut).
 //   - agent_prompt_stalled: run submitted with error, ErrStalled. The
 //     first prompt of a Codex session is checked first (codexRetry): one
 //     a startup dialog ate is sent again once, after the dialog is
@@ -269,7 +271,7 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 		return fmt.Errorf("agents: submit %s: %w", run.ID, perr) // nothing typed: the run stays pending
 	}
 	if perr != nil {
-		mapped := mapHerdr(perr)
+		mapped := m.loginBlocked(bctx, sess, mapHerdr(perr))
 		state := store.RunFailed
 		if errors.Is(mapped, ErrStalled) || errors.Is(mapped, ErrTimeout) || cut {
 			state = store.RunSubmitted // the text may be in the agent: observe it, never re-send
@@ -311,7 +313,7 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 		m.nameAgent(ctx, sess, pane, terminalTitle(info, herdr.Pane{}))
 	}
 	if m.ackBlocked(ctx, sess, info) {
-		return fmt.Errorf("agents: prompt %s: acked as blocked: %w", target(sess), ErrBlocked)
+		return fmt.Errorf("agents: prompt %s: acked as blocked: %w", target(sess), m.loginBlocked(bctx, sess, ErrBlocked))
 	}
 	return nil
 }

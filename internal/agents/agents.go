@@ -127,7 +127,9 @@ var (
 	ErrNotTaken = errors.New("a startup dialog ate it")
 	// ErrTimeout: herdr's own timeout or a client deadline.
 	ErrTimeout = errors.New("agent timed out")
-	// ErrLoginRequired: Preflight found the CLI logged out.
+	// ErrLoginRequired: Preflight found the CLI logged out, or a prompt was
+	// refused because its agent sits on its login error (Submit; beside
+	// ErrBlocked).
 	ErrLoginRequired = errors.New("agent login required")
 	// ErrBusy: an agent is working/blocked, a shell runs a command, or a run is
 	// in flight, so the requested change (park, quit, move, shell command) waits.

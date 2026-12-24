@@ -284,7 +284,8 @@ type paneAtRest struct {
 // restLook is the look at session s's pane before a quit's key, from what
 // the pane shows alone: quit when it is an idle shell or gone; otherwise a
 // *QuitLookError (when says when) unless it runs a's agent (LookNoAgent),
-// at rest (idle or done: LookNotIdle), with a screen that can be read
+// at rest (idle or done, or blocked for its lost login alone
+// (loggedOutBlock): LookNotIdle), with a screen that can be read
 // (LookUnreadable), shows no dialog (LookDialog) and a bare composer, or
 // one whose text has the digest allow names (LookComposer otherwise, with
 // the digest it saw; allow "" allows none). With a kind, off herdr, a
@@ -320,7 +321,7 @@ func (m *Manager) restLook(ctx context.Context, s store.Session, pane string, a 
 	if kind != "" && m.hintAt(pane) != "" && !foregroundRuns(pi, kind) {
 		return refuse(LookNoAgent, fmt.Sprintf("pane %s runs no %s program in its foreground", pane, kind))
 	}
-	if !idleStatus(p.AgentStatus) {
+	if !idleStatus(p.AgentStatus) && !m.loggedOutBlock(ctx, s, p) {
 		return refuse(LookNotIdle, fmt.Sprintf("%s is %s", label, cmp.Or(string(p.AgentStatus), "of unknown status")))
 	}
 	text, err := m.readVisible(ctx, paneRef{pane: pane})

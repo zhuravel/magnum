@@ -508,6 +508,9 @@ func (e *Engine) prGate(ctx context.Context, pr store.PR, repo store.Repo, w *co
 	if why := e.restartWait(ctx, pr.ID); why != "" {
 		return otherGate(why) // session_restart.go: no prompt reaches a process the restart replaces
 	}
+	if g := e.loginGate(ctx, ts.loggedOut[pr.ID]); g != (gate{}) {
+		return g // login_wait.go: a pinned PR's agent no restart takes
+	}
 	if now.Before(e.cfg.Daemon.CooldownUntil(pr.HumanActiveAt)) {
 		return otherGate("human active in the PR's panes")
 	}

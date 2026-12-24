@@ -183,6 +183,7 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 		if v.final && v.outcome == OutcomeTimeout {
 			rd.stopJudge(ctx, t.run)
 		}
+		v = rd.loginVerdict(ctx, t, v) // login_wait.go
 		if v.final {
 			return rd.finalizeJudge(ctx, runIDs, v)
 		}
@@ -492,8 +493,8 @@ func (rd *round) stoppedAt(t turn) time.Time {
 }
 
 // loggedOutReport is a reviewer report of this round whose run proved the
-// agent kind logged out (its status is login_required and it has a run: a
-// reviewer the preflight skipped has none), if any.
+// agent kind logged out (its status is login_required and it has a run whose
+// prompt went out: a reviewer the preflight skipped has none), if any.
 func (rd *round) loggedOutReport(kind string) (RoleReport, bool) {
 	rd.mu.Lock()
 	defer rd.mu.Unlock()
@@ -501,7 +502,7 @@ func (rd *round) loggedOutReport(kind string) (RoleReport, bool) {
 		if role.AgentKind() != kind {
 			continue
 		}
-		if rep, ok := rd.res.Reports[agents.Role(role.Name)]; ok && rep.Status == string(agents.HealthLoginRequired) && rep.RunID != "" {
+		if rep, ok := rd.res.Reports[agents.Role(role.Name)]; ok && rep.Status == string(agents.HealthLoginRequired) && rep.RunID != "" && !rep.Unsent {
 			return rep, true
 		}
 	}

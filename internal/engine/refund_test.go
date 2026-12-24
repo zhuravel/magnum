@@ -54,6 +54,8 @@ func TestRoundsMagnumCutShortAreRefunded(t *testing.T) {
 		{"error before any prompt", pipeline.RoundResult{Outcome: pipeline.OutcomeError, Error: "pipeline: report dir: permission denied"}, false, RefundUnprompted},
 		{"every fallback model limited", pipeline.RoundResult{Outcome: pipeline.OutcomeUsageLimit, Round: 2, Error: "judge pane",
 			Pause: &pipeline.Pause{Kind: "usage_limit", Tool: "claude", Detail: "You've reached your Fable limit · resets 6pm"}}, true, RefundModelLimits},
+		{"the judge's login was gone before its prompt", pipeline.RoundResult{Outcome: pipeline.OutcomeLoginRequired, Round: 2, Error: "judge waits for its login",
+			Pause: &pipeline.Pause{Kind: "login_required", Tool: "codex", Detail: "judge waits for its login"}}, false, RefundLogin},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)

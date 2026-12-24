@@ -1885,6 +1885,13 @@ since) leaves the decision to the login check alone, so a pause the round's end 
 check. A pause whose login file stays unchanged lifts after 2 hours at most once the login check passes,
 with a warning event; a run that fails again pauses the kind again.
 
+A round that loses its login waits: it never ends "blocked" or "failed", its status comment says "waits for the
+reviewer's login; it runs by itself once the login is back", and a push meanwhile leaves the PR in line. An
+agent whose pane shows the login error is on no dialog: once its kind's login is back, with the same account
+or another, Magnum restarts it in a new process (the hard way when it does not leave; what its composer held is
+saved in the PR's drafts folder first), and the round runs again with no command of yours. A pinned PR's agents
+are left to you.
+
 A login that bills per token is no subscription login. Claude Code takes `ANTHROPIC_API_KEY` (or an
 `apiKeyHelper` in its settings) before its claude.ai login, and `CLAUDE_CODE_USE_BEDROCK` or `_VERTEX` routes it
 to that cloud account, so a key left in the environment the panes start with bills every agent per token, and

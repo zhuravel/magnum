@@ -359,7 +359,10 @@ func (rd *round) finishReviewer(ctx context.Context, role config.Role, run store
 	case waitFailed:
 		rep.Status, rep.Detail = ReportFailed, detail(t.err)
 		if errors.Is(t.err, agents.ErrBlocked) {
-			rep.Status = string(agents.HealthBlocked)
+			rep.Status, rep.Unsent = string(agents.HealthBlocked), t.unsent
+			if rd.loginGone(ctx, role, t) { // login_wait.go: no dialog
+				rep.Status = string(agents.HealthLoginRequired)
+			}
 		}
 		if exit, ok := errors.AsType[*exitError](t.err); ok {
 			// The command failed: what it wrote is no report, but its output

@@ -21,7 +21,6 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
-	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -117,8 +116,7 @@ func (e *Engine) quitToRenew(ctx context.Context, s store.Session, what string) 
 	if err := e.codexRefusal(ctx, s.PRID, deref(s.AgentKind)); err != nil {
 		return false, err
 	}
-	switch herdr.Status(deref(s.AgentStatus)) {
-	case herdr.StatusWorking, herdr.StatusBlocked:
+	if e.atWork(ctx, s) {
 		return false, nil
 	}
 	if err := e.d.Agents.Quit(ctx, s); err != nil {

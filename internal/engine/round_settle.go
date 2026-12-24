@@ -231,13 +231,15 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		if tool == "" || paused[tool] || (res.Pause != nil && res.Pause.Tool == tool) {
 			continue
 		}
-		p := pipeline.Pause{Kind: rep.Status, Tool: tool, Detail: rep.Detail, Proven: rep.RunID != "", RunID: rep.RunID} // a reviewer the preflight skipped has no run
+		p := pipeline.Pause{Kind: rep.Status, Tool: tool, Detail: rep.Detail, Proven: rep.RunID != "" && !rep.Unsent, RunID: rep.RunID} // a reviewer the preflight skipped has no run
 		// When the failure happened: its run's end, else the turn of the
 		// paused round a continue carried the report from.
 		failed := rep.CarriedFrom
+		if rep.RunID != "" {
+			failed = e.runEnded(ctx, rep.RunID)
+		}
 		if p.Proven {
-			p.ProvenAt = e.runEnded(ctx, rep.RunID)
-			failed = p.ProvenAt
+			p.ProvenAt = failed
 		}
 		if e.overruledFailure(ctx, subject, rep, p, failed) {
 			continue

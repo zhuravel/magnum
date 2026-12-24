@@ -418,10 +418,13 @@ func (e *Engine) planStale(ctx context.Context, prID int64) (stalePlan, bool) {
 		return p, false
 	}
 	var busy []store.Session
+	why := "it is idle"
 	for _, s := range sessionsOf(live, prID) {
-		switch herdr.Status(deref(s.AgentStatus)) {
-		case herdr.StatusWorking, herdr.StatusBlocked:
+		switch {
+		case e.atWork(ctx, s):
 			busy = append(busy, s)
+		case herdr.Status(deref(s.AgentStatus)) == herdr.StatusBlocked && p.had && s.ID == p.rec.Session:
+			why = "it waits for its login, on no dialog," // login_wait.go restarts it
 		}
 	}
 	now := e.now()
@@ -433,7 +436,6 @@ func (e *Engine) planStale(ctx context.Context, prID int64) (stalePlan, bool) {
 		return p, true
 	}
 	a, ok := e.staleOf(ctx, pr, busy, cur)
-	why := "it is idle"
 	if p.had && !slices.ContainsFunc(sessionsOf(live, prID), func(s store.Session) bool { return s.ID == p.rec.Session }) {
 		why = "its session is no longer live"
 	}

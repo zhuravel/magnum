@@ -177,6 +177,30 @@ func TestAnAgentCarriesItsPanesReportTime(t *testing.T) {
 	}
 }
 
+// A blocked agent carries what its pane says it waits for, in the snapshot
+// and in PaneGet, so its reader tells a lost login from a dialog; an agent
+// that is no longer blocked carries none.
+func TestABlockedAgentCarriesWhatItsPaneWaitsFor(t *testing.T) {
+	r := newRig(t)
+	_, p := r.open("talkable-1", 1)
+	r.runs(p[0], "claude", 6001, terminal.StatusWorking)
+	look := func(want string) {
+		t.Helper()
+		snap := snapshot(t, r.ctx, r.shim)
+		a, _ := agentIn(snap, p[0])
+		got, err := r.shim.PaneGet(r.ctx, p[0])
+		if err != nil || a.BlockKind != want || paneIn(t, snap, p[0]).BlockKind != want || got.BlockKind != want {
+			t.Fatalf("block kind: agent %q, pane %q, PaneGet %q (%v); want %q", a.BlockKind, paneIn(t, snap, p[0]).BlockKind, got.BlockKind, err, want)
+		}
+	}
+	r.fake.SetBlocked(p[0], "claude", herdr.BlockAuth)
+	look(herdr.BlockAuth)
+	r.fake.SetBlocked(p[0], "claude", "permission")
+	look("permission")
+	r.fake.SetStatus(p[0], "claude", terminal.StatusIdle)
+	look("")
+}
+
 // A snapshot of 30 panes in 3 groups is one backend call, its List, where
 // the List shows each pane's foreground (Rex, herdr-core); where it does not
 // (herdr), it is 31: the List and one Process per pane, since an agent needs

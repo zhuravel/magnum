@@ -27,6 +27,7 @@ const (
 	RefundRender      = "render"       // a prompt did not render (a prompt edited for another build)
 	RefundModelLimits = "model_limits" // every fallback model was limited too: the kind paused
 	RefundInfra       = "infra"        // an infrastructure failure paused dispatch
+	RefundLogin       = "login"        // the judge's login was gone before it took a prompt: the kind paused
 	RefundShell       = "shell"        // a restart kept the checkout under a shell command that still runs
 )
 
@@ -40,8 +41,8 @@ func (job *roundJob) recordStart(day string, started time.Time, prev *time.Time,
 // refundReason says why a finished round must not count against the cap
 // ("" = it counts): stopped rounds, errors before any agent was prompted or
 // from a prompt that did not render, a restart that kept the checkout under
-// a shell command that still runs (pipeline.ErrShellRunning), and a judge
-// whose model and every fallback were limited. Posted, needs-attention,
+// a shell command that still runs (pipeline.ErrShellRunning), a judge whose
+// model and every fallback were limited, and one whose login was gone. Posted, needs-attention,
 // blocked, timed-out and other failed rounds count, and so does a round
 // whose judge turn continues later (finish asks turnContinues).
 func (e *Engine) refundReason(ctx context.Context, job *roundJob, res pipeline.RoundResult, outcome, msg string, runErr error) string {
@@ -58,6 +59,8 @@ func (e *Engine) refundReason(ctx context.Context, job *roundJob, res pipeline.R
 		if !e.roundPrompted(ctx, job.pr.ID, res.Round) {
 			return RefundUnprompted
 		}
+	case pipeline.OutcomeLoginRequired:
+		return RefundLogin
 	case pipeline.OutcomeUsageLimit:
 		if res.Pause != nil && e.modelLimited(res.Pause.Tool, res.Pause.Detail) {
 			return RefundModelLimits
@@ -188,6 +191,8 @@ func refundWhy(reason string) string {
 		return "a prompt did not render with this build"
 	case RefundModelLimits:
 		return "every fallback model was limited too"
+	case RefundLogin:
+		return "the reviewer's login was gone"
 	case RefundInfra:
 		return "an infrastructure failure"
 	case RefundShell:

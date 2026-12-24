@@ -948,7 +948,9 @@ var (
 	ErrNotTaken = errors.New("a startup dialog ate it")
 	// ErrTimeout: herdr's own timeout or a client deadline.
 	ErrTimeout = errors.New("agent timed out")
-	// ErrLoginRequired: Preflight found the CLI logged out.
+	// ErrLoginRequired: Preflight found the CLI logged out, or a prompt was
+	// refused because its agent sits on its login error (Submit; beside
+	// ErrBlocked).
 	ErrLoginRequired = errors.New("agent login required")
 	// ErrBusy: an agent is working/blocked, a shell runs a command, or a run is
 	// in flight, so the requested change (park, quit, move, shell command) waits.
@@ -2903,6 +2905,15 @@ func (m *Manager) LastRestart() (PaneRestart, bool)
 func (m *Manager) LatestRound(ctx context.Context, prID int64) (int, error)
     LatestRound is the highest run round of a PR (0 when it has no runs).
 
+func (m *Manager) LoggedOut(ctx context.Context, s store.Session) (bool, error)
+    LoggedOut reports whether session s's agent sits on its login error:
+    it waits for its login by its pane's own word (herdr.BlockAuth), or it is
+    at rest or blocked with no reason given and its screen shows a composer,
+    no dialog and, as its latest error by the health patterns of the session's
+    kind, login_required. An agent at work, a pane that is gone or runs no
+    agent, and a session without a pane are not. It reads the pane now and
+    presses nothing.
+
 func (m *Manager) LoginStamp(kind string) string
     LoginStamp fingerprints an agent kind's login file (config.Kind.LoginFile:
     its mtime and size, "absent" for a missing file). The engine records it
@@ -3474,7 +3485,9 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error
       - herdr agent_blocked (rejected before sending): run failed, ErrBlocked.
         Within TrustWindow of the session's start and before its first
         prompt, a first-launch trust dialog on screen is answered first
-        (AnswerTrustDialog) and the prompt re-sent once.
+        (AnswerTrustDialog) and the prompt re-sent once. Both ErrBlocked come
+        with ErrLoginRequired when the agent waits for its login and not on a
+        dialog (LoggedOut).
       - agent_prompt_stalled: run submitted with error, ErrStalled. The first
         prompt of a Codex session is checked first (codexRetry): one a startup
         dialog ate is sent again once, after the dialog is answered, and one
@@ -12315,6 +12328,7 @@ const (
 	RefundRender      = "render"       // a prompt did not render (a prompt edited for another build)
 	RefundModelLimits = "model_limits" // every fallback model was limited too: the kind paused
 	RefundInfra       = "infra"        // an infrastructure failure paused dispatch
+	RefundLogin       = "login"        // the judge's login was gone before it took a prompt: the kind paused
 	RefundShell       = "shell"        // a restart kept the checkout under a shell command that still runs
 )
     Refund reasons (the round.refunded event's data).
@@ -13844,6 +13858,9 @@ type Agents interface {
 	// LoginStamp fingerprints the kind's login file ("" = none): a login
 	// pause a run proved holds until it changes (health).
 	LoginStamp(kind string) string
+	// LoggedOut reports whether a session's agent sits on its login error,
+	// which is no dialog (login_wait.go); it presses nothing.
+	LoggedOut(ctx context.Context, s store.Session) (bool, error)
 	Park(ctx context.Context, pr store.PR) error
 	// ParkHard is Park for an agent that will not quit: one still its
 	// pane's foreground process after ctrl+c and its kind's exit keys has
@@ -14860,6 +14877,10 @@ func (e *Engine) CommitIdentity(_ context.Context, repo string) (name, email str
 
 func (e *Engine) Kick()
     Kick asks the running loop for a tick now (what SIGUSR1 does).
+
+func (e *Engine) LoginPaused(ctx context.Context, kind string) bool
+    LoginPaused reports whether agent kind is paused for a lost login
+    (Runner.LoginPaused), until a login check lifts the pause (health).
 
 func (e *Engine) PauseTool(ctx context.Context, p pipeline.Pause)
     PauseTool is pauseTool for the pipeline (Runner.OnPause): a reviewer's run
@@ -34602,6 +34623,10 @@ const (
 )
     Plugin pane placements. The CLI rejects popup; the socket accepts it.
 
+const BlockAuth = "auth"
+    BlockAuth is the BlockKind of an agent whose CLI lost its login: it waits
+    for a login, not on a dialog a key answers.
+
 const DefaultTimeout = 15 * time.Second
     DefaultTimeout bounds a call that has no server-side wait when
     Client.Timeout is zero.
@@ -34708,6 +34733,11 @@ type AgentInfo struct {
 	// agents on a backend that stamps reports (terminal.Pane.StatusAt).
 	// herdr sends none: zero on herdr's agents.
 	StatusAt time.Time `json:"-"`
+	// BlockKind is what a blocked agent says it waits for, where its program
+	// says it (terminal.Pane.Kind, through the terminal shim: "permission",
+	// "question", BlockAuth); "" when it is not blocked or says nothing.
+	// herdr sends none.
+	BlockKind string `json:"-"`
 }
     AgentInfo is a pane that carries an agent (agent.get/list, snapshot agents).
 
@@ -34920,6 +34950,8 @@ type Pane struct {
 	RestoreError          string            `json:"restore_error"`
 	Revision              uint64            `json:"revision"`
 	Tokens                map[string]string `json:"tokens,omitempty"`
+	// BlockKind is AgentInfo.BlockKind of the pane's agent.
+	BlockKind string `json:"-"`
 }
     Pane is a herdr pane (PaneInfo). Nullable strings decode to "".
 
@@ -40826,6 +40858,11 @@ type RoleReport struct {
 	// health status only when this, if known, is after the kind's pause was
 	// last lifted on purpose.
 	CarriedFrom time.Time
+	// Unsent: the run's prompt never reached the agent (it refused it), so
+	// a login_required status rests on what its session shows, which may be
+	// older than the current login, and proves no failed call: its pause
+	// holds the kind for a login check only (Pause.Proven).
+	Unsent bool
 }
     RoleReport is what one non-judge role produced.
 
@@ -41174,6 +41211,11 @@ type Runner struct {
 	// finishReviewerRun), before the round ends: the engine's PauseTool.
 	// nil = the round's settle pauses it from the reports.
 	OnPause func(ctx context.Context, p Pause)
+	// LoginPaused reports whether an agent kind is paused now for a lost
+	// login (the engine's LoginPaused): what a role's agent of that kind
+	// then fails on is the login, whatever it looks like (loginVerdict,
+	// loginGone). nil = never.
+	LoginPaused func(ctx context.Context, kind string) bool
 
 	Clock        func() time.Time                                 // nil = time.Now
 	Sleep        func(ctx context.Context, d time.Duration) error // nil = a timer honouring ctx

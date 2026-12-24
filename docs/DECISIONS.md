@@ -9748,6 +9748,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
     name (store); TestDoctorJudgesTheCodexProofByTheNewestSettledRecords (failing first) and the words of
     TestDoctorWarnsWhenNoCodexPromptOfTheDayIsProvenByTranscript (cli).
 
+- **A lost login is a wait: no dialog, no failed round** (2026-12-24). An agent CLI's login was gone for an hour.
+  A round's judge had just ended its own pass when a reviewer's run paused the kind for the login; the round went on
+  to the judge's next prompt, and the judge refused it, `blocked (auth)`. The round ended `blocked`, the PR went to
+  needs_attention and its status comment said that the review failed, three times in the hour (the round, the
+  stale-agent look, a retry). The changed login marked the judge for a restart that never came: a blocked agent was
+  one on a dialog, which nothing quits, and a login error never leaves the screen by itself.
+  - The fact: `agents.Manager.LoggedOut` reads a session's pane now. It is logged out when the pane backend blocks
+    it for `auth` (`herdr.BlockAuth`), or, blocked with no reason given or at rest, its screen shows a composer, no
+    dialog and, as its latest error, its kind's own `login_required` pattern (`[kinds.*.health_patterns]`). No role and no CLI is named in the engine or the pipeline. A pane that cannot be
+    read, and any other block, stays a dialog, on which magnum presses no key.
+  - The round (`pipeline/login_wait.go`): a judge's prompt refused for the login, and any failure of a judge whose
+    kind is paused for a login at that moment (`Runner.LoginPaused`), ends `login_required`: the PR pauses, is not
+    charged, and goes on by itself. A result or a review the judge did leave stands. A round whose judge took no
+    prompt is refunded (`login`). A refused prompt pauses the kind without a proof: the login file's stamp holds a
+    pause only for a run that failed on the login after it took its prompt.
+  - The agents (`engine/login_wait.go`): one on its login error is not at work and on no dialog, for the stale-agent
+    look, the restart, the idle park, a fresh judge, a moved checkout and the reboot drain. Once its kind is paused
+    for no login it restarts: on each tick when its pane blocks (a pause that ended under an older build or while the
+    daemon was down, a round that ended long ago), and at the end of the login pause, by whatever way it ends, also
+    when it is at rest. One that does not leave as an idle agent does is quit the hard way: at once when it only
+    stayed, a composer's text after it stayed `human_cooldown` and saved to the PR's drafts folder first, a screen
+    with no composer closed after 3 minutes (`agent.restart_forced`). A pinned PR's agents stay, and its round waits
+    and says so.
+  - The PRs: one in needs_attention only for this goes back in line once no login pause holds its judge's kind, at a
+    health check or the daemon's start (`pr.login_back`): the kind `blocked` with the refusal naming the login, or
+    with its judge on its login error now. An `agent_busy` one goes back through the stale episode's end.
+  - The status comment says "waits for the reviewer's login; it runs by itself once the login is back", with no
+    account, no CLI and no screen text.
+  - Rejected: a check of the pause before each prompt of a round under way (the pause can be another account's and
+    the agent's login good; its refusal is the proof, and costs nothing); a key to the login screen.
+  - Left open: a reviewer that fails while its kind is paused keeps its own status, which a rerun of missing roles
+    reads. The toast "waits on a dialog" of an agent's change to blocked still names a login error so.
+  - Tests: TestAPromptRefusedOverALostLoginSaysTheLoginIsGone, TestLoggedOutTellsALostLoginFromADialogAndFromWork,
+    TestAnAgentOnAPermissionDialogIsNeverQuitForALogin (agents);
+    TestAJudgePromptRefusedForItsLoginWaitsForTheLogin, TestAJudgesFailureWhileItsKindWaitsForALoginIsThatWait,
+    TestAJudgesOwnResultStandsWhileItsKindWaitsForALogin, TestAReviewerPromptRefusedForItsLoginIsNoDialog
+    (pipeline); the tests of `login_wait_test.go` (engine).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed
