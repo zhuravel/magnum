@@ -296,6 +296,7 @@ func TestAHeadTheCloneLacksIsReadAgainWithAGrowingWait(t *testing.T) {
 // reviewed again). Such a failure is read again every linkRetryAfter,
 // however many reads failed, and heals with the first read that works.
 func TestAHeadWhoseReadFailsForAnotherCauseIsReadAgainEveryTwoMinutes(t *testing.T) {
+	storetest.Parallel(t)
 	const clone = "/clones/app"
 	for name, cause := range map[string]error{
 		"git timed out": fmt.Errorf("gitx: ls-tree -r b1: %w",
