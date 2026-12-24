@@ -512,7 +512,9 @@ func (e *Engine) parentLook(ctx context.Context, git MergeGit, in parentIn, job 
 		rec = *p
 		rec.State = parentMerged
 		e.notePushFrom(w, rec.Merge, rec.Head)
-		if _, err := e.d.Copies.MoveFix(ctx, w, rec.Merge); err != nil { // the claim is at it: its schema, which the claim did not load
+		moved, err := e.d.Copies.MoveFix(ctx, w, rec.Merge) // the claim is at it: its schema, which the claim did not load
+		e.keptAfter(w, moved.Kept)                          // fix_kept.go: what the move's guard kept, which the next tick records
+		if err != nil {
 			return rec, fmt.Errorf("the checkout %s at the merge %s: %w", fc.Name, textx.ShortSHA(rec.Merge), err)
 		}
 		if err := e.writeParent(w, job, rec); err != nil {
@@ -727,7 +729,9 @@ func (e *Engine) daemonMerge(ctx context.Context, git MergeGit, in parentIn, job
 		return rec, fmt.Errorf("the push of the merge %s: %w", textx.ShortSHA(merge), err)
 	}
 	e.notePushFrom(w, merge, fc.Head) // fix_ci_push.go: its CI workflow starts after the grace
-	if _, err := e.d.Copies.MoveFix(ctx, w, merge); err != nil {
+	moved, err := e.d.Copies.MoveFix(ctx, w, merge)
+	e.keptAfter(w, moved.Kept) // fix_kept.go: what the move's guard kept, which the next tick records
+	if err != nil {
 		return rec, fmt.Errorf("the checkout %s to the merge %s: %w", fc.Name, textx.ShortSHA(merge), err)
 	}
 	rec.State = parentMerged

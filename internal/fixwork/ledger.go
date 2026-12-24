@@ -343,9 +343,11 @@ type Ledger struct {
 	ConflictLoop string `json:"conflict_loop,omitempty"`
 	// Kept are the commits of the PR's fix checkouts the factory kept under
 	// refs of the main clone (kept.go: KeptCommit), oldest first, while those
-	// refs are there: the factory records one at each keep and drops it once
-	// its ref is gone (its prune, 14 days after the PR closed, or your `git
-	// update-ref -d`). Empty in a ledger of magnum's.
+	// refs are there and the PR lacks their commits: the factory records one
+	// at each keep, adopts a ref it finds with no record, and drops a record
+	// once its ref is gone (its prune, 14 days after the PR closed, or your
+	// `git update-ref -d`) or the PR's head holds the commit. Empty in a
+	// ledger of magnum's.
 	Kept []KeptCommit `json:"kept,omitempty"`
 }
 

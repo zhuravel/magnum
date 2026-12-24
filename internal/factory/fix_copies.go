@@ -768,12 +768,19 @@ func fixKeptRef(number int, sha string) string {
 // (the PR's own old head after a force-push among them) keeps nothing.
 // Once kept, the commits count as pushed, so a step run again keeps
 // nothing twice: the caller gets what was kept this once (the ref, the
-// commit, how many commits it carries, the main clone and the time; nil
-// for nothing) and passes it up to the claim's or the release's answer,
-// which the factory records on the PR's work.
+// commit, how many commits it carries, whether it is a merge, the main
+// clone and the time; nil for nothing) and passes it up to the claim's or
+// the release's answer, which the factory records on the PR's work. The
+// commit's parents are read before the keep, as its count is: a merge (a
+// held turn's merge of the base, a carry's merge of the PR's new head) is
+// taken with `git merge`, never the cherry-pick git refuses for it.
 func (c *copySet) keepUnpushed(ctx context.Context, w registry.PRWork, sl store.Slot, what, sha, before string) ([]fixwork.KeptCommit, error) {
 	n, err := c.unpushedPastClaim(ctx, sl, sha)
 	if err != nil || n == 0 {
+		return nil, err
+	}
+	parents, err := c.git.Parents(ctx, sl.Path, sha)
+	if err != nil {
 		return nil, err
 	}
 	ref := fixKeptRef(w.Number, sha)
@@ -782,7 +789,7 @@ func (c *copySet) keepUnpushed(ctx context.Context, w registry.PRWork, sl store.
 	}
 	c.event(ctx, sl.Name, "info", "factory.fix_kept", fmt.Sprintf("%s %s of %s carries %d commit(s) on no remote: kept as %s before %s",
 		what, textx.ShortSHA(sha), sl.Name, n, ref, before))
-	return []fixwork.KeptCommit{{Ref: ref, SHA: sha, Commits: n, Clone: sl.MainClone, At: c.now().UTC()}}, nil
+	return []fixwork.KeptCommit{{Ref: ref, SHA: sha, Commits: n, Merge: len(parents) > 1, Clone: sl.MainClone, At: c.now().UTC()}}, nil
 }
 
 // fixGuard is what the switch step of PR work w's claim runs before it

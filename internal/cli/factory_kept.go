@@ -16,9 +16,11 @@ import (
 // factoryKeptCommits are the commits the factory kept of the PRs it fixes
 // and has not pruned, one line each, from the look's ledger in the
 // factory's registry (read only; fixwork.Ledger.Kept, which the factory
-// clears once the ref is gone): "example/shop#7: 1 commit on no remote as
+// holds to the clone's refs: a record goes once its ref is gone or the PR's
+// head holds the commit): "example/shop#7: 1 commit on no remote as
 // refs/magnum/factory-kept/7/<sha>: `git -C ~/Projects/shop cherry-pick
-// <sha>` takes it". A registry that cannot be read names none.
+// <sha>` takes it" (for a merge, `git merge <sha>` on the PR's branch). A
+// registry that cannot be read names none.
 func factoryKeptCommits(c *Context) []string {
 	if !fsx.Exists(c.Layout.FactoryDB()) {
 		return nil

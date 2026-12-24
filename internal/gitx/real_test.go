@@ -634,6 +634,49 @@ func TestRealUnpushedRef(t *testing.T) {
 	}
 }
 
+// UnpushedBut counts what the refs under one prefix of refs/magnum/ alone
+// hold of a commit: the commits on no remote and on no other magnum ref,
+// which UnpushedRef counts as pushed once a ref keeps them. A known head
+// that holds some of them takes them off the count, one the repository
+// lacks is passed over, and another magnum ref at the commit (the PR's
+// fetched head) leaves nothing.
+func TestRealUnpushedButCountsWhatTheRefsUnderAPrefixAloneHold(t *testing.T) {
+	fx := newFixture(t)
+	ctx := context.Background()
+	fx.fetchPR7()
+	const kept = "refs/magnum/factory-kept/"
+	fx.git(fx.clone, "checkout", "--quiet", "--detach", PRRef(7))
+	first := fx.commit(fx.clone, "fix1.txt", "1\n", "fix 1")
+	tip := fx.commit(fx.clone, "fix2.txt", "2\n", "fix 2")
+	fx.git(fx.clone, "checkout", "--quiet", "main")
+	if err := fx.c.KeepCommit(ctx, fx.clone, kept+"7/"+tip, tip); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := fx.c.UnpushedRef(ctx, fx.clone, tip); err != nil || n != 0 {
+		t.Fatalf("UnpushedRef of a kept commit = %d, %v; want 0: a magnum ref holds it", n, err)
+	}
+	if n, err := fx.c.UnpushedBut(ctx, fx.clone, tip, kept); err != nil || n != 2 {
+		t.Fatalf("UnpushedBut = %d, %v; want the 2 commits the kept ref alone holds", n, err)
+	}
+	missing := strings.Repeat("0123456789", 4)
+	if n, err := fx.c.UnpushedBut(ctx, fx.clone, tip, kept, missing); err != nil || n != 2 {
+		t.Fatalf("UnpushedBut past a head the repository lacks = %d, %v; want 2, the head passed over", n, err)
+	}
+	if n, err := fx.c.UnpushedBut(ctx, fx.clone, tip, kept, missing, first); err != nil || n != 1 {
+		t.Fatalf("UnpushedBut past a head that holds the first commit = %d, %v; want 1", n, err)
+	}
+	if n, err := fx.c.UnpushedBut(ctx, fx.clone, tip, kept, tip); err != nil || n != 0 {
+		t.Fatalf("UnpushedBut past a head that holds the commit = %d, %v; want 0", n, err)
+	}
+	if _, err := fx.c.UnpushedBut(ctx, fx.clone, missing, kept); err == nil {
+		t.Fatal("a commit the repository lacks must be an error, not zero")
+	}
+	fx.git(fx.clone, "update-ref", "refs/magnum/factory-fix/7", tip) // the PR's head, fetched: the PR holds the commits
+	if n, err := fx.c.UnpushedBut(ctx, fx.clone, tip, kept); err != nil || n != 0 {
+		t.Fatalf("UnpushedBut of a commit another magnum ref holds = %d, %v; want 0", n, err)
+	}
+}
+
 func TestRealStatusPaths(t *testing.T) {
 	fx := newFixture(t)
 	ctx := context.Background()

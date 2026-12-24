@@ -504,14 +504,29 @@ func (f *fakeRuntime) FixerTyped(_ context.Context, id string) bool {
 	return f.fixer.typed[id]
 }
 
-// PruneFixKept deletes nothing: the copies' prune is tested over git
-// (fix_kept_test.go).
-func (f *fakeCopies) FixKeptRefs(_ context.Context, clone string, _ int) ([]string, bool, error) {
+// FixKeptRefs lists the kept refs the fake's clone has (fakeFixes.keptRefs);
+// a clone with no entry is not there.
+func (f *fakeCopies) FixKeptRefs(_ context.Context, clone string) ([]string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	refs, ok := f.fix.keptRefs[clone]
 	return refs, ok, nil
 }
+
+// FixKeptRead says a kept ref as git has it now (fakeFixes.keptRead): one
+// with no entry carries one commit, named by the ref, that nothing else
+// holds.
+func (f *fakeCopies) FixKeptRead(_ context.Context, clone, ref, _ string) (fixwork.KeptCommit, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if k, ok := f.fix.keptRead[ref]; ok {
+		return k, nil
+	}
+	return fixwork.KeptCommit{Ref: ref, SHA: ref[strings.LastIndex(ref, "/")+1:], Commits: 1, Clone: clone}, nil
+}
+
+// PruneFixKept deletes nothing: the copies' prune is tested over git
+// (fix_kept_test.go).
 
 func (f *fakeCopies) PruneFixKept(context.Context, registry.PRWork) ([]string, error) {
 	return nil, nil

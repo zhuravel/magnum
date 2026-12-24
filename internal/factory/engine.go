@@ -242,7 +242,8 @@ type Copy = runtime.Copy
 // (a per-PR checkout's removal) and the checkouts the PRs' fix work holds;
 // a claim, a move and a release answer the commits on no remote they kept
 // under refs of the main clone (FixCheckout.Kept, ReleaseFix), which
-// PruneFixKept deletes and FixKeptRefs lists (fix_kept.go).
+// PruneFixKept deletes, FixKeptRefs lists and FixKeptRead reads from git
+// (fix_kept.go).
 // Before QA starts a copy's server, SchemaBehind reads how its development
 // database lacks the code's migrations, and ResetDB reloads its databases
 // (copies_schema.go). FastForward moves a task's branch in its copy to a
@@ -260,7 +261,8 @@ type Copies interface {
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
-	FixKeptRefs(ctx context.Context, clone string, number int) (refs []string, ok bool, err error)
+	FixKeptRefs(ctx context.Context, clone string) (refs []string, ok bool, err error)
+	FixKeptRead(ctx context.Context, clone, ref, head string) (fixwork.KeptCommit, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
 	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)

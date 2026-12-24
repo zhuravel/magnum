@@ -19883,7 +19883,8 @@ type Copies interface {
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
-	FixKeptRefs(ctx context.Context, clone string, number int) (refs []string, ok bool, err error)
+	FixKeptRefs(ctx context.Context, clone string) (refs []string, ok bool, err error)
+	FixKeptRead(ctx context.Context, clone, ref, head string) (fixwork.KeptCommit, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
 	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)
@@ -19913,12 +19914,13 @@ type Copies interface {
     fetch into it), its release (a per-PR checkout's removal) and the checkouts
     the PRs' fix work holds; a claim, a move and a release answer the commits
     on no remote they kept under refs of the main clone (FixCheckout.Kept,
-    ReleaseFix), which PruneFixKept deletes and FixKeptRefs lists (fix_kept.go).
-    Before QA starts a copy's server, SchemaBehind reads how its development
-    database lacks the code's migrations, and ResetDB reloads its databases
-    (copies_schema.go). FastForward moves a task's branch in its copy to a
-    commit of the factory's own on top of its head (a stacked task's merge of
-    its base, stack.go) after the copy's guard, as a claim's steps do.
+    ReleaseFix), which PruneFixKept deletes, FixKeptRefs lists and FixKeptRead
+    reads from git (fix_kept.go). Before QA starts a copy's server,
+    SchemaBehind reads how its development database lacks the code's migrations,
+    and ResetDB reloads its databases (copies_schema.go). FastForward moves a
+    task's branch in its copy to a commit of the factory's own on top of its
+    head (a stacked task's merge of its base, stack.go) after the copy's guard,
+    as a claim's steps do.
 
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
@@ -30174,14 +30176,21 @@ type KeptCommit struct {
 	Ref     string    `json:"ref"`
 	SHA     string    `json:"sha"`
 	Commits int       `json:"commits,omitempty"`
+	Merge   bool      `json:"merge,omitempty"`
 	Clone   string    `json:"clone"`
-	At      time.Time `json:"at"`
+	At      time.Time `json:"at,omitzero"`
 }
     KeptCommit is a commit of a PR's fix checkout that the factory kept under
-    Ref in the repository's main clone (Clone, its path on this machine): SHA
-    carried Commits commits on no remote when it was kept, at At (0: the count
-    could not be read). The ref stays until the factory prunes it (KeptUntil) or
-    you delete it; the ledger drops the record once the ref is gone.
+    Ref in the repository's main clone (Clone, its path on this machine):
+    SHA carried Commits commits on no remote when it was kept, at At (0:
+    the count could not be read). Merge says that SHA has two parents or more
+    (a held turn's merge of the base, a carry's merge of the PR's new head),
+    which no cherry-pick takes. A record with no time is of a ref the factory
+    found in the clone with no record (kept by a build that recorded none,
+    or by a keep whose daemon stopped before its note), its count and kind read
+    from git then. The ref stays until the factory prunes it (KeptUntil) or you
+    delete it; the ledger drops the record once the ref is gone, or once the
+    PR's head holds the commit.
 
 func (k KeptCommit) Count() string
     Count is how many commits the kept commit carries, in words: "1 commit on no
@@ -30195,10 +30204,12 @@ func (k KeptCommit) Line(clone string) string
 
 func (k KeptCommit) Take(clone string) string
     Take is the git command that takes the kept commits, with what it does:
-    a cherry-pick of one commit, and for several the log that lists them and the
-    merge that takes them. clone is the main clone as the command names it ("":
-    its path, quoted for a shell when it needs it; a caller that shortens the
-    path passes its own word).
+    a cherry-pick of one commit; for one commit that is a merge, which git
+    refuses to cherry-pick ("is a merge but no -m option was given"), the show
+    of the merge and `git merge` on the PR's branch; and for several the log
+    that lists them and the merge that takes them. clone is the main clone as
+    the command names it ("": its path, quoted for a shell when it needs it;
+    a caller that shortens the path passes its own word).
 
 func (k KeptCommit) Words() string
     Words say the kept commit whole, as the stop's answer and the fix.kept event
@@ -30309,9 +30320,11 @@ type Ledger struct {
 	ConflictLoop string `json:"conflict_loop,omitempty"`
 	// Kept are the commits of the PR's fix checkouts the factory kept under
 	// refs of the main clone (kept.go: KeptCommit), oldest first, while those
-	// refs are there: the factory records one at each keep and drops it once
-	// its ref is gone (its prune, 14 days after the PR closed, or your `git
-	// update-ref -d`). Empty in a ledger of magnum's.
+	// refs are there and the PR lacks their commits: the factory records one
+	// at each keep, adopts a ref it finds with no record, and drops a record
+	// once its ref is gone (its prune, 14 days after the PR closed, or your
+	// `git update-ref -d`) or the PR's head holds the commit. Empty in a
+	// ledger of magnum's.
 	Kept []KeptCommit `json:"kept,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
@@ -30331,11 +30344,14 @@ type Ledger struct {
     (WaitAt, WaitWhy: tried again openReadRetry later), and the PR's current
     spell of activity (Spell, the settle's).
 
-func (l *Ledger) AddKept(kept ...KeptCommit)
-    AddKept adds the kept commits to the ledger's list, oldest first, in a list
-    of its own (never the one another copy of the ledger shares): one whose ref
-    the list has already takes that record's place (a ref kept again after you
-    deleted it).
+func (l *Ledger) AddKept(kept ...KeptCommit) (added []KeptCommit, changed bool)
+    AddKept adds the kept commits whose ref the ledger's list does not have,
+    oldest first, in a list of its own (never the one another copy of the ledger
+    shares), and returns them: the ones to say, once each. A ref the list has
+    keeps its record, so a keep said twice (by a move's guard and by the end of
+    its carry) is one record; but a record with no time (a ref the factory found
+    in the clone) takes the keep's, which says when and how many. changed says
+    whether the list changed.
 
 func (l Ledger) Clone() Ledger
     Clone is a copy of l that shares no map, slice or request with it:
@@ -30343,9 +30359,9 @@ func (l Ledger) Clone() Ledger
     a request's answer) and compares it with the one it read before it writes.
 
 func (l *Ledger) DropKept(refs []string) bool
-    DropKept drops from the ledger's list the kept commits whose ref is
-    among refs (the refs the main clone has no more), in a list of its own,
-    and reports whether it dropped any.
+    DropKept drops from the ledger's list the kept commits whose ref is among
+    refs (the refs the main clone has no more, and the ones whose commit the
+    PR's head holds), in a list of its own, and reports whether it dropped any.
 
 func (l *Ledger) DropStaleHolds(head string, reviewed time.Time)
     DropStaleHolds drops from the ledger your stop's hold that holds autofix off
@@ -33787,6 +33803,15 @@ func (c *Client) Unpushed(ctx context.Context, dir string) (int, error)
     Unpushed counts commits reachable from HEAD that exist on no remote-tracking
     ref and no refs/magnum/* ref, i.e. work a human committed in a slot that a
     reset would orphan. A HEAD sitting on a fetched PR ref counts as zero.
+
+func (c *Client) UnpushedBut(ctx context.Context, dir, ref, prefix string, known ...string) (int, error)
+    UnpushedBut counts the commits reachable from ref that are on no
+    remote-tracking ref, on no refs/magnum/* ref outside prefix (a path under
+    refs/magnum/ of one more part at least, ending in /) and in none of known
+    (full commit ids; one the repository lacks is passed over): what the
+    refs under prefix alone hold of ref, which UnpushedRef counts as pushed.
+    0 says that a remote, another magnum ref or a known commit holds ref.
+    A ref the repository lacks is an error. Read-only, and it fetches nothing.
 
 func (c *Client) UnpushedPast(ctx context.Context, dir, ref string, known ...string) (int, error)
     UnpushedPast is UnpushedRef with the commits reachable from each of known

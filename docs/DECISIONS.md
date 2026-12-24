@@ -48288,56 +48288,101 @@ skill versions); people add theirs to the sections before it, at the end of the 
     PR work's folders and the clone's refs: the one line that named the ref was an event under the checkout's
     name, in the agents store. Nothing said that the ref goes 14 days after the PR closes.
   - The record. `keepUnpushed` returns what it kept (`fixwork.KeptCommit`: the ref, the commit, how many commits
-    on no remote it carried, the main clone's path, the time), and every caller passes it up, also beside an
-    error, since a keep is never made twice: a claim's switch and its drop of a checkout of the other kind
-    (`FixCheckout.Kept`, which a failed claim answers too), a move (`MoveFix`), a release (`Copies.ReleaseFix`),
-    the abort of an operation in progress and of a bisect. The factory records it on the PR's work (`noteKept`):
-    the look's ledger lists it (`fixwork.Ledger.Kept`, in `pr_work.ledger_json`, one record per ref, no
-    migration) and a `fix.kept` event under the PR's key says it. Only the loop writes a ledger, so a claim's
-    kept commits are recorded when the loop takes the claim's end, and those of the carry's move, which runs off
-    the loop, at the next tick (`keptAfter`). The end of a carry, which keeps the held head itself, records it the
-    same way with the held commits counted along the first parents. A second flip's import of magnum's ledger
-    keeps the list.
+    on no remote it carried, whether it is a merge, the main clone's path, the time), and every caller passes it
+    up, also beside an error, since a keep is never made twice: a claim's switch and its drop of a checkout of
+    the other kind (`FixCheckout.Kept`, which a failed claim answers too), a move (`MoveFix`: the carry's, and
+    the two of the daemon's merge of the PR's parent), a release (`Copies.ReleaseFix`), the abort of an operation
+    in progress and of a bisect. The factory records it on the PR's work (`noteKept`): the look's ledger lists it
+    (`fixwork.Ledger.Kept`, in `pr_work.ledger_json`, one record per ref, no migration) and a `fix.kept` event
+    under the PR's key says it, once per ref (`Ledger.AddKept` answers the refs the list did not have). Only the
+    loop writes a ledger, so a claim's kept commits are recorded when the loop takes the claim's end, and those
+    of a move, which runs off the loop, at the next tick (`keptAfter`). The end of a carry, which keeps the held
+    head itself, records it the same way with the held commits counted along the first parents, after the notes
+    of its moves: a move's guard that kept the same head under the same ref and then failed is that ref's one
+    record and one event, with the guard's count. A second flip's import of magnum's ledger keeps the list.
+  - A merge is never said with a cherry-pick. The keep reads the commit's parents with its count
+    (`KeptCommit.Merge`). Two real states leave one commit on no remote that is a merge: a loop on a conflict
+    alone, stopped in its local review, whose held turn's merge of the base is the only commit not pushed, and a
+    stop after a carry, whose HEAD is the merge of the held head and the PR's new head. git refuses `cherry-pick`
+    for both ("is a merge but no -m option was given"), so their words name `git merge <sha>` on the PR's branch.
   - The words, from the one record (`KeptCommit.Words`, `Line`, `Take`). The stop's answer (`magnum abort` of a
     loop the factory runs, the screen's and the board's stop) and `fix.stopped` add, for each commit kept, "; 1
     commit on no remote is kept as refs/magnum/factory-kept/7/<sha> in /path/to/shop until 14 days after the PR
-    closes: `git -C /path/to/shop cherry-pick <sha>` takes it"; for several commits, "; 4 commits on no remote are
-    kept as … in … until 14 days after the PR closes: `git -C /path/to/shop log --oneline <sha> --not --remotes`
-    lists them, `git merge <sha>` on the PR's branch takes them". A stop that kept nothing names no commit.
+    closes: `git -C /path/to/shop cherry-pick <sha>` takes it"; for one commit that is a merge, "…: `git -C
+    /path/to/shop show <sha>` shows the merge, `git merge <sha>` on the PR's branch takes it"; for several
+    commits, "; 4 commits on no remote are kept as … in … until 14 days after the PR closes: `git -C
+    /path/to/shop log --oneline <sha> --not --remotes` lists them, `git merge <sha>` on the PR's branch takes
+    them". A stop that kept nothing names no commit. A stop whose release is owed (a pane in the checkout, a
+    claim still running) has kept nothing yet, since the keep is a step of the release: it says "; its checkout
+    goes once nothing holds it: what its fixer committed and did not push is kept under a ref then, and `magnum
+    status example/shop#7` names it", and the release that goes through records what it keeps.
     `magnum factory status` lists each one in a line next to "autofix holds": "kept commit example/shop#7: 1
     commit on no remote as refs/magnum/factory-kept/7/<sha>: `git -C ~/Projects/shop cherry-pick <sha>` takes it"
     (the clone as ~/… under your home, quoted for a shell where it needs it; `kept_commits` in `--json`).
     The card of `magnum status <pr>` has a line per kept commit after its off line: "kept: 1 commit on no remote
     as refs/magnum/factory-kept/7/<sha> since 16:28, until 14 days after the PR closes: `git -C ~/Projects/shop
-    cherry-pick <sha>` takes it" (`fix.kept` in `--json`; `factoryread.FixLoop.Look.Kept`, `statusKeptLine`).
-    "14 days" is the prune's own period (`fixKeptKeep`), which a test holds the words to.
-  - The list names only commits that are still there. The hourly pass that prunes the kept refs (`pruneKept`)
-    also drops from each ledger the records whose ref the clone no longer has (`syncKept`, `Copies.FixKeptRefs`):
-    the ones it just deleted, and the ones you deleted with `git update-ref -d` once you looked. A clone that is
-    not there (a drive unplugged) or does not read says nothing of its refs, and its records stay.
+    cherry-pick <sha>` takes it" (`fix.kept` in `--json`; `factoryread.FixLoop.Look.Kept`, `statusKeptLine`; no
+    "since" for a record with no time). "14 days" is the prune's own period (`fixKeptKeep`), which a test holds
+    the words to.
+  - The list is held to the clone's refs. The pass that prunes the kept refs (`pruneKept`: at the daemon's
+    start, then hourly) then reads each main clone's kept refs once and, for each PR's ledger (`syncKept`):
+    drops the records whose ref the clone no longer has (the ones it just deleted, and the ones you deleted with
+    `git update-ref -d` once you looked); drops the records whose commit the PR holds by now; and adopts each
+    kept ref that has no record. "Holds" is a count from git, with no fetch (`Copies.FixKeptRead`,
+    `gitx.UnpushedBut`): the commits of the kept commit that are on no remote, on no magnum ref but the kept
+    ones, and not in the PR's head as magnum's registry has it; none left means the commit is an ancestor of
+    one of those. A head the clone does not have yet is passed over, so the record stays until the clone has it.
+    That is the carry's case: its move keeps the held head, the factory pushes the merge that holds it, and the
+    record said "N commits on no remote … takes it" of commits that were in the PR. The ref itself stays for
+    the prune, and is not adopted again while the PR holds its commit. An adopted record has its count and its
+    kind from the same read and no time, and one `fix.kept` event says it. Adoption covers what had no record:
+    the refs a build before this entry kept, a keep whose daemon was killed between the ref and its note, and a
+    fix claim that still ran at the daemon's stop. Before, status and the card said nothing of those, and their
+    silence read as "nothing kept". The keep's own note that comes after an adoption takes the record's place
+    with its time and count, and is no second event. A clone that is not there (a drive unplugged) or does not
+    read says nothing of its refs: its records stay and nothing is adopted.
   - The limits. The `fix.kept` event is in the factory's registry, with the PR's other `fix.*` events;
-    `magnum logs <pr>` reads magnum's registry and does not show it. A commit count that cannot be read (the end
-    of a carry whose chain does not read) says "commits on no remote" and names the log and the merge. The log
-    of several commits lists what no remote has, so it can also name a commit that only another of magnum's refs
-    or another PR's claimed head holds, which the count leaves out. A kept note of a move that waits for the next
-    tick is lost when the daemon stops in between; the checkout's `factory.fix_kept` event still names the ref.
-    magnum's own loop keeps no commit under a ref: its stop puts the slot back at the reviewed head, and the
-    fixer's unpushed commits stay in the slot's reflog (the next entry's words say so).
+    `magnum logs <pr>` reads magnum's registry alone and does not show it (the plan for this entry said it
+    would; no command prints the factory's events of a PR, and one that does is a change of its own). The
+    answer, `magnum factory status` and the card are where the commit is named. A commit count that cannot be
+    read (the end of a carry whose chain does not read) says "commits on no remote" and names the log and the
+    merge. The log of several commits lists what no remote has, so it can also name a commit that only another
+    of magnum's refs or another PR's claimed head holds, which the count leaves out. An adopted count has no
+    claimed heads to leave out: for a PR whose head no ref of the clone holds and magnum's registry does not
+    name, it counts the PR's own commits too. A kept ref of a PR with no fix work row is not adopted (no ledger
+    holds it). A PR that took the kept commit by a squash or a cherry-pick still lists it until the prune or
+    your `git update-ref -d`. A kept note of a move that waits for the next tick is lost when the daemon stops
+    in between; the next start's pass adopts the ref. magnum's own loop keeps no commit under a ref: its stop
+    puts the slot back at the reviewed head, and the fixer's unpushed commits stay in the slot's reflog (the
+    next entry's words say so).
   - Rejected: reading the refs of the clone for every answer and status line (git from the CLI against your
     clone, and no count or time); a table of kept commits (a migration for a list the ledger holds); holding the
-    stop until you took the commit (a stop must stop).
+    stop until you took the commit (a stop must stop); deleting a kept ref once the PR holds its commit (the
+    prune's 14 days are the one rule for when a ref goes); `cherry-pick -m 1` for a merge (it takes the merge's
+    change as one new commit and drops the second parent, which the PR's branch then merges again).
   - Tests, failing first where the behavior is new: `TestTheStopOfALoopNamesTheCommitItKeptAndTheCommandThatTakesIt`,
     `TestAStopThatKeptSeveralCommitsNamesTheLogAndTheMerge`, `TestAStopThatKeptNothingNamesNoCommit`,
     `TestAClaimsSwitchRecordsTheCommitItKept`, `TestAReleaseRefusedAfterItsKeepStillRecordsTheKeptCommit`,
     `TestWhatAMoveOffTheLoopKeptIsRecordedAtTheNextTick`, `TestTheKeptPruneClearsTheLedgersKeptCommits`,
-    `TestAKeptCommitWhoseRefIsGoneLeavesTheLedgerAndOneOfAnAbsentCloneStays`, `TestTheKeptWordsSayThePrunesDays`
-    (internal/factory, on real git in throwaway repositories); `TestAKeptCommitNamesItsRefItsCloneAndTheCommandThatTakesIt`,
-    `TestTheLedgerKeepsOneRecordPerKeptRefAndDropsTheOnesThatAreGone` (internal/fixwork);
+    `TestAKeptCommitWhoseRefIsGoneLeavesTheLedgerAndOneOfAnAbsentCloneStays`, `TestTheKeptWordsSayThePrunesDays`,
+    `TestAStopThatKeptAMergeNamesTheMergeAndNoCherryPick` and `TestTheCherryPickAStopNamesTakesTheKeptCommit`
+    (they run the named command on the PR's branch of a throwaway clone),
+    `TestAKeptRefWithNoRecordIsAdoptedWithItsCountAndKindFromGit`, `TestAKeepsNoteAfterItsRefWasAdoptedSaysNothingTwice`,
+    `TestAKeptCommitThePRsHeadHoldsLeavesTheLedger`, `TestTheKeptPassDropsWhatThePRHoldsAndAdoptsWhatHasNoRecord`,
+    `TestAHeldHeadAMovesGuardKeptIsSaidOnceAtTheCarrysEnd`, `TestAHeldHeadTheLastMovesGuardKeptIsSaidOnce`,
+    `TestTheEndOfACarryRecordsAHeldMergeAsAMerge`, `TestWhatTheMoveToTheParentsMergeKeptIsRecorded`,
+    `TestAStopWhoseReleaseIsOwedSaysTheKeepComesWithTheRelease`
+    (internal/factory, on real git in throwaway repositories where git decides);
+    `TestAKeptCommitNamesItsRefItsCloneAndTheCommandThatTakesIt`,
+    `TestTheLedgerKeepsOneRecordPerKeptRefAndDropsTheOnesThatAreGone`,
+    `TestAnAdoptedKeptCommitHasNoTimeAndTakesTheKeepsRecord` (internal/fixwork);
+    `TestRealUnpushedButCountsWhatTheRefsUnderAPrefixAloneHold`, `TestUnpushedButArgv` (internal/gitx);
     `TestAFixLoopReadsTheCommitsTheFactoryKept` (internal/factoryread); `TestFactoryStatusListsTheKeptCommits`,
-    `TestStatusNamesTheKeptCommitOfAPRTheFactoryFixes` (internal/cli). No migration, no new configuration key, no new dependency; new exports `fixwork.KeptCommit`
+    `TestStatusNamesTheKeptCommitOfAPRTheFactoryFixes`, `TestStatusNamesAKeptMergeAndAKeptCommitWithNoTime`
+    (internal/cli). No migration, no new configuration key, no new dependency; new exports `fixwork.KeptCommit`
     (with `Count`, `Take`, `Words`, `Line`), `fixwork.KeptUntil`, `fixwork.Ledger.Kept`, `AddKept`, `DropKept`,
-    `factory.FixCheckout.Kept`, `factory.Copies.FixKeptRefs`; `factory.Copies.ReleaseFix` also returns the kept
-    commits.
+    `factory.FixCheckout.Kept`, `factory.Copies.FixKeptRefs` and `FixKeptRead`, `gitx.Client.UnpushedBut`;
+    `factory.Copies.ReleaseFix` also returns the kept commits.
 
 - **`magnum fix --off` on a loop at work says what still runs and names the stop** (2026-12-24, amends the words
   of "`magnum fix --off` ends a fix loop at work at its next cycle boundary"; its rule stays as it is).

@@ -78,6 +78,48 @@ func TestStatusNamesTheKeptCommitOfAPRTheFactoryFixes(t *testing.T) {
 	}
 }
 
+// A kept commit that is a merge is named with `git merge`, never the
+// cherry-pick git refuses for a merge, and one the factory found in the
+// clone with no record (no time: nothing says when its ref was made) says
+// no "since"; --json leaves its time out.
+func TestStatusNamesAKeptMergeAndAKeptCommitWithNoTime(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	withFactoryFixer(t, d.Config)
+	f := newFixFactory(t, st, d.Layout)
+	_, pr := inspSeedPR(t, st, trialRepo, 1, store.PRReviewed, nil)
+	f.own(pr)
+	keptAt := now.Add(-32 * time.Minute)
+	merge, found := strings.Repeat("c", 40), strings.Repeat("d", 40)
+	f.work(trialRepo, 1, registry.PRWorkIdle, 0, func(u *registry.PRWorkUpdate) {
+		u.Ledger(fixwork.Ledger{Kept: []fixwork.KeptCommit{
+			{Ref: "refs/magnum/factory-kept/1/" + merge, SHA: merge, Commits: 1, Merge: true, Clone: "/srv/clones/trial", At: keptAt},
+			{Ref: "refs/magnum/factory-kept/1/" + found, SHA: found, Commits: 2, Clone: "/srv/clones/trial"}}})
+	})
+	card, js := statusCard(t, d, trialRepo+"#1")
+	want := "  fix:       kept: 1 commit on no remote as refs/magnum/factory-kept/1/" + merge + " since " + inspClock(now, keptAt) +
+		", until 14 days after the PR closes: `git -C /srv/clones/trial show " + merge + "` shows the merge, `git merge " + merge +
+		"` on the PR's branch takes it\n" +
+		"             kept: 2 commits on no remote as refs/magnum/factory-kept/1/" + found +
+		", until 14 days after the PR closes: `git -C /srv/clones/trial log --oneline " + found + " --not --remotes` lists them, " +
+		"`git merge " + found + "` on the PR's branch takes them\n"
+	if !strings.Contains(card, want) || strings.Contains(card, "cherry-pick") {
+		t.Errorf("the card lacks %q, or names a cherry-pick:\n%s", want, card)
+	}
+	var got struct {
+		Detail struct {
+			Fix struct {
+				Kept []map[string]any `json:"kept"`
+			} `json:"fix"`
+		} `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(js), &got); err != nil || len(got.Detail.Fix.Kept) != 2 {
+		t.Fatalf("the JSON's detail.fix.kept = %+v, %v, want the two records:\n%s", got.Detail.Fix.Kept, err, js)
+	}
+	if kept := got.Detail.Fix.Kept; kept[0]["merge"] != true || kept[0]["at"] == nil || kept[1]["merge"] != nil || kept[1]["at"] != nil {
+		t.Errorf("the JSON's detail.fix.kept = %+v, want the merge with its time, and the found commit with no merge key and no time", kept)
+	}
+}
+
 // The off line of a PR whose loop at work runs on to its cycle boundary
 // says so, with the stop that ends it now: `magnum fix --off` does not stop
 // the cycle at work (DECISIONS "`magnum fix --off` ends a fix loop at work

@@ -1209,6 +1209,44 @@ func (c *Client) UnpushedPast(ctx context.Context, dir, ref string, known ...str
 	return c.unpushed(ctx, dir, ref, known...)
 }
 
+// UnpushedBut counts the commits reachable from ref that are on no
+// remote-tracking ref, on no refs/magnum/* ref outside prefix (a path under
+// refs/magnum/ of one more part at least, ending in /) and in none of known
+// (full commit ids; one the repository lacks is passed over): what the refs
+// under prefix alone hold of ref, which UnpushedRef counts as pushed. 0
+// says that a remote, another magnum ref or a known commit holds ref. A ref
+// the repository lacks is an error. Read-only, and it fetches nothing.
+func (c *Client) UnpushedBut(ctx context.Context, dir, ref, prefix string, known ...string) (int, error) {
+	if err := checkRev("ref", ref); err != nil {
+		return 0, err
+	}
+	dirPart, ok := strings.CutSuffix(prefix, "/")
+	if !ok || !strings.HasPrefix(prefix, magnumRefs) || len(prefix) <= len(magnumRefs) {
+		return 0, fmt.Errorf("gitx: unpushed but %q: the prefix must be a path under %s ending in /", prefix, magnumRefs)
+	}
+	if err := checkBranch("prefix", dirPart); err != nil {
+		return 0, err
+	}
+	for _, k := range known {
+		if !isOID(k) { // a name would resolve to whatever ref it names, and --ignore-missing would hide a typo
+			return 0, fmt.Errorf("gitx: unpushed but %s: the known commit %q is not a full commit id", prefix, k)
+		}
+	}
+	// --ignore-missing comes after ref, which must be there, and before
+	// known; --exclude applies to the --glob after it.
+	args := append([]string{"rev-list", "--count", ref, "--ignore-missing", "--not", "--remotes", "--exclude=" + prefix + "*",
+		"--glob=" + magnumRefs + "*"}, known...)
+	res, err := c.git(ctx, dir, call{label: "rev-list unpushed but " + prefix + " " + ref}, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, convErr := strconv.Atoi(res.Out())
+	if convErr != nil || n < 0 {
+		return 0, fmt.Errorf("gitx: rev-list --count: unexpected output %q", res.Out())
+	}
+	return n, nil
+}
+
 // unpushed counts the commits reachable from ref on no remote-tracking ref,
 // no refs/magnum/* ref and none of known.
 func (c *Client) unpushed(ctx context.Context, dir, ref string, known ...string) (int, error) {

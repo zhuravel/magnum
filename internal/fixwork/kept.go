@@ -7,7 +7,8 @@ package fixwork
 // (refs/magnum/factory-kept/<N>/<sha>). KeptCommit is the record of one such
 // ref: the factory's look keeps the list in its ledger (Ledger.Kept), and
 // the stop's answer, `magnum factory status` and the PR's card say it from
-// that one record, with the git command that takes the commits.
+// that one record, with the git command that takes the commits. A kept ref
+// with no record is adopted from the clone (a record with no time).
 
 import (
 	"fmt"
@@ -21,14 +22,21 @@ import (
 // KeptCommit is a commit of a PR's fix checkout that the factory kept under
 // Ref in the repository's main clone (Clone, its path on this machine): SHA
 // carried Commits commits on no remote when it was kept, at At (0: the count
-// could not be read). The ref stays until the factory prunes it (KeptUntil)
-// or you delete it; the ledger drops the record once the ref is gone.
+// could not be read). Merge says that SHA has two parents or more (a held
+// turn's merge of the base, a carry's merge of the PR's new head), which no
+// cherry-pick takes. A record with no time is of a ref the factory found in
+// the clone with no record (kept by a build that recorded none, or by a keep
+// whose daemon stopped before its note), its count and kind read from git
+// then. The ref stays until the factory prunes it (KeptUntil) or you delete
+// it; the ledger drops the record once the ref is gone, or once the PR's
+// head holds the commit.
 type KeptCommit struct {
 	Ref     string    `json:"ref"`
 	SHA     string    `json:"sha"`
 	Commits int       `json:"commits,omitempty"`
+	Merge   bool      `json:"merge,omitempty"`
 	Clone   string    `json:"clone"`
-	At      time.Time `json:"at"`
+	At      time.Time `json:"at,omitzero"`
 }
 
 // KeptUntil is how long a kept commit's ref stays, in words: the factory
@@ -47,15 +55,20 @@ func (k KeptCommit) Count() string {
 }
 
 // Take is the git command that takes the kept commits, with what it does:
-// a cherry-pick of one commit, and for several the log that lists them and
-// the merge that takes them. clone is the main clone as the command names
-// it ("": its path, quoted for a shell when it needs it; a caller that
-// shortens the path passes its own word).
+// a cherry-pick of one commit; for one commit that is a merge, which git
+// refuses to cherry-pick ("is a merge but no -m option was given"), the
+// show of the merge and `git merge` on the PR's branch; and for several the
+// log that lists them and the merge that takes them. clone is the main
+// clone as the command names it ("": its path, quoted for a shell when it
+// needs it; a caller that shortens the path passes its own word).
 func (k KeptCommit) Take(clone string) string {
 	if clone == "" {
 		clone = execx.ShellQuote(k.Clone)
 	}
-	if k.Commits == 1 {
+	switch {
+	case k.Commits == 1 && k.Merge:
+		return fmt.Sprintf("`git -C %s show %s` shows the merge, `git merge %s` on the PR's branch takes it", clone, k.SHA, k.SHA)
+	case k.Commits == 1:
 		return fmt.Sprintf("`git -C %s cherry-pick %s` takes it", clone, k.SHA)
 	}
 	return fmt.Sprintf("`git -C %s log --oneline %s --not --remotes` lists them, `git merge %s` on the PR's branch takes them", clone, k.SHA, k.SHA)
@@ -79,24 +92,34 @@ func (k KeptCommit) Line(clone string) string {
 	return fmt.Sprintf("%s as %s: %s", k.Count(), k.Ref, k.Take(clone))
 }
 
-// AddKept adds the kept commits to the ledger's list, oldest first, in a
-// list of its own (never the one another copy of the ledger shares): one
-// whose ref the list has already takes that record's place (a ref kept
-// again after you deleted it).
-func (l *Ledger) AddKept(kept ...KeptCommit) {
+// AddKept adds the kept commits whose ref the ledger's list does not have,
+// oldest first, in a list of its own (never the one another copy of the
+// ledger shares), and returns them: the ones to say, once each. A ref the
+// list has keeps its record, so a keep said twice (by a move's guard and by
+// the end of its carry) is one record; but a record with no time (a ref the
+// factory found in the clone) takes the keep's, which says when and how
+// many. changed says whether the list changed.
+func (l *Ledger) AddKept(kept ...KeptCommit) (added []KeptCommit, changed bool) {
 	l.Kept = slices.Clone(l.Kept)
 	for _, k := range kept {
-		if i := slices.IndexFunc(l.Kept, func(have KeptCommit) bool { return have.Ref == k.Ref }); i >= 0 {
+		i := slices.IndexFunc(l.Kept, func(have KeptCommit) bool { return have.Ref == k.Ref })
+		switch {
+		case i < 0:
+			l.Kept = append(l.Kept, k)
+			added = append(added, k)
+			changed = true
+		case l.Kept[i].At.IsZero() && !k.At.IsZero():
 			l.Kept[i] = k
-			continue
+			changed = true
 		}
-		l.Kept = append(l.Kept, k)
 	}
+	return added, changed
 }
 
 // DropKept drops from the ledger's list the kept commits whose ref is
-// among refs (the refs the main clone has no more), in a list of its own,
-// and reports whether it dropped any.
+// among refs (the refs the main clone has no more, and the ones whose
+// commit the PR's head holds), in a list of its own, and reports whether it
+// dropped any.
 func (l *Ledger) DropKept(refs []string) bool {
 	var still []KeptCommit
 	for _, k := range l.Kept {

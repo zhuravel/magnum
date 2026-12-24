@@ -922,7 +922,10 @@ func (e *Engine) endCarry(ctx context.Context, w registry.PRWork, t fixerTurn, m
 // <ref> in <clone>"), or that it could not; "" when nothing is held (held
 // is base). The keep is recorded on the PR's work as a release's is
 // (noteKept, fix_kept.go), with the held commits counted from base along
-// the first parents (heldCommits).
+// the first parents and the head's kind read with them (heldCommits). What
+// a move of this carry noted off the loop is recorded first
+// (noteKeptAfter): a move's guard that kept the same head under the same
+// ref and then failed is that ref's one record and one event.
 func (e *Engine) keptWords(ctx context.Context, w registry.PRWork, base, held string) string {
 	if held == "" || held == base {
 		return ""
@@ -940,29 +943,32 @@ func (e *Engine) keptWords(ctx context.Context, w registry.PRWork, base, held st
 		e.log.Warn("fix lane: keep a carry's held head", "work", w.ID, "ref", ref, "err", err)
 		return "; the held head " + textx.ShortSHA(held) + " could not be kept under a ref (" + textx.Clip(err.Error(), 120) + ")"
 	}
-	e.noteKept(ctx, w, []fixwork.KeptCommit{{Ref: ref, SHA: held, Commits: e.heldCommits(ctx, clone, base, held), Clone: clone, At: e.now().UTC()}})
+	e.noteKeptAfter(ctx)
+	commits, merge := e.heldCommits(ctx, clone, base, held)
+	e.noteKept(ctx, w, []fixwork.KeptCommit{{Ref: ref, SHA: held, Commits: commits, Merge: merge, Clone: clone, At: e.now().UTC()}})
 	return fmt.Sprintf("; the held head %s is kept as %s in %s", textx.ShortSHA(held), ref, clone)
 }
 
 // heldCommits counts the fixer's held commits from base to held, the first
 // parents alone (the chain the carry holds), in a repository of the
-// factory's own on clone's objects; 0 when they cannot be read, which the
-// record says as a count not known.
-func (e *Engine) heldCommits(ctx context.Context, clone, base, held string) int {
+// factory's own on clone's objects, and says whether held is a merge (two
+// parents or more, as the chain names them); 0 when they cannot be read,
+// which the record says as a count not known.
+func (e *Engine) heldCommits(ctx context.Context, clone, base, held string) (n int, merge bool) {
 	git := e.mergeGit()
 	if git == nil || base == "" {
-		return 0
+		return 0, false
 	}
-	n := 0
 	if err := git.Isolated(ctx, clone, func(iso string) error {
 		chain, err := git.FirstParentIdentities(ctx, iso, base, held)
 		n = len(chain)
+		merge = slices.ContainsFunc(chain, func(c gitx.CommitIdentity) bool { return c.SHA == held && len(c.Parents) > 1 })
 		return err
 	}); err != nil {
 		e.log.Info("fix lane: count a carry's held commits", "clone", clone, "err", err)
-		return 0
+		return 0, false
 	}
-	return n
+	return n, merge
 }
 
 // carryText is the prompt of the held turn in which the fixer of turn t

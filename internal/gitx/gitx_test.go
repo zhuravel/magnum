@@ -910,6 +910,36 @@ func TestUnpushedRefArgv(t *testing.T) {
 	}
 }
 
+// UnpushedBut leaves the refs under its prefix out of the magnum refs that
+// count as pushed (--exclude before the --glob it applies to) and passes
+// over a known head the repository lacks (--ignore-missing after the commit
+// it counts, which must be there); a prefix outside refs/magnum/, or one
+// that is all of it, never reaches git.
+func TestUnpushedButArgv(t *testing.T) {
+	ctx := context.Background()
+	c, f := newFake(outRule("2\n", "git", "-C", slot, "rev-list"))
+	head := strings.Repeat("ab12", 10)
+	n, err := c.UnpushedBut(ctx, slot, "review1", "refs/magnum/factory-kept/", head)
+	if err != nil || n != 2 {
+		t.Fatalf("UnpushedBut = %d %v", n, err)
+	}
+	wantCall(t, f, 0, false, "git", "-C", slot, "rev-list", "--count", "review1", "--ignore-missing", "--not", "--remotes",
+		"--exclude=refs/magnum/factory-kept/*", "--glob=refs/magnum/*", head)
+	for _, bad := range []string{"", "refs/magnum/", "refs/heads/", "refs/magnum/factory-kept", "refs/magnum/factory-kept/*/"} {
+		if _, err := c.UnpushedBut(ctx, slot, "review1", bad); err == nil {
+			t.Errorf("prefix %q must be rejected", bad)
+		}
+	}
+	for _, bad := range []string{"--all", "master", "abc123", ""} {
+		if _, err := c.UnpushedBut(ctx, slot, "review1", "refs/magnum/factory-kept/", bad); err == nil {
+			t.Errorf("the known commit %q must be rejected: only a full commit id", bad)
+		}
+	}
+	if len(f.Calls) != 1 {
+		t.Errorf("rejected arguments must not reach git: %d calls", len(f.Calls))
+	}
+}
+
 func TestRemoteURLAndClone(t *testing.T) {
 	ctx := context.Background()
 	c, f := newFake(outRule("git@github.com:talkable/talkable.git\n", "git", "-C", clone, "remote"))
@@ -1060,6 +1090,10 @@ func allOps(ctx context.Context) []op {
 		{"BranchPR", false, true, func(c *Client) error { _, _, err := c.BranchPR(ctx, slot, "b"); return err }},
 		{"Unpushed", false, true, func(c *Client) error { _, err := c.Unpushed(ctx, slot); return err }},
 		{"UnpushedRef", false, true, func(c *Client) error { _, err := c.UnpushedRef(ctx, slot, "review1"); return err }},
+		{"UnpushedBut", false, true, func(c *Client) error {
+			_, err := c.UnpushedBut(ctx, slot, "review1", "refs/magnum/factory-kept/")
+			return err
+		}},
 		{"RemoteURL", false, true, func(c *Client) error { _, err := c.RemoteURL(ctx, clone); return err }},
 	}
 }

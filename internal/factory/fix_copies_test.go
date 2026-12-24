@@ -55,11 +55,16 @@ type fakeFixes struct {
 	// recreates says, for each claim, whether it carried your ask to
 	// recreate the fix copy's databases (fixwork.Ledger.Recreate).
 	recreates []bool
-	// kept are the commits the next release answers that it kept, once, and
-	// keptRefs the kept refs a main clone still has (FixKeptRefs), by clone:
-	// a clone with no entry is not there.
+	// kept are the commits the next release answers that it kept, once,
+	// moveKept the ones the next move does (beside its error too, as a
+	// guard that kept and then failed), and keptRefs the kept refs a main
+	// clone still has (FixKeptRefs), by clone: a clone with no entry is not
+	// there. keptRead is what git says of a kept ref now (FixKeptRead), by
+	// ref: one with no entry carries one commit that nothing else holds.
 	kept     []fixwork.KeptCommit
+	moveKept []fixwork.KeptCommit
 	keptRefs map[string][]string
+	keptRead map[string]fixwork.KeptCommit
 }
 
 func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string) (FixCheckout, error) {
@@ -75,9 +80,11 @@ func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string
 	}
 	f.mu.Lock()
 	f.fix.moves = append(f.fix.moves, head)
+	kept := f.fix.moveKept
+	f.fix.moveKept = nil
 	if f.fix.moveErr != nil {
 		defer f.mu.Unlock()
-		return FixCheckout{}, f.fix.moveErr
+		return FixCheckout{Kept: kept}, f.fix.moveErr
 	}
 	f.fix.claimed.Head = head
 	claimed, onMove := f.fix.claimed, f.fix.onMove
@@ -85,6 +92,7 @@ func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string
 	if onMove != nil {
 		onMove(head)
 	}
+	claimed.Kept = kept
 	return claimed, nil
 }
 

@@ -816,7 +816,13 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if !released {
 		answer += "; its checkout goes once nothing holds it"
 	}
-	took := keptClause(kept)                                             // fix_kept.go: the fixer's commits on no remote, and the command that takes them
+	took := keptClause(kept) // fix_kept.go: the fixer's commits on no remote, and the command that takes them
+	if !released && len(kept) == 0 {
+		// The release is owed (a pane in the checkout, a claim still running), and the keep is a step of
+		// it: nothing is kept yet, and the release that goes through records what it keeps on the PR's work.
+		later := fmt.Sprintf(": what its fixer committed and did not push is kept under a ref then, and `magnum status %s` names it", prLabel(pr))
+		what, answer = what+"; its checkout goes once nothing holds it"+later, answer+later
+	}
 	what, answer = what+stay+held+cleared+took, answer+stay+cleared+took // the hold is said in the event, the verdict and the status
 	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, what)
 	return answer, nil
