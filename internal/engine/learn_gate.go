@@ -35,7 +35,11 @@ package engine
 // skipNoTarget): they could only add a loss to a proposal that fails. A
 // target the corpus lacks says why when its PR is flagged for Codex or in
 // no watch (gateNoCase), and a replay Codex refuses is a skip for good,
-// never a stop. learn.Judge decides: passed (it lands, learn_land.go), held
+// never a stop: a target so skipped gives its place to the next one past
+// the cap, as a covered one does (learn.GateRow.LeavesPlace). The learned
+// corpus is written again before the gate reads it (syncLearnedCorpus), so
+// a row whose flag was lifted since the last retro has its case. learn.Judge
+// decides: passed (it lands, learn_land.go), held
 // (the operator decides) or failed (its worktree and branch go, its inputs
 // stay new but for one two failed gates did not improve, which is
 // dismissed): a proposal no target of which can ever be replayed fails at
@@ -465,7 +469,8 @@ type gateRun struct {
 }
 
 // runGate is the gate of proposal p: its worktree (reused, else added
-// again from its branch), a worktree of its base, the cases, a baseline
+// again from its branch), a worktree of its base, the learned corpus written
+// again from the registry, the cases, a baseline
 // and a candidate replay of each, the targets first (a second one of a
 // case that lost a defect or reported a new hit; no guard and no other case
 // once the targets are done and none can be compared: endsAtTargets; the
@@ -499,14 +504,21 @@ func (e *Engine) runGate(ctx context.Context, p store.LearnProposal) error {
 	// A corpus or a flag list that cannot be read is no verdict (its targets
 	// would read as not in the corpus, or every PR as flagged): the gate
 	// stops as on a replay without a score.
+	flagged, err := e.gateFlagged(ctx)
+	if err != nil {
+		return g.noScore("the flagged replays cannot be read: " + oneLine(err.Error(), retroWhyRunes))
+	}
+	// The learned corpus is written again before it is read: the retro writes
+	// it, so a row whose PR's flag was lifted, or whose repository is watched,
+	// since the last one had no case yet, and its target failed for good as
+	// "not in the corpus" in a gate that came first (`magnum learn --propose`).
+	if err := e.syncLearnedCorpus(ctx); err != nil {
+		return g.waits("the learned corpus: " + oneLine(err.Error(), retroWhyRunes))
+	}
 	corpus, corpusPath, err := e.d.EvalCorpus()
 	if err != nil {
 		g.res.CorpusError = oneLine(err.Error(), retroWhyRunes)
 		return g.noScore("the corpus cannot be read: " + g.res.CorpusError)
-	}
-	flagged, err := e.gateFlagged(ctx)
-	if err != nil {
-		return g.noScore("the flagged replays cannot be read: " + oneLine(err.Error(), retroWhyRunes))
 	}
 	g.corpusPath = corpusPath
 	if g.baseIn, g.baseRev, err = e.d.EvalInputs(baseDir); err != nil {
@@ -559,7 +571,7 @@ func (e *Engine) runGate(ctx context.Context, p store.LearnProposal) error {
 		if stop {
 			return err
 		}
-		if row.TargetGate() == store.LearnTargetBaseline { // no target: the next one past the cap takes its place
+		if gc.Skip == "" && row.LeavesPlace() { // no target after all (covered, or refused): the next one past the cap takes its place
 			learn.PromoteTarget(cases, i)
 		}
 		others = append(others, len(g.res.Cases))
@@ -1569,16 +1581,21 @@ func (e *Engine) gateWatched(pr string) bool {
 // (learn.SkipUnwatchedRepo), by the corpus's own test (noReplay); "" for a
 // row that makes no case for a reason of its own (learn.CaseFromMiss,
 // CaseFromDecline: a decline posted without a priority, a row dismissed
-// since), one that is gone, and when the rows cannot be read (logged: the
-// target is skipped as not in the corpus either way). The rows are read
-// once, when the first such target asks.
+// since), one that is gone, and when the rows or the refused replays cannot
+// be read (logged: the target is skipped as not in the corpus either way).
+// The rows are read once, when the first such target asks.
 func (e *Engine) gateNoCase(ctx context.Context) func(target string) string {
 	type row struct {
-		pr   int64
-		repo string
+		pr     int64
+		repo   string
+		number int
 	}
 	var rows map[string]row
-	outside := e.noReplay(ctx)
+	outside, err := e.noReplay(ctx)
+	if err != nil { // the gate read the same list a moment ago (gateFlagged)
+		e.warnUnlessStopped(ctx, err, "skill gate: the flags of the targets without a case")
+		return func(string) string { return "" }
+	}
 	return func(target string) string {
 		if rows == nil {
 			rows = map[string]row{}
@@ -1587,21 +1604,21 @@ func (e *Engine) gateNoCase(ctx context.Context) func(target string) string {
 				e.warnUnlessStopped(ctx, err, "skill gate: the misses of the targets without a case")
 			}
 			for _, m := range misses {
-				rows[learn.TargetName(store.LearnInputMiss, m.ID)] = row{m.PRID, m.Repo}
+				rows[learn.TargetName(store.LearnInputMiss, m.ID)] = row{m.PRID, m.Repo, m.Number}
 			}
 			declines, err := e.st.Declines(ctx, store.DeclineFilter{Scopes: []string{store.MissScopeGeneral}})
 			if err != nil {
 				e.warnUnlessStopped(ctx, err, "skill gate: the declines of the targets without a case")
 			}
 			for _, d := range declines {
-				rows[learn.TargetName(store.LearnInputDecline, d.ID)] = row{d.PRID, d.Repo}
+				rows[learn.TargetName(store.LearnInputDecline, d.ID)] = row{d.PRID, d.Repo, d.Number}
 			}
 		}
 		r, ok := rows[target]
 		if !ok {
 			return ""
 		}
-		switch outside(r.pr, r.repo) {
+		switch outside(r.pr, r.repo, r.number) {
 		case OutsideFlagged:
 			return learn.SkipFlaggedPR
 		case OutsideUnwatched:
@@ -1612,23 +1629,19 @@ func (e *Engine) gateNoCase(ctx context.Context) func(target string) string {
 }
 
 // gateFlagged reports whether pr (owner/repo#N) must never be replayed:
-// an earlier replay of it was refused (eval.FlaggedFile; an error when it
-// cannot be read, and the gate replays nothing), or the registry holds a
-// Codex flag for it (one it cannot read counts).
+// an earlier replay of it was refused (refusedReplays, the list the corpus's
+// test reads too; an error when it cannot be read, and the gate replays
+// nothing), or the registry holds a Codex flag for it (one it cannot read
+// counts).
 func (e *Engine) gateFlagged(ctx context.Context) (func(pr string) bool, error) {
-	flagged, err := eval.LoadFlagged(e.d.Layout.Eval())
+	refused, err := refusedReplays(e.d.Layout.Eval())
 	if err != nil {
 		return nil, err
 	}
 	return func(pr string) bool {
-		for _, f := range flagged {
-			if strings.EqualFold(strings.TrimSpace(f.PR), pr) {
-				return true
-			}
-		}
-		repoName, num, _ := strings.Cut(pr, "#")
+		repoName, num, _ := strings.Cut(strings.TrimSpace(pr), "#")
 		n, err := strconv.Atoi(num)
-		if err != nil {
+		if err != nil || refused(repoName, n) {
 			return true
 		}
 		repo, err := e.st.RepoByFullName(ctx, repoName)

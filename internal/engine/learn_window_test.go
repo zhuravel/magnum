@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/learn"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -87,7 +88,7 @@ func TestTheEditorsInputsLeaveOutARowNoGateCanReplay(t *testing.T) {
 	if err != nil || len(ms) != 3+editInputCap+1+1 {
 		t.Fatalf("new misses = %d, %v; want every row still new", len(ms), err)
 	}
-	out, err := CountLearnOutside(h.ctx, h.st, h.cfg)
+	out, err := CountLearnOutside(h.ctx, h.st, h.cfg, h.layout)
 	if err != nil || out != (LearnOutside{Flagged: editInputCap + 1, Unwatched: 1}) {
 		t.Fatalf("outside the editor = %+v, %v", out, err)
 	}
@@ -169,5 +170,75 @@ func TestARetroWhoseNewRowsNoGateCanReplayStartsNoEdit(t *testing.T) {
 	_, err = h.e.requestEdit(h.ctx, LearnProposePayload{})
 	if err == nil || !strings.Contains(err.Error(), "nothing to learn from: 1 new input waits outside the editor: 1 on a PR flagged for Codex") {
 		t.Fatalf("a requested edit = %v, want refused naming the input that waits outside", err)
+	}
+}
+
+// The corpus's test reads both of a PR's Codex flags: the registry's, which
+// a refused round writes, and eval's list of refused replays (flagged.json),
+// which a refused replay writes and the registry never sees. A row on a PR
+// in that list alone is outside the editor's window, outside the learned
+// corpus and counted as waiting outside, the list's letter case aside;
+// deleting the entry brings it back. A list that cannot be read is an error
+// everywhere, never "no PR is flagged": the corpus stays as it was written,
+// and the editor is given nothing.
+func TestARowOfAPRWhoseReplayWasRefusedIsOutsideTheWindowAndTheCorpus(t *testing.T) {
+	h := newHarness(t)
+	refused, open := corpusPR(h, "talkable/talkable", 21), corpusPR(h, "talkable/talkable", 22)
+	out := corpusMiss(h, refused, 1, store.MissScopeGeneral)
+	h.advance(time.Second)
+	in := corpusMiss(h, open, 2, store.MissScopeGeneral)
+	h.advance(time.Second)
+	corpusDecline(h, refused.ID, 3)
+	if err := eval.MarkFlagged(h.layout.Eval(), eval.Flagged{Case: "coupon-scope", PR: "Talkable/Talkable#21", Head: retroShaA,
+		Run: "20261001-120000", Reason: "refused", At: h.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+
+	ids, err := h.e.generalEvidence(h.ctx)
+	if want := []string{learn.MissInputID(in.ID)}; err != nil || !slices.Equal(ids, want) {
+		t.Fatalf("the editor's evidence = %q, %v; want %q: the rows of the PR a replay flagged wait outside", ids, err, want)
+	}
+	if got, err := CountLearnOutside(h.ctx, h.st, h.cfg, h.layout); err != nil || got != (LearnOutside{Flagged: 2}) {
+		t.Fatalf("outside the editor = %+v, %v; want the miss and the decline of the flagged PR", got, err)
+	}
+	h.syncCorpus()
+	if got, want := learnedCases(h), []string{learn.TargetName(store.LearnInputMiss, in.ID)}; !slices.Equal(got, want) {
+		t.Fatalf("the learned corpus = %q, want %q", got, want)
+	}
+
+	// The list cannot be read: nothing is taken for unflagged.
+	flaggedFile := filepath.Join(h.layout.Eval(), eval.FlaggedFile)
+	list, err := os.ReadFile(flaggedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, h.layout.Eval(), eval.FlaggedFile, "{not json")
+	if in, _, err := h.e.editInputs(h.ctx); err == nil {
+		t.Fatalf("the editor's inputs with an unreadable list = %q, want an error", in.IDs())
+	}
+	if _, err := CountLearnOutside(h.ctx, h.st, h.cfg, h.layout); err == nil {
+		t.Fatal("the count outside with an unreadable list: no error")
+	}
+	if err := h.e.syncLearnedCorpus(h.ctx); err == nil {
+		t.Fatal("the learned corpus was written with an unreadable list")
+	}
+	if got := learnedCases(h); len(got) != 1 {
+		t.Fatalf("the learned corpus = %q, want it left as it was", got)
+	}
+
+	// The entry is deleted: the PR's rows are the editor's again, and the
+	// corpus has their cases.
+	if !strings.Contains(string(list), "Talkable/Talkable#21") {
+		t.Fatalf("the list = %s", list)
+	}
+	if err := os.Remove(flaggedFile); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := h.e.generalEvidence(h.ctx); err != nil || len(ids) != 3 || !slices.Contains(ids, learn.MissInputID(out.ID)) {
+		t.Fatalf("the editor's evidence = %q, %v; want all three rows once the entry is gone", ids, err)
+	}
+	h.syncCorpus()
+	if got := learnedCases(h); len(got) != 3 {
+		t.Fatalf("the learned corpus = %q, want the three cases", got)
 	}
 }

@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -152,6 +155,60 @@ func TestStatusRetroLineCountsOnlyWhatAJobWillUse(t *testing.T) {
 		" · 1 miss for the notes curation\n")
 	if r.Retro == nil || r.Retro.Inputs == nil || *r.Retro.Inputs != (engine.LearnInputs{EditorMisses: 1, EditorDeclines: 2, NotesMisses: 1}) {
 		t.Errorf("retro = %+v", r.Retro)
+	}
+}
+
+// The retro line's counts for the skill editor are the editor's window, as
+// `magnum learn` counts it: a new row on a PR flagged for Codex (in the
+// registry, or by a refused replay in eval's list) or in a repository no
+// watch covers waits outside the editor, which is never given it. The line
+// counted those rows too ("70 misses for the skill editor" promised work no
+// gate could prove); now it counts what the editor will take, and --json
+// says how many rows wait outside and why.
+func TestStatusRetroLineLeavesOutTheRowsThatWaitOutsideTheEditor(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	d.Config.Learn.Editor = true
+	ctx := context.Background()
+	statusRetroSet(t, st, engine.RetroSummary{At: now.Add(-3 * time.Hour), Finished: now.Add(-2 * time.Hour), PRs: 3, Classified: 1})
+	statusRetroSeed(t, st) // one general P2 miss on a watched PR nobody flagged
+	merged := func(u *store.PRUpdate) { u.Set("gh_state", store.GHMerged) }
+	general := store.MissScopeGeneral
+	_, flagged := inspSeedPR(t, st, "talkable/talkable", 11810, store.PRReleased, merged)
+	if err := st.SetKV(ctx, store.KVPRCodexFlag(flagged.ID), `{"kind":"codex"}`); err != nil {
+		t.Fatal(err)
+	}
+	missSeed(t, st, flagged, store.Miss{Class: store.MissMiss, Scope: general, Severity: "P1", SourceURL: "https://example.com/c/f", Title: "t"})
+	_, refused := inspSeedPR(t, st, "talkable/talkable", 11811, store.PRReleased, merged)
+	if err := eval.MarkFlagged(d.Layout.Eval(), eval.Flagged{Case: "coupon-scope", PR: "talkable/talkable#11811", Run: "20261001-120000",
+		Reason: "refused"}); err != nil {
+		t.Fatal(err)
+	}
+	declineSeed(t, st, refused, 1, store.Decline{Outcome: store.DeclineDeclined, Verdict: store.VerdictWrong, Scope: general, Lesson: "l",
+		Match: []string{"x"}})
+	_, unwatched := inspSeedPR(t, st, "example/widgets", 3, store.PRReleased, merged)
+	missSeed(t, st, unwatched, store.Miss{Class: store.MissMiss, Scope: general, Severity: "P0", SourceURL: "https://example.com/c/u", Title: "t"})
+
+	r, out := statusRetroOut(t, d)
+	actContains(t, out, "retro:    2h ago, 3 PRs, 1 classified · 1 miss for the skill editor · 1 miss for the notes curation\n")
+	want := engine.LearnInputs{EditorMisses: 1, NotesMisses: 1, Outside: engine.LearnOutside{Flagged: 2, Unwatched: 1}}
+	if r.Retro == nil || r.Retro.Inputs == nil || *r.Retro.Inputs != want {
+		t.Fatalf("retro = %+v, want the inputs %+v", r.Retro, want)
+	}
+	outside, err := engine.CountLearnOutside(ctx, st, d.Config, d.Layout)
+	if err != nil || outside != want.Outside {
+		t.Fatalf("magnum learn's count = %+v, %v; want the same %+v", outside, err, want.Outside)
+	}
+	b, err := json.Marshal(r.Retro.Inputs)
+	if err != nil || !strings.Contains(string(b), `"outside":{"flagged":2,"unwatched":1}`) {
+		t.Fatalf("the inputs' JSON = %s, %v", b, err)
+	}
+	// A list of refused replays that cannot be read is absence of the counts,
+	// as a registry that cannot be read is: no row is taken for the editor's.
+	if err := os.WriteFile(filepath.Join(d.Layout.Eval(), eval.FlaggedFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, out = statusRetroOut(t, d); r.Retro == nil || r.Retro.Inputs != nil || strings.Contains(out, "for the skill editor") {
+		t.Errorf("with an unreadable list: retro = %+v\n%s", r.Retro, out)
 	}
 }
 

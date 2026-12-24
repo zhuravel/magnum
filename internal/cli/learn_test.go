@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/learn"
 	"github.com/zhuravel/magnum/internal/store"
@@ -166,9 +167,10 @@ func TestLearnListsVersionsAndWaitingProposals(t *testing.T) {
 }
 
 // `magnum learn` says how many new inputs wait outside the editor because no
-// gate can replay them, and why: their PR is flagged for Codex (a flag
-// record that cannot be read counts), or no watch covers their repository.
-// With none it prints no such line, and --json has no such key.
+// gate can replay them, and why: their PR is flagged for Codex (in the
+// registry, where a flag record that cannot be read counts, or by a refused
+// replay in eval's list), or no watch covers their repository. With none it
+// prints no such line, and --json has no such key.
 func TestLearnCountsTheNewInputsOutsideTheEditor(t *testing.T) {
 	h := newActHarness(t)
 	miss := func(pr store.PR, n int) {
@@ -210,19 +212,25 @@ func TestLearnCountsTheNewInputsOutsideTheEditor(t *testing.T) {
 		t.Fatal(err)
 	}
 	miss(h.seedPR("example/widgets", 3, store.PRReviewed), 4)
+	// A replay of this PR was refused: eval's list names it, the registry does not.
+	miss(h.seedPR("talkable/talkable", 14, store.PRReviewed), 6)
+	if err := eval.MarkFlagged(h.d.Layout.Eval(), eval.Flagged{Case: "miss-9", PR: "talkable/talkable#14", Run: "20261001-120000",
+		Reason: "refused", At: h.now}); err != nil {
+		t.Fatal(err)
+	}
 
 	h.out.Reset()
 	if code := h.cmd("learn"); code != 0 {
 		t.Fatalf("exit %d: %s", code, h.errb.String())
 	}
 	actContains(t, h.out.String(), "next edit: on request",
-		"\n4 new inputs wait outside the editor: 3 on PRs flagged for Codex, 1 in a repository no watch covers\n")
+		"\n5 new inputs wait outside the editor: 4 on PRs flagged for Codex, 1 in a repository no watch covers\n")
 	h.out.Reset()
 	if code := h.cmd("learn", "--json"); code != 0 {
 		t.Fatalf("--json exit %d: %s", code, h.errb.String())
 	}
 	var data learnListData
-	if err := json.Unmarshal(h.out.Bytes(), &data); err != nil || data.Outside == nil || *data.Outside != (engine.LearnOutside{Flagged: 3, Unwatched: 1}) {
+	if err := json.Unmarshal(h.out.Bytes(), &data); err != nil || data.Outside == nil || *data.Outside != (engine.LearnOutside{Flagged: 4, Unwatched: 1}) {
 		t.Fatalf("--json outside = %+v, %v\n%s", data.Outside, err, h.out.String())
 	}
 }

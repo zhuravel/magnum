@@ -402,7 +402,7 @@ func statusGatherRetro(ctx context.Context, d statusDeps, kv statusKV, r *status
 	if !ro.Enabled && ro.Last == nil {
 		return
 	}
-	if in, err := engine.CountLearnInputs(ctx, d.Store); err == nil {
+	if in, err := engine.CountLearnInputs(ctx, d.Store, d.Config, d.Layout); err == nil {
 		ro.Inputs = &in
 		if d.Config != nil {
 			ro.EditorOff, ro.CurationOff = !d.Config.Learn.Editor, len(d.Config.Notes.Curate) == 0

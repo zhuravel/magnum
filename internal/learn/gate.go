@@ -188,9 +188,25 @@ func atBaseline(skip string) bool {
 	return skip == SkipFoundAtBaseline || skip == SkipNotReportedAtBaseline
 }
 
-// PromoteTarget gives the place of the target at cases[after], which the
-// baseline covers, to the first target after it that SelectCases left out
-// over its cap, which becomes runnable; false when there is none.
+// LeavesPlace reports whether target row r, which the gate set out to
+// replay, is no target after all, so that the next target past the cap
+// takes its place (PromoteTarget): its baseline covers it, or the gate
+// skipped it for a reason no later gate changes (PermanentSkip: Codex
+// refused its replay). A target left in its place would keep one that can
+// be replayed past the cap, and the proposal would be judged on fewer
+// targets than the cap allows. A skip that may pass (a replay without a
+// score, no full replay) keeps the place: a later gate compares the target.
+func (r GateRow) LeavesPlace() bool {
+	_, gone := PermanentSkip(r.Skip)
+	return r.Target && (gone || atBaseline(r.Skip))
+}
+
+// PromoteTarget gives the place of the target at cases[after], which is no
+// target after all (GateRow.LeavesPlace: the baseline covers it, or its
+// replay was refused), to the first target after it that SelectCases left
+// out over its cap, which becomes runnable; false when there is none. One
+// target takes the place of one, so the gate replays no more cases than its
+// cap.
 func PromoteTarget(cases []GateCase, after int) bool {
 	for i := after + 1; i < len(cases); i++ {
 		if cases[i].Target && strings.HasPrefix(cases[i].Skip, overCapPrefix) {

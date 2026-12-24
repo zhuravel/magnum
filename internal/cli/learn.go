@@ -247,7 +247,7 @@ func learnGather(ctx context.Context, d *actDeps) (learnListData, error) {
 	editDay, _, _ := d.Store.GetKV(ctx, engine.KVLearnEditDay)
 	data.Next = engine.EditNext(d.Cfg != nil && d.Cfg.Learn.Editor, evidence, editDay, notesNow(d))
 	if d.Cfg != nil { // which repositories are watched is the config's
-		outside, err := engine.CountLearnOutside(ctx, d.Store, d.Cfg)
+		outside, err := engine.CountLearnOutside(ctx, d.Store, d.Cfg, d.Layout)
 		if err != nil {
 			return data, err
 		}

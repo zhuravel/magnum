@@ -23,8 +23,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/learn"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -356,7 +358,11 @@ func (e *Engine) editWindow(ctx context.Context) ([]store.Miss, []store.Decline,
 	if err != nil {
 		return nil, nil, LearnOutside{}, err
 	}
-	misses, declines, outside := insideEditor(misses, declines, e.noReplay(ctx))
+	test, err := e.noReplay(ctx)
+	if err != nil {
+		return nil, nil, LearnOutside{}, err
+	}
+	misses, declines, outside := insideEditor(misses, declines, test)
 	return misses, declines, outside, nil
 }
 
@@ -379,32 +385,47 @@ func editorEvidence(ctx context.Context, st *store.Store) ([]store.Miss, []store
 }
 
 // LearnInputs counts what the jobs that learn from the retro will take now,
-// as `magnum status` shows it: the skill editor's evidence (editorEvidence:
-// the general misses of P0 to P2 and the general findings declined as
-// wrong or over-ranked, still new; those that wait outside the editor
-// because no gate can replay them are in the count, and `magnum learn`
-// says how many they are: CountLearnOutside) and the repository misses the
-// notes curation takes (notesMissFilter). A general P3 miss, a declined finding
-// that stands (verdict right: the author declined a correct finding) and a
-// repository decline that is no miss feed no job; `magnum misses` lists
-// them.
+// as `magnum status` shows it: the skill editor's evidence a gate can replay
+// (the editor's window: the general misses of P0 to P2 and the general
+// findings declined as wrong or over-ranked, still new, on a PR Codex did
+// not flag in a repository a watch covers) and the repository misses the
+// notes curation takes (notesMissFilter). Outside is the editor's evidence
+// that waits outside the window, by why, as `magnum learn` counts it
+// (CountLearnOutside): the editor is never given those rows, so the line
+// does not promise them. A general P3 miss, a declined finding that stands
+// (verdict right: the author declined a correct finding) and a repository
+// decline that is no miss feed no job; `magnum misses` lists them.
 type LearnInputs struct {
-	EditorMisses   int `json:"editor_misses"`
-	EditorDeclines int `json:"editor_declines"`
-	NotesMisses    int `json:"notes_misses"`
+	EditorMisses   int          `json:"editor_misses"`
+	EditorDeclines int          `json:"editor_declines"`
+	NotesMisses    int          `json:"notes_misses"`
+	Outside        LearnOutside `json:"outside,omitzero"`
 }
 
-// CountLearnInputs counts LearnInputs in st.
-func CountLearnInputs(ctx context.Context, st *store.Store) (LearnInputs, error) {
+// CountLearnInputs counts LearnInputs in st for `magnum status`, which runs
+// outside the daemon: the editor's rows by the corpus's test
+// (storedReplayTest: cfg's watches, the refused replays under layout and
+// the flags the registry records). Without a config (nil) no watch is
+// known: every row of the editor's kinds counts, and none as outside. An
+// error when the registry or the list of refused replays cannot be read.
+func CountLearnInputs(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout) (LearnInputs, error) {
 	misses, declines, err := editorEvidence(ctx, st)
 	if err != nil {
 		return LearnInputs{}, err
 	}
-	notes, err := st.CountMisses(ctx, notesMissFilter(0))
-	if err != nil {
+	var in LearnInputs
+	if cfg != nil {
+		test, err := storedReplayTest(ctx, st, cfg, layout)
+		if err != nil {
+			return LearnInputs{}, err
+		}
+		misses, declines, in.Outside = insideEditor(misses, declines, test)
+	}
+	in.EditorMisses, in.EditorDeclines = len(misses), len(declines)
+	if in.NotesMisses, err = st.CountMisses(ctx, notesMissFilter(0)); err != nil {
 		return LearnInputs{}, err
 	}
-	return LearnInputs{EditorMisses: len(misses), EditorDeclines: len(declines), NotesMisses: notes}, nil
+	return in, nil
 }
 
 // newEvidence counts the inputs of after that before lacks.

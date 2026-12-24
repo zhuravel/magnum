@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -369,5 +371,125 @@ func TestARevertsGateWithoutATargetStillReplaysItsCases(t *testing.T) {
 	}
 	if cand := f.ev.callsFor(wt); len(cand) != 1 || cand[0].Case != f.other.Name {
 		t.Fatalf("the revert's replays = %+v, want its other case", cand)
+	}
+}
+
+// A target Codex refuses in the gate does not keep its place of the cap:
+// with gate_cases = 1 and three targets with a case, the next one is replayed
+// in the refused one's place and the proposal is judged on it. Left "past
+// the gate's 1 cases", it was never tried, and the proposal ended with no
+// target replayed while one that could be waited (before the refusal was a
+// skip it stopped the gate, and the next gate compared the next target).
+// One target takes the place of one: the third stays past the cap.
+func TestATargetRefusedInTheGateGivesItsPlaceToTheNextTarget(t *testing.T) {
+	f := newGateFixture(t, gateFullFiles, func(h *harness) { h.cfg.Learn.GateCases, h.cfg.Learn.GateGuards = 1, 0 })
+	_, next := f.addTarget(21)
+	_, refused := f.addTarget(22) // the newest input is the first target (gateTargets)
+	f.corpusOf(f.target, next, refused)
+	f.storedRun("20261001-120000", scored{f.target, found(nil, f.target.Name)}, scored{next, found(nil, next.Name)},
+		scored{refused, found(nil, refused.Name)})
+	f.ev.fail(f.wt, refused.Name, pipeline.OutcomeRefused)
+	f.ev.script(f.wt, next.Name, found([]string{next.Name}))
+	f.ev.script(f.wt, f.target.Name, found([]string{f.target.Name}))
+	f.h.tick()
+
+	p := f.proposal()
+	if p.State != store.LearnPassed || !strings.Contains(p.Reason, next.Name+" found") {
+		t.Fatalf("proposal = %s %q, want passed on %s, the target that took the refused one's place", p.State, p.Reason, next.Name)
+	}
+	g := f.gate()
+	if len(g.Cases) != 3 || g.Cases[0].Case != refused.Name || g.Cases[0].Skip != learn.SkipRefused || g.Cases[1].Case != next.Name ||
+		g.Cases[1].Skip != "" || g.Cases[1].After == nil {
+		t.Fatalf("gate cases = %+v, want the first target refused and the next compared", g.Cases)
+	}
+	if c := g.Cases[2]; c.Case != f.target.Name || c.Skip != "past the gate's 1 cases" || countCalls(f.ev.callsFor(f.wt), c.Case) != 0 {
+		t.Fatalf("the third target's row = %+v, want it past the cap still: one place, one target", c)
+	}
+}
+
+// refusesAsEvalDoes makes the fixture's replays of name with the candidate
+// end refused, flagging its PR in eval's list as evalrun.RunCase does (a
+// refused replay writes no flag to the registry).
+func (f *gateFixture) refusesAsEvalDoes(c eval.Case) {
+	f.ev.fail(f.wt, c.Name, pipeline.OutcomeRefused)
+	f.ev.mu.Lock()
+	defer f.ev.mu.Unlock()
+	f.ev.after = func(call evalCall) { // on the gate's goroutine
+		if call.Case != c.Name || call.Opts.Candidate != f.wt {
+			return
+		}
+		if err := eval.MarkFlagged(f.h.layout.Eval(), eval.Flagged{Case: c.Name, PR: c.PR, Head: c.Head, Run: filepath.Base(call.Opts.RunDir),
+			Reason: "refused"}); err != nil {
+			f.h.t.Errorf("flag the refused replay: %v", err)
+		}
+	}
+}
+
+// A replay Codex refuses in a gate flags its PR in eval's list alone, and
+// that flag is the corpus's and the window's too: once the gate failed, the
+// target's row is new, yet no input of the editor, no evidence, no case of
+// the learned corpus, and it is counted as waiting outside. It went back
+// into the window before, to be noted and refused again.
+func TestATargetRefusedInAGateWaitsOutsideTheEditorAfterwards(t *testing.T) {
+	f := newGateFixture(t, gateFullFiles)
+	f.baseline("20261001-120000", "rev-master", map[string]*eval.Score{f.target.Name: found(nil, f.target.Name),
+		f.other.Name: found([]string{"scope"})})
+	f.refusesAsEvalDoes(f.target)
+	f.h.tick()
+
+	if p := f.proposal(); p.State != store.LearnFailed || !strings.Contains(p.Reason, "Codex refused its replay in the gate") {
+		t.Fatalf("proposal = %s %q, want failed on the refused replay", p.State, p.Reason)
+	}
+	if m := f.missNow(); m.State != store.MissNew {
+		t.Fatalf("the miss = %s, want new", m.State)
+	}
+	if ids, err := f.h.e.generalEvidence(f.h.ctx); err != nil || len(ids) != 0 {
+		t.Fatalf("the editor's evidence = %q, %v; want none: its only row is on a PR a replay flagged", ids, err)
+	}
+	if in, _, err := f.h.e.editInputs(f.h.ctx); err != nil || len(in.IDs()) != 0 {
+		t.Fatalf("the editor's inputs = %q, %v; want none", in.IDs(), err)
+	}
+	if out, err := CountLearnOutside(f.h.ctx, f.h.st, f.h.cfg, f.h.layout); err != nil || out != (LearnOutside{Flagged: 1}) {
+		t.Fatalf("outside the editor = %+v, %v; want the row on the flagged PR", out, err)
+	}
+	if got := learnedCases(f.h); len(got) != 0 {
+		t.Fatalf("the learned corpus = %q, want no case of the flagged PR", got)
+	}
+}
+
+// A gate writes the learned corpus again before it reads it: a row whose
+// PR's flag was lifted since the corpus was last written (or whose
+// repository is watched since) has its case in time, and its target is
+// compared. Before, a `magnum learn --propose` that came before the next
+// retro failed at once with "it has no case in the corpus", and the
+// failure's own rewrite of the corpus then wrote the case.
+func TestAGateWritesTheLearnedCorpusBeforeItReadsIt(t *testing.T) {
+	f := newGateFixture(t, gateFullFiles, func(h *harness) {
+		h.cfg.Learn.GateGuards = 0
+		h.d.EvalCorpus = func() (*eval.Corpus, string, error) { // the learned corpus on disk, as the daemon reads it
+			c, err := eval.LoadCorpus(h.layout.LearnCorpus())
+			if errors.Is(err, fs.ErrNotExist) {
+				return &eval.Corpus{}, "", nil
+			}
+			return c, h.layout.LearnCorpus(), err
+		}
+	})
+	flagForCodex(f.h, store.PR{ID: f.miss.PRID})
+	f.h.syncCorpus()
+	if got := learnedCases(f.h); len(got) != 0 {
+		t.Fatalf("the learned corpus = %q, want no case while the PR is flagged", got)
+	}
+	if err := f.h.st.DeleteKV(f.h.ctx, store.KVPRCodexFlag(f.miss.PRID)); err != nil { // the flag is lifted
+		t.Fatal(err)
+	}
+	f.baseline("20261001-120000", "rev-master", map[string]*eval.Score{f.target.Name: found(nil, f.target.Name)})
+	f.ev.script(f.wt, f.target.Name, found([]string{f.target.Name}))
+	f.h.tick()
+
+	if p := f.proposal(); p.State != store.LearnPassed {
+		t.Fatalf("proposal = %s %q, want passed: its target has a case once the flag is lifted", p.State, p.Reason)
+	}
+	if c := f.gate().Cases[0]; c.Case != f.target.Name || c.Skip != "" || c.After == nil {
+		t.Fatalf("the target's row = %+v, want compared", c)
 	}
 }

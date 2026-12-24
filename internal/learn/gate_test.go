@@ -824,6 +824,31 @@ func TestEachSkipReasonIsPermanentOrMayPass(t *testing.T) {
 	}
 }
 
+// A target the gate set out to replay leaves its place of the cap to the
+// next one when it is no target after all: its baseline covers it, or Codex
+// refused its replay (no later gate replays it). A skip that may pass keeps
+// the place, and so does a target that was compared; a row that is no target
+// has no place to leave.
+func TestATargetThatIsNoneAfterAllLeavesItsPlace(t *testing.T) {
+	for _, c := range []struct {
+		row  GateRow
+		want bool
+	}{
+		{GateRow{Target: true, Skip: SkipRefused}, true},
+		{GateRow{Target: true, Skip: SkipFoundAtBaseline}, true},
+		{GateRow{Target: true, Skip: SkipNotReportedAtBaseline}, true},
+		{GateRow{Target: true, Skip: SkipNoFullReplay}, false},
+		{GateRow{Target: true, Skip: "the candidate replay of miss-3 ended error: herdr is away"}, false},
+		{GateRow{Target: true, Before: &eval.Score{Total: 1}, After: &eval.Score{Total: 1, Found: 1}}, false},
+		{GateRow{Skip: SkipRefused}, false},
+		{GateRow{Guard: true, Skip: SkipLostAtBase}, false},
+	} {
+		if got := c.row.LeavesPlace(); got != c.want {
+			t.Errorf("LeavesPlace of %+v = %v, want %v", c.row, got, c.want)
+		}
+	}
+}
+
 // A target the corpus lacks says why when the caller knows (ExplainNoCase):
 // the learned corpus leaves out a row on a PR flagged for Codex and one in a
 // repository no watch covers, and "not in the corpus" named neither. Only a

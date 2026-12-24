@@ -12091,8 +12091,9 @@ const (
     --tool`).
 
 const (
-	// OutsideFlagged: the row's PR is flagged for Codex, or its flag cannot
-	// be read (which counts as a flag): it is never replayed.
+	// OutsideFlagged: the row's PR is flagged for Codex, in the registry (a
+	// flag that cannot be read counts as one) or in eval's list of refused
+	// replays (refusedReplays): it is never replayed.
 	OutsideFlagged = "flagged"
 	// OutsideUnwatched: no watch covers the row's repository, so a replay
 	// would have no roles and no identity.
@@ -15401,22 +15402,30 @@ type LearnGit interface {
     (learn_land.go) (*gitx.Client).
 
 type LearnInputs struct {
-	EditorMisses   int `json:"editor_misses"`
-	EditorDeclines int `json:"editor_declines"`
-	NotesMisses    int `json:"notes_misses"`
+	EditorMisses   int          `json:"editor_misses"`
+	EditorDeclines int          `json:"editor_declines"`
+	NotesMisses    int          `json:"notes_misses"`
+	Outside        LearnOutside `json:"outside,omitzero"`
 }
-    LearnInputs counts what the jobs that learn from the retro will take now,
-    as `magnum status` shows it: the skill editor's evidence (editorEvidence:
-    the general misses of P0 to P2 and the general findings declined as wrong or
-    over-ranked, still new; those that wait outside the editor because no gate
-    can replay them are in the count, and `magnum learn` says how many they are:
-    CountLearnOutside) and the repository misses the notes curation takes
-    (notesMissFilter). A general P3 miss, a declined finding that stands
-    (verdict right: the author declined a correct finding) and a repository
-    decline that is no miss feed no job; `magnum misses` lists them.
+    LearnInputs counts what the jobs that learn from the retro will take now, as
+    `magnum status` shows it: the skill editor's evidence a gate can replay (the
+    editor's window: the general misses of P0 to P2 and the general findings
+    declined as wrong or over-ranked, still new, on a PR Codex did not flag in
+    a repository a watch covers) and the repository misses the notes curation
+    takes (notesMissFilter). Outside is the editor's evidence that waits outside
+    the window, by why, as `magnum learn` counts it (CountLearnOutside):
+    the editor is never given those rows, so the line does not promise them.
+    A general P3 miss, a declined finding that stands (verdict right: the author
+    declined a correct finding) and a repository decline that is no miss feed no
+    job; `magnum misses` lists them.
 
-func CountLearnInputs(ctx context.Context, st *store.Store) (LearnInputs, error)
-    CountLearnInputs counts LearnInputs in st.
+func CountLearnInputs(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout) (LearnInputs, error)
+    CountLearnInputs counts LearnInputs in st for `magnum status`,
+    which runs outside the daemon: the editor's rows by the corpus's test
+    (storedReplayTest: cfg's watches, the refused replays under layout and the
+    flags the registry records). Without a config (nil) no watch is known:
+    every row of the editor's kinds counts, and none as outside. An error when
+    the registry or the list of refused replays cannot be read.
 
 type LearnOutside struct {
 	Flagged   int `json:"flagged"`
@@ -15430,11 +15439,11 @@ type LearnOutside struct {
     and wakes no edit; lifting the flag or watching the repository brings it
     back.
 
-func CountLearnOutside(ctx context.Context, st *store.Store, cfg *config.Config) (LearnOutside, error)
+func CountLearnOutside(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout) (LearnOutside, error)
     CountLearnOutside counts LearnOutside in st for `magnum learn`, which runs
-    outside the daemon: with cfg's watches and the Codex flags the registry
-    records (a flag a refused round has not written yet is the daemon's alone;
-    a record that cannot be read counts as a flag, as in the daemon).
+    outside the daemon (storedReplayTest: cfg's watches, the refused replays
+    under layout and the flags the registry records). An error when the registry
+    or the list of refused replays cannot be read.
 
 func (o LearnOutside) Line() string
     Line says the count in one line, for `magnum learn` and the editor's
@@ -36361,9 +36370,11 @@ func PermanentSkip(skip string) (cause string, ok bool)
     A target the baseline covers (AtBaseline) is no skipped target at all.
 
 func PromoteTarget(cases []GateCase, after int) bool
-    PromoteTarget gives the place of the target at cases[after], which the
-    baseline covers, to the first target after it that SelectCases left out over
-    its cap, which becomes runnable; false when there is none.
+    PromoteTarget gives the place of the target at cases[after], which is no
+    target after all (GateRow.LeavesPlace: the baseline covers it, or its replay
+    was refused), to the first target after it that SelectCases left out over
+    its cap, which becomes runnable; false when there is none. One target takes
+    the place of one, so the gate replays no more cases than its cap.
 
 func Regressions(rows []GateRow) []string
     Regressions names how rows regressed (none = they did not): a defect the
@@ -36680,6 +36691,16 @@ func (r GateRow) HitOnce() bool
     before the hit counts, as it does a lost defect. A guard still compared
     with a stored replay of other inputs (Stored) is not replayed for it:
     a hit against that replay never counts (Regressions).
+
+func (r GateRow) LeavesPlace() bool
+    LeavesPlace reports whether target row r, which the gate set out to replay,
+    is no target after all, so that the next target past the cap takes its
+    place (PromoteTarget): its baseline covers it, or the gate skipped it for
+    a reason no later gate changes (PermanentSkip: Codex refused its replay).
+    A target left in its place would keep one that can be replayed past the cap,
+    and the proposal would be judged on fewer targets than the cap allows.
+    A skip that may pass (a replay without a score, no full replay) keeps the
+    place: a later gate compares the target.
 
 func (r GateRow) Lost() []string
     Lost names the defects the baseline found that the candidate did not:

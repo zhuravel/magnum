@@ -11080,8 +11080,8 @@ the latest notes proposal each was given to and an outside comment's reason in i
 what the jobs that learn from it will take ("21 misses and 8 declined findings for the skill editor · 3 misses
 for the notes curation": the `general` misses of P0 to P2 and the `general` findings declined as `wrong` or
 `over_ranked`, still `new`, and the repository misses; a count of none is left out, `inputs` in the JSON;
-the editor's count includes the inputs that wait outside the editor because no gate can replay them,
-which `magnum learn` counts on a line of its own, see Self-improving loop)
+the editor's counts leave out the inputs that wait outside the editor because no gate can replay them,
+which `inputs.outside` in the JSON and a line of `magnum learn` count, see Self-improving loop)
 and how many pull requests wait for the settle delay, and every step is a `retro.*` event (`magnum logs
 <ref>`) that never quotes a comment. A `general` P3 miss and a declined finding that stands (verdict `right`:
 the author declined a correct finding) need nothing from you or from a job, so the line does not count
@@ -11216,15 +11216,21 @@ section 8 included, from `internal/agents/testdata/skill_pins.txt`, which `go te
 -update` regenerates, and the skill's cap).
 
 The editor is given only what a gate can prove. A miss or a declined finding whose pull request is flagged
-by Codex (a flag that cannot be read counts) or whose repository no watch covers has no case in the learned
-corpus, so no gate could replay the lesson drawn from it: by the corpus's own test such a row is never
-written to `inputs.json`, takes none of the 40 places, wakes no edit and stays `new`, and it comes back
-by itself once the flag is lifted (`magnum codex-flag clear`) or the repository is watched. A row that makes
+by Codex or whose repository no watch covers has no case in the learned corpus, so no gate could replay the
+lesson drawn from it: by the corpus's own test such a row is never written to `inputs.json`, takes none of
+the 40 places, wakes no edit and stays `new`. Flagged is a pull request with a Codex flag in the registry
+(one that cannot be read counts) and one a replay of which Codex refused, in `magnum eval run` or in a
+gate, which `state/eval/flagged.json` lists: a target refused in a gate waits outside the editor from then
+on. The row comes back by itself once the flag is lifted (`magnum codex-flag clear`, or its entry deleted
+from `flagged.json`) or the repository is watched: the editor is given it again, and a gate writes the
+learned corpus before it reads it, so the row's case is there for the gate that follows. While
+`flagged.json` cannot be read the editor is given nothing and the corpus stays as it is. A row that makes
 no case for a reason of its own (a finding declined as over-ranked that was posted without a priority) still
 reaches the editor: it is evidence, and the proposal's other targets prove the change. `magnum learn` says
 how many wait and why, on one line: `44 new inputs wait outside the editor: 43 on PRs flagged for Codex, 1
-in a repository no watch covers` (no line when none does; `outside` in the JSON), and `--propose` with
-nothing else to learn from is refused with the same count.
+in a repository no watch covers` (no line when none does; `outside` in the JSON), `--propose` with
+nothing else to learn from is refused with the same count, and `magnum status` counts for the editor only
+what it will be given.
 
 It may change `skills/magnum-review/SKILL.md`, `prompts/judge-*.md` and `prompts/claude-*.md` only, and
 writes `changes.json` in the worktree: every input noted (where the change covers it) or skipped (why), and
@@ -11260,7 +11266,9 @@ The gate then decides the proposal with the eval, in the daemon's process, one c
 are the learned cases of the inputs it noted (its targets: `miss-<n>`, `decline-<n>`; first those no gate
 compared yet, then the others, the misses first and the newest first), then up to `gate_guards` (2) guards,
 then the newest other cases of your corpus and the learned one, the targets and these up to `gate_cases`
-(6); a case whose pull request is in no watch or Codex-flagged is never replayed. The targets replay
+(6); a case whose pull request is in no watch or Codex-flagged is never replayed. The gate writes the
+learned corpus again before it reads it, so a row whose flag was lifted or whose repository is watched
+since the last retro has its case. The targets replay
 first, and a gate none of whose targets can be compared stops there: it replays no guard and no other case
 (their rows say `not replayed: no target of the gate can be compared`) and fails the proposal at once, see
 below. A guard is a case of
@@ -11365,8 +11373,10 @@ while the Codex budget is at `[usage] codex_soft` (one toast per window), under 
 paused reviewing CLI or one a launch failure shared across pull requests holds (while the hold's 15 minutes
 run or a round probes it; checked before each replay, so one that comes while it runs stops it), and counts
 as background work for a restart. A replay Codex refuses flags the pull request, as in `magnum eval run`,
-so no later gate may replay the case: the gate skips it for good ("refused in the gate") and goes on, and
-a target so skipped counts as one that has no case. A replay of a target or of its baseline, a second replay
+so no later gate may replay the case: the gate skips it for good ("refused in the gate") and goes on. A
+target so skipped counts as one that has no case and, like one the baseline covers, gives its place to the
+next target past the cap, so the proposal is still judged on as many targets as the cap allows; its rows
+wait outside the editor from then on. A replay of a target or of its baseline, a second replay
 (of a lost case, a new hit or a won target) or a guard's replay of the base that ends without a score
 (herdr away, a GitHub read that failed, a judge that timed out) stops the
 gate instead of deciding without it: the proposal stays `gating` and the gate tries again 30 minutes later,
