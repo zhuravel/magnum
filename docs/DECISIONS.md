@@ -49002,39 +49002,73 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Why. On one of your own PRs you could not tell whether the factory addresses the P3 findings or whether you are
     free to merge: their threads held no reply. A fixer's turn answers what it works. Nothing answered a finding of
     a review that no fixer turn follows (a loop held for your decision, at its cap, stopped, switched off, failed,
-    paused, or ended with only polish left), nor the two findings a turn leaves silent by rule: a P0 to P2 that is
-    the author's call, and a P3 optional call.
-  - The rule. A pass on each factory tick (`seenNotes`, internal/factory/seen_notes.go; no agent, no pane) posts one
-    note in a thread when all four hold. (1) The factory owns the PR's fixes under the flip its work imported, the
-    PR is your own, and GitHub has it open. (2) Magnum's last review stands at the head and is at least 10 minutes
-    old, so the look had its time to start the loop that answers it. (3) The work's phase is idle or held, or
-    queued under a pause of the factory that holds it (a loop's next cycle, or a first cycle autofix queued; a fix
-    you asked starts under a pause) for 15 minutes or more; a thread the loop's record names as a call (`calls`,
-    `calls_at`, a "## Needs you" entry with a comment id, an optional call) needs no such phase. A held work whose
-    record names no end (a held merge or push the lane still tends) counts as at work. (4) The thread is magnum's
-    (the reviewing identity's or a former login's), is unresolved, and holds its first comment alone.
-  - Once. With the note there condition 4 fails. `postreview.RunReplies` reads the threads again and skips a thread
-    that holds the run's marker. `seen-notes.json` in the PR work's folder holds the review, the threads a note was
-    planned in (written before the call), the calls a whole look covered, and whether a pass on a stopped loop left
-    no thread that can get a note: then nothing is read again until magnum's next review. At most 10 notes a tick,
-    over every PR, and 20 a review; the threads past the review's cap get none. Never a second note in a thread,
-    never an edit. A read or a post that fails, and a list of threads GitHub cut short, is tried again 10 minutes
-    later; the reads are the watch's poll identity's and wait below `[github] budget_floor`.
+    or ended with only polish left), nor the two findings a turn leaves silent by rule: a P0 to P2 that is the
+    author's call, and a P3 optional call.
+  - The rule. A pass on each factory tick (`seenNotes`, internal/factory/seen_notes.go; no agent, no pane) posts a
+    note in a thread when all six hold. (1) The factory owns the PR's fixes under the flip its work imported, the
+    PR is your own, not muted, and GitHub has it open. (2) Magnum's last review stands at the head and is at least
+    10 minutes old. (3) The PR's work is at rest (`seenNoteRest`): idle, or held with an end recorded. A held work
+    whose record names no end (a held merge or push the lane still tends) is at work unless you switched the PR
+    off, and so is a record with a cycle's span still open. The pass before must have seen the work at that same
+    rest, so no note goes out in the tick in which the lane settled a turn. (4) The look has decided on this
+    review and starts nothing: its verdict (`open.json`) is of this head, not older than the review nor than
+    magnum's row of the PR, and says `needs_you`, `idle` or `off`. A verdict that waits or fixes means a loop will
+    answer the threads, and a note is activity on the PR, which would restart the look's `settle_quiet`. A watch
+    whose autofix is not "open" has no look, so its PRs get no note. (5) Magnum's poll of the watch is not behind
+    (the look's `pollBehind`: the review daemon down, two failed polls, a last good poll over four intervals old),
+    and it answered a whole poll interval after the PR last changed in magnum's row (its head, its activity,
+    GitHub's updatedAt), after the PR's fixer last worked (the latest end of a span in the loop's record) and
+    after the pass's last note on the PR; and the pass's own read of the threads shows no comment newer than
+    that. (6) The thread is magnum's (the reviewing identity's or a former login's), is unresolved, and holds its
+    first comment alone.
+  - One note a PR between two polls. Magnum's poll learns of a reply in a thread from the PR's two newest reviews
+    (`reviews(last: 2)`, internal/github/details.go), and a note is a review of its own, as every reply through
+    REST is. Two notes posted after a person's reply, before the poll reads the PR, would push that reply out of
+    the poll's sight, and no reply round would answer it. So a pass posts one note on a PR, and the next only once
+    magnum's poll answered a whole interval after it; by condition 5 a reply that is already there holds the note
+    back. The review of the first build named two ways to close the race that is left, and neither fits this
+    slice's files: all notes of a PR as one review needs a pending review built through GraphQL in
+    internal/github and the posting tool, and a pending review a crash leaves behind would block the judge's own
+    post; a poll that reads further back is a change of internal/github and the engine. What stays open: a
+    person's reply posted in the seconds between the pass's read of the threads and its post (the two calls are
+    back to back, each bounded at 30 seconds), followed by one more review of anyone's (a second reply, a
+    colleague's review) before magnum's next poll reads the PR. Then the poll's two newest reviews are the note
+    and that other review. Without any note, three reviews in one poll gap lose the first the same way.
+  - Once. With the note there condition 6 fails. `postreview.RunReplies` reads the threads again and skips a thread
+    that holds the run's marker. `seen-notes.json` in the PR work's folder holds: the review and the threads a note
+    of it was planned in (written before the call; the review's cap counts them); the threads a note was posted
+    in, of any review (written after the call, the newest 200), none of which gets another, whatever a read shows;
+    when the last note went out; the rest the last pass saw; the PR's fingerprint (`openPrint`) when a look left
+    no thread that can get a note, after which nothing is read until magnum's row of the PR changes; when the pass
+    last read the threads; and when a look failed. At most 20 notes a review, also after a lost record: the
+    threads that hold the review's note count toward it. One tick reads the threads of at most 4 PRs (the look's
+    `openReadsPerTick`), a read that fails or plans nothing included, the PR read longest ago first, and each read
+    posts one note at most, so the spec's cap of 10 notes a tick is never reached and was dropped. The first pass
+    after an install reads nothing: it records the rests. The record lives beside the look's verdict and nowhere
+    else: a PR the look left (merged, closed, handed back) gets none, and a work folder that is gone is not made
+    again. Never a second note in a thread, never an edit. A read or a post that fails, a list of threads GitHub
+    cut short and a comment magnum has not polled yet are tried again 10 minutes later; the reads are the watch's
+    poll identity's and wait below `[github] budget_floor`.
   - The words, fixed, with no PR text and no clock: a lead by the finding's kind, read from its heading
     (blocking.go's `titlePriority` and `optionalSuffix`; fallout by `store.FindingOrigin`, as the loop reads it),
-    then the loop's state. A P3, a fallout P3 and a simplification: "**Fix loop:** seen. This one is optional: no
-    reply is owed and it does not block the merge." A P0 to P2: "**Fix loop:** seen, not fixed yet." A recorded
-    call whose choice is the author's (the loop's record says so, or the review's own "This is the author's
-    call.") gets no state: for a P0 to P2 "**Fix loop:** seen. The review leaves this choice to the author, so the
-    fixer changed nothing. Reply here with the choice.", for a P3 "**Fix loop:** seen. This one is optional and the
-    choice is the author's, so the fixer changed nothing." The states: "Not worked on now: the loop waits for the
-    author's decision on another finding of this PR." (held for you, when its record names a call in another
-    thread), "… the loop stopped at its limit of 5 cycles." (the work's own cap), "… the author stopped the
-    loop.", "… automatic fixes are off for this PR.", "… the loop stopped on an error and waits for the author.",
-    "… the factory's fixes are paused.", "Not worked on: the loop ended, and a finding in the code of the loop's
-    own fix starts no new fix cycle. It stays open for the author." (a fallout P3 of a loop that ended), and "Not
-    worked on now: the loop ended. It stays open for the author." A state no fixed field names (no loop ran, a
-    loop held for you with no call in a thread) leaves the lead alone.
+    then the state of the loop that saw this review. A P3, a fallout P3 and a simplification: "**Fix loop:** seen.
+    This one is optional: no reply is owed and it does not block the merge." A P0 to P2: "**Fix loop:** seen, not
+    fixed yet." A recorded call whose choice is the author's (the loop's record says so, or the review's own "This
+    is the author's call.") gets no state: for a P0 to P2 "**Fix loop:** seen. The review leaves this choice to
+    the author, so the fixer changed nothing. Reply here with the choice.", for a P3 "**Fix loop:** seen. This one
+    is optional and the choice is the author's, so the fixer changed nothing." The states: "Not worked on now: the
+    loop waits for the author's decision on another finding of this PR." (held for you, when its record names a
+    call in another thread), "… the loop stopped at its limit of 5 cycles." (the work's own cap), "… the author
+    stopped the loop.", "… automatic fixes are off for this PR." (your opt-out, read from the work's row), "… the
+    loop stopped on an error and waits for the author.", "Not worked on: the loop ended, and a finding in the code
+    of the loop's own fix starts no new fix cycle. It stays open for the author." (a fallout P3 of a loop that
+    ended), and "Not worked on now: the loop ended. It stays open for the author."
+  - The state is read only from a loop that saw this review (`seenNoteLoopSaw`): one of its cycles fixed it (the
+    lane's record of its cycles names the review's run), or it pushed the head the review stands at. The record's
+    end stays until the next loop begins, so a loop that ended or that you stopped on an older head, after which
+    you pushed and magnum reviewed the new head, says nothing of this review: its threads get the lead alone, and
+    by condition 4 none before the look decided on the new review. A merge of the parent alone looked at no
+    finding and gives no state either, nor does a loop held for you with no call in a thread.
   - Why the reviewing identity, with the kind `ack`. The loop of 2026-12-21 (the two entries above: fixes and
     re-reviews that fed each other cycle after cycle until a fix shipped a regression) must not come back through a
     reply. A reply in one of magnum's threads by the fixer's App or by you is a pending reply (the engine's
@@ -49046,29 +49080,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
     ack does not, and `fixwork.AnswerOf` reads through it. A re-review's threads file marks it `own`, kind `ack`,
     with no `class`, and the prompt's summary counts its thread as one without a reply, so the judge reads it as
     magnum's own acknowledgement, never as the author's reason. So a note starts no fix cycle, no reply round and
-    no re-review, and the finding stays as open as it was: the fixer of a later cycle still answers it.
-  - The limits. No note on a colleague's PR, in a thread a person or another bot started, in a resolved thread,
-    or under a heading that names no kind. None on a PR reviewed as its author's own account: there the note
-    would read as the author's answer. None while `[factory] fix` is not on, or while the daemon drains. A note
-    says the state at its post and is not edited when the state changes. The time between the pass's read and the
-    post is a few seconds: a reply that lands in it gets the note after it.
+    no re-review, and the finding stays as open as it was: the fixer of a later cycle still answers it. The look
+    reads a thread that holds a note as it reads the thread without one.
+  - The limits. No note on a colleague's PR, on a muted PR, on a watch whose autofix is not "open", in a thread a
+    person or another bot started, in a resolved thread, or under a heading that names no kind. None on a PR
+    reviewed as its author's own account: there the note would read as the author's answer. None while
+    `[factory] fix` is not on, or while the daemon drains. Against the spec: a call the loop's record names gets
+    its note when the loop rests, not while it works (the look's verdict is fixing then), and no note says "the
+    factory's fixes are paused" (a fix queued under a pause is a verdict that waits, so its threads get no note
+    until it ran). A note says the state at its post and is not edited when the state changes. A note does not
+    delay the look, with one bound: when another reviewer's item landed after magnum's last poll and the note
+    follows it, the PR's activity time, from which `settle_quiet` counts, is the note's, later by the time between
+    the two, which is under the age of magnum's last good poll (four poll intervals at most, else no note).
+    The pass compares GitHub's comment times with this machine's clock, with a poll interval's margin.
   - The fix skill's section 4, step 6, says of a P3 optional call "post no reply: the factory posts the seen note in
     its thread" (it said "(its title says none is needed)"); the P3's title "(optional, no reply needed)" stays.
-  - The measure: threads of magnum's with no reply on your own PRs whose loop is not at work, target 0; reply
-    rounds or fix cycles that start within 30 minutes of a note with no push and no person's reply, target 0.
+  - The measure: threads of magnum's with no reply on your own PRs whose loop is at rest and on which the look
+    starts nothing, target 0; reply rounds or fix cycles that start within 30 minutes of a note with no push and
+    no person's reply, target 0; a person's reply in a thread that no reply round answers, target 0.
   - Rejected: a hook at each end of the loop (about 50 call sites; the pass reads the state); the fixer's App or
     your login as the poster (a pending reply, above); a kind of its own for the note (a change of the posting
-    tool and of its readers, not needed while the pins hold with `ack`); a note in a thread a person started.
-  - Tests, failing first: `TestAStoppedLoopNotesEveryUnansweredThreadOnce`, `TestANoteSaysTheLoopsState`,
-    `TestAPausedFactorySaysSoInTheNote`, `TestALoopAtWorkGetsNoNote`,
-    `TestTheThreadsOfALoopThatStopsGetTheirNotesThen`, `TestAnAnsweredThreadGetsNoNote`,
-    `TestAColleaguesPRGetsNoNote`, `TestANoteNeverGoesOutUnderTheAuthorsName`,
-    `TestAReviewYoungerThanTenMinutesGetsNoNote`, `TestAHeadMagnumHasNotReviewedGetsNoNote`, `TestTheCapsHold`,
+    tool and of its readers, not needed while the pins hold with `ack`); a note in a thread a person started; a
+    burst of notes in one tick (the first build's: up to 10, each a review of its own).
+  - Tests, failing first: `TestAStoppedLoopNotesEveryUnansweredThreadOnce` (whole ticks with the look, then the
+    look over the threads that hold the notes), `TestTheLookReadsASeenNoteAsNoAnswer`,
+    `TestANoteSaysTheLoopsState`, `TestALoopRecordOlderThanTheReviewGivesNoReason`,
+    `TestANoteWaitsForTheLooksVerdictOnTheStandingReview`, `TestALoopAtWorkGetsNoNote`,
+    `TestTheThreadsOfALoopThatStopsGetTheirNotesThen`, `TestNoNoteGoesOutInTheTickTheLaneBroughtTheWorkToRest`,
+    `TestANoteWaitsUntilMagnumPolledPastTheLastWordOnThePR`, `TestAPRGetsOneNoteBetweenTwoPolls`,
+    `TestNoNoteGoesOutWhileMagnumsPollIsBehind`, `TestAnAnsweredThreadGetsNoNote`, `TestAColleaguesPRGetsNoNote`,
+    `TestANoteNeverGoesOutUnderTheAuthorsName`, `TestAReviewYoungerThanTenMinutesGetsNoNote`,
+    `TestAHeadMagnumHasNotReviewedGetsNoNote`, `TestTheCapsHold`, `TestATickReadsAtMostFourPRsThreads`,
     `TestAFailedPostIsTriedAgainLater`, `TestAFailedReadOfTheThreadsPostsNothing`,
-    `TestAThreadListCutShortIsReadAgain`, `TestNoNoteGoesOutWhileTheFactoryFixesNothingOrDrains`,
+    `TestAThreadListCutShortIsReadAgain`, `TestAThreadTheRecordSaysWasNotedGetsNoSecondNote`,
+    `TestNoNoteGoesOutWhileTheFactoryFixesNothingOrDrains`, `TestAPRTheLookLeftGetsNoRecord`,
     `TestTheNotesWaitForTheGitHubBudget` (internal/factory); `TestTheFixSkillLeavesTheAuthorsCallToTheAuthor`
-    (internal/agents, the skill's clause). The pins, which hold with `ack` and fail when a reader takes the note
-    for an answer: `TestASeenNoteLeavesTheFindingOpen` (internal/fixwork), `TestASeenNoteIsNoRebuttal` and
+    (internal/agents, the skill's clause).
+    The pins, which hold with `ack` and fail when a reader takes the note for an answer:
+    `TestASeenNoteLeavesTheFindingOpen` (internal/fixwork), `TestASeenNoteIsNoRebuttal` and
     `TestTheJudgeReadsASeenNoteAsNoAnswer` (internal/pipeline), `TestASeenNoteIsNoReply` and the case "the fix
     loop's seen note" of `TestOnlyRepliesThatMayAnswerMagnumStartARound` (internal/engine). No migration, no new
     configuration key, no new dependency, no new export; a new event kind, `fix.seen_notes`.

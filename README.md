@@ -5159,8 +5159,9 @@ from the code, which a P0 to P2 finding whose **Fix** ends "This is the author's
 never picks one of its options, and its entry asks which to take. Those go under `Needs you` in its report, so
 the call stays yours, and so does a finding it fixed and pushed but could not answer (its thread is answered already, or its reply failed); each entry
 says `fixed in <sha7>.` or `not fixed.` after the finding's place. A P3 whose **Fix** ends so is optional:
-the fixer leaves the code as it is, posts no reply (on a PR the factory fixes, the factory posts the seen note in
-its thread: "A finding nobody works on", below) and lists it under `Optional calls` in its report, with its
+the fixer leaves the code as it is, posts no reply (on a PR the factory fixes under `autofix = "open"`, the
+factory posts the seen note in its thread: "A finding nobody works on", below) and lists it under `Optional
+calls` in its report, with its
 options. Magnum raises no attention for it and the loop ends without you; the
 call is yours to take or leave at the merge (Autofix on anything open names it in the idle verdict, and
 `magnum fix --decide` builds the option you pick). It never resolves or minimizes a thread
@@ -7233,24 +7234,29 @@ stages = [
   judged to ask something of its own, and every such body on a watch with no look wait for you as before.
 - **A finding nobody works on.** On your own PR that the factory fixes, every finding of Magnum's gets an answer
   in its thread, also when no fixer turn follows: once Magnum's review of the head is 10 minutes old, each
-  unresolved thread of Magnum's that holds no reply at all gets one seen note, when the PR's loop is not at work
-  (idle or held, or waiting 15 minutes or more under `magnum pause`); a thread the loop left you as a call gets
-  it while the loop works too. The note says that the loop saw the finding and, in fixed words, why nobody works
-  on it now: "**Fix loop:** seen. This one is optional: no reply is owed and it does not block the merge." for a
-  P3 or a simplification, "**Fix loop:** seen, not fixed yet." for a P0 to P2, then one of "Not worked on now: the
-  loop waits for the author's decision on another finding of this PR.", "… the loop stopped at its limit of 5
-  cycles.", "… the author stopped the loop.", "… automatic fixes are off for this PR.", "… the loop stopped on
-  an error and waits for the author.", "… the factory's fixes are paused.", "… the loop ended. It stays open for
-  the author." (for a P3 in the code of the loop's own fix: "Not worked on: the loop ended, and a finding in the
-  code of the loop's own fix starts no new fix cycle. It stays open for the author."). A call whose choice the
-  review leaves to you gets "**Fix loop:** seen. The review leaves this choice to the author, so the fixer changed
-  nothing. Reply here with the choice." (a P3's: "This one is optional and the choice is the author's, so the
-  fixer changed nothing."). The daemon posts it with no agent, as the identity that reviews the PR, with the
-  judge's reply marker of kind `ack` and no fix marker, so it answers no finding and starts no fix cycle, no reply
-  round and no re-review: the finding stays as open as it was, and your reply under the note counts as before.
-  Each thread gets it once (`seen-notes.json` in the PR's folder; `fix.seen_notes`), at most 10 a tick and 20 a
-  review, never edited. A colleague's PR, a thread someone else started and a PR reviewed as your own login get
-  none.
+  unresolved thread of Magnum's that holds no reply at all gets one seen note, when the PR's loop is at rest
+  (idle, or held with an end recorded) and autofix's look has decided on that review and starts nothing (its
+  verdict says it needs you, is idle, or is off). So only a watch with `autofix = "open"` gets the notes, and a
+  thread the loop left you as a call gets its note when the loop rests. The note says that the loop saw the
+  finding and, in fixed words, why nobody works on it now: "**Fix loop:** seen. This one is optional: no reply is
+  owed and it does not block the merge." for a P3 or a simplification, "**Fix loop:** seen, not fixed yet." for a
+  P0 to P2, then one of "Not worked on now: the loop waits for the author's decision on another finding of this
+  PR.", "… the loop stopped at its limit of 5 cycles.", "… the author stopped the loop.", "… automatic fixes are
+  off for this PR.", "… the loop stopped on an error and waits for the author.", "… the loop ended. It stays open
+  for the author." (for a P3 in the code of the loop's own fix: "Not worked on: the loop ended, and a finding in
+  the code of the loop's own fix starts no new fix cycle. It stays open for the author."). The reason is said
+  only by a loop that worked on this review; after a loop that ended on an older head, the note is its first
+  sentence alone. A call whose choice the review leaves to you gets "**Fix loop:** seen. The review leaves this
+  choice to the author, so the fixer changed nothing. Reply here with the choice." (a P3's: "This one is optional
+  and the choice is the author's, so the fixer changed nothing."). The daemon posts it with no agent, as the
+  identity that reviews the PR, with the judge's reply marker of kind `ack` and no fix marker, so it answers no
+  finding and starts no fix cycle, no reply round and no re-review: the finding stays as open as it was, and your
+  reply under the note counts as before. The notes go out one at a time: a PR gets its next note only after
+  Magnum polled it again (each note is a review on GitHub, and Magnum's poll reads a PR's two newest reviews, so a
+  burst would hide your reply from it), none while Magnum's poll is behind or something on the PR is newer than
+  its last poll, and one tick reads the threads of 4 PRs at most. Each thread gets it once (`seen-notes.json` in
+  the PR's folder; `fix.seen_notes`), at most 20 a review, never edited. A colleague's PR, a muted PR, a thread
+  someone else started and a PR reviewed as your own login get none.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

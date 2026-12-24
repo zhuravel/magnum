@@ -1653,7 +1653,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		e.fixLane(ctx)   // fix_lane.go: the fixes of your PRs, after their requests
 		e.parkCalls(ctx) // talk_call.go: the call liaisons whose PR's calls wait on nobody now, or that idled
 	}
-	e.seenNotes(ctx) // seen_notes.go: the note in each of magnum's threads nobody answered on a PR whose loop is not at work
+	e.seenNotes(ctx) // seen_notes.go: a note in a thread of magnum's nobody answered, on a PR whose loop rests and whose look starts nothing
 	e.pruneScreenRequests(ctx, now)
 	e.pruneSaves(now)           // saves_prune.go
 	e.noteKeptAfter(ctx)        // fix_kept.go: the commits a job off the loop said its move kept
