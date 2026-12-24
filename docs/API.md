@@ -13393,18 +13393,22 @@ func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, lo
     MergeLineFacts are the facts of the merge line (waits.MergeLineOf) of
     pr in repository full ("owner/name") at now, from magnum's registry st,
     the merge facts the poll recorded there and loops, the caller's read of the
-    factory's fix loops; it calls GitHub for none of them. The round is the PR's
-    state (a round under way, or one that waits: queued, a re-review pending,
-    claimed). The counts are those of magnum's last review when it is of the
-    head and its result reads (store.LastReviewSummaries): the open P0 to P2,
-    new and still open, without the calls that are among them, and the optional
-    items the status comment's posted line counts. The fix loop is the factory's
-    of a PR it fixes (its owner row, fixwork.FactoryFixes), else magnum's own
-    rows. The checks are the required checks at the head as the merge judge
-    reads them, the verdict the judge's (waits.JudgeMerge over ReadMergeFacts),
+    factory; it calls GitHub for none of them. The round is the PR's state (a
+    round under way, or one that waits: queued, a re-review pending, claimed).
+    The counts are those of magnum's last review when it is of the head and its
+    result reads (store.LastReviewSummaries; a review of the head without one is
+    ReviewUnread): the open P0 to P2, new and still open, without the calls that
+    are among them, the optional items the status comment's posted line counts,
+    and whether its verdict is blocking. The fix loop is the factory's of a PR
+    it fixes (its owner row, fixwork.FactoryFixes), else magnum's own rows,
+    and the look what the watch's automatic fix says of the head (mergeLook).
+    The checks are the head's as the merge judge reads the required ones, then
+    its rollup (mergeLineCI); the review gate is unread while the registry holds
+    none; the verdict is the judge's (waits.JudgeMerge over ReadMergeFacts),
     and the staging deploy what the registry's staging record and the head's
     file list say comes before the merge. Fresh is false when a read failed,
-    the factory's registry or a loop's record included.
+    the factory's registry included; a record that does not parse is a fact of
+    its own (waits.MergeFixUnread, waits.MergeLookUnknown), never that.
 
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
@@ -15780,13 +15784,26 @@ type MergeAsked struct {
     holds for your y whose push the plan names (Merge, fix_held_merge.go;
     "" for a plan of a merge to make) and when the daemon planned it.
 
-type MergeLoops func() (*factoryread.FixLoops, error)
-    MergeLoops gives the factory's fix loops (factoryread.ReadFixLoops,
-    ReadEveryFixLoop) to MergeLineFacts, which asks only for a PR the factory
-    fixes: a caller with several PRs answers every call from one read of the
-    factory's registry (a tick's, a refresh's). Its error is why that registry
-    could not be read: the PR then reads "not known yet", never by magnum's rows
-    of it, which are from before the flip. nil: no loops.
+type MergeFactory struct {
+	Loops *factoryread.FixLoops
+	Looks bool
+}
+    MergeFactory is one read of the factory for the merge lines: its fix
+    loops (factoryread.ReadFixLoops, ReadEveryFixLoop) and whether its
+    daemon still looks at the PRs it fixes (Looks: its last look, look.json,
+    within fixwork.OpenStalePolls of its polls). Records of a factory that no
+    longer looks say what was, not what is: a loop they show at work, in line
+    or under review is not known then, and so is what its look would decide;
+    a loop they show stopped still is.
+
+type MergeLoops func() (MergeFactory, error)
+    MergeLoops gives the factory's read (MergeFactory) to MergeLineFacts, which
+    asks only for a PR the factory fixes: a caller with several PRs answers
+    every call from one read of the factory's registry (a tick's, a refresh's).
+    Its error is why that registry could not be read: the PR then reads "not
+    known yet", never by magnum's rows of it, which are from before the flip.
+    A nil MergeLoops read nothing: a PR the factory fixes is not known then
+    either.
 
 type MergePast struct {
 	Head    string    `json:"head"`
@@ -54646,9 +54663,12 @@ type PROpen struct {
 	// leads with on GitHub), read at the board's refresh: Line its long
 	// local form ("merge: not yet · waits for you: decide \"...\" · 5 optional
 	// left"), which the card shows, and Short the board's word ("yes",
-	// "review", "fixing 2/5", "your call", "cap 5/5", "CI red", "approval",
-	// "looking"; waits.MergeLine.Short), which the row's tag says. "" from a
-	// source that reads none: the tag then says "looking".
+	// "review", "fixing 2/5", "your call", "cap 5/5", "blocking", "CI red",
+	// "approval", "waits", "looking"; waits.MergeLine.Short, at most
+	// waits.MergeShortMax cells), which the row's tag says. "" from a
+	// source that reads none: the tag then says "looking". The card says
+	// Verdict and Why under the line where the look waits, fixes, is off
+	// or needs you (lookLine).
 	Line, Short string
 }
     PROpen is autofix = "open"'s verdict on your own PR as the board shows it:
@@ -56165,6 +56185,13 @@ const LeftForBase = "its base"
     LeftForBase starts the words of an env magnum's own deploy left to you for
     the PR's base ("its base is alice's branch six (#6), not yours").
 
+const MergeShortMax = 10
+    MergeShortMax is the room the board's tag has for the line's word
+    (MergeLine.Short), in cells: its narrowest title column (18) less "merge:
+    " and the mark of a cut title. A word whose number would not fit leaves the
+    number out, never a part of it (mergeFit): "fixing 10" for cycle 10 of 12,
+    "to fix" and "cap" for counts that long.
+
 const ResolverGaveUp = "conflict: the resolver"
     ResolverGaveUp starts staging's words of a deploy that ended because the
     resolver did not merge its conflict ("conflict: the resolver had its 2
@@ -56724,6 +56751,9 @@ const (
 	MergeFixStopped MergeFixState = "stopped"
 	MergeFixFailed  MergeFixState = "failed"
 	MergeFixOff     MergeFixState = "off"
+	MergeFixRestart MergeFixState = "restart"
+	MergeFixUnread  MergeFixState = "unread"
+	MergeFixStale   MergeFixState = "stale"
 )
     The fix loop's states. MergeFixNone: no loop, or one that ended with nothing
     to say. MergeFixWorks: its fixer works on the PR now. MergeFixPushed:
@@ -56733,6 +56763,10 @@ const (
     it stopped for the author's decision. MergeFixCapped: it stopped at its
     limit of cycles. MergeFixStopped: the author stopped it. MergeFixFailed:
     it stopped on an error. MergeFixOff: automatic fixes are off for the PR.
+    MergeFixRestart: its next cycle waits for magnum's restart (a drain held
+    it). MergeFixUnread: its record does not read. MergeFixStale: its records
+    say that it works, waits or pushed, and the daemon that keeps them no longer
+    looks; under either of the last two magnum cannot tell who works on the PR.
 
 type MergeLine struct {
 	Answer MergeAnswer
@@ -56743,15 +56777,19 @@ type MergeLine struct {
     MergeLine is the merge line in its forms: the answer, GitHub's form (Public,
     markdown, in the third person), the long local form (Local, in the second
     person, for the board's card and `magnum status`), the board's word (Short:
-    "yes", "review", "fixing 2/5", "your call", "cap 5/5", "stopped", "off", "2
-    to fix", "CI red", "CI runs", "no CI", "approval", "changes", "conflicts",
-    "draft", "behind", "deploy", "deploying", "retrying", "looking"): the
-    longest fits the board's narrowest title column beside "merge: ".
+    "yes", "review", "fixing 2/5", "fixing", "your call", "needs you", "cap
+    5/5", "cap", "stopped", "off", "2 to fix", "to fix", "blocking", "CI red",
+    "CI runs", "no CI", "approval", "changes", "conflicts", "draft", "behind",
+    "deploy", "deploying", "retrying", "waits", "looking"), never longer than
+    MergeShortMax.
 
 func MergeLineOf(f MergeLineFacts) MergeLine
-    MergeLineOf is the merge line of f. "yes" needs all of these: the head
-    reviewed, no round in flight or due, no loop at work or in line, no call
-    open, no P0 to P2 open, the checks passed (or none to pass), the merge the
+    MergeLineOf is the merge line of f. "yes" needs all of these read and
+    clear: the head reviewed with a verdict that is not blocking, no round
+    in flight or due, no loop at work, in line or due, a loop record that
+    reads and is current, a look that decided on the head with nothing open
+    (where an automatic fix covers the PR), no call open, no P0 to P2 open,
+    the checks passed (or none to pass), the review gate read, the merge the
     author's by the merge judge, no staging deploy first, and fresh facts.
     While magnum reviews the head, or waits to, the line names no block and
     no optional count: that review says them. A loop that stopped (its cap,
@@ -56761,31 +56799,59 @@ func MergeLineOf(f MergeLineFacts) MergeLine
     which may be over.
 
 type MergeLineFacts struct {
-	Head     string
-	Reviewed bool
-	Round    MergeRound
-	Fix      MergeFix
-	Problems int
-	Optional int
-	Calls    []MergeCall
-	CI       MergeCI
-	Decision string
-	Verdict  MergeVerdict
-	Staging  MergeStaging
-	Fresh    bool
+	Head         string
+	Reviewed     bool
+	ReviewUnread bool
+	Blocking     bool
+	Round        MergeRound
+	Fix          MergeFix
+	Look         MergeLook
+	Problems     int
+	Optional     int
+	Calls        []MergeCall
+	CI           MergeCI
+	Decision     string
+	GateUnread   bool
+	Verdict      MergeVerdict
+	Staging      MergeStaging
+	Fresh        bool
 }
-    MergeLineFacts are what MergeLineOf decides from: the PR's head;
-    whether magnum's last review is of it, with a result that reads (Reviewed);
-    the review round of the head (Round); the fix loop (Fix); the open P0 to
-    P2 the last review recorded beyond the calls (Problems) and its optional
-    items (Optional: the P3s, new or still open, and the simplifications,
-    the number the status comment's posted line says); the calls the loop left
-    the author (Calls); the required checks at the head (CI); GitHub's review
-    decision (Decision: APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED, "" when
-    the base requires no review) and the merge judge's verdict over the same
-    facts (Verdict); the staging deploy before the merge (Staging); and whether
-    all of it was read (Fresh: false when the registry, the factory's registry
-    or a loop's record did not read).
+    MergeLineFacts are what MergeLineOf decides from: the PR's head; whether
+    magnum's last review is of it, with a result that reads (Reviewed; a review
+    of the head whose result does not read is ReviewUnread) and a blocking
+    verdict (Blocking); the review round of the head (Round); the fix loop (Fix)
+    and what the automatic fix says of the head (Look); the open P0 to P2 the
+    last review recorded beyond the calls (Problems) and its optional items
+    (Optional: the P3s, new or still open, and the simplifications, the number
+    the status comment's posted line says); the calls the loop left the author
+    (Calls); the checks at the head (CI); GitHub's review decision (Decision:
+    APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED, "" when the base requires
+    no review; GateUnread while magnum has not read it) and the merge judge's
+    verdict over the same facts (Verdict); the staging deploy before the merge
+    (Staging); and whether the reads worked (Fresh: false when the registry or
+    the factory's registry failed, which a later read mends; a record that does
+    not parse is a fact of its own, never this).
+
+type MergeLook string
+    MergeLook is what the PR's automatic fix says of the head: the look of
+    autofix = "open" (its verdict), or autofix = "own"'s start of a loop on
+    magnum's review.
+
+const (
+	MergeLookNone     MergeLook = ""
+	MergeLookIdle     MergeLook = "idle"
+	MergeLookDue      MergeLook = "due"
+	MergeLookWaits    MergeLook = "waits"
+	MergeLookNeedsYou MergeLook = "needs_you"
+	MergeLookUnknown  MergeLook = "unknown"
+)
+    The looks. MergeLookNone: no automatic fix covers the PR, so no loop comes
+    by itself. MergeLookIdle: it decided on the head, after magnum's review of
+    it, and nothing is open. MergeLookDue: a loop is due (it starts one, or work
+    waits for its start: the settle, a pause, quiet hours). MergeLookWaits:
+    it waits for something that moves by itself, with no work for the fixer yet.
+    MergeLookNeedsYou: only the author can move the PR. MergeLookUnknown:
+    it has not decided on this head since magnum's review.
 
 type MergePastFacts struct {
 	Head    string

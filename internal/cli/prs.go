@@ -25,7 +25,6 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
-	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/needyou"
@@ -741,7 +740,7 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 			continue
 		}
 		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
-		line := prsMergeLine(ctx, st, cfg, owners, mc.looks(now) && (!owned || owners.look.looks(now)), pr, out[i], now)
+		line := prsMergeLine(ctx, st, cfg, owners, mc.looks(now), pr, out[i], now)
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head, Since: cmp.Or(v.Since, v.At),
 			Stale:    v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
 			Merge:    v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now)),
@@ -757,13 +756,17 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 // no call to GitHub), with two things the board knows better: the staging
 // deploy before the merge as the row shows it (boardStagings: the live
 // deploys too, and why magnum's own deploy left an env to you), and
-// whether the daemons that record the facts still look (looks: magnum's
-// last tick, and the factory's last look for a PR it fixes, within four
-// polls): facts of a daemon that stopped are not current, and the line
-// then says "not known yet", never "yes".
+// whether magnum's daemon, which records the facts, still looks (looks:
+// its last tick within four polls): facts of a daemon that stopped are not
+// current, and the line then says "not known yet", never "yes". The
+// factory's clock goes with its loops (engine.MergeFactory: its last look
+// within four of its polls), so a loop it shows at work once it stopped is
+// not known either, while one it shows stopped still reads.
 func prsMergeLine(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, looks bool, pr store.PR, row tui.PRBoardRow,
 	now time.Time) waits.MergeLine {
-	loops := func() (*factoryread.FixLoops, error) { return owners.loops, owners.err }
+	loops := func() (engine.MergeFactory, error) {
+		return engine.MergeFactory{Loops: owners.loops, Looks: owners.look.looks(now)}, owners.err
+	}
 	f := engine.MergeLineFacts(ctx, st, cfg, loops, row.Owner+"/"+row.Repo, pr, now)
 	switch {
 	case row.DeployFirst != "":

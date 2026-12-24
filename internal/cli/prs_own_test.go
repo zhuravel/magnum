@@ -314,7 +314,7 @@ func TestPrsJSONCarriesTheVerdict(t *testing.T) {
 			seen++
 			want := map[string]any{"verdict": "waits", "why": "settling until 21:13", "head": pr20.HeadSHA, "stale": false, "approved": false, "deploy": false,
 				"merge":      "looking",
-				"merge_line": "merge: not known yet · nobody works on it · magnum has not reviewed abcdef0, magnum has not read the checks of abcdef0"}
+				"merge_line": "merge: not known yet · nobody works on it · magnum has not reviewed abcdef0, magnum has not read the checks of abcdef0, magnum has not read GitHub's review decision yet"}
 			got, _ := open.(map[string]any)
 			if len(got) != len(want)+1 {
 				t.Errorf("#20's open = %v, want %v and since", open, want)

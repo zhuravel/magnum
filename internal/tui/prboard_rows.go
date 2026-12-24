@@ -646,9 +646,12 @@ type PROpen struct {
 	// leads with on GitHub), read at the board's refresh: Line its long
 	// local form ("merge: not yet · waits for you: decide \"...\" · 5 optional
 	// left"), which the card shows, and Short the board's word ("yes",
-	// "review", "fixing 2/5", "your call", "cap 5/5", "CI red", "approval",
-	// "looking"; waits.MergeLine.Short), which the row's tag says. "" from a
-	// source that reads none: the tag then says "looking".
+	// "review", "fixing 2/5", "your call", "cap 5/5", "blocking", "CI red",
+	// "approval", "waits", "looking"; waits.MergeLine.Short, at most
+	// waits.MergeShortMax cells), which the row's tag says. "" from a
+	// source that reads none: the tag then says "looking". The card says
+	// Verdict and Why under the line where the look waits, fixes, is off
+	// or needs you (lookLine).
 	Line, Short string
 }
 

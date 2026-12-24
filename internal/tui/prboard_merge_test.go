@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -33,6 +35,11 @@ func mergeRow(n int, title, verdict string, change func(*waits.MergeLineFacts)) 
 	if change != nil {
 		change(&f)
 	}
+	return mergeRowOf(n, title, verdict, f)
+}
+
+// mergeRowOf is mergeRow of the facts f as they are.
+func mergeRowOf(n int, title, verdict string, f waits.MergeLineFacts) PRBoardRow {
 	l := waits.MergeLineOf(f)
 	return PRBoardRow{Ref: "example/app#" + strconv.Itoa(n), Owner: "example", Repo: "app", Number: n, State: "reviewed", GHState: "OPEN",
 		Title: title, Author: "zhuravel", HeadSHA: mergeHead, ActivityAt: ago(time.Duration(n) * time.Minute),
@@ -88,10 +95,97 @@ func mergeRows() []PRBoardRow {
 	return rows
 }
 
+// mergeWord is one word the merge line says on the board, with facts that
+// make the line say it.
+type mergeWord struct {
+	word  string
+	facts waits.MergeLineFacts
+}
+
+// mergeWords are every word the merge line can say on the board
+// (waits.MergeLineOf's Short), sorted, each with the first facts that say
+// it: mergeClean with one fact changed at a time, over every state of the
+// round, the fix loop, the look, the checks, the review decision, the merge
+// judge and the staging deploy, with cycles and counts of one, two and
+// many digits.
+func mergeWords() []mergeWord {
+	facts := map[string]waits.MergeLineFacts{}
+	add := func(change func(*waits.MergeLineFacts)) {
+		f := mergeClean()
+		change(&f)
+		if word := waits.MergeLineOf(f).Short; word != "" {
+			if _, ok := facts[word]; !ok {
+				facts[word] = f
+			}
+		}
+	}
+	add(func(*waits.MergeLineFacts) {})
+	for _, r := range []waits.MergeRound{waits.MergeRoundDue, waits.MergeRoundRuns} {
+		add(func(f *waits.MergeLineFacts) { f.Round = r })
+	}
+	for _, st := range []waits.MergeFixState{waits.MergeFixWorks, waits.MergeFixPushed, waits.MergeFixQueued, waits.MergeFixRestart,
+		waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixStopped, waits.MergeFixFailed, waits.MergeFixOff, waits.MergeFixUnread,
+		waits.MergeFixStale} {
+		for _, problems := range []int{0, 2, 123, 12345} {
+			for _, fix := range []waits.MergeFix{{State: st, Cycle: 2, Cap: 5}, {State: st}, {State: st, Cycle: 9, Cap: 10},
+				{State: st, Cycle: 10, Cap: 12}, {State: st, Cycle: 12, Cap: 12}, {State: st, Cycle: 100, Cap: 100},
+				{State: st, Cycle: 12345, Cap: 123456}} {
+				add(func(f *waits.MergeLineFacts) { f.Fix, f.Problems = fix, problems })
+			}
+		}
+	}
+	for _, look := range []waits.MergeLook{waits.MergeLookIdle, waits.MergeLookDue, waits.MergeLookWaits, waits.MergeLookNeedsYou,
+		waits.MergeLookUnknown} {
+		add(func(f *waits.MergeLineFacts) { f.Look = look })
+	}
+	for _, ci := range []waits.MergeCI{waits.MergeCIUnknown, waits.MergeCINone, waits.MergeCIFailed, waits.MergeCIRuns, waits.MergeCIMissing} {
+		add(func(f *waits.MergeLineFacts) { f.CI = ci })
+	}
+	for _, d := range []string{"", "REVIEW_REQUIRED", "CHANGES_REQUESTED"} {
+		add(func(f *waits.MergeLineFacts) { f.Decision = d })
+	}
+	for _, v := range []waits.MergeVerdict{{}, {Class: waits.MergePast}, {Class: waits.NewApproval}, {Class: waits.ChecksOwed},
+		{Class: waits.Conflicts}, {Class: waits.NoApproval}, {Class: waits.BlockedUnknown, Why: waits.DraftWhy},
+		{Class: waits.BlockedUnknown, Why: waits.BehindWhy}, {Class: waits.BlockedUnknown, Why: waits.BlockedWhy}} {
+		add(func(f *waits.MergeLineFacts) { f.Verdict = v })
+	}
+	for _, st := range []waits.MergeStaging{waits.MergeStagingFirst, waits.MergeStagingDeploying, waits.MergeStagingRetrying,
+		waits.MergeStagingUnread} {
+		add(func(f *waits.MergeLineFacts) { f.Staging = st })
+	}
+	add(func(f *waits.MergeLineFacts) { f.Calls = []waits.MergeCall{{URL: mergeThread}} })
+	add(func(f *waits.MergeLineFacts) { f.Blocking = true })
+	add(func(f *waits.MergeLineFacts) { f.Reviewed = false })
+	add(func(f *waits.MergeLineFacts) { f.Reviewed, f.ReviewUnread = false, true })
+	add(func(f *waits.MergeLineFacts) { f.GateUnread = true })
+	add(func(f *waits.MergeLineFacts) { f.Fresh = false })
+	var out []mergeWord
+	for _, word := range slices.Sorted(maps.Keys(facts)) {
+		out = append(out, mergeWord{word, facts[word]})
+	}
+	return out
+}
+
+// mergeWordRows are your PRs #101 and on of example/app, one for each of
+// mergeWords, in their order.
+func mergeWordRows() []PRBoardRow {
+	var rows []PRBoardRow
+	for i, w := range mergeWords() {
+		rows = append(rows, mergeRowOf(101+i, "Sort the campaigns", "waits", w.facts))
+	}
+	return rows
+}
+
 // mergeBoard is the PR board at w by h showing mergeRows.
 func mergeBoard(t *testing.T, w, h int) prBoardModel {
 	t.Helper()
-	src := &fakeBoardSource{rows: mergeRows()}
+	return mergeBoardOf(t, w, h, mergeRows())
+}
+
+// mergeBoardOf is the PR board at w by h showing rows.
+func mergeBoardOf(t *testing.T, w, h int, rows []PRBoardRow) prBoardModel {
+	t.Helper()
+	src := &fakeBoardSource{rows: rows}
 	m := testPRBoard(context.Background(), src, &fakeActions{}, PRBoardOptions{Now: func() time.Time { return boardNow }, SelfLogins: boardSelf})
 	m, _ = send(t, m, tea.WindowSizeMsg{Width: w, Height: h}, prbDataMsg{rows: src.rows})
 	return m
@@ -158,21 +252,32 @@ func TestTheBoardTagSaysTheMergeWord(t *testing.T) {
 }
 
 // The board stays one line per PR, whatever the merge line says and at
-// every width: each of your PRs is drawn on one row, with its tag where
-// the title has room for it (the title column never gets narrower than the
-// longest tag), and the long form never reaches the list.
+// every width: each of your PRs is drawn on one row with its tag whole
+// before its title, for every word the merge line can say (mergeWords, not
+// a list of them): the word and "merge: " fit the title column's floor
+// with a cell left for the mark of a cut title. The long form never
+// reaches the list.
 func TestTheBoardRowStaysOneLine(t *testing.T) {
-	rows := mergeRows()
-	longest := 0
-	for _, w := range []string{"yes", "review", "fixing 2/5", "your call", "cap 5/5", "stopped", "off", "CI red", "CI runs", "approval", "changes",
-		"conflicts", "looking"} {
-		longest = max(longest, len("merge: "+w))
+	words := mergeWords()
+	said := map[string]bool{}
+	for _, w := range words {
+		said[w.word] = true
+		if n := ansi.StringWidth("merge: " + w.word); n > len("merge: ")+waits.MergeShortMax {
+			t.Errorf("the tag %q takes %d cells, over the word's room of %d", "merge: "+w.word, n, waits.MergeShortMax)
+		}
 	}
-	if longest > prbFlexMin[colTitle] {
-		t.Fatalf("the longest tag takes %d cells, the title column's floor is %d", longest, prbFlexMin[colTitle])
+	if room := len("merge: ") + waits.MergeShortMax + 1; room > prbFlexMin[colTitle] {
+		t.Fatalf("the longest tag and the mark of a cut title take %d cells, the title column's floor is %d", room, prbFlexMin[colTitle])
 	}
-	for _, width := range []int{80, 100, 160, 220} {
-		view := viewOf(mergeBoard(t, width, 40))
+	for _, want := range []string{"yes", "review", "fixing 2/5", "fixing 10", "fixing 9", "fixing", "your call", "needs you", "cap 5/5", "cap 12/12",
+		"cap", "stopped", "off", "2 to fix", "123 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI", "approval", "changes", "conflicts",
+		"draft", "behind", "deploy", "deploying", "retrying", "waits", "looking"} {
+		if !said[want] {
+			t.Errorf("no state of the merge line says the word %q: the board's words are %d", want, len(words))
+		}
+	}
+	oneLine := func(width int, rows []PRBoardRow, whole bool) {
+		view := viewOf(mergeBoardOf(t, width, len(rows)+20, rows))
 		if width == 80 || width == 220 { // the mock: a narrow and a wide board
 			t.Logf("the board at %d columns:\n%s", width, view)
 		}
@@ -181,23 +286,41 @@ func TestTheBoardRowStaysOneLine(t *testing.T) {
 			if w := ansi.StringWidth(l); w > width {
 				t.Errorf("%d columns: a line is %d cells wide: %q", width, w, l)
 			}
-			if strings.Contains(l, "waits for you") || strings.Contains(l, "optional left") {
+			if strings.Contains(l, "waits for you") || strings.Contains(l, "optional left") || strings.Contains(l, "works on it") {
 				t.Errorf("%d columns: the long form reached the list: %q", width, l)
 			}
 		}
 		for _, r := range rows {
 			num, on := "#"+strconv.Itoa(r.Number), 0
 			for _, l := range lines {
-				if strings.Contains(l, num+" ") {
-					on++
-					if word := "merge: " + r.Open.Short; width >= 160 && !strings.Contains(l, word+" "+r.Title) {
-						t.Errorf("%d columns: %s's row lacks %q before its title: %q", width, num, word, l)
-					}
+				if !strings.Contains(l, num+" ") {
+					continue
+				}
+				on++
+				if tag := "merge: " + r.Open.Short + " "; !strings.Contains(l, tag) {
+					t.Errorf("%d columns: %s's row cuts its tag %q: %q", width, num, tag, l)
+				}
+				if whole && !strings.Contains(l, "merge: "+r.Open.Short+" "+r.Title) {
+					t.Errorf("%d columns: %s's row lacks its title after the tag: %q", width, num, l)
 				}
 			}
 			if on != 1 {
 				t.Errorf("%d columns: %s is drawn on %d lines, want one", width, num, on)
 			}
+		}
+	}
+	for _, width := range []int{80, 100, 160, 220} {
+		oneLine(width, mergeRows(), width >= 160)
+		oneLine(width, mergeWordRows(), width >= 160)
+	}
+	// At the title column's floor (the narrowest board that shows it) the
+	// tag is still whole.
+	p := mergeBoardOf(t, 80, 60, mergeWordRows()).painter()
+	for _, r := range mergeWordRows() {
+		cell := ansi.Strip(p.titleCell(r).render(nil))
+		tag := "merge: " + r.Open.Short
+		if got := truncate(cell, prbFlexMin[colTitle]); !strings.HasPrefix(got, tag+" ") && got != tag+"…" {
+			t.Errorf("at the title column's floor of %d cells the cell is %q, want the tag %q whole", prbFlexMin[colTitle], got, tag)
 		}
 	}
 }
@@ -265,6 +388,74 @@ func TestTheCardSaysTheMergeLine(t *testing.T) {
 		if card := ansi.Strip(strings.Join(p.cardContent(r, 160), "\n")); strings.Contains(card, "merge: ") {
 			t.Errorf("%s has a merge line:\n%s", name, card)
 		}
+	}
+}
+
+// Under the merge line the card says the look's own reason, as it did
+// before the merge line took the verdict line's place: why the look waits,
+// what the fixer works on, why automatic fixes are off. It is the look's
+// word and its words, plain (only what needs you is yellow), right under
+// the merge line. An idle look and one that could not tell have no line
+// (the merge line says both), and a stale verdict's reason is not shown.
+func TestTheCardSaysWhyTheLookWaits(t *testing.T) {
+	p := mergeBoard(t, 220, 40).painter()
+	under := func(r PRBoardRow) (string, string) {
+		t.Helper()
+		lines := p.cardContent(r, 160)
+		for i, l := range lines {
+			if strings.HasPrefix(ansi.Strip(l), "merge: ") && i+1 < len(lines) {
+				return lines[i+1], ansi.Strip(strings.Join(lines, "\n"))
+			}
+		}
+		t.Fatalf("the card has no merge line:\n%s", ansi.Strip(strings.Join(lines, "\n")))
+		return "", ""
+	}
+	for _, c := range []struct {
+		verdict, why, want string
+		change             func(*waits.MergeLineFacts)
+	}{
+		{"waits", "CI still runs at a1b2c3d", "waits: CI still runs at a1b2c3d", func(f *waits.MergeLineFacts) { f.Look, f.CI = waits.MergeLookWaits, waits.MergeCIRuns }},
+		{"fixing", "2 findings of magnum's review to fix", "fixing: 2 findings of magnum's review to fix", func(f *waits.MergeLineFacts) {
+			f.Fix, f.Problems = waits.MergeFix{State: waits.MergeFixWorks, Cycle: 2, Cap: 5}, 2
+		}},
+		{"off", "you turned automatic fixes off for this PR", "off: you turned automatic fixes off for this PR", func(f *waits.MergeLineFacts) {
+			f.Fix, f.Problems = waits.MergeFix{State: waits.MergeFixOff}, 2
+		}},
+	} {
+		r := mergeRow(8, "Add the export index", c.verdict, c.change)
+		r.Open.Why = c.why
+		got, card := under(r)
+		if got != c.want {
+			t.Errorf("a look that says %s: under the merge line %q, want %q plain:\n%s", c.verdict, ansi.Strip(got), c.want, card)
+		}
+		stale := r
+		o := *r.Open
+		o.Stale = true
+		stale.Open = &o
+		if _, card := under(stale); strings.Contains(card, c.why) {
+			t.Errorf("a stale look that said %s still gives its reason:\n%s", c.verdict, card)
+		}
+		long := r
+		lo := *r.Open
+		lo.Why = c.why + strings.Repeat(" and more", 30)
+		long.Open = &lo
+		for _, l := range p.cardContent(long, 60) {
+			if w := ansi.StringWidth(l); w > 60 {
+				t.Errorf("a long reason makes a card line %d cells wide at 60: %q", w, ansi.Strip(l))
+			}
+		}
+	}
+	for _, verdict := range []string{"idle", "unknown"} {
+		r := mergeRow(8, "Add the export index", verdict, nil)
+		r.Open.Why = "nothing is open"
+		if _, card := under(r); strings.Contains(card, "nothing is open") {
+			t.Errorf("a look that says %s gives a reason line:\n%s", verdict, card)
+		}
+	}
+	wait := mergeRow(8, "Add the export index", "waits", func(f *waits.MergeLineFacts) { f.Look = waits.MergeLookWaits })
+	wait.Open.Why = ""
+	if got, card := under(wait); strings.HasPrefix(ansi.Strip(got), "waits:") {
+		t.Errorf("a look with no reason gives an empty line:\n%s", card)
 	}
 }
 

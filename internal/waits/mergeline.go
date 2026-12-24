@@ -16,15 +16,17 @@ import (
 //	work     = "Magnum reviews `<sha7>` now" | "Magnum's review of `<sha7>` waits in line"
 //	         | "The fixer works on it now (cycle N of M)"
 //	         | "The fixer pushed `<sha7>` and Magnum reviews it now (cycle N of M)"
-//	         | "The fixer waits in line" | "Nobody works on it"
+//	         | "The fixer waits in line" | "The fixer waits for Magnum's restart (cycle N of M)"
+//	         | "Nobody works on it" | "Magnum cannot tell who works on it"
 //	         | "Magnum's facts of this PR are not current"
 //	blocks   = up to three, joined by ", ", in this order: the author's decision, the loop's stop,
 //	           open problems, CI, approval, conflicts, the staging deploy
 //	optional = "N optional left" | "No optional left"
 //
-// "yes" needs all of it known and clear (MergeLineOf); a known block says
-// "not yet", and anything unread says "not known yet", never "yes"; facts
-// that are not current say that alone, in the place of the work. Every
+// "yes" needs all of it read and clear (MergeLineOf); a known block says
+// "not yet", and anything unread, unparsed or stale says "not known yet",
+// never "yes"; facts that are not current say that alone, in the place of
+// the work. Every
 // word is fixed here: a sha, a count and the link of a thread fill them. No
 // form holds a clock or a duration, so the line changes only when the PR's
 // state does. GitHub's form (Public) says "the author" and never carries
@@ -66,7 +68,11 @@ type MergeFixState string
 // tells apart). MergeFixHeld: it stopped for the author's decision.
 // MergeFixCapped: it stopped at its limit of cycles. MergeFixStopped: the
 // author stopped it. MergeFixFailed: it stopped on an error. MergeFixOff:
-// automatic fixes are off for the PR.
+// automatic fixes are off for the PR. MergeFixRestart: its next cycle waits
+// for magnum's restart (a drain held it). MergeFixUnread: its record does
+// not read. MergeFixStale: its records say that it works, waits or pushed,
+// and the daemon that keeps them no longer looks; under either of the last
+// two magnum cannot tell who works on the PR.
 const (
 	MergeFixNone    MergeFixState = ""
 	MergeFixWorks   MergeFixState = "works"
@@ -77,6 +83,9 @@ const (
 	MergeFixStopped MergeFixState = "stopped"
 	MergeFixFailed  MergeFixState = "failed"
 	MergeFixOff     MergeFixState = "off"
+	MergeFixRestart MergeFixState = "restart"
+	MergeFixUnread  MergeFixState = "unread"
+	MergeFixStale   MergeFixState = "stale"
 )
 
 // MergeFix is the PR's fix loop: its state, its cycle of at most Cap (0:
@@ -128,46 +137,95 @@ const (
 	MergeStagingUnread    MergeStaging = "unread"
 )
 
+// MergeLook is what the PR's automatic fix says of the head: the look of
+// autofix = "open" (its verdict), or autofix = "own"'s start of a loop on
+// magnum's review.
+type MergeLook string
+
+// The looks. MergeLookNone: no automatic fix covers the PR, so no loop
+// comes by itself. MergeLookIdle: it decided on the head, after magnum's
+// review of it, and nothing is open. MergeLookDue: a loop is due (it starts
+// one, or work waits for its start: the settle, a pause, quiet hours).
+// MergeLookWaits: it waits for something that moves by itself, with no work
+// for the fixer yet. MergeLookNeedsYou: only the author can move the PR.
+// MergeLookUnknown: it has not decided on this head since magnum's review.
+const (
+	MergeLookNone     MergeLook = ""
+	MergeLookIdle     MergeLook = "idle"
+	MergeLookDue      MergeLook = "due"
+	MergeLookWaits    MergeLook = "waits"
+	MergeLookNeedsYou MergeLook = "needs_you"
+	MergeLookUnknown  MergeLook = "unknown"
+)
+
 // MergeLineFacts are what MergeLineOf decides from: the PR's head; whether
-// magnum's last review is of it, with a result that reads (Reviewed); the
-// review round of the head (Round); the fix loop (Fix); the open P0 to P2
-// the last review recorded beyond the calls (Problems) and its optional
-// items (Optional: the P3s, new or still open, and the simplifications, the
-// number the status comment's posted line says); the calls the loop left
-// the author (Calls); the required checks at the head (CI); GitHub's review
-// decision (Decision: APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED, "" when
-// the base requires no review) and the merge judge's verdict over the same
-// facts (Verdict); the staging deploy before the merge (Staging); and
-// whether all of it was read (Fresh: false when the registry, the factory's
-// registry or a loop's record did not read).
+// magnum's last review is of it, with a result that reads (Reviewed; a
+// review of the head whose result does not read is ReviewUnread) and a
+// blocking verdict (Blocking); the review round of the head (Round); the
+// fix loop (Fix) and what the automatic fix says of the head (Look); the
+// open P0 to P2 the last review recorded beyond the calls (Problems) and
+// its optional items (Optional: the P3s, new or still open, and the
+// simplifications, the number the status comment's posted line says); the
+// calls the loop left the author (Calls); the checks at the head (CI);
+// GitHub's review decision (Decision: APPROVED, REVIEW_REQUIRED,
+// CHANGES_REQUESTED, "" when the base requires no review; GateUnread while
+// magnum has not read it) and the merge judge's verdict over the same facts
+// (Verdict); the staging deploy before the merge (Staging); and whether the
+// reads worked (Fresh: false when the registry or the factory's registry
+// failed, which a later read mends; a record that does not parse is a fact
+// of its own, never this).
 type MergeLineFacts struct {
-	Head     string
-	Reviewed bool
-	Round    MergeRound
-	Fix      MergeFix
-	Problems int
-	Optional int
-	Calls    []MergeCall
-	CI       MergeCI
-	Decision string
-	Verdict  MergeVerdict
-	Staging  MergeStaging
-	Fresh    bool
+	Head         string
+	Reviewed     bool
+	ReviewUnread bool
+	Blocking     bool
+	Round        MergeRound
+	Fix          MergeFix
+	Look         MergeLook
+	Problems     int
+	Optional     int
+	Calls        []MergeCall
+	CI           MergeCI
+	Decision     string
+	GateUnread   bool
+	Verdict      MergeVerdict
+	Staging      MergeStaging
+	Fresh        bool
 }
 
 // MergeLine is the merge line in its forms: the answer, GitHub's form
 // (Public, markdown, in the third person), the long local form (Local, in
 // the second person, for the board's card and `magnum status`), the
-// board's word (Short: "yes", "review", "fixing 2/5", "your call", "cap
-// 5/5", "stopped", "off", "2 to fix", "CI red", "CI runs", "no CI",
-// "approval", "changes", "conflicts", "draft", "behind", "deploy",
-// "deploying", "retrying", "looking"): the longest fits the board's
-// narrowest title column beside "merge: ".
+// board's word (Short: "yes", "review", "fixing 2/5", "fixing", "your
+// call", "needs you", "cap 5/5", "cap", "stopped", "off", "2 to fix", "to
+// fix", "blocking",
+// "CI red", "CI runs", "no CI", "approval", "changes", "conflicts",
+// "draft", "behind", "deploy", "deploying", "retrying", "waits",
+// "looking"), never longer than MergeShortMax.
 type MergeLine struct {
 	Answer MergeAnswer
 	Public string
 	Local  string
 	Short  string
+}
+
+// MergeShortMax is the room the board's tag has for the line's word
+// (MergeLine.Short), in cells: its narrowest title column (18) less
+// "merge: " and the mark of a cut title. A word whose number would not fit
+// leaves the number out, never a part of it (mergeFit): "fixing 10" for
+// cycle 10 of 12, "to fix" and "cap" for counts that long.
+const MergeShortMax = 10
+
+// mergeFit is the first of words that fits the board's tag
+// (MergeShortMax), from the fullest to the barest; the last one is a fixed
+// word that always fits.
+func mergeFit(words ...string) string {
+	for _, w := range words {
+		if len([]rune(w)) <= MergeShortMax {
+			return w
+		}
+	}
+	return words[len(words)-1]
 }
 
 // mergeBlocksMax is how many blocks a line names.
@@ -184,16 +242,19 @@ type mergeBlock struct {
 	public, lead, then, short string
 }
 
-// MergeLineOf is the merge line of f. "yes" needs all of these: the head
-// reviewed, no round in flight or due, no loop at work or in line, no call
-// open, no P0 to P2 open, the checks passed (or none to pass), the merge
-// the author's by the merge judge, no staging deploy first, and fresh
-// facts. While magnum reviews the head, or waits to, the line names no
-// block and no optional count: that review says them. A loop that stopped
-// (its cap, the author's stop, an error, fixes off) is named only while a
-// problem or a call is left for it. Facts that are not fresh say nothing of
-// the PR: the line is not known yet, and names neither who works on it nor
-// a block, which may be over.
+// MergeLineOf is the merge line of f. "yes" needs all of these read and
+// clear: the head reviewed with a verdict that is not blocking, no round in
+// flight or due, no loop at work, in line or due, a loop record that reads
+// and is current, a look that decided on the head with nothing open (where
+// an automatic fix covers the PR), no call open, no P0 to P2 open, the
+// checks passed (or none to pass), the review gate read, the merge the
+// author's by the merge judge, no staging deploy first, and fresh facts.
+// While magnum reviews the head, or waits to, the line names no block and
+// no optional count: that review says them. A loop that stopped (its cap,
+// the author's stop, an error, fixes off) is named only while a problem or
+// a call is left for it. Facts that are not fresh say nothing of the PR:
+// the line is not known yet, and names neither who works on it nor a
+// block, which may be over.
 func MergeLineOf(f MergeLineFacts) MergeLine {
 	if !f.Fresh {
 		return MergeLine{Answer: MergeNotKnown, Public: "**Merge:** not known yet. Magnum's facts of this PR are not current.",
@@ -201,7 +262,11 @@ func MergeLineOf(f MergeLineFacts) MergeLine {
 	}
 	sha := short(f.Head)
 	work, localWork, workShort := mergeWork(f, sha)
-	reviewing := f.Round != MergeRoundNone || f.Fix.State == MergeFixPushed
+	reviewing := f.Round != MergeRoundNone || f.Fix.State == MergeFixPushed && !mergePosted(f)
+	nobody := "Nobody works on it"
+	if f.Round == MergeRoundNone && (f.Fix.State == MergeFixUnread || f.Fix.State == MergeFixStale) {
+		nobody = "Magnum cannot tell who works on it"
+	}
 	var blocks, unknown []mergeBlock
 	if !reviewing {
 		blocks, unknown = mergeBlocks(f, sha), mergeUnknown(f, sha)
@@ -235,15 +300,15 @@ func MergeLineOf(f MergeLineFacts) MergeLine {
 			local = append(local, joinThen(blocks))
 		}
 	case out.Answer == MergeYes:
-		work, out.Short = "Nobody works on it", "yes"
+		work, out.Short = nobody, "yes"
 		passed := mergeClear(f)
 		public = []string{passed}
 		local = append(local, "nobody works on it", passed)
 	case out.Answer == MergeNotKnown:
-		work, out.Short = "Nobody works on it", "looking"
-		local = append(local, "nobody works on it", joinThen(blocks))
+		work, out.Short = nobody, "looking"
+		local = append(local, strings.ToLower(nobody[:1])+nobody[1:], joinThen(blocks))
 	default:
-		work, out.Short = "Nobody works on it", blocks[0].short
+		work, out.Short = nobody, blocks[0].short
 		local = append(local, blocks[0].lead)
 		if len(blocks) > 1 {
 			local = append(local, "then "+joinThen(blocks[1:]))
@@ -289,6 +354,10 @@ func mergeWork(f MergeLineFacts, sha string) (public, local, word string) {
 	case f.Fix.State == MergeFixPushed && f.Round == MergeRoundRuns:
 		return "The fixer pushed `" + pushed + "` and Magnum reviews it now" + cycle,
 			"the fixer pushed " + pushed + " and magnum reviews it now" + cycle, "review"
+	case f.Fix.State == MergeFixPushed && f.Round == MergeRoundNone && mergePosted(f):
+		// The review of the pushed head is posted: it wins over a loop's
+		// record that still waits for it, and the fixer takes it next.
+		return "The fixer waits in line", "the fixer waits in line", mergeFixing(f.Fix)
 	case f.Fix.State == MergeFixPushed:
 		return "The fixer pushed `" + pushed + "` and Magnum's review of it waits in line" + cycle,
 			"the fixer pushed " + pushed + " and magnum's review of it waits in line" + cycle, "review"
@@ -298,39 +367,62 @@ func mergeWork(f MergeLineFacts, sha string) (public, local, word string) {
 		return "Magnum's review of `" + sha + "` waits in line", "magnum's review of " + sha + " waits in line", "review"
 	case f.Fix.State == MergeFixWorks:
 		return "The fixer works on it now" + cycle, "the fixer works on it now" + cycle, mergeFixing(f.Fix)
+	case f.Fix.State == MergeFixRestart:
+		return "The fixer waits for Magnum's restart" + cycle, "the fixer waits for magnum's restart" + cycle, mergeFixing(f.Fix)
 	case f.Fix.State == MergeFixQueued:
+		return "The fixer waits in line", "the fixer waits in line", mergeFixing(f.Fix)
+	case f.Look == MergeLookDue && f.Fix.State != MergeFixUnread && f.Fix.State != MergeFixStale:
 		return "The fixer waits in line", "the fixer waits in line", mergeFixing(f.Fix)
 	}
 	return "", "", ""
 }
 
-// mergeFixing is the board's word of a loop at work or in line: "fixing
-// 2/5", "fixing 2" for a cap that is not known; a first cycle in line
-// counts as the first.
+// mergePosted reports whether magnum's review of the head f's fixer pushed
+// is posted: its last review is of the PR's head, which is that push.
+func mergePosted(f MergeLineFacts) bool {
+	return f.Reviewed && (f.Fix.Head == "" || f.Fix.Head == f.Head)
+}
+
+// mergeFixing is the board's word of a loop at work, in line or due:
+// "fixing 2/5", "fixing 2" for a cap that is not known or that would not
+// fit the tag (MergeShortMax), "fixing" for a loop that has no record yet
+// or whose cycle alone would not fit; a first cycle in line counts as the
+// first.
 func mergeFixing(fix MergeFix) string {
-	word := "fixing " + strconv.Itoa(max(fix.Cycle, 1))
-	if fix.Cap > 0 {
-		word += "/" + strconv.Itoa(fix.Cap)
+	if fix.Cycle <= 0 && fix.Cap <= 0 {
+		return "fixing"
 	}
-	return word
+	word := "fixing " + strconv.Itoa(max(fix.Cycle, 1))
+	if fix.Cap <= 0 {
+		return mergeFit(word, "fixing")
+	}
+	return mergeFit(word+"/"+strconv.Itoa(fix.Cap), word, "fixing")
 }
 
 // mergeBlocks are what blocks f's merge, in the line's order: the author's
-// decision, the loop's stop, the open problems, CI, the approval, the
-// conflicts (a draft and a branch behind its base with them), the staging
-// deploy.
+// decision (the calls, else a look that says only the author can move the
+// PR), the loop's stop, the open problems (a blocking review that counts
+// none says that it blocks), CI, the approval, the conflicts (a draft and a
+// branch behind its base with them), the staging deploy; and, when none of
+// these says why a look waits, that it waits.
 func mergeBlocks(f MergeLineFacts, sha string) []mergeBlock {
 	var out []mergeBlock
 	if b, ok := mergeCallBlock(f); ok {
 		out = append(out, b)
+	} else if f.Look == MergeLookNeedsYou {
+		out = append(out, mergeBlock{public: "the PR waits for the author", lead: "waits for you", then: "it waits for you", short: "needs you"})
 	}
 	if f.Problems > 0 || len(f.Calls) > 0 {
 		if b, ok := mergeStopBlock(f.Fix); ok {
 			out = append(out, b)
 		}
 	}
-	if f.Problems > 0 {
-		out = append(out, mergeSame(count(f.Problems, "problem", "problems")+" to fix", strconv.Itoa(f.Problems)+" to fix"))
+	switch {
+	case f.Problems > 0:
+		out = append(out, mergeSame(count(f.Problems, "problem", "problems")+" to fix", mergeFit(strconv.Itoa(f.Problems)+" to fix", "to fix")))
+	case f.Blocking:
+		out = append(out, mergeBlock{public: "Magnum's review of `" + sha + "` is blocking", lead: "magnum's review of " + sha + " is blocking",
+			then: "magnum's review of " + sha + " is blocking", short: "blocking"})
 	}
 	switch f.CI {
 	case MergeCIFailed:
@@ -370,6 +462,10 @@ func mergeBlocks(f MergeLineFacts, sha string) []mergeBlock {
 		const words = "a staging deploy of the head is on its way"
 		out = append(out, mergeBlock{public: words, lead: "waits for staging: a deploy of the head is on its way", then: words,
 			short: string(f.Staging)})
+	}
+	if len(out) == 0 && f.Look == MergeLookWaits {
+		out = append(out, mergeBlock{public: "Magnum waits before it decides on a fix of `" + sha + "`",
+			lead: "magnum waits before it decides on a fix of " + sha, then: "magnum waits before it decides on a fix of " + sha, short: "waits"})
 	}
 	return out
 }
@@ -450,7 +546,7 @@ func mergeStopBlock(fix MergeFix) (mergeBlock, bool) {
 		words, word := "the fix loop stopped at its limit of cycles", "cap"
 		if fix.Cap > 0 {
 			words = "the fix loop stopped at its limit of " + count(fix.Cap, "cycle", "cycles")
-			word = "cap " + strconv.Itoa(max(fix.Cycle, fix.Cap)) + "/" + strconv.Itoa(fix.Cap)
+			word = mergeFit("cap "+strconv.Itoa(max(fix.Cycle, fix.Cap))+"/"+strconv.Itoa(fix.Cap), "cap")
 		}
 		return mergeYours(words, word), true
 	case MergeFixStopped:
@@ -465,19 +561,38 @@ func mergeStopBlock(fix MergeFix) (mergeBlock, bool) {
 }
 
 // mergeUnknown is what of f magnum has not read, each as a block of a line
-// that is not known yet: a head it has not reviewed, the head's checks,
-// whether GitHub allows the merge (a merge state it cannot judge, or a
-// check the judge owes that the CI read does not show) and the stagings.
+// that is not known yet: a loop whose record does not read or is not
+// current, a head it has not reviewed (or whose review's result does not
+// read), an automatic fix that has not decided on the head, the head's
+// checks, GitHub's review decision, whether GitHub allows the merge (a
+// merge state it cannot judge, or a check the judge owes that the CI read
+// does not show) and the stagings.
 func mergeUnknown(f MergeLineFacts, sha string) []mergeBlock {
 	var out []mergeBlock
 	add := func(public, local string) {
 		out = append(out, mergeBlock{public: public, lead: local, then: local, short: "looking"})
 	}
-	if !f.Reviewed {
+	switch f.Fix.State {
+	case MergeFixUnread:
+		add("the fix loop's record does not read", "the fix loop's record does not read")
+	case MergeFixStale:
+		add("the fixer's records are not current", "the fixer's records are not current")
+	}
+	switch {
+	case f.Reviewed:
+	case f.ReviewUnread:
+		add("Magnum cannot read the result of its review of `"+sha+"`", "magnum cannot read the result of its review of "+sha)
+	default:
 		add("Magnum has not reviewed `"+sha+"`", "magnum has not reviewed "+sha)
+	}
+	if f.Look == MergeLookUnknown {
+		add("the fixer has not looked at `"+sha+"` yet", "the fixer has not looked at "+sha+" yet")
 	}
 	if f.CI == MergeCIUnknown || (f.Verdict.Class == ChecksOwed && (f.CI == MergeCIPassed || f.CI == MergeCINone)) {
 		add("Magnum has not read the checks of `"+sha+"`", "magnum has not read the checks of "+sha)
+	}
+	if f.GateUnread {
+		add("Magnum has not read GitHub's review decision yet", "magnum has not read GitHub's review decision yet")
 	}
 	switch c := f.Verdict.Class; {
 	case c.Yours(), c == ChecksOwed, c == NoApproval, c == NewApproval, c == Conflicts:

@@ -901,7 +901,9 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	}
 	v, ok := e.statusFor(ctx, pr, rec, reads, now)
 	if !ok {
-		return false
+		// Magnum's lines have nothing new to say: the merge line still
+		// follows the head (status_comment_merge.go).
+		return e.followMergeLine(ctx, repo, pr, rec, now)
 	}
 	if rec.Off != "" {
 		if rec.Off == pr.HeadSHA {
@@ -952,7 +954,8 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	if part != "" {
 		full += "\n\n" + part
 	}
-	text := merge.lead(statusText(full, changed))
+	rest := statusText(full, changed)
+	text := merge.lead(rest)
 	ident := pr.Identity
 	if rec.ID != 0 {
 		ident = cmp.Or(rec.Identity, pr.Identity)
@@ -1014,7 +1017,7 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	}
 	e.saveStatus(ctx, pr.ID, rec)
 	e.saveFactoryShown(ctx, pr.ID, shown, partSum)
-	e.saveMergeShown(ctx, pr.ID, merge)
+	e.saveMergeShown(ctx, pr.ID, merge, rest)
 	verb := "updated"
 	if posted {
 		verb = "posted"

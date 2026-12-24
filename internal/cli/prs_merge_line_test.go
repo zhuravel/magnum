@@ -61,7 +61,7 @@ func TestTheBoardsOwnRowsCarryTheMergeLine(t *testing.T) {
 		}
 	}
 	by := rowsAt(time.Now())
-	want(by, 20, "looking", "merge: not known yet · nobody works on it · magnum has not reviewed abcdef0, magnum has not read the checks of abcdef0")
+	want(by, 20, "looking", "merge: not known yet · nobody works on it · magnum has not reviewed abcdef0, magnum has not read the checks of abcdef0, magnum has not read GitHub's review decision yet")
 	want(by, 24, "review", "merge: not yet · magnum reviews abcdef0 now")
 	if o := by[23].Open; o != nil {
 		t.Errorf("alice's #23 carries %+v", o)
