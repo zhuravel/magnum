@@ -22315,14 +22315,16 @@ type Runtime interface {
 	// as it is (runtime ask_fix.go).
 	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
-	// StopAsk and StopAskFix are EndAsk and EndAskFix for a turn the factory
-	// cut (a staging walk that ended before its walker's verdict): the role's
-	// agent is interrupted first, its run abandoned, never in a pane you are
-	// in (agents.ErrHumanActive, nothing sent). LiveAsks are the live
+	// StopAsk and StopAskFix end a turn the factory cut (a staging walk
+	// that ended before its walker's verdict): the role's runs are
+	// abandoned and its agent gets one esc, which interrupt false keeps
+	// back, as you in its pane (agents.ErrHumanActive) and a pane not proven
+	// the session's do. They park nothing and wait for nothing: EndAsk and
+	// EndAskFix park the session once it rests. LiveAsks are the live
 	// sessions of role the asks started, whichever daemon asked them
 	// (staging_qa_park.go; runtime ask_stop.go).
-	StopAsk(ctx context.Context, t registry.Task, role string) error
-	StopAskFix(ctx context.Context, w registry.PRWork, role string) error
+	StopAsk(ctx context.Context, t registry.Task, role string, interrupt bool) error
+	StopAskFix(ctx context.Context, w registry.PRWork, role string, interrupt bool) error
 	LiveAsks(ctx context.Context, role string) ([]runtime.LiveAsk, error)
 	// AskWalk is AskFix for the staging walker of your own PR without a task
 	// (staging_qa_own.go): it makes the work's fix row first when the work
@@ -25195,6 +25197,24 @@ type PaneFocus struct {
     and herdr moves it by itself when a workspace opens or closes; herdr showing
     you at work in a factory pane does.
 
+type RowBusyError struct {
+	// Asked is the role whose park was refused, Role the one at work, Key
+	// the row's task or PR.
+	Asked, Role, Key string
+}
+    RowBusyError is the refusal of an asked role's park (EndAsk, EndAskFix)
+    for another role's turn on the same owner row: Role, whose run is in
+    flight there (the task's liaison or another asked role, the PR's fixer).
+    The agents' park refuses a row while any run on it is in flight and
+    names the run's id alone, which reads as the asked role's own turn. It is
+    agents.ErrBusy: the park is tried again once that turn ended, and no key was
+    sent.
+
+func (e *RowBusyError) Error() string
+
+func (e *RowBusyError) Unwrap() error
+    Unwrap is agents.ErrBusy: nothing was parked, and nothing typed.
+
 type Runtime struct {
 	// Has unexported fields.
 }
@@ -25326,7 +25346,9 @@ func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) erro
     pane it parks nothing and says so (an error wrapping agents.ErrHumanActive):
     the session stays live, and its caller parks it once you left, so no later
     Ask of the role meets a live session whose prompt went out (Ask sends a
-    session's first prompt once) and sends it nothing.
+    session's first prompt once) and sends it nothing. While another role's
+    turn runs on the row it parks nothing either, and names that role (a
+    *RowBusyError, agents.ErrBusy: parkAsk).
 
 func (r *Runtime) EndAskFix(ctx context.Context, w registry.PRWork, role string) error
     EndAskFix parks the session of role that AskFix started for PR work w:
@@ -25336,6 +25358,8 @@ func (r *Runtime) EndAskFix(ctx context.Context, w registry.PRWork, role string)
     as EndAsk does: the session stays live, and its caller parks it once you
     left, so no later AskFix of the role meets a live session whose prompt went
     out (AskFix sends a session's first prompt once) and sends it nothing.
+    While the fixer's turn runs on the row it parks nothing either, and names
+    the fixer's role (a *RowBusyError, agents.ErrBusy: parkAsk).
 
 func (r *Runtime) EndPauses()
     EndPauses ends every usage or overload pause past its end and writes its
@@ -25769,15 +25793,16 @@ func (r *Runtime) StartOver(ctx context.Context, t registry.Task, a registry.Att
     nothing and answers the drain's *WaitError: the role stays lost, and the
     stage applies your answer once the drain is lifted.
 
-func (r *Runtime) StopAsk(ctx context.Context, t registry.Task, role string) error
-    StopAsk is EndAsk for a turn the factory cut: the session of role that Ask
-    started for task t is parked after its turn is ended (stopAsk). No row,
-    or no live session of the role, is nothing to stop.
+func (r *Runtime) StopAsk(ctx context.Context, t registry.Task, role string, interrupt bool) error
+    StopAsk ends the turn of role's session that Ask started for task t,
+    for a turn the factory cut (stopAsk; interrupt false sends no key). No row,
+    or no live session of the role, is nothing to stop. It parks nothing:
+    EndAsk does, once the agent rests.
 
-func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string) error
-    StopAskFix is EndAskFix for a turn the factory cut: the session of role that
-    AskFix or AskWalk started for PR work w is parked after its turn is ended
-    (stopAsk). The fixer's own session on the row is left as it is.
+func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string, interrupt bool) error
+    StopAskFix is StopAsk for the session of role that AskFix or AskWalk started
+    for PR work w. The fixer's own session and runs on the row are left as they
+    are.
 
 func (r *Runtime) StopFixer(ctx context.Context, id int64) error
     StopFixer parks the fixer of PR work id at your stop of its fix loop

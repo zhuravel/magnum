@@ -9669,17 +9669,27 @@ is, `void has recorded no deployment since Nov 20 09:14`, and 90 minutes after i
 wait goes on), and the env's `settle` past that deployment (`QA on void starts at 14:05, once its deployment of
 a1b2c3d settles (15m)`); one walk per env at a time across the tasks, and one per task. A walk ends when its task
 leaves published (its PR merged or closed, the task stopped or let go): interrupted, counted toward nothing, its
-browser stopped and its walker stopped, and the env is free at once for another task's walk. A walk that is cut
-so (also by the daemon's stop, or found left by a daemon that is gone) has nothing more to read from its walker's
-turn: the factory sends the walker an interrupt, ends its run and then parks it. It never does that in a pane you
-are in: there it sends no key and parks nothing until you left. A walk that ends by itself parks its walker
-without an interrupt. The walker writes its verdict last, a few seconds before its own turn ends, so that park can
-meet the turn still running: such a park, and one that your being in its pane refuses, is owed. The log says so
-once as info (`staging QA: the walker's turn still runs: its park is owed`, `staging QA: you are in the walker's
-pane: its park is owed`), never as a warning. Each staging pass then reads the live walker sessions from the agents
+browser stopped and its walker's turn ended, and the env is free at once for another task's walk. A walk that is
+cut so (also by the daemon's stop, or found left by a daemon that is gone) has nothing more to read from its
+walker's turn: the factory ends the walker's run and sends it one interrupt (an esc). It parks nothing at the cut
+and waits for nothing there, since the daemon's stop cuts every walk on its way out: the next staging pass parks
+the walker once it rests. The interrupt is never sent into a pane you are in, never into a pane that herdr no
+longer shows as the walker's own, and never for the walk a daemon that is gone left (the new daemon cannot know
+who typed in the pane while none ran): that walker ends its turn by itself, and a walk that begins while it still
+works waits for it (`the last walk's walker is not parked yet (the walker's turn still runs), and a walk never
+reuses it`, 5 minutes, at most 4 times at a head). A walk that ends by
+itself parks its walker without an interrupt. The walker writes its verdict last, a few seconds before its own
+turn ends, so that park can meet the turn still running: such a park, one that another role's turn on the walker's
+row refuses (the task's liaison, the PR's fixer) and one that your being in its pane refuses, is owed. The log
+says so once as info, with the true cause (`staging QA: the walker's turn still runs: its park is owed`, `staging
+QA: another role's turn runs on the walker's row: its park is owed`, `staging QA: you are in the walker's pane:
+its park is owed`), never as a warning. Each staging pass then reads the live walker sessions from the agents
 registry and parks every one that has no walk in flight, so a restart of the daemon forgets no walker: the new
 daemon's first pass parks what the old one left. A park that fails for another cause is a warning, said once while
-the cause stays the same, and is tried again 10 minutes later.
+the cause stays the same, and is tried again 10 minutes later. A walker at rest whose pane is not ready for its
+quit is such a cause (`staging QA: a live walker no walk needs is not ready for its quit: its park is tried again
+later`, with the state, as `state=composer` for text left in its composer, and its shape, never the text): the
+factory clears no composer, so clear it or close the pane.
 
 The walk: the factory starts its own headless Chrome (`[factory] browser`, on a Linux server the first Chrome or
 Chromium on the `PATH`) and runs the env's `sign_in` command outside any pane, with the browser's DevTools address,
@@ -9737,7 +9747,7 @@ the env's QA (`QA` walking, `QA ✓`, `QA ✗ 2` with its bugs, `QA …` waiting
 yours) and the task card one STAGING QA line per env with why. Everything is in `<task>/staging-qa.json`, so a
 restart keeps it: a walk the daemon's stop or a crash cut is walked afresh and counts toward nothing, but after 2
 cut walks at one head the env needs you (`2 walks at a1b2c3d were cut before their verdict`). The daemon's stop
-ends a walk's sign-in or ask first, then interrupts and parks its walker and stops its browser. A walk waits, with no browser, no
+ends a walk's sign-in or ask first, then ends its walker's turn and stops its browser (the next daemon's first pass parks the walker). A walk waits, with no browser, no
 sign-in and no run, while the walker's kind is paused (a usage limit until its reset, a logout, an overload) or,
 for a walker on Codex, while Codex's budget is at `[usage] codex_soft`. A walker whose start is still held at its
 ask, or whose ask meets its row in use, ends its run uncounted, and the next walk starts 5 minutes later. After 4
@@ -9788,7 +9798,8 @@ role checked nothing, and needs you.
 
 A check that needs a step the walk must never take (a page off the env's host, a console or a database, a sign-out
 or a sign-in, a password, another account's data) is a BLOCKED row with the cause `rule`, and its `why` names the
-step and who can see the proof. `harness` is only for what a second walk can avoid: a session that expired, a
+step and who can see the proof (a `rule` row with an empty `why` is refused, as a row with an unknown cause is).
+`harness` is only for what a second walk can avoid: a session that expired, a
 selector, the tool, a browser that stopped. A `rule` row is handled as a `role` row is: no bug, and no reason to
 walk again, since a second walk cannot take that step either. The walk passes on its other checks
 (`passed at a1b2c3d · 8/9 checks · 1 check needs a step QA never takes`), and the PR's status comment counts the

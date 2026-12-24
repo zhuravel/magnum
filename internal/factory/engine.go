@@ -149,14 +149,16 @@ type Runtime interface {
 	// as it is (runtime ask_fix.go).
 	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
-	// StopAsk and StopAskFix are EndAsk and EndAskFix for a turn the factory
-	// cut (a staging walk that ended before its walker's verdict): the role's
-	// agent is interrupted first, its run abandoned, never in a pane you are
-	// in (agents.ErrHumanActive, nothing sent). LiveAsks are the live
+	// StopAsk and StopAskFix end a turn the factory cut (a staging walk
+	// that ended before its walker's verdict): the role's runs are
+	// abandoned and its agent gets one esc, which interrupt false keeps
+	// back, as you in its pane (agents.ErrHumanActive) and a pane not proven
+	// the session's do. They park nothing and wait for nothing: EndAsk and
+	// EndAskFix park the session once it rests. LiveAsks are the live
 	// sessions of role the asks started, whichever daemon asked them
 	// (staging_qa_park.go; runtime ask_stop.go).
-	StopAsk(ctx context.Context, t registry.Task, role string) error
-	StopAskFix(ctx context.Context, w registry.PRWork, role string) error
+	StopAsk(ctx context.Context, t registry.Task, role string, interrupt bool) error
+	StopAskFix(ctx context.Context, w registry.PRWork, role string, interrupt bool) error
 	LiveAsks(ctx context.Context, role string) ([]runtime.LiveAsk, error)
 	// AskWalk is AskFix for the staging walker of your own PR without a task
 	// (staging_qa_own.go): it makes the work's fix row first when the work

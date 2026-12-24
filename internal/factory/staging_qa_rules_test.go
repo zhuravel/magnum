@@ -21,8 +21,9 @@ import (
 
 // A walk ends when its task leaves published (here its PR merges mid-walk):
 // interrupted, its record written, the factory's browser for it stopped, its
-// walker parked, its sign-in's output gone, and void's walk free at once, so
-// the other task waiting on void walks it.
+// walker's turn ended (the next pass parks the walker), its sign-in's output
+// gone, and void's walk free at once, so the other task waiting on void
+// walks it.
 func TestAWalkEndsWhenItsTaskLeavesPublished(t *testing.T) {
 	r := newStagingQARig(t)
 	other := r.h2Task("PR-12361", PRRef{Repo: followRef.Repo, Number: 4531})
@@ -31,7 +32,11 @@ func TestAWalkEndsWhenItsTaskLeavesPublished(t *testing.T) {
 	if o := readStagingQA(r.layout.FactoryTaskDir(other.ID)).find("void"); o == nil || !strings.Contains(o.Why, "one walk per environment at a time") {
 		t.Fatalf("the other task's void before the merge: %+v", o)
 	}
-	parks := len(r.rt.endAskCalls())
+	walker := liveAskKey(r.task.ID, 0, config.FactoryStagingWalkerRole)
+	parked := func() int {
+		return len(slices.DeleteFunc(r.rt.endAskCalls(), func(key string) bool { return key != walker }))
+	}
+	parks := parked()
 	r.prIs(store.GHMerged, r.clock.Now())
 	r.step()
 	if got := r.reload(r.task.ID); got.State != registry.TaskDone {
@@ -42,8 +47,10 @@ func TestAWalkEndsWhenItsTaskLeavesPublished(t *testing.T) {
 		!strings.Contains(got.Runs[0].Why, "the task is done: its walk ends") {
 		t.Fatalf("the walk of a task that left published: %+v", got)
 	}
-	if !slices.Contains(r.copies.stoppedBrowsers, fmt.Sprintf("staging-%d-void", r.task.ID)) || len(r.rt.endAskCalls()) <= parks {
-		t.Fatalf("browsers stopped %v, parks %v; want the walk's browser stopped and its walker parked", r.copies.stoppedBrowsers, r.rt.endAskCalls())
+	if !slices.Contains(r.copies.stoppedBrowsers, fmt.Sprintf("staging-%d-void", r.task.ID)) ||
+		!slices.Equal(r.rt.stopAskCalls(), []string{walker + "+esc"}) || parked() != parks {
+		t.Fatalf("browsers stopped %v, stops %v, parks %v; want the walk's browser stopped, its walker's turn ended and no park at the cut",
+			r.copies.stoppedBrowsers, r.rt.stopAskCalls(), r.rt.endAskCalls())
 	}
 	if _, err := os.Stat(r.e.signInOut(r.task.ID, "void")); !os.IsNotExist(err) {
 		t.Errorf("the sign-in's output of the ended walk: %v", err)
@@ -52,6 +59,9 @@ func TestAWalkEndsWhenItsTaskLeavesPublished(t *testing.T) {
 		t.Fatalf("the ended walk stays in the daemon's memory: %+v", w)
 	}
 	r.step()
+	if parked() != parks+1 {
+		t.Fatalf("parks %v after the next pass, want the cut walk's walker parked by it", r.rt.endAskCalls())
+	}
 	if o := readStagingQA(r.layout.FactoryTaskDir(other.ID)).find("void"); o == nil || o.State != StagingQAWalking {
 		t.Fatalf("the other task's void after the merge: %+v, want it walking", o)
 	}
@@ -322,19 +332,19 @@ func TestAWalkNeverReusesALiveWalkerSession(t *testing.T) {
 	}
 }
 
-// The daemon's stop ends a walk's ask before it parks the walker: the cut
-// cancels the ask and waits for it, so no ask starts a walker after its
-// park.
-func TestADrainEndsTheWalkersAskBeforeItParksIt(t *testing.T) {
+// The daemon's stop ends a walk's ask before it ends the walker's turn: the
+// cut cancels the ask and waits for it, so no ask starts a walker, or sends
+// it its prompt, after the stop that would have ended its turn.
+func TestADrainEndsTheWalkersAskBeforeItEndsTheWalkersTurn(t *testing.T) {
 	r := newStagingQARig(t)
 	entered, ended := make(chan struct{}), make(chan struct{})
-	parksAtEnd := -1
+	stopsAtEnd := -1
 	r.rt.mu.Lock()
 	r.rt.askWait = func(ctx context.Context) {
 		close(entered)
 		<-ctx.Done()
-		time.Sleep(50 * time.Millisecond) // a park that does not wait for the ask comes first
-		parksAtEnd = len(r.rt.endAskCalls())
+		time.Sleep(50 * time.Millisecond) // a stop that does not wait for the ask comes first
+		stopsAtEnd = len(r.rt.stopAskCalls())
 		close(ended)
 	}
 	r.rt.mu.Unlock()
@@ -352,9 +362,12 @@ func TestADrainEndsTheWalkersAskBeforeItParksIt(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the walker's ask outlived the daemon's stop")
 	}
-	if parksAtEnd != parks || len(r.rt.endAskCalls()) != parks+1 {
-		t.Fatalf("parks as the ask ended %d, after the stop %d (before it %d); want the ask ended before the park", parksAtEnd,
-			len(r.rt.endAskCalls()), parks)
+	if stopsAtEnd != 0 || len(r.rt.stopAskCalls()) != 1 {
+		t.Fatalf("stops as the ask ended %d, after the daemon's stop %d; want the ask ended before the walker's turn is", stopsAtEnd,
+			len(r.rt.stopAskCalls()))
+	}
+	if n := len(r.rt.endAskCalls()) - parks; n != 0 {
+		t.Fatalf("%d parks at the daemon's stop, want none: the next daemon's first pass parks the walker", n)
 	}
 	if got := r.env("void"); got.Runs[0].Outcome != walkInterrupted || got.Runs[0].Cut != qaCutDrain {
 		t.Fatalf("the cut run %+v", got.Runs[0])

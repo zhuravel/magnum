@@ -48873,47 +48873,82 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The PR's status comment keeps its states and its words: its file carries a state and counts, and a `rule` row
     counts among the blocked ones, as a `role` row does (`statusQAOf`). The PDF report prints the row as BLOCKED
     with `Cause: rule` and the walker's note. A verdict with any other cause is refused with "a BLOCKED row's cause
-    is harness, app, role or rule".
+    is harness, app, role or rule". A `rule` row with an empty `why` is refused too (`checkQARows`: "a BLOCKED row
+    whose cause is rule names in its why the step the walk must never take, and who can see the proof"), since
+    that `why` is the reason of the needs-you line; the walker is told so and writes its verdict again. The other
+    causes keep a `why` that may be empty.
   - Not covered: the retake walker's `blocked` entries keep their two causes (`harness` or `app`): a retake
     captures pages again and walks no acceptance check.
   - Tests, failing first: `TestAWalkBlockedByItsOwnRulesIsNotWalkedAgain` (a pass that names the rule's check and
     counts it among the status comment's blocked rows, a walk of `rule` rows alone and one of `rule` and `role`
-    rows that need you after one walk, and a `harness` row that still causes a second walk) and
-    `TestTheStagingWalkersPromptNamesTheRuleCause`. The prompt has no golden file. No migration, no configuration
-    key, no new dependency; new export `factory.QACauseRule`.
+    rows that need you after one walk, and a `harness` row that still causes a second walk),
+    `TestARuleRowNamesTheStepInItsWhy` and `TestTheStagingWalkersPromptNamesTheRuleCause`. The prompt has no golden
+    file. No migration, no configuration key, no new dependency; new export `factory.QACauseRule`.
 
-- **A staging walker's owed park is no warning** (2026-12-24, spec 03 of the 2026-12-24 run; amends "A walker's
-  park the walk's end could not make is tried again").
+- **A staging walker's owed park is no warning, and names its true cause** (2026-12-24, spec 03 of the 2026-12-24
+  run; amends "A walker's park the walk's end could not make is tried again").
   - Why. The walker writes its verdict seconds before its turn ends, so the park at the walk's end is refused
     each time with "agent busy", and the retry of 2026-12-17 makes it later (3 of 3 since then, after 5, 6 and 45
     seconds). The log called that expected refusal a warning: 16 lines by 2026-12-24, each one read as a fault.
-  - The rule (internal/factory/staging_qa_park.go, `endWalker`). A park that the walker's own turn refuses
-    (`agents.ErrBusy`) is logged as info, once: `staging QA: the walker's turn still runs: its park is owed`. One
-    that your being in its pane refuses (`agents.ErrHumanActive`) is info too: `staging QA: you are in the walker's
-    pane: its park is owed`. The tries after say nothing until the park works (`staging QA: parked a live walker no
-    walk needs`). Any other failure keeps the warning, `staging QA: park the walker`.
-  - Test, failing first: `TestAWalkersOwedParkIsNoWarning` (the log captured: no warning and the info line once
-    for the turn and for you, the one warning for a park herdr refused). No migration, no configuration key, no
-    new dependency, no new export.
+    The agents' park also refuses a row while any run on it is in flight and names the run's id alone, so a
+    walker at rest beside the task's liaison or the PR's fixer at work read as "the walker's turn still runs".
+  - The rule (internal/factory/staging_qa_park.go, `endWalker`, `parkOwed`). A park that the walker's own turn
+    refuses (`agents.ErrBusy`) is logged as info, once: `staging QA: the walker's turn still runs: its park is
+    owed`. One that another role's turn on the walker's row refuses is info too, and says so: `staging QA: another
+    role's turn runs on the walker's row: its park is owed`, with the role in its error. `Runtime.EndAsk` and
+    `EndAskFix` tell the two apart before the park (`runtime.RowBusyError`, still `agents.ErrBusy`: a run of
+    another role in flight while none of the asked role's is). One that your being in its pane refuses
+    (`agents.ErrHumanActive`) is `staging QA: you are in the walker's pane: its park is owed`. The tries after say
+    nothing until the park works (`staging QA: parked a live walker no walk needs`). Any other failure keeps the
+    warning, `staging QA: park the walker`.
+  - Tests, failing first: `TestAWalkersOwedParkIsNoWarning` (the log captured: no warning and the one info line of
+    the true cause for the walker's turn, for another role's turn and for you; the one warning for a park herdr
+    refused) and `TestEndAskNamesTheOtherRoleWhoseTurnRefusesThePark` (internal/factory/runtime: a task's row and
+    a PR work's fix row). No migration, no configuration key, no new dependency; new export
+    `runtime.RowBusyError`.
 
-- **A cut staging walk stops its walker, and a restart forgets no walker** (2026-12-24, spec 03 of the 2026-12-24
-  run; amends "A walker's park the walk's end could not make is tried again" and replaces its list in memory).
+- **A cut staging walk ends its walker's turn, the next pass parks it, and a restart forgets no walker**
+  (2026-12-24, spec 03 of the 2026-12-24 run; amends "A walker's park the walk's end could not make is tried
+  again" and replaces its list in memory).
   - Why. You reported that the walker of a staging walk "could not be parked". The walk was cut (its PR merged
     during run 3), and a cut walk only parked its walker: the park met the turn at work, and the walker went on,
     on a browser the factory had stopped, until its turn ended by itself. The park that was owed lived in the
     daemon's memory (`oweWalkerPark`), so a restart of the daemon dropped it and the walker stayed live.
-  - A cut walk stops its walker (`endWalker`, `walkerCut`; internal/factory/runtime/ask_stop.go). A walk that is
-    cut because its task left published, your PR left your list or the env's QA went off (`task`), because the
-    daemon stopped (`drain`) or because the daemon that walked it is gone (`crash`) has nothing more to read from
-    its walker's turn. `Runtime.StopAsk` (a task's walker, beside its liaison) and `StopAskFix` (your own PR's, on
-    its work's fix row) end that turn as `magnum abort` ends a fixer's: one esc to the walker's agent, its runs
-    in flight abandoned ("the factory cut its walk"), then `agents.ParkStopped`, which waits up to 10 seconds for
-    herdr to show the agent at rest and tries the park up to 3 times. Only the walker's own session is parked:
-    the task's liaison and the PR's fixer are left as they are, and their run on the row still refuses the park
-    (`agents.ErrBusy`), which is then owed.
-  - `agents.ErrHumanActive` is kept: while you are in the walker's pane the stop sends no key, ends no run and
-    parks nothing, and says so. The park is owed, and the passes after park the walker once you left, without an
-    interrupt.
+  - A cut walk ends its walker's turn (`endWalker`, `cutWalker`, `walkerCut`; internal/factory/runtime/ask_stop.go).
+    A walk that is cut because its task left published, your PR left your list or the env's QA went off (`task`),
+    because the daemon stopped (`drain`) or because the daemon that walked it is gone (`crash`) has nothing more
+    to read from its walker's turn. `Runtime.StopAsk` (a task's walker, beside its liaison) and `StopAskFix` (your
+    own PR's, on its work's fix row) abandon the walker's runs in flight ("the factory cut its walk"), in every
+    case, and send its agent one esc. Only the walker's own runs and agent are touched: the task's liaison and
+    the PR's fixer are left as they are.
+  - The cut parks nothing and waits for nothing. The daemon's stop cuts every walk in flight on its way out
+    (`stopStagingWalks`, the first of its deferred stops), inside the 35 seconds its background work has and
+    launchd's 45. The first version of this rule parked at the cut (`agents.ParkStopped`). Measured with the fake
+    clock, that was 14 seconds per walk for a walker that ignores its esc (ten looks a second apart for the agent
+    to rest, two gaps of 2 seconds between three parks); the review of that version put a park that goes through
+    a few seconds higher, and a walker that rests while its exit hangs through three tries at about 47 seconds.
+    Two such walks would end the daemon before its other stops ran. The park is the next staging pass's
+    (`parkLeftWalkers`), and after a stop the next daemon's first pass. That holds for every cut, not the drain
+    alone: no test showed a cut that needs the park at once.
+  - Cost of a cut on the stop path now, measured the same way: 0 seconds of waits
+    (`TestStopAskEndsTheTurnAndLeavesTheParkToTheNextPass`), at most two herdr snapshots and one key per walk. The
+    cut's wait for a sign-in or an ask in flight to end at its cancel is unchanged (`stagingCutWait`, 10 seconds at
+    most, none for a walk whose walker walks), and the ask still ends before the walker's turn is ended.
+  - The esc is guarded three ways (`stopAsk`). You in the walker's pane keep it back (`agents.ErrHumanActive`,
+    said as info: `staging QA: you are in the walker's pane: the cut sends it no key, and its park is owed`). The
+    pane must be proven the session's first (`ownsPane`: a fresh herdr snapshot shows the session's agent, by its
+    name, in the pane the session records, the rule the agents hold a close and a key to), since herdr numbers its
+    panes again after a restart. And the walk a daemon that is gone left (`crash`) is cut with no key at all: the
+    cut runs at the new daemon's first pass, whose record of your focus starts empty, so it cannot know who typed
+    in the pane while no daemon ran. That walker ends its turn by itself, its browser stopped, and the pass parks
+    it then.
+  - A walk that begins while the last walk's walker is still at work (after a crash cut, mostly) parks that
+    walker before its ask, and the park is refused for the turn. That ended the walk as one that needs you ("the
+    walker's last session cannot be parked"). It is a wait now (`askWalker`): the walk ends held (`held`, the cut
+    of an ask that met its row in use), uncounted, with `the last walk's walker is not parked yet (the walker's
+    turn still runs), and a walk never reuses it` (or `another role's turn runs on the walker's row`, `parkOwed`),
+    and starts again after `stagingHeldWait` (5 minutes), at most `stagingHeldMax` (4) times at a head. You in the
+    walker's pane and a park that fails for another cause still need you.
   - A walk that ends by itself (its verdict judged, refused or kept at the cap, a walk held at its ask) parks its
     walker as before, with no interrupt: the walker ends its own turn within seconds, and a held walk's row is in
     use by another turn or by you.
@@ -48921,25 +48956,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
     too, reads the live sessions of the walker role from the agents registry (`Runtime.LiveAsks`: the sessions on
     the tasks' liaison rows and the PR works' fix rows) and parks each one whose task or PR work has no walk in
     flight, whichever daemon asked it. A walker whose task or PR has a walk in flight is that walk's own, or
-    about to be: the walk parks it first and asks a fresh one. A park refused for the walker's turn or for you is
-    tried again at the next pass. One that fails for another cause is no longer given up: it is logged, once
-    while the cause stays the same, and tried again `walkerParkRetry` (10 minutes) later, as long as the walker is
-    live. The pass runs only while herdr answers, as a walk's start does.
+    about to be: the walk parks it first and asks a fresh one. A park refused for a turn on the walker's row or
+    for you is tried again at the next pass. One that fails for another cause is no longer given up: it is
+    logged, once while the cause stays the same, and tried again `walkerParkRetry` (10 minutes) later, as long as
+    the walker is live. The pass runs only while herdr answers, as a walk's start does.
+  - A walker at rest whose pane is not ready for its quit is such a cause (`walkerParkFailed`). An esc that lands
+    before the walker's first output puts its prompt back in the composer, and the park's look before its keys
+    refuses a composer that is not bare (`agents.QuitLookError`, which is `agents.ErrBusy`). Read as "its turn goes
+    on", that was a try at each pass for good, with no word and two events per try in the agents registry. It is
+    one warning that names the state and its shape, never its text (`staging QA: a live walker no walk needs is
+    not ready for its quit: its park is tried again later`, `state=composer`, `what="its composer holds 3 lines,
+    the first 80 characters long"`, `again_in=10m0s`; at a walk's own end `staging QA: the walker's pane is not
+    ready for its quit: its park is tried again later`), and a try every 10 minutes. The factory clears no
+    composer: the look cannot tell the walker's own prompt from text you typed, the digest it gives is of the
+    screen's lines and not of the prompt, and the one park that clears a named composer (`agents.QuitOrForce`, the
+    review daemon's quit before a checkout moves) needs that daemon's rule of looks and its drafts folder. Clear
+    the composer, or close the pane, and the next try parks the walker.
   - "At the daemon's start" is the first tick's staging pass, moments after the start: `startup` gets no call of
     its own, because it runs before the first check that herdr answers.
-  - Cost: the daemon's stop takes longer by the walker's interrupt, 1 to 2 seconds for a walker that stops at
-    its esc and at most about 15 seconds for one that does not. A daemon that launchd ends before that leaves the
-    walk in flight in its record, and the next daemon cuts it as a crash and stops its walker.
-  - Not covered: a walk that its 50-minute cap ends with no verdict is not a cut, so its walker is parked and not
-    interrupted, and the passes park it once its turn ends. The pass reads the role by its configured name
-    (`fx-qa-staging`), as the walk's own park always did: a walker that ran under another role's name is not seen.
-  - Tests, failing first: `TestACutWalkInterruptsItsWalkerBeforeThePark` (internal/factory: the PR merged, the
-    daemon's stop, a daemon that was gone, your own PR that left your list, against a walk its verdict ended, and
-    you in the pane), `TestALiveWalkerWithNoWalkIsParkedAfterARestart` (a task's and your own PR's),
-    `TestALiveWalkerIsNotParkedWhileAWalkOfItsSubjectIsInFlight`, `TestAnOwedWalkerParkThatFailsForAnotherCauseWaits`
-    and `TestAWalkersParkYouRefusedIsTriedAgainAndAnotherFailureWaits` (the retry after 10 minutes, logged once);
-    `TestStopAskInterruptsAWalkerAtWorkAndParksIt`, `TestStopAskFixInterruptsAWalkerAtWorkAndParksIt`,
-    `TestStopAskOfAWalkerAtRestSendsNoEsc`, `TestACutWalkLeavesAPaneYouTypeInAlone` and
+  - Known, not covered. A walk that its 50-minute cap ends with no verdict is not a cut, so its walker is parked
+    and not interrupted, and the passes park it once its turn ends. The pass reads the role by its configured
+    name (`fx-qa-staging`), as the walk's own park always did: a walker that ran under another role's name is not
+    seen. A hold of 10 minutes is kept per task or PR work, not per session: a fresh walker asked while the last
+    one's hold runs inherits what is left of it, so a park of its own that a pass would make waits up to 10
+    minutes (its walk's end still tries it at once). The event of a print that failed ("A staging walk whose print
+    fails says once where its page is") goes through the scrub of what the factory keeps, which masks a part of
+    the page's path that looks like a host name (a folder named like `shop.example.com`): the path in the event is
+    then not the one on disk.
+  - Tests, failing first: `TestACutWalkEndsItsWalkersTurnAndTheNextPassParksIt` (internal/factory: the PR merged,
+    the daemon's stop, a daemon that was gone and gets no key, your own PR that left your list, against a walk its
+    verdict ended, and you in the pane), `TestAWalkerWhosePaneIsNotReadyForItsQuitIsTriedEveryTenMinutesAndSaidOnce`
+    (after the cut's esc and at a walk's end), `TestAWalkWhoseLastWalkerStillWorksWaitsForIt`,
+    `TestADrainEndsTheWalkersAskBeforeItEndsTheWalkersTurn`, `TestALiveWalkerWithNoWalkIsParkedAfterARestart` (a
+    task's and your own PR's), `TestALiveWalkerIsNotParkedWhileAWalkOfItsSubjectIsInFlight`,
+    `TestAnOwedWalkerParkThatFailsForAnotherCauseWaits` and
+    `TestAWalkersParkYouRefusedIsTriedAgainAndAnotherFailureWaits` (the retry after 10 minutes, logged once);
+    `TestStopAskEndsTheTurnAndLeavesTheParkToTheNextPass`, `TestStopAskFixEndsTheTurnOfAWalkerOnAFixRow`,
+    `TestStopAskOfAWalkerAtRestSendsNoEsc`, `TestStopAskOfACrashCutSendsNoKey`,
+    `TestStopAskSendsNoKeyToAPaneThatIsNotProvenTheSessions`, `TestACutWalkLeavesAPaneYouTypeInAlone` and
     `TestLiveAsksNameTheTasksAndWorksWhoseRoleIsLive` (internal/factory/runtime). No migration, no configuration
     key, no new dependency; new exports `runtime.LiveAsk`, `Runtime.LiveAsks`, `Runtime.StopAsk` and
     `Runtime.StopAskFix`, and the same three methods in the `factory.Runtime` interface.

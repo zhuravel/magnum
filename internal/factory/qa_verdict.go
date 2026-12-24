@@ -666,10 +666,11 @@ func readQAVerdict(taskDir, runRel string, since time.Time, want qaWant) (QAVerd
 // checkQARows is what is wrong with a staging verdict's rows ("" for
 // nothing): pages maps its page ids to their paths, checks are the
 // acceptance checks' ids. Each row names a known check once, a result of
-// PASS, FAIL or BLOCKED, a cause of harness or app for a BLOCKED one alone,
-// and a page of the verdict (a PASS or FAIL row always: the page that shows
-// it, which the factory checks; a BLOCKED one may name none); each check
-// has its row.
+// PASS, FAIL or BLOCKED, a cause of harness, app, role or rule for a
+// BLOCKED one alone (a rule row with its why: the needs-you line of a walk
+// whose every check is one gives it as the reason), and a page of the
+// verdict (a PASS or FAIL row always: the page that shows it, which the
+// factory checks; a BLOCKED one may name none); each check has its row.
 func checkQARows(rows []QARow, pages map[string]string, checks []string) string {
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -683,6 +684,8 @@ func checkQARows(rows []QARow, pages map[string]string, checks []string) string 
 			return "row " + qaWord(r.Check) + ": result " + qaWord(r.Result) + " is not PASS, FAIL or BLOCKED"
 		case r.Result == QARowBlocked && !slices.Contains([]string{QACauseHarn, QACauseApp, QACauseRole, QACauseRule}, r.Cause):
 			return "row " + qaWord(r.Check) + ": a BLOCKED row's cause is harness, app, role or rule, not " + qaWord(r.Cause)
+		case r.Cause == QACauseRule && strings.TrimSpace(r.Why) == "":
+			return "row " + qaWord(r.Check) + ": a BLOCKED row whose cause is rule names in its why the step the walk must never take, and who can see the proof"
 		case r.Result != QARowBlocked && r.Cause != "":
 			return "row " + qaWord(r.Check) + ": only a BLOCKED row has a cause"
 		case r.Result != QARowBlocked && !onPage:

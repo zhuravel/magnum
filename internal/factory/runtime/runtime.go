@@ -1111,7 +1111,8 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
 // agents.ErrHumanActive): the session stays live, and its caller parks it
 // once you left, so no later Ask of the role meets a live session whose
 // prompt went out (Ask sends a session's first prompt once) and sends it
-// nothing.
+// nothing. While another role's turn runs on the row it parks nothing
+// either, and names that role (a *RowBusyError, agents.ErrBusy: parkAsk).
 func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) error {
 	pr, err := liaisonRowIn(ctx, r.st, t.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -1127,11 +1128,7 @@ func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) erro
 	if err != nil {
 		return err
 	}
-	if r.operatorOn(ctx, pr, role) {
-		return fmt.Errorf("park %s of %s: you are in its pane: %w", role, taskKey(t), agents.ErrHumanActive)
-	}
-	_, err = r.mgr.ParkSessions(ctx, pr, []int64{s.ID})
-	return err
+	return r.parkAsk(ctx, pr, s, role, taskKey(t))
 }
 
 // liaisonEnv is the env of task t's liaison's pane: the task's

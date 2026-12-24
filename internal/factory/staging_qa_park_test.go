@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -42,22 +43,26 @@ func (f *fakeRuntime) askParked(key string, err error) error {
 	return err
 }
 
-// StopAsk records the stop in stopAsks and then parks as EndAsk does (its
-// call counted and its answer given there, so a test of the parks sees a
-// stop's park too).
-func (f *fakeRuntime) StopAsk(ctx context.Context, t registry.Task, role string) error {
-	f.mu.Lock()
-	f.stopAsks = append(f.stopAsks, liveAskKey(t.ID, 0, role))
-	f.mu.Unlock()
-	return f.EndAsk(ctx, t, role)
+// StopAsk records the stop in stopAsks ("+esc" after one that may
+// interrupt) and answers stopAskErr. As the runtime's, it parks nothing: the
+// session stays live for a later EndAsk.
+func (f *fakeRuntime) StopAsk(_ context.Context, t registry.Task, role string, interrupt bool) error {
+	return f.stopAsk(liveAskKey(t.ID, 0, role), interrupt)
 }
 
-// StopAskFix is StopAsk for a PR work's fix row: recorded, then EndAskFix.
-func (f *fakeRuntime) StopAskFix(ctx context.Context, w registry.PRWork, role string) error {
+// StopAskFix is StopAsk for a PR work's fix row.
+func (f *fakeRuntime) StopAskFix(_ context.Context, w registry.PRWork, role string, interrupt bool) error {
+	return f.stopAsk(liveAskKey(0, w.ID, role), interrupt)
+}
+
+func (f *fakeRuntime) stopAsk(key string, interrupt bool) error {
 	f.mu.Lock()
-	f.stopAsks = append(f.stopAsks, liveAskKey(0, w.ID, role))
-	f.mu.Unlock()
-	return f.EndAskFix(ctx, w, role)
+	defer f.mu.Unlock()
+	if interrupt {
+		key += "+esc"
+	}
+	f.stopAsks = append(f.stopAsks, key)
+	return f.stopAskErr
 }
 
 // LiveAsks are the live sessions of role the asks left (liveAsks), as the
@@ -82,15 +87,15 @@ func (f *fakeRuntime) LiveAsks(_ context.Context, role string) ([]runtime.LiveAs
 	return out, nil
 }
 
-// stopAskCalls are the StopAsk and StopAskFix calls so far (liveAskKey).
+// stopAskCalls are the StopAsk and StopAskFix calls so far (liveAskKey, with
+// "+esc" after one that may interrupt).
 func (f *fakeRuntime) stopAskCalls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.stopAsks)
 }
 
-// setEndAskErr makes EndAsk and EndAskFix (and the stops, which park through
-// them) answer err; nil parks.
+// setEndAskErr makes EndAsk and EndAskFix answer err; nil parks.
 func (f *fakeRuntime) setEndAskErr(err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -116,7 +121,11 @@ func TestAWalkersOwedParkIsNoWarning(t *testing.T) {
 	}{
 		"its turn still runs": {errWalkerBusy, "staging QA: the walker's turn still runs: its park is owed"},
 		"you are in its pane": {errWalkerYours, "staging QA: you are in the walker's pane: its park is owed"},
-		"herdr refused":       {fmt.Errorf("agents: park pr 11: close workspace w1: herdr is gone"), ""},
+		// The liaison's (or the fixer's) turn on the walker's row refuses the park
+		// of a walker at rest: said as that, never as the walker's own turn.
+		"another role's turn runs": {&runtime.RowBusyError{Asked: config.FactoryStagingWalkerRole, Role: "fx-liaison", Key: "PR-12360"},
+			"staging QA: another role's turn runs on the walker's row: its park is owed"},
+		"herdr refused": {fmt.Errorf("agents: park pr 11: close workspace w1: herdr is gone"), ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newStagingQARig(t)
@@ -148,39 +157,95 @@ func TestAWalkersOwedParkIsNoWarning(t *testing.T) {
 				t.Fatalf("an owed park: %d warnings and %d info lines %q, want no warning and the info line once:\n%s",
 					warns, infos, tc.info, r.log.String())
 			}
+			if n := strings.Count(r.log.String(), "its park is owed"); n != 1 {
+				t.Fatalf("%d lines of an owed park, want the one of its true cause:\n%s", n, r.log.String())
+			}
 		})
 	}
 }
 
+// liveWalkers are the staging walkers' sessions the fake runtime holds live.
+func (r *stagingQARig) liveWalkers() []runtime.LiveAsk {
+	r.t.Helper()
+	live, err := r.rt.LiveAsks(r.ctx, config.FactoryStagingWalkerRole)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return live
+}
+
 // A walk that is cut (its PR merged during run 3, the daemon stopped or was
-// gone) left its walker at work until the turn ended by itself: the park met
-// the turn, and nothing ended it. A cut walk's walker is stopped: an
-// interrupt, then the park (Runtime.StopAsk, StopAskFix). A walk its verdict
-// ended is parked as before: its walker's turn ends by itself in seconds.
-func TestACutWalkInterruptsItsWalkerBeforeThePark(t *testing.T) {
+// gone) left its walker at work until the turn ended by itself. A cut walk's
+// walker has its turn ended (Runtime.StopAsk, StopAskFix: its runs abandoned,
+// one esc) and nothing more at the cut: the stop that parked too waited up to
+// 14 s per walk on the daemon's way out. The next pass parks the walker, the
+// next daemon's first pass after a stop. The walk a daemon that is gone left
+// is cut with no key: the new daemon cannot know who typed in the pane while
+// none ran. A walk its verdict ended is parked as before: its walker's turn
+// ends by itself in seconds.
+func TestACutWalkEndsItsWalkersTurnAndTheNextPassParksIt(t *testing.T) {
 	walker := func(r *stagingQARig) string { return liveAskKey(r.task.ID, 0, config.FactoryStagingWalkerRole) }
-	for name, cut := range map[string]func(r *stagingQARig){
-		"its PR merged": func(r *stagingQARig) {
-			r.prIs(store.GHMerged, r.clock.Now())
-			r.step()
+	again := func(r *stagingQARig) {
+		r.restart()
+		r.e.signInRun, r.e.stagingQAFix = r.signInRun, r.hand
+	}
+	for name, tc := range map[string]struct {
+		cut, next func(r *stagingQARig)
+		esc       string
+	}{
+		"its PR merged": {
+			cut: func(r *stagingQARig) {
+				r.prIs(store.GHMerged, r.clock.Now())
+				r.step()
+			},
+			next: func(r *stagingQARig) {
+				r.clock.Add(time.Minute)
+				r.step()
+			},
+			esc: "+esc",
 		},
-		"the daemon stops": func(r *stagingQARig) { r.e.stopStagingWalks(r.ctx) },
-		"the daemon was gone": func(r *stagingQARig) {
-			r.restart()
-			r.e.signInRun, r.e.stagingQAFix = r.signInRun, r.hand
-			r.step()
+		"the daemon stops": {
+			cut: func(r *stagingQARig) { r.e.stopStagingWalks(r.ctx) },
+			next: func(r *stagingQARig) {
+				again(r)
+				r.step()
+			},
+			esc: "+esc",
+		},
+		"the daemon was gone": {
+			cut: func(r *stagingQARig) {
+				r.rt.setEndAskErr(errWalkerBusy) // the first pass's park meets its turn
+				again(r)
+				r.step()
+			},
+			next: func(r *stagingQARig) {
+				r.rt.setEndAskErr(nil) // its turn ended by itself
+				r.prIs(store.GHMerged, r.clock.Now())
+				r.clock.Add(time.Minute)
+				r.step()
+			},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newStagingQARig(t)
 			r.cfg.Factory.Repos[0].Staging[2].URL = "" // bastion off: void alone walks
 			r.toWalk("void")
-			cut(r)
+			tc.cut(r)
 			if got := r.env("void"); len(got.Runs) == 0 || got.Runs[0].Outcome != walkInterrupted || got.Runs[0].Cut == "" {
 				t.Fatalf("void: %+v, want its run cut", got)
 			}
-			if got := r.rt.stopAskCalls(); !slices.Equal(got, []string{walker(r)}) {
-				t.Fatalf("stops %v, want the cut walk's walker stopped once", got)
+			if got := r.rt.stopAskCalls(); !slices.Equal(got, []string{walker(r) + tc.esc}) {
+				t.Fatalf("stops %v, want the cut walk's walker's turn ended once (%q)", got, walker(r)+tc.esc)
+			}
+			if live := r.liveWalkers(); len(live) != 1 {
+				t.Fatalf("live walkers %+v after the cut, want the walker left live: the cut parks nothing", live)
+			}
+			tc.next(r)
+			if live := r.liveWalkers(); len(live) != 0 {
+				t.Fatalf("live walkers %+v after the next pass, want the walker parked by it", live)
+			}
+			if strings.Contains(r.log.String(), "level=WARN") && strings.Contains(r.log.String(), "walker") {
+				t.Fatalf("a cut and its park warned:\n%s", r.log.String())
 			}
 		})
 	}
@@ -192,8 +257,8 @@ func TestACutWalkInterruptsItsWalkerBeforeThePark(t *testing.T) {
 		r.magnum.mu.Unlock()
 		r.step()
 		got := r.rt.stopAskCalls()
-		if len(got) != 1 || !strings.HasPrefix(got[0], "fix:") || !strings.HasSuffix(got[0], "/"+config.FactoryStagingWalkerRole) {
-			t.Fatalf("stops %v, want the walker on your PR's fix row stopped once", got)
+		if len(got) != 1 || !strings.HasPrefix(got[0], "fix:") || !strings.HasSuffix(got[0], "/"+config.FactoryStagingWalkerRole+"+esc") {
+			t.Fatalf("stops %v, want the turn of the walker on your PR's fix row ended once", got)
 		}
 	})
 	t.Run("a verdict ends it", func(t *testing.T) {
@@ -210,13 +275,16 @@ func TestACutWalkInterruptsItsWalkerBeforeThePark(t *testing.T) {
 			t.Fatalf("%d parks at the walk's end, want 1", n)
 		}
 	})
-	// You in the walker's pane refuse the stop as you refuse a park (the
-	// runtime sends no key there: TestACutWalkLeavesAPaneYouTypeInAlone): the
-	// park is owed, and the ticks after make it without an interrupt.
+	// You in the walker's pane keep the cut's key back (the runtime sends none
+	// there: TestACutWalkLeavesAPaneYouTypeInAlone) and refuse the passes'
+	// park: said once, as info, and parked once you left.
 	t.Run("you are in its pane", func(t *testing.T) {
 		r := newStagingQARig(t)
 		r.cfg.Factory.Repos[0].Staging[2].URL = "" // bastion off: void alone walks
 		r.toWalk("void")
+		r.rt.mu.Lock()
+		r.rt.stopAskErr = errWalkerYours
+		r.rt.mu.Unlock()
 		r.rt.setEndAskErr(errWalkerYours)
 		parks := len(r.rt.endAskCalls())
 		r.prIs(store.GHMerged, r.clock.Now())
@@ -231,13 +299,120 @@ func TestACutWalkInterruptsItsWalkerBeforeThePark(t *testing.T) {
 		if got := r.rt.stopAskCalls(); len(got) != 1 {
 			t.Fatalf("stops %v, want the cut's one: a park owed is never an interrupt", got)
 		}
-		if n := len(r.rt.endAskCalls()) - parks; n != 3 {
-			t.Fatalf("%d parks, want the cut's, one refused and the one that worked", n)
+		if n := len(r.rt.endAskCalls()) - parks; n != 2 {
+			t.Fatalf("%d parks, want one you refused and the one that worked: the cut itself parks nothing", n)
 		}
-		if strings.Contains(r.log.String(), "level=WARN msg=\"staging QA: park the walker\"") {
-			t.Fatalf("a stop you refused is a warning:\n%s", r.log.String())
+		if n := strings.Count(r.log.String(), `level=INFO msg="staging QA: you are in the walker's pane: the cut sends it no key, and its park is owed"`); n != 1 {
+			t.Fatalf("the cut you kept the key back from is said %d times, want once as info:\n%s", n, r.log.String())
+		}
+		if strings.Contains(r.log.String(), "level=WARN") {
+			t.Fatalf("a cut in a pane you are in warned:\n%s", r.log.String())
 		}
 	})
+}
+
+// errWalkerComposer is the park's refusal for a walker at rest whose composer
+// holds text (a prompt its interrupt put back, a draft), as the agents' park
+// of one session returns it: agents.ErrBusy, and a *agents.QuitLookError.
+func errWalkerComposer() error {
+	return fmt.Errorf("agents: park sessions of pr 11: %w", errors.Join(&agents.QuitLookError{SessionID: 12, Cause: agents.LookComposer,
+		What: "its composer holds 3 lines, the first 80 characters long", When: "before its ctrl+c, no key sent"}))
+}
+
+// An esc that lands before the walker's first output puts its prompt back in
+// the composer: the walker rests, and the park's look before its keys refuses
+// a composer that is not bare, as agents.ErrBusy. The pass read every
+// agents.ErrBusy as "its turn goes on": a try at each pass for good, with no
+// word. A refusal of the look is a cause of its own: the park is left for
+// walkerParkRetry each time, and said once, as a warning that names the state.
+func TestAWalkerWhosePaneIsNotReadyForItsQuitIsTriedEveryTenMinutesAndSaidOnce(t *testing.T) {
+	warns := func(r *stagingQARig) (n int, named bool) {
+		for line := range strings.SplitSeq(r.log.String(), "\n") {
+			if strings.Contains(line, "level=WARN") && strings.Contains(line, "walker") {
+				n++
+				named = named || strings.Contains(line, "state=composer") && strings.Contains(line, `what="its composer holds 3 lines, the first 80 characters long"`)
+			}
+		}
+		return n, named
+	}
+	check := func(t *testing.T, r *stagingQARig, parks int) {
+		t.Helper()
+		for range 5 { // the composer keeps its text: no pass tries the park
+			r.clock.Add(time.Minute)
+			r.step()
+		}
+		if n := len(r.rt.endAskCalls()) - parks; n != 1 {
+			t.Fatalf("%d parks over five passes of a walker whose composer holds text, want the one that met it", n)
+		}
+		r.clock.Add(walkerParkRetry)
+		r.step()
+		if n := len(r.rt.endAskCalls()) - parks; n != 2 {
+			t.Fatalf("%d parks once %s passed, want the park tried again", n, walkerParkRetry)
+		}
+		if n, named := warns(r); n != 1 || !named {
+			t.Fatalf("%d warnings (the state named: %t), want one that names the composer's state:\n%s", n, named, r.log.String())
+		}
+		if strings.Contains(r.log.String(), "the walker's turn still runs") {
+			t.Fatalf("a walker at rest is said to be at work:\n%s", r.log.String())
+		}
+		r.rt.setEndAskErr(nil) // you cleared it
+		r.clock.Add(walkerParkRetry)
+		r.step()
+		if live := r.liveWalkers(); len(live) != 0 {
+			t.Fatalf("live walkers %+v once its composer is bare, want it parked", live)
+		}
+	}
+	t.Run("after the cut's esc", func(t *testing.T) {
+		r := newStagingQARig(t)
+		r.cfg.Factory.Repos[0].Staging[2].URL = "" // bastion off: void alone walks
+		r.toWalk("void")
+		r.prIs(store.GHMerged, r.clock.Now())
+		r.step() // the cut: its esc put the prompt back
+		r.rt.setEndAskErr(errWalkerComposer())
+		check(t, r, len(r.rt.endAskCalls()))
+	})
+	t.Run("at a walk's end", func(t *testing.T) {
+		r := newStagingQARig(t)
+		r.cfg.Factory.Repos[0].Staging[2].URL = "" // bastion off: void alone walks
+		run := r.toWalk("void")
+		r.rt.setEndAskErr(errWalkerComposer())
+		parks := len(r.rt.endAskCalls())
+		r.verdictOf(run, []QARow{passRow}, "", voidPage)
+		r.step() // the walk's end meets it
+		check(t, r, parks)
+	})
+}
+
+// The walk a daemon that is gone left is cut with no key, so its walker may
+// work on while the walk again begins: that walk's ask parks the last walker
+// first, and the park is refused for its turn. That ended the walk as one that
+// needs you ("the walker's last session cannot be parked"). A last walker
+// still at work is a wait: the walk ends held, uncounted, and starts again
+// after stagingHeldWait, when the pass has parked the walker.
+func TestAWalkWhoseLastWalkerStillWorksWaitsForIt(t *testing.T) {
+	r := newStagingQARig(t)
+	r.cfg.Factory.Repos[0].Staging[2].URL = "" // bastion off: void alone walks
+	r.toWalk("void")
+	r.rt.setEndAskErr(fmt.Errorf("agents: park pr 11: %s is working: %w", config.FactoryStagingWalkerRole, agents.ErrBusy))
+	r.restart()
+	r.e.signInRun, r.e.stagingQAFix = r.signInRun, r.hand
+	for range 4 { // the crash cut, then the walk again: its browser, its sign-in, its ask
+		r.step()
+	}
+	got := r.env("void")
+	if got.State != StagingQAWaiting || len(got.Runs) != 2 || got.Runs[1].Cut != stagingCutHeld ||
+		got.Runs[1].Why != "the last walk's walker is not parked yet (the walker's turn still runs), and a walk never reuses it" {
+		t.Fatalf("void: %s %q, runs %+v; want the walk again held for the last walker, not yours", got.State, got.Why, got.Runs)
+	}
+	if n := len(r.rt.askCalls()); n != 1 {
+		t.Fatalf("%d asks, want the first walk's alone: no walker is asked beside a live one", n)
+	}
+	r.rt.setEndAskErr(nil) // its turn ended
+	r.clock.Add(stagingHeldWait)
+	r.toWalk("void")
+	if n := len(r.rt.askCalls()); n != 2 {
+		t.Fatalf("%d asks once the last walker rests, want the walk again's", n)
+	}
 }
 
 // The owed park lived in the daemon's memory, so a restart dropped it: the

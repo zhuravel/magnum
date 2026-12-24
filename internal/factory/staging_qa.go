@@ -118,22 +118,23 @@ const (
 	// stagingCutMax is how many walks at one head a crash or the daemon's
 	// stop may cut, each uncounted, before the env needs you;
 	// stagingCutWait how long a cut waits for the walk's goroutine (its
-	// sign-in, its ask) to end before it parks the walker.
+	// sign-in, its ask) to end before it ends the walker's turn.
 	stagingCutMax  = 2
 	stagingCutWait = 10 * time.Second
 	// stagingHeldWait is how long a walk whose walker's ask met its row in
-	// use (stagingCutHeld: a turn at work, you in a pane, a hold of starts)
-	// waits before the next walk at its head starts; stagingHeldMax is how
-	// many such walks at one head may end held, each uncounted, before the
-	// env needs you.
+	// use (stagingCutHeld: a turn at work, the last walk's walker's too, you
+	// in a pane, a hold of starts) waits before the next walk at its head
+	// starts; stagingHeldMax is how many such walks at one head may end
+	// held, each uncounted, before the env needs you.
 	stagingHeldWait = 5 * time.Minute
 	stagingHeldMax  = 4
 )
 
 // The cuts of staging QA's own (stagingQARun.Cut), beside qaCutCrash and
 // qaCutDrain: stagingCutHeld, a run whose walker's ask met its row in use
-// or a hold of starts (walkAskWaits): uncounted, a wait of the next tick's,
-// at most stagingHeldMax at a head; stagingCutUnjudged, a run whose valid
+// or a hold of starts (walkAskWaits), or whose last walk's walker was still
+// at work (askWalker): uncounted, a wait of the next tick's, at most
+// stagingHeldMax at a head; stagingCutUnjudged, a run whose valid
 // verdict the walk's cap could not judge (the env's deployments unread):
 // its browser and its walker gone, its verdict kept in its folder and
 // judged once the deployments read (judgeKept), never walked again for it;
@@ -515,8 +516,8 @@ func writeStagingQA(dir string, f stagingQARecord) error {
 // endLeftWalks ends each walk in flight whose task is no longer published
 // (its PR merged or closed, the task stopped, let go or failed), as the
 // task's state reads now, or whose env's QA is off now: interrupted, its
-// record written, uncounted (cutWalk). Its browser stops, its walker is
-// parked, its sign-in's output goes, and the env's walk is free at once for
+// record written, uncounted (cutWalk). Its browser stops, its walker's turn
+// is ended, its sign-in's output goes, and the env's walk is free at once for
 // another task. It returns the tasks whose walks it ended because they
 // left published. The walks of your own PRs without a task are
 // endLeftOwnWalks'.
@@ -553,9 +554,9 @@ func (e *Engine) endLeftWalks(ctx context.Context, tasks []registry.Task) map[in
 // cutWalk ends walk w of subject s, in flight, interrupted by cut (the
 // daemon's stop, the task leaving published, your PR no longer walked) for
 // why: its goroutine (the sign-in, the ask) ends first, within
-// stagingCutWait, so no ask starts a walker after its park; then the run
-// ends (endRun: the walker interrupted and parked, the browser stopped), its
-// record is written and its sign-in's output goes.
+// stagingCutWait, so no ask starts a walker after its stop; then the run
+// ends (endRun: the walker's turn ended, the browser stopped), its record is
+// written and its sign-in's output goes.
 func (e *Engine) cutWalk(ctx context.Context, q *qaSubject, w *stagingWalk, why, cut string) {
 	if w.cancel != nil {
 		w.cancel()
@@ -1303,16 +1304,25 @@ func (e *Engine) askWalker(ctx context.Context, q *qaSubject, env config.Factory
 		e.endRun(ctx, q, env, rec, run, walkUnavailable, "the walker's shims cannot be written: "+textx.Clip(textx.FirstLine(err.Error()), 200), "")
 		return
 	}
-	// A live walker session (one a park refused, or an ask a drain outlived)
-	// would take this ask with its old pane env, the address of a stopped
-	// browser, and its old denied tools, and get no prompt: it is parked
-	// first, and one that cannot be parked ends the walk with why.
+	// A live walker session (one a park refused, a cut walk's the pass has
+	// not parked yet, or an ask a drain outlived) would take this ask with
+	// its old pane env, the address of a stopped browser, and its old denied
+	// tools, and get no prompt: it is parked first. One still at work (the
+	// walk a daemon that is gone left is cut with no key, so its walker ends
+	// its turn by itself), or beside another role's turn, is a wait
+	// (parkOwed): the walk ends held, as one whose ask met its row in use,
+	// and the pass parks the walker meanwhile. One that cannot be parked for
+	// another cause ends the walk with why.
 	if err := e.endWalkerAsk(ctx, q, runAs.Name); err != nil {
-		why := "the walker's last session cannot be parked, and a walk never reuses it: " + textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200)
-		if errors.Is(err, agents.ErrHumanActive) {
-			why = "you are in the walker's pane: a walk never reuses a live walker; leave the pane"
+		switch owed := parkOwed(err); {
+		case errors.Is(err, agents.ErrHumanActive):
+			e.endRun(ctx, q, env, rec, run, walkUnavailable, "you are in the walker's pane: a walk never reuses a live walker; leave the pane", "")
+		case owed != "":
+			e.endRun(ctx, q, env, rec, run, walkInterrupted, "the last walk's walker is not parked yet ("+owed+"), and a walk never reuses it", stagingCutHeld)
+		default:
+			e.endRun(ctx, q, env, rec, run, walkUnavailable, "the walker's last session cannot be parked, and a walk never reuses it: "+
+				textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200), "")
 		}
-		e.endRun(ctx, q, env, rec, run, walkUnavailable, why, "")
 		return
 	}
 	if w.cancel != nil {
@@ -1721,9 +1731,9 @@ func bugClasses(bugs []stagingBug) string {
 
 // endRun ends env's run with outcome, for why (cut: what cut an interrupted
 // one): its walk gone from the daemon's memory (the context of its
-// goroutine cancelled), its walker parked (endWalker: one whose walk was cut
-// interrupted first) and its browser stopped, its
-// sign-in's output marked to go once the caller wrote the record
+// goroutine cancelled), its walker parked or, for a walk that was cut, its
+// turn ended and its park left to the next pass (endWalker), its browser
+// stopped, its sign-in's output marked to go once the caller wrote the record
 // (dropEndedSignIns), an event, and the env's state as the next tick decides it
 // (an end that needs you says so at once).
 func (e *Engine) endRun(ctx context.Context, q *qaSubject, env config.FactoryStaging, rec *stagingQAEnv, run *stagingQARun, outcome, why, cut string) {
@@ -1741,7 +1751,7 @@ func (e *Engine) endRun(ctx context.Context, q *qaSubject, env config.FactorySta
 	e.signInDrops = append(e.signInDrops, e.signInOutOf(q, env.Name))
 	e.walkMu.Unlock()
 	if e.d.Runtime != nil && run.CDP != "" { // a walker may have been asked: no session parks nothing
-		e.endWalker(ctx, q, env.Name, cut) // staging_qa_park.go: a cut walk's is interrupted first
+		e.endWalker(ctx, q, env.Name, cut) // staging_qa_park.go: a cut walk's has its turn ended, the next pass parks it
 	}
 	if e.d.Copies != nil {
 		if err := e.d.Copies.StopBrowser(ctx, stagingBrowser(q.name(), env.Name)); err != nil {
@@ -1830,11 +1840,12 @@ func (e *Engine) judgeKept(ctx context.Context, q *qaSubject, s staging.EnvStatu
 
 // stopStagingWalks ends every walk in flight as the daemon stops
 // (RunLocked, before stopBackground): each run interrupted by the drain,
-// uncounted (cutWalk: its sign-in or its ask ended first, then its walker
-// interrupted and parked and its browser stopped); the next daemon walks it
-// afresh. An ask that outlives its cut's wait may leave a live walker after
-// the park: the next daemon's first pass parks it (parkLeftWalkers), and the
-// next walk's ask parks any live walker session first (askWalker).
+// uncounted (cutWalk: its sign-in or its ask ended first, then its walker's
+// turn ended and its browser stopped); the next daemon walks it afresh. It
+// parks no walker: the park's waits do not fit the daemon's stop (cutWalker).
+// The next daemon's first pass parks each one (parkLeftWalkers), one an ask
+// that outlived its cut's wait left too, and the next walk's ask parks any
+// live walker session first (askWalker).
 func (e *Engine) stopStagingWalks(ctx context.Context) {
 	e.walkMu.Lock()
 	walks := slices.Collect(maps.Values(e.walks))

@@ -1,23 +1,28 @@
 package runtime
 
-// The stop of an asked turn the factory cut, and the asked sessions the
-// agents store still holds live (DECISIONS "A cut staging walk stops its
-// walker, and a restart forgets no walker"). EndAsk and EndAskFix park a
-// role whose turn ended: a turn still in flight refuses them
-// (agents.ErrBusy), which is right for a turn the factory waits for and
-// wrong for one it cut. A staging walk that ends before its walker's verdict
-// (its PR merged, the daemon stopped or was gone) has nothing left to read
-// from that turn, and its browser is stopped: StopAsk and StopAskFix end the
-// turn as `magnum abort` ends a fixer's (StopFixer), with an esc and
-// agents.ParkStopped, but for the one session of the role, and never in a
-// pane you are in.
+// The end of an asked turn the factory cut, and the asked sessions the
+// agents store still holds live (DECISIONS "A cut staging walk ends its
+// walker's turn, the next pass parks it, and a restart forgets no walker").
+// EndAsk and EndAskFix park a role whose turn ended: a turn still in flight
+// refuses them (agents.ErrBusy), which is right for a turn the factory waits
+// for and wrong for one it cut. A staging walk that ends before its walker's
+// verdict (its PR merged, the daemon stopped or was gone) has nothing left
+// to read from that turn, and its browser is stopped: StopAsk and StopAskFix
+// abandon the role's runs and send its agent one esc, and that is all. They
+// park nothing and wait for nothing, since the daemon's stop cuts every walk
+// on its way out: the caller's next pass parks the session once its agent
+// rests (EndAsk, EndAskFix), the next daemon's first pass too.
+//
+// The esc is the one key they send, and it goes out only when all of this
+// holds: the cut is one of this daemon's own walks (interrupt: the first
+// pass of a new daemon cannot know who typed in the pane while none ran),
+// you are not in the pane (operatorOn), and a fresh herdr snapshot shows the
+// session's agent, by its name, in the pane the session records (ownsPane).
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -63,10 +68,11 @@ func (r *Runtime) LiveAsks(ctx context.Context, role string) ([]LiveAsk, error) 
 	return out, nil
 }
 
-// StopAsk is EndAsk for a turn the factory cut: the session of role that
-// Ask started for task t is parked after its turn is ended (stopAsk). No
-// row, or no live session of the role, is nothing to stop.
-func (r *Runtime) StopAsk(ctx context.Context, t registry.Task, role string) error {
+// StopAsk ends the turn of role's session that Ask started for task t, for
+// a turn the factory cut (stopAsk; interrupt false sends no key). No row,
+// or no live session of the role, is nothing to stop. It parks nothing:
+// EndAsk does, once the agent rests.
+func (r *Runtime) StopAsk(ctx context.Context, t registry.Task, role string, interrupt bool) error {
 	pr, err := liaisonRowIn(ctx, r.st, t.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -74,13 +80,13 @@ func (r *Runtime) StopAsk(ctx context.Context, t registry.Task, role string) err
 	if err != nil {
 		return err
 	}
-	return r.stopAsk(ctx, pr, role, taskKey(t))
+	return r.stopAsk(ctx, pr, role, taskKey(t), interrupt)
 }
 
-// StopAskFix is EndAskFix for a turn the factory cut: the session of role
-// that AskFix or AskWalk started for PR work w is parked after its turn is
-// ended (stopAsk). The fixer's own session on the row is left as it is.
-func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string) error {
+// StopAskFix is StopAsk for the session of role that AskFix or AskWalk
+// started for PR work w. The fixer's own session and runs on the row are
+// left as they are.
+func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string, interrupt bool) error {
 	pr, err := fixRowIn(ctx, r.st, w.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -88,21 +94,19 @@ func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string
 	if err != nil {
 		return err
 	}
-	return r.stopAsk(ctx, pr, role, fixWorkName(w))
+	return r.stopAsk(ctx, pr, role, fixWorkName(w), interrupt)
 }
 
-// stopAsk parks role's live session on owner row pr (key names the row's
-// task or PR in the error) once its turn is ended: while you are in its pane
-// it sends no key, ends no run and parks nothing, and says so (an error
-// wrapping agents.ErrHumanActive), as EndAsk does. Otherwise the role's runs
-// in flight are abandoned (askStoppedWhy) after one esc to its agent, and
-// agents.ParkStopped waits for herdr to show the agent at rest and tries the
-// park while it reports the row busy; a role with no run in flight gets no
-// esc unless the park finds it busy all the same. The error is the park's
-// last: agents.ErrBusy for an agent still at work after the esc, the wait
-// and the tries, or for another role's run on the row (the task's liaison,
-// the PR's fixer), which no esc of this stop reaches.
-func (r *Runtime) stopAsk(ctx context.Context, pr store.PR, role, key string) error {
+// stopAsk ends the turn of role's live session on owner row pr (key names
+// the row's task or PR in the error): the role's runs in flight are
+// abandoned (askStoppedWhy), in every case, so no run that nobody reads
+// holds the row busy. Before that its agent gets one esc, when the role has
+// a run in flight, interrupt is set, you are not in its pane and the pane
+// is proven the session's (ownsPane); a role with no run in flight is at
+// rest and gets none. It never parks and never waits. The error wraps
+// agents.ErrHumanActive when you in the pane kept the esc back, so the
+// caller can say why the walker works on.
+func (r *Runtime) stopAsk(ctx context.Context, pr store.PR, role, key string, interrupt bool) error {
 	s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, role)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -110,58 +114,107 @@ func (r *Runtime) stopAsk(ctx context.Context, pr store.PR, role, key string) er
 	if err != nil {
 		return err
 	}
+	runs := r.runsInFlight(ctx, pr, role)
+	if len(runs) == 0 {
+		return nil
+	}
+	yours := interrupt && r.operatorOn(ctx, pr, role)
+	if interrupt && !yours && r.ownsPane(ctx, s) {
+		if err := r.d.Herdr.AgentSendKeys(context.WithoutCancel(ctx), store.Deref(s.AgentName), "esc"); err != nil {
+			r.log.Warn("interrupt an asked agent whose turn the factory cut", "session", s.ID, "err", err)
+		}
+	}
+	for _, id := range runs {
+		r.abandon(ctx, id, askStoppedWhy)
+	}
+	if yours {
+		return fmt.Errorf("end the turn of %s of %s: you are in its pane, so it gets no key: %w", role, key, agents.ErrHumanActive)
+	}
+	return nil
+}
+
+// ownsPane reports whether a fresh herdr snapshot shows the pane session s
+// records as still s's, by the rule the agents hold a close and a key to
+// (closeOwnPane, beforeKeys: herdrView.paneReason): the agent herdr lists in
+// that pane carries the agent name s records. herdr numbers its panes again
+// after it restarts, so a recorded id may be another agent's, or a shell of
+// yours, by now, and an agent under s's name may sit in a pane s never
+// recorded. A session with no agent name or no pane, a pane herdr lists no
+// agent in, a snapshot that fails or that could not list the pane's server:
+// none is proven.
+func (r *Runtime) ownsPane(ctx context.Context, s store.Session) bool {
+	name, pane := store.Deref(s.AgentName), store.Deref(s.HerdrPaneID)
+	if name == "" || pane == "" {
+		return false
+	}
+	snap, err := r.d.Herdr.Snapshot(ctx)
+	if err != nil || snap.Unknown(pane) {
+		return false
+	}
+	for _, a := range snap.Agents {
+		if a.PaneID == pane {
+			return a.Name == name
+		}
+	}
+	return false
+}
+
+// parkAsk parks session s of role on owner row pr alone (key names the
+// row's task or PR in the error), as EndAsk and EndAskFix do: nothing while
+// you are in its pane (an error wrapping agents.ErrHumanActive), nothing
+// while another role's turn runs on the row (a *RowBusyError that names
+// it), else the agents' park of the one session (Manager.ParkSessions),
+// which refuses the role's own turn in flight (agents.ErrBusy) and a pane
+// that is not ready for its quit (a *agents.QuitLookError).
+func (r *Runtime) parkAsk(ctx context.Context, pr store.PR, s store.Session, role, key string) error {
 	if r.operatorOn(ctx, pr, role) {
 		return fmt.Errorf("park %s of %s: you are in its pane: %w", role, key, agents.ErrHumanActive)
 	}
-	stop := askStop{r: r, pr: pr, s: s}
-	interrupted := false
-	for i, id := range r.runsInFlight(ctx, pr, role) {
-		if i == 0 {
-			interrupted = stop.Interrupt(ctx)
-		}
-		r.abandon(ctx, id, askStoppedWhy)
+	if other := r.otherRoleAtWork(ctx, pr, role); other != "" {
+		return &RowBusyError{Asked: role, Role: other, Key: key}
 	}
-	return agents.ParkStopped(ctx, stop, interrupted)
-}
-
-// askStop is session s of an asked role on owner row pr as stopAsk parks it
-// (agents.ParkStopped): the one session, whatever else the row holds.
-type askStop struct {
-	r  *Runtime
-	pr store.PR
-	s  store.Session
-}
-
-// Interrupt sends the session's agent an esc, by its agent name, else its
-// pane; it reports whether it was sent.
-func (a askStop) Interrupt(ctx context.Context) bool {
-	target := cmp.Or(store.Deref(a.s.AgentName), store.Deref(a.s.HerdrPaneID))
-	if target == "" {
-		return false
-	}
-	if err := a.r.d.Herdr.AgentSendKeys(context.WithoutCancel(ctx), target, "esc"); err != nil {
-		a.r.log.Warn("interrupt an asked agent whose turn the factory cut", "session", a.s.ID, "err", err)
-		return false
-	}
-	return true
-}
-
-// WaitQuiet waits, agents.StopQuietWait at most, for herdr to show the
-// session's agent neither working nor blocked (agents.AtRest).
-func (a askStop) WaitQuiet(ctx context.Context) {
-	quiet := func(ctx context.Context) bool {
-		snap, err := a.r.d.Herdr.Snapshot(ctx)
-		return err == nil && agents.AtRest(snap, []store.Session{a.s})
-	}
-	if !agents.WaitQuiet(ctx, agents.StopQuietWait, quiet, a.r.s.sleep) {
-		a.r.log.Warn("an asked agent still works after the interrupt of its cut turn", "session", a.s.ID, "waited", agents.StopQuietWait)
-	}
-}
-
-// Park parks the session alone (agents.Manager.ParkSessions).
-func (a askStop) Park(ctx context.Context) error {
-	_, err := a.r.mgr.ParkSessions(ctx, a.pr, []int64{a.s.ID})
+	_, err := r.mgr.ParkSessions(ctx, pr, []int64{s.ID})
 	return err
 }
 
-func (a askStop) Sleep(ctx context.Context, d time.Duration) error { return a.r.s.sleep(ctx, d) }
+// otherRoleAtWork is the role, other than role, whose run on owner row pr
+// is in flight while none of role's own is ("" for none, and when the store
+// cannot say): the turn that refuses role's park though role rests. With a
+// run of role's own in flight the refusal is its own turn's.
+func (r *Runtime) otherRoleAtWork(ctx context.Context, pr store.PR, role string) string {
+	runs, err := r.st.RunsByPR(ctx, pr.ID)
+	if err != nil {
+		return ""
+	}
+	other := ""
+	for _, run := range runs {
+		switch {
+		case !inFlight(run):
+		case run.Role == role:
+			return ""
+		case other == "":
+			other = run.Role
+		}
+	}
+	return other
+}
+
+// RowBusyError is the refusal of an asked role's park (EndAsk, EndAskFix)
+// for another role's turn on the same owner row: Role, whose run is in
+// flight there (the task's liaison or another asked role, the PR's fixer).
+// The agents' park refuses a row while any run on it is in flight and names
+// the run's id alone, which reads as the asked role's own turn. It is
+// agents.ErrBusy: the park is tried again once that turn ended, and no key
+// was sent.
+type RowBusyError struct {
+	// Asked is the role whose park was refused, Role the one at work, Key
+	// the row's task or PR.
+	Asked, Role, Key string
+}
+
+func (e *RowBusyError) Error() string {
+	return fmt.Sprintf("park %s of %s: %s's turn runs on its row: %v", e.Asked, e.Key, e.Role, agents.ErrBusy)
+}
+
+// Unwrap is agents.ErrBusy: nothing was parked, and nothing typed.
+func (e *RowBusyError) Unwrap() error { return agents.ErrBusy }

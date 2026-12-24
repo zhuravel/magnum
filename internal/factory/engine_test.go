@@ -168,14 +168,17 @@ type fakeRuntime struct {
 	// endAskErr's.
 	endAskQueue []error
 	// liveAsks are the sessions the asks left live, as the agents store keeps
-	// them across a restart (liveAskKey: "<task id>/<role>", "fix:<work
-	// id>/<role>"), and stopAsks the StopAsk and StopAskFix calls in the same
-	// keys (staging_qa_park_test.go).
-	liveAsks  []string
-	stopAsks  []string
-	againAsks []askCall
-	onAsk     func(t registry.Task, role config.Role, prompt string)
-	askWait   func(ctx context.Context)
+	// them across a restart ("<task id>/<role>", a PR work's "fix:<work
+	// id>/<role>"); stopAsks the StopAsk and StopAskFix calls in the same
+	// form, with "+esc" after one that may interrupt; stopAskErr what they
+	// answer (nil: the turn ended). A stop parks nothing: the session stays
+	// live until an EndAsk or EndAskFix parks it.
+	liveAsks   []string
+	stopAsks   []string
+	stopAskErr error
+	againAsks  []askCall
+	onAsk      func(t registry.Task, role config.Role, prompt string)
+	askWait    func(ctx context.Context)
 	// askFixes are the AskFix calls in order (askFixCall), askFixErr what
 	// AskFix answers, endAskFixes the EndAskFix calls (the role's name) and
 	// endAskFixErr what they answer, onAskFix runs at each AskFix that

@@ -128,3 +128,28 @@ func TestTheStagingWalkersPromptNamesTheRuleCause(t *testing.T) {
 		}
 	}
 }
+
+// A `rule` row's why is the reason the needs-you line gives when every check
+// is one the walk must never take: a row with no why passed, and the line had
+// no reason. A `rule` row with an empty why is refused, so the walker is told
+// to name the step; the other causes keep a why that may be empty.
+func TestARuleRowNamesTheStepInItsWhy(t *testing.T) {
+	pages, checks := map[string]string{"p1": "/account"}, []string{"A1"}
+	row := QARow{Check: "A1", Result: QARowBlocked, Cause: QACauseRule}
+	for _, why := range []string{"", " \t\n"} {
+		row.Why = why
+		got := checkQARows([]QARow{row}, pages, checks)
+		if !strings.Contains(got, "row A1") || !strings.Contains(got, "why") {
+			t.Fatalf("a rule row with the why %q: %q, want it refused for its why", why, got)
+		}
+	}
+	row.Why = "needs the app's console to read the stored date; the PR's author can show it"
+	if got := checkQARows([]QARow{row}, pages, checks); got != "" {
+		t.Fatalf("a rule row that names its step: %q, want it taken", got)
+	}
+	for _, cause := range []string{QACauseHarn, QACauseApp, QACauseRole} {
+		if got := checkQARows([]QARow{{Check: "A1", Result: QARowBlocked, Cause: cause}}, pages, checks); got != "" {
+			t.Fatalf("a %s row with no why: %q, want it taken as before", cause, got)
+		}
+	}
+}
