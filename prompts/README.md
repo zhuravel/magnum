@@ -768,14 +768,19 @@ prompt an agent reads says once: never print an environment value (no `env`, `pr
 a token or a password); read one variable by its name, or list names only (`awk 'BEGIN{for(k in ENVIRON)print k}'`,
 never a `cut` of `env`, which prints the later lines of a value with line breaks); if a value is printed anyway, say
 which variable, never the value; and tell any subagent the same. The claude-review prompts,
-claude-simplify, `staging-resolve.md`, `whiteboard.md`, `retro.md`, `notes-curate.md`, `notes-critic.md`,
-`skill-edit.md` and `held-edit.md` say it themselves, the judge prompts through the `env-values` block of
-`judge-shared.md`, the fixer in the fix skill, the factory's roles in the shared `rules` block (the liaisons, the
-answerer and the staging walker, whose prompts leave that block out, in their own text), and codex-review in its
-`full_access_rules`. A prompt file you add to this directory carries the rule too: a test fails for one that
-renders without it and names no reason (`TestEveryPromptFileCarriesTheEnvironmentRuleOrSaysWhyNot`; for a
-`factory-*.md` file, `TestEveryFactoryPromptKeepsEnvironmentValuesUnprinted`). `fix.md`, `judge-nudge.md` and
-`model-fallback.md` reach a session that has the rule already, and `triage.md`'s model call has no tools.
+claude-simplify, `fix.md`, `staging-resolve.md`, `whiteboard.md`, `triage.md`, `retro.md`, `notes-curate.md`,
+`notes-critic.md`, `skill-edit.md` and `held-edit.md` say it themselves, the judge prompts through the `env-values`
+block of `judge-shared.md`, the factory's roles in the shared `rules` block (the liaisons, the answerer and the
+staging walker, whose prompts leave that block out, in their own text), and codex-review in its
+`full_access_rules`. The fix skill says it too, among its rules, and `fix.md` does not leave it to the skill: it is
+a fresh fixer's first text, and a later cycle resumes the fixer's conversation, which magnum has it compact when it
+fills, with a prompt that tells a session that read the skill not to read it again. So a fresh fixer reads the rule
+twice, once in each text, and the tests count it per text. `triage.md` says it because a `[triage] command` of
+your own may have a shell (`codex exec`), though the default one has no tools. A prompt file you add to this
+directory carries the rule too: a test fails for one that renders without it and names no reason
+(`TestEveryPromptFileCarriesTheEnvironmentRuleOrSaysWhyNot`; for a `factory-*.md` file,
+`TestEveryFactoryPromptKeepsEnvironmentValuesUnprinted`). Only `judge-nudge.md` and `model-fallback.md` go without
+it: each is typed into a session after a prompt that carries the rule.
 
 ### Shell roles (`command`, or a full-line `.sh` prompt)
 

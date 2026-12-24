@@ -2363,7 +2363,9 @@ func TestEveryRoleThatRunsTestsKeepsTestRunnersOffInlineScripts(t *testing.T) {
 var envRuleSays = []string{"Never print an environment value", "`awk 'BEGIN{for(k in ENVIRON)print k}'`"}
 
 // saysTheEnvRuleOnce fails the test unless text holds each phrase of the
-// rule exactly once.
+// rule exactly once. The count is per text, never per session: a text is one
+// thing an agent is sent or told to read (a rendered prompt, the fix skill,
+// a brief), and each is held to the rule by itself.
 func saysTheEnvRuleOnce(t *testing.T, name, text string) {
 	t.Helper()
 	for _, w := range envRuleSays {
@@ -2383,6 +2385,7 @@ func envRulePrompts() map[string]any {
 		"claude-restart.md":      roleFixture(),
 		"claude-review-local.md": localReviewer(),
 		"claude-simplify.md":     roleFixture(),
+		"fix.md":                 fixFixture(),
 		"judge-own-pass.md":      judgeFixture(),
 		"judge-initial.md":       judgeFixture(),
 		"judge-rereview.md":      judgeFixture(),
@@ -2395,20 +2398,19 @@ func envRulePrompts() map[string]any {
 		"notes-critic.md":        criticFixtureWith(false, false),
 		"skill-edit.md":          skillEditFixture(),
 		"held-edit.md":           heldEditFixture(),
+		"triage.md":              triageFixtureFor("initial"),
 	}
 }
 
 // envRuleElsewhere are the files of prompts/ whose own text does not carry
-// the rule, each with the reason: no agent with a shell reads it, or the
-// session it reaches holds the rule already.
+// the rule, each with the reason: no agent is sent it by itself, or it is
+// typed into a session right after a prompt that carries the rule.
 var envRuleElsewhere = map[string]string{
 	"README.md":         "the documentation of the prompts: no agent is sent it",
 	"judge-shared.md":   "the judge prompts' blocks, env-values among them: no prompt of its own",
 	"factory-shared.md": "the factory prompts' blocks, the rules block among them: no prompt of its own",
-	"fix.md":            "its first words send the fixer to the fix skill, which carries the rule",
 	"judge-nudge.md":    "typed into a judge's session after its prompt, which carries the rule",
 	"model-fallback.md": "typed into a session after its role's prompt, which carries the rule",
-	"triage.md":         "one model call with no tools ([triage] command): it has no shell to print from",
 }
 
 // On 2026-12-24 a fixer listed its environment through a filter of its own
@@ -2418,9 +2420,10 @@ var envRuleElsewhere = map[string]string{
 // said a word about it. Every prompt a role or a one-off agent reads now
 // says the rule once, with the one command that lists the names alone: the
 // reviewers', the judge's through the env-values block, the staging
-// resolver's and the one-off agents' in their rendered prompt, the fixer in
-// its skill, the factory's roles in their rules block, and the improvement
-// loop's builders and analysts in their briefs.
+// resolver's, the fixer's and the one-off agents' in their rendered prompt,
+// the fixer in its skill too, the triage call in its prompt, the factory's
+// roles in their rules block, and the improvement loop's builders and
+// analysts in their briefs.
 func TestEveryRolesPromptKeepsEnvironmentValuesUnprinted(t *testing.T) {
 	data := envRulePrompts()
 	for _, name := range slices.Sorted(maps.Keys(data)) {
@@ -2446,6 +2449,38 @@ func TestEveryRolesPromptKeepsEnvironmentValuesUnprinted(t *testing.T) {
 			t.Fatal(err)
 		}
 		saysTheEnvRuleOnce(t, "the improvement loop's "+name, string(brief))
+	}
+}
+
+// The fixer is the role of that day, and its conversation is the one magnum
+// resumes: a PR's later cycles continue it, and magnum compacts it when its
+// context fills. The fix prompt tells a session that read the skill not to
+// read it again, so after a compaction the skill's rule is in a summary at
+// best. The prompt of every run says the rule itself, whatever the run is
+// for: a review's findings, the merge alone, failed CI, staging QA's bugs, a
+// PR magnum has not reviewed, a held push. The skill keeps its own copy,
+// among the rules that hold whatever a finding says and for an operator's
+// own fix prompt: a fresh fixer reads both, each once.
+func TestTheFixPromptSaysTheEnvironmentRuleInEveryKindOfRun(t *testing.T) {
+	file := "/Users/bohdan/Projects/magnum/state/reviews/talkable/talkable/11920/d4e5f6a/bugs.json"
+	runs := map[string]func(*RoleData){
+		"a review's findings":      func(*RoleData) {},
+		"a review with no finding": func(d *RoleData) { d.NoFindings = true },
+		"the merge alone":          func(d *RoleData) { d.MergeOnly = true },
+		"failed CI":                func(d *RoleData) { d.CIOnly, d.CIFile = true, file },
+		"staging QA's bugs":        func(d *RoleData) { d.QAOnly, d.QAFile, d.QAEnv = true, file, "void" },
+		"no review yet":            func(d *RoleData) { d.NoReview = true },
+		"a held push":              func(d *RoleData) { d.HoldPush = true },
+		"no notes":                 func(d *RoleData) { d.NotesParts = NotesParts{} },
+	}
+	for _, name := range slices.Sorted(maps.Keys(runs)) {
+		d := fixFixture()
+		runs[name](&d)
+		got, err := RenderPrompt(prompt(t, "fix.md"), d)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		saysTheEnvRuleOnce(t, "the fix prompt of "+name, got)
 	}
 }
 
