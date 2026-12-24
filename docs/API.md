@@ -12091,6 +12091,16 @@ const (
     --tool`).
 
 const (
+	// OutsideFlagged: the row's PR is flagged for Codex, or its flag cannot
+	// be read (which counts as a flag): it is never replayed.
+	OutsideFlagged = "flagged"
+	// OutsideUnwatched: no watch covers the row's repository, so a replay
+	// would have no roles and no identity.
+	OutsideUnwatched = "unwatched"
+)
+    Why no gate can replay a learned row (replayTest).
+
+const (
 
 	// FormatGateTimeout bounds one command of the format gate.
 	FormatGateTimeout = 20 * time.Minute
@@ -15396,15 +15406,43 @@ type LearnInputs struct {
 	NotesMisses    int `json:"notes_misses"`
 }
     LearnInputs counts what the jobs that learn from the retro will take now,
-    as `magnum status` shows it: the skill editor's inputs (editorEvidence:
-    the general misses of P0 to P2 and the general findings declined as wrong
-    or over-ranked, still new) and the repository misses the notes curation
-    takes (notesMissFilter). A general P3 miss, a declined finding that stands
+    as `magnum status` shows it: the skill editor's evidence (editorEvidence:
+    the general misses of P0 to P2 and the general findings declined as wrong or
+    over-ranked, still new; those that wait outside the editor because no gate
+    can replay them are in the count, and `magnum learn` says how many they are:
+    CountLearnOutside) and the repository misses the notes curation takes
+    (notesMissFilter). A general P3 miss, a declined finding that stands
     (verdict right: the author declined a correct finding) and a repository
     decline that is no miss feed no job; `magnum misses` lists them.
 
 func CountLearnInputs(ctx context.Context, st *store.Store) (LearnInputs, error)
     CountLearnInputs counts LearnInputs in st.
+
+type LearnOutside struct {
+	Flagged   int `json:"flagged"`
+	Unwatched int `json:"unwatched"`
+}
+    LearnOutside counts the editor's evidence (editorEvidence: the general
+    misses of P0 to P2 and the general findings declined as wrong or
+    over-ranked, still new) that waits outside the editor because no gate can
+    replay it (replayTest), by why: its PR is flagged for Codex, or no watch
+    covers its repository. Such a row stays new, is never written to inputs.json
+    and wakes no edit; lifting the flag or watching the repository brings it
+    back.
+
+func CountLearnOutside(ctx context.Context, st *store.Store, cfg *config.Config) (LearnOutside, error)
+    CountLearnOutside counts LearnOutside in st for `magnum learn`, which runs
+    outside the daemon: with cfg's watches and the Codex flags the registry
+    records (a flag a refused round has not written yet is the daemon's alone;
+    a record that cannot be read counts as a flag, as in the daemon).
+
+func (o LearnOutside) Line() string
+    Line says the count in one line, for `magnum learn` and the editor's
+    refusals: "44 new inputs wait outside the editor: 43 on PRs flagged for
+    Codex, 1 in a repository no watch covers"; "" when none waits.
+
+func (o LearnOutside) Total() int
+    Total is how many inputs wait outside the editor.
 
 type LearnProposePayload struct{}
     LearnProposePayload is a `magnum learn --propose` request.
@@ -36068,8 +36106,21 @@ const (
 
 const (
 	SkipNotInCorpus = "not in the corpus"
-	SkipFlagged     = "flagged: never replayed"
-	SkipNotWatched  = "not watched"
+	// SkipFlaggedPR and SkipUnwatchedRepo are SkipNotInCorpus with the
+	// corpus's own reason (ExplainNoCase): the learned corpus makes no case
+	// of a row whose PR is flagged for Codex or whose repository no watch
+	// covers, so the target has none.
+	SkipFlaggedPR     = SkipNotInCorpus + ": its PR is flagged for Codex"
+	SkipUnwatchedRepo = SkipNotInCorpus + ": no watch covers its repository"
+	SkipFlagged       = "flagged: never replayed"
+	SkipNotWatched    = "not watched"
+	// SkipRefused is a case whose replay in the gate was refused: the
+	// replay flagged it (evalrun.RunCase), so no replay of it runs again.
+	SkipRefused = "refused in the gate: flagged, never replayed again"
+	// SkipNoFullReplay is a case a judge-only gate leaves out: no stored
+	// full replay has reviewers that read the candidate's prompts, whose
+	// reports its judge would read. A full replay made later lifts it.
+	SkipNoFullReplay = "no full replay whose reviewers read the candidate's prompts, for the judge alone"
 	// SkipLocal is a local case (a round of the factory's local review,
 	// eval.KindLocal) in a place no gate gives one: a target (no learned
 	// input names one), an other, or a guard of a gate that takes no local
@@ -36086,7 +36137,8 @@ const (
 	SkipLostAtBase = "lost at the base too"
 )
     Why SelectCases leaves a target out, and why the gate does once it has the
-    target's baseline (AtBaseline).
+    target's baseline (AtBaseline) or its replay's outcome. PermanentSkip is the
+    one place that says which of them no later gate can change.
 
 const (
 	CandidatesFile = "candidates.json" // what Build kept, for the classifier
@@ -36148,6 +36200,10 @@ const OwnTitleMax = 200
 const RejectedMax = 40
     RejectedMax bounds the rejected findings the classifier gets: the newest of
     the pull request's.
+
+const RuleNoCase = "no target has a case to replay"
+    RuleNoCase opens the rule of a proposal the gate fails because none of its
+    targets has a case a gate can replay (Judge).
 
 const RuleOnlyDeclines = "only declined findings improved: review the rule it adds"
     RuleOnlyDeclines opens the rule of a proposal the gate holds because the
@@ -36222,6 +36278,13 @@ func DecisionEntry(decision, day string, inputs []string) string
 func DeclineInputID(id int64) string
     DeclineInputID is a decline's id in inputs.json.
 
+func ExplainNoCase(cases []GateCase, why func(target string) string)
+    ExplainNoCase gives each target of cases the corpus lacks (SkipNotInCorpus)
+    the corpus's own reason, which why names for the target (SkipFlaggedPR,
+    SkipUnwatchedRepo; "" = it knows none, and the skip stays). The corpus
+    leaves such a row out without saying why, and this package reads no
+    registry, so the caller passes the fact in.
+
 func FilePath(sha, p string) string
     FilePath is where the copy of path at sha lives under a retro directory's
     files: files/<sha12>/<path>, slash-separated.
@@ -36254,6 +36317,12 @@ func Mode(files []string) string
     (GateFull) when it changes anything else; the design log and the golden
     files the format gate regenerated change no review.
 
+func NothingToCompare(rows []GateRow) bool
+    NothingToCompare reports whether none of rows is a target with both scores:
+    once a gate's targets are done, no later replay can change that, so the gate
+    replays no guard and no other case (they could only add a loss to a proposal
+    nothing proves).
+
 func ParseInputID(s string) (kind string, id int64, ok bool)
     ParseInputID reads an id of inputs.json: its kind (store.LearnInputMiss or
     store.LearnInputDecline) and row id.
@@ -36280,6 +36349,17 @@ func ParsePins(b []byte) ([]string, int, error)
     ParsePins reads a pins file: the pins and the skill's cap. A file without a
     cap line is an error.
 
+func PermanentSkip(skip string) (cause string, ok bool)
+    PermanentSkip reports whether skip, why a target was not compared, is one
+    no later gate can change, and names its cause in plain words: the corpus
+    has no case of it (SkipNotInCorpus, SkipFlaggedPR, SkipUnwatchedRepo), its
+    PR is flagged or in no watch (SkipFlagged, SkipNotWatched), its replay was
+    refused in the gate (SkipRefused), or it is a local case (SkipLocal). Every
+    other reason is the machine's or the gate's own and may pass: a judge-only
+    gate without a full replay (SkipNoFullReplay), a target past the gate's cap,
+    a replay that ended without a score, a reason this package does not know.
+    A target the baseline covers (AtBaseline) is no skipped target at all.
+
 func PromoteTarget(cases []GateCase, after int) bool
     PromoteTarget gives the place of the target at cases[after], which the
     baseline covers, to the first target after it that SelectCases left out over
@@ -36287,10 +36367,11 @@ func PromoteTarget(cases []GateCase, after int) bool
 
 func Regressions(rows []GateRow) []string
     Regressions names how rows regressed (none = they did not): a defect the
-    baseline found and the candidate lost, once replayed again (Retried), or a
-    declined finding the candidate reports and the baseline did not. A guard
-    compared with a stored replay of other inputs (Stored) counts for neither:
-    only the base's score may (AtBase).
+    baseline found and the candidate lost, or a declined finding the candidate
+    reports and the baseline did not, each once replayed again (Retried) and
+    on both replays: one replay can lose a defect or report a declined finding
+    by chance. A guard compared with a stored replay of other inputs (Stored)
+    counts for neither: only the base's score may (AtBase).
 
 func RevertEntry(decision, day string) string
     RevertEntry is the design log's entry for a revert of a skill version:
@@ -36568,13 +36649,14 @@ type GateRow struct {
 }
     GateRow is a case of the gate: its score at the baseline (the newest replay
     with master's prompts and skill) and with the candidate's, or why it was not
-    compared (Skip). Retried is set once the caller replayed a lost case again,
-    After then being the second replay's and First the first's: only then does
-    a loss count, and only of a defect both lost. A local row (Local: a round
-    of the factory's local review, replayed with every role) is a guard. A
-    guard (Guard) keeps the newest stored replay not made by a gate's candidate
-    as its baseline (Stored, GuardsFrom: an operator's run or a gate's base,
-    of whatever inputs), while the candidate finds what that replay found;
+    compared (Skip). Retried is set once the caller replayed a case again that
+    lost a defect or reported a new hit, After then being the second replay's
+    and First the first's: only then does a loss or a hit count, and only of a
+    defect both lost or a declined finding both reported. A local row (Local:
+    a round of the factory's local review, replayed with every role) is a guard.
+    A guard (Guard) keeps the newest stored replay not made by a gate's
+    candidate as its baseline (Stored, GuardsFrom: an operator's run or a gate's
+    base, of whatever inputs), while the candidate finds what that replay found;
     one it lost twice takes the base's score (AtBase). A miss target won on
     one replay counts once a second finds it too (Confirmed, Confirm, which
     sets Rechecked: a second replay was made). Note says, for the operator,
@@ -36592,6 +36674,13 @@ func (r *GateRow) Confirm(second *eval.Score)
     the win counts (Confirmed) only when second finds more than the baseline
     too.
 
+func (r GateRow) HitOnce() bool
+    HitOnce reports whether row r reported a declined finding the baseline
+    did not on a first replay no second checked yet: the gate replays it again
+    before the hit counts, as it does a lost defect. A guard still compared
+    with a stored replay of other inputs (Stored) is not replayed for it:
+    a hit against that replay never counts (Regressions).
+
 func (r GateRow) Lost() []string
     Lost names the defects the baseline found that the candidate did not:
     on both replays, once a second replaced the first (First), so two replays
@@ -36599,7 +36688,9 @@ func (r GateRow) Lost() []string
 
 func (r GateRow) NewHits() []string
     NewHits names the absent defects (findings authors declined) the candidate
-    reported that the baseline did not.
+    reported that the baseline did not: on both replays, once a second replaced
+    the first (First), so two replays that each reported another one reported
+    none twice.
 
 func (r GateRow) TargetGate() string
     TargetGate is what target row r says of its input's learned case
@@ -36947,9 +37038,15 @@ func Judge(rows []GateRow) Verdict
     declines (RuleOnlyDeclines: one author's reply and one classifier's answer
     would otherwise remove a class of findings from every review unseen);
     a target the baseline covers (AtBaseline) is no target, so it fails one
-    whose every target is so (nothing to improve); else it holds one none of
-    whose targets could be compared, and fails the rest (no target improved,
-    a miss its second replay did not find again included).
+    whose every target is so (nothing to improve). One none of whose targets
+    was compared it fails too when no gate can ever compare one (RuleNoCase:
+    every target's skip is permanent, PermanentSkip, each named with its cause,
+    or the proposal noted no input), since nothing can prove it and a hold would
+    only keep the editor waiting; it holds it, as before, when a target had
+    a case and was not compared for a cause that may pass (a judge-only gate
+    with no full replay, a target past the cap, a reason it does not know).
+    It fails the rest (no target improved, a miss its second replay did not find
+    again included).
 
 ```
 

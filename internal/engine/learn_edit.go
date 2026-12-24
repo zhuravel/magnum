@@ -346,7 +346,9 @@ func (e *Engine) editUnavailable() string {
 
 // editInputs gathers inputs.json's inputs: the general misses of severity
 // P0 to P2 and the general declines a lesson was not drawn from yet (state
-// new), the newest editInputCap of them (the misses and the declines each
+// new) that a gate can replay (editWindow: a row on a PR flagged for Codex
+// or in a repository no watch covers stays out, and takes no place of the
+// cap), the newest editInputCap of them (the misses and the declines each
 // newest first; LeftOut counts the older ones, which a later run gets once
 // these are decided), their titles, lessons and match patterns scrubbed of
 // their pull requests' logins and repositories again (learn.ScrubLesson;
@@ -364,13 +366,7 @@ func (e *Engine) editInputs(ctx context.Context) (learn.EditInputs, learn.EditCh
 	for _, id := range e.cfg.Identities {
 		check.Own = append(check.Own, id.Login)
 	}
-	misses, err := e.st.Misses(ctx, store.MissFilter{Classes: []string{store.MissMiss}, Scopes: []string{store.MissScopeGeneral},
-		States: []string{store.MissNew}})
-	if err != nil {
-		return in, check, err
-	}
-	declines, err := e.st.Declines(ctx, store.DeclineFilter{Verdicts: []string{store.VerdictWrong, store.VerdictOverRanked},
-		Scopes: []string{store.MissScopeGeneral}, States: []string{store.MissNew}})
+	misses, declines, _, err := e.editWindow(ctx)
 	if err != nil {
 		return in, check, err
 	}
@@ -412,7 +408,6 @@ func (e *Engine) editInputs(ctx context.Context) (learn.EditInputs, learn.EditCh
 		}
 		return out
 	}
-	misses = slices.DeleteFunc(misses, func(m store.Miss) bool { return !slices.Contains(editSeverities, m.Severity) })
 	// Both lists are newest first: the oldest of their tails goes until
 	// editInputCap are left.
 	keepM, keepD := len(misses), len(declines)
@@ -1163,7 +1158,7 @@ func (e *Engine) editToolPause(ctx context.Context) string {
 // of the editor's CLI holds it, nothing can run it (editUnavailable), one
 // runs, another learn job runs, a proposal waits for the gate, the landing
 // or the operator (the refusal names it), or there is nothing to learn
-// from.
+// from (nothingToLearn).
 func (e *Engine) requestEdit(ctx context.Context, _ LearnProposePayload) (string, error) {
 	if reason := cmp.Or(e.holdReason(ctx), e.editToolPause(ctx)); reason != "" {
 		return "", fmt.Errorf("no skill edit now: %s", reason)
@@ -1192,8 +1187,7 @@ func (e *Engine) requestEdit(ctx context.Context, _ LearnProposePayload) (string
 		return "", err
 	}
 	if len(inputs.IDs()) == 0 {
-		return "", errors.New("nothing to learn from: no general miss of P0 to P2 and no general finding declined as wrong or over-ranked is new " +
-			"(`magnum misses --all` and `magnum misses --declines --all` list them)")
+		return "", errors.New(e.nothingToLearn(ctx))
 	}
 	if e.d.DryRun { // a dry run wires no editor: it records what it would do
 		e.rec.Record(ctx, learnSubject, "learn_edit", "a skill edit from "+textx.Count(len(inputs.IDs()), "input", "inputs"))
@@ -1211,6 +1205,17 @@ func (e *Engine) requestEdit(ctx context.Context, _ LearnProposePayload) (string
 	}
 	return fmt.Sprintf("skill edit started from %s; `magnum learn` lists its proposal, and a toast says if it stops or is invalid",
 		textx.Count(len(inputs.IDs()), "input", "inputs")), nil
+}
+
+// nothingToLearn is requestEdit's refusal when the editor's window is empty:
+// no new evidence at all, or only rows no gate can replay, which it counts
+// (LearnOutside.Line), since "nothing is new" would be wrong of them.
+func (e *Engine) nothingToLearn(ctx context.Context) string {
+	const lists = "(`magnum misses --all` and `magnum misses --declines --all` list them)"
+	if _, _, outside, err := e.editWindow(ctx); err == nil && outside.Total() > 0 {
+		return "nothing to learn from: " + outside.Line() + ", and no gate can replay those, so no proposal of them could be proven " + lists
+	}
+	return "nothing to learn from: no general miss of P0 to P2 and no general finding declined as wrong or over-ranked is new " + lists
 }
 
 // requestLearnReject serves the n of `magnum learn --review` (the y of its

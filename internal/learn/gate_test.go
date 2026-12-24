@@ -1,6 +1,7 @@
 package learn
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -502,7 +503,7 @@ func TestJudgeHoldsAProposalThatImprovesOnlyDeclinedFindings(t *testing.T) {
 		t.Fatalf("a miss found too: %+v, want passed naming both", v)
 	}
 	// A regression still fails it.
-	hit := GateRow{Case: "coupon-scope", Before: score(nil, nil), After: score(nil, nil, "decline-9")}
+	hit := GateRow{Case: "coupon-scope", Before: score(nil, nil), First: score(nil, nil, "decline-9"), After: score(nil, nil, "decline-9"), Retried: true}
 	if v := Judge([]GateRow{decline, hit}); v.State != GateFailed {
 		t.Fatalf("a decline improved and a new hit: %+v, want failed", v)
 	}
@@ -545,8 +546,9 @@ func TestATargetTheBaselineCoversIsNoTarget(t *testing.T) {
 	if v := Judge([]GateRow{covered, unmoved}); v.State != GateFailed || !strings.Contains(v.Rule, "no target improved (miss-6") {
 		t.Fatalf("a covered target and one unmoved: %+v, want failed on miss-6", v)
 	}
-	if v := Judge([]GateRow{covered, {Case: "miss-7", Target: true, Skip: SkipNotInCorpus}}); v.State != GateHeld {
-		t.Fatalf("a covered target and one not replayed: %+v, want held", v)
+	if v := Judge([]GateRow{covered, {Case: "miss-7", Target: true, Skip: SkipNotInCorpus}}); v.State != GateFailed ||
+		!strings.Contains(v.Rule, "no target has a case to replay (miss-7: it has no case in the corpus)") || !strings.Contains(v.Rule, "miss-3: "+SkipFoundAtBaseline) {
+		t.Fatalf("a covered target and one with no case: %+v, want failed naming both", v)
 	}
 	for _, c := range []struct {
 		row  GateRow
@@ -679,41 +681,192 @@ func TestJudgePassesAMissWinOnlyWhenTheSecondReplayFindsItToo(t *testing.T) {
 	}
 }
 
-func TestJudgeFailsANewAbsentHit(t *testing.T) {
+// A declined finding the candidate reports and the baseline did not is a new
+// hit, and one replay can report it by chance (in 41 such rows the baseline
+// reported 0 and the candidate 4): it counts only once the gate replayed the
+// case again (Retried) and the second replay reports it too. A hit only one
+// of the two replays reported does not count, whichever it was.
+func TestANewHitCountsOnlyWhenTheSecondReplayReportsItToo(t *testing.T) {
 	target := GateRow{Case: "miss-3", Target: true, Before: score(nil, []string{"miss-3"}), After: score([]string{"miss-3"}, nil), Confirmed: true}
 	hit := GateRow{Case: "decline-4", Before: score(nil, nil), After: score(nil, nil, "decline-4")}
 	if got := hit.NewHits(); !slices.Equal(got, []string{"decline-4"}) {
 		t.Fatalf("NewHits() = %q", got)
 	}
-	v := Judge([]GateRow{target, hit})
-	if v.State != GateFailed || !strings.Contains(v.Rule, "decline-4") || !strings.Contains(v.Rule, "hit") {
-		t.Fatalf("verdict = %+v, want failed: decline-4 hit", v)
+	if got := Regressions([]GateRow{hit}); len(got) != 0 {
+		t.Fatalf("a hit of one replay regressed already: %q", got)
 	}
-	// A hit the baseline had already is no regression.
-	hit.Before = score(nil, nil, "decline-4")
 	if v := Judge([]GateRow{target, hit}); v.State != GatePassed {
+		t.Fatalf("a hit no second replay repeated: %+v, want passed", v)
+	}
+	// The second replay does not report it: no hit of both.
+	once := hit
+	once.First, once.After, once.Retried = hit.After, score(nil, nil), true
+	if got := once.NewHits(); len(got) != 0 {
+		t.Fatalf("a hit of the first replay alone: NewHits() = %q, want none", got)
+	}
+	if v := Judge([]GateRow{target, once}); v.State != GatePassed {
+		t.Fatalf("a hit the second replay did not repeat: %+v, want passed", v)
+	}
+	// Nor does a hit the second replay alone reports, or another one.
+	other := hit
+	other.First, other.After, other.Retried = hit.After, score(nil, nil, "decline-9"), true
+	if got := other.NewHits(); len(got) != 0 {
+		t.Fatalf("two replays that each reported another hit: NewHits() = %q, want none", got)
+	}
+	// A hit the baseline had already is no new hit.
+	had := hit
+	had.Before = score(nil, nil, "decline-4")
+	if v := Judge([]GateRow{target, had}); v.State != GatePassed || len(had.NewHits()) != 0 {
 		t.Fatalf("a hit the baseline had: %+v", v)
 	}
 }
 
-func TestJudgeHoldsWhenNoTargetCouldRun(t *testing.T) {
-	rows := []GateRow{
-		{Case: "miss-3", Target: true, Skip: "no full replay"},
-		{Case: "miss-5", Target: true, Skip: SkipFlagged},
-		{Case: "coupon-scope", Before: score([]string{"a"}, nil), After: score([]string{"a"}, nil)},
+// The twin: a hit both replays report fails the proposal, whatever it
+// improved, and the rule names the case and the declined finding.
+func TestANewHitBothReplaysReportFailsTheProposal(t *testing.T) {
+	target := GateRow{Case: "miss-3", Target: true, Before: score(nil, []string{"miss-3"}), After: score([]string{"miss-3"}, nil), Confirmed: true}
+	twice := GateRow{Case: "decline-4", Before: score(nil, nil), First: score(nil, nil, "decline-4"), After: score(nil, nil, "decline-4"), Retried: true}
+	if got := twice.NewHits(); !slices.Equal(got, []string{"decline-4"}) {
+		t.Fatalf("NewHits() = %q", got)
 	}
-	v := Judge(rows)
-	if v.State != GateHeld || !strings.Contains(v.Rule, "no target") {
-		t.Fatalf("verdict = %+v, want held: no target could be replayed", v)
+	v := Judge([]GateRow{target, twice})
+	if v.State != GateFailed || !strings.Contains(v.Rule, "decline-4 reports the declined decline-4 the baseline did not on both replays (a new hit)") {
+		t.Fatalf("verdict = %+v, want failed: decline-4 hit on both replays", v)
 	}
-	// No target at all (the inputs it noted make no case) holds too.
-	if v := Judge(rows[2:]); v.State != GateHeld || !strings.Contains(v.Rule, "no input") {
-		t.Fatalf("no target: %+v", v)
+}
+
+// A proposal none of whose targets can ever be replayed has nothing a gate
+// can prove, and a hold of it only blocks the editor (no held proposal was
+// ever landed): it fails, and the rule names each target's cause in plain
+// words. A proposal that noted no input fails the same way, and a target the
+// baseline covers is named beside the others.
+func TestJudgeFailsWhenNoTargetHasACaseToReplay(t *testing.T) {
+	other := GateRow{Case: "coupon-scope", Skip: "not replayed"}
+	v := Judge([]GateRow{{Case: "miss-1559", Target: true, Skip: SkipFlaggedPR}, {Case: "miss-1532", Target: true, Skip: SkipFlaggedPR}, other})
+	if want := "no target has a case to replay (miss-1559: its PR is flagged for Codex, miss-1532: its PR is flagged for Codex)"; v.State != GateFailed || v.Rule != want {
+		t.Fatalf("verdict = %s %q, want failed: %q", v.State, v.Rule, want)
 	}
-	// A regression fails it whatever the targets did.
-	rows[2].After, rows[2].Retried = score(nil, []string{"a"}), true
-	if v := Judge(rows); v.State != GateFailed {
+	v = Judge([]GateRow{{Case: "miss-1", Target: true, Skip: SkipNotInCorpus}, {Case: "miss-2", Target: true, Skip: SkipUnwatchedRepo},
+		{Case: "miss-3", Target: true, Skip: SkipFlagged}, {Case: "miss-4", Target: true, Skip: SkipNotWatched},
+		{Case: "miss-5", Target: true, Skip: SkipRefused}, {Case: "task-1-round-1", Target: true, Skip: SkipLocal}})
+	want := "no target has a case to replay (miss-1: it has no case in the corpus, miss-2: no watch covers its repository, " +
+		"miss-3: its PR is flagged for Codex, miss-4: no watch covers its repository, miss-5: Codex refused its replay in the gate, " +
+		"task-1-round-1: it is a local case, which no gate replays as a target)"
+	if v.State != GateFailed || v.Rule != want {
+		t.Fatalf("every permanent reason: %s %q, want failed: %q", v.State, v.Rule, want)
+	}
+	// Proposal 30's shape: misses on flagged PRs and declines the baseline no longer reports.
+	covered := GateRow{Case: "decline-4", Target: true, Before: score(nil, nil), Skip: SkipNotReportedAtBaseline}
+	v = Judge([]GateRow{{Case: "miss-1559", Target: true, Skip: SkipFlaggedPR}, covered})
+	want = "no target has a case to replay (miss-1559: its PR is flagged for Codex); the baseline covers the others (decline-4: " + SkipNotReportedAtBaseline + ")"
+	if v.State != GateFailed || v.Rule != want {
+		t.Fatalf("with a covered target: %s %q, want failed: %q", v.State, v.Rule, want)
+	}
+	// No target at all: the proposal noted no input.
+	if v := Judge([]GateRow{other}); v.State != GateFailed || v.Rule != "no target has a case to replay: the proposal noted no input" {
+		t.Fatalf("no target: %+v, want failed", v)
+	}
+	if v := Judge(nil); v.State != GateFailed {
+		t.Fatalf("no row: %+v, want failed", v)
+	}
+	// A regression fails it under its own rule whatever the targets did.
+	lost := GateRow{Case: "coupon-scope", Before: score([]string{"a"}, nil), After: score(nil, []string{"a"}), Retried: true}
+	if v := Judge([]GateRow{{Case: "miss-5", Target: true, Skip: SkipFlagged}, lost}); v.State != GateFailed || !strings.HasPrefix(v.Rule, "regressed: ") {
 		t.Fatalf("a regression with no target replayed: %+v", v)
+	}
+}
+
+// The hold that stays: a target that has a case and was not compared for a
+// cause that may pass (a judge-only gate with no full replay to read, a
+// target past the gate's cap, a reason Judge does not know) leaves the
+// proposal to the operator, as before, also beside a target with no case.
+func TestJudgeHoldsWhenATargetsReplayStoppedOnTheMachine(t *testing.T) {
+	other := GateRow{Case: "coupon-scope", Before: score([]string{"a"}, nil), After: score([]string{"a"}, nil)}
+	for name, skip := range map[string]string{"no full replay": SkipNoFullReplay, "past the cap": skipOverCap(6),
+		"a setup failure": "the baseline replay of miss-3 ended environment: bin/worktree-setup failed"} {
+		rows := []GateRow{{Case: "miss-3", Target: true, Skip: skip}, {Case: "miss-5", Target: true, Skip: SkipFlagged}, other}
+		v := Judge(rows)
+		if want := "no target could be replayed (miss-3: " + skip + "; miss-5: " + SkipFlagged + "), and nothing regressed"; v.State != GateHeld || v.Rule != want {
+			t.Errorf("%s: verdict = %s %q, want held: %q", name, v.State, v.Rule, want)
+		}
+	}
+	// A target row with no score and no reason (a gate cut before it) holds too.
+	if v := Judge([]GateRow{{Case: "miss-3", Target: true}}); v.State != GateHeld {
+		t.Fatalf("a target with no score and no reason: %+v, want held", v)
+	}
+}
+
+// Each reason a target is skipped for is permanent (no later gate can change
+// it, with its cause in plain words) or not, decided in one place.
+func TestEachSkipReasonIsPermanentOrMayPass(t *testing.T) {
+	for _, c := range []struct{ skip, cause string }{
+		{SkipNotInCorpus, "it has no case in the corpus"},
+		{SkipFlaggedPR, "its PR is flagged for Codex"},
+		{SkipUnwatchedRepo, "no watch covers its repository"},
+		{SkipFlagged, "its PR is flagged for Codex"},
+		{SkipNotWatched, "no watch covers its repository"},
+		{SkipRefused, "Codex refused its replay in the gate"},
+		{SkipLocal, "it is a local case, which no gate replays as a target"},
+		{SkipNoFullReplay, ""},
+		{skipOverCap(6), ""},
+		{SkipLostAtBase, ""},
+		{SkipFoundAtBaseline, ""},
+		{SkipNotReportedAtBaseline, ""},
+		{"the candidate replay of miss-3 ended error: herdr is away", ""},
+		{"", ""},
+	} {
+		t.Run(cmp.Or(c.skip, "no reason"), func(t *testing.T) {
+			cause, ok := PermanentSkip(c.skip)
+			if cause != c.cause || ok != (c.cause != "") {
+				t.Fatalf("PermanentSkip(%q) = %q, %v; want %q", c.skip, cause, ok, c.cause)
+			}
+		})
+	}
+}
+
+// A target the corpus lacks says why when the caller knows (ExplainNoCase):
+// the learned corpus leaves out a row on a PR flagged for Codex and one in a
+// repository no watch covers, and "not in the corpus" named neither. Only a
+// target the corpus lacks is asked about.
+func TestExplainNoCaseNamesWhyTheCorpusLacksATarget(t *testing.T) {
+	all, none := func(string) bool { return true }, func(string) bool { return false }
+	cases := SelectCases(gateCorpus(), []string{"miss-91", "miss-92", "miss-93", "miss-3"}, all, none, 3, Guards{})
+	var asked []string
+	ExplainNoCase(cases, func(name string) string {
+		asked = append(asked, name)
+		return map[string]string{"miss-91": SkipFlaggedPR, "miss-92": SkipUnwatchedRepo}[name]
+	})
+	want := []string{"miss-91* (" + SkipFlaggedPR + ")", "miss-92* (" + SkipUnwatchedRepo + ")", "miss-93* (" + SkipNotInCorpus + ")", "miss-3*"}
+	if got := names(cases); !slices.Equal(got[:4], want) {
+		t.Fatalf("cases = %q, want %q first", got, want)
+	}
+	if !slices.Equal(asked, []string{"miss-91", "miss-92", "miss-93"}) {
+		t.Fatalf("asked about %q, want the targets the corpus lacks alone", asked)
+	}
+	ExplainNoCase(cases, nil) // no fact: nothing changes
+	if got := names(cases); !slices.Equal(got[:4], want) {
+		t.Fatalf("cases after a nil reason = %q", got)
+	}
+}
+
+// A gate's targets come first, and once they are done with none compared
+// nothing more is worth a replay.
+func TestNothingToCompareIsNoTargetWithBothScores(t *testing.T) {
+	compared := GateRow{Case: "miss-3", Target: true, Before: score(nil, []string{"miss-3"}), After: score(nil, []string{"miss-3"})}
+	covered := GateRow{Case: "decline-4", Target: true, Before: score(nil, nil), Skip: SkipNotReportedAtBaseline}
+	other := GateRow{Case: "coupon-scope", Before: score([]string{"a"}, nil), After: score([]string{"a"}, nil)}
+	for name, c := range map[string]struct {
+		rows []GateRow
+		want bool
+	}{
+		"no row":                  {nil, true},
+		"a covered target":        {[]GateRow{covered, other}, true},
+		"a target without a case": {[]GateRow{{Case: "miss-7", Target: true, Skip: SkipFlaggedPR}}, true},
+		"a compared target":       {[]GateRow{covered, compared}, false},
+	} {
+		if got := NothingToCompare(c.rows); got != c.want {
+			t.Errorf("%s: NothingToCompare = %v, want %v", name, got, c.want)
+		}
 	}
 }
 

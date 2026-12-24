@@ -836,20 +836,25 @@ func TestTheGateHoldsWhenTheTargetHasNoFullReplayForJudgeOnly(t *testing.T) {
 // replay whose reviewers happened to find less.
 func TestAJudgeOnlyGateComparesBothJudgesOnTheSameReports(t *testing.T) {
 	// No guard: the other case takes the base's judge as its baseline too.
-	f := newGateFixture(t, []string{learn.DecisionsFile, learn.SkillFile}, func(h *harness) { h.cfg.Learn.GateGuards = 0 })
-	// An older full replay with the base's inputs, whose reviewers missed
-	// the target, and a newer one with the same reviewers and another judge
-	// (another proposal's), whose reviewers found it.
-	f.baseline("20261001-120000", "rev-master", map[string]*eval.Score{f.target.Name: found(nil, f.target.Name),
-		f.other.Name: found([]string{"scope"})})
-	f.fullRun("20261002-120000", "in-other", "rev-master", map[string]*eval.Score{f.target.Name: found([]string{f.target.Name}),
-		f.other.Name: found([]string{"scope"})})
+	fixture := func() *gateFixture {
+		f := newGateFixture(t, []string{learn.DecisionsFile, learn.SkillFile}, func(h *harness) { h.cfg.Learn.GateGuards = 0 })
+		// An older full replay with the base's inputs, whose reviewers missed
+		// the target, and a newer one with the same reviewers and another judge
+		// (another proposal's), whose reviewers found it.
+		f.baseline("20261001-120000", "rev-master", map[string]*eval.Score{f.target.Name: found(nil, f.target.Name),
+			f.other.Name: found([]string{"scope"})})
+		f.fullRun("20261002-120000", "in-other", "rev-master", map[string]*eval.Score{f.target.Name: found([]string{f.target.Name}),
+			f.other.Name: found([]string{"scope"})})
+		f.ev.script(f.base, f.other.Name, found([]string{"scope"}))
+		f.ev.script(f.wt, f.target.Name, found([]string{f.target.Name}))
+		f.ev.script(f.wt, f.other.Name, found([]string{"scope"}))
+		return f
+	}
 	// On the newer reports the base's judge finds the target too: the
-	// candidate's judge has nothing to improve.
+	// candidate's judge has nothing to improve, and the gate ends at its
+	// target (no target can be compared: the other case is not replayed).
+	f := fixture()
 	f.ev.script(f.base, f.target.Name, found([]string{f.target.Name}))
-	f.ev.script(f.base, f.other.Name, found([]string{"scope"}))
-	f.ev.script(f.wt, f.target.Name, found([]string{f.target.Name}))
-	f.ev.script(f.wt, f.other.Name, found([]string{"scope"}))
 	f.h.tick()
 
 	p := f.proposal()
@@ -857,12 +862,32 @@ func TestAJudgeOnlyGateComparesBothJudgesOnTheSameReports(t *testing.T) {
 		t.Fatalf("proposal = %s %q, want failed: on the same reports the base's judge finds the target already", p.State, p.Reason)
 	}
 	base := f.ev.callsFor(f.base)
-	if len(base) != 2 || !base[0].Opts.JudgeOnly || base[0].Case != f.target.Name {
-		t.Fatalf("baseline replays = %+v, want the base's judge alone on each case", base)
+	if len(base) != 1 || !base[0].Opts.JudgeOnly || base[0].Case != f.target.Name || len(f.ev.callsFor(f.wt)) != 0 {
+		t.Fatalf("replays: base %+v, candidate %+v; want the base's judge alone on the target, and nothing more", base, f.ev.callsFor(f.wt))
 	}
 	g := f.gate()
-	for _, c := range g.Cases {
-		if c.ReportsRun != "20261002-120000" || c.BaselineRun == "20261001-120000" || c.Before == nil || c.Before.Found != 1 {
+	if c := g.Cases[0]; c.ReportsRun != "20261002-120000" || c.BaselineRun == "20261001-120000" || c.Before == nil || c.Before.Found != 1 {
+		t.Fatalf("the target's row %+v, want the base's judge on the reports of 20261002-120000", c)
+	}
+	if c := g.Cases[1]; c.Case != f.other.Name || c.Skip != skipNoTarget || c.Before != nil {
+		t.Fatalf("the other case's row %+v, want not replayed", c)
+	}
+
+	// On those reports the base's judge misses the target and the
+	// candidate's finds it: each case's baseline is the base's judge alone on
+	// the newer reports.
+	f1 := fixture()
+	f1.ev.script(f1.base, f1.target.Name, found(nil, f1.target.Name))
+	f1.h.tick()
+	if p := f1.proposal(); p.State != store.LearnPassed {
+		t.Fatalf("proposal = %s %q, want passed on its target", p.State, p.Reason)
+	}
+	base = f1.ev.callsFor(f1.base)
+	if len(base) != 2 || !base[0].Opts.JudgeOnly || !base[1].Opts.JudgeOnly || base[0].Case != f1.target.Name {
+		t.Fatalf("baseline replays = %+v, want the base's judge alone on each case", base)
+	}
+	for _, c := range f1.gate().Cases {
+		if c.ReportsRun != "20261002-120000" || c.BaselineRun == "20261001-120000" || c.Before == nil {
 			t.Fatalf("row %+v, want both judges on the reports of 20261002-120000", c)
 		}
 	}
@@ -1564,13 +1589,16 @@ func TestTheGateRetiresATargetItsBaselineAlreadyFinds(t *testing.T) {
 	}
 
 	// A proposal whose every target its baseline covers has nothing to
-	// improve: it fails.
+	// improve: it fails, and its other case is not replayed.
 	f2 := newGateFixture(t, gateFullFiles)
 	f2.storedRun("20261001-120000", scored{f2.target, found([]string{f2.target.Name})}, scored{f2.other, found([]string{"scope"})})
 	f2.ev.script(f2.wt, f2.other.Name, found([]string{"scope"}))
 	f2.h.tick()
 	if p := f2.proposal(); p.State != store.LearnFailed || !strings.Contains(p.Reason, "nothing to improve") {
 		t.Fatalf("every target covered: %s %q, want failed: nothing to improve", p.State, p.Reason)
+	}
+	if got := f2.ev.callsFor(f2.wt); len(got) != 0 {
+		t.Fatalf("every target covered: candidate replays %+v, want none", got)
 	}
 	if mm := f2.missNow(); mm.State != store.MissDismissed || mm.Dismissed != store.LearnDismissedFound {
 		t.Fatalf("the covered miss = %s %q", mm.State, mm.Dismissed)

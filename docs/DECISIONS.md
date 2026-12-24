@@ -28486,6 +28486,77 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestARealGroupIsStoppedAndAnUnmarkedOneIsNot and TestMacOSHidesTheEnvironmentOfItsOwnPrograms;
     TestTheRunawayGuardOutlivesTheEnginesStop and TestStatusShowsTheRunawayGuardsStopsAndWarnings (cli). No new
     dependencies (go.mod has `golang.org/x/sys`).
+- **The skill editor's window leaves out a row no gate can replay** (2026-12-24; builds on "The daemon keeps a
+  learned eval corpus"). The learned corpus leaves out a row whose pull request is flagged for Codex or whose
+  repository no watch covers, since nothing may replay it. The editor's window did not: it took the newest 40 new
+  rows whatever their PR. In proposal 30, 33 of the 40 inputs were on flagged PRs, and the four misses it noted
+  had no case, so its gate could compare nothing; on 2026-12-24, 44 of the 106 new rows had no case (43 for a
+  flag), and the 62 a gate could replay waited behind them.
+  Now the corpus and the window share one test (`replayTest` in `learn_corpus.go`: the watch first, then the flag,
+  a flag that cannot be read counted, as the corpus always did), read by `syncLearnedCorpus`, by `editWindow`
+  (which `editInputs` and the retro's evidence count both take their rows from), by the gate's reason for a target
+  without a case and by `magnum learn`. A row that fails it is never written to `inputs.json`, takes no place of
+  the 40, marks no evidence (a retro that stores only such rows starts no edit) and stays `new`, so it comes back
+  by itself when the flag is lifted or the repository watched. A row that makes no case for a reason of its own (a
+  finding declined as over-ranked that was posted without a priority) still reaches the editor: it is evidence,
+  and the proposal's other targets prove the change. `magnum learn` prints one line, "44 new inputs wait outside
+  the editor: 43 on PRs flagged for Codex, 1 in a repository no watch covers" (`outside` in the JSON, no line at
+  0; the CLI reads the flags the registry records), and `--propose` with nothing else to learn from is refused
+  with the same count instead of "nothing is new". `magnum status` still counts every new row of the editor's
+  kinds, those outside included: its count is the registry's, and the README says so. Rejected: replaying a
+  flagged PR's case without Codex in the gate (the gate would measure another review than the one that posts);
+  lifting a flag for the editor's sake (a flag is a word about the PR, never the loop's to clear); dismissing the
+  rows outside (a lifted flag would find them gone). Tests: TestTheEditorsInputsLeaveOutARowNoGateCanReplay,
+  TestAnEditRunWritesNoRowOfAFlaggedPRToItsInputs, TestARetroWhoseNewRowsNoGateCanReplayStartsNoEdit (engine),
+  TestLearnCountsTheNewInputsOutsideTheEditor (cli). No new dependencies.
+- **A gate replays its targets first, and one with nothing to compare fails at once** (2026-12-24; builds on "The
+  gate replays the learned cases" and "A gate that cannot score stops instead of deciding"). A proposal none of
+  whose targets could be compared was held, after the gate had replayed every guard and other case: gates 28 to 30
+  made 38 replays so and drew 6 Codex refusals, and each hold kept the editor waiting for a review that could
+  decide nothing, because nothing proved the proposal. The targets already came first (`learn.SelectCases`). Now, once
+  their rows are done, a gate that compared none and that `learn.Judge` fails on those rows as they are replays no
+  guard and no other case (`endsAtTargets`; their rows stay in the result, skipped with "not replayed: no target
+  of the gate can be compared"), and the proposal fails at once: its worktree and branch go, its inputs stay
+  `new`, the editor is free. `learn.Judge` fails a proposal none of whose targets was compared when every such
+  target's skip is permanent, and its reason names each with its cause: "no target has a case to replay (miss-12:
+  its PR is flagged for Codex, miss-9: its PR is flagged for Codex)", then the targets the baseline covers. Which
+  skips are permanent is one table (`learn.PermanentSkip`, a test per reason): no case in the corpus (and, where
+  the engine knows why, "its PR is flagged for Codex" or "no watch covers its repository": the corpus leaves the
+  row out without saying so, `internal/learn` reads no registry, so the engine passes the fact in through
+  `learn.ExplainNoCase`), a flagged or unwatched PR of a case the corpus still holds, a local case, and a replay
+  Codex refused in the gate. That last one changed too: a refused replay of a posted case used to stop the gate
+  as a replay without a score, and the next gate skipped the case as flagged (the replay flags the PR); now it is
+  skipped at once as "refused in the gate". Every other reason may pass, and that proposal is held as before with
+  its guards and other cases replayed, since the operator reads them: a judge-only gate with no full replay of the
+  target, a target past the cap, a reason the package does not know. A proposal that noted no input at all fails
+  the same way ("the proposal noted no input"); it was held. A revert, which notes none by design, is exempt: its
+  gate goes on, it is held whatever the gate found, and its reason says "nothing regressed; a revert notes no
+  input" where it would have read as a failure. The stops that hold a proposal without a verdict (three gates
+  without a score, six stops, three days) are unchanged. Rejected: holding with nothing replayed (the operator
+  would decide on no evidence at all); giving a refused target's place to a target past the cap (one more replay
+  Codex may refuse). Tests: TestJudgeFailsWhenNoTargetHasACaseToReplay,
+  TestJudgeHoldsWhenATargetsReplayStoppedOnTheMachine (it replaces TestJudgeHoldsWhenNoTargetCouldRun),
+  TestEachSkipReasonIsPermanentOrMayPass, TestExplainNoCaseNamesWhyTheCorpusLacksATarget,
+  TestNothingToCompareIsNoTargetWithBothScores (learn); TestAGateWithNoComparableTargetReplaysNoGuardAndNoOther,
+  TestAGateWhoseTargetMayStillBeComparedReplaysItsOtherCases, TestATargetOnAFlaggedPRNamesTheFlag,
+  TestAProposalOfMissesOnFlaggedPRsAndCoveredDeclinesFailsAtOnce (proposal 30's shape),
+  TestATargetWhoseReplayCodexRefusesIsSkippedForGood, TestARevertsGateWithoutATargetStillReplaysItsCases (engine).
+  TestAJudgeOnlyGateComparesBothJudgesOnTheSameReports changed: its covered target now ends the gate, and a second
+  fixture checks the other case's baseline. No new dependencies.
+- **A new hit counts only after a second replay repeats it** (2026-12-24; builds on "The gate guards what master
+  finds, and a won miss is replayed twice"). A case the candidate lost was replayed once more before the loss
+  counted, and a miss it won before the win counted, but a declined finding the candidate reported and the
+  baseline did not failed the proposal on one replay. Proposals 28 and 29 failed so, on one replay each of a
+  decline case that was no target of theirs, and one replay reports a declined finding by chance as it loses a
+  defect by chance. Now the gate replays such a case once more (`retryLost`, by `learn.GateRow.HitOnce`), keeps the
+  first replay's score (`First`), and `learn.GateRow.NewHits` and `learn.Regressions` count a hit only for a
+  finding both replays reported, after the second replay was made: the rule reads "reports the declined <id> the
+  baseline did not on both replays (a new hit)". It is one more replay per such case, in a run of the gate's
+  `second` kind, inside the gate's existing bounds, and a second replay without a score stops the gate as a lost
+  case's does. A guard still compared with a stored replay of other inputs is not replayed for a hit: against
+  that replay a hit never counted. Tests: TestANewHitCountsOnlyWhenTheSecondReplayReportsItToo and
+  TestANewHitBothReplaysReportFailsTheProposal (learn), TestANewHitCountsOnlyWhenTheSecondReplayReportsItToo and
+  TestANewHitBothReplaysReportFailsTheGate (engine, counting the replays). No new dependencies.
 
 ## The factory (2026-11-03)
 

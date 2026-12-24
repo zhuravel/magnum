@@ -165,6 +165,68 @@ func TestLearnListsVersionsAndWaitingProposals(t *testing.T) {
 	}
 }
 
+// `magnum learn` says how many new inputs wait outside the editor because no
+// gate can replay them, and why: their PR is flagged for Codex (a flag
+// record that cannot be read counts), or no watch covers their repository.
+// With none it prints no such line, and --json has no such key.
+func TestLearnCountsTheNewInputsOutsideTheEditor(t *testing.T) {
+	h := newActHarness(t)
+	miss := func(pr store.PR, n int) {
+		t.Helper()
+		if _, err := h.st.UpsertMiss(h.ctx, store.Miss{PRID: pr.ID, SourceURL: pr.URL + "#discussion_r" + itoa(int64(n)), SourceKind: store.MissSourceThread,
+			Reviewer: "rev-ann", ReviewedSHA: "abc", Class: store.MissMiss, Severity: "P1", Title: "Lost update on a shared row",
+			Lesson: "When two writers share a row, check the lock.", Scope: store.MissScopeGeneral}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inside := h.seedPR("talkable/talkable", 11, store.PRReviewed)
+	miss(inside, 1)
+	if code := h.cmd("learn"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errb.String())
+	}
+	if out := h.out.String(); strings.Contains(out, "outside the editor") {
+		t.Fatalf("a line with nothing outside the editor:\n%s", out)
+	}
+	h.out.Reset()
+	if code := h.cmd("learn", "--json"); code != 0 || strings.Contains(h.out.String(), `"outside"`) {
+		t.Fatalf("--json with nothing outside: exit %d\n%s", code, h.out.String())
+	}
+
+	flagged, unread := h.seedPR("talkable/talkable", 12, store.PRReviewed), h.seedPR("talkable/talkable", 13, store.PRReviewed)
+	flag, err := json.Marshal(engine.CodexFlag{Kind: "codex", Role: "codex-judge", Run: "r-9", At: h.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, v := range map[string]string{store.KVPRCodexFlag(flagged.ID): string(flag), store.KVPRCodexFlag(unread.ID): "{no flag"} {
+		if err := h.st.SetKV(h.ctx, key, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	miss(flagged, 2)
+	miss(flagged, 3)
+	if _, err := h.st.UpsertDecline(h.ctx, store.Decline{PRID: unread.ID, SourceURL: unread.URL + "#discussion_r5", CommentID: 5,
+		Title: "Token can be nil", Priority: "P2", ReviewedSHA: "abc", Outcome: store.DeclineDeclined, Verdict: store.VerdictWrong,
+		Lesson: "When the caller checks a value, do not ask for a guard.", Scope: store.MissScopeGeneral}); err != nil {
+		t.Fatal(err)
+	}
+	miss(h.seedPR("example/widgets", 3, store.PRReviewed), 4)
+
+	h.out.Reset()
+	if code := h.cmd("learn"); code != 0 {
+		t.Fatalf("exit %d: %s", code, h.errb.String())
+	}
+	actContains(t, h.out.String(), "next edit: on request",
+		"\n4 new inputs wait outside the editor: 3 on PRs flagged for Codex, 1 in a repository no watch covers\n")
+	h.out.Reset()
+	if code := h.cmd("learn", "--json"); code != 0 {
+		t.Fatalf("--json exit %d: %s", code, h.errb.String())
+	}
+	var data learnListData
+	if err := json.Unmarshal(h.out.Bytes(), &data); err != nil || data.Outside == nil || *data.Outside != (engine.LearnOutside{Flagged: 3, Unwatched: 1}) {
+		t.Fatalf("--json outside = %+v, %v\n%s", data.Outside, err, h.out.String())
+	}
+}
+
 func TestLearnReviewShowsTheDiffAndTheGateAndAsksYN(t *testing.T) {
 	h := newLearnHarness(t)
 	m, d := learn.MissInputID(h.miss.ID), learn.DeclineInputID(h.decline.ID)

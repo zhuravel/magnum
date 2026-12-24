@@ -48,7 +48,10 @@ func newLearnCmd(c *Context) *cobra.Command {
 			"on it ([learn] restart). Nothing is pushed.\n\n"+
 			"Without flags: the landed versions newest first (and how many origin/master does not hold yet), the proposals "+
 			"that wait (gating: for the eval's gate; passed: for the landing; held: for you), the last failed and invalid ones "+
-			"with their reasons, and when the editor runs next. --json prints the same.\n\n"+
+			"with their reasons, when the editor runs next, and how many new inputs wait outside the editor because no gate "+
+			"could replay them (their PR is flagged for Codex, or no watch covers their repository: the editor is never given "+
+			"a lesson no gate can prove; they stay new, and come back once the flag is lifted or the repository watched). "+
+			"--json prints the same.\n\n"+
 			"--propose asks the daemon for a skill edit now, whatever [learn] editor says; it is refused while one runs, "+
 			"while a proposal is gating, passed or held (the refusal names it), or when nothing new is left to learn from.\n\n"+
 			"A held or passed proposal expires at the daemon's scan (every 10 minutes) when nobody decided it within 7 days "+
@@ -177,6 +180,9 @@ type learnListData struct {
 	LastInvalid *learnProposalRow  `json:"last_invalid,omitempty"`
 	Editing     *engine.EditMark   `json:"editing,omitempty"` // the skill edit running now
 	Next        string             `json:"next"`
+	// Outside counts the new inputs that wait outside the editor because no
+	// gate can replay them (engine.CountLearnOutside); nil when none does.
+	Outside *engine.LearnOutside `json:"outside,omitempty"`
 	// Ahead counts the landed versions origin/master does not hold yet
 	// (magnum pushes nothing); nil when the checkout cannot say.
 	Ahead *int `json:"ahead,omitempty"`
@@ -240,6 +246,15 @@ func learnGather(ctx context.Context, d *actDeps) (learnListData, error) {
 	evidence, _, _ := d.Store.GetKV(ctx, engine.KVLearnEvidence)
 	editDay, _, _ := d.Store.GetKV(ctx, engine.KVLearnEditDay)
 	data.Next = engine.EditNext(d.Cfg != nil && d.Cfg.Learn.Editor, evidence, editDay, notesNow(d))
+	if d.Cfg != nil { // which repositories are watched is the config's
+		outside, err := engine.CountLearnOutside(ctx, d.Store, d.Cfg)
+		if err != nil {
+			return data, err
+		}
+		if outside.Total() > 0 {
+			data.Outside = &outside
+		}
+	}
 	return data, nil
 }
 
@@ -281,7 +296,8 @@ func learnList(ctx context.Context, c *Context, d *actDeps, f learnFlags) int {
 }
 
 // learnPrintList writes the list: the versions, the waiting proposals, the
-// last failed and invalid ones, the edit running and the next run.
+// last failed and invalid ones, the edit running, the next run and the new
+// inputs that wait outside the editor (no line when none does).
 func learnPrintList(w io.Writer, d *actDeps, data learnListData) {
 	now := notesNow(d)
 	if len(data.Versions) == 0 {
@@ -342,6 +358,9 @@ func learnPrintList(w io.Writer, d *actDeps, data learnListData) {
 		fmt.Fprintf(w, "%s runs (run %s, since %s)\n", editingWhat(*m), m.Run, inspClock(now, m.Started))
 	}
 	fmt.Fprintln(w, "next edit: "+data.Next)
+	if o := data.Outside; o != nil {
+		fmt.Fprintln(w, o.Line())
+	}
 	for _, r := range data.Waiting {
 		if r.State == store.LearnHeld {
 			fmt.Fprintf(w, "`magnum learn --review` reviews proposal %d\n", r.ID)

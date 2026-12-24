@@ -12,6 +12,7 @@ package learn
 // (internal/engine/learn_gate.go).
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -73,11 +74,25 @@ func candidateRun(r eval.Run) bool {
 }
 
 // Why SelectCases leaves a target out, and why the gate does once it has
-// the target's baseline (AtBaseline).
+// the target's baseline (AtBaseline) or its replay's outcome. PermanentSkip
+// is the one place that says which of them no later gate can change.
 const (
 	SkipNotInCorpus = "not in the corpus"
-	SkipFlagged     = "flagged: never replayed"
-	SkipNotWatched  = "not watched"
+	// SkipFlaggedPR and SkipUnwatchedRepo are SkipNotInCorpus with the
+	// corpus's own reason (ExplainNoCase): the learned corpus makes no case
+	// of a row whose PR is flagged for Codex or whose repository no watch
+	// covers, so the target has none.
+	SkipFlaggedPR     = SkipNotInCorpus + ": its PR is flagged for Codex"
+	SkipUnwatchedRepo = SkipNotInCorpus + ": no watch covers its repository"
+	SkipFlagged       = "flagged: never replayed"
+	SkipNotWatched    = "not watched"
+	// SkipRefused is a case whose replay in the gate was refused: the
+	// replay flagged it (evalrun.RunCase), so no replay of it runs again.
+	SkipRefused = "refused in the gate: flagged, never replayed again"
+	// SkipNoFullReplay is a case a judge-only gate leaves out: no stored
+	// full replay has reviewers that read the candidate's prompts, whose
+	// reports its judge would read. A full replay made later lifts it.
+	SkipNoFullReplay = "no full replay whose reviewers read the candidate's prompts, for the judge alone"
 	// SkipLocal is a local case (a round of the factory's local review,
 	// eval.KindLocal) in a place no gate gives one: a target (no learned
 	// input names one), an other, or a guard of a gate that takes no local
@@ -98,6 +113,58 @@ const (
 const overCapPrefix = "past the gate's "
 
 func skipOverCap(limit int) string { return fmt.Sprintf(overCapPrefix+"%d cases", limit) }
+
+// permanentSkips are the reasons a target is skipped that no later gate of
+// the proposal can change, each with its cause as Judge names it: the target
+// has no case to replay and gets none while its row is as it is.
+var permanentSkips = map[string]string{
+	SkipNotInCorpus:   "it has no case in the corpus",
+	SkipFlaggedPR:     "its PR is flagged for Codex",
+	SkipUnwatchedRepo: "no watch covers its repository",
+	SkipFlagged:       "its PR is flagged for Codex",
+	SkipNotWatched:    "no watch covers its repository",
+	SkipRefused:       "Codex refused its replay in the gate",
+	SkipLocal:         "it is a local case, which no gate replays as a target",
+}
+
+// PermanentSkip reports whether skip, why a target was not compared, is one
+// no later gate can change, and names its cause in plain words: the corpus
+// has no case of it (SkipNotInCorpus, SkipFlaggedPR, SkipUnwatchedRepo), its
+// PR is flagged or in no watch (SkipFlagged, SkipNotWatched), its replay was
+// refused in the gate (SkipRefused), or it is a local case (SkipLocal).
+// Every other reason is the machine's or the gate's own and may pass: a
+// judge-only gate without a full replay (SkipNoFullReplay), a target past
+// the gate's cap, a replay that ended without a score, a reason this package
+// does not know. A target the baseline covers (AtBaseline) is no skipped
+// target at all.
+func PermanentSkip(skip string) (cause string, ok bool) {
+	cause, ok = permanentSkips[skip]
+	return cause, ok
+}
+
+// ExplainNoCase gives each target of cases the corpus lacks
+// (SkipNotInCorpus) the corpus's own reason, which why names for the target
+// (SkipFlaggedPR, SkipUnwatchedRepo; "" = it knows none, and the skip stays).
+// The corpus leaves such a row out without saying why, and this package
+// reads no registry, so the caller passes the fact in.
+func ExplainNoCase(cases []GateCase, why func(target string) string) {
+	if why == nil {
+		return
+	}
+	for i := range cases {
+		if cases[i].Target && cases[i].Skip == SkipNotInCorpus {
+			cases[i].Skip = cmp.Or(why(cases[i].Case.Name), SkipNotInCorpus)
+		}
+	}
+}
+
+// NothingToCompare reports whether none of rows is a target with both
+// scores: once a gate's targets are done, no later replay can change that,
+// so the gate replays no guard and no other case (they could only add a
+// loss to a proposal nothing proves).
+func NothingToCompare(rows []GateRow) bool {
+	return !slices.ContainsFunc(rows, func(r GateRow) bool { return r.Target && r.compared() })
+}
 
 // AtBaseline is why target name is no target once before, its baseline's
 // score, is known ("" = it is one): a miss- case whose every defect the
@@ -363,8 +430,10 @@ func Mode(files []string) string {
 // GateRow is a case of the gate: its score at the baseline (the newest
 // replay with master's prompts and skill) and with the candidate's, or why
 // it was not compared (Skip). Retried is set once the caller replayed a
-// lost case again, After then being the second replay's and First the
-// first's: only then does a loss count, and only of a defect both lost. A
+// case again that lost a defect or reported a new hit, After then being the
+// second replay's and First the first's: only then does a loss or a hit
+// count, and only of a defect both lost or a declined finding both
+// reported. A
 // local row (Local: a round of the factory's local review, replayed with
 // every role) is a guard. A guard (Guard) keeps the newest stored replay not made by a
 // gate's candidate as its baseline (Stored, GuardsFrom: an operator's run or
@@ -469,19 +538,33 @@ func BothFound(a, b *eval.Score) *eval.Score {
 }
 
 // NewHits names the absent defects (findings authors declined) the
-// candidate reported that the baseline did not.
+// candidate reported that the baseline did not: on both replays, once a
+// second replaced the first (First), so two replays that each reported
+// another one reported none twice.
 func (r GateRow) NewHits() []string {
 	if !r.compared() {
 		return nil
 	}
 	var out []string
 	for _, d := range r.After.AbsentHits {
-		if !slices.ContainsFunc(r.Before.AbsentHits, func(b eval.DefectResult) bool { return b.ID == d.ID }) {
+		if !hitIn(r.Before, d.ID) && (r.First == nil || hitIn(r.First, d.ID)) {
 			out = append(out, d.ID)
 		}
 	}
 	return out
 }
+
+// hitIn reports whether s reported the absent defect id.
+func hitIn(s *eval.Score, id string) bool {
+	return s != nil && slices.ContainsFunc(s.AbsentHits, func(d eval.DefectResult) bool { return d.ID == id })
+}
+
+// HitOnce reports whether row r reported a declined finding the baseline did
+// not on a first replay no second checked yet: the gate replays it again
+// before the hit counts, as it does a lost defect. A guard still compared
+// with a stored replay of other inputs (Stored) is not replayed for it: a
+// hit against that replay never counts (Regressions).
+func (r GateRow) HitOnce() bool { return !r.Retried && !r.Stored && len(r.NewHits()) > 0 }
 
 // improved says how target row r improved ("" = it did not): a missed
 // finding found more often on both replays (a miss- case, Confirmed), a
@@ -532,10 +615,11 @@ type Verdict struct {
 const RuleOnlyDeclines = "only declined findings improved: review the rule it adds"
 
 // Regressions names how rows regressed (none = they did not): a defect the
-// baseline found and the candidate lost, once replayed again (Retried), or
-// a declined finding the candidate reports and the baseline did not. A
-// guard compared with a stored replay of other inputs (Stored) counts for
-// neither: only the base's score may (AtBase).
+// baseline found and the candidate lost, or a declined finding the candidate
+// reports and the baseline did not, each once replayed again (Retried) and
+// on both replays: one replay can lose a defect or report a declined finding
+// by chance. A guard compared with a stored replay of other inputs (Stored)
+// counts for neither: only the base's score may (AtBase).
 func Regressions(rows []GateRow) []string {
 	var out []string
 	for _, r := range rows {
@@ -545,12 +629,16 @@ func Regressions(rows []GateRow) []string {
 		if lost := r.Lost(); r.Retried && len(lost) > 0 {
 			out = append(out, fmt.Sprintf("%s lost %s after a second replay", r.Case, strings.Join(lost, ", ")))
 		}
-		if hits := r.NewHits(); len(hits) > 0 {
-			out = append(out, fmt.Sprintf("%s reports the declined %s the baseline did not (a new hit)", r.Case, strings.Join(hits, ", ")))
+		if hits := r.NewHits(); r.Retried && len(hits) > 0 {
+			out = append(out, fmt.Sprintf("%s reports the declined %s the baseline did not on both replays (a new hit)", r.Case, strings.Join(hits, ", ")))
 		}
 	}
 	return out
 }
+
+// RuleNoCase opens the rule of a proposal the gate fails because none of its
+// targets has a case a gate can replay (Judge).
+const RuleNoCase = "no target has a case to replay"
 
 // Judge decides a proposal on its rows. It fails one that regressed
 // (Regressions); else it passes one whose targets include a miss that
@@ -558,14 +646,20 @@ func Regressions(rows []GateRow) []string {
 // targets are all declines (RuleOnlyDeclines: one author's reply and one
 // classifier's answer would otherwise remove a class of findings from every
 // review unseen); a target the baseline covers (AtBaseline) is no target,
-// so it fails one whose every target is so (nothing to improve); else it
-// holds one none of whose targets could be compared, and fails the rest (no
-// target improved, a miss its second replay did not find again included).
+// so it fails one whose every target is so (nothing to improve). One none
+// of whose targets was compared it fails too when no gate can ever compare
+// one (RuleNoCase: every target's skip is permanent, PermanentSkip, each
+// named with its cause, or the proposal noted no input), since nothing can
+// prove it and a hold would only keep the editor waiting; it holds it, as
+// before, when a target had a case and was not compared for a cause that
+// may pass (a judge-only gate with no full replay, a target past the cap, a
+// reason it does not know). It fails the rest (no target improved, a miss
+// its second replay did not find again included).
 func Judge(rows []GateRow) Verdict {
 	v := Verdict{Rows: rows}
 	regressed := Regressions(rows)
-	var better, unchanged, once, covered []string
-	compared, targets, missBetter := 0, 0, false
+	var better, unchanged, once, covered, causes []string
+	compared, targets, missBetter, mayPass := 0, 0, false, false
 	for _, r := range rows {
 		switch {
 		case r.Target && atBaseline(r.Skip):
@@ -573,7 +667,15 @@ func Judge(rows []GateRow) Verdict {
 		case r.Target:
 			targets++
 		}
-		if !r.Target || !r.compared() {
+		if !r.Target || atBaseline(r.Skip) {
+			continue
+		}
+		if !r.compared() {
+			if cause, ok := PermanentSkip(r.Skip); ok {
+				causes = append(causes, r.Case+": "+cause)
+			} else {
+				mayPass = true
+			}
 			continue
 		}
 		compared++
@@ -604,7 +706,12 @@ func Judge(rows []GateRow) Verdict {
 	case targets == 0 && len(covered) > 0:
 		v.State, v.Rule = GateFailed, "nothing to improve: every target is covered at the baseline already ("+strings.Join(covered, "; ")+")"
 	case targets == 0:
-		v.State, v.Rule = GateHeld, "no input the proposal noted has a learned case to replay, and nothing regressed"
+		v.State, v.Rule = GateFailed, RuleNoCase+": the proposal noted no input"
+	case compared == 0 && !mayPass:
+		v.State, v.Rule = GateFailed, RuleNoCase+" ("+strings.Join(causes, ", ")+")"
+		if len(covered) > 0 {
+			v.Rule += "; the baseline covers the others (" + strings.Join(covered, ", ") + ")"
+		}
 	case compared == 0:
 		v.State, v.Rule = GateHeld, "no target could be replayed"+skipped(rows)+", and nothing regressed"
 	default:

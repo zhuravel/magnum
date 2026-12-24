@@ -10177,7 +10177,7 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum eval run\|add\|score\|list\|show\|baseline\|guards` | Measure a prompt, skill or model change: `run` replays the PRs with known defects in `~/.config/magnum/eval.toml` (see `eval.toml.example`) and in the learned corpus the retro writes (`--corpus FILE`: that file alone) at their pinned heads as blind dry runs (`--candidate <dir>`: with another checkout's prompts and skill; `--judge-only`: the judge alone on a full replay's reviewer reports; `--panes rex\|herdr-core`: a trial of that pane backend in a scratch destination of magnum's own server, never a baseline), and the local cases in `learn/local/cases.toml` of the data directory, rounds of the factory's local review, from their frozen inputs, and reports, per case, the seeded defects the planned review found, at what severity, and its other findings (noise), next to the previous run, with the Codex points each case used and the cases whose judge read other notes than in that run; it refuses to start while the daemon's skill gate replays cases (naming its proposal). `add --local-task ID --round N [--cycle N] [--name NAME]` freezes a round of the factory's local review as a local case (read only: the factory's registry and the round's own files; a round it cannot freeze whole is refused) and prints its `[[case]]` for `learn/local/cases.toml` (never `eval.toml`, which builds from before local cases refuse whole), with the round's findings and a defect to fill in. `score` re-scores a run after a match rule is fixed, without the agents. `baseline` (read-only) names the stored replays a run of the cases would repeat: same head, same skill, prompts, role config, stakes lines and simplification caps. `guards` (read-only) prints the cases the skill gate would take as guards now (`--n`, default 2), for eval-at.sh beside the cases a change targets. One case replays once at a time, whoever starts it: a second replay of a case waits for the first to end. Two runs started in the same second get separate ids (`<time>`, then `<time>-2`), so they keep separate records and agent tags. |
 | `magnum retro [<ref>...] [--again] [--lookback 14d] [--json]` | Run the retro now (see Learning from other reviewers): classify what other reviewers said about the PRs closed within the lookback, whether or not `[learn] enabled`. `--again` looks again at PRs a retro already did; PRs named by `<ref>` are looked at again in any case. Queued while another learn job runs, it starts once that job ended; queued during a drain for a restart, it starts after the restart. A stop, an infrastructure pause or a pause of its agent's CLI refuses it. |
 | `magnum misses [<ref>] [--all] [--class miss\|not_issue\|style\|outside\|unclassified] [--factory] [--declines] [--json]` | What other reviewers caught and Magnum did not: the retro's new misses, with the reviewer, where, severity, whether Magnum's judge had raised and rejected it, the title and the lesson. `--all` lists every class and state, an outside comment's class with why it is outside (`outside:before_review`, `:file_changed`, `:not_descendant`, `:no_compare`, `:body_unreviewed`, `:classifier`; `outside_reason` and `comment_sha` in `--json`). On a pull request the factory published, ORIGIN says `factory` for a comment its local review missed, with the retro's stage (`factory:plan`, `:code`, `:review`), and RAISED `posted` marks one only Magnum's posted round caught (shown by `--all` and `--factory`, which lists the factory-origin misses alone; `origin`, `stage` and `posted_caught` in `--json`). `--declines` lists instead how authors answered Magnum's own findings: by default the ones they declined or argued that no lesson was drawn from yet, with the priority, where, outcome, verdict, scope, state, title and lesson (`--all` every answer). |
-| `magnum learn [--review [--reason …] \| --propose \| --revert <version> [--reason …]] [--json]` | The self-improving loop (see Self-improving loop): the landed skill versions with what their reviews did (and how many `origin/master` does not hold yet), the proposals that wait for the gate, the landing or you, the last failed and invalid ones and when the editor runs next. `--propose` asks the daemon for a skill edit now (refused while one runs or a proposal waits, naming it); `--review` shows the oldest held proposal (its inputs, the diff of each file, its design-log entry, the gate's table) and lands (y) or rejects (n, `--reason` says why) it; `--revert` proposes restoring the files a landed version changed as they were before it, held for `--review`. |
+| `magnum learn [--review [--reason …] \| --propose \| --revert <version> [--reason …]] [--json]` | The self-improving loop (see Self-improving loop): the landed skill versions with what their reviews did (and how many `origin/master` does not hold yet), the proposals that wait for the gate, the landing or you, the last failed and invalid ones, when the editor runs next and how many new inputs wait outside the editor because no gate can replay them. `--propose` asks the daemon for a skill edit now (refused while one runs or a proposal waits, naming it); `--review` shows the oldest held proposal (its inputs, the diff of each file, its design-log entry, the gate's table) and lands (y) or rejects (n, `--reason` says why) it; `--revert` proposes restoring the files a landed version changed as they were before it, held for `--review`. |
 | `magnum debt [<repo>] [--json]` | Bugs found next door: the P1 and P2 problems the judge proved at a PR's head in or near its changes but did not post because the PR did not bring them, across PRs, newest first and once per path and title, with the PR and day it was found (security ones appear only here). Rows recorded before findings had titles show the path and reason only. |
 | `magnum review <url\|owner/repo#N\|repo#N\|N> [--fresh] [--full] [--role <role>] [--simplify] [--replies] [--as <identity>] [--no-post] [--wait] [--timeout <duration>]` | Force a round now, bypassing throttles. `--replies` has the judge alone re-decide the replies on Magnum's review now, answering in the threads unless its verdict changes (a head Magnum reviewed; see the replies under Re-reviews). `--role` (repeatable) also runs an on-demand role this round; `--simplify` is its shorthand for the role aliased `simplify` (claude-simplify by default). `--wait` follows the round; `--timeout` stops following after that long while the round goes on. On a head Magnum already reviewed (no new commits) only the judge runs, to re-decide its earlier findings from the replies; `--role`, `--simplify` and `--fresh` keep the full round. `--full` makes the round a full pass: fresh sessions, every role reviews the whole PR again and the judge decides every earlier thread (see `full_pass_every` under Re-reviews); `--fresh` starts every role in a new conversation and runs that full pass when a full-pass rule (`full_pass_every`, `full_pass_lines`, `full_pass_files`, `full_pass_after`) makes one due. On a PR GitHub merged it is a post-merge review: the commits Magnum missed since its last review (the whole PR when it never reviewed it), posted as a comment only, after which the PR is released again; a merged PR whose head was reviewed and a PR closed without merging are refused. A pinned PR (`magnum open`, `magnum pin`) is unpinned for it; its slot's guards still keep a person's changes or agent safe, and the answer names the guard that holds the round. `--focus` focuses the judge pane once its session starts, and `--dry-run` prints the resolution and the request without queuing anything. |
 | `magnum fix <url\|owner/repo#N\|repo#N\|N> [--off \| --on \| --done \| --ci \| --decide <thread>=<reply>… \| --recreate-dbs] [--wait] [--timeout 2h] [--dry-run] [--json] [--yes]` | Fix Magnum's findings on your own PR now (see Fixing your own PRs). `--recreate-dbs`, on a PR the factory fixes whose fix failed to start 3 times in a row because its fix copy's databases could not be reset, has the claim recreate that copy's databases and load the schema before the fix (the factory refuses it otherwise; without a terminal it needs `--yes`). The fixer, the fix role (`claude-fix` by default), works in the PR's slot as the fix role's login (the y/N names it); when the pool took that slot back, the fix claims one at the reviewed head first, as `magnum open` does but without the pin, and with no slot free it refuses ("no free … slot right now; run `magnum fix …` again shortly"). It fixes the findings of Magnum's review on the current head, answers the review's threads and what other reviewers wrote that nobody answered (their open threads, review bodies and comments, from `external-threads.json`), pushes and writes a report. Magnum then reviews the push and goes on while findings remain, up to `[pipeline] fix_cycles` cycles. A terminal asks y/N first (`--yes` skips the question, and `--json` on a terminal needs it). The daemon refuses, with the reason as its answer, a PR Magnum has not reviewed at its current head, a review without findings or simplifications that keeps no earlier one open (an optional P3 included) while no other reviewer's thread or comment waits for an answer and the PR merges its base cleanly (with one waiting, the fixer answers those alone; with a conflict, it merges the base), a PR that is not yours or lives in a fork, a round in flight, a snooze, a loop that already runs and a watch without a fix role. During a drain for a restart a fix it would start is held instead ("held; the fix of … starts after the restart if the review on … still stands"): the new daemon starts it if the review still stands at the same head and drops it otherwise, with a `fix.dropped` event and a toast that say why; `magnum abort` takes it back. A fix is held the same way while the GitHub budget is below `[github] budget_floor` or when GitHub refuses its read of the other reviewers' items for the rate limit, and a held fix waits out a pause of the fix role's agent kind (see Fixing your own PRs). A pinned PR (`magnum open`, `magnum pin`) is unpinned for it, as for `magnum review`; its slot's guards still keep a person's changes or agent safe, and the refusal names the guard. A review agent's pane is refused. `--wait` follows the loop and says how it ended: exit 0 for "clean after N fix cycles" (adding "for magnum's findings; the other reviewers' threads and comments were not read (…)" when its last fixer did not get them) and "pushed nothing", exit 1 for "needs you", "aborted" and "ended". `--timeout` (default `2h`, `0` = no limit) stops following after that long while the loop goes on. `--off` takes the PR out of autofix, and a loop at work then ends after its current cycle's re-review (one you asked for while the PR was already out keeps its cycles); `--on` puts it back (both ask y/N, start no loop and exclude `--wait`). `--done` says you did all a loop's Needs you asked (How a loop ends): it shows the attention, asks y/N, and the PR goes back to reviewed with no review; it goes alone, without `--off`, `--on` or `--wait`. `--decide <thread>="<your reply>"` (repeatable) posts your decision as you in a thread the fixer left you a call in, then starts the loop, whose fixer builds it (Your decisions, under How a loop ends); it shows each reply and asks y/N, and goes without `--done`, `--off` and `--on`. `--ci` fixes your PR's failed required CI instead, as autofix = "open" does by itself (CI fix, under Autofix on anything open), with the same loop, the same record before its start and the same cap of 3 CI fixes a PR, and without the look's settle, hands off, quiet hours, daily cap of loops or once per head (a try after a CI fix that said it cannot counts); it goes alone, asks y/N with the daemon's plan ("Fix the failed CI of talkable/talkable#5: claude-fix fixes required check Completion at a1b2c3d (2 failed jobs) in review1 as fixer-app[bot], CI fix 1 of 3?"), from a dry run that reads the base's CI and why the check failed when the record lacks them, and `y` sends the start bound to it (refused when the head, the failed checks or the count moved since, or the question is 10 minutes old); without a terminal it needs `--yes`, and `--dry-run --json` gives the plan as `ci_plan`. The daemon refuses another's PR, a head where no required check failed (one that did not run, one that still runs), a check red or never run on the base, a PR that changes its own CI config, a check of no Actions job, 3 CI fixes, a head Magnum has not reviewed or whose review leaves work (`f` first), and, never holding a CI fix, a drain and a GitHub budget below the floor. `--dry-run` only asks what would happen (with `--ci` it reads why the check failed for the plan, once for the head, and keeps it for the start). `magnum abort` ends a loop. Board keys `f`, `c`, `F` and `d`; the factory screen's `c` is the board's. |
@@ -11079,7 +11079,9 @@ the latest notes proposal each was given to and an outside comment's reason in i
 `outside:before_review`; `--json` has `outside_reason` and `comment_sha`), `magnum status` shows when the last retro ran,
 what the jobs that learn from it will take ("21 misses and 8 declined findings for the skill editor · 3 misses
 for the notes curation": the `general` misses of P0 to P2 and the `general` findings declined as `wrong` or
-`over_ranked`, still `new`, and the repository misses; a count of none is left out, `inputs` in the JSON)
+`over_ranked`, still `new`, and the repository misses; a count of none is left out, `inputs` in the JSON;
+the editor's count includes the inputs that wait outside the editor because no gate can replay them,
+which `magnum learn` counts on a line of its own, see Self-improving loop)
 and how many pull requests wait for the settle delay, and every step is a `retro.*` event (`magnum logs
 <ref>`) that never quotes a comment. A `general` P3 miss and a declined finding that stands (verdict `right`:
 the author declined a correct finding) need nothing from you or from a job, so the line does not count
@@ -11203,7 +11205,8 @@ workspace, `learn skill`, tagged `learn`: `editor_kind` and `editor_model` (Clau
 checked like a `[[role]]`; `editor_effort` and `editor_args` give it an effort and extra launch args, and
 `editor_fallback_models` the models it starts again on when its model hits its own limit), one prompt
 (`editor_prompt`, default `prompts/skill-edit.md`) with paths only, `editor_timeout` (45 minutes) per turn. Its run directory, `~/.local/share/magnum/learn/skill/<run>/` (deleted after 30 days),
-gives it `inputs.json` (the newest 40 such misses and declines still `new`, by id: `m<n>` and `d<n>`, with its
+gives it `inputs.json` (the newest 40 such misses and declines still `new` that a gate can replay, by id:
+`m<n>` and `d<n>`, with its
 severity or posted priority, title, lesson and patterns, scrubbed of logins, pull request references,
 links and repository names again, and the rules of the gates that failed earlier proposals noting it;
 `left_out`, how many older ones wait; your reasons for rejecting earlier proposals; the numbers of the last
@@ -11211,6 +11214,17 @@ three landed versions, as `magnum learn` shows them; the skill's size and cap)
 and `pins.json` (every phrase the skill tests want the skill to hold, the example result file of its
 section 8 included, from `internal/agents/testdata/skill_pins.txt`, which `go test ./internal/agents
 -update` regenerates, and the skill's cap).
+
+The editor is given only what a gate can prove. A miss or a declined finding whose pull request is flagged
+by Codex (a flag that cannot be read counts) or whose repository no watch covers has no case in the learned
+corpus, so no gate could replay the lesson drawn from it: by the corpus's own test such a row is never
+written to `inputs.json`, takes none of the 40 places, wakes no edit and stays `new`, and it comes back
+by itself once the flag is lifted (`magnum codex-flag clear`) or the repository is watched. A row that makes
+no case for a reason of its own (a finding declined as over-ranked that was posted without a priority) still
+reaches the editor: it is evidence, and the proposal's other targets prove the change. `magnum learn` says
+how many wait and why, on one line: `44 new inputs wait outside the editor: 43 on PRs flagged for Codex, 1
+in a repository no watch covers` (no line when none does; `outside` in the JSON), and `--propose` with
+nothing else to learn from is refused with the same count.
 
 It may change `skills/magnum-review/SKILL.md`, `prompts/judge-*.md` and `prompts/claude-*.md` only, and
 writes `changes.json` in the worktree: every input noted (where the change covers it) or skipped (why), and
@@ -11246,7 +11260,10 @@ The gate then decides the proposal with the eval, in the daemon's process, one c
 are the learned cases of the inputs it noted (its targets: `miss-<n>`, `decline-<n>`; first those no gate
 compared yet, then the others, the misses first and the newest first), then up to `gate_guards` (2) guards,
 then the newest other cases of your corpus and the learned one, the targets and these up to `gate_cases`
-(6); a case whose pull request is in no watch or Codex-flagged is never replayed. A guard is a case of
+(6); a case whose pull request is in no watch or Codex-flagged is never replayed. The targets replay
+first, and a gate none of whose targets can be compared stops there: it replays no guard and no other case
+(their rows say `not replayed: no target of the gate can be compared`) and fails the proposal at once, see
+below. A guard is a case of
 either corpus, never a target, whose newest scored replay not made by a gate's candidate (the one
 replayed last among those runs) found a defect, so it has something the candidate can lose (a
 target's baseline finds nothing yet, and the newest others are mostly declined findings, with nothing to
@@ -11306,7 +11323,9 @@ case's baseline is the newest stored replay with the prompts and skill of
 the commit the proposal started from, else a replay of that commit first, from a worktree of its own that
 goes after the gate, or at the next start when a crash left it (never the checkout: the branch you have checked out and your uncommitted edits are no
 baseline); the candidate replays with the worktree, and a case it lost is replayed once more (a loss counts
-for a defect both replays lost). A guard's
+for a defect both replays lost). So is a case on which it reported a declined finding the baseline did not
+(a new hit): the hit counts only when the second replay reports it too, since one replay reports a declined
+finding by chance as it loses a defect by chance. A guard's
 baseline is taken only when needed: the candidate replays first, and one that finds every defect the
 guard's newest stored replay found passes with that replay as its baseline, whatever prompts it ran with
 (yours or an older base's; the table's note names its run and inputs), and nothing of the base is replayed. A guard the candidate
@@ -11326,8 +11345,16 @@ when a missed finding of its targets is found more often on both replays and not
 found lost, no declined finding reported that the baseline did not), fails when something regressed or
 no target improved (its worktree and branch go, its inputs stay `new`, but an input whose case two failed
 gates compared without improving it is `dismissed`, "noted in 2 failed gates"; `magnum misses --all`
-shows why and which proposal), and is held for you when none of
-its targets could be replayed, or when the only targets it improved are declined findings no longer
+shows why and which proposal). It fails at once, before any guard or other case is replayed, when none of
+its targets was compared and none ever can be: the learned corpus has no case of it (its pull request is
+flagged for Codex or in no watch, or its row makes none), Codex refused its replay in the gate, or the
+proposal noted no input. The reason names each target with its cause, `no target has a case to replay
+(miss-12: its PR is flagged for Codex, miss-9: its PR is flagged for Codex)`, with the targets the baseline
+covers after them; nothing could prove such a proposal, and a hold would only keep the editor waiting for
+you. It is held for you when a target had a case and could not be compared for a cause that may pass (only
+the judge replays and the target has no full replay whose reviewers read the candidate's prompts): that
+gate replays its guards and other cases as before, since you read them, or when the only targets it
+improved are declined findings no longer
 reported ("only declined findings improved: review the rule it adds": one author's reply and one
 classifier's answer would otherwise take a kind of finding out of every review without you seeing it). Its replays are stored like `magnum eval
 run`'s (`magnum eval list` shows them), and the result with the proposal; each case replays in a worktree of
@@ -11337,8 +11364,11 @@ worktrees`; never the one `magnum eval run` replaces), and `magnum eval run` ref
 while the Codex budget is at `[usage] codex_soft` (one toast per window), under a drain, `magnum pause`, a
 paused reviewing CLI or one a launch failure shared across pull requests holds (while the hold's 15 minutes
 run or a round probes it; checked before each replay, so one that comes while it runs stops it), and counts
-as background work for a restart. A replay of a target or of its baseline, a second replay (of a lost case or
-a won target) or a guard's replay of the base that ends without a score (herdr away, a GitHub read that failed, a judge that timed out) stops the
+as background work for a restart. A replay Codex refuses flags the pull request, as in `magnum eval run`,
+so no later gate may replay the case: the gate skips it for good ("refused in the gate") and goes on, and
+a target so skipped counts as one that has no case. A replay of a target or of its baseline, a second replay
+(of a lost case, a new hit or a won target) or a guard's replay of the base that ends without a score
+(herdr away, a GitHub read that failed, a judge that timed out) stops the
 gate instead of deciding without it: the proposal stays `gating` and the gate tries again 30 minutes later,
 and only the third gate of it that stops so holds it for you, naming the replay. A corpus or a list of
 flagged replays the gate cannot read stops it the same way, before any replay. A gate that stops short
@@ -11384,7 +11414,8 @@ gate's reason, such as replays that could not set up the checkout, a cause only 
 count the held proposals ("2 skill proposals to review", "skill ×2" when space is short).
 
 With `editor = true` the editor also runs on its own. A retro that stores a `general` miss of P0 to P2 or
-a `general` finding declined as `wrong` or `over_ranked` that was not an input before marks new evidence
+a `general` finding declined as `wrong` or `over_ranked` that was not an input before, and that a gate can
+replay (see above: not one on a flagged pull request or in an unwatched repository), marks new evidence
 (`learn.evidence`; the retro's `retro.done` event counts the new inputs; a retro a shutdown cut short
 marks what it stored too), and the loop's scan, every 10
 minutes, starts the editor at most once a local day (`learn.edit_day`) once nothing holds it: no other learn
@@ -11408,7 +11439,8 @@ skill editor or the regression check below; all of it counts only the rounds tha
 skill, so a skill you changed by hand and restarted on is no version's, and a round that was nudged or fell
 back to another model counts as one review), the proposals that wait (`gating` for the gate, `passed` for the landing, `held` for you) with their
 inputs, the last failed and invalid proposals
-with their reasons, an edit in flight and when the editor runs next; `--json` prints the same. `magnum learn
+with their reasons, an edit in flight, when the editor runs next and how many new inputs wait outside the
+editor (no gate can replay them); `--json` prints the same. `magnum learn
 --propose` asks the daemon for an edit now, whatever `editor` says; it is refused while an edit runs or a
 proposal is `gating`, `passed` or `held` (the refusal names it, and the command checks first), when
 nothing new is left to learn from, and as a retro is (a drain, an infrastructure pause, the editor's CLI
@@ -11440,8 +11472,9 @@ daemon for a revert proposal: in a worktree on a new `learn/<run>` branch from `
 version's commit changed are restored as the commit before it had them, the design log's Learned rules
 section gets an entry "Reverts skill version N: <why>", and the candidate passes the same checks and format gate as an edit (the
 restored skill within today's cap and keeping today's pinned sentences, the prompts rendering, the goldens,
-the tests, `make check-private`). The gate then replays it like any proposal, but holds it for `magnum learn
---review` whatever it found (its table shows what the revert would lose): a revert never lands on its own.
+the tests, `make check-private`). The gate then replays it like any proposal (it notes no input, so it
+has no target, and its gate goes on to its guards and other cases all the same), but holds it for `magnum
+learn --review` whatever it found (its table shows what the revert would lose): a revert never lands on its own.
 It is refused while another learn job runs, when a waiting proposal already reverts that version, and when
 `master` changed one of those files since the version landed (the revert would undo that too: revert by
 hand then). The daemon proposes one by itself at the loop's scan, once per version (`learn.regression`

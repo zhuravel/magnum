@@ -28,11 +28,19 @@ package engine
 // declined finding no longer reported) is no target: no candidate replays
 // it, the next target past the cap takes its place, and the decision
 // dismisses its input. The candidate replays with the proposal's worktree,
-// and a case it lost is replayed once more. learn.Judge decides: passed (it
-// lands, learn_land.go), held (the operator decides) or failed (its
-// worktree and branch go, its inputs stay new but for one two failed gates
-// did not improve, which is dismissed); a revert (learn_revert.go) is held
-// whatever it decides. Every replay is stored as `magnum eval
+// and a case it lost, or that reported a declined finding its baseline did
+// not, is replayed once more: a loss or a new hit counts on both replays
+// (retryLost). The targets replay first, and a gate none of whose targets
+// can be compared replays no guard and no other case (endsAtTargets,
+// skipNoTarget): they could only add a loss to a proposal that fails. A
+// target the corpus lacks says why when its PR is flagged for Codex or in
+// no watch (gateNoCase), and a replay Codex refuses is a skip for good,
+// never a stop. learn.Judge decides: passed (it lands, learn_land.go), held
+// (the operator decides) or failed (its worktree and branch go, its inputs
+// stay new but for one two failed gates did not improve, which is
+// dismissed): a proposal no target of which can ever be replayed fails at
+// once, naming each cause; a revert (learn_revert.go) is held whatever it
+// decides. Every replay is stored as `magnum eval
 // run` stores one, under runs of the gate's own (a baseline, a baseline
 // judge, a candidate and a retry run, each with its agent tag), so a later
 // gate and `magnum eval` read them. The replays run in-process through Deps.EvalCase
@@ -430,7 +438,8 @@ func (e *Engine) stopGateOf(id int64) <-chan struct{} {
 }
 
 // gateReplay is one replay of the gate: its score, or why it has none:
-// skip (the case is left out: its PR is flagged), missing (it ended
+// skip (the case is left out: its PR is flagged, or Codex refused the
+// replay), missing (it ended
 // without a score: herdr away, a GitHub read, a judge's timeout, a judge
 // that read other reviewer reports than the gate chose) or stop (the gate
 // must stop now: something holds it, gateHold, the budget, a usage limit,
@@ -457,8 +466,10 @@ type gateRun struct {
 
 // runGate is the gate of proposal p: its worktree (reused, else added
 // again from its branch), a worktree of its base, the cases, a baseline
-// and a candidate replay of each (a second one of a lost case; the local
-// guards last, only when the gate does not fail without them:
+// and a candidate replay of each, the targets first (a second one of a
+// case that lost a defect or reported a new hit; no guard and no other case
+// once the targets are done and none can be compared: endsAtTargets; the
+// local guards last, only when the gate does not fail without them:
 // localGuards), the verdict and the proposal's next state. It returns an
 // error when the gate stopped short and p stays gating: a drain or a pause
 // before a replay (gateHold), a replay at the soft cap or a usage limit, a
@@ -516,6 +527,7 @@ func (e *Engine) runGate(ctx context.Context, p store.LearnProposal) error {
 	g.guards = learn.GuardsFrom(g.runs, e.cfg.Learn.GateGuards, g.candIn, p.CreatedAt, reviewers)
 	g.guards.Local = local
 	cases := learn.SelectCases(corpus, targets, e.gateWatched, flagged, e.cfg.Learn.GateCases, g.guards)
+	learn.ExplainNoCase(cases, e.gateNoCase(ctx))
 	guards := len(slices.DeleteFunc(slices.Clone(cases), func(gc learn.GateCase) bool { return !gc.Guard }))
 	locals := len(slices.DeleteFunc(slices.Clone(cases), func(gc learn.GateCase) bool { return !gc.Guard || !gc.Case.Local() }))
 	started := fmt.Sprintf("the gate of skill proposal %d started: %s, %s (%s)", p.ID, textx.Count(len(cases), "case", "cases"), strings.Join(targets, ", "), mode)
@@ -528,7 +540,16 @@ func (e *Engine) runGate(ctx context.Context, p store.LearnProposal) error {
 	defer g.finishRuns()
 	var held []heldGuard // the local guards, replayed last (localGuards)
 	var others []int     // the other rows
+	ends := false        // the targets are done and none can be compared: nothing more is replayed (endsAtTargets)
 	for i, gc := range cases {
+		if !gc.Target && (i == 0 || cases[i-1].Target) { // the targets come first (learn.SelectCases)
+			ends = g.endsAtTargets()
+		}
+		if ends {
+			g.res.Cases = append(g.res.Cases, GateCase{GateRow: learn.GateRow{Case: gc.Case.Name, Guard: gc.Guard, Local: gc.Case.Local(),
+				Skip: cmp.Or(gc.Skip, skipNoTarget)}})
+			continue
+		}
 		if gc.Guard && gc.Case.Local() && gc.Skip == "" { // its place in the rows is kept, saying why it has no score yet
 			held = append(held, heldGuard{row: len(g.res.Cases), gc: gc})
 			g.res.Cases = append(g.res.Cases, GateCase{GateRow: learn.GateRow{Case: gc.Case.Name, Guard: true, Local: true, Skip: skipStoppedBefore}})
@@ -558,6 +579,25 @@ func (e *Engine) runGate(ctx context.Context, p store.LearnProposal) error {
 	}
 	return g.decide()
 }
+
+// endsAtTargets reports whether the gate, its targets' rows done, replays
+// nothing more: none of them was compared and none can be
+// (learn.NothingToCompare, and learn.Judge fails the rows as they are: no
+// case in the corpus, a flagged PR, a refused replay, a baseline that covers
+// it, no input noted), so a guard or another case could only add a loss to a
+// proposal that fails already; gates 28 to 30 spent 38 replays so. The gate
+// goes on when a target was not compared for a cause that may pass (a
+// judge-only gate with no full replay of it): that proposal is held, and the
+// operator reads its guards. So does a revert: it has no target by design and
+// waits for the operator too.
+func (g *gateWork) endsAtTargets() bool {
+	rows := g.rows()
+	return g.p.Reverts == 0 && learn.NothingToCompare(rows) && learn.Judge(rows).State == learn.GateFailed
+}
+
+// skipNoTarget is why a guard or another case is not replayed in a gate
+// none of whose targets can be compared (endsAtTargets).
+const skipNoTarget = "not replayed: no target of the gate can be compared, so the proposal fails without it"
 
 // heldGuard is a local guard runGate replays last (localGuards): its row
 // of the result and its case.
@@ -848,6 +888,11 @@ func (g *gateWork) replay(slot **gateRun, label, dir string, judgeOnly bool, in,
 	case c.Local() && cr.Outcome == pipeline.OutcomeRefused: // flagged by the replay (evalrun.RunCase)
 		out.skip = learn.SkipFlagged
 		g.localRefused(c, why)
+	case cr.Outcome == pipeline.OutcomeRefused:
+		// The replay flagged the PR (evalrun.RunCase), so no later gate replays
+		// the case either: a skip for good, where a stop without a score
+		// (noScore) would only have a later gate skip it as flagged.
+		out.skip = learn.SkipRefused
 	case cr.Score == nil:
 		if stop := g.outageOf(c, cr, label, why); stop != "" { // a delay, whether or not the verdict needs the score
 			out.stop, out.held = stop, true
@@ -899,8 +944,10 @@ func (g *gateWork) halt(rp gateReplay, need bool) (bool, error) {
 	return false, nil
 }
 
-// noFullReplay is why a judge-only gate leaves a case out.
-const noFullReplay = "no full replay whose reviewers read the candidate's prompts, for the judge alone"
+// noFullReplay is why a judge-only gate leaves a case out
+// (learn.SkipNoFullReplay: a cause that may pass, so a proposal whose
+// targets it kept from a comparison is held, not failed).
+const noFullReplay = learn.SkipNoFullReplay
 
 // caseRow is case gc's row: its baseline (baseline; a guard's stored one,
 // guardBaseline), then the candidate's replay, unless the baseline covers a
@@ -1058,13 +1105,18 @@ func (g *gateWork) second(c eval.Case, row *GateCase) (score *eval.Score, run, s
 }
 
 // retryLost replays a case of rows (indexes of the gate's rows) the
-// candidate lost once more before the loss counts (second), keeping the
-// first replay's score (learn.GateRow.First: a loss counts for a defect
-// both lost); stop when the gate ends there, with what runGate returns.
+// candidate lost a defect of, or that reported a declined finding its
+// baseline did not (learn.GateRow.HitOnce: a new hit), once more before the
+// loss or the hit counts (second), keeping the first replay's score
+// (learn.GateRow.First: a loss counts for a defect both lost, a hit for a
+// finding both reported). One replay reports a declined finding by chance
+// as it loses a defect by chance: proposals 28 and 29 failed on one replay
+// of a decline case that was no target. Stop when the gate ends there, with
+// what runGate returns.
 func (g *gateWork) retryLost(cases []learn.GateCase, rows []int) (bool, error) {
 	for _, i := range rows {
 		row := &g.res.Cases[i]
-		if len(row.Lost()) == 0 {
+		if len(row.Lost()) == 0 && !row.HitOnce() {
 			continue
 		}
 		score, run, skip, stop, err := g.second(caseNamed(cases, row.Case), row)
@@ -1334,8 +1386,12 @@ func (g *gateWork) decide() error {
 	v := learn.Judge(g.rows())
 	res.State, res.Rule = v.State, v.Rule
 	if p.Reverts != 0 { // a revert lands only on the operator's y (learn_revert.go)
-		res.State, res.Rule = learn.GateHeld, fmt.Sprintf("a revert of skill version %d waits for the operator whatever the gate found "+
-			"(it would have %s it: %s)", p.Reverts, v.State, res.Rule)
+		found := fmt.Sprintf("it would have %s it: %s", v.State, res.Rule)
+		if strings.HasPrefix(v.Rule, learn.RuleNoCase) { // no failure of a revert: it notes no input, so it has no target by design
+			found = "nothing regressed; a revert notes no input, so the gate has no target to improve"
+		}
+		res.State, res.Rule = learn.GateHeld, fmt.Sprintf("a revert of skill version %d waits for the operator whatever the gate found (%s)",
+			p.Reverts, found)
 	}
 	return g.e.gateDecide(g.octx, p, *res)
 }
@@ -1505,6 +1561,54 @@ func gateKindRank(kind string) int {
 func (e *Engine) gateWatched(pr string) bool {
 	repo, _, _ := strings.Cut(pr, "#")
 	return e.cfg.WatchFor(repo) != nil
+}
+
+// gateNoCase is why the learned corpus has no case of a target it lacks
+// (learn.ExplainNoCase): the row's PR is flagged for Codex
+// (learn.SkipFlaggedPR) or no watch covers its repository
+// (learn.SkipUnwatchedRepo), by the corpus's own test (noReplay); "" for a
+// row that makes no case for a reason of its own (learn.CaseFromMiss,
+// CaseFromDecline: a decline posted without a priority, a row dismissed
+// since), one that is gone, and when the rows cannot be read (logged: the
+// target is skipped as not in the corpus either way). The rows are read
+// once, when the first such target asks.
+func (e *Engine) gateNoCase(ctx context.Context) func(target string) string {
+	type row struct {
+		pr   int64
+		repo string
+	}
+	var rows map[string]row
+	outside := e.noReplay(ctx)
+	return func(target string) string {
+		if rows == nil {
+			rows = map[string]row{}
+			misses, err := e.st.Misses(ctx, store.MissFilter{Classes: []string{store.MissMiss}, Scopes: []string{store.MissScopeGeneral}})
+			if err != nil {
+				e.warnUnlessStopped(ctx, err, "skill gate: the misses of the targets without a case")
+			}
+			for _, m := range misses {
+				rows[learn.TargetName(store.LearnInputMiss, m.ID)] = row{m.PRID, m.Repo}
+			}
+			declines, err := e.st.Declines(ctx, store.DeclineFilter{Scopes: []string{store.MissScopeGeneral}})
+			if err != nil {
+				e.warnUnlessStopped(ctx, err, "skill gate: the declines of the targets without a case")
+			}
+			for _, d := range declines {
+				rows[learn.TargetName(store.LearnInputDecline, d.ID)] = row{d.PRID, d.Repo}
+			}
+		}
+		r, ok := rows[target]
+		if !ok {
+			return ""
+		}
+		switch outside(r.pr, r.repo) {
+		case OutsideFlagged:
+			return learn.SkipFlaggedPR
+		case OutsideUnwatched:
+			return learn.SkipUnwatchedRepo
+		}
+		return ""
+	}
 }
 
 // gateFlagged reports whether pr (owner/repo#N) must never be replayed:

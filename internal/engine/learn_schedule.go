@@ -323,10 +323,11 @@ func (e *Engine) scheduledEditStopped(ctx context.Context, err error) {
 // errNothingToLearn is an edit run that found no input.
 var errNothingToLearn = errors.New("no new general miss or declined finding to learn from")
 
-// generalEvidence lists the editor's inputs now (editorEvidence), by their
-// inputs.json ids.
+// generalEvidence lists the editor's inputs now (editWindow), by their
+// inputs.json ids: a row no gate can replay is none, so a retro that stores
+// only such rows marks no evidence and starts no edit.
 func (e *Engine) generalEvidence(ctx context.Context) ([]string, error) {
-	misses, declines, err := editorEvidence(ctx, e.st)
+	misses, declines, _, err := e.editWindow(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -340,9 +341,29 @@ func (e *Engine) generalEvidence(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// editorEvidence is the editor's inputs now in st: the general misses of P0
-// to P2 and the general findings declined as wrong or over-ranked, still
-// new.
+// editWindow is the editor's evidence a gate can replay: editorEvidence's
+// rows whose PR passes the corpus's test (noReplay: a watch covers its
+// repository and Codex did not flag it), each list newest first, and the
+// count of the rows that wait outside (LearnOutside). Those stay new, are
+// never written to inputs.json and never count toward editInputCap: in
+// proposal 30, 33 of the 40 inputs were on flagged PRs, whose lessons no
+// gate could prove, while rows a gate could replay waited behind them. A row that
+// makes no case for a reason of its own (a decline posted without a
+// priority) passes the test and reaches the editor: it is evidence, and the
+// proposal's other targets prove it.
+func (e *Engine) editWindow(ctx context.Context) ([]store.Miss, []store.Decline, LearnOutside, error) {
+	misses, declines, err := editorEvidence(ctx, e.st)
+	if err != nil {
+		return nil, nil, LearnOutside{}, err
+	}
+	misses, declines, outside := insideEditor(misses, declines, e.noReplay(ctx))
+	return misses, declines, outside, nil
+}
+
+// editorEvidence is the editor's evidence now in st: the general misses of
+// P0 to P2 and the general findings declined as wrong or over-ranked, still
+// new, whether or not a gate can replay them (editWindow leaves out those
+// none can).
 func editorEvidence(ctx context.Context, st *store.Store) ([]store.Miss, []store.Decline, error) {
 	misses, err := st.Misses(ctx, store.MissFilter{Classes: []string{store.MissMiss}, Scopes: []string{store.MissScopeGeneral},
 		States: []string{store.MissNew}})
@@ -358,10 +379,12 @@ func editorEvidence(ctx context.Context, st *store.Store) ([]store.Miss, []store
 }
 
 // LearnInputs counts what the jobs that learn from the retro will take now,
-// as `magnum status` shows it: the skill editor's inputs (editorEvidence:
+// as `magnum status` shows it: the skill editor's evidence (editorEvidence:
 // the general misses of P0 to P2 and the general findings declined as
-// wrong or over-ranked, still new) and the repository misses the notes
-// curation takes (notesMissFilter). A general P3 miss, a declined finding
+// wrong or over-ranked, still new; those that wait outside the editor
+// because no gate can replay them are in the count, and `magnum learn`
+// says how many they are: CountLearnOutside) and the repository misses the
+// notes curation takes (notesMissFilter). A general P3 miss, a declined finding
 // that stands (verdict right: the author declined a correct finding) and a
 // repository decline that is no miss feed no job; `magnum misses` lists
 // them.
