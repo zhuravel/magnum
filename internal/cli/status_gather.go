@@ -75,6 +75,7 @@ func statusGather(ctx context.Context, d statusDeps, o statusOptions) (statusRep
 	statusGatherPauses(d, kv, &r)
 	statusGatherDisk(d, &r)
 	statusGatherMemory(ctx, d, kv, &r)
+	statusGatherRunaways(d, &r) // status_runaway.go
 	if err := statusGatherPRs(ctx, d, now, &r); err != nil {
 		return r, err
 	}

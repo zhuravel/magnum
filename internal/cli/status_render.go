@@ -139,6 +139,7 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 	if r.Memory != nil {
 		fmt.Fprintf(w, "memory:   %s\n", statusMemoryText(*r.Memory, now))
 	}
+	statusRenderRunaways(w, r.RunawayGuard, r.Runaways, now) // status_runaway.go
 	for i, pin := range r.Pins {
 		label := "          "
 		if i == 0 {

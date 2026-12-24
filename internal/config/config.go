@@ -290,6 +290,17 @@ type Daemon struct {
 	MemoryHoldParkAfter Duration `toml:"memory_hold_park_after"`
 	TestWorkers         int      `toml:"test_workers"`
 
+	// RunawayProcs and RunawayMemoryPercent are the runaway guard's limits
+	// (internal/runaway, machine_guards.go): a process group that magnum's
+	// agents started, every member proven by its pane's MAGNUM_SCRATCH and
+	// its working directory, is killed once it has at least RunawayProcs live processes (default 400;
+	// 0 = off, else at least 100), or, while the kernel reports memory
+	// pressure at warn or critical, once its resident memory is at least
+	// RunawayMemoryPercent of the physical memory (default 50; 0 = off, else
+	// 20 to 95), each in two samples in a row.
+	RunawayProcs         int `toml:"runaway_procs"`
+	RunawayMemoryPercent int `toml:"runaway_memory_percent"`
+
 	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
 	// bound: a PR whose review round has been due and not started this
 	// long, quiet_hours not counted, raises the alarm once per stall,
@@ -1299,6 +1310,8 @@ func Defaults() *Config {
 			MemoryHoldRounds:         DefaultMemoryHoldRounds,
 			MemoryHoldParkAfter:      Duration{DefaultMemoryHoldParkAfter},
 			TestWorkers:              DefaultTestWorkers,
+			RunawayProcs:             DefaultRunawayProcs,
+			RunawayMemoryPercent:     DefaultRunawayMemoryPercent,
 			RoundOverdueAfter:        Duration{DefaultRoundOverdueAfter},
 			SlotAutoRepairEvery:      Duration{DefaultSlotAutoRepairEvery},
 			SystemdUnit:              systemd.DefaultReviewUnit,

@@ -20,6 +20,7 @@ import (
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/runaway"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/systemd"
@@ -247,6 +248,8 @@ type statusReport struct {
 	Pins         []statusPin              `json:"pins,omitempty"`
 	Disk         statusDisk               `json:"disk"`
 	Memory       *statusMemory            `json:"memory,omitempty"`
+	RunawayGuard string                   `json:"runaway_guard,omitempty"` // its limits in config.toml, or "guard off"
+	Runaways     []runaway.Record         `json:"runaways,omitempty"`      // the last 24 hours, the oldest first
 	Slots        []inventory.SlotView     `json:"slots"`
 	External     []inventory.ExternalView `json:"external,omitempty"`
 	Databases    bool                     `json:"databases_listed"`

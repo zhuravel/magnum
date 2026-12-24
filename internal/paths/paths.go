@@ -258,6 +258,11 @@ func (l Layout) HerdrCoreUpLock() string { return filepath.Join(l.State(), "herd
 // Pid is the daemon's pidfile under State.
 func (l Layout) Pid() string { return filepath.Join(l.State(), "daemon.pid") }
 
+// Runaways is the runaway guard's record file (internal/runaway), a JSON
+// line per process group it stopped or left alone, the newest 200, under
+// State: `magnum status` reads it without the registry.
+func (l Layout) Runaways() string { return filepath.Join(l.State(), "runaway.jsonl") }
+
 // Logs is the log directory under State.
 func (l Layout) Logs() string { return filepath.Join(l.State(), "logs") }
 

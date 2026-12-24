@@ -8,19 +8,31 @@ import (
 
 // The defaults of [daemon]'s guards against the agents' test runs
 // (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, MemoryHoldParkAfter,
-// TestWorkers).
+// TestWorkers, RunawayProcs, RunawayMemoryPercent).
 const (
 	DefaultMemoryHoldAfter     = 10 * time.Minute
 	DefaultMemoryHoldRounds    = 1
 	DefaultMemoryHoldParkAfter = 2 * time.Minute
 	DefaultTestWorkers         = 2
+	// A normal parallel test run stays far below both.
+	DefaultRunawayProcs         = 400
+	DefaultRunawayMemoryPercent = 50
+)
+
+// The bounds of the runaway guard's limits that are not 0 (off).
+const (
+	minRunawayProcs         = 100
+	minRunawayMemoryPercent = 20
+	maxRunawayMemoryPercent = 95
 )
 
 // validateMachineGuards checks [daemon] memory_hold_after,
 // memory_hold_rounds, memory_hold_park_after and test_workers: none may be
 // negative (0 turns the hold, the rounds it lets run at warn, its early
 // park and the cap off), and the early park's idle time is at least 1m, as
-// park_idle_after's is.
+// park_idle_after's is. runaway_procs is 0 (off) or at least 100, and
+// runaway_memory_percent 0 (off) or 20 to 95: a lower limit would reach a
+// normal test run.
 func (d Daemon) validateMachineGuards() []error {
 	var errs []error
 	if d.MemoryHoldAfter.Duration < 0 {
@@ -34,6 +46,12 @@ func (d Daemon) validateMachineGuards() []error {
 	}
 	if d.TestWorkers < 0 {
 		errs = append(errs, fmt.Errorf("daemon.test_workers must be 0 (no cap) or positive, got %d", d.TestWorkers))
+	}
+	if n := d.RunawayProcs; n != 0 && n < minRunawayProcs {
+		errs = append(errs, fmt.Errorf("daemon.runaway_procs must be 0 (off) or at least %d, got %d", minRunawayProcs, n))
+	}
+	if n := d.RunawayMemoryPercent; n != 0 && (n < minRunawayMemoryPercent || n > maxRunawayMemoryPercent) {
+		errs = append(errs, fmt.Errorf("daemon.runaway_memory_percent must be 0 (off) or %d to %d, got %d", minRunawayMemoryPercent, maxRunawayMemoryPercent, n))
 	}
 	return errs
 }

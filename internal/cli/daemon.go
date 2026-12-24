@@ -184,6 +184,7 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 	}
 	defer a.Close() // before anything else can return: the registry, the log and the clients
 	locale.log(a.Logger)
+	defer startRunawayGuard(ctx, o, runawayOptions(c.Config, c.Layout, a.Runner, a.Logger))() // daemon_runaway.go: ends before a.Close
 	// An installed binary's herdr plugin copy follows the binary: an upgrade
 	// brings new actions to a plugin `magnum install --plugin` wrote.
 	if dir := pluginDir(c.Layout); !o.DryRun && dir != c.Layout.Home && fsx.Exists(filepath.Join(dir, "herdr-plugin.toml")) {

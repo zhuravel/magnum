@@ -80,6 +80,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [prview](#prview) | Package prview is a PR of magnum's registry as magnum's screens draw it: the head's CI (CI) and the findings of magnum's last posted review (Findings, Held), so the PR board's CI and FINDINGS columns and the factory screen's say the same of a PR. |
 | [relay](#relay) | Package relay is magnum-relay, the small service that receives a GitHub App's webhook deliveries and keeps them for magnum's daemon, which sleeps behind NAT and cannot receive them itself. |
 | [reveal](#reveal) | Package reveal brings the herdr client to the front of the user's terminal: focus the existing client when there is one, otherwise open a new tab or window running `herdr --session <name>`. |
+| [runaway](#runaway) | Package runaway is the guard that stops a runaway process group magnum's agents started (DECISIONS "A guard of its own stops a runaway process group the agents started"). |
 | [scratch](#scratch) | Package scratch keeps the agents' scratch work (scratch packages and worktrees, probes' builds, copies of the repository, installs, caches and Claude Code's per-session scratchpads) on the volume of the checkout each agent works in, in a folder magnum empties after each round and removes once no live session owns it (DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that magnum removes"). |
 | [screens](#screens) | Package screens keeps a record of each screen of yours that runs (the factory screen, `magnum factory`; the PR board, `magnum tui`), one file per screen's pid under paths.Layout.Screens, and the requests `magnum goto` leaves a screen to show what waits on you. |
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
@@ -6770,10 +6771,13 @@ const (
 	DefaultMemoryHoldRounds    = 1
 	DefaultMemoryHoldParkAfter = 2 * time.Minute
 	DefaultTestWorkers         = 2
+	// A normal parallel test run stays far below both.
+	DefaultRunawayProcs         = 400
+	DefaultRunawayMemoryPercent = 50
 )
     The defaults of [daemon]'s guards against the agents' test runs
     (Daemon.StraySweep, MemoryHoldAfter, MemoryHoldRounds, MemoryHoldParkAfter,
-    TestWorkers).
+    TestWorkers, RunawayProcs, RunawayMemoryPercent).
 
 const (
 	CurateOverLimit = "over_limit" // a repository past a limit, once its notes changed since the last curation
@@ -8600,6 +8604,17 @@ type Daemon struct {
 	MemoryHoldRounds    int      `toml:"memory_hold_rounds"`
 	MemoryHoldParkAfter Duration `toml:"memory_hold_park_after"`
 	TestWorkers         int      `toml:"test_workers"`
+
+	// RunawayProcs and RunawayMemoryPercent are the runaway guard's limits
+	// (internal/runaway, machine_guards.go): a process group that magnum's
+	// agents started, every member proven by its pane's MAGNUM_SCRATCH and
+	// its working directory, is killed once it has at least RunawayProcs live processes (default 400;
+	// 0 = off, else at least 100), or, while the kernel reports memory
+	// pressure at warn or critical, once its resident memory is at least
+	// RunawayMemoryPercent of the physical memory (default 50; 0 = off, else
+	// 20 to 95), each in two samples in a row.
+	RunawayProcs         int `toml:"runaway_procs"`
+	RunawayMemoryPercent int `toml:"runaway_memory_percent"`
 
 	// RoundOverdueAfter (default 2h, round_overdue.go) is the round alarm's
 	// bound: a PR whose review round has been due and not started this
@@ -39001,6 +39016,11 @@ func (l Layout) ReviewSaveFolders() []string
 func (l Layout) Reviews() string
     Reviews is the root of the review reports in the data directory.
 
+func (l Layout) Runaways() string
+    Runaways is the runaway guard's record file (internal/runaway), a JSON line
+    per process group it stopped or left alone, the newest 200, under State:
+    `magnum status` reads it without the registry.
+
 func (l Layout) Screens() string
     Screens is where your running screens (the factory screen, the PR board)
     keep a record of themselves, one file per screen's pid, and where `magnum
@@ -41881,6 +41901,174 @@ func Reveal(ctx context.Context, run execx.Runner, cfg config.Terminal, herdrBin
 
 func (o Outcome) String() string
     String renders the outcome as one human-readable line.
+
+```
+
+## runaway
+
+```text
+package runaway // import "github.com/zhuravel/magnum/internal/runaway"
+
+Package runaway is the guard that stops a runaway process group magnum's agents
+started (DECISIONS "A guard of its own stops a runaway process group the agents
+started"). On 2026-12-24 a reviewer's test runner forked itself into 2,039
+processes of one group whose leader had exited. The machine thrashed (27 GB of
+swap, a load of 485): ps, lsof and the pane server did not answer in time and
+the daemon's loop stalled. So the guard runs on a goroutine of its own, takes
+no lock, and counts, proves and signals with system calls alone: no command,
+no registry, no pane server.
+
+A group is magnum's only when two facts hold for every live member (prove).
+It carries MAGNUM_SCRATCH with one same value that has the shape of a scratch
+folder, or is a program whose environment macOS hides and that parentage ties
+to such a member (at least 90% must carry it themselves). And it works in that
+folder or in the checkout the folder was made for. One member of which that is
+not known, and the guard signals nothing and warns once. A proven group that
+is over a limit in two samples in a row is frozen (SIGSTOP), proven again,
+and only then killed (stop). signaler refuses what must never be signalled,
+whatever its caller decided.
+
+It imports the standard library, golang.org/x/sys/unix and the leaves
+internal/scratch and internal/fsx.
+
+CONSTANTS
+
+const (
+	KindStopped = "stopped" // it was killed
+	KindKept    = "kept"    // it was not: Why says what kept it
+)
+    What a Record says happened to a group over a limit.
+
+const (
+	RuleCount  = "count"  // runaway_procs
+	RuleMemory = "memory" // runaway_memory_percent
+)
+    The rule a group broke.
+
+const (
+	// Every is the guard's pace: one read of the process table per sample.
+	Every = 5 * time.Second
+)
+
+VARIABLES
+
+var (
+	// ErrHidden is the environment of a process the kernel shows none of:
+	// macOS hides it for its own programs (/bin/sh, /bin/zsh, /bin/sleep) and
+	// some others.
+	ErrHidden = errors.New("the kernel shows no environment for it")
+)
+var ErrRefused = errors.New("refused")
+    ErrRefused is a signal the guard never sends, whatever was decided above.
+
+
+TYPES
+
+type Env struct {
+	Folder string
+	PR     string
+}
+    Env is what a process's environment says of its owner: the scratch folder
+    that marks a process of magnum's agents ("" without one), and the pull
+    request its pane works on as owner/repo#N ("" when none is named).
+
+type Guard struct {
+	// Has unexported fields.
+}
+    Guard looks at the process table every Every (Run) and stops a runaway group
+    of magnum's. One goroutine runs it.
+
+func New(o Options) *Guard
+    New is the guard of this machine; its Run says and does nothing more where
+    the system has no reader (neither macOS nor Linux).
+
+func (g *Guard) Run(ctx context.Context)
+    Run looks at once and then every Every until ctx ends. A group that is
+    frozen then is thawed, or its kill finished, before Run returns (a few
+    seconds).
+
+type Options struct {
+	// Procs is the count rule's limit ([daemon] runaway_procs; 0 = off) and
+	// MemoryPercent the memory rule's, in percent of the physical memory
+	// ([daemon] runaway_memory_percent; 0 = off).
+	Procs, MemoryPercent int
+	// Roles are the names of every role a pane may run, of both daemons: a
+	// checkout and one of them give a scratch folder's id.
+	Roles []string
+	// RSS reads each process's resident memory in bytes, by pid. It may run
+	// a command: the count rule never waits for it. nil turns the memory
+	// rule off.
+	RSS func(ctx context.Context) (map[int]int64, error)
+	// File is where the records go (paths.Layout.Runaways).
+	File string
+	Log  *slog.Logger
+}
+    Options are what New builds a Guard from.
+
+type Proc struct {
+	PID, PPID, PGID, UID int
+	// Start is when it started, in the system's own unit (microseconds on
+	// macOS, clock ticks since the boot on Linux): with PID it names one
+	// process, never a later one that got the same pid.
+	Start int64
+	// Zombie is a process that ended and waits for its parent; Stopped one
+	// that a signal froze.
+	Zombie, Stopped bool
+	// Name is the command's name, never its arguments.
+	Name string
+}
+    Proc is one process as the kernel's table shows it.
+
+type Reader interface {
+	// Table lists this user's processes.
+	Table() ([]Proc, error)
+	// Group lists the members of process group pgid, of every user.
+	Group(pgid int) ([]Proc, error)
+	// Env reads pid's marker; ErrHidden when the kernel shows no
+	// environment for it.
+	Env(pid int) (Env, error)
+	// Cwd is pid's working directory, its real path. It may not return
+	// while the directory's volume hangs.
+	Cwd(pid int) (string, error)
+}
+    Reader reads the kernel's process table and one process's marker, each with
+    system calls or /proc alone: it never starts a process.
+
+type Record struct {
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind"`
+	Rule string    `json:"rule"`
+	PGID int       `json:"pgid"`
+	// Procs is how many live members the group had when it matched, Names
+	// their command names with counts, MemoryBytes their resident memory (0:
+	// not read).
+	Procs       int    `json:"procs"`
+	Names       string `json:"names"`
+	MemoryBytes int64  `json:"memory_bytes,omitempty"`
+	// Accepted is how many members the proof accepted by parentage: their
+	// environment is hidden, and they are tied to one that has the marker.
+	Accepted int `json:"accepted,omitempty"`
+	// Folder is the scratch folder that marks the group, PR its pull request
+	// as owner/repo#N; "" when unknown.
+	Folder string `json:"folder,omitempty"`
+	PR     string `json:"pr,omitempty"`
+	// Signals are the signals sent, in order; Killed and Left count the
+	// members that are gone and that remain after the KILLs.
+	Signals []string `json:"signals,omitempty"`
+	Killed  int      `json:"killed"`
+	Left    int      `json:"left"`
+	// Tries counts the freezes of the group so far (0: none, or a kill at
+	// the first).
+	Tries int    `json:"tries,omitempty"`
+	Why   string `json:"why,omitempty"`
+}
+    Record is one stop or one warning, a JSON line of the record file. It holds
+    no command line and nothing of an environment but the scratch folder's path
+    and the pull request's name.
+
+func ReadSince(path string, since time.Time) ([]Record, error)
+    ReadSince are the records of the file at path from since on, the oldest
+    first; none for a missing file. A line that does not parse is passed over.
 
 ```
 

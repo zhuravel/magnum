@@ -157,6 +157,17 @@ test_workers = 2                  # every review pane gets VITEST_MAX_WORKERS (v
                                   # VITEST_MAX_FORKS (vitest 2 and 3) set to this, and VITEST_MIN_THREADS and
                                   # VITEST_MIN_FORKS to 1, unless its pool's, role's or kind's env sets one; jest 29
                                   # reads no such variable (0 = set none)
+runaway_procs = 400               # a process group that magnum's agents started is killed once it has this many live
+                                  # processes in two samples in a row (every 5s, beside the daemon's loop, no command
+                                  # run). It is magnum's only if every member carries the same MAGNUM_SCRATCH folder of
+                                  # an agent's pane in its environment and works in that folder or its checkout (at
+                                  # least 90% carry it, and the rest are programs such as /bin/sh, whose environment
+                                  # macOS hides, tied to them as parent or child); it is frozen, proven again, then
+                                  # killed. Any other member: nothing is signalled, one warning. `magnum status` shows
+                                  # both for 24 hours on its `runaway:` lines (0 = off, else at least 100)
+runaway_memory_percent = 50       # the same stop for such a group whose resident memory is at least this share of the
+                                  # physical memory in two readings in a row (every 15s), only while macOS reports
+                                  # memory pressure at warn or critical; not on Linux (0 = off, else 20 to 95)
 # The round alarm (its own block, so it merges apart from the keys above).
 round_overdue_after = "2h"        # a PR whose review round has been due this long and has not started (quiet_hours do
                                   # not count) gets one urgent toast, a pr.round_overdue event, a round_overdue alert

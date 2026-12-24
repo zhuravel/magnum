@@ -28357,6 +28357,116 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAMemoryHoldTakenOverEndsWhenNoLevelCanBeRead, TestAMemoryHoldThatEndedIsNotRecordedAgainByAPark and
   TestAFailedReadOfTheMemoryHoldKeepsItsRecord. Written after it, or for behaviour that did not change:
   TestAMemoryHoldTakenOverStartsNoRoundBeforeTheFirstSample and TestAMemoryHoldOfThisDaemonStaysThroughUnknownSamples.
+- **A guard of its own stops a runaway process group the agents started** (2026-12-24; amends "The daemon stops the
+  test processes agents leave behind", "Lasting memory pressure holds new automatic review rounds" and "The memory
+  hold says what holds the memory"). On 2026-12-24 a reviewer of a round ran a test runner through `node -e
+  '<script>'`. The runner's forked children inherited the inline script, so each ran the whole suite with workers of
+  its own: 2,039 `node` processes in one process group, its leader gone and the rest under launchd. The machine
+  thrashed (27 GB of swap, a load of 485; the user's processes, about 3,100, were far from `kern.maxprocperuid`,
+  8,000): `ps`, `lsof`, the pane server and the terminals did not answer in time. The loop stalled for 12m53s, the
+  ctrl+c to the pane failed with the pane server, the memory hold only held new rounds, and the stray sweep did not
+  match (the round still ran, and the sweep needs `ps`, `lsof` and the tick). The group was stopped by hand after 28
+  minutes. Now `internal/runaway` runs in the review daemon on a goroutine and a timer of its own, until after the
+  engine's stop, with no lock, no registry, no pane server and no command on the count path.
+  - The rules, each in two samples in a row of a group: at least `[daemon] runaway_procs` live members (400; 0 = off,
+    else at least 100), sampled every 5 s; or resident memory of at least `runaway_memory_percent` of the physical
+    memory (50; 0 = off, else 20 to 95), read with `ps` at most every 15 s on another goroutine, and only while
+    `kern.memorystatus_vm_pressure_level` is above normal. The two samples must have a member in common, by pid and
+    start: while one lives the kernel gives the group's id to no other. Without one the count goes on, nothing is
+    stopped and there is one warning. (At first the oldest member had to be the same: a runaway whose members come
+    and go was then neither stopped nor said.) A `ps` that fails or hangs skips the memory rule alone. A parallel
+    test run of 150 processes and 20 GB at normal pressure matches neither.
+  - The proof is two facts about every live member, each this user's. The marker: every agent pane has
+    `MAGNUM_SCRATCH` in its environment, and what an agent starts inherits it, also once it is orphaned (Claude Code
+    and Codex pass their whole environment on; `shell_environment_policy` excludes nothing by default). The table
+    comes from `kern.proc`, the marker from `kern.procargs2`, parsed after the arguments, so an argument that looks
+    like the marker is none. All members carry one same folder of the shape `<top>/.ms/<r or f>/<id>`
+    (`scratch.Space.Owns`, a string check).
+  - The place: a marked process hands its environment to everything it ever starts, a `gpg-agent`, a terminal's
+    server or an editor among them, so the marker alone does not say that a process is an agent's work. Each member
+    must also work in the marker's folder, or in a directory of which it or a parent, with the name of a role of
+    either daemon, gives the folder's id (`scratch.ID`, as `scratch.Space.Dir` makes it from the checkout and the
+    role). The directory comes from `proc_pidinfo` (Linux: `/proc/<pid>/cwd`), read only for members with the marker
+    or a hidden environment. It is the real path: a checkout the config names through a symlink only ever gives
+    "works outside the pane's checkout", so no stop.
+  - That read makes the kernel look at the directory, and on a volume that hangs it does not return. So each proof
+    runs on a goroutine that the guard waits for at most 10 s. Then it goes on without the answer: a frozen group is
+    thawed, the record says that the proof did not finish in time, and no other proof starts while that read is
+    stuck.
+  - Hidden environments. Measured on macOS 27.3.1: `kern.procargs2` gives the arguments and no environment at all for
+    `/bin/sh`, `/bin/bash`, `/bin/zsh` and `/bin/sleep` (and for some programs that are not the system's:
+    OrbStack's), and the whole environment for `node`, `ruby` and `python3` that mise installed. A system shell is
+    the usual wrapper of an agent's command, so a rule without them would only warn about the likeliest next runaway.
+    A member whose area reads without an error and holds no environment string is accepted by parentage when its
+    parent is proven or accepted, or when it has children in the group and all of them are; computed from the proven
+    members outward on each read, so each tie passes through hidden members only. At least 90% of the members must be
+    proven by the marker itself. A failed read is not "hidden", and on Linux, which hides none, an empty environment
+    proves nothing. The records count the accepted members.
+  - Any other member, or one that cannot be read, and nothing is signalled: one warning, which names those members by
+    pid and program. A group without any marker reads "no marker: not magnum's".
+  - Stop, verify, kill. SIGSTOP to the group (again until no member runs, 1 s at most); then a member of the match
+    that is frozen, at least half the members, and the proof again until a read shows no member that was not proven;
+    only then SIGKILL. A frozen process runs none of its own code, so it does not end or fork by itself, though a
+    kill from outside or the kernel can still end it. Hence each further SIGKILL (up to 10 in 3 s while members
+    remain) goes out only when a new read of the group shows members of that proof alone: once the group is gone its
+    id can be another's. A process the proof does not cover ends the kills, and the record says so. A failed check,
+    the daemon's stop or a panic sends SIGCONT and no KILL.
+  - The one function that signals refuses by itself group 1 and below, the group of the daemon, of its parent and of
+    pid 1, and a group with another user's process. An EPERM of a group without a live member is a group that is gone
+    (macOS says that of zombies).
+  - A STOP can cost a pane's foreground job its terminal, which no CONT gives back. So a group whose freeze ended
+    without a kill is tried again after 1 minute, once more after 5, and then never; there is one warning and one
+    record, which counts the tries.
+  - What code of a pull request can set is bounded before it is kept: a folder longer than `scratch.MaxPath` or with
+    a control character is none (the value is dropped), a PR is `owner/repo#N` within GitHub's lengths, a program's
+    name is 32 printable characters. No command line, no working directory and no other value of an environment is
+    kept.
+  - The records: a log line and a line of `runaway.jsonl` in the state directory (the newest 200), written after the
+    last stop of a sample, so a disk that hangs holds up no stop. `magnum status` shows the last 24 hours on
+    `runaway:` lines, below one with the limits of config.toml or "guard off".
+  - The guard's context outlives the daemon's: at a stop agents still run while the engine ends its rounds. Its own
+    stop takes at most 4 s, which with the engine's 40 s stays under launchd's 45.
+  - What it amends. Those entries rejected stopping processes on memory pressure ("what else to stop is the
+    operator's call"; "a live round's stack is its own"). The operator now made that call: "Magnum stops a runaway
+    process group that its reviewers started, by process count and by memory, orphaned groups included". The hold and
+    the sweep stay as they are. The guard differs from what was rejected in two ways: it stops only a group proven,
+    process by process, to be magnum's own, and only far above a normal test run. Pressure alone still stops nothing.
+  - Panes that `magnum open` restores: the limits hold there too, also for what the operator starts there by hand in
+    the checkout. The pane has the agent's own environment and no key tells the two apart. This is a choice, not a
+    need: the operator can reverse it, by a restore that leaves the marker out.
+  - Not covered, each a warning and no stop: a runaway made only of system shells, or whose proven share is under
+    90%; a hidden parent with a hidden child that has no tie of its own (`sh` that runs the tests beside a `sleep`);
+    a process that wrote over its environment (a ruby that sets `$0`); one that changed to a directory outside the
+    checkout and the folder; a pane without a scratch folder (eval replays, the learn loop's and the staging
+    resolver's), whose group reads as not magnum's.
+  - Not covered, and not said either: a runaway that puts each process in a group of its own; one below the limits;
+    the seconds while the review daemon restarts. A daemon killed between the freeze and the kill leaves the group
+    frozen; the next one stops it if it is still over a limit.
+  - Known and left: the guard starts only once the daemon's startup got past the login shell's PATH and the pane
+    server's check, which need commands, so a daemon that restarts during an incident has none until then. The first
+    STOP rests on a table read a moment before; an id used again in that gap freezes another group until the second
+    proof thaws it. The CONT also resumes a group that someone had stopped by hand. The memory rule reads resident
+    memory, which leaves out what is swapped or compressed and counts shared pages once per process, and needs `ps`.
+    A guard that is stuck shows nothing in `magnum status`: the line there is the config's, and daemon.log has the
+    guard's start. On Linux `/proc` serves the count rule, and the memory rule is off (the PSI reading is the
+    engine's).
+  - Rejected: the stray sweep's `ps`, `lsof` and tick (all three failed that day); matching by name (it says nothing
+    of whose a process is) or by working directory alone (the operator works in checkouts too); accepting a hidden
+    member with no tie to a proven one (the proof would rest on a guess); a guard in the factory daemon too (two
+    would freeze and thaw one group under each other, and this one covers the factory's agents by the marker); a
+    registry event (the file and the status line need no registry); a heartbeat file of the guard.
+  - Tests, with a fake process table: TestARunawayGroupOfAnAgentIsStopped,
+    TestTheCountRuleMatchesFromItsLimitOnInTwoSamplesInARow, TestAGroupWithoutAMemberInCommonIsNotStopped,
+    TestAGroupThatIsNotCertainlyMagnumsIsNeverSignalled, TestAWorkingDirectoryIsInThePanesFolderOrItsCheckout,
+    TestAReadThatHangsWhileTheGroupIsFrozenThawsIt, TestAHiddenMemberTiedToAProvenOneIsAccepted,
+    TestAHiddenMemberWithoutATieRefusesTheStop, TestNinetyPercentMustCarryTheMarkerThemselves,
+    TestAFrozenGroupThatIsNotProvenAgainIsThawed, TestAGroupIDUsedAgainAfterTheKillGetsNoSecondOne,
+    TestAFailedFreezeIsTriedThreeTimesInAll, TestAPanicAfterTheKillLeavesItsRecord,
+    TestANormalParallelTestRunIsNeverStopped, TestTheSignalerRefusesWhatMustNeverBeSignalled,
+    TestWhatIsKeptOfAProcessIsBounded, TestTheMarkerIsReadFromTheArgumentArea; with ten real processes and the real
+    `kill`: TestARealGroupIsStoppedAndAnUnmarkedOneIsNot and TestMacOSHidesTheEnvironmentOfItsOwnPrograms;
+    TestTheRunawayGuardOutlivesTheEnginesStop and TestStatusShowsTheRunawayGuardsStopsAndWarnings (cli). No new
+    dependencies (go.mod has `golang.org/x/sys`).
 
 ## The factory (2026-11-03)
 
