@@ -162,7 +162,26 @@ func (e *Engine) wantsFiles(ctx context.Context, w config.Watch, res store.PRUps
 // keep forced PRs out of it, so a manual review still runs (its prompts
 // refuse such a base).
 func (e *Engine) classify(ctx context.Context, w config.Watch, pr store.PR, now time.Time) eligibility.Decision {
-	dec := eligibility.Classify(w, e.factsFor(ctx, pr, w, now))
+	return e.classifyFacts(ctx, w, pr, e.factsFor(ctx, pr, w, now))
+}
+
+// nextPushSkipped reports whether magnum will not pick up the next push to
+// pr by itself once the round on target posts its review: the watch's
+// filters as they stand (classifyFacts), with the review taken as posted
+// and the request that may have started the round as served. skip_paths is
+// judged by the files the PR changes now: a push of others may bring a
+// review nobody announced, which harms nobody, where a promise that fails
+// does. The judge's prompt and the footer then promise no re-review
+// (pipeline.RoundInput.NoRereview).
+func (e *Engine) nextPushSkipped(ctx context.Context, w config.Watch, pr store.PR, target string) bool {
+	f := e.factsFor(ctx, pr, w, e.now())
+	f.ReviewedSHA, f.Requested = target, false
+	return !e.classifyFacts(ctx, w, pr, f).Eligible
+}
+
+// classifyFacts is classify on the caller's facts f of pr.
+func (e *Engine) classifyFacts(ctx context.Context, w config.Watch, pr store.PR, f eligibility.PRFacts) eligibility.Decision {
+	dec := eligibility.Classify(w, f)
 	if !dec.Eligible {
 		if dec.Reason == mutedReason && deref(pr.SkipReason) == SkipIgnored {
 			dec.Reason = SkipIgnored

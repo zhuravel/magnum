@@ -499,6 +499,10 @@ type Watch struct {
 	SkipAuthors         []string `toml:"skip_authors"`
 	SkipLabels          []string `toml:"skip_labels"`
 	SkipCrossRepository *bool    `toml:"skip_cross_repository"`
+	// IncludeReviewedDrafts (default true): with include_drafts = false, a
+	// draft magnum already posted a review on is re-reviewed at its pushes
+	// like a ready PR (DraftSkipped); false leaves it to a request.
+	IncludeReviewedDrafts *bool `toml:"include_reviewed_drafts"`
 	// SkipDepartedAuthors (default true): a PR from a branch of the
 	// repository whose author is no longer an owner, member or collaborator
 	// of it (GitHub's authorAssociation) was opened by someone who left; it
@@ -745,8 +749,21 @@ func boolOr(p *bool, def bool) bool {
 // hand"). False skips drafts until they are ready for review, except that
 // a review request for your login (Config.OperatorIdentity), a posting
 // identity or a team of request_teams makes a draft eligible for the round
-// the request starts (eligibility.PRFacts.Requested).
-func (w Watch) DraftsIncluded() bool   { return boolOr(w.IncludeDrafts, false) }
+// the request starts (eligibility.PRFacts.Requested), and that a draft
+// magnum already reviewed goes on (ReviewedDraftsIncluded).
+func (w Watch) DraftsIncluded() bool { return boolOr(w.IncludeDrafts, false) }
+
+// ReviewedDraftsIncluded is include_reviewed_drafts (default true). It
+// matters only while DraftsIncluded is false.
+func (w Watch) ReviewedDraftsIncluded() bool { return boolOr(w.IncludeReviewedDrafts, true) }
+
+// DraftSkipped reports whether the watch skips a draft nobody asks a review
+// of: include_drafts = false, unless magnum posted a review on the draft
+// (reviewed) and include_reviewed_drafts follows it.
+func (w Watch) DraftSkipped(reviewed bool) bool {
+	return !w.DraftsIncluded() && !(reviewed && w.ReviewedDraftsIncluded())
+}
+
 func (w Watch) OwnIncluded() bool      { return boolOr(w.IncludeOwn, true) }
 func (w Watch) BotsSkipped() bool      { return boolOr(w.SkipBotAuthors, true) }
 func (w Watch) CrossRepoSkipped() bool { return boolOr(w.SkipCrossRepository, true) }

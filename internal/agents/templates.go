@@ -458,6 +458,11 @@ type JudgeData struct {
 	// then COMMENT. Rendered as one instruction beside the events, only
 	// then; "" = none.
 	NoApproval string
+	// NoRereview: magnum will not pick up the PR's next push by itself
+	// (pipeline.RoundInput.NoRereview), with no reason, which could quote PR
+	// text. The strict review's body (strict-voice) then says that the next
+	// review must be requested, in place of the promise to review again.
+	NoRereview bool
 	// PreviousHeadShort is PreviousHeadSHA cut to 7 characters (always
 	// derived; see textx.ShortSHA).
 	PreviousHeadShort string

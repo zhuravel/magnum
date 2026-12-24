@@ -144,6 +144,35 @@ func TestDraftsWaitUntilReadyByDefault(t *testing.T) {
 	}
 }
 
+// Unless include_reviewed_drafts = false, a watch that skips drafts goes on
+// with one magnum already reviewed; the key does nothing beside
+// include_drafts = true.
+func TestAReviewedDraftIsFollowedByDefault(t *testing.T) {
+	const watch = "[[watch]]\nowner = \"talkable\"\ninclude = [\"*\"]\nidentity = \"z\"\n"
+	for _, tc := range []struct {
+		name, keys                string
+		newSkipped, reviewSkipped bool
+	}{
+		{"neither key", "", true, false},
+		{"include_reviewed_drafts = true", "include_reviewed_drafts = true\n", true, false},
+		{"include_reviewed_drafts = false", "include_reviewed_drafts = false\n", true, true},
+		{"include_drafts = true", "include_drafts = true\n", false, false},
+		{"include_drafts = true beside the key off", "include_drafts = true\ninclude_reviewed_drafts = false\n", false, false},
+	} {
+		cfg, _, err := loadUser(t, snapTOML+watch+tc.keys)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		w := cfg.Watches[1]
+		if got := w.DraftSkipped(false); got != tc.newSkipped {
+			t.Errorf("%s: a draft magnum never reviewed is skipped = %v, want %v", tc.name, got, tc.newSkipped)
+		}
+		if got := w.DraftSkipped(true); got != tc.reviewSkipped {
+			t.Errorf("%s: a draft magnum reviewed is skipped = %v, want %v", tc.name, got, tc.reviewSkipped)
+		}
+	}
+}
+
 // The codex kind turns the team's project MCP servers off by default
 // (project_mcp "off"); mcp_allow keeps one, and project_mcp = "allow" keeps
 // them all. Claude has no such servers to turn off by name (mcp_off with

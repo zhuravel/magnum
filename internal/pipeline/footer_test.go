@@ -148,8 +148,8 @@ func TestFooterLeavesSimplificationsOutWhenTheWatchRunsNoSimplifyRole(t *testing
 
 // The footer says when the PR's watch re-reviews a push and whose review
 // request starts a round: during [daemon] quiet_hours (with the daemon's
-// UTC offset) only a small push, not on a draft a watch with include_drafts
-// = false (the default) skips, and a request for the operator's login
+// UTC offset) only a small push, not on a draft while the watch has
+// include_reviewed_drafts = false beside include_drafts = false, and a request for the operator's login
 // (config.OperatorIdentity: the poll login when a gh identity polls, else
 // the gh identity declared, as under an App poll identity), else, with no
 // gh identity, for the posting login.
@@ -163,7 +163,7 @@ func TestFooterSaysWhenTheWatchReReviewsAndWhoseRequestStartsARound(t *testing.T
 		want    string
 	}{
 		{"quiet hours, drafts skipped, a gh poll login", "03:00-12:00",
-			config.Watch{Owner: "talkable", Include: []string{"*"}, Identity: "talkable-app", PollIdentity: "zhuravel", IncludeDrafts: &no}, false,
+			config.Watch{Owner: "talkable", Include: []string{"*"}, Identity: "talkable-app", PollIdentity: "zhuravel", IncludeDrafts: &no, IncludeReviewedDrafts: &no}, false,
 			"New pushes are re-reviewed automatically (during 03:00-12:00 UTC only small ones, by a short check), drafts only on request. " +
 				"A thread reply gets an answer without a push, and a review request for `zhuravel` starts a round."},
 		{"an App polls, a gh identity is declared, drafts included", "",
@@ -174,9 +174,9 @@ func TestFooterSaysWhenTheWatchReReviewsAndWhoseRequestStartsARound(t *testing.T
 			config.Watch{Owner: "talkable", Include: []string{"*"}, Identity: "talkable-app", PollIdentity: "talkable-app", IncludeDrafts: &yes}, true,
 			"New pushes are re-reviewed automatically. " +
 				"A thread reply gets an answer without a push, and a review request for `talkable[bot]` starts a round."},
-		{"a watch that writes no include_drafts", "",
+		{"a watch that writes neither draft key re-reviews the draft it reviewed", "",
 			config.Watch{Owner: "talkable", Include: []string{"*"}, Identity: "talkable-app", PollIdentity: "talkable-app"}, false,
-			"New pushes are re-reviewed automatically, drafts only on request. " +
+			"New pushes are re-reviewed automatically. " +
 				"A thread reply gets an answer without a push, and a review request for `zhuravel` starts a round."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

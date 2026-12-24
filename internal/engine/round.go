@@ -684,6 +684,7 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 		Audit:        rs.audit,
 		HoldApproval: job.approvalHold != "",
 		NoApproval:   job.noApproval,
+		NoRereview:   job.postMerge || e.nextPushSkipped(ctx, job.watch, cur, rs.target),
 		ApprovalLine: job.reviewApprovalLine,
 	}
 	if job.ciGated {

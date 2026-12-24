@@ -20,6 +20,10 @@ var withoutDrafts = reqWatches(func(w *config.Watch) { w.IncludeDrafts = new(fal
 // like ready PRs, with the draft re-review interval.
 var withDrafts = reqWatches(func(w *config.Watch) { w.IncludeDrafts = new(true) })
 
+// withoutReviewedDrafts sets include_reviewed_drafts = false as well: a draft
+// waits for a request even after magnum reviewed it.
+var withoutReviewedDrafts = reqWatches(func(w *config.Watch) { w.IncludeDrafts, w.IncludeReviewedDrafts = new(false), new(false) })
+
 // draftSynced is a harness past the first sync (#1 the baseline).
 func draftSynced(t *testing.T, mods ...func(*harness)) *harness {
 	t.Helper()
@@ -33,10 +37,11 @@ func draftSynced(t *testing.T, mods ...func(*harness)) *harness {
 // A review request for magnum on a draft the watch skips (include_drafts =
 // false) makes it eligible for the one round the request starts; the wait
 // says why. GitHub keeps the request on the timeline and in the PR's
-// requested reviewers after magnum posts, so a later push is skipped again;
-// only a newer request runs another round.
+// requested reviewers after magnum posts, so with include_reviewed_drafts =
+// false a later push is skipped again; only a newer request runs another
+// round (the default goes on: reviewed_drafts_test.go).
 func TestReviewRequestOnASkippedDraftRunsOneRound(t *testing.T) {
-	h := draftSynced(t, withoutDrafts)
+	h := draftSynced(t, withoutReviewedDrafts)
 	h.ag.mu.Lock()
 	h.ag.resumeIDs = map[agents.Role]string{"codex-judge": "judge-1"} // the skipped draft's agents park; the judge resumes
 	h.ag.mu.Unlock()

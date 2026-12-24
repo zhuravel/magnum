@@ -492,11 +492,43 @@ func (e *Engine) settlePush(ctx context.Context, repo store.Repo, w config.Watch
 	}
 	dc := e.checkDelta(ctx, repo, w, pr, from)
 	if !dc.trivial {
-		e.recordDelta(ctx, pr.ID, from, pr.HeadSHA, dc, e.now())
-		e.tellFixLeft(ctx, repo, pr, from, dc)
-		return false, dc.fixLeftWords(), nil
+		return false, e.keepDelta(ctx, repo, pr, from, dc), nil
 	}
 	return true, "", e.settleTrivial(ctx, repo, pr, from, dc)
+}
+
+// keepDelta records dc, pr's push since from that is not trivial, for the
+// re-review threshold, and returns why it is re-reviewed when the review
+// leaves something to fix (settlePush).
+func (e *Engine) keepDelta(ctx context.Context, repo store.Repo, pr store.PR, from string, dc deltaCheck) string {
+	e.recordDelta(ctx, pr.ID, from, pr.HeadSHA, dc, e.now())
+	e.tellFixLeft(ctx, repo, pr, from, dc)
+	return dc.fixLeftWords()
+}
+
+// measureMissedPush measures the push of a draft that magnum follows and
+// that was left out until now (nowEligible) as settlePush measures a live
+// one, but never settles it: what happened meanwhile (an approval of the
+// App's dismissed, a review request declined) would never be served. A delta
+// that is not trivial is kept for the threshold (keepDelta, whose words it
+// returns). A trivial one, one git's check of its base merge may still call
+// trivial, and one nothing measured leave no record, not even one from
+// before the PR was left out: without it the threshold holds nothing
+// (deltaFacts), so the round is no delta check and dispatch takes no second
+// look (settleSmallDelta), and git's answer settles nothing
+// (settleGitAnswer). The head counts as looked at, so that dispatch does not
+// settle a kept delta in this run either. That mark does not outlive a
+// daemon restart: dispatch may then settle a kept small delta that the new
+// build or configuration calls trivial.
+func (e *Engine) measureMissedPush(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR) string {
+	from := deref(pr.ReviewedSHA)
+	dc := e.checkDelta(ctx, repo, w, pr, from)
+	if !dc.measured || dc.trivial || dc.gitPending {
+		e.delKV(ctx, KVPRDelta(pr.ID))
+		return ""
+	}
+	e.deltaLooked[pr.ID] = pr.HeadSHA
+	return e.keepDelta(ctx, repo, pr, from, dc)
 }
 
 // settleTrivial settles pr, whose head is a trivial push (dc) since its

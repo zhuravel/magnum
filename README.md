@@ -123,10 +123,11 @@ flowchart LR
 1. **Poll.** One GraphQL query per organization finds new PRs, new heads, new repositories and closed
    PRs, and a second reads the CI state of the watched repositories' open PRs (a CI run that ends does not
    count as a change of the PR). Open PRs that existed before Magnum started are left alone until they
-   change. A draft waits until it is ready for review or someone requests a review (`include_drafts`).
+   change. A draft waits until it is ready for review or someone requests a review (`include_drafts`);
+   once Magnum reviewed a PR, it goes on with it as a draft too (`include_reviewed_drafts`).
 2. **Throttle.** A new head waits for a quiet period (default 5 min, 15 min after a burst of three
-   pushes within 30 min) and at least 30 min since the previous round (2 h for a draft a watch
-   includes); pushes coalesce to the latest head; `magnum review` overrides.
+   pushes within 30 min) and at least 30 min since the previous round (2 h for a
+   draft); pushes coalesce to the latest head; `magnum review` overrides.
 3. **Check out.** Pool repositories (big apps with databases) get one of N provisioned slots; small
    repositories get a worktree next to their clone. Checkouts are detached, so they never collide with
    branches you have open yourself.
@@ -204,7 +205,7 @@ Mac is on and the daemon runs, and they spend your own budget.
 **What does it cost?** Magnum is free (MIT); every round spends some of the budget of each agent it runs.
 The defaults keep that down: a draft waits until it is ready for review or a review is requested, a push
 waits for 5 quiet minutes (15 after a burst), a PR gets at most one round per 30 minutes (2 hours for a
-draft a watch includes) and 12 automatic rounds a day, a push that only touches
+draft) and 12 automatic rounds a day, a push that only touches
 comments, whitespace or docs, only merges the base branch, or changes no file at all, is not re-reviewed, and a change under 30
 code lines since the last review gets a check by the judge alone. With 80% of the Codex budget used,
 full re-reviews wait; at 95%, rounds that need Codex wait. `magnum status` shows how fast that budget goes,
@@ -1261,8 +1262,8 @@ so you do not have to open an editor:
   merges them, so which one to change is not clear.
 - **Usage caps:** `[usage] codex_soft` and `codex_hard`.
 - **Each `[[watch]]`:** `roles`, `auto_approve`, `auto_approve_authors`, `auto_approve_skip_authors`,
-  `auto_approve_trusted_authors`, `team_authors`, `manual_repos`, `ignore_checks`, `include_drafts`, `stakes`
-  and `own_min_rereview_interval`.
+  `auto_approve_trusted_authors`, `team_authors`, `manual_repos`, `ignore_checks`, `include_drafts`,
+  `include_reviewed_drafts`, `stakes` and `own_min_rereview_interval`.
 - **Each repository:** its `[[repo]]` block's `stakes`, `max_simplifications`, `auto_approve_authors`,
   `auto_approve_skip_authors`, `auto_approve_trusted_authors`, `team_authors`, `allow_bot_authors`,
   `required_checks` and `ignore_checks`. A watched repository without a block gets a minimal one.
@@ -1669,9 +1670,14 @@ request and the last push. It skips the quiet periods, the re-review intervals, 
 the daily cap. Requests are edge-triggered by their time on the PR's timeline: one counts once, and only
 when it is newer than the PR's last round start; a review of the head posted after it answers it too.
 On a draft a `[[watch]]` skips (`include_drafts = false`, the default), such a request makes the draft eligible for the
-one round it starts, and the wait says so (`review · requested on a draft by alice → 14:09`); a later
-push to the draft is skipped again until a newer request (GitHub keeps your request after magnum's App
-reviews, so the request alone does not count twice).
+one round it starts, and the wait says so (`review · requested on a draft by alice → 14:09`). Once that
+round posted its review, the draft's later pushes are re-reviewed without a request, like a ready PR's but
+at most every `draft_min_rereview_interval` (2 h), and so are those of a PR reviewed while it was ready and
+then turned back into a draft. At its reviewed head such a draft also gets the reply round a thread reply
+starts and the judge check red CI starts, as a ready PR does. Every other limit and filter holds as before, and a round that posted nothing
+(`--no-post`, a dry-run daemon) does not count. With `include_reviewed_drafts = false` on the `[[watch]]`
+a later push to a draft is skipped again until a newer request (GitHub keeps your request after magnum's
+App reviews, so the request alone does not count twice).
 
 The daily cap (`max_rounds_per_pr_per_day`, default 12) counts automatic rounds when they start:
 requested rounds and `magnum review` never count. A round Magnum itself cut short is refunded
@@ -2508,14 +2514,17 @@ Every comment ends on a true line, written at once (the 2-minute spacing below d
 once: "Closed before the review of `54fc258` posted." for a PR closed without a merge, "Merged before the
 review of `54fc258` posted." for one GitHub merged first, the posted line for one merged or closed after its
 review, and "Not reviewing: the PR is a draft." for a PR that turned into a draft (with `include_drafts =
-false`) while its review was queued; on a factory PR, the factory part's Now line says the end too (above). A tick
+false`) while its first review was queued (while any review was, with `include_reviewed_drafts = false`); on a
+factory PR, the factory part's Now line says the end too (above). A tick
 writes it whatever the PR's state, a release included (released
 PRs of the last 24 hours are read for it). After it nothing is written until a new head, a new review
 request, `magnum review`, a reopen or, for a draft, ready for review.
 
 A post-merge review, an eval replay, a dry run (`magnum daemon --dry-run`, `magnum review --no-post`) and a
-watch with the key off get none. A draft gets one only for a review someone asked for (a review request, or
-`magnum review`), which opens it as on a ready PR, and otherwise only keeps one it had; a PR of a manual
+watch with the key off get none. A draft Magnum never reviewed gets one only for a review someone asked for (a
+review request, or `magnum review`), which opens it as on a ready PR, and otherwise only keeps one it had; one
+Magnum goes on with after its review (`include_reviewed_drafts`, beside `include_drafts = false`) is treated as a
+ready PR while no other filter or a mute leaves it out, which ends its comment on the draft line; a PR of a manual
 repository gets one once `magnum review` queues it, or the not-reviewing line for a review request. The
 daemon brings the comment in line with the registry at every tick, after it recorded the waits, and edits
 only a changed text, at most once per PR every 2 minutes and 10 comments a tick, so In progress and Posted
@@ -2615,15 +2624,18 @@ classifier knows; a P3's title says it needs no reply), that a simplification ke
 applied or answered `won't fix: <the risk>` (only when the watch runs a role aliased `simplify`), that
 new pushes are re-reviewed automatically (when `[daemon] quiet_hours` is set, during it only small ones
 by a short check, the window named with the daemon's offset from UTC, "03:00-12:00 UTC+3"; drafts only
-on request when the watch has
-`include_drafts = false`, the default), that a thread reply gets an answer without a push,
+on request when the watch has both `include_drafts = false` and
+`include_reviewed_drafts = false`), or that new pushes to this PR are not (a review you asked for on a PR
+whose next push Magnum will not pick up by itself: a muted PR, one its watch's filters leave out, a merged
+one), that a thread reply gets an answer without a push,
 and whose review request starts a round (your login, as for review requests: the watch's poll login when
 that is a `gh` identity, else its `auto_approve_as` or the first `gh` identity; the posting login when no `gh`
 identity is declared); `config.defaults.toml` shows it word for word. It is a Go
 `text/template` of at most 2,000 characters, line breaks allowed, with `.SHA` and `.Short` (10 characters)
 of the reviewed commit, `.Repo`, `.Number`, `.Login` (the posting login), `.Simplify`, `.Clean` (no
 findings and no simplifications), `.Event` (`APPROVE`, `COMMENT` or `REQUEST_CHANGES`), `.PostMerge`,
-`.DeltaCheck`, `.QuietHours` (`""` when unset), `.DraftsSkipped` and `.RequestLogin`; `""` turns it off. A template that does not render fails validation and the start check,
+`.DeltaCheck`, `.QuietHours` (`""` when unset), `.DraftsSkipped`, `.NoRereview` and
+`.RequestLogin`; `""` turns it off. A template that does not render fails validation and the start check,
 like a broken prompt. Magnum starts the footer with `<!-- magnum:footer -->` after a blank line, puts its
 own notes ("_Reviewed d4e5f6a; 1 commit arrived during the review …_") above it, and replaces it rather than
 adding a second one when it edits the review again; a review whose judge wrote the old footer itself is left
@@ -2807,7 +2819,8 @@ owner = "talkable"
 include = ["talkable"]             # repository globs; ["*"] for the whole organization
 identity = "reviewer-app"          # who posts
 poll_identity = "me"               # who polls: a gh identity (your account) or an App (below)
-include_drafts = false             # the default: a draft waits until ready for review, or a review request for you (one round per request); true: drafts too
+include_drafts = false             # the default: a draft waits until ready for review, or a review request for you; true: drafts too
+include_reviewed_drafts = true     # the default: once Magnum reviewed a PR, its pushes are re-reviewed as a draft too; false: one round per request
 skip_bot_authors = true
 allow_bot_authors = ["helper[bot]"]
 skip_departed_authors = true       # default: a branch PR by someone (not a bot) no longer a member or collaborator is not reviewed

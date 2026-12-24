@@ -15,16 +15,19 @@ import (
 // a P0-P2 thread, in the words the reply classifier knows, that a
 // simplification keeps behavior, so a refusal names its risk (when the
 // watch runs simplify), and what starts a round (a push, during the quiet
-// hours only a small one, which gets a short check, and not on a draft the
-// watch skips; a thread reply; a review request), collapsed under <details>
+// hours only a small one, which gets a short check, and not on a draft when
+// the watch leaves reviewed drafts to a request, or none at all where magnum
+// will not pick up the PR's next push; a thread reply; a review
+// request), collapsed under <details>
 // (config.defaults.toml documents it word for word).
 const DefaultReviewFooter = "**Reviewed commit:** `{{.Short}}`\n" +
 	"\n" +
 	"<details><summary>ℹ️ About Magnum</summary>\n" +
 	"\n" +
 	"Automated review by [Magnum](https://github.com/zhuravel/magnum). Reply on a P0-P2 thread with `fixed`, `not a bug: <why>` or `won't fix: <why>`" +
-	"{{if .Simplify}}; a simplification keeps behavior: apply it, or reply `won't fix: <the risk>`{{end}}. New pushes are re-reviewed automatically" +
-	"{{with .QuietHours}} (during {{.}} only small ones, by a short check){{end}}{{if .DraftsSkipped}}, drafts only on request{{end}}. " +
+	"{{if .Simplify}}; a simplification keeps behavior: apply it, or reply `won't fix: <the risk>`{{end}}. " +
+	"{{if .NoRereview}}New pushes to this PR are not re-reviewed automatically{{else}}New pushes are re-reviewed automatically" +
+	"{{with .QuietHours}} (during {{.}} only small ones, by a short check){{end}}{{if .DraftsSkipped}}, drafts only on request{{end}}{{end}}. " +
 	"A thread reply gets an answer without a push, and a review request for `{{.RequestLogin}}` starts a round.\n" +
 	"\n" +
 	"</details>"
@@ -52,9 +55,16 @@ type FooterData struct {
 	// QuietHours is [daemon] quiet_hours with the daemon's offset from UTC
 	// (QuietHoursLabel: "03:00-12:00 UTC+3"); "" = none.
 	QuietHours string
-	// DraftsSkipped: the PR's watch skips drafts (include_drafts = false),
-	// so a push to a draft starts no round; a review request does.
+	// DraftsSkipped: the PR's watch skips drafts and does not follow the
+	// ones it reviewed (include_drafts = false with include_reviewed_drafts =
+	// false: Watch.DraftSkipped), so a push to this PR while it is a draft
+	// starts no round; a review request does.
 	DraftsSkipped bool
+	// NoRereview: magnum will not pick up this PR's next push by itself (a
+	// muted PR, one its watch's filters leave out or reviews only on request,
+	// a merged one: pipeline.RoundInput.NoRereview), so the footer promises no
+	// automatic re-review, as the judge's prompt does not.
+	NoRereview bool
 	// RequestLogin is the login a review request names to start a round:
 	// your login (Config.OperatorIdentity: the watch's poll login when a gh
 	// identity polls, else a gh identity's), else, with no gh identity
@@ -112,7 +122,8 @@ func RenderFooter(tmpl string, d FooterData) (string, error) {
 
 // validateFooter checks an identity's footer template: at most
 // ReviewFooterMax characters, no control characters but line breaks and
-// tabs, and it renders with every field set, each bool both ways and
+// tabs, and it renders with every field set, each bool both ways (NoRereview
+// beside both ways of the others) and
 // QuietHours set and not.
 func validateFooter(footer string) error {
 	if footer == "" {
@@ -132,8 +143,10 @@ func validateFooter(footer string) error {
 			if clean {
 				d.QuietHours = "01:00-07:00 UTC"
 			}
-			if _, err := RenderFooter(footer, d); err != nil {
-				return fmt.Errorf("does not render: %w", err)
+			for _, d.NoRereview = range []bool{true, false} {
+				if _, err := RenderFooter(footer, d); err != nil {
+					return fmt.Errorf("does not render: %w", err)
+				}
 			}
 		}
 	}

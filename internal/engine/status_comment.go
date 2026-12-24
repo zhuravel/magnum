@@ -10,7 +10,8 @@ package engine
 // its last review, so no round, request or poll writes it, a write GitHub
 // refused is tried again by a later tick, and a restart goes on from the
 // registry. A comment ends truthfully: a PR closed, merged or turned into a
-// draft before its review posted gets one last edit that says so, and
+// draft before its review posted gets one last edit that says so (but a
+// draft magnum goes on reviewing, include_reviewed_drafts), and
 // nothing more until a new head or a new review request. A review request
 // gets an answer even where no review comes: a draft someone asked to
 // review opens the comment as a ready PR does, and a request that came
@@ -175,8 +176,9 @@ type statusView struct {
 	// (store.ReviewSummary.VerdictWords; "" = not known).
 	verdict string
 	// asked: someone asked for the review (a review request, `magnum
-	// review`). Only a draft's review to come or under way, which opens a
-	// comment only when asked, and a declined request read it.
+	// review`). Only a declined request and a draft's review to come or
+	// under way read it: a draft magnum does not follow after a review of its
+	// own (statusReads.draftOn) opens a comment only when asked.
 	asked bool
 	// earlier and earlierLink are the latest earlier review's head and link
 	// a re-review shows ("" = none known), open the earlier findings that
@@ -206,7 +208,8 @@ type statusView struct {
 }
 
 // opens reports whether the stage posts a comment where none stands: a
-// review to come or under way (a draft's only when someone asked for it),
+// review to come or under way (a draft's only when someone asked for it, or
+// magnum follows it after its review: statusReads.draftOn),
 // and the answer to a declined review request. The others only edit one.
 func (v statusView) opens() bool {
 	return v.stage == statusScheduled || v.stage == statusInProgress || v.stage == statusRequestDeclined
@@ -513,11 +516,13 @@ func (e *Engine) noteStatusComments(ctx context.Context) {
 			}
 			repos[pr.RepoID] = repo
 		}
-		if w := e.cfg.WatchFor(repo.FullName()); w == nil || !e.cfg.StatusCommentFor(w) {
+		w := e.cfg.WatchFor(repo.FullName())
+		if w == nil || !e.cfg.StatusCommentFor(w) {
 			continue
 		}
 		_, unwritten := e.unwrittenFlag(pr.ID)
-		reads := statusReads{flagged: flagged[pr.ID] || unwritten, last: sums[pr.ID], declined: declined[pr.ID]}
+		reads := statusReads{flagged: flagged[pr.ID] || unwritten, last: sums[pr.ID], declined: declined[pr.ID],
+			draftOn: followedDraft(*w, pr) && pr.State != store.PRIneligible}
 		if id := e.cfg.AutoApproveFor(repo.FullName()); id != nil {
 			reads.approval = approvals.of(repo.FullName(), id.Login, pr.ID)
 		}
@@ -531,12 +536,15 @@ func (e *Engine) noteStatusComments(ctx context.Context) {
 // hands each PR's comment: whether the PR holds a Codex flag, the summary
 // of its last posted review (store.LastReviewSummaries; zero = none), the
 // time of the review request on it its mute or the filters declined
-// (kvPRRequestDeclined; zero = none), and what auto-approval recorded of
+// (kvPRRequestDeclined; zero = none), whether it is a draft magnum goes on
+// reviewing for its review alone (followedDraft) and no filter or mute leaves
+// out, whose comment reads as a ready PR's, and what auto-approval recorded of
 // it where its repository is auto-approved (zero = it is not).
 type statusReads struct {
 	flagged  bool
 	last     store.ReviewSummary
 	declined time.Time
+	draftOn  bool
 	approval approvalReads
 }
 
@@ -852,13 +860,14 @@ func endStatus(rec *statusRecord, pr store.PR, now time.Time) {
 
 // statusResumes reports whether a comment that ended may be written again:
 // the PR has a new head, a review request came after the end, it was forced
-// since, GitHub has it open again, or it is no draft any more.
-func (e *Engine) statusResumes(ctx context.Context, pr store.PR, rec statusRecord) bool {
+// since, GitHub has it open again, or it is no draft any more, or one
+// magnum goes on reviewing (draftOn: statusReads).
+func (e *Engine) statusResumes(ctx context.Context, pr store.PR, rec statusRecord, draftOn bool) bool {
 	switch {
 	case pr.HeadSHA != rec.End, pr.Forced && !rec.EndForced:
 		return true
 	case rec.Stage == statusDraft:
-		if !pr.IsDraft {
+		if !pr.IsDraft || draftOn {
 			return true
 		}
 	case pr.GHState == store.GHOpen:
@@ -873,7 +882,8 @@ func (e *Engine) statusResumes(ctx context.Context, pr store.PR, rec statusRecor
 // (factoryPart), and its last write is statusEvery old (a last edit goes at
 // once, unless its attempt just failed), and reports whether it called
 // GitHub. A comment that ended is left alone until statusResumes. A draft's
-// comment opens only for a review someone asked for. An edit that finds the
+// comment opens only for a review someone asked for, or once magnum posted
+// a review on it that it follows (statusReads.draftOn). An edit that finds the
 // comment gone posts it once more, the first time a person deleted it (a
 // last edit posts nothing, and an edit only the factory part asked for
 // leaves the post to the next change of magnum's lines: statusRecord.
@@ -883,7 +893,7 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	ctx = github.WithOp(ctx, opStatusComment) // github_cost.go
 	rec := e.statusRecordOf(ctx, pr.ID)
 	if rec.End != "" {
-		if !e.statusResumes(ctx, pr, rec) {
+		if !e.statusResumes(ctx, pr, rec, reads.draftOn) {
 			return false
 		}
 		rec.End, rec.EndAt, rec.EndForced = "", time.Time{}, false
@@ -898,7 +908,7 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 		}
 		rec.Off = "" // a new head: someone may want it now
 	}
-	if rec.ID == 0 && !rec.Repost && (!v.opens() || (pr.IsDraft && !v.asked)) {
+	if rec.ID == 0 && !rec.Repost && (!v.opens() || (pr.IsDraft && !v.asked && !reads.draftOn)) {
 		return false
 	}
 	if v.stage == statusPosted && rec.Head == v.head && rec.Kind != "" {
@@ -1045,7 +1055,8 @@ func (e *Engine) statusFailed(ctx context.Context, repo store.Repo, pr store.PR,
 // gets its last edit (the review posted, or "closed" or "merged before the
 // review"), a review request its mute or its filters declined gets the line
 // that magnum is not reviewing the PR, a draft whose comment promised a
-// review gets "not reviewing", and a round on the reviewed head leaves it
+// review gets "not reviewing" (one magnum follows after its review of it,
+// reads.draftOn, reads as a ready PR), and a round on the reviewed head leaves it
 // posted unless someone asked for it (anotherReview), and so does a held
 // review's full pass while it waits (approvalPassDue: the posted line says
 // that it follows). A park whose cause is on magnum's side says that magnum
@@ -1075,8 +1086,7 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 	case e.requestDeclined(ctx, pr, reads.declined):
 		v.stage, v.asked = statusRequestDeclined, true
 		return v, true
-	case pr.IsDraft && !pr.Forced && pr.HeadSHA != reviewed && !slices.Contains(statusRoundStates, pr.State) &&
-		pr.State != store.PRQueued && pr.State != store.PRRereviewPending:
+	case !reads.draftOn && draftLeftOut(pr):
 		if !rec.promised() {
 			return v, false
 		}
@@ -1145,6 +1155,13 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 		return v, true
 	}
 	return v, false
+}
+
+// draftLeftOut reports whether pr is a draft with an unreviewed head that
+// neither waits for a round nor runs one.
+func draftLeftOut(pr store.PR) bool {
+	return pr.IsDraft && !pr.Forced && pr.HeadSHA != deref(pr.ReviewedSHA) && !slices.Contains(statusRoundStates, pr.State) &&
+		pr.State != store.PRQueued && pr.State != store.PRRereviewPending
 }
 
 // statusEarlier adds to a review to come or under way what the review

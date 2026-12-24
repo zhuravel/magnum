@@ -300,7 +300,7 @@ func TestTheIdleParkTakesADraftsAgentsButNotAnAttentionPinHoldOrHumanPRs(t *test
 		parked bool
 	}{
 		{"an ineligible draft", func(h *harness, _ store.PR) {
-			withoutDrafts(h)
+			withoutReviewedDrafts(h)
 			h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2", draft: true}) // a push to the draft
 			h.tick()
 			h.wantState(2, store.PRIneligible)

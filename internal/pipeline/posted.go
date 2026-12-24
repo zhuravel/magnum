@@ -241,7 +241,9 @@ func verdictLineAt(lines []string) int {
 }
 
 // footerData is what the footer template of review p renders with: the
-// PR's watch says whether drafts are skipped and whose review request
+// PR's watch says whether a draft it reviewed waits for a request
+// (config.Watch.DraftSkipped), the round whether the PR's next push is
+// re-reviewed at all (NoRereview), and the watch whose review request
 // starts a round (the operator's login, config.OperatorIdentity: its poll
 // login when a gh identity polls, else a gh identity's; the posting login
 // when no gh identity is declared), [daemon] quiet_hours when pushes wait.
@@ -260,7 +262,8 @@ func (rd *round) footerData(p *postedReview, res *judgeResult) config.FooterData
 	return config.FooterData{SHA: sha, Short: sha[:min(len(sha), 10)], Repo: rd.owner + "/" + rd.name, Number: rd.in.PR.Number,
 		Login: rd.login, Simplify: simplify, Clean: clean(res), Event: reviewEvent(event),
 		PostMerge: rd.in.PostMerge, DeltaCheck: rd.deltaCheck() != nil,
-		QuietHours: config.QuietHoursLabel(rd.r.Config.Daemon.QuietHours, rd.r.now()), DraftsSkipped: w != nil && !w.DraftsIncluded(),
+		QuietHours: config.QuietHoursLabel(rd.r.Config.Daemon.QuietHours, rd.r.now()), DraftsSkipped: w != nil && w.DraftSkipped(true),
+		NoRereview:   rd.in.NoRereview,
 		RequestLogin: request}
 }
 

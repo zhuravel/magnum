@@ -2326,6 +2326,11 @@ type JudgeData struct {
 	// then COMMENT. Rendered as one instruction beside the events, only
 	// then; "" = none.
 	NoApproval string
+	// NoRereview: magnum will not pick up the PR's next push by itself
+	// (pipeline.RoundInput.NoRereview), with no reason, which could quote PR
+	// text. The strict review's body (strict-voice) then says that the next
+	// review must be requested, in place of the promise to review again.
+	NoRereview bool
 	// PreviousHeadShort is PreviousHeadSHA cut to 7 characters (always
 	// derived; see textx.ShortSHA).
 	PreviousHeadShort string
@@ -7111,8 +7116,9 @@ const DefaultReviewFooter = "**Reviewed commit:** `{{.Short}}`\n" +
 	"<details><summary>ℹ️ About Magnum</summary>\n" +
 	"\n" +
 	"Automated review by [Magnum](https://github.com/zhuravel/magnum). Reply on a P0-P2 thread with `fixed`, `not a bug: <why>` or `won't fix: <why>`" +
-	"{{if .Simplify}}; a simplification keeps behavior: apply it, or reply `won't fix: <the risk>`{{end}}. New pushes are re-reviewed automatically" +
-	"{{with .QuietHours}} (during {{.}} only small ones, by a short check){{end}}{{if .DraftsSkipped}}, drafts only on request{{end}}. " +
+	"{{if .Simplify}}; a simplification keeps behavior: apply it, or reply `won't fix: <the risk>`{{end}}. " +
+	"{{if .NoRereview}}New pushes to this PR are not re-reviewed automatically{{else}}New pushes are re-reviewed automatically" +
+	"{{with .QuietHours}} (during {{.}} only small ones, by a short check){{end}}{{if .DraftsSkipped}}, drafts only on request{{end}}{{end}}. " +
 	"A thread reply gets an answer without a push, and a review request for `{{.RequestLogin}}` starts a round.\n" +
 	"\n" +
 	"</details>"
@@ -7121,9 +7127,10 @@ const DefaultReviewFooter = "**Reviewed commit:** `{{.Short}}`\n" +
     P0-P2 thread, in the words the reply classifier knows, that a simplification
     keeps behavior, so a refusal names its risk (when the watch runs simplify),
     and what starts a round (a push, during the quiet hours only a small one,
-    which gets a short check, and not on a draft the watch skips; a thread
-    reply; a review request), collapsed under <details> (config.defaults.toml
-    documents it word for word).
+    which gets a short check, and not on a draft when the watch leaves reviewed
+    drafts to a request, or none at all where magnum will not pick up the PR's
+    next push; a thread reply; a review request), collapsed under <details>
+    (config.defaults.toml documents it word for word).
 
 const DefaultRoundOverdueAfter = 2 * time.Hour
     DefaultRoundOverdueAfter is [daemon] round_overdue_after's default: a PR's
@@ -9285,9 +9292,16 @@ type FooterData struct {
 	// QuietHours is [daemon] quiet_hours with the daemon's offset from UTC
 	// (QuietHoursLabel: "03:00-12:00 UTC+3"); "" = none.
 	QuietHours string
-	// DraftsSkipped: the PR's watch skips drafts (include_drafts = false),
-	// so a push to a draft starts no round; a review request does.
+	// DraftsSkipped: the PR's watch skips drafts and does not follow the
+	// ones it reviewed (include_drafts = false with include_reviewed_drafts =
+	// false: Watch.DraftSkipped), so a push to this PR while it is a draft
+	// starts no round; a review request does.
 	DraftsSkipped bool
+	// NoRereview: magnum will not pick up this PR's next push by itself (a
+	// muted PR, one its watch's filters leave out or reviews only on request,
+	// a merged one: pipeline.RoundInput.NoRereview), so the footer promises no
+	// automatic re-review, as the judge's prompt does not.
+	NoRereview bool
 	// RequestLogin is the login a review request names to start a round:
 	// your login (Config.OperatorIdentity: the watch's poll login when a gh
 	// identity polls, else a gh identity's), else, with no gh identity
@@ -11146,6 +11160,10 @@ type Watch struct {
 	SkipAuthors         []string `toml:"skip_authors"`
 	SkipLabels          []string `toml:"skip_labels"`
 	SkipCrossRepository *bool    `toml:"skip_cross_repository"`
+	// IncludeReviewedDrafts (default true): with include_drafts = false, a
+	// draft magnum already posted a review on is re-reviewed at its pushes
+	// like a ready PR (DraftSkipped); false leaves it to a request.
+	IncludeReviewedDrafts *bool `toml:"include_reviewed_drafts"`
 	// SkipDepartedAuthors (default true): a PR from a branch of the
 	// repository whose author is no longer an owner, member or collaborator
 	// of it (GitHub's authorAssociation) was opened by someone who left; it
@@ -11333,13 +11351,19 @@ func (w Watch) CrossRepoSkipped() bool
 func (w Watch) DepartedAuthorsSkipped() bool
     DepartedAuthorsSkipped is SkipDepartedAuthors with its default (true).
 
+func (w Watch) DraftSkipped(reviewed bool) bool
+    DraftSkipped reports whether the watch skips a draft nobody asks a review
+    of: include_drafts = false, unless magnum posted a review on the draft
+    (reviewed) and include_reviewed_drafts follows it.
+
 func (w Watch) DraftsIncluded() bool
     DraftsIncluded is include_drafts (default false: the operator's choice,
     DECISIONS "Four built-in defaults follow what the operator chose by hand").
     False skips drafts until they are ready for review, except that a review
     request for your login (Config.OperatorIdentity), a posting identity or
     a team of request_teams makes a draft eligible for the round the request
-    starts (eligibility.PRFacts.Requested).
+    starts (eligibility.PRFacts.Requested), and that a draft magnum already
+    reviewed goes on (ReviewedDraftsIncluded).
 
 func (w Watch) ManualRepo(name string) bool
     ManualRepo reports whether manual_repos names the repository name (without
@@ -11356,6 +11380,10 @@ func (w Watch) PathsSkipped(files []string) bool
     PathsSkipped reports whether every file of a pull request matches at least
     one skip_paths glob. It is false without globs and without files: a PR whose
     changes are unknown is never skipped.
+
+func (w Watch) ReviewedDraftsIncluded() bool
+    ReviewedDraftsIncluded is include_reviewed_drafts (default true). It matters
+    only while DraftsIncluded is false.
 
 type Webhooks struct {
 	// Mode is off ("" too) or shadow (WebhooksOff, WebhooksShadow).
@@ -11644,13 +11672,14 @@ type Decision struct {
 
 func Classify(w config.Watch, f PRFacts) Decision
     Classify applies the watch's filters to a PR. It looks at Muted,
-    the repository (manual_repos), the author (bots, skip_authors, own),
-    Labels, IsDraft (unless Requested), IsCrossRepo and the author's association
-    (skip_departed_authors, a person's only), in that order, and reports the
-    first rule that rejects the PR. A bot allow_bot_authors lists (AllowedBot)
-    passes the bot rule and meets the others as a person would, skip_authors
-    first, except the association: an App's is NONE whatever its installation
-    may write, so it says nothing about a bot leaving.
+    the repository (manual_repos), the author (bots, skip_authors, own), Labels,
+    IsDraft (unless Requested, or ReviewedSHA is set and the watch follows
+    reviewed drafts: config.Watch.DraftSkipped), IsCrossRepo and the author's
+    association (skip_departed_authors, a person's only), in that order, and
+    reports the first rule that rejects the PR. A bot allow_bot_authors lists
+    (AllowedBot) passes the bot rule and meets the others as a person would,
+    skip_authors first, except the association: an App's is NONE whatever its
+    installation may write, so it says nothing about a bot leaving.
 
     Forced is deliberately not consulted: the filters describe what the daemon
     picks up on its own, and whether a manual request overrides them is the
@@ -11675,7 +11704,7 @@ type PRFacts struct {
 	Labels            []string
 
 	HeadSHA     string // informational; no rule reads it
-	ReviewedSHA string // "" until a round has been verified; selects first review vs re-review
+	ReviewedSHA string // "" until a round has been verified; selects first review vs re-review, and a draft the watch follows
 	State       string // informational; no rule reads it
 
 	HeadChangedAt time.Time // when the head last moved (the last push)
@@ -11694,8 +11723,10 @@ type PRFacts struct {
 	// Requested: a review request for magnum (not a draft's move to ready
 	// for review) arrived that no round has started for yet. Classify lets a
 	// draft with one through include_drafts = false: the request makes it
-	// eligible for the round it starts, and a later push to it is skipped
-	// again unless a newer request arrives.
+	// eligible for the round it starts. Once that round posted a review
+	// (ReviewedSHA), include_reviewed_drafts lets its later pushes through;
+	// without one, or with the key off, a later push is skipped again unless
+	// a newer request arrives.
 	Requested bool
 	// RepliedAt is the latest reply on magnum's review its judge has not
 	// re-decided, on a head magnum reviewed (no push since); zero = none.
@@ -40136,6 +40167,12 @@ type RoundInput struct {
 	// then COMMENT whatever the identity, and its prompt says why
 	// (agents.JudgeData.NoApproval). "" = none.
 	NoApproval string
+	// NoRereview: magnum will not pick up the PR's next push by itself once
+	// this round's review posts (the engine's nextPushSkipped: a draft its
+	// watch leaves to a request, a muted PR, a manual repository's, one a
+	// skip list names, a merged one), so the judge and the footer promise no
+	// re-review (agents.JudgeData.NoRereview, config.FooterData.NoRereview).
+	NoRereview bool
 	// CIGate is the approval's CI gate (the engine's approval_gates.go),
 	// asked when the judge's prompt is written, a continue's too, of the
 	// PR as the registry has it then (the read failing-checks.json comes

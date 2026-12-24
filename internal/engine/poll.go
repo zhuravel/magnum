@@ -926,7 +926,7 @@ func (e *Engine) onSeenPR(ctx context.Context, repo store.Repo, w config.Watch, 
 		return e.st.TransitionPR(ctx, pr.ID, []string{store.PRIneligible}, store.PRReviewed,
 			func(u *store.PRUpdate) { u.Set("skip_reason", nil) })
 	case pr.State == store.PRIneligible && dec.Eligible:
-		return e.queue(ctx, pr, w, []string{store.PRIneligible}, false, now, e.eligibleWhy(ctx, w, pr))
+		return e.nowEligible(ctx, repo, w, pr, now)
 	case pr.State == store.PRIneligible:
 		return e.reskip(ctx, pr, dec.Reason, now)
 	case waiting && !dec.Eligible:
@@ -939,16 +939,51 @@ func (e *Engine) onSeenPR(ctx context.Context, repo store.Repo, w config.Watch, 
 	return nil
 }
 
+// followedDraftWhy says, in the PR's events, why a draft is in line although
+// the watch skips drafts (followedDraft).
+const followedDraftWhy = "a draft magnum already reviewed, include_reviewed_drafts"
+
+// followedDraft reports whether pr is a draft its watch w reviews only
+// because magnum already posted a review on it: include_drafts = false with
+// include_reviewed_drafts on.
+func followedDraft(w config.Watch, pr store.PR) bool {
+	return pr.IsDraft && !w.DraftsIncluded() && !w.DraftSkipped(deref(pr.ReviewedSHA) != "")
+}
+
 // eligibleWhy is why the watch's filters accept a PR they rejected: the
-// review request that lets a draft through (Request.Phrase), else "now
-// eligible" (the PR or the filters changed).
+// review request that lets a draft through (Request.Phrase), magnum's
+// review of a draft (followedDraftWhy), else "now eligible" (the PR or the
+// filters changed).
 func (e *Engine) eligibleWhy(ctx context.Context, w config.Watch, pr store.PR) string {
 	if pr.IsDraft && !w.DraftsIncluded() {
 		if req, ok := e.pendingRequest(ctx, pr); ok {
 			return req.Phrase()
 		}
 	}
+	if followedDraft(w, pr) {
+		return "now eligible; " + followedDraftWhy
+	}
 	return "now eligible"
+}
+
+// nowEligible queues ineligible pr, at a head magnum has not reviewed, that
+// the watch's filters accept now. The push of a draft magnum follows for its
+// review (followedDraft) was not measured while the PR was left out, so it is
+// measured first for the threshold (measureMissedPush), which holds a small
+// one as it holds a live one. The catch-up itself settles nothing: a trivial
+// push gets one ordinary re-review, which also replaces an approval dismissed
+// and answers a request declined while the draft was left out. A later
+// trivial push magnum sees live, before that round or in the poll that lifts
+// the filter, is still measured from the reviewed commit by onHeadChange, and
+// can settle the whole range, as a ready PR's does.
+func (e *Engine) nowEligible(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, now time.Time) error {
+	why := e.eligibleWhy(ctx, w, pr)
+	if followedDraft(w, pr) {
+		if more := e.measureMissedPush(ctx, repo, w, pr); more != "" {
+			why += "; " + more
+		}
+	}
+	return e.queue(ctx, pr, w, []string{store.PRIneligible}, false, now, why)
 }
 
 // onHeadChange reacts to a push (recorded for the burst quiet period).
@@ -978,6 +1013,9 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 			}
 			if more != "" {
 				why += "; " + more
+			}
+			if followedDraft(w, pr) {
+				why += "; " + followedDraftWhy
 			}
 		}
 		// An App approval of an older commit goes before the re-review is

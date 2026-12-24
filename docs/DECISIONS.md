@@ -1897,6 +1897,60 @@ skill versions); people add theirs to the sections before it, at the end of the 
   hard quit saves a draft first and is the operator's to extend), and `promptSuggestionEnabled` in the user's
   settings file (it would change the operator's own sessions too). Tests, failing first:
   TestClaudePanesStartWithoutPromptSuggestions.
+- **Once magnum reviewed a PR it goes on with it as a draft** (2026-12-24, amends "A review request on a draft
+  starts its round; the magnum view keeps requested PRs", "Four built-in defaults follow what the operator chose
+  by hand", "The status comment ends truthfully, leads with the state in plain words and shows the earlier
+  review", "The footer says what starts the next round" and "The status comment names magnum's own failure,
+  answers review requests on drafts and on PRs left out, and carries the verdict"). With `include_drafts = false`
+  a draft got one round per review request: the next push was skipped, and so was the push to a PR reviewed while
+  it was ready and then turned back into a draft, so the author fixed findings nobody looked at again. The
+  operator asked that a PR magnum started to review stays reviewed. A new `[[watch]]` key,
+  `include_reviewed_drafts` (default true), lets a draft whose `reviewed_sha` is set through `Classify`'s draft
+  rule (`Watch.DraftSkipped`); `false` is the old behaviour, and the key does nothing beside `include_drafts =
+  true`. `reviewed_sha` is written only for a posted review (or moved on from one over a trivial delta), so a
+  `--no-post` round and a dry-run daemon start nothing. A draft magnum never reviewed is skipped as before, with
+  the same reason. Every limit holds (`draft_min_rereview_interval`, the own interval, the quiet periods and
+  hours, the delta threshold, the caps), and every other filter, mute and snooze. No migration: the pass at the
+  daemon's start that classifies skipped PRs again takes up the drafts skipped before, one on its reviewed head
+  as `reviewed`, one with a new head queued on its normal time. That catch-up (`nowEligible`, also when a label
+  or a mute that left the draft out goes) measures the push for the threshold, which holds a small delta as it
+  holds a live one, but itself settles nothing: a trivial push gets one ordinary re-review, because an approval
+  dismissed or a review request declined while the draft was left out would otherwise never be served; for the
+  same reason a base merge git's check has not answered yet leaves no delta record, which the answer could settle
+  later. A later trivial push magnum sees live, before that round or in the poll that lifts the filter, is still
+  measured from the reviewed commit (`onHeadChange`) and can settle the whole range, as a ready PR's does. More
+  than pushes follows the filter: at its reviewed head such a draft gets the reply round of a thread reply and the judge
+  check of red CI, as a ready PR does. The fix loop is unchanged, but an own draft's automatic re-review can
+  start it where `autofix = "own"`, as its requested review already did. What the author reads follows: the
+  footer says "drafts only on request" only with the key off, the events name the key, and the status comment of
+  a draft followed for its review alone (not beside `include_drafts = true`, whose comments stay as they were)
+  reads as a ready PR's until another filter or a mute leaves the PR out, which ends it on "Not reviewing: the
+  PR is a draft." The strict review promised "you will review again" to everyone;
+  where the watch would leave the next push out (`nextPushSkipped`: a draft with the key off, a muted PR, a
+  manual repository, a skip list, a merged PR) `JudgeData.NoRereview` has it ask for a request instead, a
+  boolean with no reason, since a reason can quote a label, and the footer under any such review says that new
+  pushes to this PR are not re-reviewed automatically (`FooterData.NoRereview`), so the two agree. `skip_paths`
+  is judged by the files the PR changes now: a later push of code may bring a review nobody announced, which
+  harms nobody, where a promise that fails is the defect. Unchanged: a draft is still never approved
+  (`watchRefusal` reads it as one nobody reviewed), nor named for the factory's handover, whose treatment of
+  drafts stays. Rejected: `include_drafts = true` (reviews drafts nobody asked about), a time limit after which
+  a draft is left again (the interval and the caps bound the cost, `magnum mute` ends it), and counting an
+  unposted round as started. Tests: TestAReviewedDraftsNextPushIsReReviewedOnTheDraftInterval,
+  TestAPRReviewedWhileReadyGoesOnAsADraft, TestAWaitingReReviewOutlivesTheTurnIntoADraft,
+  TestADryRunOnADraftDoesNotStartItsReviews, TestAStartTakesUpTheReviewedDraftsItSkipped,
+  TestMuteAndSnoozeHoldAReviewedDraft, TestARequestOnAFollowedDraftDoesNotSayItIsSkipped,
+  TestTheRoundSaysWhenNoReReviewFollows, TestAFollowedDraftIsStillADraftForApprovalsAndTheHandover,
+  TestTheStatusCommentOfAFollowedDraftReadsAsAReadyPRs, TestTheStrictReviewPromisesNoReReviewThatWillNotCome,
+  TestTheJudgeLearnsThatNoReReviewFollows, TestAReviewedDraftIsFollowedByDefault,
+  TestAStartMeasuresThePushOfAReviewedDraft, TestGitsAnswerSettlesNoPushOfADraftThatWasLeftOut,
+  TestAStartReplacesTheApprovalDismissedWhileTheDraftWasLeftOut,
+  TestDispatchSettlesNoSmallDeltaTheCatchUpKept,
+  TestADeclinedRequestOnAFollowedDraftIsServedWhenTheLabelGoes, TestARequestOnAFollowedDraftSurvivesATrivialPush,
+  TestARepliedToOrRedFollowedDraftGetsTheJudgesRound, TestTheDailyCapHoldsAFollowedDraft,
+  TestADryRunDaemonStartsNoDraftsReviews, TestTheStatusCommentOfAFollowedDraftThatIsLeftOutEnds,
+  TestAReviewedDraftOfAWatchWithDraftsOpensNoCommentUnasked, and new cases of TestClassify and
+  TestDefaultFooterSaysWhatStartsARound;
+  TestReviewRequestOnASkippedDraftRunsOneRound keeps the old rule with the key off.
 
 ## Agents in panes
 

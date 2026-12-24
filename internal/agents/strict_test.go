@@ -281,3 +281,34 @@ func TestTheMixedReleaseRuleReadsTheSameInTheStrictScopeTheSkillAndTheFactory(t 
 		}
 	}
 }
+
+// The strict review's way forward promises a re-review only where one comes
+// by itself: with JudgeData.NoRereview it says that the next review must be
+// requested, in every prompt that carries the voice. The prompts of an
+// author without the strict review do not change with it.
+func TestTheStrictReviewPromisesNoReReviewThatWillNotCome(t *testing.T) {
+	const promise, request = "and that you will review again.", "and that the next review must be requested: a new push starts none"
+	for _, name := range []string{"judge-initial.md", "judge-rereview.md", "judge-recovery.md", "judge-continue.md"} {
+		for _, none := range []bool{false, true} {
+			d := strictJudge(judgeFixture())
+			d.NoRereview = none
+			got, err := RenderPrompt(prompt(t, name), d)
+			if err != nil {
+				t.Fatalf("RenderPrompt(%s): %v", name, err)
+			}
+			if strings.Contains(got, promise) == none || strings.Contains(got, request) != none {
+				t.Errorf("%s with NoRereview %v: promises a re-review %v, names the request %v", name, none,
+					strings.Contains(got, promise), strings.Contains(got, request))
+			}
+		}
+		d := judgeFixture()
+		plain, err := RenderPrompt(prompt(t, name), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.NoRereview = true
+		if got, err := RenderPrompt(prompt(t, name), d); err != nil || got != plain {
+			t.Errorf("%s of another author changes with NoRereview (%v)", name, err)
+		}
+	}
+}

@@ -19,6 +19,9 @@ func base() PRFacts {
 // (the engine sets Own from config.SelfLogins).
 func own(f *PRFacts) { f.AuthorLogin, f.Own = "zhuravel", true }
 
+// reviewedDraft makes f a draft magnum posted a review on.
+func reviewedDraft(f *PRFacts) { f.IsDraft, f.ReviewedSHA = true, "a0" }
+
 func TestClassify(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -110,6 +113,29 @@ func TestClassify(t *testing.T) {
 			mutate: func(f *PRFacts) { f.IsDraft, f.Requested, f.Labels = true, true, []string{"WIP"} }, reason: `label "WIP" is in skip_labels`},
 		{name: "a review request does not lift include_own", watch: config.Watch{IncludeDrafts: new(false), IncludeOwn: new(false)},
 			mutate: func(f *PRFacts) { own(f); f.IsDraft, f.Requested = true, true }, reason: "own PR (include_own = false)"},
+
+		// drafts magnum already reviewed (include_reviewed_drafts)
+		{name: "a reviewed draft is eligible by default", mutate: reviewedDraft, want: true},
+		{name: "a reviewed draft is eligible beside include_drafts=false", watch: config.Watch{IncludeDrafts: new(false)}, mutate: reviewedDraft, want: true},
+		{name: "include_reviewed_drafts=false skips a reviewed draft", watch: config.Watch{IncludeReviewedDrafts: new(false)},
+			mutate: reviewedDraft, reason: "draft PR (include_drafts = false)"},
+		{name: "include_reviewed_drafts=false keeps a requested reviewed draft", watch: config.Watch{IncludeReviewedDrafts: new(false)},
+			mutate: func(f *PRFacts) { reviewedDraft(f); f.Requested = true }, want: true},
+		{name: "include_reviewed_drafts=true skips a draft never reviewed", watch: config.Watch{IncludeReviewedDrafts: new(true)},
+			mutate: func(f *PRFacts) { f.IsDraft = true }, reason: "draft PR (include_drafts = false)"},
+		{name: "include_reviewed_drafts=false does nothing beside include_drafts=true",
+			watch: config.Watch{IncludeDrafts: new(true), IncludeReviewedDrafts: new(false)}, mutate: reviewedDraft, want: true},
+		{name: "a muted reviewed draft is ineligible", mutate: func(f *PRFacts) { reviewedDraft(f); f.Muted = true }, reason: "muted"},
+		{name: "a reviewed draft of a manual repository is ineligible", watch: config.Watch{Owner: "talkable", ManualRepos: []string{"example"}},
+			mutate: func(f *PRFacts) { reviewedDraft(f); f.Repo = "example" }, reason: "manual repository (manual_repos)"},
+		{name: "skip_labels still leaves a reviewed draft out", watch: config.Watch{SkipLabels: []string{"WIP"}},
+			mutate: func(f *PRFacts) { reviewedDraft(f); f.Labels = []string{"WIP"} }, reason: `label "WIP" is in skip_labels`},
+		{name: "include_own=false still leaves a reviewed draft out", watch: config.Watch{IncludeOwn: new(false)},
+			mutate: func(f *PRFacts) { own(f); reviewedDraft(f) }, reason: "own PR (include_own = false)"},
+		{name: "a reviewed draft from a fork is ineligible", mutate: func(f *PRFacts) { reviewedDraft(f); f.IsCrossRepo = true },
+			reason: "cross-repository PR (skip_cross_repository = true)"},
+		{name: "a reviewed draft of a departed author is ineligible", mutate: func(f *PRFacts) { reviewedDraft(f); f.AuthorAssociation = "CONTRIBUTOR" },
+			reason: "author alice left the repository: no longer a member or collaborator (skip_departed_authors = true)"},
 
 		// own PRs: "own" is any of the self logins, as for the board's "mine"
 		{name: "include_own=false skips own PRs", watch: config.Watch{IncludeOwn: new(false)}, mutate: own, reason: "own PR (include_own = false)"},

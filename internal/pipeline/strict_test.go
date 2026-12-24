@@ -116,3 +116,29 @@ func TestTheStrictReviewReachesTheRolesOfAnAuthorOutsideTheTeam(t *testing.T) {
 		})
 	}
 }
+
+// A round whose PR magnum will not pick up again by itself (RoundInput.
+// NoRereview) tells its judge so: the strict review's body then asks for a
+// review request in place of promising a re-review, and the footer under it
+// says the same of the pushes.
+func TestTheJudgeLearnsThatNoReReviewFollows(t *testing.T) {
+	for _, none := range []bool{false, true} {
+		e := newEnv(t)
+		e.cfg.Watches = []config.Watch{{Owner: "talkable", Include: []string{"*"}, Identity: "talkable-app", TeamAuthors: []string{"alice"}}}
+		e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(671, "COMMENTED", "COMMENT").behavior(t)}
+		in := e.input(KindInitial)
+		in.PR.AuthorLogin, in.NoRereview = new("bob-rev"), none
+		if _, err := e.r.RunRound(e.ctx, in); err != nil {
+			t.Fatalf("RunRound: %v", err)
+		}
+		text := e.ag.submitsFor(agents.RoleJudge)[0].Text
+		if strings.Contains(text, "and that you will review again.") == none || strings.Contains(text, "that the next review must be requested") != none {
+			t.Errorf("NoRereview %v did not reach the judge's prompt:\n%s", none, text)
+		}
+		footer := e.lastUpdate()
+		if strings.Contains(footer, "New pushes are re-reviewed automatically") == none ||
+			strings.Contains(footer, "New pushes to this PR are not re-reviewed automatically. A thread reply") != none {
+			t.Errorf("NoRereview %v: footer = %q", none, footer)
+		}
+	}
+}

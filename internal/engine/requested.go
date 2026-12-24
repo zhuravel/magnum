@@ -6,7 +6,8 @@ package engine
 // request_debounce instead of the quiet period, and skip the re-review
 // interval, the small-delta threshold and the daily cap. A review request
 // on a draft a watch skips (include_drafts = false) makes it eligible for
-// the round the request starts (factsFor). Requests are edge-triggered by
+// the round the request starts (factsFor); once that round posts, the
+// draft's later pushes are re-reviewed (include_reviewed_drafts). Requests are edge-triggered by
 // their time in the PR's timeline: the pending reviewRequests list cannot
 // tell a new request from an old one, and GitHub drops a request once the
 // reviewer reviews.
@@ -142,7 +143,7 @@ func (e *Engine) noteRequest(ctx context.Context, w config.Watch, repo store.Rep
 	}
 	req := Request{At: pick.CreatedAt.UTC(), By: by, Draft: pr.IsDraft}
 	what := fmt.Sprintf("review requested from %s by %s", requestedName(pick.Reviewer), by)
-	if pr.IsDraft && !w.DraftsIncluded() {
+	if pr.IsDraft && w.DraftSkipped(deref(pr.ReviewedSHA) != "") {
 		what += " on a draft, which include_drafts = false skips: the request makes it eligible for the round it starts"
 	}
 	e.recordRequest(ctx, repo, pr, req, what)

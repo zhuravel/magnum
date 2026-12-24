@@ -807,7 +807,8 @@ type Engine struct {
 	dryRounds     int // rounds a dry run planned this tick
 	lastSeen      map[string]string
 	cleanupTried  map[int64]time.Time // close-grace cleanup attempts per PR
-	// deltaLooked is, by PR, the head whose small delta dispatch measured
+	// deltaLooked is, by PR, the head whose small delta dispatch (or, for a
+	// draft that was left out, measureMissedPush) measured
 	// again in this run (settleSmallDelta, delta.go). Tick goroutine only.
 	deltaLooked map[int64]string
 	// wholeRetry are the whole file lists of PRs past the Details' first

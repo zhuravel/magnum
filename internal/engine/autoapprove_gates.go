@@ -276,10 +276,14 @@ func (e *Engine) autoGateRefusal(ctx context.Context, c store.RepoPR, sum store.
 // review on its own (classify: a manual repository's, a bot's, one
 // skip_paths leaves out, one Codex flagged; a forced round's included),
 // and short, the judge prompt's fixed words for it (approvalGatesDue); ""
-// both when its watch would, or none watches its repository.
+// both when its watch would, or none watches its repository. A draft the
+// watch follows only for magnum's review of it (include_reviewed_drafts)
+// is refused as any other draft: following it approves nothing.
 func (e *Engine) watchRefusal(ctx context.Context, c store.RepoPR) (why, short string) {
 	if w := e.cfg.WatchFor(c.Repo); w != nil {
-		if dec := e.classify(ctx, *w, c.PR, e.now()); !dec.Eligible {
+		f := e.factsFor(ctx, c.PR, *w, e.now())
+		f.ReviewedSHA = ""
+		if dec := e.classifyFacts(ctx, *w, c.PR, f); !dec.Eligible {
 			return "its watch would not review it on its own: " + dec.Reason, "the PR's watch would not review it on its own"
 		}
 	}

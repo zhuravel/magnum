@@ -38,7 +38,7 @@ type PRFacts struct {
 	Labels            []string
 
 	HeadSHA     string // informational; no rule reads it
-	ReviewedSHA string // "" until a round has been verified; selects first review vs re-review
+	ReviewedSHA string // "" until a round has been verified; selects first review vs re-review, and a draft the watch follows
 	State       string // informational; no rule reads it
 
 	HeadChangedAt time.Time // when the head last moved (the last push)
@@ -57,8 +57,10 @@ type PRFacts struct {
 	// Requested: a review request for magnum (not a draft's move to ready
 	// for review) arrived that no round has started for yet. Classify lets a
 	// draft with one through include_drafts = false: the request makes it
-	// eligible for the round it starts, and a later push to it is skipped
-	// again unless a newer request arrives.
+	// eligible for the round it starts. Once that round posted a review
+	// (ReviewedSHA), include_reviewed_drafts lets its later pushes through;
+	// without one, or with the key off, a later push is skipped again unless
+	// a newer request arrives.
 	Requested bool
 	// RepliedAt is the latest reply on magnum's review its judge has not
 	// re-decided, on a head magnum reviewed (no push since); zero = none.
@@ -123,7 +125,8 @@ type Decision struct {
 
 // Classify applies the watch's filters to a PR. It looks at Muted, the
 // repository (manual_repos), the author (bots, skip_authors, own), Labels,
-// IsDraft (unless Requested), IsCrossRepo and the author's association
+// IsDraft (unless Requested, or ReviewedSHA is set and the watch follows
+// reviewed drafts: config.Watch.DraftSkipped), IsCrossRepo and the author's association
 // (skip_departed_authors, a person's only), in that order, and reports the
 // first rule that rejects the PR. A bot allow_bot_authors lists
 // (AllowedBot) passes the bot rule and meets the others as a person would,
@@ -150,7 +153,7 @@ func Classify(w config.Watch, f PRFacts) Decision {
 		}
 	}
 	switch {
-	case f.IsDraft && !w.DraftsIncluded() && !f.Requested:
+	case f.IsDraft && w.DraftSkipped(f.ReviewedSHA != "") && !f.Requested:
 		return reject("draft PR (include_drafts = false)")
 	case !w.OwnIncluded() && f.Own:
 		return reject("own PR (include_own = false)")

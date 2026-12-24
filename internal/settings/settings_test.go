@@ -157,6 +157,7 @@ func TestLoadReadsWhatTheFileSetsAndWhatApplies(t *testing.T) {
 		{g("role.claude-judge.model"), "", "opus", "", StateDefault, 0},
 		{Target{Field: "watch.include_drafts", Watch: 0}, "false", "false", "your file, line 22", StateSet, 22},
 		{Target{Field: "watch.include_drafts", Watch: 1}, "", "false", "built-in default", StateDefault, 0},
+		{Target{Field: "watch.include_reviewed_drafts", Watch: 1}, "", "true", "built-in default", StateDefault, 0},
 		{g("pipeline.judge_fallback"), "", "claude-judge", "built-in default", StateDefault, 0},
 		{Target{Field: "watch.auto_approve_skip_authors", Watch: 0}, "bob-rev", "bob-rev", "your file, line 25", StateSet, 25},
 		{Target{Field: "watch.roles", Watch: 1}, "", "codex-judge, claude-review, codex-review, claude-simplify", "", StateDefault, 0},

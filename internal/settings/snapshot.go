@@ -669,6 +669,8 @@ func (s *Snapshot) watchEffective(f Field, t Target, v Value) string {
 		return listText(w.IgnoreChecks, "none")
 	case "watch.include_drafts":
 		return strconv.FormatBool(w.DraftsIncluded())
+	case "watch.include_reviewed_drafts":
+		return strconv.FormatBool(w.ReviewedDraftsIncluded())
 	case "watch.stakes":
 		return cmp.Or(w.Stakes, "none")
 	case "watch.own_min_rereview_interval":

@@ -451,6 +451,12 @@ type RoundInput struct {
 	// then COMMENT whatever the identity, and its prompt says why
 	// (agents.JudgeData.NoApproval). "" = none.
 	NoApproval string
+	// NoRereview: magnum will not pick up the PR's next push by itself once
+	// this round's review posts (the engine's nextPushSkipped: a draft its
+	// watch leaves to a request, a muted PR, a manual repository's, one a
+	// skip list names, a merged one), so the judge and the footer promise no
+	// re-review (agents.JudgeData.NoRereview, config.FooterData.NoRereview).
+	NoRereview bool
 	// CIGate is the approval's CI gate (the engine's approval_gates.go),
 	// asked when the judge's prompt is written, a continue's too, of the
 	// PR as the registry has it then (the read failing-checks.json comes

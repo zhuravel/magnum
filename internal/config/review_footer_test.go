@@ -124,7 +124,8 @@ func TestDefaultFooterCollapsesAndNamesSimplificationsOnlyWhenSimplifyRuns(t *te
 // review requests: two authors waited 64 minutes and 4 hours after pushing
 // to a draft before they requested a review. The footer says, from the
 // watch's configuration, when a push is re-reviewed, that a reply gets an
-// answer without a push and whose review request starts a round; it asks
+// answer without a push and whose review request starts a round (a PR whose
+// next push magnum will not pick up says that instead); it asks
 // for a reply on P0-P2 threads only, P3 titles saying none is needed.
 func TestDefaultFooterSaysWhatStartsARound(t *testing.T) {
 	const tail = " A thread reply gets an answer without a push, and a review request for `zhuravel` starts a round.\n\n</details>"
@@ -132,15 +133,18 @@ func TestDefaultFooterSaysWhatStartsARound(t *testing.T) {
 		name          string
 		quiet         string
 		draftsSkipped bool
+		noRereview    bool
 		pushes        string
 	}{
-		{"neither", "", false, "New pushes are re-reviewed automatically."},
-		{"quiet hours", "03:00-12:00 UTC+3", false, "New pushes are re-reviewed automatically (during 03:00-12:00 UTC+3 only small ones, by a short check)."},
-		{"drafts skipped", "", true, "New pushes are re-reviewed automatically, drafts only on request."},
-		{"both", "22:00-06:00 UTC", true, "New pushes are re-reviewed automatically (during 22:00-06:00 UTC only small ones, by a short check), drafts only on request."},
+		{"neither", "", false, false, "New pushes are re-reviewed automatically."},
+		{"quiet hours", "03:00-12:00 UTC+3", false, false, "New pushes are re-reviewed automatically (during 03:00-12:00 UTC+3 only small ones, by a short check)."},
+		{"drafts skipped", "", true, false, "New pushes are re-reviewed automatically, drafts only on request."},
+		{"both", "22:00-06:00 UTC", true, false, "New pushes are re-reviewed automatically (during 22:00-06:00 UTC only small ones, by a short check), drafts only on request."},
+		{"no re-review", "", false, true, "New pushes to this PR are not re-reviewed automatically."},
+		{"no re-review, beside both", "22:00-06:00 UTC", true, true, "New pushes to this PR are not re-reviewed automatically."},
 	} {
 		d := FooterData{SHA: "d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3", Short: "d4e5f6a7b8", Repo: "talkable/talkable", Number: 11920,
-			Login: "talkable[bot]", Event: "COMMENT", QuietHours: tc.quiet, DraftsSkipped: tc.draftsSkipped, RequestLogin: "zhuravel"}
+			Login: "talkable[bot]", Event: "COMMENT", QuietHours: tc.quiet, DraftsSkipped: tc.draftsSkipped, NoRereview: tc.noRereview, RequestLogin: "zhuravel"}
 		got, err := RenderFooter(DefaultReviewFooter, d)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)

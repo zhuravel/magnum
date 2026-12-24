@@ -28,13 +28,14 @@ import (
 // manualHandover reports whether pr, of repo, is your own PR of a manual
 // repository of its watch w that the watch's other filters let through
 // (Classify with the manual rule waived: factsFor's Repo "" is never a
-// manual repository).
+// manual repository; and with no review, since the factory leaves a draft
+// alone whether magnum reviewed it or not).
 func (e *Engine) manualHandover(ctx context.Context, repo store.Repo, pr store.PR, w config.Watch) bool {
 	if !w.ManualRepo(repo.Name) || !e.ownPR(pr) {
 		return false
 	}
 	f := e.factsFor(ctx, pr, w, e.now())
-	f.Repo = ""
+	f.Repo, f.ReviewedSHA = "", ""
 	return eligibility.Classify(w, f).Eligible
 }
 

@@ -828,7 +828,8 @@ status_comment = false            # true: one comment on each PR magnum means to
                                   # before its review posted; on a PR a factory task published, the factory part
                                   # below (a table of the factory's steps, from the status file the factory
                                   # daemon writes; a change of it edits the comment too). Never posted on
-                                  # post-merge reviews or dry runs, nor on a draft nobody asked to review;
+                                  # post-merge reviews or dry runs, nor on a draft magnum never reviewed
+                                  # and nobody asked to review;
                                   # edited at most once every 2 minutes (a last line at once). [[watch]] may
                                   # override (status_comment = false there keeps a watch quiet)
 status_comment_note = ""          # a line of yours under the status comment while a review is queued, under way
@@ -1707,7 +1708,7 @@ stages = [
 #
 # <details><summary>ℹ️ About Magnum</summary>
 #
-# Automated review by [Magnum](https://github.com/zhuravel/magnum). Reply on a P0-P2 thread with `fixed`, `not a bug: <why>` or `won't fix: <why>`{{if .Simplify}}; a simplification keeps behavior: apply it, or reply `won't fix: <the risk>`{{end}}. New pushes are re-reviewed automatically{{with .QuietHours}} (during {{.}} only small ones, by a short check){{end}}{{if .DraftsSkipped}}, drafts only on request{{end}}. A thread reply gets an answer without a push, and a review request for `{{.RequestLogin}}` starts a round.
+# Automated review by [Magnum](https://github.com/zhuravel/magnum). Reply on a P0-P2 thread with `fixed`, `not a bug: <why>` or `won't fix: <why>`{{if .Simplify}}; a simplification keeps behavior: apply it, or reply `won't fix: <the risk>`{{end}}. {{if .NoRereview}}New pushes to this PR are not re-reviewed automatically{{else}}New pushes are re-reviewed automatically{{with .QuietHours}} (during {{.}} only small ones, by a short check){{end}}{{if .DraftsSkipped}}, drafts only on request{{end}}{{end}}. A thread reply gets an answer without a push, and a review request for `{{.RequestLogin}}` starts a round.
 #
 # </details>'''
 #                                         # the footer magnum appends to every review the identity posts once the review
@@ -1719,7 +1720,10 @@ stages = [
 #                                         # (no findings and no simplifications), .Event (APPROVE, COMMENT or
 #                                         # REQUEST_CHANGES), .PostMerge, .DeltaCheck, .QuietHours ([daemon] quiet_hours
 #                                         # with the daemon's UTC offset, "03:00-12:00 UTC+3"; "" when unset),
-#                                         # .DraftsSkipped (the watch's include_drafts = false) and .RequestLogin (whose
+#                                         # .DraftsSkipped (include_drafts and include_reviewed_drafts are both false
+#                                         # on the watch: a draft waits for a request),
+#                                         # .NoRereview (magnum will not pick up this PR's next push by itself: a muted
+#                                         # PR, one its watch's filters leave out, a merged one) and .RequestLogin (whose
 #                                         # review request starts a round: your login, as poll_identity says; the
 #                                         # posting login when no gh identity is declared). magnum starts it with
 #                                         # <!-- magnum:footer --> and, editing the review again, replaces what follows
@@ -1790,8 +1794,13 @@ stages = [
 #                                         # App above, the block of the watch owner's installation
 # clone_root = "~/Projects"
 # include_drafts = false                # a draft waits until ready for review, or until a review request for you, a
-#                                       # posting identity or a request_teams team (one round per request), and the
-#                                       # review footer says drafts are reviewed only on request; true: drafts too
+#                                       # posting identity or a request_teams team; true: drafts too
+# include_reviewed_drafts = true        # with include_drafts = false: once magnum posted a review on a PR, its later
+#                                       # pushes are re-reviewed also while it is a draft, at most every
+#                                       # draft_min_rereview_interval; false: a draft gets one round per request, and
+#                                       # the review footer says that drafts are reviewed only on request. A round
+#                                       # that posted nothing (--no-post) does not count; no effect beside
+#                                       # include_drafts = true
 # include_own = true                    # false: skip PRs authored by any of your logins (every gh identity and every
 #                                       # watch's posting identity, the board's "mine"), not only the poll login
 # skip_bot_authors = true
