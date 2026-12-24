@@ -909,6 +909,12 @@ func inspDedupe(ss []string) []string {
 // pane works with no run of its loop in flight works on your prompt: "claude-fix
 // works on your prompt", and, when the PR needs you (waits), "; the attention
 // below still waits for you", as the card's why and fix lines go on saying.
+// The off line of a loop at work that runs on to its cycle boundary says so
+// and names the stop ("…: the loop at work still finishes this cycle and
+// pushes; `magnum abort owner/repo#7` stops it now"), and a line per commit
+// the factory kept of the PR's fix checkout follows it ("kept: 1 commit on
+// no remote as <ref> since 16:28, until 14 days after the PR closes: `git -C
+// ~/Projects/shop cherry-pick <sha>` takes it"): status_fix_kept.go.
 func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits bool, now time.Time) {
 	label := "  fix:       "
 	if view != nil && view.Unread != "" { // the factory's loop: nothing of magnum's in its place
@@ -970,7 +976,17 @@ func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits
 		if o.By != "" {
 			s += " (" + o.By + ")"
 		}
+		if view != nil && view.OffRuns != "" { // a loop at work runs on to its cycle boundary (status_fix_kept.go)
+			s += ": " + view.OffRuns
+		}
 		fmt.Fprintf(w, "%s%s\n", label, statusSafe(s, 0))
+		label = "             "
+	}
+	if view != nil { // the commits the factory kept of the PR's fix checkout
+		for _, k := range view.Kept {
+			fmt.Fprintf(w, "%s%s\n", label, statusSafe(statusKeptLine(k, now), 0))
+			label = "             "
+		}
 	}
 }
 

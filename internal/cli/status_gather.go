@@ -1368,6 +1368,7 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 		if role := magnumFixer(d.Config, repo); (row == nil || row.Phase != engine.FixPhaseFixing) && panes.byMagnum(pr.ID, role) {
 			view = onYourPrompt(view, role)
 		}
+		statusOffRuns(view, off, repo, pr.Number) // status_fix_kept.go: a loop at work runs on to its cycle boundary
 		return view, off
 	}
 	role, _ := factoryFixer(d.Config, repo)
@@ -1400,9 +1401,11 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 		}
 		view.Defaults = fixwork.DefaultCalls(loop.Defaults, fmt.Sprintf("%s#%d", repo, pr.Number))
 	}
+	view = statusKept(view, loop.Look.Kept) // status_fix_kept.go: the commits the factory kept of its fix checkout
 	if view != nil {
 		view.Factory, view.Unread = true, unread
 	}
+	statusOffRuns(view, loop.Off, repo, pr.Number)
 	return view, loop.Off
 }
 

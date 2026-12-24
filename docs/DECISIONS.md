@@ -48307,6 +48307,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `magnum factory status` lists each one in a line next to "autofix holds": "kept commit example/shop#7: 1
     commit on no remote as refs/magnum/factory-kept/7/<sha>: `git -C ~/Projects/shop cherry-pick <sha>` takes it"
     (the clone as ~/… under your home, quoted for a shell where it needs it; `kept_commits` in `--json`).
+    The card of `magnum status <pr>` has a line per kept commit after its off line: "kept: 1 commit on no remote
+    as refs/magnum/factory-kept/7/<sha> since 16:28, until 14 days after the PR closes: `git -C ~/Projects/shop
+    cherry-pick <sha>` takes it" (`fix.kept` in `--json`; `factoryread.FixLoop.Look.Kept`, `statusKeptLine`).
     "14 days" is the prune's own period (`fixKeptKeep`), which a test holds the words to.
   - The list names only commits that are still there. The hourly pass that prunes the kept refs (`pruneKept`)
     also drops from each ledger the records whose ref the clone no longer has (`syncKept`, `Copies.FixKeptRefs`):
@@ -48330,8 +48333,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAKeptCommitWhoseRefIsGoneLeavesTheLedgerAndOneOfAnAbsentCloneStays`, `TestTheKeptWordsSayThePrunesDays`
     (internal/factory, on real git in throwaway repositories); `TestAKeptCommitNamesItsRefItsCloneAndTheCommandThatTakesIt`,
     `TestTheLedgerKeepsOneRecordPerKeptRefAndDropsTheOnesThatAreGone` (internal/fixwork);
-    `TestAFixLoopReadsTheCommitsTheFactoryKept` (internal/factoryread); `TestFactoryStatusListsTheKeptCommits`
-    (internal/cli). No migration, no new configuration key, no new dependency; new exports `fixwork.KeptCommit`
+    `TestAFixLoopReadsTheCommitsTheFactoryKept` (internal/factoryread); `TestFactoryStatusListsTheKeptCommits`,
+    `TestStatusNamesTheKeptCommitOfAPRTheFactoryFixes` (internal/cli). No migration, no new configuration key, no new dependency; new exports `fixwork.KeptCommit`
     (with `Count`, `Take`, `Words`, `Line`), `fixwork.KeptUntil`, `fixwork.Ledger.Kept`, `AddKept`, `DropKept`,
     `factory.FixCheckout.Kept`, `factory.Copies.FixKeptRefs`; `factory.Copies.ReleaseFix` also returns the kept
     commits.
@@ -48366,12 +48369,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The CLI's y/N asks "Leave the findings of talkable#5 to you (no autofix; a fix loop at work still finishes
     its cycle and pushes: `magnum abort` stops it now)?", and the help and the flag say the same. The board's `F`
     keeps its short question; the daemon's answer, which the board shows, says the rest.
+  - The card of `magnum status <pr>` says it on its off line while such a loop is at work (`statusOffRuns`, by the
+    same `FixOff.EndsLoop`): "off since 16:27 (magnum fix --off (cli)): the loop at work still finishes this cycle
+    and pushes; `magnum abort example/shop#7` stops it now", and once the push is made (phase `reviewing`) "still
+    finishes this cycle's re-review", since nothing is left to push (`fix.off_runs` in `--json`). A loop asked for
+    while the PR was already off keeps its cycles, and a loop held for you or a cycle in line runs nothing on:
+    their off line stays as it was.
   - Rejected: `--off` stopping the cycle itself (the 2026-12-21 entry's rejection stands: it cuts a fixer's turn
     or a push, which `magnum abort` does when you want it); the same promise of kept commits in magnum's answer
     (not true of its stop).
   - Tests, failing first: `TestFixOffDuringALoopSaysWhatStillRunsAndThatAbortStopsItNow` (internal/factory, one
     case per phase and the held turn that waits for its settle; internal/engine, fixing and reviewing),
     `TestFixOffOnALoopHeldForYouPromisesNoReReview`, `TestFixOffWithNoLoopAtWorkKeepsItsAnswer` (internal/factory);
+    `TestStatusSaysTheLoopAtWorkRunsOnWhileFixIsOff` (internal/cli);
     the pins of `TestFixOffDuringALoopEndsItAtItsCycleBoundary`, `TestFixOffDuringAnEngineLoopEndsItAtItsCycleBoundary`,
     `TestFixOffAndOnQueueTheirRequests` and `TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches` changed to the
     new words. No migration, no new configuration key, no new dependency, no new export.

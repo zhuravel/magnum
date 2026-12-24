@@ -736,6 +736,9 @@ type statusFixLoop struct {
 	// fixers took by default (factoryread.FixLoop.Defaults): information
 	// with their threads, no call, whatever the loop does now.
 	Defaults []attention.FixCall `json:"defaults,omitempty"`
+	// What the off line adds for a loop at work, and the commits the
+	// factory kept (status_fix_kept.go).
+	statusFixAfter
 }
 
 type statusSession struct {

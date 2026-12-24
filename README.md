@@ -6077,7 +6077,15 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   "working" never shows as fixing. The cell can lag the pane by Magnum's tick (`poll_interval`, whose observe pass
   reads a pane with no run in flight) or by the factory's full observe pass (every 10 s or so).
 - `magnum status <pr>` prints a `fix:` line with the cycle, the cap, who started the loop and the report's
-  path, or `off since 12:30 (magnum fix --off)`. When the cycle compacted the fixer or started it fresh, the
+  path, or `off since 12:30 (magnum fix --off)`. The `off` line beside a loop at work that your opt-out ends only
+  at its cycle boundary says what still runs and names the stop: `` off since 16:27 (magnum fix --off (cli)): the
+  loop at work still finishes this cycle and pushes; `magnum abort talkable/talkable#5` stops it now `` (once
+  the push is made, "still finishes this cycle's re-review"; `fix.off_runs` in `--json`). A loop you asked for
+  while the PR was already off keeps its cycles, and a loop held for you runs nothing on: neither adds the words.
+  A PR the factory fixes also has a `kept:` line after it for each commit the factory kept of its fix checkout
+  and has not pruned: `` kept: 1 commit on no remote as refs/magnum/factory-kept/5/<sha> since 16:28, until 14 days
+  after the PR closes: `git -C ~/Projects/talkable cherry-pick <sha>` takes it `` (`fix.kept` in `--json`: the
+  ref, the commit, the count, the clone and the time). When the cycle compacted the fixer or started it fresh, the
   line says so after the role (`claude-fix · compacted 82% → 31%`, `claude-fix · fresh session (82% after
   /compact)`), and `--json` has it as the loop's `context`; one whose settle confirms the push while GitHub does
   not answer says `confirming the push of e6c1f37 (GitHub does not answer)` there (`confirm` in the JSON), and
