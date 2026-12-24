@@ -70,7 +70,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [learn](#learn) | Package learn is the deterministic half of the retro (DECISIONS "Learning loop: daily retro"): after a pull request magnum reviewed closes, Build turns what other reviewers said about it into candidates for a classifier, after dropping what cannot be a miss (the author's and magnum's own comments, short approvals, comments on code magnum never saw, findings magnum already posted or dropped as a duplicate of the comment), and ParseOutput reads the classifier's answer back, refusing anything off schema and any lesson that retells the pull request instead of teaching (ScrubLesson). |
 | [linear](#linear) | Package linear reads the Linear issue a key names, as internal/jira reads a Jira ticket: the factory's start of a key of a Linear tracker and a review round's ticket.md (DECISIONS "Magnum reads Linear issues"). |
 | [mysqlx](#mysqlx) | Package mysqlx inventories and drops the per-worktree MySQL databases that Talkable's bin/worktree-setup creates (talkable_<env>[_<role>]__<slug>) on the local DBngin server. |
-| [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in). |
+| [needyou](#needyou) | Package needyou is the one list of what waits on you, from both daemons: the factory daemon's (its needs.json, which its toast's "N need you" counts, and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs its registry says wait on you: an attention, magnum's approval that needs yours, your own PR's verdict or its staging deploy before the merge, a thread magnum stopped arguing in, and the pauses only you can end). |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
 | [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, nothing aloud while a call is on (its notifications still go out), and one summary line when such a hold ends that lasted a reminder's step; while another app plays sound, each line as its notifications alone, never said later. |
@@ -38033,19 +38033,28 @@ func (g Guard) Check(name string) error
 package needyou // import "github.com/zhuravel/magnum/internal/needyou"
 
 Package needyou is the one list of what waits on you, from both daemons:
-the factory daemon's (its needs.json, which its toast's "N need you" counts,
-and the rows its screen's home puts in NEEDS YOU) and the review daemon's (the
-PRs its registry says wait on you: an attention, magnum's approval that needs
-yours, your own PR's verdict or its staging deploy before the merge, a thread
-magnum stopped arguing in). Merge joins the two, one item per PR, the oldest
-wait first; the waits line at the top of the PR board and of the factory screen,
-the factory screen's count, `magnum needs` and `magnum factory status --json`'s
-needs_you all read the same List, so their counts agree.
+the factory daemon's (its needs.json, which its toast's "N need you" counts, and
+the rows its screen's home puts in NEEDS YOU) and the review daemon's (the PRs
+its registry says wait on you: an attention, magnum's approval that needs yours,
+your own PR's verdict or its staging deploy before the merge, a thread magnum
+stopped arguing in, and the pauses only you can end). Merge joins the two,
+one item per PR, what only you can end first and then the oldest wait; the waits
+line at the top of the PR board and of the factory screen, the factory screen's
+count, `magnum needs` and `magnum factory status --json`'s needs_you all read
+the same List, so their counts agree.
 
 It imports the standard library only, so the screens, both daemons and the CLI
 can all import it.
 
 CONSTANTS
+
+const (
+	CauseLogin = "login_required"
+	CauseHooks = "hooks_review"
+	CauseLeak  = "identity_leak"
+)
+    The causes of a pause (Item.Cause), as the review daemon records why it
+    paused; a PR's cause is its attention's kind (attention.Kinds).
 
 const (
 	KindTask    = "task"
@@ -38061,6 +38070,20 @@ const (
 )
     The daemons an item comes from (Item.Daemon).
 
+const CauseFix = "fix"
+    CauseFix is the attention kind of a fixer's calls, which the factory's own
+    item of the PR says already.
+
+const KindPause = "pause"
+    KindPause is an Item's kind for a pause of the review daemon only you can
+    end: an agent kind that needs a login or its hooks trusted, a watch paused
+    since a review went out under the wrong login. Its key is "pause:<kind>" or
+    "pause:watch:<owner>".
+
+const NeedsAttention = "needs attention"
+    NeedsAttention starts the short wait the factory screen's home gives your
+    own PR in needs_attention, which says less than the kind's words.
+
 const TopicRunes = 40
     TopicRunes is about how long a topic is: Topic cuts a longer title on a word
     boundary at or before it.
@@ -38068,12 +38091,29 @@ const TopicRunes = 40
 
 FUNCTIONS
 
+func AttentionWait(cause string) string
+    AttentionWait is the short wait of a PR in needs_attention for cause:
+    "needs you: its judge is blocked".
+
+func AttentionWords(cause string) (words string, ok bool)
+    AttentionWords are the fixed words of an attention's kind; ok is false for a
+    kind it does not know, whose words are general.
+
 func PRKey(repo string, number int) string
     PRKey is PR repo#number as Item.PRKey says it.
 
+func PauseName(key string) string
+    PauseName is the agent kind a pause's key names; "" for a watch's pause and
+    for any other key.
+
+func PauseWords(name, cause string, since, now time.Time) string
+    PauseWords are what you do about a pause of agent kind name, and since when
+    it stands: "log in to claude: its login expired at 20:29".
+
 func Sort(items []Item)
-    Sort orders items oldest wait first, one of no known start last, ties by
-    key, as the factory's needs.json is.
+    Sort orders items: the pauses only you can end first, then the PRs in
+    needs_attention, then the rest (rank), each oldest wait first, one of no
+    known start last, ties by key, as the factory's needs.json is.
 
 func Topic(title string, keys ...string) string
     Topic is what a PR's title or a ticket's summary is about, short enough to
@@ -38103,29 +38143,32 @@ type Item struct {
 	Waits  []string  `json:"waits,omitempty"`
 	Keys   []string  `json:"keys,omitempty"`
 	From   string    `json:"lane,omitempty"`
+	Cause  string    `json:"cause,omitempty"`
 }
     Item is one thing that waits on you: its stable key (a task's id, "13";
-    a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of
-    your own PR waits on you, "example/shop#7 QA on void"; "factory:" and a
-    blocker's hold key, scrubbed), its kind (KindTask, KindPR, KindFactory),
+    a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of your
+    own PR waits on you, "example/shop#7 QA on void"; "factory:" and a blocker's
+    hold key, scrubbed), its kind (KindTask, KindPR, KindFactory, KindPause),
     its line in a toast ("PR-12345 questions", "example/shop#7 your call"),
-    its short wait ("questions", "your call"), its full words ("PR-12345:
-    you: 3 questions before coding", "example/shop#7 needs you: fix: …"),
-    the report of the fixer whose loop holds a PR for you (Report, none for
-    any other), its repository, its task's id and PR number when it has them,
-    since when it waits (zero when unknown), the daemon it comes from (Daemon:
-    set by Merge; the factory's needs.json leaves it out), what it is about
-    (Topic: its PR's title or its task's ticket summary as Topic shortens it,
-    "" when neither is known), which every surface shows beside its key,
-    since a key alone does not say which of many tasks it is, and, for an item
-    Merge made of several waits of one PR, each of them with its lane (Waits:
-    "your call (fix)"), which its Wait joins, and its key (Keys, its own first:
-    `magnum goto` finds the item by any of them). From is the lane of its wait
-    when its source knows it better than its key and daemon tell, which Lane
-    gives first: home's row of your own PR whose wait is the factory's ("qa" for
-    its staging QA, "fix" for what its fix lane left you), on the review side of
-    the list; "" for any other, and for an item of several waits, whose Waits
-    name each one's.
+    its short wait ("questions", "your call"), its full words ("PR-12345: you:
+    3 questions before coding", "example/shop#7 needs you: fix: …"), the report
+    of the fixer whose loop holds a PR for you (Report, none for any other),
+    its repository, its task's id and PR number when it has them, since when it
+    waits (zero when unknown), the daemon it comes from (Daemon: set by Merge;
+    the factory's needs.json leaves it out), what it is about (Topic: its PR's
+    title or its task's ticket summary as Topic shortens it, "" when neither is
+    known), which every surface shows beside its key, since a key alone does
+    not say which of many tasks it is, and, for an item Merge made of several
+    waits of one PR, each of them with its lane (Waits: "your call (fix)"),
+    which its Wait joins, and its key (Keys, its own first: `magnum goto` finds
+    the item by any of them). From is the lane of its wait when its source knows
+    it better than its key and daemon tell, which Lane gives first: home's
+    row of your own PR whose wait is the factory's ("qa" for its staging QA,
+    "fix" for what its fix lane left you), on the review side of the list;
+    "" for any other, and for an item of several waits, whose Waits name each
+    one's. Cause says that only you can end the wait, and why (mustact.go):
+    a pause's reason (CauseLogin) or the kind of its PR's attention ("blocked");
+    "" for any other item.
 
 func Merge(factory, review []Item) []Item
     Merge is the factory's items and the review daemon's as one list,
@@ -38137,18 +38180,30 @@ func Merge(factory, review []Item) []Item
     key, name and topic), each wait in Waits with its lane, the words of each,
     the fixer's report. The review side (its registry's waits, the factory
     screen's rows of your own PRs) adds a PR the factory side does not name,
-    its first item; a PR both name keeps the factory's words. A PR named more
-    than once waits since the oldest of its starts. The oldest wait comes first,
-    one of no known start last, ties by key.
+    its first item; a PR both name keeps the factory's words, and says too
+    that it is in needs_attention (withAttention). A PR named more than once
+    waits since the oldest of its starts. What only you can end comes first,
+    then the oldest wait (Sort).
+
+func Pause(name, cause string, since, now time.Time) Item
+    Pause is the pause of agent kind name for cause (CauseLogin, CauseHooks)
+    since since (zero when unknown), said at now.
+
+func PauseWatch(owner string, since, now time.Time) Item
+    PauseWatch is the pause of the watch of owner, set when a review went out
+    under the wrong login.
 
 func (it Item) Lane() string
-    Lane names where the item's wait comes from, for a line that names it
-    beside its own words: the lane its source names (From), else "qa" for the
-    factory's staging QA of your own PR (its key names the env: "example/shop#7
-    QA on void"), "fix" for a PR the factory's fix lane holds for you, "review"
-    for one the review daemon's registry says waits on you; "" for a task or
-    a blocker, whose line names it already, and for an item of several waits
+    Lane names where the item's wait comes from, for a line that names it beside
+    its own words: the lane its source names (From), else "qa" for the factory's
+    staging QA of your own PR (its key names the env: "example/shop#7 QA on
+    void"), "fix" for a PR the factory's fix lane holds for you, "review" for
+    one the review daemon's registry says waits on you; "" for a task, a blocker
+    or a pause, whose line names it already, and for an item of several waits
     (Waits), each of which names its own.
+
+func (it Item) MustAct() bool
+    MustAct reports whether only you can end the wait: it has a Cause.
 
 func (it Item) PRKey() string
     PRKey is the PR the item is of, as "owner/name#N" with the repository in
@@ -38168,19 +38223,19 @@ type List struct {
 	HomeUnread bool      `json:"home_unread"`
 	Items      []Item    `json:"items"`
 }
-    List is what waits on you at At, oldest first (Merge). Factory says the
-    running factory daemon's list was read: false while no factory daemon runs
-    (its waits are then not in Items); Review says the review daemon's registry
-    was read. HomeUnread says the rows the factory screen's home puts in NEEDS
-    YOU were not read in full (its registry or your own PRs could not be read),
-    so Items may miss some of them.
+    List is what waits on you at At, what only you can end first, then the
+    oldest (Merge). Factory says the running factory daemon's list was read:
+    false while no factory daemon runs (its waits are then not in Items); Review
+    says the review daemon's registry was read. HomeUnread says the rows the
+    factory screen's home puts in NEEDS YOU were not read in full (its registry
+    or your own PRs could not be read), so Items may miss some of them.
 
 func (l List) Len() int
     Len is how many things wait on you: the count every surface shows.
 
 func (l List) Oldest() (Item, bool)
-    Oldest is the item that has waited longest (the list's first); ok is false
-    for an empty list.
+    Oldest is the list's first item: the oldest wait only you can end, else the
+    one that has waited longest; ok is false for an empty list.
 
 ```
 
@@ -39076,6 +39131,11 @@ type Notifier struct {
     Notifier delivers toasts and status tokens. Its methods are safe for
     concurrent use as long as the injected clients are.
 
+func (n *Notifier) Push(ctx context.Context, title, body string) (sent bool, err error)
+    Push sends title and body through UrgentPush's program alone, with no banner
+    and no dedupe; its caller keeps the schedule (`magnum nudge run`). sent is
+    false with no error when there is no program to run or herdr notify is off.
+
 func (n *Notifier) Sidebar(ctx context.Context, workspaceID string, tokens map[string]string) error
     Sidebar publishes tokens for the herdr workspace under source "magnum"
     with a 24 h TTL (see SidebarSource and SidebarTTL). Values are redacted
@@ -39127,6 +39187,11 @@ func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, win
     flush, on its 15 s context, cuts the push at 15 s, not 45 s. A cancelled ctx
     stops the waiting and the push, releases the key and returns ctx's error.
 
+func (n *Notifier) ToastUrgentPhone(ctx context.Context, key, title, body, phone string, window time.Duration) (bool, error)
+    ToastUrgentPhone is ToastUrgent whose push says phone in place of body:
+    for a body that may hold a PR's text or an agent's screen, which the phone
+    must not get.
+
 ```
 
 ## nudge
@@ -39141,6 +39206,7 @@ line, nothing in quiet hours, on quiet days, while snoozed or while the screen
 is locked, nothing aloud while a call is on (its notifications still go out),
 and one summary line when such a hold ends that lasted a reminder's step; while
 another app plays sound, each line as its notifications alone, never said later.
+What only you can end also goes to the phone, on the same schedule (PlanPush).
 `magnum nudge run` runs the planner every pass and speaks and posts what it
 returns; the voice and the notifier are the operator's commands, never this
 package's.
@@ -39179,6 +39245,10 @@ const MaxNotes = 5
     MaxNotes is how many notifications one line posts at most: a summary of more
     due items posts those that went longest without one, so they take turns.
 
+const PushRetryAfter = 5 * time.Minute
+    PushRetryAfter is how long the job waits after a push that did not go out
+    before it tries again.
+
 
 FUNCTIONS
 
@@ -39207,6 +39277,10 @@ func Unnote(st, before *State, line Line, posted []string)
     (State.Held, State.Call) is back too, so the first pass after the audio says
     what never reached you.
 
+func Unpush(st, before *State, retry time.Time)
+    Unpush undoes what PlanPush counted for a push that did not go out (before
+    is st as it was before Plan), and keeps the next try until retry.
+
 func Unsay(st, before *State, line Line, posted []string)
     Unsay undoes what Plan recorded in st for line when line was not said
     (the shutdown cut it short; before is st as it was before Plan):
@@ -39224,12 +39298,13 @@ func Unsay(st, before *State, line Line, posted []string)
 func What(it needyou.Item, names map[string]string) string
     What names item it aloud: a task by its id ("task eleven"), a PR by its
     repository's name (repoName, names renaming it) and its number ("talkable
-    twelve three sixty-three"), the factory's own blocker as "the factory";
-    "something" for an item none of those fit.
+    twelve three sixty-three"), the factory's own blocker as "the factory",
+    a pause of the review daemon as "magnum"; "something" for an item none of
+    those fit.
 
 func Written(it needyou.Item, names map[string]string) string
     Written names item it as a notification shows it: "talkable #12363",
-    "task 11", "the factory".
+    "task 11", "the factory", "magnum" (a pause).
 
 
 TYPES
@@ -39336,6 +39411,37 @@ type Pass struct {
     the items st heard from those are kept for KeepUnread, not forgotten,
     so a daemon's restart does not make its items new again.
 
+type Push struct {
+	Title   string
+	Message string
+	Keys    []string
+}
+    Push is one message to the phone: its title, its text and the keys of the
+    items it covers. It holds fixed words, repositories' names, PR numbers,
+    agent kinds' names, counts and times, never a list's own text.
+
+func PlanPush(s Settings, st *State, p Pass) (Push, bool)
+    PlanPush is what pass p sends to the phone, and the state after it; call it
+    after Plan on the same pass. An item only you can end is pushed at once,
+    then at the reminders' steps (Settings.next: RemindAfter from when it was
+    first seen, then RemindEvery) until it leaves the list. One push covers
+    every such item, whichever is due, and counts as each one's step. The quiet
+    hours hold the repeats, not an item's first push; a snooze holds both;
+    a locked screen, a call and audio hold nothing. Steps missed (a hold,
+    the job down) are one push. An item is known by its PR (else its key),
+    so its schedule stays when the other daemon's item names the PR, and it
+    stays while its list is not read (KeepUnread).
+
+type PushEntry struct {
+	First  time.Time `json:"first"`
+	Last   time.Time `json:"last,omitzero"`
+	Times  int       `json:"times,omitempty"`
+	Daemon string    `json:"daemon,omitempty"`
+}
+    PushEntry is what the planner keeps of an item it pushes: when it first
+    saw it, when a push last covered it (zero for never), how many did, and the
+    daemon whose list names it.
+
 type Quiet struct {
 	// From and To are minutes after midnight; equal means no quiet hours.
 	From, To int
@@ -39400,6 +39506,8 @@ type State struct {
 	Aside     map[string]Entry     `json:"aside,omitempty"`
 	Call      bool                 `json:"call,omitempty"`
 	CallSince time.Time            `json:"call_since,omitzero"`
+	Pushes    map[string]PushEntry `json:"pushes,omitempty"`
+	PushRetry time.Time            `json:"push_retry,omitzero"`
 
 	// Has unexported fields.
 }
@@ -39411,13 +39519,15 @@ type State struct {
     counts as a long one; the first free pass then may say one summary: Plan),
     since when each daemon's list is not read (the first pass of Pass.Unread
     that named it), the daemons whose lists it read and still keeps (Known:
-    a list unread KeepUnread is forgotten), and the entries set aside by key
-    (Aside): an unread list's entry whose key a new item of the other daemon
-    took (the fix lane's waits share the review daemon's key of a PR), kept for
-    its item back as long as that list is kept. While a call holds the voice
-    (Pass.OnCall), Call is set since the call's first pass (or the start of the
-    full hold that pass ended): the first pass free of both ends the hold of the
-    voice, as a full hold's end does (Plan).
+    a list unread KeepUnread is forgotten), and the entries set aside by
+    key (Aside): an unread list's entry whose key a new item of the other
+    daemon took (the fix lane's waits share the review daemon's key of a PR),
+    kept for its item back as long as that list is kept. While a call holds the
+    voice (Pass.OnCall), Call is set since the call's first pass (or the start
+    of the full hold that pass ended): the first pass free of both ends the hold
+    of the voice, as a full hold's end does (Plan). Pushes are the items only
+    you can end that go to the phone (PlanPush), by PR or key, and PushRetry the
+    earliest next try after a push that did not go out.
 
 func (st *State) Clone() *State
     Clone is a copy of st that shares nothing with it.
@@ -48196,6 +48306,13 @@ func (h HeadChecks) Value() string
 func (h HeadChecks) With(r HeadCheckRead) HeadChecks
     With is h with r as its read of r.Entry (replacing an earlier one).
 
+type KVEntry struct {
+	Value string
+	At    time.Time
+}
+    KVEntry is a key's value and when it was last changed to it (SetKV leaves
+    both alone when the value stays the same).
+
 type LatestReview struct {
 	Login       string     `json:"login"`                  // Account form (github.Account): a bot's keeps "[bot]"; "" for a ghost
 	State       string     `json:"state"`                  // APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
@@ -49749,6 +49866,10 @@ func (s *Store) KVKeys(ctx context.Context, glob string) ([]string, error)
     KVKeys returns the keys that match glob (SQLite GLOB: * and ? are wildcards,
     case-sensitive), in key order.
 
+func (s *Store) KVSince(ctx context.Context, glob string) (map[string]KVEntry, error)
+    KVSince is KVValues with when each key took its value: a pause's reason
+    tells since when it stands.
+
 func (s *Store) KVValues(ctx context.Context, glob string) (map[string]string, error)
     KVValues returns the keys that match glob (as KVKeys reads it) with
     their values, in one query: each load of the board reads every PR's star
@@ -50211,9 +50332,10 @@ func (s *Store) SetGitHubRequiredChecks(ctx context.Context, fullName string, g 
 
 func (s *Store) SetKV(ctx context.Context, key, value string) error
     SetKV stores value under key. A key that holds value already is left alone,
-    updated_at included: the daemon sets the same keys every tick, and nothing
-    reads updated_at (a heartbeat such as daemon.last_tick carries its time in
-    the value, so it is written every time). Never store secrets here.
+    updated_at included: the daemon sets the same keys every tick, and KVSince
+    reads updated_at as when the key took its value (a heartbeat such as
+    daemon.last_tick carries its time in the value, so it is written every
+    time). Never store secrets here.
 
 func (s *Store) SetKVIf(ctx context.Context, key, old, value string) (bool, error)
     SetKVIf replaces key's value with value only while it still holds old, and
@@ -52830,11 +52952,8 @@ const StagingByAuto = "auto"
     StagingByAuto is staging.ByAuto, StagingDeploy.By of a deploy the review
     daemon started by itself (the screens say "by magnum").
 
-const WaitNeedsAttention = "needs attention"
-    WaitNeedsAttention is the short wait of a PR in needs_attention
-    (ReviewNeeds), and the start of home's words of one (yoursOf): `magnum
-    goto` shows such a PR's live agent pane, where the attention is acted on,
-    before its row.
+const WaitNeedsAttention = needyou.NeedsAttention
+    WaitNeedsAttention starts home's words of a PR in needs_attention (yoursOf).
 
 const WaitsOnYou = "you"
     WaitsOnYou is the Who of a blocker that is the operator: the one word the
@@ -52958,15 +53077,16 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item
     one item per open PR for what the board marks on it as needing you
     (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem holds them together),
     the first of: an attention no fixer works on or has in line (since magnum
-    raised it), a stalemate the board shows (arguedShown) that no fixer works
-    on or has in line (since magnum flagged it), your own PR's fresh verdict
-    that needs you (since the verdict began), its staging deploy before the
-    merge (DeployNeedsYou: likewise), and magnum's approval that needs yours
-    (the state cell's "needs you", needsMeShown: since magnum's review), each
-    about its title without its tracker key (needyou.Topic, the board's issue
-    key named); a start the row does not know is its last activity, but for an
-    attention or a stalemate, which has none then (never the row's last write,
-    which every poll moves).
+    raised it), flagged by Codex or not, in its kind's fixed words with the
+    kind as the item's Cause (attentionWaits), a stalemate the board shows
+    (arguedShown) that no fixer works on or has in line (since magnum flagged
+    it), your own PR's fresh verdict that needs you (since the verdict began),
+    its staging deploy before the merge (DeployNeedsYou: likewise), and magnum's
+    approval that needs yours (the state cell's "needs you", needsMeShown:
+    since magnum's review), each about its title without its tracker key
+    (needyou.Topic, the board's issue key named); a start the row does not know
+    is its last activity, but for an attention or a stalemate, which has none
+    then (never the row's last write, which every poll moves).
 
 func RunDashboard(ctx context.Context, src DashboardSource, act DashboardActions, opts DashboardOptions) error
     RunDashboard shows the live status dashboard until the user quits or

@@ -131,3 +131,37 @@ func TestKVValuesReadsTheMatchingKeysWithTheirValues(t *testing.T) {
 		t.Fatalf("a glob that matches nothing = %v, %v", none, err)
 	}
 }
+
+// KVSince says since when a key holds its value: a pause set again every
+// tick with the same reason keeps its start, and one with a new reason
+// starts anew. A key the glob does not match is left out.
+func TestKVSinceSaysSinceWhenAKeyHoldsItsValue(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := context.Background()
+	set := func(key, value string) {
+		t.Helper()
+		if err := st.SetKV(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := clk.Now()
+	set("tool_paused.a", "login_required")
+	set("tool_paused.b", "usage_limit")
+	set("other.a", "x")
+	clk.Add(time.Hour)
+	set("tool_paused.a", "login_required")
+	set("tool_paused.b", "login_required")
+	got, err := st.KVSince(ctx, "tool_paused.*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %+v, want the two pauses alone", got)
+	}
+	if e := got["tool_paused.a"]; e.Value != "login_required" || FormatTime(e.At) != FormatTime(start) {
+		t.Errorf("a = %+v, want its value since %s", e, start)
+	}
+	if e := got["tool_paused.b"]; e.Value != "login_required" || FormatTime(e.At) != FormatTime(clk.Now()) {
+		t.Errorf("b = %+v, want its new value since %s", e, clk.Now())
+	}
+}

@@ -43,6 +43,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -319,17 +320,13 @@ func gotoAgent(ctx context.Context, d *actDeps, it needyou.Item, rows []tui.PRBo
 	return strings.ReplaceAll(actFocusLine(res), "\n", "; "), "", true
 }
 
-// gotoAttention reports whether wait it is its PR's attention: the board's
-// words of one, or the review daemon's rows (rows) say so, as the board's
-// own part of the list does (tui.ReviewNeeds), whatever words the list
-// gives the item (home's own words of your PR lead the board's: needsOf).
+// gotoAttention reports whether wait it is its PR's attention (its Cause,
+// needyou.Item), or the review daemon's rows (rows) say so, as the board's
+// own part of the list does (tui.ReviewNeeds); a held review's is not: you
+// edit and post it on the board.
 func gotoAttention(it needyou.Item, rows []tui.PRBoardRow) bool {
-	if it.Wait == tui.WaitNeedsAttention {
-		return true
-	}
-	return slices.ContainsFunc(tui.ReviewNeeds(rows), func(r needyou.Item) bool {
-		return r.PRKey() == it.PRKey() && r.Wait == tui.WaitNeedsAttention
-	})
+	stuck := func(x needyou.Item) bool { return x.MustAct() && x.Cause != attention.KindReviewHeld }
+	return stuck(it) || slices.ContainsFunc(tui.ReviewNeeds(rows), func(r needyou.Item) bool { return r.PRKey() == it.PRKey() && stuck(r) })
 }
 
 // gotoBlocked is the session of live whose agent herdr shows blocked on a

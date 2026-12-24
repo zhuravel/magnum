@@ -38,6 +38,13 @@ const (
 // the engine's toast context, which shutdown cancels after a bounded wait
 // (toastDrain). Dry runs and a missing notifier only log.
 func (e *Engine) urgent(key, title, body string, window time.Duration) {
+	e.urgentPhone(key, title, body, body, window)
+}
+
+// urgentPhone is urgent whose phone push ([herdr] urgent_push) says phone in
+// place of body: an attention's body can hold an error's or a screen's
+// line, which stays on this machine.
+func (e *Engine) urgentPhone(key, title, body, phone string, window time.Duration) {
 	if e.d.DryRun || e.d.Notifier == nil {
 		e.log.Info("toast", "title", title, "body", body)
 		return
@@ -53,7 +60,7 @@ func (e *Engine) urgent(key, title, body string, window time.Duration) {
 	go func() {
 		defer e.toastWG.Done()
 		e.safely(e.toastCtx, "urgent toast "+key, "", func() {
-			if _, err := e.d.Notifier.ToastUrgent(e.toastCtx, key, title, body, window); err != nil {
+			if _, err := e.d.Notifier.ToastUrgentPhone(e.toastCtx, key, title, body, phone, window); err != nil {
 				e.warnUnlessStopped(e.toastCtx, err, "urgent toast failed", "key", key)
 			}
 		}, nil)

@@ -48,7 +48,9 @@ func (m factoryModel) waitsHint() string {
 	case m.waitRowOK(items[0]):
 		return factoryWaitsKey + " jumps to it"
 	case slices.ContainsFunc(items[1:], m.waitRowOK):
-		return factoryWaitsKey + " jumps to the oldest here"
+		return factoryWaitsKey + " jumps to the " + leadWord(items) + " here"
+	case items[0].Kind == needyou.KindPause: // its line says what to do; no screen has a row of it
+		return ""
 	case items[0].Daemon == needyou.DaemonReview:
 		return "on the PR board"
 	}

@@ -122,6 +122,26 @@ func TestTheBoardShowsAPRsItemByTheKeyOfAnotherOfItsWaits(t *testing.T) {
 	mustContain(t, viewOf(m), "talkable/talkable#11931 QA on bart no longer waits on you")
 }
 
+// A pause has no row on the board: a request of one leaves the cursor where
+// it is, and the footer says what you do about it.
+func TestTheBoardSaysTheLineOfAPauseAGotoAsksFor(t *testing.T) {
+	q := &gotoQueue{}
+	it := needyou.Pause("codex", needyou.CauseLogin, boardNow.Add(-time.Hour), boardNow)
+	l := waitsList(boardNow, 4)
+	l.Items = append([]needyou.Item{it}, l.Items...)
+	m, _, _ := newBoard(t, 200, 24, PRBoardOptions{Goto: q.take, Needs: func(context.Context) needyou.List { return l }})
+	m, _ = send(t, m, m.loadCmd()())
+	before, _ := m.selected()
+	q.push(needyou.Item{Key: it.Key})
+	m = gotoBoard(t, m)
+	if r, _ := m.selected(); r.Ref != before.Ref {
+		t.Fatalf("the cursor on %s, want it kept on %s", r.Ref, before.Ref)
+	}
+	if v := viewOf(m); strings.Count(v, it.Line) != 2 {
+		t.Fatalf("want the pause's line in the waits line and in the footer:\n%s", v)
+	}
+}
+
 // The filter's line is never taken away: the board stays, its footer says
 // what waits, and the request is kept: the board moves to the PR on the
 // first second after the filter's line closes. A request before the first

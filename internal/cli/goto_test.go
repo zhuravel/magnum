@@ -13,6 +13,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -306,7 +307,7 @@ func TestGotoSelectsThePROnTheBoardAndNeverRestoresAParkedOne(t *testing.T) {
 	if reqs, err := e.st.PendingRequests(e.ctx, 10); err != nil || len(reqs) != 0 || len(e.hd.focused) != 0 {
 		t.Fatalf("requests %+v (%v), focused %v: want nothing restored", reqs, err, e.hd.focused)
 	}
-	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#5 needs attention: the PR board shows it at ") {
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#5 needs you: its judge posted no review: the PR board shows it at ") {
 		t.Fatalf("goto said %q", got)
 	}
 }
@@ -330,21 +331,25 @@ func TestGotoFocusesTheAgentBlockedOnADialog(t *testing.T) {
 	if _, ok := e.request(601); ok || len(e.shown) != 0 {
 		t.Fatalf("the board was shown (%v) or asked: want the agent's pane alone", e.shown)
 	}
-	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#6 needs attention: talkable#6 codex-judge (blocked): focused mg-talkable-6-judge") {
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#6 needs you: its judge posted no review: talkable#6 codex-judge (blocked): focused mg-talkable-6-judge") {
 		t.Fatalf("goto said %q", got)
 	}
 }
 
 // Your own PR that needs attention is the review daemon's attention
-// whatever words the list gives it: home's own words of the PR lead the
-// board's ("needs attention: fix", the fixer's first item), and goto still
-// focuses its judge's live pane, as for any PR that needs attention, by
-// the review daemon's rows. Before, goto knew an attention by the board's
-// words alone, which home's now replace for your own PRs.
+// whatever words the list gives it: home's general words of the PR ("needs
+// attention: fix") give way to the kind's, and goto focuses its judge's
+// live pane, as for any PR that needs attention, by the item's cause.
 func TestGotoFocusesTheJudgeOfYourOwnPRThatNeedsAttentionInHomesWords(t *testing.T) {
 	e := newGotoEnv(t)
 	pr := e.seedPR("talkable/talkable", 8, store.PRNeedsAttention)
 	e.session(pr.ID, "codex-judge", store.SessionLive, "mg-talkable-8-judge", "w1:p1", "w1")
+	if err := e.st.SetKV(e.ctx, engine.KVPRAttention(pr.ID), "fix"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.UpdatePR(e.ctx, pr.ID, func(u *store.PRUpdate) { u.Set("last_error", "fix: 2 findings need you") }); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{{Ref: factory.PRRef{Repo: "talkable/talkable", Number: 8}, ID: pr.ID,
 		Title: "Coupon rounding", Found: true, DaemonUp: true, Watched: true, GHState: store.GHOpen, State: store.PRNeedsAttention,
@@ -357,9 +362,9 @@ func TestGotoFocusesTheJudgeOfYourOwnPRThatNeedsAttentionInHomesWords(t *testing
 	if !slices.Equal(e.hd.focused, []string{"mg-talkable-8-judge"}) {
 		t.Fatalf("focused %v, want the judge's pane of your PR that needs attention", e.hd.focused)
 	}
-	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#8 needs attention: fix: ") ||
+	if got := e.line(); !strings.HasPrefix(got, "magnum goto: talkable/talkable#8 needs you: its fixer waits for you: ") ||
 		!strings.Contains(got, "focused mg-talkable-8-judge") {
-		t.Fatalf("goto said %q, want home's words and the judge's pane", got)
+		t.Fatalf("goto said %q, want the attention's words and the judge's pane", got)
 	}
 }
 

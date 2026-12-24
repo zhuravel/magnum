@@ -10500,7 +10500,7 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum watch <ref> [--role <role>] [--ansi]` | Read-only live mirror of a pane in any terminal. `--ansi` keeps the pane's colors and text styles only: links, clipboard writes, cursor moves and screen erases are dropped, and both modes show a control character as a space. `--interval` sets the redraw interval (default `2s`) and `--lines` the lines shown (default: the terminal's height). |
 | `magnum roles [--repo owner/name] [--kinds] [--factory] [--json]` | The effective roles per watch (kind, runs, model, effort, the rounds one session serves (`max_session_rounds`), capture, output, prompt file and whether it is yours or built in, after, judge, aliases), under a first line that names `prompts_dir` and the `[pipeline] spend` profile, followed by each kind whose own `spend` differs (`spend: high (codex: low)`); each watch's roles end with its fallback judge as it resolves (`fallback judge: claude-judge`, or `none`; `judge_fallback` in the JSON). The factory's roles follow the watches at the same spend levels (name, kind, model, effort, prompt, what the agent does); `--repo` leaves them out and `--factory` prints them alone (with `--json`, as a list keyed like config.toml; plain `--json` prints the watch groups only, without the factory's roles). `--kinds` shows how each agent CLI is started and resumed, and which models it switches to when one hits its own limit, instead. |
 | `magnum attention [--list]` | Jump to whatever needs you: a blocked agent, a failed round, an unseen result. A PR in needs_attention is explained in one line (the stage, how many attempts on which head, the line of the output that names the cause) with the next step; `magnum status <ref>` adds the failing step and the end of its output, and the dashboard, the PR board's card and `magnum review --wait` say the same. `--json` omits `since` for an item that has no time. It takes `--no-reveal` and `--new-window` as `magnum open` does. |
-| `magnum needs [--json]` | Print everything that waits on you, oldest first: the list that the red line at the top of the PR board and of the factory screen counts ([What waits on you](#what-waits-on-you)). It joins the running factory daemon's list, the rows that the factory screen's home puts in NEEDS YOU and the open PRs that magnum's registry says wait on you, and gives each PR one item that lists each of its waits. Each line gives how long the item waited, its key, what it is about and its short wait, for example `5h      PR-12345 Credit expiry reminder email · questions` or `2h      example/shop#7 Upgrade Alpine 3.25 and nginx… · your call (fix)`; `-` is a wait whose start no record keeps. A last `note:` line says which part was not read. `--json` prints the list: `at`, `factory` (false while the factory daemon does not run), `review` (false when magnum's registry was not read), `home_unread` (true when the factory's home was not read in full: its registry or your own PRs), `count`, and `items`. Each item has `key`, `kind` (`task`, `pr`, `factory`), `daemon` (`factory`, `review`), `line`, `wait`, `waits` (each wait of a PR with several, with its lane), `keys` (the key of each of those waits), `words`, `topic`, `report`, `repo`, `task`, `pr`, `since`, `lane` (`qa` or `fix`) for home's item of your own PR whose wait is the factory's, and `goto`, the command that shows where you act on it (`["/opt/homebrew/bin/magnum", "goto", "13"]`: this binary by its absolute path, `goto` and the item's key). The command only reads: it creates no registry and migrates none. |
+| `magnum needs [--json]` | Print everything that waits on you, what only you can end first (a pause that waits for your login, then the PRs in needs_attention) and then the rest, each oldest first: the list that the red line at the top of the PR board and of the factory screen counts ([What waits on you](#what-waits-on-you)). It joins the running factory daemon's list, the rows that the factory screen's home puts in NEEDS YOU and the open PRs that magnum's registry says wait on you, and gives each PR one item that lists each of its waits. Each line gives how long the item waited, its key, what it is about and its short wait, for example `5h      PR-12345 Credit expiry reminder email · questions` or `2h      example/shop#7 Upgrade Alpine 3.25 and nginx… · your call (fix)`; `-` is a wait whose start no record keeps. A last `note:` line says which part was not read. `--json` prints the list: `at`, `factory` (false while the factory daemon does not run), `review` (false when magnum's registry was not read), `home_unread` (true when the factory's home was not read in full: its registry or your own PRs), `count`, and `items`. Each item has `key`, `kind` (`task`, `pr`, `factory`, `pause`), `daemon` (`factory`, `review`), `line`, `wait`, `waits` (each wait of a PR with several, with its lane), `keys` (the key of each of those waits), `words`, `topic`, `report`, `repo`, `task`, `pr`, `since`, `lane` (`qa` or `fix`) for home's item of your own PR whose wait is the factory's, `cause` for an item only you can end (the pause's reason, such as `login_required`, or the kind of the PR's attention, such as `blocked`), and `goto`, the command that shows where you act on it (`["/opt/homebrew/bin/magnum", "goto", "13"]`: this binary by its absolute path, `goto` and the item's key). The command only reads: it creates no registry and migrates none. |
 | `magnum goto <key>` | Show the place where you act on one wait on you, the one of that key in `magnum needs`; a click on an alert or on a Needs you row runs it ([Going to a wait](#going-to-a-wait)). It asks nothing, starts, restores or stops no agent, writes to no registry, and for a key always exits 0 after one line on stderr, which `logs/goto.log` keeps too (with no key it prints its usage). |
 | `magnum nudge [run \| snooze <duration>\|off \| test [text] \| status \| install [--dry-run] \| uninstall [--dry-run]]` | Say aloud and post a Mac notification when something waits on you, and remind you until you act ([Nudges](#nudges-hearing-and-seeing-what-waits-on-you), `[nudge]`, off by default). `run` is the loop (its LaunchAgent runs it); `snooze` holds it for a while (`off` ends that; `Z` on both screens snoozes for 1h); `test` says one line and posts one notification now; `status` (also `magnum nudge` alone) says whether it is on, snoozed or quiet, whether a call is on (`on_call_command`), whether macOS refused terminal-notifier, and what it would say next; `install` writes and loads the LaunchAgent `zhuravel.magnum.nudge` (refused while `[nudge] enabled` is false, and off macOS: the nudges run on the Mac, and `[nudge] needs_command` reads the list of daemons on a server), `uninstall` removes it. |
 | `magnum pick` | Filterable PR picker; the herdr popup and ctrl+click on PR links use it. `enter` reviews (a reviewed head again too), `ctrl+f` fresh, `ctrl+g` opens the pane, `ctrl+o` the browser, `ctrl+p` pins or unpins, `ctrl+x` releases, `ctrl+r` refreshes the list; a key that cannot act on the PR says why instead (a review while its round runs, a release of a pinned PR). In the herdr popup a failure stays on screen until a key is pressed. `--query` sets the initial filter, and a PR URL or reference there preselects that PR (or offers it when Magnum does not know it); `--limit N` lists at most the N most recently updated PRs (default 300, 0 = all). |
@@ -10571,8 +10571,9 @@ help included. While anything waits on you, the line is bold red:
  ▲ 4 WAIT ON YOU · oldest 5h3m: PR-12360 Custom activities lose points on copy · ready to push · a jumps to it
 ```
 
-The line counts the items of one list, the list that `magnum needs` prints. Then it names the item that waited
-longest: its key, what it is about, its short wait, and for a PR the lane that holds it (`(fix)` for the
+The line counts the items of one list, the list that `magnum needs` prints. Then it names the first item: the
+oldest wait that only you can end (below; the line then says `first 1h` in place of `oldest 1h`), else the item
+that waited longest. It gives its key, what it is about, its short wait, and for a PR the lane that holds it (`(fix)` for the
 factory's fix lane, `(qa)` for the factory's staging QA of your own PR, `(review)` for magnum's review daemon).
 An item of a PR with several waits names each wait with its lane (`ready to push, your call (fix), QA on void
 needs you (qa)`). The last part names the screen's key that goes to it.
@@ -10597,6 +10598,18 @@ daemon writes the number of its own items of this list whenever it changes: the 
 (`factory_needs_you`), the review daemon the items here that come from it (`review_needs_you`; a PR the factory
 lists too is the factory's while the factory daemon runs, so no PR counts in both).
 
+What only you can end leads the list, whatever else waited longer:
+
+1. The pauses of the review daemon that do not end before you act (`kind` is `pause`): an agent kind whose login
+   expired (`log in to claude: its login expired at 20:29`), an agent kind whose hooks need your trust (`trust the
+   hooks of codex: its new sessions wait since 20:29`), and a watch paused since a review went out under the wrong
+   login (check that review, then `magnum resume --watch example`). A pause by a usage limit, an overload, the
+   budget, the network or memory ends by itself, and `magnum pause` is your own choice, so they are not in the
+   list. A pause has no row on a screen: its line says what to do.
+2. Every open PR in needs_attention, a colleague's too, in the fixed words of the attention's kind (`example/shop#7
+   needs you: its judge is blocked`; a held review keeps `review held: split`). A PR that Codex flagged is among
+   them: the board's state cell shows the flag alone then. A PR that a fixer works on, or has in line, is not.
+
 The list joins three sources and gives each PR one item:
 
 - The running factory daemon's list in `factory/needs.json`, the items its toast counts as `N need you`: a task's
@@ -10614,21 +10627,23 @@ The list joins three sources and gives each PR one item:
   of your own PR names its lane: `(qa)` for the factory's staging QA and `(fix)` for what the factory's fix lane
   left you, also while the factory daemon does not run, else `(review)`.
 - The open PRs that magnum's registry says wait on you, where the board's row shows it. Each PR takes the first of
-  these waits that applies: `needs attention` (the attention pill shows, no fixer works on it and no fix waits in
-  line to take it), `stalemate` (the board marks the thread magnum stopped arguing in, with the same two
+  these waits that applies: `needs you: <why>` (the PR is in needs_attention, no fixer works on it and no fix waits
+  in line to take it), `stalemate` (the board marks the thread magnum stopped arguing in, with the same two
   conditions), `your move` (your own PR's verdict needs you), `deploy first` (your own PR must go to a staging env
   before the merge), `lift your ✗` and `your approval` (magnum approved, and GitHub still waits for your review).
 
 When the factory daemon's list names a PR more than once (its fix lane and its staging QA), the item lists each
 wait. When the other sources name a PR that the factory's list names too, the list keeps the factory's words
 with the oldest of the times. When home and magnum's registry both name your own PR, the list keeps home's
-words, which say what is yours (`needs attention` would hide the fixer's first item), with the older time. The oldest wait comes first. An attention waits since magnum raised it (the
+words, which say what is yours (the fixer's first item), with the older time. An attention of such a PR that the
+kept words do not say stands before them (`needs you: its judge is blocked, your call`), but for a fixer's calls,
+which they say. After what only you can end, the oldest wait comes first. An attention waits since magnum raised it (the
 `pr.needs_attention` or `fix.factory_attention` event, which the prune keeps while the attention waits), and a
 stalemate since magnum first flagged its threads. A later write of the PR's row, such as a colleague's comment,
 does not move these times. A stalemate that an earlier build flagged takes its time at the review daemon's next
 start: the newest `pr.stalemate` event of each of its threads, the oldest of those, else the start itself. An
 attention that no event records (a prune of an earlier build removed it) has no known start: it shows `-` and
-comes last. A muted PR whose attention pill shows still waits on you, as home keeps your own such PR in NEEDS
+comes last of its part. A muted PR whose attention pill shows still waits on you, as home keeps your own such PR in NEEDS
 YOU.
 
 The topic of an item is its PR's title or its task's summary. Only a leading tracker key is removed, with or
@@ -10742,6 +10757,16 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
 - Several items due in one pass are one line: `Three things wait on you. The oldest, talkable twelve three
   sixty-three Upgrade Alpine, for 2 hours.` A line about one item, or about new items, starts with the next
   word of `openers`, in turn.
+- What only you can end (the first lines of the list) also goes to your phone, when `[herdr] urgent_push` names a
+  program and `[herdr] notify` is on. A new one goes at once, in the quiet hours too. Then it goes again at the
+  reminders' steps (15, 30 and 60 minutes after it was first seen, then every hour) until it ends. One message
+  covers all of them, names three at most and counts the others: `magnum: 2 need you`, `log in to claude: its login
+  expired at 20:29; shop#7 needs you: its review kept failing; the oldest for 1 hour`. It holds fixed words, the
+  repository's name and the PR's number, never a title, a review's text or a line of a screen. A locked screen, a
+  call and audio do not hold it. The quiet hours hold the repeats, and a snooze holds all of it; when the hold ends,
+  one message goes out. A push that fails is logged once an hour and tried again every 5 minutes. The schedule is in
+  `nudge.json`, so a restart sends nothing twice. While the nudges are off, the daemons' own urgent toasts still
+  push once each, and nothing repeats them.
 - Nothing is said or posted in the quiet hours (`quiet_hours`, local time, `22:00-08:00` by default), on a quiet
   day (`quiet_days`), while the nudges are snoozed, or unless your own session is on the console and unlocked
   (macOS's `ioreg`: `IOConsoleLocked`, and the session of your uid in `IOConsoleUsers`, its
@@ -12127,7 +12152,9 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   place, as `<prog> notify --source magnum --title <title> -- <message>`, with no shell and a 45 s timeout:
   a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. A factory toast
   of news alone (`factory: nothing needs you · PR-12345 went on by itself at the cap`) is not urgent: it never
-  pushes and plays no sound. `magnum
+  pushes and plays no sound. An attention's push says the kind's fixed words (`needs you: its judge is blocked`)
+  in place of the banner's text, which can hold a screen's line; `magnum nudge run` sends the repeats
+  ([Nudges](#nudges-hearing-and-seeing-what-waits-on-you)). `magnum
   install` prints a tab-bar entry for herdr's config that shows the daemon's status line ("magnum · 1
   reviewing · paused 19h · 6 requests held"), or "magnum down" once the daemon stopped writing it for three
   poll intervals.

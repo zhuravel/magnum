@@ -34,7 +34,9 @@ func (m prBoardModel) waitsHint() string {
 	case m.waitRow(items[0]) >= 0:
 		return boardWaitsKey + " jumps to it"
 	case slices.ContainsFunc(items[1:], func(it needyou.Item) bool { return m.waitRow(it) >= 0 }):
-		return boardWaitsKey + " jumps to the oldest here"
+		return boardWaitsKey + " jumps to the " + leadWord(items) + " here"
+	case items[0].Kind == needyou.KindPause: // its line says what to do; no screen has a row of it
+		return ""
 	case m.onFactory(items[0]):
 		return "on the factory screen"
 	}
@@ -97,7 +99,7 @@ func (m prBoardModel) jumpWait() (prBoardModel, tea.Cmd) {
 	}
 	text := "Nothing that waits on you is in this view."
 	if m.onFactory(items[0]) {
-		text = "Nothing that waits on you is in this view: the oldest is on the factory screen."
+		text = "Nothing that waits on you is in this view: the " + leadWord(items) + " is on the factory screen."
 	}
 	cmd := m.note(text)
 	return m, cmd

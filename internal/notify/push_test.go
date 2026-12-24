@@ -285,3 +285,42 @@ func TestOffMacOSNoToastFallsBackToOsascript(t *testing.T) {
 	}
 	assertPush(t, r, prog, "T", "B")
 }
+
+// An urgent toast may give the phone words of its own: the banner keeps its
+// body, the push says the other text and never the body.
+func TestAnUrgentToastCanPushOtherWordsThanItsBanner(t *testing.T) {
+	prog := pushProgram(t, t.TempDir())
+	h, r := newFakeHerdr(), pushFake(prog, nil)
+	n := &Notifier{Herdr: h, Runner: r, Enabled: true, UrgentPush: prog}
+	if sent, err := n.ToastUrgentPhone(context.Background(), "", "T", "a line of a screen", "fixed words", 0); err != nil || !sent {
+		t.Fatalf("ToastUrgentPhone = %v, %v", sent, err)
+	}
+	if len(h.shows) != 1 || h.shows[0].Body != "a line of a screen" {
+		t.Errorf("the banner: %+v", h.shows)
+	}
+	assertPush(t, r, prog, "T", "fixed words")
+}
+
+// Push sends to the phone alone, with no banner, and says how it failed;
+// without a program it is no push, which is no error.
+func TestPushSendsToThePhoneAloneAndReportsAFailure(t *testing.T) {
+	prog := pushProgram(t, t.TempDir())
+	h, r := newFakeHerdr(), pushFake(prog, nil)
+	n := &Notifier{Herdr: h, Runner: r, Enabled: true, UrgentPush: prog}
+	if sent, err := n.Push(context.Background(), "T", "B"); err != nil || !sent {
+		t.Fatalf("Push = %v, %v", sent, err)
+	}
+	assertPush(t, r, prog, "T", "B")
+	if len(h.shows) != 0 || len(r.Calls) != 1 {
+		t.Errorf("a push showed a banner: %v %v", h.shows, r.Calls)
+	}
+	n.Runner = pushFake(prog, errors.New("exit status 2"))
+	if sent, err := n.Push(context.Background(), "T", "B"); err == nil || sent {
+		t.Errorf("a failed push = %v, %v", sent, err)
+	}
+	for name, off := range map[string]*Notifier{"no program": {Runner: r, Enabled: true}, "notify off": {Runner: r, UrgentPush: prog}} {
+		if sent, err := off.Push(context.Background(), "T", "B"); err != nil || sent || len(r.Calls) != 1 {
+			t.Errorf("%s: Push = %v, %v, calls %d", name, sent, err, len(r.Calls))
+		}
+	}
+}

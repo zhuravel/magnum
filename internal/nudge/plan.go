@@ -5,7 +5,8 @@
 // snoozed or while the screen is locked, nothing aloud while a call is on
 // (its notifications still go out), and one summary line when such a hold
 // ends that lasted a reminder's step; while another app plays sound, each
-// line as its notifications alone, never said later. `magnum nudge run`
+// line as its notifications alone, never said later. What only you can end
+// also goes to the phone, on the same schedule (PlanPush). `magnum nudge run`
 // runs the planner every pass and speaks and posts what it returns; the
 // voice and the notifier are the operator's commands, never this package's.
 //
@@ -86,7 +87,9 @@ const KeepUnread = 15 * time.Minute
 // kept. While a call holds the voice (Pass.OnCall), Call is set since the
 // call's first pass (or the start of the full hold that pass ended): the
 // first pass free of both ends the hold of the voice, as a full hold's end
-// does (Plan).
+// does (Plan). Pushes are the items only you can end that go to the phone
+// (PlanPush), by PR or key, and PushRetry the earliest next try after a push
+// that did not go out.
 type State struct {
 	Items     map[string]Entry     `json:"items"`
 	Opener    int                  `json:"opener,omitempty"`
@@ -98,6 +101,8 @@ type State struct {
 	Aside     map[string]Entry     `json:"aside,omitempty"`
 	Call      bool                 `json:"call,omitempty"`
 	CallSince time.Time            `json:"call_since,omitzero"`
+	Pushes    map[string]PushEntry `json:"pushes,omitempty"`
+	PushRetry time.Time            `json:"push_retry,omitzero"`
 
 	// What the last Plan did, for Unsay (never saved): the items that went
 	// on with the entry of another of their PR's waits, by key (the key of
@@ -116,6 +121,7 @@ func (st *State) Clone() *State {
 	c.Unread = maps.Clone(st.Unread)
 	c.Known = slices.Clone(st.Known)
 	c.Aside = maps.Clone(st.Aside)
+	c.Pushes = maps.Clone(st.Pushes)
 	return &c
 }
 

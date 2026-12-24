@@ -104,7 +104,7 @@ func (n Nudge) Settings() nudge.Settings {
 }
 
 // nudgeSoundKinds are the kinds [nudge] sounds takes.
-var nudgeSoundKinds = []string{needyou.KindPR, needyou.KindTask, needyou.KindFactory}
+var nudgeSoundKinds = []string{needyou.KindPR, needyou.KindTask, needyou.KindFactory, needyou.KindPause}
 
 // expandNudge expands ~ in the notifier's and the sounds' paths, and in the
 // first word of the voice's, the call check's, the audio check's, the

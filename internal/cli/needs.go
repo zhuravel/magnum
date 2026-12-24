@@ -67,12 +67,12 @@ func openMagnumQuery(l paths.Layout) *store.Store {
 // needsOf is the list of what waits on you at now: the factory daemon's
 // items (factoryOK: they were read) and its home's tasks in NEEDS YOU
 // (home's KindTask items, which the factory's registry gives with or
-// without its daemon), and what the review daemon's rows say waits on you
-// (reviewOK: they were read) with home's own PRs in NEEDS YOU (its KindPR
+// without its daemon), and what the review daemon's rows and pauses say
+// waits on you (review.ok: they were read) with home's own PRs in NEEDS YOU (its KindPR
 // items, from magnum's registry, whose words lead the board's), merged;
 // homeOK says home was read in full. An item without a topic (the fix
 // lane names a PR by its key alone) takes its PR's title from the rows.
-func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, homeOK bool, rows []tui.PRBoardRow, reviewOK bool,
+func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, homeOK bool, review reviewWaits,
 	now time.Time) needyou.List {
 	fside, rside := slices.Clone(factoryItems), []needyou.Item(nil)
 	for _, it := range home {
@@ -82,10 +82,11 @@ func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, h
 			fside = append(fside, it)
 		}
 	}
-	rside = append(rside, tui.ReviewNeeds(rows)...) // after home's: its words of your own PR lead the board's
+	rside = append(rside, review.pauses...)
+	rside = append(rside, tui.ReviewNeeds(review.rows)...) // after home's: its words of your own PR lead the board's
 	items := needyou.Merge(fside, rside)
-	byPR := make(map[string]tui.PRBoardRow, len(rows))
-	for _, r := range rows {
+	byPR := make(map[string]tui.PRBoardRow, len(review.rows))
+	for _, r := range review.rows {
 		byPR[needyou.PRKey(r.Owner+"/"+r.Repo, r.Number)] = r
 	}
 	for i := range items {
@@ -93,7 +94,7 @@ func needsOf(factoryItems []needyou.Item, factoryOK bool, home []needyou.Item, h
 			items[i].Topic = needyou.Topic(r.Title, r.Issue)
 		}
 	}
-	return needyou.List{At: now.UTC(), Factory: factoryOK, Review: reviewOK, HomeUnread: !homeOK, Items: items}
+	return needyou.List{At: now.UTC(), Factory: factoryOK, Review: review.ok, HomeUnread: !homeOK, Items: items}
 }
 
 // needsRefresh is how often a screen reads again the part of what waits on
@@ -124,6 +125,10 @@ type reviewNeedsRows struct {
 	at   time.Time
 	rows []tui.PRBoardRow
 	ok   bool
+
+	pausesAt time.Time // the pauses only you can end (waits)
+	pauses   []needyou.Item
+	pausesOK bool
 }
 
 // newReviewNeedsRows reads the rows from st, or from its own opening of
@@ -141,14 +146,8 @@ func (r *reviewNeedsRows) read(ctx context.Context, now time.Time) ([]tui.PRBoar
 		return r.rows, r.ok
 	}
 	r.at, r.rows, r.ok = now, nil, false
-	if r.c.Config == nil {
+	if !r.open() {
 		return nil, false
-	}
-	if r.st == nil {
-		if r.st = openMagnumQuery(r.c.Layout); r.st == nil {
-			return nil, false
-		}
-		r.own = true
 	}
 	if r.src == nil {
 		r.src = prsSource(r.st, r.c.Config, store.BoardFilter{}, prsSelfLogins(r.c.Config), r.c.Layout)
@@ -156,6 +155,21 @@ func (r *reviewNeedsRows) read(ctx context.Context, now time.Time) ([]tui.PRBoar
 	rows, err := r.src(ctx)
 	r.rows, r.ok = rows, err == nil
 	return r.rows, r.ok
+}
+
+// open reports whether it has a config and a registry to read, which it
+// opens when it was given none; mu is held.
+func (r *reviewNeedsRows) open() bool {
+	if r.c.Config == nil {
+		return false
+	}
+	if r.st == nil {
+		if r.st = openMagnumQuery(r.c.Layout); r.st == nil {
+			return false
+		}
+		r.own = true
+	}
+	return true
 }
 
 func (r *reviewNeedsRows) close() {
@@ -256,9 +270,9 @@ func gatherNeedsRead(ctx context.Context, c *Context, st *store.Store) needsRead
 	defer home.close()
 	review := newReviewNeedsRows(c, st)
 	defer review.close()
-	rows, rok := review.read(ctx, inspNow())
+	waits := review.waits(ctx, inspNow())
 	hitems, hok, own := home.read(ctx, pid)
-	return needsRead{list: needsOf(fitems, fok, hitems, hok, rows, rok, inspNow()), rows: rows, ownRead: own}
+	return needsRead{list: needsOf(fitems, fok, hitems, hok, waits, inspNow()), rows: waits.rows, ownRead: own}
 }
 
 // errReviewUnread is reviewNeedsCount's error when the list could not read
@@ -357,18 +371,18 @@ func (b *boardNeeds) list(ctx context.Context) needyou.List {
 	if b.tap != nil {
 		kept = b.tap.rows.Load()
 	}
-	rows, rok := []tui.PRBoardRow(nil), false
-	if kept != nil {
-		rows, rok = *kept, true
+	var waits reviewWaits
+	if now := inspNow(); kept != nil {
+		waits = b.review.waitsWith(ctx, now, *kept, true)
 	} else {
-		rows, rok = b.review.read(ctx, inspNow())
+		waits = b.review.waits(ctx, now)
 	}
 	hitems, hok, _ := b.home.read(ctx, pid)
 	if b.c.Config.OwnPRsOnFactory() {
-		own := ownKeys(b.c.Config, hitems, rows)
+		own := ownKeys(b.c.Config, hitems, waits.rows)
 		b.own.Store(&own)
 	}
-	return needsOf(fitems, fok, hitems, hok, rows, rok, inspNow())
+	return needsOf(fitems, fok, hitems, hok, waits, inspNow())
 }
 
 // ownKeys are your own open PRs among home's items (its own PRs) and the
@@ -407,7 +421,7 @@ const needsUsage = "[--json]"
 
 func newNeedsCmd(c *Context) *cobra.Command {
 	var asJSON bool
-	cmd := newCommand(groupInspect, "needs "+needsUsage, "what waits on you, from both daemons, oldest first",
+	cmd := newCommand(groupInspect, "needs "+needsUsage, "what waits on you, from both daemons, what only you can end first",
 		"Print everything that waits on you, the one list the red line at the top of the PR board and of the factory "+
 			"screen counts: what the running factory daemon lists (its toast's \"N need you\": a task's questions or ready "+
 			"card, a PR its fix lane holds for your call, your own PR's staging QA, the factory's own blockers), every row "+
@@ -415,17 +429,20 @@ func newNeedsCmd(c *Context) *cobra.Command {
 			"CI failed or whose reviewers asked for changes) and what magnum's registry says of the open PRs (an attention "+
 			"no fixer works on and no fix in line will take, a thread magnum stopped arguing in, your own PR's verdict or "+
 			"staging deploy before the merge, magnum's approval that GitHub still blocks on yours), one item per PR that "+
-			"lists each of its waits, the oldest wait first. Each line is how long it has waited (an attention since magnum "+
+			"lists each of its waits. First come the review daemon's pauses only you can end (an agent kind that needs your "+
+			"login or its hooks trusted, a watch paused since a review went out under the wrong login), then every PR in "+
+			"needs_attention, then the rest, each the oldest wait first. Each line is how long it has waited (an attention since magnum "+
 			"raised it, a stalemate since magnum flagged it; - when no record keeps its start), its key, what it is about "+
 			"(its PR's title or its task's summary, without a leading tracker key, cut to about 40 characters) and its "+
 			"short wait; a last note says which part was not read. The command only reads: it creates no registry and "+
 			"migrates none. "+
 			"--json prints the list: at, whether the factory daemon's list was read (factory: false while it does not run) "+
 			"and magnum's registry (review), whether home was not read in full (home_unread: the factory's registry or your "+
-			"own PRs could not be read), count, and items, each with its key, kind (task, pr, factory), daemon (factory, "+
+			"own PRs could not be read), count, and items, each with its key, kind (task, pr, factory, pause), daemon (factory, "+
 			"review), line, short wait, each wait of a PR with its lane (waits) and its key (keys), words, topic, the fixer's "+
 			"report of a PR held for you, its repository, task and PR, since when it waits, the lane (qa or fix) of home's "+
-			"item of your own PR whose wait is the factory's (its staging QA, what its fix lane left you), and goto, the command that "+
+			"item of your own PR whose wait is the factory's (its staging QA, what its fix lane left you), why only you can end it (cause: a pause's reason, the kind of the "+
+			"PR's attention; none for the rest), and goto, the command that "+
 			"shows where it is acted on (this binary's path, goto and its key: `magnum goto`).",
 		func(pos []string) int { return runNeeds(c, asJSON, pos) })
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
@@ -519,7 +536,11 @@ func renderNeeds(w io.Writer, l needyou.List, now time.Time) {
 	case 1:
 		fmt.Fprintln(w, "1 waits on you")
 	default:
-		fmt.Fprintf(w, "%d wait on you, oldest first\n", n)
+		order := "oldest first"
+		if l.Items[0].MustAct() {
+			order = "what only you can end first, then the oldest"
+		}
+		fmt.Fprintf(w, "%d wait on you, %s\n", n, order)
 	}
 	for _, it := range l.Items {
 		age := "-"
@@ -550,8 +571,7 @@ func renderNeeds(w io.Writer, l needyou.List, now time.Time) {
 // daemon's rows, read at most once per needsRefresh (review).
 func (s *factoryScreenSource) needs(ctx context.Context, pid int, home []needyou.Item, homeOK bool) needyou.List {
 	fitems, fok := readFactoryNeeds(s.c.Layout, pid)
-	rows, rok := s.reviewNeeds().read(ctx, s.now())
-	return needsOf(fitems, fok, home, homeOK, rows, rok, s.now())
+	return needsOf(fitems, fok, home, homeOK, s.reviewNeeds().waits(ctx, s.now()), s.now())
 }
 
 // reviewNeeds is the screen's one reader of the review daemon's rows.

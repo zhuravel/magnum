@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/needyou"
 )
 
@@ -73,22 +74,29 @@ func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 	muted := reviewRow(17, "Muted while it needed you")
 	muted.State, muted.Muted, muted.AttentionSince = "needs_attention", true, raised
 
-	got := ReviewNeeds([]PRBoardRow{attention, fixing, stalemate, yours, stale, deploy, approve, lift, due, closed, held, heldArgued,
+	flagged := reviewRow(18, "Codex flagged it, then its judge got stuck")
+	flagged.State, flagged.CodexFlag, flagged.AttentionKind, flagged.AttentionSince = "needs_attention", "Codex flagged · another judge", "agent_busy", raised
+	flaggedOnly := reviewRow(19, "Codex flagged it")
+	flaggedOnly.State, flaggedOnly.CodexFlag = "ineligible", "Codex flagged · never reviewed again"
+	attention.AttentionKind = "failed"
+
+	got := ReviewNeeds([]PRBoardRow{flagged, flaggedOnly, attention, fixing, stalemate, yours, stale, deploy, approve, lift, due, closed, held, heldArgued,
 		queuedArgued, attentionUnknown, stalemateUnknown, muted})
 	type want struct {
 		key, wait, topic string
 		since            time.Time
 	}
 	wants := []want{
-		{"example/shop#1", "needs attention", "Add Tailwind tokens to the theme", raised},
+		{"example/shop#18", "needs you: an agent of its last round is stuck", "Codex flagged it, then its judge got…", raised},
+		{"example/shop#1", "needs you: its review kept failing", "Add Tailwind tokens to the theme", raised},
 		{"example/shop#3", "stalemate", "Stalemate", raised},
 		{"example/shop#4", "your move", "Your PR", verdict},
 		{"example/shop#6", "deploy first", "Deploy first", verdict},
 		{"example/shop#7", "your approval", "", reviewed},
 		{"example/shop#8", "lift your ✗", "Lift", boardNow.Add(-24 * time.Hour)},
-		{"example/shop#15", "needs attention", "Raised before the record", time.Time{}},
+		{"example/shop#15", "needs you: its judge posted no review", "Raised before the record", time.Time{}},
 		{"example/shop#16", "stalemate", "Flagged before the record", time.Time{}},
-		{"example/shop#17", "needs attention", "Muted while it needed you", raised},
+		{"example/shop#17", "needs you: its judge posted no review", "Muted while it needed you", raised},
 	}
 	if len(got) != len(wants) {
 		t.Fatalf("ReviewNeeds = %+v, want %d items", got, len(wants))
@@ -100,8 +108,13 @@ func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 			t.Errorf("item %d = %+v, want %+v", i, g, w)
 		}
 	}
-	if !strings.Contains(got[0].Words, "magnum: setup failed: bundle install") {
-		t.Errorf("the attention's words %q", got[0].Words)
+	if !strings.Contains(got[1].Words, "magnum: setup failed: bundle install") {
+		t.Errorf("the attention's words %q", got[1].Words)
+	}
+	for _, g := range got {
+		if attention := strings.HasPrefix(g.Wait, "needs you: "); g.MustAct() != attention {
+			t.Errorf("%s: cause %q, wait %q", g.Key, g.Cause, g.Wait)
+		}
 	}
 }
 
@@ -116,7 +129,9 @@ func TestReviewNeedsAreWhatTheBoardSaysWaitsOnYou(t *testing.T) {
 // the attention pill, "argued"; the merge tag drawn yellow, whatever its
 // word, a fixer's included), and a row shows it exactly when ReviewNeeds
 // lists it, but for an attention or a stalemate whose fix waits in line,
-// which the fixer takes (the factory screen's rule).
+// which the fixer takes (the factory screen's rule), and but for a flagged
+// PR in needs_attention, whose state cell shows the flag: the list has it,
+// since nothing else would say it.
 func TestEveryRowTheBoardMarksAsNeedingYouHasAnItem(t *testing.T) {
 	st := newStyles(true)
 	p := &prbPainter{st: st, pal: newPRBPalette(st), g: newGlyphs(IconsASCII), now: boardNow}
@@ -173,7 +188,8 @@ func TestEveryRowTheBoardMarksAsNeedingYouHasAnItem(t *testing.T) {
 			strings.Contains(cell, "argued") || yours
 		inLine := r.FixHeld != "" && (normState(rowState(r)) == "needs_attention" || arguedShown(r)) && !needsMeShown(r) && !yours
 		key := "example/shop#" + strconv.Itoa(r.Number)
-		if want := marked && !inLine; want != listed[key] && bad < 10 {
+		stuck := r.CodexFlag != "" && r.GHState == "OPEN" && r.State == "needs_attention" && r.Fixing == "" && r.FixHeld == ""
+		if want := marked && !inLine || stuck; want != listed[key] && bad < 10 {
 			bad++
 			t.Errorf("%s (state %s, argued %v, open %+v, deploy %q, needs me %q, fixing %q, held %q, draft %v, %s, flag %q, muted %v): "+
 				"the board shows %q %q, listed %v", key, r.State, len(r.Stalemate) > 0, r.Open, r.DeployFirst, r.NeedsMe, r.Fixing, r.FixHeld,
@@ -451,4 +467,52 @@ func TestBoardFrameFollowsTheWaitsLine(t *testing.T) {
 	if after := viewOf(m); after == before || !strings.Contains(frameLine(after, 1), "3 WAIT ON YOU") {
 		t.Fatalf("the frame did not follow the list:\n%s", frameLine(after, 1))
 	}
+}
+
+// Every kind of attention the engine raises has fixed words of its own in
+// the list (needyou cannot import them): a new kind needs its words there.
+func TestEveryAttentionKindHasFixedWords(t *testing.T) {
+	seen := map[string]string{}
+	for _, k := range attention.Kinds() {
+		words, ok := needyou.AttentionWords(k)
+		if !ok || seen[words] != "" {
+			t.Errorf("attention kind %q: words %q, known %v, shared with %q", k, words, ok, seen[words])
+		}
+		seen[words] = k
+	}
+	if needyou.CauseLeak != attention.KindIdentityLeak || needyou.CauseFix != attention.KindFix {
+		t.Error("needyou's causes are not the attention's kinds")
+	}
+}
+
+// A pause leads the red line of both screens in the words of what you do,
+// as the first of the list and not "the oldest", since an older wait can
+// follow it; no screen has a row of it, so n and a go to the first wait the
+// screen has. A PR in needs_attention leads it with its fixed words. The
+// frame drawn before a pause ended is not shown again after it.
+func TestTheWaitsLineLeadsWithWhatOnlyYouCanEnd(t *testing.T) {
+	l := waitsList(boardNow, 2)
+	pause := needyou.Pause("claude", needyou.CauseLogin, boardNow.Add(-time.Hour), boardNow)
+	pause.Daemon = needyou.DaemonReview
+	l.Items = append([]needyou.Item{pause}, l.Items...)
+	want := " ▲ 3 WAIT ON YOU · first 1h: " + pause.Line + " · n jumps to the first here"
+	m := boardWithNeeds(t, 200, 24, l)
+	if got := strings.TrimRight(frameLine(viewOf(m), 1), " "); got != want {
+		t.Errorf("line = %q\nwant   %q", got, want)
+	}
+	l.Items = l.Items[:1]
+	m = boardWithNeeds(t, 200, 24, l)
+	mustContain(t, frameLine(viewOf(m), 1), "▲ 1 WAITS ON YOU · for 1h: "+pause.Line)
+	if s := frameLine(viewOf(m), 1); strings.Contains(s, "view") || strings.Contains(s, "screen") {
+		t.Errorf("a pause is no row of a screen: %q", s)
+	}
+	m.needs = &needyou.List{Factory: true, Review: true}
+	if s := frameLine(viewOf(m), 1); !strings.Contains(s, "nothing waits on you") {
+		t.Errorf("the pause ended and the line still says %q", s)
+	}
+	row := reviewRow(7, "Add Tailwind tokens")
+	row.State, row.AttentionKind, row.AttentionSince = "needs_attention", "blocked", boardNow.Add(-time.Hour)
+	l.Items = needyou.Merge(waitsList(boardNow, 1).Items, ReviewNeeds([]PRBoardRow{row}))
+	mustContain(t, ansi.Strip(waitsLine(newStyles(true), newGlyphs(IconsUnicode), l, boardNow, 200, "")),
+		"▲ 2 WAIT ON YOU · first 1h: example/shop#7 Add Tailwind tokens · needs you: its judge is blocked (review)")
 }

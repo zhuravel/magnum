@@ -168,7 +168,7 @@ const (
 // delivered. A herdr decision not to show the toast is not an error and keeps
 // the reservation, so the window stays consumed.
 func (n *Notifier) Toast(ctx context.Context, key, title, body string, window time.Duration) (bool, error) {
-	return n.toast(ctx, normal, key, title, body, window)
+	return n.toast(ctx, normal, key, title, body, "", window)
 }
 
 // ToastUrgent is Toast for alerts that must reach the user: an identity leak,
@@ -195,10 +195,34 @@ func (n *Notifier) Toast(ctx context.Context, key, title, body string, window ti
 // cancelled ctx stops the waiting and the push, releases the key and
 // returns ctx's error.
 func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, window time.Duration) (bool, error) {
-	return n.toast(ctx, urgent, key, title, body, window)
+	return n.toast(ctx, urgent, key, title, body, body, window)
 }
 
-func (n *Notifier) toast(ctx context.Context, p priority, key, title, body string, window time.Duration) (bool, error) {
+// ToastUrgentPhone is ToastUrgent whose push says phone in place of body:
+// for a body that may hold a PR's text or an agent's screen, which the
+// phone must not get.
+func (n *Notifier) ToastUrgentPhone(ctx context.Context, key, title, body, phone string, window time.Duration) (bool, error) {
+	return n.toast(ctx, urgent, key, title, body, phone, window)
+}
+
+// Push sends title and body through UrgentPush's program alone, with no
+// banner and no dedupe; its caller keeps the schedule (`magnum nudge run`).
+// sent is false with no error when there is no program to run or [herdr]
+// notify is off.
+func (n *Notifier) Push(ctx context.Context, title, body string) (sent bool, err error) {
+	if !n.Enabled || n.UrgentPush == "" || n.Runner == nil {
+		return false, nil
+	}
+	title = cmp.Or(cleanText(title, false, MaxTitleRunes), defaultTitle)
+	if err := n.runPush(ctx, title, cleanText(body, true, MaxBodyRunes)); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// toast is Toast, ToastUrgent and ToastUrgentPhone: phone is an urgent
+// one's push text.
+func (n *Notifier) toast(ctx context.Context, p priority, key, title, body, phone string, window time.Duration) (bool, error) {
 	if !n.Enabled {
 		return false, nil
 	}
@@ -222,7 +246,7 @@ func (n *Notifier) toast(ctx context.Context, p priority, key, title, body strin
 	}
 	deliver, pushed := n.deliver, func() {}
 	if p == urgent {
-		deliver, pushed = n.deliverUrgent, n.startPush(ctx, title, body)
+		deliver, pushed = n.deliverUrgent, n.startPush(ctx, title, cleanText(phone, true, MaxBodyRunes))
 	}
 	sent, err := deliver(ctx, title, body)
 	pushed()
@@ -412,30 +436,36 @@ func (n *Notifier) startPush(ctx context.Context, title, body string) (wait func
 	return func() { <-done }
 }
 
-// push sends an urgent toast through UrgentPush's program (a phone push): it
-// is found on PATH unless the key is a path, and runs by its absolute path,
-// never through a shell, as `<prog> notify --source magnum --title <title>
-// -- <message>`, the message the body (the title when there is none), both
-// already cleaned (cleanText), so it carries what the banner does and no
-// more. "--" keeps a message that starts with a dash from being read as a
-// flag. A dry run prints it (Mutates). Best effort: a program that is not
-// there or fails is logged, never the toast's error.
+// push sends an urgent toast through UrgentPush's program (runPush). Best
+// effort: a program that is not there or fails is logged, never the toast's
+// error.
 func (n *Notifier) push(ctx context.Context, title, body string) {
+	if err := n.runPush(ctx, title, body); err != nil {
+		n.logErr(ctx, err, "notify: urgent %q: %v", title, err)
+	}
+}
+
+// runPush runs UrgentPush's program (a phone push): it is found on PATH
+// unless the key is a path, and runs by its absolute path, never through a
+// shell, as `<prog> notify --source magnum --title <title> -- <message>`,
+// the message the body (the title when there is none), both already cleaned
+// (cleanText). "--" keeps a message that starts with a dash from being read
+// as a flag. A dry run prints it (Mutates).
+func (n *Notifier) runPush(ctx context.Context, title, body string) error {
 	prog, err := exec.LookPath(n.UrgentPush)
 	if err != nil {
-		n.logErr(ctx, err, "notify: urgent %q: no push: [herdr] urgent_push: %v", title, err)
-		return
+		return fmt.Errorf("no push: [herdr] urgent_push: %w", err)
 	}
-	_, err = n.Runner.Run(ctx, execx.Cmd{
+	if _, err = n.Runner.Run(ctx, execx.Cmd{
 		Name:    prog,
 		Args:    []string{"notify", "--source", pushSource, "--title", title, "--", cmp.Or(body, title)},
 		Mutates: true,
 		Timeout: pushTimeout,
 		Label:   "urgent push",
-	})
-	if err != nil {
-		n.logErr(ctx, err, "notify: urgent %q: the push through %s failed: %v", title, prog, err)
+	}); err != nil {
+		return fmt.Errorf("the push through %s failed: %w", prog, err)
 	}
+	return nil
 }
 
 // osascriptFallback says whether a toast herdr cannot show goes to

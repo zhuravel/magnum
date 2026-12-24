@@ -27,6 +27,7 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/steps"
 	"github.com/zhuravel/magnum/internal/store"
@@ -771,7 +772,8 @@ func fixAttentionKey(job *fixJob) string {
 // a PR waiting for a round.
 func (e *Engine) fixCallToast(job *fixJob, msg string) {
 	label := fmt.Sprintf("%s#%d", job.repo.Name, job.pr.Number)
-	e.urgent(fixAttentionKey(job), "magnum: "+label+" needs attention", attentionToast(attention.Explain(attention.KindFix, msg, label)), fixAttentionWindow)
+	e.urgentPhone(fixAttentionKey(job), "magnum: "+label+" needs attention", attentionToast(attention.Explain(attention.KindFix, msg, label)),
+		needyou.AttentionWait(attention.KindFix), fixAttentionWindow)
 }
 
 // finishFixRun moves the fixer's run to to (verified or failed) with

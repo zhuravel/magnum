@@ -29,7 +29,7 @@ func heldReviewBoard(t *testing.T, edit func(r *PRBoardRow)) (prBoardModel, *fak
 
 // A PR whose strict review magnum holds waits on you as "review held:
 // split", the words naming the PR and what the review asks, where any
-// other attention says "needs attention"; the board's pill says "held".
+// other attention says "needs you" and why; the board's pill says "held".
 func TestAHeldReviewWaitsOnYouAsReviewHeld(t *testing.T) {
 	held := reviewRow(5, "Coupon export")
 	held.State, held.AttentionKind, held.LastError, held.AttentionSince = "needs_attention", attention.KindReviewHeld, heldReviewAttention, boardNow

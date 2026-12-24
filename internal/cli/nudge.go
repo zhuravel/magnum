@@ -67,7 +67,11 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"hold ends with an ordinary pass, which says what it held back. A call's end does the same, and posts no "+
 			"notification the call posted already. With [nudge] needs_command set (an ssh to the server where the daemons "+
 			"run, which runs `magnum needs --json` there), the list comes from its output instead of this machine's "+
-			"registries, and a click on a notification runs nothing. The nudges run on the Mac. Off by default ([nudge] "+
+			"registries, and a click on a notification runs nothing. With [herdr] urgent_push set, what only you can end (the "+
+			"first lines of `magnum needs`: a pause that waits for your login, a PR in needs_attention) also goes to the "+
+			"phone, in fixed words: at once, in the quiet hours too, then at the reminders' steps until it ends, one message "+
+			"for all of them. A locked screen, a call and audio do not hold it; the quiet hours hold its repeats and a "+
+			"snooze holds it whole; one that fails is tried again after 5 minutes. The nudges run on the Mac. Off by default ([nudge] "+
 			"enabled). With no subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	run := newCommand("", "run", "the nudges' loop, in the foreground (the LaunchAgent runs it)",
@@ -334,7 +338,7 @@ func runNudgeStatus(c *Context, pos []string) int {
 	if !n.Enabled {
 		fmt.Fprintf(w, "nudges: off ([nudge] enabled is false); %s\n", nudgeTurnOn(c))
 	} else {
-		fmt.Fprintf(w, "nudges: on; %s\n", nudgeChannels(n))
+		fmt.Fprintf(w, "nudges: on; %s\n", nudgeChannels(c.Config))
 	}
 	fmt.Fprintf(w, "launchd: %s\n", nudgeLaunchdState(ctx))
 	rec, ok, err := readNudgeRecord(c.Layout)
@@ -437,9 +441,10 @@ func nudgeAudioNow(ctx context.Context, n config.Nudge, onCall bool) (playing bo
 }
 
 // nudgeChannels says how the nudges tell you: the voice's argv, what holds
-// it, and the notifier; and needs_command's argv when the list comes from
-// it.
-func nudgeChannels(n config.Nudge) string {
+// it, and the notifier; whether what only you can end goes to the phone;
+// and needs_command's argv when the list comes from it.
+func nudgeChannels(cfg *config.Config) string {
+	n := cfg.Nudge
 	voice := "voice off"
 	if n.Voice {
 		voice = "voice: " + strings.Join(n.VoiceCommand, " ")
@@ -453,6 +458,9 @@ func nudgeChannels(n config.Nudge) string {
 	notes := "notifications off (no notifier)"
 	if n.Notifier != "" {
 		notes = "notifications: " + n.Notifier
+	}
+	if nudgePhone(cfg) != "" {
+		notes += "; what only you can end also goes to the phone ([herdr] urgent_push)"
 	}
 	if len(n.NeedsCommand) > 0 {
 		notes += "; the list from needs_command (" + strings.Join(n.NeedsCommand, " ") + ")"

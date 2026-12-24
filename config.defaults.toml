@@ -208,7 +208,10 @@ urgent_push = ""                  # "" = none; else a program's name on PATH or 
                                   # its banner, as `<prog> notify --source magnum --title <title> -- <message>`, with
                                   # no shell: a phone push, such as "moshi-hook". A failure is only logged. A factory
                                   # toast of news alone (a go-on at the cap, a step it took by itself) is a plain
-                                  # toast: it never pushes and plays no sound
+                                  # toast: it never pushes and plays no sound. With [nudge] on, `magnum nudge run`
+                                  # also sends what only you can end (a pause that waits for your login, a PR in
+                                  # needs_attention) through it, at once and at the reminders' steps until it ends;
+                                  # what a push says of these is fixed words, never a title or a screen's line
 
 [terminal]
 app = "Terminal"                  # Terminal | iTerm2 | Ghostty | WezTerm | custom | any other app name (only brought
@@ -356,7 +359,7 @@ openers = ["Heads up.", "Hey there.", "Quick one.", "Excuse me.", "Psst."]   # s
 # names = {}                      # a repository's spoken and shown name, by "owner/name" or its name, in any case:
                                   # { "example/helm-charts" = "helm" }; else the part after the slash
 # sounds = {}                     # a sound file played before a line, by the kind of the item it names (pr, task,
-                                  # factory): { pr = "~/Sounds/pr.aiff" }; none ships with magnum
+                                  # factory, pause): { pr = "~/Sounds/pr.aiff" }; none ships with magnum
 player = ["afplay"]               # the argv that plays a sound file, which follows it (~ expands in its first word)
 
 [github]

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
@@ -87,7 +88,8 @@ func needKeys(items []needyou.Item) []string {
 
 // `magnum needs --json` is what waits on you from both daemons: the
 // factory daemon's list and what magnum's registry says of the open PRs, a
-// PR both name once (the factory's words), the oldest first, each with its
+// PR both name once (the factory's words), the PR in needs_attention first
+// and then the oldest, each with its
 // daemon and what it is about (the factory's topic, else its PR's title
 // without the tracker key); the factory status's needs_you and the factory
 // screen count the very same list. The printed list says the same. Each
@@ -110,7 +112,7 @@ func TestNeedsListsWhatWaitsOnYouFromBothDaemons(t *testing.T) {
 	if err := json.Unmarshal(f.Out.Bytes(), &got); err != nil {
 		t.Fatalf("%v\n%s", err, f.Out.String())
 	}
-	want := []string{"7", "talkable/talkable#11960", "talkable/talkable#11970", "talkable/talkable#11961", "talkable/talkable#11963"}
+	want := []string{"talkable/talkable#11970", "7", "talkable/talkable#11960", "talkable/talkable#11961", "talkable/talkable#11963"}
 	if !slices.Equal(needKeys(got.Items), want) || got.Count != len(want) || !got.Factory || !got.Review {
 		t.Fatalf("needs = %d %v (factory %v, review %v), want %v from both", got.Count, needKeys(got.Items), got.Factory, got.Review, want)
 	}
@@ -135,7 +137,7 @@ func TestNeedsListsWhatWaitsOnYouFromBothDaemons(t *testing.T) {
 	for key, w := range map[string][3]string{ // daemon, wait, topic
 		"7":                       {"factory", "questions", "Credit expiry reminder email"},
 		"talkable/talkable#11960": {"factory", "your call", "PR xxx"},
-		"talkable/talkable#11970": {"review", "needs attention", "Add Tailwind tokens to the theme"},
+		"talkable/talkable#11970": {"review", "needs you: its judge posted no review", "Add Tailwind tokens to the theme"},
 		"talkable/talkable#11961": {"review", "lift your ✗", "PR xxx"},
 		"talkable/talkable#11963": {"review", "your approval", "PR xxx"},
 	} {
@@ -148,8 +150,8 @@ func TestNeedsListsWhatWaitsOnYouFromBothDaemons(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, f.Err.String())
 	}
 	out := f.Out.String()
-	for _, w := range []string{"5 wait on you, oldest first", "5h      PR-12345 Credit expiry reminder email · questions",
-		"talkable/talkable#11960 PR xxx · your call (fix)", "talkable/talkable#11970 Add Tailwind tokens to the theme · needs attention (review)"} {
+	for _, w := range []string{"5 wait on you, what only you can end first, then the oldest", "5h      PR-12345 Credit expiry reminder email · questions",
+		"talkable/talkable#11960 PR xxx · your call (fix)", "talkable/talkable#11970 Add Tailwind tokens to the theme · needs you: its judge posted no review (review)"} {
 		if !strings.Contains(out, w) {
 			t.Errorf("the printed list lacks %q:\n%s", w, out)
 		}
@@ -369,7 +371,12 @@ func TestYourOwnPRWaitsInHomesWordsNotTheBoards(t *testing.T) {
 	}
 	home := []needyou.Item{{Key: "talkable/talkable#11970", Kind: needyou.KindPR, Line: "talkable/talkable#11970 P1 app/a.rb:42: pick a rounding…",
 		Wait: "P1 app/a.rb:42: pick a rounding…", Repo: "talkable/talkable", PR: 11970, Since: now.Add(-10 * time.Minute)}}
-	l := needsOf(nil, true, home, true, rows, true, now)
+	for i := range rows {
+		if rows[i].Number == 11970 {
+			rows[i].AttentionKind = attention.KindFix
+		}
+	}
+	l := needsOf(nil, true, home, true, reviewWaits{rows: rows, ok: true}, now)
 	i := slices.IndexFunc(l.Items, func(it needyou.Item) bool { return it.Key == "talkable/talkable#11970" })
 	if i < 0 {
 		t.Fatalf("the list %v lacks your PR", needKeys(l.Items))

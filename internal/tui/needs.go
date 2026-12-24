@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/needyou"
 )
 
@@ -24,7 +25,8 @@ import (
 // per open PR for what the board marks on it as needing you
 // (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem holds them together), the
 // first of: an attention no fixer works on or has in line (since magnum
-// raised it), a stalemate the board shows (arguedShown) that no fixer works
+// raised it), flagged by Codex or not, in its kind's fixed words with the
+// kind as the item's Cause (attentionWaits), a stalemate the board shows (arguedShown) that no fixer works
 // on or has in line (since magnum flagged it), your own PR's fresh verdict
 // that needs you (since the verdict began), its staging deploy before the
 // merge (DeployNeedsYou: likewise), and magnum's approval that needs yours
@@ -43,22 +45,42 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item {
 		if !ok {
 			continue
 		}
+		cause := ""
+		if attentionWaits(r) {
+			cause = waitCause(r)
+		}
 		repo := r.Owner + "/" + r.Repo
 		if r.Owner == "" || r.Repo == "" {
 			repo, _, _ = strings.Cut(r.Ref, "#")
 		}
 		key := fmt.Sprintf("%s#%d", repo, r.Number)
 		out = append(out, needyou.Item{Key: key, Kind: needyou.KindPR, Line: key + " " + wait, Wait: wait,
-			Words: key + " needs you: " + words, Repo: repo, PR: r.Number, Since: since.UTC(), Topic: needyou.Topic(r.Title, r.Issue)})
+			Words: key + " needs you: " + words, Repo: repo, PR: r.Number, Since: since.UTC(), Topic: needyou.Topic(r.Title, r.Issue),
+			Cause: cause})
 	}
 	return out
 }
 
-// WaitNeedsAttention is the short wait of a PR in needs_attention
-// (ReviewNeeds), and the start of home's words of one (yoursOf): `magnum
-// goto` shows such a PR's live agent pane, where the attention is acted
-// on, before its row.
-const WaitNeedsAttention = "needs attention"
+// attentionWaits reports whether open PR r is in needs_attention and waits
+// on you: no fixer works on it nor has it in line. A Codex flag on it
+// changes nothing: the state cell then shows the flag alone, so the list is
+// what says that the PR is stuck.
+func attentionWaits(r PRBoardRow) bool {
+	return normState(rowState(r)) == "needs_attention" && !fixingShown(r) && r.FixHeld == ""
+}
+
+// waitCause is the kind of r's attention, the item's Cause: the
+// recorded one, else a held review's, else the general one.
+func waitCause(r PRBoardRow) string {
+	if r.HeldReview != "" {
+		return attention.KindReviewHeld
+	}
+	return cmp.Or(r.AttentionKind, attention.KindNoReview)
+}
+
+// WaitNeedsAttention starts home's words of a PR in needs_attention
+// (yoursOf).
+const WaitNeedsAttention = needyou.NeedsAttention
 
 // reviewWait is what of row r waits on you (ReviewNeeds), as the board's
 // state cell and its open tag mark it: its short wait, its words and since
@@ -72,10 +94,10 @@ func reviewWait(r PRBoardRow) (wait, words string, since time.Time, ok bool) {
 	taken := fixingShown(r) || r.FixHeld != ""
 	pill := !fixingShown(r) && !flagShown(r) // the state cell shows the PR's own state or needs-you pill
 	switch {
-	case pill && normState(rowState(r)) == "needs_attention" && r.HeldReview != "" && !taken: // held_review.go
+	case attentionWaits(r) && r.HeldReview != "": // held_review.go
 		return HeldReviewWait(r.HeldReview), "magnum: " + cmp.Or(r.LastError, HeldReviewWait(r.HeldReview)), r.AttentionSince, true
-	case pill && normState(rowState(r)) == "needs_attention" && !taken:
-		return WaitNeedsAttention, "magnum: " + cmp.Or(r.LastError, "needs attention"), r.AttentionSince, true
+	case attentionWaits(r):
+		return needyou.AttentionWait(waitCause(r)), "magnum: " + cmp.Or(r.LastError, "needs attention"), r.AttentionSince, true
 	case pill && arguedShown(r) && !needsMeShown(r) && !taken:
 		return "stalemate", StalemateWhat(r.Stalemate), r.StalemateSince, true
 	case fresh && r.Open.Verdict == "needs_you":
@@ -123,9 +145,18 @@ const (
 	reviewUnreadNote = "magnum's registry not read"
 )
 
+// leadWord is what the first of items is: "oldest", or "first" when only
+// you can end it, which puts it before older waits.
+func leadWord(items []needyou.Item) string {
+	if len(items) > 0 && items[0].MustAct() {
+		return "first"
+	}
+	return "oldest"
+}
+
 // waitsLine is the line under the title that says what waits on you (the
-// file's doc), width cells wide at most: the count and how long the oldest
-// has waited first, then its name (its key, or its task's), what it is
+// file's doc), width cells wide at most: the count and how long the list's
+// first item (leadWord) has waited first, then its name (its key, or its task's), what it is
 // about, its short wait with its lane, and hint (what the screen's key does
 // with it, or where it is) last; what does not fit goes in that order from
 // the end, the topic cut before it goes, and the line never wraps. A count
@@ -134,7 +165,7 @@ const (
 // (it names PR titles and the daemons' words). Nothing waits: one dim line,
 // which says too which part of the list was not read.
 func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hint string) string {
-	oldest, ok := l.Oldest()
+	first, ok := l.Oldest()
 	if !ok {
 		text := " nothing waits on you"
 		var unread []string
@@ -168,10 +199,10 @@ func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hi
 		head += " (" + strings.Join(unread, ", ") + ")"
 	}
 	age := ""
-	if !oldest.Since.IsZero() {
-		age = HumanDuration(now.Sub(oldest.Since))
+	if !first.Since.IsZero() {
+		age = HumanDuration(now.Sub(first.Since))
 	}
-	lead := "oldest"
+	lead := leadWord(l.Items)
 	if n == 1 {
 		lead = "for"
 	}
@@ -183,12 +214,12 @@ func waitsLine(st styles, g glyphs, l needyou.List, now time.Time, width int, hi
 	default:
 		lead += ": "
 	}
-	name, wait := oldest.Parts()
+	name, wait := first.Parts()
 	name, wait = cleanText(name), cleanText(wait)
-	if lane := oldest.Lane(); lane != "" && wait != "" {
+	if lane := first.Lane(); lane != "" && wait != "" {
 		wait += " (" + lane + ")"
 	}
-	topic := cleanText(oldest.Topic)
+	topic := cleanText(first.Topic)
 	hint = cleanText(hint)
 	build := func(topic string, withWait, withHint bool) string {
 		s := head + g.sep + lead + name

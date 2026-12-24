@@ -126,7 +126,7 @@ func doctorNudgeChannels(d doctorDeps, executable func(string) bool) doctorCheck
 		return doctorWarned(name, fmt.Sprintf("macOS refused terminal-notifier's notification at %s: the nudges are said, not shown",
 			rec.NotifierDenied.Local().Format("Jan 2 15:04")), "allow it in "+nudgeAllow+", then run `magnum nudge test`")
 	}
-	return doctorOK(name, "the nudges are on; "+nudgeChannels(n))
+	return doctorOK(name, "the nudges are on; "+nudgeChannels(d.Config))
 }
 
 // doctorNudgeProgram is the check of the program of [nudge] p.key

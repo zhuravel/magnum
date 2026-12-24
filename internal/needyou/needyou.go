@@ -3,8 +3,9 @@
 // counts, and the rows its screen's home puts in NEEDS YOU) and the review
 // daemon's (the PRs its registry says wait on you: an attention, magnum's
 // approval that needs yours, your own PR's verdict or its staging deploy
-// before the merge, a thread magnum stopped arguing in). Merge joins the
-// two, one item per PR, the oldest wait first; the waits line at
+// before the merge, a thread magnum stopped arguing in, and the pauses only
+// you can end). Merge joins the two, one item per PR, what only you can end
+// first and then the oldest wait; the waits line at
 // the top of the PR board and of the factory screen, the factory screen's
 // count, `magnum needs` and `magnum factory status --json`'s needs_you all
 // read the same List, so their counts agree.
@@ -39,7 +40,7 @@ const (
 // Item is one thing that waits on you: its stable key (a task's id, "13";
 // a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of
 // your own PR waits on you, "example/shop#7 QA on void"; "factory:" and a
-// blocker's hold key, scrubbed), its kind (KindTask, KindPR, KindFactory),
+// blocker's hold key, scrubbed), its kind (KindTask, KindPR, KindFactory, KindPause),
 // its line in a toast ("PR-12345 questions", "example/shop#7 your call"),
 // its short wait ("questions", "your call"), its full words ("PR-12345:
 // you: 3 questions before coding", "example/shop#7 needs you: fix: …"), the
@@ -57,7 +58,9 @@ const (
 // tell, which Lane gives first: home's row of your own PR whose wait is the
 // factory's ("qa" for its staging QA, "fix" for what its fix lane left
 // you), on the review side of the list; "" for any other, and for an item
-// of several waits, whose Waits name each one's.
+// of several waits, whose Waits name each one's. Cause says that only you
+// can end the wait, and why (mustact.go): a pause's reason (CauseLogin) or
+// the kind of its PR's attention ("blocked"); "" for any other item.
 type Item struct {
 	Key    string    `json:"key"`
 	Kind   string    `json:"kind"`
@@ -74,6 +77,7 @@ type Item struct {
 	Waits  []string  `json:"waits,omitempty"`
 	Keys   []string  `json:"keys,omitempty"`
 	From   string    `json:"lane,omitempty"`
+	Cause  string    `json:"cause,omitempty"`
 }
 
 // Parts are the item's name and its short wait as a line shows them apart:
@@ -199,11 +203,11 @@ func PRKey(repo string, number int) string {
 // the factory's staging QA of your own PR (its key names the env:
 // "example/shop#7 QA on void"), "fix" for a PR the factory's fix lane
 // holds for you, "review" for one the review daemon's registry says waits
-// on you; "" for a task or a blocker, whose line names it already, and for
-// an item of several waits (Waits), each of which names its own.
+// on you; "" for a task, a blocker or a pause, whose line names it already,
+// and for an item of several waits (Waits), each of which names its own.
 func (it Item) Lane() string {
 	switch {
-	case len(it.Waits) > 1:
+	case len(it.Waits) > 1, it.Kind == KindPause:
 		return ""
 	case it.From != "":
 		return it.From
@@ -221,7 +225,8 @@ func (it Item) Lane() string {
 // own PR has between the PR and the env.
 const qaKeyWord = " QA on "
 
-// List is what waits on you at At, oldest first (Merge). Factory says the
+// List is what waits on you at At, what only you can end first, then the
+// oldest (Merge). Factory says the
 // running factory daemon's list was read: false while no factory daemon
 // runs (its waits are then not in Items); Review says the review daemon's
 // registry was read. HomeUnread says the rows the factory screen's home
@@ -238,8 +243,8 @@ type List struct {
 // Len is how many things wait on you: the count every surface shows.
 func (l List) Len() int { return len(l.Items) }
 
-// Oldest is the item that has waited longest (the list's first); ok is
-// false for an empty list.
+// Oldest is the list's first item: the oldest wait only you can end, else
+// the one that has waited longest; ok is false for an empty list.
 func (l List) Oldest() (Item, bool) {
 	if len(l.Items) == 0 {
 		return Item{}, false
@@ -257,8 +262,9 @@ func (l List) Oldest() (Item, bool) {
 // the words of each, the fixer's report. The review side (its registry's
 // waits, the factory screen's rows of your own PRs) adds a PR the factory
 // side does not name, its first item; a PR both name keeps the factory's
-// words. A PR named more than once waits since the oldest of its starts.
-// The oldest wait comes first, one of no known start last, ties by key.
+// words, and says too that it is in needs_attention (withAttention). A PR
+// named more than once waits since the oldest of its starts. What only you
+// can end comes first, then the oldest wait (Sort).
 func Merge(factory, review []Item) []Item {
 	var groups [][]Item
 	at := map[string]int{} // a subject's group
@@ -278,19 +284,27 @@ func Merge(factory, review []Item) []Item {
 		}
 		groups[i] = append(groups[i], it)
 	}
+	hidden := map[int]Item{} // a group's review item in needs_attention that is not its first
 	for _, it := range review {
 		it.Daemon = DaemonReview
 		k := subject(it)
 		if i, ok := at[k]; ok { // the factory's words, or the review side's first
 			groups[i][0].Since = older(groups[i][0].Since, it.Since)
+			if _, has := hidden[i]; !has && it.MustAct() && !groups[i][0].MustAct() {
+				hidden[i] = it
+			}
 			continue
 		}
 		at[k] = len(groups)
 		groups = append(groups, []Item{it})
 	}
 	out := make([]Item, 0, len(groups))
-	for _, g := range groups {
-		out = append(out, joined(g))
+	for i, g := range groups {
+		it := joined(g)
+		if h, ok := hidden[i]; ok {
+			it = withAttention(it, h)
+		}
+		out = append(out, it)
 	}
 	Sort(out)
 	return out
@@ -337,10 +351,14 @@ func older(a, b time.Time) time.Time {
 	return a
 }
 
-// Sort orders items oldest wait first, one of no known start last, ties by
-// key, as the factory's needs.json is.
+// Sort orders items: the pauses only you can end first, then the PRs in
+// needs_attention, then the rest (rank), each oldest wait first, one of no
+// known start last, ties by key, as the factory's needs.json is.
 func Sort(items []Item) {
 	slices.SortStableFunc(items, func(a, b Item) int {
+		if c := cmp.Compare(a.rank(), b.rank()); c != 0 {
+			return c
+		}
 		switch az, bz := a.Since.IsZero(), b.Since.IsZero(); {
 		case az && !bz:
 			return 1

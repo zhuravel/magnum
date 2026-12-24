@@ -272,6 +272,36 @@ func (s *Store) KVValues(ctx context.Context, glob string) (map[string]string, e
 	return out, nil
 }
 
+// KVEntry is a key's value and when it was last changed to it (SetKV
+// leaves both alone when the value stays the same).
+type KVEntry struct {
+	Value string
+	At    time.Time
+}
+
+// KVSince is KVValues with when each key took its value: a pause's reason
+// tells since when it stands.
+func (s *Store) KVSince(ctx context.Context, glob string) (map[string]KVEntry, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT key, value, updated_at FROM kv WHERE key GLOB ?", glob)
+	if err != nil {
+		return nil, fmt.Errorf("kv since %s: %w", glob, err)
+	}
+	defer rows.Close()
+	out := map[string]KVEntry{}
+	for rows.Next() {
+		var key, value, at string
+		if err := rows.Scan(&key, &value, &at); err != nil {
+			return nil, fmt.Errorf("kv since %s: %w", glob, err)
+		}
+		t, _ := ParseTime(at) // unknown when it does not read
+		out[key] = KVEntry{Value: value, At: t}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("kv since %s: %w", glob, err)
+	}
+	return out, nil
+}
+
 // KVScreenWidths holds the column widths dragged with the mouse on a
 // screen ("board", "dashboard") as a JSON object of column name to cells;
 // written by the CLI's screens, absent until a column is dragged.
@@ -292,8 +322,9 @@ func (s *Store) GetKV(ctx context.Context, key string) (string, bool, error) {
 
 // SetKV stores value under key. A key that holds value already is left
 // alone, updated_at included: the daemon sets the same keys every tick, and
-// nothing reads updated_at (a heartbeat such as daemon.last_tick carries its
-// time in the value, so it is written every time). Never store secrets here.
+// KVSince reads updated_at as when the key took its value (a heartbeat such
+// as daemon.last_tick carries its time in the value, so it is written every
+// time). Never store secrets here.
 func (s *Store) SetKV(ctx context.Context, key, value string) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at

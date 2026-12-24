@@ -11471,6 +11471,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
   (the call's mark, `Muted`, comes back with a wait a line did not tell, so its banner does not post again) and
   TestALongHoldsSummaryPartlyPostedWhileAudioPlaysEndsTheHold (a summary with a notification out ends the hold, so
   the end of the audio says no second summary).
+- **What only you can end leads what waits on you, and reaches the phone until it ends** (2026-12-24). One evening
+  the review daemon paused an agent kind whose login had expired for 50 minutes, and a colleague's PR went to
+  needs_attention four times. The operator was away with the phone. `magnum needs` listed neither, and each alert was
+  one toast.
+  - Why the list missed them. No part of it read the daemon's pauses. The PR carried a Codex flag, and `reviewWait`
+    skipped the attention of a flagged PR, because the board's state cell shows the flag in place of the attention.
+    The nudges read the same list, so they said nothing of either.
+  - The list (`needyou`). A new kind, `pause`, and a new field, `cause`, which marks an item only you can end: a
+    pause's reason, or the kind of the PR's attention. `Sort` puts the pauses first, then the PRs with a cause, then
+    the rest in the order it had. A pause counts when nothing but a step of yours ends it: a login, the hooks' review,
+    a watch paused after an identity leak. A usage limit, an overload, the budget, the infrastructure and memory end by
+    themselves, and `magnum pause` is the operator's own. A pause stands since its reason was written
+    (`store.KVSince`): the daemon renews only its end. An attention is listed whether or not Codex flagged the PR. It
+    stays off the list while a fixer works on the PR or has it in line, as before: that wait is the fixer's.
+  - The words are fixed, by cause, in `needyou` (a test holds them to `attention.Kinds`), so the list, the nudges and
+    the phone say the same, and nothing of a PR or a screen reaches the phone. An urgent toast of an attention pushed
+    its banner's body before, which can be the judge's own words or a screen's line: `notify.ToastUrgentPhone` gives
+    the push its own text.
+  - The repeats live in the nudges (`nudge.PlanPush`), on the schedule of their reminders, not in the daemons: the
+    planner already had the steps, the quiet hours, the snooze and a state that a restart keeps. The push has a
+    schedule of its own beside the voice's, since a call and a locked screen hold the voice and the banners but not the
+    phone, which is where you are then. One push covers everything that is true. An item's first push does not wait for
+    the quiet hours; its repeats do.
+  - Known and accepted: a new item reaches the phone twice within a minute, by the daemon's own toast and by the
+    nudges' first push. The toast still comes when the nudges are off, when nothing repeats.
+  - Rejected: a second repeat in the daemons (two schedules for one alert), a shorter dedupe window of the urgent
+    toasts (it would repeat them without an end, in the quiet hours too, one per item), and a new config key.
 
 ## Operations
 

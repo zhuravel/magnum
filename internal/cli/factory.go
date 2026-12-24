@@ -289,7 +289,7 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 			"(`kept_commits` in --json). --json prints the same as "+
 			"JSON, with that hold as the task's `held_by`, and `needs_you` while the daemon runs: the list `magnum needs --json` "+
 			"prints, what the daemon's toast counts as \"N need you\" (needs.json, its last list), the rows its screen's home "+
-			"puts in NEEDS YOU and the open PRs magnum's registry says wait on you, one item per PR, oldest first, the parts it "+
+			"puts in NEEDS YOU and the open PRs magnum's registry says wait on you, one item per PR, what only you can end first, then the oldest, the parts it "+
 			"read as `magnum needs --json` says them (factory, review, home_unread: true when the screen's home was not read "+
 			"in full, its registry or your own PRs), each with "+
 			"its key (a task's id, a PR's owner/repo#N, owner/repo#N QA on <env> for your own PR's staging QA that waits on "+
@@ -333,7 +333,7 @@ type factoryStatusJSON struct {
 // listed what waits on you, which parts of the list were read (the
 // factory daemon's list, magnum's registry, the factory screen's home in
 // full), as `magnum needs --json` says them, how many there are and each
-// of them, the oldest wait first.
+// of them, what only you can end first, then the oldest wait.
 type factoryNeedsJSON struct {
 	At         time.Time      `json:"at"`
 	Factory    bool           `json:"factory"`
@@ -364,8 +364,7 @@ func factoryNeeds(c *Context, pid int, home []needyou.Item, homeOK bool) *factor
 	}
 	review := newReviewNeedsRows(c, nil)
 	defer review.close()
-	rows, rok := review.read(context.Background(), inspNow())
-	l := needsOf(rec.Items, true, home, homeOK, rows, rok, inspNow())
+	l := needsOf(rec.Items, true, home, homeOK, review.waits(context.Background(), inspNow()), inspNow())
 	if l.Items == nil {
 		l.Items = []needyou.Item{}
 	}

@@ -105,6 +105,10 @@ func (m prBoardModel) gotoWait(want needyou.Item, at time.Time) (prBoardModel, t
 		cmd := m.note(name + " waits on you: the board moves to it once you are done here")
 		return m, cmd
 	}
+	if waits && it.Kind == needyou.KindPause { // no row of the board: its line says what to do
+		cmd := m.note(it.Line)
+		return m, cmd
+	}
 	i := m.waitRow(it)
 	widened := false
 	if i < 0 && it.PRKey() != "" && m.loadedRow(it.PRKey()) {

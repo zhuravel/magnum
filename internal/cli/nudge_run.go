@@ -36,6 +36,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
@@ -162,18 +163,24 @@ var errNudgeRebuilt = errors.New("a new build is installed and passes its check:
 // restart: the config turned the nudges off while it ran.
 var errNudgeOff = errors.New("[nudge] enabled is false: exiting")
 
-// nudgeConfigNow reads [nudge] from the config as it is now (as
+// nudgeConfigNow reads the config as it is now (as
 // Context.LoadConfig loads it, without keeping it), for a run that
 // follows it.
-func nudgeConfigNow(c *Context) (config.Nudge, error) {
+func nudgeConfigNow(c *Context) (*config.Config, error) {
 	if c.preset != nil {
-		return c.preset.Nudge, nil
+		return c.preset, nil
 	}
-	cfg, err := config.Load(c.Layout, c.cfgPath)
-	if err != nil {
-		return config.Nudge{}, err
+	return config.Load(c.Layout, c.cfgPath)
+}
+
+// nudgePhone is the program that sends what only you can end to the phone:
+// [herdr] urgent_push, "" without one or while [herdr] notify is off, which
+// silences the daemons' toasts and their pushes too.
+func nudgePhone(cfg *config.Config) string {
+	if !cfg.Herdr.Notify {
+		return ""
 	}
-	return cfg.Nudge, nil
+	return cfg.Herdr.UrgentPush
 }
 
 // nudgeUnread are the daemons whose lists l does not hold in full: each
@@ -337,6 +344,7 @@ type nudgeLoop struct {
 	c       *Context
 	cfg     config.Nudge
 	set     nudge.Settings
+	phone   string // nudgePhone
 	run     execx.Runner
 	log     *slog.Logger
 	bin     string
@@ -359,7 +367,7 @@ type nudgeLoop struct {
 // newNudgeLoop is the loop of c's config, its record read from nudge.json
 // (a record that does not read starts afresh).
 func newNudgeLoop(c *Context, log *slog.Logger) *nudgeLoop {
-	n := &nudgeLoop{c: c, cfg: c.Config.Nudge, set: c.Config.Nudge.Settings(), run: nudgeSys.runner(), log: log,
+	n := &nudgeLoop{c: c, cfg: c.Config.Nudge, set: c.Config.Nudge.Settings(), phone: nudgePhone(c.Config), run: nudgeSys.runner(), log: log,
 		bin: c.Layout.Binary(), env: nudgeClickEnv(), warned: map[string]time.Time{}}
 	n.binInfo, _ = os.Stat(n.bin)
 	rec, _, err := readNudgeRecord(c.Layout)
@@ -457,7 +465,8 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 // installed in place of this one; until then the pass goes on without the
 // review daemon's list, and says so once an hour. The pass first reads
 // [nudge] again (reload), then, with needs_command, looks for a new build
-// (rebuilt) and ends the loop with errNudgeRebuilt on one.
+// (rebuilt) and ends the loop with errNudgeRebuilt on one. What only you
+// can end goes to the phone before the line is said (pushPhone).
 func (n *nudgeLoop) pass(ctx context.Context) error {
 	now := nudgeSys.now()
 	if err := n.reload(); err != nil {
@@ -482,6 +491,7 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
 	n.trackUnread(list, why, now)
 	n.rec.PID, n.rec.At, n.rec.Hold, n.rec.OnCall, n.rec.Playing = os.Getpid(), now, n.set.Hold(p), p.OnCall, p.Playing
+	n.pushPhone(ctx, p, before)
 	var posted []string
 	if ok && ctx.Err() == nil {
 		// The log names the items' keys, never the line: it holds PR titles.
@@ -500,6 +510,36 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	}
 	n.save(now)
 	return nil
+}
+
+// pushPhone sends to the phone what pass p owes it (nudge.PlanPush) through
+// [herdr] urgent_push, in fixed words, whatever holds the voice; without a
+// program it keeps no schedule, so setting the key sends at the next pass.
+// A push that does not go out counts for nothing (before is the state
+// before the pass) and is tried again after nudge.PushRetryAfter, or by the
+// next run when the shutdown cut it short.
+func (n *nudgeLoop) pushPhone(ctx context.Context, p nudge.Pass, before *nudge.State) {
+	if n.phone == "" {
+		n.rec.State.Pushes = nil
+		return
+	}
+	push, ok := nudge.PlanPush(n.set, &n.rec.State, p)
+	if !ok {
+		return
+	}
+	phone := notify.Notifier{Runner: n.run, Enabled: true, UrgentPush: n.phone}
+	switch _, err := phone.Push(ctx, push.Title, push.Message); {
+	case err == nil:
+		n.log.Info("nudge: pushed to the phone", "items", len(push.Keys), "keys", push.Keys)
+	case ctx.Err() != nil:
+		nudge.Unpush(&n.rec.State, before, time.Time{})
+	default:
+		nudge.Unpush(&n.rec.State, before, p.Now.Add(nudge.PushRetryAfter))
+		if re, ok := errors.AsType[*execx.RunError](err); ok && re.Err != nil {
+			err = re.Err // never the command line
+		}
+		n.warn(p.Now, "phone", "nudge: the phone push failed; it is tried again every "+nudge.PushRetryAfter.String(), "err", execx.Redact(err.Error()))
+	}
 }
 
 // voiceHolds asks whether a call is on ([nudge] on_call_command) and, only
@@ -568,7 +608,8 @@ func nudgeCheck(ctx context.Context, run execx.Runner, argv []string, key, label
 	return false, errors.New(nudgeFailureText(res, err, nudgeCheckTimeout))
 }
 
-// reload reads [nudge] from the config as it is now, so the running agent
+// reload reads [nudge] and the phone's program (nudgePhone) from the config
+// as it is now, so the running agent
 // follows an edit without `magnum nudge install`: enabled false ends the
 // run (errNudgeOff), before the pass says anything; any other key that
 // changed (the voice, the notifier, the quiet hours, the reminders, the
@@ -576,7 +617,11 @@ func nudgeCheck(ctx context.Context, run execx.Runner, argv []string, key, label
 // says so (never the values). A config that does not load keeps the
 // settings the run has, which the log says once, until it loads again.
 func (n *nudgeLoop) reload() error {
-	cfg, err := nudgeConfigNow(n.c)
+	all, err := nudgeConfigNow(n.c)
+	var cfg config.Nudge
+	if err == nil {
+		cfg = all.Nudge
+	}
 	switch {
 	case err != nil:
 		if !n.cfgBroken {
@@ -591,6 +636,10 @@ func (n *nudgeLoop) reload() error {
 	if n.cfgBroken {
 		n.cfgBroken = false
 		n.log.Info("nudge: the config loads again")
+	}
+	if phone := nudgePhone(all); phone != n.phone {
+		n.phone = phone
+		n.log.Info("nudge: [herdr] urgent_push changed; this pass uses it", "phone", phone != "")
 	}
 	if !reflect.DeepEqual(cfg, n.cfg) {
 		n.cfg, n.set = cfg, cfg.Settings()
