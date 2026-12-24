@@ -63,11 +63,15 @@ const (
 )
 
 // The results of a staging verdict's row (QARow.Result), and the causes of
-// a BLOCKED one (QARow.Cause): the walk's own harness (a sign-in that
-// expired, a selector, the tool), the app (a page that would not load, a
-// state the app does not let the walker reach), or a role the walk is not
-// signed in as (a merchant's: the factory signs in once per walk, as its
-// staff account, and the row's why names the role it needs).
+// a BLOCKED one (QARow.Cause): the walk's own harness, which a second walk
+// can avoid (a sign-in that expired, a selector, the tool, a browser that
+// stopped), the app (a page that would not load, a state the app does not
+// let the walker reach), a role the walk is not signed in as (a merchant's:
+// the factory signs in once per walk, as its staff account, and the row's
+// why names the role it needs), or a rule of the walk's own: a step it must
+// never take (another host, a console or a database, a sign-out or a
+// sign-in, a password, another account's data), which no second walk takes
+// either, so the row's why names the step and who can see the proof.
 const (
 	QARowPass    = "PASS"
 	QARowFail    = "FAIL"
@@ -75,6 +79,7 @@ const (
 	QACauseHarn  = "harness"
 	QACauseApp   = "app"
 	QACauseRole  = "role"
+	QACauseRule  = "rule"
 )
 
 // The outcomes of a QA run: clean, defects (one blocks), unavailable (no
@@ -111,8 +116,8 @@ type QAVerdict struct {
 }
 
 // QARow is a staging walk's result of one acceptance check: its id, PASS,
-// FAIL or BLOCKED, the cause of a BLOCKED one (harness or app), the page
-// that shows it ("" for none) and why, in the walker's words.
+// FAIL or BLOCKED, the cause of a BLOCKED one (harness, app, role or rule),
+// the page that shows it ("" for none) and why, in the walker's words.
 type QARow struct {
 	Check  string `json:"check"`
 	Result string `json:"result"`
@@ -676,8 +681,8 @@ func checkQARows(rows []QARow, pages map[string]string, checks []string) string 
 			return "row " + qaWord(r.Check) + ": not an acceptance check of the task"
 		case r.Result != QARowPass && r.Result != QARowFail && r.Result != QARowBlocked:
 			return "row " + qaWord(r.Check) + ": result " + qaWord(r.Result) + " is not PASS, FAIL or BLOCKED"
-		case r.Result == QARowBlocked && r.Cause != QACauseHarn && r.Cause != QACauseApp && r.Cause != QACauseRole:
-			return "row " + qaWord(r.Check) + ": a BLOCKED row's cause is harness, app or role, not " + qaWord(r.Cause)
+		case r.Result == QARowBlocked && !slices.Contains([]string{QACauseHarn, QACauseApp, QACauseRole, QACauseRule}, r.Cause):
+			return "row " + qaWord(r.Check) + ": a BLOCKED row's cause is harness, app, role or rule, not " + qaWord(r.Cause)
 		case r.Result != QARowBlocked && r.Cause != "":
 			return "row " + qaWord(r.Check) + ": only a BLOCKED row has a cause"
 		case r.Result != QARowBlocked && !onPage:

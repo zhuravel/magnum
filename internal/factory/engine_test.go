@@ -167,9 +167,15 @@ type fakeRuntime struct {
 	// endAskQueue are the answers of the next EndAsk calls, before
 	// endAskErr's.
 	endAskQueue []error
-	againAsks   []askCall
-	onAsk       func(t registry.Task, role config.Role, prompt string)
-	askWait     func(ctx context.Context)
+	// liveAsks are the sessions the asks left live, as the agents store keeps
+	// them across a restart (liveAskKey: "<task id>/<role>", "fix:<work
+	// id>/<role>"), and stopAsks the StopAsk and StopAskFix calls in the same
+	// keys (staging_qa_park_test.go).
+	liveAsks  []string
+	stopAsks  []string
+	againAsks []askCall
+	onAsk     func(t registry.Task, role config.Role, prompt string)
+	askWait   func(ctx context.Context)
 	// askFixes are the AskFix calls in order (askFixCall), askFixErr what
 	// AskFix answers, endAskFixes the EndAskFix calls (the role's name) and
 	// endAskFixErr what they answer, onAskFix runs at each AskFix that
@@ -297,6 +303,7 @@ func (f *fakeRuntime) AskIn(ctx context.Context, t registry.Task, role config.Ro
 	on := f.onAsk
 	f.asks = append(f.asks, askCall{task: t.ID, role: runAs.Name, args: slices.Clone(runAs.Args), prompt: prompt, env: maps.Clone(env)})
 	err = f.askErr
+	f.askLive(liveAskKey(t.ID, 0, runAs.Name), err)
 	f.mu.Unlock()
 	if on != nil && err == nil {
 		on(t, runAs, prompt)
@@ -329,6 +336,7 @@ func (f *fakeRuntime) AskFix(ctx context.Context, w registry.PRWork, role config
 	f.askFixes = append(f.askFixes, askFixCall{work: w.ID, role: role.Name, prompt: prompt, dir: dir, env: maps.Clone(env),
 		deadline: deadline})
 	err := f.askFixErr
+	f.askLive(liveAskKey(0, w.ID, role.Name), err)
 	f.mu.Unlock()
 	if on != nil && err == nil {
 		on(w, role, prompt)
@@ -336,11 +344,11 @@ func (f *fakeRuntime) AskFix(ctx context.Context, w registry.PRWork, role config
 	return "p_askfix", err
 }
 
-func (f *fakeRuntime) EndAskFix(_ context.Context, _ registry.PRWork, role string) error {
+func (f *fakeRuntime) EndAskFix(_ context.Context, w registry.PRWork, role string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.endAskFixes = append(f.endAskFixes, role)
-	return f.endAskFixErr
+	return f.askParked(liveAskKey(0, w.ID, role), f.endAskFixErr)
 }
 
 // AskWalk records the ask as AskFix does, with the work's head in walkHeads.
@@ -399,12 +407,12 @@ func (f *fakeRuntime) EndAsk(_ context.Context, t registry.Task, role string) er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.endAsks = append(f.endAsks, fmt.Sprintf("%d/%s", t.ID, role))
+	err := f.endAskErr
 	if len(f.endAskQueue) > 0 {
-		err := f.endAskQueue[0]
+		err = f.endAskQueue[0]
 		f.endAskQueue = f.endAskQueue[1:]
-		return err
 	}
-	return f.endAskErr
+	return f.askParked(liveAskKey(t.ID, 0, role), err)
 }
 
 // askCalls are the Ask calls so far, and endAskCalls the EndAsk calls.

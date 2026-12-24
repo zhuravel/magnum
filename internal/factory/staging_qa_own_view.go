@@ -203,9 +203,9 @@ func withStagingQAStatus(stagings []prstatus.Staging, ts taskStaging, cfg *confi
 // statusQAOf is env rec's staging QA at the PR's head in the status file's
 // words (nil for no entry, or a state of a later build): its state there
 // (another head's waits, a skip holds at any head), and the counts of the
-// newest walk that ended at the head uncut (lastAt), a role's blocked rows
-// among the blocked; counts that do not add up to its checks leave the
-// checks uncounted, so the file stays one the contract takes.
+// newest walk that ended at the head uncut (lastAt), a role's and a rule's
+// blocked rows among the blocked; counts that do not add up to its checks
+// leave the checks uncounted, so the file stays one the contract takes.
 func statusQAOf(rec *stagingQAEnv, head string) *prstatus.StagingQA {
 	if rec == nil {
 		return nil
@@ -227,7 +227,7 @@ func statusQAOf(rec *stagingQAEnv, head string) *prstatus.StagingQA {
 	q := &prstatus.StagingQA{State: w}
 	if last, _ := rec.lastAt(head); last != nil {
 		q.Checks, q.Pass, q.Fail, q.Blocked, q.Bugs = max(last.Checks, 0), max(last.Pass, 0), max(last.Fail, 0),
-			max(last.Blocked, 0)+max(last.Role, 0), max(last.Bugs, 0)
+			max(last.Blocked, 0)+max(last.Role, 0)+max(last.Rule, 0), max(last.Bugs, 0)
 		if q.Checks > 0 && q.Pass+q.Fail+q.Blocked > q.Checks {
 			q.Checks = 0
 		}

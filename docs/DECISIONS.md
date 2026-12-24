@@ -48812,6 +48812,138 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestFixOffAndOnQueueTheirRequests` and `TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches` changed to the
     new words. No migration, no new configuration key, no new dependency, no new export.
 
+- **A whole PDF is the print's, whatever Chrome's exit status** (2026-12-24, spec 03 of the 2026-12-24 run; amends
+  "Staging QA walks your own PRs too, and leaves a PDF report per walk").
+  - Why. You reported that a staging QA walk "failed in run 1 (print the QA report: Chrome failed)". Chrome had
+    written the whole PDF (its output said "235804 bytes written to file") and its own shutdown watchdog on macOS
+    then ended its teardown with exit status 2. `printFile` took a whole PDF only from a Chrome that the print's
+    cap ended, and removed the file after every other failure. So a finished PDF was deleted in 14 of the 31
+    prints since 2026-12-10, and its copy in `[factory] qa_reports_dir` was never made. The cap of 60 seconds was
+    hit in 0 of the 31. The walk's result was kept each time: only the PDF was lost.
+  - The rule (internal/factory/qa_pdf.go, `pdfPrinter.printFile`). When Chrome's run fails, the caller's context is
+    alive and the file is a whole PDF (`checkPDF` with `whole`: it starts with `%PDF` and ends with the `%%EOF`
+    trailer), the print succeeded, whatever the exit status or the cap. A PDF that is cut short is still an error
+    and is removed, and so is any PDF of a print whose caller's context ended (the daemon's stop).
+  - Left alone: why Chrome's teardown is slow, and the cap of 60 seconds.
+  - Tests, failing first: `TestPrintPDFTakesAWholePDFOfAChromeThatExitsHung` (a whole PDF with exit status 2 is the
+    print's; a cut one is an error and is removed; a whole one of a print whose context ended is removed) and
+    `TestAWalkWhoseChromeExitsHungAfterAWholePDFCopiesItsReport` (the live case: run 1 of a walk ends with its PDF
+    in its run's folder and its copy in the reports folder, and no warning). No migration, no configuration key,
+    no new dependency, no new export.
+
+- **A staging walk whose print fails says once where its page is** (2026-12-24, spec 03 of the 2026-12-24 run;
+  amends "Staging QA walks your own PRs too, and leaves a PDF report per walk").
+  - Why. A failed print wrote one warning to the daemon's log, no event and nothing on the card. The walk's
+    verdict, its record and `report.html` were in the run's folder all along, but nothing said so: the walk looked
+    as if it had no report.
+  - The rule (internal/factory/staging_qa_report.go, `noPDF`). When the report cannot be printed after its page was
+    written, the task gets one `staging_qa` info event (your own PR's is the factory's own, and starts with the
+    PR): `QA on void, run 1: no PDF of its report (Chrome failed: exit status 2); its page is
+    <task>/staging-qa/void/1-a1b2c3d/report.html`. The cause is the first line of the error, masked, without the
+    "print the QA report:" lead and without the tail of Chrome's output, at most 200 runes. The warning in the log
+    stays, with that tail. A report is written once per judged walk, so the event comes once. With no page in the
+    folder (the report did not render, or could not be written) only the warning is left. The event is written
+    also when the daemon's stop cut the print. The walk's outcome stands, as before.
+  - Test, failing first: `TestAWalkWhosePrintFailsSaysOnceWhereItsHTMLIs` (one info event with the run, the cause
+    and the page's path, none more over the ticks after, the warning still logged once, the pass kept). No
+    migration, no configuration key, no new dependency, no new export.
+
+- **A staging walk's row that its own rules block has the cause `rule`, and is never walked again** (2026-12-24,
+  spec 03 of the 2026-12-24 run; amends "Staging QA, slice 1" and the rule of the `role` rows).
+  - Why. The walker's prompt had three causes for a BLOCKED row: `harness`, `app` and `role`. A check that the
+    walk's own rules forbid (another host, a console or a database, a sign-out, a password) had no cause, so the
+    walker called it `harness`. The factory walks once more after a walk that only its harness blocked, and the
+    same rows blocked again: 2 of the 2 `harness` runs of the 7 days before 2026-12-24, 11 and 4 minutes each.
+    About 50 of the 74 `harness` rows of all verdicts were such limits.
+  - The rule. A fourth cause, `rule` (`QACauseRule`, internal/factory/qa_verdict.go), is a check that needs a step
+    the walk must never take: a page off the env's host, a console or a database, a sign-out or a sign-in, a
+    password, another account's data. Its `why` names the step and who can see the proof. The prompt
+    (prompts/factory-qa-staging.md) keeps `harness` for what a second walk can avoid (the session expired, a
+    selector, the tool, the browser stopped) and says never to call a `rule` row `harness`. A page that asks the
+    walker to sign in again stays `harness`: the factory signs in anew for the next walk.
+  - The factory handles a `rule` row as it handles a `role` row (`judgeWalk`): no bug, and no walk again. The run
+    counts it apart from its blocked rows (`stagingQARun.Rule`, `rule` in staging-qa.json, left out when 0, so old
+    records read as they did). The walk passes on its other checks with an existing outcome word, and its words
+    name the rest: `passed at a1b2c3d · 8/9 checks · 1 check needs a step QA never takes`. A walk none of whose
+    checks could be made (every row a `rule` or a `role` row) is unavailable, as a walk of `role` rows alone
+    already was, walks once and needs you, with the first `rule` row's `why` as its reason: `2 checks at a1b2c3d:
+    every check needs a step QA never takes: <why>`, or with both causes `every check needs a role QA does not sign
+    in as or a step QA never takes: <why>`. The words of a walk of `role` rows alone are unchanged. A `harness` row
+    beside a `rule` row still walks once more.
+  - The PR's status comment keeps its states and its words: its file carries a state and counts, and a `rule` row
+    counts among the blocked ones, as a `role` row does (`statusQAOf`). The PDF report prints the row as BLOCKED
+    with `Cause: rule` and the walker's note. A verdict with any other cause is refused with "a BLOCKED row's cause
+    is harness, app, role or rule".
+  - Not covered: the retake walker's `blocked` entries keep their two causes (`harness` or `app`): a retake
+    captures pages again and walks no acceptance check.
+  - Tests, failing first: `TestAWalkBlockedByItsOwnRulesIsNotWalkedAgain` (a pass that names the rule's check and
+    counts it among the status comment's blocked rows, a walk of `rule` rows alone and one of `rule` and `role`
+    rows that need you after one walk, and a `harness` row that still causes a second walk) and
+    `TestTheStagingWalkersPromptNamesTheRuleCause`. The prompt has no golden file. No migration, no configuration
+    key, no new dependency; new export `factory.QACauseRule`.
+
+- **A staging walker's owed park is no warning** (2026-12-24, spec 03 of the 2026-12-24 run; amends "A walker's
+  park the walk's end could not make is tried again").
+  - Why. The walker writes its verdict seconds before its turn ends, so the park at the walk's end is refused
+    each time with "agent busy", and the retry of 2026-12-17 makes it later (3 of 3 since then, after 5, 6 and 45
+    seconds). The log called that expected refusal a warning: 16 lines by 2026-12-24, each one read as a fault.
+  - The rule (internal/factory/staging_qa_park.go, `endWalker`). A park that the walker's own turn refuses
+    (`agents.ErrBusy`) is logged as info, once: `staging QA: the walker's turn still runs: its park is owed`. One
+    that your being in its pane refuses (`agents.ErrHumanActive`) is info too: `staging QA: you are in the walker's
+    pane: its park is owed`. The tries after say nothing until the park works (`staging QA: parked a live walker no
+    walk needs`). Any other failure keeps the warning, `staging QA: park the walker`.
+  - Test, failing first: `TestAWalkersOwedParkIsNoWarning` (the log captured: no warning and the info line once
+    for the turn and for you, the one warning for a park herdr refused). No migration, no configuration key, no
+    new dependency, no new export.
+
+- **A cut staging walk stops its walker, and a restart forgets no walker** (2026-12-24, spec 03 of the 2026-12-24
+  run; amends "A walker's park the walk's end could not make is tried again" and replaces its list in memory).
+  - Why. You reported that the walker of a staging walk "could not be parked". The walk was cut (its PR merged
+    during run 3), and a cut walk only parked its walker: the park met the turn at work, and the walker went on,
+    on a browser the factory had stopped, until its turn ended by itself. The park that was owed lived in the
+    daemon's memory (`oweWalkerPark`), so a restart of the daemon dropped it and the walker stayed live.
+  - A cut walk stops its walker (`endWalker`, `walkerCut`; internal/factory/runtime/ask_stop.go). A walk that is
+    cut because its task left published, your PR left your list or the env's QA went off (`task`), because the
+    daemon stopped (`drain`) or because the daemon that walked it is gone (`crash`) has nothing more to read from
+    its walker's turn. `Runtime.StopAsk` (a task's walker, beside its liaison) and `StopAskFix` (your own PR's, on
+    its work's fix row) end that turn as `magnum abort` ends a fixer's: one esc to the walker's agent, its runs
+    in flight abandoned ("the factory cut its walk"), then `agents.ParkStopped`, which waits up to 10 seconds for
+    herdr to show the agent at rest and tries the park up to 3 times. Only the walker's own session is parked:
+    the task's liaison and the PR's fixer are left as they are, and their run on the row still refuses the park
+    (`agents.ErrBusy`), which is then owed.
+  - `agents.ErrHumanActive` is kept: while you are in the walker's pane the stop sends no key, ends no run and
+    parks nothing, and says so. The park is owed, and the passes after park the walker once you left, without an
+    interrupt.
+  - A walk that ends by itself (its verdict judged, refused or kept at the cap, a walk held at its ask) parks its
+    walker as before, with no interrupt: the walker ends its own turn within seconds, and a held walk's row is in
+    use by another turn or by you.
+  - A restart forgets no walker (`parkLeftWalkers`). The list in memory is gone. Each staging pass, the first tick's
+    too, reads the live sessions of the walker role from the agents registry (`Runtime.LiveAsks`: the sessions on
+    the tasks' liaison rows and the PR works' fix rows) and parks each one whose task or PR work has no walk in
+    flight, whichever daemon asked it. A walker whose task or PR has a walk in flight is that walk's own, or
+    about to be: the walk parks it first and asks a fresh one. A park refused for the walker's turn or for you is
+    tried again at the next pass. One that fails for another cause is no longer given up: it is logged, once
+    while the cause stays the same, and tried again `walkerParkRetry` (10 minutes) later, as long as the walker is
+    live. The pass runs only while herdr answers, as a walk's start does.
+  - "At the daemon's start" is the first tick's staging pass, moments after the start: `startup` gets no call of
+    its own, because it runs before the first check that herdr answers.
+  - Cost: the daemon's stop takes longer by the walker's interrupt, 1 to 2 seconds for a walker that stops at
+    its esc and at most about 15 seconds for one that does not. A daemon that launchd ends before that leaves the
+    walk in flight in its record, and the next daemon cuts it as a crash and stops its walker.
+  - Not covered: a walk that its 50-minute cap ends with no verdict is not a cut, so its walker is parked and not
+    interrupted, and the passes park it once its turn ends. The pass reads the role by its configured name
+    (`fx-qa-staging`), as the walk's own park always did: a walker that ran under another role's name is not seen.
+  - Tests, failing first: `TestACutWalkInterruptsItsWalkerBeforeThePark` (internal/factory: the PR merged, the
+    daemon's stop, a daemon that was gone, your own PR that left your list, against a walk its verdict ended, and
+    you in the pane), `TestALiveWalkerWithNoWalkIsParkedAfterARestart` (a task's and your own PR's),
+    `TestALiveWalkerIsNotParkedWhileAWalkOfItsSubjectIsInFlight`, `TestAnOwedWalkerParkThatFailsForAnotherCauseWaits`
+    and `TestAWalkersParkYouRefusedIsTriedAgainAndAnotherFailureWaits` (the retry after 10 minutes, logged once);
+    `TestStopAskInterruptsAWalkerAtWorkAndParksIt`, `TestStopAskFixInterruptsAWalkerAtWorkAndParksIt`,
+    `TestStopAskOfAWalkerAtRestSendsNoEsc`, `TestACutWalkLeavesAPaneYouTypeInAlone` and
+    `TestLiveAsksNameTheTasksAndWorksWhoseRoleIsLive` (internal/factory/runtime). No migration, no configuration
+    key, no new dependency; new exports `runtime.LiveAsk`, `Runtime.LiveAsks`, `Runtime.StopAsk` and
+    `Runtime.StopAskFix`, and the same three methods in the `factory.Runtime` interface.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

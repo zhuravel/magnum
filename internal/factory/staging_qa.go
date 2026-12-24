@@ -46,11 +46,14 @@ package factory
 // the run: none of its bugs is handed, and the env is walked once more after
 // its next settle; a pass stands while the head is still in the env's tip.
 // A walk blocked by its own harness alone walks once more with its verdict
-// as notes. At one head, one walk again of each cause, over all its runs;
-// then you. Bugs go to the PR's fixer as a QA-only fix (fix_qa.go), at most
-// stagingQAFixMax per env per task (one the fix lane dropped at its start
-// counts toward none); the fixer's push is a new head, which needs a new
-// deploy and a new walk. What needs you (bugs past the cap, a QA fix
+// as notes; a row blocked by a role the walk is not signed in as, or by a
+// step the walk's own rules forbid (QACauseRole, QACauseRule), is neither a
+// bug nor a walk again: the walk passes on the rest and names them, and one
+// that could check nothing for them needs you. At one head, one walk again
+// of each cause, over all its runs; then you. Bugs go to the PR's fixer as
+// a QA-only fix (fix_qa.go), at most stagingQAFixMax per env per task (one
+// the fix lane dropped at its start counts toward none); the fixer's push is
+// a new head, which needs a new deploy and a new walk. What needs you (bugs past the cap, a QA fix
 // dropped, a second harness or disturbed run, a check the app blocked, a
 // sign-in that failed, a verdict refused after its nudge, two cut walks,
 // stagingHeldMax held ones, a bugs file the fix lane cannot read)
@@ -228,7 +231,8 @@ type stagingQAFixed struct {
 // cut an interrupted one, its rows' counts and its bugs (its report.pdf is
 // printed into its folder off the loop, staging_qa_report.go, and recorded
 // nowhere here). Role counts the BLOCKED rows that need a
-// role the walk is not signed in as (QACauseRole), apart from Blocked: they
+// role the walk is not signed in as (QACauseRole) and Rule those that need a
+// step the walk's rules forbid (QACauseRule), both apart from Blocked: they
 // neither fail the walk nor walk it again, and its words name them.
 type stagingQARun struct {
 	N        int       `json:"n"`
@@ -251,6 +255,7 @@ type stagingQARun struct {
 	Fail     int       `json:"fail,omitempty"`
 	Blocked  int       `json:"blocked,omitempty"`
 	Role     int       `json:"role,omitempty"`
+	Rule     int       `json:"rule,omitempty"`
 	Bugs     int       `json:"bugs,omitempty"`
 	BugsFile string    `json:"bugs_file,omitempty"`
 }
@@ -460,7 +465,7 @@ func stagingQAOn(repo config.FactoryRepo) []config.FactoryStaging {
 func (e *Engine) stagingQAPass(ctx context.Context, tasks []registry.Task, refs map[int64]PRRef, states map[PRRef]PRState,
 	stagings map[int64]taskStaging, mayStart bool) {
 	if mayStart {
-		e.parkOwedWalkers(ctx)
+		e.parkLeftWalkers(ctx) // staging_qa_park.go: the live walkers no walk needs, a restart's too
 	}
 	left := e.endLeftWalks(ctx, tasks)
 	if states == nil {
@@ -549,8 +554,8 @@ func (e *Engine) endLeftWalks(ctx context.Context, tasks []registry.Task) map[in
 // daemon's stop, the task leaving published, your PR no longer walked) for
 // why: its goroutine (the sign-in, the ask) ends first, within
 // stagingCutWait, so no ask starts a walker after its park; then the run
-// ends (endRun: the walker parked, the browser stopped), its record is
-// written and its sign-in's output goes.
+// ends (endRun: the walker interrupted and parked, the browser stopped), its
+// record is written and its sign-in's output goes.
 func (e *Engine) cutWalk(ctx context.Context, q *qaSubject, w *stagingWalk, why, cut string) {
 	if w.cancel != nil {
 		w.cancel()
@@ -738,6 +743,31 @@ func passedWords(r stagingQARun) string {
 		w += " · 1 check needs a role QA does not sign in as"
 	case r.Role > 1:
 		w += fmt.Sprintf(" · %d checks need a role QA does not sign in as", r.Role)
+	}
+	switch {
+	case r.Rule == 1:
+		w += " · 1 check needs a step QA never takes"
+	case r.Rule > 1:
+		w += fmt.Sprintf(" · %d checks need a step QA never takes", r.Rule)
+	}
+	return w
+}
+
+// uncheckedWords are the words of run when the walk could make none of its
+// checks: each needs a role QA does not sign in as (Role), a step the walk's
+// rules forbid (Rule), or the one or the other; ruleWhy, the first such
+// row's why ("" for none), names the step and who can see the proof.
+func uncheckedWords(run stagingQARun, ruleWhy string) string {
+	needs := "a role QA does not sign in as"
+	switch {
+	case run.Role == 0:
+		needs = "a step QA never takes"
+	case run.Rule > 0:
+		needs += " or a step QA never takes"
+	}
+	w := fmt.Sprintf("%s at %s: every check needs %s", plural(run.Role+run.Rule, "check"), textx.ShortSHA(run.Head), needs)
+	if ruleWhy != "" {
+		w += ": " + ruleWhy
 	}
 	return w
 }
@@ -1597,7 +1627,8 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 	_, blocking, _ := qaOutcome(QAVerdict{Pages: v.Pages, Defects: walker}, found)
 	var bugs []stagingBug
 	harness, app := 0, 0
-	run.Checks, run.Pass, run.Fail, run.Blocked, run.Role = len(v.Rows), 0, 0, 0, 0
+	ruleWhy := "" // the first rule row's why: the step the walk never takes, and who can see the proof
+	run.Checks, run.Pass, run.Fail, run.Blocked, run.Role, run.Rule = len(v.Rows), 0, 0, 0, 0, 0
 	for _, r := range v.Rows {
 		switch {
 		case r.Result == QARowPass:
@@ -1609,6 +1640,9 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 				Shot: shotPath(runPath, pg.Shot), Title: qaClip(r.Why)})
 		case r.Cause == QACauseRole: // a role the walk does not sign in as: no walk again shows it
 			run.Role++
+		case r.Cause == QACauseRule: // a step the walk's own rules forbid: no walk again takes it
+			run.Rule++
+			ruleWhy = cmp.Or(ruleWhy, qaClip(r.Why))
 		case r.Cause == QACauseHarn:
 			run.Blocked++
 			harness++
@@ -1635,9 +1669,8 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 	live := s.State == staging.StateLatest && s.InTip == run.Head
 	clean := len(bugs) == 0 && run.Blocked == 0 && run.Fail == 0
 	switch {
-	case clean && run.Role > 0 && run.Pass == 0: // nothing it could check: no pass of it says anything
-		return walkUnavailable, fmt.Sprintf("%s at %s: every check needs a role QA does not sign in as", plural(run.Role, "check"),
-			textx.ShortSHA(run.Head))
+	case clean && run.Role+run.Rule > 0 && run.Pass == 0: // nothing it could check: no pass of it says anything
+		return walkUnavailable, uncheckedWords(*run, ruleWhy)
 	case clean && (!disturbed || live):
 		return walkPassed, passedWords(*run)
 	case clean:
@@ -1688,7 +1721,8 @@ func bugClasses(bugs []stagingBug) string {
 
 // endRun ends env's run with outcome, for why (cut: what cut an interrupted
 // one): its walk gone from the daemon's memory (the context of its
-// goroutine cancelled), its walker parked and its browser stopped, its
+// goroutine cancelled), its walker parked (endWalker: one whose walk was cut
+// interrupted first) and its browser stopped, its
 // sign-in's output marked to go once the caller wrote the record
 // (dropEndedSignIns), an event, and the env's state as the next tick decides it
 // (an end that needs you says so at once).
@@ -1707,10 +1741,7 @@ func (e *Engine) endRun(ctx context.Context, q *qaSubject, env config.FactorySta
 	e.signInDrops = append(e.signInDrops, e.signInOutOf(q, env.Name))
 	e.walkMu.Unlock()
 	if e.d.Runtime != nil && run.CDP != "" { // a walker may have been asked: no session parks nothing
-		if err := e.endWalkerAsk(ctx, q, config.FactoryStagingWalkerRole); err != nil {
-			e.log.Warn("staging QA: park the walker", "task", q.t.ID, "pr", prLabel(q.pr), "env", env.Name, "err", err)
-			e.oweWalkerPark(q, err) // its own turn outlasts the walk by seconds: staging_qa_park.go
-		}
+		e.endWalker(ctx, q, env.Name, cut) // staging_qa_park.go: a cut walk's is interrupted first
 	}
 	if e.d.Copies != nil {
 		if err := e.d.Copies.StopBrowser(ctx, stagingBrowser(q.name(), env.Name)); err != nil {
@@ -1800,8 +1831,9 @@ func (e *Engine) judgeKept(ctx context.Context, q *qaSubject, s staging.EnvStatu
 // stopStagingWalks ends every walk in flight as the daemon stops
 // (RunLocked, before stopBackground): each run interrupted by the drain,
 // uncounted (cutWalk: its sign-in or its ask ended first, then its walker
-// parked and its browser stopped); the next daemon walks it afresh. An ask
-// that outlives its cut's wait may leave a live walker after the park: the
+// interrupted and parked and its browser stopped); the next daemon walks it
+// afresh. An ask that outlives its cut's wait may leave a live walker after
+// the park: the next daemon's first pass parks it (parkLeftWalkers), and the
 // next walk's ask parks any live walker session first (askWalker).
 func (e *Engine) stopStagingWalks(ctx context.Context) {
 	e.walkMu.Lock()

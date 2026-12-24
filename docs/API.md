@@ -18970,13 +18970,18 @@ const (
 	QACauseHarn  = "harness"
 	QACauseApp   = "app"
 	QACauseRole  = "role"
+	QACauseRule  = "rule"
 )
-    The results of a staging verdict's row (QARow.Result), and the causes of a
-    BLOCKED one (QARow.Cause): the walk's own harness (a sign-in that expired,
-    a selector, the tool), the app (a page that would not load, a state the
-    app does not let the walker reach), or a role the walk is not signed in as
-    (a merchant's: the factory signs in once per walk, as its staff account,
-    and the row's why names the role it needs).
+    The results of a staging verdict's row (QARow.Result), and the causes of
+    a BLOCKED one (QARow.Cause): the walk's own harness, which a second walk
+    can avoid (a sign-in that expired, a selector, the tool, a browser that
+    stopped), the app (a page that would not load, a state the app does not
+    let the walker reach), a role the walk is not signed in as (a merchant's:
+    the factory signs in once per walk, as its staff account, and the row's
+    why names the role it needs), or a rule of the walk's own: a step it must
+    never take (another host, a console or a database, a sign-out or a sign-in,
+    a password, another account's data), which no second walk takes either,
+    so the row's why names the step and who can see the proof.
 
 const (
 	QAOutcomeClean       = "clean"
@@ -21989,8 +21994,8 @@ type QARow struct {
 	Why    string `json:"why,omitempty"`
 }
     QARow is a staging walk's result of one acceptance check: its id, PASS,
-    FAIL or BLOCKED, the cause of a BLOCKED one (harness or app), the page that
-    shows it ("" for none) and why, in the walker's words.
+    FAIL or BLOCKED, the cause of a BLOCKED one (harness, app, role or rule),
+    the page that shows it ("" for none) and why, in the walker's words.
 
 type QAVerdict struct {
 	Version  int          `json:"version"`
@@ -22310,6 +22315,15 @@ type Runtime interface {
 	// as it is (runtime ask_fix.go).
 	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
+	// StopAsk and StopAskFix are EndAsk and EndAskFix for a turn the factory
+	// cut (a staging walk that ended before its walker's verdict): the role's
+	// agent is interrupted first, its run abandoned, never in a pane you are
+	// in (agents.ErrHumanActive, nothing sent). LiveAsks are the live
+	// sessions of role the asks started, whichever daemon asked them
+	// (staging_qa_park.go; runtime ask_stop.go).
+	StopAsk(ctx context.Context, t registry.Task, role string) error
+	StopAskFix(ctx context.Context, w registry.PRWork, role string) error
+	LiveAsks(ctx context.Context, role string) ([]runtime.LiveAsk, error)
 	// AskWalk is AskFix for the staging walker of your own PR without a task
 	// (staging_qa_own.go): it makes the work's fix row first when the work
 	// has none (head, the PR's head). AskFixAgain nudges the live session
@@ -25133,6 +25147,13 @@ type FixerTurn struct {
     StartFixer parked first acted as another identity than the turn's (its
     pane's gh selection or its commits' author: fixRenewKeys).
 
+type LiveAsk struct {
+	Task, Work int64
+}
+    LiveAsk is a live session of a role an ask started, as the agents store
+    keeps it: on task Task's liaison row (Ask, AskIn) or on PR work Work's fix
+    row (AskFix, AskWalk); the other is 0.
+
 type LiveCall struct {
 	Repo   string
 	Number int
@@ -25420,6 +25441,14 @@ func (r *Runtime) LiveAgents(ctx context.Context, t registry.Task) (bool, error)
     LiveAgents reports whether task t has a live agent (a session starting or
     live), its liaison's included: the drain for a reboot parks only such a
     task. A task never launched, and never talked about, has none.
+
+func (r *Runtime) LiveAsks(ctx context.Context, role string) ([]LiveAsk, error)
+    LiveAsks are the starting and live sessions of role on the tasks' liaison
+    rows and the PR works' fix rows, oldest first, read from the agents store:
+    a restart of the daemon keeps them, so the caller that parks the ones no
+    work of its own needs any more forgets none (the staging walkers with no
+    walk in flight: the engine's parkLeftWalkers). A session of the role on any
+    other row is none of an ask's.
 
 func (r *Runtime) LiveCalls(ctx context.Context) ([]LiveCall, error)
     LiveCalls are the PRs whose call liaison has a live session, by key:
@@ -25739,6 +25768,16 @@ func (r *Runtime) StartOver(ctx context.Context, t registry.Task, a registry.Att
     back as a launch would. Under a drain for a reboot (mayPrompt) it changes
     nothing and answers the drain's *WaitError: the role stays lost, and the
     stage applies your answer once the drain is lifted.
+
+func (r *Runtime) StopAsk(ctx context.Context, t registry.Task, role string) error
+    StopAsk is EndAsk for a turn the factory cut: the session of role that Ask
+    started for task t is parked after its turn is ended (stopAsk). No row,
+    or no live session of the role, is nothing to stop.
+
+func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string) error
+    StopAskFix is EndAskFix for a turn the factory cut: the session of role that
+    AskFix or AskWalk started for PR work w is parked after its turn is ended
+    (stopAsk). The fixer's own session on the row is left as it is.
 
 func (r *Runtime) StopFixer(ctx context.Context, id int64) error
     StopFixer parks the fixer of PR work id at your stop of its fix loop

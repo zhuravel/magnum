@@ -440,8 +440,10 @@ type pdfPrinter struct {
 // exits and pdfPath is then a non-empty file that starts with %PDF; the
 // PDF an earlier print left there is removed first, so it is never taken for
 // this one's. Chrome writes the PDF and then tears down, which takes
-// seconds, up to the cap on a busy Mac: a Chrome ended at the cap with a
-// whole PDF written (it ends with %%EOF) has printed it all the same.
+// seconds, up to the cap on a busy Mac, and on macOS its own shutdown
+// watchdog may end a slow teardown with exit status 2: a Chrome that failed
+// or was ended at the cap with a whole PDF written (it ends with %%EOF) has
+// printed it all the same, unless ctx itself ended.
 func (c *copySet) PrintPDF(ctx context.Context, htmlPath, pdfPath string) error {
 	bin, err := c.browserBinary()
 	if err != nil {
@@ -491,16 +493,17 @@ func (p pdfPrinter) printFile(ctx context.Context, htmlPath, pdfPath string) err
 	defer cancel()
 	out, err := p.Run(pctx, p.Bin, pdfArgs(profile, htmlPath, pdfPath), p.Env)
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) { // exited well, a helper kept its output open
-		capped := ctx.Err() == nil && pctx.Err() != nil
-		if capped && checkPDF(pdfPath, true) == nil {
-			// Chrome wrote the whole PDF and then took the cap to tear down (it can, on a busy Mac): the PDF is the print's.
+		if ctx.Err() == nil && checkPDF(pdfPath, true) == nil {
+			// Chrome wrote the whole PDF and then did not end well: its own shutdown watchdog ended its teardown (exit
+			// status 2 on macOS), or the teardown took the cap (it can, on a busy Mac). The PDF is the print's,
+			// whatever the exit status. One cut short is no print, below.
 			return nil
 		}
 		_ = os.Remove(pdfPath)
 		switch {
 		case ctx.Err() != nil:
 			return fmt.Errorf("print the QA report: %w", ctx.Err())
-		case capped:
+		case pctx.Err() != nil:
 			return fmt.Errorf("print the QA report: Chrome did not finish in %s and was ended", p.Cap)
 		}
 		return fmt.Errorf("print the QA report: Chrome failed: %w%s", err, outputTail(out))

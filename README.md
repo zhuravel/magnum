@@ -9669,10 +9669,17 @@ is, `void has recorded no deployment since Nov 20 09:14`, and 90 minutes after i
 wait goes on), and the env's `settle` past that deployment (`QA on void starts at 14:05, once its deployment of
 a1b2c3d settles (15m)`); one walk per env at a time across the tasks, and one per task. A walk ends when its task
 leaves published (its PR merged or closed, the task stopped or let go): interrupted, counted toward nothing, its
-browser stopped and its walker parked, and the env is free at once for another task's walk. The walker
-writes its verdict last, a few seconds before its own turn ends, so the park at the walk's end can meet that turn
-still running: that park, and one that your being in its pane refuses, is tried again at each tick until it works
-(the list is in memory: a restart drops it, and the idle park above then takes the walker).
+browser stopped and its walker stopped, and the env is free at once for another task's walk. A walk that is cut
+so (also by the daemon's stop, or found left by a daemon that is gone) has nothing more to read from its walker's
+turn: the factory sends the walker an interrupt, ends its run and then parks it. It never does that in a pane you
+are in: there it sends no key and parks nothing until you left. A walk that ends by itself parks its walker
+without an interrupt. The walker writes its verdict last, a few seconds before its own turn ends, so that park can
+meet the turn still running: such a park, and one that your being in its pane refuses, is owed. The log says so
+once as info (`staging QA: the walker's turn still runs: its park is owed`, `staging QA: you are in the walker's
+pane: its park is owed`), never as a warning. Each staging pass then reads the live walker sessions from the agents
+registry and parks every one that has no walk in flight, so a restart of the daemon forgets no walker: the new
+daemon's first pass parks what the old one left. A park that fails for another cause is a warning, said once while
+the cause stays the same, and is tried again 10 minutes later.
 
 The walk: the factory starts its own headless Chrome (`[factory] browser`, on a Linux server the first Chrome or
 Chromium on the `PATH`) and runs the env's `sign_in` command outside any pane, with the browser's DevTools address,
@@ -9697,7 +9704,7 @@ a PATH of its own), is past both the rules and the shims, as a pane may read you
 through the UI, in a QA site named after the
 task (`magnum-qa-pr-12345`), never in a console, and writes `verdict.json` under
 `<task>/staging-qa/<env>/<n>-<sha7>/`: its pages (each probed by the factory's script, on the env's own host over
-https alone) and one row per acceptance check, PASS, FAIL or BLOCKED with its cause, `harness`, `app` or `role` (below). A verdict
+https alone) and one row per acceptance check, PASS, FAIL or BLOCKED with its cause, `harness`, `app`, `role` or `rule` (below). A verdict
 needs at least one page and one row, and a PASS or FAIL row names the page that shows it (a BLOCKED row may name
 none): a pass the factory never checked is none, with or without `acceptance.json`. An acceptance check with no row
 is refused too, never a silent pass. A verdict the factory refuses gets one nudge in the walker's conversation, then
@@ -9730,7 +9737,7 @@ the env's QA (`QA` walking, `QA ✓`, `QA ✗ 2` with its bugs, `QA …` waiting
 yours) and the task card one STAGING QA line per env with why. Everything is in `<task>/staging-qa.json`, so a
 restart keeps it: a walk the daemon's stop or a crash cut is walked afresh and counts toward nothing, but after 2
 cut walks at one head the env needs you (`2 walks at a1b2c3d were cut before their verdict`). The daemon's stop
-ends a walk's sign-in or ask first, then parks its walker and stops its browser. A walk waits, with no browser, no
+ends a walk's sign-in or ask first, then interrupts and parks its walker and stops its browser. A walk waits, with no browser, no
 sign-in and no run, while the walker's kind is paused (a usage limit until its reset, a logout, an overload) or,
 for a walker on Codex, while Codex's budget is at `[usage] codex_soft`. A walker whose start is still held at its
 ask, or whose ask meets its row in use, ends its run uncounted, and the next walk starts 5 minutes later. After 4
@@ -9779,14 +9786,30 @@ bug and no reason to walk again: the walk passes on its other checks, and its wo
 (`passed at a1b2c3d · 7/9 checks · 2 checks need a role QA does not sign in as`). A walk whose every check needs a
 role checked nothing, and needs you.
 
+A check that needs a step the walk must never take (a page off the env's host, a console or a database, a sign-out
+or a sign-in, a password, another account's data) is a BLOCKED row with the cause `rule`, and its `why` names the
+step and who can see the proof. `harness` is only for what a second walk can avoid: a session that expired, a
+selector, the tool, a browser that stopped. A `rule` row is handled as a `role` row is: no bug, and no reason to
+walk again, since a second walk cannot take that step either. The walk passes on its other checks
+(`passed at a1b2c3d · 8/9 checks · 1 check needs a step QA never takes`), and the PR's status comment counts the
+row among the blocked ones, as it counts a `role` row. A walk whose every check is a `rule` or a `role` row checked
+nothing: it walks once and needs you, with the row's `why` as the reason (`2 checks at a1b2c3d: every check needs a
+step QA never takes: needs the app's console to read the stored date; the PR's author can show it`). A `harness`
+row beside them still walks once more.
+
 After each judged walk, the factory writes the walk's report off its loop: `report.html` and `report.pdf` in the
 run's folder. The report has one block per acceptance check (its words, PASS, FAIL or BLOCKED, the walker's note
 and its screenshot). The factory's own headless Chrome prints it, with a profile of its own that it removes after,
-in 60 seconds at most. When `[factory] qa_reports_dir` is set (an absolute path, or one that starts with `~/`),
+in 60 seconds at most. A whole PDF (one that ends with its `%%EOF` trailer) is the print's, whatever Chrome's exit
+status: Chrome writes the PDF first and tears down after, and on macOS its own shutdown watchdog can end a slow
+teardown with exit status 2. A PDF that is cut short is no report and is removed. When `[factory] qa_reports_dir` is set (an absolute path, or one that starts with `~/`),
 the factory also copies the PDF there as `<KEY>-QA-<env>-<YYYY-MM-DD>.pdf` (`PR-77` for a PR with no issue,
 `task-<id>` for a task of a free prompt), private, and never replaces a file (`-2`, `-3` for a second walk on one
 day). The folder is created private when it is missing. A report that cannot be written, printed or copied is
-logged, and the walk's outcome stands.
+logged, and the walk's outcome stands. A print that fails after the page was written also leaves one `staging_qa`
+event on the task (for your own PR, one of the factory's own that starts with the PR), with the run, the cause in a
+line and where the page is: `QA on void, run 1: no PDF of its report (Chrome failed: exit status 2); its page is
+<task>/staging-qa/void/1-a1b2c3d/report.html`.
 
 `magnum doctor` checks each env whose QA is on before a walk needs it. It runs the env's `sign_in` program once
 more, with `--check` as its last argument, with `MAGNUM_STAGING_URL` and `MAGNUM_STAGING_ENV` as in a walk but no

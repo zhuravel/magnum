@@ -149,6 +149,15 @@ type Runtime interface {
 	// as it is (runtime ask_fix.go).
 	AskFix(ctx context.Context, w registry.PRWork, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	EndAskFix(ctx context.Context, w registry.PRWork, role string) error
+	// StopAsk and StopAskFix are EndAsk and EndAskFix for a turn the factory
+	// cut (a staging walk that ended before its walker's verdict): the role's
+	// agent is interrupted first, its run abandoned, never in a pane you are
+	// in (agents.ErrHumanActive, nothing sent). LiveAsks are the live
+	// sessions of role the asks started, whichever daemon asked them
+	// (staging_qa_park.go; runtime ask_stop.go).
+	StopAsk(ctx context.Context, t registry.Task, role string) error
+	StopAskFix(ctx context.Context, w registry.PRWork, role string) error
+	LiveAsks(ctx context.Context, role string) ([]runtime.LiveAsk, error)
 	// AskWalk is AskFix for the staging walker of your own PR without a task
 	// (staging_qa_own.go): it makes the work's fix row first when the work
 	// has none (head, the PR's head). AskFixAgain nudges the live session
@@ -1003,7 +1012,7 @@ type Engine struct {
 	// loop's own.
 	walkMu       sync.Mutex
 	walks        map[string]*stagingWalk
-	walkerOwed   map[string]*qaSubject // the walkers whose park a walk's end could not make (staging_qa_park.go), by qaSubject.mem
+	walkerParks  walkerParks // what the pass that parks the live walkers no walk needs keeps between ticks (staging_qa_park.go)
 	signInDrops  []string
 	signInRun    func(ctx context.Context, argv, extra, unset []string, out string) (int, error)
 	stagingQAFix func(ctx context.Context, id int64, ref PRRef, env, head string, run int, bugs string) (string, error)

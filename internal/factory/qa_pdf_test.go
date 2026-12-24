@@ -575,6 +575,81 @@ func TestPrintPDFTakesAWholePDFOfAChromeEndedAtTheCap(t *testing.T) {
 	}
 }
 
+// wholePDF is a PDF that ends with its %%EOF trailer, as a finished print's.
+const wholePDF = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\nstartxref\n0\n%%EOF\n"
+
+// hungChrome is a chromeRunner that writes pdf to the file --print-to-pdf
+// names and then ends as Chrome does when its own shutdown watchdog on macOS
+// ends a slow teardown: exit status 2, the last lines of its output the bytes
+// it wrote and the watchdog's word.
+func hungChrome(pdf string) chromeRunner {
+	return func(_ context.Context, _ string, args, _ []string) ([]byte, error) {
+		for _, a := range args {
+			if path, ok := strings.CutPrefix(a, "--print-to-pdf="); ok {
+				if err := os.WriteFile(path, []byte(pdf), 0o600); err != nil {
+					return nil, err
+				}
+				return fmt.Appendf(nil, "%d bytes written to file %s\nTeardown watchdog expired\n", len(pdf), path), errors.New("exit status 2")
+			}
+		}
+		return nil, errors.New("no --print-to-pdf among the args")
+	}
+}
+
+// Chrome wrote the whole PDF ("235804 bytes written to file") and its own
+// shutdown watchdog on macOS then ended it with exit status 2, well inside
+// the print's cap: the factory took only a capped Chrome's whole PDF, and
+// removed this one (14 of 31 prints). A whole PDF is the print's whatever
+// Chrome's exit status; one cut short is still no print and is removed, and so
+// is a whole one of a print the caller's context ended.
+func TestPrintPDFTakesAWholePDFOfAChromeThatExitsHung(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, pdf string
+		ok        bool
+	}{
+		{"whole", wholePDF, true},
+		{"cut", "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n" + strings.Repeat("x", 200), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			html, pdf := filepath.Join(dir, "report.html"), filepath.Join(dir, "report.pdf")
+			writeTestFile(t, html, "<html></html>")
+			err := pdfPrinter{Bin: "/opt/chrome", Run: hungChrome(tc.pdf), Cap: time.Minute}.printFile(t.Context(), html, pdf)
+			if tc.ok != (err == nil) {
+				t.Fatalf("print = %v, want success %v", err, tc.ok)
+			}
+			if !tc.ok && !strings.Contains(err.Error(), "Chrome failed: exit status 2") {
+				t.Errorf("the error of a cut PDF is %v, want Chrome's exit status", err)
+			}
+			if _, statErr := os.Stat(pdf); (statErr == nil) != tc.ok {
+				t.Errorf("the PDF exists = %v, want %v", statErr == nil, tc.ok)
+			}
+		})
+	}
+	t.Run("the caller's context ended", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		html, pdf := filepath.Join(dir, "report.html"), filepath.Join(dir, "report.pdf")
+		writeTestFile(t, html, "<html></html>")
+		ctx, cancel := context.WithCancel(t.Context())
+		run := hungChrome(wholePDF)
+		stopped := func(c context.Context, bin string, args, env []string) ([]byte, error) {
+			out, err := run(c, bin, args, env)
+			cancel() // the daemon stops as Chrome ends
+			return out, err
+		}
+		err := pdfPrinter{Bin: "/opt/chrome", Run: stopped, Cap: time.Minute}.printFile(ctx, html, pdf)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("print = %v, want the context's error", err)
+		}
+		if _, statErr := os.Stat(pdf); statErr == nil {
+			t.Error("the PDF of a print the caller's context ended stays")
+		}
+	})
+}
+
 // With no Chrome to be found, a print says which key to set and runs nothing.
 func TestPrintPDFOfTheCopiesNeedsAChrome(t *testing.T) {
 	r := newCopiesRig(t, 1)
