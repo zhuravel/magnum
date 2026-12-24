@@ -58,10 +58,14 @@ var errLinksFoldUnknown = errors.New("a link's path or text has a byte outside A
 
 // linkRetryAfter is how long configLinks keeps a head's failure that a
 // fetch or a git that works again may heal (a commit the clone lacks yet,
-// a git that failed) before it reads the head again; each read that fails
-// after it doubles the wait, up to linkRetryMax (2, 4, 8, 16 and 32
+// a git that failed) before it reads the head again. A head the clone
+// lacks (headMissing), and that failure alone, waits twice as long after
+// each read that fails again, up to linkRetryMax (2, 4, 8, 16 and 32
 // minutes, then every hour): a head no fetch brings is not read every two
-// minutes for good.
+// minutes for good. A git that fails for another cause (the clone's volume
+// away, a timeout under load) fails for every head at once and heals for
+// all of them at once, so each is read again every linkRetryAfter, and the
+// gates know the heads within that time of git working again.
 const (
 	linkRetryAfter = 2 * time.Minute
 	linkRetryMax   = time.Hour
@@ -71,13 +75,13 @@ const (
 // changes, so neither does where its links lead, nor a failure the tree
 // itself gives (too large to list, links too many to follow or outside
 // ASCII: lastingLinkFailure); any other failure is kept for
-// linkRetryAfter, and twice as long after each read that fails again
-// (linkRetryMax at most). The dispatch gates, the needs-you words (every
-// tick), auto-approval, the trivial-delta check and the reload check all
-// ask it, so a head that cannot be read costs at most one read per head
-// and wait (the reload check still quits a session that reloads the config
-// on each such head: no proof). Its own mutex: they read it on their
-// goroutines.
+// linkRetryAfter, and that of a head the clone lacks (headMissing) twice
+// as long after each read that fails again (linkRetryMax at most). The
+// dispatch gates, the needs-you words (every tick), auto-approval, the
+// trivial-delta check and the reload check all ask it, so a head that
+// cannot be read costs at most one read per head and wait (the reload
+// check still quits a session that reloads the config on each such head:
+// no proof). Its own mutex: they read it on their goroutines.
 type headLinks struct {
 	mu      sync.Mutex
 	targets map[string]map[string]string // head -> target -> label
@@ -89,18 +93,21 @@ type headLinks struct {
 }
 
 // linkFailure is a head's failure configLinks keeps: until the zero time,
-// for good; wait is how long it was kept for (0 for good), which the next
-// read that fails doubles.
+// for good; wait is how long a head the clone lacks was kept for, which
+// the next read that finds it missing still doubles (0 for a failure of
+// any other kind, which is no step of that wait: for good, or for
+// linkRetryAfter).
 type linkFailure struct {
 	err   error
 	until time.Time
 	wait  time.Duration
 }
 
-// nextWait is how long a failure a fetch may heal is kept from now on, f
-// being what was kept of the head before (the zero value: nothing):
-// linkRetryAfter for a first failure, twice f's wait (linkRetryMax at
-// most) when the read failed again after it, and f's own for a second
+// nextWait is how long the failure of a head the clone lacks is kept from
+// now on, f being what was kept of the head before (the zero value:
+// nothing): linkRetryAfter for a first such failure (or the first after a
+// failure of another kind), twice f's wait (linkRetryMax at most) when
+// the read found it missing again after it, and f's own for a second
 // goroutine's read within it.
 func (f linkFailure) nextWait(now time.Time) time.Duration {
 	switch {
@@ -119,6 +126,25 @@ func lastingLinkFailure(err error) bool {
 	return errors.Is(err, gitx.ErrTreeTooLarge) || errors.Is(err, errLinksTooMany) || errors.Is(err, errLinksFoldUnknown)
 }
 
+// headMissing reports whether err is git's answer that the clone lacks the
+// commit, which only a fetch heals (a fork's head no round fetched, a head
+// read in a clone no round fetches into). The read's first command is `git
+// ls-tree -r <head>` (gitx.Client.Tree), and it has two wordings for it:
+// "fatal: not a tree object" for a full object id the clone has no object
+// of, which is what a PR's head is, and "fatal: Not a valid object name
+// <rev>" for a shorter name that leads to no object. Both are matched in
+// the error's text, as gitx passes git's stderr on. "bad object" and
+// "unknown revision" are the words of other commands (rev-list, cat-file
+// -t, rev-parse, log) and never this read's: its second command, `git
+// cat-file --batch` (gitx.Client.Blobs), runs once the commit is there and
+// answers a missing path on its stdout. Any other failure (a timeout, a
+// folder that is away or no repository, a git whose messages are not
+// English) is not one: it keeps the flat linkRetryAfter.
+func headMissing(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "not a tree object") || strings.Contains(msg, "Not a valid object name")
+}
+
 // configLinks are where the links of pr's head lead that steer the review
 // agents, and the files its instruction files import (resolveConfigTargets
 // over the head's tree, read in the PR's clone: headClone), each target
@@ -127,7 +153,9 @@ func lastingLinkFailure(err error) bool {
 // head, a tree too large to list, links too many to follow or outside
 // ASCII, a context that ended), logged once per head and error, with the
 // clone it was read in. Answers and failures are kept by head (headLinks),
-// but for a context that ended.
+// but for a context that ended; a failure the tree itself gives is kept
+// for good, that of a head the clone lacks for a wait that grows
+// (nextWait), any other for linkRetryAfter.
 func (e *Engine) configLinks(ctx context.Context, pr store.PR) (map[string]string, error) {
 	head := pr.HeadSHA
 	e.links.mu.Lock()
@@ -163,10 +191,13 @@ func (e *Engine) configLinks(ctx context.Context, pr store.PR) (map[string]strin
 			e.links.failed = map[string]linkFailure{}
 		}
 		f := linkFailure{err: err}
-		if !lastingLinkFailure(err) {
-			now := e.now()
+		switch now := e.now(); {
+		case lastingLinkFailure(err): // kept for good
+		case headMissing(err):
 			f.wait = e.links.failed[head].nextWait(now)
 			f.until = now.Add(f.wait)
+		default:
+			f.until = now.Add(linkRetryAfter)
 		}
 		e.links.failed[head] = f
 		if e.links.warned == nil || len(e.links.warned) >= maxHeadLinks {
@@ -192,8 +223,8 @@ func (e *Engine) configLinks(ctx context.Context, pr store.PR) (map[string]strin
 // tree itself gives it (lastingLinkFailure): a fetch or a checkout just
 // brought head into the clone, which may have lacked it when a tick asked
 // (a fork's head before any round), so its links are read again rather
-// than taken as unreadable until its wait ends, and that wait starts at
-// linkRetryAfter again.
+// than taken as unreadable until its wait ends, and the wait of a head the
+// clone lacks starts at linkRetryAfter again.
 func (e *Engine) headFetched(head string) {
 	e.links.mu.Lock()
 	defer e.links.mu.Unlock()

@@ -3,15 +3,18 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -19,13 +22,16 @@ import (
 
 // cloneGit's clones hold the heads in has, by clone: the tree of a head is
 // read only in a clone that holds it, and fails elsewhere as git's ls-tree
-// does (a nil has: every clone holds every head). It finds a repository's
-// clone only under the clone root that holds it (found: root -> owner/name
-// -> clone), and records each read and each search.
+// does (a nil has: every clone holds every head). While treeErr is set,
+// every read fails with it instead: git itself fails, whatever the clones
+// hold. It finds a repository's clone only under the clone root that holds
+// it (found: root -> owner/name -> clone), and records each read and each
+// search.
 type cloneGit struct {
 	fakeGit
 	mu       sync.Mutex
 	has      map[string][]string          // clone -> the heads it holds
+	treeErr  error                        // every Tree fails with it
 	found    map[string]map[string]string // clone root -> owner/name -> clone
 	reads    []string                     // "<clone>@<head>", each Tree
 	searches []string                     // "<clone root>:<owner>/<name>", each FindClone
@@ -34,8 +40,11 @@ type cloneGit struct {
 func (g *cloneGit) Tree(ctx context.Context, dir, rev string, keep func(string) bool) (gitx.Tree, error) {
 	g.mu.Lock()
 	g.reads = append(g.reads, dir+"@"+rev)
-	holds := g.has == nil || slices.Contains(g.has[dir], rev)
+	holds, treeErr := g.has == nil || slices.Contains(g.has[dir], rev), g.treeErr
 	g.mu.Unlock()
+	if treeErr != nil {
+		return gitx.Tree{}, treeErr
+	}
 	if !holds {
 		return gitx.Tree{}, fmt.Errorf("gitx: ls-tree -r %s: exit status 128: fatal: not a tree object", rev)
 	}
@@ -105,7 +114,9 @@ func TestTheHeadsLinksAreReadInTheSlotsMainCloneWhenTheRecordedCloneIsAnotherFol
 // for good (discovery never ran again). A recorded repository outside the
 // watch's clone root gives way to the clone found under that root; one under
 // the root stays, and so does one outside it while the root holds no clone
-// of the repository.
+// of the repository. A head the old folder lacked is read again, in the new
+// one, right after the poll replaced the clone, not once its wait ends
+// (cloneMoved); while the recorded clone stays, so does the head's wait.
 func TestARecordedCloneOutsideTheCloneRootIsReplacedByTheFoundOne(t *testing.T) {
 	storetest.Parallel(t)
 	repoDir := func(t *testing.T, dir string) string {
@@ -147,10 +158,24 @@ func TestARecordedCloneOutsideTheCloneRootIsReplacedByTheFoundOne(t *testing.T) 
 					}
 				}
 			})
-			if _, err := h.st.UpsertRepo(h.ctx, store.Repo{NodeID: "R_zhuravel/app", Owner: "zhuravel", Name: "app",
-				WatchOwner: "zhuravel", Mode: store.RepoModePerPR, ClonePath: new(recorded)}); err != nil {
+			row, err := h.st.UpsertRepo(h.ctx, store.Repo{NodeID: "R_zhuravel/app", Owner: "zhuravel", Name: "app",
+				WatchOwner: "zhuravel", Mode: store.RepoModePerPR, ClonePath: new(recorded)})
+			if err != nil {
 				t.Fatal(err)
 			}
+			// A head of the repository that no clone holds yet is asked before the poll: a PR
+			// that holds no slot is read in the recorded clone, and its failure is kept.
+			lacked := store.PR{ID: 9001, RepoID: row.ID, HeadSHA: "z9"}
+			holds := func(has map[string][]string) {
+				g.mu.Lock()
+				g.has = has
+				g.mu.Unlock()
+			}
+			holds(map[string][]string{})
+			if _, err := h.e.configLinks(h.ctx, lacked); err == nil || !slices.Equal(g.read(), []string{recorded + "@z9"}) {
+				t.Fatalf("configLinks of a head no clone holds = %v (reads %q), want a failed read in the recorded %s", err, g.read(), recorded)
+			}
+			holds(nil)
 			h.open(prSpec{n: 1, head: "a1"})
 			h.gh.set("zhuravel/app", prSpec{n: 1, head: "x1", updated: h.clock.Now()})
 			h.startup()
@@ -172,6 +197,18 @@ func TestARecordedCloneOutsideTheCloneRootIsReplacedByTheFoundOne(t *testing.T) 
 			}
 			if (searches > 0) != (tc.searches > 0) {
 				t.Fatalf("%d searches of the clone root, want %v", searches, tc.searches > 0)
+			}
+			// The head's wait (linkRetryAfter) has not ended. Only the clone under the root holds it now.
+			holds(map[string][]string{filepath.Join(root, "app"): {"z9"}})
+			reads := len(g.read())
+			_, linksErr := h.e.configLinks(h.ctx, lacked)
+			switch again := g.read()[reads:]; {
+			case want == recorded && (linksErr == nil || len(again) != 0):
+				t.Fatalf("the recorded clone stays, yet configLinks of the head it lacks = %v with the reads %q before its wait ended; want the kept failure",
+					linksErr, again)
+			case want != recorded && (linksErr != nil || !slices.Equal(again, []string{want + "@z9"})):
+				t.Fatalf("after the poll replaced the clone, configLinks of the head the old folder lacked = %v with the reads %q; want it read at once in %s",
+					linksErr, again, want)
 			}
 			evs := h.events("repo.clone_found")
 			if want == recorded {
@@ -247,6 +284,109 @@ func TestAHeadTheCloneLacksIsReadAgainWithAGrowingWait(t *testing.T) {
 	want := []string{"@b2", "@b2"}
 	if got := g.read()[2*n:]; !slices.Equal(got, want) {
 		t.Fatalf("reads after the fetch of b2 = %q, want %q: at once, and again after %s", got, want, linkRetryAfter)
+	}
+}
+
+// The growing wait is for a head the clone lacks, which only a fetch brings.
+// It applied to every failure a fetch or a working git may heal, so while
+// git failed for another cause (the clone's volume away, a git that timed
+// out under load) every open PR's head climbed to an hour's wait, and once
+// git worked again the gates still answered "cannot read where the head's
+// links lead" for up to an hour (an auto-approval refused, a trivial push
+// reviewed again). Such a failure is read again every linkRetryAfter,
+// however many reads failed, and heals with the first read that works.
+func TestAHeadWhoseReadFailsForAnotherCauseIsReadAgainEveryTwoMinutes(t *testing.T) {
+	const clone = "/clones/app"
+	for name, cause := range map[string]error{
+		"git timed out": fmt.Errorf("gitx: ls-tree -r b1: %w",
+			&execx.RunError{Cmd: execx.Cmd{Name: "git", Args: []string{"-C", clone, "ls-tree"}}, Err: context.DeadlineExceeded}),
+		"the clone's folder is away": fmt.Errorf("gitx: ls-tree -r b1: %w",
+			&execx.RunError{Cmd: execx.Cmd{Name: "git", Args: []string{"-C", clone, "ls-tree"}},
+				Err: &fs.PathError{Op: "chdir", Path: clone, Err: syscall.ENOENT}}),
+		"the folder is no repository": fmt.Errorf("gitx: ls-tree -r b1: %w",
+			&execx.ExitError{Cmd: execx.Cmd{Name: "git", Args: []string{"-C", clone, "ls-tree"}}, Code: 128,
+				Stderr: "fatal: not a git repository (or any of the parent directories): .git"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := &cloneGit{treeErr: cause}
+			h := newHarness(t, func(h *harness) { h.d.Git = g })
+			pr := store.PR{ID: 7, HeadSHA: "b1"}
+			fails := func() {
+				t.Helper()
+				if _, err := h.e.configLinks(h.ctx, pr); err == nil {
+					t.Fatal("configLinks while git fails: no error")
+				}
+			}
+			fails()
+			for n := 1; n <= 6; n++ { // the 7th failure waits as long as the 1st
+				h.advance(linkRetryAfter - time.Second)
+				fails()
+				if got := len(g.read()); got != n {
+					t.Fatalf("read %d came before %s passed: %d reads", n+1, linkRetryAfter, got)
+				}
+				h.advance(2 * time.Second)
+				fails()
+				if got := len(g.read()); got != n+1 {
+					t.Fatalf("%s after failure %d: %d reads, want %d (the wait must not grow)", linkRetryAfter+time.Second, n, got, n+1)
+				}
+			}
+			g.mu.Lock()
+			g.treeErr = nil
+			g.mu.Unlock()
+			h.advance(linkRetryAfter + time.Second)
+			if _, err := h.e.configLinks(h.ctx, pr); err != nil {
+				t.Fatalf("configLinks %s after git works again: %v", linkRetryAfter+time.Second, err)
+			}
+		})
+	}
+}
+
+// A failure of another cause is no step of a missing head's growing wait:
+// it is kept for linkRetryAfter whatever wait the head had reached, and the
+// head, if the clone still lacks it once git works, starts at linkRetryAfter
+// again.
+func TestAnotherFailureStartsAMissingHeadsWaitOver(t *testing.T) {
+	g := &cloneGit{has: map[string][]string{}}
+	h := newHarness(t, func(h *harness) { h.d.Git = g })
+	pr := store.PR{ID: 7, HeadSHA: "b1"}
+	fails := func() {
+		t.Helper()
+		if _, err := h.e.configLinks(h.ctx, pr); err == nil {
+			t.Fatal("configLinks of a head that cannot be read: no error")
+		}
+	}
+	setErr := func(err error) {
+		g.mu.Lock()
+		g.treeErr = err
+		g.mu.Unlock()
+	}
+	// The clone lacks the head: 2 and 4 minutes, and the third failed read would wait 8.
+	fails()
+	h.advance(linkRetryAfter + time.Second)
+	fails()
+	h.advance(2*linkRetryAfter + time.Second)
+	setErr(fmt.Errorf("gitx: ls-tree -r b1: %w", context.DeadlineExceeded))
+	fails()
+	if got := len(g.read()); got != 3 {
+		t.Fatalf("reads = %d, want 3: two of a head the clone lacks, one that timed out", got)
+	}
+	// The timeout is kept for linkRetryAfter, not for the 8 minutes of the missing head's next step.
+	setErr(nil)
+	h.advance(linkRetryAfter + time.Second)
+	fails()
+	if got := len(g.read()); got != 4 {
+		t.Fatalf("%s after a timeout: %d reads, want 4", linkRetryAfter+time.Second, got)
+	}
+	// The clone still lacks the head: its wait starts at linkRetryAfter again, then doubles.
+	h.advance(linkRetryAfter + time.Second)
+	fails()
+	if got := len(g.read()); got != 5 {
+		t.Fatalf("%s after the first read of the missing head since the timeout: %d reads, want 5", linkRetryAfter+time.Second, got)
+	}
+	h.advance(linkRetryAfter + time.Second)
+	fails()
+	if got := len(g.read()); got != 5 {
+		t.Fatalf("the second failed read in a row waits %s, but the head was read %s into it", 2*linkRetryAfter, linkRetryAfter+time.Second)
 	}
 }
 

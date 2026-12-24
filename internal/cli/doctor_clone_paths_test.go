@@ -151,19 +151,34 @@ func TestDoctorWarnsOfARecordedCloneThatIsNotTheSlotsMainClone(t *testing.T) {
 		t.Fatalf("recorded clone = %+v\nwant a WARN saying %q\nwith the fix %q", c, wantDetail, wantFix)
 	}
 
-	// Both are under clone_root: the poll keeps a recorded repository there, so the worktrees are the fix.
-	d, clone = fixture(t, func(clone string) string {
+	// Both are under clone_root, and the worktrees are of the clone the rounds find there: the poll keeps a
+	// recorded repository under the root, and new worktrees would be of the found clone again, so the
+	// recorded folder is the fix.
+	secondClone := func(clone string) string {
 		second := filepath.Join(filepath.Dir(clone), "zhuravel-widget")
 		if err := os.MkdirAll(filepath.Join(second, ".git"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return second
-	}, one)
+	}
+	d, clone = fixture(t, secondClone, one)
+	c = doctorByName(doctorClonePaths(ctx, d))[name]
+	root := inspTilde(filepath.Dir(clone))
+	wantFix = "move " + inspTilde(filepath.Join(filepath.Dir(clone), "zhuravel-widget")) + " out of clone_root " + root +
+		", or remove it: the review daemon keeps a recorded repository under that root, and once the folder is gone its next poll of zhuravel/widget records " +
+		inspTilde(clone) + ", the clone it finds there"
+	if c.Status != doctorWarn || c.Fix != wantFix {
+		t.Fatalf("two clones under clone_root, the worktrees of the found one: %+v\nwant a WARN with the fix %q", c, wantFix)
+	}
+
+	// The worktrees are of a second clone right in clone_root, which is not the one the poll finds there:
+	// the poll records the found one, never theirs, so the worktrees are the fix.
+	d, clone = fixture(t, func(string) string { return elsewhere }, func(clone string) []string { return []string{secondClone(clone)} })
 	c = doctorByName(doctorClonePaths(ctx, d))[name]
 	wantFix = "remove the worktrees (`magnum cleanup --slot <name> --remove`): the next rounds make theirs of the clone found under clone_root " +
 		inspTilde(filepath.Dir(clone)) + " of watch zhuravel"
 	if c.Status != doctorWarn || c.Fix != wantFix {
-		t.Fatalf("two clones under clone_root: %+v\nwant a WARN with the fix %q", c, wantFix)
+		t.Fatalf("worktrees of a clone under clone_root that the poll does not find: %+v\nwant a WARN with the fix %q", c, wantFix)
 	}
 
 	// No recorded clone at all, with worktrees of one: the same warning.
@@ -208,6 +223,33 @@ func TestDoctorWarnsOfARecordedCloneThatIsNotTheSlotsMainClone(t *testing.T) {
 	} {
 		if c, warned := doctorByName(doctorClonePaths(ctx, quiet(t)))[name]; warned {
 			t.Errorf("%s: %+v, want no warning", what, c)
+		}
+	}
+}
+
+// The fix line says what the poll does with a recorded clone, so the doctor
+// tells a folder under a clone_root as the poll does (the engine's dirUnder):
+// as written or with symlinks resolved, in the letter case given. It
+// lower-cased both, and took a recorded folder spelled in another case for
+// one the poll keeps, which the poll replaces with the clone it finds.
+func TestDoctorTellsAFolderUnderTheCloneRootAsThePollDoes(t *testing.T) {
+	for _, tc := range []struct {
+		dir, root string
+		want      bool
+	}{
+		{"/clones/widget", "/clones", true},
+		{"/clones/widget/", "/clones/", true},
+		{"/clones/team/widget", "/clones", true},
+		{"/clones", "/clones", true},
+		{"/Clones/widget", "/clones", false},
+		{"/clones/widget", "/CLONES", false},
+		{"/clones-old/widget", "/clones", false},
+		{"/widget", "/clones", false},
+		{"", "/clones", false},
+		{"/clones/widget", "", false},
+	} {
+		if got := doctorUnder(tc.dir, tc.root); got != tc.want {
+			t.Errorf("doctorUnder(%q, %q) = %v, want %v", tc.dir, tc.root, got, tc.want)
 		}
 	}
 }

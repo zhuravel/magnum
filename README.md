@@ -2949,7 +2949,8 @@ while it is under the watch's `clone_root`; one outside it (the `clone_root` mov
 under the root once one is there (the `repo.clone_found` event: "main clone: <found> (it replaces <old>, a
 repository outside clone_root <root>)"), and `magnum doctor` warns of a repository whose recorded clone is
 not its worktrees' main clone (`recorded clone <repo>`), with what the daemon does by itself and what is
-yours. A removed
+yours (a second repository under the `clone_root` that is the recorded one is yours to move out or remove:
+the poll keeps it). A removed
 worktree of another repository gives its path up (its row's path becomes `freed:<id>:<old path>`) unless
 something is on disk there; one in any other state keeps it, and the round's error names it and its state.
 A worktree add that was cut short (its limit ran out, or a shutdown stopped it) leaves part of its folder behind,
@@ -3272,9 +3273,11 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   of `docs/`), wait without a class: Magnum does not model a filesystem's fold of such a name (a test
   fixture `café.txt` elsewhere holds nothing back). Magnum reads the links and the imports from the head's
   own tree in the PR's clone, whatever head its sessions launched on, and a head whose links it cannot read
-  waits without a class (a failure the tree always gives is kept for that head, any other for 2 minutes,
-  then twice as long after each read that fails again, up to an hour, or until a round fetches the head or the
-  poll records another clone; it is logged once per head; every import and every 4 KiB of an imported file count against the
+  waits without a class (a failure the tree always gives is kept for that head, any other for 2 minutes, or
+  until a round fetches the head or the poll records another clone; only a head the clone lacks then waits
+  twice as long after each read that finds it missing again, up to an hour, while a git that fails for
+  another cause, such as a clone whose volume is away or a timeout, is asked again every 2 minutes, so the
+  heads are known within 2 minutes of git working again; it is logged once per head; every import and every 4 KiB of an imported file count against the
   walk's budget, and a path longer than 4096 bytes, which git checks nothing out at, leads nowhere). They steer the review agents, and their hooks run on every
   teammate's machine once merged. That a session of the head left the config out does not count by itself:
   git compared the slot's files with a merge base, so an ignored `__pycache__/*.pyc` an earlier PR's round
