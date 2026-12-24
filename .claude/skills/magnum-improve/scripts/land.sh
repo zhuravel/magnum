@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# land.sh [--continue] <branch-or-sha>
+# land.sh [--continue] [--no-push] <branch-or-sha>
 #
 # Lands an agent's finished work on master in the main checkout: a
 # fast-forward when master is an ancestor, else a cherry-pick of the commits
@@ -18,17 +18,24 @@
 # master already has (a resolved commit no longer matches its original patch,
 # so it would be picked again), then the gate, the push and the build.
 #
+# --no-push: the landing, the gate and the build as always, and no push: for a
+# run whose operator has not said that master may go to origin. It says how
+# many commits master is ahead of origin/master, so the push that waits for
+# the operator's word is named in the output.
+#
 # Only on the Mac (uname Darwin): both machines pull master from origin and
 # the Mac alone pushes it, so off macOS (the server) it refuses before it
 # touches anything, and the branch waits for the Mac to fetch, read and land.
 set -euo pipefail
 
-usage="usage: land.sh [--continue] <branch-or-sha>"
+usage="usage: land.sh [--continue] [--no-push] <branch-or-sha>"
 resume=false
+push=true
 target=
 for arg in "$@"; do
     case $arg in
     --continue) resume=true ;;
+    --no-push) push=false ;;
     -*) echo "land: unknown flag $arg" >&2; echo "$usage" >&2; exit 2 ;;
     *) [[ -z $target ]] || { echo "$usage" >&2; exit 2; }; target=$arg ;;
     esac
@@ -214,8 +221,13 @@ fi
 rm -f "$gate"
 echo "land: gate green"
 
-git push --quiet origin master
-echo "land: pushed $(git rev-parse --short HEAD)"
+if $push; then
+    git push --quiet origin master
+    echo "land: pushed $(git rev-parse --short HEAD)"
+else
+    ahead=$(git rev-list --count origin/master..HEAD 2>/dev/null || echo "an unknown number of")
+    echo "land: not pushed (--no-push): master $(git rev-parse --short HEAD) is $ahead commit(s) ahead of origin/master"
+fi
 
 if [[ -n $pending ]]; then
     echo "land: the registry lacks migration(s) $pending; restart with scripts/restart.sh --migration (it builds right before the restart)"

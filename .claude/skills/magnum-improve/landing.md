@@ -32,6 +32,11 @@ files: resolve the files they render first, then `go test ./internal/agents -upd
 the commits whose subject master already has (a resolved commit no longer matches its patch), then gates, pushes
 and builds.
 
+When the operator has not said that master may go to origin in this run, land with `scripts/land.sh --no-push
+<branch-or-sha>` (and `--continue --no-push`): the landing, the gate and the build as always, and no push. Its last
+lines say how many commits master is ahead of origin/master: name that push in the run log's `waiting for the
+operator:` line.
+
 `scripts/selftest.sh` tests land.sh, restart.sh, eval-at.sh and evidence.sh against throwaway repositories with
 fakes; run it after changing a script. `scripts/scrub.py`, evidence.sh's port of the factory's scrub, must mask every
 byte the Go scrub masks: after changing it or the Go scrub, also fuzz it for a few minutes,

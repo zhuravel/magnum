@@ -11,8 +11,8 @@
 #     cherry-pick in progress is refused, --continue after a resolution by
 #     hand picks the rest and skips the resolved commit, a re-pick never
 #     duplicates an entry, a migration the registry lacks is dry-run and
-#     not built, and off macOS (a fake uname) it lands, pushes and builds
-#     nothing;
+#     not built, --no-push lands, gates and builds and leaves origin as it
+#     was, and off macOS (a fake uname) it lands, pushes and builds nothing;
 #   - restart.sh: its arguments and the drain it runs, and daemon-restart's exit 3 (restarted, no tick yet), after
 #     which --migration still resumes;
 #   - eval-at.sh: its arguments, run directory, worktree, build and log, the
@@ -344,6 +344,21 @@ run "$scripts/land.sh" b7
 git cherry-pick --abort
 [[ $(git rev-parse HEAD) == "$before" ]] || fail "nothing landed"
 ok "a commit that writes into the Learned rules section is not merged by itself"
+
+# 4c. --no-push: the landing, the gate and the build as always, and origin's
+#     master stays where it was; the output says how far ahead master is.
+base=$(git rev-parse HEAD)
+pushed=$(git ls-remote "$tmp/origin.git" refs/heads/master | cut -f1)
+commit_on b9 "branch nine" "b9.txt=b"
+rm -f bin/magnum
+run "$scripts/land.sh" --no-push b9
+[[ $rc == 0 ]] || fail "land.sh --no-push b9 exits 0 (got $rc)"
+has "not pushed (--no-push)" && has "commit(s) ahead of origin/master" && ! has "land: pushed" ||
+    fail "land.sh --no-push says that it did not push and how far ahead master is"
+[[ -f b9.txt && -x bin/magnum ]] || fail "--no-push landed and built"
+[[ $(git ls-remote "$tmp/origin.git" refs/heads/master | cut -f1) == "$pushed" ]] ||
+    fail "--no-push left origin's master as it was"
+ok "--no-push lands, gates and builds, and pushes nothing"
 
 # 5. A migration the registry lacks is dry-run on a copy and not built.
 if command -v sqlite3 >/dev/null; then
