@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/slots"
@@ -27,7 +28,7 @@ import (
 // fakeFixes is what the fake copies' fix claims and releases do: a claim
 // counts itself and answers claimed, or claimErr, after block (when set)
 // is closed or its context ends; a release records its PR work and answers
-// releaseErr; FixReserved answers reserved. A move (MoveFix) records its
+// releaseErr, with the commits it kept (kept); FixReserved answers reserved. A move (MoveFix) records its
 // head and answers moveErr, else claimed at that head, which a later claim
 // answers too (the PR's head on GitHub is the merge then); FixClone
 // answers clone, else the claimed checkout's path, or cloneErr (a watched
@@ -54,6 +55,11 @@ type fakeFixes struct {
 	// recreates says, for each claim, whether it carried your ask to
 	// recreate the fix copy's databases (fixwork.Ledger.Recreate).
 	recreates []bool
+	// kept are the commits the next release answers that it kept, once, and
+	// keptRefs the kept refs a main clone still has (FixKeptRefs), by clone:
+	// a clone with no entry is not there.
+	kept     []fixwork.KeptCommit
+	keptRefs map[string][]string
 }
 
 func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string) (FixCheckout, error) {
@@ -125,11 +131,13 @@ func (f *fakeCopies) ClaimFix(ctx context.Context, w registry.PRWork) (FixChecko
 	return f.fix.claimed, nil
 }
 
-func (f *fakeCopies) ReleaseFix(_ context.Context, w registry.PRWork, _ string) error {
+func (f *fakeCopies) ReleaseFix(_ context.Context, w registry.PRWork, _ string) ([]fixwork.KeptCommit, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fix.released = append(f.fix.released, w.ID)
-	return f.fix.releaseErr
+	kept := f.fix.kept
+	f.fix.kept = nil // a keep is made once: a release tried again keeps nothing
+	return kept, f.fix.releaseErr
 }
 
 func (f *fakeCopies) FixReserved(context.Context) ([]FixReservation, error) {
@@ -214,13 +222,16 @@ func (r *copiesRig) claimFix(w registry.PRWork) FixCheckout {
 	return fc
 }
 
-// releaseFix releases w's fix checkout and fails the test on error.
-func (r *copiesRig) releaseFix(w registry.PRWork) {
+// releaseFix releases w's fix checkout and fails the test on error; it
+// returns the commits the release kept.
+func (r *copiesRig) releaseFix(w registry.PRWork) []fixwork.KeptCommit {
 	r.t.Helper()
 	r.clock.Add(time.Minute)
-	if err := r.c.ReleaseFix(r.ctx, w, "released"); err != nil {
+	kept, err := r.c.ReleaseFix(r.ctx, w, "released")
+	if err != nil {
 		r.t.Fatalf("ReleaseFix for %s: %v", workKey(w), err)
 	}
+	return kept
 }
 
 // head is the commit HEAD is at in dir, and branch the branch it is on
@@ -1015,7 +1026,7 @@ func TestAPerPRCheckoutsRemovalHoldsYourChangesAndDropsTheFixers(t *testing.T) {
 	r.write(filepath.Join(pc.Path, "notes.txt"), "mine\n")
 	r.clock.Add(time.Minute)
 	r.setTyped(yours)
-	err := r.c.ReleaseFix(r.ctx, yours, "released")
+	_, err := r.c.ReleaseFix(r.ctx, yours, "released")
 	if hold, ok := errors.AsType[slots.ErrHold](err); !ok || hold.Reason != slots.HoldDirtyWorktree || !strings.Contains(hold.Detail, "notes.txt") {
 		t.Fatalf("the removal over your file = %v, want held: dirty_worktree naming notes.txt", err)
 	}
@@ -1089,7 +1100,7 @@ func TestAPerPRCheckoutWhoseSaveFailsIsNotRemoved(t *testing.T) {
 	r.sm.SetSaveDir(func(store.Slot, store.PR) string { return filepath.Join(blocker, "saves") })
 
 	r.clock.Add(time.Minute)
-	if err := r.c.ReleaseFix(r.ctx, ws, "released"); err == nil {
+	if _, err := r.c.ReleaseFix(r.ctx, ws, "released"); err == nil {
 		t.Fatal("ReleaseFix with a save that fails: no error")
 	}
 	if sl := r.slot(pc.Name); sl.State == store.SlotRemoved || !fsx.Exists(pc.Path) {

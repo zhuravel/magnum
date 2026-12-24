@@ -582,8 +582,11 @@ func (e *Engine) endMovedCycle(ctx context.Context, w registry.PRWork, head stri
 
 // switchFix sets your opt-out of the factory's fixes on pr (off), or clears
 // it. A loop at work ends after its current cycle's re-review, where its
-// next cycle would start (continueLoop; --on before then keeps it); a
-// loop's next cycle in line ends now; a queued fix goes back to idle. A dry run
+// next cycle would start (continueLoop; --on before then keeps it), and the
+// answer says what of the cycle still finishes and names the stop that ends
+// it now (offLoopWords); a loop held for you starts no cycle, and the answer
+// promises no re-review; a loop's next cycle in line ends now; a queued fix
+// goes back to idle. A dry run
 // (p.DryRun) answers in the words of magnum's (engine/fix.go: "dry run:
 // would switch fix off for …"; on, "would switch fix on again", since the
 // factory's opt-out holds every fix, not autofix alone) and changes
@@ -636,12 +639,53 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 	if next {
 		e.cycleNotStarted(ctx, w, "you took the PR out of the factory's fixes")
 	}
-	answer := fmt.Sprintf("the factory no longer fixes %s", prLabel(p.PRRef))
-	if registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkHeld || w.Phase == registry.PRWorkReviewing {
-		answer += fmt.Sprintf("; the loop at work (%s, cycle %d of %d) ends after its current cycle's re-review: stop it to end it now",
-			w.Phase, w.Cycle, w.Cap)
+	return e.offAnswer(w, prLabel(p.PRRef)), nil
+}
+
+// offAnswer is the answer to your opt-out of the factory's fixes of the PR
+// label, whose work was w when you took it out. A loop at work runs on to
+// its cycle's boundary (DECISIONS "`magnum fix --off` ends a fix loop at
+// work at its next cycle boundary"), so the answer says what still finishes
+// and names the stop that ends it now (offLoopWords). A held loop whose
+// fixer's ended turn still waits for its settle (settleDue) goes on from
+// there as a loop in its local review does. A loop held for you starts no
+// cycle and has no re-review to come: the answer says that it is held, and
+// where to read what it asks.
+func (e *Engine) offAnswer(w registry.PRWork, label string) string {
+	phase := w.Phase
+	if phase == registry.PRWorkHeld && e.settleDue(w) {
+		phase = registry.PRWorkLocalReview
 	}
-	return answer, nil
+	if still := offLoopWords(phase, label); still != "" {
+		return fmt.Sprintf("the factory starts no new fix of %s; the loop at work runs on (%s, cycle %d of %d): %s", label, w.Phase, w.Cycle, w.Cap, still)
+	}
+	answer := "the factory no longer fixes " + label
+	if w.Phase == registry.PRWorkHeld {
+		answer += fmt.Sprintf("; its loop is held for you (cycle %d of %d) and starts no cycle: `magnum status %s` says what it asks", w.Cycle, w.Cap, label)
+	}
+	return answer
+}
+
+// offLoopWords say, for a loop at work in phase on the PR label that you
+// took out of the factory's fixes, what of its cycle still finishes before
+// the loop ends, and the command that stops it now: the stop keeps the
+// fixer's commits (keepUnpushed), and comes before the push while the cycle
+// has not reached it. "" for a phase in which no loop is at work.
+func offLoopWords(phase, label string) string {
+	still, before := "", ""
+	switch phase {
+	case registry.PRWorkFixing:
+		still, before = "its fixer's turn, local review, push and re-review still finish", ", before the push,"
+	case registry.PRWorkLocalReview:
+		still, before = "its local review, push and re-review still finish", ", before the push,"
+	case registry.PRWorkPushing:
+		still = "its push and re-review still finish"
+	case registry.PRWorkReviewing:
+		still = "magnum's re-review of its push still finishes"
+	default:
+		return ""
+	}
+	return fmt.Sprintf("%s, then it ends; `magnum abort %s` stops it now%s and keeps the fixer's commits", still, label, before)
 }
 
 // switchWork is the PR work a switch of your opt-out (p) acts on: the PR's
@@ -677,6 +721,10 @@ func (e *Engine) switchWork(ctx context.Context, p FixSwitchPayload) (registry.P
 // as the engine's abort clears a fix row it cannot read, so the open
 // verdict's "`magnum abort` clears it" holds once abort reaches the
 // factory's stop (T7c); one that reads is left alone when no loop runs.
+// The release of the checkout keeps the fixer's commits on no remote under
+// a ref of the main clone: the answer and fix.stopped name each one, with
+// the clone, how long the ref stays and the git command that takes it
+// (keptClause, fix_kept.go); a stop that kept nothing names no commit.
 func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	w, err := e.reg.PRWorkOf(ctx, pr.Repo, pr.Number)
 	if errors.Is(err, registry.ErrNotFound) {
@@ -743,7 +791,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	e.dropQAFix(w)                    // fix_qa.go: a QA fix still queued stops with it
 	e.stopFixRound(ctx, w)            // fix_local.go: no local round runs on in a checkout let go
 	e.endRetakeSession(ctx, w, false) // retake.go: no walk's server runs on in a checkout let go; the retake walks again later
-	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
+	kept, released := e.releaseFixKept(ctx, w, "", "its fix loop was stopped")
 	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go: a wait's attention lifts at the loop's end
 	held := e.holdAutofix(ctx, w)     // fix_autofix_holds.go: your stop holds autofix off the head
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
@@ -768,7 +816,8 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if !released {
 		answer += "; its checkout goes once nothing holds it"
 	}
-	what, answer = what+stay+held+cleared, answer+stay+cleared // the hold is said in the event, the verdict and the status
+	took := keptClause(kept)                                             // fix_kept.go: the fixer's commits on no remote, and the command that takes them
+	what, answer = what+stay+held+cleared+took, answer+stay+cleared+took // the hold is said in the event, the verdict and the status
 	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, what)
 	return answer, nil
 }

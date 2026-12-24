@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,6 +76,61 @@ func TestFactoryStatusSaysWhatHoldsAutofix(t *testing.T) {
 	actContains(t, out, "autofix holds example/shop#7: you stopped its fix loop at aaaaaaa: autofix starts none until the head moves",
 		"autofix holds example/shop#7: the fix loop's start failed at aaaaaaa (the machine's database refuses; 2 failures in a row): "+
 			"autofix starts it again at")
+}
+
+// `magnum factory status` lists each commit the factory kept of a PR it
+// fixes (the ledger's kept list, which the factory clears once the ref is
+// gone), in one line next to "autofix holds": how many commits, the ref and
+// the git command that takes them, with the main clone under your home as
+// ~/… and any other path as a shell takes it; --json has the same lines. A
+// PR with no kept commit has no line.
+func TestFactoryStatusListsTheKeptCommits(t *testing.T) {
+	dt, _ := factoryInstallTest(t)
+	writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 250})
+	reg, id := fixLoopIn(t, dt, registry.PRWorkIdle)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, four := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	now := time.Now().UTC()
+	l := fixwork.Ledger{Kept: []fixwork.KeptCommit{
+		{Ref: "refs/magnum/factory-kept/7/" + one, SHA: one, Commits: 1, Clone: filepath.Join(home, "Projects", "shop"), At: now.Add(-time.Hour)},
+		{Ref: "refs/magnum/factory-kept/7/" + four, SHA: four, Commits: 4, Clone: "/srv/my clones/shop", At: now},
+	}}
+	if err := reg.UpdatePRWork(t.Context(), id, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.EnsurePRWork(t.Context(), "example/shop", 8); err != nil { // no kept commit: no line
+		t.Fatal(err)
+	}
+	lines := []string{
+		"example/shop#7: 1 commit on no remote as refs/magnum/factory-kept/7/" + one + ": `git -C ~/Projects/shop cherry-pick " + one + "` takes it",
+		"example/shop#7: 4 commits on no remote as refs/magnum/factory-kept/7/" + four + ": `git -C '/srv/my clones/shop' log --oneline " + four +
+			" --not --remotes` lists them, `git merge " + four + "` on the PR's branch takes them",
+	}
+	if code := dt.run("factory", "status"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	actContains(t, out, "kept commit "+lines[0]+"\n", "kept commit "+lines[1]+"\n")
+	if strings.Contains(out, "example/shop#8") {
+		t.Fatalf("the status names a PR with no kept commit: %s", out)
+	}
+
+	dt.stdout.Reset()
+	if code := dt.run("factory", "status", "--json"); code != 0 {
+		t.Fatalf("--json: exit %d, stderr %s", code, dt.stderr)
+	}
+	var got struct {
+		Kept []string `json:"kept_commits"`
+	}
+	if err := json.Unmarshal(dt.stdout.Bytes(), &got); err != nil {
+		t.Fatalf("%v: %s", err, dt.stdout)
+	}
+	if !slices.Equal(got.Kept, lines) {
+		t.Fatalf("the JSON's kept_commits %q, want %q", got.Kept, lines)
+	}
 }
 
 // A loop in phase fixing that has sent no turn yet (its loop record's

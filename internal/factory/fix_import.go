@@ -151,6 +151,7 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	if err != nil {
 		return err
 	}
+	ledger.Kept = w.Ledger.Kept // fix_kept.go: the commits the factory kept before this flip are still in the clone
 	queue := in.Held != nil && in.Off == nil && w.Phase == registry.PRWorkIdle
 	if len(in.Calls) > 0 || len(in.Optional) > 0 || queue {
 		dir := e.d.Layout.FactoryPRWork(w.Repo, w.Number)

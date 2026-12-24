@@ -48279,6 +48279,103 @@ skill versions); people add theirs to the sections before it, at the end of the 
     when the boundary ignores the opt-out's time or an --on. No migration, no new configuration key, no new
     dependency; new exports `fixwork.FixOff.EndsLoop`, `fixwork.OffEnd`.
 
+- **A stop names the commit it kept** (2026-12-24, extends "The factory's fix copies and per-PR checkouts", whose
+  keep said itself only in a `factory.fix_kept` event of the checkout).
+  - Why. On a PR of yours a loop was in its local review with one commit of the fixer that it had not pushed. You
+    stopped the loop with `magnum abort`. The stop let the checkout go and kept the commit under
+    `refs/magnum/factory-kept/<N>/<sha>` of the main clone, as designed, and its answer said only "stopped the fix
+    loop on …". The PR merged without the commit. To find it, the session that ran the stop searched the log, the
+    PR work's folders and the clone's refs: the one line that named the ref was an event under the checkout's
+    name, in the agents store. Nothing said that the ref goes 14 days after the PR closes.
+  - The record. `keepUnpushed` returns what it kept (`fixwork.KeptCommit`: the ref, the commit, how many commits
+    on no remote it carried, the main clone's path, the time), and every caller passes it up, also beside an
+    error, since a keep is never made twice: a claim's switch and its drop of a checkout of the other kind
+    (`FixCheckout.Kept`, which a failed claim answers too), a move (`MoveFix`), a release (`Copies.ReleaseFix`),
+    the abort of an operation in progress and of a bisect. The factory records it on the PR's work (`noteKept`):
+    the look's ledger lists it (`fixwork.Ledger.Kept`, in `pr_work.ledger_json`, one record per ref, no
+    migration) and a `fix.kept` event under the PR's key says it. Only the loop writes a ledger, so a claim's
+    kept commits are recorded when the loop takes the claim's end, and those of the carry's move, which runs off
+    the loop, at the next tick (`keptAfter`). The end of a carry, which keeps the held head itself, records it the
+    same way with the held commits counted along the first parents. A second flip's import of magnum's ledger
+    keeps the list.
+  - The words, from the one record (`KeptCommit.Words`, `Line`, `Take`). The stop's answer (`magnum abort` of a
+    loop the factory runs, the screen's and the board's stop) and `fix.stopped` add, for each commit kept, "; 1
+    commit on no remote is kept as refs/magnum/factory-kept/7/<sha> in /path/to/shop until 14 days after the PR
+    closes: `git -C /path/to/shop cherry-pick <sha>` takes it"; for several commits, "; 4 commits on no remote are
+    kept as … in … until 14 days after the PR closes: `git -C /path/to/shop log --oneline <sha> --not --remotes`
+    lists them, `git merge <sha>` on the PR's branch takes them". A stop that kept nothing names no commit.
+    `magnum factory status` lists each one in a line next to "autofix holds": "kept commit example/shop#7: 1
+    commit on no remote as refs/magnum/factory-kept/7/<sha>: `git -C ~/Projects/shop cherry-pick <sha>` takes it"
+    (the clone as ~/… under your home, quoted for a shell where it needs it; `kept_commits` in `--json`).
+    "14 days" is the prune's own period (`fixKeptKeep`), which a test holds the words to.
+  - The list names only commits that are still there. The hourly pass that prunes the kept refs (`pruneKept`)
+    also drops from each ledger the records whose ref the clone no longer has (`syncKept`, `Copies.FixKeptRefs`):
+    the ones it just deleted, and the ones you deleted with `git update-ref -d` once you looked. A clone that is
+    not there (a drive unplugged) or does not read says nothing of its refs, and its records stay.
+  - The limits. The `fix.kept` event is in the factory's registry, with the PR's other `fix.*` events;
+    `magnum logs <pr>` reads magnum's registry and does not show it. A commit count that cannot be read (the end
+    of a carry whose chain does not read) says "commits on no remote" and names the log and the merge. The log
+    of several commits lists what no remote has, so it can also name a commit that only another of magnum's refs
+    or another PR's claimed head holds, which the count leaves out. A kept note of a move that waits for the next
+    tick is lost when the daemon stops in between; the checkout's `factory.fix_kept` event still names the ref.
+    magnum's own loop keeps no commit under a ref: its stop puts the slot back at the reviewed head, and the
+    fixer's unpushed commits stay in the slot's reflog (the next entry's words say so).
+  - Rejected: reading the refs of the clone for every answer and status line (git from the CLI against your
+    clone, and no count or time); a table of kept commits (a migration for a list the ledger holds); holding the
+    stop until you took the commit (a stop must stop).
+  - Tests, failing first where the behavior is new: `TestTheStopOfALoopNamesTheCommitItKeptAndTheCommandThatTakesIt`,
+    `TestAStopThatKeptSeveralCommitsNamesTheLogAndTheMerge`, `TestAStopThatKeptNothingNamesNoCommit`,
+    `TestAClaimsSwitchRecordsTheCommitItKept`, `TestAReleaseRefusedAfterItsKeepStillRecordsTheKeptCommit`,
+    `TestWhatAMoveOffTheLoopKeptIsRecordedAtTheNextTick`, `TestTheKeptPruneClearsTheLedgersKeptCommits`,
+    `TestAKeptCommitWhoseRefIsGoneLeavesTheLedgerAndOneOfAnAbsentCloneStays`, `TestTheKeptWordsSayThePrunesDays`
+    (internal/factory, on real git in throwaway repositories); `TestAKeptCommitNamesItsRefItsCloneAndTheCommandThatTakesIt`,
+    `TestTheLedgerKeepsOneRecordPerKeptRefAndDropsTheOnesThatAreGone` (internal/fixwork);
+    `TestAFixLoopReadsTheCommitsTheFactoryKept` (internal/factoryread); `TestFactoryStatusListsTheKeptCommits`
+    (internal/cli). No migration, no new configuration key, no new dependency; new exports `fixwork.KeptCommit`
+    (with `Count`, `Take`, `Words`, `Line`), `fixwork.KeptUntil`, `fixwork.Ledger.Kept`, `AddKept`, `DropKept`,
+    `factory.FixCheckout.Kept`, `factory.Copies.FixKeptRefs`; `factory.Copies.ReleaseFix` also returns the kept
+    commits.
+
+- **`magnum fix --off` on a loop at work says what still runs and names the stop** (2026-12-24, amends the words
+  of "`magnum fix --off` ends a fix loop at work at its next cycle boundary"; its rule stays as it is).
+  - Why. In the case of the entry above you ran `--off` first, to stop the loop. The answer said "the loop at
+    work (local_review, cycle 1 of 5) ends after its current cycle's re-review: stop it to end it now": it named
+    no command, and it did not say that the local review and the push would still run. The stop came 16 seconds
+    later, from a session that had to work out which command stops a loop. On a loop held for you the same
+    sentence promised a re-review that never comes.
+  - The rule is the 2026-12-21 one, unchanged: an opt-out made after a loop started ends the loop at its next
+    cycle boundary, and the cycle at work is never cut. Only the words change.
+  - The factory's answer for a loop at work (`offAnswer`, `offLoopWords`): "the factory starts no new fix of
+    example/shop#7; the loop at work runs on (local_review, cycle 1 of 5): its local review, push and re-review
+    still finish, then it ends; `magnum abort example/shop#7` stops it now, before the push, and keeps the fixer's
+    commits". The middle part goes by the phase: `fixing` "its fixer's turn, local review, push and re-review
+    still finish", `pushing` "its push and re-review still finish", `reviewing` "magnum's re-review of its push
+    still finishes"; `pushing` and `reviewing` do not say "before the push". A held loop whose fixer's ended turn
+    still waits for its settle goes on like one in its local review, and says so. With no loop at work (idle, a
+    queued fix) the answer stays "the factory no longer fixes example/shop#7".
+  - A loop held for you starts no cycle and has no re-review to come: "the factory no longer fixes
+    example/shop#7; its loop is held for you (cycle 2 of 5) and starts no cycle: `magnum status example/shop#7`
+    says what it asks".
+  - magnum's own answer has the same form, by its two phases: "fix is off for PR #2: autofix leaves it to you;
+    `magnum fix --on` lifts it; the fix loop at work runs on (fixing, cycle 2 of 5): its fixer's turn, push and
+    re-review still finish, then it ends; `magnum abort talkable/talkable#2` stops it now and leaves what the
+    fixer committed and did not push in its slot's reflog only", and in `reviewing` "…: magnum's re-review of
+    its push still finishes, then it ends; `magnum abort talkable/talkable#2` stops it now". It promises neither
+    "before the push" nor kept commits, because the facts differ there: magnum's fixer pushes within its turn,
+    and its stop puts the slot back at the reviewed head and keeps no commit under a ref.
+  - The CLI's y/N asks "Leave the findings of talkable#5 to you (no autofix; a fix loop at work still finishes
+    its cycle and pushes: `magnum abort` stops it now)?", and the help and the flag say the same. The board's `F`
+    keeps its short question; the daemon's answer, which the board shows, says the rest.
+  - Rejected: `--off` stopping the cycle itself (the 2026-12-21 entry's rejection stands: it cuts a fixer's turn
+    or a push, which `magnum abort` does when you want it); the same promise of kept commits in magnum's answer
+    (not true of its stop).
+  - Tests, failing first: `TestFixOffDuringALoopSaysWhatStillRunsAndThatAbortStopsItNow` (internal/factory, one
+    case per phase and the held turn that waits for its settle; internal/engine, fixing and reviewing),
+    `TestFixOffOnALoopHeldForYouPromisesNoReReview`, `TestFixOffWithNoLoopAtWorkKeepsItsAnswer` (internal/factory);
+    the pins of `TestFixOffDuringALoopEndsItAtItsCycleBoundary`, `TestFixOffDuringAnEngineLoopEndsItAtItsCycleBoundary`,
+    `TestFixOffAndOnQueueTheirRequests` and `TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches` changed to the
+    new words. No migration, no new configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

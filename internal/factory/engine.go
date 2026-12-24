@@ -39,6 +39,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/factory/stacklink"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/jira"
@@ -238,7 +239,10 @@ type Copy = runtime.Copy
 // protocol at the merge), the main clone a fix of the PR works from
 // (FixClone: the request's and the ask's look at the merge with the base,
 // and the look's base check, fix_open_base.go, fetch into it), its release
-// (a per-PR checkout's removal) and the checkouts the PRs' fix work holds.
+// (a per-PR checkout's removal) and the checkouts the PRs' fix work holds;
+// a claim, a move and a release answer the commits on no remote they kept
+// under refs of the main clone (FixCheckout.Kept, ReleaseFix), which
+// PruneFixKept deletes and FixKeptRefs lists (fix_kept.go).
 // Before QA starts a copy's server, SchemaBehind reads how its development
 // database lacks the code's migrations, and ResetDB reloads its databases
 // (copies_schema.go). FastForward moves a task's branch in its copy to a
@@ -253,9 +257,10 @@ type Copies interface {
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
 	MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
 	FixClone(ctx context.Context, w registry.PRWork) (string, error)
-	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error
+	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
+	FixKeptRefs(ctx context.Context, clone string, number int) (refs []string, ok bool, err error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
 	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)
@@ -668,6 +673,11 @@ type Engine struct {
 	// keptPruned the fixers' kept commits (pruneKept), deliveriesPruned the
 	// agents store's delivery records (pruneDeliveries).
 	pruned, savesPruned, keptPruned, deliveriesPruned time.Time
+	// fixKeptNotes are the commits the jobs off the loop said a move of a
+	// fix checkout kept (keptAfter), which the next tick records on their
+	// PR's work (noteKeptAfter); fixKeptMu guards them.
+	fixKeptMu    sync.Mutex
+	fixKeptNotes []keptNote
 	// lastReveal is when a herdr hold last opened herdr's session;
 	// reviewRevealed when the local review last opened magnum's review
 	// session (reviewHerdrDown).
@@ -1632,6 +1642,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	e.pruneScreenRequests(ctx, now)
 	e.pruneSaves(now)           // saves_prune.go
+	e.noteKeptAfter(ctx)        // fix_kept.go: the commits a job off the loop said its move kept
 	e.pruneKept(ctx, now)       // fix_kept.go
 	e.pruneDeliveries(ctx, now) // saves_prune.go
 	e.admit(ctx)

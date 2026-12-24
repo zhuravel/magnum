@@ -86,6 +86,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -652,7 +653,8 @@ func (e *Engine) carryMoveTo(ctx context.Context, in carryIn, job *parentJob, re
 	if rec.Moved {
 		return done, nil
 	}
-	_, err := e.d.Copies.MoveFix(ctx, in.w, rec.Merge)
+	fc, err := e.d.Copies.MoveFix(ctx, in.w, rec.Merge)
+	e.keptAfter(in.w, fc.Kept) // fix_kept.go: what the move's guard kept, which the next tick records
 	switch {
 	case err == nil:
 	case ctx.Err() != nil: // a drain or a stop cut it: the record goes on, and the move runs again from it
@@ -918,7 +920,9 @@ func (e *Engine) endCarry(ctx context.Context, w registry.PRWork, t fixerTurn, m
 // keptWords keeps held, the fixer's held head of PR work w, under
 // fixKeptRef in the main clone, and says so ("; the held head … is kept as
 // <ref> in <clone>"), or that it could not; "" when nothing is held (held
-// is base).
+// is base). The keep is recorded on the PR's work as a release's is
+// (noteKept, fix_kept.go), with the held commits counted from base along
+// the first parents (heldCommits).
 func (e *Engine) keptWords(ctx context.Context, w registry.PRWork, base, held string) string {
 	if held == "" || held == base {
 		return ""
@@ -936,7 +940,29 @@ func (e *Engine) keptWords(ctx context.Context, w registry.PRWork, base, held st
 		e.log.Warn("fix lane: keep a carry's held head", "work", w.ID, "ref", ref, "err", err)
 		return "; the held head " + textx.ShortSHA(held) + " could not be kept under a ref (" + textx.Clip(err.Error(), 120) + ")"
 	}
+	e.noteKept(ctx, w, []fixwork.KeptCommit{{Ref: ref, SHA: held, Commits: e.heldCommits(ctx, clone, base, held), Clone: clone, At: e.now().UTC()}})
 	return fmt.Sprintf("; the held head %s is kept as %s in %s", textx.ShortSHA(held), ref, clone)
+}
+
+// heldCommits counts the fixer's held commits from base to held, the first
+// parents alone (the chain the carry holds), in a repository of the
+// factory's own on clone's objects; 0 when they cannot be read, which the
+// record says as a count not known.
+func (e *Engine) heldCommits(ctx context.Context, clone, base, held string) int {
+	git := e.mergeGit()
+	if git == nil || base == "" {
+		return 0
+	}
+	n := 0
+	if err := git.Isolated(ctx, clone, func(iso string) error {
+		chain, err := git.FirstParentIdentities(ctx, iso, base, held)
+		n = len(chain)
+		return err
+	}); err != nil {
+		e.log.Info("fix lane: count a carry's held commits", "clone", clone, "err", err)
+		return 0
+	}
+	return n
 }
 
 // carryText is the prompt of the held turn in which the fixer of turn t

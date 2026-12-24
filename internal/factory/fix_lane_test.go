@@ -506,6 +506,13 @@ func (f *fakeRuntime) FixerTyped(_ context.Context, id string) bool {
 
 // PruneFixKept deletes nothing: the copies' prune is tested over git
 // (fix_kept_test.go).
+func (f *fakeCopies) FixKeptRefs(_ context.Context, clone string, _ int) ([]string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	refs, ok := f.fix.keptRefs[clone]
+	return refs, ok, nil
+}
+
 func (f *fakeCopies) PruneFixKept(context.Context, registry.PRWork) ([]string, error) {
 	return nil, nil
 }

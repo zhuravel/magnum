@@ -341,6 +341,12 @@ type Ledger struct {
 	// turn went out (the engine's: at the loop's start): one such loop a
 	// head. "" for none.
 	ConflictLoop string `json:"conflict_loop,omitempty"`
+	// Kept are the commits of the PR's fix checkouts the factory kept under
+	// refs of the main clone (kept.go: KeptCommit), oldest first, while those
+	// refs are there: the factory records one at each keep and drops it once
+	// its ref is gone (its prune, 14 days after the PR closed, or your `git
+	// update-ref -d`). Empty in a ledger of magnum's.
+	Kept []KeptCommit `json:"kept,omitempty"`
 }
 
 // Clone is a copy of l that shares no map, slice or request with it: the
@@ -350,7 +356,7 @@ func (l Ledger) Clone() Ledger {
 	l.Handed, l.Waited, l.Alerted, l.Nothing = maps.Clone(l.Handed), maps.Clone(l.Waited), maps.Clone(l.Alerted), maps.Clone(l.Nothing)
 	l.Reviews, l.FixerHeads, l.Raised, l.Starts = slices.Clone(l.Reviews), slices.Clone(l.FixerHeads), slices.Clone(l.Raised), slices.Clone(l.Starts)
 	l.Read.Cut, l.Read.Others, l.Read.Mine = slices.Clone(l.Read.Cut), slices.Clone(l.Read.Others), slices.Clone(l.Read.Mine)
-	l.Conflict.Paths, l.LookCalls = slices.Clone(l.Conflict.Paths), slices.Clone(l.LookCalls)
+	l.Conflict.Paths, l.LookCalls, l.Kept = slices.Clone(l.Conflict.Paths), slices.Clone(l.LookCalls), slices.Clone(l.Kept)
 	for i, c := range l.LookCalls {
 		l.LookCalls[i].Options = slices.Clone(c.Options)
 		if c.Detail != nil {

@@ -31,6 +31,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -670,6 +671,7 @@ type heldFix struct {
 // recreate the fix copy's databases that the claim carried (takeRecreate,
 // fix_recreate.go); a wait keeps it for the next claim.
 func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRun) (FixCheckout, error) {
+	e.claimKept(ctx, run)
 	if run.err == nil {
 		e.claimMu.Lock()
 		e.fixHeld[w.ID] = heldFix{checkout: run.fix, cycle: run.work.Cycle}
@@ -706,6 +708,7 @@ func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRu
 // endFixClaim ends the begin of a fix claim whose answer the fix never
 // took, saying why.
 func (e *Engine) endFixClaim(ctx context.Context, run *claimRun, why string) {
+	e.claimKept(ctx, run)
 	if run.err == nil {
 		e.event(ctx, run.work.TaskID, "fix.claim", registry.PhaseOK, fmt.Sprintf("claimed %s for %s, but %s", run.fix.Name, workKey(run.work), why))
 		return
@@ -714,12 +717,33 @@ func (e *Engine) endFixClaim(ctx context.Context, run *claimRun, why string) {
 		textx.Clip(textx.FirstLine(run.err.Error()), panicRunes), why))
 }
 
+// claimKept records the commits the fix claim run kept before its switch
+// (FixCheckout.Kept, which a claim that failed answers too), once, when the
+// claim's end is taken (noteKept, fix_kept.go).
+func (e *Engine) claimKept(ctx context.Context, run *claimRun) {
+	kept := run.fix.Kept
+	run.fix.Kept = nil
+	e.noteKept(ctx, run.work, kept)
+}
+
 // releaseFix lets PR work w's checkout go (Copies.ReleaseFix: a fix copy
 // back to its pool, a per-PR checkout removed) and forgets the fix's
 // claims; checkout names it. A claim that still runs is cancelled instead
 // (its commands end with it), and released once it ended. released reports
-// that the release went through now; a refused one is owed (oweFix).
+// that the release went through now; a refused one is owed (oweFix). The
+// commits on no remote the release kept are recorded on the PR's work
+// (releaseFixKept).
 func (e *Engine) releaseFix(ctx context.Context, w registry.PRWork, checkout, reason string) (released bool) {
+	_, released = e.releaseFixKept(ctx, w, checkout, reason)
+	return released
+}
+
+// releaseFixKept is releaseFix, and answers the commits on no remote the
+// release kept under refs of the main clone (Copies.ReleaseFix), which it
+// records on the PR's work (noteKept, fix_kept.go) whether the release went
+// through or is owed: a release tried again keeps nothing twice. A stop
+// names them in its answer.
+func (e *Engine) releaseFixKept(ctx context.Context, w registry.PRWork, checkout, reason string) (kept []fixwork.KeptCommit, released bool) {
 	e.claimMu.Lock()
 	run := e.fixClaims[w.ID]
 	running := run != nil && !run.ended()
@@ -731,14 +755,16 @@ func (e *Engine) releaseFix(ctx context.Context, w registry.PRWork, checkout, re
 	e.claimMu.Unlock()
 	if running {
 		run.cancel()
-		return false
+		return nil, false
 	}
 	if run != nil { // it ended, and the fix never took its answer
 		e.endFixClaim(ctx, run, "its fix work ended first")
 	}
-	if err := e.d.Copies.ReleaseFix(ctx, w, reason); err != nil {
+	kept, err := e.d.Copies.ReleaseFix(ctx, w, reason)
+	e.noteKept(ctx, w, kept)
+	if err != nil {
 		e.oweFix(ctx, w, checkout, err) // tried again until the checkout is free
-		return false
+		return kept, false
 	}
-	return true
+	return kept, true
 }

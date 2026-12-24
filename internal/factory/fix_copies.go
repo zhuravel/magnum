@@ -31,6 +31,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/mysqlx"
@@ -103,7 +104,12 @@ func workKey(w registry.PRWork) string { return w.Repo + "#" + strconv.Itoa(w.Nu
 // head the claim fetched (or the daemon's merge of the parent on it:
 // MoveFix), and the main clone it shares its objects and refs with
 // (MainClone: the [[factory.repo]]'s, else the one a per-PR checkout was
-// added from, which magnum's slots share), where the base is fetched.
+// added from, which magnum's slots share), where the base is fetched. Kept
+// are the commits on no remote that the claim or the move kept under refs of
+// the main clone before it moved the checkout's HEAD away or let a checkout
+// of the other kind go (keepUnpushed); a claim or a move that failed
+// answers them too, with nothing else of the checkout, since a keep is
+// never made twice.
 type FixCheckout struct {
 	Name, Path string
 	Number     int
@@ -111,6 +117,7 @@ type FixCheckout struct {
 	Port       int
 	Env        map[string]string
 	MainClone  string
+	Kept       []fixwork.KeptCommit
 }
 
 // PerPR reports whether the checkout is a per-PR checkout, not a fix copy.
@@ -227,21 +234,26 @@ func (c *copySet) ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout,
 	if err != nil {
 		return FixCheckout{}, fmt.Errorf("claim a fix checkout for %s: %w", workKey(w), err)
 	}
-	if err := c.dropOtherCheckout(ctx, w, place.copies); err != nil {
-		return FixCheckout{}, fmt.Errorf("claim a fix checkout for %s: %w", workKey(w), err)
+	kept, err := c.dropOtherCheckout(ctx, w, place.copies)
+	if err != nil {
+		return FixCheckout{Kept: kept}, fmt.Errorf("claim a fix checkout for %s: %w", workKey(w), err)
 	}
 	head, err := c.fetchFix(ctx, w, place.clone)
 	if err != nil {
-		return FixCheckout{}, fmt.Errorf("claim a fix checkout for %s: %w", workKey(w), err)
+		return FixCheckout{Kept: kept}, fmt.Errorf("claim a fix checkout for %s: %w", workKey(w), err)
 	}
 	owner, err := c.fixOwner(ctx, w, head)
 	if err != nil {
-		return FixCheckout{}, fmt.Errorf("claim a fix checkout for %s: %w", workKey(w), err)
+		return FixCheckout{Kept: kept}, fmt.Errorf("claim a fix checkout for %s: %w", workKey(w), err)
 	}
+	var fc FixCheckout
 	if place.copies {
-		return c.claimFixCopy(ctx, w, owner, place.repo, head)
+		fc, err = c.claimFixCopy(ctx, w, owner, place.repo, head)
+	} else {
+		fc, err = c.claimPerPR(ctx, w, owner, place.clone, head)
 	}
-	return c.claimPerPR(ctx, w, owner, place.clone, head)
+	fc.Kept = append(kept, fc.Kept...)
+	return fc, err
 }
 
 // fetchFix fetches PR work w's head into its fix ref in clone and returns
@@ -263,23 +275,24 @@ func (c *copySet) fetchFix(ctx context.Context, w registry.PRWork, clone string)
 // dropOtherCheckout releases the checkout PR work w's owner row holds when
 // it is of the other kind than the claim's (copies: a per-PR checkout, else
 // a fix copy): the repository's fix_copies changed since the PR claimed it.
-// Work with no owner row yet holds none.
-func (c *copySet) dropOtherCheckout(ctx context.Context, w registry.PRWork, copies bool) error {
+// Work with no owner row yet holds none. It returns the commits the release
+// kept (releaseFixSlot), with an error too.
+func (c *copySet) dropOtherCheckout(ctx context.Context, w registry.PRWork, copies bool) ([]fixwork.KeptCommit, error) {
 	owner, err := c.fixOwnerOf(ctx, w.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sl, err := c.st.SlotByPR(ctx, owner.ID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return nil
+		return nil, nil
 	case err != nil:
-		return err
+		return nil, err
 	case (sl.Kind == store.SlotKindPerPR) != copies:
-		return nil
+		return nil, nil
 	}
 	unlock := c.lockCopy(sl.Name)
 	defer unlock()
@@ -310,10 +323,11 @@ func (c *copySet) claimFixCopy(ctx context.Context, w registry.PRWork, owner sto
 		}
 		return c.readyData(ctx, repo, sl, cp, step)
 	}
-	if err := c.prepareFix(ctx, w, owner, sl, head, data, nil); err != nil {
-		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", cp.Name, workKey(w), err)
+	kept, err := c.prepareFix(ctx, w, owner, sl, head, data, nil)
+	if err != nil {
+		return FixCheckout{Kept: kept}, fmt.Errorf("claim %s for %s: %w", cp.Name, workKey(w), err)
 	}
-	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
+	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone, Kept: kept}, nil
 }
 
 // recreateAskedStep is the claim step that recreates a fix copy's databases
@@ -345,14 +359,16 @@ func (c *copySet) claimPerPR(ctx context.Context, w registry.PRWork, owner store
 	name := fixCheckoutName(w)
 	unlock := c.lockCopy(name)
 	defer unlock()
-	sl, err := c.perPRCheckout(ctx, w, owner, clone)
+	sl, kept, err := c.perPRCheckout(ctx, w, owner, clone)
 	if err != nil {
-		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
+		return FixCheckout{Kept: kept}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
 	}
-	if err := c.prepareFix(ctx, w, owner, sl, head, nil, nil); err != nil {
-		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
+	more, err := c.prepareFix(ctx, w, owner, sl, head, nil, nil)
+	kept = append(kept, more...)
+	if err != nil {
+		return FixCheckout{Kept: kept}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
 	}
-	return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone}, nil
+	return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone, Kept: kept}, nil
 }
 
 // FixClone is the main clone a fix of repo's PR number works from (its
@@ -400,10 +416,11 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 	if !place.copies {
 		unlock := c.lockCopy(sl.Name)
 		defer unlock()
-		if err := c.prepareFix(ctx, w, owner, sl, head, nil, c.fixAtWork(w)); err != nil {
-			return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", sl.Name, workKey(w), textx.ShortSHA(head), err)
+		kept, err := c.prepareFix(ctx, w, owner, sl, head, nil, c.fixAtWork(w))
+		if err != nil {
+			return FixCheckout{Kept: kept}, fmt.Errorf("move %s for %s to %s: %w", sl.Name, workKey(w), textx.ShortSHA(head), err)
 		}
-		return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone}, nil
+		return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone, Kept: kept}, nil
 	}
 	repo := place.repo
 	n, ok := copyNumber(repo, sl.Name)
@@ -425,10 +442,11 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 		}
 		return c.readyData(ctx, repo, sl, cp, step)
 	}
-	if err := c.prepareFix(ctx, w, owner, sl, head, data, c.fixAtWork(w)); err != nil {
-		return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", cp.Name, workKey(w), textx.ShortSHA(head), err)
+	kept, err := c.prepareFix(ctx, w, owner, sl, head, data, c.fixAtWork(w))
+	if err != nil {
+		return FixCheckout{Kept: kept}, fmt.Errorf("move %s for %s to %s: %w", cp.Name, workKey(w), textx.ShortSHA(head), err)
 	}
-	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
+	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone, Kept: kept}, nil
 }
 
 // fixAtWork is who of PR work w's own fix sessions works in its checkout
@@ -502,37 +520,39 @@ func (c *copySet) fixCheckoutPath(w registry.PRWork) string {
 // stays) and claim (claimed, its HEAD recorded as its checkout, its
 // assignment opened). A removal a crash cut short ends first. A directory
 // at its path that no row of the factory's names is never taken. The
-// caller holds the checkout's lock.
-func (c *copySet) perPRCheckout(ctx context.Context, w registry.PRWork, owner store.PR, clone string) (store.Slot, error) {
+// caller holds the checkout's lock. It returns the commits a removal it
+// ended kept (removePerPR), with an error too.
+func (c *copySet) perPRCheckout(ctx context.Context, w registry.PRWork, owner store.PR, clone string) (store.Slot, []fixwork.KeptCommit, error) {
 	name, path := fixCheckoutName(w), c.fixCheckoutPath(w)
 	sl, err := c.st.SlotByName(ctx, name)
 	fresh := false
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-			return store.Slot{}, fmt.Errorf("%s already exists, and no fix checkout of the factory's is there: move it away", path)
+			return store.Slot{}, nil, fmt.Errorf("%s already exists, and no fix checkout of the factory's is there: move it away", path)
 		}
 		id := owner.ID
 		if sl, err = c.st.CreateSlot(ctx, store.Slot{Name: name, RepoFullName: w.Repo, Kind: store.SlotKindPerPR, Path: path,
 			MainClone: clone, State: store.SlotProvisioning, PRID: &id}); err != nil {
-			return store.Slot{}, err
+			return store.Slot{}, nil, err
 		}
 		fresh = true
 	case err != nil:
-		return store.Slot{}, err
+		return store.Slot{}, nil, err
 	}
+	var kept []fixwork.KeptCommit
 	if sl.State == store.SlotRemoving {
-		if err := c.removePerPR(ctx, w, sl, "its fix work came back"); err != nil {
-			return store.Slot{}, err
+		if kept, err = c.removePerPR(ctx, w, sl, "its fix work came back"); err != nil {
+			return store.Slot{}, kept, err
 		}
 		if sl, err = c.st.SlotByID(ctx, sl.ID); err != nil {
-			return store.Slot{}, err
+			return store.Slot{}, kept, err
 		}
 	}
 	switch {
 	case sl.State == store.SlotRemoved:
 		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-			return store.Slot{}, fmt.Errorf("%s already exists, and no fix checkout of the factory's is there: move it away", path)
+			return store.Slot{}, kept, fmt.Errorf("%s already exists, and no fix checkout of the factory's is there: move it away", path)
 		}
 		if err := c.st.TransitionSlot(ctx, sl.ID, []string{store.SlotRemoved}, store.SlotProvisioning, func(u *store.SlotUpdate) {
 			u.Set("pr_id", owner.ID)
@@ -540,18 +560,19 @@ func (c *copySet) perPRCheckout(ctx context.Context, w registry.PRWork, owner st
 			u.Set("main_clone", clone)
 			u.Set("last_error", nil)
 		}); err != nil {
-			return store.Slot{}, err
+			return store.Slot{}, kept, err
 		}
 		if sl, err = c.st.SlotByID(ctx, sl.ID); err != nil {
-			return store.Slot{}, err
+			return store.Slot{}, kept, err
 		}
 		fresh = true
 	case sl.PRID == nil || *sl.PRID != owner.ID:
-		return store.Slot{}, fmt.Errorf("%s is %s and not this PR's: %w", name, sl.State, store.ErrConflict)
+		return store.Slot{}, kept, fmt.Errorf("%s is %s and not this PR's: %w", name, sl.State, store.ErrConflict)
 	case sl.State != store.SlotProvisioning:
-		return sl, nil // the PR's, made before
+		return sl, kept, nil // the PR's, made before
 	}
-	return c.makePerPR(ctx, w, owner, sl, fresh)
+	sl, err = c.makePerPR(ctx, w, owner, sl, fresh)
+	return sl, kept, err
 }
 
 // makePerPR runs the steps of per-PR checkout sl's making (perPRCheckout);
@@ -665,11 +686,13 @@ func (c *copySet) claimMade(ctx context.Context, owner store.PR, sl store.Slot) 
 // what the fixer did in the checkout, and one at a newer head switches to
 // it. atWork is who of the PR's own fix sessions works in the checkout
 // (paneInPath's; nil: every one of them holds the checkout, as at a claim).
+// It returns the commits the switch's guard kept (fixGuard), with an error
+// too.
 func (c *copySet) prepareFix(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string,
-	data func(step claimStep) error, atWork ownAtWork) error {
+	data func(step claimStep) error, atWork ownAtWork) ([]fixwork.KeptCommit, error) {
 	a, err := c.st.OpenAssignmentBySlot(ctx, sl.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	subject := fmt.Sprintf("slot:%s:fix:%d:%s", sl.Name, a.ID, textx.ShortSHA(head))
 	guarded := func(guard func(ctx context.Context) error) claimStep {
@@ -682,14 +705,19 @@ func (c *copySet) prepareFix(ctx context.Context, w registry.PRWork, owner store
 			})
 		}}
 	}
-	moves := guarded(func(ctx context.Context) error { return c.fixGuard(ctx, w, owner, sl, head, atWork) })
-	if err := moves.run("switch", func(ctx context.Context) error { return c.switchFix(ctx, sl, a, head) }); err != nil {
+	var kept []fixwork.KeptCommit // what the switch's guard kept, also when the guard or the switch failed after it
+	moves := guarded(func(ctx context.Context) error {
+		k, err := c.fixGuard(ctx, w, owner, sl, head, atWork)
+		kept = append(kept, k...)
 		return err
+	})
+	if err := moves.run("switch", func(ctx context.Context) error { return c.switchFix(ctx, sl, a, head) }); err != nil {
+		return kept, err
 	}
 	if data == nil {
-		return nil
+		return kept, nil
 	}
-	return data(guarded(func(ctx context.Context) error { return c.fixDataGuard(ctx, w, owner, sl, atWork) }))
+	return kept, data(guarded(func(ctx context.Context) error { return c.fixDataGuard(ctx, w, owner, sl, atWork) }))
 }
 
 // switchFix records head as the head of the claim's assignment a, the head
@@ -739,19 +767,22 @@ func fixKeptRef(number int, sha string) string {
 // operation's state that still name them. A commit with no such commit
 // (the PR's own old head after a force-push among them) keeps nothing.
 // Once kept, the commits count as pushed, so a step run again keeps
-// nothing twice.
-func (c *copySet) keepUnpushed(ctx context.Context, w registry.PRWork, sl store.Slot, what, sha, before string) error {
+// nothing twice: the caller gets what was kept this once (the ref, the
+// commit, how many commits it carries, the main clone and the time; nil
+// for nothing) and passes it up to the claim's or the release's answer,
+// which the factory records on the PR's work.
+func (c *copySet) keepUnpushed(ctx context.Context, w registry.PRWork, sl store.Slot, what, sha, before string) ([]fixwork.KeptCommit, error) {
 	n, err := c.unpushedPastClaim(ctx, sl, sha)
 	if err != nil || n == 0 {
-		return err
+		return nil, err
 	}
 	ref := fixKeptRef(w.Number, sha)
 	if err := c.git.KeepCommit(ctx, sl.Path, ref, sha); err != nil {
-		return err
+		return nil, err
 	}
 	c.event(ctx, sl.Name, "info", "factory.fix_kept", fmt.Sprintf("%s %s of %s carries %d commit(s) on no remote: kept as %s before %s",
 		what, textx.ShortSHA(sha), sl.Name, n, ref, before))
-	return nil
+	return []fixwork.KeptCommit{{Ref: ref, SHA: sha, Commits: n, Clone: sl.MainClone, At: c.now().UTC()}}, nil
 }
 
 // fixGuard is what the switch step of PR work w's claim runs before it
@@ -760,14 +791,17 @@ func (c *copySet) keepUnpushed(ctx context.Context, w registry.PRWork, sl store.
 // them atWork names), its HEAD is made the checkout's own, its commits on
 // no remote kept (fixOwnHead, with head the PR's remote head), and magnum's
 // slot guard lets it go (a person's agent or process in it, their changes).
-func (c *copySet) fixGuard(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string, atWork ownAtWork) error {
+// It returns the commits it kept (fixOwnHead), also when the slot's guard
+// then holds the checkout.
+func (c *copySet) fixGuard(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string, atWork ownAtWork) ([]fixwork.KeptCommit, error) {
 	if err := c.paneInPath(ctx, sl.Path, owner, atWork, workKey(w)); err != nil {
-		return err
+		return nil, err
 	}
-	if err := c.fixOwnHead(ctx, w, sl, head, "the claim at the PR's head "+textx.ShortSHA(head)); err != nil {
-		return err
+	kept, err := c.fixOwnHead(ctx, w, sl, head, "the claim at the PR's head "+textx.ShortSHA(head))
+	if err != nil {
+		return kept, err
 	}
-	return c.slots.Guard(ctx, sl)
+	return kept, c.slots.Guard(ctx, sl)
 }
 
 // fixDataGuard is what each step of PR work w's claim that moves no HEAD
@@ -805,34 +839,39 @@ func (c *copySet) fixDataGuard(ctx context.Context, w registry.PRWork, owner sto
 // whatever you typed into the PR's fix panes since the checkout. So no
 // commit, whoever made it, is lost or holds the checkout (head_drift,
 // unpushed_commits); only changes in its tree do, which magnum's slot guard
-// and removeWorktree hold over your typing (dirty_worktree).
-func (c *copySet) fixOwnHead(ctx context.Context, w registry.PRWork, sl store.Slot, head, before string) error {
+// and removeWorktree hold over your typing (dirty_worktree). It returns the
+// commits it kept, with an error too (a keep made before a later step of it
+// failed).
+func (c *copySet) fixOwnHead(ctx context.Context, w registry.PRWork, sl store.Slot, head, before string) ([]fixwork.KeptCommit, error) {
 	cur, err := c.st.SlotByID(ctx, sl.ID)
 	if err != nil || !fsx.Exists(cur.Path) {
-		return err
+		return nil, err
 	}
 	got, err := c.git.RevParse(ctx, cur.Path, "HEAD")
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var kept []fixwork.KeptCommit
 	if got != head {
-		if err := c.keepUnpushed(ctx, w, cur, "HEAD", got, before); err != nil {
-			return err
+		if kept, err = c.keepUnpushed(ctx, w, cur, "HEAD", got, before); err != nil {
+			return kept, err
 		}
 	}
-	if err := c.keepInProgress(ctx, w, cur, got, before); err != nil {
-		return err
+	more, err := c.keepInProgress(ctx, w, cur, got, before)
+	kept = append(kept, more...)
+	if err != nil {
+		return kept, err
 	}
 	want := store.Deref(cur.CheckedOutSHA)
 	if want == "" || got == want {
-		return nil
+		return kept, nil
 	}
 	if err := c.st.UpdateSlotFields(ctx, cur.ID, func(u *store.SlotUpdate) { u.Set("checked_out_sha", got) }); err != nil {
-		return err
+		return kept, err
 	}
 	c.event(ctx, cur.Name, "info", "factory.fix_head", fmt.Sprintf("HEAD %s, past the checkout %s, has no commit on no ref: recorded as %s's checkout",
 		textx.ShortSHA(got), textx.ShortSHA(want), cur.Name))
-	return nil
+	return kept, nil
 }
 
 // keepInProgress keeps (keepUnpushed) the commits an operation left in
@@ -840,16 +879,18 @@ func (c *copySet) fixOwnHead(ctx context.Context, w registry.PRWork, sl store.Sl
 // work w's claim or release (before) moves HEAD away or removes the
 // checkout: the start of a rebase or a sequence of picks
 // (gitx.InProgressStart) and the newest commit marked bad and the start of
-// a bisect (gitx.BisectHeads), each that is not HEAD.
-func (c *copySet) keepInProgress(ctx context.Context, w registry.PRWork, sl store.Slot, got, before string) error {
+// a bisect (gitx.BisectHeads), each that is not HEAD. It returns what it
+// kept, with an error too.
+func (c *copySet) keepInProgress(ctx context.Context, w registry.PRWork, sl store.Slot, got, before string) ([]fixwork.KeptCommit, error) {
 	op, start, err := c.git.InProgressStart(ctx, sl.Path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	bad, from, err := c.git.BisectHeads(ctx, sl.Path)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var kept []fixwork.KeptCommit
 	for _, k := range []struct{ what, sha string }{
 		{"the start of the " + op + " in progress,", start},
 		{"the commit marked bad of the bisect in progress,", bad},
@@ -858,11 +899,13 @@ func (c *copySet) keepInProgress(ctx context.Context, w registry.PRWork, sl stor
 		if k.sha == "" || k.sha == got {
 			continue
 		}
-		if err := c.keepUnpushed(ctx, w, sl, k.what, k.sha, before); err != nil {
-			return err
+		one, err := c.keepUnpushed(ctx, w, sl, k.what, k.sha, before)
+		kept = append(kept, one...)
+		if err != nil {
+			return kept, err
 		}
 	}
-	return nil
+	return kept, nil
 }
 
 // unpushedPastClaim counts the commits of commit sha of checkout sl on no
@@ -926,21 +969,23 @@ func (c *copySet) addClaimedHead(ctx context.Context, id int64, head string) err
 // refused while one of the factory's sessions works in it (ErrPaneInCopy)
 // or its guard holds it, and resumes where a crash cut it. PR work that
 // holds no checkout has nothing to release. It takes only the checkout's
-// own lock.
-func (c *copySet) ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error {
+// own lock. It returns the commits on no remote the release kept under refs
+// of the main clone (keepUnpushed), with an error too: a release refused
+// after its keep is tried again, and keeps nothing twice.
+func (c *copySet) ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error) {
 	owner, err := c.fixOwnerOf(ctx, w.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("release the fix checkout of %s: %w", workKey(w), err)
+		return nil, fmt.Errorf("release the fix checkout of %s: %w", workKey(w), err)
 	}
 	sl, err := c.st.SlotByPR(ctx, owner.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("release the fix checkout of %s: %w", workKey(w), err)
+		return nil, fmt.Errorf("release the fix checkout of %s: %w", workKey(w), err)
 	}
 	unlock := c.lockCopy(sl.Name)
 	defer unlock()
@@ -950,64 +995,70 @@ func (c *copySet) ReleaseFix(ctx context.Context, w registry.PRWork, reason stri
 // releaseFixSlot is ReleaseFix of checkout sl, which PR work w holds; the
 // caller holds the checkout's lock. Once it is done, the heads its claims
 // switched to are forgotten (claimedKey): the release closed its
-// assignment.
-func (c *copySet) releaseFixSlot(ctx context.Context, w registry.PRWork, sl store.Slot, reason string) error {
+// assignment. It returns the commits the release kept (ReleaseFix's).
+func (c *copySet) releaseFixSlot(ctx context.Context, w registry.PRWork, sl store.Slot, reason string) ([]fixwork.KeptCommit, error) {
 	a, err := c.st.OpenAssignmentBySlot(ctx, sl.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("release %s of %s: %w", sl.Name, workKey(w), err)
+		return nil, fmt.Errorf("release %s of %s: %w", sl.Name, workKey(w), err)
 	}
-	if err := c.releaseFixKind(ctx, w, sl, reason); err != nil {
-		return err
+	kept, err := c.releaseFixKind(ctx, w, sl, reason)
+	if err != nil {
+		return kept, err
 	}
 	if a.ID == 0 {
-		return nil
+		return kept, nil
 	}
-	return c.st.DeleteKV(ctx, claimedKey(a.ID))
+	return kept, c.st.DeleteKV(ctx, claimedKey(a.ID))
 }
 
 // releaseFixKind is releaseFixSlot by the checkout's kind: a per-PR
 // checkout is removed, a fix copy released.
-func (c *copySet) releaseFixKind(ctx context.Context, w registry.PRWork, sl store.Slot, reason string) error {
+func (c *copySet) releaseFixKind(ctx context.Context, w registry.PRWork, sl store.Slot, reason string) ([]fixwork.KeptCommit, error) {
 	if sl.Kind == store.SlotKindPerPR {
-		if err := c.removePerPR(ctx, w, sl, reason); err != nil {
-			return fmt.Errorf("remove %s of %s: %w", sl.Name, workKey(w), err)
+		kept, err := c.removePerPR(ctx, w, sl, reason)
+		if err != nil {
+			return kept, fmt.Errorf("remove %s of %s: %w", sl.Name, workKey(w), err)
 		}
-		return nil
+		return kept, nil
 	}
 	repo, n, ok := c.repoOf(sl.Name)
 	if !ok {
-		return fmt.Errorf("release %s of %s: no [[factory.repo]] has that copy", sl.Name, workKey(w))
+		return nil, fmt.Errorf("release %s of %s: no [[factory.repo]] has that copy", sl.Name, workKey(w))
 	}
 	cp := copyOf(repo, sl, n)
 	if err := c.paneInPath(ctx, cp.Path, store.PR{}, nil, workKey(w)); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := c.stopForRelease(ctx, cp); err != nil {
-		return fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
+		return nil, fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
 	}
-	if err := c.releaseHead(ctx, w, sl, repo.MainClone); err != nil {
-		return fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
+	kept, err := c.releaseHead(ctx, w, sl, repo.MainClone)
+	if err != nil {
+		return kept, fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
 	}
-	if err := c.endBisect(ctx, w, sl); err != nil {
-		return fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
+	more, err := c.endBisect(ctx, w, sl)
+	kept = append(kept, more...)
+	if err != nil {
+		return kept, fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
 	}
 	if err := c.slots.Release(ctx, sl, c.pool(repo, n), reason); err != nil {
-		return fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
+		return kept, fmt.Errorf("release %s of %s: %w", cp.Name, workKey(w), err)
 	}
-	return c.dropFixRef(ctx, w, repo.MainClone)
+	return kept, c.dropFixRef(ctx, w, repo.MainClone)
 }
 
 // releaseHead is a release's look at checkout sl's HEAD (fixOwnHead): it
 // fetches PR work w's head into its fix ref in clone first, so the commits
 // pushed since the claim count as pushed and only those on no remote are
 // kept, then takes HEAD as the checkout's own whatever you typed in the
-// fix's panes. A release never holds on a commit.
-func (c *copySet) releaseHead(ctx context.Context, w registry.PRWork, sl store.Slot, clone string) error {
+// fix's panes. A release never holds on a commit. It returns the commits it
+// kept.
+func (c *copySet) releaseHead(ctx context.Context, w registry.PRWork, sl store.Slot, clone string) ([]fixwork.KeptCommit, error) {
 	head := ""
 	if w.Number > 0 && fsx.Exists(clone) && fsx.Exists(sl.Path) {
 		var err error
 		if head, err = c.git.FetchPRInto(ctx, clone, w.Number, fixRef(w.Number)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	return c.fixOwnHead(ctx, w, sl, head, "its release")
@@ -1021,19 +1072,20 @@ func (c *copySet) releaseHead(ctx context.Context, w registry.PRWork, sl store.S
 // and reset come next). A HEAD that moved to the start is then the
 // checkout's own (fixOwnHead), so the release's guard finds it recorded;
 // the release's reset moves it to origin/<base>. A per-PR checkout's
-// removal deletes the bisect with the worktree.
-func (c *copySet) endBisect(ctx context.Context, w registry.PRWork, sl store.Slot) error {
+// removal deletes the bisect with the worktree. It returns what that last
+// look kept (nothing, unless a keep before it was cut).
+func (c *copySet) endBisect(ctx context.Context, w registry.PRWork, sl store.Slot) ([]fixwork.KeptCommit, error) {
 	cur, err := c.st.SlotByID(ctx, sl.ID)
 	if err != nil || !fsx.Exists(cur.Path) {
-		return err
+		return nil, err
 	}
 	head, err := c.git.RevParse(ctx, cur.Path, "HEAD")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, start, err := c.git.BisectHeads(ctx, cur.Path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	at := cmp.Or(start, head)
 	ended, err := c.git.BisectReset(ctx, cur.Path, at)
@@ -1042,12 +1094,12 @@ func (c *copySet) endBisect(ctx context.Context, w registry.PRWork, sl store.Slo
 		ended, err = c.git.BisectReset(ctx, cur.Path, head)
 	}
 	if err != nil || !ended {
-		return err
+		return nil, err
 	}
 	c.event(ctx, cur.Name, "info", "factory.fix_bisect_ended", fmt.Sprintf("%s: the bisect left in progress, its commits kept, ended at %s before its release",
 		cur.Name, textx.ShortSHA(at)))
 	if at == head {
-		return nil
+		return nil, nil
 	}
 	return c.fixOwnHead(ctx, w, cur, "", "its release")
 }
@@ -1072,34 +1124,38 @@ func (c *copySet) dropFixRef(ctx context.Context, w registry.PRWork, clone strin
 // fixer's residue, named in a slot.discarded event and removed), delete_ref
 // (its fix ref), worktree_prune and mark_removed (its PR and assignment
 // let go). A removing checkout resumes after its guard ran again; a
-// removed one is done. No teardown and no database: it has none.
-func (c *copySet) removePerPR(ctx context.Context, w registry.PRWork, sl store.Slot, reason string) error {
+// removed one is done. No teardown and no database: it has none. It
+// returns the commits its guard kept, with an error too.
+func (c *copySet) removePerPR(ctx context.Context, w registry.PRWork, sl store.Slot, reason string) ([]fixwork.KeptCommit, error) {
 	subject := "slot:" + sl.Name + ":remove"
+	var kept []fixwork.KeptCommit // what the guard kept, also when it or a later step then failed
 	guard := func(ctx context.Context) error {
 		if err := c.paneInPath(ctx, sl.Path, store.PR{}, nil, workKey(w)); err != nil {
 			return err
 		}
-		if err := c.releaseHead(ctx, w, sl, sl.MainClone); err != nil {
+		k, err := c.releaseHead(ctx, w, sl, sl.MainClone)
+		kept = append(kept, k...)
+		if err != nil {
 			return err
 		}
 		return c.slots.Guard(ctx, sl)
 	}
 	switch sl.State {
 	case store.SlotRemoved:
-		return nil
+		return nil, nil
 	case store.SlotRemoving:
 		if err := guard(ctx); err != nil {
-			return err
+			return kept, err
 		}
 	default:
 		if err := steps.ResetSubject(ctx, c.st, subject); err != nil {
-			return err
+			return nil, err
 		}
 		if err := steps.Step(ctx, c.st, subject, "guard", guard); err != nil {
-			return err
+			return kept, err
 		}
 		if err := c.st.TransitionSlot(ctx, sl.ID, []string{sl.State}, store.SlotRemoving, nil); err != nil {
-			return err
+			return kept, err
 		}
 	}
 	for _, s := range []struct {
@@ -1130,11 +1186,11 @@ func (c *copySet) removePerPR(ctx context.Context, w registry.PRWork, sl store.S
 		}},
 	} {
 		if err := steps.Step(ctx, c.st, subject, s.name, s.fn); err != nil {
-			return err
+			return kept, err
 		}
 	}
 	c.dropEmptyFolders(sl.Path)
-	return nil
+	return kept, nil
 }
 
 // dropEmptyFolders removes the folders of per-PR checkout path's repository

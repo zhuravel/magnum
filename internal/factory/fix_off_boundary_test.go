@@ -37,7 +37,7 @@ func (r *settleRig) reReviewOfCycle2(w registry.PRWork, counts [4]int) {
 // then ends the loop where cycle 3 would start: its words say why and what
 // the re-review left in the cap's form, quietly (fix.ended) without calls,
 // as needs you with the calls the loop carries. The answer to --off says
-// so.
+// what still finishes and names the stop.
 func TestFixOffDuringALoopEndsItAtItsCycleBoundary(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -70,9 +70,10 @@ func TestFixOffDuringALoopEndsItAtItsCycleBoundary(t *testing.T) {
 			}
 			r.clock.Add(time.Minute)
 			q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR})
-			if want := "the loop at work (fixing, cycle 2 of 5) ends after its current cycle's re-review"; q.State != registry.RequestDone ||
-				!strings.Contains(q.Result, want) {
-				t.Fatalf("fix --off: %s %q, want it to say %q", q.State, q.Result, want)
+			if want := "the factory starts no new fix of example/shop#7; the loop at work runs on (fixing, cycle 2 of 5): its fixer's turn, " +
+				"local review, push and re-review still finish, then it ends; `magnum abort example/shop#7` stops it now, before the push, " +
+				"and keeps the fixer's commits"; q.State != registry.RequestDone || q.Result != want {
+				t.Fatalf("fix --off: %s %q, want %q", q.State, q.Result, want)
 			}
 			r.reReviewOfCycle2(w, [4]int{0, 0, 1, 0})
 			got := r.work(w.ID)
@@ -135,4 +136,108 @@ func TestFixOnBeforeTheBoundaryKeepsTheLoop(t *testing.T) {
 	if got := r.work(w.ID); got.Cycle != 3 || got.Phase != registry.PRWorkFixing {
 		t.Fatalf("the loop is %s at cycle %d, want fixing cycle 3", got.Phase, got.Cycle)
 	}
+}
+
+// The answer to --off on a loop at work says what of its cycle still
+// finishes, by its phase, and names the command that stops it now, which
+// keeps the fixer's commits: before the push while the cycle has not
+// reached it, and without those words from the push on. It said "the loop
+// at work (local_review, cycle 1 of 5) ends after its current cycle's
+// re-review: stop it to end it now", which named no command; a stop
+// followed 4 of 6 such answers within 16 seconds.
+func TestFixOffDuringALoopSaysWhatStillRunsAndThatAbortStopsItNow(t *testing.T) {
+	const lead = "the factory starts no new fix of example/shop#7; the loop at work runs on "
+	for _, tc := range []struct {
+		name, phase string
+		settle      bool // a held loop whose fixer's ended turn waits for its settle
+		want        string
+	}{
+		{name: "fixing", phase: registry.PRWorkFixing, want: lead + "(fixing, cycle 1 of 5): its fixer's turn, local review, push and re-review " +
+			"still finish, then it ends; `magnum abort example/shop#7` stops it now, before the push, and keeps the fixer's commits"},
+		{name: "local review", phase: registry.PRWorkLocalReview, want: lead + "(local_review, cycle 1 of 5): its local review, push and " +
+			"re-review still finish, then it ends; `magnum abort example/shop#7` stops it now, before the push, and keeps the fixer's commits"},
+		{name: "pushing", phase: registry.PRWorkPushing, want: lead + "(pushing, cycle 1 of 5): its push and re-review still finish, then it " +
+			"ends; `magnum abort example/shop#7` stops it now and keeps the fixer's commits"},
+		{name: "reviewing", phase: registry.PRWorkReviewing, want: lead + "(reviewing, cycle 1 of 5): magnum's re-review of its push still " +
+			"finishes, then it ends; `magnum abort example/shop#7` stops it now and keeps the fixer's commits"},
+		{name: "held, its ended turn waits for its settle", phase: registry.PRWorkHeld, settle: true, want: lead + "(held, cycle 1 of 5): its " +
+			"local review, push and re-review still finish, then it ends; `magnum abort example/shop#7` stops it now, before the push, and " +
+			"keeps the fixer's commits"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			w := offWork(t, h, tc.phase)
+			if tc.settle {
+				if err := h.e.writeTurn(w, fixerTurn{Cycle: w.Cycle, Run: "run-1", State: turnSettlePending}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := h.e.switchFix(h.ctx, FixSwitchPayload{PRRef: shopPR}, true)
+			if err != nil || got != tc.want {
+				t.Fatalf("fix --off = %q, %v\nwant %q", got, err, tc.want)
+			}
+			if cur, err := h.reg.PRWorkByID(h.ctx, w.ID); err != nil || cur.FixOff == nil || cur.Phase != tc.phase {
+				t.Fatalf("the work after --off = %+v, %v, want it off and still %s: only the words changed", cur, err, tc.phase)
+			}
+		})
+	}
+}
+
+// --off on a loop that is held for you promises no re-review: the loop
+// starts no cycle, and the answer says where to read what it asks. It gave
+// the held loop the sentence of a loop at work ("the loop at work (held, …)
+// ends after its current cycle's re-review: stop it to end it now"), and
+// once caused a stop nobody needed.
+func TestFixOffOnALoopHeldForYouPromisesNoReReview(t *testing.T) {
+	h := newHarness(t)
+	w := offWork(t, h, registry.PRWorkHeld)
+	if err := h.reg.UpdatePRWork(h.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Set("cycle", 2) }); err != nil {
+		t.Fatal(err)
+	}
+	got, err := h.e.switchFix(h.ctx, FixSwitchPayload{PRRef: shopPR}, true)
+	want := "the factory no longer fixes example/shop#7; its loop is held for you (cycle 2 of 5) and starts no cycle: `magnum status " +
+		"example/shop#7` says what it asks"
+	if err != nil || got != want {
+		t.Fatalf("fix --off on a held loop = %q, %v\nwant %q", got, err, want)
+	}
+	for _, word := range []string{"re-review", "magnum abort", "runs on"} {
+		if strings.Contains(got, word) {
+			t.Fatalf("fix --off on a held loop says %q: %q", word, got)
+		}
+	}
+}
+
+// --off with no loop at work keeps its answer: an idle PR, and a queued fix
+// that goes back to idle.
+func TestFixOffWithNoLoopAtWorkKeepsItsAnswer(t *testing.T) {
+	for _, phase := range []string{registry.PRWorkIdle, registry.PRWorkQueued} {
+		t.Run(phase, func(t *testing.T) {
+			h := newHarness(t)
+			offWork(t, h, phase)
+			got, err := h.e.switchFix(h.ctx, FixSwitchPayload{PRRef: shopPR}, true)
+			if want := "the factory no longer fixes example/shop#7"; err != nil || got != want {
+				t.Fatalf("fix --off = %q, %v, want %q", got, err, want)
+			}
+		})
+	}
+}
+
+// offWork is the fix work of example/shop#7 in phase, cycle 1 of 5.
+func offWork(t *testing.T, h *harness, phase string) registry.PRWork {
+	t.Helper()
+	w, err := h.reg.EnsurePRWork(h.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.UpdatePRWork(h.ctx, w.ID, nil, phase, func(u *registry.PRWorkUpdate) {
+		u.Set("cycle", 1)
+		u.Set("cap", 5)
+		u.Set("head", headA)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if w, err = h.reg.PRWorkByID(h.ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	return w
 }

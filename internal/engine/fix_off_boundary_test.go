@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // `magnum fix --off` during a loop ends it at its next cycle boundary: the
@@ -25,8 +26,9 @@ func TestFixOffDuringAnEngineLoopEndsItAtItsCycleBoundary(t *testing.T) {
 	h.advance(time.Minute)
 	off := h.fix(FixPayload{Off: true})
 	h.handle()
-	want := "fix is off for PR #2: autofix leaves it to you; `magnum fix --on` lifts it; the fix loop at work (cycle 2 of 5) " +
-		"ends after its current cycle's re-review"
+	want := "fix is off for PR #2: autofix leaves it to you; `magnum fix --on` lifts it; the fix loop at work runs on " +
+		"(reviewing, cycle 2 of 5): magnum's re-review of its push still finishes, then it ends; " +
+		"`magnum abort talkable/talkable#2` stops it now"
 	if res := h.wantDone(off); res != want {
 		t.Errorf("--off answer = %q, want %q", res, want)
 	}
@@ -72,5 +74,40 @@ func TestAnEngineLoopAskedForWhileThePRWasOffKeepsItsCycles(t *testing.T) {
 	}
 	if st, ok := h.fixStateOf(2); !ok || st.Cycle != 2 {
 		t.Fatalf("fix state = %+v, %v; want cycle 2", st, ok)
+	}
+}
+
+// The answer to --off on a loop at work says what still finishes, by the
+// loop's phase, and names the command that stops it now, `magnum abort` with
+// the PR. magnum's own fixer pushes within its turn and its stop keeps no
+// commit under a ref (the slot goes back to the reviewed head), so the
+// answer for a fixer at work says where its unpushed commits stay, and
+// promises neither "before the push" nor kept commits as the factory's does.
+func TestFixOffDuringALoopSaysWhatStillRunsAndThatAbortStopsItNow(t *testing.T) {
+	storetest.Parallel(t)
+	const off = "fix is off for PR #2: autofix leaves it to you; `magnum fix --on` lifts it; the fix loop at work runs on "
+	for _, tc := range []struct{ name, phase, want string }{
+		{"fixing", FixPhaseFixing, off + "(fixing, cycle 2 of 5): its fixer's turn, push and re-review still finish, then it ends; " +
+			"`magnum abort talkable/talkable#2` stops it now and leaves what the fixer committed and did not push in its slot's reflog only"},
+		{"reviewing", FixPhaseReviewing, off + "(reviewing, cycle 2 of 5): magnum's re-review of its push still finishes, then it ends; " +
+			"`magnum abort talkable/talkable#2` stops it now"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := fixHarness(t)
+			pr := fixablePR(h, "zhuravel", map[string]int{"P2": 1})
+			st := FixState{Cycle: 2, Cap: 5, Phase: tc.phase, Head: fixHead, Since: fixHead, By: fixBy, StartedAt: h.clock.Now()}
+			if err := h.e.setFixState(h.ctx, pr.ID, st); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(time.Minute)
+			id := h.fix(FixPayload{Off: true})
+			h.handle()
+			if res := h.wantDone(id); res != tc.want {
+				t.Errorf("--off answer = %q\nwant %q", res, tc.want)
+			}
+			if strings.Contains(h.wantDone(id), "before the push") || strings.Contains(h.wantDone(id), "keeps the fixer's commits") {
+				t.Error("the answer promises what magnum's own stop does not do")
+			}
+		})
 	}
 }

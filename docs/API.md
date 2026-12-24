@@ -19880,9 +19880,10 @@ type Copies interface {
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
 	MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
 	FixClone(ctx context.Context, w registry.PRWork) (string, error)
-	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error
+	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
+	FixKeptRefs(ctx context.Context, clone string, number int) (refs []string, ok bool, err error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
 	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)
@@ -19895,27 +19896,29 @@ type Copies interface {
 	Repair(ctx context.Context, name string) error
 	Outages(ctx context.Context) ([]Outage, error)
 }
-    Copies are the repositories' copies the tasks work in (copies.go):
-    a claim for a task (the copy it used last first), its release, how many
-    are free, the copies reserved and for which task, the copy's local server
-    (whether it still runs, which a QA boot asks between its probes), the
-    factory's headless Chrome for a copy's QA run (its profile in dir/chrome,
-    cdp its DevTools endpoint, http://127.0.0.1:<port>), the reconcile of the
-    servers and the browsers after a restart, and the broken copies (the one
-    whose backoff repair is due, its repair, and the repositories whose every
-    copy broke the same way: repair.go). The fixes of your PRs claim checkouts
-    of their own (fix_copies.go): a fix copy, set apart from the tasks',
-    or a per-PR checkout without databases, at the PR's remote head, its move to
-    the daemon's merge of the PR's parent (MoveFix, the claim's protocol at the
-    merge), the main clone a fix of the PR works from (FixClone: the request's
-    and the ask's look at the merge with the base, and the look's base check,
-    fix_open_base.go, fetch into it), its release (a per-PR checkout's removal)
-    and the checkouts the PRs' fix work holds. Before QA starts a copy's server,
-    SchemaBehind reads how its development database lacks the code's migrations,
-    and ResetDB reloads its databases (copies_schema.go). FastForward moves a
-    task's branch in its copy to a commit of the factory's own on top of its
-    head (a stacked task's merge of its base, stack.go) after the copy's guard,
-    as a claim's steps do.
+    Copies are the repositories' copies the tasks work in (copies.go): a claim
+    for a task (the copy it used last first), its release, how many are free,
+    the copies reserved and for which task, the copy's local server (whether it
+    still runs, which a QA boot asks between its probes), the factory's headless
+    Chrome for a copy's QA run (its profile in dir/chrome, cdp its DevTools
+    endpoint, http://127.0.0.1:<port>), the reconcile of the servers and the
+    browsers after a restart, and the broken copies (the one whose backoff
+    repair is due, its repair, and the repositories whose every copy broke the
+    same way: repair.go). The fixes of your PRs claim checkouts of their own
+    (fix_copies.go): a fix copy, set apart from the tasks', or a per-PR checkout
+    without databases, at the PR's remote head, its move to the daemon's merge
+    of the PR's parent (MoveFix, the claim's protocol at the merge), the main
+    clone a fix of the PR works from (FixClone: the request's and the ask's look
+    at the merge with the base, and the look's base check, fix_open_base.go,
+    fetch into it), its release (a per-PR checkout's removal) and the checkouts
+    the PRs' fix work holds; a claim, a move and a release answer the commits
+    on no remote they kept under refs of the main clone (FixCheckout.Kept,
+    ReleaseFix), which PruneFixKept deletes and FixKeptRefs lists (fix_kept.go).
+    Before QA starts a copy's server, SchemaBehind reads how its development
+    database lacks the code's migrations, and ResetDB reloads its databases
+    (copies_schema.go). FastForward moves a task's branch in its copy to a
+    commit of the factory's own on top of its head (a stacked task's merge of
+    its base, stack.go) after the copy's guard, as a claim's steps do.
 
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
@@ -20357,6 +20360,7 @@ type FixCheckout struct {
 	Port       int
 	Env        map[string]string
 	MainClone  string
+	Kept       []fixwork.KeptCommit
 }
     FixCheckout is the checkout a PR's fix works in: a fix copy of its
     repository (Number, the copy's, with the copy's Port and Env) or its
@@ -20364,7 +20368,11 @@ type FixCheckout struct {
     the claim fetched (or the daemon's merge of the parent on it: MoveFix),
     and the main clone it shares its objects and refs with (MainClone:
     the [[factory.repo]]'s, else the one a per-PR checkout was added from,
-    which magnum's slots share), where the base is fetched.
+    which magnum's slots share), where the base is fetched. Kept are the commits
+    on no remote that the claim or the move kept under refs of the main clone
+    before it moved the checkout's HEAD away or let a checkout of the other
+    kind go (keepUnpushed); a claim or a move that failed answers them too,
+    with nothing else of the checkout, since a keep is never made twice.
 
 func (f FixCheckout) PerPR() bool
     PerPR reports whether the checkout is a per-PR checkout, not a fix copy.
@@ -27008,9 +27016,10 @@ type FixLoop struct {
     ("" when all of it read): the rest still reads. Look is the look's raise of
     the PR's open ledger (pr_work.ledger_json): its raised keys, the message
     magnum stores for it and the calls it names (fixwork.Ledger.LookCalls),
-    the backoff after its failed starts (fixwork.Ledger.StartFail) and your
-    stop's hold of autofix (fixwork.Ledger.Stopped), the rest of the ledger
-    left out; zero when the ledger does not read. Holds are magnum's own threads
+    the backoff after its failed starts (fixwork.Ledger.StartFail), your stop's
+    hold of autofix (fixwork.Ledger.Stopped) and the commits the factory kept
+    of the PR's fix checkout (fixwork.Ledger.Kept), the rest of the ledger left
+    out; zero when the ledger does not read. Holds are magnum's own threads
     the loop holds for you (the reversals it goes on beside: their calls are
     among Carried), which `magnum fix --decide` takes only once the loop ended
     (fixwork.WhileHeld says so while it runs). Defaults are the author's calls
@@ -27677,6 +27686,11 @@ const HeldRestart = "restart"
 const KVPRFixOwnerGlob = "pr.*.fix_owner"
     KVPRFixOwnerGlob matches every KVPRFixOwner row, for one read of them all
     (FactoryFixed).
+
+const KeptUntil = "until 14 days after the PR closes"
+    KeptUntil is how long a kept commit's ref stays, in words: the factory
+    deletes a PR's kept refs 14 days after the PR closed or merged (its
+    fixKeptKeep, which a test holds these words to).
 
 const LookAlertWindow = 24 * time.Hour
     LookAlertWindow is how long the factory's look alerts a set of raised
@@ -30156,6 +30170,41 @@ func (j JudgedRemark) Names(r ExternalRemark) bool
     the same author (github.SameLogin, an "@" before it dropped). A line whose
     author or place is not r's names nothing.
 
+type KeptCommit struct {
+	Ref     string    `json:"ref"`
+	SHA     string    `json:"sha"`
+	Commits int       `json:"commits,omitempty"`
+	Clone   string    `json:"clone"`
+	At      time.Time `json:"at"`
+}
+    KeptCommit is a commit of a PR's fix checkout that the factory kept under
+    Ref in the repository's main clone (Clone, its path on this machine): SHA
+    carried Commits commits on no remote when it was kept, at At (0: the count
+    could not be read). The ref stays until the factory prunes it (KeptUntil) or
+    you delete it; the ledger drops the record once the ref is gone.
+
+func (k KeptCommit) Count() string
+    Count is how many commits the kept commit carries, in words: "1 commit on no
+    remote", "4 commits on no remote", and "commits on no remote" for a count
+    that could not be read.
+
+func (k KeptCommit) Line(clone string) string
+    Line says the kept commit in one line of a list whose reader knows the PR,
+    as `magnum factory status` does: how many commits, the ref and the command
+    that takes them (clone: Take's).
+
+func (k KeptCommit) Take(clone string) string
+    Take is the git command that takes the kept commits, with what it does:
+    a cherry-pick of one commit, and for several the log that lists them and the
+    merge that takes them. clone is the main clone as the command names it ("":
+    its path, quoted for a shell when it needs it; a caller that shortens the
+    path passes its own word).
+
+func (k KeptCommit) Words() string
+    Words say the kept commit whole, as the stop's answer and the fix.kept event
+    do: how many commits, the ref, the clone, how long the ref stays and the
+    command that takes them.
+
 type LaterWork struct{ Description, Base bool }
     LaterWork is what a later cycle's job was handed again of what an earlier
     cycle may have left (CarriedLeft): the description, when the review it fixes
@@ -30258,6 +30307,12 @@ type Ledger struct {
 	// turn went out (the engine's: at the loop's start): one such loop a
 	// head. "" for none.
 	ConflictLoop string `json:"conflict_loop,omitempty"`
+	// Kept are the commits of the PR's fix checkouts the factory kept under
+	// refs of the main clone (kept.go: KeptCommit), oldest first, while those
+	// refs are there: the factory records one at each keep and drops it once
+	// its ref is gone (its prune, 14 days after the PR closed, or your `git
+	// update-ref -d`). Empty in a ledger of magnum's.
+	Kept []KeptCommit `json:"kept,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -30276,10 +30331,21 @@ type Ledger struct {
     (WaitAt, WaitWhy: tried again openReadRetry later), and the PR's current
     spell of activity (Spell, the settle's).
 
+func (l *Ledger) AddKept(kept ...KeptCommit)
+    AddKept adds the kept commits to the ledger's list, oldest first, in a list
+    of its own (never the one another copy of the ledger shares): one whose ref
+    the list has already takes that record's place (a ref kept again after you
+    deleted it).
+
 func (l Ledger) Clone() Ledger
     Clone is a copy of l that shares no map, slice or request with it:
     the factory's look changes its step's ledger in place (a prune, a seed,
     a request's answer) and compares it with the one it read before it writes.
+
+func (l *Ledger) DropKept(refs []string) bool
+    DropKept drops from the ledger's list the kept commits whose ref is
+    among refs (the refs the main clone has no more), in a list of its own,
+    and reports whether it dropped any.
 
 func (l *Ledger) DropStaleHolds(head string, reviewed time.Time)
     DropStaleHolds drops from the ledger your stop's hold that holds autofix off

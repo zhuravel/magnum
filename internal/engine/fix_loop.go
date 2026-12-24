@@ -470,6 +470,24 @@ func (e *Engine) offEnds(ctx context.Context, job *fixJob) bool {
 	return ok && off.EndsLoop(job.state.StartedAt)
 }
 
+// offLoopWords is what the answer to `magnum fix --off` says of the loop at
+// work (st; label is the PR as `magnum abort` takes it): the loop runs on to
+// its cycle boundary (offEnds), what still finishes by its phase, and the
+// command that stops it now. magnum's own fixer pushes within its turn, and
+// a stop puts its slot back at the reviewed head without keeping a commit
+// under a ref (Slots.Resync), so for a fixer at work the words say where the
+// commits it did not push stay, and never "before the push" or that the
+// commits are kept, as the factory's answer does (its stop keeps them under
+// a ref, internal/factory's offLoopWords).
+func offLoopWords(st FixState, label string) string {
+	still, left := "its fixer's turn, push and re-review still finish", " and leaves what the fixer committed and did not push in its slot's reflog only"
+	if st.Phase == FixPhaseReviewing {
+		still, left = "magnum's re-review of its push still finishes", ""
+	}
+	return fmt.Sprintf("the fix loop at work runs on (%s, cycle %d of %d): %s, then it ends; `magnum abort %s` stops it now%s",
+		st.Phase, st.Cycle, st.Cap, still, label, left)
+}
+
 // endLoopForOff ends, at its cycle boundary, a loop whose PR you took out of
 // autofix after it started (offEnds), where its next cycle would start, as
 // endLoopForHandover does: its row goes (while it is still raw) and

@@ -301,6 +301,31 @@ func TestAFixLoopReadsTheBackoffOfItsFailedStarts(t *testing.T) {
 	}
 }
 
+// The commits the factory kept of a PR's fix checkout read from the PR
+// work's ledger (FixLoop.Look.Kept), which the PR's card names with the git
+// command that takes them; a ledger without one reads none. Mutant: the
+// ledger's kept not read.
+func TestAFixLoopReadsTheCommitsTheFactoryKept(t *testing.T) {
+	sha := strings.Repeat("c3", 20)
+	ledger := `{"kept":[{"ref":"refs/magnum/factory-kept/7/` + sha + `","sha":"` + sha + `","commits":1,"clone":"/srv/clones/shop",` +
+		`"at":"2026-11-16T09:10:00Z"}]}`
+	l := loopsLayout(t, loopRow("example/shop", 7, "idle", 0, ""), loopRow("example/shop", 8, "idle", 0, ""),
+		`UPDATE pr_work SET ledger_json = '`+ledger+`' WHERE number = 7`)
+	loops, err := ReadFixLoops(context.Background(), l, []PR{{"example/shop", 7}, {"example/shop", 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seven, _ := loops.Of("example/shop", 7)
+	want := fixwork.KeptCommit{Ref: "refs/magnum/factory-kept/7/" + sha, SHA: sha, Commits: 1, Clone: "/srv/clones/shop",
+		At: time.Date(2026, 11, 16, 9, 10, 0, 0, time.UTC)}
+	if len(seven.Look.Kept) != 1 || seven.Look.Kept[0] != want {
+		t.Errorf("#7's kept commits %+v, want %+v", seven.Look.Kept, want)
+	}
+	if eight, _ := loops.Of("example/shop", 8); len(eight.Look.Kept) != 0 {
+		t.Errorf("#8's kept commits %+v, want none", eight.Look.Kept)
+	}
+}
+
 // A kept attention stands while its loop is held for you with it and it is
 // not lifted (FixLoop.KeptAttention), in the words magnum would store
 // (fixwork.AttentionMessage), which `magnum fix --done` and d send as the

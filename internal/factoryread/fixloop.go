@@ -93,8 +93,9 @@ type FixAttention struct {
 // look's raise of the PR's open ledger (pr_work.ledger_json): its raised
 // keys, the message magnum stores for it and the calls it names
 // (fixwork.Ledger.LookCalls), the backoff after its failed starts
-// (fixwork.Ledger.StartFail) and your stop's hold of autofix
-// (fixwork.Ledger.Stopped), the rest of the ledger left out; zero when
+// (fixwork.Ledger.StartFail), your stop's hold of autofix
+// (fixwork.Ledger.Stopped) and the commits the factory kept of the PR's fix
+// checkout (fixwork.Ledger.Kept), the rest of the ledger left out; zero when
 // the ledger does not read. Holds are magnum's own threads the loop holds
 // for you (the reversals it goes on beside: their calls are among Carried),
 // which `magnum fix --decide` takes only once the loop ended
@@ -455,23 +456,25 @@ func scanFixLoop(rows *sql.Rows) (FixLoop, error) {
 }
 
 // lookRaise is the look's raise of raw, a PR work's open ledger
-// (FixLoop.Look): the raised keys, the message and the calls it names, and
+// (FixLoop.Look): the raised keys, the message and the calls it names,
 // the backoff after failed starts (StartFail, whose run may wait on you),
-// and your stop's hold of autofix (Stopped, which the wait's words say in
-// place of a next try), by the ledger's JSON names; zero for none, or one
-// that does not parse.
+// your stop's hold of autofix (Stopped, which the wait's words say in place
+// of a next try) and the commits the factory kept (Kept, which the PR's
+// card names), by the ledger's JSON names; zero for none, or one that does
+// not parse.
 func lookRaise(raw string) fixwork.Ledger {
 	var l struct {
-		Raised    []string           `json:"raised"`
-		RaisedMsg string             `json:"raised_msg"`
-		LookCalls []fixwork.LookCall `json:"look_calls"`
-		StartFail *fixwork.StartFail `json:"start_fail"`
-		Stopped   *fixwork.StopHold  `json:"stopped"`
+		Raised    []string             `json:"raised"`
+		RaisedMsg string               `json:"raised_msg"`
+		LookCalls []fixwork.LookCall   `json:"look_calls"`
+		StartFail *fixwork.StartFail   `json:"start_fail"`
+		Stopped   *fixwork.StopHold    `json:"stopped"`
+		Kept      []fixwork.KeptCommit `json:"kept"`
 	}
 	if raw == "" || json.Unmarshal([]byte(raw), &l) != nil {
 		return fixwork.Ledger{}
 	}
-	return fixwork.Ledger{Raised: l.Raised, RaisedMsg: l.RaisedMsg, LookCalls: l.LookCalls, StartFail: l.StartFail, Stopped: l.Stopped}
+	return fixwork.Ledger{Raised: l.Raised, RaisedMsg: l.RaisedMsg, LookCalls: l.LookCalls, StartFail: l.StartFail, Stopped: l.Stopped, Kept: l.Kept}
 }
 
 // loopFile is what ReadFixLoops reads of a loop's record (the factory's

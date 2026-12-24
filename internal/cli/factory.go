@@ -283,7 +283,10 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 			"the factory's tasks: each one's key (its Jira key, or "+
 			"`task <id>` for a free prompt), kind, state, stage and what it waits on. An active task that names no wait "+
 			"of its own waits on the hold that stops every stage (herdr down, the machine's infrastructure hold): "+
-			"`held: MySQL does not answer (since 17:03)`. --json prints the same as "+
+			"`held: MySQL does not answer (since 17:03)`. A commit the factory kept of a PR it fixes (the fixer's commits "+
+			"on no remote that a stop, a release or a claim's switch left on no branch) has a line of its own, `kept commit "+
+			"owner/repo#N: …`, with the ref in the repository's main clone and the git command that takes it "+
+			"(`kept_commits` in --json). --json prints the same as "+
 			"JSON, with that hold as the task's `held_by`, and `needs_you` while the daemon runs: the list `magnum needs --json` "+
 			"prints, what the daemon's toast counts as \"N need you\" (needs.json, its last list), the rows its screen's home "+
 			"puts in NEEDS YOU and the open PRs magnum's registry says wait on you, one item per PR, oldest first, the parts it "+
@@ -304,13 +307,16 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 // PRs whose fix work the factory runs no Codex on, in the board's words
 // (factory.CodexFlagLines: "example/shop#7: Codex flagged · judge
 // claude-judge"). Fixes are the look's verdicts of fixing or needs you of the
-// PRs the factory fixes, in its words (factoryFixItems).
+// PRs the factory fixes, in its words (factoryFixItems). KeptCommits are the
+// commits the factory kept of the PRs it fixes, each with the git command
+// that takes it, in the status's lines (factoryKeptCommits).
 type factoryStatusJSON struct {
-	Daemon     factoryDaemonJSON `json:"daemon"`
-	Daemons    []daemonControl   `json:"daemons"`
-	Tasks      []factoryTaskJSON `json:"tasks"`
-	CodexFlags []string          `json:"codex_flags,omitempty"`
-	Fixes      []string          `json:"fixes,omitempty"`
+	Daemon      factoryDaemonJSON `json:"daemon"`
+	Daemons     []daemonControl   `json:"daemons"`
+	Tasks       []factoryTaskJSON `json:"tasks"`
+	CodexFlags  []string          `json:"codex_flags,omitempty"`
+	Fixes       []string          `json:"fixes,omitempty"`
+	KeptCommits []string          `json:"kept_commits,omitempty"`
 	// NeedsYou is what waits on you while the factory daemon runs, the
 	// list `magnum needs` prints (factoryNeeds): the items it last listed
 	// (needs.json, which its toast's "N need you" counts), its home's rows
@@ -490,6 +496,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		fmt.Fprintf(c.Stderr, "magnum factory status: warning: %v\n", err)
 	}
 	autofix := factoryAutofixHolds(c, now) // what keeps autofix off a PR: your stop's hold, a failed start's backoff
+	kept := factoryKeptCommits(c)          // the commits a stop, a release or a claim's switch kept (factory_kept.go)
 	flags := factoryCodexFlags(c)          // the PRs whose work runs no Codex: magnum's flag, the factory's mark
 	fixes := factoryFixItems(c)            // what the factory's fixers work on each PR, and what a final cycle left you
 	for _, j := range jobs {               // a loop that has sent no turn yet waits to start (factory_drain.go: fixJobState)
@@ -499,7 +506,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	shell := factoryShellPATH(c, pid)
 	if asJSON {
 		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid, ShellPATH: shell}, Daemons: daemons, Tasks: []factoryTaskJSON{},
-			CodexFlags: flags, Fixes: fixes}
+			CodexFlags: flags, Fixes: fixes, KeptCommits: kept}
 		for _, h := range holds {
 			out.Daemon.Holds = append(out.Daemon.Holds, factoryHoldJSON{Kind: h.Kind, Repo: h.Repo, Reason: h.Reason, Since: h.Since})
 		}
@@ -559,6 +566,9 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	}
 	for _, line := range autofix {
 		fmt.Fprintln(c.Stdout, "autofix holds "+statusSafe(line, 0))
+	}
+	for _, line := range kept {
+		fmt.Fprintln(c.Stdout, "kept commit "+statusSafe(line, 0))
 	}
 	for _, line := range flags {
 		fmt.Fprintln(c.Stdout, "codex flag "+statusSafe(line, 0))
