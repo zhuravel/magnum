@@ -378,6 +378,9 @@ type Deps struct {
 	Layout paths.Layout
 	Store  *store.Store
 	Logger *slog.Logger
+	// LogRepeats takes the log warnings that repeated (log_repeats.go; nil =
+	// not counted). FromApp sets the App's counter.
+	LogRepeats func() []app.LogRepeat
 	// Now is the clock (nil = time.Now); Sleep waits honouring ctx (nil = a
 	// timer). Tests replace both.
 	Now   func() time.Time
@@ -1337,6 +1340,9 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		MemoryRunner: a.Runner, CodexLogin: usage.CodexLogin, ClaudeLogin: usage.ClaudeLogin,
 		agentHooks: &hookRouter{}, // the pane agents below register in the engine's
 	}
+	if a.LogRepeats != nil {
+		d.LogRepeats = a.LogRepeats.Take
+	}
 	if a.Agents != nil {
 		d.CodexHome = a.Agents.CodexHome
 	}
@@ -1828,6 +1834,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.noteGitHubBudget(ctx)  // github_cost.go: a run of low budget begins or ends
 	e.noteGitHubOutside(ctx) // github_cost.go: a window's spend outside magnum reached a fifth
 	e.flushGitHubCost(ctx, false)
+	e.noteLogRepeats(ctx)  // log_repeats.go
 	e.tendRebootDrain(ctx) // reboot_drain.go: its acknowledgement, once every start path of the tick ran
 	e.surface(ctx)
 	return errors.Join(errs...)

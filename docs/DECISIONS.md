@@ -29757,8 +29757,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `github.budget_recovered` and `daemon.service_up` are out, with their reasons, in `NotCounted`.
   `rules.go` holds the rules on repetition: three failed repairs of one slot in 24 hours and an agent CLI held for
   over 6 hours need a person; a kind of warning written 100 times in 24 hours, a slot repaired three times, a PR
-  whose park failed for three causes and five outages are mentioned. The limit of 100 lies between the usual days
-  (under 70 of any kind) and the bad ones (190 to 811 of one kind) of three weeks of logs. A paused tool gets no
+  whose park failed for three causes, five outages and a repeated log line (the entry below) are mentioned. The limit of 100 lies between the usual days
+  (under 70 of any kind) and the bad ones (163 to 811 of one kind) of three weeks of logs. A paused tool gets no
   rule, though one was planned: a usage limit can last days and is not broken, and a login needs a person from its
   first minute, with no repair before it.
   Rejected: counting raises alone (a raise the next round took back would count); reading the factory's events (free
@@ -29768,6 +29768,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestABusyAgentsEndIsARepairOnlyWhenItIsIdle (engine); TestStatusSaysTodaysIncidents,
   TestStatusSaysWhatTheIncidentRulesFind, TestStatsIncidentsPrintsALineADayAndTheTotal,
   TestStatsIncidentsSaysWhereItsEventsEnd (cli); TestEventsOfKindsOrLevelsSince (store). No new dependencies.
+- **A warning the log repeats becomes an event** (2026-12-24). One cause wrote 1,648 identical warnings to the
+  daemon's log in three days, and nobody saw it: a log line reaches no screen. `app.LogRepeats` wraps the review
+  daemon's log handler and counts its warnings and errors by message, in memory. A message that came 20 times or more
+  within an hour (that cause wrote 23 an hour) becomes one `log.repeated` event once the hour is over, so its count is
+  the whole hour's, and at most one a day per message; the daily line mentions it. The handler never writes to the
+  registry itself: the registry has one connection, and a log call from inside a transaction would wait for it
+  forever, so the engine's tick takes the reports. The event holds the first 80 characters after the redaction, the
+  count and the window. Only magnum's fixed sentences count: a line with a source (`src`: a command, a component's
+  formatted text) can hold paths and branch names, and one with a kind mirrors an audit event, which the rule on
+  repeated warnings counts from the registry. A restart forgets the hour under way. The factory daemon's log is not
+  counted: its events hold no data to say it with. Rejected: `Engine.logOnce` at each call, which hides a repeat
+  instead of counting it. Tests: TestARepeatedLogWarningIsReportedOnceADay,
+  TestARepeatedLogLineIsRedactedAndBounded, TestOnlyTheDaemonCountsItsLogWarnings (app),
+  TestARepeatedLogWarningIsAnEventAndInTheDailyLine (engine). No new dependencies.
 
 - **A detail read GitHub could not answer in time is asked again in smaller parts (2026-12-25).** The first poll after
   a restart with a new `detailsEpoch` asked for the Details of 69 pull requests of one repository. GitHub ended the

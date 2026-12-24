@@ -225,6 +225,9 @@ type App struct {
 	Sidebar *notify.Notifier
 
 	Logger *slog.Logger
+	// LogRepeats counts Logger's repeated warnings for the engine's tick;
+	// nil outside the daemon and with Options.Logger.
+	LogRepeats *LogRepeats
 
 	storePath string
 	closers   []func() error
@@ -455,6 +458,10 @@ func (a *App) initLogger(opts Options) error {
 		file = lf
 	}
 	a.Logger = NewLogger(file, stderr, opts.LogLevel)
+	if opts.Daemon {
+		a.LogRepeats = NewLogRepeats()
+		a.Logger = slog.New(a.LogRepeats.Handler(a.Logger.Handler()))
+	}
 	return nil
 }
 

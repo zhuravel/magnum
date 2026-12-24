@@ -2,6 +2,7 @@ package incidents
 
 import (
 	"cmp"
+	"encoding/json"
 	"maps"
 	"slices"
 	"strconv"
@@ -28,7 +29,8 @@ type Rule struct {
 	Limit  int
 	Until  string
 	// What follows: an incident (Class, Cause and Words as in a Row), or
-	// Mention, with {subject}, {kind} and {n}, the day's largest count.
+	// Mention, with {subject}, {kind}, {n}, the day's largest count, and
+	// {count}, the number the event's data gives.
 	Class        Class
 	Cause, Words string
 	Mention      string
@@ -55,6 +57,9 @@ var Rules = []Rule{
 	{Name: "a warning repeats", Levels: []string{"warn", "error"}, Window: 24 * time.Hour, Limit: 100,
 		Mention: "the warning {kind} repeated {n} times",
 		Why:     "a warning written a hundred times a day has a cause nobody looked at"},
+	{Name: "a log line repeats", Kinds: []string{"log.repeated"}, Window: 24 * time.Hour, Limit: 1,
+		Mention: `the log warning "{subject}" came {count} times in an hour`,
+		Why:     "it is in the daemon's log alone, which nobody reads; the daemon writes the event once a day per line"},
 }
 
 // counts reports whether r counts e, and under which group.
@@ -122,7 +127,18 @@ func applyRules(byDate map[string]*dayFold, events []Event, to time.Time) {
 		}) {
 			f := byDate[dateOf(t.at)]
 			f.mentions = append(f.mentions, strings.NewReplacer("{subject}", label(t.by.Subject), "{kind}", t.by.Kind,
-				"{n}", strconv.Itoa(t.n)).Replace(r.Mention))
+				"{n}", strconv.Itoa(t.n), "{count}", dataCount(t.by.Data)).Replace(r.Mention))
 		}
 	}
+}
+
+// dataCount is the number "count" of an event's data, "?" without one.
+func dataCount(data json.RawMessage) string {
+	var d struct {
+		Count *int `json:"count"`
+	}
+	if json.Unmarshal(data, &d) != nil || d.Count == nil {
+		return "?"
+	}
+	return strconv.Itoa(*d.Count)
 }

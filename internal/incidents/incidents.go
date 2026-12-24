@@ -239,7 +239,7 @@ func label(subject string) string {
 		return "magnum"
 	case ok && kind == "slot":
 		return "slot " + name
-	case ok && (kind == "pr" || kind == "tool"):
+	case ok && (kind == "pr" || kind == "tool" || kind == "log"):
 		return name
 	}
 	return subject

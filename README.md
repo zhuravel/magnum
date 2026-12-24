@@ -903,10 +903,11 @@ since 2026-12-24: 2 incidents stayed broken after a repair and needed you (1 thi
 ```
 
 A short table of rules adds what no single event says. A slot whose own repair failed three times in 24 hours, and
-an agent CLI held for more than 6 hours after its launches failed, count as broken and needing you. Four things are
+an agent CLI held for more than 6 hours after its launches failed, count as broken and needing you. Five things are
 only mentioned at the end of the line (`...; the warning slot.evict_failed repeated 400 times`): one kind of warning
 or error written 100 times or more in 24 hours, a slot repaired three times in 24 hours (its repair does not hold),
-a PR whose agents could not be parked for three causes, and five network or git host pauses. The rules run when the
+a PR whose agents could not be parked for three causes, five network or git host pauses, and one line of the review
+daemon's log that came 20 times or more in an hour (`log.repeated`, written once a day per line). The rules run when the
 line is read, and the table is `internal/incidents/rules.go`.
 
 Both read the review daemon's audit events when you ask, so a period reaches back as far as `keep_events` (30
