@@ -2305,6 +2305,54 @@ func TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup(t *testing.
 	}
 }
 
+// On 2026-12-24 a reviewer ran Jest through `node -e`: each child Jest
+// forked inherited the script, ran it again and forked its own, 2,039
+// processes in all. Every role that runs tests is told not to, in its
+// rendered prompt, its skill or, for codex-review, its rules.
+func TestEveryRoleThatRunsTestsKeepsTestRunnersOffInlineScripts(t *testing.T) {
+	says := []string{
+		"Never run Jest or any other test runner through `node -e`, `node -p` or another inline or one-off wrapper script",
+		"Run tests only with the repository's own test command",
+		"(`--runInBand` or `--maxWorkers=2`)",
+	}
+	const data = "to give a test generated data, write the data to a file in "
+	check := func(name, text string, want ...string) {
+		t.Helper()
+		for _, w := range want {
+			if n := strings.Count(text, w); n != 1 {
+				t.Errorf("%s says %d times, want once: %s", name, n, w)
+			}
+		}
+	}
+	for _, name := range []string{"claude-review.md", "claude-rereview.md", "claude-restart.md", "claude-review-local.md", "claude-simplify.md",
+		"judge-own-pass.md", "judge-initial.md", "judge-rereview.md", "judge-recovery.md", "judge-continue.md"} {
+		var fixture any = roleFixture()
+		if strings.HasPrefix(name, "judge-") {
+			fixture = judgeFixture()
+		}
+		got, err := RenderPrompt(prompt(t, name), fixture)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		check(name, got, append(says, data)...)
+	}
+	resolve, err := RenderPrompt(prompt(t, "staging-resolve.md"), stagingResolveFixture(1, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("staging-resolve.md", resolve, says...)
+	check("the fix skill", string(magnum.FixSkill), append(says, data)...)
+	factory, ok := prompts.Read("factory-shared.md")
+	if !ok {
+		t.Fatal("no embedded factory-shared.md")
+	}
+	_, rules, ok := strings.Cut(factory, `{{define "rules" -}}`)
+	if !ok {
+		t.Fatal("factory-shared.md has no rules block")
+	}
+	check("the factory's rules block", rules, append(says, data)...)
+}
+
 // On talkable#12032 two P3s were declined at net 0 and +2.2 and a P2 at net
 // -6: a net is the author's weighing of costs only they see, so the judge
 // answers the reason's facts, never the number, and posts no score of its own.

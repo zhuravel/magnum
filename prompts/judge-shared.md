@@ -95,7 +95,13 @@ In a re-review, list under `**Before the code**` only what changed, and never re
 {{- end}}
 {{- end}}
 
+{{define "test-runner" -}}
+Never run Jest or any other test runner through `node -e`, `node -p` or another inline or one-off wrapper script: its child processes inherit the inline script, run it again and start workers of their own, without end. Run tests only with the repository's own test command (its package script or bin stub, such as `yarn jest <files>`), with a worker limit where the runner starts workers (`--runInBand` or `--maxWorkers=2`), and to give a test generated data, write the data to a file in your scratch folder and point the test at it.
+{{- end}}
+
 {{define "review-rules"}}
+
+{{template "test-runner" .}}
 {{- template "notes-line-limit" .}}
 {{- if .PrepassFile}}
 

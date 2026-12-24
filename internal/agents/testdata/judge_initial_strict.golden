@@ -23,6 +23,8 @@ In a re-review, list under `**Before the code**` only what changed, and never re
 
 Strict review, posting: post the review at once with the `post_review` line, whatever it asks of the author. Never add `--hold` to that line, and write no `scope` in your result file.
 
+Never run Jest or any other test runner through `node -e`, `node -p` or another inline or one-off wrapper script: its child processes inherit the inline script, run it again and start workers of their own, without end. Run tests only with the repository's own test command (its package script or bin stub, such as `yarn jest <files>`), with a worker limit where the runner starts workers (`--runInBand` or `--maxWorkers=2`), and to give a test generated data, write the data to a file in your scratch folder and point the test at it.
+
 <magnum>
 mode: initial
 phase: candidates

@@ -9351,6 +9351,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestALeftoversStepThatFindsNothingToEndSaysSo, TestAnAgentThatShowsADialogAfterTheKeyHasNoLeftoversEnded,
     TestAnAgentThatStopsBeingMagnumsToStopAfterTheKeyHasNoLeftoversEnded, and the two "leave alone" tests, which now
     also assert no `EndLeftovers`. Each guard fails its test when it is removed.
+- **No role runs a test runner through an inline script** (2026-12-24). A round's Codex reviewer wanted to feed a
+  Jest test generated data and ran Jest through `node -e`, with a script that patched `fs` and called
+  `require("jest").run(process.argv.slice(1))`. Jest forks its workers with the parent's `execArgv`, which held
+  `-e <script>`: each child ran the script again instead of Jest's worker file, called `jest.run` with no
+  arguments (no `--runInBand`, the whole suite, the default workers), and its children did the same. It came to
+  2,039 node processes in one process group and 27 GB of swap, and the machine was unusable for half an hour.
+  - The prompts now say: never run Jest or another test runner through `node -e`, `node -p` or another inline or
+    one-off wrapper script; run tests only with the repository's own test command, with a worker limit
+    (`--runInBand` or `--maxWorkers=2`); and give a test generated data through a file in the scratch folder.
+  - Where: the claude-review prompts (initial, rereview, restart, local), claude-simplify, the judge's prompts
+    through the `test-runner` block of `judge-shared.md` (the judge skill is 2 bytes under its cap), the fix skill,
+    `staging-resolve.md` (without the generated data), the factory prompts' shared `rules` block, and
+    `config.CodexReviewRules`: codex-review has no prompt, only those developer instructions. An operator's own
+    `full_access_rules` replaces them and has to say it itself.
+  - A prompt is a request, not a limit: a guard in the daemon follows in a separate change.
+  - Tests: TestEveryRoleThatRunsTestsKeepsTestRunnersOffInlineScripts (agents) and
+    TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub (config).
 
 ## Screens and commands
 

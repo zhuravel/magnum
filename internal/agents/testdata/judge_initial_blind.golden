@@ -6,6 +6,8 @@ claude-simplify's report holds optional simplification proposals, each with its 
 
 Blind evaluation: magnum measures what a review of exactly `d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3` finds, so nothing written about the PR afterwards may reach you. The PR may be closed or merged and its GitHub head may have moved: skip the `state == open` check, and take `git diff 0123456789abcdef0123456789abcdef01234567..d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3` in this checkout as the diff and the review boundary, never GitHub's PR files or diff. Read the PR description and the commits up to `d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3` only. Do not read reviews, review comments, issue comments or replies (on this PR or elsewhere), CI results, or any commit, branch or tag newer than `d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3` (no `git log --all`, no `refs/magnum/*`, no `origin/master` past `0123456789abcdef0123456789abcdef01234567`). Otherwise the dry-run rules apply. The `notes` file is a scratch copy: update it as usual.
 
+Never run Jest or any other test runner through `node -e`, `node -p` or another inline or one-off wrapper script: its child processes inherit the inline script, run it again and start workers of their own, without end. Run tests only with the repository's own test command (its package script or bin stub, such as `yarn jest <files>`), with a worker limit where the runner starts workers (`--runInBand` or `--maxWorkers=2`), and to give a test generated data, write the data to a file in your scratch folder and point the test at it.
+
 <magnum>
 mode: initial
 run_id: r-20261003T120000-7
