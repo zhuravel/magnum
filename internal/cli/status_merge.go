@@ -38,7 +38,8 @@ type statusMerge struct {
 // config.SelfLogins, as the status comment's line and the board's are) and
 // GitHub has it open. The facts are the status comment's
 // (engine.MergeLineFacts), the factory's loops and clock those the report
-// r read (r.fixOwners: one read of its registry), and, as on the board,
+// r read (r.fixOwners: one read of its registry) with the pause asked of it
+// (engine.FactoryPaused), and, as on the board,
 // facts of a magnum daemon that stopped ticking (its last tick over four
 // polls old) are not current: the line then says "not known yet", never
 // what the registry last held.
@@ -51,7 +52,7 @@ func statusMergeOf(ctx context.Context, d statusDeps, r statusReport, pr store.P
 	}
 	owners := r.fixOwners
 	loops := func() (engine.MergeFactory, error) {
-		return engine.MergeFactory{Loops: owners.loops, Looks: owners.look.looks(now)}, owners.err
+		return engine.MergeFactory{Loops: owners.loops, Looks: owners.look.looks(now), Paused: engine.FactoryPaused(d.Layout, now)}, owners.err
 	}
 	var tick time.Time
 	if r.Daemon.LastTick != nil {

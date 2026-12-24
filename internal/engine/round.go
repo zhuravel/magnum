@@ -49,7 +49,10 @@ func backoff(attempts int) time.Duration {
 // PR itself), then to its whiteboard (whiteboardAfterRound, which reserves
 // the PR too), unless an abort, an ignore or a shutdown stopped the round.
 // The end of the factory's re-review is named before, under the
-// reservation (reservedRound).
+// reservation (reservedRound). Either way the round's end is then recorded
+// as over for the fix loop of the review it posted (fixDecided,
+// status_comment_merge.go), which the merge line of autofix = "own" waits
+// for.
 func (e *Engine) launch(ctx, rctx context.Context, job *roundJob) {
 	subject := prSubject(job.repo, job.pr.Number)
 	e.roundTails.Add(1) // while the reservation is still held: no gap for restartBusy
@@ -57,9 +60,11 @@ func (e *Engine) launch(ctx, rctx context.Context, job *roundJob) {
 		defer e.roundTails.Add(-1)
 		res, stopped := e.reservedRound(rctx, job, subject)
 		if stopped {
+			e.fixDecided(ctx, job.pr.ID, res.ReviewID)
 			return
 		}
 		e.safely(ctx, "fix", subject, func() { e.fixAfterRound(ctx, job, res) }, nil)
+		e.fixDecided(ctx, job.pr.ID, res.ReviewID)
 		e.safely(ctx, "whiteboard", subject, func() { e.whiteboardAfterRound(ctx, job.pr, res) }, nil)
 	})
 }

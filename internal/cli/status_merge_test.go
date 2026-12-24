@@ -11,10 +11,14 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 const (
@@ -318,4 +322,73 @@ func TestStatusOfAPRSaysWhyTheLookWaits(t *testing.T) {
 	if card, js := statusCard(t, d, smRepo+"#704"); statusMergeLines(card) != merge || strings.Contains(js, `"look"`) {
 		t.Errorf("a verdict of another head still gives its reason:\n%s", statusMergeLines(card))
 	}
+}
+
+// A pause asked of the factory (`magnum pause`, pause.json) reaches the
+// merge line of a PR it fixes on both of your screens: a fix in line starts
+// none until the pause ends, so `magnum status <pr>` and the board name no
+// fixer in line and say "automatic fixes are paused" instead. With no
+// pause, and after one whose end passed, the fixer waits in line. Mutant:
+// the pause not passed to engine.MergeFactory by the card or by the board.
+func TestThePauseAskedOfTheFactoryReachesTheMergeLine(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	d.Config.Factory.Fix = config.FactoryFixOn
+	f := newFixFactory(t, st, d.Layout)
+	pr := statusMergeSeed(t, st, now, statusMergePR{n: 713, result: `{"event":"COMMENT","verdict":"blocking","findings":{"P2":1,"P3":3}}`})
+	f.own(pr)
+	f.work(smRepo, 713, registry.PRWorkQueued, 1, nil)
+	f.file(smRepo, 713, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: fixwork.QueuedFixWords + fixwork.QueuedFixNextTick,
+		Head: smHead, At: time.Now().Add(time.Minute), Open: 1})
+	// The card reads at the fixture's clock, the board at the wall's: each
+	// daemon looked a moment before that.
+	lines := func() (card, board, word string) {
+		t.Helper()
+		lookAt(t, d.Layout, now)
+		if err := st.SetKV(ctx, store.KVDaemonLastTick, store.FormatTime(now.Add(-10*time.Second))); err != nil {
+			t.Fatal(err)
+		}
+		out, _ := statusCard(t, d, smRepo+"#713")
+		card, _, _ = strings.Cut(statusMergeLines(out), "\n")
+		lookAt(t, d.Layout, time.Now())
+		if err := st.SetKV(ctx, store.KVDaemonLastTick, store.FormatTime(time.Now())); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := prsRows(ctx, st, d.Config, prsOptions{View: tui.ViewAll, Sort: tui.SortUpdated, Desc: true}, prsSelfLogins(d.Config), d.Layout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if r.Number == 713 && r.Open != nil {
+				board, word = r.Open.Line, r.Open.Short
+			}
+		}
+		return card, board, word
+	}
+	const inLine = "not yet · the fixer waits in line · 1 problem to fix · 3 optional left"
+	const paused = "not yet · automatic fixes are paused · then 1 problem to fix · 3 optional left"
+	pause := func(p factory.Pause) {
+		t.Helper()
+		if err := factory.WritePause(d.Layout, p.Value()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name, want, wantWord string) {
+		t.Helper()
+		card, board, word := lines()
+		if card != "  merge:     "+want {
+			t.Errorf("%s: the card says\n%s\nwant\n  merge:     %s", name, card, want)
+		}
+		if board != "merge: "+want || word != wantWord {
+			t.Errorf("%s: the board says %q: %q, want %q: %q", name, word, board, wantWord, "merge: "+want)
+		}
+	}
+	check("no pause", inLine, "fixing 1/3")
+	pause(factory.Pause{Generation: 1, Since: now.Add(-time.Hour)})
+	check("a pause until `magnum resume`", paused, "paused")
+	if err := factory.RemovePause(d.Layout); err != nil {
+		t.Fatal(err)
+	}
+	pause(factory.Pause{Generation: 2, Since: now.Add(-2 * time.Hour), Until: now.Add(-time.Hour)})
+	check("a pause whose end passed", inLine, "fixing 1/3")
 }

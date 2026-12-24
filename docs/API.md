@@ -13078,6 +13078,12 @@ func EditNext(editor bool, evidence, editDay string, now time.Time) string
     its JSON: from learn editor, the evidence mark (KVLearnEvidence) and the day
     of its last start (KVLearnEditDay).
 
+func FactoryPaused(l paths.Layout, now time.Time) bool
+    FactoryPaused reports whether a pause is asked of the factory daemon of
+    layout l at now (pause.json, `magnum pause`): one with no end, one whose
+    end is still to come, or a record that does not read, over which the factory
+    holds a pause too. No file, or an empty one, is no pause.
+
 func FileModTime(path string) (time.Time, bool)
     FileModTime is SkewNote's reader of a binary's mtime on disk.
 
@@ -13401,14 +13407,17 @@ func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, lo
     are among them, the optional items the status comment's posted line counts,
     and whether its verdict is blocking. The fix loop is the factory's of a PR
     it fixes (its owner row, fixwork.FactoryFixes), else magnum's own rows,
-    and the look what the watch's automatic fix says of the head (mergeLook).
-    The checks are the head's as the merge judge reads the required ones, then
-    its rollup (mergeLineCI); the review gate is unread while the registry holds
-    none; the verdict is the judge's (waits.JudgeMerge over ReadMergeFacts),
-    and the staging deploy what the registry's staging record and the head's
-    file list say comes before the merge. Fresh is false when a read failed,
-    the factory's registry included; a record that does not parse is a fact of
-    its own (waits.MergeFixUnread, waits.MergeLookUnknown), never that.
+    and the look what the watch's automatic fix says of the head (mergeLook),
+    which also reads what keeps a loop from starting into the loop's state.
+    The calls are those on problems: a call on an optional item is among
+    the optional items, never both. The checks are the head's as the merge
+    judge reads the required ones, then its rollup (mergeLineCI); the review
+    gate is unread while the registry holds none; the verdict is the judge's
+    (waits.JudgeMerge over ReadMergeFacts), and the staging deploy what the
+    registry's staging record and the head's file list say comes before the
+    merge (mergeLineStaging). Fresh is false when a read failed, the factory's
+    registry included; a record that does not parse is a fact of its own
+    (waits.MergeFixUnread, waits.MergeLookUnknown), never that.
 
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
@@ -15785,16 +15794,19 @@ type MergeAsked struct {
     "" for a plan of a merge to make) and when the daemon planned it.
 
 type MergeFactory struct {
-	Loops *factoryread.FixLoops
-	Looks bool
+	Loops  *factoryread.FixLoops
+	Looks  bool
+	Paused bool
 }
     MergeFactory is one read of the factory for the merge lines: its fix
     loops (factoryread.ReadFixLoops, ReadEveryFixLoop) and whether its
     daemon still looks at the PRs it fixes (Looks: its last look, look.json,
     within fixwork.OpenStalePolls of its polls). Records of a factory that no
     longer looks say what was, not what is: a loop they show at work, in line
-    or under review is not known then, and so is what its look would decide;
-    a loop they show stopped still is.
+    or under review is not known then, and so is a loop its look would start;
+    a loop they show stopped still is, and so is a verdict that nothing is open:
+    a factory that does not look starts no fix. Paused is whether a pause is
+    asked of it (FactoryPaused): it starts no loop until that ends.
 
 type MergeLoops func() (MergeFactory, error)
     MergeLoops gives the factory's read (MergeFactory) to MergeLineFacts, which
@@ -26912,6 +26924,20 @@ const (
 )
     The kinds of a task's files the retro's classifier reads (TaskFile.Kind).
 
+const (
+	AutofixOwnPush = "own_push" // a review of a head the loop itself pushed, or one a cycle of it fixed: the loop's own, and it ended
+	AutofixNoFixer = "no_fixer" // no fixer can start on the PR: no fixer role its watch resolves, or its kind is off the PR
+)
+    Why autofix = "own" refuses a review for good (Autofix.Why).
+
+const (
+	AutofixFile = "autofix.json"
+)
+    The files of a PR work's folder ReadFixLoops reads: the loop's record,
+    its turn's, its verdict, the held merge's and autofix = "own"'s (the
+    factory's fix_loop.go, fix_session.go, fix_open.go, fix_held_merge.go and
+    fix_autofix.go).
+
 const CIPushedFile = "pushed.json"
     CIPushedFile is the factory's record of its last push in a PR work's folder
     (the factory's fix_ci_push.go), kept until its CI start decided on the push.
@@ -27001,6 +27027,19 @@ func WorkNodes(ctx context.Context, l paths.Layout, repo string, number int) ([]
 
 
 TYPES
+
+type Autofix struct {
+	Review  string `json:"review"`
+	Refused string `json:"refused"`
+	Why     string `json:"why"`
+}
+    Autofix is what the factory's autofix = "own" last decided on a review
+    of magnum's of one PR (autofix.json in the PR work's folder, which the
+    factory's fix_autofix.go writes): the run of the review it queued a loop
+    on (Review), and the run of the one it refuses to queue a loop on for a
+    reason that does not clear by itself (Refused), with that reason (Why:
+    AutofixOwnPush, AutofixNoFixer; another word is a later build's). The review
+    side's merge line reads the refusal: no fixer comes for that review.
 
 type CIRecords struct {
 	Start fixwork.CIStart
@@ -27133,6 +27172,7 @@ type FixLoop struct {
 	// registry older than the column), kept until magnum's flag of the PR
 	// reads back: the factory screen names it as the PR's flag.
 	CodexMark *fixwork.CodexMark
+	Autofix   Autofix
 }
     FixLoop is the factory's fix work on one of your PRs, as a reader of the
     PR's fix data shows it: the PR, its PR work row (Work, its id), where the
@@ -27172,7 +27212,9 @@ type FixLoop struct {
     whose safer option the PR's fixers took by default: information, no call,
     whose threads `magnum fix --decide` takes once the loop ended. LocalDefaults
     are the defaults the fixers took on the local review's findings, information
-    as well, which no thread carries.
+    as well, which no thread carries. Autofix is what autofix = "own" last
+    decided on a review of magnum's (autofix.json; zero for none, or one that
+    does not read).
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -56686,7 +56728,8 @@ const (
 type MergeCall struct {
 	URL, Question string
 }
-    MergeCall is a call the fix loop left the author: the link of its thread
+    MergeCall is a call the fix loop left the author on a problem (never one on
+    an optional item, which the optional count holds): the link of its thread
     ("" when not known) and the fixer's question in one sentence ("" for none),
     which only the local form shows.
 
@@ -56746,40 +56789,56 @@ type MergeFix struct {
 	State      MergeFixState
 	Cycle, Cap int
 	Head       string
+	Optional   bool
 }
     MergeFix is the PR's fix loop: its state, its cycle of at most Cap (0:
     not known) and, for MergeFixPushed, the head its fixer pushed ("": the PR's
-    head).
+    head). Optional says of a loop held for the author (MergeFixHeld) that every
+    call it left is on an optional item: those are counted among the optional
+    items, never as a decision, and block no merge.
 
 type MergeFixState string
     MergeFixState is where the PR's fix loop is, as the line says it.
 
 const (
-	MergeFixNone    MergeFixState = ""
-	MergeFixWorks   MergeFixState = "works"
-	MergeFixPushed  MergeFixState = "pushed"
-	MergeFixQueued  MergeFixState = "queued"
-	MergeFixHeld    MergeFixState = "held"
-	MergeFixCapped  MergeFixState = "capped"
-	MergeFixStopped MergeFixState = "stopped"
-	MergeFixFailed  MergeFixState = "failed"
-	MergeFixOff     MergeFixState = "off"
-	MergeFixRestart MergeFixState = "restart"
-	MergeFixUnread  MergeFixState = "unread"
-	MergeFixStale   MergeFixState = "stale"
+	MergeFixNone     MergeFixState = ""
+	MergeFixWorks    MergeFixState = "works"
+	MergeFixPushed   MergeFixState = "pushed"
+	MergeFixQueued   MergeFixState = "queued"
+	MergeFixHeld     MergeFixState = "held"
+	MergeFixCapped   MergeFixState = "capped"
+	MergeFixStopped  MergeFixState = "stopped"
+	MergeFixFailed   MergeFixState = "failed"
+	MergeFixOff      MergeFixState = "off"
+	MergeFixPaused   MergeFixState = "paused"
+	MergeFixEnded    MergeFixState = "ended"
+	MergeFixNoFixer  MergeFixState = "no_fixer"
+	MergeFixDailyCap MergeFixState = "daily_cap"
+	MergeFixRestart  MergeFixState = "restart"
+	MergeFixUnread   MergeFixState = "unread"
+	MergeFixStale    MergeFixState = "stale"
 )
     The fix loop's states. MergeFixNone: no loop, or one that ended with nothing
     to say. MergeFixWorks: its fixer works on the PR now. MergeFixPushed:
     its fixer pushed and the loop waits for magnum's re-review. MergeFixQueued:
-    it waits in line (its first cycle, its next one, or a start that waits;
-    a paused factory's too, which no fixed field tells apart). MergeFixHeld:
-    it stopped for the author's decision. MergeFixCapped: it stopped at its
-    limit of cycles. MergeFixStopped: the author stopped it. MergeFixFailed:
-    it stopped on an error. MergeFixOff: automatic fixes are off for the PR.
-    MergeFixRestart: its next cycle waits for magnum's restart (a drain held
-    it). MergeFixUnread: its record does not read. MergeFixStale: its records
-    say that it works, waits or pushed, and the daemon that keeps them no longer
-    looks; under either of the last two magnum cannot tell who works on the PR.
+    it waits in line (its first cycle, its next one, or a start that waits).
+    MergeFixHeld: it stopped for the author's decision. MergeFixCapped:
+    it stopped at its limit of cycles. MergeFixStopped: the author stopped it,
+    and no loop starts by itself while that stop holds. MergeFixFailed:
+    it stopped on an error. MergeFixOff: automatic fixes are off for the PR (the
+    author's opt-out, or the fixes of the daemon that fixes it switched off).
+    MergeFixPaused: the daemon that fixes the PR is paused, so a loop in line,
+    or one that would be due, starts none until the pause ends. MergeFixEnded:
+    the loop ended, and the daemon that fixes the PR starts no other on
+    the head's review (a review of the loop's own push). MergeFixNoFixer:
+    no fixer can work on the PR (none set up for its repository, or its kind is
+    off the PR). MergeFixDailyCap: the loops the daemon that fixes the PR may
+    start on it in a day are used up, so it starts no other until one of them
+    is a day old. MergeFixRestart: its next cycle waits for magnum's restart (a
+    drain held it). MergeFixUnread: its record does not read. MergeFixStale:
+    its records say that it works, waits or pushed, and the daemon that keeps
+    them no longer looks; under either of the last two magnum cannot tell who
+    works on the PR.
 
 type MergeLine struct {
 	Answer MergeAnswer
@@ -56791,25 +56850,27 @@ type MergeLine struct {
     markdown, in the third person), the long local form (Local, in the second
     person, for the board's card and `magnum status`), the board's word (Short:
     "yes", "review", "fixing 2/5", "fixing", "your call", "needs you", "cap
-    5/5", "cap", "stopped", "off", "2 to fix", "to fix", "blocking", "CI red",
-    "CI runs", "no CI", "approval", "changes", "conflicts", "draft", "behind",
-    "deploy", "deploying", "retrying", "waits", "looking"), never longer than
-    MergeShortMax.
+    5/5", "cap", "stopped", "off", "paused", "ended", "no fixer", "daily cap",
+    "2 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI", "approval",
+    "changes", "conflicts", "draft", "behind", "deploy", "deploying",
+    "retrying", "waits", "looking"), never longer than MergeShortMax.
 
 func MergeLineOf(f MergeLineFacts) MergeLine
-    MergeLineOf is the merge line of f. "yes" needs all of these read and
-    clear: the head reviewed with a verdict that is not blocking, no round
-    in flight or due, no loop at work, in line or due, a loop record that
-    reads and is current, a look that decided on the head with nothing open
-    (where an automatic fix covers the PR), no call open, no P0 to P2 open,
-    the checks passed (or none to pass), the review gate read, the merge the
-    author's by the merge judge, no staging deploy first, and fresh facts.
-    While magnum reviews the head, or waits to, the line names no block and
-    no optional count: that review says them. A loop that stopped (its cap,
-    the author's stop, an error, fixes off) is named only while a problem or
-    a call is left for it. Facts that are not fresh say nothing of the PR:
-    the line is not known yet, and names neither who works on it nor a block,
-    which may be over.
+    MergeLineOf is the merge line of f. "yes" needs all of these read and clear:
+    the head reviewed with a verdict that is not blocking, no round in flight
+    or due, no loop at work, in line or due, a loop record that reads and
+    is current, a look that decided on the head with nothing open (where an
+    automatic fix covers the PR), no call open, no P0 to P2 open, the checks
+    passed (or none to pass), the review gate read, the merge the author's by
+    the merge judge, no staging deploy first, and fresh facts. While magnum
+    reviews the head, or waits to, the line names no block and no optional
+    count: that review says them. A loop that stopped (for the author's decision
+    on optional items alone, at its cap, by the author's stop, on an error,
+    with fixes off or paused, at its own end, for want of a fixer, at the day's
+    cap of loops) is named only while a problem or a call is left for it and
+    nobody works on the PR: with only optional items left the answer is "yes".
+    Facts that are not fresh say nothing of the PR: the line is not known yet,
+    and names neither who works on it nor a block, which may be over.
 
 type MergeLineFacts struct {
 	Head         string
@@ -56858,13 +56919,16 @@ const (
 	MergeLookNeedsYou MergeLook = "needs_you"
 	MergeLookUnknown  MergeLook = "unknown"
 )
-    The looks. MergeLookNone: no automatic fix covers the PR, so no loop comes
-    by itself. MergeLookIdle: it decided on the head, after magnum's review of
-    it, and nothing is open. MergeLookDue: a loop is due (it starts one, or work
-    waits for its start: the settle, a pause, quiet hours). MergeLookWaits:
-    it waits for something that moves by itself, with no work for the fixer yet.
-    MergeLookNeedsYou: only the author can move the PR. MergeLookUnknown:
-    it has not decided on this head since magnum's review.
+    The looks. MergeLookNone: no loop comes by itself: no automatic fix covers
+    the PR, or what it says is the loop's own stop, which the loop's state
+    says (the author's stop, a pause, fixes off, a loop held for the author).
+    MergeLookIdle: it decided on the head, after magnum's review of it, and
+    nothing is open. MergeLookDue: a loop is due by itself (it starts one, or
+    work waits for a start that comes with no move of the author's: the settle,
+    quiet hours, a start's backoff). MergeLookWaits: it waits for something
+    that moves by itself, with no work for the fixer yet. MergeLookNeedsYou:
+    only the author can move the PR. MergeLookUnknown: it has not decided on
+    this head since magnum's review.
 
 type MergePastFacts struct {
 	Head    string
@@ -56900,13 +56964,17 @@ const (
 	MergeStagingDeploying MergeStaging = "deploying"
 	MergeStagingRetrying  MergeStaging = "retrying"
 	MergeStagingUnread    MergeStaging = "unread"
+	MergeStagingUnlisted  MergeStaging = "unlisted"
 )
     The staging states. MergeStagingNone: no deploy comes before the merge.
     MergeStagingFirst: the head changes a migration no staging env holds.
     MergeStagingDeploying: a deploy of the head is on its way.
     MergeStagingRetrying: magnum's own deploy waits to try again.
     MergeStagingUnread: magnum cannot read the stagings yet, so it cannot tell
-    whether a deploy comes first.
+    whether a deploy comes first. MergeStagingUnlisted: magnum has no whole list
+    of the files the head changes (none, another head's, one cut at its limit,
+    or one that did not read), so it cannot tell whether the head changes a
+    migration.
 
 type MergeVerdict struct {
 	Class MergeClass

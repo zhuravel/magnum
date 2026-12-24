@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +71,61 @@ func TestTheBoardsOwnRowsCarryTheMergeLine(t *testing.T) {
 	by = rowsAt(time.Now().Add(-time.Hour)) // magnum's daemon stopped an hour ago
 	for _, n := range []int{20, 24} {
 		want(by, n, "looking", "merge: not known yet · magnum's facts of this PR are not current")
+	}
+}
+
+// The board's merge line keeps what the status comment's says of a head
+// whose file list says nothing of its migrations: in a repository with
+// staging envs, a PR with no list yet, or one cut at its limit that names
+// no migration, is "not known yet" on the board too (magnum cannot tell
+// whether a staging deploy comes first), never the "yes" the row's own
+// staging fields would give (they say nothing for such a list). A whole
+// list of the head without a migration clears it. Mutant: the board's
+// staging fields override the line's unlisted file list.
+func TestTheBoardsMergeLineKeepsAnUnreadFileList(t *testing.T) {
+	h := newActHarness(t)
+	stagingConfig(h.d.Cfg)
+	pr := h.seedPR("talkable/talkable", 5, store.PRReviewed)
+	mine := func(files *store.PRFiles) {
+		t.Helper()
+		if _, err := h.st.UpsertPRFromGitHub(h.ctx, store.GitHubPR{RepoID: pr.RepoID, NodeID: pr.NodeID, Number: pr.Number, URL: pr.URL,
+			HeadSHA: pr.HeadSHA, AuthorLogin: new("zhuravel"), GHState: store.GHOpen, ReviewGate: &store.ReviewGate{Decision: "APPROVED"},
+			Files: files}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine(nil)
+	h.setStagingRecord(pr.ID, engine.StagingRecord{Head: pr.HeadSHA, Envs: []engine.StagingEnv{{Env: "void", State: "none"},
+		{Env: "bart", State: "outdated", InTip: "0ld0000"}}})
+	now := time.Now()
+	if err := h.st.SetKV(h.ctx, store.KVDaemonLastTick, store.FormatTime(now)); err != nil {
+		t.Fatal(err)
+	}
+	h.setOpenVerdict(pr, engine.OpenVerdict{Verdict: engine.OpenIdle, Why: "nothing open at abc1234 · approved, merge is yours", Head: pr.HeadSHA, At: now})
+	line := func() string {
+		t.Helper()
+		rows, err := prsOptions{}.source(prsSource(h.st, h.d.Cfg, store.BoardFilter{}, []string{"zhuravel"}, h.d.Layout))(h.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if r.Number == 5 && r.Open != nil {
+				return r.Open.Line
+			}
+		}
+		t.Fatal("your #5 carries no merge line")
+		return ""
+	}
+	const asks = "magnum cannot tell whether the PR needs a staging deploy first"
+	if got := line(); !strings.HasPrefix(got, "merge: not known yet · ") || !strings.Contains(got, asks) {
+		t.Errorf("no file list yet: %q, want not known yet with %q", got, asks)
+	}
+	mine(&store.PRFiles{HeadSHA: pr.HeadSHA, Paths: []string{"app/models/metric.rb"}, Truncated: true})
+	if got := line(); !strings.Contains(got, asks) {
+		t.Errorf("a list cut at its limit: %q, want %q", got, asks)
+	}
+	mine(&store.PRFiles{HeadSHA: pr.HeadSHA, Paths: []string{"app/models/metric.rb"}})
+	if got := line(); strings.Contains(got, "staging") {
+		t.Errorf("a whole list without a migration: %q, want no word of a staging", got)
 	}
 }

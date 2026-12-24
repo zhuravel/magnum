@@ -326,6 +326,39 @@ func TestAFixLoopReadsTheCommitsTheFactoryKept(t *testing.T) {
 	}
 }
 
+// What autofix = "own" last decided on a review of magnum's reads from the
+// PR work's folder (FixLoop.Autofix, autofix.json): the review it queued a
+// loop on, and the one it refuses for good with its reason, which the merge
+// line reads so that it names no fixer in line for that review. A PR with no
+// record, and one whose record is no JSON, read none: an unread decision
+// decides nothing. Mutant: the record not read.
+func TestAFixLoopReadsWhatAutofixOwnDecided(t *testing.T) {
+	l := loopsLayout(t, loopRow("example/shop", 7, "idle", 0, ""), loopRow("example/shop", 8, "idle", 0, ""),
+		loopRow("example/shop", 9, "idle", 0, ""), loopRow("example/shop", 10, "queued", 1, ""))
+	writeWork(t, l, "example/shop", 7, AutofixFile, `{"review":"r-1","refused":"r-2","why":"own_push","at":"2026-11-16T09:10:00Z"}`)
+	writeWork(t, l, "example/shop", 9, AutofixFile, "{ not json")
+	writeWork(t, l, "example/shop", 10, AutofixFile, `{"review":"r-3","at":"2026-11-16T09:10:00Z"}`)
+	loops, err := ReadFixLoops(context.Background(), l, []PR{{"example/shop", 7}, {"example/shop", 8}, {"example/shop", 9}, {"example/shop", 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seven, _ := loops.Of("example/shop", 7)
+	if want := (Autofix{Review: "r-1", Refused: "r-2", Why: AutofixOwnPush}); seven.Autofix != want {
+		t.Errorf("#7's autofix decision %+v, want %+v", seven.Autofix, want)
+	}
+	for _, n := range []int{8, 9} {
+		if got, _ := loops.Of("example/shop", n); got.Autofix != (Autofix{}) || got.Unread != "" {
+			t.Errorf("#%d: autofix decision %+v, unread %q; want none", n, got.Autofix, got.Unread)
+		}
+	}
+	if ten, _ := loops.Of("example/shop", 10); ten.Autofix != (Autofix{Review: "r-3"}) {
+		t.Errorf("#10, a review it queued a loop on: %+v, want the review and no refusal", ten.Autofix)
+	}
+	if AutofixOwnPush != "own_push" || AutofixNoFixer != "no_fixer" || AutofixFile != "autofix.json" {
+		t.Error("the record's words and name are the factory's on disk: a rename orphans every record written before it")
+	}
+}
+
 // A kept attention stands while its loop is held for you with it and it is
 // not lifted (FixLoop.KeptAttention), in the words magnum would store
 // (fixwork.AttentionMessage), which `magnum fix --done` and d send as the

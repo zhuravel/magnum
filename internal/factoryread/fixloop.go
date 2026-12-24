@@ -103,7 +103,9 @@ type FixAttention struct {
 // calls whose safer option the PR's fixers took by default: information,
 // no call, whose threads `magnum fix --decide` takes once the loop ended.
 // LocalDefaults are the defaults the fixers took on the local review's
-// findings, information as well, which no thread carries.
+// findings, information as well, which no thread carries. Autofix is what
+// autofix = "own" last decided on a review of magnum's (autofix.json; zero
+// for none, or one that does not read).
 type FixLoop struct {
 	PR            PR
 	Work          int64
@@ -140,7 +142,28 @@ type FixLoop struct {
 	// registry older than the column), kept until magnum's flag of the PR
 	// reads back: the factory screen names it as the PR's flag.
 	CodexMark *fixwork.CodexMark
+	Autofix   Autofix
 }
+
+// Autofix is what the factory's autofix = "own" last decided on a review of
+// magnum's of one PR (autofix.json in the PR work's folder, which the
+// factory's fix_autofix.go writes): the run of the review it queued a loop
+// on (Review), and the run of the one it refuses to queue a loop on for a
+// reason that does not clear by itself (Refused), with that reason (Why:
+// AutofixOwnPush, AutofixNoFixer; another word is a later build's). The
+// review side's merge line reads the refusal: no fixer comes for that
+// review.
+type Autofix struct {
+	Review  string `json:"review"`
+	Refused string `json:"refused"`
+	Why     string `json:"why"`
+}
+
+// Why autofix = "own" refuses a review for good (Autofix.Why).
+const (
+	AutofixOwnPush = "own_push" // a review of a head the loop itself pushed, or one a cycle of it fixed: the loop's own, and it ended
+	AutofixNoFixer = "no_fixer" // no fixer can start on the PR: no fixer role its watch resolves, or its kind is off the PR
+)
 
 // Busy reports whether the loop holds an agent or a push (fixing,
 // local_review, pushing: registry.PRWorkBusy), the phases a screen shows as
@@ -513,21 +536,23 @@ type turnFile struct {
 }
 
 // The files of a PR work's folder ReadFixLoops reads: the loop's record,
-// its turn's, its verdict and the held merge's (the factory's fix_loop.go,
-// fix_session.go, fix_open.go and fix_held_merge.go).
+// its turn's, its verdict, the held merge's and autofix = "own"'s (the
+// factory's fix_loop.go, fix_session.go, fix_open.go, fix_held_merge.go and
+// fix_autofix.go).
 const (
 	loopRecordFile = "loop.json"
 	turnRecordFile = "turn.json"
 	verdictFile    = "open.json"
 	heldRecordFile = "held-merge.json"
+	AutofixFile    = "autofix.json"
 )
 
 // readWork fills fl from the PR work's folder of its PR in layout l: its
 // loop's record (a record that does not read is said in fl.Unread), the
-// record of its cycle's turn and its verdict (either is none when it does
-// not read: they only add words), and the merge it holds for your y, whose
-// held-merge.diff is named only when it is a regular file there. A folder
-// that does not exist holds none of them.
+// record of its cycle's turn, its verdict and autofix = "own"'s decision
+// (each is none when it does not read: they only add words), and the merge
+// it holds for your y, whose held-merge.diff is named only when it is a
+// regular file there. A folder that does not exist holds none of them.
 func readWork(l paths.Layout, fl *FixLoop) {
 	dir := l.FactoryPRWork(fl.PR.Repo, fl.PR.Number)
 	root, err := os.OpenRoot(dir)
@@ -566,6 +591,12 @@ func readWork(l paths.Layout, fl *FixLoop) {
 	if b, err := readWithin(root, verdictFile); err == nil {
 		if v, ok := fixwork.ParseOpenVerdict(string(b)); ok {
 			fl.Verdict = &v
+		}
+	}
+	if b, err := readWithin(root, AutofixFile); err == nil {
+		var a Autofix
+		if json.Unmarshal(b, &a) == nil {
+			fl.Autofix = a
 		}
 	}
 	b, err := readWithin(root, heldRecordFile)

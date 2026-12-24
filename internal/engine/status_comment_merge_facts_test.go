@@ -41,9 +41,11 @@ func (h *harness) mergeLineNow() string {
 }
 
 // mergeFactory hands PR #7 to the factory: its owner row and a seeded
-// factory registry, whose look ran now (mergeLooked).
+// factory registry, whose look ran now (mergeLooked), with the factory's
+// fixes on ([factory] fix), as a handover needs them.
 func (h *harness) mergeFactory(pr store.PR) *sql.DB {
 	h.t.Helper()
+	h.cfg.Factory.Fix = config.FactoryFixOn
 	owner, err := fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: h.clock.Now(), By: "magnum fix --handover"}.Value()
 	if err != nil {
 		h.t.Fatal(err)

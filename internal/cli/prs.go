@@ -601,7 +601,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			}
 		}
 		prsOpenFacts(ctx, st, cfg, owners, rows, out)
-		prsOpenVerdicts(ctx, st, cfg, owners, mc, rows, out, mine)
+		prsOpenVerdicts(ctx, st, cfg, owners, mc, engine.FactoryPaused(layout, inspNow()), rows, out, mine)
 		for i := range out { // the unread line only at your merge step, whatever the merge judge says, as the factory says it
 			if !out[i].AtMergeStep() {
 				out[i].StagingUnread = ""
@@ -718,9 +718,11 @@ func prsJudged(ctx context.Context, st *store.Store, cfg *config.Config, r store
 // whatever the judge says (engine.OpenApproved), where the board puts a
 // staging deploy first (tui.PRBoardRow.DeployNeedsYou: the desk's rule 8
 // before its rules 9 and 10). Each marked row also gets its merge line
-// (prsMergeLine: Line, Short), which the row's tag and the card say. A
-// registry that cannot say leaves them unmarked rather than the board.
-func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, mc daemonClock,
+// (prsMergeLine: Line, Short), which the row's tag and the card say;
+// paused is whether a pause is asked of the factory
+// (engine.FactoryPaused), which that line reads. A registry that cannot say
+// leaves them unmarked rather than the board.
+func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, mc daemonClock, paused bool,
 	rows []store.BoardRow, out []tui.PRBoardRow, mine func(string) bool) {
 	now := inspNow()
 	for i, r := range rows {
@@ -740,7 +742,7 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 			continue
 		}
 		m, _ := engine.ReadMergeFacts(ctx, st, cfg, r.Owner+"/"+r.Name, pr) // a failed read keeps what the row tells: never "merge is yours" past a block
-		line := prsMergeLine(ctx, st, cfg, owners, mc.looks(now), pr, out[i], now)
+		line := prsMergeLine(ctx, st, cfg, owners, mc.looks(now), paused, pr, out[i], now)
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head, Since: cmp.Or(v.Since, v.At),
 			Stale:    v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
 			Merge:    v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate, waits.JudgeMerge(m, now)),
@@ -755,17 +757,21 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, o
 // registry and the factory's fix loops as this refresh read them, owners;
 // no call to GitHub), with two things the board knows better: the staging
 // deploy before the merge as the row shows it (boardStagings: the live
-// deploys too, and why magnum's own deploy left an env to you), and
-// whether magnum's daemon, which records the facts, still looks (looks:
-// its last tick within four polls): facts of a daemon that stopped are not
-// current, and the line then says "not known yet", never "yes". The
+// deploys too, and why magnum's own deploy left an env to you; a head whose
+// file list says nothing of its migrations stays not known, as the row's
+// fields say nothing for it), and whether magnum's daemon, which records
+// the facts, still looks (looks: its last tick within four polls): facts of
+// a daemon that stopped are not current, and the line then says "not known
+// yet", never "yes". The
 // factory's clock goes with its loops (engine.MergeFactory: its last look
 // within four of its polls), so a loop it shows at work once it stopped is
-// not known either, while one it shows stopped still reads.
-func prsMergeLine(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, looks bool, pr store.PR, row tui.PRBoardRow,
-	now time.Time) waits.MergeLine {
+// not known either, while one it shows stopped still reads; paused is
+// whether a pause is asked of the factory: it starts no loop then, and the
+// line names no fixer in line.
+func prsMergeLine(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, looks, paused bool, pr store.PR,
+	row tui.PRBoardRow, now time.Time) waits.MergeLine {
 	loops := func() (engine.MergeFactory, error) {
-		return engine.MergeFactory{Loops: owners.loops, Looks: owners.look.looks(now)}, owners.err
+		return engine.MergeFactory{Loops: owners.loops, Looks: owners.look.looks(now), Paused: paused}, owners.err
 	}
 	f := engine.MergeLineFacts(ctx, st, cfg, loops, row.Owner+"/"+row.Repo, pr, now)
 	switch {
@@ -777,7 +783,7 @@ func prsMergeLine(ctx context.Context, st *store.Store, cfg *config.Config, owne
 		f.Staging = waits.MergeStagingDeploying
 	case row.StagingUnread != "":
 		f.Staging = waits.MergeStagingUnread
-	default:
+	case f.Staging != waits.MergeStagingUnlisted: // a file list that says nothing of the head's migrations: the row's fields say nothing of it either
 		f.Staging = waits.MergeStagingNone
 	}
 	f.Fresh = f.Fresh && looks

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 )
 
@@ -308,5 +310,83 @@ func TestAutofixOwnStartsOncePerReview(t *testing.T) {
 	r.fixTick()
 	if n := queued(t); n != before+1 {
 		t.Errorf("fix.queued by autofix %d, want one more on the new review", n-before)
+	}
+}
+
+// autofixDecision is what autofix = "own" last decided on the shop PR, as
+// the review side reads it (factoryread.Autofix, by the names of
+// autofix.json); zero for no record.
+func (r *settleRig) autofixDecision() factoryread.Autofix {
+	r.t.Helper()
+	var a factoryread.Autofix
+	b, err := os.ReadFile(filepath.Join(r.layout.FactoryPRWork(shopPR.Repo, shopPR.Number), factoryread.AutofixFile))
+	if err != nil {
+		return a
+	}
+	if err := json.Unmarshal(b, &a); err != nil {
+		r.t.Fatal(err)
+	}
+	return a
+}
+
+// A review autofix = "own" refuses for good is recorded with its reason
+// (autofix.json), once, so that the review side's merge line stops saying
+// that the fixer waits in line: a review of a head the loop itself pushed,
+// one a cycle of the factory's fixed, and a PR no fixer can start on. The
+// record keeps the review it queued on, and a queue on a later review ends
+// the refusal.
+func TestAutofixOwnRecordsTheReviewItRefuses(t *testing.T) {
+	r := ownShop(t)
+	r.fixTick()
+	if got := r.autofixDecision(); got.Review != "r-review" || got.Refused != "" {
+		t.Fatalf("after the queue: %+v, want the review it queued on and no refusal", got)
+	}
+	w := r.shopWork()
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, registry.PRWorkIdle, func(u *registry.PRWorkUpdate) {
+		u.Pushed([]fixwork.CIPush{{Head: headB, At: r.clock.Now()}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head, pr.Review.SHA, pr.Review.RunID = headB, headB, "r-rereview" })
+	r.fixTick()
+	want := factoryread.Autofix{Review: "r-review", Refused: "r-rereview", Why: factoryread.AutofixOwnPush}
+	if got := r.autofixDecision(); got != want {
+		t.Fatalf("a review of the loop's own push: %+v, want %+v", got, want)
+	}
+	info, err := os.Stat(r.e.autofixPath(w))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Add(time.Minute)
+	r.fixTick()
+	if again, err := os.Stat(r.e.autofixPath(w)); err != nil || !again.ModTime().Equal(info.ModTime()) {
+		t.Errorf("the same refusal was written again (%v)", err)
+	}
+
+	head := strings.Repeat("c", 40)
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head, pr.Review.SHA, pr.Review.RunID = head, head, "r-fixed" })
+	(&lookRig{harness: r.harness, fixes: r.fixes, threads: r.threads, w: w}).cycleWith("run-x", "r-fixed", r.clock.Now(), nil)
+	r.fixTick()
+	want.Refused = "r-fixed"
+	if got := r.autofixDecision(); got != want {
+		t.Fatalf("a review a cycle fixed: %+v, want %+v", got, want)
+	}
+
+	roles := r.cfg.Factory.Roles
+	r.cfg.Factory.Roles = slices.DeleteFunc(slices.Clone(roles), func(role config.Role) bool { return role.Name == config.FactoryFixerRole })
+	head = strings.Repeat("d", 40)
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head, pr.Review.SHA, pr.Review.RunID = head, head, "r-no-fixer" })
+	r.fixTick()
+	want.Refused, want.Why = "r-no-fixer", factoryread.AutofixNoFixer
+	if got := r.autofixDecision(); got != want {
+		t.Fatalf("no fixer for the PR: %+v, want %+v", got, want)
+	}
+
+	r.cfg.Factory.Roles = roles
+	head = strings.Repeat("f", 40)
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head, pr.Review.SHA, pr.Review.RunID = head, head, "r-new" })
+	r.fixTick()
+	if got := r.autofixDecision(); got.Review != "r-new" || got.Refused != "" {
+		t.Fatalf("a queue on a later review: %+v, want that review and no refusal", got)
 	}
 }

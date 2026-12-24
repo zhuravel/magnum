@@ -124,8 +124,8 @@ func mergeWords() []mergeWord {
 		add(func(f *waits.MergeLineFacts) { f.Round = r })
 	}
 	for _, st := range []waits.MergeFixState{waits.MergeFixWorks, waits.MergeFixPushed, waits.MergeFixQueued, waits.MergeFixRestart,
-		waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixStopped, waits.MergeFixFailed, waits.MergeFixOff, waits.MergeFixUnread,
-		waits.MergeFixStale} {
+		waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixStopped, waits.MergeFixFailed, waits.MergeFixOff, waits.MergeFixPaused,
+		waits.MergeFixEnded, waits.MergeFixNoFixer, waits.MergeFixDailyCap, waits.MergeFixUnread, waits.MergeFixStale} {
 		for _, problems := range []int{0, 2, 123, 12345} {
 			for _, fix := range []waits.MergeFix{{State: st, Cycle: 2, Cap: 5}, {State: st}, {State: st, Cycle: 9, Cap: 10},
 				{State: st, Cycle: 10, Cap: 12}, {State: st, Cycle: 12, Cap: 12}, {State: st, Cycle: 100, Cap: 100},
@@ -150,7 +150,7 @@ func mergeWords() []mergeWord {
 		add(func(f *waits.MergeLineFacts) { f.Verdict = v })
 	}
 	for _, st := range []waits.MergeStaging{waits.MergeStagingFirst, waits.MergeStagingDeploying, waits.MergeStagingRetrying,
-		waits.MergeStagingUnread} {
+		waits.MergeStagingUnread, waits.MergeStagingUnlisted} {
 		add(func(f *waits.MergeLineFacts) { f.Staging = st })
 	}
 	add(func(f *waits.MergeLineFacts) { f.Calls = []waits.MergeCall{{URL: mergeThread}} })
@@ -270,7 +270,8 @@ func TestTheBoardRowStaysOneLine(t *testing.T) {
 		t.Fatalf("the longest tag and the mark of a cut title take %d cells, the title column's floor is %d", room, prbFlexMin[colTitle])
 	}
 	for _, want := range []string{"yes", "review", "fixing 2/5", "fixing 10", "fixing 9", "fixing", "your call", "needs you", "cap 5/5", "cap 12/12",
-		"cap", "stopped", "off", "2 to fix", "123 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI", "approval", "changes", "conflicts",
+		"cap", "stopped", "off", "paused", "ended", "no fixer", "daily cap", "2 to fix", "123 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI",
+		"approval", "changes", "conflicts",
 		"draft", "behind", "deploy", "deploying", "retrying", "waits", "looking"} {
 		if !said[want] {
 			t.Errorf("no state of the merge line says the word %q: the board's words are %d", want, len(words))

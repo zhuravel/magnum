@@ -29253,13 +29253,62 @@ skill versions); people add theirs to the sections before it, at the end of the 
     of it waits in line" for a round that is due and not running, the staging deploy as a seventh block (the board
     already puts a deploy before the merge), and "no checks to pass" and "no review required" in a "yes". A reply that
     starts a round moves the PR to a state that waits for it, so "no reply pending" is read from the PR's state alone.
-  - Known and left. No fixed field tells the review side that the factory's fixes are paused, so a paused loop reads
-    "The fixer waits in line". The last cycle's question of a factory loop is not read (its record's details are not
-    among what `factoryread` reads), so the local form then says "decide 1 finding". Under autofix = "own" at the
-    factory, "due" is inferred from the review's time against the loop record's (`factoryread` does not read the
-    factory's own record of which review it queued on), by the rule the factory applies: a review that left work a
-    loop fixes and is no approval. The tag shows on the rows that carry autofix = "open"'s verdict, as the old tag
-    did. The factory screen, a colleague's PR and a second line on the board are out of scope.
+  - A loop that does not start by itself is no fixer in line (the second review found a stopped loop that never read
+    "yes" under autofix = "open": the factory's look says `waits` with open work for as long as the author's stop
+    holds the head, the line read that as a loop in line and said "The fixer waits in line" on day one, two and
+    three, while the same PR read "yes" under "never"). What holds a start is now read as a fact and said as the
+    loop's state, never as work: the author's stop (the look's ledger, `Ledger.Stopped.Holds` at this head and
+    review, or a verdict in the hold's own words, `StopHold.Words`), a pause of the daemon that fixes the PR
+    (magnum's `daemon.paused`; the factory's pause.json, `engine.FactoryPaused`: with an end or without, and a record
+    that does not read, over which the factory pauses too), the factory's fixes switched off (`[factory] fix`, read
+    from the config: a PR handed over with the key off has no record of it), the day's loops used up (a needs-you
+    verdict whose only need is `loops_used`), a loop that ended for the author (the look's rule 2 words over a loop
+    held, at its cap or failed, with no need of its own) and a review the factory refuses for good. The line then says
+    "Nobody works on it" and the answer follows from what blocks alone: with only optional items left it is "yes ...
+    N optional left"; with a P0 to P2 left it is "not yet", the stop first in its true words ("the author stopped the
+    fix loop", "automatic fixes are paused", "automatic fixes are off for this PR", "automatic fixes reached their
+    daily limit of loops", "the fix loop ended", "no fixer can work on this PR"), then "N problems to fix". A fix
+    already in line under a pause, or with the fixes off, says the hold too. A pause with an end is a hold like one
+    without: the line holds no clock. A start's backoff, the settle, quiet hours and the hands-off after a push stay
+    "The fixer waits in line": a loop comes by itself after each. A person's item beside the day's cap stays "the PR
+    waits for the author". The board's words for them: "paused", "daily cap", "ended", "no fixer".
+  - Autofix = "own" where magnum itself fixes: its loop starts at the round's end (`fixAfterRound`), after the row
+    says reviewed, the settle's GitHub calls and the reservation's release. A tick in between wrote "yes" on a
+    review with only optional items, and the next edit was two minutes away. The round's end now records the review
+    it decided on (`pr.<id>.fix_after`, written in `launch` once `fixAfterRound` returned, with a loop started or
+    none, and for a round a stop ended, which starts none). Until the record names the head's review the line is "not
+    known yet" ("the fixer has not looked at `<sha7>` yet"); a daemon that started after the review was posted has no
+    round's end to come for it, so a restart and the first tick after an install do not wait for a record.
+  - Autofix = "own" at the factory: the line waited for the factory's work on the PR to move after the review, and
+    the factory refuses some reviews without moving it, so "The fixer waits in line" stood for good. The factory now
+    writes the review it refuses for good, with the reason, into the record it already keeps of the review it queued
+    on (autofix.json in the PR work's folder: `refused` and `why`): `own_push` for a review of a head its loop pushed
+    or one a cycle of it fixed, `no_fixer` where no fixer role resolves for the PR's watch or the fixer's kind is off
+    the PR. `factoryread.FixLoop.Autofix` reads it. The line then says nobody works on the PR, with "the fix loop
+    ended" or "no fixer can work on this PR" while a problem is left. A refusal of another review, and a record that
+    does not read, decide nothing. `[factory] fix` off is read from the config (above), not from a record: with the
+    key off the fix lane's tick ends before autofix runs. Refusals that clear by themselves (a loop at work, an owner
+    row that does not read, a hold that says "ask again") write nothing.
+  - The factory's silence changes only a line that names a fixer. Past four of its polls without a look, a clean
+    line became "not known yet ... the fixer has not looked at `<sha7>` yet" and came back with the next look: two
+    edits per silence per PR. A factory that does not look starts no fix, so its last verdict of this head, after
+    the review, still stands: idle stays "yes". A loop its records show at work, in line or under review, and one
+    its look says is due, are not known under the silence, as before.
+  - The file list is a fact of "yes" (the board's rule for the staging deploy says nothing for a list that is
+    missing or of another head, and the list holds the first 100 paths). In a repository with staging envs, a list
+    that did not read, none yet, one of another head and one at its limit that names no migration to deploy first
+    are "not known yet": "Magnum cannot tell whether the PR needs a staging deploy first"
+    (`waits.MergeStagingUnlisted`). A migration among the paths a cut list holds still says the deploy comes first.
+    The board keeps that answer where its row's staging fields say nothing; its old staging rule is unchanged.
+  - A call is counted once. A loop's record lists its calls on optional items as calls too, and the line said
+    "decision on 6 findings ... 5 optional left" for one P2 and five P3. A call on a P3 (the action "decide magnum's
+    P3 ...", or a fixer's entry with the priority P3) is left to the optional count and is no decision; a loop held
+    for such calls alone blocks nothing (`waits.MergeFix.Optional`), and one held with no call that reads still
+    waits for the decision.
+  - Known and left. The last cycle's question of a factory loop is not read (its record's details are not among what
+    `factoryread` reads), so the local form then says "decide 1 finding". The tag shows on the rows that carry
+    autofix = "open"'s verdict, as the old tag did. The factory screen, a colleague's PR and a second line on the
+    board are out of scope.
   - `magnum status <pr>` says the line of your own open PR right after the card's url (`statusMergeOf`,
     status_merge.go): "  merge:     not yet · waits for you: decide "..." · then a reviewer's change request · 5
     optional left", the local form the board's card shows, from the same gatherer (`engine.MergeLineFacts`) over the
@@ -29292,7 +29341,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestADryRunLeavesTheMergeLine, TestTheMergeLineSaysTheStagingDeployFirst (engine);
     TestTheCardSaysWhyTheLookWaits (tui). For `magnum status <pr>`: TestStatusOfAPRShowsTheMergeLine (the ten
     examples, each from the registry's rows of that state, and the JSON key) and TestStatusOfAPRSaysWhyTheLookWaits
-    (cli). No new dependencies.
+    (cli). From the second review's round: TestMergeLineOfAStoppedLoopFollowsWhatBlocks (waits);
+    TestAStoppedLoopIsNoFixerInLine and TestMagnumsOwnStoppedLoopIsNoFixerInLine (one case per reason, each with only
+    optional items left and with a P2 left), TestAnOptionalCallIsCountedOnce,
+    TestAutofixOwnIsNotKnownBeforeTheRoundsEndDecided, TestTheFactorysRefusalEndsTheWaitInLine,
+    TestAFactorysSilenceLeavesACleanLine (four silences, no edit), TestAnUnreadFileListIsNoStagingAnswer (engine);
+    TestAutofixOwnRecordsTheReviewItRefuses (factory); TestAFixLoopReadsWhatAutofixOwnDecided (factoryread);
+    TestThePauseAskedOfTheFactoryReachesTheMergeLine, TestTheBoardsMergeLineKeepsAnUnreadFileList (cli). No new
+    dependencies.
 
 ## The factory (2026-11-03)
 

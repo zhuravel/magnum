@@ -2549,21 +2549,33 @@ many optional items are left:
 
 - **Who works on it**: "Magnum reviews `54fc258` now", "Magnum's review of `54fc258` waits in line", "The fixer works
   on it now (cycle 2 of 5)", "The fixer pushed `b2c3d4e` and Magnum reviews it now (cycle 2 of 5)", "The fixer waits in
-  line" (a paused factory's loop reads so too), "The fixer waits for Magnum's restart (cycle 2 of 5)" (a drain holds
-  the loop) or "Nobody works on it". While Magnum reviews the head, or waits to, the line ends there: that review says
-  the rest. Once Magnum's review of the fixer's push is posted, that review wins over a loop record that still says
-  "reviewing": the line says what the review left ("The fixer waits in line" while a cycle is left for it, "Nobody
-  works on it" otherwise). A fix loop that is due counts as work: where `autofix` is on for the PR (`"own"` or
-  `"open"`) and the last review left something a loop fixes, the line says "The fixer waits in line" before the loop's
-  record exists. Where the loop's record cannot say who works (a row that does not parse, a factory whose last look is
-  over four of its poll intervals old while its record says a loop is at work), the line says "Magnum cannot tell who
-  works on it" and `not known yet`; a record of a loop that ended (its limit, a stop, an error, off) stays true
-  whatever the factory's age.
+  line", "The fixer waits for Magnum's restart (cycle 2 of 5)" (a drain holds the loop) or "Nobody works on it". While
+  Magnum reviews the head, or waits to, the line ends there: that review says the rest. Once Magnum's review of the
+  fixer's push is posted, that review wins over a loop record that still says "reviewing": the line says what the
+  review left ("The fixer waits in line" while a cycle is left for it, "Nobody works on it" otherwise). A fix loop
+  that is due counts as work: where `autofix` is on for the PR (`"own"` or `"open"`) and the last review left
+  something a loop fixes, the line says "The fixer waits in line" before the loop's record exists. A fixer is named
+  only while one works, waits in line or is due, never for a loop that does not start by itself: after your stop of
+  the loop (it holds until the head moves, Magnum reviews the PR again or you ask for a fix), while the daemon that
+  fixes the PR is paused (`magnum pause`: a fix already in line waits with it), where the factory's fixes are switched
+  off (`[factory] fix`), once the day's loops are used up (`autofix_max_loops`), and where the factory refuses the
+  review for good (a review of a head its own loop pushed, or no fixer that can work on the PR). The line then says
+  "Nobody works on it", and `yes` or `not yet` follows from what is left alone: the same on day one, two and three.
+  Where the loop's record cannot say who works (a row that does not parse, a factory whose last look is over four of
+  its poll intervals old while its record says a loop is at work or its look that one is due), the line says "Magnum
+  cannot tell who works on it" and `not known yet`; a record of a loop that ended (its limit, a stop, an error, off)
+  stays true whatever the factory's age, and so does a line that says nobody works on a PR with nothing open: a
+  factory that does not look starts no fix, so its silence changes only a line that names a fixer.
 - **What blocks the merge**, at most three, in this order: your decision ("the fix loop waits for the author's
   decision on [1 finding](<the thread>)", or "the PR waits for the author" where the look says that only you can move
-  it and no call is recorded), a fix loop that stopped with something left ("the fix loop stopped at its limit of 5
-  cycles", "the author stopped the fix loop", "the fix loop stopped on an error", "automatic fixes are off for this
-  PR"; Magnum's own loop says its limit and its errors in these words too), the open problems ("2 problems to fix": the
+  it and no call is recorded; a call on an optional item, a P3, is counted among the optional items and never as a
+  decision too, and a loop held for such calls alone blocks nothing), a fix loop that stopped with something left
+  ("the fix loop stopped at its limit of 5 cycles", "the author stopped the fix loop", "the fix loop stopped on an
+  error", "automatic fixes are off for this PR", "automatic fixes are paused", "automatic fixes reached their daily
+  limit of loops", "the fix loop ended" where the factory starts no other on a review of the loop's own push, "no
+  fixer can work on this PR"; Magnum's own loop says its limit and its errors in these words too; it is named only
+  while a problem or a decision is left and nobody works on the PR: with only optional items left a stopped loop
+  blocks nothing and the answer is `yes`), the open problems ("2 problems to fix": the
   P0 to P2 of Magnum's last review, new or still open, without those that wait for your decision; "Magnum's review of
   `54fc258` is blocking" for a blocking verdict that counts none), CI ("CI failed at `54fc258`", "CI runs at
   `54fc258`", "CI has not run at `54fc258`" for a required check with no run), the approval ("GitHub still wants an
@@ -2584,10 +2596,14 @@ leaves the merge to you ([Fixing your own PRs](#fixing-your-own-prs): GitHub all
 first. A fact that is unread, unparsed or stale says `not known yet`, never `yes`: "Magnum has not reviewed `54fc258`",
 "Magnum cannot read the result of its review of `54fc258`", "the fixer has not looked at `54fc258` yet" (`autofix` is
 on for the PR and its look has not decided about this head: no verdict, one of another head, or one older than the
-review), "the fix loop's record does not read", "the fixer's records are not current", "Magnum has not read the checks
-of `54fc258`" (also a rollup GitHub has not given yet), "Magnum has not read GitHub's review decision yet", "Magnum
-cannot tell yet whether GitHub allows the merge", "Magnum cannot read the staging environments yet", and "Magnum's
-facts of this PR are not current" alone when a read of the registry or of the factory's loops failed.
+review; under `"own"`, where Magnum itself fixes, from the review's post until the end of its round decided on a fix,
+kv `pr.<id>.fix_after`), "the fix loop's record does not read", "the fixer's records are not current", "Magnum has not
+read the checks of `54fc258`" (also a rollup GitHub has not given yet), "Magnum has not read GitHub's review decision
+yet", "Magnum cannot tell yet whether GitHub allows the merge", "Magnum cannot read the staging environments yet",
+"Magnum cannot tell whether the PR needs a staging deploy first" (the repository has staging envs and the head's
+file list says nothing of its migrations: none read yet, another head's, or one at its limit of 100 paths that names
+no migration to deploy first), and "Magnum's facts of this PR are not current" alone when a read of the registry or of
+the factory's loops failed.
 
 Every word is fixed: a sha, a count and the link of a thread fill them, the author is "the author", and the fixer's
 words never reach the comment. The line holds no clock and no duration, so it changes only when the PR's state does.
@@ -10883,8 +10899,9 @@ from the registry at each refresh. The row stays one line: a tag before the titl
 `merge: review` (Magnum reviews the head, or waits to), `merge: fixing 2/5` (when the fixer's cell does not already say
 so; `merge: fixing` for a loop that is due and has no cycle yet), `merge: your call` (a call the fix loop left you),
 `merge: needs you` (the look says that only you can move the PR), `merge: cap 5/5`, `merge: stopped`, `merge: off`
-(when the fix off tag does not already say so), `merge: 2 to fix`, `merge: blocking`, `merge: CI red`, `merge: CI
-runs`, `merge: no CI`, `merge: approval`, `merge: changes`, `merge: conflicts`, `merge: draft`, `merge: behind`,
+(when the fix off tag does not already say so), `merge: paused`, `merge: daily cap`, `merge: ended`, `merge: no fixer`
+(a loop that starts none by itself, with a problem left), `merge: 2 to fix`, `merge: blocking`, `merge: CI red`,
+`merge: CI runs`, `merge: no CI`, `merge: approval`, `merge: changes`, `merge: conflicts`, `merge: draft`, `merge: behind`,
 `merge: deploy`, `merge: deploying`, `merge: retrying`, `merge: waits` (the look waits before it decides on a fix),
 and `merge: looking` while Magnum cannot tell (a head it has not reviewed, checks or a review decision it has not
 read, a loop record that does not read, a daemon whose last tick is four poll intervals old). Every word is at most 10
