@@ -137,14 +137,14 @@ func stateAfterRefusal(job *roundJob, pr store.PR, f CodexFlag, next refusedNext
 // dropFallbackDue takes back what made the PR due at once for its fallback
 // judge, with the full pass it asked for, once nothing waits for that round
 // any more (the flag cleared, the head reviewed already): a later push then
-// waits as on any PR.
+// waits as on any PR. A review a person asked for keeps its full pass.
 func (e *Engine) dropFallbackDue(ctx context.Context, prID int64) {
 	due, ok := e.fallbackDueOf(ctx, prID)
 	if !ok {
 		return
 	}
 	e.delKV(ctx, kvPRFallbackDue(prID))
-	if due.FullPass != "" {
+	if cur, err := e.st.PRByID(ctx, prID); err == nil && !cur.Forced && due.FullPass != "" {
 		e.delKV(ctx, store.KVPRFresh(prID))
 	}
 }

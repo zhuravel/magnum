@@ -180,6 +180,32 @@ func TestARefusedFreshReviewGoesOnFresh(t *testing.T) {
 	}
 }
 
+// A full pass a person asked for stays one when its refused round's flag is
+// cleared before the next round; the scheduler's goes with the record.
+func TestAClearedFlagKeepsTheFullPassAPersonAskedFor(t *testing.T) {
+	storetest.Parallel(t)
+	for _, forced := range []bool{true, false} {
+		t.Run("forced "+strconv.FormatBool(forced), func(t *testing.T) {
+			h := refusedReReview(t)
+			pr := h.pr(2)
+			if err := h.st.UpdatePR(h.ctx, pr.ID, func(u *store.PRUpdate) { u.Set("forced", forced) }); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeKVJSON(h.ctx, h.e, kvPRFallbackDue(pr.ID), "fallback due", fallbackDue{At: h.clock.Now(), FullPass: "asked"}); err != nil {
+				t.Fatal(err)
+			}
+			h.e.setKV(h.ctx, store.KVPRFresh(pr.ID), store.FreshFullPass)
+			h.e.dropFallbackDue(h.ctx, pr.ID)
+			if v, ok := kvValue(h, store.KVPRFresh(pr.ID)); ok != forced {
+				t.Errorf("fresh = %q, %v; want it kept: %v", v, ok, forced)
+			}
+			if _, ok := kvValue(h, kvPRFallbackDue(pr.ID)); ok {
+				t.Error("the PR is still due at once")
+			}
+		})
+	}
+}
+
 // What made the PR due goes when its waiting round does: the flag cleared,
 // or the head pushed back to the one reviewed.
 func TestTheDueRecordGoesWithItsWaitingRound(t *testing.T) {

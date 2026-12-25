@@ -458,11 +458,12 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 		By: by, Fallback: e.refusalFallback(&job.watch, ref.Kind)}
 	_, flagged := e.codexOwnFlag(ctx, pr.ID)
 	next := nextAfterRefusal(job, pr, f, flagged)
-	if err := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f); err != nil {
+	unwritten := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f)
+	if err := unwritten; err != nil {
 		e.keepUnwritten(pr.ID, f)
 		e.log.Warn("flag a refused PR: the write failed; the flag holds the PR and is written again every tick", "pr", pr.ID, "err", err)
 	}
-	if next.atOnce { // after the flag: judge_fallback.go
+	if next.atOnce && unwritten == nil { // after the flag, and only with it: judge_fallback.go
 		e.markFallbackDue(context.WithoutCancel(ctx), job, now)
 	} else {
 		e.delKV(ctx, kvPRFallbackDue(pr.ID))
