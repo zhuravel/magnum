@@ -10892,7 +10892,9 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   migrated cannot be read by this one:
   once the new build is installed in place of this one, `magnum nudge run` exits with status 1 and launchd starts
   it on the new build. `magnum daemon-restart` and `magnum factory install` restart its LaunchAgent too, when
-  `[nudge]` is on.
+  `[nudge]` is on and the agent is installed: they unload it and load it again, since launchd can fail every start of a
+  rebuilt binary after a plain restart. They say `restarted` only when it runs. Otherwise they warn, write the event
+  `nudge.restart_failed` and name the fix, `magnum nudge install`. `magnum doctor` warns while the agent does not run.
 
 Each line posts one notification per item it names (at most 5 for a summary, and only the items that are due;
 those that went longest without one go first, so with more than 5 they take turns): the title is the item's

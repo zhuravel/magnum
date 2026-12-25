@@ -29718,6 +29718,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
   cut, down to `minPage` (10) numbers, and the queries after it keep the size. Read against GitHub on the day: the same
   68 pull requests in 20 s. A query of ten that fails still fails the read, as before, after at most three
   tries. Test, failing first: `TestDetailsHalvesAQueryGitHubCouldNotAnswer`. No new key, no migration.
+- **A restart reloads the nudges' agent, and says "restarted" only of one that runs** (2026-12-25, amends "The nudges
+  follow a new build, …" (2026-12-10) and extends "A restart that launchd cannot spawn reloads the job once"
+  (2026-10-28) to the nudges).
+  - Why: macOS keeps a launch constraint per LaunchAgent. After a build, a kickstart of the job can be killed, and
+    launchd then sometimes fails every later start (last exit code 78). On 2026-12-21 the nudges were silent for 2 h
+    48 min with 12 items waiting, and on 2026-12-24 they were down again. Both restarts had printed "restarted",
+    since nothing looked at the job.
+  - `daemon-restart` and `factory install` now unload the job and load it again (`launchd.Reload`), as `factory
+    install` does with its own job, which was never killed. Then they wait for a new process, as the daemon's restart
+    does. Without one they warn with launchd's state, the exit code and `magnum nudge install`, and write
+    `nudge.restart_failed` (warn). The restart itself still succeeds.
+  - A load that fails after the unload would leave no job, and nothing starts it again. So it is tried once more, and
+    a later restart loads a job whose plist is installed though launchd does not know it. A plist that is missing or
+    names another job stops the reload before the unload, and the job gets the old kickstart.
+  - `magnum doctor` warns while the nudges are on and their agent has no process, or is not loaded.
+  - Tests, failing first: TestARestartReloadsTheNudgesAgentInsteadOfKickstartingIt,
+    TestARestartSaysWhenTheNudgesAgentCannotSpawn, TestARestartLeavesNoNudgesAgentUnloaded,
+    TestARestartKickstartsANudgesAgentWithoutItsPlist and TestDoctorWarnsOfANudgeAgentLaunchdCannotSpawn.
 
 ## The factory (2026-11-03)
 

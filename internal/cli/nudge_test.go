@@ -17,10 +17,8 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
-	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/nudge"
-	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -929,58 +927,9 @@ func TestAPRsWaitIsNotSaidAgainWhenTheFactorysListComesAndGoes(t *testing.T) {
 	}
 }
 
-// nudgeRestartRules answer launchd for the nudges' agent: loaded and
-// running, and its kickstart.
-func nudgeRestartRules() []execx.Rule {
-	return []execx.Rule{
-		daemonRuleOK([]string{"launchctl", "print", "gui/501/" + nudgeLabel}, launchctlPrint("running", 60)),
-		daemonRuleOK([]string{"launchctl", "kickstart", "-k", "gui/501/" + nudgeLabel}, ""),
-	}
-}
-
 // nudgeOn turns [nudge] on in dt's config.
 func nudgeOn(dt *daemonGroupTest) {
 	cfg := *dt.ctx.preset
 	cfg.Nudge.Enabled = true
 	dt.ctx.preset = &cfg
-}
-
-// daemon-restart restarts the nudges' agent too, when [nudge] is on and
-// launchd has it, so that it runs the build just installed (which may have
-// migrated the registry); with [nudge] off it does not look for it.
-func TestDaemonRestartRestartsTheNudges(t *testing.T) {
-	for _, on := range []bool{true, false} {
-		dt := newDaemonGroupTest(t, append(nudgeRestartRules(),
-			launchctlPrintSequence(launchctlPrint("running", 100), launchctlPrint("running", 100), launchctlPrint("running", 200)),
-			daemonRuleOK([]string{"launchctl", "kickstart", "-k", "gui/501/zhuravel.magnum"}, ""))...)
-		if on {
-			nudgeOn(dt)
-		}
-		daemonSys.DaemonPID = func(paths.Layout) (int, error) { return 100, nil }
-		if code := dt.run("daemon-restart"); code != 0 {
-			t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
-		}
-		kicks := len(dt.fake.CallsWithPrefix("launchctl", "kickstart", "-k", "gui/501/"+nudgeLabel))
-		looked := len(dt.fake.CallsWithPrefix("launchctl", "print", "gui/501/"+nudgeLabel))
-		switch {
-		case on && (kicks != 1 || !strings.Contains(dt.stdout.String(), "restarted "+nudgeLabel)):
-			t.Errorf("nudges on: %d kickstarts, stdout %s", kicks, dt.stdout)
-		case !on && kicks+looked != 0:
-			t.Errorf("nudges off: %d kickstarts, %d looks", kicks, looked)
-		}
-	}
-}
-
-// factory install restarts the nudges' agent too, when [nudge] is on.
-func TestFactoryInstallRestartsTheNudges(t *testing.T) {
-	dt, _ := factoryInstallTest(t)
-	dt.fake.Rules = append(nudgeRestartRules(), dt.fake.Rules...)
-	nudgeOn(dt)
-	writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 250, Work: []factory.WorkItem{}})
-	if code := dt.run("factory", "install"); code != 0 {
-		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
-	}
-	if kicks := len(dt.fake.CallsWithPrefix("launchctl", "kickstart", "-k", "gui/501/"+nudgeLabel)); kicks != 1 {
-		t.Errorf("%d kickstarts of the nudges, want 1; stdout %s", kicks, dt.stdout)
-	}
 }

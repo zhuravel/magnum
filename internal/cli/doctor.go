@@ -178,9 +178,12 @@ type doctorDeps struct {
 	MySQL       doctorMySQL // nil: the DSN is invalid
 	Inventory   statusScanner
 	Launchd     func(ctx context.Context) (launchd.Info, error)
-	DiskFree    func(path string) (uint64, error)
-	Getenv      func(string) string
-	UserHome    string
+	// NudgeJob is launchd's view of the nudges' LaunchAgent (doctorNudge);
+	// nil: not asked.
+	NudgeJob func(ctx context.Context) (launchd.Info, error)
+	DiskFree func(path string) (uint64, error)
+	Getenv   func(string) string
+	UserHome string
 	// Systemd reads a daemon's systemd unit off macOS, its state and its
 	// options (doctor_systemd.go); nil on macOS, where Launchd and the
 	// plists say what runs the daemons. RunUser is the account doctor runs
@@ -260,6 +263,9 @@ func runDoctor(c *Context, asJSON bool, panes string, pos []string) int {
 		Binding: a.Panes.Binding, Inventory: a.Inventory, PaneServers: doctorPaneServerList(a.Config, panes),
 		Launchd: func(ctx context.Context) (launchd.Info, error) {
 			return launchd.Status(ctx, a.Runner, os.Getuid(), launchd.DefaultLabel)
+		},
+		NudgeJob: func(ctx context.Context) (launchd.Info, error) {
+			return launchd.Status(ctx, a.Runner, os.Getuid(), nudgeLabel)
 		},
 		DiskFree: doctorDiskFree, Getenv: os.Getenv, UserHome: inspHome(),
 		DaemonPID:  func() (int, error) { return engine.DaemonPID(a.Layout) },

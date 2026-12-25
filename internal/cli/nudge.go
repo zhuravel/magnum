@@ -21,6 +21,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -477,12 +478,15 @@ func nudgeChannels(cfg *config.Config) string {
 	return voice + "; " + notes
 }
 
-// restartNudges restarts the nudges' LaunchAgent (launchctl kickstart -k)
-// when [nudge] is on and launchd has it loaded, so that it runs the build
-// cmd (daemon-restart, factory install) just installed: a landing's new
-// build may have migrated magnum's registry, which the old one cannot
-// read. It never fails cmd: a failure is a warning. Off macOS there are no
-// nudges to restart (nudgeMacOnly).
+// restartNudges restarts the nudges' LaunchAgent when [nudge] is on and it
+// is installed, so that it runs the build cmd (daemon-restart, factory
+// install) just installed: a landing's new build may have migrated magnum's
+// registry, which the old one cannot read. It unloads and loads the job
+// (reloadNudges), since launchd can fail every spawn of a rebuilt binary
+// after a kickstart (last exit code 78), and says "restarted" only of a job
+// that runs by then. It never fails cmd: a failure is a warning with the
+// fix, and one event of magnum's registry. Off macOS there are no nudges to
+// restart (nudgeMacOnly).
 func restartNudges(ctx context.Context, c *Context, run execx.Runner, uid int, cmd string) {
 	if !execx.OnMac() {
 		return
@@ -491,18 +495,51 @@ func restartNudges(ctx context.Context, c *Context, run execx.Runner, uid int, c
 		return
 	}
 	st, err := launchd.Status(ctx, run, uid, nudgeLabel)
-	switch {
-	case err != nil:
+	if err != nil {
 		fmt.Fprintf(c.Stderr, "magnum %s: warning: the nudges' agent: %v\n", cmd, err)
 		return
-	case !st.Loaded():
+	}
+	var path string
+	if home, err := daemonSys.UserHome(); err == nil {
+		path = launchd.AgentPath(home, nudgeLabel)
+	}
+	if !st.Loaded() && !fsx.Exists(path) {
+		return // never installed, or uninstalled
+	}
+	failed := reloadNudges(ctx, run, uid, path)
+	after, err := waitLaunchdStarted(ctx, run, uid, nudgeLabel, st.PID)
+	switch {
+	case err == nil:
+		fmt.Fprintf(c.Stdout, "restarted %s on this build (%s)\n", nudgeLabel, describeLaunchdState(after))
+		return
+	case ctx.Err() != nil: // the state read last is no answer
+		fmt.Fprintf(c.Stderr, "magnum %s: warning: the restart of the nudges was cut short\nfix: `magnum nudge status` says whether they run\n", cmd)
 		return
 	}
-	if err := launchd.Kickstart(ctx, run, uid, nudgeLabel); err != nil {
-		fmt.Fprintf(c.Stderr, "magnum %s: warning: the nudges were not restarted on this build: %v\nfix: run `magnum nudge install`\n", cmd, err)
-		return
+	why := fmt.Sprintf("the nudges do not run on this build: %s is %s", nudgeLabel, describeLaunchdState(after))
+	if failed != nil {
+		why += "; " + execx.Redact(failed.Error())
 	}
-	fmt.Fprintf(c.Stdout, "restarted %s on this build\n", nudgeLabel)
+	daemonSys.restartEvent(ctx, c, "warn", "nudge.restart_failed", why)
+	fmt.Fprintf(c.Stderr, "magnum %s: warning: %s\nfix: run `magnum nudge install`\n", cmd, why)
+}
+
+// reloadNudges unloads the nudges' job and loads it again from its plist at
+// path. A load that fails after the unload leaves no job, which nothing
+// would start again, so it is tried once more. A plist that cannot be used
+// stops the reload before the unload: the job is then kickstarted.
+func reloadNudges(ctx context.Context, run execx.Runner, uid int, path string) error {
+	err := launchd.Reload(ctx, run, uid, nudgeLabel, path, nil)
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, launchd.ErrNotReloaded):
+		return launchd.Reload(ctx, run, uid, nudgeLabel, path, nil)
+	}
+	if kerr := launchd.Kickstart(ctx, run, uid, nudgeLabel); kerr != nil {
+		return fmt.Errorf("%w; %w", err, kerr)
+	}
+	return err
 }
 
 // nudgeLaunchdState says whether the nudges' LaunchAgent is loaded and

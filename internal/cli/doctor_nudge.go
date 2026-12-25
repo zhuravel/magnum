@@ -11,12 +11,13 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // doctorNudge checks [nudge]: off macOS, where the nudges never run
-// (nudgeMacOnly), and off, it is a SKIP; on, the nudge check says the
-// voice names a program, the notifier is an executable file (when it names
+// (nudgeMacOnly), and off, it is a SKIP; on, the nudge check says that
+// their LaunchAgent runs (doctorNudgeJob), the voice names a program, the notifier is an executable file (when it names
 // a path), and macOS did not refuse it at the last post `magnum nudge run`
 // made (nudge.json's notifier_denied: a WARN naming where to allow it), the
 // first problem winning; with on_call_command or audio_playing_command set
@@ -38,7 +39,11 @@ func doctorNudge(ctx context.Context, d doctorDeps) []doctorCheck {
 	if executable == nil {
 		executable = isExecutableFile
 	}
-	checks := []doctorCheck{doctorNudgeChannels(d, executable)}
+	first, down := doctorNudgeJob(ctx, d)
+	if !down {
+		first = doctorNudgeChannels(d, executable)
+	}
+	checks := []doctorCheck{first}
 	for _, p := range []doctorNudgeCheck{
 		{name: "nudge call", key: "on_call_command", argv: n.OnCallCommand, none: "no call", voiceOnly: true,
 			missed: "the voice speaks during your calls", works: "the voice waits during your calls"},
@@ -51,6 +56,22 @@ func doctorNudge(ctx context.Context, d doctorDeps) []doctorCheck {
 		}
 	}
 	return append(checks, doctorNudgeNeeds(ctx, d, executable))
+}
+
+// doctorNudgeJob is the nudge check's warning while the nudges' LaunchAgent
+// has no process: launchd does not know the job, or cannot start it (the
+// last exit code says why: 78 for a program launchd could not run). ok is
+// false while it runs, or launchctl gives no answer.
+func doctorNudgeJob(ctx context.Context, d doctorDeps) (c doctorCheck, ok bool) {
+	if d.NudgeJob == nil {
+		return doctorCheck{}, false
+	}
+	st, err := d.NudgeJob(ctx)
+	if err != nil || st.PID > 0 || st.State == launchd.Running {
+		return doctorCheck{}, false
+	}
+	return doctorWarned("nudge", fmt.Sprintf("the nudges are on, but their LaunchAgent %s does not run (%s): nothing says what waits on you",
+		nudgeLabel, describeLaunchdState(st)), "magnum nudge install (unloads the job and loads it again)"), true
 }
 
 // doctorNudgeNeeds is the check of [nudge] needs_command: a SKIP while it is
