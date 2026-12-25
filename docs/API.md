@@ -19602,11 +19602,12 @@ func CheckSignIn(ctx context.Context, cfg *config.Config, env config.FactoryStag
     its words name no path.
 
 func CodexFlagLines(ctx context.Context, cfg *config.Config, reg *registry.Registry, m Magnum) []string
-    CodexFlagLines are the PRs whose fix work the factory runs no Codex on,
-    in words, for `magnum factory status`: each PR work of reg whose PR magnum
-    flagged (m's CodexFlags; none without m, or when its registry cannot be
-    read) or whose work the factory marked ("example/shop#7: Codex flagged ·
-    judge claude-judge"), the judge being the watch's judge_fallback of cfg.
+    CodexFlagLines are the PRs whose fix work the factory runs no Codex on and
+    no other judge reviews, in words, for `magnum factory status`: each PR work
+    of reg whose PR magnum flagged (m's CodexFlags; none without m, or when its
+    registry cannot be read) or whose work the factory marked ("example/shop#7:
+    Codex flagged · never reviewed again"). A PR that the watch's judge_fallback
+    of cfg reviews has nothing to tell and is not named.
 
 func ConfirmSentence(t registry.Task, frees string, starts string) string
     ConfirmSentence is the y/N question of the ready card's push: the branch it

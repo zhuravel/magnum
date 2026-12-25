@@ -465,11 +465,12 @@ func TestAClosedPRsFactoryReReviewEndsWithTheClose(t *testing.T) {
 // run on (it was asked for), and the close leaves the fix to it. When that
 // round's judge then pauses on a usage limit or a lost login, its turn would
 // continue as the same round, but a closed PR is never continued: the pause
-// is the round's end, closed by the merge (C5). The factory hears it once,
-// and the row goes.
+// is the round's end, closed by the merge (C5). So is a refusal, which the
+// fallback judge does not review again on a closed PR. The factory hears it
+// once, and the row goes.
 func TestAFactoryRoundThatPausesOnAClosedPREndsClosed(t *testing.T) {
 	storetest.Parallel(t)
-	for _, outcome := range []string{pipeline.OutcomeUsageLimit, pipeline.OutcomeLoginRequired} {
+	for _, outcome := range []string{pipeline.OutcomeUsageLimit, pipeline.OutcomeLoginRequired, pipeline.OutcomeRefused} {
 		t.Run(outcome, func(t *testing.T) {
 			h := leaseHarness(t, &fakeLease{})
 			pausedReReview(h, outcome, true)

@@ -139,7 +139,7 @@ func (e *Engine) recordAttentionRun(ctx context.Context, prID int64, run runFing
 // them all. A PR that fails again under this run is parked with it and
 // stays until another one; the other kinds (a fix loop's call, a blocked
 // judge, an identity failure, an overloaded API) stay parked, and so do a
-// PR with a Codex flag and one the watch no longer accepts.
+// PR its Codex flag holds and one the watch no longer accepts.
 func (e *Engine) retryParked(ctx context.Context) {
 	if e.d.DryRun {
 		return
@@ -170,7 +170,7 @@ func (e *Engine) retryParked(ctx context.Context) {
 		if len(changed) == 0 {
 			continue
 		}
-		if _, flagged := e.codexFlag(ctx, pr.ID); flagged {
+		if e.flagKeepsParked(ctx, pr.ID) {
 			continue
 		}
 		repo, err := e.st.RepoByID(ctx, pr.RepoID)

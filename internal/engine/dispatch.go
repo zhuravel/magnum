@@ -88,6 +88,13 @@ type roundJob struct {
 	// fallbackDue: the round is the one a refusal made due at once for the
 	// PR's fallback judge (kvPRFallbackDue): quiet hours do not hold it.
 	fallbackDue bool
+	// freshAsked is the PR's request for fresh sessions (store.KVPRFresh) as
+	// the round's end found it. goesOn: the round, which a person or a fix
+	// loop asked for, was refused, and the fallback judge does it again at
+	// once as the same forced round (onRefused), so whoever waits for it
+	// waits for that one.
+	freshAsked string
+	goesOn     bool
 	// audit says why the re-review runs as an audit pass (auditDue,
 	// audit.go): every session fresh, the judge probing the evidence map's
 	// unknown and stale areas first; "" = it does not, as whenever a full

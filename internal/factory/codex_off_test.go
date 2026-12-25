@@ -206,6 +206,27 @@ func TestACodexFixerDoesNotStartOnAFlaggedPR(t *testing.T) {
 	}
 }
 
+// `magnum factory status` names a PR magnum flagged only while no judge of
+// another kind reviews it: a fallback judge that refused it too (the flag's
+// own fallback is empty) counts as none, whatever the config names.
+func TestTheStatusNamesAFlagOnlyWhileNoOtherJudgeReviewsThePR(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	if _, err := r.reg.EnsurePRWork(r.ctx, shopPR.Repo, shopPR.Number); err != nil {
+		t.Fatal(err)
+	}
+	lines := func() []string { return CodexFlagLines(r.ctx, r.e.cfg, r.reg, r.magnum) }
+	r.magnum.flag(shopPR, &magnumFlag)
+	if got := lines(); len(got) != 0 {
+		t.Fatalf("status lines %q for a PR its fallback judge reviews, want none", got)
+	}
+	held := magnumFlag
+	held.Fallback = ""
+	r.magnum.flag(shopPR, &held)
+	if got, want := lines(), []string{"example/shop#7: Codex flagged · never reviewed again"}; !slices.Equal(got, want) {
+		t.Fatalf("status lines %q for a PR nobody reviews, want %q", got, want)
+	}
+}
+
 // The refusal's words name what keeps Codex off the PR's work and what
 // lifts each (a flag whose fallback judge reviews the PR asks for no clear),
 // never promising that `magnum codex-flag clear` lifts a mark
@@ -324,8 +345,8 @@ func TestAnUnparsableFlagCountsAndAnUnreadableRegistryHoldsTheRound(t *testing.T
 // once: the factory's mark on the PR's work is written first (in the
 // registry, with the refused role, run and head), then magnum is asked to
 // flag the PR (by the factory, with the role, run and head), then the
-// round runs again without Codex, claude-judge judging, with the flag's
-// one alert and no needs you, and its clean run sends the fixer to its
+// round runs again without Codex, claude-judge judging, with no alert
+// and no needs you, and its clean run sends the fixer to its
 // push (DECISIONS "The factory resolves people's reviews", amending CF7).
 // The next loop on the PR runs no Codex, before magnum's flag reads back,
 // and so does one after a restart, which asks magnum nothing again.
@@ -369,11 +390,8 @@ func TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex(t *testing.T) {
 		t.Fatal("magnum was asked to flag the PR before the factory's mark was written")
 	}
 	alerts := r.alertsOf(w)
-	if len(alerts) != 1 || !strings.Contains(alerts[0].Text, "Codex refused the review as a cybersecurity risk") {
-		t.Fatalf("alerts %+v, want one: the flag's", alerts)
-	}
-	if strings.Contains(alerts[0].Text, "review unavailable") || !strings.Contains(alerts[0].Text, "runs again without Codex") {
-		t.Fatalf("the alert %q, want the flag's, saying the round runs again without Codex", alerts[0].Text)
+	if len(alerts) != 0 {
+		t.Fatalf("alerts %+v, want none: the other judge reviews it at once", alerts)
 	}
 	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil { // you stop it at its push turn: the next loop fixes the review again
 		t.Fatal(err)

@@ -306,9 +306,9 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 }
 
 // factoryStatusJSON is `magnum factory status --json`. CodexFlags are the
-// PRs whose fix work the factory runs no Codex on, in the board's words
-// (factory.CodexFlagLines: "example/shop#7: Codex flagged · judge
-// claude-judge"). Fixes are the look's verdicts of fixing or needs you of the
+// PRs whose fix work the factory runs no Codex on and no other judge
+// reviews, in the board's words (factory.CodexFlagLines: "example/shop#7:
+// Codex flagged · never reviewed again"). Fixes are the look's verdicts of fixing or needs you of the
 // PRs the factory fixes, in its words (factoryFixItems). KeptCommits are the
 // commits the factory kept of the PRs it fixes, each with the git command
 // that takes it, in the status's lines (factoryKeptCommits).
@@ -667,7 +667,7 @@ func factoryFixItems(c *Context) []string {
 }
 
 // factoryCodexFlags are the PRs whose fix work the factory runs no Codex
-// on, in the board's words (factory.CodexFlagLines: magnum's flag, read
+// on and no other judge reviews, in the board's words (factory.CodexFlagLines: magnum's flag, read
 // only, else the factory's own mark on the work), from the factory's
 // registry (read only); a registry that cannot be read names none.
 func factoryCodexFlags(c *Context) []string {

@@ -86,6 +86,7 @@ func (e *Engine) fixAfterRound(ctx context.Context, rj *roundJob, res pipeline.R
 		e.autofix(ctx, repo, cur, res)
 	case st.Phase == FixPhaseReviewing:
 		job := e.loopJob(ctx, repo, cur, st)
+		job.goesOn = rj.goesOn
 		if why := notLoopsReReview(st, rj); why != "" {
 			e.roundIgnored(ctx, job, res, why)
 			e.recoverReviewingLoop(ctx, job, raw, "by the end of "+roundName(res))
@@ -184,7 +185,7 @@ func (e *Engine) roundIgnored(ctx context.Context, job *fixJob, res pipeline.Rou
 // never comes back ends the loop as any waiting loop ends (an abort or an
 // ignore, stopPR; the next start's recovery, recoverReviewingLoop, once the
 // PR moved on). A re-review Codex refused, which the PR's fallback judge
-// does again at once as the same forced round (refusedGoesOn), keeps the loop
+// does again at once as the same forced round (roundJob.goesOn), keeps the loop
 // waiting the same way. A review that requests changes with no new findings found
 // something: the earlier findings it keeps open (fixRemains), as did one
 // whose result keeps an earlier P0 to P2 open. raw is the
@@ -237,7 +238,7 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 			"subject", job.subject(), "cycle", st.Cycle)
 		e.event(ctx, "info", job.subject(), "fix.waiting",
 			fmt.Sprintf("the fix loop waits: the re-review's judge turn paused (%s) and continues after the pause", res.Outcome), job.loopData())
-	case e.refusedGoesOn(ctx, job.pr, res.Outcome): // judge_fallback.go
+	case job.goesOn: // judge_fallback.go
 		e.event(ctx, "info", job.subject(), "fix.waiting", "the fix loop waits: another judge does the refused re-review again at once", job.loopData())
 	case res.Outcome != pipeline.OutcomePosted:
 		msg := fmt.Sprintf("fix loop ended: the re-review did not post (%s)", cmp.Or(res.Outcome, pipeline.OutcomeError))

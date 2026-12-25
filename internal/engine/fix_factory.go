@@ -135,7 +135,7 @@ func (e *Engine) fixRefOf(ctx context.Context, prID int64) (*fixRefRow, string) 
 // same round once the pause lifts, so the row stays for the continue to
 // take at its dispatch, and no event says it ended (as magnum's own loop
 // waits for it, continueFixLoop); a round Codex refused leaves it the same
-// way to the round the fallback judge does at once (refusedGoesOn). Whether a continue can come is read
+// way to the round the fallback judge does at once (roundJob.goesOn). Whether a continue can come is read
 // again (pauseEnd): a PR the tick moved out of paused meanwhile is never
 // continued, so that pause is the round's end, closed by the close on a PR
 // closed or merged meanwhile (the close lets an asked round run on and
@@ -148,9 +148,17 @@ func (e *Engine) fixRefAfterRound(ctx context.Context, job *roundJob, res pipeli
 		return
 	}
 	outcome, by := res.Outcome, ""
-	if cur, err := e.st.PRByID(ctx, job.pr.ID); err == nil && e.refusedGoesOn(ctx, cur, outcome) {
-		e.leaveFixToContinue(job.pr.ID) // judge_fallback.go: the fallback judge's round takes the row
-		return
+	if outcome == pipeline.OutcomeRefused {
+		if job.goesOn { // judge_fallback.go: the fallback judge's round takes the row, unless a close came meanwhile
+			e.leaveFixToContinue(job.pr.ID)
+		}
+		cur, err := e.st.PRByID(ctx, job.pr.ID)
+		switch {
+		case err == nil && slices.Contains(closingStates, cur.State):
+			outcome, by = pipeline.OutcomeClosed, closeStop{state: cur.GHState}.by()
+		case job.goesOn:
+			return
+		}
 	}
 	if e.pauseContinues(ctx, job.pr, res.Outcome) {
 		e.leaveFixToContinue(job.pr.ID)

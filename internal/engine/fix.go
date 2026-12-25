@@ -153,8 +153,11 @@ type fixJob struct {
 	// items alone (spec 96). described: the review's body says a claim of
 	// the PR description is untrue (reviewDescribes), which the fixer of the
 	// operator's own PR fixes.
-	others    *externalRead
-	alone     bool
+	others *externalRead
+	alone  bool
+	// goesOn: the round the loop waited for was refused, and the fallback
+	// judge does it again at once (roundJob.goesOn).
+	goesOn    bool
 	described bool
 	// budget is set when prepareFix found the GitHub budget of the identity
 	// the job reads as below the floor (github_floor.go), or GitHub refused

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -127,12 +129,75 @@ func TestARefusalOfAPRFlaggedBeforeIsNotDueAtOnce(t *testing.T) {
 	h.wantState(2, store.PRRereviewPending)
 }
 
-// The daemon restarts between the refusal and the next round.
+// The daemon restarts between the refusal and the next round: the record
+// alone makes the PR due inside its interval.
 func TestTheFallbackRoundIsDueAtOnceAfterARestart(t *testing.T) {
-	h := refusedReReview(t)
-	h.restartDaemon()
+	storetest.Parallel(t)
+	for _, kept := range []bool{true, false} {
+		t.Run("record kept "+strconv.FormatBool(kept), func(t *testing.T) {
+			h := refusedReReview(t)
+			h.cfg.Daemon.MinRereviewInterval = config.Duration{Duration: 12 * time.Hour}
+			h.cfg.Daemon.DraftMinRereviewInterval = config.Duration{Duration: 12 * time.Hour}
+			if !kept {
+				h.e.delKV(h.ctx, kvPRFallbackDue(h.pr(2).ID))
+			}
+			h.restartDaemon()
+			h.tick()
+			if !kept {
+				reqWantRounds(t, h, 2)
+				return
+			}
+			wantFallbackRound(t, h, 3, "b2")
+		})
+	}
+}
+
+// askFor enqueues a request, ticks once and returns it as answered.
+func (h *harness) askFor(kind string, payload any) store.Request {
+	h.t.Helper()
+	id := h.enqueue(kind, payload)
 	h.tick()
-	wantFallbackRound(t, h, 3, "b2")
+	return h.request(id)
+}
+
+// Fresh sessions a person asked for (magnum review --fresh) are what the
+// fallback judge's round starts too.
+func TestARefusedFreshReviewGoesOnFresh(t *testing.T) {
+	h := newHarness(t, longIntervals)
+	h.reviewedPR(2, "b1")
+	h.rd.script = refusedRound
+	if r := h.askFor(ReqReview, ReviewPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: 2}, Fresh: true}); r.State != store.RequestDone {
+		t.Fatalf("the review: %s %q", r.State, deref(r.Result))
+	}
+	reqWantRounds(t, h, 2)
+	h.rd.script = nil
+	if v, _ := h.e.getKV(h.ctx, store.KVPRFresh(h.pr(2).ID)); v != "1" {
+		t.Fatalf("fresh = %q after the refusal, want the request kept", v)
+	}
+	h.tick()
+	if v, ok := kvValue(h, store.KVPRFresh(h.pr(2).ID)); ok {
+		t.Errorf("fresh = %q after the fallback's round, want it served", v)
+	}
+}
+
+// What made the PR due goes when its waiting round does: the flag cleared,
+// or the head pushed back to the one reviewed.
+func TestTheDueRecordGoesWithItsWaitingRound(t *testing.T) {
+	storetest.Parallel(t)
+	for name, end := range map[string]func(h *harness){
+		"the flag cleared": func(h *harness) {
+			h.askFor(ReqCodexFlag, CodexFlagPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: 2}, Clear: true})
+		},
+		"pushed back": func(h *harness) { reqPoll(h, prSpec{n: 2, head: "b1", draft: true}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := refusedReReview(t)
+			end(h)
+			if v, ok := kvValue(h, kvPRFallbackDue(h.pr(2).ID)); ok {
+				t.Errorf("the PR is still due at once: %s", v)
+			}
+		})
+	}
 }
 
 // A refused full pass is followed by a full pass.
@@ -402,5 +467,50 @@ func TestTheFactorysReReviewGoesOnWithTheFallbackJudge(t *testing.T) {
 	}
 	if r, raw := h.e.fixRefOf(h.ctx, h.pr(2).ID); r != nil {
 		t.Errorf("the PR keeps the fix after its re-review: %s", raw)
+	}
+}
+
+// A flagged PR that a failed round, an agent fault or a lost login parked
+// is retried by itself, as any PR is, while a fallback judge reviews it;
+// one that its flag holds stays parked.
+func TestAParkedPRItsFallbackJudgeReviewsIsRetriedAsAnyPR(t *testing.T) {
+	storetest.Parallel(t)
+	flag := func(h *harness, fallback string) {
+		h.t.Helper()
+		b, err := json.Marshal(CodexFlag{Kind: config.KindCodex, Role: "codex-judge", Run: "r-1", At: h.clock.Now(), By: "round 1", Fallback: fallback})
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		if err := h.st.SetKV(h.ctx, store.KVPRCodexFlag(h.pr(2).ID), string(b)); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name, event string
+		park, retry func(h *harness)
+	}{
+		{"a failed round, on a new build", "pr.retried_after_restart",
+			func(h *harness) { h.failParked("pipeline: new judge run: unknown role") }, func(h *harness) { h.restartOn(revB) }},
+		{"an agent fault, after a restart", eventAgentFaultRetried,
+			func(h *harness) { h.failParked(agentFaultError) }, func(h *harness) { h.restartOn(revA) }},
+		{"a lost login, once it is back", eventLoginBack,
+			func(h *harness) {
+				h.reviewedPR(2, "b1")
+				h.pushB2()
+				h.parkedOn(pipeline.OutcomeBlocked, blockedOnLogin)
+			}, func(h *harness) { h.startup(); h.tick() }},
+	} {
+		for fallback, retried := range map[string]bool{"claude-judge": true, "": false} {
+			t.Run(c.name+", fallback "+strconv.Quote(fallback), func(t *testing.T) {
+				h := newHarness(t)
+				c.park(h)
+				h.wantState(2, store.PRNeedsAttention)
+				flag(h, fallback)
+				c.retry(h)
+				if n := len(h.events(c.event)); (n == 1) != retried {
+					t.Fatalf("%d %s events, the PR %s; want it retried: %v", n, c.event, h.pr(2).State, retried)
+				}
+			})
+		}
 	}
 }

@@ -1336,9 +1336,9 @@ B on its own: B's walk reaches its cause, a mark or a flag, at that cause's own 
 again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory
 never asks again, so a later `magnum codex-flag clear` stands on magnum's side, while the task's mark keeps Codex off
 the factory's own work on the PR. The factory screen's PR row says `Claude reviews this one`, or the flag in the board's
-words when no fallback judge takes the PR. `magnum factory status`, which lists the PRs whose fix work runs no Codex
-(`codex flag example/shop#7: Codex flagged · judge claude-judge`, `codex_flags` in `--json`), says `Codex flagged by
-the factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix and the
+words when no fallback judge takes the PR. `magnum factory status` lists only the PRs of that second sort
+(`codex flag example/shop#7: Codex flagged · never reviewed again`, `codex_flags` in `--json`), and says `Codex flagged
+by the factory · no judge of another kind` for the factory's own mark; no flag word reaches GitHub. magnum's own fix and the
 staging resolver's agent refuse a fix role of the flagged kind on a flagged PR, naming the flag, and so does the
 whiteboard job's writer, whose last check comes before its pane is laid out. `magnum open` (the board's `o`) starts
 and resumes no role of the flagged kind on a flagged PR, its flag its own or the links' and read at the open and again
@@ -7451,7 +7451,7 @@ stages = [
   error, a time-out, blocked, a result that does not parse) runs again once, on the same head with the fixer's
   commits, as the same round ("round 1 of the fix's local review runs again (review unavailable (error))"); after a
   refusal it runs once the factory's mark is written, without the refused kind and with the fallback judge
-  ("… runs again without Codex, which refused it: the PR is flagged"), with the flag's one alert. Only a run
+  ("… runs again without Codex, which refused it: the PR is flagged"), with no alert. Only a run
   again that does not finish either ends the loop needing you. A round cut by your stop, a drain or a release is
   not run again. No change request of a colleague's waits for you by pushback on a PR the factory fixes: the
   fixer works it, and answers again with its reason when they push back. The stalemate's bound stays: a thread

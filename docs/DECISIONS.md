@@ -29891,28 +29891,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     views, hidden rows), the factory screen, `magnum status`, `magnum review`, the status comment and the factory's
     refusals read them. With a fallback the row is one like any other, the refusal leaves no `last_error`, the event
     is an info and there is no toast. The flag's words and `magnum codex-flag clear` stay where no fallback resolves.
-  - At once. The refusal writes `pr.<id>.fallback_due` before the flag, and the throttle then holds the PR for its
+  - At once. The refusal writes `pr.<id>.fallback_due` after the flag, and the throttle then holds the PR for its
     snooze and the quiet period of a push after the refusal alone (`PRFacts.FallbackAt`), as a judge's late result
     passes the interval. The refused round is refunded (reason `refused`), so the daily cap does not count it and a
     review request it took stays pending. Quiet hours let the round go. Mute, pause, pins, slots and a close hold it.
   - Bounded. Only the refusal of a PR that had no flag of its own writes the record, and the end of the next round
     that really ended deletes it (a shutdown or a usage pause keeps it). A fallback judge that fails goes by the usual
     backoff and interval; one that refuses names no fallback, and holds the PR for good. A restart between the refusal
-    and the round finds the record; one between the record and the flag finds the refusal again in the round's setup.
-  - What the refused round was carries over: a full pass is followed by one with the same reason, and a review a
+    and the round finds the record; one between the flag and the record leaves a flagged PR that waits its interval,
+    never one due at once that could start a Codex role. The record goes with its waiting round (the flag cleared, a
+    push back to the reviewed head).
+  - What the refused round was carries over: a full pass is followed by one with the same reason, one asked for with
+    fresh sessions starts them again, and a review a
     person asked for stays forced, with its dry run and its on-request roles, so a `--no-post` review never posts
     through its follow-up. A mute set while the round ran takes the forced mark away. A fix loop's re-review, magnum's
     and the factory's, goes on as the same forced round, and the loop waits for it: ended "did not post (refused)", it
-    asked the operator about a review that was about to run, and the attention took the PR out of line.
+    asked the operator about a review that was about to run, and the attention took the PR out of line. The refused
+    round itself carries that decision (`roundJob.goesOn`), as the next one can end first; on a PR closed meanwhile it
+    ends closed. The factory's local round that runs again without Codex says so in its event, with no toast.
+  - A flagged PR a fallback judge reviews is retried by itself like any other after a restart, an agent fault or a
+    lost login (`flagKeepsParked`); those three left every flagged PR parked. `magnum factory status` names a flag only
+    where no fallback judge resolves. A refusal an older daemon stored as the PR's error is not shown either
+    (`refusalTaken`).
   Rejected: the forced mark for every refused round (it runs under a pause and reads as the operator's; the older
   entry's reason holds); a shorter interval for flagged PRs (it would hold for every later push too); keeping the flag
   on the card in dim words (it is no news and nothing to do). Tests:
   TestARefusedRoundGoesOnAtOnceWithTheFallbackJudge, TestAFallbackJudgeThatFailsOrRefusesNeverLoops,
   TestARefusalOfAPRFlaggedBeforeIsNotDueAtOnce, TestTheFallbackRoundIsDueAtOnceAfterARestart,
-  TestARefusedFullPassIsFollowedByAFullPass, TestTheFallbackRoundPassesTheDailyCap,
+  TestARefusedFullPassIsFollowedByAFullPass, TestARefusedFreshReviewGoesOnFresh, TestTheDueRecordGoesWithItsWaitingRound,
+  TestTheFallbackRoundPassesTheDailyCap,
   TestAPushBeforeTheFallbackRoundWaitsItsQuietPeriodAlone, TestTheFallbackRoundKeepsWhatTheOperatorAskedFor,
   TestAFixLoopWaitsForTheFallbackJudgesReReview, TestTheFactorysReReviewGoesOnWithTheFallbackJudge,
-  TestWhatStillHoldsTheFallbackRound, TestPRBoardReviewsAPRItsFallbackJudgeTookOver and
+  TestWhatStillHoldsTheFallbackRound, TestAParkedPRItsFallbackJudgeReviewsIsRetriedAsAnyPR, TestPRBoardReviewsAPRItsFallbackJudgeTookOver and
   TestStatusAndTheBoardSayNothingOfAFlagItsFallbackJudgeTook. No new dependencies.
 
 ## The factory (2026-11-03)

@@ -1074,6 +1074,7 @@ func (e *Engine) alreadyReviewed(ctx context.Context, repo store.Repo, pr store.
 	if err != nil {
 		return err
 	}
+	e.dropFallbackDue(ctx, pr.ID) // judge_fallback.go: the refused head is gone
 	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.reviewed",
 		fmt.Sprintf("%s → reviewed: head %s was already reviewed", pr.State, textx.ShortSHA(pr.HeadSHA)), nil)
 	return nil

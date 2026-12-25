@@ -1654,7 +1654,11 @@ func statusGatherDetail(ctx context.Context, d statusDeps, r statusReport, ref s
 	if w, ok := statusWait(ctx, d.Store, pr); ok && t.Repo != nil {
 		det.Next = w.Sentence(actRefLabel(defRepo, t.Repo.FullName(), pr.Number), now)
 	}
-	if f, _, ok := codexHeldOf(ctx, d.Store, d.Config, pr.ID); ok && t.Repo != nil && !slices.Contains(prInFlight, pr.State) {
+	f, note, held := codexHeldOf(ctx, d.Store, d.Config, pr.ID)
+	if refusalTaken(note, store.Deref(pr.LastError)) {
+		pr.LastError = nil
+	}
+	if held && t.Repo != nil && !slices.Contains(prInFlight, pr.State) {
 		det.Next = f.Sentence(actRefLabel(defRepo, t.Repo.FullName(), pr.Number))
 	}
 	if det.Slot == nil {

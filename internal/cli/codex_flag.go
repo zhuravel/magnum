@@ -115,6 +115,13 @@ func codexHeldOf(ctx context.Context, st *store.Store, cfg *config.Config, prID 
 	return held, f.JudgeNote(cfg), ok
 }
 
+// refusalTaken reports whether lastError, a PR's stored one, is only the
+// refusal of a round that another judge does (note, codexHeldOf's): a
+// daemon from before 2026-12-25 kept it on the PR, and it tells nothing.
+func refusalTaken(note, lastError string) bool {
+	return note != "" && strings.Contains(lastError, " refused the review: content flagged as ")
+}
+
 // codexFlagOf is the PR's Codex flag (store.KVPRCodexFlag), when it has
 // one. A record that cannot be parsed, and a registry that cannot be read,
 // count as a flag (engine.UnreadableCodexFlag): the CLI fails closed as the

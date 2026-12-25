@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,13 +22,21 @@ import (
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
-// `magnum factory status` names the flag on a flagged PR's work, in the
-// board's words (factory.CodexFlagLines): the factory's own mark on the
-// work, until magnum's flag reads back ("Codex flagged by the factory ·
-// judge claude-judge"), in its words and its JSON; a PR without one is
-// not named.
+// `magnum factory status` names the flag on a flagged PR's work only when
+// no fallback judge takes its reviews over (factory.CodexFlagLines), in its
+// words and its JSON; a PR without a flag is not named.
 func TestFactoryStatusNamesTheCodexFlagOfAPRsWork(t *testing.T) {
+	for fallback, named := range map[string]bool{"claude-judge": false, "": true} {
+		t.Run("fallback "+strconv.Quote(fallback), func(t *testing.T) { factoryStatusFlag(t, fallback, named) })
+	}
+}
+
+func factoryStatusFlag(t *testing.T, fallback string, named bool) {
+	t.Helper()
 	dt, _ := factoryInstallTest(t)
+	cfg := *dt.ctx.preset
+	cfg.Pipeline.JudgeFallback = fallback
+	dt.ctx.preset = &cfg
 	writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 250})
 	reg, id := fixLoopIn(t, dt, registry.PRWorkHeld)
 	if _, _, err := reg.MarkCodex(t.Context(), id, fixwork.CodexMark{Kind: "codex", Role: "codex-judge", Run: "r-local-1",
@@ -39,7 +49,10 @@ func TestFactoryStatusNamesTheCodexFlagOfAPRsWork(t *testing.T) {
 	if code := dt.run("factory", "status"); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
 	}
-	actContains(t, dt.stdout.String(), "codex flag example/shop#7: Codex flagged by the factory · ") // the judge that takes over is the config's
+	const line = "example/shop#7: Codex flagged by the factory · no judge of another kind"
+	if strings.Contains(dt.stdout.String(), "codex flag "+line) != named || strings.Contains(dt.stdout.String(), "flagged") != named {
+		t.Fatalf("the status names the flag: want %v: %s", named, dt.stdout)
+	}
 	if strings.Contains(dt.stdout.String(), "example/shop#8: Codex") {
 		t.Fatalf("the status names a flag on a PR without one: %s", dt.stdout)
 	}
@@ -53,8 +66,12 @@ func TestFactoryStatusNamesTheCodexFlagOfAPRsWork(t *testing.T) {
 	if err := json.Unmarshal(dt.stdout.Bytes(), &got); err != nil {
 		t.Fatalf("%v: %s", err, dt.stdout)
 	}
-	if len(got.CodexFlags) != 1 || !strings.HasPrefix(got.CodexFlags[0], "example/shop#7: Codex flagged by the factory · ") {
-		t.Fatalf("the JSON's codex_flags %q, want the one PR's", got.CodexFlags)
+	want := []string{line}
+	if !named {
+		want = nil
+	}
+	if !slices.Equal(got.CodexFlags, want) {
+		t.Fatalf("the JSON's codex_flags %q, want %q", got.CodexFlags, want)
 	}
 }
 

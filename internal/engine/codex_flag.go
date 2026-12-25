@@ -355,6 +355,19 @@ func (e *Engine) flaggedRole(ctx context.Context, label string, prID int64, role
 	return noFixerError{err}
 }
 
+// flagKeepsParked reports whether the PR's flag keeps it parked when what
+// parked it is over (a restart, a login that is back): it does unless a
+// fallback judge reviews the PR, which is then retried as any PR is. It
+// writes nothing.
+func (e *Engine) flagKeepsParked(ctx context.Context, prID int64) bool {
+	f, flagged := e.codexFlag(ctx, prID)
+	if !flagged {
+		return false
+	}
+	_, fallback := e.fallbackRole(f)
+	return !fallback
+}
+
 // flagHolds takes a flagged candidate out of dispatch (holdFlagged) and
 // reports whether it was flagged (or its flag could not be read). A PR
 // whose flag names a fallback judge is not held: its rounds go on without
@@ -445,14 +458,14 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 		By: by, Fallback: e.refusalFallback(&job.watch, ref.Kind)}
 	_, flagged := e.codexOwnFlag(ctx, pr.ID)
 	next := nextAfterRefusal(job, pr, f, flagged)
-	if next.atOnce { // before the flag: judge_fallback.go
-		e.markFallbackDue(context.WithoutCancel(ctx), job, now)
-	} else {
-		e.delKV(ctx, kvPRFallbackDue(pr.ID))
-	}
 	if err := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f); err != nil {
 		e.keepUnwritten(pr.ID, f)
 		e.log.Warn("flag a refused PR: the write failed; the flag holds the PR and is written again every tick", "pr", pr.ID, "err", err)
+	}
+	if next.atOnce { // after the flag: judge_fallback.go
+		e.markFallbackDue(context.WithoutCancel(ctx), job, now)
+	} else {
+		e.delKV(ctx, kvPRFallbackDue(pr.ID))
 	}
 	defer e.Kick()
 	subject := prSubject(job.repo, pr.Number)
@@ -486,6 +499,7 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 	if err != nil && !errors.Is(err, store.ErrConflict) {
 		e.log.Warn("refused round: PR state", "pr", pr.ID, "err", err)
 	}
+	job.goesOn = err == nil && next.atOnce && next.asked
 	if !next.asked {
 		e.delKV(ctx, store.KVPRDryRun(pr.ID), kvPRRedecide(pr.ID))
 		e.clearRequested(ctx, pr.ID)
@@ -568,6 +582,7 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 			return "", err
 		}
 		e.dropUnwritten(pr.ID)
+		e.dropFallbackDue(ctx, pr.ID)
 		e.stackLinks.drop(pr.ID)
 		e.event(ctx, "warn", subject, "pr.codex_flag_cleared", "the Codex flag was cleared by "+by+": magnum reviews the PR again",
 			map[string]any{"by": by})

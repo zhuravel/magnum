@@ -79,9 +79,11 @@ func (e *Engine) fallbackDueOf(ctx context.Context, prID int64) (fallbackDue, bo
 }
 
 // markFallbackDue makes the PR of job, whose round was refused at now, due
-// at once: the record, and a full pass next when the refused round was one.
-// It goes before the flag, so a daemon that dies between them starts the
-// PR's next round at once whichever way it finds the refusal (prRefusal).
+// at once: the record, and a full pass next when the refused round was one,
+// or fresh sessions when it had been asked for them (magnum review
+// --fresh). It goes after the flag: a daemon that dies between them leaves
+// a flagged PR that waits its interval, never one due at once whose round
+// could start a role of the refused kind.
 func (e *Engine) markFallbackDue(ctx context.Context, job *roundJob, now time.Time) {
 	rec := fallbackDue{At: now.UTC()}
 	if job.fullPass != "" || job.fullPassRan || e.fullPassRunning(ctx, job.pr.ID) {
@@ -90,6 +92,8 @@ func (e *Engine) markFallbackDue(ctx context.Context, job *roundJob, now time.Ti
 			rec.Rule, rec.FullPass = "requested", "the refused round was a full pass"
 		}
 		e.setKV(ctx, store.KVPRFresh(job.pr.ID), store.FreshFullPass)
+	} else if job.freshAsked != "" {
+		e.setKV(ctx, store.KVPRFresh(job.pr.ID), job.freshAsked)
 	}
 	if err := writeKVJSON(ctx, e, kvPRFallbackDue(job.pr.ID), "fallback due", rec); err != nil {
 		e.warnUnlessStopped(ctx, err, "make a refused PR due for its fallback judge", "pr", job.pr.ID)
@@ -130,15 +134,19 @@ func stateAfterRefusal(job *roundJob, pr store.PR, f CodexFlag, next refusedNext
 	return store.PRIneligible
 }
 
-// refusedGoesOn reports whether the review a person or a fix loop asked for,
-// which ended with outcome, goes on as the fallback judge's forced round
-// (pr as the round left it).
-func (e *Engine) refusedGoesOn(ctx context.Context, pr store.PR, outcome string) bool {
-	if outcome != pipeline.OutcomeRefused || !pr.Forced {
-		return false
+// dropFallbackDue takes back what made the PR due at once for its fallback
+// judge, with the full pass it asked for, once nothing waits for that round
+// any more (the flag cleared, the head reviewed already): a later push then
+// waits as on any PR.
+func (e *Engine) dropFallbackDue(ctx context.Context, prID int64) {
+	due, ok := e.fallbackDueOf(ctx, prID)
+	if !ok {
+		return
 	}
-	_, due := e.fallbackDueOf(ctx, pr.ID)
-	return due
+	e.delKV(ctx, kvPRFallbackDue(prID))
+	if due.FullPass != "" {
+		e.delKV(ctx, store.KVPRFresh(prID))
+	}
 }
 
 // refundRefused takes back a refused round that the fallback judge does

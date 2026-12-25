@@ -164,7 +164,7 @@ func (e *Engine) loginBlocked(ctx context.Context, pr store.PR) (kind string, ok
 // tick's after a start included), every open PR that only a lost login
 // keeps in needs_attention (loginBlocked), once its judge's kind is paused
 // for no login: back where it waits for a round, its attempts as they are,
-// not forced, with one pr.login_back event. A PR with a Codex flag, a muted
+// not forced, with one pr.login_back event. A PR its Codex flag holds, a muted
 // one and one its watch no longer accepts stay.
 func (e *Engine) requeueLoginBlocked(ctx context.Context) {
 	if e.d.DryRun {
@@ -184,7 +184,7 @@ func (e *Engine) requeueLoginBlocked(ctx context.Context) {
 		if !ok || e.LoginPaused(ctx, kind) {
 			continue
 		}
-		if _, flagged := e.codexFlag(ctx, pr.ID); flagged {
+		if e.flagKeepsParked(ctx, pr.ID) {
 			continue
 		}
 		repo, err := e.st.RepoByID(ctx, pr.RepoID)

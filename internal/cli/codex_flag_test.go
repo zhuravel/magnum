@@ -142,7 +142,11 @@ func TestStatusAndTheBoardSayNothingOfAFlagItsFallbackJudgeTook(t *testing.T) {
 		return pr
 	}
 	seed(11990, store.PRIneligible)
-	seed(11991, store.PRRereviewPending)
+	waiting := seed(11991, store.PRRereviewPending)
+	old := "Codex refused the review: content flagged as a cybersecurity risk (codex-judge, run r-1)" // a daemon of before kept it
+	if err := st.UpdatePR(ctx, waiting.ID, func(u *store.PRUpdate) { u.Set("last_error", old) }); err != nil {
+		t.Fatal(err)
+	}
 	r, err := statusGather(ctx, d, statusOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -171,8 +175,8 @@ func TestStatusAndTheBoardSayNothingOfAFlagItsFallbackJudgeTook(t *testing.T) {
 		if row.Number != 11990 && row.Number != 11991 {
 			continue
 		}
-		if n++; row.CodexFlag != "" || row.CodexFlagSentence != "" || row.JudgeNote != "Claude reviews this one" {
-			t.Errorf("#%d: flag %q, sentence %q, judge note %q", row.Number, row.CodexFlag, row.CodexFlagSentence, row.JudgeNote)
+		if n++; row.LastError != "" || row.CodexFlag != "" || row.CodexFlagSentence != "" || row.JudgeNote != "Claude reviews this one" {
+			t.Errorf("#%d: error %q, flag %q, sentence %q, judge note %q", row.Number, row.LastError, row.CodexFlag, row.CodexFlagSentence, row.JudgeNote)
 		}
 		if s := prsStateCell(row, now); strings.Contains(s, "flag") {
 			t.Errorf("#%d: STATE = %q", row.Number, s)

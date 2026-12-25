@@ -547,6 +547,10 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 					}
 				}
 			}
+			flag, note, flagged := codexHeldOf(ctx, st, cfg, r.PRID) // codex_flag.go
+			if refusalTaken(note, r.LastError) {
+				row.LastError, r.LastError = strings.TrimPrefix(strings.TrimPrefix(row.LastError, r.LastError), "; "), ""
+			}
 			if r.LastError != "" {
 				row.AttentionSum = attentionSum(r.LastError) // the attention the board's d says you saw (fix.go)
 				pr := store.PR{ID: r.PRID, State: r.State, LastError: &r.LastError}
@@ -566,9 +570,8 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			boardFixOf(ctx, st, cfg, layout, owners, panes, held, r, &row)
 			boardScopeHold(ctx, st, r.PRID, &row) // held_review.go
 			row.Whiteboard = boardWhiteboard(ctx, st, r.PRID)
-			f, note, held := codexHeldOf(ctx, st, cfg, r.PRID) // codex_flag.go
-			if row.JudgeNote = note; held {
-				row.CodexFlag, row.CodexFlagSentence = f.Short(), f.Sentence(actRefLabel(defaultRepo(cfg), full, r.Number))
+			if row.JudgeNote = note; flagged {
+				row.CodexFlag, row.CodexFlagSentence = flag.Short(), flag.Sentence(actRefLabel(defaultRepo(cfg), full, r.Number))
 			}
 			if r.Muted {
 				row.MuteReason = prsMuteReason(ctx, st, full, r.Number)

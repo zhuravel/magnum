@@ -261,14 +261,28 @@ func (o prOff) short(fallback string) string {
 	return ""
 }
 
-// rowWords is short for the factory screen's row, as a flag of magnum's
-// reads there (PRState.CodexFlag): "Claude reviews this one" when a judge
-// of another kind in cfg takes the PR's reviews over.
-func (o prOff) rowWords(cfg *config.Config) string {
-	if name := fallbackName(cfg, o.ref.Repo, o); name != "" {
-		return engine.CodexFlag{Kind: cmp.Or(o.kinds()...), Fallback: name}.JudgeNote(cfg)
+// words says what the flag means for the PR's reviews under cfg: held is
+// the flag in one cell when no judge of another kind takes them over, else
+// note names who does ("Claude reviews this one"). magnum's flag rules by
+// its own fallback judge (engine.CodexFlag.Held: none once that one refused
+// the PR too), a mark of the factory's by the watch's.
+func (o prOff) words(cfg *config.Config) (held, note string) {
+	if o.flag != nil {
+		if f, holds := o.flag.Held(cfg); holds {
+			return f.Short(), ""
+		}
+		return "", o.flag.JudgeNote(cfg)
 	}
-	return o.short("")
+	if name := fallbackName(cfg, o.ref.Repo, o); name != "" {
+		return "", engine.CodexFlag{Kind: cmp.Or(o.kinds()...), Fallback: name}.JudgeNote(cfg)
+	}
+	return o.short(""), ""
+}
+
+// rowWords is words for the factory screen's row (PRState.CodexFlag).
+func (o prOff) rowWords(cfg *config.Config) string {
+	held, note := o.words(cfg)
+	return cmp.Or(held, note)
 }
 
 // markShort is the factory's flag of a PR in one cell: kind's provider
@@ -1155,8 +1169,8 @@ func (e *Engine) magnumHas(ctx context.Context, refs []PRRef) map[PRRef]bool {
 // unavailable, and the round runs again once (rerunLocal: DECISIONS "The
 // factory resolves people's reviews", amending CF7), only now that the
 // mark is in the registry, so the one check runs no role of the refused
-// kind and the fallback judges; the refusal's one toast says so. Its run
-// again refused too, or a round that left the checkout at another head
+// kind and the fallback judges; its event says so, and no toast does:
+// nothing waits for you. Its run again refused too, or a round that left the checkout at another head
 // (moved), end the loop needing you, the fixer's commits unpushed, in the
 // flag's words. A mark the registry does not take decides nothing (fail
 // closed): no end of the round's cycle, no stop and no run again; magnum
@@ -1194,7 +1208,6 @@ func (e *Engine) refusedLocal(ctx context.Context, w registry.PRWork, t fixerTur
 		return
 	}
 	who := agents.KindName(kind)
-	e.alert(ctx, w.TaskID, fmt.Sprintf("%s: %s; round %d of the fix's local review runs again without %s", workKey(w), refusedWords(kind), round, who))
 	e.rerunLocal(ctx, w, t, lc, at, round, "without "+who+", which refused it: the PR is flagged")
 }
 
@@ -1554,12 +1567,12 @@ func (e *Engine) cancelOffRounds(ctx context.Context) {
 	}
 }
 
-// CodexFlagLines are the PRs whose fix work the factory runs no Codex on,
-// in words, for `magnum factory status`: each PR work of reg whose PR
-// magnum flagged (m's CodexFlags; none without m, or when its registry
-// cannot be read) or whose work the factory marked
-// ("example/shop#7: Codex flagged · judge claude-judge"), the judge being
-// the watch's judge_fallback of cfg.
+// CodexFlagLines are the PRs whose fix work the factory runs no Codex on
+// and no other judge reviews, in words, for `magnum factory status`: each
+// PR work of reg whose PR magnum flagged (m's CodexFlags; none without m,
+// or when its registry cannot be read) or whose work the factory marked
+// ("example/shop#7: Codex flagged · never reviewed again"). A PR that the
+// watch's judge_fallback of cfg reviews has nothing to tell and is not named.
 func CodexFlagLines(ctx context.Context, cfg *config.Config, reg *registry.Registry, m Magnum) []string {
 	ws, err := reg.PRWorkIn(ctx, registry.PRWorkIdle, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview,
 		registry.PRWorkPushing, registry.PRWorkReviewing, registry.PRWorkHeld)
@@ -1580,8 +1593,8 @@ func CodexFlagLines(ctx context.Context, cfg *config.Config, reg *registry.Regis
 		if f, ok := flagFor(flags, o.ref); ok {
 			o.flag = &f
 		}
-		if s := o.short(fallbackName(cfg, w.Repo, o)); s != "" {
-			out = append(out, prLabel(o.ref)+": "+s)
+		if held, _ := o.words(cfg); held != "" { // nothing to tell while another judge reviews it
+			out = append(out, prLabel(o.ref)+": "+held)
 		}
 	}
 	return out

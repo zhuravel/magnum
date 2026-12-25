@@ -96,7 +96,7 @@ func (e *Engine) retryAgentFaults(ctx context.Context, restarted bool) {
 			}
 			since = fmt.Sprintf("%d minutes passed", int(now.Sub(parked.At).Minutes()))
 		}
-		if _, flagged := e.codexFlag(ctx, pr.ID); flagged {
+		if e.flagKeepsParked(ctx, pr.ID) {
 			continue
 		}
 		repo, err := e.st.RepoByID(ctx, pr.RepoID)
