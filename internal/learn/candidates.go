@@ -198,6 +198,10 @@ type Candidate struct {
 	Inline []InlineComment `json:"inline,omitempty"`
 	Posted []Posted        `json:"posted,omitempty"`
 
+	// ReviewedAt is when magnum first reviewed ReviewedSHA: a comment made
+	// later is about code that review had seen (caughtAsDuplicate).
+	ReviewedAt time.Time `json:"-"`
+
 	// OutsideReason says why Build put the comment in Result.Outside, or
 	// why it is no miss (Result.CaughtComments, Settle)
 	// (store.MissOutside*); "" for a candidate. The classifier never sees
@@ -302,9 +306,11 @@ type Result struct {
 // names other code, and an outside comment's lines hold at no reviewed
 // commit, so it raises nothing. The exception is a finding rejected as a
 // duplicate (reasonDuplicate: an existing thread already covers it) when
-// the comment was made before the review that rejected it
-// (rejectedAsDuplicate): the judge read the comment and agreed, so it is
-// caught. A rejection for any other reason says the judge disagreed, and a
+// the comment was made before the review that rejected it and before
+// magnum's first review of the commit it applies to (caughtAsDuplicate): the
+// judge read the comment and agreed, so it is caught. When magnum had
+// reviewed that commit already, that review missed the point: the later
+// duplicate links nothing, and the comment is a candidate not raised. A rejection for any other reason says the judge disagreed, and a
 // comment made after the review was never read by it.
 //
 // On a pull request the factory published (Input.Local), every candidate
@@ -319,11 +325,17 @@ type Result struct {
 // one on a file that changed after the factory approved it (localSaw).
 func Build(in Input) (Result, error) {
 	postedAt := in.postedAt()
-	b := builder{in: in, reviewed: map[string]time.Time{}, compared: map[[2]string]compared{}, postedAt: postedAt, found: map[int64]string{},
+	b := builder{in: in, reviewed: map[string]time.Time{}, compared: map[[2]string]compared{}, postedAt: postedAt, firstAt: map[string]time.Time{}, found: map[int64]string{},
 		res: Result{Rejected: rejectedRows(in.Findings, postedAt), Threads: OwnThreads(in)}}
 	for _, r := range in.Reviewed {
 		if at, ok := b.reviewed[r.SHA]; !ok || r.At.Before(at) {
 			b.reviewed[r.SHA] = r.At
+		}
+	}
+	for _, r := range in.Reviews { // GitHub's time is the posting's; the registry's comes later
+		sha := in.Targets[in.ReviewRuns[r.DatabaseID]]
+		if _, ok := b.reviewed[sha]; ok && !r.SubmittedAt.IsZero() && r.SubmittedAt.Before(b.firstReview(sha)) {
+			b.firstAt[sha] = r.SubmittedAt
 		}
 	}
 	for _, t := range in.Threads {
@@ -388,6 +400,7 @@ func (b *builder) thread(t github.Thread) error {
 		b.res.Outside = append(b.res.Outside, c)
 		return nil
 	}
+	c.ReviewedAt = b.firstReview(c.ReviewedSHA)
 	if err := b.tagLocal(&c); err != nil {
 		return err
 	}
@@ -396,12 +409,17 @@ func (b *builder) thread(t github.Thread) error {
 		return err
 	}
 	if f != nil {
-		if rejectedAsDuplicate(f.ReasonCode, cm.CreatedAt, b.postedAt[f.RunID]) {
+		switch reviewAt := b.postedAt[f.RunID]; {
+		case caughtAsDuplicate(f.ReasonCode, c, reviewAt):
 			b.found[cm.ID] = FoundDuplicate
 			b.caught(c)
 			return nil
+		case rejectedAsDuplicate(f.ReasonCode, c.CreatedAt, reviewAt):
+			// A later review of code magnum had seen: the first one missed
+			// the point, and the finding is only a copy of this comment.
+		default:
+			c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, findingRef(*f), f.ReasonCode
 		}
-		c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, findingRef(*f), f.ReasonCode
 	}
 	b.found[cm.ID] = FoundCandidate
 	b.res.Candidates = append(b.res.Candidates, c)
@@ -437,7 +455,7 @@ func (b *builder) review(r github.Review) error {
 	c := Candidate{ID: fmt.Sprintf("r%d", r.DatabaseID), Kind: KindReview, URL: r.URL, Reviewer: who,
 		CommentSHA: r.CommitOid, Body: r.Body, CreatedAt: r.SubmittedAt, Raised: store.MissRaisedNone}
 	if _, ok := b.reviewed[r.CommitOid]; ok && r.CommitOid != "" {
-		c.ReviewedSHA = r.CommitOid
+		c.ReviewedSHA, c.ReviewedAt = r.CommitOid, b.firstReview(r.CommitOid)
 		c.Inline, c.Posted = b.inline(r.DatabaseID), b.postedBy(c.ReviewedSHA)
 		if err := b.tagLocal(&c); err != nil { // a body has no line: the local round's miss
 			return err
@@ -513,6 +531,7 @@ type builder struct {
 	reviewed map[string]time.Time
 	compared map[[2]string]compared
 	postedAt map[string]time.Time
+	firstAt  map[string]time.Time // firstReview's times from GitHub
 	res      Result
 	found    map[int64]string
 }
@@ -742,6 +761,25 @@ func (in Input) postedAt() map[string]time.Time {
 // caught.
 func rejectedAsDuplicate(reason string, commentAt, reviewAt time.Time) bool {
 	return reason == reasonDuplicate && !reviewAt.IsZero() && commentAt.Before(reviewAt)
+}
+
+// caughtAsDuplicate reports whether a finding rejected for reason in the
+// review posted at reviewAt shows that magnum caught c: it is a duplicate of
+// the comment (rejectedAsDuplicate), and magnum had not reviewed the commit c
+// applies to before the comment was made. Otherwise that earlier review
+// missed the point, whatever a later round (of a new head, or of the same
+// one) found once the comment was there to read.
+func caughtAsDuplicate(reason string, c Candidate, reviewAt time.Time) bool {
+	return rejectedAsDuplicate(reason, c.CreatedAt, reviewAt) && c.CreatedAt.Before(c.ReviewedAt)
+}
+
+// firstReview is when magnum first reviewed sha, by GitHub's time of the
+// review when it is known.
+func (b *builder) firstReview(sha string) time.Time {
+	if at, ok := b.firstAt[sha]; ok {
+		return at
+	}
+	return b.reviewed[sha]
 }
 
 // reviewedBefore is the newest commit magnum reviewed before t ("" when

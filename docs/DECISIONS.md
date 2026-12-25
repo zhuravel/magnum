@@ -29096,26 +29096,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
   of each: `posted`, `duplicate`, `candidate`, `outside`, `short` or `reply`) and the 40 newest findings magnum had posted
   at the body's reviewed commit or at one it reviewed before (`posted`: the rule by which a posted finding catches an
   inline comment, since its thread stays open on the later heads). The classifier answers `summary` for a body that adds
-  no point of its own, which gets no row (`learn.Settle`: the inline comments' rows, or magnum's catch, say it all),
+  no point of its own, which gets no row (`learn.Settle`: the inline comments' rows, or magnum's catch, say it all; the
+  `retro.ok` event's `no_row` names each comment without a row and why, by ids alone),
   classes any other body for its own point alone, and names the posted finding that reports that point (`posted`), which
-  makes the body caught. `summary` is refused for anything but a body with inline comments. The entry of 2026-10-08
+  makes the body caught. Of several own points it classes the most severe that magnum had not reported. `summary` is
+  refused for anything but a body with an inline comment that is not `short` or a `reply`. The entry of 2026-10-08
   rejected matching posted findings by meaning because "a comment near a posted one is caught before the classifier sees
   it"; that is false for a body, which is near nothing, and this is the new evidence. An inline comment still gets no
   `posted` list: its position decides. Rejected: dropping every body that has inline comments without asking (a body with
   a point of its own would be lost). Tests, failing first: TestAReviewSummaryThatRepeatsACaughtInlineCommentIsNoMiss,
   TestASummaryOfThreeCaughtInlineCommentsMakesNoMissRow, TestASummaryAndItsInlineCommentMakeOneMiss and
   TestASummaryThatRepeatsAPostedFindingIsCaught (engine). No new dependencies.
-- **A finding dropped as a duplicate is no wrong rejection, by meaning too** (2026-12-25, spec 06 of the 2026-12-24 run,
-  amends "A comment the judge read and rejected as a duplicate is caught, not a miss"). That rule held only for a finding
-  within 3 lines; when the classifier named the finding, `learn.LinkRejected` stored "raised and rejected" and never asked
-  why it was rejected. 42 misses were linked to a `duplicate` rejection, and in each the judge's reason said that a thread
-  covers the point. Now the same test (`rejectedAsDuplicate`) runs on the finding the classifier names: a comment made
-  before that review is caught and gets no row. One made after it keeps its row, but a thread covered its point already
-  (`store.Miss.Covered`): `magnum misses` shows RAISED `covered`, the skill editor does not get it and no learned case is
-  made of it. `covered` is derived from `raised = rejected` and `reason_code = duplicate`, not stored: a new value of
-  `raised` would need a rebuild of the table for its CHECK, and derived it holds for the rows stored before. The notes
-  curation's input is as it was. Tests, failing first: TestAClassifierLinkToADuplicateFindingOfALaterReviewIsCaught,
-  TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsCoveredAndNoEditorInput (engine). No new dependencies.
+- **A duplicate catches a comment only on code magnum had not reviewed yet** (2026-12-25, spec 06 of the 2026-12-24 run,
+  corrected after its first review; amends "A comment the judge read and rejected as a duplicate is caught, not a miss"
+  and "The retro's classifier names the rejected finding a miss matches"). A finding the classifier named was stored as
+  "raised and rejected" whatever its reason: 42 misses were linked to a `duplicate` rejection, and in each the judge's
+  reason said that a thread covers the point. But a duplicate does not always mean that magnum caught the comment. When
+  magnum reviews a head and says nothing, a person comments on it, and the next round finds the same problem and drops
+  its copy as a duplicate of the person's thread, the first round missed it. So a duplicate catches a comment, found by
+  the classifier or by position, only when the comment was made before that review and before magnum's first review of
+  the commit the comment applies to (`learn.caughtAsDuplicate`; the first review's time is GitHub's where the review is
+  known, else the run's). A second review of the same head changes nothing: the first one had missed the point. In every
+  other case the finding is not linked, and `raised` stays as `Build` set it by position.
+  **The rows stored before.** The registry holds no time of a comment, so whether a stored row is a miss cannot always be
+  told, and only what is certain is hidden: a row linked to a duplicate is covered (`store.Miss.Covered`, computed by
+  `Misses` from the rounds of `runs`) when no round before the duplicate's had reviewed the row's `reviewed_sha`. Then no
+  order of events makes it a miss of an earlier review. `magnum misses` shows such a row as `covered`, the skill editor
+  does not get it and no learned case is made of it. Of the 42 rows 23 are covered; the 19 others are not hidden (18
+  true misses and a comment that was caught, whose time only GitHub has). Nothing is stored for it, so no migration (a new value of `raised` would
+  need a rebuild of the table for its CHECK), and `magnum retro <ref> --again`, which reads the comments' times, corrects
+  the links. The notes curation's input is as it was. Rejected: every duplicate as caught or covered (the first version:
+  it dropped the true misses). Tests, failing first: TestADuplicateOfALaterRoundHidesNoMissOfTheFirst,
+  TestStoredDuplicateLinksHideOnlyWhatAThreadCovered, TestAClassifierLinkToADuplicateFindingOfALaterReviewIsCaught,
+  TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsNotLinked (engine). No new dependencies.
 - **`magnum retro --again` takes a comment that is no miss out of the misses** (2026-12-25, spec 06 of the 2026-12-24
   run). A comment that is caught or a repeated summary gets no row, but one an earlier retro stored stayed a miss, since a
   retro only wrote the rows of its candidates. Such a row now becomes class `outside` with the reason `caught` or
@@ -29126,10 +29139,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
 - **A `not_issue` says why, and "already handled" names the line** (2026-12-25, spec 06 of the 2026-12-24 run). The
   classifier called a correct blocking comment `not_issue` because "the code already handles it"; the file did nothing of
   the kind, and the author fixed it later. A `not_issue` item now needs `because`: `wrong`, `question`, or the
-  `<path>:<line>` that handles the point. Anything else makes the answer invalid (one nudge, as for any off-schema
-  answer), so a claim without a line becomes another class. Magnum checks the form, not the line: the answer stays in the
+  `<path>:<line>` that handles the point (case, backticks and words after it do not matter). Anything else makes the
+  answer invalid and gets the one nudge, so a claim without a line becomes another class. An item that is still invalid
+  after the nudge, for this or any other reason, no longer fails the pull request: the other items are stored and its
+  comment stays `unclassified`, named in the `retro.ok` event (`learn.SalvageOutput`). An answer that cannot be read, that
+  has no valid item for any of several comments, or whose thread items are invalid still fails. Magnum checks the form, not the line: the answer stays in the
   retro's files for 30 days, and no column holds it. Test, failing first:
-  TestANotIssueThatSaysTheCodeHandlesItNamesTheLine (learn). No new dependencies.
+  TestANotIssueThatSaysTheCodeHandlesItNamesTheLine (learn),
+  TestOneBadItemLeavesItsCommentUnclassifiedAndNotThePRFailed and
+  TestPaneClassifierTakesAPartlyValidAnswerAfterTheNudge (engine). No new dependencies.
 
 ## The factory (2026-11-03)
 

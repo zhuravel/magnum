@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // missItem is a classifier's miss item for id, as it writes it, with extra
@@ -26,26 +28,45 @@ func answers(fc *fakeClassifier, items ...string) {
 	}
 }
 
-// retroPostedAt is when magnum's review of a retro test's PR was posted.
-var retroPostedAt = time.Date(2026, 10, 4, 12, 0, 0, 0, time.Local)
+// retroPostedAt is when magnum's review 9007 of a retro test's PR was
+// posted (retroPR).
+func retroPostedAt(h *harness) time.Time { return h.clock.Now().Add(-48 * time.Hour) }
+
+// noRow is the last retro.ok event's list of the comments that got no row.
+func noRow(h *harness) []string {
+	h.t.Helper()
+	var data struct {
+		NoRow []string `json:"no_row"`
+	}
+	for _, ev := range h.noCommentText("pr:talkable/talkable#7") {
+		if ev.Kind == "retro.ok" {
+			data.NoRow = nil
+			if err := json.Unmarshal(ev.Data, &data); err != nil {
+				h.t.Fatal(err)
+			}
+		}
+	}
+	return data.NoRow
+}
 
 // summaryReview gives PR 7 the inline comments of rev-ann's review 201 and its
 // body, made ago before magnum's own review (9007) was posted (after it
 // when ago is negative).
 func summaryReview(h *harness, body string, ago time.Duration, inline ...github.Thread) {
 	h.t.Helper()
+	postedAt := retroPostedAt(h)
 	seedRetroGitHub(h, 7)
 	h.gh.mu.Lock()
 	defer h.gh.mu.Unlock()
 	for i := range inline {
-		inline[i].Comments[0].ReviewID, inline[i].Comments[0].CreatedAt = 201, retroPostedAt.Add(-ago)
+		inline[i].Comments[0].ReviewID, inline[i].Comments[0].CreatedAt = 201, postedAt.Add(-ago)
 	}
 	h.gh.threads[7] = inline
 	h.gh.allReviews[7] = []github.Review{{DatabaseID: 9007, State: "COMMENTED", Body: "Two findings.", CommitOid: retroShaA,
-		AuthorLogin: "talkable", AuthorType: "Bot", SubmittedAt: retroPostedAt, URL: "https://github.com/talkable/talkable/pull/7#pullrequestreview-9007"}}
+		AuthorLogin: "talkable", AuthorType: "Bot", SubmittedAt: postedAt, URL: "https://github.com/talkable/talkable/pull/7#pullrequestreview-9007"}}
 	if body != "" {
 		h.gh.allReviews[7] = append(h.gh.allReviews[7], github.Review{DatabaseID: 201, State: "CHANGES_REQUESTED", Body: body, CommitOid: retroShaA,
-			AuthorLogin: "rev-ann", AuthorType: "User", SubmittedAt: retroPostedAt.Add(-ago), URL: "https://github.com/talkable/talkable/pull/7#pullrequestreview-201"})
+			AuthorLogin: "rev-ann", AuthorType: "User", SubmittedAt: postedAt.Add(-ago), URL: "https://github.com/talkable/talkable/pull/7#pullrequestreview-201"})
 	}
 }
 
@@ -78,6 +99,9 @@ func TestAReviewSummaryThatRepeatsACaughtInlineCommentIsNoMiss(t *testing.T) {
 		t.Fatalf("summary = %+v, want 0 misses and the inline comment caught", sum)
 	}
 	h.noCommentText("pr:talkable/talkable#7")
+	if got, want := noRow(h), []string{"r201: summary"}; !slices.Equal(got, want) {
+		t.Fatalf("no row for %q, want %q", got, want)
+	}
 }
 
 // TestASummaryOfThreeCaughtInlineCommentsMakesNoMissRow is the case that
@@ -119,6 +143,9 @@ func TestASummaryOfThreeCaughtInlineCommentsMakesNoMissRow(t *testing.T) {
 			t.Errorf("the candidates file lacks %s:\n%s", want, b)
 		}
 	}
+	if got, want := noRow(h), []string{"r201: summary"}; !slices.Equal(got, want) {
+		t.Fatalf("no row for %q, want %q", got, want)
+	}
 }
 
 // TestASummaryAndItsInlineCommentMakeOneMiss: an inline comment nobody
@@ -137,6 +164,9 @@ func TestASummaryAndItsInlineCommentMakeOneMiss(t *testing.T) {
 	}
 	if sum := h.retroLast(); sum.Misses != 1 {
 		t.Fatalf("summary = %+v, want 1 miss", sum)
+	}
+	if got, want := noRow(h), []string{"r201: summary"}; !slices.Equal(got, want) {
+		t.Fatalf("no row for %q, want %q", got, want)
 	}
 }
 
@@ -180,6 +210,9 @@ func TestASummaryThatRepeatsAPostedFindingIsCaught(t *testing.T) {
 	if sum := h.retroLast(); sum.Misses != 0 || sum.Caught != 1 {
 		t.Fatalf("summary = %+v, want the body caught", sum)
 	}
+	if got, want := noRow(h), []string{"r201: posted r-7/F1"}; !slices.Equal(got, want) {
+		t.Fatalf("no row for %q, want %q", got, want)
+	}
 }
 
 // duplicateLink runs a retro on a PR whose judge rejected, as a duplicate
@@ -214,25 +247,152 @@ func TestAClassifierLinkToADuplicateFindingOfALaterReviewIsCaught(t *testing.T) 
 	if sum := h.retroLast(); sum.Misses != 0 || sum.Caught != 1 {
 		t.Fatalf("summary = %+v, want the comment caught", sum)
 	}
+	if got, want := noRow(h), []string{"t101: duplicate r-7/F1"}; !slices.Equal(got, want) {
+		t.Fatalf("no row for %q, want %q", got, want)
+	}
 }
 
-// TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsCoveredAndNoEditorInput:
-// a comment made after the review keeps its row, but a thread covered its
-// point already: it is no input of the skill editor and no learned case.
-func TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsCoveredAndNoEditorInput(t *testing.T) {
+// TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsNotLinked: a
+// comment made after the review is not what its judge read, so the duplicate
+// says nothing of it: the comment keeps its row, raised as Build found it.
+func TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsNotLinked(t *testing.T) {
 	h, pr := duplicateLink(t, -time.Hour)
-	m := h.misses(pr.ID)["101"]
-	if m.Class != store.MissMiss || m.Raised != store.MissRaisedRejected || m.ReasonCode != "duplicate" || m.FindingRef != "r-7/F1" {
-		t.Fatalf("t101 = %+v, want its row, linked to the duplicate", m)
+	if m := h.misses(pr.ID)["101"]; m.Class != store.MissMiss || m.Raised != store.MissRaisedNone || m.FindingRef != "" || m.ReasonCode != "" {
+		t.Fatalf("t101 = %+v, want its row with no link", m)
 	}
-	if ids, err := h.e.generalEvidence(h.ctx); err != nil || len(ids) != 0 {
-		t.Fatalf("the editor's evidence = %q, %v; want none", ids, err)
+}
+
+// secondReview records magnum's review 9008 of PR 7, round 2 (run r-7b), on
+// sha, posted 10 hours after its first, with the finding its judge dropped
+// as a duplicate.
+func secondReview(h *harness, pr store.PR, sha, path string, line int) {
+	h.t.Helper()
+	at := retroPostedAt(h).Add(10 * time.Hour)
+	if _, err := h.st.CreateRun(h.ctx, store.Run{ID: "r-7b", PRID: pr.ID, Round: 2, Role: "codex-judge", Kind: store.RunRereview, TargetSHA: sha,
+		Identity: "talkable-app", ReviewerLogin: "talkable[bot]", State: store.RunPending}); err != nil {
+		h.t.Fatal(err)
 	}
-	if in, err := CountLearnInputs(h.ctx, h.st, h.cfg, h.layout); err != nil || in.EditorMisses != 0 {
-		t.Fatalf("learn inputs = %+v, %v; want no miss for the editor", in, err)
+	if err := h.st.UpdateRun(h.ctx, "r-7b", func(u *store.RunUpdate) {
+		u.Set("review_id", int64(9008))
+		u.Set("review_commit", sha)
+		u.Set("verified_at", at)
+	}); err != nil {
+		h.t.Fatal(err)
 	}
-	if _, err := os.Stat(h.layout.LearnCorpus()); !os.IsNotExist(err) {
-		t.Fatalf("the learned corpus holds a case: %v", err)
+	if err := h.st.RecordFindings(h.ctx, "r-7b", pr.ID, 2, []store.Finding{{FindingID: "F1", Severity: "P2", Path: path, Line: line,
+		Verdict: store.FindingRejected, ReasonCode: "duplicate", Title: "A coupon of another site applies"}}); err != nil {
+		h.t.Fatal(err)
+	}
+	h.gh.mu.Lock()
+	defer h.gh.mu.Unlock()
+	h.gh.allReviews[7] = append(h.gh.allReviews[7], github.Review{DatabaseID: 9008, State: "COMMENTED", Body: "Nothing new.", CommitOid: sha,
+		AuthorLogin: "talkable", AuthorType: "Bot", SubmittedAt: at, URL: "https://github.com/talkable/talkable/pull/7#pullrequestreview-9008"})
+}
+
+// TestADuplicateOfALaterRoundHidesNoMissOfTheFirst: magnum reviewed a head
+// and said nothing, a person commented on it, and the next round found the
+// same problem and dropped its copy as a duplicate of the person's thread.
+// The first round missed it, whether the next one read a new head or the
+// same one again: the comment is a miss, not raised, and the skill editor
+// and the learned corpus get it.
+func TestADuplicateOfALaterRoundHidesNoMissOfTheFirst(t *testing.T) {
+	storetest.Parallel(t)
+	for name, tc := range map[string]struct {
+		sha, path string
+		line      int
+		extra     string
+	}{
+		"a new head, by the classifier":      {retroShaB, "spec/models/coupon_spec.rb", 30, `,"rejected":"r-7b/F1"`},
+		"the same head, by the classifier":   {retroShaA, "spec/models/coupon_spec.rb", 30, `,"rejected":"r-7b/F1"`},
+		"the same head, by path and by line": {retroShaA, "app/models/coupon.rb", 42, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fc := &fakeClassifier{}
+			h := newHarness(t, withClassifier(fc))
+			pr := retroPR(h, 7, 24*time.Hour)
+			summaryReview(h, "", -time.Hour, retroThread(101, "rev-ann", "app/models/coupon.rb", 42, retroShaA))
+			secondReview(h, pr, tc.sha, tc.path, tc.line)
+			answers(fc, missItem("t101", tc.extra))
+			h.requestRetro(RetroPayload{})
+			classified(h, pr)
+
+			if m := h.misses(pr.ID)["101"]; m.Class != store.MissMiss || m.Raised != store.MissRaisedNone || m.FindingRef != "" {
+				t.Fatalf("t101 = %+v, want a miss with no link", m)
+			}
+			if ids, err := h.e.generalEvidence(h.ctx); err != nil || len(ids) != 1 {
+				t.Fatalf("the editor's evidence = %q, %v; want the miss", ids, err)
+			}
+			if _, err := os.Stat(h.layout.LearnCorpus()); err != nil {
+				t.Fatalf("no learned case: %v", err)
+			}
+		})
+	}
+}
+
+// TestStoredDuplicateLinksHideOnlyWhatAThreadCovered: rows an earlier retro
+// linked to a duplicate. The registry holds no time of the comment, so a row
+// is covered, and kept from the skill editor, only when no earlier round had
+// reviewed the comment's commit: then no order of events makes it a miss of
+// that round. A duplicate of a later round, or of a run that is gone, hides
+// nothing.
+func TestStoredDuplicateLinksHideOnlyWhatAThreadCovered(t *testing.T) {
+	h := newHarness(t)
+	pr := retroPR(h, 7, 24*time.Hour)
+	seedRetroGitHub(h, 7)
+	secondReview(h, pr, retroShaB, "spec/models/coupon_spec.rb", 30)
+	var want []string
+	for i, ref := range []string{"r-7/F1", "r-7b/F1", "r-9/F1"} {
+		m, err := h.st.UpsertMiss(h.ctx, store.Miss{PRID: pr.ID, SourceURL: pr.URL + "#discussion_r" + itoa(int64(300+i)), SourceKind: store.MissSourceThread,
+			Reviewer: "rev-ann", Path: "app/models/coupon.rb", Line: 42, ReviewedSHA: retroShaA, Class: store.MissMiss, Severity: "P1", Title: "Coupon lookup ignores the site",
+			Lesson: "When X, check Y.", Scope: store.MissScopeGeneral, Raised: store.MissRaisedRejected, ReasonCode: "duplicate", FindingRef: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ref != "r-7/F1" {
+			want = append(want, "m"+itoa(m.ID))
+		}
+	}
+	ids, err := h.e.generalEvidence(h.ctx)
+	slices.Sort(ids)
+	if err != nil || !slices.Equal(ids, want) {
+		t.Fatalf("the editor's evidence = %q, %v; want %q", ids, err, want)
+	}
+	if err := h.e.syncLearnedCorpus(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(h.layout.LearnCorpus())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"1", "2", "3"} {
+		if got := strings.Contains(string(b), `"miss-`+id+`"`); got != slices.Contains(want, "m"+id) {
+			t.Errorf("miss-%s in the learned corpus: %v\n%s", id, got, b)
+		}
+	}
+}
+
+// TestOneBadItemLeavesItsCommentUnclassifiedAndNotThePRFailed: the
+// classifier had its nudge, so an item that is still invalid costs only
+// itself: the others are stored, its comment waits unclassified, and the
+// event names it.
+func TestOneBadItemLeavesItsCommentUnclassifiedAndNotThePRFailed(t *testing.T) {
+	fc := &fakeClassifier{}
+	h := newHarness(t, withClassifier(fc))
+	pr := retroPR(h, 7, 24*time.Hour)
+	summaryReview(h, "", time.Hour, retroThread(101, "rev-ann", "app/models/coupon.rb", 42, retroShaA),
+		retroThread(103, "rev-ann", "app/models/same.rb", 9, retroShaA))
+	answers(fc, missItem("t101", ""), `{"id":"t103","class":"not_issue","because":"the code already handles it"}`)
+	h.requestRetro(RetroPayload{})
+
+	classified(h, pr)
+	ms := h.misses(pr.ID)
+	if ms["101"].Class != store.MissMiss || ms["103"].Class != store.MissUnclassified {
+		t.Fatalf("misses = %+v, want t101 a miss and t103 unclassified", ms)
+	}
+	for _, ev := range h.noCommentText("pr:talkable/talkable#7") {
+		if ev.Kind == "retro.ok" && !strings.Contains(string(ev.Data), `"unclassified":["t103"]`) {
+			t.Fatalf("retro.ok = %s, want it to name t103", ev.Data)
+		}
 	}
 }
 

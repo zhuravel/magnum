@@ -419,15 +419,15 @@ func missesOrigin(m store.Miss) string {
 }
 
 // missesRaised is what magnum did with the point: rejected:<reason>,
-// covered when it dropped its own finding as a duplicate of a thread that
-// has the point (store.Miss.Covered: no wrong rejection), posted when its
+// covered when it had the point in time and dropped it as a duplicate of a
+// thread that has it (store.Miss.Covered: no wrong rejection), posted when its
 // posted round caught it (a factory-origin miss only), or blank when it
 // never raised it.
 func missesRaised(m store.Miss) string {
 	if m.PostedCaught {
 		return "posted"
 	}
-	if m.Covered() {
+	if m.Covered {
 		return "covered"
 	}
 	if m.Raised != store.MissRaisedRejected {

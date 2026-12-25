@@ -215,19 +215,22 @@ type Miss struct {
 	// "" and nil when none did; Misses fills them.
 	Dismissed   string `json:"dismissed,omitempty"`
 	DismissedBy *int64 `json:"dismissed_by,omitempty"`
+	// Covered: magnum had the point no later than its first review of the
+	// commit the comment applies to, and dropped it as a duplicate of a
+	// thread that has it (missCovered). Such a row is no wrong rejection and
+	// no miss to learn from: the skill editor does not get it and no learned
+	// case is made of it. Misses fills it.
+	Covered bool `json:"covered,omitempty"`
 }
 
-// reasonDuplicate is the reason code of a finding the judge rejected because
-// a review thread already covers it.
-const reasonDuplicate = "duplicate"
-
-// Covered reports whether a thread covered m's point before the comment:
-// the finding it is linked to was rejected as a duplicate, which agrees
-// with the comment. Such a row is no wrong rejection and no miss to learn
-// from: the skill editor does not get it and no learned case is made of it.
-func (m Miss) Covered() bool {
-	return m.Raised == MissRaisedRejected && m.ReasonCode == reasonDuplicate
-}
+// missCovered is Miss.Covered of row m. It goes by the rounds, since the
+// registry holds no time of the comment: when a review of the commit the
+// comment applies to is of an earlier round than the duplicate, the comment
+// may have been made between the two, and that review missed its point.
+const missCovered = `m.raised = 'rejected' AND m.reason_code = 'duplicate' AND EXISTS (
+    SELECT 1 FROM runs f WHERE f.id = substr(m.finding_ref, 1, instr(m.finding_ref, '/') - 1) AND NOT EXISTS (
+      SELECT 1 FROM runs r WHERE r.pr_id = m.pr_id AND r.review_id IS NOT NULL AND r.round < f.round
+        AND (r.target_sha = m.reviewed_sha OR r.review_commit = m.reviewed_sha)))`
 
 var missColumns = []string{"id", "pr_id", "source_url", "source_kind", "reviewer", "path", "line", "reviewed_sha",
 	"class", "severity", "raised", "finding_ref", "reason_code", "title", "lesson", "scope", "lines_json",
@@ -235,12 +238,12 @@ var missColumns = []string{"id", "pr_id", "source_url", "source_kind", "reviewer
 
 // missListColumns follow missColumns in a listing (Misses): the PR's
 // repository and number, the latest proposal the miss was given to with its
-// state, and why the latest skill proposal that dismissed it did so, with
-// its id (learnDismissal).
+// state, whether its point was covered (missCovered), and why the latest
+// skill proposal that dismissed it did so, with its id (learnDismissal).
 var missListColumns = `rp.owner || '/' || rp.name, p.number,
   (SELECT l.proposal_id FROM notes_proposal_misses l WHERE l.miss_id = m.id ORDER BY l.proposal_id DESC LIMIT 1),
   (SELECT np.state FROM notes_proposal_misses l JOIN notes_proposals np ON np.id = l.proposal_id
-   WHERE l.miss_id = m.id ORDER BY l.proposal_id DESC LIMIT 1), ` + learnDismissalMiss
+   WHERE l.miss_id = m.id ORDER BY l.proposal_id DESC LIMIT 1), COALESCE(` + missCovered + `, 0), ` + learnDismissalMiss
 
 // learnDismissal is the two columns that say why the latest skill proposal
 // that dismissed an input of kind did so and which one it was, for the
@@ -268,7 +271,7 @@ func scanMiss(sc scanner, withPR bool) (Miss, error) {
 		timeCol(&m.CreatedAt), timeCol(&m.UpdatedAt), textCol(&m.CommentSHA), textCol(&m.OutsideReason), textCol(&m.Origin),
 		textCol(&m.Stage), &m.PostedCaught}
 	if withPR {
-		dest = append(dest, &m.Repo, &m.Number, &m.ProposalID, &proposalState, textCol(&m.Dismissed), &m.DismissedBy)
+		dest = append(dest, &m.Repo, &m.Number, &m.ProposalID, &proposalState, &m.Covered, textCol(&m.Dismissed), &m.DismissedBy)
 	}
 	if err := sc.Scan(dest...); err != nil {
 		return m, err

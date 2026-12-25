@@ -420,12 +420,14 @@ test for a decline's), `lines` (`[from, to]`, 1 ≤ from ≤ to) and `match`
 (one to three case-insensitive Go regular expressions of at most 120 characters). An item of any class may
 name `rejected`, the `id` of the rejected finding that reports the comment's problem by meaning; it becomes the
 miss's `raised` (rejected, with that finding and its reason), and an item that names none keeps the finding within
-3 lines, if any. When that finding was rejected as a `duplicate` in a review after the comment, Magnum caught the comment
-and it gets no row. `summary` is only for a review summary with `inline` comments that adds no point of its own to them:
-it gets no row either. A summary with its own point is classed for that point, and may name `posted`, the `id` of the
+3 lines, if any. When that finding was rejected as a `duplicate`, Magnum caught the comment, which gets no row, if the
+comment was made before that review and before Magnum's first review of its commit; otherwise the finding is not linked.
+`summary` is only for a review summary with an `inline` comment that is not `short` or `reply`, and adds no point of its
+own: it gets no row either. A summary with its own point is classed for that point, and may name `posted`, the `id` of the
 finding in its `posted` list that reports it: then Magnum caught it. A `not_issue` needs `because`: `wrong`, `question`,
 or the `<path>:<line>` of the code that already handles the point. Magnum checks it (`internal/learn`; a `rejected` or
-`posted` that is not in the list, or a `not_issue` without `because`, is invalid); a missing or
+`posted` that is not in the list, or a `not_issue` without `because`, is invalid; after the nudge an invalid item leaves only its own comment
+`unclassified`); a missing or
 invalid file gets one nudge, then the pull request fails. A lesson that names a
 pull request or issue (`#123`), holds a URL, names the author or a reviewer, mentions one of Magnum's logins
 or, when its scope is `general`, names the repository is dropped and the miss kept without it.

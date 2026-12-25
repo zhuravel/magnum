@@ -107,7 +107,7 @@ type Output struct {
 // miss keeps those fields: the other classes keep their id, class,
 // rejected and posted finding. A posted finding an item names must be one
 // of its candidate's; class summary is only for a review summary with
-// inline comments; a not_issue says why (checkBecause). A factory-origin candidate (Candidate.Origin) of class
+// an inline comment that is not short or a reply (sumsUp); a not_issue says why (checkBecause). A factory-origin candidate (Candidate.Origin) of class
 // miss, style or outside also keeps its stage when it is plan, code or
 // review (itemStage); any other stage is dropped, never an error. Likewise one thread item per own thread, no other id
 // and a known outcome; a declined or argued one also has a verdict, and a
@@ -116,10 +116,53 @@ type Output struct {
 // fixer answered (OwnThread.Fixer), which keeps none. The error names ids
 // and fields, never the classifier's text, so it can go back into a prompt.
 func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []OwnThread) (map[string]Item, map[string]ThreadItem, error) {
-	var out Output
+	items, answers, errs, terrs := parseOutput(data, cands, rejected, threads)
+	if errs = append(errs, terrs...); len(errs) > 0 {
+		return nil, nil, errors.Join(errs...)
+	}
+	return items, answers, nil
+}
+
+// SalvageOutput is ParseOutput for an answer the classifier will not
+// correct any more: an item that is invalid or missing costs only itself.
+// It returns the valid items and the ids of the candidates without one, in
+// cands' order, which stay unclassified. It is ParseOutput's error when the
+// answer names no candidate, has no valid item for any of several, or has
+// an invalid thread item.
+func SalvageOutput(data []byte, cands []Candidate, rejected []Rejected, threads []OwnThread) (map[string]Item, map[string]ThreadItem, []string, error) {
+	items, answers, errs, terrs := parseOutput(data, cands, rejected, threads)
+	missing := 0
+	var left []string
+	for _, c := range cands {
+		if _, ok := items[c.ID]; !ok {
+			left = append(left, c.ID)
+		}
+	}
+	for _, err := range errs {
+		if errors.Is(err, errNoItem) {
+			missing++
+		}
+	}
+	if len(terrs) > 0 || items == nil || (len(cands) > 0 && missing == len(cands)) || (len(cands) > 1 && len(items) == 0) {
+		return nil, nil, nil, errors.Join(append(errs, terrs...)...)
+	}
+	return items, answers, left, nil
+}
+
+// errNoItem is a candidate the answer has no item for.
+var errNoItem = errors.New("no item for")
+
+// parseOutput reads an answer: the valid items and thread items, what is
+// wrong with the items and with the thread items. No items at all (nil) is
+// an answer that cannot be read.
+func parseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []OwnThread) (map[string]Item, map[string]ThreadItem, []error, []error) {
+	var out struct { // Output, each item apart: a wrong type in one is that item's error
+		Items   []json.RawMessage `json:"items"`
+		Threads []ThreadItem      `json:"threads"`
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&out); err != nil {
-		return nil, nil, fmt.Errorf("not a JSON object with an \"items\" list: %s", jsonProblem(err))
+		return nil, nil, []error{fmt.Errorf("not a JSON object with an \"items\" list: %s", jsonProblem(err))}, nil
 	}
 	want := map[string]Candidate{}
 	for _, c := range cands {
@@ -128,7 +171,9 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 	items := map[string]Item{}
 	seen := map[string]bool{}
 	var errs []error
-	for i, it := range out.Items {
+	for i, raw := range out.Items {
+		var it Item
+		terr := json.Unmarshal(raw, &it) // a wrong type leaves the other fields read
 		id := strings.TrimSpace(it.ID)
 		c, known := want[id]
 		switch {
@@ -140,6 +185,10 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 			continue
 		}
 		seen[id] = true
+		if terr != nil {
+			errs = append(errs, fmt.Errorf("item %s: %s", id, jsonProblem(terr)))
+			continue
+		}
 		it.ID = id
 		it.Rejected = strings.TrimSpace(it.Rejected)
 		if it.Rejected != "" && !slices.ContainsFunc(rejected, func(r Rejected) bool { return r.ID == it.Rejected }) {
@@ -151,8 +200,8 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 			errs = append(errs, fmt.Errorf("item %s: posted names no posted finding of its candidate", id))
 			continue
 		}
-		if it.Class == ClassSummary && len(c.Inline) == 0 {
-			errs = append(errs, fmt.Errorf("item %s: class summary is only for a review summary with inline comments", id))
+		if it.Class == ClassSummary && !sumsUp(c) {
+			errs = append(errs, fmt.Errorf("item %s: class summary is only for a review summary with an inline comment that is not short or a reply", id))
 			continue
 		}
 		v, err := checkItem(it)
@@ -165,15 +214,17 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 	}
 	for _, c := range cands {
 		if !seen[c.ID] {
-			errs = append(errs, fmt.Errorf("no item for %s", c.ID))
+			errs = append(errs, fmt.Errorf("%w %s", errNoItem, c.ID))
 		}
 	}
 	answers, terrs := parseThreads(out.Threads, threads)
-	errs = append(errs, terrs...)
-	if len(errs) > 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return items, answers, nil
+	return items, answers, errs, terrs
+}
+
+// sumsUp reports whether c is a review summary with an inline comment that
+// speaks for itself: a short one gets no row, and a reply never had one.
+func sumsUp(c Candidate) bool {
+	return slices.ContainsFunc(c.Inline, func(ic InlineComment) bool { return ic.Found != FoundShort && ic.Found != FoundReply })
 }
 
 // parseThreads checks an answer's thread items against the own threads:
@@ -267,17 +318,30 @@ func checkItem(it Item) (Item, error) {
 	return it, nil
 }
 
-// handledRe is a place in a file: "<path>:<line>", or a range of lines.
-var handledRe = regexp.MustCompile(`^[^\s:].*:[1-9]\d*(-[1-9]\d*)?$`)
+var (
+	// handledRe is a place in a file, "<path>:<line>" or a range of lines
+	// ("a.rb:12-14", "a.rb:L12"), with any words after it.
+	handledRe = regexp.MustCompile(`^([^\s:]+):[Ll]?([1-9]\d*)(?:-[Ll]?([1-9]\d*))?\b`)
+	// noIssueRe is a reason without a place, with any words after it.
+	noIssueRe = regexp.MustCompile(`(?i)^(` + BecauseWrong + `|` + BecauseQuestion + `)\b`)
+)
 
 // checkBecause is why a comment is no issue: BecauseWrong, BecauseQuestion
 // or the "<path>:<line>" of the code that handles its point. "The code
 // already handles it" without the line is refused: that claim, unchecked,
-// has hidden a real miss.
+// has hidden a real miss. Case, backticks and words after the reason do not
+// matter and are not kept.
 func checkBecause(because string) (string, error) {
-	because = strings.TrimSpace(because)
-	if because == BecauseWrong || because == BecauseQuestion || handledRe.MatchString(because) {
-		return because, nil
+	because = strings.TrimSpace(strings.ReplaceAll(because, "`", ""))
+	if m := noIssueRe.FindStringSubmatch(because); m != nil {
+		return strings.ToLower(m[1]), nil
+	}
+	if m := handledRe.FindStringSubmatch(because); m != nil {
+		at := m[1] + ":" + m[2]
+		if m[3] != "" {
+			at += "-" + m[3]
+		}
+		return at, nil
 	}
 	return "", fmt.Errorf("a not_issue needs because: %s, %s, or the <path>:<line> of the code that handles it (without such a line it is no not_issue)",
 		BecauseWrong, BecauseQuestion)

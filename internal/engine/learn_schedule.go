@@ -383,7 +383,7 @@ func editorEvidence(ctx context.Context, st *store.Store) ([]store.Miss, []store
 		return nil, nil, err
 	}
 	return slices.DeleteFunc(misses, func(m store.Miss) bool {
-		return !slices.Contains(editSeverities, m.Severity) || m.Covered()
+		return !slices.Contains(editSeverities, m.Severity) || m.Covered
 	}), declines, nil
 }
 

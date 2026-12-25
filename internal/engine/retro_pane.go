@@ -333,7 +333,8 @@ type paneTurn struct {
 }
 
 // Classify prompts the agent with job's paths (prompts/retro.md) and waits
-// for its turn to end; an answer that is missing or invalid gets one nudge.
+// for its turn to end; an answer that is missing or invalid gets one nudge,
+// after which one that is only partly valid is taken (learn.SalvageOutput).
 // A model limit starts the agent again on a fallback model with the first
 // prompt (afterTurn). A usage limit, a logout, an overload or a model limit
 // with no fallback left on the agent's screen (or a logout at preflight) is
@@ -392,6 +393,8 @@ func (c *paneClassifier) Classify(ctx context.Context, job ClassifyJob) (Classif
 			return ClassifyResult{}, ctx.Err()
 		case t.down:
 			return ClassifyResult{}, fmt.Errorf("%w: %w", ErrClassifierDown, t.err)
+		case attempt > 0 && !missing && salvageable(job):
+			return ClassifyResult{Model: c.currentModel(ctx)}, nil
 		case attempt > 0:
 			return ClassifyResult{}, errors.Join(fmt.Errorf("%s %s after a nudge", learn.OutputFile, what), t.err)
 		}
@@ -411,6 +414,17 @@ func answered(job ClassifyJob) (missing, valid bool) {
 	}
 	_, _, err = learn.ParseOutput(data, job.Candidates, job.Rejected, job.Threads)
 	return false, err == nil
+}
+
+// salvageable reports whether job's answer file, invalid as a whole, still
+// has items to keep (learn.SalvageOutput).
+func salvageable(job ClassifyJob) bool {
+	data, err := os.ReadFile(job.OutputPath)
+	if err != nil {
+		return false
+	}
+	_, _, _, err = learn.SalvageOutput(data, job.Candidates, job.Rejected, job.Threads)
+	return err == nil
 }
 
 // retroNudge is the one reminder after a turn without a valid answer: paths

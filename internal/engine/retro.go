@@ -873,9 +873,15 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 				why = fmt.Errorf("the classifier wrote no %s", learn.OutputFile)
 				break
 			}
-			if items, threadItems, rerr = learn.ParseOutput(data, res.Candidates, res.Rejected, res.Threads); rerr != nil {
+			// The classifier had its nudge: an item still invalid leaves its
+			// own comment unclassified and does not fail the PR.
+			var left []string
+			if items, threadItems, left, rerr = learn.SalvageOutput(data, res.Candidates, res.Rejected, res.Threads); rerr != nil {
 				why = fmt.Errorf("%s is invalid: %w", learn.OutputFile, rerr)
 				break
+			}
+			if len(left) > 0 {
+				counts["unclassified"] = left
 			}
 			o.status = store.RetroClassified
 		}
@@ -886,6 +892,9 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	o.caught, counts["caught"] = caught, caught
 	if stored.summaries > 0 {
 		counts["summaries"] = stored.summaries
+	}
+	if len(stored.noRow) > 0 {
+		counts["no_row"] = stored.noRow
 	}
 	for _, c := range stored.kept {
 		if items[c.ID].Class != store.MissMiss {
@@ -1220,6 +1229,7 @@ type storedCandidates struct {
 	caught    int               // the ones the classifier's answer showed magnum caught
 	summaries int               // the review summaries that only repeat their inline comments
 	rejected  []string          // the ids whose lesson was dropped (learn.ScrubLesson)
+	noRow     []string          // the ones without a row and why, by ids alone (learn.Settled.Why)
 	forNotes  int               // the rows for the repository's notes (class miss, scope repo, state new)
 }
 
@@ -1236,8 +1246,9 @@ func (e *Engine) storeCandidates(ctx context.Context, subject string, repo store
 		people = append(people, c.Reviewer)
 	}
 	repoWords := []string{repo.Owner, repo.Name}
-	kept, gone := learn.Settle(res, items)
-	out := storedCandidates{kept: kept, caught: postedCaught(kept) - postedCaught(res.Candidates)}
+	settled := learn.Settle(res, items)
+	kept, gone := settled.Kept, settled.Gone
+	out := storedCandidates{kept: kept, noRow: settled.Why, caught: postedCaught(kept) - postedCaught(res.Candidates)}
 	for _, c := range gone {
 		if c.OutsideReason == store.MissOutsideSummary {
 			out.summaries++

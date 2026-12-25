@@ -381,6 +381,29 @@ func TestPaneClassifierPromptsOneAgentOncePerPR(t *testing.T) {
 	}
 }
 
+// TestPaneClassifierTakesAPartlyValidAnswerAfterTheNudge: an answer with one
+// bad item gets the nudge as any invalid one; when the item is bad again the
+// answer is taken for its other items (learn.SalvageOutput).
+func TestPaneClassifierTakesAPartlyValidAnswerAfterTheNudge(t *testing.T) {
+	p := newPaneHarness(t)
+	run := RetroRun{ID: "r", Dir: filepath.Join(p.layout.Learn(), "retro", "r")}
+	job := p.job(run, 7)
+	p.ag.reply = func(int, string) bool {
+		_ = os.WriteFile(job.OutputPath, []byte(`{"items":[{"id":"t101","class":"style"},{"id":"r201","class":"not_issue"}]}`), 0o600)
+		return true
+	}
+	cl := p.classifier(run)
+	if _, err := cl.Classify(p.ctx, job); err != nil {
+		t.Fatalf("after the nudge: %v", err)
+	}
+	if n := len(p.ag.sent()); n != 2 {
+		t.Fatalf("prompts = %d, want the first and one nudge", n)
+	}
+	if err := cl.Close(p.ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestPaneClassifierNudgesOnceThenGivesUp: a turn that ends without a
 // valid answer gets one nudge, naming the files and the candidates' ids;
 // a second failure is the PR's error.

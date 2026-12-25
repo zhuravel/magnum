@@ -33,7 +33,7 @@ var learnedSeverities = []string{"P0", "P1", "P2"}
 // PR it cannot name) makes no case.
 func CaseFromMiss(m store.Miss) (eval.Case, bool) {
 	if m.Class != store.MissMiss || m.Scope != store.MissScopeGeneral || !slices.Contains(learnedSeverities, m.Severity) ||
-		!learnedState(m.State, m.Dismissed) || m.Covered() {
+		!learnedState(m.State, m.Dismissed) || m.Covered {
 		return eval.Case{}, false
 	}
 	name := fmt.Sprintf("miss-%d", m.ID)

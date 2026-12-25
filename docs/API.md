@@ -36618,19 +36618,19 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
     a miss also has a severity (P0 to P3), a title of at most TitleMax runes,
     a lesson, a scope (repo or general), lines [from, to] with 1 <= from <= to
     and one to MatchMax patterns of at most PatternMax bytes that compile as
-    case-insensitive Go regular expressions. Only a miss keeps those fields:
-    the other classes keep their id, class, rejected and posted finding.
-    A posted finding an item names must be one of its candidate's; class summary
-    is only for a review summary with inline comments; a not_issue says why
-    (checkBecause). A factory-origin candidate (Candidate.Origin) of class miss,
-    style or outside also keeps its stage when it is plan, code or review
-    (itemStage); any other stage is dropped, never an error. Likewise one thread
-    item per own thread, no other id and a known outcome; a declined or argued
-    one also has a verdict, and a wrong, over_ranked or missing_context verdict
-    a lesson, a scope and patterns as a miss has (checkThread), except on a
-    thread only magnum's fixer answered (OwnThread.Fixer), which keeps none.
-    The error names ids and fields, never the classifier's text, so it can go
-    back into a prompt.
+    case-insensitive Go regular expressions. Only a miss keeps those fields: the
+    other classes keep their id, class, rejected and posted finding. A posted
+    finding an item names must be one of its candidate's; class summary is only
+    for a review summary with an inline comment that is not short or a reply
+    (sumsUp); a not_issue says why (checkBecause). A factory-origin candidate
+    (Candidate.Origin) of class miss, style or outside also keeps its stage
+    when it is plan, code or review (itemStage); any other stage is dropped,
+    never an error. Likewise one thread item per own thread, no other id and a
+    known outcome; a declined or argued one also has a verdict, and a wrong,
+    over_ranked or missing_context verdict a lesson, a scope and patterns as
+    a miss has (checkThread), except on a thread only magnum's fixer answered
+    (OwnThread.Fixer), which keeps none. The error names ids and fields,
+    never the classifier's text, so it can go back into a prompt.
 
 func ParsePins(b []byte) ([]string, int, error)
     ParsePins reads a pins file: the pins and the skill's cap. A file without a
@@ -36666,6 +36666,14 @@ func RevertEntry(decision, day string) string
     RevertEntry is the design log's entry for a revert of a skill version:
     its headline in bold without the final stop, the day and what made it,
     then the rest, wrapped as DecisionEntry wraps.
+
+func SalvageOutput(data []byte, cands []Candidate, rejected []Rejected, threads []OwnThread) (map[string]Item, map[string]ThreadItem, []string, error)
+    SalvageOutput is ParseOutput for an answer the classifier will not correct
+    any more: an item that is invalid or missing costs only itself. It returns
+    the valid items and the ids of the candidates without one, in cands' order,
+    which stay unclassified. It is ParseOutput's error when the answer names no
+    candidate, has no valid item for any of several, or has an invalid thread
+    item.
 
 func ScrubLesson(lesson, scope string, people, own, repo []string) (string, string)
     ScrubLesson returns lesson when it teaches without retelling the pull
@@ -36764,6 +36772,10 @@ type Candidate struct {
 	Inline []InlineComment `json:"inline,omitempty"`
 	Posted []Posted        `json:"posted,omitempty"`
 
+	// ReviewedAt is when magnum first reviewed ReviewedSHA: a comment made
+	// later is about code that review had seen (caughtAsDuplicate).
+	ReviewedAt time.Time `json:"-"`
+
 	// OutsideReason says why Build put the comment in Result.Outside, or
 	// why it is no miss (Result.CaughtComments, Settle)
 	// (store.MissOutside*); "" for a candidate. The classifier never sees
@@ -36778,22 +36790,10 @@ func LinkRejected(cands []Candidate, items map[string]Item, rows []Rejected) []C
     LinkRejected returns a copy of cands in which each candidate whose item
     names a rejected finding of rows (Item.Rejected) raised that finding:
     Raised rejected, FindingRef the finding's and ReasonCode its reason.
-    A candidate whose item names none, or that has no item, keeps what Build
-    found near it by path and line.
-
-func Settle(res Result, items map[string]Item) (kept, gone []Candidate)
-    Settle applies the classifier's answer to res's candidates: kept are
-    the ones to store, each linked to the rejected finding its item names
-    (LinkRejected), and gone the ones that are no miss and get no row,
-    with why in OutsideReason. Gone is a review summary that only repeats its
-    own inline comments (ClassSummary: their rows, or magnum's catch, say it
-    all) and a comment magnum caught: its item names a finding magnum had posted
-    (Item.Posted), or one the judge rejected as a duplicate in a review after
-    the comment (rejectedAsDuplicate, which Build asks by position). A caught
-    one the factory's local round missed is kept, PostedCaught, as in Build.
-    A comment made after the review that rejected the duplicate keeps its row,
-    which says that a thread covered it (store.Miss.Covered). With no items
-    every candidate is kept as Build left it.
+    A duplicate links only a comment it shows magnum caught (caughtAsDuplicate):
+    any other is a copy of a point somebody else had made, and says nothing of
+    the review the comment is measured against. A candidate whose item names
+    none, or that has no item, keeps what Build found near it by path and line.
 
 func (c Candidate) Lines() []int
     Lines is the candidate's line range as [from, to] (nil without a line).
@@ -37339,9 +37339,12 @@ func Build(in Input) (Result, error)
     outside comment's lines hold at no reviewed commit, so it raises nothing.
     The exception is a finding rejected as a duplicate (reasonDuplicate:
     an existing thread already covers it) when the comment was made before the
-    review that rejected it (rejectedAsDuplicate): the judge read the comment
-    and agreed, so it is caught. A rejection for any other reason says the judge
-    disagreed, and a comment made after the review was never read by it.
+    review that rejected it and before magnum's first review of the commit it
+    applies to (caughtAsDuplicate): the judge read the comment and agreed, so it
+    is caught. When magnum had reviewed that commit already, that review missed
+    the point: the later duplicate links nothing, and the comment is a candidate
+    not raised. A rejection for any other reason says the judge disagreed,
+    and a comment made after the review was never read by it.
 
     On a pull request the factory published (Input.Local), every candidate on
     code the factory's local round saw that the round did not catch (tagLocal)
@@ -37359,6 +37362,27 @@ type Reviewed struct {
 	At  time.Time // when the review was posted
 }
     Reviewed is a commit magnum posted a review of.
+
+type Settled struct {
+	// Kept are the candidates to store.
+	Kept []Candidate
+	// Gone are no miss and get no row, with why in OutsideReason; Why says
+	// it of each in the same order, by ids alone: "r201: summary",
+	// "r202: posted r-7/F1", "t101: duplicate r-7/F2".
+	Gone []Candidate
+	Why  []string
+}
+    Settled is what the classifier's answer made of a pull request's candidates.
+
+func Settle(res Result, items map[string]Item) Settled
+    Settle applies the classifier's answer to res's candidates, each linked
+    to the rejected finding its item names (LinkRejected). Gone is a review
+    summary that only repeats its own inline comments (ClassSummary: their rows,
+    or magnum's catch, say it all) and a comment magnum caught: its item names
+    a finding magnum had posted (Item.Posted), or one the judge rejected as a
+    duplicate of it (caughtAsDuplicate, which Build asks by position). A caught
+    one the factory's local round missed is kept, PostedCaught, as in Build.
+    A candidate with no item is kept as Build left it.
 
 type ThreadItem struct {
 	ID      string   `json:"id"`
@@ -47944,15 +47968,15 @@ type Miss struct {
 	// "" and nil when none did; Misses fills them.
 	Dismissed   string `json:"dismissed,omitempty"`
 	DismissedBy *int64 `json:"dismissed_by,omitempty"`
+	// Covered: magnum had the point no later than its first review of the
+	// commit the comment applies to, and dropped it as a duplicate of a
+	// thread that has it (missCovered). Such a row is no wrong rejection and
+	// no miss to learn from: the skill editor does not get it and no learned
+	// case is made of it. Misses fills it.
+	Covered bool `json:"covered,omitempty"`
 }
     Miss is a comment another reviewer made on a PR magnum reviewed, with what
     the retro made of it (misses).
-
-func (m Miss) Covered() bool
-    Covered reports whether a thread covered m's point before the comment:
-    the finding it is linked to was rejected as a duplicate, which agrees with
-    the comment. Such a row is no wrong rejection and no miss to learn from:
-    the skill editor does not get it and no learned case is made of it.
 
 type MissFilter struct {
 	Classes []string // empty = every class

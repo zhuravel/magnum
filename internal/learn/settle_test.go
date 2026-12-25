@@ -102,33 +102,69 @@ func TestASummaryAnswerIsRefusedWhereNothingIsSummedUp(t *testing.T) {
 	}
 }
 
+// TestSettleSaysWhichCommentsGetNoRowAndWhy: a repeated summary, a body whose
+// point magnum had posted and a comment magnum's own finding duplicated are
+// gone, each with its reason and ids; the rest is kept.
+func TestSettleSaysWhichCommentsGetNoRowAndWhy(t *testing.T) {
+	at := func(id string) Candidate {
+		return Candidate{ID: id, CreatedAt: t0, ReviewedAt: t0.Add(time.Hour), Raised: store.MissRaisedNone}
+	}
+	got := Settle(Result{Candidates: []Candidate{at("r201"), at("r202"), at("t101"), at("t102")},
+		Rejected: []Rejected{{ID: "r-7/F2", Reason: "duplicate", ReviewAt: t0.Add(time.Hour)}}},
+		map[string]Item{"r201": {Class: ClassSummary}, "r202": {Class: store.MissMiss, Posted: "r-7/F1"}, "t101": {Class: store.MissMiss, Rejected: "r-7/F2"},
+			"t102": {Class: store.MissMiss}})
+	if want := []string{"r201: summary", "r202: posted r-7/F1", "t101: duplicate r-7/F2"}; !slices.Equal(got.Why, want) {
+		t.Errorf("why = %q, want %q", got.Why, want)
+	}
+	var reasons []string
+	for _, c := range got.Gone {
+		reasons = append(reasons, c.OutsideReason)
+	}
+	if want := []string{store.MissOutsideSummary, store.MissOutsideCaught, store.MissOutsideCaught}; !slices.Equal(reasons, want) {
+		t.Errorf("reasons = %q, want %q", reasons, want)
+	}
+	if !slices.Equal(ids(got.Kept), []string{"t102"}) {
+		t.Errorf("kept = %v, want t102", ids(got.Kept))
+	}
+}
+
 // TestSettleKeepsAFactoryMissTheClassifierShowsCaught: a caught comment the
 // factory's local round missed keeps its row, as the posted round's catch.
-// Only a duplicate rejected in a review after the comment catches it: not
-// another reason, a review of unknown time, or no answer at all.
 func TestSettleKeepsAFactoryMissTheClassifierShowsCaught(t *testing.T) {
-	c := Candidate{ID: "t1", CreatedAt: t0, Raised: store.MissRaisedNone}
-	row := Rejected{ID: "r-1/F1", Reason: "duplicate", ReviewAt: t0.Add(time.Hour)}
-	items := map[string]Item{"t1": {ID: "t1", Class: store.MissMiss, Rejected: row.ID}}
-	settle := func(c Candidate, row Rejected, items map[string]Item) ([]Candidate, []Candidate) {
-		return Settle(Result{Candidates: []Candidate{c}, Rejected: []Rejected{row}}, items)
+	c := Candidate{ID: "t1", CreatedAt: t0, ReviewedAt: t0.Add(time.Hour), Raised: store.MissRaisedNone, Origin: OriginFactory}
+	got := Settle(Result{Candidates: []Candidate{c}, Rejected: []Rejected{{ID: "r-1/F1", Reason: "duplicate", ReviewAt: t0.Add(time.Hour)}}},
+		map[string]Item{"t1": {Class: store.MissMiss, Rejected: "r-1/F1"}})
+	if len(got.Gone) != 0 || len(got.Kept) != 1 || !got.Kept[0].PostedCaught {
+		t.Errorf("settled = %+v, want it kept, posted caught", got)
 	}
-	if kept, gone := settle(c, row, items); len(kept) != 0 || len(gone) != 1 || gone[0].OutsideReason != store.MissOutsideCaught {
-		t.Errorf("kept %+v, gone %+v; want it caught", kept, gone)
-	}
-	factory := c
-	factory.Origin = OriginFactory
-	if kept, gone := settle(factory, row, items); len(gone) != 0 || len(kept) != 1 || !kept[0].PostedCaught {
-		t.Errorf("a factory-origin one: kept %+v, gone %+v; want it kept, posted caught", kept, gone)
-	}
-	other, unknown := row, row
-	other.Reason, unknown.ReviewAt = "speculative", time.Time{}
-	for name, r := range map[string]Rejected{"another reason": other, "a review of unknown time": unknown} {
-		if kept, gone := settle(c, r, items); len(gone) != 0 || len(kept) != 1 || kept[0].PostedCaught || kept[0].FindingRef != row.ID {
-			t.Errorf("%s: kept %+v, gone %+v; want it kept and linked", name, kept, gone)
+}
+
+// TestSettleLinksADuplicateOnlyToACommentItCaught: a duplicate catches a
+// comment made before that review and before magnum first reviewed the
+// comment's commit. In every other case it links nothing; a finding rejected
+// for another reason links as ever.
+func TestSettleLinksADuplicateOnlyToACommentItCaught(t *testing.T) {
+	c := Candidate{ID: "t1", CreatedAt: t0, ReviewedAt: t0.Add(time.Hour), Raised: store.MissRaisedNone}
+	dup := Rejected{ID: "r-2/F1", Reason: "duplicate", ReviewAt: t0.Add(2 * time.Hour)}
+	seen, now, before, unknown, other := c, c, dup, dup, dup
+	seen.ReviewedAt, now.ReviewedAt = t0.Add(-time.Hour), t0
+	before.ReviewAt, unknown.ReviewAt, other.Reason = t0, time.Time{}, "speculative"
+	for name, tc := range map[string]struct {
+		c            Candidate
+		r            Rejected
+		gone, linked bool
+	}{
+		"before both reviews":                         {c, dup, true, true},
+		"after magnum reviewed the commit":            {seen, dup, false, false},
+		"in the second magnum reviewed it":            {now, dup, false, false},
+		"not before the review with the duplicate":    {c, before, false, false},
+		"a duplicate in a review of unknown time":     {c, unknown, false, false},
+		"another reason, on a commit it had reviewed": {seen, other, false, true},
+	} {
+		got := Settle(Result{Candidates: []Candidate{tc.c}, Rejected: []Rejected{tc.r}}, map[string]Item{"t1": {Class: store.MissMiss, Rejected: tc.r.ID}})
+		all := slices.Concat(got.Kept, got.Gone)
+		if len(all) != 1 || (len(got.Gone) == 1) != tc.gone || (all[0].FindingRef == tc.r.ID) != tc.linked || (all[0].Raised == store.MissRaisedRejected) != tc.linked {
+			t.Errorf("%s: %+v, want gone %v, linked %v", name, got, tc.gone, tc.linked)
 		}
-	}
-	if kept, gone := settle(c, row, nil); len(gone) != 0 || len(kept) != 1 || kept[0].FindingRef != "" {
-		t.Errorf("no answer: kept %+v, gone %+v", kept, gone)
 	}
 }

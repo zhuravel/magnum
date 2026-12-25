@@ -1,6 +1,7 @@
 package learn
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -68,8 +69,11 @@ func rejectedRows(fs []store.Finding, postedAt map[string]time.Time) []Rejected 
 // LinkRejected returns a copy of cands in which each candidate whose item
 // names a rejected finding of rows (Item.Rejected) raised that finding:
 // Raised rejected, FindingRef the finding's and ReasonCode its reason. A
-// candidate whose item names none, or that has no item, keeps what Build
-// found near it by path and line.
+// duplicate links only a comment it shows magnum caught (caughtAsDuplicate):
+// any other is a copy of a point somebody else had made, and says nothing of
+// the review the comment is measured against. A candidate whose item names
+// none, or that has no item, keeps what Build found near it by path and
+// line.
 func LinkRejected(cands []Candidate, items map[string]Item, rows []Rejected) []Candidate {
 	cands = slices.Clone(cands)
 	for i := range cands {
@@ -78,42 +82,60 @@ func LinkRejected(cands []Candidate, items map[string]Item, rows []Rejected) []C
 		if id == "" {
 			continue
 		}
-		if j := slices.IndexFunc(rows, func(r Rejected) bool { return r.ID == id }); j >= 0 {
-			c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, rows[j].ID, rows[j].Reason
+		j := slices.IndexFunc(rows, func(r Rejected) bool { return r.ID == id })
+		if j < 0 || (rows[j].Reason == reasonDuplicate && !caughtAsDuplicate(rows[j].Reason, *c, rows[j].ReviewAt)) {
+			continue
 		}
+		c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, rows[j].ID, rows[j].Reason
 	}
 	return cands
 }
 
-// Settle applies the classifier's answer to res's candidates: kept are the
-// ones to store, each linked to the rejected finding its item names
-// (LinkRejected), and gone the ones that are no miss and get no row, with
-// why in OutsideReason. Gone is a review summary that only repeats its
-// own inline comments (ClassSummary: their rows, or magnum's catch, say it
-// all) and a comment magnum caught: its item names a finding magnum had
-// posted (Item.Posted), or one the judge rejected as a duplicate in a review
-// after the comment (rejectedAsDuplicate, which Build asks by position). A
+// Settled is what the classifier's answer made of a pull request's
+// candidates.
+type Settled struct {
+	// Kept are the candidates to store.
+	Kept []Candidate
+	// Gone are no miss and get no row, with why in OutsideReason; Why says
+	// it of each in the same order, by ids alone: "r201: summary",
+	// "r202: posted r-7/F1", "t101: duplicate r-7/F2".
+	Gone []Candidate
+	Why  []string
+}
+
+// Settle applies the classifier's answer to res's candidates, each linked
+// to the rejected finding its item names (LinkRejected). Gone is a review
+// summary that only repeats its own inline comments (ClassSummary: their
+// rows, or magnum's catch, say it all) and a comment magnum caught: its item
+// names a finding magnum had posted (Item.Posted), or one the judge rejected
+// as a duplicate of it (caughtAsDuplicate, which Build asks by position). A
 // caught one the factory's local round missed is kept, PostedCaught, as in
-// Build. A comment made after the review that rejected the duplicate keeps
-// its row, which says that a thread covered it (store.Miss.Covered). With
-// no items every candidate is kept as Build left it.
-func Settle(res Result, items map[string]Item) (kept, gone []Candidate) {
+// Build. A candidate with no item is kept as Build left it.
+func Settle(res Result, items map[string]Item) Settled {
+	var out Settled
 	for _, c := range LinkRejected(res.Candidates, items, res.Rejected) {
 		it := items[c.ID]
-		caught := it.Posted != "" || slices.ContainsFunc(res.Rejected, func(r Rejected) bool {
-			return it.Rejected != "" && r.ID == it.Rejected && rejectedAsDuplicate(r.Reason, c.CreatedAt, r.ReviewAt)
-		})
+		why := ""
 		switch {
 		case it.Class == ClassSummary:
-			c.OutsideReason = store.MissOutsideSummary
-			gone = append(gone, c)
-		case caught && c.Origin == "":
-			c.OutsideReason = store.MissOutsideCaught
-			gone = append(gone, c)
+			c.OutsideReason, why = store.MissOutsideSummary, ClassSummary
+		case it.Posted != "":
+			why = "posted " + it.Posted
+		case slices.ContainsFunc(res.Rejected, func(r Rejected) bool {
+			return it.Rejected != "" && r.ID == it.Rejected && caughtAsDuplicate(r.Reason, c, r.ReviewAt)
+		}):
+			why = reasonDuplicate + " " + it.Rejected
+		}
+		switch {
+		case why == "":
+			out.Kept = append(out.Kept, c)
+		case c.OutsideReason == "" && c.Origin != "":
+			c.PostedCaught = true
+			out.Kept = append(out.Kept, c)
 		default:
-			c.PostedCaught = c.PostedCaught || caught
-			kept = append(kept, c)
+			c.OutsideReason = cmp.Or(c.OutsideReason, store.MissOutsideCaught)
+			out.Gone, out.Why = append(out.Gone, c), append(out.Why, c.ID+": "+why)
 		}
 	}
-	return kept, gone
+	return out
 }
