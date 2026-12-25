@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -1057,8 +1058,13 @@ func (c *Client) ConfirmStates(ctx context.Context, owner, repo string, numbers 
 	return out, notFound, nil
 }
 
-// batch runs one aliased query per chunk of batchSize numbers and calls each
-// for every resolved alias. It returns the numbers whose alias came back null.
+// batch runs one aliased query per batchSize numbers and calls each for
+// every resolved alias. It returns the numbers whose alias came back null.
+// A query GitHub could not answer in time (it ends one at about ten seconds
+// with a 502) or whose answer came back cut is asked again at half the size,
+// and again down to minPage numbers, and the queries after it keep that
+// size: a poll that needs many pull requests of a large repository at once
+// would otherwise read none of them, again at every poll.
 func (c *Client) batch(ctx context.Context, kind, owner, repo string, numbers []int, fragName, fragment string, each func(int, json.RawMessage) error) ([]int, error) {
 	if err := checkRepo(owner, repo); err != nil {
 		return nil, err
@@ -1070,7 +1076,8 @@ func (c *Client) batch(ctx context.Context, kind, owner, repo string, numbers []
 		return nil, fmt.Errorf("github %s %s/%s: invalid pull request number %d", kind, owner, repo, nums[0])
 	}
 	var missing []int
-	for chunk := range slices.Chunk(nums, batchSize) {
+	for size := batchSize; len(nums) > 0; {
+		chunk := nums[:min(size, len(nums))]
 		var q strings.Builder
 		q.WriteString("query($owner: String!, $name: String!) {\n  " + rateLimitFields + "\n  repository(owner: $owner, name: $name) {\n")
 		for _, n := range chunk {
@@ -1083,8 +1090,13 @@ func (c *Client) batch(ctx context.Context, kind, owner, repo string, numbers []
 		}
 		op := fmt.Sprintf("%s %s/%s (%d)", kind, owner, repo, len(chunk))
 		if _, _, err := c.graphql(ctx, op, q.String(), map[string]any{"owner": owner, "name": repo}, &data); err != nil {
+			if len(chunk) > minPage && ctx.Err() == nil && (overloaded(err) || errors.Is(err, ErrAnswerTooLarge)) {
+				size = max(len(chunk)/2, minPage)
+				continue
+			}
 			return nil, err
 		}
+		nums = nums[len(chunk):]
 		for _, n := range chunk {
 			raw, ok := data.Repository[fmt.Sprintf("p%d", n)]
 			if !ok || isNull(raw) {

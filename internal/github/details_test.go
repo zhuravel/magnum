@@ -168,6 +168,47 @@ func TestDetailsBatchesOf40(t *testing.T) {
 	}
 }
 
+// A query GitHub ends for its time (a 502 at about ten seconds) is asked
+// again at half the size, down to ten numbers, and the queries after it keep
+// the size. Before, 69 pull requests of one repository to read at once (every
+// first poll of a new detailsEpoch) failed whole at every poll.
+func TestDetailsHalvesAQueryGitHubCouldNotAnswer(t *testing.T) {
+	read := func(most int) (sizes []int, got map[int]PRDetails, err error) {
+		var synth []int
+		answer := synthBatch(t, nil, &synth)
+		f := &execx.Fake{Rules: []execx.Rule{gqlRule(t, func(c execx.Cmd, req gqlReq) (execx.Result, error) {
+			n := len(aliases(req.Query))
+			sizes = append(sizes, n)
+			if n > most {
+				return failResult(c, html502, gh502)
+			}
+			return answer.Fn(c)
+		})}}
+		var numbers []int
+		for n := range 69 {
+			numbers = append(numbers, n+1)
+		}
+		got, _, err = (&Client{Run: f}).Details(context.Background(), "talkable", "talkable", numbers)
+		return sizes, got, err
+	}
+	for _, tc := range []struct {
+		most int
+		want []int
+	}{
+		{40, []int{40, 29}},
+		{30, []int{40, 20, 20, 20, 9}},
+		{10, []int{40, 20, 10, 10, 10, 10, 10, 10, 9}},
+	} {
+		if sizes, got, err := read(tc.most); err != nil || len(got) != 69 || !reflect.DeepEqual(sizes, tc.want) {
+			t.Errorf("GitHub answers at most %d: calls %v, %d read, %v; want %v and 69", tc.most, sizes, len(got), err, tc.want)
+		}
+	}
+	var apiErr *APIError
+	if sizes, _, err := read(0); !errors.As(err, &apiErr) || apiErr.Status != 502 || !reflect.DeepEqual(sizes, []int{40, 20, 10}) {
+		t.Errorf("GitHub answers nothing: calls %v, %v; want [40 20 10] and the 502", sizes, err)
+	}
+}
+
 func TestDetailsEmptyAndInvalid(t *testing.T) {
 	f := &execx.Fake{}
 	c := &Client{Run: f}

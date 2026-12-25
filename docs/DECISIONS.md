@@ -29534,6 +29534,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestLastReviewsFindsTheReplyTwoOwnRepliesHideFromDetails and TestLastReviewsReadsTenPullRequestsACall;
   TestAPRWhoseLastTwoReviewsAreAPersonsOrAllItHasCostsNoWiderRead pins the cost. No new dependencies.
 
+- **A detail read GitHub could not answer in time is asked again in smaller parts (2026-12-25).** The first poll after
+  a restart with a new `detailsEpoch` asked for the Details of 69 pull requests of one repository. GitHub ended the
+  query of 40 with a 502 at about ten seconds, one failed query threw the whole read away, and the next polls asked the
+  same again: for five minutes (09:30 to 09:35) that repository got no Details, so no new push of it was classified.
+  `github.Client.batch` (Details, LastReviews, ConfirmStates) now halves such a query, or one whose answer came back
+  cut, down to `minPage` (10) numbers, and the queries after it keep the size. Read against GitHub on the day: the same
+  68 pull requests in 20 s. A query of ten that fails still fails the read, as before, after at most three
+  tries. Test, failing first: `TestDetailsHalvesAQueryGitHubCouldNotAnswer`. No new key, no migration.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
