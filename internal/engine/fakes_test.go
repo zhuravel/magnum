@@ -3043,6 +3043,8 @@ type harness struct {
 	ids    map[string]*fakeIdentity
 	app    *fakeAppIdentity
 	runs   sync.WaitGroup // Run loops goRun started
+	// replies are the pane agents' replies at work (fakePaneAgents.replies).
+	replies sync.WaitGroup
 }
 
 // leakWait bounds how long a test's cleanup waits for what its engine still
@@ -3133,12 +3135,12 @@ func newHarness(t *testing.T, mods ...func(*harness)) *harness {
 // stop runs when the test ends, once the test's context (h.ctx) has ended,
 // which stops the rounds, the Run loops and the gates a test left waiting:
 // it cancels what still runs, waits up to leakWait for the rounds, the
-// retro, the notes curation, the Run loops and a retry of the login shell's
-// PATH, stops the toasts, and fails
-// the test on anything left, which would log after the test ended or write
-// to a closed registry. Queued heavy jobs only run on a Run loop's worker
-// or in settle, so none is left running. It checks the engine the test
-// ended with (h.e), not one a test replaced.
+// retro, the notes curation, the Run loops, a retry of the login shell's
+// PATH and the replies of the test's pane agents (fakePaneAgents), stops the
+// toasts, and fails the test on anything left, which would log after the
+// test ended or write to a closed registry. Queued heavy jobs only run on a
+// Run loop's worker or in settle, so none is left running. It checks the
+// engine the test ended with (h.e), not one a test replaced.
 func (h *harness) stop() {
 	e := h.e
 	e.mu.Lock()
@@ -3166,12 +3168,13 @@ func (h *harness) stop() {
 		e.stagingWG.Wait()
 		e.sweepWG.Wait()
 		e.shellWG.Wait()
+		h.replies.Wait() // last: the jobs above submit the prompts
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(leakWait):
-		h.t.Errorf("rounds, a retro, a notes curation or critique, a skill edit, a skill gate, a Run loop, a memory sample, a scratch sweep or a retry of the login shell's PATH still ran %s after the test ended", leakWait)
+		h.t.Errorf("rounds, a retro, a notes curation or critique, a skill edit, a skill gate, a Run loop, a memory sample, a scratch sweep, a retry of the login shell's PATH or a pane agent's reply still ran %s after the test ended", leakWait)
 		return
 	}
 	e.stopToasts()

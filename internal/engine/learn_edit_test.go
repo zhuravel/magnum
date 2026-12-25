@@ -1130,7 +1130,7 @@ func (f *editFixture) usePaneEditor(step time.Duration) *fakePaneAgents {
 			if len(cfg.Roles) != 1 || cfg.Roles[0].Name != config.EditorRoleName {
 				t.Errorf("the manager's roles = %v, want the editor's alone", cfg.Roles)
 			}
-			ag.fakeAgents = &fakeAgents{st: st}
+			ag.fakeAgents, ag.replies = &fakeAgents{st: st}, &f.h.replies
 			ag.scratch = layout.Scratch
 			return ag
 		},

@@ -34,7 +34,7 @@ func TestThePaneCuratorProducesAProposalAfterANudge(t *testing.T) {
 				if len(cfg.Roles) != 1 || cfg.Roles[0].Name != config.NotesRoleName {
 					t.Errorf("the manager's roles = %v, want the [notes] role alone", cfg.Roles)
 				}
-				ag.fakeAgents = &fakeAgents{st: st}
+				ag.fakeAgents, ag.replies = &fakeAgents{st: st}, &h.replies
 				ag.scratch = layout.Scratch
 				return ag
 			},

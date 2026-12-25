@@ -32,7 +32,7 @@ func paneCuratorHarness(t *testing.T, ag *fakePaneAgents, mods ...func(*harness)
 			Sleep:        func(ctx context.Context, _ time.Duration) error { return sleepCtx(ctx, time.Millisecond) },
 			ObserveEvery: time.Millisecond, Poll: time.Millisecond, CloseWorkspace: h.hd.WorkspaceClose,
 			Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
-				ag.fakeAgents = &fakeAgents{st: st}
+				ag.fakeAgents, ag.replies = &fakeAgents{st: st}, &h.replies
 				ag.scratch, ag.cfg = layout.Scratch, cfg
 				return ag
 			},
@@ -310,11 +310,10 @@ func (p *paneHarness) unblockSessions() {
 // paneBlockedWait, long before the role's timeout: escape goes to the agent,
 // the run is abandoned and the screen read as it stood. An unknown dialog is
 // then nudged; Claude Code's consent before it bills Fable to usage credits
-// is Fable's limit, so the job goes on on the fallback. The table stays out
-// of the parallel phase: each fake Sleep of 1 ms moves the clock while the
-// observer runs in real time, so a starved observer sees the turn end late.
+// is Fable's limit, so the job goes on on the fallback. Only the wait's own
+// polls move the clock, and only while no reply is at work (paneHarness.step).
 func TestATurnBlockedOnADialogEndsAfterPaneBlockedWait(t *testing.T) {
-	storetest.Serial(t)
+	storetest.Parallel(t)
 	for name, tc := range map[string]struct {
 		screen    string
 		restarted bool

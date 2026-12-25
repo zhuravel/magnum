@@ -29071,7 +29071,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the receive-pack of a push to a local remote, so the origin, the repository that is cloned, would still start
   its maintenance. Magnum's own git commands do not change. Tests: TestAFixturesGitStartsNoMaintenance
   (gitxtest) and TestTheRigsGitStartsNoMaintenance (factory) read git's trace of a commit and its push, and fail
-  without the config. No new dependencies.
+  without the config. Two engine tests that failed under load were changed the same day, in test code only. The
+  round alarm's test holds each round's setup until its tick noted the waits (`tickHoldingSetups`). The fake pane
+  agents' clock stands still while a reply is at work, and the harness's cleanup waits for the replies, one of
+  which had reported after its test ended. No new dependencies.
 
 ## The factory (2026-11-03)
 

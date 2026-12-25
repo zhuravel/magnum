@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,7 +40,11 @@ type fakePaneAgents struct {
 
 	mu      sync.Mutex
 	prompts []string
-	wg      sync.WaitGroup
+	wg      sync.WaitGroup // the replies at work, which sent waits for
+	// replies is the harness's (harness.replies): its cleanup waits there
+	// for the replies a test left at work.
+	replies *sync.WaitGroup
+	atWork  atomic.Int32 // how many replies are at work
 	// busy, when set (setBusy), reports whether herdr shows the agent at
 	// work: Park refuses then, as agents.Manager's parkCheckLive does, and
 	// Quit too, sending no key, as its earlyQuit does for a working Claude.
@@ -138,7 +143,11 @@ func (f *fakePaneAgents) Submit(ctx context.Context, run store.Run, text string)
 	if err := f.st.TransitionRun(ctx, run.ID, []string{store.RunPending}, store.RunWorking, nil); err != nil {
 		return err
 	}
-	f.wg.Go(func() {
+	f.wg.Add(1)
+	f.atWork.Add(1)
+	f.replies.Go(func() {
+		defer f.wg.Done()
+		defer f.atWork.Add(-1)
 		if f.reply == nil || f.reply(n, text) {
 			_ = f.st.TransitionRun(context.Background(), run.ID, []string{store.RunWorking}, store.RunEnded, nil)
 		}
@@ -213,10 +222,19 @@ type paneHarness struct {
 	ag   *fakePaneAgents
 	keys []string
 	mk   func(context.Context, RetroRun) (Classifier, error)
-	// step advances the clock on every sleep of the classifier and its
-	// observation (0 = time stands still).
-	step time.Duration
+	// step advances the clock at every poll of the classifier's wait for a
+	// turn while no reply is at work (0 = time stands still). The polls pass
+	// in real time, so a clock that moved during a reply would run a turn
+	// out of its time whenever the machine is slow to run the reply; the
+	// observation's sleeps move nothing, or they would do so while the wait
+	// itself is starved.
+	step  time.Duration
+	polls atomic.Int64 // the wait's polls so far
 }
+
+// panePoll is a paneHarness's Poll, by which its Sleep tells the wait's
+// polls from the observation's sleeps. Each takes a millisecond.
+const panePoll = time.Millisecond
 
 func newPaneHarness(t *testing.T, mods ...func(*harness)) *paneHarness {
 	p := &paneHarness{}
@@ -226,12 +244,15 @@ func newPaneHarness(t *testing.T, mods ...func(*harness)) *paneHarness {
 	p.mk = paneClassifiers(paneDeps{
 		Config: p.cfg, Layout: p.layout, Logger: p.d.Logger, Herdr: p.hd, Store: p.st, Now: p.clock.Now, Hooks: p.e.agentHooks, OpenScratch: openScratch,
 		Sleep: func(ctx context.Context, d time.Duration) error {
-			if p.step > 0 {
-				p.clock.Add(p.step)
+			if d == panePoll {
+				p.polls.Add(1)
+				if p.step > 0 && p.ag.atWork.Load() == 0 {
+					p.clock.Add(p.step)
+				}
 			}
 			return sleepCtx(ctx, time.Millisecond)
 		},
-		ObserveEvery: time.Millisecond, Poll: time.Millisecond,
+		ObserveEvery: 2 * panePoll, Poll: panePoll,
 		Keys: func(_ context.Context, target string, keys ...string) error {
 			mu.Lock()
 			p.keys = append(p.keys, target+":"+strings.Join(keys, ","))
@@ -251,7 +272,7 @@ func newPaneHarness(t *testing.T, mods ...func(*harness)) *paneHarness {
 			if len(cfg.Roles) != 1 || cfg.Roles[0].Name != config.LearnRoleName {
 				t.Errorf("the manager's roles = %v, want the [learn] role alone", cfg.Roles)
 			}
-			p.ag.fakeAgents = &fakeAgents{st: st}
+			p.ag.fakeAgents, p.ag.replies = &fakeAgents{st: st}, &p.replies
 			p.ag.scratch, p.ag.cfg = layout.Scratch, cfg
 			return p.ag
 		},
@@ -474,6 +495,64 @@ func TestPaneClassifierInterruptsATurnPastItsTimeout(t *testing.T) {
 	if err := cl.Close(p.ctx); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A reply that a loaded machine is slow to run does not run its turn out of
+// time: the clock stands still while a reply is at work, however many times
+// the classifier polls meanwhile (here more polls than the timeout holds
+// steps). It moved with them, so the turn after the Fable consent was given
+// up in a race run of 2026-12-25, and the reply wrote its answer after the
+// test had ended.
+func TestASlowReplyOfAPaneAgentDoesNotRunItsTurnOutOfTime(t *testing.T) {
+	p := newPaneHarness(t)
+	p.step = 10 * time.Second
+	run := RetroRun{ID: "r", Dir: filepath.Join(p.layout.Learn(), "retro", "r")}
+	job := p.job(run, 7)
+	enough := int64(p.cfg.Learn.Timeout.Duration/p.step) + 10
+	p.ag.reply = func(int, string) bool {
+		for from := p.polls.Load(); p.polls.Load() < from+enough && p.ctx.Err() == nil; {
+			time.Sleep(time.Millisecond)
+		}
+		validAnswer(t, job)
+		return true
+	}
+	cl := p.classifier(run)
+	if res, err := cl.Classify(p.ctx, job); err != nil || res.Pause != nil {
+		t.Fatalf("Classify = %+v, %v; want the slow reply's answer", res, err)
+	}
+	if n := len(p.ag.sent()); n != 1 {
+		t.Fatalf("prompts = %d, want no nudge", n)
+	}
+	_ = cl.Close(p.ctx)
+}
+
+// A test ends only after the replies of its pane agents: one that reported
+// with t.Errorf after its test had ended would end the test binary in a
+// panic. This one is at work until the test's context ends and a moment
+// longer, and the check runs after the harness's cleanup.
+func TestAPaneAgentsReplyEndsBeforeItsTestDoes(t *testing.T) {
+	var ended atomic.Bool
+	t.Cleanup(func() { // registered before the harness's, so it runs after it
+		if !ended.Load() {
+			t.Error("the test ended while its pane agent's reply was at work")
+		}
+	})
+	p := newPaneHarness(t)
+	run := RetroRun{ID: "r", Dir: filepath.Join(p.layout.Learn(), "retro", "r")}
+	job := p.job(run, 7)
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.ag.reply = func(int, string) bool {
+		cancel()
+		<-p.ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		ended.Store(true)
+		return false
+	}
+	cl := p.classifier(run)
+	if _, err := cl.Classify(ctx, job); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Classify = %v, want the context's error", err)
+	}
+	_ = cl.Close(context.Background())
 }
 
 // TestRetroWithThePaneClassifier: the retro job and the pane classifier

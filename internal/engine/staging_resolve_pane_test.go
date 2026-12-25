@@ -34,7 +34,7 @@ func stagingPaneDeps(t *testing.T, h *harness, ag **fakePaneAgents) paneDeps {
 			if len(cfg.Roles) != 1 || cfg.Roles[0].Identity != "" || cfg.Roles[0].Fix {
 				t.Errorf("the manager's roles = %v, want the resolver's role alone, with no identity", cfg.Roles)
 			}
-			*ag = &fakePaneAgents{fakeAgents: &fakeAgents{st: st}}
+			*ag = &fakePaneAgents{fakeAgents: &fakeAgents{st: st}, replies: &h.replies}
 			return *ag
 		}}
 }

@@ -34,7 +34,7 @@ func TestACriticOnFableContinuesOnOpusAtAModelLimit(t *testing.T) {
 			Sleep:        func(ctx context.Context, _ time.Duration) error { return sleepCtx(ctx, time.Millisecond) },
 			ObserveEvery: time.Millisecond, Poll: time.Millisecond, CloseWorkspace: h.hd.WorkspaceClose,
 			Agents: func(st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) paneAgents {
-				ag.fakeAgents = &fakeAgents{st: st}
+				ag.fakeAgents, ag.replies = &fakeAgents{st: st}, &h.replies
 				ag.scratch, ag.cfg = layout.Scratch, cfg
 				return ag
 			},
