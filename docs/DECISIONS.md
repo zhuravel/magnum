@@ -29057,6 +29057,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAReviewRefusedForGitHubsOwnOutageIsPostedAgain, TestAReviewGitHubListsAfterItsOutageIsNotPostedAgain,
   TestGitHubsOutageIsToldFromARefusal, TestAnUnclosedFindingTitleIsClosed. No new dependencies.
 
+- **A test fixture's git starts no background maintenance** (2026-12-25; extends "The gate's flaky tests fail no
+  more under load" from staging's rig to every fixture). Two runs of 2026-12-24, a landing gate among them, lost
+  a test of `internal/factory` that nobody had changed to its rig's setup: `git clone` of the rig's origin
+  failed with "failed to copy file to '.../objects/maintenance.lock': No such file or directory". A commit, and
+  the receive-pack a push starts in its remote, start `git maintenance run --auto --detach`, whose daemon holds
+  `objects/maintenance.lock` for a moment after the command returned. A local clone copies the origin's objects
+  folder, and fails when the lock goes away between its listing and its copy. Every fixture that runs real git
+  now reads a global config file with `maintenance.auto=false` and `gc.auto=0`: `gitxtest.Global`
+  (`internal/gitx/gitxtest`), which gitx, slots, staging, identity, the cli and the engine use, and the factory's
+  rigs through `rigGit`. A new fixture does the same, and one that needs a global setting of its own writes its
+  file with `gitxtest.GlobalConfig` first. Why a file, and not `git -c` or `GIT_CONFIG_COUNT`: git clears both for
+  the receive-pack of a push to a local remote, so the origin, the repository that is cloned, would still start
+  its maintenance. Magnum's own git commands do not change. Tests: TestAFixturesGitStartsNoMaintenance
+  (gitxtest) and TestTheRigsGitStartsNoMaintenance (factory) read git's trace of a commit and its push, and fail
+  without the config. No new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

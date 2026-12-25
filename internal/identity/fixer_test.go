@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 )
 
 // fixerIdentity is the fake server's App, narrowed as a fixer App is: one
@@ -323,7 +324,7 @@ func TestThePaneEnvCarriesNoToken(t *testing.T) {
 // system config, a throwaway repository.
 func TestTheFixersEnvRefusesAGitPushToGitHub(t *testing.T) {
 	t.Parallel()
-	base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+	base := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=" + gitxtest.Global(t), "GIT_CONFIG_SYSTEM=/dev/null",
 		"LC_ALL=C", "GIT_TERMINAL_PROMPT=0"}
 	for k, v := range FixerGitEnv(fixerIdentity()) {
 		base = append(base, k+"="+v)

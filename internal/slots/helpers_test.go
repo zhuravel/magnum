@@ -245,9 +245,12 @@ const (
 	schemaV2 = "2026_09_20_000000"
 )
 
+// gitEnv is the environment of the fixtures' own git: the test binary's
+// (TestMain: its home and its global configuration, which starts no
+// background maintenance) with the fixtures' identity.
 func gitEnv() []string {
 	return append(os.Environ(),
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
 }

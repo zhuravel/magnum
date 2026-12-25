@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 )
 
 // codingRig is the coding stage over real git in temp directories: a bare
@@ -124,13 +125,7 @@ func newCodingRig(t *testing.T) *codingRig {
 		t.Fatal(err)
 	}
 	r := &codingRig{root: root, blocks: map[string]chan struct{}{}, entered: make(chan string, 8), printed: map[string]string{},
-		printedErr: map[string]string{},
-		real: &execx.Real{BaseEnv: []string{
-			"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(),
-			"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-			"LC_ALL=C",
-		}}}
+		printedErr: map[string]string{}, real: rigGit(t.TempDir())}
 	r.origin, r.work = filepath.Join(root, "origin.git"), filepath.Join(root, "work")
 	r.main, r.copyDir = filepath.Join(root, "shop"), filepath.Join(root, "shop.factory1")
 	r.gh = &fakeGitHub{r: r}
@@ -168,6 +163,26 @@ func newCodingRig(t *testing.T) *codingRig {
 	r.cp = Copy{Name: "factory1", Path: r.copyDir, Number: 1, Port: 3001, Env: map[string]string{"PORT": "3001"}}
 	r.copies.claimed = r.cp
 	return r
+}
+
+// rigGit is the real git of a rig, with home as its HOME: no user or system
+// config, a fixed author, and a fixture's global configuration
+// (gitxtest.GlobalConfig, written in home), so no command of the rig's, the
+// receiving side of its pushes included, starts background maintenance in
+// its repositories. Every rig of the package builds its repositories and
+// runs its git through it; it takes a folder and no t, so repositories built
+// once for many rigs go through it too.
+func rigGit(home string) *execx.Real {
+	global, err := gitxtest.WriteGlobal(home)
+	if err != nil {
+		panic(fmt.Sprintf("the rig's git configuration: %v", err))
+	}
+	return &execx.Real{BaseEnv: []string{
+		"PATH=" + os.Getenv("PATH"), "HOME=" + home,
+		"GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
+		"LC_ALL=C",
+	}}
 }
 
 // rigRunner sends git to the real runner and the copy's scripts to the

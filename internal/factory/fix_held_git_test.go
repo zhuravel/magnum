@@ -33,10 +33,7 @@ func newHeldGitRepo(t *testing.T) *heldGitRepo {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &heldGitRepo{t: t, dir: dir, run: &execx.Real{BaseEnv: []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com", "LC_ALL=C",
-	}}}
+	r := &heldGitRepo{t: t, dir: dir, run: rigGit(t.TempDir())}
 	r.git = gitx.New(r.run)
 	r.do("init", "-q", "-b", "master")
 	r.commit("jobs: base0\n", "the base")

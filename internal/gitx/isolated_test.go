@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 )
 
 // commonDir is the absolute git common directory of dir.
@@ -272,7 +273,7 @@ func TestTheIsolatedRepositoryWorksWhenTheGlobalConfigWantsExplicitBareRepositor
 	fx := newFixture(t)
 	ctx := context.Background()
 	global := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(global, []byte("[safe]\n\tbareRepository = explicit\n"), 0o644); err != nil {
+	if err := os.WriteFile(global, []byte(gitxtest.GlobalConfig+"[safe]\n\tbareRepository = explicit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	env := slices.DeleteFunc(slices.Clone(fx.r.BaseEnv), func(kv string) bool { return strings.HasPrefix(kv, "GIT_CONFIG_GLOBAL=") })

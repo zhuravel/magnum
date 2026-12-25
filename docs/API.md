@@ -61,6 +61,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [fsx](#fsx) | Package fsx holds the file helpers several packages share: an atomic file write, plain or confined to an os.Root, a replacement without disk syncs, a size-limited read of a regular file, plain or inside an os.Root, the check of a file holding a secret, an existence check and a canonical path. |
 | [github](#github) | Package github is magnum's GitHub access layer. |
 | [gitx](#gitx) | Package gitx holds every git operation magnum needs: fetching PR heads into refs/magnum/pr/N, detached switches and placeholder resets in review slots, worktree management, dirty/unpushed guards and the diff queries behind "did this PR touch db/". |
+| [gitxtest](#gitxtest) | Package gitxtest is what the real git of a test's fixture runs with: the global configuration that keeps its repositories free of background work, and the read of git's trace that proves it. |
 | [herdr](#herdr) | Package herdr is magnum's client for the herdr terminal multiplexer's Unix-socket API (verified against herdr 0.9.x, protocol 22). |
 | [identity](#identity) | Package identity provides the GitHub identities magnum acts as. |
 | [inventory](#inventory) | Package inventory is the read-mostly reconciliation view: the registry (slots, assignments, sessions) compared with what is really on disk (`git worktree list` of every watched main clone), in MySQL (per-worktree databases), in herdr (agents per path) and, on request, on GitHub (states of PRs checked out in manual worktrees). |
@@ -34234,6 +34235,60 @@ func FindWorktree(list []Worktree, path string) (Worktree, bool)
     FindWorktree returns the entry for path. Both sides are cleaned and,
     where they exist, symlink-resolved, so /var/... and /private/var/...
     spellings (and a trailing slash) match.
+
+```
+
+## gitxtest
+
+```text
+package gitxtest // import "github.com/zhuravel/magnum/internal/gitx/gitxtest"
+
+Package gitxtest is what the real git of a test's fixture runs with: the global
+configuration that keeps its repositories free of background work, and the read
+of git's trace that proves it. It imports only the standard library. Only tests
+import it.
+
+CONSTANTS
+
+const GlobalConfig = "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"
+    GlobalConfig is the global configuration every git command of a fixture
+    reads: no automatic maintenance and no automatic gc. Without it a
+    commit, a merge, a fetch and the receiving side of a push start `git
+    maintenance run --auto --detach`, whose daemon holds the repository's
+    objects/maintenance.lock for a moment after the command returned. A local
+    clone of that repository copies its objects folder, and fails with "failed
+    to copy file to '.../objects/maintenance.lock'" when the lock goes away
+    between its listing and its copy; the daemon also keeps the command's stdout
+    and stderr open (execx's "WaitDelay expired before I/O complete").
+
+    It is a file, never `git -c` flags or GIT_CONFIG_COUNT: git clears both for
+    the receive-pack a push starts in a local remote, which reads the remote's
+    own configuration, the system's and the global one alone, so the fixture's
+    origin would still start its maintenance.
+
+
+FUNCTIONS
+
+func Children(tb testing.TB, trace string) []string
+    Children are the command lines of the processes git started, in order,
+    as the file it wrote as GIT_TRACE2_EVENT names them (its child_start events,
+    the arguments joined by a space). A test adds the variable to its
+    fixture's git, runs commands and reads here what they started, down to the
+    receive-pack of a push and what that started in the remote.
+
+func Global(tb testing.TB) string
+    Global writes GlobalConfig to a file of tb's own and returns its path:
+    the GIT_CONFIG_GLOBAL of every git command a fixture of tb's runs. A fixture
+    that needs a global setting of its own writes its file with GlobalConfig
+    before its lines.
+
+func Maintenance(children []string) []string
+    Maintenance are the commands among children (Children) that run git's
+    maintenance or gc: none for a fixture whose git reads GlobalConfig.
+
+func WriteGlobal(dir string) (string, error)
+    WriteGlobal is Global for a TestMain, which has no t: it writes the file in
+    dir and returns its path.
 
 ```
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 )
 
 // hookNames are the hooks git runs for the commands magnum gives it: a
@@ -107,7 +108,7 @@ func TestRealCloneRunsNoHooks(t *testing.T) {
 	hooks := filepath.Join(t.TempDir(), "hooks")
 	writeHooks(t, hooks, marker)
 	global := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(global, []byte("[core]\n\thooksPath = "+hooks+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(global, []byte(gitxtest.GlobalConfig+"[core]\n\thooksPath = "+hooks+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r := &execx.Real{BaseEnv: slices.Clone(fx.r.BaseEnv)}

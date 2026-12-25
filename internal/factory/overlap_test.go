@@ -2,7 +2,6 @@ package factory
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -100,9 +99,7 @@ func TestOverlapNamesCommitsPRsAndFilesButNeverStops(t *testing.T) {
 // PR-123501 nor XPR-12350, which git's plain substring search took for it.
 func TestTheOverlapCountsTheCommitsOfTheWholeKeyOnly(t *testing.T) {
 	dir := t.TempDir()
-	runner := &execx.Real{BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null",
-		"GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t",
-		"GIT_COMMITTER_EMAIL=t@example.com", "LC_ALL=C"}}
+	runner := rigGit(t.TempDir())
 	git := func(args ...string) {
 		t.Helper()
 		if _, err := runner.Run(context.Background(), execx.Cmd{Name: "git", Args: append([]string{"-C", dir}, args...)}); err != nil {

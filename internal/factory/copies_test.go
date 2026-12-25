@@ -240,12 +240,7 @@ func newCopiesRig(t *testing.T, maxCopies int) *copiesRig {
 		failSetup: map[string]int{}, failScript: map[string]int{}, stderrFor: map[string]string{}, blocks: map[string]chan struct{}{}, entered: make(chan string, 8), nextPID: 4242,
 		factoryHerdr: &fakeHerdrView{}, yourHerdr: &fakeHerdrView{},
 		devTools: "9333\n/devtools/browser/x\n", browserBins: map[string]bool{config.DefaultFactoryBrowsers[0]: true}}
-	r.real = &execx.Real{BaseEnv: []string{
-		"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(),
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com",
-		"LC_ALL=C",
-	}}
+	r.real = rigGit(t.TempDir())
 	r.buildRepos()
 
 	r.st = storetest.Open(t, filepath.Join(root, "home", "agents.db"))

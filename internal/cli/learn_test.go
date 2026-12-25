@@ -12,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 	"github.com/zhuravel/magnum/internal/learn"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -59,7 +60,7 @@ func (h *learnHarness) write(rel, text string) {
 func newLearnHarness(t *testing.T) *learnHarness {
 	t.Helper()
 	h := &learnHarness{actHarness: newActHarness(t)}
-	h.git = &execx.Real{BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null",
+	h.git = &execx.Real{BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=" + gitxtest.Global(t),
 		"GIT_CONFIG_SYSTEM=/dev/null", "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test",
 		"GIT_COMMITTER_EMAIL=test@example.com", "LC_ALL=C"}}
 	if _, err := h.git.Run(context.Background(), execx.Cmd{Name: "git", Args: []string{"--version"}}); err != nil {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -34,7 +35,7 @@ func newSyncRepo(t *testing.T) *syncRepo {
 	t.Helper()
 	r := &execx.Real{BaseEnv: []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(),
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+		"GIT_CONFIG_GLOBAL=" + gitxtest.Global(t), "GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
 		"LC_ALL=C",
@@ -435,11 +436,11 @@ func TestFixSyncChecksItsFlags(t *testing.T) {
 func (s *syncRepo) appPane(t *testing.T, paneUnsigned bool) {
 	t.Helper()
 	global := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(global, []byte("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"), 0o600); err != nil {
+	if err := os.WriteFile(global, []byte(gitxtest.GlobalConfig+"[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for i, kv := range s.r.BaseEnv {
-		if kv == "GIT_CONFIG_GLOBAL=/dev/null" {
+		if strings.HasPrefix(kv, "GIT_CONFIG_GLOBAL=") {
 			s.r.BaseEnv[i] = "GIT_CONFIG_GLOBAL=" + global
 		}
 	}

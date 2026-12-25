@@ -87,9 +87,12 @@ for s in "$here"/*.sh; do
 done
 ok "bash -n on every script"
 
-# Git without the operator's configuration (hooks, signing, templates).
+# Git without the operator's configuration (hooks, signing, templates), and
+# with no background maintenance in the throwaway repositories: a commit and
+# the receiving side of a push would start `git maintenance run --auto
+# --detach` there, which only a global config file turns off for both.
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=$tmp/gitconfig
-: >"$GIT_CONFIG_GLOBAL"
+printf '[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n' >"$GIT_CONFIG_GLOBAL"
 export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.com
 export GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.com
 

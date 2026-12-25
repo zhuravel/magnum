@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 )
 
 // gitGuard bounds every real git command the tests run (directly or through
@@ -24,9 +26,9 @@ const gitGuard = 30 * time.Second
 // binary, the code under test included. Without an identity every git that
 // writes a reflog (worktree add, switch, branch, fetch into refs) derives a
 // default e-mail from the host name, and that lookup can stall for seconds
-// on mDNS.
+// on mDNS. TestMain adds the global configuration, a fixture's
+// (gitxtest.WriteGlobal, in the test home): no background maintenance.
 var hermeticGitEnv = map[string]string{
-	"GIT_CONFIG_GLOBAL":   "/dev/null",
 	"GIT_CONFIG_NOSYSTEM": "1",
 	"GIT_AUTHOR_NAME":     "t",
 	"GIT_AUTHOR_EMAIL":    "t@example.com",
@@ -60,8 +62,14 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "slots: test home:", err)
 		os.Exit(1)
 	}
+	global, err := gitxtest.WriteGlobal(home)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "slots: git's global config:", err)
+		os.Exit(1)
+	}
 	testHome = home
 	os.Setenv("HOME", home)
+	os.Setenv("GIT_CONFIG_GLOBAL", global)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	code := m.Run()
 	removeFixtures()

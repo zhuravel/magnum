@@ -19,6 +19,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
@@ -94,12 +95,7 @@ func (g *gitGate) Run(ctx context.Context, c execx.Cmd) (execx.Result, error) {
 
 func newGitWorld(t *testing.T) *gitWorld {
 	t.Helper()
-	home := t.TempDir()
-	global := filepath.Join(home, ".gitconfig")
-	if err := os.WriteFile(global, []byte("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	run := &execx.Real{BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_SYSTEM=/dev/null",
+	run := &execx.Real{BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=" + gitxtest.Global(t), "GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com", "LC_ALL=C"}}
 	w := &gitWorld{t: t, run: run, origin: t.TempDir(), mirror: filepath.Join(t.TempDir(), "talkable", "talkable.git"), gate: &gitGate{Runner: run}}
 	w.git("init", "-q", "-b", "master")

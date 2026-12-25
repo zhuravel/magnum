@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 	"github.com/zhuravel/magnum/internal/learn"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
@@ -52,11 +53,11 @@ type editFixture struct {
 	decline  store.Decline
 }
 
-// editGitRunner is a hermetic git environment: no user or system config,
-// a fixed identity.
+// editGitRunner is a hermetic git environment: no user or system config but
+// a fixture's own global one (gitxtest.Global), a fixed identity.
 func editGitRunner(t *testing.T) *execx.Real {
 	t.Helper()
-	return &execx.Real{BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=/dev/null",
+	return &execx.Real{BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "GIT_CONFIG_GLOBAL=" + gitxtest.Global(t),
 		"GIT_CONFIG_SYSTEM=/dev/null", "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_COMMITTER_NAME=Test",
 		"GIT_COMMITTER_EMAIL=test@example.com", "LC_ALL=C"}}
 }

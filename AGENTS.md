@@ -147,7 +147,9 @@ curation, Run loop (`h.goRun`) or toasts outlive it. The tui tests build screens
 `testPRBoard` and `testWatch`, whose timers answer at once. The cli harnesses leave `Context.Config` nil, as
 `Main` does, before every command they run: a test's own config goes in `Context.preset`, which `LoadConfig`
 loads, so a command that forgets `LoadConfig` fails its tests; a test that drives a screen's parts without its
-command loads it first (`loaded(t, c)`).
+command loads it first (`loaded(t, c)`). A fixture that runs real git gives it `gitxtest.Global(t)`
+(`internal/gitx/gitxtest`) as its `GIT_CONFIG_GLOBAL`, so none of its repositories starts background
+maintenance; the factory's rigs run theirs through `rigGit`.
 
 ## Layout
 

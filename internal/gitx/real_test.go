@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx/gitxtest"
 )
 
 // parallelTests holds the tests realEnv already ran in parallel, or that
@@ -29,8 +30,9 @@ func keepSerial(t *testing.T) {
 	}
 }
 
-// realEnv is a hermetic git environment: no user or system config, fixed
-// identity, English messages. Its environment is its own, so t runs in
+// realEnv is a hermetic git environment: no user or system config but a
+// fixture's own global one (gitxtest.Global: no background maintenance),
+// fixed identity, English messages. Its environment is its own, so t runs in
 // parallel with the other tests (unless keepSerial).
 func realEnv(t *testing.T) *execx.Real {
 	t.Helper()
@@ -41,7 +43,7 @@ func realEnv(t *testing.T) *execx.Real {
 	return &execx.Real{BaseEnv: []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + t.TempDir(),
-		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_GLOBAL=" + gitxtest.Global(t),
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
@@ -743,7 +745,7 @@ func TestRealIgnoresRedirectingEnvironment(t *testing.T) {
 
 	// From here on gitx inherits the environment, as the daemon and CLI do.
 	for k, v := range map[string]string{
-		"HOME": t.TempDir(), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null", "LC_ALL": "C",
+		"HOME": t.TempDir(), "GIT_CONFIG_GLOBAL": gitxtest.Global(t), "GIT_CONFIG_SYSTEM": "/dev/null", "LC_ALL": "C",
 		"GIT_DIR": filepath.Join(decoy, ".git"), "GIT_WORK_TREE": decoy,
 		"GIT_INDEX_FILE": filepath.Join(decoy, ".git", "index"),
 		"GIT_COMMON_DIR": filepath.Join(decoy, ".git"), "GIT_NAMESPACE": "decoy",
