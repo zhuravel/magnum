@@ -263,7 +263,8 @@ type ReviewThread struct {
 	// Rebuttals counts the reviewer's rebuttals in the thread: its replies
 	// of kind rebuttal, and those without a kind (magnum's earlier rebuttals
 	// carried no reply marker). Stop: after two of them someone answered
-	// again; the judge replies there no more, and magnum asks the operator.
+	// again; the judge replies there no more, and magnum asks the operator,
+	// unless the answer says fixed.
 	Rebuttals int  `json:"rebuttals,omitempty"`
 	Stop      bool `json:"stop,omitempty"`
 }

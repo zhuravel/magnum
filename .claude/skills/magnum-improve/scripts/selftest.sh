@@ -682,7 +682,8 @@ insert into misses (class, scope, severity, raised, state, created_at, source_ur
 insert into misses (class, scope, severity, raised, reason_code, state, created_at, source_url) values
   ('not_issue', null, 'P3', 'rejected', 'duplicate', 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r303'),
   ('not_issue', null, 'P3', 'rejected', 'speculative', 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r304'),
-  ('not_issue', null, 'P3', 'rejected', null, 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r305');
+  ('not_issue', null, 'P3', 'rejected', null, 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r305'),
+  ('not_issue', null, 'P1', 'rejected', 'covered', 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r306');
 -- The fix runs split at a PR's handover to the factory: PR 4 the factory fixes since its flip at 2026-10-12T00:00Z
 -- (its owner row), so magnum's fix run before it counts (mfx4a, which pushed nothing) and the one after it does not
 -- (mfx4b, which pushed); PR 5 has no owner row (the way back returned it), so magnum's run counts (mfx5).
@@ -771,10 +772,11 @@ grep -Fxq '| miss | general | P2 | none | new | comment | factory | review | 1 |
     grep -Fq '| comment | factory | review | 1 | Scope dropped |' <<<"$rows" ||
     fail "the misses tables name the origin, the stage and the posted catch: $(sed -n '/^## Misses/,/^## Warn/p' "$ev_md" | tr -s ' ' | tr '\n' ';')"
 ok "evidence.sh's misses say which the factory's local review missed, at which stage, and which magnum caught"
-# A point the judge rejected as a duplicate had a thread already: covered, no wrong rejection.
+# A point the judge rejected as a duplicate, or as covered, had a thread already: covered, no wrong rejection.
 grep -Fxq '| not_issue | - | P3 | covered | dropped | comment | - | - | 0 | 1 |' <<<"$rows" &&
+    grep -Fxq '| not_issue | - | P1 | covered | dropped | comment | - | - | 0 | 1 |' <<<"$rows" &&
     grep -Fxq '| not_issue | - | P3 | rejected | dropped | comment | - | - | 0 | 2 |' <<<"$rows" ||
-    fail "a miss rejected as a duplicate reads covered: $(sed -n '/^## Misses/,/^## Warn/p' "$ev_md" | tr -s ' ' | tr '\n' ';')"
+    fail "a miss rejected as a duplicate or as covered reads covered: $(sed -n '/^## Misses/,/^## Warn/p' "$ev_md" | tr -s ' ' | tr '\n' ';')"
 ok "evidence.sh's misses say covered for a point rejected as a duplicate of a thread"
 
 # PR 1's posted finding is no test gap; of PR 2's five, the two of its first review (one opening with "Regression",
@@ -1628,7 +1630,7 @@ ok "evidence.sh lists the skills the Claude agents loaded and their subagents by
 #     (factory-fix/fix/<n>/<sha>) is listed once, from the file written last, though the copy's folder is the newer one. A
 #     reply that starts with an agent's tag is "agent" (a truncated one too), one that starts "(a)" is a person's. The
 #     order column holds the classes of the replies that are not magnum's. A fix stands when its author's last reply
-#     answers another person, and not when magnum rebutted it. The factory's seen note is no answer, whoever's login it has.
+#     answers another person, and not when magnum rebutted it or that reply takes it back. The factory's seen note is no answer, whoever's login it has.
 th=$tmp/threads
 mkdir -p "$th/reviews/example/app/5/aaaaaaaaaaaa" "$th/reviews/factory-fix/fix/9/bbbbbbbbbbbb"
 python3 -I - "$th/reviews" <<'PY'
@@ -1649,6 +1651,8 @@ def threads(line):
             by("alice", "other", "No change is necessary there.")],
         6: [own("ack", SEEN)],
         7: [by("alice", "other", SEEN)],
+        8: [by("alice", "fixed", "Fixed in 1a2b3c4."), by("rev-ann", "other", "Does the import still run?"),
+            by("alice", "other", "I took the fix out again, it broke the import.")],
     }
     return [{"id": "T%d" % n, "url": "https://github.com/example/app/pull/5#discussion_r%d" % n, "finding": "**[P2] Finding %d**" % n,
              "location": "app/a.rb:%d" % (line + n), "replies": r} for n, r in replies.items()]
@@ -1663,16 +1667,17 @@ PY
 run env MAGNUM_DB="$ev/magnum.db" MAGNUM_REVIEWS="$th/reviews" MAGNUM_FACTORY_DB="$th/none.db" \
     MAGNUM_FACTORY_TASKS="$th/tasks" "$scripts/evidence.sh" 1d "$th/out"
 tsect() { sed -n "/^## Replies to magnum's threads/,/^## Rules applied/p" "$th/out/evidence.md"; }
-[[ $rc == 0 && $(wc -l <"$th/out/reports.txt") -eq 2 ]] && tsect | grep -q '^5 answered threads, 2 without a reply\.' &&
+[[ $rc == 0 && $(wc -l <"$th/out/reports.txt") -eq 2 ]] && tsect | grep -q '^6 answered threads, 2 without a reply\.' &&
     [[ $(tsect | grep -c '#discussion_r1 |') == 1 ]] && tsect | grep -q '| app/a.rb:41 |' && ! tsect | grep -q '| app/a.rb:11 |' ||
     fail "a PR with a fix-cycle folder is listed once, from the newest file (rc $rc): $(tsect | grep -E 'answered threads|discussion_r' | cut -c1-200 | tr '\n' ';')"
 ok "evidence.sh lists the answered threads of a PR with a fix-cycle folder once, from the file written last"
-tsect | grep -Fxq '| agent | 3 |' && tsect | grep -Fxq '| person | 2 |' && [[ $(tsect | sed -n '/^| last reply by/,/^$/p' | grep -c '^| ') == 3 ]] ||
+tsect | grep -Fxq '| agent | 3 |' && tsect | grep -Fxq '| person | 3 |' && [[ $(tsect | sed -n '/^| last reply by/,/^$/p' | grep -c '^| ') == 3 ]] ||
     fail "a reply with an agent's tag is an agent's: $(tsect | sed -n '/^| last reply by/,/^$/p' | tr '\n' ';')"
 ok "evidence.sh tells a reply an agent tagged from a person's"
 tsect | grep -Fq "| won't fix | fixed > won't fix |  | 2/1 | agent, own, agent |" &&
     tsect | grep -Fq '| fixed | fixed > other > other |  | 3/0 | person |' &&
-    tsect | grep -Fq '| other | fixed > other > other |  | 3/1 | person, own, person |' ||
+    tsect | grep -Fq '| other | fixed > other > other |  | 3/1 | person, own, person |' &&
+    tsect | grep -Fq '| other | fixed > other > other |  | 3/0 | person |' ||
     fail "the classes in order: $(tsect | grep 'discussion_r' | cut -c1-120 | tr '\n' ';')"
 ok "evidence.sh shows the classes of a thread's replies in order, and a fix stands when its author's last reply answers another person"
 
@@ -1704,6 +1709,7 @@ write("-w-review1/cccccccc-0001.jsonl",
       result("2026-12-08T11:00:00.000Z", "export EXAMPLE_FAKE_API_KEY=\"%s\"" % value, blocks=True),
       result("2026-12-08T12:00:00.000Z", "EXAMPLE_FAKE_API_KEY=<hidden>\nEXAMPLE_PANE_TOKEN="),
       result("2026-12-09T12:00:00.000Z", "EXAMPLE_FAKE_API_KEY=\nEXAMPLE_FAKE_API_KEY=***\nOTHER_FIXTURE_TOKEN=%s" % value),
+      result("2026-12-09T13:00:00.000Z", "'EXAMPLE_PANE_TOKEN=\\nHOME=/w' EXAMPLE_FAKE_API_KEY=\\\"%s\\\"" % value),
       result("2026-11-30T12:00:00.000Z", "EXAMPLE_FAKE_API_KEY=%s" % value),
       {"type": "assistant", "timestamp": "2026-12-08T10:00:00.000Z", "message": {"role": "assistant", "content": [
           {"type": "tool_use", "name": "Bash", "input": {"command": "EXAMPLE_FAKE_API_KEY=%s tool_result" % value}}]}})
@@ -1716,11 +1722,12 @@ got=$(sed -n '/^## Environment values in transcripts$/,/^## /p' "$en/out/evidenc
 rows_ok=1
 for row in '| claude-review | 2026-12-08 | EXAMPLE_FAKE_API_KEY | VALUE | 3 | 1 |' '| claude-review | 2026-12-08 | EXAMPLE_FAKE_API_KEY | masked | 1 | 1 |' \
     '| claude-review | 2026-12-08 | EXAMPLE_PANE_TOKEN | empty | 1 | 1 |' '| claude-review | 2026-12-09 | EXAMPLE_FAKE_API_KEY | masked | 1 | 1 |' \
+    '| claude-review | 2026-12-09 | EXAMPLE_PANE_TOKEN | empty | 1 | 1 |' '| claude-review | 2026-12-09 | EXAMPLE_FAKE_API_KEY | VALUE | 1 | 1 |' \
     '| (in no registry) | 2026-12-08 | EXAMPLE_FAKE_API_KEY | VALUE | 1 | 1 |'; do
     grep -Fxq -- "$row" <<<"$got" || rows_ok=0
 done
 ! grep -rqi 'fakevalue' "$en/out" "$tmp/out" || { : >"$tmp/out"; fail "the environment table shows a value"; }
-[[ $rc == 0 && $rows_ok == 1 && $(grep -c '^| ' <<<"$got") == 6 ]] && ! grep -q 'OTHER_FIXTURE_TOKEN\|EXAMPLE_FAKE_PLAIN\|cccccccc\|/w' <<<"$got" ||
+[[ $rc == 0 && $rows_ok == 1 && $(grep -c '^| ' <<<"$got") == 8 ]] && ! grep -q 'OTHER_FIXTURE_TOKEN\|EXAMPLE_FAKE_PLAIN\|cccccccc\|/w' <<<"$got" ||
     fail "the environment values in transcripts per role and day (rc $rc): $(tr '\n' ';' <<<"$got" | cut -c1-900)"
 ok "evidence.sh counts the tool results that show a secret-looking variable of the environment, by name and class, and shows no value"
 

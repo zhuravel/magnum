@@ -4126,7 +4126,8 @@ type ReviewThread struct {
 	// Rebuttals counts the reviewer's rebuttals in the thread: its replies
 	// of kind rebuttal, and those without a kind (magnum's earlier rebuttals
 	// carried no reply marker). Stop: after two of them someone answered
-	// again; the judge replies there no more, and magnum asks the operator.
+	// again; the judge replies there no more, and magnum asks the operator,
+	// unless the answer says fixed.
 	Rebuttals int  `json:"rebuttals,omitempty"`
 	Stop      bool `json:"stop,omitempty"`
 }
@@ -39943,34 +39944,36 @@ FUNCTIONS
 
 func ClassifyReply(body string) string
     ClassifyReply says what a reply claims from its first clause: "fixed",
-    "done", "addressed", "applied", "already addressed", "<it> is covered
-    in <sha>", "(already) resolved by <sha>" (or "in"), "<it> is now on
-    this branch as <sha>", "added in <sha>", "removed in <sha>", "closed (or
-    resolved) by <what> in <sha>", "follow-up in <sha>" (or "follow up <sha>",
-    "followed up in <sha>") or a commit and a verb ("84c0b1e adds …")
-    (ReplyFixed); "not a bug", "incorrect", "moot", "by design", "intended",
-    "intentional" (ReplyNotABug); "won't fix", "declined", "out of scope",
-    "follow-up", "kept as is", "<it> stays as is", "left open", "deferred",
-    "not fixed in this PR" (or push, round; or "not changed"), "No guard for
-    now", "not adding it", "won't add", "Not added", "Not changed", "No change"
-    and "Not in this PR" (or push, round) (each alone in its clause; "Not added
-    yet." claims nothing), and "Taken back in <sha>" or "Reverted in <sha>"
-    at the reply's start (replyTakenBack) (ReplyWontFix); "Not changed here",
-    "not changing it here" and "no fix in this PR" in any clause decline the fix
-    too (replyDeclines). A "follow-up" with no commit after it ("follow-up PR",
-    "follow-up later", "deferred to a follow-up") is a deferral; "followed up"
-    with no commit is no verdict. A clause that ends in the follow-up its fix
-    goes to ("Backend fix as a separate follow-up", replyDefers) is a deferral
-    too, in the first paragraph and, when the reply's first clause acknowledges
-    the finding ("Confirmed", "Thanks"), in a later one (replyDeferredLater: an
-    accepted gap whose reply ends where the fix goes). An acknowledgement ("Good
-    catch", "Valid", "Analyzed", "Noted", "Low priority", "Low priority (Net
-    0)", "Correction", "You're right") passes the verdict on to a later clause
-    of the first paragraph ("Good catch, fixed in <sha>", "Noted — left as is",
-    "Noted. <why>. Deferred.", "Correction: you're right. <where it landed>.
-    The same fix is now on this branch as <sha>"), as does a first clause that
-    says more than "Confirmed" ("Confirmed with your spec (2 frames). Fixed
-    in <sha>", replyConfirms; "Confirmed and fixed in <sha>" is ReplyFixed);
+    "done", "addressed", "applied", "already addressed", "<it> is covered in
+    <sha>", "(already) resolved by <sha>" (or "in"), "<it> is now on this branch
+    as <sha>", "added in <sha>", "removed in <sha>", "closed (or resolved) by
+    <what> in <sha>", "follow-up in <sha>" (or "follow up <sha>", "followed
+    up in <sha>") or a commit and a verb ("84c0b1e adds …") (ReplyFixed);
+    "not a bug", "incorrect", "moot", "by design", "intended", "intentional"
+    (ReplyNotABug); "won't fix", "declined", "out of scope", "follow-up",
+    "kept as is", "<it> stays as is", "left open", "deferred", "not fixed in
+    this PR" (or push, round; or "not changed"), "No guard for now", "not
+    adding it", "won't add", "Not added", "Not changed", "No change" and "Not
+    in this PR" (or push, round) (each alone in its clause; "Not added yet."
+    claims nothing, nor does "Not in this PR" when it asks or a later clause
+    names the commit that fixed it, replyClaims), and "Taken back in <sha>" or
+    "Reverted in <sha>" at the reply's start (replyTakenBack) (ReplyWontFix);
+    "Not changed here", "not changing it here" and "no fix in this PR" in any
+    clause decline the fix too (replyDeclines). A "follow-up" with no commit
+    after it ("follow-up PR", "follow-up later", "deferred to a follow-up") is
+    a deferral; "followed up" with no commit is no verdict. A clause that ends
+    in the follow-up its fix goes to ("Backend fix as a separate follow-up",
+    replyDefers) is a deferral too, in the first paragraph and, when the reply's
+    first clause acknowledges the finding ("Confirmed", "Thanks"), in a later
+    one (replyDeferredLater: an accepted gap whose reply ends where the fix
+    goes). An acknowledgement ("Good catch", "Valid", "Analyzed", "Noted",
+    "Low priority", "Low priority (Net 0)", "Correction", "You're right") passes
+    the verdict on to a later clause of the first paragraph ("Good catch, fixed
+    in <sha>", "Noted — left as is", "Noted. <why>. Deferred.", "Correction:
+    you're right. <where it landed>. The same fix is now on this branch as
+    <sha>"), as does a first clause that says more than "Confirmed" ("Confirmed
+    with your spec (2 frames). Fixed in <sha>", replyConfirms, where "fixed"
+    counts only with its commit; "Confirmed and fixed in <sha>" is ReplyFixed);
     a low priority acknowledgement no verdict follows is ReplyWontFix ("Low
     priority (Net +1): not worth a change on its own"; "Low priority — fixed in
     <sha>" stays ReplyFixed). "Resolved", "added" or "closed" without a commit

@@ -77,8 +77,19 @@ var (
 	// replyAck's "Confirmed": "Confirmed with your spec (2 frames)",
 	// "Confirmed both cases with failing specs". What follows it may
 	// describe the defect ("the page now shows two totals"), so only a
-	// verdict counts after it, never a change it describes (replyChanged).
+	// verdict counts after it, never a change it describes (replyChanged),
+	// and "fixed" only with its commit (replyFixedIn): "Fixed costs are
+	// counted twice" is the defect too.
 	replyConfirms = regexp.MustCompile(`(?i)^confirmed\s`)
+	// replyNotHere is a clause (replyClauseLead dropped) that says only where
+	// the change is not: "Not in this PR".
+	replyNotHere = regexp.MustCompile(`(?i)^not\s+in\s+this\s+(?:pr|push|round)$`)
+	// replyCommit is a commit's sha.
+	replyCommit = regexp.MustCompile(`\b[0-9a-f]{7,40}\b`)
+	// replyUndoes anywhere in a reply may take an earlier fix back:
+	// "reverted in 1a2b3c4", "I took the fix out again", "it is not fixed
+	// there" (threadAnswer). evidence.sh has the same words (UNDOES).
+	replyUndoes = regexp.MustCompile(`(?i)\b(?:revert(?:ed|ing)?|taken\s+back|t(?:ook|aken)\b.*\b(?:back|out)|undid|undone|rolled\s+back|not\s+(?:yet\s+)?fixed)\b`)
 	// replyTakenBack is a reply's first clause that takes a change the
 	// finding asked for back in a commit: "Taken back in 1a2b3c4", "Reverted
 	// in 1a2b3c4". After an acknowledgement ("Good catch, reverted in
@@ -188,8 +199,9 @@ var (
 // PR" (or push, round; or "not changed"), "No guard for now", "not adding
 // it", "won't add", "Not added", "Not changed", "No change" and "Not in this
 // PR" (or push, round) (each alone in its clause; "Not added yet." claims
-// nothing), and "Taken back in <sha>" or "Reverted in <sha>" at the reply's
-// start (replyTakenBack) (ReplyWontFix); "Not changed
+// nothing, nor does "Not in this PR" when it asks or a later clause names the
+// commit that fixed it, replyClaims), and "Taken back in <sha>" or "Reverted
+// in <sha>" at the reply's start (replyTakenBack) (ReplyWontFix); "Not changed
 // here", "not changing it here" and "no fix in this PR" in any clause decline
 // the fix too (replyDeclines). A "follow-up" with no commit after it
 // ("follow-up PR", "follow-up later", "deferred to a follow-up") is a
@@ -205,8 +217,8 @@ var (
 // <sha>", "Noted — left as is", "Noted. <why>. Deferred.", "Correction:
 // you're right. <where it landed>. The same fix is now on this branch as
 // <sha>"), as does a first clause that says more than "Confirmed" ("Confirmed
-// with your spec (2 frames). Fixed in <sha>", replyConfirms; "Confirmed and
-// fixed in <sha>" is ReplyFixed); a low priority acknowledgement no verdict
+// with your spec (2 frames). Fixed in <sha>", replyConfirms, where "fixed"
+// counts only with its commit; "Confirmed and fixed in <sha>" is ReplyFixed); a low priority acknowledgement no verdict
 // follows is ReplyWontFix ("Low priority (Net +1): not worth a change on its own"; "Low priority —
 // fixed in <sha>" stays ReplyFixed). "Resolved", "added" or "closed" without a
 // commit is no verdict, but a first clause (past any acknowledgement) that
@@ -232,45 +244,22 @@ var (
 // "but" or "this is" ("Valid, but out of scope", "Analyzed — this is
 // intentional").
 func ClassifyReply(body string) string {
-	s := strings.ReplaceAll(body, "’", "'")
-	for {
-		s = strings.TrimLeftFunc(s, unicode.IsSpace)
-		if !strings.HasPrefix(s, ">") {
-			break
-		}
-		_, rest, ok := strings.Cut(s, "\n")
-		if !ok {
-			return ReplyOther // nothing but a quote
-		}
-		s = rest
-	}
-	s = trimReplyLead(s)
-	for { // however often the agent repeats its tag
-		loc := replyAgentPrefix.FindStringIndex(s)
-		if loc == nil {
-			break
-		}
-		s = trimReplyLead(s[loc[1]:])
-	}
-	if loc := replyRe.FindStringIndex(s); loc != nil {
-		s = trimReplyLead(s[loc[1]:])
-	}
-	rest := ""
-	if para, after, ok := strings.Cut(s, "\n\n"); ok {
-		s, rest = para, after
-	}
+	s, rest, _ := strings.Cut(replyText(body), "\n\n")
 	clauses := replyClauses(s)
-	acked, low, said := false, false, false
-	for _, c := range clauses {
+	acked, low, said, long := false, false, false, false
+	for i, c := range clauses {
 		if class := replyVerdict(c.text); class != "" {
-			return class
+			if replyClaims(class, c, clauses[i+1:], long) {
+				return class
+			}
+			continue
 		}
 		if !acked && !said { // the reply's first clause
 			if replyTakenBack.MatchString(c.text) {
 				return ReplyWontFix
 			}
 			if replyConfirms.MatchString(c.text) {
-				acked, said = true, true
+				acked, said, long = true, true, true
 				continue
 			}
 		}
@@ -303,6 +292,58 @@ func ClassifyReply(body string) string {
 		return ReplyWontFix // the first clause accepts the finding, a later paragraph defers its fix
 	}
 	return ReplyOther
+}
+
+// replyText is a reply without what precedes its first word: leading quoted
+// lines, markup, an agent's tag and the comment it answers. A reply that is
+// nothing but a quote is "".
+func replyText(body string) string {
+	s := strings.ReplaceAll(body, "’", "'")
+	for {
+		s = strings.TrimLeftFunc(s, unicode.IsSpace)
+		if !strings.HasPrefix(s, ">") {
+			break
+		}
+		_, rest, ok := strings.Cut(s, "\n")
+		if !ok {
+			return "" // nothing but a quote
+		}
+		s = rest
+	}
+	s = trimReplyLead(s)
+	for { // however often the agent repeats its tag
+		loc := replyAgentPrefix.FindStringIndex(s)
+		if loc == nil {
+			break
+		}
+		s = trimReplyLead(s[loc[1]:])
+	}
+	if loc := replyRe.FindStringIndex(s); loc != nil {
+		s = trimReplyLead(s[loc[1]:])
+	}
+	return s
+}
+
+// replyClaims reports whether clause c's class is the reply's: "fixed" after
+// a long confirmation (long, replyConfirms) must name its commit
+// (replyFixedIn), and "Not in this PR" (replyNotHere) claims nothing in a
+// question or before a clause that names the commit that fixed it ("Not in
+// this PR, but fixed in 1a2b3c4").
+func replyClaims(class string, c replyClause, later []replyClause, long bool) bool {
+	if class == ReplyFixed {
+		return !long || replyFixedIn(c)
+	}
+	if !replyNotHere.MatchString(c.text[len(replyClauseLead.FindString(c.text)):]) {
+		return true
+	}
+	return !c.question && !slices.ContainsFunc(later, replyFixedIn)
+}
+
+// replyFixedIn reports whether a clause says fixed, names a commit (with a
+// digit: "defaced" is a word) and asks nothing.
+func replyFixedIn(c replyClause) bool {
+	return !c.question && replyVerdict(c.text) == ReplyFixed &&
+		strings.ContainsAny(replyCommit.FindString(c.text), "0123456789")
 }
 
 // replyDeclined is ReplyWontFix when the paragraph s weighs the proposed fix
@@ -585,8 +626,8 @@ func threadIDs(path string) (ids []string, ok bool) {
 // class other gives way to its author's earlier fixed when it answers
 // another person (someone else wrote between the two: "No change is needed
 // there"), as long as the fix stands: the reviewer did not rebut it, and
-// its author claimed nothing else since. evidence.sh reads the class of a
-// thread the same way (its answer).
+// its author claimed nothing else since and did not take the fix back
+// (replyUndoes). evidence.sh reads the class of a thread the same way (its answer).
 func threadAnswer(replies []agents.ThreadReply) string {
 	n := len(replies) - 1
 	for n >= 0 && replies[n].Own {
@@ -596,7 +637,7 @@ func threadAnswer(replies []agents.ThreadReply) string {
 		return ""
 	}
 	last, asked := replies[n], false
-	if last.Class != ReplyOther {
+	if last.Class != ReplyOther || replyUndoes.MatchString(last.Body) {
 		return last.Class
 	}
 	for _, r := range slices.Backward(replies[:n]) {
@@ -608,7 +649,7 @@ func threadAnswer(replies []agents.ThreadReply) string {
 			asked = true
 		case r.Class == ReplyFixed && asked:
 			return ReplyFixed
-		case r.Class != ReplyOther:
+		case r.Class != ReplyOther || replyUndoes.MatchString(r.Body):
 			return ReplyOther
 		}
 	}

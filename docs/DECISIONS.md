@@ -29381,13 +29381,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - A reply's first clause that says more than "Confirmed" acknowledges, as the lone word does: "Confirmed with your
     spec (2 frames). Fixed in <sha>" is `fixed`, and a "won't fix" in a later clause counts too. A change described
     after it does not count ("Confirmed on staging: the page now shows two totals" describes the defect). "Confirmed
-    and fixed in <sha>" is `fixed`.
-  - "Not in this PR" (push, round), alone in its clause, is `won't fix`, as "Not fixed in this PR" is.
+    and fixed in <sha>" is `fixed`. After such a clause `fixed` counts only from a clause that names a commit and asks
+    nothing: "Confirmed on main. Fixed costs are counted twice" and "Fixed in the next PR" stay `other`.
+  - "Not in this PR" (push, round), alone in its clause, is `won't fix`, as "Not fixed in this PR" is. It claims
+    nothing in a question, or before a clause that names the commit that fixed it ("Not in this PR, but fixed in
+    <sha>").
   - "Taken back in <sha>" and "Reverted in <sha>" at the start of a reply are `won't fix`: the author takes back a
     change that the finding asked for. After an acknowledgement ("Good catch, reverted in <sha>") the revert may be
     the fix, so such a reply stays `other`.
-  Read over the 9,478 stored replies (their 600-character excerpts), against master: 6 move from `other` to `fixed` and 4 to
-  `won't fix`, each as a person reads it, and none of another class moves.
+  Read over the 9,478 stored replies (their 600-character excerpts), against master: 6 move from `other` to `fixed` and
+  4 to `won't fix`, each as a person reads it, and none of another class moves.
   Test, failing first: TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange, with the neighbours that
   keep their class. TestTheSeenNotesWordsClaimNoVerdict pins that no words of the factory's seen note read as a fix or
   a decline. No new dependencies.
@@ -29397,10 +29400,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   so and had waited for over 30 days. Nobody argues in such a thread, and the review names what is still open. Now a
   round marks such a stop (`pipeline.StopThread.Fixed`) and the engine raises no flag and no event for it, also when the
   judge's `stops_open` names it. Any other last answer stays a stalemate. The thread keeps its `stop` mark: magnum
-  still posts no third rebuttal.
+  still posts no third rebuttal. So where the answer says fixed nobody is asked: a reply round posts nothing in that
+  thread, and the last review stands.
   - The answer is the thread's, not the last reply's alone (`threadAnswer`). A thread that was fixed and whose author
     then answers another person ("No change is needed there") read `other`. The author's earlier `fixed` stands now,
-    unless magnum rebutted it or the author claimed something else after it. A last reply by another person keeps its
+    unless magnum rebutted it, the author claimed something else after it, or a later reply of theirs may take it back
+    ("reverted in <sha>", "I took the fix out again", "it is not fixed there"). A last reply by another person keeps its
     own class.
   - A PR that gets no more rounds would keep the flag an earlier build raised. So the daemon's start drops the threads
     whose flagged answer is a fix by the PR's newest `review-threads.json`. A thread answered again since that file,
@@ -29419,14 +29424,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     as magnum's own reply, whoever's login the file gives it.
   - Each group of crashes names its parent processes, since 33 of 45 kept reports were no role's. For magnum's own
     crashes it also names `termination.indicator` and `coalitionName` (the launchd job).
-  - "Environment values in transcripts" counts, per role and day, the tool results in the Claude transcripts that show a
-    secret-looking variable, by its name and a class (`empty`, `masked`, `VALUE`), never a value. The names come from
+  - "Environment values in transcripts" counts, per role and day, the tool results in the Claude transcripts that show
+    a secret-looking variable, by its name and a class (`empty`, `masked`, `VALUE`), never a value. The names come from
     the environment the script runs in and from the sessions' recorded pane environment, and hold KEY, TOKEN, SECRET,
     PASSWORD, PASSWD or CREDENTIAL. A name found only in a transcript is not taken: it is mostly a fixture's text, and
-    a piece of a key can look like a name. So a variable only a checkout sets is not counted. The search is Python with
-    its errors thrown away, not `jq`, which the script needs nowhere else.
+    a piece of a key can look like a name. So a variable only a checkout sets is not counted, nor is the `NAME: value`
+    form. The search is Python with its errors thrown away, not `jq`, which the script needs nowhere else.
   - The misses table says `covered`, not `rejected`, for a point the judge dropped as a duplicate (`reason_code`
-    `duplicate`): a thread had it already, so the rejection was right.
+    `duplicate` or `covered`): a thread had it already, so the rejection was right.
   Tests: selftest.sh's misses check and its cases 31, 34 and 35. The last one uses a fake variable, and its fake value
   is nowhere in the output. No new dependencies.
 

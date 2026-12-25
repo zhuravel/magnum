@@ -1653,8 +1653,8 @@ replies started it and why none was Magnum's to answer (none in its threads, or 
 answer); it never needs your attention. A changed verdict posts one short review, as any round does. A push
 meanwhile wins: the re-review of the new head reads the replies too. After two of Magnum's rebuttals in
 a thread, an answer marks the thread `stop`: the judge replies there no more, `post-review` refuses to,
-and the board flags the PR for you (`pr.stalemate`; `reviewed · argued` in STATE), as do `magnum status`'s
-ATTENTION, the dashboard's and `magnum tui --needs-me`, until you act on it
+and, unless the answer says fixed, the board flags the PR for you (`pr.stalemate`; `reviewed · argued`
+in STATE), as do `magnum status`'s ATTENTION, the dashboard's and `magnum tui --needs-me`, until you act on it
 (`magnum review`, a verdict, a mute). The judge still decides the finding, and writes the stopped threads
 whose finding it keeps open as `stops_open` in its result: a thread whose answer it accepts is not
 flagged, and a later round that settles a flagged thread clears the flag (so does the continued turn of a

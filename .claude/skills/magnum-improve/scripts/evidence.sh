@@ -647,10 +647,10 @@ PY
 	echo "## Misses (retro)"
 	echo
 	echo "\`raised\` is what magnum did with the point: none (it never raised it), rejected (its judge dropped it) or covered"
-	echo "(the judge dropped it as a duplicate: a thread had the point already, so it is no wrong rejection)."
+	echo "(the judge dropped it as a duplicate or as covered: a thread had the point already, so it is no wrong rejection)."
 	echo
 	q "select class, coalesce(scope, '-') as scope, coalesce(severity, '-') as pri,
-	          case when raised = 'rejected' and reason_code = 'duplicate' then 'covered' else raised end as raised, state, $miss_from as \"from\",
+	          case when raised = 'rejected' and reason_code in ('duplicate', 'covered') then 'covered' else raised end as raised, state, $miss_from as \"from\",
 	          $miss_origin, count(*) as n
 	   from misses where created_at >= '$since' group by 1, 2, 3, 4, 5, 6, 7, 8, 9 order by 10 desc"
 	q "select substr(created_at, 1, 10) as at, severity as pri, scope, $miss_from as \"from\", $miss_origin, title, lesson
@@ -806,6 +806,10 @@ SEEN = re.compile(r"<!-- magnum:reply run=seen-\S+ kind=ack -->")
 # The tag an agent puts before its replies, as the reply classifier drops it (internal/pipeline/replies.go).
 AGENT = re.compile(r"\s*[(\[](?:claude|codex|copilot|cursor|gemini|devin|agent|bot|ai)(?:[ -][a-z]+)?[)\]]", re.I)
 
+# A reply that may take an earlier fix back, as the classifier's replyUndoes reads it.
+UNDOES = re.compile(r"\b(?:revert(?:ed|ing)?|taken\s+back|t(?:ook|aken)\b.*\b(?:back|out)|undid|undone|rolled\s+back|"
+                    r"not\s+(?:yet\s+)?fixed)\b", re.I)
+
 def who(r):
     body = r.get("body") or ""
     if FIX in body:
@@ -818,11 +822,11 @@ def who(r):
 
 def answer(replies):
     """The class of a thread's last reply that is not magnum's, or fixed when that reply, classed other, answers another
-    person and its author's earlier fix stands: no rebuttal of magnum's and no other verdict of theirs came after it."""
+    person and its author's earlier fix stands: no rebuttal of magnum's, no other verdict of theirs and no word that takes it back came after it."""
     n = max(i for i, r in enumerate(replies) if who(r) != "own")
     last, asked = replies[n], False
     cls = last.get("class") or "-"
-    if cls != "other":
+    if cls != "other" or UNDOES.search(last.get("body") or ""):
         return cls
     for r in reversed(replies[:n]):
         if who(r) == "own":
@@ -830,7 +834,7 @@ def answer(replies):
                 return cls
         elif r.get("author") != last.get("author"):
             asked = True
-        elif r.get("class") != "other":
+        elif r.get("class") != "other" or UNDOES.search(r.get("body") or ""):
             return "fixed" if asked and r.get("class") == "fixed" else cls
     return cls
 
@@ -1630,8 +1634,9 @@ results, sessions, read = Counter(), defaultdict(set), 0
 if names:
     either = "|".join(map(re.escape, names))
     hint = re.compile((r"(?:%s)=" % either).encode())
-    # A value ends at a space, a quote or a shell's separator; == compares, it sets nothing.
-    shown = re.compile(r"(?<![A-Za-z0-9_])(%s)=(?!=)\\?[\"']?([^\s\"'\\;|&)]*)" % either)
+    # A value ends at a space, a quote or a shell's separator; == compares, it sets nothing. A backslash
+    # belongs to the value's quote alone: before an n it is a line's end written out, after an empty value.
+    shown = re.compile(r"(?<![A-Za-z0-9_])(%s)=(?!=)(?:\\(?=[\"']))?[\"']?([^\s\"'\\;|&)]*)" % either)
     for sid, path in transcripts():
         read += 1
         try:
@@ -1664,7 +1669,7 @@ print("\n## Environment values in transcripts\n")
 print("Per role and day, the tool results in the Claude agents' transcripts since %s (a session's subagents included, no" % since_s)
 print("Codex rollouts) that show a secret-looking variable: one of this environment or of a pane's recorded one whose name")
 print("holds the word key, token, secret, password or credential. VALUE means that the transcript holds the variable's value: never")
-print("open that result. Only the name and a class are printed.\n")
+print("open that result. Only the name and a class are printed. The NAME: value form (YAML, JSON, a header) is not counted.\n")
 if not names:
     print("(this environment holds no such variable, so nothing was looked for)")
 else:

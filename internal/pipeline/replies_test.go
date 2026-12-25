@@ -588,6 +588,14 @@ func TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange(t *te
 		{"Confirmed with your spec, not fixed yet.", ReplyOther},
 		{"Confirmed and fixed locally, not pushed yet.", ReplyOther},
 		{"Confirmed that the job was fixed in c362b4c15 of another branch.", ReplyOther},
+		// After a long confirmation only a clause that names its commit says fixed: another may describe the defect.
+		{"Confirmed on staging. Applied discounts are lost.", ReplyOther},
+		{"Confirmed on main. Fixed costs are counted twice.", ReplyOther},
+		{"Confirmed with your spec. Fixed? Not yet.", ReplyOther},
+		{"Confirmed with your spec. Fixed in 1a2b3c4?", ReplyOther},
+		{"Confirmed with your spec. Fixed in the next PR.", ReplyOther},
+		{"Confirmed on main. Fixed costs are counted twice. Fixed in 1a2b3c4.", ReplyFixed},
+		{"Confirmed with your spec. 84c0b1e adds the guard.", ReplyFixed},
 		// Past a long confirmation, "now shows" describes the defect, not a change.
 		{"Confirmed on staging: the page now shows two totals.", ReplyOther},
 		// Not in this PR.
@@ -597,6 +605,12 @@ func TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange(t *te
 		{"Not in this push.", ReplyWontFix},
 		{"Not fixed in this PR.", ReplyWontFix},
 		{"Not in this PR yet.", ReplyOther},
+		{"Not in this PR?", ReplyOther},
+		{"Not in this PR, right?", ReplyOther},
+		{"Not in this PR, but fixed in 1a2b3c4", ReplyFixed},
+		{"Good catch, not in this PR: it was fixed in 1a2b3c4.", ReplyFixed},
+		{"Not in this PR. Fixed in the next PR.", ReplyWontFix},
+		{"Not in this PR: fixed costs are another ticket.", ReplyWontFix},
 		{"The helper is not in this PR.", ReplyOther},
 		{"Fixed in c362b4c15. Not in this PR: the docs.", ReplyFixed},
 		// A change taken back in a commit.
@@ -620,12 +634,17 @@ func TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange(t *te
 // is necessary there") read other, though the fix stands. The last reply's
 // other class gives way to the same author's fixed when someone else wrote
 // between the two; a reply that claims something, a rebuttal of magnum's
-// after the fix, and another person's remark at the end keep the last
-// reply's own class.
+// after the fix, a reply that takes the fix back, and another person's
+// remark at the end keep the last reply's own class.
 func TestAFixStandsWhenItsAuthorsLastReplyAnswersAnotherPerson(t *testing.T) {
 	by := func(author, class string) agents.ThreadReply { return agents.ThreadReply{Author: author, Class: class} }
 	own := func(kind string) agents.ThreadReply {
 		return agents.ThreadReply{Author: "talkable", Own: true, Kind: kind}
+	}
+	// A fix, another person's question and the author's answer to it.
+	answered := func(body string) []agents.ThreadReply {
+		return []agents.ThreadReply{by("alice", ReplyFixed), by("rev-ann", ReplyOther),
+			{Author: "alice", Class: ClassifyReply(body), Body: body}}
 	}
 	for _, tc := range []struct {
 		name    string
@@ -650,6 +669,11 @@ func TestAFixStandsWhenItsAuthorsLastReplyAnswersAnotherPerson(t *testing.T) {
 		{"an unmarked rebuttal of the fix", []agents.ThreadReply{by("alice", ReplyFixed), own(""), by("rev-ann", ReplyOther),
 			by("alice", ReplyOther)}, ReplyOther},
 		{"the other person has the last word", []agents.ThreadReply{by("alice", ReplyFixed), by("rev-ann", ReplyOther)}, ReplyOther},
+		{"the answer leaves the fix alone", answered("No change is necessary there."), ReplyFixed},
+		{"the answer reverts the fix", answered("You're right, reverted in 1a2b3c4."), ReplyOther},
+		{"the answer takes the fix out", answered("I took the fix out again, it broke the import."), ReplyOther},
+		{"the answer says not fixed", answered("It is not fixed there, no."), ReplyOther},
+		{"the fix is undone before the last answer", append(answered("I rolled back that commit."), by("alice", ReplyOther)), ReplyOther},
 		{"another author's fix", []agents.ThreadReply{by("rev-ann", ReplyFixed), by("alice", ReplyOther)}, ReplyOther},
 	} {
 		if got := threadAnswer(tc.replies); got != tc.want {
