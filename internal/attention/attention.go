@@ -384,6 +384,10 @@ func cause(r Reason, chain, output string, lines []string, ref string) (string, 
 		if m := agentBusyRoleRe.FindStringSubmatch(chain); m != nil {
 			open = "`magnum open " + ref + " --role " + m[1] + "`"
 		}
+		if strings.Contains(chain, "magnum unpin ") { // the engine's loginWords: a pin or a held slot keeps it
+			return textx.FirstLine(chain), "`magnum unpin " + ref + "` hands it back: magnum then restarts the agent and reviews the PR by itself; " +
+				open + " shows its pane"
+		}
 		return textx.FirstLine(chain), open + " shows its pane: end what keeps it busy there (a background shell it left, or the dialog's answer), " +
 			"or press esc; magnum puts the PR back in line by itself once the agent is idle"
 	case KindBlocked, KindNoReview, KindOverloaded:

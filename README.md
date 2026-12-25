@@ -1893,7 +1893,9 @@ blocks is ended once, by a SIGTERM to its process and no key, and only on proof:
 turn of Magnum's last prompt ended on the login (Claude Code alone writes that), its own hooks named that
 conversation from that process, nobody typed in the PR's panes since the prompt, its composer is empty, and the
 login changed or worked since. When that try fails, or after 20 minutes without one, the PR needs you and says why.
-A pinned PR's agents are left to you.
+Magnum ends no agent of a pinned PR or a held slot: after the same 20 minutes the PR needs you once and names the
+`magnum unpin` that hands it back; the agent is then replaced and the review follows. Until it is, the status comment
+says "waits for a restart of the reviewer, which lost its login".
 
 A login that bills per token is no subscription login. Claude Code takes `ANTHROPIC_API_KEY` (or an
 `apiKeyHelper` in its settings) before its claude.ai login, and `CLAUDE_CODE_USE_BEDROCK` or `_VERTEX` routes it

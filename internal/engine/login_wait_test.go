@@ -172,7 +172,7 @@ func TestAPinnedPRsAgentOnItsLoginErrorHoldsItsRound(t *testing.T) {
 	h.advance(40 * time.Minute)
 	h.pushB2()
 	before := len(h.rd.all())
-	h.advance(20 * time.Minute)
+	h.advance(10 * time.Minute) // past the push quiet period, before loginNeedsAfter
 	h.tick()
 	if st := h.sessionState(judge.ID); st != store.SessionLive || len(h.rd.all()) != before {
 		t.Fatalf("the pinned PR's judge is %s, %d rounds started, want it live and none", st, len(h.rd.all())-before)

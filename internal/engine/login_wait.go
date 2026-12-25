@@ -25,6 +25,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -52,6 +53,11 @@ const (
 	// loginWaitWords is what the status comment of a PR that waits for a
 	// login says (reviewWaitsForLogin): fixed words, no account and no CLI.
 	loginWaitWords = "waits for the reviewer's login; it runs by itself once the login is back"
+
+	// loginRestartWords is what it says once the login is back while an
+	// agent of the PR still sits on its login error, until magnum replaced
+	// it or the person did who was asked (loginRestartDue).
+	loginRestartWords = "waits for a restart of the reviewer, which lost its login"
 )
 
 // LoginPaused reports whether agent kind is paused for a lost login
@@ -200,14 +206,16 @@ func (e *Engine) requeueLoginBlocked(ctx context.Context) {
 }
 
 // reviewWaitsForLogin reports whether pr's review waits for a login and
-// nothing else: a round paused for it (PRPaused), a PR in line behind the
+// nothing else: a round paused for it (PRPaused) while its judge's kind
+// still is (after that something else holds it, as a pin does), a PR in line behind the
 // login pause of a kind its round runs (its wait, KVPRWait), or one an
 // older round left blocked on it (loginBlocked). It is the one place that
 // says so; the status comment reads it.
 func (e *Engine) reviewWaitsForLogin(ctx context.Context, pr store.PR) bool {
 	switch pr.State {
 	case store.PRPaused:
-		return pausedForLogin(pr)
+		judge, ok := e.cfg.RoleByNameOrAlias(nil, e.judgeOf(ctx, pr.ID))
+		return pausedForLogin(pr) && ok && e.LoginPaused(ctx, judge.AgentKind())
 	case store.PRQueued, store.PRRereviewPending:
 		raw, _ := e.getKV(ctx, KVPRWait(pr.ID))
 		w, ok := ParseWait(raw)
@@ -215,6 +223,23 @@ func (e *Engine) reviewWaitsForLogin(ctx context.Context, pr store.PR) bool {
 	}
 	_, ok := e.loginBlocked(ctx, pr)
 	return ok
+}
+
+// loginRestartDue reports whether pr's review waits for the end of an agent
+// that sits on its login error (login_repair.go): its round is paused, or
+// the incident raised the PR. The status comment says so
+// (loginRestartWords), and not that the review failed or is under way.
+func (e *Engine) loginRestartDue(ctx context.Context, pr store.PR) bool {
+	return (pr.State == store.PRPaused || e.loginRaised(ctx, pr)) &&
+		slices.ContainsFunc(e.loginIncidents(ctx), func(in loginIncident) bool { return in.PR == pr.ID })
+}
+
+// pausedHeld reports whether pr's paused round waits for its slot, pinned or
+// held, as its last dispatch said: no part of it is under way.
+func (e *Engine) pausedHeld(ctx context.Context, pr store.PR) bool {
+	raw, _ := e.getKV(ctx, kvPRGateReason(pr.ID))
+	var c gateCode
+	return pr.State == store.PRPaused && json.Unmarshal([]byte(raw), &c) == nil && (c.Reason == WaitPinned || c.Reason == WaitSlot)
 }
 
 // pausedForLogin reports whether pr's round paused for a lost login.

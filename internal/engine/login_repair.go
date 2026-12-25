@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
@@ -79,18 +80,14 @@ var loginCauseWords = map[loginCause]string{
 	agents.LoginHoldNoProcess:    "its process cannot be told for sure",
 	agents.LoginHoldConversation: "nothing proves that its pane still runs its conversation",
 	causeUnproven:                "nothing proves that the login works again",
+	causeActive:                  "someone types in the PR's panes",
+	causePinned:                  "the PR or its slot is pinned",
 	causePerson:                  "someone typed in the PR's panes since",
 	causeFailed:                  "the one try to end it failed",
 	causeInterrupted:             "the daemon stopped during the one try to end it",
 	causeUnread:                  "what the replacement needs to know could not be read",
 	causeChanged:                 "it changed each time magnum was about to end it",
 }
-
-// loginWaits are the only causes that ask nobody: a person at work there,
-// whose cooldown ends by itself, and your own pin or held slot, which holds
-// the PR's rounds with or without the incident and which its own gate names.
-// Every other one needs a person after loginNeedsAfter.
-var loginWaits = []loginCause{causeActive, causePinned}
 
 // loginIncident is one agent stuck on a lost login: what it is, when its
 // turn failed (zero while unproven), when magnum found it and saw its login
@@ -260,16 +257,14 @@ func (e *Engine) endLogin(ctx context.Context, in loginIncident) {
 	}
 }
 
-// freeLoginPR puts the PR back in line when an incident raised it (agent_busy
-// with no episode of busy_stale.go); false when that failed and is worth
-// another try.
+// freeLoginPR puts the PR back in line when an incident raised it
+// (loginRaised); false when that failed and is worth another try.
 func (e *Engine) freeLoginPR(ctx context.Context, in loginIncident) bool {
 	pr, err := e.st.PRByID(ctx, in.PR)
 	if err != nil {
 		return errors.Is(err, store.ErrNotFound)
 	}
-	kind, _ := e.getKV(ctx, KVPRAttention(pr.ID))
-	if _, stale := e.staleRecOf(ctx, pr.ID); pr.State != store.PRNeedsAttention || kind != attention.KindAgentBusy || stale {
+	if !e.loginRaised(ctx, pr) {
 		return true
 	}
 	repo, err := e.st.RepoByID(ctx, pr.RepoID)
@@ -282,6 +277,14 @@ func (e *Engine) freeLoginPR(ctx context.Context, in loginIncident) bool {
 	}
 	_, err = e.requeueParked(ctx, pr, *w, e.now(), pr.Attempts)
 	return err == nil
+}
+
+// loginRaised reports whether a login incident raised pr (needLoginPerson):
+// agent_busy with no episode of busy_stale.go.
+func (e *Engine) loginRaised(ctx context.Context, pr store.PR) bool {
+	kind, _ := e.getKV(ctx, KVPRAttention(pr.ID))
+	_, stale := e.staleRecOf(ctx, pr.ID)
+	return pr.State == store.PRNeedsAttention && kind == attention.KindAgentBusy && !stale
 }
 
 // loginHeld is what dispatch shows of a PR whose agent is being replaced.
@@ -340,7 +343,11 @@ func (e *Engine) tendLogin(ctx context.Context, in loginIncident, s store.Sessio
 		if !e.enqueueHeavy(fmt.Sprintf("login_repair:%d", in.Session), e.loginRepairJob(in.Session, in.PR)) {
 			e.endEviction(in.PR)
 		}
-	case !slices.Contains(loginWaits, cause) && e.now().Sub(in.BackAt) >= loginNeedsAfter:
+	case cause == causeActive && in.NeedsAt.IsZero():
+		// The only cause that asks nobody: a person is at work there, and
+		// their cooldown ends by itself. A pin or a held slot asks as every
+		// other one does: nothing else says that a paused round waits for it.
+	case e.now().Sub(in.BackAt) >= loginNeedsAfter:
 		e.needLoginPerson(ctx, in, pr, cause)
 	}
 }
@@ -523,28 +530,49 @@ func (e *Engine) loginRepairJob(id, prID int64) func(ctx context.Context) error 
 	}
 }
 
+// loginWords are why magnum leaves the incident's agent, as the PR's
+// attention says it: a pin or a held slot with the command that ends it.
+func (e *Engine) loginWords(ctx context.Context, pr store.PR, repo store.Repo, cause loginCause) string {
+	if cause != causePinned {
+		return loginCauseWords[cause]
+	}
+	if slot, has, err := e.slotOf(ctx, pr.ID); err == nil && has && slot.HoldReason != nil {
+		return slotHeldReason(slot)
+	}
+	return fmt.Sprintf("%s (`magnum unpin %s#%d`)", loginCauseWords[cause], repo.FullName(), pr.Number)
+}
+
 // needLoginPerson says once that the incident needs a person, and moves its
 // PR, while it waits for a round (forced or not), to needs_attention with the
-// plain cause. A PR nothing waits for stays as it is until a push.
+// plain cause. When that changes later, the PR says the new one, with no
+// second ask. A PR nothing waits for stays as it is until a push.
 func (e *Engine) needLoginPerson(ctx context.Context, in loginIncident, pr store.PR, cause loginCause) {
+	repo, err := e.st.RepoByID(ctx, pr.RepoID)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "an agent stuck on a lost login: the PR's repository", "pr", pr.ID)
+		return
+	}
+	words := e.loginWords(ctx, pr, repo, cause)
 	if in.NeedsAt.IsZero() {
 		in.NeedsAt = e.now()
 		if err := e.saveLogin(ctx, in); err != nil {
 			e.warnUnlessStopped(ctx, err, "an agent stuck on a lost login", "session", in.Session)
 			return
 		}
-		e.loginEvent(ctx, "warn", eventLoginNeedsPerson, in, cause, "sits on its login error and needs you: "+loginCauseWords[cause])
+		e.loginEvent(ctx, "warn", eventLoginNeedsPerson, in, cause, "sits on its login error and needs you: "+words)
+	}
+	stuck := in.Role + " of the last round is stuck on its old login; magnum leaves it: "
+	msg := stuck + words
+	if e.loginRaised(ctx, pr) {
+		if strings.HasPrefix(deref(pr.LastError), stuck) { // not what another role's incident says
+			e.noteLastError(ctx, pr, msg)
+		}
+		return
 	}
 	from := []string{store.PRQueued, store.PRRereviewPending, store.PRPaused}
 	if !slices.Contains(from, pr.State) || pr.GHState != store.GHOpen || pr.Muted {
 		return
 	}
-	repo, err := e.st.RepoByID(ctx, pr.RepoID)
-	if err != nil {
-		e.warnUnlessStopped(ctx, err, "an agent stuck on a lost login: the PR's repository", "pr", pr.ID)
-		return
-	}
-	msg := fmt.Sprintf("%s of the last round sits on a login error although the login is back, and magnum leaves it: %s", in.Role, loginCauseWords[cause])
 	e.needsAttentionKeyed(ctx, &roundJob{pr: pr, repo: repo}, pr, from, attention.KindAgentBusy, msg, nil, "login:"+in.id(), staleToastWindow)
 }
 

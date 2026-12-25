@@ -853,6 +853,9 @@ func statusGatherPRs(ctx context.Context, d statusDeps, now time.Time, r *status
 			}
 			if pr.State == store.PRPaused {
 				fix = "resumes with a continue prompt when the tool pause ends"
+				if gate := pausedGate(ctx, st, pr); gate != "" {
+					msg, fix = "paused: "+gate, "the round goes on once that is over"
+				}
 			}
 			r.Attention = append(r.Attention, statusAttention{Subject: inspPRLabel(repo, pr.Number), Message: msg, Fix: fix})
 		}
@@ -1511,7 +1514,8 @@ func statusLocalCheck(ctx context.Context, st *store.Store, pr store.PR) bool {
 }
 
 // statusNextWithGate is statusNext with the daemon's last dispatch gate
-// reason (store.KVPRGate) when the PR is waiting for its turn, and the
+// reason (store.KVPRGate) when the PR is waiting for its turn or its paused
+// round still waits after the pause (pausedGate), and the
 // delta check or the local check a round in flight runs.
 func statusNextWithGate(ctx context.Context, st *store.Store, pr store.PR, now time.Time) string {
 	if dc, ok := statusDeltaCheck(ctx, st, pr); ok {
@@ -1519,6 +1523,9 @@ func statusNextWithGate(ctx context.Context, st *store.Store, pr store.PR, now t
 	}
 	if statusLocalCheck(ctx, st, pr) {
 		return tui.LocalCheckPhrase + " in progress"
+	}
+	if gate := pausedGate(ctx, st, pr); gate != "" {
+		return "paused, waiting: " + gate
 	}
 	next := statusNext(pr, now)
 	if st == nil || !strings.HasSuffix(next, "waiting for a slot") {
@@ -1528,6 +1535,17 @@ func statusNextWithGate(ctx context.Context, st *store.Store, pr store.PR, now t
 		return strings.TrimSuffix(next, "waiting for a slot") + "waiting: " + v
 	}
 	return next
+}
+
+// pausedGate is what holds a paused PR's round once its pause is over, as
+// the daemon's last dispatch said ("" while the pause itself holds it: the
+// round's start took the record away, and no dispatch looks at it till then).
+func pausedGate(ctx context.Context, st *store.Store, pr store.PR) string {
+	if st == nil || pr.State != store.PRPaused {
+		return ""
+	}
+	gate, _, _ := st.GetKV(ctx, store.KVPRGate(pr.ID)) // unread: as without one
+	return gate
 }
 
 // statusNext explains what happens next to a PR.

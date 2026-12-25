@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -145,9 +144,8 @@ func TestALoginLostInARoundEndsInOneReviewOfTheLatestHead(t *testing.T) {
 	}
 }
 
-// Nothing is replaced when any fact speaks against it, or is missing. A pin,
-// yours already, raises nothing; the rest needs a person after
-// loginNeedsAfter, once.
+// Nothing is replaced when any fact speaks against it, or is missing: it
+// needs a person after loginNeedsAfter, once.
 func TestAnAgentStuckOnItsLoginIsKeptWhenAnythingSpeaksAgainstIt(t *testing.T) {
 	storetest.Parallel(t)
 	hold := func(l agents.LoginHold) func(h *harness, pr store.PR) {
@@ -167,7 +165,7 @@ func TestAnAgentStuckOnItsLoginIsKeptWhenAnythingSpeaksAgainstIt(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		set   func(h *harness, pr store.PR)
-		needs string // the attention's words ("" none)
+		needs string // the attention's words
 	}{
 		{"a person typed there since", set("human_active_at", func(h *harness) any { return h.clock.Now() }), "someone typed"},
 		{"a person typed there before the failure, after the prompt", set("human_active_at", func(h *harness) any {
@@ -175,7 +173,7 @@ func TestAnAgentStuckOnItsLoginIsKeptWhenAnythingSpeaksAgainstIt(t *testing.T) {
 			defer h.ag.mu.Unlock()
 			return h.ag.loginEnds[store.RoleJudge].Add(-2 * time.Second) // their own turn failed on the login too
 		}), "someone typed"},
-		{"a pin", set("pinned", func(*harness) any { return true }), ""},
+		{"a pin", set("pinned", func(*harness) any { return true }), "magnum unpin"},
 		{"text in its composer", hold(agents.LoginHoldDraft), "its composer holds text"},
 		{"no proof", hold(agents.LoginHoldNoProof), "its own record"},
 		{"a dialog on its screen", hold(agents.LoginHoldDialog), "shows a dialog"},
@@ -193,12 +191,6 @@ func TestAnAgentStuckOnItsLoginIsKeptWhenAnythingSpeaksAgainstIt(t *testing.T) {
 			}
 			needs := h.events(eventLoginNeedsPerson)
 			got := h.pr(2)
-			if c.needs == "" {
-				if len(needs) != 0 || got.State != store.PRRereviewPending {
-					t.Fatalf("the PR is %s, %+v; want it to wait", got.State, needs)
-				}
-				return
-			}
 			if len(needs) != 1 || got.State != store.PRNeedsAttention || !strings.Contains(deref(got.LastError), c.needs) {
 				t.Fatalf("the PR is %s (%q), %+v; want it to need you once: %s", got.State, deref(got.LastError), needs, c.needs)
 			}
@@ -341,20 +333,17 @@ func TestEveryHoldOfALoginIncidentHasAnEnd(t *testing.T) {
 			set(h.ag)
 		}
 	}
-	pin := func(v bool) func(h *harness) {
-		return func(h *harness) {
-			if err := h.st.UpdatePR(h.ctx, h.pr(2).ID, func(u *store.PRUpdate) { u.Set("pinned", v) }); err != nil {
-				h.t.Fatal(err)
-			}
-		}
-	}
 	begin := map[loginCause]func(h *harness, judge store.Session){
 		causeUnread:  fake(func(f *fakeAgents) { f.loginErr = errors.New("no screen") }),
 		causeFailed:  fake(func(f *fakeAgents) { f.replaceErr = errors.New("it did not end") }),
 		causeChanged: fake(func(f *fakeAgents) { f.replaceErr = agents.ErrLoginChanged }),
-		causePinned:  func(h *harness, _ store.Session) { pin(true)(h) },
+		causePinned: func(h *harness, _ store.Session) {
+			if err := h.st.UpdatePR(h.ctx, h.pr(2).ID, func(u *store.PRUpdate) { u.Set("pinned", true) }); err != nil {
+				h.t.Fatal(err)
+			}
+		},
 		causeActive: func(h *harness, _ store.Session) {
-			at := h.clock.Now().Add(10 * time.Minute) // still at it for a while
+			at := h.clock.Now().Add(loginNeedsAfter + 10*time.Minute) // still at it for a while
 			if err := h.st.UpdatePR(h.ctx, h.pr(2).ID, func(u *store.PRUpdate) { u.Set("human_active_at", at) }); err != nil {
 				h.t.Fatal(err)
 			}
@@ -375,14 +364,6 @@ func TestEveryHoldOfALoginIncidentHasAnEnd(t *testing.T) {
 			h.restartDaemon()
 		},
 	}
-	person := map[loginCause]struct { // the holds that are a person's own, and what follows them
-		end    func(h *harness)
-		asks   string
-		parked bool
-	}{
-		causePinned: {pin(false), "", true},
-		causeActive: {func(h *harness) { h.advance(h.cfg.Daemon.HumanCooldown.Duration) }, "someone typed", false},
-	}
 	for name, cause := range loginCauses(t) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -397,22 +378,16 @@ func TestEveryHoldOfALoginIncidentHasAnEnd(t *testing.T) {
 			}
 			start(h, judge)
 			h.loginBack()
-			own, isOwn := person[cause]
-			if isOwn {
-				h.ticks(5)
+			words := loginCauseWords[cause]
+			if cause == causeActive { // the one that asks nobody: it ends by itself, and then they were there since
+				h.ticks(int(loginNeedsAfter/time.Minute) + 5)
 				if n := len(h.events(eventLoginNeedsPerson)); n != 0 || h.sessionState(judge.ID) != store.SessionLive {
-					t.Fatalf("a person's own hold asked %d times, the judge is %s", n, h.sessionState(judge.ID))
+					t.Fatalf("a person at work was asked %d times, the judge is %s", n, h.sessionState(judge.ID))
 				}
-				own.end(h)
+				h.advance(h.cfg.Daemon.HumanCooldown.Duration)
+				words = loginCauseWords[causePerson]
 			}
 			h.ticks(int(loginNeedsAfter/time.Minute) + 5)
-			if isOwn && own.parked {
-				if h.sessionState(judge.ID) != store.SessionParked {
-					t.Fatalf("the judge is %s after the hold ended, want it replaced", h.sessionState(judge.ID))
-				}
-				return
-			}
-			words := cmp.Or(own.asks, loginCauseWords[cause])
 			got := h.pr(2)
 			if n := len(h.events(eventLoginNeedsPerson)); n != 1 || got.State != store.PRNeedsAttention || words == "" || !strings.Contains(deref(got.LastError), words) {
 				t.Fatalf("after %s: asked %d times, the PR is %s (%q); want one, with the words %q", loginNeedsAfter, n, got.State, deref(got.LastError), words)

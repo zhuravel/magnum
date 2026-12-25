@@ -9821,9 +9821,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - One try an incident (session and time of the failure), written to kv (`login.incident.<session>`) before the act,
     so a daemon's restart does not repeat it. A try that found the session changed did nothing and does not count.
     After a failed try, or 20 minutes after the login is back when anything is missing or keeps changing, the PR needs
-    you (`agent_busy`, with the plain cause) and goes back in line by itself once the agent is gone. Only a pin or held
-    slot of yours and a person at work ask nobody: the first ends with your unpin, the second with the cooldown.
+    you (`agent_busy`, with the plain cause) and goes back in line by itself once the agent is gone. A pin or a held
+    slot asks too, with the `magnum unpin` that ends it: a round this incident paused is in no list that the pin's
+    toast or the round alarm reads, so it waited behind a pin without a word. Magnum still ends nothing there before
+    the unpin. Only a person at work asks nobody, until their cooldown ends. When the reason changes after the ask,
+    the PR's words change with it and nobody is asked again.
     `TestEveryHoldOfALoginIncidentHasAnEnd` reads the reasons from the source, so a new one needs an end too.
+  - What a PR says: "it runs by itself once the login is back" stands only while the login is gone. After that the
+    status comment says "waits for a restart of the reviewer, which lost its login", also once the PR needs you (it
+    said that the review failed), and `magnum status` names what the last dispatch said holds a paused round
+    instead of "waiting for the tool pause to end". A round paused behind a pinned or held slot is "held on Magnum's
+    side" there, not in progress.
   - The events, fixed shape: `login.incident`, `login.repair_begin`, `login.repair_none`, `login.repair_failed`,
     `login.repaired`, `login.needs_person`, each with `incident`, `session`, `role`, `kind`, `run`, `cause`,
     `failed_at` and `at`. Events and kv do for the query; a table of its own would hold the same.
