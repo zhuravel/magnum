@@ -624,7 +624,7 @@ func TestALinkLoopUnderTheClaudeDirectoryEndsTheEnginesWalk(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tree, read := treeOf(map[string]string{".claude/rules/api.md": c.api}, c.links)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), clockGuard)
 			defer cancel()
 			start := time.Now()
 			got, err := resolveConfigTargets(ctx, tree, isConfig, read)

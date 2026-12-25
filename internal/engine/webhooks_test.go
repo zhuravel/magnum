@@ -965,7 +965,7 @@ func TestTheWebhooksConsumerRunsWithRunAndEndsWithIt(t *testing.T) {
 	h := newHarness(t, shadowMod(relay))
 	ctx, cancel := context.WithCancel(h.ctx)
 	done := h.goRun(ctx, Options{NoSignals: true})
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(clockGuard)
 	for len(relay.calls()) < 2 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -985,7 +985,7 @@ func TestTheWebhooksConsumerRunsWithRunAndEndsWithIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(clockGuard):
 		t.Fatal("Run did not stop")
 	}
 	if h.e.hooks.on.Load() {

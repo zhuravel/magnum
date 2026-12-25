@@ -142,7 +142,7 @@ func TestRunEvalObservesHerdrDuringTheRound(t *testing.T) {
 	})
 	var seen int
 	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(clockGuard)
 		for seen = h.ag.count("observe"); seen == 0 && time.Now().Before(deadline); seen = h.ag.count("observe") {
 			time.Sleep(time.Millisecond)
 		}

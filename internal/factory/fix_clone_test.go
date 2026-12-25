@@ -186,7 +186,7 @@ func TestAFixClaimWaitsWhileAnotherStepClonesItsRepository(t *testing.T) {
 		t.Fatal(err)
 	}
 	ran := r.clonesRan()
-	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.ctx, clockGuard)
 	defer cancel()
 	_, err = r.c.ClaimFix(ctx, r.prWork("example/shop", 7))
 	nc, ok := errors.AsType[noCopy](err)

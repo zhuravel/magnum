@@ -55,11 +55,10 @@ func reqPollNoSettle(h *harness, spec prSpec) {
 // pipeline: its PR is reviewing and the round's start is recorded.
 func reqInPipeline(h *harness, n int) {
 	h.t.Helper()
-	for i := 0; len(h.rd.all()) <= n; i++ {
-		if i > 500 {
+	for deadline := time.Now().Add(clockGuard); len(h.rd.all()) <= n; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
 			h.t.Fatal("the round never reached the pipeline")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 }
 

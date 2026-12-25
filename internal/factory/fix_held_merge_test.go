@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -464,20 +465,26 @@ func TestAHeldMergesPushIsRefusedWhenWhatItsYAskedAboutMoved(t *testing.T) {
 		{name: "the base's tip", move: func(r *parentRig, _ *FixAsked) {
 			gate := make(chan struct{})
 			r.git.set(func(g *fakeMergeGit) { g.gates = map[string]chan struct{}{"fetch": gate} })
-			r.t.Cleanup(func() {
-				select {
-				case <-gate:
-				default:
-					close(gate)
-				}
-			})
-			go func() { // the push's fetch: master is force-pushed meanwhile
-				for r.shopWork().Phase != registry.PRWorkPushing {
+			var moved sync.WaitGroup
+			moved.Go(func() { // the push's fetch: master is force-pushed meanwhile
+				defer close(gate)
+				for {
+					// Not shopWork: its Fatal is for the test's goroutine alone.
+					w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+					switch {
+					case r.ctx.Err() != nil: // the subtest ended first
+						return
+					case err != nil:
+						r.t.Errorf("the shop PR's fix work: %v", err)
+						return
+					case w.Phase == registry.PRWorkPushing:
+						r.details.set(func(d *fakeDetails) { d.tip = heldMovedTip })
+						return
+					}
 					time.Sleep(time.Millisecond)
 				}
-				r.details.set(func(d *fakeDetails) { d.tip = heldMovedTip })
-				close(gate)
-			}()
+			})
+			r.t.Cleanup(moved.Wait) // the test's context has ended by then
 		}, want: "example/shop#7: master moved on GitHub from c0c0c0c to d1d1d1d since magnum held the merge; magnum dropped the held merge: " +
 			"nothing was pushed", started: true},
 		{name: "the wait", move: func(r *parentRig, _ *FixAsked) { r.clock.Add(10 * time.Minute) },

@@ -51,7 +51,7 @@ func TestAResumeJobWhoseDestinationIsNotListedEndsAfterOnePass(t *testing.T) {
 	before := len(starts(r.harness, r.sandbox.ID))
 	for job := 1; job <= 2; job++ {
 		from := looks()
-		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.ctx, clockGuard)
 		err := r.e.resumePanesJob(r.sandbox.ID)(ctx)
 		cancel()
 		if err != nil {

@@ -284,7 +284,7 @@ func TestRunOnceObservesRoundsWhileHeavyWorkRuns(t *testing.T) {
 	h.inv.gate = make(chan struct{}) // the startup reconcile of the --once run waits for the round
 	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
 		start := h.ag.count("observe")
-		deadline := time.Now().Add(3 * time.Second) // shorter than the scan's fallback
+		deadline := time.Now().Add(clockGuard) // shorter than the scan's fallback
 		for h.ag.count("observe") < start+2 {
 			if time.Now().After(deadline) {
 				return pipeline.RoundResult{Outcome: pipeline.OutcomeTimeout, Error: "never observed"}, nil

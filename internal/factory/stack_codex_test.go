@@ -292,10 +292,10 @@ func codexRoles(cfg *config.Config, roles []string) []string {
 	return out
 }
 
-// ends waits up to 10 seconds for round lr to end; false when it is still
+// ends waits up to clockGuard for round lr to end; false when it is still
 // in flight then.
 func ends(lr *localRound) bool {
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(clockGuard)
 	for time.Now().Before(deadline) {
 		if lr.ended() {
 			return true

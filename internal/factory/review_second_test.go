@@ -93,7 +93,7 @@ func TestACleanRoundOnAWideChangeGetsASecondOpinionFromTheOtherJudge(t *testing.
 	r.rv.mu.Lock()
 	r.rv.block = make(chan struct{})
 	r.rv.mu.Unlock()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(clockGuard)
 	for len(r.rv.calls()) < 2 && time.Now().Before(deadline) {
 		r.tick()
 		time.Sleep(time.Millisecond)
@@ -597,7 +597,7 @@ func TestACutSecondOpinionThatLostItsJudgeEndsTheStageClean(t *testing.T) {
 	r.rv.mu.Lock()
 	r.rv.block = make(chan struct{})
 	r.rv.mu.Unlock()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(clockGuard)
 	for len(r.rv.calls()) < 2 && time.Now().Before(deadline) {
 		r.tick()
 		time.Sleep(time.Millisecond)

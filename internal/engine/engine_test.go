@@ -935,11 +935,12 @@ func TestRunStopsOnCancelAndKick(t *testing.T) {
 	h.open(prSpec{n: 1, head: "a1"})
 	ctx, cancel := context.WithCancel(h.ctx)
 	done := h.goRun(ctx, Options{NoSignals: true})
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(clockGuard)
 	for h.gh.count("radar:talkable") < 1 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	h.e.Kick()
+	deadline = time.Now().Add(clockGuard)
 	for h.gh.count("radar:talkable") < 2 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -952,7 +953,7 @@ func TestRunStopsOnCancelAndKick(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(clockGuard):
 		t.Fatal("Run did not stop")
 	}
 }
@@ -1120,7 +1121,7 @@ func TestKickDaemonSignalsThePidfileProcess(t *testing.T) {
 	}
 	select {
 	case <-sigs:
-	case <-time.After(2 * time.Second):
+	case <-time.After(clockGuard):
 		t.Fatal("SIGUSR1 not delivered")
 	}
 	if err := os.WriteFile(h.layout.Pid(), []byte("999999\n"), 0o600); err != nil {

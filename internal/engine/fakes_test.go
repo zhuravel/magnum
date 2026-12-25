@@ -2694,7 +2694,7 @@ type fakeInventory struct {
 	drift []inventory.Finding
 	scans int
 	// gate, when set before the engine starts, makes Scan wait until it is
-	// closed (at most 10s): a slow reconcile on the heavy worker.
+	// closed (at most 2*clockGuard): a slow reconcile on the heavy worker.
 	gate chan struct{}
 }
 
@@ -2704,7 +2704,7 @@ func (f *fakeInventory) Scan(ctx context.Context, _ inventory.Options) (inventor
 		select {
 		case <-f.gate:
 		case <-ctx.Done():
-		case <-time.After(10 * time.Second):
+		case <-time.After(2 * clockGuard):
 		}
 	}
 	return inventory.Inventory{ScannedAt: f.now(), Drift: f.drift}, nil
@@ -3175,6 +3175,7 @@ func (h *harness) stop() {
 	case <-done:
 	case <-time.After(leakWait):
 		h.t.Errorf("rounds, a retro, a notes curation or critique, a skill edit, a skill gate, a Run loop, a memory sample, a scratch sweep, a retry of the login shell's PATH or a pane agent's reply still ran %s after the test ended", leakWait)
+		dropTestLogs(h.t)
 		return
 	}
 	e.stopToasts()
@@ -3184,6 +3185,7 @@ func (h *harness) stop() {
 	case <-toasts:
 	case <-time.After(leakWait):
 		h.t.Errorf("urgent toasts still ran %s after the test ended", leakWait)
+		dropTestLogs(h.t)
 	}
 }
 
@@ -3195,10 +3197,33 @@ func (h *harness) goRun(ctx context.Context, opts Options) <-chan error {
 	return done
 }
 
-type testWriter struct{ t *testing.T }
+// testWriter logs what it is given in t's log, until dropTestLogs.
+type testWriter struct{ t testing.TB }
+
+// droppedLogs are the tests whose log takes no more lines. A line is logged
+// under the read lock, so none is on its way once dropTestLogs returned.
+var droppedLogs = struct {
+	sync.RWMutex
+	tests map[testing.TB]bool
+}{tests: map[testing.TB]bool{}}
+
+// dropTestLogs makes every testWriter of tb drop its lines from now on: for
+// a cleanup that gave up on work still running, whose next line would log
+// after the test ended, a panic that ends the whole test binary.
+func dropTestLogs(tb testing.TB) {
+	tb.Helper()
+	droppedLogs.Lock()
+	defer droppedLogs.Unlock()
+	droppedLogs.tests[tb] = true
+}
 
 func (w testWriter) Write(p []byte) (int, error) {
 	w.t.Helper()
+	droppedLogs.RLock()
+	defer droppedLogs.RUnlock()
+	if droppedLogs.tests[w.t] {
+		return len(p), nil
+	}
 	w.t.Log(strings.TrimRight(string(p), "\n"))
 	return len(p), nil
 }

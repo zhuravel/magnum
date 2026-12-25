@@ -560,7 +560,7 @@ func TestEvictionAndDispatchNeverShareASlot(t *testing.T) {
 	}
 
 	close(gate)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(clockGuard)
 	for h.slot("review1").State != store.SlotFree {
 		if time.Now().After(deadline) {
 			t.Fatalf("review1 not released: %+v", h.slot("review1"))

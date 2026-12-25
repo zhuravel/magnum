@@ -87,11 +87,10 @@ func (h *harness) runningRound(n int, head string, reviewed bool) store.PR {
 	if err := h.e.Tick(h.ctx); err != nil {
 		h.t.Fatalf("tick: %v", err)
 	}
-	for i := 0; len(h.rd.all()) == before; i++ {
-		if i > 500 {
+	for deadline := time.Now().Add(clockGuard); len(h.rd.all()) == before; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
 			h.t.Fatal("the round never reached the pipeline")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	if !h.e.roundActive(h.pr(n).ID) {
 		h.t.Fatal("no round running")

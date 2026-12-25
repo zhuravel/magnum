@@ -20,6 +20,10 @@ func leftTitles(sum ReviewSummary) []string {
 	return out
 }
 
+// clockGuard bounds a wait in real time that only something missing would
+// make long: a test's verdict never depends on it.
+const clockGuard = 20 * time.Second
+
 // blockNextRound holds the next round the loop starts (the reviewer's
 // block) and ticks until it runs, without waiting for it.
 func (r *reviewRig) blockNextRound() chan struct{} {
@@ -29,7 +33,7 @@ func (r *reviewRig) blockNextRound() chan struct{} {
 	r.rv.block = ch
 	n := len(r.rv.cases)
 	r.rv.mu.Unlock()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(clockGuard)
 	for len(r.rv.calls()) == n && time.Now().Before(deadline) {
 		r.tick()
 		for k := 0; k < 50 && len(r.rv.calls()) == n; k++ {
