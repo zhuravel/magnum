@@ -215,22 +215,35 @@ type Miss struct {
 	// "" and nil when none did; Misses fills them.
 	Dismissed   string `json:"dismissed,omitempty"`
 	DismissedBy *int64 `json:"dismissed_by,omitempty"`
-	// Covered: magnum had the point no later than its first review of the
-	// commit the comment applies to, and dropped it as a duplicate of a
-	// thread that has it (missCovered). Such a row is no wrong rejection and
-	// no miss to learn from: the skill editor does not get it and no learned
-	// case is made of it. Misses fills it.
+	// Covered: magnum had the comment's point before the comment, and dropped
+	// it as a duplicate of a thread that has it (missCovered). Such a row is
+	// no wrong rejection and no miss to learn from: the skill editor does not
+	// get it and no learned case is made of it. Misses fills it.
 	Covered bool `json:"covered,omitempty"`
 }
 
-// missCovered is Miss.Covered of row m. It goes by the rounds, since the
-// registry holds no time of the comment: when a review of the commit the
-// comment applies to is of an earlier round than the duplicate, the comment
-// may have been made between the two, and that review missed its point.
-const missCovered = `m.raised = 'rejected' AND m.reason_code = 'duplicate' AND EXISTS (
-    SELECT 1 FROM runs f WHERE f.id = substr(m.finding_ref, 1, instr(m.finding_ref, '/') - 1) AND NOT EXISTS (
-      SELECT 1 FROM runs r WHERE r.pr_id = m.pr_id AND r.review_id IS NOT NULL AND r.round < f.round
-        AND (r.target_sha = m.reviewed_sha OR r.review_commit = m.reviewed_sha)))`
+// MissReasonCovered is the reason code (misses.reason_code, no CHECK) of a
+// miss linked to a duplicate that covers it (Miss.Covered): the retro's
+// classifier named the finding, and its review came before the comment
+// (learn.LinkRejected).
+const MissReasonCovered = "covered"
+
+// missCovered is Miss.Covered of row m: the reason MissReasonCovered, or,
+// for a row an older build linked to a duplicate, what the registry proves.
+// It holds neither the comment's time nor who made the link, so such a row
+// counts only when both are certain. The finding is not where the retro
+// links by position (the comment's file, at most 3 lines below its last
+// line; the first line of its range is not kept, so any line above counts),
+// so the classifier named it. And no round before the finding's reviewed
+// the commit the comment applies to: else the comment may have been made
+// between the two, and that review missed its point.
+const missCovered = `m.raised = 'rejected' AND (m.reason_code = '` + MissReasonCovered + `' OR m.reason_code = 'duplicate' AND EXISTS (
+    SELECT 1 FROM findings d JOIN runs f ON f.id = d.run_id
+    WHERE d.run_id = substr(m.finding_ref, 1, instr(m.finding_ref, '/') - 1)
+      AND d.finding_id = substr(m.finding_ref, instr(m.finding_ref, '/') + 1)
+      AND NOT (d.path IS m.path AND COALESCE(m.line, 0) > 0 AND COALESCE(d.line, 0) > 0 AND COALESCE(d.line, 0) <= COALESCE(m.line, 0) + 3)
+      AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.pr_id = m.pr_id AND r.review_id IS NOT NULL AND r.round < f.round
+        AND (r.target_sha = m.reviewed_sha OR r.review_commit = m.reviewed_sha))))`
 
 var missColumns = []string{"id", "pr_id", "source_url", "source_kind", "reviewer", "path", "line", "reviewed_sha",
 	"class", "severity", "raised", "finding_ref", "reason_code", "title", "lesson", "scope", "lines_json",

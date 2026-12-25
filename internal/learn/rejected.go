@@ -69,11 +69,13 @@ func rejectedRows(fs []store.Finding, postedAt map[string]time.Time) []Rejected 
 // LinkRejected returns a copy of cands in which each candidate whose item
 // names a rejected finding of rows (Item.Rejected) raised that finding:
 // Raised rejected, FindingRef the finding's and ReasonCode its reason. A
-// duplicate links only a comment it shows magnum caught (caughtAsDuplicate):
-// any other is a copy of a point somebody else had made, and says nothing of
-// the review the comment is measured against. A candidate whose item names
-// none, or that has no item, keeps what Build found near it by path and
-// line.
+// duplicate links a comment it shows magnum caught (caughtAsDuplicate) and
+// one made after its own review: magnum had found the point and a thread
+// had it already, so the row is covered (ReasonCode
+// store.MissReasonCovered). One of a later review of code magnum had seen
+// links nothing, nor does one of a review of unknown time: the review
+// before the comment missed the point. A candidate whose item names none,
+// or that has no item, keeps what Build found near it by path and line.
 func LinkRejected(cands []Candidate, items map[string]Item, rows []Rejected) []Candidate {
 	cands = slices.Clone(cands)
 	for i := range cands {
@@ -83,10 +85,17 @@ func LinkRejected(cands []Candidate, items map[string]Item, rows []Rejected) []C
 			continue
 		}
 		j := slices.IndexFunc(rows, func(r Rejected) bool { return r.ID == id })
-		if j < 0 || (rows[j].Reason == reasonDuplicate && !caughtAsDuplicate(rows[j].Reason, *c, rows[j].ReviewAt)) {
+		if j < 0 {
+			continue
+		}
+		at := rows[j].ReviewAt
+		if rows[j].Reason == reasonDuplicate && !caughtAsDuplicate(rows[j].Reason, *c, at) && (at.IsZero() || c.CreatedAt.Before(at)) {
 			continue
 		}
 		c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, rows[j].ID, rows[j].Reason
+		if rows[j].Reason == reasonDuplicate && !c.CreatedAt.Before(at) {
+			c.ReasonCode = store.MissReasonCovered
+		}
 	}
 	return cands
 }

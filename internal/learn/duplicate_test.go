@@ -44,11 +44,12 @@ func TestACommentTheJudgeReadAndRejectedAsADuplicateIsCaught(t *testing.T) {
 	}
 }
 
-// TestACommentAfterTheReviewNearADuplicateRejectionStaysRaised: a comment
+// TestACommentAfterTheReviewNearADuplicateRejectionIsNotLinked: a comment
 // made after the review, or in the very second it was posted, was never
-// read by the judge that rejected the finding, so it keeps today's
-// reading: a candidate that magnum raised and let go, with the reason.
-func TestACommentAfterTheReviewNearADuplicateRejectionStaysRaised(t *testing.T) {
+// read by the judge that rejected the finding, and being near it does not
+// prove that both have one point: it is a candidate not raised, which the
+// classifier may link.
+func TestACommentAfterTheReviewNearADuplicateRejectionIsNotLinked(t *testing.T) {
 	review := t0.Add(2 * time.Hour)
 	for name, commentAt := range map[string]time.Time{"after": review.Add(time.Minute), "in the same second": review} {
 		res, err := Build(duplicateCase(commentAt, review, "duplicate"))
@@ -58,7 +59,7 @@ func TestACommentAfterTheReviewNearADuplicateRejectionStaysRaised(t *testing.T) 
 		if res.Caught != 0 || !slices.Equal(ids(res.Candidates), []string{"t1"}) {
 			t.Fatalf("%s: caught %d, candidates %v; want a candidate", name, res.Caught, ids(res.Candidates))
 		}
-		if c := res.Candidates[0]; c.Raised != store.MissRaisedRejected || c.FindingRef != "r-1/F1" || c.ReasonCode != "duplicate" {
+		if c := res.Candidates[0]; c.Raised != store.MissRaisedNone || c.FindingRef != "" || c.ReasonCode != "" {
 			t.Fatalf("%s: candidate = %+v", name, c)
 		}
 	}
@@ -87,7 +88,7 @@ func TestADuplicateIsTheOnlyRejectionReasonThatCountsAsCaught(t *testing.T) {
 // is that of the posted review of the finding's run (ReviewRuns, Reviews).
 // With no review for the run, a review GitHub does not list, one with no
 // time (pending) or a finding of another run, nothing proves the judge read
-// the comment, so the comment stays a candidate as before.
+// the comment, so the comment stays a candidate, not raised.
 func TestADuplicateRejectionCountsOnlyWhenTheReviewIsKnown(t *testing.T) {
 	for name, mutate := range map[string]func(*Input){
 		"no run bound to the review": func(in *Input) { in.ReviewRuns = nil },
@@ -101,8 +102,8 @@ func TestADuplicateRejectionCountsOnlyWhenTheReviewIsKnown(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.Caught != 0 || !slices.Equal(ids(res.Candidates), []string{"t1"}) || res.Candidates[0].Raised != store.MissRaisedRejected {
-			t.Errorf("%s: caught %d, candidates %+v; want a raised candidate", name, res.Caught, res.Candidates)
+		if res.Caught != 0 || !slices.Equal(ids(res.Candidates), []string{"t1"}) || res.Candidates[0].Raised != store.MissRaisedNone {
+			t.Errorf("%s: caught %d, candidates %+v; want a candidate not raised", name, res.Caught, res.Candidates)
 		}
 	}
 }

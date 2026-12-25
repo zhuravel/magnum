@@ -29115,20 +29115,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
   magnum reviews a head and says nothing, a person comments on it, and the next round finds the same problem and drops
   its copy as a duplicate of the person's thread, the first round missed it. So a duplicate catches a comment, found by
   the classifier or by position, only when the comment was made before that review and before magnum's first review of
-  the commit the comment applies to (`learn.caughtAsDuplicate`; the first review's time is GitHub's where the review is
-  known, else the run's). A second review of the same head changes nothing: the first one had missed the point. In every
-  other case the finding is not linked, and `raised` stays as `Build` set it by position.
-  **The rows stored before.** The registry holds no time of a comment, so whether a stored row is a miss cannot always be
-  told, and only what is certain is hidden: a row linked to a duplicate is covered (`store.Miss.Covered`, computed by
-  `Misses` from the rounds of `runs`) when no round before the duplicate's had reviewed the row's `reviewed_sha`. Then no
-  order of events makes it a miss of an earlier review. `magnum misses` shows such a row as `covered`, the skill editor
-  does not get it and no learned case is made of it. Of the 42 rows 23 are covered; the 19 others are not hidden (18
-  true misses and a comment that was caught, whose time only GitHub has). Nothing is stored for it, so no migration (a new value of `raised` would
-  need a rebuild of the table for its CHECK), and `magnum retro <ref> --again`, which reads the comments' times, corrects
-  the links. The notes curation's input is as it was. Rejected: every duplicate as caught or covered (the first version:
-  it dropped the true misses). Tests, failing first: TestADuplicateOfALaterRoundHidesNoMissOfTheFirst,
-  TestStoredDuplicateLinksHideOnlyWhatAThreadCovered, TestAClassifierLinkToADuplicateFindingOfALaterReviewIsCaught,
-  TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsNotLinked (engine). No new dependencies.
+  the commit the comment applies to (`learn.caughtAsDuplicate`; the first review's time is GitHub's where the review
+  is known, else the run's). A second review of the same head changes nothing: the first one had missed the point.
+  When the classifier names a duplicate whose review came before the comment, the comment is covered: magnum had found
+  the point and an earlier thread had it. The row stays, linked, with the `reason_code` `covered`
+  (`store.MissReasonCovered`; the column has no CHECK, where a new value of `raised` would need a rebuild of the
+  table); `magnum misses` shows `covered`, the skill editor does not get it and no learned case is made of it
+  (`store.Miss.Covered`). In every other case the finding is not linked. A duplicate found by position alone catches
+  the comment or links nothing: a comment one line away may have another point, and only the classifier, which reads
+  both, can say that a row is covered.
+  **The rows stored before.** The registry holds neither the comment's time nor whether the position or the classifier
+  made a link, so an old row linked to a `duplicate` is covered only when both are certain (`missCovered`): the
+  finding is not where a link by position could come from (the comment's file, at most 3 lines below it), and no round
+  before the finding's had reviewed the row's `reviewed_sha`. Of the 43 such rows 12 are covered. The others are not
+  hidden: 19 whose commit an earlier round had reviewed, the true misses among them, and 12 whose link may be by
+  position. `magnum retro <ref> --again` reads the comments' times and asks the classifier again, and corrects them.
+  The notes curation's input is as it was. Rejected: every duplicate as caught or covered (the first version: it
+  dropped the true misses), and one near the comment as covered (4 of 8 sampled rows were linked to another point).
+  Tests, failing first: TestADuplicateOfALaterRoundHidesNoMissOfTheFirst,
+  TestADuplicateNearALaterCommentOnAnotherPointHidesNothing, TestStoredDuplicateLinksHideOnlyWhatAThreadCovered,
+  TestAClassifierLinkToADuplicateFindingOfALaterReviewIsCaught,
+  TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsCoveredAndNoEditorInput (engine). No new dependencies.
 - **`magnum retro --again` takes a comment that is no miss out of the misses** (2026-12-25, spec 06 of the 2026-12-24
   run). A comment that is caught or a repeated summary gets no row, but one an earlier retro stored stayed a miss, since a
   retro only wrote the rows of its candidates. Such a row now becomes class `outside` with the reason `caught` or
@@ -29143,7 +29150,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   answer invalid and gets the one nudge, so a claim without a line becomes another class. An item that is still invalid
   after the nudge, for this or any other reason, no longer fails the pull request: the other items are stored and its
   comment stays `unclassified`, named in the `retro.ok` event (`learn.SalvageOutput`). An answer that cannot be read, that
-  has no valid item for any of several comments, or whose thread items are invalid still fails. Magnum checks the form, not the line: the answer stays in the
+  has no valid item for any comment, or whose thread items are invalid still fails, and later retros try the pull request
+  again. Magnum checks the form, not the line: the answer stays in the
   retro's files for 30 days, and no column holds it. Test, failing first:
   TestANotIssueThatSaysTheCodeHandlesItNamesTheLine (learn),
   TestOneBadItemLeavesItsCommentUnclassifiedAndNotThePRFailed and

@@ -16,7 +16,7 @@ Judge each candidate against the file at its reviewed_sha and its diff hunk, the
 - `outside`: about code the pull request did not change, or a product choice that is not a defect of the change.
 - `summary`: only for a review summary with an `inline` comment that is neither `short` nor `reply`: it adds no point of its own to them. A point that only a `short` one makes is the summary's own.
 
-A review summary with a point of its own gets the class of that point alone: leave out what its `inline` comments say. When a finding in its `posted` list reports that point, name it in the item, whatever its class: `posted`, the finding's `id`, matched by meaning. With several own points, class the most severe one that no finding in `posted` and no finding in `rejected` with the reason `duplicate` reports; name `posted` only when every own point is posted.
+A review summary with a point of its own gets the class of that point alone: leave out what its `inline` comments say. When a finding in its `posted` list reports that point, name it in the item, whatever its class: `posted`, the finding's `id`, matched by meaning. With several own points, class the most severe one that no finding in `posted` reports; name `rejected` only for the point you class, and `posted` only when every own point is posted.
 
 A miss gets a severity, as the review's rubric defines it:
 - `P0`: a P1 that does broad damage as soon as it deploys (rare).

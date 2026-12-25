@@ -166,9 +166,9 @@ type Candidate struct {
 	CreatedAt   time.Time `json:"created_at"`
 	// Raised is store.MissRaisedRejected when the judge raised a finding
 	// near the comment and rejected it (FindingRef "<run id>/<finding id>",
-	// ReasonCode its reason; not for a duplicate of a comment made before
-	// the review, which is caught), else store.MissRaisedNone. A rejected
-	// finding the classifier names replaces it (Settle).
+	// ReasonCode its reason; never a duplicate, which catches the comment or
+	// links nothing), else store.MissRaisedNone. A rejected finding the
+	// classifier names replaces it (Settle).
 	Raised     string `json:"raised"`
 	FindingRef string `json:"finding_ref,omitempty"`
 	ReasonCode string `json:"reason_code,omitempty"`
@@ -307,11 +307,14 @@ type Result struct {
 // commit, so it raises nothing. The exception is a finding rejected as a
 // duplicate (reasonDuplicate: an existing thread already covers it) when
 // the comment was made before the review that rejected it and before
-// magnum's first review of the commit it applies to (caughtAsDuplicate): the
-// judge read the comment and agreed, so it is caught. When magnum had
-// reviewed that commit already, that review missed the point: the later
-// duplicate links nothing, and the comment is a candidate not raised. A rejection for any other reason says the judge disagreed, and a
-// comment made after the review was never read by it.
+// magnum's first review of the commit it applies to (caughtAsDuplicate):
+// the judge read the comment and agreed, so it is caught. When magnum had
+// reviewed that commit already, that review missed the point. Any other
+// duplicate near a comment links nothing, since the place alone does not
+// say that it has the comment's point: the comment is a candidate not
+// raised, which the classifier may link (LinkRejected). A rejection for any
+// other reason says the judge disagreed, and a comment made after the
+// review was never read by it.
 //
 // On a pull request the factory published (Input.Local), every candidate
 // on code the factory's local round saw that the round did not catch
@@ -414,9 +417,9 @@ func (b *builder) thread(t github.Thread) error {
 			b.found[cm.ID] = FoundDuplicate
 			b.caught(c)
 			return nil
-		case rejectedAsDuplicate(f.ReasonCode, c.CreatedAt, reviewAt):
-			// A later review of code magnum had seen: the first one missed
-			// the point, and the finding is only a copy of this comment.
+		case f.ReasonCode == reasonDuplicate:
+			// Being near does not prove that it has the comment's point; only
+			// the classifier, which reads both, links one (LinkRejected).
 		default:
 			c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, findingRef(*f), f.ReasonCode
 		}

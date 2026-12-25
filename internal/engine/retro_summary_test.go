@@ -252,13 +252,49 @@ func TestAClassifierLinkToADuplicateFindingOfALaterReviewIsCaught(t *testing.T) 
 	}
 }
 
-// TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsNotLinked: a
-// comment made after the review is not what its judge read, so the duplicate
-// says nothing of it: the comment keeps its row, raised as Build found it.
-func TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsNotLinked(t *testing.T) {
+// TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsCoveredAndNoEditorInput:
+// a comment made after the review keeps its row, but magnum had found its
+// point and a thread had it already: it is no input of the skill editor and
+// no learned case.
+func TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsCoveredAndNoEditorInput(t *testing.T) {
 	h, pr := duplicateLink(t, -time.Hour)
+	m := h.misses(pr.ID)["101"]
+	if m.Class != store.MissMiss || m.Raised != store.MissRaisedRejected || m.ReasonCode != "covered" || m.FindingRef != "r-7/F1" || !m.Covered {
+		t.Fatalf("t101 = %+v, want its row, linked to the duplicate and covered", m)
+	}
+	if ids, err := h.e.generalEvidence(h.ctx); err != nil || len(ids) != 0 {
+		t.Fatalf("the editor's evidence = %q, %v; want none", ids, err)
+	}
+	if in, err := CountLearnInputs(h.ctx, h.st, h.cfg, h.layout); err != nil || in.EditorMisses != 0 {
+		t.Fatalf("learn inputs = %+v, %v; want no miss for the editor", in, err)
+	}
+	if _, err := os.Stat(h.layout.LearnCorpus()); !os.IsNotExist(err) {
+		t.Fatalf("the learned corpus holds a case: %v", err)
+	}
+}
+
+// TestADuplicateNearALaterCommentOnAnotherPointHidesNothing: a duplicate one
+// line above a comment made after its review may have another point. Only
+// the classifier links one; when it names none, the comment is a miss, not
+// raised, and the skill editor gets it.
+func TestADuplicateNearALaterCommentOnAnotherPointHidesNothing(t *testing.T) {
+	fc := &fakeClassifier{}
+	h := newHarness(t, withClassifier(fc))
+	pr := retroPR(h, 7, 24*time.Hour)
+	if err := h.st.RecordFindings(h.ctx, "r-7", pr.ID, 1, []store.Finding{{FindingID: "F1", Severity: "P2", Path: "app/models/coupon.rb", Line: 50,
+		Verdict: store.FindingRejected, ReasonCode: "duplicate", Title: "Coupon totals round twice"}}); err != nil {
+		t.Fatal(err)
+	}
+	summaryReview(h, "", -time.Hour, retroThread(101, "rev-ann", "app/models/coupon.rb", 51, retroShaA))
+	answers(fc, missItem("t101", ""))
+	h.requestRetro(RetroPayload{})
+
+	classified(h, pr)
 	if m := h.misses(pr.ID)["101"]; m.Class != store.MissMiss || m.Raised != store.MissRaisedNone || m.FindingRef != "" || m.ReasonCode != "" {
-		t.Fatalf("t101 = %+v, want its row with no link", m)
+		t.Fatalf("t101 = %+v, want a miss with no link", m)
+	}
+	if ids, err := h.e.generalEvidence(h.ctx); err != nil || len(ids) != 1 {
+		t.Fatalf("the editor's evidence = %q, %v; want the miss", ids, err)
 	}
 }
 
@@ -330,18 +366,25 @@ func TestADuplicateOfALaterRoundHidesNoMissOfTheFirst(t *testing.T) {
 }
 
 // TestStoredDuplicateLinksHideOnlyWhatAThreadCovered: rows an earlier retro
-// linked to a duplicate. The registry holds no time of the comment, so a row
-// is covered, and kept from the skill editor, only when no earlier round had
-// reviewed the comment's commit: then no order of events makes it a miss of
-// that round. A duplicate of a later round, or of a run that is gone, hides
-// nothing.
+// linked to a duplicate. The registry holds neither the comment's time nor
+// who made the link, so a row is covered, and kept from the skill editor,
+// only when the finding is not near the comment, so the classifier named it,
+// and no earlier round had reviewed the comment's commit, so no order of
+// events makes it a miss of that round. A duplicate near the comment, of a
+// later round, or of a run that is gone hides nothing.
 func TestStoredDuplicateLinksHideOnlyWhatAThreadCovered(t *testing.T) {
 	h := newHarness(t)
 	pr := retroPR(h, 7, 24*time.Hour)
 	seedRetroGitHub(h, 7)
 	secondReview(h, pr, retroShaB, "spec/models/coupon_spec.rb", 30)
+	if err := h.st.RecordFindings(h.ctx, "r-7", pr.ID, 1, []store.Finding{
+		{FindingID: "F1", Severity: "P2", Path: "spec/models/coupon_spec.rb", Line: 30, Verdict: store.FindingRejected, ReasonCode: "duplicate", Title: "No example"},
+		{FindingID: "F2", Severity: "P2", Path: "app/models/coupon.rb", Line: 45, Verdict: store.FindingRejected, ReasonCode: "duplicate", Title: "Near"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	var want []string
-	for i, ref := range []string{"r-7/F1", "r-7b/F1", "r-9/F1"} {
+	for i, ref := range []string{"r-7/F1", "r-7/F2", "r-7b/F1", "r-9/F1"} {
 		m, err := h.st.UpsertMiss(h.ctx, store.Miss{PRID: pr.ID, SourceURL: pr.URL + "#discussion_r" + itoa(int64(300+i)), SourceKind: store.MissSourceThread,
 			Reviewer: "rev-ann", Path: "app/models/coupon.rb", Line: 42, ReviewedSHA: retroShaA, Class: store.MissMiss, Severity: "P1", Title: "Coupon lookup ignores the site",
 			Lesson: "When X, check Y.", Scope: store.MissScopeGeneral, Raised: store.MissRaisedRejected, ReasonCode: "duplicate", FindingRef: ref})
@@ -364,10 +407,25 @@ func TestStoredDuplicateLinksHideOnlyWhatAThreadCovered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"1", "2", "3"} {
+	for _, id := range []string{"1", "2", "3", "4"} {
 		if got := strings.Contains(string(b), `"miss-`+id+`"`); got != slices.Contains(want, "m"+id) {
 			t.Errorf("miss-%s in the learned corpus: %v\n%s", id, got, b)
 		}
+	}
+}
+
+// TestAnAnswerWithNoValidItemFailsThePR: with one comment and an invalid
+// item nothing is classified, so the PR fails and later retros try it again.
+func TestAnAnswerWithNoValidItemFailsThePR(t *testing.T) {
+	fc := &fakeClassifier{}
+	h := newHarness(t, withClassifier(fc))
+	pr := retroPR(h, 7, 24*time.Hour)
+	summaryReview(h, "", time.Hour, retroThread(101, "rev-ann", "app/models/coupon.rb", 42, retroShaA))
+	answers(fc, `{"id":"t101","class":"not_issue"}`)
+	h.requestRetro(RetroPayload{})
+
+	if rp, err := h.retroRecord(pr.ID); err != nil || rp.Status != store.RetroFailed || rp.Attempts != 1 {
+		t.Fatalf("retro_prs = %+v, %v; want it failed", rp, err)
 	}
 }
 

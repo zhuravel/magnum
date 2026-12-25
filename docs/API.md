@@ -36671,9 +36671,8 @@ func SalvageOutput(data []byte, cands []Candidate, rejected []Rejected, threads 
     SalvageOutput is ParseOutput for an answer the classifier will not correct
     any more: an item that is invalid or missing costs only itself. It returns
     the valid items and the ids of the candidates without one, in cands' order,
-    which stay unclassified. It is ParseOutput's error when the answer names no
-    candidate, has no valid item for any of several, or has an invalid thread
-    item.
+    which stay unclassified. It is ParseOutput's error when the answer has no
+    valid item for any candidate or has an invalid thread item.
 
 func ScrubLesson(lesson, scope string, people, own, repo []string) (string, string)
     ScrubLesson returns lesson when it teaches without retelling the pull
@@ -36740,9 +36739,9 @@ type Candidate struct {
 	CreatedAt   time.Time `json:"created_at"`
 	// Raised is store.MissRaisedRejected when the judge raised a finding
 	// near the comment and rejected it (FindingRef "<run id>/<finding id>",
-	// ReasonCode its reason; not for a duplicate of a comment made before
-	// the review, which is caught), else store.MissRaisedNone. A rejected
-	// finding the classifier names replaces it (Settle).
+	// ReasonCode its reason; never a duplicate, which catches the comment or
+	// links nothing), else store.MissRaisedNone. A rejected finding the
+	// classifier names replaces it (Settle).
 	Raised     string `json:"raised"`
 	FindingRef string `json:"finding_ref,omitempty"`
 	ReasonCode string `json:"reason_code,omitempty"`
@@ -36790,10 +36789,13 @@ func LinkRejected(cands []Candidate, items map[string]Item, rows []Rejected) []C
     LinkRejected returns a copy of cands in which each candidate whose item
     names a rejected finding of rows (Item.Rejected) raised that finding:
     Raised rejected, FindingRef the finding's and ReasonCode its reason.
-    A duplicate links only a comment it shows magnum caught (caughtAsDuplicate):
-    any other is a copy of a point somebody else had made, and says nothing of
-    the review the comment is measured against. A candidate whose item names
-    none, or that has no item, keeps what Build found near it by path and line.
+    A duplicate links a comment it shows magnum caught (caughtAsDuplicate) and
+    one made after its own review: magnum had found the point and a thread had
+    it already, so the row is covered (ReasonCode store.MissReasonCovered).
+    One of a later review of code magnum had seen links nothing, nor does one of
+    a review of unknown time: the review before the comment missed the point.
+    A candidate whose item names none, or that has no item, keeps what Build
+    found near it by path and line.
 
 func (c Candidate) Lines() []int
     Lines is the candidate's line range as [from, to] (nil without a line).
@@ -37340,11 +37342,13 @@ func Build(in Input) (Result, error)
     The exception is a finding rejected as a duplicate (reasonDuplicate:
     an existing thread already covers it) when the comment was made before the
     review that rejected it and before magnum's first review of the commit it
-    applies to (caughtAsDuplicate): the judge read the comment and agreed, so it
-    is caught. When magnum had reviewed that commit already, that review missed
-    the point: the later duplicate links nothing, and the comment is a candidate
-    not raised. A rejection for any other reason says the judge disagreed,
-    and a comment made after the review was never read by it.
+    applies to (caughtAsDuplicate): the judge read the comment and agreed,
+    so it is caught. When magnum had reviewed that commit already, that review
+    missed the point. Any other duplicate near a comment links nothing, since
+    the place alone does not say that it has the comment's point: the comment
+    is a candidate not raised, which the classifier may link (LinkRejected).
+    A rejection for any other reason says the judge disagreed, and a comment
+    made after the review was never read by it.
 
     On a pull request the factory published (Input.Local), every candidate on
     code the factory's local round saw that the round did not catch (tagLocal)
@@ -46689,6 +46693,12 @@ const MissOriginFactory = "factory"
     did not catch (learn.Build over escapes.Match); "" (NULL) for every other
     comment.
 
+const MissReasonCovered = "covered"
+    MissReasonCovered is the reason code (misses.reason_code, no CHECK) of
+    a miss linked to a duplicate that covers it (Miss.Covered): the retro's
+    classifier named the finding, and its review came before the comment
+    (learn.LinkRejected).
+
 const NotesUnusedRounds = 20
     NotesUnusedRounds is how many judge rounds a harness file must have existed
     for, with no recorded use, to be a curation candidate.
@@ -47968,11 +47978,10 @@ type Miss struct {
 	// "" and nil when none did; Misses fills them.
 	Dismissed   string `json:"dismissed,omitempty"`
 	DismissedBy *int64 `json:"dismissed_by,omitempty"`
-	// Covered: magnum had the point no later than its first review of the
-	// commit the comment applies to, and dropped it as a duplicate of a
-	// thread that has it (missCovered). Such a row is no wrong rejection and
-	// no miss to learn from: the skill editor does not get it and no learned
-	// case is made of it. Misses fills it.
+	// Covered: magnum had the comment's point before the comment, and dropped
+	// it as a duplicate of a thread that has it (missCovered). Such a row is
+	// no wrong rejection and no miss to learn from: the skill editor does not
+	// get it and no learned case is made of it. Misses fills it.
 	Covered bool `json:"covered,omitempty"`
 }
     Miss is a comment another reviewer made on a PR magnum reviewed, with what

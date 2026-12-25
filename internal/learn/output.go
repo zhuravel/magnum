@@ -127,30 +127,20 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 // correct any more: an item that is invalid or missing costs only itself.
 // It returns the valid items and the ids of the candidates without one, in
 // cands' order, which stay unclassified. It is ParseOutput's error when the
-// answer names no candidate, has no valid item for any of several, or has
-// an invalid thread item.
+// answer has no valid item for any candidate or has an invalid thread item.
 func SalvageOutput(data []byte, cands []Candidate, rejected []Rejected, threads []OwnThread) (map[string]Item, map[string]ThreadItem, []string, error) {
 	items, answers, errs, terrs := parseOutput(data, cands, rejected, threads)
-	missing := 0
 	var left []string
 	for _, c := range cands {
 		if _, ok := items[c.ID]; !ok {
 			left = append(left, c.ID)
 		}
 	}
-	for _, err := range errs {
-		if errors.Is(err, errNoItem) {
-			missing++
-		}
-	}
-	if len(terrs) > 0 || items == nil || (len(cands) > 0 && missing == len(cands)) || (len(cands) > 1 && len(items) == 0) {
+	if len(terrs) > 0 || items == nil || (len(cands) > 0 && len(items) == 0) {
 		return nil, nil, nil, errors.Join(append(errs, terrs...)...)
 	}
 	return items, answers, left, nil
 }
-
-// errNoItem is a candidate the answer has no item for.
-var errNoItem = errors.New("no item for")
 
 // parseOutput reads an answer: the valid items and thread items, what is
 // wrong with the items and with the thread items. No items at all (nil) is
@@ -214,7 +204,7 @@ func parseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 	}
 	for _, c := range cands {
 		if !seen[c.ID] {
-			errs = append(errs, fmt.Errorf("%w %s", errNoItem, c.ID))
+			errs = append(errs, fmt.Errorf("no item for %s", c.ID))
 		}
 	}
 	answers, terrs := parseThreads(out.Threads, threads)

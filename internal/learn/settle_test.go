@@ -139,11 +139,12 @@ func TestSettleKeepsAFactoryMissTheClassifierShowsCaught(t *testing.T) {
 	}
 }
 
-// TestSettleLinksADuplicateOnlyToACommentItCaught: a duplicate catches a
+// TestSettleLinksADuplicateOnlyToACommentItCaughtOrCovers: a duplicate catches a
 // comment made before that review and before magnum first reviewed the
-// comment's commit. In every other case it links nothing; a finding rejected
-// for another reason links as ever.
-func TestSettleLinksADuplicateOnlyToACommentItCaught(t *testing.T) {
+// comment's commit, and links one made after that review (covered). A later
+// review's duplicate of a comment on code magnum had seen links nothing; a
+// finding rejected for another reason links as ever.
+func TestSettleLinksADuplicateOnlyToACommentItCaughtOrCovers(t *testing.T) {
 	c := Candidate{ID: "t1", CreatedAt: t0, ReviewedAt: t0.Add(time.Hour), Raised: store.MissRaisedNone}
 	dup := Rejected{ID: "r-2/F1", Reason: "duplicate", ReviewAt: t0.Add(2 * time.Hour)}
 	seen, now, before, unknown, other := c, c, dup, dup, dup
@@ -157,13 +158,14 @@ func TestSettleLinksADuplicateOnlyToACommentItCaught(t *testing.T) {
 		"before both reviews":                         {c, dup, true, true},
 		"after magnum reviewed the commit":            {seen, dup, false, false},
 		"in the second magnum reviewed it":            {now, dup, false, false},
-		"not before the review with the duplicate":    {c, before, false, false},
+		"after the review with the duplicate":         {c, before, false, true},
 		"a duplicate in a review of unknown time":     {c, unknown, false, false},
 		"another reason, on a commit it had reviewed": {seen, other, false, true},
 	} {
 		got := Settle(Result{Candidates: []Candidate{tc.c}, Rejected: []Rejected{tc.r}}, map[string]Item{"t1": {Class: store.MissMiss, Rejected: tc.r.ID}})
 		all := slices.Concat(got.Kept, got.Gone)
-		if len(all) != 1 || (len(got.Gone) == 1) != tc.gone || (all[0].FindingRef == tc.r.ID) != tc.linked || (all[0].Raised == store.MissRaisedRejected) != tc.linked {
+		if len(all) != 1 || (len(got.Gone) == 1) != tc.gone || (all[0].FindingRef == tc.r.ID) != tc.linked || (all[0].Raised == store.MissRaisedRejected) != tc.linked ||
+			(all[0].ReasonCode == store.MissReasonCovered) != (tc.linked && !tc.gone && tc.r.Reason == "duplicate") {
 			t.Errorf("%s: %+v, want gone %v, linked %v", name, got, tc.gone, tc.linked)
 		}
 	}
