@@ -992,6 +992,15 @@ var ErrHerdrUnread = errors.New("herdr cannot say what the shell panes run")
     PR's shell panes in the checkout run: no hold of a command, only a look that
     could not be made, which the caller tries again.
 
+var ErrIdentityUnavailable = errors.New("its GitHub env cannot be made now")
+    ErrIdentityUnavailable marks Deps.IdentityEnv's error for a declared
+    identity whose env cannot be made now (its token's request got no answer
+    from GitHub): a later try may make it, so what needs the env can wait.
+
+var ErrNoIdentity = errors.New("the identity is not declared")
+    ErrNoIdentity is Deps.IdentityEnv's error for an identity that is not
+    declared.
+
 var ErrNoModelSwitch = errors.New("agent kind cannot switch models")
     ErrNoModelSwitch: the session's kind has no switch_model command.
 
@@ -1867,11 +1876,13 @@ type Deps struct {
 	// answer, keeps the repository row's.
 	DefaultBranch func(ctx context.Context, pr store.PR) string
 	// IdentityEnv is the GitHub env (identity.Source.Env) of the configured
-	// identity name, false when it is not declared or cannot make its env.
+	// identity name: ErrNoIdentity when it is not declared, an error that
+	// wraps ErrIdentityUnavailable when its env cannot be made now (GitHub
+	// does not answer), and any other error when no later try makes it.
 	// A pane of a role with an identity (config.Role.Identity) gets that env
 	// in place of the posting identity's (see paneEnv); nil = no identities,
 	// so such a pane keeps the env it was given.
-	IdentityEnv func(name string) (env map[string]string, ok bool)
+	IdentityEnv func(name string) (env map[string]string, err error)
 	// FixerEnv is the git environment a fix role's pane gets beside its
 	// identity's (identity.FixerGitEnv, laid over by paneEnv): for a
 	// dedicated fixer App, its bot as the commits' author and committer,
@@ -5065,6 +5076,13 @@ func HerdrWindow(session, home string) string
 func HoldsRouted(ctx context.Context, st *store.Store, backend string) (bool, error)
     HoldsRouted reports whether a row of the registry holds an id of the routed
     destination of backend: one that carries its prefix (terminal.Route).
+
+func IdentityEnvError(name string, err error) error
+    IdentityEnvError is what agents.Deps.IdentityEnv answers for the declared
+    identity called name whose env (identity.Source.Env) failed with err:
+    the error itself, redacted, for a credential no later try makes good
+    (identity.Refused), else agents.ErrIdentityUnavailable with the identity and
+    the cause in a few words.
 
 func Interactive(f *os.File) bool
     Interactive reports whether f is a terminal (so logs are mirrored to it
@@ -24653,6 +24671,16 @@ const (
 )
     The runtime's timing and budgets (spec sections 5 and 10.1).
 
+const (
+	// WaitIdentity is the wait of a role whose identity's GitHub env cannot
+	// be made now (agents.ErrIdentityUnavailable).
+	WaitIdentity = "fixer identity"
+	// WaitPaneServer is the wait for a pane server that does not answer for
+	// the fixer's pane (herdr.ErrUnavailable).
+	WaitPaneServer = "pane server"
+)
+    The outages a launch or a prompt waits out (WaitError.Who, Outage).
+
 const CallGuardFile = ".call-guard.json"
     CallGuardFile is the name of the call liaison's guard in its folder:
     the Claude settings (--settings) that hold its PreToolUse hook.
@@ -24979,7 +25007,7 @@ type Deps struct {
 	Memory        func(ctx context.Context) engine.MemorySample
 	MayStart      func() (who, what string, ok bool)
 	MayPrompt     func() (who, what string, ok bool)
-	IdentityEnv   func(name string) (map[string]string, bool)
+	IdentityEnv   func(name string) (map[string]string, error)
 	FixerEnv      func(identity string) map[string]string
 	CodexOverrule func(ctx context.Context) (time.Time, error)
 	Clock         func() time.Time
@@ -25025,22 +25053,24 @@ type Deps struct {
     Registry and Runner are required. Store is the factory's agents store
     (Layout.FactoryAgentsDB). Memory nil reads no memory (taken as normal);
     MayStart is the engine's holds of a launch (a disk or memory hold,
-    a drain for an install: who and what, as a task's wait says them),
-    which a start outside a launch passes too (mayStart), called on the
-    engine's loop; nil holds nothing. MayPrompt is the engine's hold of new
-    prompts (a drain for a reboot), which Send asks before anything else,
-    called on the engine's loop; nil holds none. IdentityEnv is the GitHub env
-    of a configured identity (identity.Source.Env; false when it is not declared
-    or cannot make its env) and FixerEnv the git env a fix role's pane gets
-    beside it (identity.FixerEnv): the factory's fixer (config.FactoryFixerRole,
-    the only factory role that carries an identity, its watch's fix identity:
-    Config.FactoryFixerFor) acts as that identity, and its pane carries that
-    identity's token and no other (onlyIdentityToken); nil for either gives
-    none, and a fixer's start then fails, as magnum's does when its identity
-    does not resolve. CodexOverrule reads your overrule of Codex's reading in
-    magnum's registry (`magnum resume --tool codex`: the time, zero for none),
-    which the gate honors (CodexOverrule.Covers); nil reads none. Clock nil is
-    time.Now; Log nil discards.
+    a drain for an install: who and what, as a task's wait says them), which a
+    start outside a launch passes too (mayStart), called on the engine's loop;
+    nil holds nothing. MayPrompt is the engine's hold of new prompts (a drain
+    for a reboot), which Send asks before anything else, called on the engine's
+    loop; nil holds none. IdentityEnv is the GitHub env of a configured
+    identity (identity.Source.Env, its errors as agents.Deps.IdentityEnv's:
+    one that cannot be made now, agents.ErrIdentityUnavailable, is a *WaitError
+    of WaitIdentity to whatever starts or prompts a role with an identity) and
+    FixerEnv the git env a fix role's pane gets beside it (identity.FixerEnv):
+    the factory's fixer (config.FactoryFixerRole, the only factory role that
+    carries an identity, its watch's fix identity: Config.FactoryFixerFor)
+    acts as that identity, and its pane carries that identity's token and
+    no other (onlyIdentityToken); nil for either gives none, and a fixer's
+    start then fails, as magnum's does when its identity does not resolve.
+    CodexOverrule reads your overrule of Codex's reading in magnum's registry
+    (`magnum resume --tool codex`: the time, zero for none), which the gate
+    honors (CodexOverrule.Covers); nil reads none. Clock nil is time.Now;
+    Log nil discards.
 
 type Event struct {
 	TaskID  int64
@@ -26123,6 +26153,7 @@ type TurnInFlight struct {
 type WaitError struct {
 	Who, What string
 	Until     time.Time
+	// Has unexported fields.
 }
     WaitError is a launch or a prompt that waits on something outside the task:
     Codex's budget, the Mac's memory, a usage limit, a login, an overload. It is
@@ -26140,6 +26171,14 @@ func CodexBudgetWait(u config.Usage, snap usage.Snapshot, now time.Time) *WaitEr
 
 func (w *WaitError) Error() string
     Error implements error.
+
+func (w *WaitError) Outage() bool
+    Outage reports whether the wait is for something that broke and that no hold
+    of the factory's covers: no pause, drain or bound ends it or says how long
+    it lasts, so whoever waits does.
+
+func (w *WaitError) Unwrap() error
+    Unwrap is the error the wait is for, nil for a wait of another kind.
 
 ```
 
@@ -35251,6 +35290,14 @@ func PollDirEnv(cfg *config.Config, layout paths.Layout, owner, repo string) (ma
     (config.Config.PollIdentityFor): the gh config dir its daemon keeps fresh,
     never a mint; false for an owner no watch names, or a former identity (never
     minted, its dir never written).
+
+func Refused(err error) bool
+    Refused reports whether err, of a Source's Env, is an answer that a later
+    try does not change by itself: GitHub refused the credential (the token
+    request's HTTP 401, 403, 404, or 422 for a permission it did not grant),
+    the key broker refused it, or the App's private key cannot be used.
+    Any other error is an outage, which passes: no answer, a server error,
+    a rate limit (a 403 that says so too), a wait that ran out.
 
 func WatchedRepos(c *config.Config, name string) []string
     WatchedRepos returns the literal "owner/name" repositories that watches

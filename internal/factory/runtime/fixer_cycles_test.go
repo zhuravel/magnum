@@ -24,12 +24,12 @@ const otherAppDir = "/state/gh/other-app"
 // and restarts it.
 func (g *rig) fixerIdentities(email func(identity string) string) {
 	dirs := map[string]string{"fixer-app": fixerAppDir, "other-app": otherAppDir, "zhuravel": "/state/gh/zhuravel"}
-	g.identityEnv = func(name string) (map[string]string, bool) {
+	g.identityEnv = func(name string) (map[string]string, error) {
 		dir, ok := dirs[name]
 		if !ok {
-			return nil, false
+			return nil, agents.ErrNoIdentity
 		}
-		return map[string]string{"GH_CONFIG_DIR": dir, "GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_HOST": "github.com"}, true
+		return map[string]string{"GH_CONFIG_DIR": dir, "GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_HOST": "github.com"}, nil
 	}
 	g.fixerEnv = func(identity string) map[string]string {
 		if identity == "zhuravel" {

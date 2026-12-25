@@ -50021,6 +50021,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestAResumeThatFailsAfterAnOutageStillFails`, which also pins that every other error ends the turn. No migration, no
   new key, no new dependency.
 
+- **A failed token request makes a fixer's turn wait** (2026-12-25, spec 31 of the 2026-12-24 run). One request of the
+  fixer App's installation token got no answer when the fixer's next turn was due after 42 minutes of local review.
+  The runtime read that as an identity that does not resolve, so the turn failed, the loop ended and its commits
+  stayed unpushed.
+  - `agents.Deps.IdentityEnv` answers an error in place of false: `ErrNoIdentity` for an identity that is not
+    declared (its words are as before), `ErrIdentityUnavailable` for an env that cannot be made now, and any other
+    error, with its cause, for a credential no later try makes good (`identity.Refused`: HTTP 401, 403, 404, and 422
+    for a permission not granted, the key broker's refusals, a private key that cannot be used). A 403 that is a
+    rate limit is no refusal. No pane is ever made without the env, as before.
+  - The factory's runtime makes a `WaitError` of `ErrIdentityUnavailable` in one place (`onlyIdentityToken`), so the
+    start, the resume, the prompt and the next turn all wait. A start asks before it parks an earlier loop's fixer.
+  - The fix lane takes every wait of a turn in one place (`turnWaits`). An outage (`WaitError.Outage`: the identity's
+    env, or a pane server that does not answer for the fixer's pane, which waited with no alert) is said once by
+    what is down, not by the cause, whose words change with each try. After 30 minutes (`releaseAlertAfter`) one
+    alert names the cause, and the wait goes on. Since when is in the loop's record (`outage` of loop.json), so a
+    restart, and the drain before it, count on and alert no second time. A turn that went out ends it, and so does a
+    wait for the Mac's memory or a pause. No hold alerts here: each has a bound or words of its own.
+  - The request stays on the tick, inside the time it took: 30 s at most, and none for 30 s after one that failed.
+  - A next turn that failed ended its loop from the phase it had before, `local_review`, though the work was
+    `fixing` by then: the end was refused with a conflict in the log and went through a tick later. It compares
+    against `fixing` now.
+  - The review daemon's fixer has no wait to join and fails its job as before, with the cause in its words.
+  Tests, failing first: `TestAFixersNextTurnWaitsOutItsIdentitysOutage`,
+  `TestEveryStepOfTheFixerWaitsOutItsIdentitysOutage` (internal/factory/runtime),
+  `TestALoopWaitsOutTheOutageOfItsFixersIdentity`, `TestALongOutageOfAFixersTurnAlertsOnce`,
+  `TestALoopWhoseFixersCredentialIsRefusedEndsWithTheCause` (internal/factory),
+  `TestTheFixersIdentityTellsAnOutageFromARefusal` (internal/cli). No migration, no new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

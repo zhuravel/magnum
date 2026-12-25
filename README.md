@@ -7052,9 +7052,13 @@ stages = [
   rather than go on as the old one. A new loop's first claim parks the fixer an earlier loop left in the PR's
   checkout first, once nobody is at work in it (no run in flight, you in none of its panes): the checkout's guard
   refuses any live session there. A fixer of another identity says `fix.pane_renewed` at that park. While that
-  fixer works, or you are in its pane, the loop waits (`fix.waits`). A loop's end that cannot park its fixer (its
-  run still works after a time-up) owes the park (`fix.park_owed`): the factory parks it once nobody is at work in
-  it and then lets the checkout go (`fix.park_paid`), or a new loop's first claim pays it. A fix of a PR whose repository the fixer App's `token_repositories` leave out
+  fixer works, or you are in its pane, the loop waits (`fix.waits`). A turn that is due while the token of the
+  fixer's App cannot be made (GitHub does not answer, or answers a server error or a rate limit) waits too, and goes
+  out at a later tick in the same conversation; after 30 minutes one alert names the identity and the cause, and the
+  wait goes on; a pane server that does not answer for the fixer's pane alerts the same way. A credential GitHub
+  refuses (HTTP 401, 403, 404 or 422) ends the loop with GitHub's answer. A loop's end that cannot park its fixer
+  (its run still works after a time-up) owes the park (`fix.park_owed`): the factory parks it once nobody is at work
+  in it and then lets the checkout go (`fix.park_paid`), or a new loop's first claim pays it. A fix of a PR whose repository the fixer App's `token_repositories` leave out
   is refused when it is asked and when it starts, naming the key to add. When the turn ends the
   factory settles it (`turn.json` and `loop.json` in the PR's folder under `factory/pr-work`, read again after a
   restart): a push must be the checkout's HEAD, one of the commits its report lists, and GitHub's head of the PR (a

@@ -872,22 +872,22 @@ func (a *App) toastAsync(ctx context.Context, key, title, body string) {
 }
 
 // identityEnv implements agents.Deps.IdentityEnv: the GitHub env of the
-// configured identity name, false for an identity that is not declared or
-// whose env cannot be made. A role's identity is a gh one, whose env needs
+// configured identity name, agents.ErrNoIdentity for an identity that is not
+// declared, IdentityEnvError for one whose env cannot be made. A role's identity is a gh one, whose env needs
 // no token and no network, or a dedicated fixer App (config validation
 // refuses any other App for the fix role), whose env is its gh config dir:
 // a path, the token kept fresh in it by the daemon's refresh.
-func (a *App) identityEnv(name string) (map[string]string, bool) {
+func (a *App) identityEnv(name string) (map[string]string, error) {
 	src, ok := a.Identities[name]
 	if !ok {
-		return nil, false
+		return nil, agents.ErrNoIdentity
 	}
 	env, err := src.Env(context.Background())
 	if err != nil {
 		a.Logger.Warn("identity env unavailable", "identity", name, "err", err)
-		return nil, false
+		return nil, IdentityEnvError(name, err)
 	}
-	return env, true
+	return env, nil
 }
 
 // githubFor implements App.GitHub.

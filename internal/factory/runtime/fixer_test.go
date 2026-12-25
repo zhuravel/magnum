@@ -44,11 +44,11 @@ const fixerAppDir = "/state/gh/fixer-app"
 // (Deps.IdentityEnv: its gh config dir) and git env (Deps.FixerEnv), as
 // the daemon resolves its watch's fix identity, and restarts it.
 func (g *rig) fixerIdentity() {
-	g.identityEnv = func(name string) (map[string]string, bool) {
+	g.identityEnv = func(name string) (map[string]string, error) {
 		if name != "fixer-app" {
-			return nil, false
+			return nil, agents.ErrNoIdentity
 		}
-		return map[string]string{"GH_CONFIG_DIR": fixerAppDir, "GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_HOST": "github.com"}, true
+		return map[string]string{"GH_CONFIG_DIR": fixerAppDir, "GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_HOST": "github.com"}, nil
 	}
 	g.fixerEnv = func(identity string) map[string]string {
 		if identity != "fixer-app" {

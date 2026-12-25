@@ -112,7 +112,26 @@ var ErrNoProgress = errors.New("the agent makes no progress")
 type WaitError struct {
 	Who, What string
 	Until     time.Time
+	err       error // what it waits out, when an error said so
 }
+
+// Unwrap is the error the wait is for, nil for a wait of another kind.
+func (w *WaitError) Unwrap() error { return w.err }
+
+// Outage reports whether the wait is for something that broke and that no
+// hold of the factory's covers: no pause, drain or bound ends it or says
+// how long it lasts, so whoever waits does.
+func (w *WaitError) Outage() bool { return w.Who == WaitIdentity || w.Who == WaitPaneServer }
+
+// The outages a launch or a prompt waits out (WaitError.Who, Outage).
+const (
+	// WaitIdentity is the wait of a role whose identity's GitHub env cannot
+	// be made now (agents.ErrIdentityUnavailable).
+	WaitIdentity = "fixer identity"
+	// WaitPaneServer is the wait for a pane server that does not answer for
+	// the fixer's pane (herdr.ErrUnavailable).
+	WaitPaneServer = "pane server"
+)
 
 // Error implements error.
 func (w *WaitError) Error() string { return w.Who + ": " + w.What }
@@ -126,8 +145,10 @@ func (w *WaitError) Error() string { return w.Who + ": " + w.What }
 // holds nothing. MayPrompt is the engine's hold of new prompts (a drain for
 // a reboot), which Send asks before anything else, called on the engine's
 // loop; nil holds none. IdentityEnv is the GitHub env of a configured
-// identity (identity.Source.Env; false when it is not declared or cannot
-// make its env) and FixerEnv the git env a fix role's pane gets beside it
+// identity (identity.Source.Env, its errors as agents.Deps.IdentityEnv's:
+// one that cannot be made now, agents.ErrIdentityUnavailable, is a
+// *WaitError of WaitIdentity to whatever starts or prompts a role with an
+// identity) and FixerEnv the git env a fix role's pane gets beside it
 // (identity.FixerEnv): the factory's fixer (config.FactoryFixerRole, the
 // only factory role that carries an identity, its watch's fix identity:
 // Config.FactoryFixerFor) acts as that identity, and its pane carries that
@@ -147,7 +168,7 @@ type Deps struct {
 	Memory        func(ctx context.Context) engine.MemorySample
 	MayStart      func() (who, what string, ok bool)
 	MayPrompt     func() (who, what string, ok bool)
-	IdentityEnv   func(name string) (map[string]string, bool)
+	IdentityEnv   func(name string) (map[string]string, error)
 	FixerEnv      func(identity string) map[string]string
 	CodexOverrule func(ctx context.Context) (time.Time, error)
 	Clock         func() time.Time
@@ -197,22 +218,28 @@ type Deps struct {
 // from the pane's env first. So the fixer's pane carries its identity's
 // token alone (an App's, through its gh config dir; a gh identity's, in
 // your gh config), never one the herdr server's environment or the copy's
-// would give it. nil stays nil.
-func onlyIdentityToken(f func(string) (map[string]string, bool)) func(string) (map[string]string, bool) {
+// would give it. An env that cannot be made now
+// (agents.ErrIdentityUnavailable) is a *WaitError here, once for every
+// start, resume and prompt that asks for it: the agents manager's errors
+// wrap it. nil stays nil.
+func onlyIdentityToken(f func(string) (map[string]string, error)) func(string) (map[string]string, error) {
 	if f == nil {
 		return nil
 	}
-	return func(name string) (map[string]string, bool) {
-		env, ok := f(name)
-		if !ok {
-			return nil, false
+	return func(name string) (map[string]string, error) {
+		env, err := f(name)
+		if errors.Is(err, agents.ErrIdentityUnavailable) {
+			return nil, &WaitError{Who: WaitIdentity, What: err.Error(), err: err}
+		}
+		if err != nil {
+			return nil, err
 		}
 		out := make(map[string]string, len(env)+len(slots.DefaultStripEnv))
 		for _, k := range slots.DefaultStripEnv {
 			out[k] = ""
 		}
 		maps.Copy(out, env)
-		return out, true
+		return out, nil
 	}
 }
 

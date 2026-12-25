@@ -242,7 +242,10 @@ func (r *Runtime) StartFixer(ctx context.Context, f FixerStart) (FixerTurn, erro
 	}
 	renewed := false
 	if s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, f.Role.Name); err == nil {
-		renewed, _ = r.otherIdentity(s, f.Env, f.Role) // an identity that does not resolve fails at its pane below
+		var other error
+		if renewed, other = r.otherIdentity(s, f.Env, f.Role); errors.Is(other, agents.ErrIdentityUnavailable) {
+			return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, other) // nothing parked: the next try still says Renewed
+		} // any other identity that does not resolve fails at its pane below
 		if _, err := r.mgr.ParkSessions(ctx, pr, []int64{s.ID}); err != nil {
 			return FixerTurn{}, fmt.Errorf("the fixer of %s: park the fixer an earlier loop left: %w", f.Key, err)
 		}

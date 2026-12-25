@@ -394,7 +394,7 @@ func (a *App) keySource() string {
 func (a *App) privateKeyJWT() (string, error) {
 	key, err := a.privateKey()
 	if err != nil {
-		return "", err
+		return "", keyError{err}
 	}
 	return signJWT(key, a.issuer(), a.now())
 }

@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/identity"
@@ -166,12 +167,12 @@ func TestNewWiresEverything(t *testing.T) {
 // (identity.Source.Env), so the fix role's pane acts as the operator.
 func TestNewGivesTheAgentsTheIdentitiesEnv(t *testing.T) {
 	a, _ := testApp(t, Options{})
-	env, ok := a.identityEnv("zhuravel")
-	if !ok || env["GH_HOST"] != "github.com" || env["GH_CONFIG_DIR"] != "" {
-		t.Errorf("identityEnv(zhuravel) = %v, %v, want the gh identity's env", env, ok)
+	env, err := a.identityEnv("zhuravel")
+	if err != nil || env["GH_HOST"] != "github.com" || env["GH_CONFIG_DIR"] != "" {
+		t.Errorf("identityEnv(zhuravel) = %v, %v, want the gh identity's env", env, err)
 	}
-	if env, ok := a.identityEnv("nobody"); ok || env != nil {
-		t.Errorf("identityEnv(nobody) = %v, %v, want none", env, ok)
+	if env, err := a.identityEnv("nobody"); !errors.Is(err, agents.ErrNoIdentity) || env != nil {
+		t.Errorf("identityEnv(nobody) = %v, %v, want none", env, err)
 	}
 }
 

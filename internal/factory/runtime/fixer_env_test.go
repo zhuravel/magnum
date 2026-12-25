@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 )
 
@@ -17,11 +18,11 @@ import (
 func TestAFixerPaneCarriesTheAppTokenAlone(t *testing.T) {
 	g := newRig(t)
 	const appDir = "/state/gh/fixer-app"
-	g.identityEnv = func(name string) (map[string]string, bool) {
+	g.identityEnv = func(name string) (map[string]string, error) {
 		if name != "fixer-app" {
-			return nil, false
+			return nil, agents.ErrNoIdentity
 		}
-		return map[string]string{"GH_CONFIG_DIR": appDir, "GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_HOST": "github.com"}, true
+		return map[string]string{"GH_CONFIG_DIR": appDir, "GH_TOKEN": "", "GITHUB_TOKEN": "", "GH_HOST": "github.com"}, nil
 	}
 	g.fixerEnv = func(identity string) map[string]string {
 		if identity != "fixer-app" {

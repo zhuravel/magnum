@@ -127,7 +127,7 @@ func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 	var wait *runtime.WaitError
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
-		e.fixNote(ctx, w, "resume: "+err.Error(), "the fixer's resume waits: "+err.Error())
+		e.turnWaits(ctx, w, "resume", "the fixer's resume waits", err)
 		return
 	case err != nil:
 		e.failFix(ctx, w, "its fixer could not be brought back: "+err.Error(), true)
@@ -153,6 +153,7 @@ func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 		return
 	}
 	delete(e.fixNotes, w.ID)
+	e.outageOver(w)
 	e.tendResume(ctx, w, turn)
 }
 
@@ -184,6 +185,7 @@ func (e *Engine) tendResume(ctx context.Context, w registry.PRWork, t fixerTurn)
 		if c.Paused.IsZero() {
 			c.Paused = now
 			e.saveTurn(w, t)
+			e.outageOver(w) // fix_outage_wait.go: it waits out its pause now
 		}
 		e.refreshFixer(ctx, w, t)
 		e.fixNote(ctx, w, "paused", fmt.Sprintf("the fixer's cycle waits out its pause (%s) before its prompt: its time does not run", p.Error()))
@@ -489,7 +491,7 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 	var wait *runtime.WaitError
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
-		e.fixNote(ctx, w, "prompt: "+err.Error(), "the fixer's prompt waits: "+err.Error())
+		e.turnWaits(ctx, w, "prompt", "the fixer's prompt waits", err)
 		return
 	case errors.Is(err, runtime.ErrFixerGone):
 		e.failTurn(ctx, w, t, "the fixer's turn failed: its session is gone")

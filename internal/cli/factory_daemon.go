@@ -632,9 +632,10 @@ const stagingIdentityTimeout = time.Minute
 // fixerIdentities is the factory runtime's Deps.IdentityEnv: the GitHub env
 // of a declared identity by its name (its app.NewIdentity source, made at
 // its first use: an App's env mints its token into its gh config dir, as
-// magnum's daemon's does for its fixer), false for an identity not
-// declared or whose env cannot be made, which is logged. The fixer is the
-// one factory role that carries an identity.
+// magnum's daemon's does for its fixer), agents.ErrNoIdentity for an
+// identity not declared, and app.IdentityEnvError for one whose env cannot
+// be made, which is logged. The fixer is the one factory role that carries
+// an identity.
 type fixerIdentities struct {
 	cfg *config.Config
 	l   paths.Layout
@@ -750,19 +751,19 @@ func (f *fixerIdentities) WorkflowsEnv(ctx context.Context, name string) (map[st
 }
 
 // env is the GitHub env of the identity called name (Deps.IdentityEnv).
-func (f *fixerIdentities) env(name string) (map[string]string, bool) {
+func (f *fixerIdentities) env(name string) (map[string]string, error) {
 	src, ok := f.source(name)
 	if !ok {
-		return nil, false
+		return nil, agents.ErrNoIdentity
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stagingIdentityTimeout)
 	defer cancel()
 	env, err := src.Env(ctx)
 	if err != nil {
 		f.log.Warn("the env of the fixer's identity", "identity", name, "err", execx.Redact(err.Error()))
-		return nil, false
+		return nil, app.IdentityEnvError(name, err)
 	}
-	return env, true
+	return env, nil
 }
 
 // stagingIdentities are the identities the staging status reads as, one

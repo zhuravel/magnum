@@ -1172,9 +1172,9 @@ func localItems(res evalrun.LocalResult, why string) []ReviewItem {
 // other reviewers' file beside its report, as at any turn's start (a fixer
 // parked for its checkout's move is resumed first, fix_project_move.go); the
 // loop's record counts no extra turn (Q2). A prompt that waits (a pause,
-// the drain) is tried at the next tick, and one the drain holds back names
-// the loop in the work record as one that waits on the drain (DrainWait,
-// restart.go) until a prompt goes out with no drain held; a session that is
+// the drain, an outage) is tried at the next tick, and one the drain holds
+// back names the loop in the work record as one that waits on the drain
+// (DrainWait, restart.go) until a prompt goes out with no drain held; a session that is
 // gone, or of another identity, ends the loop as failed.
 func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, run *fixRun, push bool) {
 	if w.Phase != registry.PRWorkFixing {
@@ -1182,6 +1182,7 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 			e.log.Warn("fix lane: move a loop back to its fixer", "work", w.ID, "err", err)
 			return
 		}
+		w.Phase = registry.PRWorkFixing // a turn that fails below ends the loop from this phase
 	}
 	fc := e.turnCheckout(w, t)
 	var text func(report, marker string) string
@@ -1217,7 +1218,7 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
 		e.noteDrainWait(w, registry.PRWorkFixing, drainWaitWords(err, waits)) // restart.go
-		e.fixNote(ctx, w, "next turn: "+err.Error(), "the fixer's next turn waits: "+err.Error())
+		e.turnWaits(ctx, w, "next turn", "the fixer's next turn waits", err)
 		return
 	case errors.Is(err, runtime.ErrFixerGone):
 		e.failTurn(ctx, w, t, "the fixer's turn failed: its session is gone")
@@ -1227,6 +1228,7 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 		return
 	}
 	delete(e.fixNotes, w.ID)
+	e.outageOver(w)
 	delete(e.pushLooks, w.ID) // fix_carry.go: the push prompt went out
 	e.event(ctx, w.TaskID, "fix.local_turn", registry.PhaseInfo, fmt.Sprintf("%s: the fixer %s (run %s after %s, cycle %d of %d)", workKey(w), what,
 		turn.Run, t.Run, w.Cycle, w.Cap))

@@ -22,12 +22,12 @@ func hasKey(env map[string]string, key string) bool { _, ok := env[key]; return 
 func TestAFixRolesPaneGetsItsIdentitysEnv(t *testing.T) {
 	e := newEnv(t)
 	var asked []string
-	e.m.d.IdentityEnv = func(name string) (map[string]string, bool) {
+	e.m.d.IdentityEnv = func(name string) (map[string]string, error) {
 		asked = append(asked, name)
 		if name != "me" {
-			return nil, false
+			return nil, ErrNoIdentity
 		}
-		return map[string]string{"GH_HOST": "github.com", "ME_ONLY": "1"}, true
+		return map[string]string{"GH_HOST": "github.com", "ME_ONLY": "1"}, nil
 	}
 	fix := e.spec(config.RoleClaudeFix)
 	fix.Identity = "me" // as Config.FixRoleFor resolves it: the watch's poll identity
@@ -81,12 +81,12 @@ func TestAFixRolesPaneGetsItsIdentitysEnv(t *testing.T) {
 // an identity that does not resolve keeps the env it was given.
 func TestAFixRolesPaneIsRefusedWhenItsIdentityDoesNotResolve(t *testing.T) {
 	cases := map[string]struct {
-		lookup   func(name string) (map[string]string, bool)
+		lookup   func(name string) (map[string]string, error)
 		identity string
 	}{
 		"no identity lookup":     {nil, "me"},
-		"an undeclared identity": {func(string) (map[string]string, bool) { return nil, false }, "me"},
-		"no identity":            {func(string) (map[string]string, bool) { return map[string]string{"X": "1"}, true }, ""},
+		"an undeclared identity": {func(string) (map[string]string, error) { return nil, ErrNoIdentity }, "me"},
+		"no identity":            {func(string) (map[string]string, error) { return map[string]string{"X": "1"}, nil }, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -109,7 +109,7 @@ func TestAFixRolesPaneIsRefusedWhenItsIdentityDoesNotResolve(t *testing.T) {
 		})
 	}
 	e := newEnv(t)
-	e.m.d.IdentityEnv = func(string) (map[string]string, bool) { return nil, false }
+	e.m.d.IdentityEnv = func(string) (map[string]string, error) { return nil, ErrNoIdentity }
 	review := e.spec(RoleJudge)
 	review.Identity = "ghost"
 	base := appBaseEnv(e.pr.URL)
@@ -124,8 +124,8 @@ func TestAFixRolesPaneIsRefusedWhenItsIdentityDoesNotResolve(t *testing.T) {
 
 func TestARolesOwnEnvOutranksItsIdentitysEnv(t *testing.T) {
 	e := newEnv(t)
-	e.m.d.IdentityEnv = func(string) (map[string]string, bool) {
-		return map[string]string{"GH_HOST": "github.com", "WHO": "identity"}, true
+	e.m.d.IdentityEnv = func(string) (map[string]string, error) {
+		return map[string]string{"GH_HOST": "github.com", "WHO": "identity"}, nil
 	}
 	fix := e.spec(config.RoleClaudeFix)
 	fix.Identity, fix.Env = "me", map[string]string{"WHO": "role"}

@@ -159,7 +159,7 @@ func (r *Runtime) backAfterMove(ctx context.Context, pr store.PR, f FixerContinu
 		return store.Session{}, &WaitError{Who: "daemon", What: "it stops while the fixer is resumed after its checkout's move"}
 	case errors.Is(err, herdr.ErrUnavailable):
 		r.log.Warn("the pane server went away while a fixer was resumed after its checkout's move; it is tried again", "work", f.Work, "err", err)
-		return store.Session{}, &WaitError{Who: "pane server", What: "it does not answer, so the fixer cannot be resumed after its checkout's move yet"}
+		return store.Session{}, &WaitError{Who: WaitPaneServer, What: "it does not answer, so the fixer cannot be resumed after its checkout's move yet"}
 	case err != nil:
 		return store.Session{}, fmt.Errorf("the fixer of %s, parked for its checkout's move, could not be resumed: %w", f.Key, err)
 	}

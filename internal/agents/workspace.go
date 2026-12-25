@@ -302,9 +302,10 @@ func (m *Manager) EnsurePane(ctx context.Context, pr store.PR, ws Workspace, slo
 // slot's and MAGNUM_* variables stay; a fix role's also gets its
 // identity's git env (Deps.FixerEnv: a fixer App's bot, unsigned, a plain
 // push refused). A fix role whose identity does not
-// resolve (none, or one Deps.IdentityEnv cannot make) is an error: its pane
-// would keep the posting identity's env and push and reply as the App
-// rather than as the operator. Another role's unresolved identity leaves
+// resolve (none, or one Deps.IdentityEnv cannot make) is an error, which
+// wraps Deps.IdentityEnv's own (ErrIdentityUnavailable for one that cannot
+// be made now): its pane would keep the posting identity's env and push and
+// reply as the App rather than as the operator. Another role's unresolved identity leaves
 // env as it is. The test runners' cap (Deps.TestEnv) fills the variables
 // env still lacks. With Deps.HookSocket set, the env also names the hook
 // socket and binary (hookEnv), and never without it.
@@ -370,9 +371,9 @@ func (m *Manager) roleEnv(env map[string]string, role config.Role) (map[string]s
 	if m.d.Config != nil {
 		extra = m.d.Config.RoleEnv(role)
 	}
-	idEnv, ok := m.identityEnv(role)
+	idEnv, err := m.identityEnv(role)
 	switch {
-	case ok:
+	case err == nil:
 		out := make(map[string]string, len(env)+len(idEnv)+len(extra))
 		maps.Copy(out, env)
 		for _, k := range ghSelection {
@@ -386,8 +387,12 @@ func (m *Manager) roleEnv(env map[string]string, role config.Role) (map[string]s
 		return out, nil
 	case role.Fix && role.Identity == "":
 		return nil, fmt.Errorf("fix role %s has no identity to act as", role.Name)
-	case role.Fix:
+	case role.Fix && errors.Is(err, ErrIdentityUnavailable):
+		return nil, fmt.Errorf("fix role %s: %w", role.Name, err)
+	case role.Fix && errors.Is(err, ErrNoIdentity):
 		return nil, fmt.Errorf("fix role %s: identity %s does not resolve, so its pane would act as the posting identity", role.Name, role.Identity)
+	case role.Fix:
+		return nil, fmt.Errorf("fix role %s: identity %s does not resolve, so its pane would act as the posting identity: %w", role.Name, role.Identity, err)
 	case len(extra) == 0:
 		return env, nil
 	}
@@ -408,11 +413,20 @@ func (m *Manager) PaneEnv(env map[string]string, role config.Role) (map[string]s
 // App identity's env sets GH_CONFIG_DIR and blanks the two tokens.
 var ghSelection = []string{"GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN"}
 
-// identityEnv is the env of role's identity, false for a role without one
-// or one Deps.IdentityEnv does not resolve.
-func (m *Manager) identityEnv(role config.Role) (map[string]string, bool) {
+// ErrNoIdentity is Deps.IdentityEnv's error for an identity that is not
+// declared.
+var ErrNoIdentity = errors.New("the identity is not declared")
+
+// ErrIdentityUnavailable marks Deps.IdentityEnv's error for a declared
+// identity whose env cannot be made now (its token's request got no answer
+// from GitHub): a later try may make it, so what needs the env can wait.
+var ErrIdentityUnavailable = errors.New("its GitHub env cannot be made now")
+
+// identityEnv is the env of role's identity: ErrNoIdentity for a role
+// without one, else Deps.IdentityEnv's answer.
+func (m *Manager) identityEnv(role config.Role) (map[string]string, error) {
 	if role.Identity == "" || m.d.IdentityEnv == nil {
-		return nil, false
+		return nil, ErrNoIdentity
 	}
 	return m.d.IdentityEnv(role.Identity)
 }

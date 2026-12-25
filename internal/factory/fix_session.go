@@ -416,7 +416,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	var wait *runtime.WaitError
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
-		e.fixNote(ctx, w, "start: "+err.Error(), "the fixer's start waits: "+err.Error())
+		e.turnWaits(ctx, w, "start", "the fixer's start waits", err)
 		e.startWait(ctx, w, fixwork.StartWaitHold)
 		return
 	case err != nil:
@@ -455,6 +455,7 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			e.dropAsk(w)
 		}
 		l.Counts.Cycle = w.Cycle
+		l.Outage = nil
 		l.turnOut() // the loop is started, and its cycle's span holds a fixer at work
 		if err := e.writeLoop(w, l); err != nil {
 			e.log.Warn("fix lane: count a fixer's turn", "work", w.ID, "err", err)
@@ -747,6 +748,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 			waits = "the fixer's paused turn"
 		}
 		e.noteDrainWait(w, registry.PRWorkFixing, waits)
+		e.outageOver(w) // fix_outage_wait.go: it waits out its pause now
 		e.refreshFixer(ctx, w, t)
 		e.fixNote(ctx, w, "paused", fmt.Sprintf("the fixer's turn waits out its pause (%s): its time does not run", p.Error()))
 		return
@@ -780,7 +782,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
 		e.noteDrainWait(w, registry.PRWorkFixing, drainWaitWords(err, "the fixer's paused turn")) // restart.go
-		e.fixNote(ctx, w, "continue: "+err.Error(), "the fixer's turn waits to go on: "+err.Error())
+		e.turnWaits(ctx, w, "continue", "the fixer's turn waits to go on", err)
 		return
 	case errors.Is(err, runtime.ErrFixerGone):
 		e.endTurn(ctx, w, t, turnFailed, "its session is gone")
@@ -794,6 +796,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 		return
 	}
 	delete(e.fixNotes, w.ID)
+	e.outageOver(w)
 	e.event(ctx, w.TaskID, "fix.resumed", registry.PhaseInfo, fmt.Sprintf("%s: the fixer's pause is over: its turn goes on in the same session "+
 		"(run %s after %s)", workKey(w), turn.Run, t.Run))
 }
@@ -801,12 +804,16 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 // refreshFixer keeps the token of the identity fixer's turn t acts as
 // fresh (Deps.RefreshIdentity): a turn may run past the App token's hour,
 // and the pane reads the token from the identity's gh config dir, which a
-// refresh rewrites. A refresh that fails is said once while it fails.
+// refresh rewrites. A refresh that fails is said once while it fails, and
+// not while its cycle's prompt waits for the same outage (turnWaits).
 func (e *Engine) refreshFixer(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	if e.d.RefreshIdentity == nil || t.Identity == "" {
 		return
 	}
 	if err := e.d.RefreshIdentity(ctx, t.Identity); err != nil {
+		if e.outageSaid(w) {
+			return
+		}
 		e.fixNote(ctx, w, "refresh", fmt.Sprintf("the token of %s, as which its fixer works, could not be refreshed (%v): it is tried again "+
 			"each tick", t.Identity, err))
 		return

@@ -216,6 +216,9 @@ type fixLoop struct {
 	// failed), the newest; every loop record carries them (nextLoop), so a
 	// restart and the next loop say none of them twice.
 	StartRaised []startRaise `json:"start_raised,omitempty"`
+	// Outage is the loop's wait for the end of an outage that holds its
+	// fixer's turn (fix_outage_wait.go); nil: none does.
+	Outage *outageWait `json:"outage,omitempty"`
 }
 
 // fixCounts are what the factory's fix loops on a PR did, counted across

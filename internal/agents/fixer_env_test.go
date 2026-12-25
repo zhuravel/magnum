@@ -22,7 +22,12 @@ func fixerPaneEnvs(t *testing.T, id config.Identity, idEnv map[string]string) (s
 	t.Helper()
 	e := newEnv(t)
 	cfg := &config.Config{Identities: []config.Identity{id}}
-	e.m.d.IdentityEnv = func(name string) (map[string]string, bool) { return idEnv, name == id.Name }
+	e.m.d.IdentityEnv = func(name string) (map[string]string, error) {
+		if name != id.Name {
+			return nil, ErrNoIdentity
+		}
+		return idEnv, nil
+	}
 	e.m.d.FixerEnv = identity.FixerEnv(cfg)
 	fix := e.spec(config.RoleClaudeFix)
 	fix.Identity = id.Name

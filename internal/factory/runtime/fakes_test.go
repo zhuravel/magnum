@@ -601,7 +601,7 @@ type rig struct {
 	loggedOut  map[string]bool // kind -> its preflight says logged out
 	// identityEnv and fixerEnv are the runtime's Deps.IdentityEnv and
 	// Deps.FixerEnv (nil: none), which a test sets before restart.
-	identityEnv func(name string) (map[string]string, bool)
+	identityEnv func(name string) (map[string]string, error)
 	fixerEnv    func(identity string) map[string]string
 	// operatorEnv is the runtime's Deps.OperatorEnv (nil: none), which a
 	// test sets before restart.

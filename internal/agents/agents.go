@@ -236,11 +236,13 @@ type Deps struct {
 	// answer, keeps the repository row's.
 	DefaultBranch func(ctx context.Context, pr store.PR) string
 	// IdentityEnv is the GitHub env (identity.Source.Env) of the configured
-	// identity name, false when it is not declared or cannot make its env.
+	// identity name: ErrNoIdentity when it is not declared, an error that
+	// wraps ErrIdentityUnavailable when its env cannot be made now (GitHub
+	// does not answer), and any other error when no later try makes it.
 	// A pane of a role with an identity (config.Role.Identity) gets that env
 	// in place of the posting identity's (see paneEnv); nil = no identities,
 	// so such a pane keeps the env it was given.
-	IdentityEnv func(name string) (env map[string]string, ok bool)
+	IdentityEnv func(name string) (env map[string]string, err error)
 	// FixerEnv is the git environment a fix role's pane gets beside its
 	// identity's (identity.FixerGitEnv, laid over by paneEnv): for a
 	// dedicated fixer App, its bot as the commits' author and committer,

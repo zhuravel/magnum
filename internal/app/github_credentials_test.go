@@ -75,8 +75,8 @@ func TestAGhIdentitysClientActsInItsOwnDir(t *testing.T) {
 	if gh == nil || gh.Env["GH_CONFIG_DIR"] != "/state/gh-self/talkable" || gh.Env["GH_TOKEN"] != "" || gh.Env["GITHUB_TOKEN"] != "" {
 		t.Fatalf("gh client env = %+v", gh)
 	}
-	if env, ok := a.identityEnv("zhuravel"); !ok || env["GH_CONFIG_DIR"] != "/state/gh-self/talkable" {
-		t.Errorf("identityEnv(zhuravel) = %v, %v, want its own dir", env, ok)
+	if env, err := a.identityEnv("zhuravel"); err != nil || env["GH_CONFIG_DIR"] != "/state/gh-self/talkable" {
+		t.Errorf("identityEnv(zhuravel) = %v, %v, want its own dir", env, err)
 	}
 }
 

@@ -24,6 +24,9 @@ package factory
 //   - a carry's move that something in the checkout has held for 30 minutes
 //     (fix_carry_wait.go): the turn's carry still waits for its move, in the
 //     wait that alerted;
+//   - an outage that has held a fixer's turn for 30 minutes
+//     (fix_outage_wait.go): the work's loop still waits for its end, in the
+//     wait that alerted;
 //   - failed starts that wait on you (fix_start_trouble.go): the work's
 //     ledger still has the run of the alert's class at its head waiting on
 //     you (fixwork.StartFail.OnYou), and you did not take the PR out of the
@@ -95,6 +98,9 @@ const (
 	fixAlertHeldPush
 	fixAlertLook
 	fixAlertLate
+	// fixAlertOutage is an outage that has held a fixer's turn for long
+	// (fix_outage_wait.go).
+	fixAlertOutage
 	fixAlertDialog
 	// fixAlertRetake is a retake that failed (retake.go): the factory's own
 	// wait, never your call.
@@ -162,6 +168,8 @@ func readFixAlert(text string) (fixAlert, bool) {
 	case m[4] == fixNeedsYouWords && strings.HasPrefix(rest, lateLead) && strings.Contains(rest, lateWords):
 		a.kind, a.short = fixAlertLate, "review late"
 		a.head, _, _ = strings.Cut(strings.TrimPrefix(rest, lateLead), lateWords)
+	case m[4] == fixNeedsYouWords && strings.HasPrefix(rest, outageLead):
+		a.kind, a.short = fixAlertOutage, "outage"
 	case m[4] == fixNeedsYouWords && attention.LookRaise(rest):
 		a.kind, a.short = fixAlertLook, "items left"
 	case m[4] == fixNeedsYouWords && strings.HasPrefix(rest, behindLead):
@@ -287,6 +295,8 @@ func (e *Engine) fixAlertStandsOn(ctx context.Context, a fixAlert, ev registry.E
 	case fixAlertLate:
 		pr, ok, known := e.fixAlertPR(ctx, w)
 		return !known || ok && strings.HasPrefix(strings.ToLower(pr.HeadSHA), strings.ToLower(a.head)) && store.Deref(pr.ReviewedSHA) != pr.HeadSHA
+	case fixAlertOutage:
+		return e.outageStands(w, ev) // fix_outage_wait.go
 	case fixAlertDialog:
 		return e.dialogStands(ctx, w, a.run)
 	case fixAlertStartFails: // fix_start_trouble.go: until a turn goes out, the head moves, your fix, fix off, or the PR leaves autofix
