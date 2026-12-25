@@ -334,6 +334,9 @@ func TestTheDaemonWaitsADayOnlyAfterAStuckPRsReminder(t *testing.T) {
 			f := &fakeLease{}
 			h := newHarness(t, func(h *harness) { h.d.FixLeaseOf = f.reader(h.clock.Now) })
 			h.e.cfg.Nudge.QuietHours = ""
+			// The loop below looks every minute itself: a real minute's timer
+			// would fire into its settle on a busy machine.
+			h.e.phoneAfter = func(time.Duration, func()) (stop func() bool) { return func() bool { return true } }
 			pr := h.blockedPR2()
 			factoryOwns(h)
 			h.settle()
