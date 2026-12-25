@@ -60,7 +60,7 @@ func TestALoginAPersonRenewedIsNoIncident(t *testing.T) {
 func TestAStuckLoginAPersonKeptIsJudgedByHand(t *testing.T) {
 	release := evData(at(24, 10), "slot:review1", "cleanup.release", "release x: ok", `{"by":"person","subject":"example/app#12"}`)
 	closing := ev(at(24, 12), pr12, "engine.round_start", "x")
-	for cause, sure := range map[string]int{"replace_failed": 1, "draft": 1, "pinned": 0, "person": 0, "login_unproven": 0} {
+	for cause, sure := range map[string]int{"replace_failed": 1, "dialog": 1, "draft": 0, "pinned": 0, "person": 0, "login_unproven": 0} {
 		q := Operator(Fold([]Event{login(9, "needs_person", cause), release, closing}, at(24, 0), at(24, 23)))
 		if q.Clear.Count != sure || q.Judge.Count != 1-sure {
 			t.Errorf("%s: clear %+v, judge %+v", cause, q.Clear.Incidents, q.Judge.Incidents)
@@ -82,6 +82,35 @@ func TestAnUnpinAndALostAgentInTheWords(t *testing.T) {
 		want := "incidents today: 1 stayed broken and needed you: example/app#12 (its rounds failed on every try" + c.want
 		if got := day(t, 24, append([]Event{raised(24, 8, "failed")}, c.events...)...).Line("incidents today"); got != want {
 			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+// An agent that went away with no command of yours may be a pane you closed
+// by hand, a step an operator agent could take: it is named to judge.
+func TestAnAgentGoneWithNoCommandIsNamedToJudge(t *testing.T) {
+	const doubt = "whether you closed the agent's pane or it ended by itself"
+	p := Fold([]Event{login(9, "needs_person", "replace_failed"), ev(at(24, 10), pr12, "pr.needs_attention", "agent_busy: x"),
+		lost(24, 11), ev(at(24, 12), pr12, "engine.round_start", "x")}, at(24, 0), at(24, 23))
+	q := Operator(p)
+	if q.Judge.Count != 1 || len(q.NoCommand) != 0 || q.Judge.Incidents[0].Why != doubt {
+		t.Fatalf("judge %+v, no command %+v", q.Judge, q.NoCommand)
+	}
+	if got, want := q.Lines()[0], "to judge by hand: example/app#12 2026-12-24 09:00 (no magnum command; not known: "+doubt+")"; got != want {
+		t.Errorf("line %q\nwant %q", got, want)
+	}
+}
+
+// The factory's re-review takes a pin off with the words of `magnum review`;
+// pr.forced says who asked, so that unpin alone is no step of yours.
+func TestTheFactorysUnpinIsNoStepOfYours(t *testing.T) {
+	unpin := evData(at(24, 9), pr12, "pr.unpinned", "x", `{"by":"magnum review"}`)
+	for by, want := range map[string]string{ByFactory: "failed code", ByPerson: "failed command review"} {
+		force := evData(at(24, 9), pr12, "pr.forced", "magnum review: reviewed → rereview_pending (forced)", `{"by":"`+by+`"}`)
+		for _, first := range [][]Event{{unpin, force}, {force, unpin}} {
+			if got := ends(day(t, 24, append(append([]Event{raised(24, 8, "failed")}, first...), posted(24, 10))...)); got[0] != want {
+				t.Errorf("asked by the %s: %q, want %q", by, got[0], want)
+			}
 		}
 	}
 }

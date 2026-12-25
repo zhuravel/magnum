@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -186,7 +187,8 @@ type OperatorQuestion struct {
 	// Clear: a person's command that such an agent may take alone acted on the
 	// thing that was broken, and it ended after it.
 	Clear Answer `json:"clear"`
-	// Judge: a person has to look; Why says what the events do not tell.
+	// Judge: a person has to look; Why says what the events do not tell. An
+	// agent that went away with no command is here: you may have closed it.
 	Judge   Answer  `json:"judge_by_hand"`
 	LeftOut LeftOut `json:"left_out"`
 	// NoCommand: no magnum command of yours ended it. A push or a request on
@@ -222,7 +224,7 @@ func Operator(p Period) OperatorQuestion {
 	sure, judge, repo, alone, none := []Judged{}, []Judged{}, []Judged{}, []Judged{}, []Judged{}
 	for _, i := range p.NeedsPerson {
 		switch why := i.doubts(); {
-		case i.Command == "":
+		case i.Command == "" && i.End != EndNotKnown:
 			none = append(none, Judged{i, ""})
 		case i.Origin == OriginRepository:
 			repo = append(repo, Judged{i, ""})
@@ -303,7 +305,7 @@ func (a Answer) words() string {
 func named(is []Judged) string {
 	out := make([]string, len(is))
 	for n, i := range is {
-		what := i.Ended
+		what := cmp.Or(i.Ended, "no magnum command")
 		if i.Why != "" {
 			what += "; not known: " + i.Why
 		}

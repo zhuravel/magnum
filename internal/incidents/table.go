@@ -57,11 +57,12 @@ var Rows = []Row{
 	{Kind: "pr.needs_attention", Lead: "agent_busy", Class: NeedsPerson, Cause: "agent_busy", Words: "an agent that did not stop",
 		Why: "the stop key, the stop note and the end of its leftovers did not free the PR"},
 	// An agent stuck on a lost login. The PR it raises is an agent_busy one,
-	// so these share its cause: one stuck agent is one incident.
+	// so these share its cause: one stuck agent is one incident. Known limit:
+	// two stuck agents of one PR share the key, so they count as one too.
 	{Kind: "login.repair_failed", Class: NeedsPerson, Cause: "agent_busy", Words: "an agent stuck on a lost login",
 		Why: "the one try to replace the agent failed, and magnum does not try again"},
 	{Kind: "login.needs_person", Class: NeedsPerson, Cause: "agent_busy", Words: "an agent stuck on a lost login",
-		Why: "the login was back for 20 minutes and magnum could not or must not replace the agent"},
+		Why: "magnum could not or must not replace the agent"},
 	{Kind: "pr.needs_attention", Lead: "shell_hold", Class: NeedsPerson, Cause: "shell_hold", Words: "a command that kept its shell pane busy",
 		Why: "the cleanup of the pane and the looks of 15 minutes did not free it"},
 	{Kind: "pr.complete_gave_up", Class: NeedsPerson, Cause: "incomplete", Words: "a review that stayed without a reviewer",

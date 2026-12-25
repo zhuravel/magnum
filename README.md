@@ -908,14 +908,15 @@ for the operator question: 1 incident in 1 moment that a person ended with a ste
 ```
 
 How an incident ended is read from the events after its last raise, up to the one that shows the thing works again. It
-ended *by your command* only when a command acted on the broken thing and nothing else, such as a push, came between
-(a command that an agent session ran for you counts too). `magnum review` does not act on an agent that stays busy: the
+ended *by your command* only when a command acted on the broken thing and nothing else, such as a push, came between (a
+command that an agent session ran for you counts too). `magnum review` does not act on an agent that stays busy: the
 review waits in line behind it. `magnum open` is a look, never an end. When a person did something and the events do not
-say that it ended the thing, the end is *not known*. Without a magnum command of yours it ended by a new push, a new build
-or config, a review request on GitHub, the PR's close or *by code*; a step outside magnum, such as a process you ended
-by hand, leaves no event. When an agent of the PR went away outside magnum and no command came, the end is *not known* too. Nothing counts as repaired by code once a person did something about the same PR or slot. An
-incident that began before the first day is counted too, on a line of its own, when it ended in the period or is open
-and had a step of yours in it.
+say that it ended the thing, the end is *not known*. Without a magnum command of yours it ended by a new push, a new
+build or config, a review request on GitHub, the PR's close or *by code*; a step outside magnum, such as a process you
+ended by hand, leaves no event. When an agent of the PR went away outside magnum and no command came, the end is *not
+known* too. Nothing counts as repaired by code once a person did something about the same PR or slot. An incident that
+began before the first day is counted too, on a line of its own, when it ended in the period or is open and had a step
+of yours in it.
 
 The lines after the total answer one question: would an operator agent have helped? They name every incident that a
 person ended, or may have ended, once each however many days it lasted, in one of four lists:
@@ -925,8 +926,9 @@ person ended, or may have ended, once each however many days it lasted, in one o
 - *to judge by hand*: the events do not tell whether the step ended it or whose cause it was. The reason follows each
   name. *An agent of the PR went away outside magnum, so the review may not be what helped* means that a pane or an
   agent was gone before or during the review: a pane that you closed by hand is a step an agent could take, a crash is
-  none. A PR closed after a step of yours, and a step after which nothing shows yet that the thing works, are here too.
-  Look at each before you count.
+  none. *No magnum command; not known: whether you closed the agent's pane or it ended by itself* is the same question
+  where no command came at all. A PR closed after a step of yours, and a step after which nothing shows yet that the
+  thing works, are here too. Look at each before you count.
 - *left out, the cause is in the repository*: its hook, dependency install or build command failed. The count of rounds
   that *failed on every try* above covers these too.
 - *left out, a step only a person may take*: for example the end of a pause, or reviews switched off.

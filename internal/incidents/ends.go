@@ -146,8 +146,9 @@ var Steps = []Step{
 		Why: "`magnum resume`: the end of a pause of an agent kind is a person's"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", ""}, By: EndNotKnown, Ends: []string{"launches"}, Command: "resume", Words: "agent CLI resumed",
 		Why: "before the field `by`: you or a probe"},
+	{Kind: "pr.unpinned", Data: Field{"by", "magnum review"}, Why: "pr.forced says who asked: the factory's re-review unpins too"},
 	{Kind: "pr.unpinned", By: EndNotKnown, Command: "unpin", Words: "unpinned",
-		Why: "`magnum unpin`, or a command that unpins first: a pin keeps magnum off the PR, so its end can be what let a repair or a round go on"},
+		Why: "`magnum unpin`, or another command that unpins first: a pin keeps magnum off the PR, so its end can be what let a repair or a round go on"},
 	{Kind: "agent.lost", Says: " session lost (pane or agent gone)", Gone: true,
 		Why: "closed by hand or crashed; magnum's own ends of a session, and one it resumes by itself, use other words"},
 
@@ -215,6 +216,7 @@ var Origins = []OriginRow{
 	{Cause: "needs_attention", Is: OriginMagnum, Why: "the judge, an agent"},
 	{Cause: "agent_busy", Data: Field{"cause", "pinned"}, Is: OriginNotKnown, Why: "a pin of a person's kept magnum from the agent"},
 	{Cause: "agent_busy", Data: Field{"cause", "person"}, Is: OriginNotKnown, Why: "a person typed in the PR's panes, so magnum left the agent"},
+	{Cause: "agent_busy", Data: Field{"cause", "draft"}, Is: OriginNotKnown, Why: "text in the agent's composer, a person's draft perhaps, so magnum left the agent"},
 	{Cause: "agent_busy", Data: Field{"cause", "login_unproven"}, Is: OriginNotKnown, Why: "the login may still be gone, which only a person can renew"},
 	{Cause: "agent_busy", Is: OriginMagnum, Why: "an agent"},
 	{Cause: "shell_hold", Is: OriginMagnum, Why: "a pane"},
@@ -351,6 +353,9 @@ func (t *trouble) incident() Incident {
 		if t.lost() {
 			i.Doubt = "an agent of the PR went away outside magnum, so the review may not be what helped"
 		}
+		if by == nil { // no step, so an agent that went away (close)
+			i.Doubt = "whether you closed the agent's pane or it ended by itself"
+		}
 	case EndClosed:
 		i.Doubt = "whether the step ended it before the PR closed"
 	case EndOpen:
@@ -358,7 +363,7 @@ func (t *trouble) incident() Incident {
 	default:
 		by = nil
 	}
-	if by == nil || i.End == EndCommand {
+	if i.End == EndCommand || by == nil && i.End != EndNotKnown {
 		i.Doubt = ""
 	}
 	if by != nil {

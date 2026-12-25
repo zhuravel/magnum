@@ -35955,6 +35955,7 @@ var Origins = []OriginRow{
 	{Cause: "needs_attention", Is: OriginMagnum, Why: "the judge, an agent"},
 	{Cause: "agent_busy", Data: Field{"cause", "pinned"}, Is: OriginNotKnown, Why: "a pin of a person's kept magnum from the agent"},
 	{Cause: "agent_busy", Data: Field{"cause", "person"}, Is: OriginNotKnown, Why: "a person typed in the PR's panes, so magnum left the agent"},
+	{Cause: "agent_busy", Data: Field{"cause", "draft"}, Is: OriginNotKnown, Why: "text in the agent's composer, a person's draft perhaps, so magnum left the agent"},
 	{Cause: "agent_busy", Data: Field{"cause", "login_unproven"}, Is: OriginNotKnown, Why: "the login may still be gone, which only a person can renew"},
 	{Cause: "agent_busy", Is: OriginMagnum, Why: "an agent"},
 	{Cause: "shell_hold", Is: OriginMagnum, Why: "a pane"},
@@ -36018,7 +36019,7 @@ var Rows = []Row{
 	{Kind: "login.repair_failed", Class: NeedsPerson, Cause: "agent_busy", Words: "an agent stuck on a lost login",
 		Why: "the one try to replace the agent failed, and magnum does not try again"},
 	{Kind: "login.needs_person", Class: NeedsPerson, Cause: "agent_busy", Words: "an agent stuck on a lost login",
-		Why: "the login was back for 20 minutes and magnum could not or must not replace the agent"},
+		Why: "magnum could not or must not replace the agent"},
 	{Kind: "pr.needs_attention", Lead: "shell_hold", Class: NeedsPerson, Cause: "shell_hold", Words: "a command that kept its shell pane busy",
 		Why: "the cleanup of the pane and the looks of 15 minutes did not free it"},
 	{Kind: "pr.complete_gave_up", Class: NeedsPerson, Cause: "incomplete", Words: "a review that stayed without a reviewer",
@@ -36103,8 +36104,9 @@ var Steps = []Step{
 		Why: "`magnum resume`: the end of a pause of an agent kind is a person's"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", ""}, By: EndNotKnown, Ends: []string{"launches"}, Command: "resume", Words: "agent CLI resumed",
 		Why: "before the field `by`: you or a probe"},
+	{Kind: "pr.unpinned", Data: Field{"by", "magnum review"}, Why: "pr.forced says who asked: the factory's re-review unpins too"},
 	{Kind: "pr.unpinned", By: EndNotKnown, Command: "unpin", Words: "unpinned",
-		Why: "`magnum unpin`, or a command that unpins first: a pin keeps magnum off the PR, so its end can be what let a repair or a round go on"},
+		Why: "`magnum unpin`, or another command that unpins first: a pin keeps magnum off the PR, so its end can be what let a repair or a round go on"},
 	{Kind: "agent.lost", Says: " session lost (pane or agent gone)", Gone: true,
 		Why: "closed by hand or crashed; magnum's own ends of a session, and one it resumes by itself, use other words"},
 
@@ -36257,7 +36259,8 @@ type OperatorQuestion struct {
 	// Clear: a person's command that such an agent may take alone acted on the
 	// thing that was broken, and it ended after it.
 	Clear Answer `json:"clear"`
-	// Judge: a person has to look; Why says what the events do not tell.
+	// Judge: a person has to look; Why says what the events do not tell. An
+	// agent that went away with no command is here: you may have closed it.
 	Judge   Answer  `json:"judge_by_hand"`
 	LeftOut LeftOut `json:"left_out"`
 	// NoCommand: no magnum command of yours ended it. A push or a request on

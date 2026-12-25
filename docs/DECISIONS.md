@@ -29839,11 +29839,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   in `internal/incidents/table.go`, so one stuck agent counts once with no rule for it: `login.repaired` is a repair by
   code, `login.repair_failed` and `login.needs_person` need a person. `login.repair_none` is no incident: the agent
   changed right before the try, nobody is asked, and `login.needs_person` follows if that lasts. A login that a person
-  renews, with `pr.login_back` after it, is a wait. A raise whose cause is a pin, a person in the panes or a login that
-  nothing proves is judged by hand, since an operator agent could not have ended it alone.
+  renews, with `pr.login_back` after it, is a wait. A raise whose cause is a pin, a person in the panes, text in the
+  agent's composer (a person's draft perhaps) or a login that nothing proves is judged by hand, since an operator agent
+  could not have ended it alone. Known limit: two stuck agents of one PR share the key, so they count as one.
   Two ends changed with it, for every cause. `magnum unpin` makes the end a doubt: the pin kept magnum off, so "no
-  magnum command ended it" was false when the repair followed the unpin. An agent that went away outside magnum with no
-  command is an end not known, and no longer "by code": after a failed replacement magnum does nothing more.
+  magnum command ended it" was false when the repair followed the unpin. The unpin of a `magnum review` is no step by
+  itself, since the factory's re-review writes the same one; `pr.forced` says who asked. An agent that went away
+  outside magnum with no command is an end not known, and no longer "by code": after a failed replacement magnum tries
+  none again, though its SIGTERM can still end the agent late. Such an incident is judged by hand, by name: a pane that
+  you closed is a step an operator agent could take, an agent that ended by itself is none.
   The phone's events are messages about waits that other events count, and `nudge.restart_failed` belongs to a restart
   a person runs and that tells them; none is an incident. Tests: internal/incidents (login_test.go);
   TestAStuckLoginCountsOnceInTheDailyLine (engine, on the events the login repair writes). No new dependencies.
