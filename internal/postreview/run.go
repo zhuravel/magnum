@@ -63,12 +63,17 @@ var readBackWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.S
 var lateLookWaits = []time.Duration{3 * time.Second, 10 * time.Second}
 
 // outageWaits are the waits before each new POST of a review that GitHub
-// answered with its own outage (outage). They are short because the judge
-// runs the command in one tool call: all the waits of a run and the calls
-// between them fit the 120 s after which a Claude judge's command moves to
-// the background, and the 3 minutes after which the daemon's post of a held
-// review is killed.
+// answered with its own outage (outage), while the run is within outageCap.
 var outageWaits = []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second}
+
+// outageCap is how long after the run's start, its waits and calls all
+// counted, a review may still be posted again after an outage. The judge
+// runs the command in one tool call: a Claude judge's moves to the
+// background after 120 s, and a judge nudged then may run the line again
+// while this run is still at work, so by then this run posts no more. The
+// late looks after a last POST fit the 120 s too, and the daemon's post of
+// a held review is killed after 3 minutes.
+const outageCap = 85 * time.Second
 
 // Options are the run's facts, from the judge's <magnum> block.
 type Options struct {
@@ -225,8 +230,10 @@ func (o Outcome) Summary() string {
 // file, check its inline anchors against the pull request's diff, look for
 // a review already carrying the run's marker, then post (or, in a dry run,
 // plan) the review once and read it back. A POST that GitHub's own outage
-// refused goes out again (outageWaits), after a look for the marker.
+// refused goes out again (outageWaits, within outageCap), after a look for
+// the marker.
 func Run(ctx context.Context, d Deps, o Options, data []byte) Outcome {
+	start := time.Now()
 	if err := o.Check(); err != nil {
 		return Outcome{Status: StatusError, Message: err.Error()}
 	}
@@ -234,7 +241,7 @@ func Run(ctx context.Context, d Deps, o Options, data []byte) Outcome {
 	if len(problems) > 0 {
 		return Outcome{Status: StatusInvalid, Problems: problems}
 	}
-	r := &run{d: d, o: o}
+	r := &run{d: d, o: o, start: start}
 	if r.d.Dir == "" {
 		r.d.Dir = "."
 	}
@@ -253,8 +260,9 @@ func Run(ctx context.Context, d Deps, o Options, data []byte) Outcome {
 
 // run is one Run's state.
 type run struct {
-	d Deps
-	o Options
+	d     Deps
+	o     Options
+	start time.Time // when Run began: outageCap counts from it
 
 	baseSHA string // the PR's base.sha, once read
 	// mergeBase is the PR's merge base in the checkout for the git
@@ -291,14 +299,15 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 			req.Event, downgraded = EventComment, true
 			continue
 		}
-		if outages == len(outageWaits) || !outage(err) {
+		if !outage(err) || outages == len(outageWaits) || time.Since(r.start)+outageWaits[outages] > outageCap {
 			return r.settle(ctx, err, req, downgraded)
 		}
 		// GitHub's own outage, no word about the review: the same review
 		// again, once a look after the wait shows that none carries the
-		// marker. A look that failed shows nothing, so it ends the run.
+		// marker. A look that failed shows nothing, so it ends the run, and
+		// so does one that took the run past the cap.
 		found, lerr := r.lookAfter(ctx, outageWaits[outages])
-		if lerr != nil || found != nil {
+		if lerr != nil || found != nil || time.Since(r.start) > outageCap {
 			return r.settled(ctx, err, found, lerr, req, downgraded)
 		}
 		outages++

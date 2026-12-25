@@ -29038,10 +29038,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     outage is `rejected`, as before.
   - The waits were planned as 10 s, 30 s and 2 minutes. The judge runs the command in one tool call: a Claude
     judge's moves to the background after 120 s (its default; the command runs on, but the judge must wait for it
-    apart), and the daemon's post of a held review is killed after 3 minutes (`heldPostTimeout`). All the waits of
-    one run (these, the late looks, the read-back) now add up to 111 s at most, and
-    TestTheWaitsOfOneRunFitTheJudgesToolCall keeps them under 115. An outage longer than about 70 s still costs a
-    round. A command that is cut posts nothing twice: the next run of it looks for the marker first.
+    apart), and the daemon's post of a held review is killed after 3 minutes (`heldPostTimeout`). Reads that
+    GitHub does not answer wait too (2, 4 and 8 s each), and calls take time, so no POST starts again more than 85 s
+    after the run's start (`outageCap`, all of it counted). A judge that runs its line again after the 120 s then
+    meets no process that still posts for the outage. After a last POST at 85 s whose outcome is unclear the late
+    looks end at 98 s; with every later read slow too the waits end at 168 s, and after the last POST the run only
+    reads (TestNoReviewIsPostedAgainPastTheOutageCap, TestTheWaitsOfOneRunFitTheJudgesToolCall). An outage longer
+    than about 70 s still costs a round. An older gap stays: nothing locks a run, so two processes of one run that
+    both look before either has posted can post it twice.
   - All four findings of one review had a bold title nothing closed (`**[P2] A pipe drops the cell`), which
     GitHub shows with its stars. An inline comment whose first line starts `**[P` gets the closing `**` at the end
     of that line (`closeTitle`), and nothing else changes. A mark inside the title's code closes nothing; a title

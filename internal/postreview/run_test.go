@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
@@ -450,19 +451,82 @@ func TestGitHubsOutageIsToldFromARefusal(t *testing.T) {
 	}
 }
 
+// A run whose reads GitHub answers only at the fourth try, or whose calls are
+// slow, spends the time the waits between POSTs were planned with. No POST
+// starts past outageCap: by then the judge may have run its line again, and
+// two processes in the loop could both post. The run ends as an outage that
+// outlasts the waits does.
+func TestNoReviewIsPostedAgainPastTheOutageCap(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		prFails, looks   int           // reads that fail before the PR's, and each look after a POST, succeeds
+		firstLook        int           // the same for the look before the first POST
+		call             time.Duration // how long each POST takes
+		posts            int
+		spentAtTheLatest time.Duration
+	}{
+		{"every wait in turn", 0, 0, 0, 0, 4, 70 * time.Second},
+		{"slow reads", 3, 3, 0, 0, 3, 86 * time.Second},
+		{"slow reads from the start", 3, 3, 3, 0, 2, 86 * time.Second},
+		{"slow calls", 0, 0, 0, 30 * time.Second, 2, 70 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				w.prFails, w.listFails = tc.prFails, tc.firstLook
+				start := time.Now()
+				var at []time.Duration
+				for range 10 {
+					w.posts = append(w.posts, func(c execx.Cmd) (execx.Result, error) {
+						at = append(at, time.Since(start))
+						time.Sleep(tc.call)
+						w.listFails = tc.looks
+						return gitOutage(1)(c)
+					})
+				}
+				d := w.deps()
+				d.Sleep = nil // the bubble's clock, so that waits and calls both take time
+				out := Run(t.Context(), d, opts(), []byte(review("COMMENT", "x", comment("app/x.rb", 12, ""))))
+				spent := time.Since(start)
+				if out.Status != StatusRejected || !strings.Contains(out.Message, "Git service unavailable") {
+					t.Errorf("outcome = %+v", out)
+				}
+				if len(at) != tc.posts || at[len(at)-1] > outageCap {
+					t.Errorf("POSTs at %v; want %d, none past %s", at, tc.posts, outageCap)
+				}
+				if spent > tc.spentAtTheLatest {
+					t.Errorf("the run took %s, want at most %s", spent, tc.spentAtTheLatest)
+				}
+			})
+		})
+	}
+}
+
 // The judge runs the command in one tool call: a Claude judge's moves to the
 // background after 120 s (its default), and the daemon's post of a held
-// review is killed after 3 minutes. Every wait of one run together leaves
-// room in the shorter one for the calls between them.
+// review is killed after 3 minutes. No POST starts past outageCap, and the
+// late looks after a last POST whose outcome is unclear (98 s) still fit
+// the first. With every read of the rest slow too, the run only reads past
+// it (168 s), within the second.
 func TestTheWaitsOfOneRunFitTheJudgesToolCall(t *testing.T) {
-	var sum time.Duration
-	// The outage's waits, the late looks after a last try whose outcome is
-	// unclear, then the read-back of the review and of its comments.
-	for _, d := range slices.Concat(outageWaits, lateLookWaits, readBackWaits, readBackWaits) {
-		sum += d
+	sum := func(ds []time.Duration) (s time.Duration) {
+		for _, d := range ds {
+			s += d
+		}
+		return s
 	}
-	if sum >= 115*time.Second {
-		t.Errorf("the waits of one run add up to %s", sum)
+	if s := sum(outageWaits); s > outageCap {
+		t.Errorf("the waits between POSTs are %s, past the cap %s: the last is never used", s, outageCap)
+	}
+	late := outageCap + sum(lateLookWaits)
+	if late > 100*time.Second {
+		t.Errorf("the late looks end after %s", late)
+	}
+	// The looks (at once and after each late wait), then the read-back of
+	// the review and of its comments, each read again after readBackWaits.
+	reads := time.Duration(1+len(lateLookWaits)+2) * sum(readBackWaits)
+	if worst := late + reads; worst > 170*time.Second {
+		t.Errorf("the waits of one run add up to %s", worst)
 	}
 }
 

@@ -4697,8 +4697,10 @@ there and runs the line, which:
 4. posts the review once on the reviewed head, the JSON on gh's stdin: a 422 refusing a verdict on the
    identity's own PR is retried once as `COMMENT` (`event_downgraded`); a 422 whose details say only that
    GitHub's Git service is unavailable is GitHub's own outage, so the review is posted again after 10, 20 and
-   40 seconds, each time only when a look finds no review with the marker (a look that fails is `error`);
-   another refusal, or an outage that outlasts the waits, is `rejected`; and a failure whose outcome is unclear (a 502, an empty answer, a dropped connection) is settled by
+   40 seconds, each time only when a look finds no review with the marker (a look that fails is `error`) and
+   never more than 85 seconds after the run's start, slow reads and calls counted;
+   another refusal, or an outage that outlasts the waits, is `rejected`; and a failure whose
+   outcome is unclear (a 502, an empty answer, a dropped connection) is settled by
    looking for the marker again, at once and after 3 and 10 more seconds (GitHub can list a review whose
    answer was lost a little late); with no review carrying it, it is `error`, and the review is never
    posted again (GitHub can list it later still, and cannot delete a submitted review; the pipeline's own

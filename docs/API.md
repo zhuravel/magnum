@@ -41295,7 +41295,7 @@ func Run(ctx context.Context, d Deps, o Options, data []byte) Outcome
     check its inline anchors against the pull request's diff, look for a review
     already carrying the run's marker, then post (or, in a dry run, plan) the
     review once and read it back. A POST that GitHub's own outage refused goes
-    out again (outageWaits), after a look for the marker.
+    out again (outageWaits, within outageCap), after a look for the marker.
 
 func RunReplies(ctx context.Context, d Deps, o Options, data []byte) Outcome
     RunReplies posts the judge's replies file data for the run o names (o's head
