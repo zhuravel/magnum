@@ -112,7 +112,10 @@ func (h *harness) mergeCalls(ids []int, entries ...string) string {
 // day's cap is still the author's.
 func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 	storetest.Parallel(t)
-	const off = `{"since":"2026-10-05T07:00:00Z","by":"magnum fix --off"}`
+	const (
+		off    = `{"since":"2026-10-05T07:00:00Z","by":"magnum fix --off"}`
+		inLine = "**Merge:** not yet. The fixer waits in line: "
+	)
 	for _, left := range []struct {
 		name, result, priority string
 	}{{"only optional items left", mergeResultOptional, "P3"}, {"a P2 left", mergeResultProblem, "P2"}} {
@@ -132,6 +135,11 @@ func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 			waitsFor := func(why string) OpenVerdict {
 				return OpenVerdict{Verdict: OpenWaits, Why: why, Head: statusHead, At: at, Open: 1}
 			}
+			noFixer, ok := ParseOpenVerdict(`{"verdict":"waits","why":"this watch has no fixer role","open":1,"no_fixer":true,"head":"` + statusHead +
+				`","at":"` + store.FormatTime(at) + `","until":"` + store.FormatTime(at.Add(5*time.Minute)) + `"}`)
+			if !ok {
+				t.Fatal("the verdict of a start refused for want of a fixer does not parse")
+			}
 			loopsUsed := OpenVerdict{Verdict: OpenNeedsYou, Why: "3 loops today: f starts another", Head: statusHead, At: at, Open: 1,
 				Needs: []fixwork.OpenNeed{{Kind: "loop", Reason: fixwork.ReasonLoopsUsed, URL: pr.URL}}}
 			for _, c := range []struct {
@@ -140,7 +148,7 @@ func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 				fixOff, loop, ledger string
 				paused               bool
 				verdict              OpenVerdict
-				want                 string // with a P2 left
+				want                 string // with a P2 left; one that says who works is the same with P3s alone, without the problem
 			}{
 				{"needs you", "held", 2, "", held, "", false, needsYou,
 					mergeNobody + "the fix loop waits for the author's decision on [1 finding](" + mergeCallThread + "). 2 optional left."},
@@ -148,8 +156,6 @@ func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 					mergeNobody + "the author stopped the fix loop, " + mergeLeft},
 				{"aborted, by the verdict's words alone", "idle", 2, "", `{"ended": "stopped"}`, "", false, waitsFor(stop.Words()),
 					mergeNobody + "the author stopped the fix loop, " + mergeLeft},
-				{"aborted, by the loop's record and a wait that names no end", "idle", 2, "", `{"ended": "stopped"}`, "", false,
-					waitsFor("autofix starts no loop on a1b2c3d"), mergeNobody + "the author stopped the fix loop, " + mergeLeft},
 				{"off", "idle", 0, off, "", "", false, OpenVerdict{Verdict: OpenOff, Why: "fix is off", Off: fixwork.OpenOffFixOff, Head: statusHead, At: at},
 					mergeNobody + "automatic fixes are off for this PR, " + mergeLeft},
 				{"cap reached", "held", 5, "", `{"ended": "capped"}`, "", false, needsYou,
@@ -157,7 +163,15 @@ func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 				{"paused", "idle", 0, "", "", "", true, waitsFor("paused by you: 1 finding waits for `magnum resume`"),
 					mergeNobody + "automatic fixes are paused, " + mergeLeft},
 				{"paused with a fix in line", "queued", 1, "", "", "", true, waitsFor(fixwork.QueuedFixWords + "when the factory's pause ends"),
-					mergeNobody + "automatic fixes are paused, " + mergeLeft},
+					inLine + mergeLeft},
+				{"paused with a fix you asked for", "queued", 1, "", `{"by": "magnum fix"}`, "", true,
+					OpenVerdict{Verdict: OpenFixing, Why: "the fix loop runs", Head: statusHead, At: at}, inLine + mergeLeft},
+				{"paused with a loop that starts", "fixing", 1, "", `{"by": "magnum fix", "unstarted": true}`, "", true,
+					OpenVerdict{Verdict: OpenFixing, Why: "the fix loop runs", Head: statusHead, At: at}, inLine + mergeLeft},
+				{"no end named, after a stop that ended", "idle", 2, "", `{"ended": "stopped"}`, "", false,
+					waitsFor("the PR changed during the look; the next look decides on it"), inLine + mergeLeft},
+				{"no fixer until you move", "idle", 0, "", "", "", false, noFixer,
+					mergeNobody + "no fixer can work on this PR, " + mergeLeft},
 				{"the day's loops used up", "idle", 2, "", `{"ended": "done"}`, "", false, loopsUsed,
 					mergeNobody + "automatic fixes reached their daily limit of loops, " + mergeLeft},
 			} {
@@ -167,7 +181,10 @@ func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 				h.mergeVerdict(c.verdict)
 				h.mergeLooked(h.clock.Now())
 				want := c.want
-				if left.priority == "P3" {
+				switch {
+				case left.priority == "P3" && strings.HasPrefix(want, inLine):
+					want = mergeInLine
+				case left.priority == "P3":
 					want = mergeLineYes
 				}
 				if got := h.mergeLineNow(); got != want {
@@ -269,6 +286,15 @@ func TestMagnumsOwnStoppedLoopIsNoFixerInLine(t *testing.T) {
 			h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
 			verdict(OpenVerdict{Verdict: OpenWaits, Why: "daemon paused: 1 finding waits for `magnum resume`", Open: 1})
 			check("a pause of magnum's", "automatic fixes are paused")
+			h.e.setKV(h.ctx, KVPRFixHeld(pr.ID), `{"why":"the GitHub budget"}`)
+			want := "**Merge:** not yet. The fixer waits in line: " + mergeLeft
+			if !left.p2 {
+				want = mergeInLine
+			}
+			if got := h.mergeLineNow(); got != want {
+				t.Errorf("a fix you asked for, held in line under magnum's pause: %q\nwant %q", got, want)
+			}
+			h.e.delKV(h.ctx, KVPRFixHeld(pr.ID))
 			h.e.delKV(h.ctx, store.KVDaemonPaused)
 
 			if _, err := h.st.DB().ExecContext(h.ctx, `UPDATE prs SET state = ?, last_error = ? WHERE id = ?`, store.PRNeedsAttention,
@@ -361,6 +387,41 @@ func TestAutofixOwnIsNotKnownBeforeTheRoundsEndDecided(t *testing.T) {
 	if got := h.mergeLineNow(); got != mergeLineYes {
 		t.Errorf("a daemon that started after the review: %q\nwant %q", got, mergeLineYes)
 	}
+	// Posted right before a restart: the new daemon took the round over, and
+	// its end still starts a loop on a review older than the daemon.
+	round := fmt.Sprintf("pr.%d.fix_round", pr.ID)
+	h.advance(time.Second)
+	h.e.setKV(h.ctx, round, store.FormatTime(h.clock.Now()))
+	if got := h.mergeLineNow(); got != mergeNotLooked {
+		t.Errorf("a round this daemon took over, whose end is still to come: %q\nwant %q", got, mergeNotLooked)
+	}
+	h.advance(time.Second)
+	h.e.setKV(h.ctx, store.KVDaemonStartedAt, store.FormatTime(h.clock.Now()))
+	if got := h.mergeLineNow(); got != mergeLineYes {
+		t.Errorf("a round of the daemon before, which nobody took over: %q\nwant %q", got, mergeLineYes)
+	}
+	h.e.fixDecided(h.ctx, pr.ID, 0)
+	if v, ok := kvValue(h, round); ok {
+		t.Errorf("the round's end left its mark %q", v)
+	}
+}
+
+// A round marks itself as one whose end is to come while it runs, and its
+// end takes the mark away.
+func TestARoundMarksItsEndAsToCome(t *testing.T) {
+	h := mergeLineHarness(t)
+	h.mergeQueued(mergeOwn(statusHead))
+	round, during := fmt.Sprintf("pr.%d.fix_round", h.pr(7).ID), false
+	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
+		_, during, _ = h.st.GetKV(h.ctx, round)
+		return h.rd.posted(h.ctx, in, 1)
+	}
+	h.advance(5 * time.Minute)
+	h.tick()
+	h.wantState(7, store.PRReviewed)
+	if v, after := kvValue(h, round); !during || after {
+		t.Errorf("the mark stands during the round: %v, after its end: %v (%q); want only during it", during, after, v)
+	}
 }
 
 // Under autofix = "own" at the factory the fixer waits in line only until
@@ -421,15 +482,15 @@ func TestAFactorysSilenceLeavesACleanLine(t *testing.T) {
 	h.mergeLooked(h.clock.Now())
 	h.tick()
 	c := h.statusComment(7)
-	if got := mergeLineOf(t, c); got != mergeLineYes {
-		t.Fatalf("a clean PR the factory looks at: %q\nwant %q", got, mergeLineYes)
+	if got := mergeLineOf(t, c); got != mergeLineIdle {
+		t.Fatalf("a clean PR the factory looks at: %q\nwant %q", got, mergeLineIdle)
 	}
 	edits := h.statusEdits()
 	for i := range 4 {
 		h.advance(7 * time.Minute) // the factory's last look is now older than four of its polls
 		h.tick()
-		if got := h.mergeLineNow(); got != mergeLineYes {
-			t.Fatalf("silence %d: %q\nwant %q", i+1, got, mergeLineYes)
+		if got := h.mergeLineNow(); got != mergeLineIdle {
+			t.Fatalf("silence %d: %q\nwant %q", i+1, got, mergeLineIdle)
 		}
 		h.mergeLooked(h.clock.Now())
 		h.advance(3 * time.Minute)

@@ -232,7 +232,7 @@ func TestStatusOfAPRShowsTheMergeLine(t *testing.T) {
 		{701, "the reviewer at work", "not yet · magnum reviews a1b2c3d now"},
 		{702, "the fixer at work", "not yet · the fixer works on it now (cycle 2 of 5) · 3 problems to fix · 4 optional left"},
 		{703, "the re-review of the fixer's push", "not yet · the fixer pushed b2c3d4e and magnum reviews it now (cycle 2 of 5)"},
-		{704, "clean", "yes · nobody works on it · no open problems, CI passed, approved · 2 optional left"},
+		{704, "clean", "yes · nobody works on it · no open problems of magnum's review, CI passed, approved · 2 optional left"},
 		{705, "held for your decision",
 			`not yet · waits for you: decide "Keep the old rate limit, or use the new one?" · then a reviewer's change request · 5 optional left`},
 		{706, "the cap reached", "not yet · waits for you: the fix loop stopped at its limit of 5 cycles · then 2 problems to fix · 1 optional left"},
@@ -294,7 +294,7 @@ func TestStatusOfAPRSaysWhyTheLookWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const merge = "  merge:     yes · nobody works on it · no open problems, CI passed, approved · 2 optional left\n"
+	const merge = "  merge:     yes · nobody works on it · no open problems of magnum's review, CI passed, approved · 2 optional left\n"
 	for _, c := range []struct {
 		verdict, why, want string
 	}{
@@ -325,20 +325,23 @@ func TestStatusOfAPRSaysWhyTheLookWaits(t *testing.T) {
 }
 
 // A pause asked of the factory (`magnum pause`, pause.json) reaches the
-// merge line of a PR it fixes on both of your screens: a fix in line starts
-// none until the pause ends, so `magnum status <pr>` and the board name no
-// fixer in line and say "automatic fixes are paused" instead. With no
-// pause, and after one whose end passed, the fixer waits in line. Mutant:
-// the pause not passed to engine.MergeFactory by the card or by the board.
+// merge line of a PR it fixes on both of your screens: a loop the look
+// would start starts none until the pause ends, so `magnum status <pr>` and
+// the board name no fixer in line and say "automatic fixes are paused"
+// instead. With no pause, and after one whose end passed, the fixer waits in
+// line, and so does a fix the factory queued already, under a pause too.
+// Mutant: the pause not passed to engine.MergeFactory by the card or by the
+// board.
 func TestThePauseAskedOfTheFactoryReachesTheMergeLine(t *testing.T) {
 	_, st, d, now := statusFixture(t)
 	ctx := context.Background()
 	d.Config.Factory.Fix = config.FactoryFixOn
+	d.Config.Pipeline.Autofix = config.AutofixOpen
 	f := newFixFactory(t, st, d.Layout)
 	pr := statusMergeSeed(t, st, now, statusMergePR{n: 713, result: `{"event":"COMMENT","verdict":"blocking","findings":{"P2":1,"P3":3}}`})
 	f.own(pr)
-	f.work(smRepo, 713, registry.PRWorkQueued, 1, nil)
-	f.file(smRepo, 713, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: fixwork.QueuedFixWords + fixwork.QueuedFixNextTick,
+	f.work(smRepo, 713, registry.PRWorkIdle, 1, nil)
+	f.file(smRepo, 713, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: "settling: 1 finding waits",
 		Head: smHead, At: time.Now().Add(time.Minute), Open: 1})
 	// The card reads at the fixture's clock, the board at the wall's: each
 	// daemon looked a moment before that.
@@ -386,6 +389,9 @@ func TestThePauseAskedOfTheFactoryReachesTheMergeLine(t *testing.T) {
 	check("no pause", inLine, "fixing 1/3")
 	pause(factory.Pause{Generation: 1, Since: now.Add(-time.Hour)})
 	check("a pause until `magnum resume`", paused, "paused")
+	f.work(smRepo, 713, registry.PRWorkQueued, 1, nil)
+	check("a fix queued before the pause", inLine, "fixing 1/3")
+	f.work(smRepo, 713, registry.PRWorkIdle, 1, nil)
 	if err := factory.RemovePause(d.Layout); err != nil {
 		t.Fatal(err)
 	}

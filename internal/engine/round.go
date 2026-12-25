@@ -52,9 +52,11 @@ func backoff(attempts int) time.Duration {
 // reservation (reservedRound). Either way the round's end is then recorded
 // as over for the fix loop of the review it posted (fixDecided,
 // status_comment_merge.go), which the merge line of autofix = "own" waits
-// for.
+// for; until then kvPRFixRound says that the round's end is still to come,
+// also to a daemon that took the round over from the one before it.
 func (e *Engine) launch(ctx, rctx context.Context, job *roundJob) {
 	subject := prSubject(job.repo, job.pr.Number)
+	e.setKV(ctx, kvPRFixRound(job.pr.ID), store.FormatTime(e.now()))
 	e.roundTails.Add(1) // while the reservation is still held: no gap for restartBusy
 	e.roundWG.Go(func() {
 		defer e.roundTails.Add(-1)

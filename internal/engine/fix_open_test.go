@@ -19,6 +19,7 @@ import (
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // openHarness is autofixHarness with autofix = "open": the operator's PR
@@ -827,6 +828,50 @@ func TestARefusedStartIsTriedAgainAfterFiveMinutes(t *testing.T) {
 	h.tick()
 	if n := len(h.fixRuns(h.pr(2).ID)); n != 1 {
 		t.Errorf("fix runs = %d five minutes later, want the loop", n)
+	}
+}
+
+// A start that only your move frees (a pin, no fix role for the repository)
+// says so in the verdict, at every look: while the refusal stands and when it
+// is asked again. The merge line then names no fixer in line, and why. A
+// refusal that clears by itself (TestARefusedStartIsTriedAgainAfterFiveMinutes)
+// says nothing of it.
+func TestAStartOnlyYouCanFreeSaysThatNoFixerComes(t *testing.T) {
+	storetest.Parallel(t)
+	for _, c := range []struct {
+		name, why string
+		block     func(h *harness)
+	}{
+		{"a pinned slot", "is pinned (magnum unpin)", func(h *harness) {
+			if err := h.st.UpdateSlotFields(h.ctx, h.slot("review1").ID, func(u *store.SlotUpdate) { u.Set("pinned", true) }); err != nil {
+				h.t.Fatal(err)
+			}
+		}},
+		{"no fix role", "no fix role for talkable/talkable", func(h *harness) { h.cfg.Watches[0].FixRole = new("") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, git := openHarness(t, findings(map[string]int{}, "COMMENTED"))
+			h.setThreads(h.colleagueThread(4322458360))
+			fixer(h, git, "", func(run store.Run) string { return fixReport(run.ID, "nothing", "0 threads", "none") })
+			h.tick() // reviewed
+			c.block(h)
+			h.pastSettle()
+			for _, after := range []time.Duration{0, time.Minute, 5 * time.Minute} {
+				h.advance(after)
+				h.tick()
+				h.wantOpen(OpenWaits, c.why)
+				if raw, _ := kvValue(h, KVPROpen(h.pr(2).ID)); !strings.Contains(raw, `"no_fixer":true`) {
+					t.Errorf("%s later the verdict does not say that no fixer can start: %s", after, raw)
+				}
+				f := MergeLineFacts(h.ctx, h.st, h.cfg, nil, "talkable/talkable", h.pr(2), h.clock.Now())
+				if f.Look != waits.MergeLookNone || f.Fix.State != waits.MergeFixNoFixer {
+					t.Errorf("%s later the merge line reads look %q with the loop %q, want none with no fixer", after, f.Look, f.Fix.State)
+				}
+			}
+			if n := len(h.fixRuns(h.pr(2).ID)); n != 0 {
+				t.Errorf("fix runs = %d over a start that is refused", n)
+			}
+		})
 	}
 }
 

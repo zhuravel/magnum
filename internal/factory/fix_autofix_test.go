@@ -338,8 +338,9 @@ func (r *settleRig) autofixDecision() factoryread.Autofix {
 func TestAutofixOwnRecordsTheReviewItRefuses(t *testing.T) {
 	r := ownShop(t)
 	r.fixTick()
-	if got := r.autofixDecision(); got.Review != "r-review" || got.Refused != "" {
-		t.Fatalf("after the queue: %+v, want the review it queued on and no refusal", got)
+	queued := r.autofixDecision()
+	if queued.Review != "r-review" || queued.Refused != "" || queued.At.IsZero() {
+		t.Fatalf("after the queue: %+v, want the review it queued on, when, and no refusal", queued)
 	}
 	w := r.shopWork()
 	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, registry.PRWorkIdle, func(u *registry.PRWorkUpdate) {
@@ -349,7 +350,7 @@ func TestAutofixOwnRecordsTheReviewItRefuses(t *testing.T) {
 	}
 	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head, pr.Review.SHA, pr.Review.RunID = headB, headB, "r-rereview" })
 	r.fixTick()
-	want := factoryread.Autofix{Review: "r-review", Refused: "r-rereview", Why: factoryread.AutofixOwnPush}
+	want := factoryread.Autofix{Review: "r-review", At: queued.At, Refused: "r-rereview", Why: factoryread.AutofixOwnPush}
 	if got := r.autofixDecision(); got != want {
 		t.Fatalf("a review of the loop's own push: %+v, want %+v", got, want)
 	}

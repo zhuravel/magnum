@@ -900,7 +900,7 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 		return v
 	}
 	if now := e.now(); !l.WaitAt.IsZero() && now.Sub(l.WaitAt) < openReadRetry {
-		v.Verdict, v.Why, v.Until = OpenWaits, l.WaitWhy, l.WaitAt.Add(openReadRetry)
+		v.Verdict, v.Why, v.Until, v.NoFixer = OpenWaits, l.WaitWhy, l.WaitAt.Add(openReadRetry), l.WaitNoFixer
 		return v
 	}
 	switch cur, err := e.st.PRByID(ctx, pr.ID); {
@@ -942,6 +942,7 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 	var budget *githubBudgetError
 	var unchecked *mergeUncheckedError
 	var noSlot noFreeFixSlot
+	l.WaitNoFixer = false
 	switch {
 	case err == nil:
 		if pool != nil {
@@ -952,7 +953,7 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 		} else {
 			l.Starts = append(l.Starts, cmp.Or(job.state.StartedAt, e.now())) // the loop's own time, which its end without a slot names
 		}
-		l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy = "", "", time.Time{}, ""
+		l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy, l.WaitNoFixer = "", "", time.Time{}, "", false
 		counts := map[string]int{}
 		for _, it := range work {
 			counts[it.Class+":"+it.Kind]++
@@ -982,7 +983,8 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", Reason: fixwork.ReasonRefused, URL: pr.URL})
 	default:
 		v.Verdict, v.Why = OpenWaits, oneLine(err.Error(), 300)
-		l.WaitAt, l.WaitWhy = e.now(), v.Why
+		_, v.NoFixer = errors.AsType[noFixerError](err) // no fixer until the operator moves, whenever the look asks again
+		l.WaitAt, l.WaitWhy, l.WaitNoFixer = e.now(), v.Why, v.NoFixer
 		e.log.Info("autofix open: no fix loop started", "subject", subject, "why", v.Why)
 	}
 	return v

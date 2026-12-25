@@ -21,9 +21,10 @@ const (
 )
 
 // mergeClean are the facts of your PR with nothing left: reviewed at its
-// head, its checks passed, approved, the merge yours.
+// head, nothing open by the look, its checks passed, approved, the merge
+// yours.
 func mergeClean() waits.MergeLineFacts {
-	return waits.MergeLineFacts{Head: mergeHead, Reviewed: true, Optional: 2, CI: waits.MergeCIPassed, Decision: "APPROVED",
+	return waits.MergeLineFacts{Head: mergeHead, Reviewed: true, Look: waits.MergeLookIdle, Optional: 2, CI: waits.MergeCIPassed, Decision: "APPROVED",
 		Verdict: waits.MergeVerdict{Class: waits.MergeYours}, Fresh: true}
 }
 

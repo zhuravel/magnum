@@ -562,7 +562,7 @@ func (e *Engine) prepareFix(ctx context.Context, pr store.PR, prev FixState, pin
 	low, isLow := e.githubLow(w.PollIdentity)
 	role, ok := e.cfg.FixRoleFor(w)
 	if !ok {
-		return nil, fmt.Errorf("no fix role for %s", full)
+		return nil, noFixerError{fmt.Errorf("no fix role for %s", full)}
 	}
 	if err := e.flaggedRole(ctx, label, pr.ID, role); err != nil { // codex_flag.go: the flagged kind never fixes the PR
 		return nil, err
@@ -570,13 +570,13 @@ func (e *Engine) prepareFix(ctx context.Context, pr store.PR, prev FixState, pin
 	fixer := e.cfg.IdentityByName(role.Identity)
 	switch {
 	case fixer == nil:
-		return nil, fmt.Errorf("no identity %s for the fix role", role.Identity)
+		return nil, noFixerError{fmt.Errorf("no identity %s for the fix role", role.Identity)}
 	case fixer.Kind == "app" && !e.cfg.DedicatedFixApp(fixer.Name): // a poll identity the role took (an explicit one is a config error)
-		return nil, fmt.Errorf("the fix role's identity %s is the App magnum reviews as. Set fix_identity to your gh identity or a dedicated App", fixer.Name)
+		return nil, noFixerError{fmt.Errorf("the fix role's identity %s is the App magnum reviews as. Set fix_identity to your gh identity or a dedicated App", fixer.Name)}
 	case fixer.Kind == "app" && !slices.ContainsFunc(fixer.TokenRepositories, func(r string) bool { return strings.EqualFold(r, repo.Name) }):
 		// Its tokens reach token_repositories alone: the mint would work and
 		// every gh call and the push then fail, after the fixer's work.
-		return nil, fmt.Errorf("the fixer App %s's tokens do not reach %s: add %s to its token_repositories", fixer.Name, full, repo.Name)
+		return nil, noFixerError{fmt.Errorf("the fixer App %s's tokens do not reach %s: add %s to its token_repositories", fixer.Name, full, repo.Name)}
 	}
 	cur, running, err := e.fixState(ctx, pr.ID)
 	switch {
@@ -744,7 +744,7 @@ func (e *Engine) prepareFix(ctx context.Context, pr store.PR, prev FixState, pin
 func fixSlotRefusal(label string, pr store.PR, slot store.Slot, has bool, pin fixPin, stood bool, on string) error {
 	switch {
 	case !has && pr.Pinned && pin == fixPinRefuses:
-		return fmt.Errorf("%s is pinned (magnum unpin)", label)
+		return noFixerError{fmt.Errorf("%s is pinned (magnum unpin)", label)}
 	case !has:
 		return nil
 	case slot.State == store.SlotBroken || slot.State == store.SlotLost:
@@ -752,7 +752,7 @@ func fixSlotRefusal(label string, pr store.PR, slot store.Slot, has bool, pin fi
 	case slot.State != store.SlotClaimed && slot.State != store.SlotHeld:
 		return fmt.Errorf("%s: slot %s is %s", label, slot.Name, slot.State)
 	case slot.Pinned && pin == fixPinRefuses:
-		return fmt.Errorf("%s: slot %s is pinned (magnum unpin)", label, slot.Name)
+		return noFixerError{fmt.Errorf("%s: slot %s is pinned (magnum unpin)", label, slot.Name)}
 	case slot.HoldReason != nil:
 		return fmt.Errorf("%s: %s", label, slotHeldReason(slot))
 	case stood && deref(slot.CheckedOutSHA) != pr.HeadSHA: // a push that only merged the base moves no checkout
@@ -784,6 +784,16 @@ func (e *Engine) fixSlotFree(ctx context.Context, repo store.Repo, pr store.PR, 
 	why := e.needSlot(ctx, *pool, prSubject(repo, pr.Number))
 	return noFreeFixSlot{repo: pool.Repo, label: label, why: why}
 }
+
+// noFixerError is a refusal of a fix that only the operator's move clears:
+// no fixer can start on the PR until then, whenever the look asks again (no
+// fix role, an identity that cannot fix, a kind the PR's flag names, a pin).
+// The look's verdict says so (OpenVerdict.NoFixer), which the merge line
+// reads; the words are err's.
+type noFixerError struct{ err error }
+
+func (e noFixerError) Error() string { return e.err.Error() }
+func (e noFixerError) Unwrap() error { return e.err }
 
 // noFreeFixSlot is the refusal of a fix whose PR has no slot while the pool
 // has none free: the retry it names finds the one freed meanwhile. It is

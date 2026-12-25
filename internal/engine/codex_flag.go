@@ -340,8 +340,12 @@ func (e *Engine) flaggedRole(ctx context.Context, label string, prID int64, role
 	if f.unread && f.links != "" {
 		return fmt.Errorf("%s: %s runs on %s, and %s", label, role.Name, f.Who(), f.SkipReason())
 	}
-	return fmt.Errorf("%s: %s runs on %s, and the PR is flagged (%s): %s never works on it again; `magnum codex-flag clear %s` lifts the flag",
+	err := fmt.Errorf("%s: %s runs on %s, and the PR is flagged (%s): %s never works on it again; `magnum codex-flag clear %s` lifts the flag",
 		label, role.Name, f.Who(), f.Short(), f.Who(), label)
+	if f.unread { // a flag that may read at the next look
+		return err
+	}
+	return noFixerError{err}
 }
 
 // flagHolds takes a flagged candidate out of dispatch (holdFlagged) and

@@ -93,7 +93,8 @@ func (h *harness) statusEdits() int { return h.gh.count("edit_issue_comment:talk
 
 const (
 	mergeResultOptional = `{"event":"COMMENT","verdict":"non_blocking","findings":{"P3":2}}`
-	mergeLineYes        = "**Merge:** yes. Nobody works on it: no open problems, CI passed, approved. 2 optional left."
+	mergeLineYes        = "**Merge:** yes. Nobody works on it: no open problems of Magnum's review, CI passed, approved. 2 optional left."
+	mergeLineIdle       = "**Merge:** yes. Nobody works on it: no open problems, CI passed, approved. 2 optional left." // the look decided
 )
 
 // The status comment of the operator's own PR leads with the merge line:

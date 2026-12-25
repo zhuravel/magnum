@@ -13,10 +13,10 @@ const (
 )
 
 // mlClean is example/app#7 with nothing left: magnum reviewed its head,
-// nobody works on it, its checks passed, it is approved and the merge
-// judge leaves the merge to its author.
+// nobody works on it, the look found nothing open, its checks passed, it is
+// approved and the merge judge leaves the merge to its author.
 func mlClean() MergeLineFacts {
-	return MergeLineFacts{Head: mlHead, Reviewed: true, Optional: 2, CI: MergeCIPassed, Decision: "APPROVED",
+	return MergeLineFacts{Head: mlHead, Reviewed: true, Look: MergeLookIdle, Optional: 2, CI: MergeCIPassed, Decision: "APPROVED",
 		Verdict: MergeVerdict{Class: MergeYours}, Fresh: true}
 }
 

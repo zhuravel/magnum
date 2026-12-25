@@ -148,15 +148,16 @@ type FixLoop struct {
 // Autofix is what the factory's autofix = "own" last decided on a review of
 // magnum's of one PR (autofix.json in the PR work's folder, which the
 // factory's fix_autofix.go writes): the run of the review it queued a loop
-// on (Review), and the run of the one it refuses to queue a loop on for a
+// on (Review), recorded at At, right before the queue, and the run of the one it refuses to queue a loop on for a
 // reason that does not clear by itself (Refused), with that reason (Why:
 // AutofixOwnPush, AutofixNoFixer; another word is a later build's). The
 // review side's merge line reads the refusal: no fixer comes for that
 // review.
 type Autofix struct {
-	Review  string `json:"review"`
-	Refused string `json:"refused"`
-	Why     string `json:"why"`
+	Review  string    `json:"review"`
+	At      time.Time `json:"at"`
+	Refused string    `json:"refused"`
+	Why     string    `json:"why"`
 }
 
 // Why autofix = "own" refuses a review for good (Autofix.Why).

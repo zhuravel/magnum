@@ -1,0 +1,133 @@
+package waits
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// Every state the types of the merge line allow, by its literal, so that a
+// state added to them is missing here until someone says what it means for
+// a "yes" (TestTheProofsStatesAreAllOfTheTypes).
+var (
+	mlRounds = []string{"", "due", "runs", "unknown"}
+	mlFixes  = []string{"", "works", "pushed", "queued", "held", "capped", "stopped", "failed", "off", "paused", "ended", "no_fixer",
+		"daily_cap", "restart", "unread", "stale"}
+	mlLooks = []string{"", "idle", "due", "waits", "needs_you", "unknown"}
+	mlCI    = []string{"", "passed", "none", "failed", "runs", "missing"}
+	mlStage = []string{"", "first", "deploying", "retrying", "unread", "unlisted"}
+)
+
+// "yes" is one positive proof: over every combination of the round, the
+// fix loop, the look, the checks and the staging deploy that the types
+// allow, and of a state no build knows yet, the answer is "yes" only for the
+// combinations listed here, in which no review and no fixer can start by
+// itself or by an earlier request. A state nobody listed is "not known yet"
+// where nothing else blocks, and never says that nobody works on the PR.
+func TestYesIsOnlyForTheListedStates(t *testing.T) {
+	t.Parallel()
+	const later = "a_later_builds"
+	rests := []string{"", "capped", "stopped", "failed", "off", "paused", "ended", "no_fixer", "daily_cap"}
+	yes := 0
+	for _, round := range append(slices.Clone(mlRounds), later) {
+		for _, fix := range append(slices.Clone(mlFixes), later) {
+			for _, optional := range []bool{false, true} {
+				for _, look := range append(slices.Clone(mlLooks), later) {
+					for _, ci := range append(slices.Clone(mlCI), later) {
+						for _, stage := range append(slices.Clone(mlStage), later) {
+							f := mlWith(func(f *MergeLineFacts) {
+								f.Round, f.Look, f.CI, f.Staging = MergeRound(round), MergeLook(look), MergeCI(ci), MergeStaging(stage)
+								f.Fix = MergeFix{State: MergeFixState(fix), Cycle: 2, Cap: 5, Optional: optional}
+							})
+							want := round == "" && (slices.Contains(rests, fix) || fix == "held" && optional) && (look == "" || look == "idle") &&
+								(ci == "passed" || ci == "none") && stage == ""
+							l := MergeLineOf(f)
+							if got := l.Answer == MergeYes; got != want {
+								t.Fatalf("round %q, loop %q (optional %v), look %q, checks %q, staging %q: %q, want a yes: %v", round, fix, optional, look, ci, stage,
+									l.Public, want)
+							}
+							if want {
+								yes++
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if yes != (len(rests)*2+1)*2*2 { // each at rest with and without optional calls, held with them alone; two looks; two CI states
+		t.Errorf("%d combinations are a yes, want %d", yes, (len(rests)*2+1)*2*2)
+	}
+	for name, change := range map[string]func(*MergeLineFacts){
+		"a round": func(f *MergeLineFacts) { f.Round = later },
+		"a loop":  func(f *MergeLineFacts) { f.Fix.State = later },
+		"a look":  func(f *MergeLineFacts) { f.Look = later },
+	} {
+		const want = "**Merge:** not known yet. Magnum cannot tell who works on it: Magnum cannot tell whether a review or a fix of `a1b2c3d` still comes. 2 optional left."
+		if l := MergeLineOf(mlWith(change)); l.Public != want || l.Short != "looking" {
+			t.Errorf("%s of a later build: %q, %q\nwant %q", name, l.Public, l.Short, want)
+		}
+		if l := MergeLineOf(mlWith(func(f *MergeLineFacts) { change(f); f.Problems = 1 })); strings.Contains(l.Public, "Nobody") {
+			t.Errorf("%s of a later build beside a problem says that nobody works on the PR: %q", name, l.Public)
+		}
+	}
+}
+
+// The product above covers every constant of its types: a state added to
+// mergeline.go fails here until the lists, and so the proof, name it.
+func TestTheProofsStatesAreAllOfTheTypes(t *testing.T) {
+	t.Parallel()
+	file, err := parser.ParseFile(token.NewFileSet(), "mergeline.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string][]string{}
+	for _, d := range file.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.CONST {
+			continue
+		}
+		for _, s := range g.Specs {
+			v := s.(*ast.ValueSpec)
+			typ, ok := v.Type.(*ast.Ident)
+			if !ok {
+				continue
+			}
+			for _, x := range v.Values {
+				lit, ok := x.(*ast.BasicLit)
+				if !ok {
+					t.Fatalf("a constant of %s is no literal", typ.Name)
+				}
+				text, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				found[typ.Name] = append(found[typ.Name], text)
+			}
+		}
+	}
+	for typ, want := range map[string][]string{"MergeRound": mlRounds, "MergeFixState": mlFixes, "MergeLook": mlLooks, "MergeCI": mlCI,
+		"MergeStaging": mlStage} {
+		if got := slices.Sorted(slices.Values(found[typ])); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Errorf("%s has the states %q, the proof's test lists %q: say what the new one means for a yes", typ, got, want)
+		}
+	}
+}
+
+// "No open problems" of everyone is what a look that decided says. Where
+// none does (no automatic fix covers the PR, or its loop stopped), magnum
+// knows of its own review alone, and the line says so.
+func TestYesWithoutALookSpeaksOfMagnumsReviewAlone(t *testing.T) {
+	t.Parallel()
+	l := MergeLineOf(mlWith(func(f *MergeLineFacts) { f.Look = MergeLookNone }))
+	if want := "**Merge:** yes. Nobody works on it: no open problems of Magnum's review, CI passed, approved. 2 optional left."; l.Public != want {
+		t.Errorf("public\n  %s\nwant\n  %s", l.Public, want)
+	}
+	if want := "merge: yes · nobody works on it · no open problems of magnum's review, CI passed, approved · 2 optional left"; l.Local != want {
+		t.Errorf("local\n  %s\nwant\n  %s", l.Local, want)
+	}
+}

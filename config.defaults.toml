@@ -288,8 +288,8 @@ shimmer = true                    # a PR magnum approved that GitHub still block
                                   # ("✔ lift your ✗" when your changes request is the only one) in a rainbow that
                                   # slides while it is on screen; false keeps the colors still (NO_COLOR: reverse video)
 own_prs = "board"                 # where your own open PRs are listed: "board" keeps them on the PR board, each
-                                  # tagged with its autofix = "open" verdict ("open: needs you", the card's
-                                  # "verdict:" line); "factory" lists them on the factory screen alone (beside
+                                  # tagged with the word of its merge line ("merge: needs you", the card's
+                                  # "merge:" line); "factory" lists them on the factory screen alone (beside
                                   # its tasks, with f, F, K, r, R, z, M and U) and the board's open PRs leave them out (drafts, closed ones
                                   # and those of a repository no [[watch]] covers stay), its footer counting them
 

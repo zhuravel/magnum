@@ -434,7 +434,7 @@ func (s *lookStep) startStands() (fixwork.OpenVerdict, bool) {
 		return v, true
 	}
 	if !l.WaitAt.IsZero() && now.Sub(l.WaitAt) < openReadRetry {
-		v.Verdict, v.Why, v.Until = fixwork.OpenWaits, l.WaitWhy, l.WaitAt.Add(openReadRetry)
+		v.Verdict, v.Why, v.Until, v.NoFixer = fixwork.OpenWaits, l.WaitWhy, l.WaitAt.Add(openReadRetry), l.WaitNoFixer
 		return v, true
 	}
 	return v, false

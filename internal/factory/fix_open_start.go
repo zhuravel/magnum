@@ -211,7 +211,9 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 // fix needs you (kind loop, its reason fixwork.ReasonRefused, as the
 // engine's openStart's) and is not tried again until the PR changes
 // (Refused); any other refusal waits with its words and is asked again
-// openReadRetry later (WaitAt, WaitWhy). magnum's row of the PR is read again right before the
+// openReadRetry later (WaitAt, WaitWhy), one that only your move clears for
+// want of a fixer said as such (NoFixer, WaitNoFixer: no fixer role its watch
+// resolves, or its kind off the PR). magnum's row of the PR is read again right before the
 // queue: a PR whose state, mute, reviewed head or read fingerprint moved
 // since the look began waits for the next look. A review of magnum's that
 // found nothing, and in a manual repository a head no review of magnum's
@@ -232,7 +234,7 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	}
 	refused := func(why string) fixwork.OpenVerdict {
 		v.Verdict, v.Why = fixwork.OpenWaits, textx.Clip(oneLine(why), 300)
-		l.WaitAt, l.WaitWhy = now, v.Why
+		l.WaitAt, l.WaitWhy, l.WaitNoFixer = now, v.Why, v.NoFixer
 		e.log.Info("fix lane: the look: no fix loop queued", "pr", prLabel(ref), "why", v.Why)
 		return v
 	}
@@ -246,6 +248,8 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	}
 	w, err := e.fixWorkAskable(ctx, ref) // magnum's owner row now, the import, the fixer, your opt-out, no loop at work, a held merge
 	if err != nil {
+		c := fixRefusalClass(err) // no fixer can start on it, whenever the look asks again (as autofixOwnPR records)
+		v.NoFixer = c == fixRefusedLaneOff || c == fixRefusedKindOff
 		return refused(err.Error())
 	}
 	ask.Head, ask.At, ask.By, ask.Look = pr.HeadSHA, now.UTC(), engine.AutofixBy, true
@@ -297,7 +301,7 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 		return refused("the fix could not be queued (" + err.Error() + "); the next look tries again")
 	}
 	delete(e.fixNotes, w.ID)
-	l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy = "", "", time.Time{}, ""
+	l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy, l.WaitNoFixer = "", "", time.Time{}, "", false
 	msg := "autofix starts a fix loop on " + fixwork.WorkWords(s.work)
 	if len(ask.Carried) > 0 && len(s.f.Left) > 0 { // fix_open_left.go: beside what a held loop left
 		msg += "; " + fixwork.LeftWords(s.f.Left)

@@ -328,7 +328,7 @@ func TestAFixLoopReadsTheCommitsTheFactoryKept(t *testing.T) {
 
 // What autofix = "own" last decided on a review of magnum's reads from the
 // PR work's folder (FixLoop.Autofix, autofix.json): the review it queued a
-// loop on, and the one it refuses for good with its reason, which the merge
+// loop on, with when, and the one it refuses for good with its reason, which the merge
 // line reads so that it names no fixer in line for that review. A PR with no
 // record, and one whose record is no JSON, read none: an unread decision
 // decides nothing. Mutant: the record not read.
@@ -342,8 +342,9 @@ func TestAFixLoopReadsWhatAutofixOwnDecided(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	at := time.Date(2026, 11, 16, 9, 10, 0, 0, time.UTC)
 	seven, _ := loops.Of("example/shop", 7)
-	if want := (Autofix{Review: "r-1", Refused: "r-2", Why: AutofixOwnPush}); seven.Autofix != want {
+	if want := (Autofix{Review: "r-1", At: at, Refused: "r-2", Why: AutofixOwnPush}); seven.Autofix != want {
 		t.Errorf("#7's autofix decision %+v, want %+v", seven.Autofix, want)
 	}
 	for _, n := range []int{8, 9} {
@@ -351,7 +352,7 @@ func TestAFixLoopReadsWhatAutofixOwnDecided(t *testing.T) {
 			t.Errorf("#%d: autofix decision %+v, unread %q; want none", n, got.Autofix, got.Unread)
 		}
 	}
-	if ten, _ := loops.Of("example/shop", 10); ten.Autofix != (Autofix{Review: "r-3"}) {
+	if ten, _ := loops.Of("example/shop", 10); ten.Autofix != (Autofix{Review: "r-3", At: at}) {
 		t.Errorf("#10, a review it queued a loop on: %+v, want the review and no refusal", ten.Autofix)
 	}
 	if AutofixOwnPush != "own_push" || AutofixNoFixer != "no_fixer" || AutofixFile != "autofix.json" {

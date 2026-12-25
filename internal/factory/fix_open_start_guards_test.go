@@ -34,6 +34,16 @@ func TestTheLookQueuesNoLoopTheFixLaneWouldRefuse(t *testing.T) {
 	if l := r.ledger(); l.WaitAt.IsZero() || !strings.Contains(l.WaitWhy, "no fixer role") {
 		t.Errorf("ledger's wait = %s %q, want the refusal kept for 5 minutes", l.WaitAt, l.WaitWhy)
 	}
+	// Only your move frees such a start, and the verdict says so at every
+	// look: while the refusal stands, and when it is asked again.
+	for _, after := range []time.Duration{0, time.Minute, 5 * time.Minute} {
+		r.clock.Add(after)
+		r.fixTick()
+		r.wantOpen(fixwork.OpenWaits, "no fixer role")
+		if b, err := os.ReadFile(r.e.openPath(r.w)); err != nil || !strings.Contains(string(b), `"no_fixer": true`) {
+			t.Errorf("%s later the verdict does not say that no fixer can start: %s, %v", after, b, err)
+		}
+	}
 }
 
 // The look's start records what it carries (ask.json) before the queue

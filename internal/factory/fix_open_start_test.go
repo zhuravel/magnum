@@ -179,6 +179,9 @@ func TestARefusedStartIsTriedAgainAfterFiveMinutes(t *testing.T) {
 	r.threads.mu.Unlock()
 	r.tick() // the start reads again, and fails
 	r.wantOpen(fixwork.OpenWaits, "could not be read: HTTP 502")
+	if b, err := os.ReadFile(r.e.openPath(r.w)); err != nil || strings.Contains(string(b), "no_fixer") {
+		t.Errorf("a read that failed says that no fixer can start: %s, %v", b, err)
+	}
 	reads := r.threadReads()
 	r.clock.Add(time.Minute)
 	r.tick()

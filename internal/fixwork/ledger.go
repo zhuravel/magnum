@@ -97,6 +97,10 @@ type OpenVerdict struct {
 	// (BehindStop) or the day's cap of loops (BehindCap).
 	Behind     []string `json:"behind,omitempty"`
 	BehindHold string   `json:"behind_hold,omitempty"`
+	// NoFixer: the look would start a loop, and its start is refused until
+	// you move (Ledger.WaitNoFixer): the wait's end (Until) is only when the
+	// look asks again, and no loop comes after it by itself.
+	NoFixer bool `json:"no_fixer,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required
@@ -243,7 +247,8 @@ const OpenStalePolls = 4
 // refused the look's start as nothing to fix, with its sentence (Refused,
 // RefusedWhy: not tried again until the PR changes), and when the fix job
 // last refused it otherwise, with its sentence (WaitAt, WaitWhy: tried
-// again openReadRetry later), and the PR's current spell of activity
+// again openReadRetry later) and whether only your move clears that refusal
+// (WaitNoFixer: no fixer can start on the PR), and the PR's current spell of activity
 // (Spell, the settle's).
 type Ledger struct {
 	Handed      map[string]time.Time `json:"handed,omitempty"`
@@ -263,6 +268,7 @@ type Ledger struct {
 	RefusedWhy  string               `json:"refused_why,omitempty"`
 	WaitAt      time.Time            `json:"wait_at,omitzero"`
 	WaitWhy     string               `json:"wait_why,omitempty"`
+	WaitNoFixer bool                 `json:"wait_no_fixer,omitempty"`
 	Spell       Spell                `json:"spell,omitzero"`
 	// Waited are the reviewers (Account form, lower case) one of whose
 	// items waited for the author, with when the first began to: a loop's

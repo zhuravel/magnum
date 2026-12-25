@@ -134,7 +134,7 @@ func TestADueFixLoopIsNeverYes(t *testing.T) {
 		{"the look could not read GitHub", OpenVerdict{Verdict: OpenUnknown, Head: statusHead, At: at}, mergeNotLooked},
 		{"a verdict of another head", OpenVerdict{Verdict: OpenIdle, Head: statusPush, At: at}, mergeNotLooked},
 		{"a verdict from before the review", OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: pr.ReviewedAt.Add(-time.Minute)}, mergeNotLooked},
-		{"nothing open", OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: at}, mergeLineYes},
+		{"nothing open", OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: at}, mergeLineIdle},
 		{"a PR the look does not cover", OpenVerdict{Verdict: OpenOff, Head: statusHead, At: at, Off: fixwork.OpenOffManual}, mergeLineYes},
 	} {
 		b, err := json.Marshal(c.v)
@@ -153,9 +153,10 @@ func TestADueFixLoopIsNeverYes(t *testing.T) {
 }
 
 // Under autofix = "own" the factory queues a loop on magnum's review of a
-// PR it fixes at its next tick: until its work on the PR moved after that
-// review, the line says that the fixer waits in line, never "yes"; a
-// factory that no longer looks leaves it not known.
+// PR it fixes at its next tick: until its record says what it decided on
+// that review, the line says that the fixer waits in line, or, once its work
+// on the PR moved after the review without one, that it is not known; never
+// "yes". A factory that no longer looks leaves it not known.
 func TestAutofixOwnsLoopAtTheFactoryIsNeverYes(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
@@ -176,6 +177,15 @@ func TestAutofixOwnsLoopAtTheFactoryIsNeverYes(t *testing.T) {
 		t.Errorf("a factory that no longer looks: %q, want %q", got, mergeNotLooked)
 	}
 	h.mergeLooked(h.clock.Now())
+	h.mergeWork(db, "idle", h.clock.Now(), statusHead, 1, 5, "", `{"work": 1, "by": "autofix", "ended": "done"}`)
+	if got := h.mergeLineNow(); got != mergeNotLooked {
+		t.Errorf("a loop that ended after the review, with no decision of autofix on it: %q, want %q", got, mergeNotLooked)
+	}
+	sums, err := h.st.LastReviewSummaries(h.ctx, []int64{pr.ID})
+	if err != nil || sums[pr.ID].RunID == "" {
+		t.Fatalf("the review's run: %+v, %v", sums[pr.ID], err)
+	}
+	h.mergeFile("autofix.json", `{"review":"`+sums[pr.ID].RunID+`","at":"`+store.FormatTime(h.clock.Now().Add(-time.Minute))+`"}`)
 	h.mergeWork(db, "idle", h.clock.Now(), statusHead, 1, 5, "", `{"work": 1, "by": "autofix", "ended": "done"}`)
 	if got := h.mergeLineNow(); got != mergeLineYes {
 		t.Errorf("a loop that ended after the review: %q, want %q", got, mergeLineYes)
@@ -231,7 +241,7 @@ func TestTheMergeLineReadsTheHeadsChecks(t *testing.T) {
 		{"a rollup magnum has not read", with(nil), unread},
 		{"a rollup magnum cannot read", with(new("STALE"), lint(store.CheckPassed)), unread},
 		{"a head without checks", with(new("")),
-			"**Merge:** yes. Nobody works on it: no open problems, no checks to pass, approved. 2 optional left."},
+			"**Merge:** yes. Nobody works on it: no open problems of Magnum's review, no checks to pass, approved. 2 optional left."},
 		{"a green rollup", with(new("SUCCESS"), lint(store.CheckPassed)), mergeLineYes},
 	} {
 		if got := h.mergeLineOfPR(c.pr); got != c.want {
