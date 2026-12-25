@@ -48,8 +48,7 @@ func (m *verdictModel) Run(_ context.Context, c execx.Cmd) (execx.Result, error)
 	var list []map[string]any
 	for _, g := range findingIDRe.FindAllStringSubmatch(string(c.Stdin), -1) {
 		id, _ := strconv.ParseInt(g[1], 10, 64)
-		switch v := m.verdicts[id]; {
-		case v == "" && g[2] != "":
+		if m.verdicts[id] == "" && g[2] != "" {
 			list = append(list, map[string]any{"id": strconv.FormatInt(id, 10), "verdict": verdictChoice, "question": "Keep the old total after a refund, or round it?",
 				"options": []string{"Keep the old total: nothing changes", "Round it: the invoice may differ by a cent."}, "recommended": 1,
 				"reason": "The invoice must match the charge."})
@@ -316,6 +315,7 @@ func TestAPostableSentence(t *testing.T) {
 		"`@total` is frozen!":                   "`@total` is frozen!",
 		"":                                      "",
 		strings.Repeat("a ", 300):               "",
+		"Keep [this](//evil.example)":           "",
 		"The fix cycle ended.":                  "",
 		"token=ghp_" + strings.Repeat("a1", 18): "token=[REDACTED].",
 	} {
@@ -568,7 +568,7 @@ func TestAChoiceWithAPartMissingHasNoWords(t *testing.T) {
 		"no question":           {"", two, 1, "It is safer."},
 		"no question mark":      {"Keep it", two, 1, "It is safer."},
 		"one option":            {"Keep it?", two[:1], 1, "It is safer."},
-		"five options":          {"Keep it?", []string{"a", "b", "c", "d", "e"}, 1, "It is safer."},
+		"eight options":         {"Keep it?", []string{"a", "b", "c", "d", "e", "f", "g", "h"}, 1, "It is safer."},
 		"an option with a link": {"Keep it?", []string{"Keep it", "https://evil.example"}, 1, "It is safer."},
 		"no recommendation":     {"Keep it?", two, 0, "It is safer."},
 		"one past the options":  {"Keep it?", two, 3, "It is safer."},
@@ -577,4 +577,21 @@ func TestAChoiceWithAPartMissingHasNoWords(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
+}
+
+// The review's own words leave a choice to the author, whatever a loop
+// recorded: no fixer takes it up. And a finding judged before it was a call
+// is asked again as one.
+func TestAChoiceOfTheReviewsStartsNoFix(t *testing.T) {
+	r := falloutRig(t)
+	r.gh.set(7, seenThread(761, seenHeadP3, "This is the author's call."))
+	rec := seenNotesRecord{Verdicts: []findingVerdict{{Thread: 761, Head: headA, Verdict: verdictFix, Reason: "It is small."}}}
+	if err := r.e.writeSeenNotes(r.w, rec); err != nil {
+		t.Fatal(err)
+	}
+	r.ticks(6)
+	if n := len(r.rt.fixerStarts()); n != 0 {
+		t.Errorf("%d fixers started on a choice of the author's", n)
+	}
+	r.wantNotes(map[int64]string{761: noteCall})
 }

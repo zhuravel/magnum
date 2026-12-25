@@ -7,7 +7,7 @@ For each finding without `choice="yes"`, choose one verdict:
 
 A finding with `choice="yes"` leaves a choice to the author. Do not make it: state it, so that the author can answer without reading the finding again. Its verdict is `choice`, or `unsure` when the text does not say what the options are. Fill in:
 - `question`: the choice as one question, at most 35 words, that ends with a question mark and names what happens in the code, not "option 1 or option 2".
-- `options`: the finding's own options, two to four, each one sentence of at most 30 words that says what the code then does and what that costs. Invent none; keeping the code as it is counts as one when the finding allows it.
+- `options`: all of the finding's own options, two to seven, each one sentence of at most 30 words that says what the code then does and what that costs. Invent none; keeping the code as it is counts as one when the finding allows it.
 - `recommended`: the number of the option you recommend, from 1. Prefer the one that is safer when something goes wrong, and among equals the one that changes less.
 - `reason`: one sentence, at most 30 words: why that one, from the finding or the code.
 

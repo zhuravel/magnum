@@ -78,6 +78,7 @@ type findingVerdict struct {
 	Verdict string `json:"verdict"`
 	Reason  string `json:"reason,omitempty"`
 	Risk    string `json:"risk,omitempty"`
+	Choice  bool   `json:"choice,omitempty"` // it was asked as a call of the author's
 }
 
 // unjudged are the findings of Head no verdict could be had for, by their
@@ -290,14 +291,15 @@ func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([
 	}
 	var verdicts []findingVerdict
 	for _, f := range asked {
-		v := findingVerdict{Thread: f.ID, Head: head, Verdict: verdictUnsure}
+		unsure := findingVerdict{Thread: f.ID, Head: head, Verdict: verdictUnsure, Choice: f.Choice}
+		v := unsure
 		named := 0
 		for _, a := range ans.Findings {
 			if a.ID.String() != strconv.FormatInt(f.ID, 10) {
 				continue
 			}
 			if named++; named > 1 {
-				v = findingVerdict{Thread: f.ID, Head: head, Verdict: verdictUnsure}
+				v = unsure
 				break
 			}
 			reason, ok := postable(a.Reason)
@@ -319,24 +321,26 @@ func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([
 	return verdicts, nil
 }
 
+// choiceLetters name a choice's options.
+const choiceLetters = "ABCDEFG"
+
 // choiceWords is the note on a call of the author's: the question, its two to
-// four options by letter, the recommended one (from 1) and the reason. ok is
+// seven options by letter (as many as a call can hold: fixwork's options), the recommended one (from 1) and the reason. ok is
 // false when a part is missing or cannot be posted.
 func choiceWords(question string, options []string, recommended int, reason string) (string, bool) {
 	q, ok := postable(question)
-	if !ok || !strings.HasSuffix(q, "?") || len(options) < 2 || len(options) > 4 || recommended < 1 || recommended > len(options) {
+	if !ok || !strings.HasSuffix(q, "?") || len(options) < 2 || len(options) > len(choiceLetters) || recommended < 1 || recommended > len(options) {
 		return "", false
 	}
-	letter := func(i int) string { return string(rune('A' + i)) }
 	var lines []string
 	for i, o := range options {
 		o, ok := postable(o)
 		if !ok {
 			return "", false
 		}
-		lines = append(lines, "- "+letter(i)+": "+o)
+		lines = append(lines, "- "+choiceLetters[i:i+1]+": "+o)
 	}
-	return fmt.Sprintf(answerChoice, q, strings.Join(lines, "\n"), letter(recommended-1), reason), true
+	return fmt.Sprintf(answerChoice, q, strings.Join(lines, "\n"), choiceLetters[recommended-1:recommended], reason), true
 }
 
 // mentionRe is an @ GitHub would read as a mention.
@@ -348,7 +352,7 @@ var mentionRe = regexp.MustCompile("(^|[^A-Za-z0-9_`])@([A-Za-z0-9])")
 func postable(s string) (string, bool) {
 	s = strings.Join(strings.Fields(scrub.Secrets(s)), " ")
 	low := strings.ToLower(s)
-	if s == "" || len([]rune(s)) > verdictTextRunes || strings.Contains(s, "<!--") || strings.Contains(s, "://") ||
+	if s == "" || len([]rune(s)) > verdictTextRunes || strings.Contains(s, "<!--") || strings.Contains(s, "://") || strings.Contains(s, "](") ||
 		!postreview.Postable(s) || strings.Contains(low, "fix loop") || strings.Contains(low, "fix cycle") {
 		return "", false
 	}

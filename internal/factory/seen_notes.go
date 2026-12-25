@@ -727,12 +727,12 @@ func (s *seenNotesStep) plan(threads []github.Thread) notePlan {
 			continue
 		}
 		authors, called := calls[r.root.ID]
-		choice := called && (authors || fixwork.HasAuthorsCall(r.root.Body))
+		choice := called && authors || (called || optional) && fixwork.HasAuthorsCall(r.root.Body) // the review's own words need no loop's record
 		if !optional && !choice {
 			continue
 		}
 		v, judged := s.rec.verdictOf(r.root.ID, s.head)
-		judged = judged && (v.Verdict == verdictUnsure || choice == (v.Verdict == verdictChoice)) // else judged before it was a call, or after
+		judged = judged && v.Choice == choice // else judged before it was a call, or after
 		switch {
 		case !judged && len(p.ask) < seenNotesPerReview:
 			p.ask = append(p.ask, verdictFindingOf(r, choice))

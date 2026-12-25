@@ -420,7 +420,7 @@ func (r *seenRig) stated(w registry.PRWork, ids ...int64) {
 	r.t.Helper()
 	rec := readNotes[seenNotesRecord](r.e.seenNotesPath(w))
 	for _, id := range ids {
-		rec.Verdicts = append(rec.Verdicts, findingVerdict{Thread: id, Head: headA, Verdict: verdictChoice, Reason: noteCall})
+		rec.Verdicts = append(rec.Verdicts, findingVerdict{Thread: id, Head: headA, Verdict: verdictChoice, Reason: noteCall, Choice: true})
 	}
 	if err := r.e.writeSeenNotes(w, rec); err != nil {
 		r.t.Fatal(err)
