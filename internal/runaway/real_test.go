@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -124,7 +125,8 @@ func TestARealGroupIsStoppedAndAnUnmarkedOneIsNot(t *testing.T) {
 
 // macOS shows no environment for its own /bin/sleep, though it inherits the
 // marker: the reader says hidden, no error, and its parent is the marked
-// member of the group.
+// member of the group. With System Integrity Protection off, as on GitHub's
+// runners, the kernel hides nothing and the marker shows.
 func TestMacOSHidesTheEnvironmentOfItsOwnPrograms(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("only macOS hides an environment")
@@ -157,9 +159,13 @@ func TestMacOSHidesTheEnvironmentOfItsOwnPrograms(t *testing.T) {
 			t.Fatal("the two sleeps did not start")
 		}
 	}
+	status, _ := exec.Command("/usr/bin/csrutil", "status").Output()
+	unprotected := strings.Contains(string(status), "disabled")
 	for _, p := range sleeps() {
-		if _, err := read.Env(p.PID); !errors.Is(err, ErrHidden) {
-			t.Errorf("sleep: %v, want ErrHidden", err)
+		switch e, err := read.Env(p.PID); {
+		case unprotected && err == nil && e.Folder == folderA:
+		case !errors.Is(err, ErrHidden):
+			t.Errorf("sleep: %+v, %v; want ErrHidden (protection off: %v)", e, err, unprotected)
 		}
 		if got, err := read.Cwd(p.PID); err != nil || got != dir {
 			t.Errorf("sleep works in %q, %v; want %q", got, err, dir)
