@@ -7487,6 +7487,21 @@ stages = [
   of 4 PRs at most. Each thread gets it once (`seen-notes.json` in
   the PR's folder; `fix.seen_notes`), at most 20 a review, never edited. A colleague's PR, a muted PR, a thread
   someone else started and a PR reviewed as your own login get none.
+- **A pushed fix a reviewer cannot see.** The fix loop answers other reviewers, but it can wait an hour or more, for
+  Magnum's re-review and then for a free loop. Meanwhile, on your own PR that the factory fixes, the daemon posts one
+  note in a reviewer's unresolved, outdated thread when a commit made after their last word changes the lines they
+  commented on: "a1b2c3d, pushed after this comment, changes these lines." (several commits: "a1b2c3d and e4f5a6b,
+  pushed after this comment, change these lines."). It goes out as the watch's fixer App, with no agent, once the head
+  is 10 minutes old, Magnum's poll has read the PR since and no fixer's turn runs. It waits for no review, no CI and no
+  free loop, and it goes out with autofix off too. Git proves it: the lines are followed commit by commit from the one
+  the thread was started on. So a merge of the base that changes them, a commit elsewhere in the file, a rename and a
+  commented commit that a force push took away get no note. Nor does a thread you, your session or the App answered,
+  one that Magnum or an outsider started, a PR whose watch has no fixer App (`fix_identity`) that reaches the
+  repository, a colleague's PR or a muted one. The note answers nothing: the thread stays open for the loop under the
+  same key, the loop's answer and `magnum comment --reply-to` post after it as usual, and it is no activity and starts
+  no reply round. A reviewer's word gets it once (`push-notes.json` in the PR's folder; `fix.push_notes`), and a new
+  word of theirs with a commit after it gets a note of its own. At most 5 notes go out on a PR between two polls, and
+  20 a head; no note is ever edited.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

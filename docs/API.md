@@ -31918,6 +31918,15 @@ const PullFilesMaxPages = 30
     PullFilesMaxPages is how many pages of 100 PullFiles reads: GitHub's own cap
     for the endpoint, 3000 files.
 
+const PushNoteMarker = "<!-- magnum:push-note -->"
+    PushNoteMarker ends every push note: the factory's reply, as the watch's
+    fixer App, in another reviewer's thread whose lines a commit pushed after
+    their last word changes (internal/factory/push_notes.go). It stands here
+    and not beside magnum's other markers (internal/postreview, which imports
+    this package), since this package's readers leave the notes out: a push note
+    answers nothing, so AllReviewThreads gives a thread's notes apart from its
+    comments (Thread.PushNotes) and Details counts none as activity.
+
 const RateLimited = "rate limited"
     RateLimited is the cause ConnectionCause names a rate limit by: GitHub's own
     answer, which a retry does not get past before the limit resets.
@@ -31974,6 +31983,9 @@ func IsBot(typename, login string) bool
     a REST login ending in "[bot]", or a login github bots lists (SetBots:
     a service account GitHub keeps as a User, with no "[bot]").
 
+func IsPushNote(body string) bool
+    IsPushNote reports whether body is a push note, whole (PushNote).
+
 func NetworkCause(msg string) string
     NetworkCause names the failure of the network itself that msg reports (""
     = none): DNS, a timeout, a refused or reset connection, an unreachable
@@ -31998,6 +32010,10 @@ func PullFilesPages(count int) int
     shows the list ends there, at most PullFilesMaxPages. With the read of the
     head after them, such a read makes at most PullFilesPages(count)+1 calls (3
     for 127 files, 31 for 3,000).
+
+func PushNote(shas []string) string
+    PushNote is the push note that names the commits shas (at least one,
+    oldest first), with its marker: fixed words, no text of the pull request.
 
 func SameAccount(a, b string) bool
     SameAccount compares two logins in Account form case-insensitively:
@@ -32639,8 +32655,9 @@ func (c *Client) ReviewThreads(ctx context.Context, owner, repo string, number i
     threadTailMax of a longer thread as its Tail, read in one more query per
     threadTailBatch such threads). The diff hunk and the original commit are
     read once per thread, for its first comment only (see ThreadComment),
-    so replies cost no hunk. A missing repository or pull request is an error
-    matching ErrNotFound.
+    so replies cost no hunk. A thread's push notes are given apart from its
+    comments (Thread.PushNotes). A missing repository or pull request is an
+    error matching ErrNotFound.
 
 func (c *Client) Reviews(ctx context.Context, owner, repo string, number int) ([]Review, error)
     Reviews is AllReviews without saying whether the list is complete: for a
@@ -32907,8 +32924,10 @@ type PRDetails struct {
 	// reopen and a merge (activityTypes; bots count, checks do not). Unlike
 	// UpdatedAt it does not move for what a reviewer never sees (a project
 	// field, a resolved thread, someone's pending review, a deleted comment),
-	// nor for the fix loop's seen note (seenNoteMarker), which says only
-	// that the loop saw a finding. Zero when GitHub returned no timeline.
+	// nor for the factory's own notes: the fix loop's seen note
+	// (seenNoteMarker), which says only that the loop saw a finding, and the
+	// push note (PushNoteMarker), which says only that a commit changed a
+	// comment's lines. Zero when GitHub returned no timeline.
 	ActivityAt time.Time
 	// ReviewGate is what GitHub's merge gate says of the reviews; nil when
 	// GitHub returned no reviewDecision or latestOpinionatedReviews.
@@ -33199,8 +33218,8 @@ type ReviewWindow struct {
 	// From is PRDetails.ReviewsFrom: the oldest one's submission when GitHub
 	// has reviews before them, zero when it has none.
 	From time.Time
-	// ActivityAt is when the latest one that is not the fix loop's seen note
-	// was submitted (PRDetails.ActivityAt); zero when there is none.
+	// ActivityAt is when the latest one that is not a note of the factory's
+	// (reviewJSON.note) was submitted (PRDetails.ActivityAt); zero when there is none.
 	ActivityAt time.Time
 }
     ReviewWindow is what the last reviews of a pull request say: the last two
@@ -33227,7 +33246,10 @@ type Thread struct {
 	// DiffSide is the side of the diff the thread is on: "RIGHT" (the
 	// new file's lines) or "LEFT" (deleted lines, numbered in the old file).
 	DiffSide string
-	Resolved bool
+	// StartDiffSide is the side a multi-line thread's first line is on, ""
+	// for a single-line thread.
+	StartDiffSide string
+	Resolved      bool
 	// ResolvedBy is who resolved the thread (Account form: an App's login
 	// keeps its "[bot]"); "" for an unresolved thread and for a deleted
 	// account.
@@ -33244,12 +33266,21 @@ type Thread struct {
 	// read only Comments see the first threadCommentsMax as before.
 	CommentCount int
 	Tail         []ThreadComment
+	// PushNotes are the thread's push notes (PushNote), oldest first, which
+	// answer nothing: Comments, Tail and CommentCount are as if they were
+	// not there (WithoutPushNotes).
+	PushNotes []ThreadComment
 }
     Thread is an inline review thread of a pull request as GraphQL reports it.
 
 func (t Thread) AllComments() []ThreadComment
     AllComments are t's comments as ReviewThreads read them, oldest first:
     Comments, then Tail; its last is the thread's latest comment.
+
+func (t Thread) WithoutPushNotes() Thread
+    WithoutPushNotes is t as AllReviewThreads gives it: its push notes under
+    PushNotes, and out of Comments, Tail and CommentCount. A thread's first
+    comment is never one.
 
 type ThreadComment struct {
 	ID          int64  // REST comment id (in_reply_to for a reply)
@@ -33802,6 +33833,15 @@ func (c *Client) FileDiff(ctx context.Context, dir, base, head, path string) (st
     hunks never merged across a gap, and none of the user's settings that change
     the hunks (an external diff, textconv, a context size). "" when the file did
     not change; a binary file has a header and no hunks.
+
+func (c *Client) FileHistory(ctx context.Context, dir, from, to, path string) (commits []FileCommit, ok bool, err error)
+    FileHistory lists the commits of to's first-parent chain after from,
+    oldest first, each with what it changes in the file at path (relative to the
+    top, taken literally) against its first parent, so a merge is one commit
+    with all it brought into the file: one `git log` of the object store.
+    ok is false when from is not on that chain (a force push, a rebase,
+    or a branch merged the other way round): what lies between them is unknown.
+    The user's settings change nothing of it.
 
 func (c *Client) FileLog(ctx context.Context, dir, rev, path string, n int) ([]Commit, error)
     FileLog returns the last n commits reachable from rev that changed path,
@@ -34461,6 +34501,20 @@ type FileChange struct {
     FileChange is one file of ChangedFiles: its path and its status letter ('A'
     added, 'D' deleted, 'M' modified, 'T' its type changed).
 
+type FileCommit struct {
+	SHA   string
+	Merge bool      // it has more than one parent
+	At    time.Time // when it was committed
+	// Status is 'M' for a commit that changes the file, 'A' for one that
+	// adds it, 'D' for one that deletes it (or renames it) and 0 for one
+	// that leaves it as it was.
+	Status byte
+	// Changes are its hunks against its first parent, without context
+	// lines, in the file's order; none for a binary file or a mode change.
+	Changes []LineChange
+}
+    FileCommit is a commit of FileHistory with what it changes in the file.
+
 type FileLines struct {
 	Path string
 	// Status is 'A' for a file head adds, 'D' for one it deletes, 'M' for
@@ -34506,6 +34560,12 @@ type LeftoverOptions struct {
 }
     LeftoverOptions are the guards of ClearInterruptedAdd's removal and its
     record, from the caller that owns the path.
+
+type LineChange struct {
+	Old, New Hunk
+}
+    LineChange is a hunk without context lines: Old's lines of the file before
+    became New's after it.
 
 type ListedCommit struct {
 	SHA     string

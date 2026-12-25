@@ -16,7 +16,6 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
-	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
@@ -366,28 +365,18 @@ func (r seenNotesRecord) of(review int64) seenNotesRecord {
 	return seenNotesRecord{Review: review, Posted: r.Posted, PostedAt: r.PostedAt, Rest: r.Rest, Looked: r.Looked}
 }
 
-// readSeenNotes is PR work w's record; the zero record for none, and for
-// one that cannot be read: the threads themselves say which hold a note.
-func (e *Engine) readSeenNotes(w registry.PRWork) seenNotesRecord {
-	var rec seenNotesRecord
-	b, err := os.ReadFile(filepath.Join(e.workDir(w), seenNotesFile))
-	if err != nil || json.Unmarshal(b, &rec) != nil {
-		return seenNotesRecord{}
-	}
-	return rec
+// seenNotesPath is PR work w's record.
+func (e *Engine) seenNotesPath(w registry.PRWork) string {
+	return filepath.Join(e.workDir(w), seenNotesFile)
 }
 
 // writeSeenNotes writes PR work w's record into its folder, which holds the
 // look's verdict (seenNoteCand); a folder that is gone is not made again.
 func (e *Engine) writeSeenNotes(w registry.PRWork, rec seenNotesRecord) error {
-	b, err := json.MarshalIndent(rec, "", "  ")
-	if err != nil {
-		return err
-	}
 	if _, err := os.Stat(e.workDir(w)); err != nil {
 		return err
 	}
-	return fsx.WriteFileAtomic(filepath.Join(e.workDir(w), seenNotesFile), b, 0o600)
+	return writeNotes(e.seenNotesPath(w), rec)
 }
 
 // keepSeenNotes writes PR work w's record and logs a write that fails; it
@@ -407,7 +396,7 @@ func (e *Engine) keepSeenNotes(w registry.PRWork, rec seenNotesRecord) bool {
 // read longest ago first, under magnum's poll records read once, until the
 // tick's reads are used.
 func (e *Engine) seenNotes(ctx context.Context) {
-	if e.d.Fixes == nil || e.d.Threads == nil || !e.cfg.Factory.Fixes() || e.drainsHeld() {
+	if e.notesOff() {
 		return
 	}
 	rows, err := e.reg.PRWorkIn(ctx, allPRWorkPhases...)
@@ -462,7 +451,7 @@ func (e *Engine) seenNoteCand(w registry.PRWork, now time.Time) *seenNotesStep {
 	if err != nil {
 		return nil // a record that cannot be read says nothing fixed of the loop
 	}
-	rec := e.readSeenNotes(w)
+	rec := readNotes[seenNotesRecord](e.seenNotesPath(w))
 	rest, rested, atRest := seenNoteRest(w, l)
 	if rec.Rest != rest {
 		rec.Rest, rec.Whole = rest, false
@@ -536,26 +525,19 @@ func (e *Engine) seenNotesPR(ctx context.Context, s *seenNotesStep, pass lookPas
 	e.keepSeenNotes(s.w, s.rec)
 }
 
-// seenNotePolled reports whether magnum's poll of the step's watch, as the
-// tick's pass has it, is not behind (pollBehind, the look's own check: with
-// the review daemon down or its polls failing, magnum's row of the PR may
-// not show what happened on GitHub) and has read the PR since its fixer
-// last worked and since the pass's last note on it. It sets what the poll
-// has read (polled): a poll that began after a whole interval before the
-// last good one's answer has ended, so GitHub up to then is in the
-// registry.
+// seenNotePolled reports whether magnum's poll of the step's watch is not
+// behind (notesPolled) and has read the PR since its fixer last worked and
+// since the pass's last note on it. It sets what the poll has read
+// (polled).
 func (e *Engine) seenNotePolled(s *seenNotesStep, pass lookPass) bool {
-	if e.pollBehind(pass, *s.watch, s.now) {
-		return false
-	}
-	s.polled = pass.polls[strings.ToLower(s.watch.Owner)].LastOK.Add(-e.cfg.Daemon.PollInterval.Duration)
-	return !s.polled.Before(s.rested) && !s.polled.Before(s.rec.PostedAt)
+	polled, ok := e.notesPolled(s.watch, pass, s.now)
+	s.polled = polled
+	return ok && !polled.Before(s.rested) && !polled.Before(s.rec.PostedAt)
 }
 
 // seenNoteFacts reads what magnum's registry holds of the step's PR and
-// reports whether its threads may get notes: the factory fixes it under
-// the flip its work imported, GitHub has it open, it is your own and not
-// muted, magnum's last review stands at its head, has an id and is
+// reports whether its threads may get notes: what every note asks
+// (notesLook), magnum's last review stands at its head, has an id and is
 // seenNoteReviewAge old, the look's verdict is of that head and not older
 // than the review nor than magnum's row (the look decided on what the row
 // shows now), magnum's poll has read the PR since its row last changed, and
@@ -564,15 +546,12 @@ func (e *Engine) seenNotePolled(s *seenNotesStep, pass lookPass) bool {
 // the PR no notes in this tick.
 func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 	w, v := s.w, s.verdict
-	look, err := e.d.Fixes.FixLook(ctx, PRRef{Repo: w.Repo, Number: w.Number})
-	if err != nil {
-		e.log.Info("seen notes: no look at the PR in this tick", "work", w.ID, "err", err)
+	look, author, ok := e.notesLook(ctx, "seen notes", w)
+	if !ok {
 		return false
 	}
 	pr, sum := look.PR, look.Stands
 	switch {
-	case !look.Found, !look.HasOwner, !look.Owner.Factory(), !w.FlippedAt.Equal(look.Owner.At), pr.GHState != store.GHOpen, pr.Muted:
-		return false
 	case sum == nil, sum.ReviewID <= 0, s.now.Sub(sum.At) < seenNoteReviewAge:
 		return false
 	case v.Head != pr.HeadSHA, v.At.Before(sum.At), v.At.Before(pr.UpdatedAt):
@@ -580,10 +559,8 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 	case s.polled.Before(pr.HeadChangedAt), s.polled.Before(store.Deref(pr.ActivityAt)), s.polled.Before(store.Deref(pr.GHUpdatedAt)):
 		return false
 	}
-	author := store.Deref(pr.AuthorLogin)
 	id := e.cfg.IdentityByName(cmp.Or(pr.Identity, s.watch.Identity))
-	if author == "" || !e.cfg.SelfMatch()(author) || id == nil || id.Login == "" ||
-		github.SameAccount(id.Login, github.Account(author, store.Deref(pr.AuthorType))) {
+	if id == nil || id.Login == "" || github.SameAccount(id.Login, author) {
 		return false
 	}
 	owner, name, _ := strings.Cut(w.Repo, "/")
@@ -602,34 +579,11 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 	return ok
 }
 
-// seenNoteThreads reads the step's PR's review threads as its watch's poll
-// identity, under the fix lane's bound, and whether GitHub listed them all.
-// A read that fails is logged, and one that shows a comment magnum's poll
-// has not read yet (a reply its row of the PR does not show) gives no
-// threads either: the PR waits seenNoteRetry. A comment is unread when it is
-// newer than what the watch's last good poll covers (polled), or newer than
-// GitHub's updatedAt in the row (shown). The second holds where the first
-// does not: the poll record is the radar's, which GitHub can answer while
-// the read of the PRs' details fails, and then the row stays as it was;
-// its updatedAt moves only with a details read, and is GitHub's clock, as a
-// comment's time is. A row with no such time shows nothing.
+// seenNoteThreads reads the step's PR's review threads (notesThreads); a
+// read that gives none makes the PR wait seenNoteRetry.
 func (e *Engine) seenNoteThreads(ctx context.Context, s *seenNotesStep) (threads []github.Thread, complete, ok bool) {
 	s.rec.Looked = s.now
-	rd, _, err := e.threadReader(s.w)
-	if err == nil {
-		rctx, cancel := context.WithTimeout(github.WithOp(ctx, opSeenNotes), e.fixReadFor())
-		defer cancel()
-		threads, complete, err = rd.AllReviewThreads(rctx, s.opts.Owner, s.opts.Repo, s.w.Number)
-	}
-	unread := func(t github.Thread) bool {
-		return slices.ContainsFunc(t.AllComments(), func(c github.ThreadComment) bool {
-			return c.CreatedAt.After(s.polled) || c.CreatedAt.After(s.shown)
-		})
-	}
-	switch {
-	case err != nil:
-		e.log.Warn("seen notes: read the PR's review threads", "work", s.w.ID, "err", textx.Clip(oneLine(err.Error()), 300))
-	case !slices.ContainsFunc(threads, unread):
+	if threads, complete, ok = e.notesThreads(ctx, "seen notes", opSeenNotes, s.w, s.polled, s.shown); ok {
 		return threads, complete, true
 	}
 	s.rec.Tried = s.now

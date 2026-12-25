@@ -845,6 +845,8 @@ type Engine struct {
 	// look is the look's work off the loop: its fetches of the PRs' bases
 	// and the checks that wait for them (fix_open_base.go).
 	look lookState
+	// pushed is the push notes' work off the loop (push_notes.go).
+	pushed pushState
 
 	// talking are the tasks whose talk request runs off the loop
 	// (talkRequest), and talkingCalls the PRs, by runtime.CallKey, whose
@@ -1666,6 +1668,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		e.parkCalls(ctx) // talk_call.go: the call liaisons whose PR's calls wait on nobody now, or that idled
 	}
 	e.seenNotes(ctx) // seen_notes.go: a note in a thread of magnum's nobody answered, on a PR whose loop rests and whose look starts nothing
+	e.pushNotes(ctx) // push_notes.go: a note in another reviewer's thread whose lines a commit pushed after their last word changes
 	e.pruneScreenRequests(ctx, now)
 	e.pruneSaves(now)           // saves_prune.go
 	e.noteKeptAfter(ctx)        // fix_kept.go: the commits a job off the loop said its move kept

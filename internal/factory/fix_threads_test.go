@@ -120,7 +120,11 @@ func (r fakeThreadReader) AllReviewThreads(ctx context.Context, _, _ string, num
 	}
 	r.f.mu.Lock()
 	defer r.f.mu.Unlock()
-	return slices.Clone(r.f.threads[number]), !r.f.cut, nil
+	out := slices.Clone(r.f.threads[number])
+	for i := range out {
+		out[i] = out[i].WithoutPushNotes() // as github.Client gives them
+	}
+	return out, !r.f.cut, nil
 }
 
 func (r fakeThreadReader) AllReviews(ctx context.Context, _, _ string, number int) ([]github.Review, bool, error) {

@@ -335,11 +335,12 @@ func TestANonManualRepositoryStillNeedsMagnumsReview(t *testing.T) {
 	r.manual(nil)
 	r.cfg.Watches[len(r.cfg.Watches)-1].ManualRepos = nil
 	r.threads.set(7, r.colleaguesMinor())
+	before := r.fixes.lookReadsOf() // the setup's tick (the push notes' pass)
 	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestFailed ||
 		q.Result != "magnum has posted no review on example/shop#7: nothing to fix" {
 		t.Errorf("magnum fix: %s %q, want today's refusal", q.State, q.Result)
 	}
-	if n := r.fixes.lookReadsOf(); n != 0 {
+	if n := r.fixes.lookReadsOf() - before; n != 0 {
 		t.Errorf("the ask read magnum's look %d times on a repository that is not manual", n)
 	}
 }

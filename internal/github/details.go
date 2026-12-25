@@ -81,8 +81,10 @@ type PRDetails struct {
 	// reopen and a merge (activityTypes; bots count, checks do not). Unlike
 	// UpdatedAt it does not move for what a reviewer never sees (a project
 	// field, a resolved thread, someone's pending review, a deleted comment),
-	// nor for the fix loop's seen note (seenNoteMarker), which says only
-	// that the loop saw a finding. Zero when GitHub returned no timeline.
+	// nor for the factory's own notes: the fix loop's seen note
+	// (seenNoteMarker), which says only that the loop saw a finding, and the
+	// push note (PushNoteMarker), which says only that a commit changed a
+	// comment's lines. Zero when GitHub returned no timeline.
 	ActivityAt time.Time
 	// ReviewGate is what GitHub's merge gate says of the reviews; nil when
 	// GitHub returned no reviewDecision or latestOpinionatedReviews.
@@ -113,8 +115,8 @@ type ReviewWindow struct {
 	// From is PRDetails.ReviewsFrom: the oldest one's submission when GitHub
 	// has reviews before them, zero when it has none.
 	From time.Time
-	// ActivityAt is when the latest one that is not the fix loop's seen note
-	// was submitted (PRDetails.ActivityAt); zero when there is none.
+	// ActivityAt is when the latest one that is not a note of the factory's
+	// (reviewJSON.note) was submitted (PRDetails.ActivityAt); zero when there is none.
 	ActivityAt time.Time
 }
 
@@ -178,7 +180,7 @@ const reviewCommentsFields = `comments(first: 10) { nodes { replyTo { author { l
 
 // repliesCommentsFields selects, for Details' replies connection, what
 // reviewCommentsFields does and each comment's text, by which the fix
-// loop's seen note is told (seenNote). GitHub prices connections, not
+// loop's seen note and the push note are told (note). GitHub prices connections, not
 // fields, so the text costs no point (detailsFragment's doc); it is the
 // text of at most ten comments of each of a pull request's last two reviews
 // (of its last ten in LastReviews, which reads the same).
@@ -201,16 +203,16 @@ type reviewCommentsJSON struct {
 // which this package cannot import; both packages' tests pin the same line).
 var seenNoteMarker = regexp.MustCompile(`<!-- magnum:reply run=seen-\S+ kind=ack -->`)
 
-// seenNote reports whether the comments are those of a review that is a
-// seen note and nothing else: at least one comment, each a reply in a thread
-// that carries seenNoteMarker. Such a review is no activity (activityAt). A
+// note reports whether the comments are those of a review that is a note of
+// the factory's and nothing else: at least one comment, each a reply in a
+// thread that carries seenNoteMarker or is a push note (IsPushNote). Such a review is no activity (activityAt). A
 // comment that starts a thread or carries no such marker (a person's reply,
 // the fixer's, the judge's reply of a reply round) makes the review count.
 // The marker is all this reader has: it does not know which identity
 // reviews the pull request.
-func (c reviewCommentsJSON) seenNote() bool {
+func (c reviewCommentsJSON) note() bool {
 	for _, n := range c.Nodes {
-		if n.ReplyTo == nil || !seenNoteMarker.MatchString(n.Body) {
+		if n.ReplyTo == nil || !seenNoteMarker.MatchString(n.Body) && !IsPushNote(n.Body) {
 			return false
 		}
 	}
@@ -767,11 +769,11 @@ func (a *actorJSON) account() string {
 	return Account(a.Login, a.Typename)
 }
 
-// seenNote reports whether r is the fix loop's seen note, which is no
-// activity: its comments are (reviewCommentsJSON.seenNote) and it is not by
+// note reports whether r is a note of the factory's, which is no
+// activity: its comments are (reviewCommentsJSON.note) and it is not by
 // the pull request's author, under whose account no note goes out.
-func (r reviewJSON) seenNote(prAuthor *actorJSON) bool {
-	return r.Comments.seenNote() && r.Author.account() != prAuthor.account()
+func (r reviewJSON) note(prAuthor *actorJSON) bool {
+	return r.Comments.note() && r.Author.account() != prAuthor.account()
 }
 
 // window is what the reviews say of a pull request by prAuthor; zero when
@@ -788,7 +790,7 @@ func (w *reviewWindowJSON) window(prAuthor *actorJSON) ReviewWindow {
 		if w.PageInfo.HasPreviousPage && (out.From.IsZero() || n.SubmittedAt.Before(out.From)) {
 			out.From = n.SubmittedAt
 		}
-		if !n.seenNote(prAuthor) {
+		if !n.note(prAuthor) {
 			out.ActivityAt = latest(out.ActivityAt, n.SubmittedAt)
 		}
 		if n.ID == "" {
@@ -886,8 +888,8 @@ func (d detailsJSON) reviewGate() *ReviewGate {
 // merge, the close, the opening and the head commit, whose committer date
 // is no push time but never after one: capped at updatedAt, which every push
 // moves, in case the committer's clock ran ahead. Zero when the timeline is
-// missing. One of the last two reviews that is the fix loop's seen note
-// (reviewJSON.seenNote) is left out, in the latest reviews too, where it is its
+// missing. One of the last two reviews that is a note of the factory's
+// (reviewJSON.note) is left out, in the latest reviews too, where it is its
 // author's review of the same time: autofix's settle counts from the last
 // activity, and a note is the loop's own word on a PR nobody else touched.
 // An older note needs no telling: the two reviews after it are later. What
@@ -904,7 +906,7 @@ func (d detailsJSON) activityAt() time.Time {
 	at := latest(d.CreatedAt, d.LastEditedAt, d.MergedAt, d.ClosedAt)
 	if d.Replies != nil {
 		for _, r := range d.Replies.Nodes {
-			if r.seenNote(d.Author) {
+			if r.note(d.Author) {
 				noteIDs[r.ID], notes[submitted{r.Author.account(), r.SubmittedAt}] = r.ID != "", true
 				continue
 			}

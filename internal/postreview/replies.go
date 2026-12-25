@@ -581,7 +581,8 @@ func acceptedBy(mine func(author string) bool) func(b, author string) (string, s
 
 // reviewThreadOf reads the review threads of owner/repo#number once and
 // gives the comments, oldest first, of the one that holds comment
-// commentID (any comment of it). A comment in none of them (one of another
+// commentID (any comment of it, a push note too, which is none of the
+// comments: github.Thread.PushNotes). A comment in none of them (one of another
 // pull request, or of none) is a problem, worded for a list GitHub cut
 // short too; a failed read is err.
 func reviewThreadOf(ctx context.Context, gh FixReplyGitHub, owner, repo string, number int, commentID int64) ([]github.ThreadComment, []string, error) {
@@ -590,7 +591,7 @@ func reviewThreadOf(ctx context.Context, gh FixReplyGitHub, owner, repo string, 
 		return nil, nil, fmt.Errorf("read the review threads: %w", err)
 	}
 	i := slices.IndexFunc(threads, func(t github.Thread) bool {
-		return slices.ContainsFunc(t.AllComments(), func(c github.ThreadComment) bool { return c.ID == commentID })
+		return slices.ContainsFunc(slices.Concat(t.PushNotes, t.AllComments()), func(c github.ThreadComment) bool { return c.ID == commentID })
 	})
 	if i < 0 {
 		problem := fmt.Sprintf("comment %d is no review comment of %s/%s#%d: answer a thread of this pull request", commentID, owner, repo, number)

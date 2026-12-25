@@ -49,3 +49,32 @@ func TestASeenNoteIsNoReply(t *testing.T) {
 		})
 	}
 }
+
+// The factory's push note (internal/factory/push_notes.go) is the fixer
+// App's reply in another reviewer's thread, so it is no pending reply and
+// starts no reply round, though the App's reply in a thread of magnum's is
+// one; and it does not hide the author's reply that came after it.
+func TestAPushNoteIsNoReply(t *testing.T) {
+	const reviewer, fixer = "rev-ann[bot]", "fixer-app[bot]"
+	at := time.Date(2026, 12, 25, 10, 41, 0, 0, time.UTC)
+	reply := func(by string, bot bool, to string, at time.Time) github.Remark {
+		return github.Remark{Review: true, At: at, Author: by, Bot: bot, Association: "NONE", Answers: []string{to}, AnswersKnown: true, Comments: 1}
+	}
+	author := reply("zhuravel", false, reviewer, at.Add(time.Minute))
+	author.Association = "OWNER"
+	for name, c := range map[string]struct {
+		remarks []github.Remark
+		want    []store.Reply
+	}{
+		"in a person's thread":     {[]github.Remark{reply(fixer, true, "alice", at)}, []store.Reply{}},
+		"in a bot's thread":        {[]github.Remark{reply(fixer, true, "coderabbitai[bot]", at)}, []store.Reply{}},
+		"then the author's answer": {[]github.Remark{reply(fixer, true, "alice", at), author}, []store.Reply{{At: author.At, By: "zhuravel", Thread: true}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := github.PRDetails{AuthorLogin: "zhuravel", AuthorType: "User", Remarks: c.remarks}
+			if got := repliesOf(d, []string{reviewer}, []string{fixer}); !slices.EqualFunc(got, c.want, store.Reply.Equal) {
+				t.Fatalf("replies = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}

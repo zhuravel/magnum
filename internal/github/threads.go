@@ -24,7 +24,10 @@ type Thread struct {
 	// DiffSide is the side of the diff the thread is on: "RIGHT" (the
 	// new file's lines) or "LEFT" (deleted lines, numbered in the old file).
 	DiffSide string
-	Resolved bool
+	// StartDiffSide is the side a multi-line thread's first line is on, ""
+	// for a single-line thread.
+	StartDiffSide string
+	Resolved      bool
 	// ResolvedBy is who resolved the thread (Account form: an App's login
 	// keeps its "[bot]"); "" for an unresolved thread and for a deleted
 	// account.
@@ -41,6 +44,10 @@ type Thread struct {
 	// read only Comments see the first threadCommentsMax as before.
 	CommentCount int
 	Tail         []ThreadComment
+	// PushNotes are the thread's push notes (PushNote), oldest first, which
+	// answer nothing: Comments, Tail and CommentCount are as if they were
+	// not there (WithoutPushNotes).
+	PushNotes []ThreadComment
 }
 
 // AllComments are t's comments as ReviewThreads read them, oldest first:
@@ -101,7 +108,7 @@ var threadsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $number: 
       reviewThreads(first: $first, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide
+          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
           resolvedBy { login __typename }
           comments(first: %d) {
             totalCount
@@ -155,7 +162,8 @@ var threadTailsQuery = fmt.Sprintf(`query($ids: [ID!]!) {
 // threadTailMax of a longer thread as its Tail, read in one more query per
 // threadTailBatch such threads). The diff hunk and the original commit are
 // read once per thread, for its first comment only (see ThreadComment), so
-// replies cost no hunk. A missing repository or pull request is an error
+// replies cost no hunk. A thread's push notes are given apart from its
+// comments (Thread.PushNotes). A missing repository or pull request is an error
 // matching ErrNotFound.
 func (c *Client) ReviewThreads(ctx context.Context, owner, repo string, number int) ([]Thread, error) {
 	out, _, err := c.AllReviewThreads(ctx, owner, repo, number)
@@ -201,6 +209,7 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 							StartLine         *int       `json:"startLine"`
 							OriginalStartLine *int       `json:"originalStartLine"`
 							DiffSide          string     `json:"diffSide"`
+							StartDiffSide     string     `json:"startDiffSide"`
 							ResolvedBy        *actorJSON `json:"resolvedBy"`
 							Comments          struct {
 								TotalCount int                 `json:"totalCount"`
@@ -236,7 +245,8 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 		}
 		rt := data.Repository.PullRequest.ReviewThreads
 		for _, n := range rt.Nodes {
-			t := Thread{ID: n.ID, Path: n.Path, DiffSide: n.DiffSide, Resolved: n.IsResolved, Outdated: n.IsOutdated, CommentCount: n.Comments.TotalCount}
+			t := Thread{ID: n.ID, Path: n.Path, DiffSide: n.DiffSide, StartDiffSide: n.StartDiffSide, Resolved: n.IsResolved,
+				Outdated: n.IsOutdated, CommentCount: n.Comments.TotalCount}
 			if n.ResolvedBy != nil {
 				t.ResolvedBy = Account(n.ResolvedBy.Login, n.ResolvedBy.Typename)
 			}
@@ -273,6 +283,9 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 	}
 	if err := c.readTails(ctx, op, out); err != nil {
 		return nil, false, err
+	}
+	for i := range out {
+		out[i] = out[i].WithoutPushNotes()
 	}
 	return out, complete, nil
 }

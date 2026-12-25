@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
 )
@@ -252,10 +253,15 @@ func hunkHeader(line string) (Hunk, error) {
 	if len(f) < 4 || f[0] != "@@" || f[3] != "@@" {
 		return Hunk{}, errors.New("unexpected hunk header")
 	}
-	start, count, hasCount := strings.Cut(strings.TrimPrefix(f[2], "+"), ",")
+	return hunkSide(f[2], "+")
+}
+
+// hunkSide reads one side of a hunk header, "<sign><start>[,<count>]".
+func hunkSide(side, sign string) (Hunk, error) {
+	start, count, hasCount := strings.Cut(strings.TrimPrefix(side, sign), ",")
 	h := Hunk{Count: 1}
 	var err error
-	if h.Start, err = strconv.Atoi(start); err != nil || !strings.HasPrefix(f[2], "+") || h.Start < 0 {
+	if h.Start, err = strconv.Atoi(start); err != nil || !strings.HasPrefix(side, sign) || h.Start < 0 {
 		return Hunk{}, errors.New("unexpected hunk header")
 	}
 	if hasCount {
@@ -570,4 +576,113 @@ func (c *Client) RefsUnder(ctx context.Context, dir, prefix string) ([]string, e
 	}
 	slices.Sort(out)
 	return out, nil
+}
+
+// FileCommit is a commit of FileHistory with what it changes in the file.
+type FileCommit struct {
+	SHA   string
+	Merge bool      // it has more than one parent
+	At    time.Time // when it was committed
+	// Status is 'M' for a commit that changes the file, 'A' for one that
+	// adds it, 'D' for one that deletes it (or renames it) and 0 for one
+	// that leaves it as it was.
+	Status byte
+	// Changes are its hunks against its first parent, without context
+	// lines, in the file's order; none for a binary file or a mode change.
+	Changes []LineChange
+}
+
+// LineChange is a hunk without context lines: Old's lines of the file
+// before became New's after it.
+type LineChange struct {
+	Old, New Hunk
+}
+
+// FileHistory lists the commits of to's first-parent chain after from,
+// oldest first, each with what it changes in the file at path (relative to
+// the top, taken literally) against its first parent, so a merge is one
+// commit with all it brought into the file: one `git log` of the object
+// store. ok is false when from is not on that chain (a force push, a
+// rebase, or a branch merged the other way round): what lies between them
+// is unknown. The user's settings change nothing of it.
+func (c *Client) FileHistory(ctx context.Context, dir, from, to, path string) (commits []FileCommit, ok bool, err error) {
+	if err := checkRange(from, to); err != nil {
+		return nil, false, err
+	}
+	if path == "" {
+		return nil, false, errors.New("gitx: a file's history needs a path")
+	}
+	// --full-history --sparse lists every commit of the chain, those that
+	// leave the file as it was too, so the oldest one's parent is seen.
+	res, err := c.git(ctx, dir, call{label: fmt.Sprintf("log of a file %s..%s", from, to)},
+		"-c", "log.follow=false", "log", "--first-parent", "--full-history", "--sparse", "--reverse", "--diff-merges=first-parent",
+		"--format=commit %H %ct %P", "--no-show-signature", "--unified=0", "--inter-hunk-context=0", "--no-renames", "--no-color",
+		"--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "^"+from, to, "--", ":(top,literal)"+path)
+	if err != nil {
+		return nil, false, err
+	}
+	if res.Truncated {
+		return nil, false, fmt.Errorf("gitx: log of a file %s..%s: more than %d bytes", from, to, execx.MaxOutput)
+	}
+	commits, oldest, err := parseFileHistory(string(res.Stdout))
+	if err != nil {
+		return nil, false, fmt.Errorf("gitx: log of a file %s..%s: %w", from, to, err)
+	}
+	return commits, len(commits) == 0 || oldest == from, nil
+}
+
+// parseFileHistory reads FileHistory's log: a "commit <sha> <time>
+// <parents>" line per commit, then its patch of the file, whose lines in a
+// hunk start with "-", "+", "\" or "@@" as parseDiffLines says; oldest is
+// the first parent of the first commit.
+func parseFileHistory(log string) (out []FileCommit, oldest string, err error) {
+	for line := range strings.SplitSeq(log, "\n") {
+		if rest, ok := strings.CutPrefix(line, "commit "); ok {
+			f := strings.Fields(rest)
+			if len(f) < 2 || !isOID(f[0]) {
+				return nil, "", errors.New("unexpected commit line")
+			}
+			sec, err := strconv.ParseInt(f[1], 10, 64)
+			if err != nil {
+				return nil, "", errors.New("unexpected commit time")
+			}
+			if len(out) == 0 && len(f) > 2 {
+				oldest = f[2]
+			}
+			out = append(out, FileCommit{SHA: f[0], Merge: len(f) > 3, At: time.Unix(sec, 0)})
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		if len(out) == 0 {
+			return nil, "", errors.New("unexpected output before the first commit")
+		}
+		cur := &out[len(out)-1]
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			cur.Status = 'M'
+		case strings.HasPrefix(line, "new file mode "):
+			cur.Status = 'A'
+		case strings.HasPrefix(line, "deleted file mode "):
+			cur.Status = 'D'
+		case strings.HasPrefix(line, "@@"):
+			ch, err := lineChange(line)
+			if err != nil {
+				return nil, "", err
+			}
+			cur.Changes = append(cur.Changes, ch)
+		}
+	}
+	return out, oldest, nil
+}
+
+// lineChange reads both sides of a hunk header.
+func lineChange(line string) (LineChange, error) {
+	after, err := hunkHeader(line)
+	if err != nil {
+		return LineChange{}, err
+	}
+	before, err := hunkSide(strings.Fields(line)[1], "-")
+	return LineChange{Old: before, New: after}, err
 }

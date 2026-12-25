@@ -50334,6 +50334,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestALoopWhoseFixersCredentialIsRefusedEndsWithTheCause` (internal/factory),
   `TestTheFixersIdentityTellsAnOutageFromARefusal` (internal/cli). No migration, no new key, no new dependency.
 
+- **A pushed commit that changes the lines of a reviewer's comment gets a note in its thread** (2026-12-25, spec 32 of
+  the 2026-12-24 run). The fix of a person's blocking comment was pushed at 10:31 by a chat session, which said nothing
+  in the thread. The loop that answers other reviewers waited for magnum's re-review and then behind `fix_max_active`,
+  and the thread stayed silent until 12:00. What the reviewer needed to know needs no agent: which commit, pushed after
+  their word, changes the lines.
+  - A pass of the factory's tick (`internal/factory/push_notes.go`, after the seen notes) posts it as the watch's fixer
+    App on your own open PR that the factory fixes, with the head 10 minutes old and read by magnum's poll since. It
+    asks for no review, CI, free loop or autofix. A fixer's turn at work (`fixing`, `local_review`, `pushing`) keeps it
+    away, since it answers the thread itself. What both note passes share is in `notes.go`.
+  - The proof is git's, not GitHub's (`gitx.FileHistory`): one `git log` along the first parents, in the clone the PR's
+    fix works from, with a fetch only when the clone lacks the head. GitHub would take a request per commit for its
+    files, cuts long patches, and cannot say through whose merge a line came. The lines are followed from the commit
+    the thread was started on through every hunk. A merge that changes them, a rename, a delete, a change that reaches
+    beyond them or a commit off the chain (a force push) ends the search: unsure is no note. A PR whose clone is not
+    there yet waits. The log runs off the loop, and the next tick reads the threads again before it posts, so a reply
+    that landed meanwhile keeps the note away.
+  - The note answers nothing, and one place holds that: `github.Client.AllReviewThreads` gives push notes apart from a
+    thread's comments (`Thread.PushNotes`), so the look, the fixer's file, calls, decisions, the merge line, the judge's
+    threads, the learning reads, `magnum comment` and `magnum fix-reply` read the thread as before it. A flag that each
+    reader checks was declined: one reader that forgets it would take the note for the author's side's answer and
+    close a finding nobody answered. That is why the marker stands in `internal/github`, not beside the others in
+    `internal/postreview`. A comment is a push note only as a GitHub App's and with the fixed words alone, so words
+    that someone adds or quotes are never lost.
+  - The poll leaves it out of a PR's last activity as it does the seen note, and `repliesOf` never counted the App's
+    reply in a thread magnum did not start. `magnum comment` posts as the same App, whose own reviews are no new round.
+    The fix skill's look before each reply reads GitHub itself, so it says in one sentence that a push note is no answer.
+  - One note for each word of a reviewer, by the thread's own notes and by `push-notes.json`, written before the post.
+    At most 5 between two polls, since the poll reads a PR's ten newest reviews behind magnum's own and each note is
+    one, and 20 a head.
+  Tests: `TestAPushThatChangesACommentsLinesGetsOneNote` (the live case) and the tests beside it (internal/factory),
+  `TestRealFileHistoryFollowsAFileAlongThePRsCommits`, `TestReviewThreadsGiveThePushNotesApart`,
+  `TestAPushNoteIsNoActivity`, `TestAPushNoteLeavesAReviewersThreadAsItWas`, `TestAPushNoteIsNoReply` and
+  `TestAReplyAfterAPushNoteStillPosts`. No migration, no new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
