@@ -29484,8 +29484,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     for ever.
   - The fact only takes a line away from "blocked" or "the author's call". It never makes a "yes": the author's call
     still counts the block as a doubt. Beside a look that comes it does not end the posted line, so it costs no edit.
-  Tests, failing first: `TestABlockIsNotKnownBeforeItsRulesAreRead`, `TestABlockNotReadYetIsNotKnownAndNoYes`;
-  `TestABlockWhoseRulesCannotBeReadKeepsItsWords` covers the reads that never come. No new dependencies.
+  Tests, failing first: `TestABlockIsNotKnownBeforeItsRulesAreRead` and `TestABlockWhoseRulesCannotBeReadKeepsItsWords`,
+  which also covers the reads that never come. `TestABlockNotReadYetIsNotKnownAndNoYes` (internal/waits) pins the words
+  and that no "yes" comes of it. No new dependencies.
 - **The merge line keeps the hold's reason right after a loop ended** (2026-12-25). A look's verdict from before the
   loop's last move starts no fix, and `due` returned on it before it read what holds the next one. So for one look the
   line lost "automatic fixes are paused" or "the author stopped the fix loop", and the next look brought it back.
