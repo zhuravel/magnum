@@ -508,11 +508,18 @@ func restartNudges(ctx context.Context, c *Context, run execx.Runner, uid int, c
 	}
 	failed := reloadNudges(ctx, run, uid, path)
 	after, err := waitLaunchdStarted(ctx, run, uid, nudgeLabel, st.PID)
+	up, unsure := err == nil, false
+	if ctx.Err() != nil { // the wait was cut: one last look
+		ctx = context.WithoutCancel(ctx)
+		after, err = launchd.Status(ctx, run, uid, nudgeLabel)
+		up = err == nil && after.PID > 0 && after.PID != st.PID
+		unsure = !up && (err != nil || after.Loaded()) // launchd may start it yet
+	}
 	switch {
-	case err == nil:
+	case up:
 		fmt.Fprintf(c.Stdout, "restarted %s on this build (%s)\n", nudgeLabel, describeLaunchdState(after))
 		return
-	case ctx.Err() != nil: // the state read last is no answer
+	case unsure:
 		fmt.Fprintf(c.Stderr, "magnum %s: warning: the restart of the nudges was cut short\nfix: `magnum nudge status` says whether they run\n", cmd)
 		return
 	}
@@ -526,7 +533,8 @@ func restartNudges(ctx context.Context, c *Context, run execx.Runner, uid int, c
 
 // reloadNudges unloads the nudges' job and loads it again from its plist at
 // path. A load that fails after the unload leaves no job, which nothing
-// would start again, so it is tried once more. A plist that cannot be used
+// would start again, so it is tried once more, also after a cancel (ctrl+c)
+// during the first: a load bounds itself. A plist that cannot be used
 // stops the reload before the unload: the job is then kickstarted.
 func reloadNudges(ctx context.Context, run execx.Runner, uid int, path string) error {
 	err := launchd.Reload(ctx, run, uid, nudgeLabel, path, nil)
@@ -534,7 +542,7 @@ func reloadNudges(ctx context.Context, run execx.Runner, uid int, path string) e
 	case err == nil:
 		return nil
 	case !errors.Is(err, launchd.ErrNotReloaded):
-		return launchd.Reload(ctx, run, uid, nudgeLabel, path, nil)
+		return launchd.Reload(context.WithoutCancel(ctx), run, uid, nudgeLabel, path, nil)
 	}
 	if kerr := launchd.Kickstart(ctx, run, uid, nudgeLabel); kerr != nil {
 		return fmt.Errorf("%w; %w", err, kerr)

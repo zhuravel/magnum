@@ -29740,8 +29740,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     install` does with its own job, which was never killed. Then they wait for a new process, as the daemon's restart
     does. Without one they warn with launchd's state, the exit code and `magnum nudge install`, and write
     `nudge.restart_failed` (warn). The restart itself still succeeds.
-  - A load that fails after the unload would leave no job, and nothing starts it again. So it is tried once more, and
-    a later restart loads a job whose plist is installed though launchd does not know it. A plist that is missing or
+  - A load that fails after the unload would leave no job, and nothing starts it again. So it is tried once more, also
+    after a ctrl+c during the first load, and a later restart loads a job whose plist is installed though launchd does not know it. A plist that is missing or
     names another job stops the reload before the unload, and the job gets the old kickstart.
   - `magnum doctor` warns while the nudges are on and their agent has no process, or is not loaded.
   - Tests, failing first: TestARestartReloadsTheNudgesAgentInsteadOfKickstartingIt,

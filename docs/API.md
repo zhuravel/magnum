@@ -13235,6 +13235,12 @@ func HeldFixStarts(raw string) string
     budget recovers" for the GitHub budget's, "when claude's pause ends" for the
     fixer's pause.
 
+func HeldFixTakes(raw string, muted bool) bool
+    HeldFixTakes reports whether the held fix raw (a KVPRFixHeld value) takes
+    its PR off what waits on you: it does, but for autofix's on a PR you muted
+    since, which its start drops. The board (so `magnum needs`) and the phone's
+    alerts read a held fix through it.
+
 func HeldMergeRef(prID int64) string
     HeldMergeRef is the ref that keeps the held merge of the PR whose
     registry id is prID from git gc, in the clone its objects live in: under

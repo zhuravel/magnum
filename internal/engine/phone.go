@@ -259,11 +259,8 @@ func (e *Engine) fixerHas(ctx context.Context, row phoneRow) bool {
 	if loop, ok, err := e.fixState(ctx, pr.ID); err == nil && ok && loop.Phase == FixPhaseFixing {
 		return true
 	}
-	if raw, ok, err := e.st.GetKV(ctx, KVPRFixHeld(pr.ID)); err == nil && ok {
-		var h heldFix
-		if !pr.Muted || json.Unmarshal([]byte(raw), &h) != nil || h.By != AutofixBy { // a mute drops autofix's
-			return true
-		}
+	if raw, ok, err := e.st.GetKV(ctx, KVPRFixHeld(pr.ID)); err == nil && ok && HeldFixTakes(raw, pr.Muted) {
+		return true
 	}
 	v, ok := e.leaseOf(ctx, pr)
 	return ok && v.fixing()

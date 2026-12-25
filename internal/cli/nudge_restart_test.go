@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -24,6 +25,7 @@ type nudgeJob struct {
 	pid           int
 	badBoots      int
 	calls         []string // the changing calls, in order
+	onBoot        func()   // runs as a bootstrap starts
 }
 
 const nudgeSpawnFailed = "job = {\n\tstate = spawn scheduled\n\truns = 9\n\tjob state = spawn failed\n\tlast exit code = 78: EX_CONFIG\n}\n"
@@ -60,6 +62,9 @@ func (j *nudgeJob) rules() []execx.Rule {
 				return execx.Result{}, nil // the factory's own job
 			}
 			did("bootstrap")
+			if j.onBoot != nil {
+				j.onBoot()
+			}
 			if j.badBoots > 0 {
 				j.badBoots--
 				return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1, Stderr: "Bootstrap failed: 1: Operation not permitted"}
@@ -77,16 +82,25 @@ func (j *nudgeJob) rules() []execx.Rule {
 // wrote ("warn nudge.restart_failed").
 func restartedNudges(t *testing.T, j *nudgeJob, plist bool) (*daemonGroupTest, []string) {
 	t.Helper()
+	return restartedNudgesOn(t.Context(), t, j, plist)
+}
+
+func restartedNudgesOn(ctx context.Context, t *testing.T, j *nudgeJob, plist bool) (*daemonGroupTest, []string) {
+	t.Helper()
 	dt := newDaemonGroupTest(t, j.rules()...)
 	nudgeOn(dt)
 	if plist {
 		writeNudgePlist(t, dt)
 	}
 	var events []string
-	daemonSys.RestartEvent = func(_ context.Context, _ *Context, level, kind, _ string) {
+	daemonSys.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	daemonSys.RestartEvent = func(ctx context.Context, _ *Context, level, kind, _ string) {
+		if ctx.Err() != nil {
+			t.Error("the event is written on a cancelled context")
+		}
 		events = append(events, level+" "+kind)
 	}
-	restartNudges(t.Context(), loaded(t, dt.ctx), dt.fake, 501, "daemon-restart")
+	restartNudges(ctx, loaded(t, dt.ctx), dt.fake, 501, "daemon-restart")
 	return dt, events
 }
 
@@ -152,6 +166,27 @@ func TestARestartLeavesNoNudgesAgentUnloaded(t *testing.T) {
 	j = &nudgeJob{}
 	if dt, events := restartedNudges(t, j, false); len(j.calls) != 0 || dt.stderr.Len() != 0 || len(events) != 0 {
 		t.Errorf("a job never installed: calls %q, stderr %s, events %q", j.calls, dt.stderr, events)
+	}
+}
+
+// A ctrl+c during the load does not leave the job unloaded either: the
+// second load runs to its end, and what is still unloaded then is said and
+// recorded.
+func TestACancelledRestartLeavesNoNudgesAgentUnloaded(t *testing.T) {
+	for _, badBoots := range []int{0, 1, 9} {
+		ctx, cancel := context.WithCancel(t.Context())
+		j := &nudgeJob{loaded: true, pid: 60, badBoots: badBoots, onBoot: cancel}
+		dt, events := restartedNudgesOn(ctx, t, j, true)
+		if badBoots < 9 {
+			if !j.loaded || j.pid == 0 || len(events) != 0 || !strings.Contains(dt.stdout.String(), "restarted "+nudgeLabel) {
+				t.Errorf("%d failed loads: loaded %v, pid %d, events %q, stdout %s", badBoots, j.loaded, j.pid, events, dt.stdout)
+			}
+			continue
+		}
+		if want := []string{"warn nudge.restart_failed"}; !slices.Equal(events, want) {
+			t.Errorf("events %q, want %q", events, want)
+		}
+		actContains(t, dt.stderr.String(), "not loaded", "fix: run `magnum nudge install`")
 	}
 }
 

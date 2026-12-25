@@ -71,6 +71,15 @@ func HeldFixStarts(raw string) string {
 	return "after the restart"
 }
 
+// HeldFixTakes reports whether the held fix raw (a KVPRFixHeld value) takes
+// its PR off what waits on you: it does, but for autofix's on a PR you muted
+// since, which its start drops. The board (so `magnum needs`) and the phone's
+// alerts read a held fix through it.
+func HeldFixTakes(raw string, muted bool) bool {
+	var h heldFix
+	return !muted || json.Unmarshal([]byte(raw), &h) != nil || h.By != AutofixBy
+}
+
 // heldKind is the paused agent kind a pause hold waits for, in words.
 func heldKind(h heldFix) string { return cmp.Or(h.Kind, "the fixer") }
 

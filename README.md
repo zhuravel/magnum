@@ -10899,6 +10899,8 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   `[nudge]` is on and the agent is installed: they unload it and load it again, since launchd can fail every start of a
   rebuilt binary after a plain restart. They say `restarted` only when it runs. Otherwise they warn, write the event
   `nudge.restart_failed` and name the fix, `magnum nudge install`. `magnum doctor` warns while the agent does not run.
+  An agent you unloaded by hand, with its plist kept, is loaded again by the next such restart: `magnum nudge
+  uninstall` or `[nudge] enabled = false` keeps it off.
 
 Each line posts one notification per item it names (at most 5 for a summary, and only the items that are due;
 those that went longest without one go first, so with more than 5 they take turns): the title is the item's

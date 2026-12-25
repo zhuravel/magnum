@@ -25,7 +25,6 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
-	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -1052,11 +1051,7 @@ func boardFix(ctx context.Context, st *store.Store, prID int64) (fixing string, 
 // and when the registry cannot say: the factory's PRState.FixHeld.
 func boardFixHeld(ctx context.Context, st *store.Store, r store.BoardRow) string {
 	raw, ok, err := st.GetKV(ctx, engine.KVPRFixHeld(r.PRID))
-	if err != nil || !ok {
-		return ""
-	}
-	var h fixwork.HeldFix
-	if r.Muted && json.Unmarshal([]byte(raw), &h) == nil && h.By == engine.AutofixBy {
+	if err != nil || !ok || !engine.HeldFixTakes(raw, r.Muted) {
 		return ""
 	}
 	return engine.HeldFixStarts(raw)
