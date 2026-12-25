@@ -484,19 +484,22 @@ func TestRenderGolden(t *testing.T) {
 	withNotes.ThreadSummary = "3 threads (1 resolved); replies: 1 fixed, 1 not a bug; 1 thread without a reply"
 
 	// A delta check: the judge alone, on a small delta whose files a JSON
-	// file in the report directory lists.
+	// file in the report directory lists; no reviewer runs, so there is no
+	// report.
 	deltaCheck := judgeFixture()
+	deltaCheck.Reports = nil
 	deltaCheck.DeltaCheck, deltaCheck.DeltaLines = true, 4
 	deltaCheck.DeltaFile = "/Users/bohdan/Projects/magnum/state/reviews/talkable/talkable/11920/d4e5f6a/delta-check.json"
 
 	// A re-review of the factory's push with its local round: the judge
 	// alone on a head the local round found clean (a local check), and the
-	// prior round of a full re-review.
+	// prior round of a full re-review, which has its reviewers' reports.
 	localCheck := judgeFixture()
+	localCheck.Reports = nil
 	localCheck.LocalRoundFile = "/Users/bohdan/Projects/magnum/state/reviews/talkable/talkable/11920/d4e5f6a/local-round.json"
 	localCheck.LocalCheck = true
 	localRound := localCheck
-	localRound.LocalCheck = false
+	localRound.LocalCheck, localRound.Reports = false, judgeFixture().Reports
 
 	// A curation given the retro's misses for the repository's notes, which
 	// it reads from misses.json beside usage.json.

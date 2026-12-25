@@ -679,25 +679,24 @@ func TestSkillOwnPassOfAReReviewCoversTheNewCommits(t *testing.T) {
 // rule says (16), the verdict's "P0 to P2" (15), "because of them" (7),
 // "inside" (4) and "issue comments or another review", which "the only
 // other writes" and section 0's one review say (26).
-// Then 38,881 (2026-12-25, spec 21 of the 2026-12-24 run: the skill at
-// 38,631 bytes and 250 of room for the skill editor). The cap comes down
-// for the first time since 2026-10-07, by 1,117: at 39,996 bytes the skill
+// Then 39,142 (2026-12-25, spec 21 of the 2026-12-24 run: the skill at
+// 38,892 bytes and 250 of room for the skill editor). The cap comes down
+// for the first time since 2026-10-07, by 856: at 39,996 bytes the skill
 // came back cut in 95 of 110 whole-file reads of Codex judges
 // (TestTheSkillPrintedAsAJSONObjectFitsOneToolOutput), and a cap the editor
-// can fill must stay under what one tool output returns. 1,365 bytes went
+// can fill must stay under what one tool output returns. 1,104 bytes went
 // and no rule with them: the Local round section (563) and the gh
 // identity's login check (365) moved, word for word, to the prompts of the
 // rounds that need them (the local branch of the `blind` block, the
-// `gh-identity` block), and the skill dropped what a judge prompt says in
-// full: claude-simplify's report as no defect claims (134: the `simplify`
-// block), the double start and the local launcher mode among the rare
-// preconditions (109) and a hot table's lock timeout (67), both among the
-// own pass's shapes, a reply's `class` as a hint (66: the `threads` block),
-// a finding dropped or marked fixed for commits after `head_sha` (42:
-// section 6's "does not count") and "or a full test suite" (19: the own
-// pass's prompt allows one at a time).
+// `gh-identity` block); the skill dropped what the prompt of every round
+// that needs it says, a round of the judge alone included
+// (TestAJudgeAloneStillGetsWhatTheSkillLeavesToThePrompts): claude-simplify's
+// report as no defect claims (134: the `simplify` and `local-round` blocks)
+// and a reply's `class` as a hint (66: the `threads` block); and the ban on
+// a full test suite became one at a time (+24), as the own pass's prompt
+// says.
 // Every rule added must replace or shorten text.
-const skillMaxBytes = 38881
+const skillMaxBytes = 39142
 
 // skillCeilingBytes bounds SKILL.md whatever skillMaxBytes says. Codex's
 // default output budget returns at most 10,000 tokens of one tool call's
@@ -986,6 +985,54 @@ func TestJudgePromptsPostAtMostTheConfiguredSimplificationsThatRemoveSomething(t
 	// both (the last want), so since 2026-12-25 the skill names no report of
 	// claude-simplify.
 	skillSays(t, nil, slices.Concat(want[:6], gone, []string{"`claude-simplify.md`", "optional simplification proposals"}))
+}
+
+// A round of the judge alone (a delta check, a local check, a re-review of
+// the same head, a round whose reviewers were all dropped) gets one prompt,
+// with no own pass and no fresh report beside it (pipeline.ownPassDue). So a
+// rule may leave the skill only for a block such a round renders when it
+// needs the rule: the class of a reply is a claim to check whenever there
+// is a threads file, a gh identity checks its login, and claude-simplify's
+// report, which the factory's local round may hold
+// (engine.reviewerReports), is no list of defects there. What only the
+// own pass and the claude reviewers are told (the lock timeout, the two
+// examples of a rare precondition, one full test suite at a time) stays in
+// the skill, and so does the ban on dropping a finding for commits after
+// `head_sha`: section 6 says it of earlier findings alone.
+func TestAJudgeAloneStillGetsWhatTheSkillLeavesToThePrompts(t *testing.T) {
+	const simplify = "A claude-simplify report among them holds optional simplification proposals, no defect claims: " +
+		"never judge them by the defect standard or put them in the ledger."
+	alone := ghJudge()
+	alone.Reports, alone.ThreadsFile, alone.ThreadSummary = nil, "/r/review-threads.json", "1 thread"
+	delta, same, check := alone, alone, alone
+	delta.DeltaCheck, delta.DeltaLines = true, 4
+	same.SameHead, same.PreviousHeadSHA = true, same.HeadSHA
+	check.LocalCheck, check.LocalRoundFile = true, "/r/local-round.json"
+	full := check
+	full.LocalCheck, full.Reports = false, judgeFixture().Reports
+	for round, d := range map[string]JudgeData{"a round without reviewers": alone, "a delta check": delta, "a re-review of the same head": same,
+		"a local check": check, "a full re-review after a local round": full} {
+		for _, name := range []string{"judge-rereview.md", "judge-recovery.md"} {
+			got, err := RenderPrompt(prompt(t, name), d)
+			if err != nil {
+				t.Fatalf("%s of %s: %v", name, round, err)
+			}
+			for _, want := range []string{"a claim to check, not a verdict.", ghLoginCheck} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s of %s lacks %q:\n%s", name, round, want, got)
+				}
+			}
+			if has := strings.Contains(got, simplify); has != (d.LocalRoundFile != "") {
+				t.Errorf("%s of %s says what claude-simplify's report in the local round is: %v:\n%s", name, round, has, got)
+			}
+		}
+	}
+	skillSays(t, []string{
+		"migrations (a foreign key or ALTER on a hot table needs a short lock timeout) and compatibility",
+		"Also P3: a rare precondition with a cheap repeat or brief harm (a double start of a one-off manual job, a hardcoded copy of a configurable value " +
+			"that only a non-default setting breaks, a gap in one local launcher mode when another documented mode works)",
+		"do not fetch, read or check out newer commits, or drop or mark fixed a finding for them.",
+	}, nil)
 }
 
 // A comment states the trigger and the consequence first and ends with the
@@ -2420,10 +2467,10 @@ func TestTheFixSkillAndThePromptsSendScratchWorkToTheScratchFolder(t *testing.T)
 // lost their parent and kept their memory until the machine ran short. The
 // prompts that run tests (the claude reviewers' and the judge's own pass)
 // allow one full suite at a time and stop a run by its process group. The
-// skill forbade every full suite beside the database commands that drop or
-// build a database, against the own pass's prompt (the operator's rule of
-// 2026-12-12, the newer one): since 2026-12-25 it forbids those commands
-// alone, and the prompt's sentence is the one rule for a full suite.
+// skill forbade every full suite, against the own pass's prompt (the
+// operator's rule of 2026-12-12, the newer one): since 2026-12-25 it allows
+// one at a time too, in the prompt's words, since a round of the judge alone
+// (a delta check, a local check, the same head) gets no own-pass prompt.
 func TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup(t *testing.T) {
 	const say = "Run at most one full test suite at a time, and stop a test run by its process group (`kill -- -<pgid>`), never with `pkill` on a name."
 	for _, name := range []string{"claude-review.md", "claude-rereview.md", "claude-restart.md", "judge-own-pass.md"} {
@@ -2435,7 +2482,7 @@ func TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup(t *testing.
 			t.Errorf("%s does not say once: %s", name, say)
 		}
 	}
-	skillSays(t, []string{"Never run `db:drop`, `db:create` or `db:setup`."}, []string{"or a full test suite"})
+	skillSays(t, []string{"Never run `db:drop`, `db:create` or `db:setup`. Run at most one full test suite at a time."}, []string{"or a full test suite"})
 }
 
 // On 2026-12-24 a reviewer ran Jest through `node -e`: each child Jest

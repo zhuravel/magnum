@@ -28989,23 +28989,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     continue prompts render for a `gh` identity outside a dry run. Its last sentence, "An `app` identity's token
     posts only as the App: no check.", is the block's condition now: an App's prompt, a dry run, a blind replay, a
     local round and an own pass name no check.
-  - Dropped, because a judge prompt says it in full: "`claude-simplify.md` holds optional simplification proposals,
-    no defect claims ... never in the ledger" (134; the `simplify` block of every prompt with such a report says "no
-    defect claims: never judge them by the defect standard or put them in the ledger"), the double start of a
-    one-off manual job and the gap in one local launcher mode among section 4's rare preconditions (109; the general
-    rule and its third example stay, and the own pass's shapes rank both P3 at most), "(a foreign key or ALTER on a
-    hot table needs a short lock timeout)" (67; the own pass's shapes say it with its reason), "`class` (`fixed`,
-    `not a bug`, `won't fix` or `other`) is a hint." (66; the `threads` block of every prompt with a threads file
-    calls the class "a claim to check, not a verdict", and "Decide a reply by what it does." stays), and "or drop or
-    mark fixed a finding for them" after section 7's ban on reading newer commits (42; the reply contract's "a
-    commit after `head_sha` does not count"). The own pass's shapes are also the claude reviewers', so a round
-    without an own pass still gets the lock timeout and the two examples as candidates.
+  - Dropped, because the prompt of every round that needs it says it in full: "`claude-simplify.md` holds optional
+    simplification proposals, no defect claims ... never in the ledger" (134; the `simplify` block of every prompt
+    with such a report says "no defect claims: never judge them by the defect standard or put them in the ledger",
+    and the `local-round` block says so now of the report a factory's local round may hold in `local-round.json`,
+    where a local check lists no report of its own), and "`class` (`fixed`, `not a bug`, `won't fix` or `other`) is a
+    hint." (66; the `threads` block of every prompt with a threads file calls the class "a claim to check, not a
+    verdict", and "Decide a reply by what it does." stays).
+  - Kept in the skill, against the analysis, and pinned: a round of the judge alone (a delta check, a local check, a
+    re-review of the same head, a round whose reviewers were all dropped) gets no own-pass prompt and no claude
+    reviewer, so what only those say never reaches it. These are "(a foreign key or ALTER on a hot table needs a
+    short lock timeout)" and, among section 4's rare preconditions, the double start of a one-off manual job and the
+    gap in one local launcher mode. "or drop or mark fixed a finding for them" after section 7's ban on reading newer
+    commits stays too: the reply contract's "a commit after `head_sha` does not count" speaks of earlier findings
+    alone.
   - One rule for a full test suite. Section 2 said "Never run `db:drop`, `db:create`, `db:setup` or a full test
     suite", and the own pass's prompt says "Run at most one full test suite at a time" (the operator's rule of
-    2026-12-12, the newer one). The skill loses "or a full test suite" (19) and forbids the three database commands
-    alone.
-  - The skill goes from 39,996 to 38,631 bytes, 39,225 printed with its object, and `skillMaxBytes` from 39,998 to
-    38,881: the new size plus 250 of room for the skill editor, which filled at its worst prints as 39,725. The pins
+    2026-12-12, the newer one). The skill forbids the three database commands alone and says "Run at most one full
+    test suite at a time." in the prompt's words (24 bytes more than the ban), for the rounds without an own pass.
+  - The skill goes from 39,996 to 38,892 bytes, 39,486 printed with its object, and `skillMaxBytes` from 39,998 to
+    39,142: the new size plus 250 of room for the skill editor, which filled at its worst prints as 39,986. The pins
     file's cap line follows, and its pins of the moved and dropped sentences go: the tests that held them read the
     rendered prompts now.
   Not done: part commands for the skill in the `notes_parts` style (more reads per session, and the cuts pay the
@@ -29019,9 +29022,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestOnlyAGhIdentitysPostingPromptChecksTheLogin (no other round's prompt does);
   TestJudgePromptsPostAtMostTheConfiguredSimplificationsThatRemoveSomething,
   TestJudgePromptsSayTheReplyClassComesFromTheFirstClause, TestSkillDecidesAReplyByWhatItDoes and
-  TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup (each gains the skill's side). The goldens
-  `judge_own_pass_local`, `judge_initial_local` and `judge_initial_gh` are new; no other golden changed. No new
-  dependencies.
+  TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup (each gains the skill's side);
+  TestAJudgeAloneStillGetsWhatTheSkillLeavesToThePrompts (the rounds of the judge alone). The goldens
+  `judge_own_pass_local`, `judge_initial_local` and `judge_initial_gh` are new; the goldens of a delta check and a
+  local check render without reviewer reports, as those rounds run, and the three of a round with a local round's
+  file gain the sentence on claude-simplify's report. No new dependencies.
 
 ## The factory (2026-11-03)
 
