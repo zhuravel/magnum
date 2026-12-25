@@ -186,8 +186,10 @@ type OperatorQuestion struct {
 	// Judge: a person has to look; Why says what the events do not tell.
 	Judge   Answer  `json:"judge_by_hand"`
 	LeftOut LeftOut `json:"left_out"`
-	// Others: no step of a person's ended it, nor can have.
-	Others []Judged `json:"no_persons_step"`
+	// NoCommand: no magnum command of yours ended it. A push or a request on
+	// GitHub, which can be a person's step, is here; so is what is still open
+	// with no command.
+	NoCommand []Judged `json:"no_command"`
 }
 
 // Answer is a list of incidents. Those of one cause raised within
@@ -214,11 +216,11 @@ const momentWindow = 10 * time.Minute
 
 // Operator reads the answer from p.
 func Operator(p Period) OperatorQuestion {
-	sure, judge, repo, alone, others := []Judged{}, []Judged{}, []Judged{}, []Judged{}, []Judged{}
+	sure, judge, repo, alone, none := []Judged{}, []Judged{}, []Judged{}, []Judged{}, []Judged{}
 	for _, i := range p.NeedsPerson {
 		switch why := i.doubts(); {
 		case i.Command == "":
-			others = append(others, Judged{i, ""})
+			none = append(none, Judged{i, ""})
 		case i.Origin == OriginRepository:
 			repo = append(repo, Judged{i, ""})
 		case i.End == EndCommand && !agentMay(i.Command):
@@ -229,7 +231,7 @@ func Operator(p Period) OperatorQuestion {
 			sure = append(sure, Judged{i, ""})
 		}
 	}
-	return OperatorQuestion{Clear: answer(sure), Judge: answer(judge), LeftOut: LeftOut{Repository: repo, PersonOnly: alone}, Others: others}
+	return OperatorQuestion{Clear: answer(sure), Judge: answer(judge), LeftOut: LeftOut{Repository: repo, PersonOnly: alone}, NoCommand: none}
 }
 
 // doubts are what a person has to find out about i, "" when it is clear.
@@ -287,8 +289,8 @@ func (q OperatorQuestion) Lines() []string {
 		last += " (look at each before you count)"
 	}
 	left := len(q.LeftOut.Repository) + len(q.LeftOut.PersonOnly)
-	return append(out, last+fmt.Sprintf("; %d left out; %d that no step of a person's ended; %d in all, each counted once",
-		left, len(q.Others), q.Clear.Count+q.Judge.Count+left+len(q.Others)))
+	return append(out, last+fmt.Sprintf("; %d left out; %d that no magnum command of yours ended; %d in all, each counted once",
+		left, len(q.NoCommand), q.Clear.Count+q.Judge.Count+left+len(q.NoCommand)))
 }
 
 func (a Answer) words() string {

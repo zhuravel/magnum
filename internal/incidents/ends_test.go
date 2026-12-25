@@ -355,7 +355,7 @@ func TestTheOperatorQuestion(t *testing.T) {
 			"; not known: whose cause it was), example/app#7 2026-12-24 08:30" + words + "; not known: whether a macOS permission you gave ended it)",
 		"left out, the cause is in the repository: example/app#8 2026-12-24 08:00" + words + ")",
 		"left out, a step only a person may take: example/app#9 2026-12-24 08:00 (reviews of the PR switched off)",
-		"for the operator question: 3 incidents in 2 moments that a person ended with a step an agent could take; 3 incidents in 2 moments to judge by hand (look at each before you count); 2 left out; 1 that no step of a person's ended; 9 in all, each counted once",
+		"for the operator question: 3 incidents in 2 moments that a person ended with a step an agent could take; 3 incidents in 2 moments to judge by hand (look at each before you count); 2 left out; 1 that no magnum command of yours ended; 9 in all, each counted once",
 	}
 	if got := Operator(p).Lines(); !slices.Equal(got, want) {
 		t.Errorf("lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -363,7 +363,7 @@ func TestTheOperatorQuestion(t *testing.T) {
 	if got, want := Sum(p).Line(), "9 incidents stayed broken after a repair (9 different things): 7 ended by your command, 1 by a new push, 1 ended, how is not known; 0 repaired by code"; got != want {
 		t.Errorf("total %q\nwant  %q", got, want)
 	}
-	if got, want := Operator(Period{}).Lines(), []string{"for the operator question: 0 incidents in 0 moments that a person ended with a step an agent could take; 0 incidents in 0 moments to judge by hand; 0 left out; 0 that no step of a person's ended; 0 in all, each counted once"}; !slices.Equal(got, want) {
+	if got, want := Operator(Period{}).Lines(), []string{"for the operator question: 0 incidents in 0 moments that a person ended with a step an agent could take; 0 incidents in 0 moments to judge by hand; 0 left out; 0 that no magnum command of yours ended; 0 in all, each counted once"}; !slices.Equal(got, want) {
 		t.Errorf("lines %q\nwant %q", got, want)
 	}
 	if got, want := (Total{NeedsPerson: 1, Things: 1, Ends: Ends{Push: 1}}).Line(), "1 incident stayed broken after a repair (1 thing): 1 ended by a new push; 0 repaired by code"; got != want {
@@ -415,12 +415,13 @@ func TestADoubtfulEndIsJudgedByHand(t *testing.T) {
 	first := func(d, h int) Event {
 		return evData(at(d, h), pr12, "pr.needs_attention", "failed: x", `{"stage":"agents"}`)
 	}
-	const gone, before, open = "its agent was gone before the review ran", "whether the step ended it before the PR closed", "whether the step ended it: nothing shows yet that it works again"
+	const gone, before, open = "an agent of the PR went away outside magnum, so the review may not be what helped", "whether the step ended it before the PR closed", "whether the step ended it: nothing shows yet that it works again"
 	for name, c := range map[string]struct {
 		cause  string
 		events []Event
 		why    string // "" for the clear list
 	}{
+		"the agent gone during the review":   {"failed", []Event{review, ev(at(24, 10), pr12, "engine.round_start", "x"), lost(24, 11), posted(24, 12)}, gone},
 		"the agent gone after the review":    {"failed", []Event{review, lost(24, 11), posted(24, 12)}, gone},
 		"the agent gone before the review":   {"failed", []Event{lost(24, 9), review, posted(24, 12)}, gone},
 		"gone, and a queued review taken":    {"failed", []Event{asked(24, 9, "pr.aborted", queuedAbort), review, lost(24, 11), posted(24, 12)}, gone},
@@ -480,8 +481,8 @@ func TestEveryIncidentIsInOneList(t *testing.T) {
 		}
 		p := Fold(events, at(23, 0), at(24, 23))
 		q, seen := Operator(p), map[string]int{}
-		sizes := []int{len(q.Clear.Incidents), len(q.Judge.Incidents), len(q.LeftOut.Repository) + len(q.LeftOut.PersonOnly), len(q.Others)}
-		for _, i := range slices.Concat(q.Clear.Incidents, q.Judge.Incidents, q.LeftOut.Repository, q.LeftOut.PersonOnly, q.Others) {
+		sizes := []int{len(q.Clear.Incidents), len(q.Judge.Incidents), len(q.LeftOut.Repository) + len(q.LeftOut.PersonOnly), len(q.NoCommand)}
+		for _, i := range slices.Concat(q.Clear.Incidents, q.Judge.Incidents, q.LeftOut.Repository, q.LeftOut.PersonOnly, q.NoCommand) {
 			seen[i.Cause+i.Raised.String()]++
 		}
 		for _, i := range p.NeedsPerson {
@@ -494,7 +495,7 @@ func TestEveryIncidentIsInOneList(t *testing.T) {
 		}
 		lines := q.Lines()
 		var got [5]int
-		for i, m := range regexp.MustCompile(`(\d+) (?:incidents? in \d+ moments? (?:that|to)|left out|that no step|in all)`).FindAllStringSubmatch(lines[len(lines)-1], -1) {
+		for i, m := range regexp.MustCompile(`(\d+) (?:incidents? in \d+ moments? (?:that|to)|left out|that no magnum command|in all)`).FindAllStringSubmatch(lines[len(lines)-1], -1) {
 			got[i], _ = strconv.Atoi(m[1])
 		}
 		if want := [5]int{sizes[0], sizes[1], sizes[2], sizes[3], len(p.NeedsPerson)}; got != want {

@@ -902,14 +902,14 @@ same line for each local day since that date and ends with the count over the pe
 since 2026-12-24: 2 incidents stayed broken after a repair (2 different things): 1 ended by your command, 1 ended, how is not known; 1 repaired by code
 ended by a step an agent could take: example/app#12 2026-12-24 18:50 (released)
 to judge by hand: example/app#14 2026-12-26 09:10 (review started again; not known: whether the step ended it)
-for the operator question: 1 incident in 1 moment that a person ended with a step an agent could take; 1 incident in 1 moment to judge by hand (look at each before you count); 0 left out; 0 that no step of a person's ended; 2 in all, each counted once
+for the operator question: 1 incident in 1 moment that a person ended with a step an agent could take; 1 incident in 1 moment to judge by hand (look at each before you count); 0 left out; 0 that no magnum command of yours ended; 2 in all, each counted once
 ```
 
 How an incident ended is read from the events after its last raise, up to the one that shows the thing works again. It
 ended *by your command* only when a command acted on the broken thing and nothing else, such as a push, came between
 (a command that an agent session ran for you counts too). `magnum review` does not act on an agent that stays busy: the
 review waits in line behind it. `magnum open` is a look, never an end. When a person did something and the events do not
-say that it ended the thing, the end is *not known*. Without a step of a person's it ended by a new push, a new build
+say that it ended the thing, the end is *not known*. Without a magnum command of yours it ended by a new push, a new build
 or config, a review request on GitHub, the PR's close or *by code*; a step outside magnum, such as a process you ended
 by hand, leaves no event. Nothing counts as repaired by code once a person did something about the same PR or slot. An
 incident that began before the first day is counted too, on a line of its own, when it ended in the period or is open
@@ -921,21 +921,22 @@ person ended, or may have ended, once each however many days it lasted, in one o
 - *ended by a step an agent could take*: a review put back in line, a review stopped (and started again), sessions
   restarted, or a PR's sessions and slot released. The cause was on magnum's side.
 - *to judge by hand*: the events do not tell whether the step ended it or whose cause it was. The reason follows each
-  name. *Its agent was gone before the review ran* means that the pane or the agent went away outside magnum: a pane
-  that you closed by hand is a step an agent could take, a crash is none. A PR closed after a step of yours, and a step
-  after which nothing shows yet that the thing works, are here too. Look at each before you count.
+  name. *An agent of the PR went away outside magnum, so the review may not be what helped* means that a pane or an
+  agent was gone before or during the review: a pane that you closed by hand is a step an agent could take, a crash is
+  none. A PR closed after a step of yours, and a step after which nothing shows yet that the thing works, are here too.
+  Look at each before you count.
 - *left out, the cause is in the repository*: its hook, dependency install or build command failed. The count of rounds
   that *failed on every try* above covers these too.
 - *left out, a step only a person may take*: for example the end of a pause, or reviews switched off.
 
 Incidents of one cause raised within 10 minutes are one *moment*, since a shared outage breaks several PRs at once. A
 limit such as "at least three" is read on the moments of the first list; the moments of two lists do not add up, since
-one moment can be in both. The last line gives the size of each list and how many incidents no step of a person's
-ended; these add up to all. `--json` has the raise, the end and the cause's
-origin per incident, `before`, `total.ends`, and `operator_question` with `clear`, `judge_by_hand`, `left_out` and
-`no_persons_step`. The
-steps and the causes are in `internal/incidents/ends.go`. An event from a build that did not record yet who asked (`by`
-in its data) goes to the second list when its words do not say it.
+one moment can be in both. The last line gives the size of each list and how many incidents no magnum command of yours
+ended; these add up to all. That last group can hold a step of a person's all the same, such as a push or a review
+request on GitHub. `--json` has the raise, the end and the cause's origin per incident, `before`, `total.ends`, and
+`operator_question` with `clear`, `judge_by_hand`, `left_out` and `no_command`. The steps and the causes are in
+`internal/incidents/ends.go`. An event from a build that did not record yet who asked (`by` in its data) goes to the
+second list when its words do not say it.
 
 A short table of rules adds what no single event says. A slot whose own repair failed three times in 24 hours, and
 an agent CLI held for more than 6 hours after its launches failed, count as broken and needing you. Five things are

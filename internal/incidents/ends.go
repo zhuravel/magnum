@@ -345,7 +345,7 @@ func (t *trouble) incident() Incident {
 	case EndNotKnown:
 		by, i.Doubt = cmp.Or(t.did, t.last), "whether the step ended it"
 		if t.lost() {
-			i.Doubt = "its agent was gone before the review ran"
+			i.Doubt = "an agent of the PR went away outside magnum, so the review may not be what helped"
 		}
 	case EndClosed:
 		i.Doubt = "whether the step ended it before the PR closed"

@@ -91,7 +91,7 @@ func TestStatsIncidentsPrintsALineADayAndTheTotal(t *testing.T) {
 2026-12-27: none
 since 2026-12-24: 4 incidents stayed broken after a repair (3 different things): 1 ended by your command, 1 by a new push, 2 still open; 1 repaired by code
 ended by a step an agent could take: example/app#12 2026-12-26 10:00 (review started again)
-for the operator question: 1 incident in 1 moment that a person ended with a step an agent could take; 0 incidents in 0 moments to judge by hand; 0 left out; 2 that no step of a person's ended; 3 in all, each counted once
+for the operator question: 1 incident in 1 moment that a person ended with a step an agent could take; 0 incidents in 0 moments to judge by hand; 0 left out; 2 that no magnum command of yours ended; 3 in all, each counted once
 `
 	if got := f.Out.String(); got != want {
 		t.Fatalf("output\n%s\nwant\n%s", got, want)
@@ -99,7 +99,7 @@ for the operator question: 1 incident in 1 moment that a person ended with a ste
 	if code := f.run("stats", "--incidents", "--since", "2026-12-24", "--json"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err)
 	}
-	for _, field := range []string{`"operator_question":`, `"left_out":`, `"judge_by_hand":`, `"person_only":[]`} {
+	for _, field := range []string{`"operator_question":`, `"left_out":`, `"judge_by_hand":`, `"person_only":[]`, `"no_command":`} {
 		if !strings.Contains(strings.ReplaceAll(f.Out.String(), ": ", ":"), field) {
 			t.Fatalf("--json lacks %s:\n%s", field, f.Out)
 		}

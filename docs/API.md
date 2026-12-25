@@ -36242,8 +36242,10 @@ type OperatorQuestion struct {
 	// Judge: a person has to look; Why says what the events do not tell.
 	Judge   Answer  `json:"judge_by_hand"`
 	LeftOut LeftOut `json:"left_out"`
-	// Others: no step of a person's ended it, nor can have.
-	Others []Judged `json:"no_persons_step"`
+	// NoCommand: no magnum command of yours ended it. A push or a request on
+	// GitHub, which can be a person's step, is here; so is what is still open
+	// with no command.
+	NoCommand []Judged `json:"no_command"`
 }
     OperatorQuestion answers whether an operator agent would have helped:
     every incident of a period that needed a person is in exactly one list.
