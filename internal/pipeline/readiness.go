@@ -67,6 +67,13 @@ type ReadinessPlan struct {
 	// a budget of their own, and their checks stand for the reset. nil = no
 	// second run.
 	Recreate func(ctx context.Context) error
+	// ServicesDown names a service of the machine the slot's databases need
+	// that is down now, in words ("MySQL on 127.0.0.1:3306 refuses"), ""
+	// when every one answers. After a ResetDB command that lost its
+	// connection (slots.ConnectionLost) the round asks it until they answer,
+	// within what that run left of the reset's budget, and the ResetDB
+	// commands then run once more, as after Recreate. nil = no second run.
+	ServicesDown func(ctx context.Context) string
 	// SchemaNote is magnum's line about the schema for the readiness event
 	// and file: why ResetDB runs, or why it does not ("schema unchanged
 	// since abc1234: no reset").
@@ -157,19 +164,18 @@ func (rd *round) readiness(ctx context.Context) error {
 		resetBudget = slots.ResetDBTimeout
 	}
 	start := rd.r.now()
-	checks := make([]agents.ReadinessCheck, 0, len(resets)+len(cmds))
-	// The reset runs within its own budget; ready_timeout starts after it.
-	resetPhase := readinessBudget{"reset_db's budget", resetBudget}
-	checks = append(checks, rd.runPhase(ctx, resets, plan.Env, resetPhase, pin)...)
+	var checks []agents.ReadinessCheck
 	schema := plan.SchemaNote
 	if len(resets) > 0 {
+		// The reset runs within its own budget; ready_timeout starts after it.
 		var note string
-		checks, note = rd.resetAfter3730(ctx, plan, resets, checks, resetPhase, pin)
-		schema = strings.Join(slices.DeleteFunc([]string{schema, note}, func(s string) bool { return s == "" }), "; ")
+		checks, note = rd.runResets(ctx, plan, resets, readinessBudget{"reset_db's budget", resetBudget}, pin)
 		cause, failed := resetFailure(checks)
 		if failed && note != "" {
-			cause = note + ": " + cause
+			note += ": " + cause
+			cause = note
 		}
+		schema = strings.Join(slices.DeleteFunc([]string{schema, note}, func(s string) bool { return s == "" }), "; ")
 		switch {
 		case failed && plan.ResetFailed != nil:
 			plan.ResetFailed(context.WithoutCancel(ctx), cause)
@@ -211,16 +217,21 @@ func (rd *round) readiness(ctx context.Context) error {
 
 // runPhase runs cmds one after the other within budget, which starts now: a
 // command gets what is left of it, and the ones after a command that spent
-// it are skipped. The Ruby check's outcome is read against pin.
+// it are skipped, as are the reset_db commands after one that lost its
+// connection (slots.ConnectionLost): they need the same service. The Ruby
+// check's outcome is read against pin.
 func (rd *round) runPhase(ctx context.Context, cmds []readinessCmd, env map[string]string, budget readinessBudget, pin rubyPinned) []agents.ReadinessCheck {
 	deadline := rd.r.now().Add(budget.d)
 	checks := make([]agents.ReadinessCheck, 0, len(cmds))
+	lost := false
 	for _, c := range cmds {
 		check := agents.ReadinessCheck{Kind: c.kind, Command: c.script}
 		left := deadline.Sub(rd.r.now())
 		switch {
 		case ctx.Err() != nil:
 			check.Status, check.Detail = agents.ReadinessSkipped, "the round was cancelled"
+		case lost:
+			check.Status, check.Detail = agents.ReadinessSkipped, "not run: the reset_db command before it lost its connection"
 		case left <= 0:
 			check.Status, check.Detail = agents.ReadinessSkipped, budget.String()+" was spent before it ran"
 		default:
@@ -232,6 +243,7 @@ func (rd *round) runPhase(ctx context.Context, cmds []readinessCmd, env map[stri
 			}
 		}
 		check.OK = check.Status == agents.ReadinessOK
+		lost = lost || lostConnection(check)
 		checks = append(checks, check)
 	}
 	return checks
@@ -279,33 +291,118 @@ func (rd *round) runReadiness(ctx context.Context, c readinessCmd, env map[strin
 	return check
 }
 
-// resetAfter3730 is the reset's second run when its first one (checks, the
-// reset's alone) failed on MySQL's 3730 (slots.ForeignKeyDropRefused) and
-// the plan can recreate the slot's databases (ReadinessPlan.Recreate): they
-// are recreated, then resets run again within a budget of their own, and
-// that run's checks replace the first's. note names 3730 and what came of
-// it, for the schema line and before the cause ResetFailed gets; checks
-// come back as they were, with no note, when nothing ran again.
-func (rd *round) resetAfter3730(ctx context.Context, plan ReadinessPlan, resets []readinessCmd, checks []agents.ReadinessCheck,
-	budget readinessBudget, pin rubyPinned) (_ []agents.ReadinessCheck, note string) {
+// servicesPoll is the wait before each look whether the services of a reset
+// that lost its connection answer: longer than services.FreshAfter, so that
+// an answer from before the connection was lost is never the one read.
+const servicesPoll = 15 * time.Second
+
+// resetLost names a lost connection in the reset's note.
+const resetLost = "the reset lost its connection to a service of the machine"
+
+// lostConnection reports whether check is a reset_db command that lost its
+// connection to MySQL or Redis (slots.ConnectionLost).
+func lostConnection(check agents.ReadinessCheck) bool {
+	return check.Kind == agents.ReadinessResetDB && check.Status == agents.ReadinessFailed && slots.ConnectionLost(check.LastLine)
+}
+
+// runResets runs the plan's reset_db list and heals what a second run may
+// not meet, each trouble once: MySQL's 3730 (slots.ForeignKeyDropRefused)
+// by recreating the slot's databases (ReadinessPlan.Recreate), a lost
+// connection (lostConnection) by waiting until the services answer
+// (ReadinessPlan.ServicesDown, awaitServices). The whole list then runs
+// again within a budget of its own, so it runs at most three times, and the
+// last run's checks stand for the reset. note says what was done and what
+// came of it, for the schema line and, before the cause, for ResetFailed; ""
+// when nothing was, or when the round's cancel stopped it.
+func (rd *round) runResets(ctx context.Context, plan ReadinessPlan, resets []readinessCmd, budget readinessBudget, pin rubyPinned) (_ []agents.ReadinessCheck, note string) {
+	var last string // the trouble healed last
+	healed := map[string]bool{}
+	for {
+		deadline := rd.r.now().Add(budget.d)
+		checks := rd.runPhase(ctx, resets, plan.Env, budget, pin)
+		if ctx.Err() != nil {
+			return checks, ""
+		}
+		trouble, failed := resetTrouble(checks)
+		switch {
+		case !failed && note == "":
+			return checks, ""
+		case !failed:
+			return checks, note + " and the reset passed"
+		case trouble == slots.Refused3730 && plan.Recreate != nil && !healed[trouble]:
+			note = joinNotes(note, trouble)
+			if err := plan.Recreate(ctx); err != nil {
+				return checks, fmt.Sprintf("%s, and recreating the slot's databases failed (%s)", note, oneLine(execx.Redact(err.Error())))
+			}
+			note += ": magnum recreated the slot's databases"
+		case trouble == resetLost && plan.ServicesDown != nil && !healed[trouble]:
+			note = joinNotes(note, trouble)
+			why, ok := rd.awaitServices(ctx, plan.ServicesDown, deadline)
+			switch {
+			case ctx.Err() != nil:
+				return checks, ""
+			case !ok:
+				return checks, fmt.Sprintf("%s, and %s ran out before %s", note, budget, why)
+			}
+			note += ": magnum waited until the machine's services answered"
+		case note == "":
+			return checks, ""
+		case trouble == last:
+			return checks, strings.Replace(note, last+": ", last+" again after ", 1)
+		default:
+			return checks, note + ", and the reset then failed on another cause"
+		}
+		healed[trouble], last = true, trouble
+	}
+}
+
+// joinNotes is the reset's note with the next trouble after it.
+func joinNotes(note, next string) string {
+	if note == "" {
+		return next
+	}
+	return note + "; then " + next
+}
+
+// awaitServices waits until down names no service, asking it every
+// servicesPoll until deadline. ok is false when they did not answer in time
+// (or ctx ended); why then says what the budget ran out before.
+func (rd *round) awaitServices(ctx context.Context, down func(context.Context) string, deadline time.Time) (why string, ok bool) {
+	why = "the services could be asked"
+	for deadline.Sub(rd.r.now()) >= servicesPoll {
+		if rd.r.sleep(ctx, servicesPoll) != nil {
+			return why, false
+		}
+		name := down(ctx)
+		if name == "" {
+			return "", true
+		}
+		why = "every service answered (" + name + ")"
+	}
+	return why, false
+}
+
+// resetTrouble is what a failed reset met that magnum can heal: resetLost,
+// slots.Refused3730, or "" for any other failure; failed is resetFailure's.
+func resetTrouble(checks []agents.ReadinessCheck) (trouble string, failed bool) {
 	cause, failed := resetFailure(checks)
-	if !failed || plan.Recreate == nil || ctx.Err() != nil || !slots.ForeignKeyDropRefused(cause) {
-		return checks, ""
+	switch {
+	case slices.ContainsFunc(checks, lostConnection):
+		return resetLost, true
+	case failed && slots.ForeignKeyDropRefused(cause):
+		return slots.Refused3730, true
 	}
-	if err := plan.Recreate(ctx); err != nil {
-		return checks, fmt.Sprintf("%s, and recreating the slot's databases failed (%s)", slots.Refused3730, oneLine(execx.Redact(err.Error())))
-	}
-	again := rd.runPhase(ctx, resets, plan.Env, budget, pin)
-	if _, failed := resetFailure(again); failed {
-		return again, slots.Refused3730 + " again after magnum recreated the slot's databases"
-	}
-	return again, slots.Refused3730 + ": magnum recreated the slot's databases and the reset passed"
+	return "", failed
 }
 
 // resetFailure is the cause of the first reset_db check that failed or ran
 // out of its budget, and whether there is one: its last line, else its
-// detail. A check the round's cancel skipped or stopped is no failure.
+// detail. A lost connection comes before any other cause, since it ended
+// the list. A check the round's cancel skipped or stopped is no failure.
 func resetFailure(checks []agents.ReadinessCheck) (string, bool) {
+	if i := slices.IndexFunc(checks, lostConnection); i >= 0 {
+		return checks[i].LastLine, true
+	}
 	for _, c := range checks {
 		switch {
 		case c.Kind != agents.ReadinessResetDB:

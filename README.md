@@ -3170,7 +3170,11 @@ from those the slot's databases were last loaded from, or the development databa
 them (through `mise exec` in the slot, not `zsh -lc`, so the checkout's local mise file does not
 override the pool's env) within 30 minutes of their own (with `ready_timeout` starting after them), so the slot's databases
 carry the PR's tables and columns. Another round of the same PR, or a PR on the same schema, reloads
-nothing ("schema unchanged since <commit>: no reset"), and a release keeps the databases as they are
+nothing ("schema unchanged since <commit>: no reset"). A command that loses its connection to MySQL or Redis
+(the server restarts under it) ends the list: the round waits, within those 30 minutes, until the services of
+the machine the pool needs answer, and runs the whole list once more, as it does on recreated databases after
+MySQL's error 3730; the round's `readiness` line says what was done and, when that run fails too, its cause.
+A release keeps the databases as they are
 for the next PR to compare (each reload rewrites every table); `magnum open` reloads them the same way
 before it hands a person a free slot. `reset_db_on_schema_change = false` on the `[[pool]]` keeps
 `reset_db` to the release, which then loads the base schema, and `magnum doctor` warns about a pool with
@@ -12087,7 +12091,7 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   someone made that `magnum pause` holds toasts once per pause, and a round that has waited 30 minutes on
   its pinned slot once per PR and pin. A watch whose radar calls have failed for 15 minutes and 10 polls in a
   row toasts once per failure streak, a command the judges report failing on the review machine in 3 rounds of one
-  repository once a day, and an agent CLI mise pins once per new version it reports. These, new repositories and, with `[herdr]
+  repository (in its first round when they say that a login of yours expired) once a day, and an agent CLI mise pins once per new version it reports. These, new repositories and, with `[herdr]
   toast_every_review = true`, every automatic review posted come as one summary a minute; `[herdr] notify
   = false` turns all toasts off. A herdr session of yours with no socket file (no herdr server of yours, as
   once magnum's panes run on herdr-core) is no session: the toasts show with osascript at once, which the log

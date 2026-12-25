@@ -16,7 +16,7 @@ import (
 // {status, run_id, review_id, review_url, event, findings{P0..P3},
 // provenance[{id, title, severity, path, line, sources, verdict, reason_code, nearby}],
 // previous_findings{fixed, open{P0..P3}, answered}, stops_open[thread id],
-// environment_failures[{cmd, error}], blocker, …}.
+// environment_failures[{cmd, error, kind}], blocker, …}.
 type judgeResult struct {
 	Status    string
 	RunID     string
@@ -264,14 +264,33 @@ func reasonCode(s string) string {
 }
 
 // envFailure is one entry of the result's environment_failures: an object
-// {cmd, error} or a plain string (Error only).
+// {cmd, error, kind} or a plain string (Error only).
 type envFailure struct {
 	Cmd   string `json:"cmd,omitempty"`
 	Error string `json:"error"`
+	Kind  string `json:"kind,omitempty"` // EnvKind's: "" when the judge named none it knows
+}
+
+// The kinds of a failure of the review machine, as the judge names them
+// (prompts' machine-failures): whose move it is.
+const (
+	EnvSetup = "setup" // a tool, a browser, a database or a schema is missing or broken on the machine
+	EnvLogin = "login" // a credential of the operator's expired: only they can renew it
+	EnvLoad  = "load"  // a timeout or a kill under load
+)
+
+// EnvKind is s as a kind of a failure of the review machine (EnvSetup,
+// EnvLogin or EnvLoad, whatever its case and blanks), "" for anything else.
+func EnvKind(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if slices.Contains([]string{EnvSetup, EnvLogin, EnvLoad}, s) {
+		return s
+	}
+	return ""
 }
 
 // parseEnvFailures reads environment_failures leniently: malformed entries
-// are skipped.
+// are skipped, a kind magnum does not know is none.
 func parseEnvFailures(m json.RawMessage) []envFailure {
 	var items []json.RawMessage
 	if json.Unmarshal(m, &items) != nil {
@@ -287,7 +306,8 @@ func parseEnvFailures(m json.RawMessage) []envFailure {
 		if json.Unmarshal(it, &o) != nil {
 			continue
 		}
-		f := envFailure{Cmd: strings.TrimSpace(jsonString(o["cmd"])), Error: strings.TrimSpace(jsonString(o["error"]))}
+		f := envFailure{Cmd: strings.TrimSpace(jsonString(o["cmd"])), Error: strings.TrimSpace(jsonString(o["error"])),
+			Kind: EnvKind(jsonString(o["kind"]))}
 		if f.Error == "" {
 			f.Error = strings.TrimSpace(jsonString(o["result"]))
 		}

@@ -6,7 +6,8 @@ package engine
 // round.environment event (pipeline/posted.go); the author never sees them.
 // The operator fixes the machine, so a command that fails in
 // MachineToastRounds rounds of one repository within MachineWindow toasts
-// once, and `magnum status` lists every group of the window.
+// once (an expired login in its first round), and `magnum status` lists
+// every group of the window.
 
 import (
 	"cmp"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/notify"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -28,13 +30,14 @@ import (
 const (
 	// MachineEventKind is the event a round records the review machine's
 	// failures in: subject pr:<owner>/<name>#<N>, data {"failures": [{"cmd",
-	// "error"} or a bare error string, ...]}.
+	// "error", "kind"} or a bare error string, ...]}.
 	MachineEventKind = "round.environment"
 	// MachineWindow is how far back the failures are grouped, and how long a
 	// group's toast stays deduped.
 	MachineWindow = 24 * time.Hour
 	// MachineToastRounds is the number of rounds of one repository a command
-	// fails in within MachineWindow before the operator gets a toast.
+	// fails in within MachineWindow before the operator gets a toast; an
+	// expired login (pipeline.EnvLogin) needs one round.
 	MachineToastRounds = 3
 )
 
@@ -48,6 +51,10 @@ type MachineGroup struct {
 	// Cmd is the command, its test-file arguments left out (machineCommand);
 	// "" when the judge named none.
 	Cmd string
+	// Kind is what the judges say broke (pipeline.EnvSetup, EnvLogin or
+	// EnvLoad): two kinds of one command are two groups. "" when they named
+	// none.
+	Kind string
 	// Error is what the newest round said of it (untrusted agent text).
 	Error string
 	// Rounds counts the events (one per round) that list the command.
@@ -60,12 +67,13 @@ type MachineGroup struct {
 }
 
 // MachineGroups groups the round.environment events of evs (other kinds
-// and events without a PR subject are skipped) by repository and command.
+// and events without a PR subject are skipped) by repository, command and
+// kind (MachineGroup.Kind).
 // An event counts once per group however often it lists the command; an
 // event whose failures cannot be read counts as one failure without a
 // command, its message the error. Most rounds come first, then the newest.
 func MachineGroups(evs []store.Event) []MachineGroup {
-	type key struct{ repo, cmd string }
+	type key struct{ repo, cmd, kind string }
 	idx := map[key]int{}
 	var out []MachineGroup
 	var said [][]string // each group's errors, one per round
@@ -81,7 +89,7 @@ func MachineGroups(evs []store.Event) []MachineGroup {
 		var keys []key // this event's groups, in order
 		errs := map[key]string{}
 		for _, f := range fs {
-			k := key{repo, machineCommand(f.Cmd)}
+			k := key{repo, machineCommand(f.Cmd), pipeline.EnvKind(f.Kind)}
 			if _, ok := errs[k]; !ok {
 				keys = append(keys, k)
 			}
@@ -94,7 +102,7 @@ func MachineGroups(evs []store.Event) []MachineGroup {
 			if !ok {
 				i = len(out)
 				idx[k] = i
-				out = append(out, MachineGroup{Repo: k.repo, Cmd: k.cmd, First: ev.At})
+				out = append(out, MachineGroup{Repo: k.repo, Cmd: k.cmd, Kind: k.kind, First: ev.At})
 				said = append(said, nil)
 			}
 			said[i] = append(said[i], errs[k])
@@ -147,6 +155,7 @@ func MachineOthers(n int) string {
 type machineFailure struct {
 	Cmd   string `json:"cmd"`
 	Error string `json:"error"`
+	Kind  string `json:"kind"`
 }
 
 // machineFailures reads an event's failures leniently: an entry that is a
@@ -230,8 +239,27 @@ func machineText(s string, n int) string {
 	return textx.Clip(strings.Join(strings.Fields(s), " "), n)
 }
 
+// toastRounds is the number of rounds g needs for its toast: one for an
+// expired login, which waits on the operator alone, else
+// MachineToastRounds.
+func (g MachineGroup) toastRounds() int {
+	if g.Kind == pipeline.EnvLogin {
+		return 1
+	}
+	return MachineToastRounds
+}
+
+// toastKey is the key g's toast is deduped by. A group without a kind keeps
+// the key it had before failures had kinds.
+func (g MachineGroup) toastKey() string {
+	if g.Kind == "" {
+		return "machine:" + g.Repo + ":" + g.Cmd
+	}
+	return "machine:" + g.Repo + ":" + g.Kind + ":" + g.Cmd
+}
+
 // noteMachine toasts each command that failed on the review machine in
-// MachineToastRounds rounds of one repository within MachineWindow, once
+// enough rounds (toastRounds) of one repository within MachineWindow, once
 // per window: e.machineToasted keeps the groups offered in this run, the
 // batcher's dedupe in the registry outlives a restart. It groups the
 // window's events only when a new one was written since its last look.
@@ -257,10 +285,10 @@ func (e *Engine) noteMachine(ctx context.Context) {
 		}
 	}
 	for _, g := range MachineGroups(evs) {
-		if g.Rounds < MachineToastRounds {
+		if g.Rounds < g.toastRounds() {
 			continue
 		}
-		key := "machine:" + g.Repo + ":" + g.Cmd
+		key := g.toastKey()
 		if _, ok := e.machineToasted[key]; ok {
 			continue
 		}
@@ -269,12 +297,15 @@ func (e *Engine) noteMachine(ctx context.Context) {
 	}
 }
 
-// machineToast is the toast of a group that reached MachineToastRounds.
+// machineToast is the toast of a group that reached its toastRounds.
 func machineToast(key string, g MachineGroup, now time.Time) notify.Item {
 	_, name, _ := strings.Cut(g.Repo, "/")
-	what := "the review machine fails"
+	what, fails := "the review machine fails", "` fails on the review machine"
+	if g.Kind == pipeline.EnvLogin {
+		what, fails = "the review machine needs your login", "` needs your login"
+	}
 	if cmd := machineText(g.Cmd, 40); cmd != "" {
-		what = "`" + cmd + "` fails on the review machine"
+		what = "`" + cmd + fails
 	}
 	first, today := g.First.Local(), now.Local()
 	since := first.Format("15:04")

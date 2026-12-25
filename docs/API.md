@@ -12066,13 +12066,14 @@ const (
 const (
 	// MachineEventKind is the event a round records the review machine's
 	// failures in: subject pr:<owner>/<name>#<N>, data {"failures": [{"cmd",
-	// "error"} or a bare error string, ...]}.
+	// "error", "kind"} or a bare error string, ...]}.
 	MachineEventKind = "round.environment"
 	// MachineWindow is how far back the failures are grouped, and how long a
 	// group's toast stays deduped.
 	MachineWindow = 24 * time.Hour
 	// MachineToastRounds is the number of rounds of one repository a command
-	// fails in within MachineWindow before the operator gets a toast.
+	// fails in within MachineWindow before the operator gets a toast; an
+	// expired login (pipeline.EnvLogin) needs one round.
 	MachineToastRounds = 3
 )
 const (
@@ -15599,6 +15600,10 @@ type MachineGroup struct {
 	// Cmd is the command, its test-file arguments left out (machineCommand);
 	// "" when the judge named none.
 	Cmd string
+	// Kind is what the judges say broke (pipeline.EnvSetup, EnvLogin or
+	// EnvLoad): two kinds of one command are two groups. "" when they named
+	// none.
+	Kind string
 	// Error is what the newest round said of it (untrusted agent text).
 	Error string
 	// Rounds counts the events (one per round) that list the command.
@@ -15613,11 +15618,12 @@ type MachineGroup struct {
     one repository.
 
 func MachineGroups(evs []store.Event) []MachineGroup
-    MachineGroups groups the round.environment events of evs (other kinds
-    and events without a PR subject are skipped) by repository and command.
-    An event counts once per group however often it lists the command; an event
-    whose failures cannot be read counts as one failure without a command,
-    its message the error. Most rounds come first, then the newest.
+    MachineGroups groups the round.environment events of evs (other kinds and
+    events without a PR subject are skipped) by repository, command and kind
+    (MachineGroup.Kind). An event counts once per group however often it lists
+    the command; an event whose failures cannot be read counts as one failure
+    without a command, its message the error. Most rounds come first, then the
+    newest.
 
 type MachineProcs struct {
 	// Table reads the process table with each process's resident memory and
@@ -39847,6 +39853,14 @@ const (
 	ThreadsFile = "review-threads.json"
 )
 const (
+	EnvSetup = "setup" // a tool, a browser, a database or a schema is missing or broken on the machine
+	EnvLogin = "login" // a credential of the operator's expired: only they can renew it
+	EnvLoad  = "load"  // a timeout or a kill under load
+)
+    The kinds of a failure of the review machine, as the judge names them
+    (prompts' machine-failures): whose move it is.
+
+const (
 	ScopeGo       = "go"
 	ScopeSplit    = "split"
 	ScopeRedo     = "redo"
@@ -40004,6 +40018,10 @@ func CompletionRoles(roles, toRun []config.Role, names []string) []config.Role
     lists (Completion.Roles), whatever their runs say: they ran in the round it
     completes. The engine lays out the round's panes by it, and RunRound runs
     it, so both agree.
+
+func EnvKind(s string) string
+    EnvKind is s as a kind of a failure of the review machine (EnvSetup,
+    EnvLogin or EnvLoad, whatever its case and blanks), "" for anything else.
 
 func EvidenceMapPath(l paths.Layout, owner, repo string, number int) string
     EvidenceMapPath is PR owner/repo#number's evidence map: EvidenceFile in the
@@ -40559,6 +40577,13 @@ type ReadinessPlan struct {
 	// a budget of their own, and their checks stand for the reset. nil = no
 	// second run.
 	Recreate func(ctx context.Context) error
+	// ServicesDown names a service of the machine the slot's databases need
+	// that is down now, in words ("MySQL on 127.0.0.1:3306 refuses"), ""
+	// when every one answers. After a ResetDB command that lost its
+	// connection (slots.ConnectionLost) the round asks it until they answer,
+	// within what that run left of the reset's budget, and the ResetDB
+	// commands then run once more, as after Recreate. nil = no second run.
+	ServicesDown func(ctx context.Context) string
 	// SchemaNote is magnum's line about the schema for the readiness event
 	// and file: why ResetDB runs, or why it does not ("schema unchanged
 	// since abc1234: no reset").
@@ -44115,6 +44140,11 @@ func CheckClone(ctx context.Context, git *gitx.Client, cloneRoot, repo, mainClon
 
 func CloneRoot(watch config.Watch) string
     CloneRoot is the watch's expanded clone_root (DefaultCloneRoot when unset).
+
+func ConnectionLost(text string) bool
+    ConnectionLost reports whether text, the cause a failed reset_db printed,
+    says that its connection to MySQL or Redis was lost or could not be made:
+    the same reset may pass once the service answers.
 
 func CopyIntoCheckout(src, checkout, rel string) error
     CopyIntoCheckout copies src (a file outside the checkout, e.g. in the main

@@ -110,10 +110,15 @@ Never run Jest or any other test runner through `node -e`, `node -p` or another 
 Never print an environment value: run no `env`, `printenv`, `set`, `export -p`, `declare -x` or `ps e`, whole or through a filter that keeps values, and echo no variable that may hold a key, a token or a password. The shell holds the operator's keys, and every output stays in your transcript. Read one variable by its name, or list names only (`awk 'BEGIN{for(k in ENVIRON)print k}'`, never a `cut` of `env`, which prints the later lines of a multi-line value). If a value is printed anyway, say which variable, never the value. Tell any subagent you start the same.
 {{- end}}
 
+{{define "machine-failures" -}}
+An `environment_failures` entry is only a check that did not run or did not finish on this machine. Give it a `kind`: `setup` (a tool, a browser, a database or a schema that is missing or broken here), `login` (a credential of the operator's that expired: name it, never its value) or `load` (a timeout or a kill under load), as in `{"cmd":"…","error":"…","kind":"setup"}`. Write no entry for a check that passed on a retry or by another tool, a failure of a remote service or of a CI run, a permission that the identity lacks by design, a tool that the session lacks by design, or a failure of an earlier round that this round did not run again.
+{{- end}}
+
 {{define "review-rules"}}
 
 {{template "test-runner" .}}
 {{template "env-values" .}}
+{{template "machine-failures" .}}
 {{- template "notes-line-limit" .}}
 {{- if .PrepassFile}}
 

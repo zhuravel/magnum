@@ -1239,6 +1239,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAHeadTheCloneGetsWithoutAFetchIsReadOnceItsWaitEnds (engine),
   TestDoctorWarnsOfARecordedCloneThatIsNotTheSlotsMainClone, TestDoctorTellsAFolderUnderTheCloneRootAsThePollDoes
   (cli). No new dependencies.
+- **A schema reset that lost its database connection runs once more, and a second failure names its own cause**
+  (2026-12-25, spec 08 of the 2026-12-24 run; amends the readiness reset's second run after MySQL error 3730). On
+  2026-12-24 MySQL crashed under a memory storm and was away for 5 minutes. A round's test schema load lost its
+  connection (`ActiveRecord::ConnectionFailed: Trilogy::SSLError`), the seed after it ran and failed too, and the
+  round's reviewers and judge had no test database for an hour: readiness ran a reset again only after 3730. That run
+  was itself the one after a 3730, and its note said "3730 again", which was wrong.
+  - `slots.ConnectionLost`, beside `ForeignKeyDropRefused`, reads the drivers' own words in a failed command's cause:
+    `Trilogy::SSLError`, `Trilogy::EOFError`, `ActiveRecord::ConnectionFailed`, "Lost connection to … server", "Can't
+    connect to … server" and Redis's `CannotConnectError`. The class names carry their library, so an HTTPS or HTTP
+    client's `SSLError`, `EOFError` or `ConnectionFailed` is no lost database.
+  - The `reset_db` commands after such a failure are skipped, on every run. The round then asks each 15 seconds
+    whether the pool's services answer (`ReadinessPlan.ServicesDown`, `services.Checker.PoolDown`: a function the
+    engine wires, so the pipeline imports no check), within what that run left of the reset's budget, and runs the
+    whole list once more with a budget of its own, as after 3730. The first ask comes after 15 seconds, more than
+    the 10 for which a cached answer counts as fresh: an "up" from before the crash would start the run too early.
+  - Each trouble is healed once, a 3730 and a lost connection in one round both, in either order, because the
+    incident was the two together. So a reset runs at most three times. A second lost connection, or a service that
+    does not answer within the budget, ends it.
+  - The note says "MySQL error 3730 … again" only when the second run failed on 3730. For another cause it says that
+    the databases were recreated and gives that cause; the readiness file's schema line, the event and the slot's
+    last error carry it. A run that the round's cancel cut is no longer noted as passed.
+  Rejected: a retry of every failed reset (a broken schema fails the same way twice, and costs up to 30 minutes).
+  Tests: TestConnectionLostMatchesTheDriversWords (slots), TestReadinessRunsTheResetAgainAfterALostConnection (the
+  live case), TestReadinessHealsA3730AndALostConnectionOnceEach, TestReadinessLostConnectionRetriesOnce,
+  TestReadinessCancelledWhileItWaitsForTheServicesRunsNothingAgain, TestReadinessSecondResetFailureNamesItsOwnCause
+  (pipeline), TestARoundThatReloadsTheSchemaAsksWhetherItsServicesAnswer (engine). No new dependencies.
 
 ## Scheduling
 
@@ -29434,6 +29460,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `duplicate` or `covered`): a thread had it already, so the rejection was right.
   Tests: selftest.sh's misses check and its cases 31, 34 and 35. The last one uses a fake variable, and its fake value
   is nowhere in the output. No new dependencies.
+
+- **A failure of the review machine has a kind, and noise is none** (2026-12-25, spec 08 of the 2026-12-24 run;
+  amends "The review machine's failures reach the operator"). Of 16 `environment_failures` entries behind the
+  `machine:` lines of one day, 5 were real causes on the machine, 2 were unproven and 9 were noise: a read that passed
+  on a retry, a remote service's error, a permission or a tool left out by design, and a failure copied from a round
+  18 days old. The code shows every entry the judge writes, a line did not say whose move it was, and one line merged
+  two unrelated causes of one test command.
+  - The new block `machine-failures` of `judge-shared.md`, in every judge prompt but the nudge, says what an entry is
+    (a check that did not run or did not finish on this machine), its `kind` (`setup`, `login` or `load`) and the
+    five cases that get no entry. It is in the prompts and not in the review skill, which is at its size cap; the
+    rounds of the judge alone render it too, through `review-rules`.
+  - `parseEnvFailures` keeps the three words (`pipeline.EnvKind`) and reads any other as none; the entry stays.
+  - The kind is part of a group's key (`engine.MachineGroups`), so two causes of one command are two groups. An entry
+    without a kind, each one written before this change among them, groups by the command alone, as before.
+  - A `login` group toasts at its first round, not its third, since only the operator can renew it, and its title says
+    "`<command>` needs your login". The other kinds wait for 3 rounds, as before.
+  Not done: `magnum status` does not print the kind yet, and no command clears a line (the 24 hours stay). Measure:
+  the share of entries with a kind, and noise under 20%. Tests: TestJudgePromptSaysWhatIsNoMachineFailure (agents),
+  TestParseEnvFailuresKeepsAKnownKind, TestParseEnvFailuresDropsAnUnknownKind (pipeline), TestMachineGroupsSplitByKind,
+  TestMachineToastForALoginAtTheFirstRound (engine). The goldens of the judge prompts gain the block, and
+  TestRereviewHandsTheJudgeItsThreads' ghost reply gets words of its own, since the block says "by design" too. No new
+  dependencies.
 
 ## The factory (2026-11-03)
 

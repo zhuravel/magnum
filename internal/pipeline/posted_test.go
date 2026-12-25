@@ -260,6 +260,38 @@ func TestParseEnvFailures(t *testing.T) {
 	}
 }
 
+// The judge names the kind of a machine failure (setup, login or load), and
+// the round's event carries it to the operator's groups.
+func TestParseEnvFailuresKeepsAKnownKind(t *testing.T) {
+	r, _ := parseResult([]byte(`{"status":"posted","environment_failures":[{"cmd":"a","error":"x","kind":"setup"},
+		{"cmd":"b","error":"x","kind":" Login "},{"cmd":"c","error":"x","kind":"load"}]}`))
+	want := []envFailure{{Cmd: "a", Error: "x", Kind: EnvSetup}, {Cmd: "b", Error: "x", Kind: EnvLogin}, {Cmd: "c", Error: "x", Kind: EnvLoad}}
+	if !slices.Equal(r.EnvironmentFailures, want) {
+		t.Fatalf("parsed = %+v, want %+v", r.EnvironmentFailures, want)
+	}
+	e := newEnv(t)
+	p := e.judgePosts(601, "COMMENTED", "COMMENT")
+	p.extra = map[string]any{"environment_failures": []any{map[string]any{"cmd": "aws sts get-caller-identity", "error": "ExpiredToken", "kind": "login"}}}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{p.behavior(t)}
+	if res, err := e.r.RunRound(e.ctx, e.input(KindInitial)); err != nil || res.Outcome != OutcomePosted {
+		t.Fatalf("RunRound = %+v, %v", res, err)
+	}
+	if evs := eventsOfKind(e.events(), "round.environment"); len(evs) != 1 || !strings.Contains(string(evs[0].Data), `"kind":"login"`) {
+		t.Fatalf("events = %+v, want one whose data has the kind", evs)
+	}
+}
+
+// Any other kind reads as none, and the entry stays: a judge's word that
+// magnum does not know never makes a group of its own.
+func TestParseEnvFailuresDropsAnUnknownKind(t *testing.T) {
+	r, _ := parseResult([]byte(`{"status":"posted","environment_failures":[{"cmd":"a","error":"x","kind":"network"},
+		{"cmd":"b","error":"x","kind":["load"]},{"cmd":"c","error":"x"}]}`))
+	want := []envFailure{{Cmd: "a", Error: "x"}, {Cmd: "b", Error: "x"}, {Cmd: "c", Error: "x"}}
+	if !slices.Equal(r.EnvironmentFailures, want) {
+		t.Fatalf("parsed = %+v, want %+v", r.EnvironmentFailures, want)
+	}
+}
+
 // Without a merge base (unknown) codex review falls back to the base ref.
 func TestCodexReviewFallsBackToTheBaseRef(t *testing.T) {
 	e := newEnv(t)

@@ -149,7 +149,8 @@ does not change a rendered prompt: the goldens in `internal/agents/testdata` pin
 | `local-round` | the factory's local round of a fix's push: the local check, or the prior round of a full re-review; a claude-simplify report among its reports is no list of defects | rereview, recovery |
 | `test-runner` | no test runner through an inline script; the repository's own test command with a worker limit | own pass, continue, `review-rules` |
 | `env-values` | no environment value printed; one variable by its name, or the names alone (`awk 'BEGIN{for(k in ENVIRON)print k}'`) | own pass, continue, `review-rules` |
-| `review-rules` | the closing paragraphs: `test-runner`, `env-values`, `notes-line-limit`, `prepass`, `evidence-map`, `stacked` and the evidence file | initial, rereview, recovery |
+| `machine-failures` | what an `environment_failures` entry of the result file is (a check that did not run or finish on this machine), its `kind` (`setup`, `login` or `load`) and what gets no entry | own pass, continue, `review-rules` |
+| `review-rules` | the closing paragraphs: `test-runner`, `env-values`, `machine-failures`, `notes-line-limit`, `prepass`, `evidence-map`, `stacked` and the evidence file | initial, rereview, recovery |
 | `notes-line-limit` | the notes line limit | continue, `review-rules` |
 | `prepass`, `evidence-map`, `stacked` | the prepass, evidence map and stacked-PR paragraphs | own pass, `review-rules` |
 | `earlier-reviews` | the list of the earlier reviews | recovery, own pass |

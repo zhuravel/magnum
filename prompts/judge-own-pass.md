@@ -6,6 +6,7 @@ These shapes need a check in this pass too, and list one only with the input tha
 Run at most one full test suite at a time, and stop a test run by its process group (`kill -- -<pgid>`), never with `pkill` on a name.
 {{template "test-runner" .}}
 {{template "env-values" .}}
+{{template "machine-failures" .}}
 {{- if .RestartedFrom}}
 New commits arrived while you worked: magnum moved this checkout from `{{.RestartedFrom}}` to `{{.HeadSHA}}` and restarted the round. Do the pass for `{{.HeadSHA}}`, reusing what still applies (`git diff {{.RestartedFrom}}..{{.HeadSHA}}` shows what changed).
 {{- end}}

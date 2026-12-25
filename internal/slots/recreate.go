@@ -38,6 +38,21 @@ func ForeignKeyDropRefused(text string) bool {
 	return fkDropRe.MatchString(text)
 }
 
+// connLostRe is a connection to MySQL or Redis that was lost or could not
+// be made, as the drivers print it: Trilogy's and Active Record's classes,
+// the MySQL clients' messages 2013, 2002 and 2003, Redis's class. A class
+// is matched with its library where another library has one of the same
+// name (OpenSSL's SSLError, Ruby's EOFError, Faraday's ConnectionFailed).
+var connLostRe = regexp.MustCompile(`\bTrilogy::(?:SSLError|EOFError)\b|\bActiveRecord::ConnectionFailed\b|\bCannotConnectError\b|` +
+	`(?i:\blost connection to (?:mysql |mariadb )?server\b|\bcan't connect to (?:local )?(?:mysql |mariadb )?server\b)`)
+
+// ConnectionLost reports whether text, the cause a failed reset_db printed,
+// says that its connection to MySQL or Redis was lost or could not be made:
+// the same reset may pass once the service answers.
+func ConnectionLost(text string) bool {
+	return connLostRe.MatchString(text)
+}
+
 // RecreateDatabases empties the slot's databases for a reset_db that MySQL
 // refused with 3730 (ForeignKeyDropRefused): each database of the slot's own
 // list (the pool's databases for its slug, pool.DBNames), and none other,

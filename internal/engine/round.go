@@ -1186,7 +1186,8 @@ func (e *Engine) slotEnv(job *roundJob) map[string]string {
 // (slots.ResetDBTimeout), apart from ready_timeout; the slot's schema is
 // unknown until it passed (ForgetSchema, then Loaded records the
 // checkout's); a reset MySQL refused with 3730 empties the slot's databases
-// (Recreate) and runs once more. A continue runs no readiness step, so no
+// (Recreate) and runs once more, and one that lost its connection does once
+// the pool's services answer (ServicesDown). A continue runs no readiness step, so no
 // check either.
 func (e *Engine) readinessPlan(ctx context.Context, job *roundJob, kind string) pipeline.ReadinessPlan {
 	r := e.cfg.ReadinessFor(job.repo.FullName())
@@ -1221,6 +1222,7 @@ func (e *Engine) readinessPlan(ctx context.Context, job *roundJob, kind string) 
 	pool := *p
 	plan.ResetFailed = func(ctx context.Context, cause string) { e.resetFailed(ctx, slot, pool, pr, cause) }
 	plan.Recreate = func(ctx context.Context) error { return e.d.Slots.RecreateDatabases(ctx, slot, pool) }
+	plan.ServicesDown = func(ctx context.Context) string { return e.d.Services.PoolDown(ctx, e.cfg, pool) }
 	return plan
 }
 

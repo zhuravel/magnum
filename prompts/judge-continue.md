@@ -2,6 +2,7 @@
 
 {{template "test-runner" .}}
 {{template "env-values" .}}
+{{template "machine-failures" .}}
 {{- template "no-approval" .}}
 {{- template "gh-identity" .}}
 {{- template "strict-voice" .}}

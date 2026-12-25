@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -22,6 +23,11 @@ func machineEvent(id int64, at time.Time, subject string, failures ...any) store
 }
 
 func failure(cmd, err string) map[string]any { return map[string]any{"cmd": cmd, "error": err} }
+
+// kindFailure is a failure with the judge's kind.
+func kindFailure(cmd, err, kind string) map[string]any {
+	return map[string]any{"cmd": cmd, "error": err, "kind": kind}
+}
 
 // The review machine's failures group by repository and command, a test
 // file's path aside (`bundle exec rspec spec/a_spec.rb` is `bundle exec
@@ -148,5 +154,62 @@ func TestAMachineFailureToastsOnceAtThreeRounds(t *testing.T) {
 	h.flush()
 	if got := machine(); len(got) != 1 {
 		t.Fatalf("the restart toasted again: %q", got)
+	}
+}
+
+// The kind is part of a group's key: on 2026-12-24 two rounds of one test
+// command failed on two unrelated causes, a file of the slot's setup and a
+// browser that did not answer, and read as one line. Failures without a
+// kind, and with one magnum does not know, group by the command alone.
+func TestMachineGroupsSplitByKind(t *testing.T) {
+	t0 := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	evs := []store.Event{
+		machineEvent(1, t0, "example/app#1", kindFailure("bin/rspec spec/a_spec.rb", "expected the placeholder", "setup"),
+			kindFailure("bin/rspec spec/b_spec.rb", "Ferrum::TimeoutError", "load")),
+		machineEvent(2, t0.Add(time.Hour), "example/app#2", kindFailure("bin/rspec spec/c_spec.rb", "expected the placeholder", "setup")),
+		machineEvent(3, t0.Add(2*time.Hour), "example/app#3", failure("bin/rspec spec/d_spec.rb", "no table")),
+		machineEvent(4, t0.Add(3*time.Hour), "example/app#4", kindFailure("bin/rspec", "no table", "network")),
+		machineEvent(5, t0.Add(4*time.Hour), "example/app#5", failure("bin/rspec", "no table")),
+	}
+	want := []MachineGroup{
+		{Repo: "example/app", Cmd: "bin/rspec", Error: "no table", Rounds: 3, First: t0.Add(2 * time.Hour), Last: t0.Add(4 * time.Hour)},
+		{Repo: "example/app", Cmd: "bin/rspec", Kind: "setup", Error: "expected the placeholder", Rounds: 2, First: t0, Last: t0.Add(time.Hour)},
+		{Repo: "example/app", Cmd: "bin/rspec", Kind: "load", Error: "Ferrum::TimeoutError", Rounds: 1, First: t0, Last: t0},
+	}
+	if got := MachineGroups(evs); !slices.Equal(got, want) {
+		t.Fatalf("groups = %+v, want %+v", got, want)
+	}
+}
+
+// An expired login waits on the operator, so it toasts at its first round,
+// once; the other kinds wait for MachineToastRounds.
+func TestMachineToastForALoginAtTheFirstRound(t *testing.T) {
+	h := newHarness(t)
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick()
+	round := func(n int) {
+		t.Helper()
+		ev := machineEvent(0, time.Time{}, "talkable/talkable#"+strconv.Itoa(n),
+			kindFailure("aws sts get-caller-identity", "ExpiredToken: the default profile", "login"),
+			kindFailure("node", "Chromium is not installed", "setup"), kindFailure("bin/rspec", "Timeout", "load"))
+		if _, err := h.st.AppendEvent(h.ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+		h.tick()
+		h.flush()
+	}
+	for n := 1; n < MachineToastRounds; n++ {
+		round(n)
+		got := toastsWith(h, "lists the machine's failures")
+		if len(got) != 1 {
+			t.Fatalf("toasts after round %d = %q, want the login's alone, once", n, got)
+		}
+		for _, want := range []string{"magnum: `aws sts get-caller-identity` needs your login (talkable) | ",
+			"1 round of talkable/talkable since ", ": ExpiredToken: the default profile;"} {
+			if !strings.Contains(got[0], want) {
+				t.Errorf("toast lacks %q: %q", want, got[0])
+			}
+		}
 	}
 }

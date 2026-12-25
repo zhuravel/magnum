@@ -753,7 +753,7 @@ func prThreads() []github.Thread {
 		}},
 		{ID: "PRRT_2", Path: "app/x.rb", OriginalLine: 7, Outdated: true, Comments: []github.ThreadComment{
 			bot(105, "**[P3] Wrong field name**"),
-			{ID: 106, Body: "by design"}, // a ghost
+			{ID: 106, Body: "by design, says the ghost"}, // a ghost
 		}},
 		{ID: "PRRT_3", Path: "lib/y.rb", Line: 3, Comments: []github.ThreadComment{author(107, "a question"), bot(108, "an answer")}},
 		{ID: "PRRT_4", Path: "lib/z.rb", Line: 9, Comments: []github.ThreadComment{
@@ -832,7 +832,7 @@ func TestRereviewHandsTheJudgeItsThreads(t *testing.T) {
 	if strings.Contains(string(text), "ThreadsFile") {
 		mustContain(t, "judge prompt", judge, "are in "+path+": "+summary+".", "threads_file: "+path+"\n")
 	}
-	for _, reply := range []string{"the mailer is idempotent", "Retry sends the email", "by design"} {
+	for _, reply := range []string{"the mailer is idempotent", "Retry sends the email", "by design, says the ghost"} {
 		if strings.Contains(judge, reply) {
 			t.Errorf("the judge prompt carries thread text %q", reply)
 		}
