@@ -49702,17 +49702,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     kept and the command that takes them. No alert, no attention on the PR, no autofix hold (a closed PR may open
     again), and the loop's record says "ended", not "stopped": you did not stop it.
   - The fixer's commits on no remote are kept as a stop keeps them, under `refs/magnum/factory-kept/<N>/<sha>`
-    until 14 days after the PR closed. A release that is refused says that the keep comes with it.
+    for at least 14 days and until 14 days after the PR closes. A release that is refused says that the keep comes
+    with it. A claim the end cancels is taken once it ended, with no checkout reserved for the PR too
+    (`takeCutClaims`): what it kept was said by nobody, and the hourly pass waited for it for good.
   - A fixer still at work after the interrupt keeps the loop, which no pass tends meanwhile: its cut run would read
     as a fixer's failure and alert you. The stop is tried again as an owed release is (1, 2, 4, then every 5
-    minutes; one alert after 30 minutes). With you in the fixer's pane between two turns the loop ends and the park
-    is owed, as at any end of a loop.
+    minutes; one alert after 30 minutes). While that stop is owed, a failed read of magnum's registry tends the loop
+    no more than a good one does, and keeps the debt with its backoff. With you in the fixer's pane between two turns
+    the loop ends and the park is owed, as at any end of a loop. With a turn in flight the merge interrupts it, also
+    while you are in that pane: the commits it made are kept, and its session can be resumed.
   - A re-review whose round ended already is not taken back: magnum would refuse the abort.
   - The release pass leaves the checkout of such a loop to the lane, so the ref and the ledger name the commits once
     and `fix.ended` can name them.
   - Limits. A PR that went back to draft or changed its base keeps its loop. A failed read of magnum's registry
     keeps it for that pass. While the factory's pane server is down no loop ends, since the lane does not run.
-  - Tests, failing first: `TestALoopAtWorkEndsWhenItsPRMerges`, `TestALoopEndedByAMergeRaisesNoAlertAndSetsNoHold`,
+  - Tests, failing first: `TestAClaimCancelledWithNoCheckoutStillSaysWhatItKept`,
+    `TestAFailedReadTendsNoLoopWhoseStopIsOwed`, `TestAFailedReadKeepsAnOwedRelease`;
+    `TestALoopAtWorkEndsWhenItsPRMerges`, `TestALoopEndedByAMergeRaisesNoAlertAndSetsNoHold`,
     `TestALoopEndedByAMergeKeepsItsUnpushedCommits` (real git), `TestALoopEndedByAMergeCancelsItsClaim`,
     `TestALoopEndedByAMergeWaitsToParkThePaneYouAreIn`, `TestALoopEndedByAMergeTakesBackNoReReviewThatEnded`,
     `TestALoopWhoseFixerStaysAtWorkAfterTheMergeIsStoppedAgain`; `TestALoopOfAnOpenPRRunsOn` pins the rest. No

@@ -13,6 +13,7 @@ package factory
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -48,7 +49,8 @@ func (e *Engine) endsWithPR(w registry.PRWork) bool {
 // PR merged or closed as magnum's registry says, and returns the others,
 // which the pass tends. A loop whose end waits (its fixer still at work) is
 // not tended: its run was cut, which would read as the fixer's failure. A
-// read that fails ends none.
+// read that fails ends none, and tends none whose stop is owed (stopOwed). A
+// PR open again owes no stop.
 func (e *Engine) endClosedLoops(ctx context.Context, loops []registry.PRWork) []registry.PRWork {
 	var refs []PRRef
 	for _, w := range loops {
@@ -62,12 +64,13 @@ func (e *Engine) endClosedLoops(ctx context.Context, loops []registry.PRWork) []
 	states, err := e.d.Magnum.PRStates(ctx, refs)
 	if err != nil {
 		e.log.Warn("fix lane: read the PRs of the loops at work in magnum's registry", "err", err)
-		return loops
+		return slices.DeleteFunc(slices.Clone(loops), func(w registry.PRWork) bool { return e.stopOwed(w.ID) })
 	}
 	open := make([]registry.PRWork, 0, len(loops))
 	for _, w := range loops {
 		why := closedPRWhy(states[PRRef{Repo: w.Repo, Number: w.Number}].GHState)
 		if why == "" || !e.endsWithPR(w) {
+			e.clearStopDebt(w.ID)
 			open = append(open, w)
 			continue
 		}
@@ -79,10 +82,12 @@ func (e *Engine) endClosedLoops(ctx context.Context, loops []registry.PRWork) []
 // endClosedLoop ends PR work w's loop because its PR merged or closed (why).
 // Its fixer is parked, one at work interrupted first (Runtime.StopFixer);
 // you in its pane between two turns are left there, and the park is owed as
-// at any end of a loop (owePark). A fixer still at work after the
-// interrupt keeps the loop: the stop is tried again after claimBackoff, as
-// a release debt of its checkout, which alerts once it lasted
-// releaseAlertAfter (oweFix).
+// at any end of a loop (owePark). While a run of it is in flight the
+// interrupt comes also with you in its pane (rowAtWork answers the run
+// before it looks for you): its commits are kept, and its session can be
+// resumed. A fixer still at work after the interrupt keeps the loop: the
+// stop is tried again after claimBackoff, as a release debt of its checkout
+// (releaseDebt.stop), which alerts once it lasted releaseAlertAfter (oweFix).
 func (e *Engine) endClosedLoop(ctx context.Context, w registry.PRWork, why string) {
 	e.claimMu.Lock()
 	d := e.fixDebts[w.ID]
@@ -95,12 +100,12 @@ func (e *Engine) endClosedLoop(ctx context.Context, w registry.PRWork, why strin
 		left = leftPark{}
 		if err := e.d.Runtime.StopFixer(ctx, w.ID, why); err != nil {
 			e.oweFix(ctx, w, e.fixCheckoutOf(ctx, w.ID), fmt.Errorf("%s, and its fixer could not be parked, so its loop is stopped again: %w", why, err))
+			e.claimMu.Lock()
+			e.fixDebts[w.ID].stop = true
+			e.claimMu.Unlock()
 			return
 		}
 	}
-	e.claimMu.Lock()
-	delete(e.fixDebts, w.ID)
-	e.claimMu.Unlock()
 	cut, err := e.cutLoop(ctx, w, loopCut{ended: "ended", cycle: cycleEndLoop, why: why, release: why, left: left})
 	if err != nil {
 		e.log.Warn("fix lane: end the loop of a closed PR", "work", w.ID, "err", err)
@@ -112,6 +117,25 @@ func (e *Engine) endClosedLoop(ctx context.Context, w registry.PRWork, why strin
 	}
 	what += cut.laterWords(w) + keptClause(cut.kept)
 	e.event(ctx, w.TaskID, "fix.ended", registry.PhaseInfo, what)
+}
+
+// stopOwed reports whether the stop of PR work id's loop is owed
+// (endClosedLoop): its fixer's run was cut, and nothing tends the loop.
+func (e *Engine) stopOwed(id int64) bool {
+	e.claimMu.Lock()
+	defer e.claimMu.Unlock()
+	d := e.fixDebts[id]
+	return d != nil && d.stop
+}
+
+// clearStopDebt forgets the stop PR work id's loop owes, once the loop ended
+// or its PR is open again.
+func (e *Engine) clearStopDebt(id int64) {
+	e.claimMu.Lock()
+	defer e.claimMu.Unlock()
+	if d := e.fixDebts[id]; d != nil && d.stop {
+		delete(e.fixDebts, id)
+	}
 }
 
 // fixCheckoutOf names the checkout PR work id holds, "" for none, or when
@@ -196,6 +220,7 @@ func (e *Engine) cutLoop(ctx context.Context, w registry.PRWork, c loopCut) (don
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return done, err
 	}
+	e.clearStopDebt(w.ID)
 	e.noteDrainWait(w, "", "") // restart.go: a loop that ended waits on no drain
 	done.cleared = e.clearUnreadLoop(w)
 	l := e.loopOf(w)

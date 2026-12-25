@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -343,5 +344,125 @@ func TestALoopEndedByAMergeKeepsItsUnpushedCommits(t *testing.T) {
 	}
 	if res, err := k.r.c.FixReserved(k.r.ctx); err != nil || len(res) != 0 {
 		t.Errorf("checkouts reserved %+v, %v; want none", res, err)
+	}
+}
+
+// keepsOnCancel answers a claim cut short with the commit it kept before
+// its switch, as copySet.ClaimFix does.
+type keepsOnCancel struct {
+	*fakeCopies
+	kept fixwork.KeptCommit
+}
+
+func (k keepsOnCancel) ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error) {
+	fc, err := k.fakeCopies.ClaimFix(ctx, w)
+	if err != nil {
+		fc.Kept = []fixwork.KeptCommit{k.kept}
+	}
+	return fc, err
+}
+
+// A claim the loop's end cancelled is taken once it ended, with no checkout
+// reserved for the PR too (it let its old one go and had none yet): what it
+// kept is recorded and said at the next tick. Nobody took it, and the
+// hourly pass left the PR alone for good, waiting for it.
+func TestAClaimCancelledWithNoCheckoutStillSaysWhatItKept(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	r.fixes.handOver(shopPR)
+	kept := fixwork.KeptCommit{Ref: fixKeptRef(7, headB), SHA: headB, Commits: 1, Clone: shopClone, At: t0}
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) }) // a claim nothing cancelled fails the test, never hangs it
+	r.copies.mu.Lock()
+	r.copies.fix.block = block
+	r.copies.fix.clone = shopClone
+	r.copies.fix.keptRefs = map[string][]string{shopClone: {kept.Ref}}
+	r.copies.mu.Unlock()
+	r.e.d.Copies = keepsOnCancel{r.copies, kept}
+	w := r.queueFix(shopPR, headA)
+	r.tick()
+	r.closes(w, store.GHMerged)
+	r.copies.mu.Lock()
+	r.copies.fix.reserved = nil
+	r.copies.mu.Unlock()
+	r.tick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+		t.Fatalf("the loop is %s after its PR merged, want idle", got)
+	}
+	r.e.waitBackground() // the claim ends by its cancel
+	r.tick()
+	if got := r.work(w.ID).Ledger.Kept; len(got) != 1 || got[0] != kept {
+		t.Errorf("the ledger's kept commits = %+v, want %+v", got, kept)
+	}
+	if n := len(r.events(0, "fix.kept")); n != 1 {
+		t.Errorf("%d fix.kept events, want one", n)
+	}
+	if r.e.keptAsideNow(w.ID) {
+		t.Error("the hourly pass still leaves the PR alone")
+	}
+}
+
+// A loop whose stop is owed (its fixer worked on past the interrupt) is not
+// tended while magnum's registry does not read, and the debt keeps its
+// backoff: its cut run would read as the fixer's failure and alert you.
+func TestAFailedReadTendsNoLoopWhoseStopIsOwed(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	busy := &busyFixer{fakeRuntime: r.rt, still: true}
+	r.e.d.Runtime = busy
+	r.closes(w, store.GHMerged)
+	r.tick()
+	owed := r.e.fixDebts[w.ID]
+	if owed == nil {
+		t.Fatal("no stop is owed after a stop that failed")
+	}
+	reads := func(err error) {
+		r.magnum.mu.Lock()
+		defer r.magnum.mu.Unlock()
+		r.magnum.prErr = err
+	}
+	reads(fmt.Errorf("the registry is locked"))
+	r.tick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkFixing {
+		t.Fatalf("the loop is %s after a failed read, want fixing, untended", got)
+	}
+	if evs := r.events(0, "fix.failed"); len(evs) != 0 {
+		t.Errorf("fix.failed %+v, want none", evs)
+	}
+	if r.e.fixDebts[w.ID] != owed {
+		t.Error("a failed read dropped the owed stop and its backoff")
+	}
+	reads(nil)
+	busy.still = false
+	r.clock.Add(2 * time.Minute)
+	r.tick()
+	r.wantEnded(w, "the PR merged", registry.PRWorkFixing)
+	if evs := r.events(0, "alert"); len(evs) != 0 {
+		t.Errorf("alerts %+v, want none", evs)
+	}
+	if r.e.fixDebts[w.ID] != nil {
+		t.Error("the stop is still owed after the loop ended")
+	}
+}
+
+// A release owed of an ended loop's checkout keeps its backoff over a
+// failed read of magnum's registry too.
+func TestAFailedReadKeepsAnOwedRelease(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	r.closes(w, store.GHMerged)
+	r.copies.mu.Lock()
+	r.copies.fix.releaseErr = fmt.Errorf("a pane works in it")
+	r.copies.mu.Unlock()
+	r.tick()
+	owed := r.e.fixDebts[w.ID]
+	if owed == nil {
+		t.Fatal("no release is owed after one that failed")
+	}
+	r.magnum.mu.Lock()
+	r.magnum.prErr = fmt.Errorf("the registry is locked")
+	r.magnum.mu.Unlock()
+	r.tick()
+	if r.e.fixDebts[w.ID] != owed {
+		t.Error("a failed read dropped the owed release and its backoff")
 	}
 }

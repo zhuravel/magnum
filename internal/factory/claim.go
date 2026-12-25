@@ -47,8 +47,9 @@ import (
 // clone that failed on the network before it (net: cloneRetry), the words
 // of the clone a fix's claim makes now (cloning, which the claim's
 // goroutine sets: noteClone; nil while it makes none) and whether it made
-// it (cloned: noteCloned), and its result, the task's copy or the fix's
-// checkout (written before done closes).
+// it (cloned: noteCloned), its result, the task's copy or the fix's
+// checkout (written before done closes), and whether a release of the fix's
+// checkout cancelled it (released: takeCutClaims takes its end).
 type claimRun struct {
 	started       time.Time
 	done          chan struct{}
@@ -64,6 +65,7 @@ type claimRun struct {
 	copy          Copy
 	fix           FixCheckout
 	err           error
+	released      bool
 }
 
 // newClaimRun is a claim's run, on a context of its own under the engine's
@@ -717,6 +719,26 @@ func (e *Engine) endFixClaim(ctx context.Context, run *claimRun, why string) {
 		textx.Clip(textx.FirstLine(run.err.Error()), panicRunes), why))
 }
 
+// takeCutClaims takes, on the loop, the end of each fix claim a release
+// cancelled (releaseFixKept: the loop it claimed for ended), once it ended:
+// the commits it kept are recorded and said (endFixClaim), whether or not a
+// checkout is reserved for the PR. One that let the PR's old checkout go and
+// was cut before it reserved the next has none for payFixDebts to release.
+func (e *Engine) takeCutClaims(ctx context.Context) {
+	e.claimMu.Lock()
+	var cut []*claimRun
+	for id, run := range e.fixClaims {
+		if run.released && run.ended() {
+			cut = append(cut, run)
+			delete(e.fixClaims, id)
+		}
+	}
+	e.claimMu.Unlock()
+	for _, run := range cut {
+		e.endFixClaim(ctx, run, "its fix work ended first")
+	}
+}
+
 // claimKept records the commits the fix claim run kept before its switch
 // (FixCheckout.Kept, which a claim that failed answers too), once, when the
 // claim's end is taken (noteKept, fix_kept.go).
@@ -729,7 +751,8 @@ func (e *Engine) claimKept(ctx context.Context, run *claimRun) {
 // releaseFix lets PR work w's checkout go (Copies.ReleaseFix: a fix copy
 // back to its pool, a per-PR checkout removed) and forgets the fix's
 // claims; checkout names it. A claim that still runs is cancelled instead
-// (its commands end with it), and released once it ended. released reports
+// (its commands end with it), its end taken (takeCutClaims) and its
+// checkout released once it ended. released reports
 // that the release went through now; a refused one is owed (oweFix). The
 // commits on no remote the release kept are recorded on the PR's work
 // (releaseFixKept).
@@ -749,6 +772,8 @@ func (e *Engine) releaseFixKept(ctx context.Context, w registry.PRWork, checkout
 	running := run != nil && !run.ended()
 	if !running {
 		delete(e.fixClaims, w.ID)
+	} else {
+		run.released = true // takeCutClaims records its end, unless the PR's next claim does
 	}
 	delete(e.fixHeld, w.ID)
 	delete(e.fixWaits, w.ID)

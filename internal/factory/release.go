@@ -30,12 +30,14 @@ const releaseAlertAfter = 30 * time.Minute
 // releaseDebt is a task's copy whose release did not go through: since
 // when, how many tries failed, when the next try runs, the last failure
 // (each distinct one is a fail event) and whether it alerted; the loop's
-// own (a restart tries at once and counts again).
+// own (a restart tries at once and counts again). stop says that a fix
+// loop's stop is owed (endClosedLoop), not its release alone.
 type releaseDebt struct {
 	since, next time.Time
 	tries       int
 	why         string
 	alerted     bool
+	stop        bool
 }
 
 // taskEnded reports whether a task has ended: stopped or done.
@@ -188,12 +190,13 @@ func (e *Engine) payFixDebts(ctx context.Context) {
 	if e.d.Copies == nil {
 		return
 	}
+	e.takeCutClaims(ctx) // claim.go: with no checkout reserved for it too
 	res, err := e.d.Copies.FixReserved(ctx)
 	if err != nil {
 		e.log.Warn("read the fix checkouts reserved", "err", err)
 		return
 	}
-	ended := e.fixEnded(ctx, res)
+	ended, unread := e.fixEnded(ctx, res)
 	now := e.now()
 	for _, r := range res {
 		end, ok := ended[r.WorkID]
@@ -219,8 +222,8 @@ func (e *Engine) payFixDebts(ctx context.Context) {
 		e.event(ctx, end.w.TaskID, "fix.release", registry.PhaseOK, fmt.Sprintf("%s %s of %s: %s", verb, r.Checkout, workKey(end.w), end.why))
 	}
 	e.claimMu.Lock()
-	for id := range e.fixDebts {
-		if _, ok := ended[id]; !ok {
+	for id, d := range e.fixDebts {
+		if _, ok := ended[id]; !ok && !unread[id] && !d.stop { // an owed stop is the lane's (fix_closed.go)
 			delete(e.fixDebts, id) // its checkout is free, or its work goes on
 		}
 	}
@@ -231,10 +234,11 @@ func (e *Engine) payFixDebts(ctx context.Context) {
 // gone, its work went back to idle for good (fixIdleEnd) and no retake
 // holds its copy (retakeHoldsCopy), or the PR merged
 // or closed, as magnum's registry says (Magnum.PRStates; a failed read
-// says nothing of it). Work the registry cannot read now is left for the
-// next tick.
-func (e *Engine) fixEnded(ctx context.Context, res []FixReservation) map[int64]fixEnd {
-	out := map[int64]fixEnd{}
+// says nothing of it). Work that cannot be read now, in the factory's
+// registry or its PR in magnum's, is left for the next tick (unread), with
+// what it owes.
+func (e *Engine) fixEnded(ctx context.Context, res []FixReservation) (out map[int64]fixEnd, unread map[int64]bool) {
+	out, unread = map[int64]fixEnd{}, map[int64]bool{}
 	open := map[int64]registry.PRWork{}
 	var refs []PRRef
 	now := e.now()
@@ -248,6 +252,7 @@ func (e *Engine) fixEnded(ctx context.Context, res []FixReservation) map[int64]f
 			continue
 		case err != nil:
 			e.log.Warn("read the PR work of a fix checkout", "work", r.WorkID, "err", err)
+			unread[r.WorkID] = true
 			continue
 		case w.Phase == registry.PRWorkIdle && !now.Before(w.PhaseAt.Add(fixIdleEnd)) && !e.retakeHoldsCopy(w): // retake.go: its walk keeps the copy
 			out[w.ID] = fixEnd{w: w, why: "its fix work went back to idle"}
@@ -257,19 +262,22 @@ func (e *Engine) fixEnded(ctx context.Context, res []FixReservation) map[int64]f
 		refs = append(refs, PRRef{Repo: w.Repo, Number: w.Number})
 	}
 	if len(refs) == 0 || e.d.Magnum == nil {
-		return out
+		return out, unread
 	}
 	states, err := e.d.Magnum.PRStates(ctx, refs)
 	if err != nil {
 		e.log.Warn("read the PRs of the fix checkouts in magnum's registry", "err", err)
-		return out
+		for id := range open {
+			unread[id] = true
+		}
+		return out, unread
 	}
 	for id, w := range open {
 		if why := closedPRWhy(states[PRRef{Repo: w.Repo, Number: w.Number}].GHState); why != "" {
 			out[id] = fixEnd{w: w, why: why, atWork: e.endsWithPR(w)}
 		}
 	}
-	return out
+	return out, unread
 }
 
 // oweFix records a release of PR work w's checkout that failed with err
