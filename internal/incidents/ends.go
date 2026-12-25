@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"strings"
@@ -61,6 +62,12 @@ type Step struct {
 	// agent may take it alone.
 	Command, Words string
 	Agent          bool
+	// Sessions says that the command ends the PR's sessions itself, so a lost
+	// one tells nothing.
+	Sessions bool
+	// Gone says that a pane or agent went away outside magnum, by a person's
+	// hand or by a crash: it can be what helped, not the review.
+	Gone bool
 	// Look says that the command changed nothing: it never is an end, and a
 	// push after it is one.
 	Look bool
@@ -108,20 +115,22 @@ var Steps = []Step{
 	{Kind: "pr.forced", Lead: "magnum review", By: EndCommand, Misses: inLine, Command: "review", Words: "review started again", Agent: true,
 		Why: "`magnum review`; the fix loop's, the factory's and a held review's lead with other words"},
 	{Kind: "pr.aborted", Data: askedByFactory, Why: "the factory took back its own re-review"},
-	{Kind: "pr.aborted", Data: askedByPerson, By: EndCommand, Command: "abort", Words: "review stopped", Agent: true,
+	{Kind: "pr.aborted", Says: "took back the ", Data: askedByPerson, By: EndCommand, Misses: inLine, Command: "abort", Words: "waiting review taken back", Agent: true,
+		Why: "`magnum abort` of a review in line leaves the agents and their sessions as they are"},
+	{Kind: "pr.aborted", Data: askedByPerson, By: EndCommand, Sessions: true, Command: "abort", Words: "review stopped", Agent: true,
 		Why: "`magnum abort` interrupts the agents and parks their sessions; it is no end, since no review follows by itself"},
 	{Kind: "pr.aborted", By: EndNotKnown, Command: "abort", Words: "review stopped", Why: "before the field `by`: you or the factory"},
-	{Kind: "agent.restarted", Says: "(magnum restart-sessions)", By: EndCommand, Command: "restart", Words: "sessions restarted", Agent: true,
+	{Kind: "agent.restarted", Says: "(magnum restart-sessions)", By: EndCommand, Sessions: true, Command: "restart", Words: "sessions restarted", Agent: true,
 		Why: "`magnum restart-sessions`; a changed login and the drain for a reboot give their own reason"},
-	{Kind: "cleanup.release", Level: "info", Data: askedByPerson, By: EndCommand, Ends: theSlot, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.release", Level: "info", Data: askedByPerson, By: EndCommand, Sessions: true, Ends: theSlot, Command: "release", Words: "released", Agent: true,
 		Why: "`magnum release` parks the PR's sessions and frees the slot"},
-	{Kind: "cleanup.release", Level: "info", Says: " (requested", By: EndCommand, Ends: theSlot, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.release", Level: "info", Says: " (requested", By: EndCommand, Sessions: true, Ends: theSlot, Command: "release", Words: "released", Agent: true,
 		Why: "`magnum release` before the field `by`"},
 	{Kind: "cleanup.release", Level: "info", Data: askedByDaemon, Ends: theSlot, Why: "the daemon's own cleanup"},
 	{Kind: "cleanup.release", Level: "info", By: EndNotKnown, Ends: theSlot, Command: "release", Words: "released", Why: "before the field `by`: a closed PR's release reads alike"},
-	{Kind: "cleanup.remove_worktree", Level: "info", Data: askedByPerson, By: EndCommand, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.remove_worktree", Level: "info", Data: askedByPerson, By: EndCommand, Sessions: true, Command: "release", Words: "released", Agent: true,
 		Why: "`magnum release` of a PR with a worktree of its own"},
-	{Kind: "cleanup.remove_worktree", Level: "info", Says: " (requested", By: EndCommand, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.remove_worktree", Level: "info", Says: " (requested", By: EndCommand, Sessions: true, Command: "release", Words: "released", Agent: true,
 		Why: "the same before the field `by`"},
 	{Kind: "cleanup.remove_slot", Level: "info", Data: askedByDaemon, Ends: theSlot, Why: "the pool shrank"},
 	{Kind: "cleanup.remove_slot", Level: "info", By: EndCommand, Ends: theSlot, Command: "remove_slot", Words: "slot removed",
@@ -137,6 +146,8 @@ var Steps = []Step{
 		Why: "`magnum resume`: the end of a pause of an agent kind is a person's"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", ""}, By: EndNotKnown, Ends: []string{"launches"}, Command: "resume", Words: "agent CLI resumed",
 		Why: "before the field `by`: you or a probe"},
+	{Kind: "agent.lost", Says: " session lost (pane or agent gone)", Gone: true,
+		Why: "closed by hand or crashed; magnum's own ends of a session, and one it resumes by itself, use other words"},
 
 	// What else can bring a PR back in line.
 	{Kind: "pr.head_changed", By: EndPush, Why: "the poll saw a new head"},
@@ -237,21 +248,31 @@ type trouble struct {
 	doubt   bool
 	other   End
 	stopped bool
-	// last is a person's last step since the first raise, a look too.
-	last *Step
+	// gone: an agent went away outside magnum; parked: a command ended the
+	// sessions itself.
+	gone, parked bool
+	// Since the first raise: a person's last step that was more than a look
+	// and when, and the last step of any kind.
+	did   *Step
+	didAt time.Time
+	last  *Step
 }
 
 // raise notes that the thing is still, or again, broken.
 func (t *trouble) raise(h *hit) {
 	t.raises = append(t.raises, h)
 	t.acted, t.doubt, t.other, t.stopped = nil, false, "", false
+	t.gone, t.parked = false, false
 }
 
 // note takes a step that came after the raise.
-func (t *trouble) note(s *Step) {
+func (t *trouble) note(s *Step, at time.Time) {
 	if s.Command != "" {
-		t.last = s
+		if t.last = s; !s.Look {
+			t.did, t.didAt = s, at
+		}
 	}
+	t.gone, t.parked = t.gone || s.Gone, t.parked || s.Sessions
 	switch {
 	case s.Look:
 	case s.By == EndCommand && !slices.Contains(s.Misses, t.cause):
@@ -264,6 +285,12 @@ func (t *trouble) note(s *Step) {
 	}
 }
 
+// lost reports whether an agent's end outside magnum, and not the command,
+// may be what helped.
+func (t *trouble) lost() bool {
+	return t.gone && !t.parked && t.acted != nil && t.acted.Agent
+}
+
 // close ends the thing at at. A command ended it only when it acted on the
 // thing after the last raise and nothing else did; when a person did anything
 // else, the end is not known, unless a push or the like came after no more
@@ -273,7 +300,7 @@ func (t *trouble) close(at time.Time, closed bool) {
 	switch {
 	case closed:
 		t.end = EndClosed
-	case t.acted != nil && t.other == "":
+	case t.acted != nil && t.other == "" && !t.lost():
 		t.end = EndCommand
 	case t.acted != nil, t.doubt:
 		t.end = EndNotKnown
@@ -311,11 +338,26 @@ func (t *trouble) incident() Incident {
 			i.Origin = OriginNotKnown
 		}
 	}
-	by := t.acted
-	if t.end == EndNotKnown {
-		by = t.last
+	by := t.did // of a push or code none: it had not helped
+	switch i.End {
+	case EndCommand:
+		by = t.acted
+	case EndNotKnown:
+		by, i.Doubt = cmp.Or(t.did, t.last), "whether the step ended it"
+		if t.lost() {
+			i.Doubt = "its agent was gone before the review ran"
+		}
+	case EndClosed:
+		i.Doubt = "whether the step ended it before the PR closed"
+	case EndOpen:
+		i.Doubt = "whether the step ended it: nothing shows yet that it works again"
+	default:
+		by = nil
 	}
-	if by != nil && (t.end == EndCommand || t.end == EndNotKnown) {
+	if by == nil || i.End == EndCommand {
+		i.Doubt = ""
+	}
+	if by != nil {
 		i.Command, i.Ended = by.Command, by.Words
 		if by.Command == "review" && t.stopped {
 			i.Ended = "review stopped and started again"
@@ -382,7 +424,7 @@ func (ts *troubles) step(e Event) {
 		if k.subject != e.Subject && k.subject != prOfAction(e) {
 			continue
 		}
-		if t.note(s); s.ends(k.cause) {
+		if t.note(s, e.At); s.ends(k.cause) {
 			ts.end(k, e.At, s.By == EndClosed)
 		}
 	}

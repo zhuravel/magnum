@@ -68,7 +68,8 @@ type statsIncidents struct {
 	Since time.Time       `json:"since"` // the local midnight that began the first day
 	Until time.Time       `json:"until"`
 	Days  []incidents.Day `json:"days"`
-	// Before needed you, began before the first day and ended in the period.
+	// Before needed you, began before the first day, and ended or had a step of
+	// yours in the period.
 	Before []incidents.Incident `json:"before"`
 	Total  incidents.Total      `json:"total"`
 	// Operator is what an operator agent is decided by.
@@ -97,7 +98,7 @@ func statsGatherIncidents(ctx context.Context, st *store.Store, since, now time.
 // operator question.
 func statsRenderIncidents(w io.Writer, r statsIncidents, keep time.Duration) {
 	if len(r.Before) > 0 {
-		fmt.Fprintln(w, statusSafe(incidents.Day{Incidents: r.Before}.Line("began before "+store.DayKey(r.Since)+" and ended since"), 0))
+		fmt.Fprintln(w, statusSafe(incidents.Day{Incidents: r.Before}.Line("began before "+store.DayKey(r.Since)+", ended or had a step of yours since"), 0))
 	}
 	for _, d := range r.Days {
 		fmt.Fprintln(w, statusSafe(d.Line(d.Date), 0))

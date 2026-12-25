@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +50,7 @@ func TestHowAnIncidentEnded(t *testing.T) {
 		want   string
 	}{
 		"nothing followed":                {nil, "failed open"},
-		"a command with no result yet":    {[]Event{forced(24, 9)}, "failed open"},
+		"a command with no result yet":    {[]Event{forced(24, 9)}, "failed open review"},
 		"a command":                       {[]Event{forced(24, 9), posted(24, 10)}, "failed command review"},
 		"a push":                          {[]Event{pushed(24, 9), posted(24, 10)}, "failed push"},
 		"a push before a command":         {[]Event{pushed(24, 9), forced(24, 10), posted(24, 11)}, "failed not_known review"},
@@ -57,7 +58,7 @@ func TestHowAnIncidentEnded(t *testing.T) {
 		"no step":                         {[]Event{posted(24, 10)}, "failed code"},
 		"a new build":                     {[]Event{other(9, "pr.retried_after_restart", "x"), posted(24, 10)}, "failed build"},
 		"a request on GitHub":             {[]Event{other(9, "pr.review_requested", "x; the next round skips the timing rules"), posted(24, 10)}, "failed github"},
-		"the PR closed":                   {[]Event{forced(24, 9), other(10, "pr.closed", "merged on GitHub")}, "failed closed"},
+		"the PR closed":                   {[]Event{forced(24, 9), other(10, "pr.closed", "merged on GitHub")}, "failed closed review"},
 		"reviews switched off":            {[]Event{other(9, "pr.ignored", "x")}, "failed command ignore"},
 		"the fix loop's review":           {[]Event{other(9, "pr.forced", "magnum fix: needs_attention → queued (forced)"), posted(24, 10)}, "failed code"},
 		"the factory's review":            {[]Event{other(9, "pr.forced", "the factory's fix: needs_attention → queued (forced)"), posted(24, 10)}, "failed code"},
@@ -65,16 +66,18 @@ func TestHowAnIncidentEnded(t *testing.T) {
 		"an abort anybody may have asked": {[]Event{other(9, "pr.aborted", "x"), posted(24, 10)}, "failed not_known abort"},
 		"sessions a new login restarted":  {[]Event{other(9, "agent.restarted", "parked claude-review (the Claude login changed): x"), posted(24, 10)}, "failed code"},
 		"sessions you restarted":          {[]Event{other(9, "agent.restarted", "parked claude-review (magnum restart-sessions): x"), posted(24, 10)}, "failed command restart"},
-		"an abort alone":                  {[]Event{by(9, "pr.aborted", "person")}, "failed open"},
+		"an abort alone":                  {[]Event{by(9, "pr.aborted", "person")}, "failed open abort"},
 		"an abort, then a review":         {[]Event{by(9, "pr.aborted", "person"), by(10, "pr.forced", "person"), posted(24, 11)}, "failed command review"},
 		"an old abort, then a review":     {[]Event{other(9, "pr.aborted", "x"), other(10, "pr.forced", "magnum review: reviewed → rereview_pending (forced)"), posted(24, 11)}, "failed not_known review"},
 		"the factory's abort":             {[]Event{by(9, "pr.aborted", "factory"), posted(24, 11)}, "failed code"},
 		"a review the factory asked":      {[]Event{by(9, "pr.forced", "factory"), posted(24, 11)}, "failed code"},
 		"a look at the panes":             {[]Event{forced(24, 9), other(10, "pr.opened", "x"), posted(24, 11)}, "failed command review"},
+		"a look, then the PR closed":      {[]Event{other(9, "pr.opened", "x"), other(10, "pr.closed", "merged on GitHub")}, "failed closed"},
+		"a look, and nothing yet":         {[]Event{other(9, "pr.opened", "x")}, "failed open"},
 		"a look, then a push":             {[]Event{other(9, "pr.opened", "x"), pushed(24, 10), posted(24, 11)}, "failed push"},
 		"a look alone":                    {[]Event{other(9, "pr.opened", "x"), posted(24, 11)}, "failed not_known open"},
 		"a request that starts no round":  {[]Event{other(9, "pr.review_requested", "x; manual repository: no round starts by itself"), posted(24, 11)}, "failed code"},
-		"a round that failed again":       {[]Event{forced(24, 9), evData(at(24, 10), pr12, "engine.round_result", "x", `{"outcome":"error"}`)}, "failed open"},
+		"a round that failed again":       {[]Event{forced(24, 9), evData(at(24, 10), pr12, "engine.round_result", "x", `{"outcome":"error"}`)}, "failed open review"},
 		"a push after a command failed":   {[]Event{forced(24, 9), raised(24, 10, "failed"), pushed(24, 11), posted(24, 12)}, "failed push"},
 		"nothing after a command failed":  {[]Event{forced(24, 9), raised(24, 10, "failed"), posted(24, 12)}, "failed not_known review"},
 		"another PR's command":            {[]Event{ev(at(24, 9), "pr:example/app#13", "pr.forced", "magnum review: x → y (forced)"), posted(24, 10)}, "failed code"},
@@ -352,7 +355,7 @@ func TestTheOperatorQuestion(t *testing.T) {
 			"; not known: whose cause it was), example/app#7 2026-12-24 08:30" + words + "; not known: whether a macOS permission you gave ended it)",
 		"left out, the cause is in the repository: example/app#8 2026-12-24 08:00" + words + ")",
 		"left out, a step only a person may take: example/app#9 2026-12-24 08:00 (reviews of the PR switched off)",
-		"for the operator question: 3 incidents in 2 moments that a person ended with a step an agent could take; 3 incidents in 2 moments to judge by hand: look at each before you count",
+		"for the operator question: 3 incidents in 2 moments that a person ended with a step an agent could take; 3 incidents in 2 moments to judge by hand (look at each before you count); 2 left out; 1 that no step of a person's ended; 9 in all, each counted once",
 	}
 	if got := Operator(p).Lines(); !slices.Equal(got, want) {
 		t.Errorf("lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -360,7 +363,7 @@ func TestTheOperatorQuestion(t *testing.T) {
 	if got, want := Sum(p).Line(), "9 incidents stayed broken after a repair (9 different things): 7 ended by your command, 1 by a new push, 1 ended, how is not known; 0 repaired by code"; got != want {
 		t.Errorf("total %q\nwant  %q", got, want)
 	}
-	if got, want := Operator(Period{}).Lines(), []string{"for the operator question: 0 incidents in 0 moments that a person ended with a step an agent could take"}; !slices.Equal(got, want) {
+	if got, want := Operator(Period{}).Lines(), []string{"for the operator question: 0 incidents in 0 moments that a person ended with a step an agent could take; 0 incidents in 0 moments to judge by hand; 0 left out; 0 that no step of a person's ended; 0 in all, each counted once"}; !slices.Equal(got, want) {
 		t.Errorf("lines %q\nwant %q", got, want)
 	}
 	if got, want := (Total{NeedsPerson: 1, Things: 1, Ends: Ends{Push: 1}}).Line(), "1 incident stayed broken after a repair (1 thing): 1 ended by a new push; 0 repaired by code"; got != want {
@@ -385,6 +388,117 @@ func TestAReviewAfterAnAbortSaysBoth(t *testing.T) {
 	} {
 		if got := day(t, 24, events...).Incidents[0].Ended; got != want {
 			t.Errorf("ended by %q, want %q", got, want)
+		}
+	}
+}
+
+// lost is the plain agent.lost: a pane or agent that went away outside magnum.
+func lost(d, h int) Event {
+	return ev(at(d, h), pr12, "agent.lost", "claude-review session lost (pane or agent gone)")
+}
+
+// asked is a person's command of kind, as an event with `by` records it.
+func asked(d, h int, kind, msg string) Event {
+	return evData(at(d, h), pr12, kind, msg, `{"by":"person"}`)
+}
+
+const queuedAbort = "took back the queued review of example/app#12 before it started: PR reviewed"
+
+// What the events cannot tell goes to the list to judge by hand, with the
+// reason: an agent that went away outside magnum, a PR closed after a
+// person's step, and a step nothing followed yet.
+func TestADoubtfulEndIsJudgedByHand(t *testing.T) {
+	stop, review := asked(24, 9, "pr.aborted", "aborted example/app#12"), forced(24, 10)
+	closed := ev(at(24, 12), pr12, "pr.closed", "merged on GitHub")
+	release := evData(at(24, 9), "slot:review1", "cleanup.release", "release x: ok", `{"by":"person","subject":"example/app#12"}`)
+	idle := ev(at(24, 23), pr12, "pr.busy_stale_ended", "x")
+	first := func(d, h int) Event {
+		return evData(at(d, h), pr12, "pr.needs_attention", "failed: x", `{"stage":"agents"}`)
+	}
+	const gone, before, open = "its agent was gone before the review ran", "whether the step ended it before the PR closed", "whether the step ended it: nothing shows yet that it works again"
+	for name, c := range map[string]struct {
+		cause  string
+		events []Event
+		why    string // "" for the clear list
+	}{
+		"the agent gone after the review":    {"failed", []Event{review, lost(24, 11), posted(24, 12)}, gone},
+		"the agent gone before the review":   {"failed", []Event{lost(24, 9), review, posted(24, 12)}, gone},
+		"gone, and a queued review taken":    {"failed", []Event{asked(24, 9, "pr.aborted", queuedAbort), review, lost(24, 11), posted(24, 12)}, gone},
+		"gone after an abort":                {"failed", []Event{stop, review, lost(24, 11), posted(24, 12)}, ""},
+		"gone after a release":               {"failed", []Event{release, review, lost(24, 11), posted(24, 12)}, ""},
+		"gone after a restart":               {"failed", []Event{ev(at(24, 9), pr12, "agent.restarted", "x (magnum restart-sessions)"), review, lost(24, 11), posted(24, 12)}, ""},
+		"gone before the last raise":         {"failed", []Event{lost(24, 9), first(24, 9), review, posted(24, 12)}, ""},
+		"a session that resumes by itself":   {"failed", []Event{review, ev(at(24, 11), pr12, "agent.lost", "claude-review session lost: x; it resumes its conversation"), posted(24, 12)}, ""},
+		"closed after a review":              {"failed", []Event{review, closed}, before},
+		"closed after a release":             {"agent_busy", []Event{release, closed}, before},
+		"closed after an old abort":          {"failed", []Event{ev(at(24, 9), pr12, "pr.aborted", "x"), closed}, before},
+		"open after a release":               {"failed", []Event{release}, open},
+		"open after an abort":                {"failed", []Event{stop}, open},
+		"open after a review that failed":    {"failed", []Event{review, first(24, 11)}, open},
+		"a busy agent and a queued abort":    {"agent_busy", []Event{asked(24, 10, "pr.aborted", queuedAbort), idle}, "whether the step ended it"},
+		"a busy agent and an abort that ran": {"agent_busy", []Event{asked(24, 10, "pr.aborted", "aborted example/app#12"), idle}, ""},
+	} {
+		up := evData(at(24, 8), pr12, "pr.needs_attention", c.cause+": x", `{"stage":"agents"}`)
+		q := Operator(Fold(append([]Event{up}, c.events...), at(24, 0), at(24, 23)))
+		in, other := q.Judge.Incidents, q.Clear.Incidents
+		if c.why == "" {
+			in, other = other, in
+		}
+		if len(in) != 1 || len(other) != 0 || in[0].Why != c.why || in[0].Ended == "" {
+			t.Errorf("%s: clear %+v, judge %+v, want why %q", name, q.Clear.Incidents, q.Judge.Incidents, c.why)
+		}
+	}
+}
+
+// An open incident from before the period belongs to it when a person did
+// something about it in the period.
+func TestAnOpenIncidentBelongsToThePeriodOfItsStep(t *testing.T) {
+	events := []Event{raised(10, 9, "failed"), asked(24, 9, "pr.aborted", "aborted example/app#12")}
+	if p := Fold(events, at(24, 0), at(25, 0)); len(p.Before) != 1 || Operator(p).Judge.Count != 1 {
+		t.Errorf("the step in the period: %+v", p)
+	}
+	if p := Fold(events, at(25, 0), at(26, 0)); len(p.NeedsPerson) != 0 {
+		t.Errorf("the step before the period: %+v", p)
+	}
+}
+
+// Every incident of a period that needed a person is in exactly one list,
+// whatever followed its raise, and the last line's counts add up to all.
+func TestEveryIncidentIsInOneList(t *testing.T) {
+	data := func(kind, msg, data string) Event { return evData(at(24, 0), pr12, kind, msg, data) }
+	follow := []Event{forced(24, 0), pushed(24, 0), lost(24, 0), posted(24, 0), raised(24, 0, "failed"), raised(24, 0, "agent_busy"),
+		asked(24, 0, "pr.aborted", queuedAbort), asked(24, 0, "pr.aborted", "x"), data("pr.opened", "x", ""), data("pr.ignored", "x", ""),
+		data("pr.closed", "x", ""), data("cleanup.release", "x (requested): ok", `{"subject":"example/app#12"}`), data("pr.busy_stale_ended", "x", "")}
+	stages := []string{"agents", "dependencies", "checkout"}
+	for n := range len(stages) * len(follow) * len(follow) * len(follow) {
+		first := evData(at(23, 8), pr12, "pr.needs_attention", "failed: x", `{"stage":"`+stages[n%len(stages)]+`"}`)
+		events, rest := []Event{first}, n/len(stages)
+		for h := range 3 {
+			e := follow[rest%len(follow)]
+			e.At, rest = at(24, 9+h), rest/len(follow)
+			events = append(events, e)
+		}
+		p := Fold(events, at(23, 0), at(24, 23))
+		q, seen := Operator(p), map[string]int{}
+		sizes := []int{len(q.Clear.Incidents), len(q.Judge.Incidents), len(q.LeftOut.Repository) + len(q.LeftOut.PersonOnly), len(q.Others)}
+		for _, i := range slices.Concat(q.Clear.Incidents, q.Judge.Incidents, q.LeftOut.Repository, q.LeftOut.PersonOnly, q.Others) {
+			seen[i.Cause+i.Raised.String()]++
+		}
+		for _, i := range p.NeedsPerson {
+			if seen[i.Cause+i.Raised.String()] != 1 {
+				t.Fatalf("%+v is in %d lists; events %+v", i, seen[i.Cause+i.Raised.String()], events)
+			}
+		}
+		if sum := sizes[0] + sizes[1] + sizes[2] + sizes[3]; sum != len(p.NeedsPerson) {
+			t.Fatalf("lists of %v for %d incidents; events %+v", sizes, len(p.NeedsPerson), events)
+		}
+		lines := q.Lines()
+		var got [5]int
+		for i, m := range regexp.MustCompile(`(\d+) (?:incidents? in \d+ moments? (?:that|to)|left out|that no step|in all)`).FindAllStringSubmatch(lines[len(lines)-1], -1) {
+			got[i], _ = strconv.Atoi(m[1])
+		}
+		if want := [5]int{sizes[0], sizes[1], sizes[2], sizes[3], len(p.NeedsPerson)}; got != want {
+			t.Fatalf("counts %v, want %v: %q", got, want, lines[len(lines)-1])
 		}
 	}
 }

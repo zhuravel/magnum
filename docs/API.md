@@ -36056,20 +36056,22 @@ var Steps = []Step{
 	{Kind: "pr.forced", Lead: "magnum review", By: EndCommand, Misses: inLine, Command: "review", Words: "review started again", Agent: true,
 		Why: "`magnum review`; the fix loop's, the factory's and a held review's lead with other words"},
 	{Kind: "pr.aborted", Data: askedByFactory, Why: "the factory took back its own re-review"},
-	{Kind: "pr.aborted", Data: askedByPerson, By: EndCommand, Command: "abort", Words: "review stopped", Agent: true,
+	{Kind: "pr.aborted", Says: "took back the ", Data: askedByPerson, By: EndCommand, Misses: inLine, Command: "abort", Words: "waiting review taken back", Agent: true,
+		Why: "`magnum abort` of a review in line leaves the agents and their sessions as they are"},
+	{Kind: "pr.aborted", Data: askedByPerson, By: EndCommand, Sessions: true, Command: "abort", Words: "review stopped", Agent: true,
 		Why: "`magnum abort` interrupts the agents and parks their sessions; it is no end, since no review follows by itself"},
 	{Kind: "pr.aborted", By: EndNotKnown, Command: "abort", Words: "review stopped", Why: "before the field `by`: you or the factory"},
-	{Kind: "agent.restarted", Says: "(magnum restart-sessions)", By: EndCommand, Command: "restart", Words: "sessions restarted", Agent: true,
+	{Kind: "agent.restarted", Says: "(magnum restart-sessions)", By: EndCommand, Sessions: true, Command: "restart", Words: "sessions restarted", Agent: true,
 		Why: "`magnum restart-sessions`; a changed login and the drain for a reboot give their own reason"},
-	{Kind: "cleanup.release", Level: "info", Data: askedByPerson, By: EndCommand, Ends: theSlot, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.release", Level: "info", Data: askedByPerson, By: EndCommand, Sessions: true, Ends: theSlot, Command: "release", Words: "released", Agent: true,
 		Why: "`magnum release` parks the PR's sessions and frees the slot"},
-	{Kind: "cleanup.release", Level: "info", Says: " (requested", By: EndCommand, Ends: theSlot, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.release", Level: "info", Says: " (requested", By: EndCommand, Sessions: true, Ends: theSlot, Command: "release", Words: "released", Agent: true,
 		Why: "`magnum release` before the field `by`"},
 	{Kind: "cleanup.release", Level: "info", Data: askedByDaemon, Ends: theSlot, Why: "the daemon's own cleanup"},
 	{Kind: "cleanup.release", Level: "info", By: EndNotKnown, Ends: theSlot, Command: "release", Words: "released", Why: "before the field `by`: a closed PR's release reads alike"},
-	{Kind: "cleanup.remove_worktree", Level: "info", Data: askedByPerson, By: EndCommand, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.remove_worktree", Level: "info", Data: askedByPerson, By: EndCommand, Sessions: true, Command: "release", Words: "released", Agent: true,
 		Why: "`magnum release` of a PR with a worktree of its own"},
-	{Kind: "cleanup.remove_worktree", Level: "info", Says: " (requested", By: EndCommand, Command: "release", Words: "released", Agent: true,
+	{Kind: "cleanup.remove_worktree", Level: "info", Says: " (requested", By: EndCommand, Sessions: true, Command: "release", Words: "released", Agent: true,
 		Why: "the same before the field `by`"},
 	{Kind: "cleanup.remove_slot", Level: "info", Data: askedByDaemon, Ends: theSlot, Why: "the pool shrank"},
 	{Kind: "cleanup.remove_slot", Level: "info", By: EndCommand, Ends: theSlot, Command: "remove_slot", Words: "slot removed",
@@ -36085,6 +36087,8 @@ var Steps = []Step{
 		Why: "`magnum resume`: the end of a pause of an agent kind is a person's"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", ""}, By: EndNotKnown, Ends: []string{"launches"}, Command: "resume", Words: "agent CLI resumed",
 		Why: "before the field `by`: you or a probe"},
+	{Kind: "agent.lost", Says: " session lost (pane or agent gone)", Gone: true,
+		Why: "closed by hand or crashed; magnum's own ends of a session, and one it resumes by itself, use other words"},
 
 	{Kind: "pr.head_changed", By: EndPush, Why: "the poll saw a new head"},
 	{Kind: "pr.retried_after_restart", By: EndBuild, Why: "the daemon's start found another build or config and runs the PR once more"},
@@ -36206,14 +36210,16 @@ type Incident struct {
 	Words   string `json:"words"`
 	// Of an incident that needed a person: when it was first raised and when
 	// it ended, how as far as the events tell now, the person's step that
-	// ended it or was the last before its end (Step.Command, its words in
+	// ended it or may have (Step.Command, its words in
 	// Ended), and whose cause it was.
 	Raised  time.Time `json:"raised,omitzero"`
 	EndedAt time.Time `json:"ended_at,omitzero"`
 	End     End       `json:"end,omitempty"`
 	Command string    `json:"command,omitempty"`
 	Ended   string    `json:"ended,omitempty"`
-	Origin  Origin    `json:"origin,omitempty"`
+	// Doubt says in fixed words what the events do not tell of that step.
+	Doubt  string `json:"doubt,omitempty"`
+	Origin Origin `json:"origin,omitempty"`
 }
     Incident is one subject and cause on one local day.
 
@@ -36236,16 +36242,18 @@ type OperatorQuestion struct {
 	// Judge: a person has to look; Why says what the events do not tell.
 	Judge   Answer  `json:"judge_by_hand"`
 	LeftOut LeftOut `json:"left_out"`
+	// Others: no step of a person's ended it, nor can have.
+	Others []Judged `json:"no_persons_step"`
 }
-    OperatorQuestion answers whether an operator agent would have helped,
-    by name: every incident a person ended, or may have ended, is in one list.
+    OperatorQuestion answers whether an operator agent would have helped:
+    every incident of a period that needed a person is in exactly one list.
 
 func Operator(p Period) OperatorQuestion
     Operator reads the answer from p.
 
 func (q OperatorQuestion) Lines() []string
-    Lines are the answer: each list with its incidents by name, then both
-    counts.
+    Lines are the answer: each list of what a person ended, or may have ended,
+    by name, then the size of every list.
 
 type Origin string
     Origin is whose cause an incident was.
@@ -36270,10 +36278,11 @@ type OriginRow struct {
 type Period struct {
 	Days []Day
 	// Before are the incidents that needed a person, were raised before the
-	// first day alone and ended in the period.
+	// first day alone, and ended in the period or are open and had a person's
+	// step in it.
 	Before []Incident
 	// NeedsPerson are the period's incidents that needed a person, each once:
-	// raised or ended in it.
+	// raised or ended in it, or open with a person's step in it.
 	NeedsPerson []Incident
 }
     Period is what broke in a period.
@@ -36348,6 +36357,12 @@ type Step struct {
 	// agent may take it alone.
 	Command, Words string
 	Agent          bool
+	// Sessions says that the command ends the PR's sessions itself, so a lost
+	// one tells nothing.
+	Sessions bool
+	// Gone says that a pane or agent went away outside magnum, by a person's
+	// hand or by a crash: it can be what helped, not the review.
+	Gone bool
 	// Look says that the command changed nothing: it never is an end, and a
 	// push after it is one.
 	Look bool

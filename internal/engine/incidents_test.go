@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -88,14 +89,16 @@ func TestOnlyWhatYouAskedForIsYourCommand(t *testing.T) {
 		do   func(h *harness, repo store.Repo, pr store.PR) error
 		kind string
 		want incidents.End
+		lead string // "": failed
 	}{
-		"your review":            {review("magnum review", ReviewPayload{}), "pr.forced", incidents.EndCommand},
-		"the factory's fix":      {review("magnum review", ReviewPayload{FixRef: &fixwork.FixRef{}}), "pr.forced", incidents.EndCode},
-		"the factory's look":     {review("magnum review", ReviewPayload{Asker: incidents.ByFactory}), "pr.forced", incidents.EndCode},
-		"the fix loop's review":  {review(fixBy, ReviewPayload{}), "pr.forced", incidents.EndCode},
-		"a held review's review": {review(approvalBy, ReviewPayload{}), "pr.forced", incidents.EndCode},
-		"your abort":             {abort("magnum abort"), "pr.aborted", incidents.EndCommand},
-		"the factory's abort":    {abort(factoryAbortBy), "pr.aborted", incidents.EndCode},
+		"your review":                                {review("magnum review", ReviewPayload{}), "pr.forced", incidents.EndCommand, ""},
+		"the factory's fix":                          {review("magnum review", ReviewPayload{FixRef: &fixwork.FixRef{}}), "pr.forced", incidents.EndCode, ""},
+		"the factory's look":                         {review("magnum review", ReviewPayload{Asker: incidents.ByFactory}), "pr.forced", incidents.EndCode, ""},
+		"the fix loop's review":                      {review(fixBy, ReviewPayload{}), "pr.forced", incidents.EndCode, ""},
+		"a held review's review":                     {review(approvalBy, ReviewPayload{}), "pr.forced", incidents.EndCode, ""},
+		"your abort":                                 {abort("magnum abort"), "pr.aborted", incidents.EndCommand, ""},
+		"the factory's abort":                        {abort(factoryAbortBy), "pr.aborted", incidents.EndCode, ""},
+		"your abort of a review behind a busy agent": {abort("magnum abort"), "pr.aborted", incidents.EndNotKnown, attention.KindAgentBusy},
 	} {
 		h := newHarness(t)
 		reqPoll(h, prSpec{n: 1, head: "a1"})
@@ -113,7 +116,7 @@ func TestOnlyWhatYouAskedForIsYourCommand(t *testing.T) {
 		}
 		e, subject := evs[0], prSubject(repo, pr.Number)
 		days := incidents.Days([]incidents.Event{
-			{At: e.At, Subject: subject, Kind: store.EventPRNeedsAttention, Message: attentionEventMsg(attention.KindFailed, "x")},
+			{At: e.At, Subject: subject, Kind: store.EventPRNeedsAttention, Message: attentionEventMsg(cmp.Or(c.lead, attention.KindFailed), "x")},
 			{At: e.At, Level: e.Level, Subject: store.Deref(e.Subject), Kind: e.Kind, Message: e.Message, Data: e.Data},
 			{At: e.At, Subject: subject, Kind: eventRoundResult, Data: []byte(`{"outcome":"` + pipeline.OutcomePosted + `"}`)},
 		}, e.At, e.At)

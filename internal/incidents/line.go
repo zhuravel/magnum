@@ -177,8 +177,8 @@ func (t Total) Line() string {
 	return out + fmt.Sprintf("; %d repaired by code", t.Repaired)
 }
 
-// OperatorQuestion answers whether an operator agent would have helped, by
-// name: every incident a person ended, or may have ended, is in one list.
+// OperatorQuestion answers whether an operator agent would have helped:
+// every incident of a period that needed a person is in exactly one list.
 type OperatorQuestion struct {
 	// Clear: a person's command that such an agent may take alone acted on the
 	// thing that was broken, and it ended after it.
@@ -186,6 +186,8 @@ type OperatorQuestion struct {
 	// Judge: a person has to look; Why says what the events do not tell.
 	Judge   Answer  `json:"judge_by_hand"`
 	LeftOut LeftOut `json:"left_out"`
+	// Others: no step of a person's ended it, nor can have.
+	Others []Judged `json:"no_persons_step"`
 }
 
 // Answer is a list of incidents. Those of one cause raised within
@@ -212,25 +214,37 @@ const momentWindow = 10 * time.Minute
 
 // Operator reads the answer from p.
 func Operator(p Period) OperatorQuestion {
-	sure, judge, repo, alone := []Judged{}, []Judged{}, []Judged{}, []Judged{}
+	sure, judge, repo, alone, others := []Judged{}, []Judged{}, []Judged{}, []Judged{}, []Judged{}
 	for _, i := range p.NeedsPerson {
-		switch {
-		case i.End != EndCommand && i.End != EndNotKnown:
+		switch why := i.doubts(); {
+		case i.Command == "":
+			others = append(others, Judged{i, ""})
 		case i.Origin == OriginRepository:
 			repo = append(repo, Judged{i, ""})
-		case i.End == EndNotKnown:
-			judge = append(judge, Judged{i, "whether the step ended it"})
-		case !agentMay(i.Command):
+		case i.End == EndCommand && !agentMay(i.Command):
 			alone = append(alone, Judged{i, ""})
-		case i.Origin == OriginPermission:
-			judge = append(judge, Judged{i, "whether a macOS permission you gave ended it"})
-		case i.Origin == OriginNotKnown:
-			judge = append(judge, Judged{i, "whose cause it was"})
+		case why != "":
+			judge = append(judge, Judged{i, why})
 		default:
 			sure = append(sure, Judged{i, ""})
 		}
 	}
-	return OperatorQuestion{Clear: answer(sure), Judge: answer(judge), LeftOut: LeftOut{Repository: repo, PersonOnly: alone}}
+	return OperatorQuestion{Clear: answer(sure), Judge: answer(judge), LeftOut: LeftOut{Repository: repo, PersonOnly: alone}, Others: others}
+}
+
+// doubts are what a person has to find out about i, "" when it is clear.
+func (i Incident) doubts() string {
+	var out []string
+	if i.Doubt != "" {
+		out = append(out, i.Doubt)
+	}
+	switch i.Origin {
+	case OriginPermission:
+		out = append(out, "whether a macOS permission you gave ended it")
+	case OriginNotKnown:
+		out = append(out, "whose cause it was")
+	}
+	return strings.Join(out, ", and ")
 }
 
 func agentMay(command string) bool {
@@ -250,8 +264,8 @@ func answer(is []Judged) Answer {
 	return a
 }
 
-// Lines are the answer: each list with its incidents by name, then both
-// counts.
+// Lines are the answer: each list of what a person ended, or may have ended,
+// by name, then the size of every list.
 func (q OperatorQuestion) Lines() []string {
 	var out []string
 	for _, l := range []struct {
@@ -267,11 +281,14 @@ func (q OperatorQuestion) Lines() []string {
 			out = append(out, l.head+": "+named(l.is))
 		}
 	}
-	last := "for the operator question: " + q.Clear.words() + " that a person ended with a step an agent could take"
+	last := "for the operator question: " + q.Clear.words() + " that a person ended with a step an agent could take; " +
+		q.Judge.words() + " to judge by hand"
 	if q.Judge.Count > 0 {
-		last += "; " + q.Judge.words() + " to judge by hand: look at each before you count"
+		last += " (look at each before you count)"
 	}
-	return append(out, last)
+	left := len(q.LeftOut.Repository) + len(q.LeftOut.PersonOnly)
+	return append(out, last+fmt.Sprintf("; %d left out; %d that no step of a person's ended; %d in all, each counted once",
+		left, len(q.Others), q.Clear.Count+q.Judge.Count+left+len(q.Others)))
 }
 
 func (a Answer) words() string {

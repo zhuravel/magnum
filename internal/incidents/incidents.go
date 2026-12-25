@@ -115,14 +115,16 @@ type Incident struct {
 	Words   string `json:"words"`
 	// Of an incident that needed a person: when it was first raised and when
 	// it ended, how as far as the events tell now, the person's step that
-	// ended it or was the last before its end (Step.Command, its words in
+	// ended it or may have (Step.Command, its words in
 	// Ended), and whose cause it was.
 	Raised  time.Time `json:"raised,omitzero"`
 	EndedAt time.Time `json:"ended_at,omitzero"`
 	End     End       `json:"end,omitempty"`
 	Command string    `json:"command,omitempty"`
 	Ended   string    `json:"ended,omitempty"`
-	Origin  Origin    `json:"origin,omitempty"`
+	// Doubt says in fixed words what the events do not tell of that step.
+	Doubt  string `json:"doubt,omitempty"`
+	Origin Origin `json:"origin,omitempty"`
 }
 
 // Day is a local day's incidents, in the order they began. A thing that
@@ -196,10 +198,11 @@ func (f *dayFold) day() Day {
 type Period struct {
 	Days []Day
 	// Before are the incidents that needed a person, were raised before the
-	// first day alone and ended in the period.
+	// first day alone, and ended in the period or are open and had a person's
+	// step in it.
 	Before []Incident
 	// NeedsPerson are the period's incidents that needed a person, each once:
-	// raised or ended in it.
+	// raised or ended in it, or open with a person's step in it.
 	NeedsPerson []Incident
 }
 
@@ -238,7 +241,11 @@ func Fold(events []Event, from, to time.Time) Period {
 			continue
 		}
 		inside := !raises[len(raises)-1].at.Before(start)
-		if !inside && t.ended.Before(start) { // over before, or still open and seen no more
+		last := t.ended
+		if t.end == "" {
+			last = t.didAt
+		}
+		if !inside && last.Before(start) { // over before, or open and nobody did anything since
 			continue
 		}
 		p.NeedsPerson = append(p.NeedsPerson, t.incident())

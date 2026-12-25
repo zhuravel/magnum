@@ -29790,16 +29790,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
   was tried first and was wrong in both directions: an abort followed by a review counted nowhere, a look with
   `magnum open` replaced the command, and a review that only waited behind a busy agent counted. So every doubt goes to a
   second list, *to judge by hand*, and what is left out (the repository's cause, a step only a person may take) is named as well.
+  An agent that was lost outside magnum after the raise makes a review's credit a doubt: six of the first eight clear
+  incidents were of that kind, a pane most likely closed by hand. So does a PR closed after a step, and a step nothing
+  followed yet. Every incident is in exactly one list, and the last line's sizes add up to all.
   Incidents of one cause within 10 minutes are one moment, as one outage raised three PRs within a minute. After any
   step of a person's no later repair of the same subject is credited to code: a person had ended an agent's process by
   hand, which no event records, and the agent's idle state read as a repair.
   `pr.forced`, `pr.aborted` and the `cleanup.*` events now say `by` (`person`, `daemon` or `factory`), because the
-  same words were written for each; the factory's plain review request carries it as `asker`. An older event whose
+  same words were written for each; the factory's plain review request carries it as `asker`, which an
+  older review daemon refuses as an unknown field: install the review daemon first, and in a rollback take the factory
+  back first. An older event whose
   words do not tell is a doubt. `agent.restarted` names its reason in fixed words already. The cause comes from the
   raise's recorded stage and from fixed words of magnum's own, never from a command's output; `checkout`, the stage of
   all that fits no other, is *not known*. Incidents are read from 30 days before the period, so one that began
   before it and ended in it counts. Rejected: the requests table, which is pruned after 7 days; one list with a guess for each
-  doubt. Tests: internal/incidents (ends_test.go); TestOnlyWhatYouAskedForIsYourCommand (engine);
+  doubt. Tests: internal/incidents (ends_test.go, with
+  TestEveryIncidentIsInOneList); TestOnlyWhatYouAskedForIsYourCommand (engine);
   TestStatsIncidentsPrintsALineADayAndTheTotal (cli); TestACleanupEventSaysWhoAsked (cleanup). No new dependencies.
 
 - **A detail read GitHub could not answer in time is asked again in smaller parts (2026-12-25).** The first poll after

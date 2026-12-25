@@ -84,14 +84,14 @@ func TestStatsIncidentsPrintsALineADayAndTheTotal(t *testing.T) {
 	if code := f.run("stats", "--incidents", "--since", "2026-12-24"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err)
 	}
-	want := `began before 2026-12-24 and ended since: 1 stayed broken and needed you: example/app#13 (an agent that did not stop; ended by a new push)
+	want := `began before 2026-12-24, ended or had a step of yours since: 1 stayed broken and needed you: example/app#13 (an agent that did not stop; ended by a new push)
 2026-12-24: 1 stayed broken and needed you: slot review1 (a slot that does not release)
 2026-12-25: none
 2026-12-26: 1 repaired by code, 2 stayed broken and needed you: slot review1 (a slot that does not release), example/app#12 (its rounds failed on every try; ended by your command: review started again)
 2026-12-27: none
 since 2026-12-24: 4 incidents stayed broken after a repair (3 different things): 1 ended by your command, 1 by a new push, 2 still open; 1 repaired by code
 ended by a step an agent could take: example/app#12 2026-12-26 10:00 (review started again)
-for the operator question: 1 incident in 1 moment that a person ended with a step an agent could take
+for the operator question: 1 incident in 1 moment that a person ended with a step an agent could take; 0 incidents in 0 moments to judge by hand; 0 left out; 2 that no step of a person's ended; 3 in all, each counted once
 `
 	if got := f.Out.String(); got != want {
 		t.Fatalf("output\n%s\nwant\n%s", got, want)
