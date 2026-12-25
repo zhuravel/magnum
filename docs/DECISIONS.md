@@ -50422,8 +50422,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The fixer's part. Its prompt names the findings the run is on (`.Polish`). It fixes each, or replies as a won't
     fix with the reason and the risk, and leaves the review's others alone: their own judgment answers them once the
     loop is over, so an unsure one stays without words.
-  - A P0 to P2 gets no note any more: it holds the merge, and the board asks you, which a note repeated. A call the
-    review leaves to you keeps one short line.
+  - A P0 to P2 gets no note any more: it holds the merge, and the board asks you, which a note repeated.
+  - A call the review leaves to you gets the choice itself (the same evening, after a note that said only "this one is
+    the author's choice"): the model states the question in one sentence, the finding's own options by letter, the one
+    it recommends and why (`choice`). It decides nothing. One it cannot state is unsure: no words, and the board names
+    it. The bare notes of the first build are edited in place too.
   - Notes in the old words are edited in place, once, to the real answer. New notes are never edited.
   - The model. On the live case's three findings Opus and Sonnet agreed on two. Sonnet called a change to a rollback
     step a small fix, Opus did not, so the default is Opus; a call took about 20 seconds.

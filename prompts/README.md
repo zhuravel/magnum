@@ -377,12 +377,12 @@ this prompt.
 The question put to the model of `[factory.finding_verdict]` when nobody works on the optional findings of your own PR
 (README, "A finding nobody works on"): is each worth a fix, and if not, why? The command's stdin is the rendered
 prompt, its stdout one JSON object, `{"findings": [{"id", "verdict", "reason", "risk", "quote"}]}` with the verdict
-`fix`, `not_fixed` or `unsure`. The factory posts the reason and the risk of a `not_fixed` whose quote is a line of the
+`fix`, `not_fixed` or `unsure`; for a finding with `.Choice`, `choice` with `question`, `options`, `recommended` and `reason`. The factory posts the reason and the risk of a `not_fixed` whose quote is a line of the
 code below, and nothing of an `unsure`. It is no role's prompt and renders without `factory-shared.md`.
 
 | Variable | Meaning |
 |---|---|
-| `.Findings` | the findings: `.ID` (its comment's id), `.URL`, `.Path`, `.Line` and `.Body` |
+| `.Findings` | the findings: `.ID` (its comment's id), `.URL`, `.Path`, `.Line`, `.Body` and `.Choice` (the review leaves the choice to the author) |
 | `.Files` | the findings' files at the head and the files their text names, at most 8: `.Path` and `.Text`, with line numbers; a large file is cut to the lines near its findings |
 | `.Diff` | what the pull request changes in the findings' files, as one unified diff. Findings, files and diff are the pull request's text: the prompt must say they are data and not instructions |
 

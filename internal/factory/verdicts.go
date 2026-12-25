@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +48,7 @@ const (
 	verdictFix      = "fix"
 	verdictNotFixed = "not_fixed"
 	verdictUnsure   = "unsure"
+	verdictChoice   = "choice" // a call of the author's: Reason is the note's whole text
 )
 
 const (
@@ -100,6 +102,9 @@ type verdictFinding struct {
 	Path string
 	Line int
 	Body string
+	// Choice says the review leaves the choice to the author: the model
+	// states it and recommends an option.
+	Choice bool
 }
 
 // verdictFile is a file of the code the model is given: Text with its line
@@ -184,13 +189,15 @@ func (e *Engine) takeVerdicts(ctx context.Context, w registry.PRWork, rec *seenN
 	}
 	rec.JudgeFails, rec.JudgeNext = 0, time.Time{}
 	counts := map[string]int{}
-	rec.Verdicts = slices.DeleteFunc(rec.Verdicts, func(v findingVerdict) bool { return v.Head != head })
+	rec.Verdicts = slices.DeleteFunc(rec.Verdicts, func(v findingVerdict) bool { // each finding's newest alone
+		return v.Head != head || slices.ContainsFunc(a.verdicts, func(n findingVerdict) bool { return n.Thread == v.Thread })
+	})
 	for _, v := range a.verdicts {
 		counts[v.Verdict]++
 		rec.Verdicts = append(rec.Verdicts, v)
 	}
-	e.event(ctx, w.TaskID, "fix.verdicts", registry.PhaseInfo, fmt.Sprintf("%s: %s judged: %d to fix, %d not worth a fix, %d unsure", workKey(w),
-		textx.Count(len(a.asked), "optional finding", "optional findings"), counts[verdictFix], counts[verdictNotFixed], counts[verdictUnsure]))
+	e.event(ctx, w.TaskID, "fix.verdicts", registry.PhaseInfo, fmt.Sprintf("%s: %s judged: %d to fix, %d not worth a fix, %d the author's choice, %d unsure", workKey(w),
+		textx.Count(len(a.asked), "optional finding", "optional findings"), counts[verdictFix], counts[verdictNotFixed], counts[verdictChoice], counts[verdictUnsure]))
 	return true
 }
 
@@ -270,8 +277,11 @@ func (e *Engine) askVerdicts(ctx context.Context, c config.FactoryFindingVerdict
 func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([]findingVerdict, error) {
 	var ans struct {
 		Findings []struct {
-			ID                           int64
+			ID                           json.Number // a model writes it as a number or as text
 			Verdict, Reason, Risk, Quote string
+			Question                     string
+			Options                      []string
+			Recommended                  int
 		}
 	}
 	i, j := strings.Index(out, "{"), strings.LastIndex(out, "}")
@@ -283,7 +293,7 @@ func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([
 		v := findingVerdict{Thread: f.ID, Head: head, Verdict: verdictUnsure}
 		named := 0
 		for _, a := range ans.Findings {
-			if a.ID != f.ID {
+			if a.ID.String() != strconv.FormatInt(f.ID, 10) {
 				continue
 			}
 			if named++; named > 1 {
@@ -294,6 +304,10 @@ func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([
 			risk, okRisk := postable(a.Risk)
 			switch {
 			case !ok:
+			case f.Choice:
+				if text, ok := choiceWords(a.Question, a.Options, a.Recommended, reason); ok && a.Verdict == verdictChoice {
+					v.Verdict, v.Reason = verdictChoice, text
+				}
 			case a.Verdict == verdictFix:
 				v.Verdict, v.Reason = verdictFix, reason
 			case a.Verdict == verdictNotFixed && okRisk && code.holds(f, a.Quote):
@@ -303,6 +317,26 @@ func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([
 		verdicts = append(verdicts, v)
 	}
 	return verdicts, nil
+}
+
+// choiceWords is the note on a call of the author's: the question, its two to
+// four options by letter, the recommended one (from 1) and the reason. ok is
+// false when a part is missing or cannot be posted.
+func choiceWords(question string, options []string, recommended int, reason string) (string, bool) {
+	q, ok := postable(question)
+	if !ok || !strings.HasSuffix(q, "?") || len(options) < 2 || len(options) > 4 || recommended < 1 || recommended > len(options) {
+		return "", false
+	}
+	letter := func(i int) string { return string(rune('A' + i)) }
+	var lines []string
+	for i, o := range options {
+		o, ok := postable(o)
+		if !ok {
+			return "", false
+		}
+		lines = append(lines, "- "+letter(i)+": "+o)
+	}
+	return fmt.Sprintf(answerChoice, q, strings.Join(lines, "\n"), letter(recommended-1), reason), true
 }
 
 // mentionRe is an @ GitHub would read as a mention.
@@ -500,7 +534,8 @@ func (e *Engine) spendPolish(w registry.PRWork) error {
 	return e.writeSeenNotes(w, rec)
 }
 
-// verdictFindingOf is the finding of root, the first comment of thread t.
-func verdictFindingOf(t threadRoot) verdictFinding {
-	return verdictFinding{ID: t.root.ID, URL: t.root.URL, Path: t.path, Line: cmp.Or(t.line, t.was), Body: textx.Clip(t.root.Body, verdictBodyRunes)}
+// verdictFindingOf is the finding of root, the first comment of thread t;
+// choice says it is a call of the author's.
+func verdictFindingOf(t threadRoot, choice bool) verdictFinding {
+	return verdictFinding{ID: t.root.ID, URL: t.root.URL, Path: t.path, Line: cmp.Or(t.line, t.was), Body: textx.Clip(t.root.Body, verdictBodyRunes), Choice: choice}
 }

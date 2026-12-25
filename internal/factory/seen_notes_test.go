@@ -37,7 +37,8 @@ const appPage = "https://github.com/example/app/pull/7"
 // (seenRig.verdicts) finds nothing worth a fix unless a test says so.
 const (
 	noteJudged = "Not fixed: The refund path never reaches `total`. What stays at risk: A cart with two refunds shows the old total."
-	noteCall   = "This one is the author's choice: reply here with it."
+	noteCall   = "Keep the old total after a refund, or round it?\n\n- A: Keep the old total: nothing changes.\n- B: Round it: the invoice may differ by a cent.\n\n" +
+		"Recommended: A. The invoice must match the charge. Reply here with the letter, or in your own words."
 )
 
 // The headings of magnum's findings, as its judge writes them.
@@ -410,6 +411,19 @@ func (r *seenRig) pass() {
 		if !answered {
 			return
 		}
+	}
+}
+
+// stated has the model's words on the author's choices ids of PR work w in
+// its record.
+func (r *seenRig) stated(w registry.PRWork, ids ...int64) {
+	r.t.Helper()
+	rec := readNotes[seenNotesRecord](r.e.seenNotesPath(w))
+	for _, id := range ids {
+		rec.Verdicts = append(rec.Verdicts, findingVerdict{Thread: id, Head: headA, Verdict: verdictChoice, Reason: noteCall})
+	}
+	if err := r.e.writeSeenNotes(w, rec); err != nil {
+		r.t.Fatal(err)
 	}
 }
 
@@ -809,6 +823,7 @@ func TestTheNotesLeaveAnIdlePRIdle(t *testing.T) {
 			want[id] = noteCall
 		}
 	})
+	r.stated(r.w, calls...) // no call of the model's between the ticks
 	r.gh.set(7, threads...)
 	r.edit(appPR, func(l *FixLook) { // magnum's review: four optional P3s, nothing that blocks
 		sum := *l.Stands
@@ -1488,12 +1503,12 @@ func TestATickReadsAtMostFourPRsThreads(t *testing.T) {
 	rig := func(t *testing.T) *seenRig {
 		t.Helper()
 		r := newSeenRig(t)
-		// calls of the author's, whose words need no model
-		r.state(r.w, registry.PRWorkHeld, heldForCall(7001, r.clock.Now()))
+		// calls of the author's the model stated before, so no call of it comes between the reads and the notes
+		r.stated(r.state(r.w, registry.PRWorkHeld, heldForCall(7001, r.clock.Now())), 7001)
 		r.gh.set(7, seenThread(7001, seenHeadP2, seenAuthorsCall))
 		for n := 8; n <= 12; n++ {
 			id := int64(n)*1000 + 1
-			r.state(r.own(PRRef{Repo: "example/app", Number: n}), registry.PRWorkHeld, heldForCall(id, r.clock.Now()))
+			r.stated(r.state(r.own(PRRef{Repo: "example/app", Number: n}), registry.PRWorkHeld, heldForCall(id, r.clock.Now())), id)
 			r.gh.set(n, seenThread(id, seenHeadP2, seenAuthorsCall))
 		}
 		r.pass()

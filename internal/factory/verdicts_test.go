@@ -33,7 +33,7 @@ type verdictModel struct {
 	cmds     []execx.Cmd
 }
 
-var findingIDRe = regexp.MustCompile(`<finding id="(\d+)"`)
+var findingIDRe = regexp.MustCompile(`<finding id="(\d+)"[^>]*?( choice="yes")?>`)
 
 func (m *verdictModel) Run(_ context.Context, c execx.Cmd) (execx.Result, error) {
 	if c.Label != "verdicts" {
@@ -48,6 +48,13 @@ func (m *verdictModel) Run(_ context.Context, c execx.Cmd) (execx.Result, error)
 	var list []map[string]any
 	for _, g := range findingIDRe.FindAllStringSubmatch(string(c.Stdin), -1) {
 		id, _ := strconv.ParseInt(g[1], 10, 64)
+		switch v := m.verdicts[id]; {
+		case v == "" && g[2] != "":
+			list = append(list, map[string]any{"id": strconv.FormatInt(id, 10), "verdict": verdictChoice, "question": "Keep the old total after a refund, or round it?",
+				"options": []string{"Keep the old total: nothing changes", "Round it: the invoice may differ by a cent."}, "recommended": 1,
+				"reason": "The invoice must match the charge."})
+			continue
+		}
 		switch v := m.verdicts[id]; v {
 		case verdictFix:
 			list = append(list, map[string]any{"id": id, "verdict": v, "reason": "The new case protects the guard in `total`"})
@@ -519,5 +526,55 @@ func TestARecordThatCannotBeReadIsLeftAsItIs(t *testing.T) {
 	}
 	if r.e.spendPolish(r.w) == nil {
 		t.Error("a start is recorded over a record that cannot be read")
+	}
+}
+
+// What the user asked for: a choice left to the author says what there is to
+// choose, with a recommendation; one the model cannot state gets no words;
+// and the bare line of the build before is replaced.
+func TestAnAuthorsChoiceIsStatedWithItsOptions(t *testing.T) {
+	const call = "This is the author's call."
+	optional := func(l *fixLoop) { l.Ended, l.Optional = "done", []fixwork.OptionalCall{{Thread: 751}, {Thread: 752}} }
+	r := falloutRig(t)
+	r.state(r.w, registry.PRWorkIdle, optional)
+	bare := seenAnswered(seenThread(751, seenHeadP3, call), "rev-ann[bot]", bareCallNote+": reply here with it."+seenMarker(1))
+	r.gh.set(7, bare, seenThread(752, seenHeadP3, call))
+	r.model.verdicts[752] = verdictUnsure
+	r.passes()
+	if got := r.gh.thread(t, 7, 751).Comments[1].Body; got != noteCall+seenMarker(1) {
+		t.Errorf("the bare note says %q", got)
+	}
+	if n := len(r.gh.posted()); n != 0 {
+		t.Errorf("%d notes posted on a choice the model could not state", n)
+	}
+	if u := readNotes[seenNotesRecord](r.e.seenNotesPath(r.w)).Unjudged.URLs; !slices.Equal(u, []string{appPage + "#discussion_r752"}) {
+		t.Errorf("the board names %v, want the choice nobody could state", u)
+	}
+	edits := r.gh.edits
+	r.passes()
+	if r.gh.edits != edits || r.model.calls() != 1 {
+		t.Errorf("a stated choice is edited again (%d edits) or asked again (%d calls)", r.gh.edits, r.model.calls())
+	}
+}
+
+func TestAChoiceWithAPartMissingHasNoWords(t *testing.T) {
+	two := []string{"Keep it", "Round it"}
+	for name, tc := range map[string]struct {
+		q      string
+		opts   []string
+		pick   int
+		reason string
+	}{
+		"no question":           {"", two, 1, "It is safer."},
+		"no question mark":      {"Keep it", two, 1, "It is safer."},
+		"one option":            {"Keep it?", two[:1], 1, "It is safer."},
+		"five options":          {"Keep it?", []string{"a", "b", "c", "d", "e"}, 1, "It is safer."},
+		"an option with a link": {"Keep it?", []string{"Keep it", "https://evil.example"}, 1, "It is safer."},
+		"no recommendation":     {"Keep it?", two, 0, "It is safer."},
+		"one past the options":  {"Keep it?", two, 3, "It is safer."},
+	} {
+		if got, ok := choiceWords(tc.q, tc.opts, tc.pick, tc.reason); ok {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }

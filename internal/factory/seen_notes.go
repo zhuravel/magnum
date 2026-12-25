@@ -130,21 +130,26 @@ var _ postreview.GitHub = (*github.Client)(nil)
 // The notes' words: a finding not worth a fix (its reason and its risk), one
 // worth a fix that a fixer will take up (in place of an older build's note
 // alone: else its fixer's reply is the answer), one worth a fix that no
-// fixer takes up now, and a call the review leaves to the author.
+// fixer takes up now, and one whose choice the review leaves to
+// the author: the question, its options by letter, the recommended one and why.
 const (
 	answerNotFixed = "Not fixed: %s What stays at risk: %s"
 	worthLead      = "Worth fixing: "
 	answerFix      = worthLead + "%s"
 	answerFixLater = "Not fixed yet, but worth fixing: %s"
-	answerCall     = "This one is the author's choice: reply here with it."
+	answerChoice   = "%s\n\n%s\n\nRecommended: %s. %s Reply here with the letter, or in your own words."
 )
 
 // loopNote starts a note of the builds before the verdicts.
 const loopNote = "**Fix loop:** seen"
 
+// bareCallNote is what the first build with the verdicts said of an
+// author's choice, with no word on what there is to choose.
+const bareCallNote = "This one is the author's choice"
+
 // seenNoteRules is the version of what a look at the threads leaves
 // (seenNotesRecord.Rules): a PR an older build found whole is read again.
-const seenNoteRules = 1
+const seenNoteRules = 2
 
 // seenNoteState is why nobody works on a PR's findings now, as the fixed
 // fields of its work at rest and its loop's record say (seenNoteStateOf).
@@ -644,7 +649,7 @@ func (s *seenNotesStep) noted(replies []github.ThreadComment) (some, mine bool) 
 
 // threadRoot is a thread's first comment with where the thread stands (was:
 // the line before the code under it changed), and the thread's one reply
-// when it is a note of the builds before (old: loopNote), or the one that
+// when it is a note of the builds before (old: loopNote, bareCallNote), or the one that
 // says a fix comes (worthLead): it is edited again if none does.
 type threadRoot struct {
 	root      github.ThreadComment
@@ -686,7 +691,7 @@ func (s *seenNotesStep) unanswered(threads []github.Thread) []threadRoot {
 			continue
 		}
 		r := threadRoot{root: all[0], path: t.Path, line: t.Line, was: t.OriginalLine}
-		if len(all) == 2 && t.CommentCount <= 2 && postreview.IsSeenNote(all[1].Body) && (strings.HasPrefix(all[1].Body, loopNote) || strings.HasPrefix(all[1].Body, worthLead)) &&
+		if len(all) == 2 && t.CommentCount <= 2 && postreview.IsSeenNote(all[1].Body) && slices.ContainsFunc([]string{loopNote, bareCallNote, worthLead}, func(p string) bool { return strings.HasPrefix(all[1].Body, p) }) &&
 			github.SameAccount(github.Account(all[1].AuthorLogin, all[1].AuthorType), s.opts.Login) {
 			r.old = &all[1]
 		}
@@ -705,8 +710,8 @@ func (s *seenNotesStep) unanswered(threads []github.Thread) []threadRoot {
 }
 
 // plan is what the step does about threads, in GitHub's order (notePlan). A
-// call of the author's gets its fixed words, an optional finding its
-// verdict's, and any other finding nothing. A thread past the review's cap
+// call of the author's gets the choice it leaves, an optional finding its
+// verdict's words, and any other finding nothing. A thread past the review's cap
 // gets no new note.
 func (s *seenNotesStep) plan(threads []github.Thread) notePlan {
 	var p notePlan
@@ -721,19 +726,21 @@ func (s *seenNotesStep) plan(threads []github.Thread) notePlan {
 		if !ok {
 			continue
 		}
-		if authors, called := calls[r.root.ID]; called && (authors || fixwork.HasAuthorsCall(r.root.Body)) {
-			answers = append(answers, answer{r, answerCall})
-			continue
-		}
-		if !optional {
+		authors, called := calls[r.root.ID]
+		choice := called && (authors || fixwork.HasAuthorsCall(r.root.Body))
+		if !optional && !choice {
 			continue
 		}
 		v, judged := s.rec.verdictOf(r.root.ID, s.head)
+		judged = judged && (v.Verdict == verdictUnsure || choice == (v.Verdict == verdictChoice)) // else judged before it was a call, or after
 		switch {
 		case !judged && len(p.ask) < seenNotesPerReview:
-			p.ask = append(p.ask, verdictFindingOf(r))
+			p.ask = append(p.ask, verdictFindingOf(r, choice))
 		case judged && v.Verdict == verdictUnsure:
 			p.unsure = append(p.unsure, r.root.URL)
+		case !judged: // past what one call takes
+		case choice:
+			answers = append(answers, answer{r, v.Reason})
 		case v.Verdict == verdictFix && s.polish:
 			p.polish = append(p.polish, r.root.ID)
 			if r.old != nil {

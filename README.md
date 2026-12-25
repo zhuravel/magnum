@@ -7484,9 +7484,10 @@ stages = [
     the finding as open and not judged, with its link. A failed call is tried again after 10 minutes, and once an
     hour from the third failure on.
 
-  A finding whose choice the review leaves to you gets "This one is the author's choice: reply here with it." A P0 to
-  P2 gets no such reply: it holds the merge, and the board asks you. An older note that only said what the fix loop
-  does ("**Fix loop:** seen …") is edited in place to the real answer. Only a watch with `autofix = "open"` gets the
+  A finding whose choice the review leaves to you gets the choice itself: the question in one sentence, the options by
+  letter (A, B, …), the one Magnum recommends and why. Reply in the thread with the letter or in your own words. Any
+  other P0 to P2 gets no reply: it holds the merge, and the board asks you. An older note that only said what the fix loop
+  does ("**Fix loop:** seen …"), or that a choice is yours without naming it, is edited in place to the real answer. Only a watch with `autofix = "open"` gets the
   answers. The daemon posts them as the identity that reviews the PR, with the judge's reply marker of kind `ack` and
   no fix marker, so an answer starts no fix cycle, no reply round and no re-review: the finding stays as open as it
   was, and your reply under it counts as before. An answer is no activity on the PR either: the board's UPDATED and
