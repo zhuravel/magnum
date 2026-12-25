@@ -18,7 +18,7 @@ func TestTheFindingVerdictsRunByDefaultWithoutToolsAndTakeAKeyAlone(t *testing.T
 	if i := slices.Index(v.Command, "--tools"); i < 0 || v.Command[i+1] != "" {
 		t.Errorf("command = %q, want one that gives the model no tools", v.Command)
 	}
-	if v.Timeout.Duration != 90*time.Second || v.Prompt != "factory-verdict.md" {
+	if v.Timeout.Duration != 90*time.Second || v.Prompt != "finding-verdict.md" {
 		t.Errorf("verdicts = %+v, want the file's timeout and the default prompt", v)
 	}
 	if def := DefaultFactory().FindingVerdict; !slices.Equal(def.Command, v.Command) {

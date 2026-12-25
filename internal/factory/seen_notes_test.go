@@ -255,6 +255,7 @@ func newSeenRig(t *testing.T) *seenRig {
 	r := &seenRig{harness: h, fixes: fixes, gh: gh, reqs: &fakeMagnumRequests{fixes: fixes}}
 	r.deps.MagnumRequests, r.e.d.MagnumRequests = r.reqs, r.reqs
 	r.w = r.own(appPR)
+	gh.heads[7] = headA // GitHub's head is the row's
 	r.model = &verdictModel{verdicts: map[int64]string{}}
 	r.e.run = r.model
 	r.e.codeOf = func(context.Context, registry.PRWork, string, []verdictFinding) (verdictCode, error) {

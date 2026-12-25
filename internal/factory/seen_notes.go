@@ -139,6 +139,10 @@ const (
 // loopNote starts a note of the builds before the verdicts.
 const loopNote = "**Fix loop:** seen"
 
+// seenNoteRules is the version of what a look at the threads leaves
+// (seenNotesRecord.Rules): a PR an older build found whole is read again.
+const seenNoteRules = 1
+
 // seenNoteState is why nobody works on a PR's findings now, as the fixed
 // fields of its work at rest and its loop's record say (seenNoteStateOf).
 type seenNoteState int
@@ -290,10 +294,9 @@ func seenNoteCalls(l fixLoop) map[int64]bool {
 // (the PRs read longest ago come first); and when a look failed or was cut
 // short (Tried: the next one waits seenNoteRetry). Verdicts are what the
 // model said of the findings at the head they name, Unjudged those it said
-// nothing of, JudgeFails and JudgeNext the calls that failed in a row and
+// nothing of, by the last look at the threads, JudgeFails and JudgeNext the calls that failed in a row and
 // when the next is due; Polish the findings the look has as work, and
-// Polished when a fixer's first turn on such findings went out, the PR's
-// one.
+// Polished when a loop started on such findings, the PR's one.
 type seenNotesRecord struct {
 	Review   int64     `json:"review"`
 	Threads  []int64   `json:"threads,omitempty"`
@@ -301,6 +304,7 @@ type seenNotesRecord struct {
 	PostedAt time.Time `json:"posted_at,omitzero"`
 	Rest     string    `json:"rest,omitempty"`
 	Whole    bool      `json:"whole,omitempty"`
+	Rules    int       `json:"rules,omitempty"` // seenNoteRules, of the look Whole is from
 	Print    string    `json:"print,omitempty"`
 	Looked   time.Time `json:"looked,omitzero"`
 	Tried    time.Time `json:"tried,omitzero"`
@@ -469,16 +473,13 @@ func (e *Engine) seenNotesPR(ctx context.Context, s *seenNotesStep, pass lookPas
 		return
 	}
 	s.rec = s.rec.of(s.review)
-	e.takeVerdicts(ctx, s.w, &s.rec, s.head)
-	switch {
-	case e.judging(s.w.ID): // its answer kicks a tick
+	if e.takeVerdicts(ctx, s.w, &s.rec, s.head) && !e.keepSeenNotes(s.w, s.rec) { // an answer taken is not asked again
 		return
-	case s.rec.Whole && s.rec.Print == s.print:
-		e.keepSeenNotes(s.w, s.rec)
+	}
+	if e.judging(s.w.ID) || s.rec.Whole && s.rec.Rules == seenNoteRules && s.rec.Print == s.print { // a call's answer kicks a tick
 		return
 	}
 	if _, low := e.threadsLow(ctx, s.w); low {
-		e.keepSeenNotes(s.w, s.rec) // an answer taken is not asked again
 		return
 	}
 	*reads++
@@ -487,26 +488,38 @@ func (e *Engine) seenNotesPR(ctx context.Context, s *seenNotesStep, pass lookPas
 		return
 	}
 	p := s.plan(threads)
-	if len(p.ask) > 0 && !s.now.Before(s.rec.JudgeNext) && e.judge(s.w, s.head, s.base, p.ask) {
+	stuck := len(p.ask) > 0 && (s.now.Before(s.rec.JudgeNext) || !e.canJudge()) // no call can be made of them now
+	if stuck {
+		for _, f := range p.ask {
+			p.unsure = append(p.unsure, f.URL)
+		}
+	}
+	s.rec.Unjudged = unjudged{Head: s.head, URLs: p.unsure}
+	if len(p.ask) > 0 && !stuck && e.judge(s.w, s.head, s.base, p.ask) {
 		e.keepSeenNotes(s.w, s.rec)
 		return
+	}
+	if s.rec.Polish = nil; len(p.polish) > 0 { // written before an older note says it is worth a fix
+		s.rec.Polish = &polishAsk{Review: s.review, Head: s.head, Threads: p.polish}
+		if !e.keepSeenNotes(s.w, s.rec) {
+			return
+		}
 	}
 	if !e.seenNotesEdit(ctx, s, p.edits) {
 		return
 	}
-	if len(p.polish) > 0 { // its fixer answers every finding of the review
-		s.rec.Polish = &polishAsk{Review: s.review, Head: s.head, Threads: p.polish}
+	if len(p.polish) > 0 { // the other findings get their answers once its loop is over
 		s.rec.Tried = s.now // the look takes it up at the next tick
 		e.keepSeenNotes(s.w, s.rec)
 		return
-	}
-	if !s.polish {
-		s.rec.Polish = nil
 	}
 	if p.reply != nil && !e.seenNotesPost(ctx, s, *p.reply) {
 		return
 	}
 	s.looked(complete, p.more || len(p.ask) > 0)
+	if stuck && !p.more {
+		s.rec.Tried = s.now
+	}
 	e.keepSeenNotes(s.w, s.rec)
 }
 
@@ -575,11 +588,16 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 	return ok
 }
 
-// seenNoteThreads reads the step's PR's review threads (notesThreads); a
-// read that gives none makes the PR wait seenNoteRetry.
+// seenNoteThreads reads the step's PR's review threads (notesThreads) when
+// GitHub's head is the step's; a read that gives none makes the PR wait
+// seenNoteRetry.
 func (e *Engine) seenNoteThreads(ctx context.Context, s *seenNotesStep) (threads []github.Thread, complete, ok bool) {
 	s.rec.Looked = s.now
-	if threads, _, complete, ok = e.notesThreads(ctx, "seen notes", opSeenNotes, s.w, s.polled, s.shown); ok {
+	threads, head, complete, ok := e.notesThreads(ctx, "seen notes", opSeenNotes, s.w, s.polled, s.shown)
+	switch {
+	case ok && head != s.head: // a push magnum's row does not show yet: the verdicts are of another head
+		return nil, false, false
+	case ok:
 		return threads, complete, true
 	}
 	s.rec.Tried = s.now
@@ -625,13 +643,15 @@ type noteEdit struct {
 // notePlan is what a look at the threads leaves to do: the findings to judge
 // (ask), the ones judged worth a fix that may become the look's work
 // (polish, by thread), the older notes to edit, the one note to post (more:
-// another thread can get one at a later pass).
+// another thread can get one at a later pass), and the links of the findings
+// the model said nothing of (unsure).
 type notePlan struct {
 	ask    []verdictFinding
 	polish []int64
 	edits  []noteEdit
 	reply  *postreview.Reply
 	more   bool
+	unsure []string
 }
 
 // unanswered are the threads of magnum's that are unresolved and hold their
@@ -693,6 +713,8 @@ func (s *seenNotesStep) plan(threads []github.Thread) notePlan {
 		switch {
 		case !judged && len(p.ask) < seenNotesPerReview:
 			p.ask = append(p.ask, verdictFindingOf(r))
+		case judged && v.Verdict == verdictUnsure:
+			p.unsure = append(p.unsure, r.root.URL)
 		case v.Verdict == verdictFix && s.polish:
 			p.polish = append(p.polish, r.root.ID)
 			if r.old != nil {
@@ -744,7 +766,7 @@ func (s *seenNotesStep) looked(complete, more bool) {
 	case !complete:
 		s.rec.Tried = s.now
 	case !more:
-		s.rec.Whole, s.rec.Print = true, s.print
+		s.rec.Whole, s.rec.Rules, s.rec.Print = true, seenNoteRules, s.print
 	}
 }
 

@@ -452,9 +452,6 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			if l.Look { // fix_open_start.go: one of the look's starts of the day, at the loop's start (a free conflict's: its head)
 				e.noteLookStart(ctx, w, l.StartedAt, l.Free)
 			}
-			if len(l.Polish) > 0 {
-				e.notePolished(w) // verdicts.go: the PR's one start on such findings
-			}
 			e.dropAsk(w)
 		}
 		l.Counts.Cycle = w.Cycle

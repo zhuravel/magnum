@@ -161,6 +161,9 @@ func (s *lookStep) decide() {
 		}
 		s.v.Why = keptWhy(s.f.Attention, msg, s.f.Ref)
 	}
+	if n := s.f.Unjudged; len(n) > 0 && (s.v.Verdict == fixwork.OpenNeedsYou || s.v.Verdict == fixwork.OpenOff) {
+		s.v.Why += " · " + fixwork.UnjudgedWords(n) // the idle verdict's words name them themselves
+	}
 }
 
 // keptWhyRunes bounds the kept attention's own words in the verdict, but

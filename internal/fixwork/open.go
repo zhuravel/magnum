@@ -631,13 +631,19 @@ func idleWords(f Facts, short string) (why string, optional []string) {
 		optional = OptionalLinks(f.Optional)
 		why += " · " + OptionalCallsWords(optional)
 	}
-	if n := len(f.Unjudged); n > 0 {
-		why += " · " + textx.Count(n, "optional finding", "optional findings") + " open, not judged: " + strings.Join(f.Unjudged, ", ")
+	if len(f.Unjudged) > 0 {
+		why += " · " + UnjudgedWords(f.Unjudged)
 	}
 	if c := f.CIFix; ciAfter(f) != "" && len(c.Last.Entries) > 0 { // ci_fix.go: the CI fix's push passed
 		why += fmt.Sprintf(" · CI fix %d of %d made %s pass", c.LastN, CIFixMax, MissingWhat(c.Last.Entries))
 	}
 	return why, optional
+}
+
+// UnjudgedWords name the optional findings, by their links, that nobody
+// answered and no verdict could be had for (Facts.Unjudged).
+func UnjudgedWords(urls []string) string {
+	return textx.Count(len(urls), "optional finding", "optional findings") + " open, not judged: " + strings.Join(urls, ", ")
 }
 
 // ciFailedAt is rule 11's failure in words: "required check Completion

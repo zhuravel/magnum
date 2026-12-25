@@ -182,6 +182,10 @@ func parseReplies(data []byte, o Options) (RepliesFile, []string) {
 	return f, nil
 }
 
+// Postable reports whether a reply's text may hold s: no marker and no path
+// of this machine (parseReplies refuses both).
+func Postable(s string) bool { return !strings.Contains(s, anyMarker) && localPath(s) == "" }
+
 // RunReplies posts the judge's replies file data for the run o names (o's
 // head is only checked for form: a reply answers a thread, whatever its
 // commit). It checks the file, reads the review threads once, and checks

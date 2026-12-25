@@ -2713,6 +2713,16 @@ func CheckPrompts(cfg *config.Config) error {
 			}
 		}
 	}
+	if v := cfg.Factory.FindingVerdict; len(v.Command) > 0 { // verdicts.go: no role's
+		p, err := cfg.ResolvePrompt(v.Prompt)
+		if err == nil {
+			_, err = agents.RenderPrompt(p, verdictPromptData{Findings: []verdictFinding{{ID: 1, URL: "https://github.com/example/app/pull/1#discussion_r1",
+				Path: "app/a.rb", Line: 1, Body: "P3"}}, Files: []verdictFile{{Path: "app/a.rb", Text: "1\ta\n"}}, Diff: "+a\n"})
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("factory.finding_verdict: %w", err))
+		}
+	}
 	return errors.Join(errs...)
 }
 

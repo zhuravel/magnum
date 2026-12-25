@@ -9,8 +9,8 @@ import (
 )
 
 // A run on optional findings judged worth a fix names them as the only ones
-// to change code for, and asks for the reason in the threads of the others;
-// any other run's prompt says nothing of it.
+// to work on and leaves the others alone, which their own judgment answers; any
+// other run's prompt says nothing of it.
 func TestTheFixPromptOfARunOnOptionalFindingsNamesTheOnesToFix(t *testing.T) {
 	render := func(polish ...string) string {
 		t.Helper()
@@ -32,12 +32,12 @@ func TestTheFixPromptOfARunOnOptionalFindingsNamesTheOnesToFix(t *testing.T) {
 	}
 	a, b := "https://github.com/example/shop/pull/7#discussion_r401", "https://github.com/example/shop/pull/7#discussion_r402"
 	got := render(a, b)
-	for _, want := range []string{"Change code for these findings of it alone", a + ", " + b + ".", "reply as a won't fix with the concrete reason"} {
+	for _, want := range []string{"This run is on these findings of it alone", a + ", " + b + ".", "reply in its thread as a won't fix with the concrete reason", "Leave the review's other findings alone: no change, no reply"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the prompt lacks %q:\n%s", want, got)
 		}
 	}
-	if got := render(); strings.Contains(got, "Change code for these findings") {
+	if got := render(); strings.Contains(got, "This run is on these findings") {
 		t.Errorf("a run on the whole review limits its findings:\n%s", got)
 	}
 }

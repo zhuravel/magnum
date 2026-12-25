@@ -29163,6 +29163,10 @@ func TrustedReplier(association string) bool
     magnum's threads starts a reply round: an owner, member or collaborator of
     the repository.
 
+func UnjudgedWords(urls []string) string
+    UnjudgedWords name the optional findings, by their links, that nobody
+    answered and no verdict could be had for (Facts.Unjudged).
+
 func UnreadCause(err error) string
     UnreadCause is why the other reviewers' items could not be read,
     in a few words for the loop's row and its end, never an error's text:
@@ -42565,6 +42569,10 @@ func IsSeenNote(body string) bool
 func ParseReplyMarker(body string) (runID, kind string, ok bool)
     ParseReplyMarker reads the reply marker in body: its run id and kind;
     ok is false when body has none.
+
+func Postable(s string) bool
+    Postable reports whether a reply's text may hold s: no marker and no path of
+    this machine (parseReplies refuses both).
 
 func ReplyMarker(runID, kind string) string
     ReplyMarker is the line every reply of run carries: `<!-- magnum:reply

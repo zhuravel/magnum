@@ -50409,24 +50409,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     judges every P3 and simplification whose thread holds no reply: `fix`, `not_fixed` with a reason and a risk, or
     `unsure`. It runs off the loop, with no tools and no session, in a folder of the daemon's own, on the findings,
     their files at the head and the PR's diff of them. At most 4 calls run at once.
-  - No invented reason. A `not_fixed` must quote a line of the code it was given; a quote that is not there, a link, a
+  - No invented reason. A `not_fixed` must quote a line of the finding's own code; a quote that is not there, two verdicts on one
+    finding, a link, a
     marker, a sentence about the loop and an over-long text all count as `unsure`. Nothing is posted for an unsure
-    finding or a failed call. The look's idle words name it as open and not judged, with its link, and a failed call
+    finding or a failed call, nor when GitHub shows another head than the one judged. The look's words name it as open and not judged, with its link, and a failed call
     is tried again.
   - The limit on fixes. Findings judged `fix` become the look's work once in a PR's life (`Polished` in
-    `seen-notes.json`, spent when the fixer's first turn on them goes out, whatever becomes of it), only when the look
+    `seen-notes.json`, spent when the loop begins, before its fixer works, whatever becomes of it), only when the look
     is idle, with autofix on, no stop, failure or hold, and within the day's cap. A P3 in the code of that fix is
     judged too but can start nothing, so the chain that decision of 2026-12-21 stopped cannot come back. A finding
     worth a fix that no fixer takes up says so in its thread.
-  - The fixer's part. Its prompt names the findings it may change code for (`.Polish`), and asks for a won't-fix reply
-    with the reason and the risk for the review's others.
+  - The fixer's part. Its prompt names the findings the run is on (`.Polish`). It fixes each, or replies as a won't
+    fix with the reason and the risk, and leaves the review's others alone: their own judgment answers them once the
+    loop is over, so an unsure one stays without words.
   - A P0 to P2 gets no note any more: it holds the merge, and the board asks you, which a note repeated. A call the
     review leaves to you keeps one short line.
   - Notes in the old words are edited in place, once, to the real answer. New notes are never edited.
   - The model. On the live case's three findings Opus and Sonnet agreed on two. Sonnet called a change to a rollback
     step a small fix, Opus did not, so the default is Opus; a call took about 20 seconds.
   - Tests: internal/factory/verdicts_test.go and seen_notes_test.go. New configuration table
-    `[factory.finding_verdict]`, new prompt `factory-verdict.md`. No migration, no new dependency.
+    `[factory.finding_verdict]`, new prompt `finding-verdict.md`. No migration, no new dependency.
 
 ## Learned rules
 

@@ -732,6 +732,11 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 			l.Waits, l.Carried = a.Waits, append(slices.Clone(a.Carried), l.Carried...) // with the held threads' calls (nextLoop)
 		}
 	}
+	if len(l.Polish) > 0 { // verdicts.go: the PR's one start on such findings is spent before its fixer works
+		if err := e.spendPolish(w); err != nil {
+			return fmt.Errorf("the start on optional findings cannot be recorded (%w)", err)
+		}
+	}
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)

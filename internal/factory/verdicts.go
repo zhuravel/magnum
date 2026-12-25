@@ -21,6 +21,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -37,8 +38,9 @@ import (
 // failed: the look's idle words name those findings as open and not judged.
 //
 // A finding judged "fix" is the look's work (polishItems) once a PR: the
-// first fixer's turn on it spends that one start (Polished), whatever
-// becomes of it, so a chain of findings in the fixes' own code ends there.
+// loop that starts on it spends that one start (Polished) before its fixer
+// works, whatever becomes of it, so a chain of findings in the fixes' own
+// code ends there.
 
 // The verdicts of the model's answer.
 const (
@@ -55,14 +57,15 @@ const (
 	verdictQuickTries = 3
 	verdictSlowRetry  = time.Hour
 	// The bounds of what the call is given.
-	verdictFilesMax   = 8
-	verdictFileBytes  = 60 << 10
-	verdictDiffBytes  = 40 << 10
-	verdictCodeBytes  = 240 << 10
-	verdictBodyRunes  = 8000
-	verdictLinesNear  = 150
-	verdictTextRunes  = 400
-	verdictQuoteRunes = 6
+	verdictFilesMax  = 8
+	verdictFileBytes = 60 << 10
+	verdictDiffBytes = 40 << 10
+	verdictCodeBytes = 240 << 10
+	verdictBodyRunes = 8000
+	verdictLinesNear = 150
+	verdictTextRunes = 400
+	verdictLineRunes = 6  // of a quote that is a whole line
+	verdictPartRunes = 16 // of one that is a part of a line
 )
 
 // findingVerdict is what the model said of the finding whose thread starts
@@ -116,6 +119,24 @@ type verdictPromptData struct {
 	Diff     string
 }
 
+// promptTagRe is a tag the prompt marks its data with.
+var promptTagRe = regexp.MustCompile(`(?i)<(\s*/?\s*(?:findings?|file|diff)\b)`)
+
+// plain is d with no text of the PR's that reads as one of the prompt's own
+// tags, so none ends the data it stands in.
+func (d verdictPromptData) plain() verdictPromptData {
+	text := func(s string) string { return promptTagRe.ReplaceAllString(s, "‹${1}") }
+	out := verdictPromptData{Diff: text(d.Diff)}
+	for _, f := range d.Findings {
+		f.Path, f.Body = strings.ReplaceAll(f.Path, `"`, "'"), text(f.Body)
+		out.Findings = append(out.Findings, f)
+	}
+	for _, f := range d.Files {
+		out.Files = append(out.Files, verdictFile{Path: strings.ReplaceAll(f.Path, `"`, "'"), Text: text(f.Text)})
+	}
+	return out
+}
+
 // verdictState is the calls off the loop: the PR works one runs for, and
 // each ended call's answer until the pass takes it.
 type verdictState struct {
@@ -139,17 +160,16 @@ func (e *Engine) judging(id int64) bool {
 }
 
 // takeVerdicts takes the answer of PR work w's ended call into rec, when it
-// is of head: its verdicts, or its failure and when the next try is due. A
-// finding with no verdict joins the unjudged.
-func (e *Engine) takeVerdicts(ctx context.Context, w registry.PRWork, rec *seenNotesRecord, head string) {
+// is of head: its verdicts, or its failure and when the next try is due. It
+// reports whether rec changed.
+func (e *Engine) takeVerdicts(ctx context.Context, w registry.PRWork, rec *seenNotesRecord, head string) bool {
 	e.verdicts.mu.Lock()
 	a, ok := e.verdicts.done[w.ID]
 	delete(e.verdicts.done, w.ID)
 	e.verdicts.mu.Unlock()
 	if !ok || a.head != head {
-		return
+		return false
 	}
-	rec.Unjudged = unjudged{Head: head}
 	if a.err != nil {
 		rec.JudgeFails++
 		wait := seenNoteRetry
@@ -157,13 +177,10 @@ func (e *Engine) takeVerdicts(ctx context.Context, w registry.PRWork, rec *seenN
 			wait = verdictSlowRetry
 		}
 		rec.JudgeNext = e.now().Add(wait)
-		for _, f := range a.asked {
-			rec.Unjudged.URLs = append(rec.Unjudged.URLs, f.URL)
-		}
 		e.event(ctx, w.TaskID, "fix.verdicts_failed", registry.PhaseInfo, fmt.Sprintf("%s: %s could not be judged (%s): nothing is posted, "+
 			"the next try is at %s", workKey(w), textx.Count(len(a.asked), "optional finding", "optional findings"),
 			textx.Clip(oneLine(execx.Redact(a.err.Error())), 300), rec.JudgeNext.Local().Format("15:04")))
-		return
+		return true
 	}
 	rec.JudgeFails, rec.JudgeNext = 0, time.Time{}
 	counts := map[string]int{}
@@ -172,34 +189,30 @@ func (e *Engine) takeVerdicts(ctx context.Context, w registry.PRWork, rec *seenN
 		counts[v.Verdict]++
 		rec.Verdicts = append(rec.Verdicts, v)
 	}
-	rec.Unjudged.URLs = unsureURLs(rec.Verdicts, a.asked)
 	e.event(ctx, w.TaskID, "fix.verdicts", registry.PhaseInfo, fmt.Sprintf("%s: %s judged: %d to fix, %d not worth a fix, %d unsure", workKey(w),
 		textx.Count(len(a.asked), "optional finding", "optional findings"), counts[verdictFix], counts[verdictNotFixed], counts[verdictUnsure]))
+	return true
 }
 
-// unsureURLs are the links of the findings of asked whose verdict is unsure.
-func unsureURLs(verdicts []findingVerdict, asked []verdictFinding) []string {
-	var out []string
-	for _, f := range asked {
-		if slices.ContainsFunc(verdicts, func(v findingVerdict) bool { return v.Thread == f.ID && v.Verdict == verdictUnsure }) {
-			out = append(out, f.URL)
-		}
-	}
-	return out
+// canJudge reports whether the model may be asked at all: a command is
+// configured and its CLI is not paused.
+func (e *Engine) canJudge() bool {
+	c := e.cfg.Factory.FindingVerdict.Command
+	return e.run != nil && len(c) > 0 && (e.d.Runtime == nil || e.d.Runtime.Paused(filepath.Base(c[0])) == nil)
 }
 
 // judge starts, off the loop, the call that judges asked, findings of PR
 // work w at head on base; the pass after it takes the answer
-// (takeVerdicts). started is false when none can start now: no command,
-// its CLI paused, or enough calls at work.
+// (takeVerdicts). started is false when none can start now (canJudge), when
+// enough calls are at work, and while the PR's last answer is not taken.
 func (e *Engine) judge(w registry.PRWork, head, base string, asked []verdictFinding) (started bool) {
 	c := e.cfg.Factory.FindingVerdict
-	if e.run == nil || len(c.Command) == 0 || len(asked) == 0 || e.d.Runtime != nil && e.d.Runtime.Paused(filepath.Base(c.Command[0])) != nil {
+	if len(asked) == 0 || !e.canJudge() {
 		return false
 	}
 	e.verdicts.mu.Lock()
 	defer e.verdicts.mu.Unlock()
-	if e.verdicts.running[w.ID] || len(e.verdicts.running) >= verdictsAtOnce {
+	if _, waits := e.verdicts.done[w.ID]; waits || e.verdicts.running[w.ID] || len(e.verdicts.running) >= verdictsAtOnce {
 		return false
 	}
 	if e.verdicts.running == nil {
@@ -233,7 +246,7 @@ func (e *Engine) askVerdicts(ctx context.Context, c config.FactoryFindingVerdict
 	if err != nil {
 		return nil, err
 	}
-	prompt, err := agents.RenderPrompt(p, verdictPromptData{Findings: asked, Files: code.Files, Diff: code.Diff})
+	prompt, err := agents.RenderPrompt(p, verdictPromptData{Findings: asked, Files: code.Files, Diff: code.Diff}.plain())
 	if err != nil {
 		return nil, err
 	}
@@ -251,9 +264,9 @@ func (e *Engine) askVerdicts(ctx context.Context, c config.FactoryFindingVerdict
 }
 
 // readVerdicts reads the verdicts on asked from the command's output out:
-// its JSON object, one entry per finding. A finding it leaves out, a verdict
-// it does not know, and one whose words cannot be posted (postable) or whose
-// quote is not in code are unsure.
+// its JSON object, one entry per finding. A finding it leaves out or names
+// twice, a verdict it does not know, and one whose words cannot be posted
+// (postable) or whose quote is not in the finding's own code are unsure.
 func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([]findingVerdict, error) {
 	var ans struct {
 		Findings []struct {
@@ -268,9 +281,14 @@ func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([
 	var verdicts []findingVerdict
 	for _, f := range asked {
 		v := findingVerdict{Thread: f.ID, Head: head, Verdict: verdictUnsure}
+		named := 0
 		for _, a := range ans.Findings {
 			if a.ID != f.ID {
 				continue
+			}
+			if named++; named > 1 {
+				v = findingVerdict{Thread: f.ID, Head: head, Verdict: verdictUnsure}
+				break
 			}
 			reason, ok := postable(a.Reason)
 			risk, okRisk := postable(a.Risk)
@@ -278,10 +296,9 @@ func readVerdicts(out, head string, asked []verdictFinding, code verdictCode) ([
 			case !ok:
 			case a.Verdict == verdictFix:
 				v.Verdict, v.Reason = verdictFix, reason
-			case a.Verdict == verdictNotFixed && okRisk && code.holds(a.Quote):
+			case a.Verdict == verdictNotFixed && okRisk && code.holds(f, a.Quote):
 				v.Verdict, v.Reason, v.Risk = verdictNotFixed, reason, risk
 			}
-			break
 		}
 		verdicts = append(verdicts, v)
 	}
@@ -293,12 +310,12 @@ var mentionRe = regexp.MustCompile("(^|[^A-Za-z0-9_`])@([A-Za-z0-9])")
 
 // postable is s as a sentence a note may hold: one line, its secrets
 // scrubbed, no mention, ending in a full stop. ok is false for none, one too
-// long, a marker, a link, or words on the loop in place of the finding.
+// long, a marker, a link, a path of this machine, or words on the loop in place of the finding.
 func postable(s string) (string, bool) {
 	s = strings.Join(strings.Fields(scrub.Secrets(s)), " ")
 	low := strings.ToLower(s)
 	if s == "" || len([]rune(s)) > verdictTextRunes || strings.Contains(s, "<!--") || strings.Contains(s, "://") ||
-		strings.Contains(low, "fix loop") || strings.Contains(low, "fix cycle") {
+		!postreview.Postable(s) || strings.Contains(low, "fix loop") || strings.Contains(low, "fix cycle") {
 		return "", false
 	}
 	s = mentionRe.ReplaceAllString(s, "$1@\u200b$2")
@@ -308,15 +325,17 @@ func postable(s string) (string, bool) {
 	return s, true
 }
 
-// holds reports whether quote is a line, or a part of one, of the code.
-func (c verdictCode) holds(quote string) bool {
+// holds reports whether quote is a line, or a long enough part of one, of
+// finding f's code: its file, or one its text names.
+func (c verdictCode) holds(f verdictFinding, quote string) bool {
 	flat := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	q := flat(quote)
-	if len([]rune(q)) < verdictQuoteRunes {
-		return false
-	}
-	return slices.ContainsFunc(c.Files, func(f verdictFile) bool {
-		return slices.ContainsFunc(strings.Split(f.Raw, "\n"), func(line string) bool { return strings.Contains(flat(line), q) })
+	n := len([]rune(q))
+	return n >= verdictLineRunes && slices.ContainsFunc(c.Files, func(file verdictFile) bool {
+		return (file.Path == f.Path || strings.Contains(f.Body, file.Path)) && slices.ContainsFunc(strings.Split(file.Raw, "\n"), func(line string) bool {
+			line = flat(line)
+			return line == q || n >= verdictPartRunes && strings.Contains(line, q)
+		})
 	})
 }
 
@@ -470,12 +489,12 @@ func (e *Engine) unjudgedOf(w registry.PRWork, head string) []string {
 	return nil
 }
 
-// notePolished spends PR work w's one start on findings judged worth a fix:
-// its fixer's first turn on them went out.
-func (e *Engine) notePolished(w registry.PRWork) {
+// spendPolish records that PR work w's one start on findings judged worth a
+// fix is taken, by the loop that starts on them now.
+func (e *Engine) spendPolish(w registry.PRWork) error {
 	rec := readNotes[seenNotesRecord](e.seenNotesPath(w))
 	rec.Polished, rec.Polish = e.now(), nil
-	e.keepSeenNotes(w, rec)
+	return e.writeSeenNotes(w, rec)
 }
 
 // verdictFindingOf is the finding of root, the first comment of thread t.

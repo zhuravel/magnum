@@ -1403,7 +1403,7 @@ command = ["claude", "-p", "--model", "opus", "--tools", "", "--no-session-persi
                                   # the prompt arrives on stdin; the model must get no tools: the prompt holds the PR's
                                   # text. [] = none is judged, and none is answered without a fixer
 timeout = "4m"                    # a call that fails or runs out of time posts nothing and is tried again
-prompt = "factory-verdict.md"
+prompt = "finding-verdict.md"
 
 [factory.kind_words]              # the words of a free prompt that suggest a kind of task (you can change it before the start)
 bug = ["bug", "fix", "broken", "crash", "error", "regression", "fails"]

@@ -39,7 +39,7 @@ const Shared = "judge-shared.md"
 // mode's rules among them). Names leaves it out, Read returns it.
 const FactoryShared = "factory-shared.md"
 
-//go:embed judge-*.md claude-*.md codex-*.sh factory-*.md fix.md whiteboard.md model-fallback.md triage.md retro.md notes-curate.md notes-critic.md skill-edit.md staging-resolve.md held-edit.md
+//go:embed judge-*.md claude-*.md codex-*.sh factory-*.md finding-verdict.md fix.md whiteboard.md model-fallback.md triage.md retro.md notes-curate.md notes-critic.md skill-edit.md staging-resolve.md held-edit.md
 var embedded embed.FS
 
 // Names lists the embedded default prompts, sorted: every embedded file but

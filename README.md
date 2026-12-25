@@ -6942,7 +6942,7 @@ left_blocks = false                  # true: P3 defects a round leaves open bloc
 command = ["claude", "-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]
                                      # the prompt arrives on stdin; give the model no tools ([] = no finding is judged)
 timeout = "4m"                       # a call past it posts nothing and is tried again
-prompt = "factory-verdict.md"
+prompt = "finding-verdict.md"
 
 [factory.heartbeat]                  # each tick the daemon rechecks what holds its fix loops, with no agent
 enabled = true                       # false: no recheck
@@ -7474,11 +7474,12 @@ stages = [
   (`[factory.finding_verdict]`) judges the optional findings whose threads hold no reply. It gets the findings, their
   files at the head and the PR's diff of them, and no tools. Its answer per finding:
   - Worth a fix: a small and safe change, above all one the finding already holds or a missing test. The look starts
-    one fix loop on these findings, and the fixer's own reply is the answer. That start happens once in a PR's life,
+    one fix loop on these findings, and the fixer's own reply is the answer; the other findings get theirs once
+    that loop is over. That start happens once in a PR's life,
     and only when nothing else waits on the PR, autofix is on, no stop or failure holds the loop and the day's cap of
     loops leaves one. Without a start the thread gets "Not fixed yet, but worth fixing: <why>."
   - Not worth it: "Not fixed: <the reason in this code>. What stays at risk: <what can go wrong, and when>." The model
-    must quote the line of code its reason stands on. A quote that is not in the code counts as no judgment.
+    must quote the line of the finding's own code its reason stands on. A quote that is not in the code counts as no judgment.
   - No judgment (the model is unsure, or the call failed or ran out of time): nothing is posted. The board names
     the finding as open and not judged, with its link. A failed call is tried again after 10 minutes, and once an
     hour from the third failure on.
