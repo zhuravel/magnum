@@ -43,7 +43,10 @@ func ForeignKeyDropRefused(text string) bool {
 // the MySQL clients' messages 2013, 2002 and 2003, Redis's class. A class
 // is matched with its library where another library has one of the same
 // name (OpenSSL's SSLError, Ruby's EOFError, Faraday's ConnectionFailed).
+// ConnectionNotEstablished counts only for a refused connect: Active Record
+// raises it for a missing pool too, a failure of the code.
 var connLostRe = regexp.MustCompile(`\bTrilogy::(?:SSLError|EOFError)\b|\bActiveRecord::ConnectionFailed\b|\bCannotConnectError\b|` +
+	`\bActiveRecord::ConnectionNotEstablished\b.*(?i:\bconnection refused\b)|` +
 	`(?i:\blost connection to (?:mysql |mariadb )?server\b|\bcan't connect to (?:local )?(?:mysql |mariadb )?server\b)`)
 
 // ConnectionLost reports whether text, the cause a failed reset_db printed,

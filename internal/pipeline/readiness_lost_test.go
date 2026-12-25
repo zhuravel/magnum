@@ -202,8 +202,44 @@ func TestReadinessCancelledWhileItWaitsForTheServicesRunsNothingAgain(t *testing
 	if err := r.rd.readiness(ctx); err == nil {
 		t.Fatal("readiness = nil, want the cancel")
 	}
-	if len(r.ran) != 1 || r.loaded != 0 {
-		t.Fatalf("ran %q, Loaded %d times; want the first load alone", r.ran, r.loaded)
+	if len(r.ran) != 1 || r.loaded != 0 || len(r.causes) != 0 {
+		t.Fatalf("ran %q, Loaded %d times, ResetFailed %q; want the first load alone and nothing counted", r.ran, r.loaded, r.causes)
+	}
+}
+
+// MySQL can die between two commands of the list: the next one then finds
+// its port closed. That is a lost connection too, so the list ends there and
+// runs once more.
+func TestReadinessRunsTheResetAgainAfterARefusedConnection(t *testing.T) {
+	r := newResetRun(t, func(run int, script string) string {
+		if run == 1 && script != devLoad {
+			return `ActiveRecord::ConnectionNotEstablished: Connection refused - Connection refused - connect(2) for "127.0.0.1" port 3306`
+		}
+		return ""
+	}, answers)
+	schema := r.schema(t)
+	if want := []string{devLoad, testLoad, devLoad, testLoad, dbSeed}; !slices.Equal(r.ran, want) {
+		t.Fatalf("ran %q, want %q", r.ran, want)
+	}
+	if r.loaded != 1 || len(r.causes) != 0 || !strings.HasSuffix(schema, "magnum waited until the machine's services answered and the reset passed") {
+		t.Fatalf("Loaded %d times, ResetFailed %q, schema line %q; want the slot ready", r.loaded, r.causes, schema)
+	}
+}
+
+// A pool with no service magnum can ask still gets the wait and the second
+// run, but its note never says that a service answered: none was asked.
+func TestReadinessNeverSaysThatAServiceItDidNotAskAnswered(t *testing.T) {
+	r := newResetRun(t, func(run int, script string) string {
+		if run == 1 && script == testLoad {
+			return lostCause
+		}
+		return ""
+	}, answers)
+	r.rd.in.Readiness.NoServices = true
+	schema := r.schema(t)
+	if r.loaded != 1 || strings.Contains(schema, "answered") ||
+		!strings.HasSuffix(schema, ": magnum waited 15s (the pool names no service to ask) and the reset passed") {
+		t.Fatalf("Loaded %d times, schema line %q; want the second run and no word of an answer", r.loaded, schema)
 	}
 }
 

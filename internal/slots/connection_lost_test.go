@@ -22,7 +22,11 @@ func TestConnectionLostMatchesTheDriversWords(t *testing.T) {
 		"Redis::CannotConnectError: Waited 1 seconds":                                                                    true,
 		"RedisClient::CannotConnectError: Connection refused - connect(2) for 127.0.0.1:6379":                            true,
 
+		`ActiveRecord::ConnectionNotEstablished: Connection refused - Connection refused - connect(2) for "127.0.0.1" port 1`: true,
+
 		fkRefusal: false,
+		"ActiveRecord::ConnectionNotEstablished: No connection pool for 'ApplicationRecord' found.":                                 false,
+		"Errno::ECONNREFUSED: Failed to open TCP connection to 127.0.0.1:9200 (Connection refused - connect(2) for 127.0.0.1:9200)": false,
 		"Trilogy::ProtocolError: 1064: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version " +
 			"for the right syntax to use near 'connection varchar(255)' at line 4": false,
 		"NoMethodError: undefined method 'connection' for nil":                                        false,

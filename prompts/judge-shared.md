@@ -111,7 +111,7 @@ Never print an environment value: run no `env`, `printenv`, `set`, `export -p`, 
 {{- end}}
 
 {{define "machine-failures" -}}
-An `environment_failures` entry is only a check that did not run or did not finish on this machine. Give it a `kind`: `setup` (a tool, a browser, a database or a schema that is missing or broken here), `login` (a credential of the operator's that expired: name it, never its value) or `load` (a timeout or a kill under load), as in `{"cmd":"…","error":"…","kind":"setup"}`. Write no entry for a check that passed on a retry or by another tool, a failure of a remote service or of a CI run, a permission that the identity lacks by design, a tool that the session lacks by design, or a failure of an earlier round that this round did not run again.
+An `environment_failures` entry is only a check or a reviewer's report that did not run or did not finish on this machine. Give it a `kind`: `setup` (a tool, a browser, a database or a schema that is missing or broken here), `login` (a credential of the operator's that expired: name it, never its value) or `load` (a timeout or a kill under load), as in `{"cmd":"…","error":"…","kind":"setup"}`. Write no entry for a check that passed on a retry or by another tool, a failure of a remote service or of a CI run, a permission that the identity lacks by design, a tool that the session lacks by design, or a failure of an earlier round that this round did not run again. Such a check still gets its Checks line, which says that it did not run and why.
 {{- end}}
 
 {{define "review-rules"}}

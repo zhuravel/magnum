@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // A round that reloads its slot's schema can ask whether the services of
@@ -32,8 +33,33 @@ func TestARoundThatReloadsTheSchemaAsksWhetherItsServicesAnswer(t *testing.T) {
 			t.Fatalf("ServicesDown = %q once every service answers, want none", got)
 		}
 	}
+	if rd.NoServices {
+		t.Fatal("NoServices for a pool with a MySQL and a Redis")
+	}
 	h.e.d.Services = nil
 	if got := rd.ServicesDown(h.ctx); got != "" {
 		t.Fatalf("ServicesDown = %q without a check, want none", got)
+	}
+}
+
+// A plan says when magnum has no service of the pool to ask: a pool that
+// lists none, and a daemon with no check.
+func TestARoundThatReloadsTheSchemaSaysWhenItHasNoServiceToAsk(t *testing.T) {
+	storetest.Parallel(t)
+	for name, mod := range map[string]func(*harness){
+		"the pool lists none": func(h *harness) { h.cfg.Pools[0].Services = []string{} },
+		"no check":            func(h *harness) { h.d.Services = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, _ := serviceHarness(t, true, func(h *harness) {
+				p := &h.cfg.Pools[0]
+				p.SchemaPaths, p.ResetDB = []string{"db/"}, []string{"bin/rails db:schema:load"}
+				mod(h)
+			})
+			h.reviewedPR(2, "b1")
+			if rd := h.rd.all()[0].Readiness; rd.ServicesDown == nil || !rd.NoServices {
+				t.Fatalf("NoServices = %v (ServicesDown set: %v), want the plan to say there is none to ask", rd.NoServices, rd.ServicesDown != nil)
+			}
+		})
 	}
 }

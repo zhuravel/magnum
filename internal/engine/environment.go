@@ -249,11 +249,16 @@ func (g MachineGroup) toastRounds() int {
 	return MachineToastRounds
 }
 
-// toastKey is the key g's toast is deduped by. A group without a kind keeps
-// the key it had before failures had kinds.
+// toastKey is the key g's toast is deduped by. The expired logins of a
+// repository share one, whatever commands they fail: one login fails them
+// all, and it is one thing to renew. A group without a kind keeps the key it
+// had before failures had kinds.
 func (g MachineGroup) toastKey() string {
-	if g.Kind == "" {
+	switch g.Kind {
+	case "":
 		return "machine:" + g.Repo + ":" + g.Cmd
+	case pipeline.EnvLogin:
+		return "machine:" + g.Repo + ":login"
 	}
 	return "machine:" + g.Repo + ":" + g.Kind + ":" + g.Cmd
 }

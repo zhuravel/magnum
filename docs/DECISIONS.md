@@ -1247,7 +1247,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   was itself the one after a 3730, and its note said "3730 again", which was wrong.
   - `slots.ConnectionLost`, beside `ForeignKeyDropRefused`, reads the drivers' own words in a failed command's cause:
     `Trilogy::SSLError`, `Trilogy::EOFError`, `ActiveRecord::ConnectionFailed`, "Lost connection to … server", "Can't
-    connect to … server" and Redis's `CannotConnectError`. The class names carry their library, so an HTTPS or HTTP
+    connect to … server", Redis's `CannotConnectError`, and `ActiveRecord::ConnectionNotEstablished` with
+    "Connection refused" (MySQL died between two commands; the bare class is a missing pool, a failure of the code). The class names carry their library, so an HTTPS or HTTP
     client's `SSLError`, `EOFError` or `ConnectionFailed` is no lost database.
   - The `reset_db` commands after such a failure are skipped, on every run. The round then asks each 15 seconds
     whether the pool's services answer (`ReadinessPlan.ServicesDown`, `services.Checker.PoolDown`: a function the
@@ -1259,12 +1260,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     does not answer within the budget, ends it.
   - The note says "MySQL error 3730 … again" only when the second run failed on 3730. For another cause it says that
     the databases were recreated and gives that cause; the readiness file's schema line, the event and the slot's
-    last error carry it. A run that the round's cancel cut is no longer noted as passed.
+    last error carry it. A run that the round's cancel cut is no longer noted as passed, and a cancelled round
+    counts no failed reset for the slot: two in a row break it.
+  - A pool with no service to ask (`ReadinessPlan.NoServices`) gets the 15 seconds and the second run too, and its
+    note says that there was none to ask.
   Rejected: a retry of every failed reset (a broken schema fails the same way twice, and costs up to 30 minutes).
   Tests: TestConnectionLostMatchesTheDriversWords (slots), TestReadinessRunsTheResetAgainAfterALostConnection (the
   live case), TestReadinessHealsA3730AndALostConnectionOnceEach, TestReadinessLostConnectionRetriesOnce,
+  TestReadinessRunsTheResetAgainAfterARefusedConnection, TestReadinessNeverSaysThatAServiceItDidNotAskAnswered,
   TestReadinessCancelledWhileItWaitsForTheServicesRunsNothingAgain, TestReadinessSecondResetFailureNamesItsOwnCause
-  (pipeline), TestARoundThatReloadsTheSchemaAsksWhetherItsServicesAnswer (engine). No new dependencies.
+  (pipeline), TestARoundThatReloadsTheSchemaAsksWhetherItsServicesAnswer,
+  TestARoundThatReloadsTheSchemaSaysWhenItHasNoServiceToAsk (engine). No new dependencies.
 
 ## Scheduling
 
@@ -29468,18 +29474,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
   18 days old. The code shows every entry the judge writes, a line did not say whose move it was, and one line merged
   two unrelated causes of one test command.
   - The new block `machine-failures` of `judge-shared.md`, in every judge prompt but the nudge, says what an entry is
-    (a check that did not run or did not finish on this machine), its `kind` (`setup`, `login` or `load`) and the
-    five cases that get no entry. It is in the prompts and not in the review skill, which is at its size cap; the
+    (a check or a reviewer's report that did not run or did not finish on this machine), its `kind` (`setup`, `login`
+    or `load`), the five cases that get no entry, and that such a check still gets its Checks line. It is in the prompts and not in the review skill, which is at its size cap; the
     rounds of the judge alone render it too, through `review-rules`.
   - `parseEnvFailures` keeps the three words (`pipeline.EnvKind`) and reads any other as none; the entry stays.
   - The kind is part of a group's key (`engine.MachineGroups`), so two causes of one command are two groups. An entry
     without a kind, each one written before this change among them, groups by the command alone, as before.
   - A `login` group toasts at its first round, not its third, since only the operator can renew it, and its title says
-    "`<command>` needs your login". The other kinds wait for 3 rounds, as before.
+    "`<command>` needs your login". One expired login fails every command that needs it (five in 46 minutes on
+    2026-12-14), so a repository's logins share one toast a day; the groups stay one per command. The other kinds wait for 3 rounds, as before.
   Not done: `magnum status` does not print the kind yet, and no command clears a line (the 24 hours stay). Measure:
   the share of entries with a kind, and noise under 20%. Tests: TestJudgePromptSaysWhatIsNoMachineFailure (agents),
   TestParseEnvFailuresKeepsAKnownKind, TestParseEnvFailuresDropsAnUnknownKind (pipeline), TestMachineGroupsSplitByKind,
-  TestMachineToastForALoginAtTheFirstRound (engine). The goldens of the judge prompts gain the block, and
+  TestMachineToastForALoginAtTheFirstRound,
+  TestAnExpiredLoginToastsOnceWhateverCommandsItFails (engine). The goldens of the judge prompts gain the block, and
   TestRereviewHandsTheJudgeItsThreads' ghost reply gets words of its own, since the block says "by design" too. No new
   dependencies.
 

@@ -40565,7 +40565,7 @@ type ReadinessPlan struct {
 	// records the schema the databases now carry. nil = nothing to record.
 	Loaded func(ctx context.Context)
 	// ResetFailed is called once when a ResetDB command failed or ran out
-	// of its budget (not when the round's cancel stopped it), with the
+	// of its budget (never in a round that was cancelled), with the
 	// first such command's cause (its last line, or magnum's reason when it
 	// printed none): the engine counts the slot's rounds in a row whose
 	// reset failed (slots.Manager.ResetFailed). nil = nothing to count.
@@ -40584,6 +40584,10 @@ type ReadinessPlan struct {
 	// within what that run left of the reset's budget, and the ResetDB
 	// commands then run once more, as after Recreate. nil = no second run.
 	ServicesDown func(ctx context.Context) string
+	// NoServices says that magnum knows no service of the slot's databases
+	// to ask, so ServicesDown finds none down whatever happened: the note
+	// then says that magnum waited, never that a service answered.
+	NoServices bool
 	// SchemaNote is magnum's line about the schema for the readiness event
 	// and file: why ResetDB runs, or why it does not ("schema unchanged
 	// since abc1234: no reset").

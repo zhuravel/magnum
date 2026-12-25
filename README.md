@@ -12091,7 +12091,7 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   someone made that `magnum pause` holds toasts once per pause, and a round that has waited 30 minutes on
   its pinned slot once per PR and pin. A watch whose radar calls have failed for 15 minutes and 10 polls in a
   row toasts once per failure streak, a command the judges report failing on the review machine in 3 rounds of one
-  repository (in its first round when they say that a login of yours expired) once a day, and an agent CLI mise pins once per new version it reports. These, new repositories and, with `[herdr]
+  repository (in its first round when they say that a login of yours expired, and then once for all its commands) once a day, and an agent CLI mise pins once per new version it reports. These, new repositories and, with `[herdr]
   toast_every_review = true`, every automatic review posted come as one summary a minute; `[herdr] notify
   = false` turns all toasts off. A herdr session of yours with no socket file (no herdr server of yours, as
   once magnum's panes run on herdr-core) is no session: the toasts show with osascript at once, which the log

@@ -213,3 +213,34 @@ func TestMachineToastForALoginAtTheFirstRound(t *testing.T) {
 		}
 	}
 }
+
+// One expired login fails every command that needs it: on 2026-12-14 five
+// commands in 46 minutes. It is one thing to renew, so a repository's logins
+// toast once, while its groups stay one per command.
+func TestAnExpiredLoginToastsOnceWhateverCommandsItFails(t *testing.T) {
+	h := newHarness(t)
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick()
+	for n, cmds := range [][]string{{"aws sts get-caller-identity", "aws eks list-clusters"}, {"kubectl get pods"}} {
+		var fs []any
+		for _, cmd := range cmds {
+			fs = append(fs, kindFailure(cmd, "ExpiredToken", "login"))
+		}
+		if _, err := h.st.AppendEvent(h.ctx, machineEvent(0, time.Time{}, "talkable/talkable#"+strconv.Itoa(n+1), fs...)); err != nil {
+			t.Fatal(err)
+		}
+		h.tick()
+		h.flush()
+	}
+	if got := toastsWith(h, "needs your login"); len(got) != 1 {
+		t.Fatalf("toasts = %q, want one for the login", got)
+	}
+	evs, err := h.st.EventsOfKindsSince(h.ctx, time.Time{}, MachineEventKind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := MachineGroups(evs); len(got) != 3 {
+		t.Fatalf("groups = %+v, want one per command", got)
+	}
+}
