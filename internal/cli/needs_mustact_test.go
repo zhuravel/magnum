@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
@@ -535,5 +536,39 @@ func TestTheNudgeJobGoesOnFromTheDaemonsMessage(t *testing.T) {
 	n.pass(t.Context())
 	if got := pushed(); len(got) != 1 {
 		t.Errorf("the 15 minutes' step: %q", got)
+	}
+}
+
+// One lost login is one item: the PR whose round waits for it is none. The
+// PR of an agent magnum could not replace (login.needs_person) is one only
+// you can end.
+func TestALoginsWaitIsNoItemAndAnAgentStuckOnItIsOne(t *testing.T) {
+	f, _ := needsFixture(t)
+	ctx, st := context.Background(), f.store()
+	before := needKeys(needsNow(t, f).Items)
+	inspSeedPR(t, st, "talkable/talkable", 11990, store.PRPaused, func(u *store.PRUpdate) {
+		u.Set("last_error", "login_required: judge waits for the login of codex")
+	})
+	_, stuck := inspSeedPR(t, st, "talkable/talkable", 11991, store.PRNeedsAttention, func(u *store.PRUpdate) {
+		u.Set("last_error", "judge of the last round is stuck on its old login; magnum leaves it: the one try to end it failed")
+	})
+	for k, v := range map[string]string{engine.KVPRAttention(stuck.ID): attention.KindAgentBusy, store.KVToolPausedReason("codex"): "login_required"} {
+		if err := st.SetKV(ctx, k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := needsNow(t, f).Items
+	var added []string
+	for _, it := range items {
+		if slices.Contains(before, it.Key) {
+			continue
+		}
+		added = append(added, it.Key)
+		if !it.MustAct() {
+			t.Errorf("%s is not one only you can end: %+v", it.Key, it)
+		}
+	}
+	if !slices.Equal(added, []string{"pause:codex", "talkable/talkable#11991"}) {
+		t.Errorf("the login added %q", added)
 	}
 }

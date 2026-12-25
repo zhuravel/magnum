@@ -602,12 +602,13 @@ func (e *Engine) attentionRole(ctx context.Context, prID int64, kind string) str
 // (stampLogin), or loginStampHold passed on an unchanged one; usage limits
 // are lifted optimistically (the next round pauses again, with a doubled
 // fallback, if the limit still holds); the hooks review's pause is
-// checkCodexHooksTrust's to renew and end. It also reads the agent CLIs'
-// versions (checkCLIVersions), says when PRs' launches end the same way
-// and holds their kind (noteSharedFailures), settles the probes of held
+// checkCodexHooksTrust's to renew and end. It then puts back in line the
+// PRs only a lost login parked, once it is back (requeueLoginBlocked), and
+// tells the phone what only you can end (sendPhone). It also reads the agent
+// CLIs' versions (checkCLIVersions), says when PRs' launches end the same
+// way and holds their kind (noteSharedFailures), settles the probes of held
 // kinds (checkKindHolds), puts back in line the PRs whose judge's late
-// review landed (checkLateResults) and those only a lost login parked, once
-// it is back (requeueLoginBlocked), samples the machine's memory
+// review landed (checkLateResults), samples the machine's memory
 // (checkMemory) and sweeps the stray test processes (checkStrays).
 func (e *Engine) health(ctx context.Context) {
 	now := e.now()
@@ -655,7 +656,8 @@ func (e *Engine) health(ctx context.Context) {
 		e.clearToolPause(ctx, tool)
 		e.event(ctx, "info", "tool:"+tool, "tool.resumed", fmt.Sprintf("%s pause (%s) ended", tool, p.Reason), nil)
 	}
-	e.sendPhone(ctx) // phone.go: what only you can end, once the pauses that ended are lifted
+	e.requeueLoginBlocked(ctx) // login_wait.go: the PRs only a lost login parked, before the phone tells of them
+	e.sendPhone(ctx)           // phone.go: what only you can end, once the pauses that ended are lifted
 	if until, ok := e.kvTime(ctx, store.KVDaemonPausedUntil); ok && !now.Before(until) {
 		e.delKV(ctx, store.KVDaemonPaused, store.KVDaemonPausedReason, store.KVDaemonPausedUntil, KVDaemonPausedAt, KVDaemonPausedHeld)
 		e.event(ctx, "info", "", "daemon.resumed", "automation pause ended", nil)
@@ -668,13 +670,12 @@ func (e *Engine) health(ctx context.Context) {
 	e.checkClaudeLogin(ctx) // claude_login.go
 	e.checkCodexHook(ctx)   // codex_session_hook.go: the sessions' ids and hooks.json, once a minute
 	e.checkBudget(ctx)
-	e.checkCLIVersions(ctx)    // cli_version.go
-	e.noteSharedFailures(ctx)  // shared_failure.go: after the versions it names
-	e.checkKindHolds(ctx)      // kind_hold.go: the probes of the kinds a shared failure holds
-	e.checkLateResults(ctx)    // late_result.go: a judge's review posted after its round gave up
-	e.requeueLoginBlocked(ctx) // login_wait.go: the PRs only a lost login parked
-	e.checkMemory(ctx)         // memory.go: at most once a minute
-	e.checkStrays(ctx)         // strays.go: at most once a minute, or after a round emptied its scratch
+	e.checkCLIVersions(ctx)   // cli_version.go
+	e.noteSharedFailures(ctx) // shared_failure.go: after the versions it names
+	e.checkKindHolds(ctx)     // kind_hold.go: the probes of the kinds a shared failure holds
+	e.checkLateResults(ctx)   // late_result.go: a judge's review posted after its round gave up
+	e.checkMemory(ctx)        // memory.go: at most once a minute
+	e.checkStrays(ctx)        // strays.go: at most once a minute, or after a round emptied its scratch
 }
 
 // userPause is `magnum pause` ("" = none): it holds automatic reviews,

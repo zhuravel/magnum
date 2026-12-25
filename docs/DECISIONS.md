@@ -11532,6 +11532,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     The installs and `daemon-restart`'s reload remove the record right before they unload the job, so one that fails
     is an alarm. The daemon's own start leaves it: `mise run dev` stops the daemon and runs one by hand, whose end is
     no alarm. The load step of the installs also runs to its end when the command is cancelled.
+  - One lost login is one message. The rounds and agents that wait for it are in no needs_attention ("A lost login is a
+    wait"), so they owe none. An agent magnum could not replace (`login.needs_person`) raises its PR, which is a
+    message of its own. A PR that an older build parked for a login goes back in line before the phone looks, so one
+    whose login is back is told to nobody; while the login is gone it still counts as an attention.
   - Known gap: a daemon that stops while the nudge job is down too reaches nobody. Closing it needs each daemon to
     watch the other one and the job.
 
