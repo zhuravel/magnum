@@ -491,13 +491,15 @@ func doctorHooksTrust(_ context.Context, d doctorDeps) []doctorCheck {
 // modified or incomplete hooks warn with the install as the fix (magnum's
 // panes then report a turn's end only to the observe passes); a Codex entry
 // without a trust entry warns with Codex's one-time Trust all; current ones
-// pass. A home that is unknown is skipped. It only reads.
+// pass. A home that is unknown is skipped. Where the hooks are installed, a
+// line per session skill follows (doctorSessionSkills). It only reads.
 func doctorAgentHooks(_ context.Context, d doctorDeps) []doctorCheck {
 	getenv := d.Getenv
 	if getenv == nil {
 		getenv = func(string) string { return "" }
 	}
 	var out []doctorCheck
+	var hooked []hookTarget
 	for _, t := range hookTargets(d.Config, claudeHookDir(getenv, d.UserHome), d.Agents.CodexHome, codexDefaultHome(getenv, d.UserHome), "") {
 		name, what := t.agent+" hooks", "magnum's "+agentName(t.agent)+" hooks"
 		if t.agent == agenthooks.AgentCodex {
@@ -510,6 +512,9 @@ func doctorAgentHooks(_ context.Context, d doctorDeps) []doctorCheck {
 		}
 		fix := "magnum hooks install " + t.agent
 		s := readHookStatus(t)
+		if s.state != hookMissing {
+			hooked = append(hooked, t)
+		}
 		blind := "magnum's " + agentName(t.agent) + " panes report a turn's end, a permission prompt and a session's id only to the observe passes"
 		switch s.state {
 		case hookCurrent:
@@ -538,7 +543,25 @@ func doctorAgentHooks(_ context.Context, d doctorDeps) []doctorCheck {
 			out = append(out, doctorWarned(name, fmt.Sprintf("%s are %s (%s): %s", what, strings.TrimPrefix(s.line(), t.label()+": "), used, blind), fix))
 		}
 	}
-	return doctorHooksOffHerdr(d, out)
+	return append(doctorHooksOffHerdr(d, out), doctorSessionSkills(hooked, d.UserHome)...)
+}
+
+// doctorSessionSkills checks the session skill of each agent whose hooks
+// are installed (the same command writes both): one that is missing, older
+// or not this build's warns with the way out. It never fails: no pane of
+// magnum's needs the skill.
+func doctorSessionSkills(hooked []hookTarget, home string) []doctorCheck {
+	var out []doctorCheck
+	for _, s := range sessionSkills(hooked, home) {
+		st := readSessionSkill(s)
+		detail := "magnum's session skill is " + strings.TrimPrefix(st.line(), s.label()+": ")
+		if st.state == hookCurrent {
+			out = append(out, doctorOK(s.label(), detail))
+			continue
+		}
+		out = append(out, doctorWarned(s.label(), detail+": a chat session you talk to does not know this build's rules for answering review threads after a push", st.fix))
+	}
+	return out
 }
 
 // doctorHooksOffHerdr makes each hook row that warns a failure while doctor

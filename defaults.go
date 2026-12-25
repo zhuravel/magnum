@@ -23,6 +23,14 @@ var Skill []byte
 //go:embed skills/magnum-fix/SKILL.md
 var FixSkill []byte
 
+// SessionSkill is skills/magnum-session/SKILL.md: how a chat session a
+// person talks to works on a PR magnum watches. `magnum hooks install`
+// writes it among the skills of Claude Code and Codex; no role of magnum's
+// is handed it.
+//
+//go:embed skills/magnum-session/SKILL.md
+var SessionSkill []byte
+
 // PluginManifest and PluginScript are the herdr plugin (herdr-plugin.toml,
 // scripts/magnum-ctl.sh), which `magnum install --plugin` writes out for an
 // installed binary to link (a checkout links itself).

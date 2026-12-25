@@ -8,7 +8,8 @@ package cli
 // compare, a refusal of a file that is not magnum's, and a dry run. The
 // settings are edited by a byte splice (hooks_json.go) that only appends;
 // Codex's trust ([hooks.state] in config.toml) is never written: after an
-// install the operator trusts the new hooks once.
+// install the operator trusts the new hooks once. The same commands put
+// the session skill among each agent's skills (session_skill.go).
 
 import (
 	"bytes"
@@ -448,7 +449,7 @@ const hooksUsage = "[status|install [--dry-run] [--forget-stale] [--assume-untru
 
 func newHooksCmd(c *Context) *cobra.Command {
 	var f hooksFlags
-	cmd := newCommand(groupDaemon, "hooks [status|install|uninstall] [claude|codex]", "install magnum's agent hook into Claude's and Codex's hook settings",
+	cmd := newCommand(groupDaemon, "hooks [status|install|uninstall] [claude|codex]", "install magnum's agent hook and session skill for Claude and Codex",
 		"magnum's own panes report a turn's end, a permission prompt and a session's id at once through magnum's agent hook "+
 			"(hooks/magnum-agent-hook.sh), which runs `magnum hook-event` only in a pane magnum started and exits at once in "+
 			"every other session. `install` writes the script (mode 0755) to ~/.claude/hooks/ ($CLAUDE_CONFIG_DIR when set) "+
@@ -458,16 +459,19 @@ func newHooksCmd(c *Context) *cobra.Command {
 			"`install --prompt-submit`, which Codex asks to trust; once there, it stays). It only appends, at the end "+
 			"of each event's list, and keeps every other byte; an entry already there is rewritten in its place only when its "+
 			"command, timeout or async drifted. It refuses a file at the script's path that is not magnum's and a settings file "+
-			"that is not valid JSON, and changes nothing then. Codex asks to trust new hooks once: "+codexTrustStep+". "+
+			"that is not valid JSON, and changes nothing then. It also writes the skill magnum-session, by which a chat session you "+
+			"talk to answers the review threads its approved push fixed without asking you again, to ~/.claude/skills/ "+
+			"($CLAUDE_CONFIG_DIR/skills when set) and to ~/.agents/skills/, which every Codex home reads; it refuses a "+
+			"SKILL.md there that is not magnum's. Codex asks to trust new hooks once: "+codexTrustStep+". "+
 			"After a rewrite of a Codex entry, its place reads untrusted while Codex keeps the trust of the hook before it; "+
 			"when `codex` asks nothing, `install codex --forget-stale` forgets those records. "+
-			"`uninstall` removes magnum's entries (a group with nothing else in it too) and its scripts; when that moves another "+
+			"`uninstall` removes magnum's entries (a group with nothing else in it too), its scripts and its skill; when that moves another "+
 			"Codex hook to a new place, where Codex no longer trusts it, it names the hooks and asks y/N (--yes answers for a "+
-			"script). `status` (the default) prints one line per target and exits 1 unless every target is current. With no "+
+			"script). `status` (the default) prints one line per target and per skill and exits 1 unless every one is current. With no "+
 			"agent named, the targets are those the configured roles use.",
 		func(pos []string) int { return runHooks(c, "status", f, pos) })
-	install := newCommand("", "install [claude|codex] [--dry-run] [--forget-stale] [--assume-untrusted] [--prompt-submit]", "write the hook script and append magnum's entries",
-		"Write the hook script and append magnum's entries to the agents' hook settings; --dry-run prints each file and what "+
+	install := newCommand("", "install [claude|codex] [--dry-run] [--forget-stale] [--assume-untrusted] [--prompt-submit]", "write the hook script and the session skill, and append magnum's entries",
+		"Write the hook script and the magnum-session skill and append magnum's entries to the agents' hook settings; --dry-run prints each file and what "+
 			"would be added or changed, and writes nothing. After a rewrite of a Codex entry, status counts its place untrusted "+
 			"while Codex keeps the trust entry of the hook before the rewrite; when `codex` asks nothing (it trusts the hook as "+
 			"it is), --forget-stale forgets those records for the Codex homes first. A place magnum appends to can hold a "+
@@ -481,15 +485,15 @@ func newHooksCmd(c *Context) *cobra.Command {
 	install.Flags().BoolVar(&f.forget, "forget-stale", false, "also forget magnum's records of Codex trust entries a rewrite left stale, for when `codex` asks nothing")
 	install.Flags().BoolVar(&f.assumeUntrusted, "assume-untrusted", false, "record the Codex trust entries at magnum's places as ones Codex no longer accepts, on your word that you chose no Trust all since the install")
 	install.Flags().BoolVar(&f.promptSubmit, "prompt-submit", false, "also append Codex's UserPromptSubmit (a new hook Codex asks to trust once; new Codex sessions wait until then)")
-	uninstall := newCommand("", "uninstall [claude|codex] [--dry-run] [--yes]", "remove magnum's entries and the hook script",
-		"Remove magnum's entries from the agents' hook settings and the hook scripts; asks y/N before it moves another Codex "+
+	uninstall := newCommand("", "uninstall [claude|codex] [--dry-run] [--yes]", "remove magnum's entries, the hook script and the session skill",
+		"Remove magnum's entries from the agents' hook settings, the hook scripts and the magnum-session skill; asks y/N before it moves another Codex "+
 			"hook to a new place (it loses its trust there).",
 		func(pos []string) int { return runHooks(c, "uninstall", f, pos) })
 	uninstall.Flags().BoolVar(&f.dry, "dry-run", false, "print the plan; change nothing")
 	uninstall.Flags().BoolVar(&f.yes, "yes", false, "move other Codex hooks without the y/N question")
 	status := newCommand("", "status [claude|codex]", "print each target's state; exit 1 unless every one is current",
-		"Print one line per target: current, outdated (vM < vN), missing, modified, incomplete, refused (a home that is "+
-			"not an absolute path) or, for Codex, untrusted, with what is wrong. Exits 1 unless every target is current.",
+		"Print one line per target and per session skill: current, outdated (vM < vN), missing, modified, incomplete, refused (a home that is "+
+			"not an absolute path) or, for Codex, untrusted, with what is wrong. Exits 1 unless every one is current.",
 		func(pos []string) int { return runHooks(c, "status", f, pos) })
 	cmd.AddCommand(install, uninstall, status)
 	return cmd
@@ -524,6 +528,7 @@ func runHooks(c *Context, verb string, f hooksFlags, pos []string) int {
 		fmt.Fprintln(c.Stdout, "no role runs Claude or Codex: there is nothing to hook")
 		return 0
 	}
+	skills := sessionSkills(targets, home)
 	ctx, stop := signalContext()
 	defer stop()
 	switch verb {
@@ -531,15 +536,22 @@ func runHooks(c *Context, verb string, f hooksFlags, pos []string) int {
 		for i := range targets {
 			targets[i].promptSubmit = f.promptSubmit && targets[i].agent == agenthooks.AgentCodex
 		}
-		return hooksInstall(c, targets, f)
+		return hooksInstall(c, targets, skills, f)
 	case "uninstall":
-		return hooksUninstall(ctx, c, targets, f)
+		return hooksUninstall(ctx, c, targets, skills, f)
 	}
 	code := 0
 	for _, t := range targets {
 		s := readHookStatus(t)
 		fmt.Fprintln(c.Stdout, s.line())
 		if s.state != hookCurrent {
+			code = 1
+		}
+	}
+	for _, s := range skills {
+		st := readSessionSkill(s)
+		fmt.Fprintln(c.Stdout, st.line())
+		if st.state != hookCurrent {
 			code = 1
 		}
 	}
@@ -696,9 +708,9 @@ func agentName(agent string) string {
 	return "Codex"
 }
 
-// hooksInstall installs every target, or none: a refusal of one changes
-// nothing anywhere.
-func hooksInstall(c *Context, targets []hookTarget, f hooksFlags) int {
+// hooksInstall installs every target and the session skills, or none: a
+// refusal of one changes nothing anywhere.
+func hooksInstall(c *Context, targets []hookTarget, skills []sessionSkill, f hooksFlags) int {
 	dry := f.dry
 	plans := make([]hookInstall, 0, len(targets))
 	var refused []error
@@ -710,6 +722,8 @@ func hooksInstall(c *Context, targets []hookTarget, f hooksFlags) int {
 		}
 		plans = append(plans, p)
 	}
+	skillPlans, skillsRefused := planSkillInstalls(skills)
+	refused = append(refused, skillsRefused...)
 	if len(refused) > 0 {
 		for _, err := range refused {
 			fmt.Fprintf(c.Stderr, "magnum hooks install: %v\n", err)
@@ -803,6 +817,9 @@ func hooksInstall(c *Context, targets []hookTarget, f hooksFlags) int {
 		case p.t.agent == agenthooks.AgentClaude && s.state == hookCurrent:
 			fmt.Fprintln(out, "  live Claude sessions pick the hooks up; outside magnum's panes the script exits at once")
 		}
+	}
+	if !installSkills(out, c.Stderr, skillPlans, dry) {
+		code = 1
 	}
 	return code
 }
@@ -1035,10 +1052,10 @@ func planHookRemoval(t hookTarget) (hookRemoval, error) {
 	return p, nil
 }
 
-// hooksUninstall removes magnum's hooks from every target, or from none: a
-// refusal, or an n to the question about the Codex hooks it would move,
+// hooksUninstall removes magnum's hooks from every target, and its session
+// skills, or none of them: a refusal, or an n to the question about the Codex hooks it would move,
 // changes nothing anywhere.
-func hooksUninstall(ctx context.Context, c *Context, targets []hookTarget, f hooksFlags) int {
+func hooksUninstall(ctx context.Context, c *Context, targets []hookTarget, skills []sessionSkill, f hooksFlags) int {
 	plans := make([]hookRemoval, 0, len(targets))
 	var refused []error
 	var shifted []string
@@ -1057,6 +1074,8 @@ func hooksUninstall(ctx context.Context, c *Context, targets []hookTarget, f hoo
 			shifted = append(shifted, fmt.Sprintf("in %s, %s", inspTilde(t.settings()), strings.Join(names, ", ")))
 		}
 	}
+	skillPlans, skillsRefused := planSkillRemovals(skills)
+	refused = append(refused, skillsRefused...)
 	if len(refused) > 0 {
 		for _, err := range refused {
 			fmt.Fprintf(c.Stderr, "magnum hooks uninstall: %v\n", err)
@@ -1147,6 +1166,9 @@ func hooksUninstall(ctx context.Context, c *Context, targets []hookTarget, f hoo
 		if len(p.shifts) > 0 && !f.dry {
 			fmt.Fprintf(out, "  Codex asks you to trust the hooks that moved: %s\n", codexTrustStep)
 		}
+	}
+	if !uninstallSkills(out, c.Stderr, skillPlans, f.dry) {
+		code = 1
 	}
 	return code
 }

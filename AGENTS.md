@@ -172,7 +172,7 @@ maintenance; the factory's rigs run theirs through `rigGit`.
 | `internal/slots`, `cleanup`, `inventory` | pool slots, per-PR worktrees, guards, orphan detection |
 | `internal/notes` | repository notes: limits, states and snapshots, the lock, curation proposals and their checks |
 | `internal/store`, `sqlitetest` | SQLite registry, migrations under `migrations/`, compare-and-set transitions; tests' private in-memory SQLite databases, loaded from a migrated image (`storetest`'s and `registrytest`'s registries, the store's own tests) |
-| `internal/config`, `prompts/`, `skills/` | configuration (roles, kinds), prompt files, the judge and fix skills |
+| `internal/config`, `prompts/`, `skills/` | configuration (roles, kinds), prompt files, the judge and fix skills, and the skill `magnum hooks install` gives your own chat sessions (`skills/magnum-session`, which no daemon reads) |
 | `internal/learn`, `eval`, `evalrun` | the daily retro's candidates and answers and the learned corpus; scoring replays of seeded PRs; one case's replay, which the CLI and the daemon run |
 | `internal/escapes`, `factoryread` | the one near rule of two review rounds' findings (pure: which of one round's no finding of the other caught, and why); the review side's read-only read of the factory's registry (a published PR's local review) and of a task's plan, ticket and answers |
 | `internal/cli`, `internal/tui`, `prview` | cobra commands, Bubble Tea v2 screens; a PR's CI and findings as the board and the factory screen both draw them |

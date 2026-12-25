@@ -78,6 +78,18 @@ func (f *hooksFixture) entries(agent string) []hookEntry {
 	return testEntries(agent, f.codexScript(), codexHookEvents)
 }
 
+// hookLines are the lines the last command printed, trimmed, without those
+// of the session skills (session_skill_test.go).
+func (f *hooksFixture) hookLines() string {
+	var out strings.Builder
+	for line := range strings.Lines(f.Out.String()) {
+		if !strings.Contains(line, " session skill: ") {
+			out.WriteString(line)
+		}
+	}
+	return strings.TrimSpace(out.String())
+}
+
 // allCurrent reports whether every entry of agent is in the settings file
 // as the install writes it.
 func (f *hooksFixture) allCurrent(agent, file string) bool {
@@ -226,7 +238,7 @@ func TestHooksStatusSaysEveryStateAndExitsOneUnlessCurrent(t *testing.T) {
 	status := func(target string) (int, string) {
 		t.Helper()
 		code := f.run("hooks", "status", target)
-		return code, strings.TrimSpace(f.Out.String())
+		return code, f.hookLines()
 	}
 	if code, out := status("claude"); code != 1 || out != "claude: missing ("+f.claudeScript()+")" {
 		t.Fatalf("missing = %d %q", code, out)
@@ -284,7 +296,7 @@ func TestHooksStatusSaysEveryStateAndExitsOneUnlessCurrent(t *testing.T) {
 	if code, out := status("codex"); code != 0 || out != "codex: current (v1) ("+f.codexScript()+")" {
 		t.Fatalf("trusted = %d %q", code, out)
 	}
-	if code := f.run("hooks", "status"); code != 0 || strings.Count(f.Out.String(), "\n") != 2 {
+	if code := f.run("hooks", "status"); code != 0 || strings.Count(f.hookLines(), "\n") != 1 {
 		t.Fatalf("all = %d %q", code, f.Out)
 	}
 }
@@ -376,8 +388,8 @@ func TestHooksNeverReachTheRealHomeInATest(t *testing.T) {
 		t.Fatal(h.Err)
 	}
 	for _, realHome := range testRealHomes {
-		for _, path := range []string{h.claudeScript(), h.claudeSettings(), h.codexScript(), h.codexHooks()} {
-			for _, own := range []string{".claude", ".codex"} {
+		for _, path := range []string{h.claudeScript(), h.claudeSettings(), h.codexScript(), h.codexHooks(), h.claudeSkill(), h.codexSkill()} {
+			for _, own := range []string{".claude", ".codex", ".agents"} {
 				if under(path, filepath.Join(realHome, own)) {
 					t.Fatalf("the hooks commands wrote %s, under the real %s", path, filepath.Join(realHome, own))
 				}
@@ -429,12 +441,12 @@ func TestHooksARewrittenCodexEntryIsUntrustedUntilCodexTrustsItAgain(t *testing.
 		t.Fatalf("install after the drift:\n%s", out)
 	}
 	code := f.run("hooks", "status", "codex")
-	if line := strings.TrimSpace(f.Out.String()); code != 1 || !strings.HasPrefix(line, "codex: untrusted (v1) (") ||
+	if line := f.hookLines(); code != 1 || !strings.HasPrefix(line, "codex: untrusted (v1) (") ||
 		!strings.Contains(line, "stop:0:0 (its trust is of the hook that stood there before)") || !strings.Contains(line, codexForgetStep) {
 		t.Fatalf("status after the rewrite = %d %q", code, line)
 	}
 	trust("sha256:new") // the operator chose Trust all
-	if code := f.run("hooks", "status", "codex"); code != 0 || strings.TrimSpace(f.Out.String()) != "codex: current (v1) ("+f.codexScript()+")" {
+	if code := f.run("hooks", "status", "codex"); code != 0 || f.hookLines() != "codex: current (v1) ("+f.codexScript()+")" {
 		t.Fatalf("after a new trust = %d %q", code, f.Out)
 	}
 }
@@ -661,7 +673,7 @@ func TestHooksStatusAndInstallNameAHooksJSONCodexSkips(t *testing.T) {
 	f := newHooksFixture(t)
 	f.write(f.codexHooks(), `{"x-note": 1, "hooks": {}}`)
 	code := f.run("hooks", "status", "codex")
-	if line := strings.TrimSpace(f.Out.String()); code != 1 || line != "codex: modified ("+f.codexScript()+`): Codex skips this file: unknown key "x-note" (`+f.codexHooks()+")" {
+	if line := f.hookLines(); code != 1 || line != "codex: modified ("+f.codexScript()+`): Codex skips this file: unknown key "x-note" (`+f.codexHooks()+")" {
 		t.Fatalf("status = %d %q", code, line)
 	}
 	if code := f.run("hooks", "install", "codex"); code != 1 || !strings.Contains(f.Err.String(), `Codex skips this file: unknown key "x-note"`) {
@@ -716,7 +728,7 @@ func TestHooksAnAppendOntoAPlaceWithAnOldTrustEntryReadsUntrusted(t *testing.T) 
 		t.Fatalf("install output:\n%s", f.Out)
 	}
 	code := f.run("hooks", "status", "codex")
-	line := strings.TrimSpace(f.Out.String())
+	line := f.hookLines()
 	for _, want := range []string{"stop:1:0 (its trust is of the hook that stood there before)", "interrupt:0:0 (its trust is of the hook that stood there before)",
 		"no trust entry for session_start:0:0, permission_request:0:0"} {
 		if code != 1 || !strings.Contains(line, want) {
@@ -729,7 +741,7 @@ func TestHooksAnAppendOntoAPlaceWithAnOldTrustEntryReadsUntrusted(t *testing.T) 
 	}
 	// The operator chose Trust all: Codex wrote the new hooks' hashes.
 	f.trustPlaces("sha256:new", append([]string{"stop:0:0"}, f.magnumPlaces()...)...)
-	if code := f.run("hooks", "status", "codex"); code != 0 || strings.TrimSpace(f.Out.String()) != "codex: current (v1) ("+f.codexScript()+")" {
+	if code := f.run("hooks", "status", "codex"); code != 0 || f.hookLines() != "codex: current (v1) ("+f.codexScript()+")" {
 		t.Fatalf("after a new trust = %d %q", code, f.Out)
 	}
 }

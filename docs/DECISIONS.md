@@ -29851,6 +29851,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   The phone's events are messages about waits that other events count, and `nudge.restart_failed` belongs to a restart
   a person runs and that tells them; none is an incident. Tests: internal/incidents (login_test.go);
   TestAStuckLoginCountsOnceInTheDailyLine (engine, on the events the login repair writes). No new dependencies.
+- **The rule for sessions the operator talks to ships with magnum, as a skill `magnum hooks install` writes**
+  (2026-12-25). A chat session pushed the fix of a reviewer's finding and asked the operator for a second yes before
+  it replied; the thread was silent for 90 minutes. The rule stood only in the private instruction files of one
+  machine. Now `skills/magnum-session/SKILL.md` (embedded, `magnum.SessionSkill`, under 3 KB) says it: a yes to a fix
+  or a push covers the replies in the threads it answers, right after the push, a review request, the CI run and the
+  PR description; ask only on a disagreement, a promise or a real choice; post with `magnum comment`. Its
+  description carries the core rule, since an agent always has the description in its context and opens the body
+  only when it uses the skill.
+  - The install. `magnum hooks install`, the step every new machine runs already, writes it by the hook script's
+    rules (a marker and a version, a refusal of a foreign or newer file or a link to nothing before anything is
+    written, links written through); `uninstall`, `status` and doctor cover it. The marker is a comment below the
+    frontmatter, which has to come first. No daemon writes it: a user's skills change on the operator's word alone.
+  - Where. Claude's config directory (`skills/`), and `~/.agents/skills` for Codex, one file for all Codex homes:
+    Codex's documentation names it as the user's place, and its source at 0.180.0 (`ext/skills/src/host_roots.rs`)
+    reads `$CODEX_HOME/skills` too but calls it deprecated. Writing both is rejected: Codex would list the skill twice.
+  - Magnum's own agents. Codex sessions get no skills list (`skills.include_instructions=false` in `mcp_strict`).
+    Claude sessions read the user's skills, so they see the description: it names the variables of magnum's panes
+    and says the skill is never for them, a test holds that list to the one `magnum comment` refuses
+    (`commentPaneEnv`), and that refusal is what holds if an agent reads past it.
+  - Doctor warns only where the hooks are installed, and never fails for the skill, also off herdr, where a missing
+    hook does: no pane of magnum's needs it.
+  Rejected: a command of its own (one more step to forget on a new machine), and a block written into the operator's
+  `CLAUDE.md` or `AGENTS.md`, which are theirs. Tests, failing first: TestTheSessionSkillHoldsTheOperatorsRules,
+  TestHooksInstallWritesTheSessionSkillForBothAgents, TestHooksInstallOfOneAgentWritesItsSkillAlone,
+  TestHooksInstallRefusesASkillThatIsNotMagnumsAndChangesNothing, TestHooksInstallUpdatesTheSkillThroughItsLink,
+  TestHooksStatusShowsTheSessionSkill, TestHooksUninstallRemovesOnlyMagnumsSkill,
+  TestDoctorWarnsWhileTheSessionSkillIsMissingOrOld and TestTheSessionSkillIsOneFileForEveryCodexHome. No new
+  dependencies.
 
 ## The factory (2026-11-03)
 
