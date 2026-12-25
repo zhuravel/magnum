@@ -1129,13 +1129,7 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 			v.since = *pr.LastRoundStartedAt
 		}
 		return v, true
-	case pr.State == store.PRNeedsAttention && !pr.Muted && e.reviewWaitsForLogin(ctx, pr):
-		v.stage, v.wait = statusScheduled, loginWaitWords // it goes back in line by itself (requeueLoginBlocked)
-		e.statusEarlier(ctx, pr, &v, reads.last)
-		return v, true
-	case pr.State == store.PRNeedsAttention && !pr.Muted && e.loginRestartDue(ctx, pr):
-		v.stage, v.wait = statusScheduled, loginRestartWords // and so once that agent is gone (freeLoginPR)
-		e.statusEarlier(ctx, pr, &v, reads.last)
+	case e.statusLoginWait(ctx, pr, &v, reads.last, now): // login_wait.go
 		return v, true
 	case pr.State == store.PRNeedsAttention:
 		v.stage = statusNotReviewing
@@ -1160,19 +1154,6 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 			if e.reviewWaitsForLogin(ctx, pr) {
 				v.wait = loginWaitWords
 			}
-		}
-		e.statusEarlier(ctx, pr, &v, reads.last)
-		v.asked = pr.IsDraft && e.reviewAsked(ctx, pr)
-		return v, true
-	case pr.State == store.PRPaused && e.reviewWaitsForLogin(ctx, pr):
-		v.stage, v.wait = statusScheduled, loginWaitWords // login_wait.go: the round goes on by itself
-		e.statusEarlier(ctx, pr, &v, reads.last)
-		v.asked = pr.IsDraft && e.reviewAsked(ctx, pr)
-		return v, true
-	case pr.State == store.PRPaused && (e.loginRestartDue(ctx, pr) || e.pausedHeld(ctx, pr)):
-		v.stage, v.wait = statusScheduled, statusWaitWords(Wait{Reason: WaitOther}, now)
-		if e.loginRestartDue(ctx, pr) {
-			v.wait = loginRestartWords
 		}
 		e.statusEarlier(ctx, pr, &v, reads.last)
 		v.asked = pr.IsDraft && e.reviewAsked(ctx, pr)

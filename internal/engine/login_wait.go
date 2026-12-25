@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -240,6 +241,33 @@ func (e *Engine) pausedHeld(ctx context.Context, pr store.PR) bool {
 	raw, _ := e.getKV(ctx, kvPRGateReason(pr.ID))
 	var c gateCode
 	return pr.State == store.PRPaused && json.Unmarshal([]byte(raw), &c) == nil && (c.Reason == WaitPinned || c.Reason == WaitSlot)
+}
+
+// statusLoginWait writes into v what the status comment says of pr while its
+// paused round, or the incident or the old block that raised it, waits for a
+// login (loginWaitWords), for the end of an agent stuck on its login error
+// (loginRestartWords) or, paused, for its slot: a review to come, neither
+// failed nor under way. false for every other PR, a muted one's included,
+// with v untouched.
+func (e *Engine) statusLoginWait(ctx context.Context, pr store.PR, v *statusView, last store.ReviewSummary, now time.Time) bool {
+	paused := pr.State == store.PRPaused
+	if !paused && pr.State != store.PRNeedsAttention || pr.Muted && !(paused && pr.Forced) {
+		return false
+	}
+	switch {
+	case e.reviewWaitsForLogin(ctx, pr):
+		v.wait = loginWaitWords
+	case e.loginRestartDue(ctx, pr):
+		v.wait = loginRestartWords
+	case e.pausedHeld(ctx, pr):
+		v.wait = statusWaitWords(Wait{Reason: WaitOther}, now)
+	default:
+		return false
+	}
+	v.stage = statusScheduled
+	e.statusEarlier(ctx, pr, v, last)
+	v.asked = paused && pr.IsDraft && e.reviewAsked(ctx, pr)
+	return true
 }
 
 // pausedForLogin reports whether pr's round paused for a lost login.
