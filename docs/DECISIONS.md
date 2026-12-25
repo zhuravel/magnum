@@ -49966,6 +49966,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestOwnerRowsOfOneNameCompareWithTheirOwnBase`, `TestAPRsBaseThatDoesNotReadIsNone`. No migration, no new key,
     no new dependency.
 
+- **A held move of a fix checkout alerts after 30 minutes** (2026-12-25, follow-up of "The factory parks a fixer that
+  reloads the project config before its checkout moves"). A carry's move that something holds waits with no end and
+  costs no try. A text left in the fixer's prompt holds the park for good, and nothing said so: the PR kept
+  `fix.waits` and its commits stayed unpushed.
+  - The first try that finds the move held writes the time into the carry's record (`carry.json`, `held_since`), so a
+    restart counts on. After 30 minutes (`releaseAlertAfter`, the release's time) one alert says since when, what
+    holds the move and what to do: for a pane, to send or clear the text, answer the question and leave the pane;
+    `magnum fix --stop` for every hold. The wait goes on, and the move goes on by itself once nothing holds it.
+  - One alert per wait (`alerted`, written before the alert). A move that went, one that failed for another reason
+    and a merge of a newer head end the wait, and the next one counts anew. The alert stands as a wait on you
+    while that wait lasts (`heldMoveStands`).
+  - Left alone: the loop's move to the daemon's merge of the parent (`mergeMoveWaits`) waits with no alert.
+  Tests, failing first: `TestAHeldMoveAlertsOnceAfterThirtyMinutes`, `TestAHeldMovesWaitSurvivesARestart`,
+  `TestAHeldMovesNextWaitCountsAnew`; `TestAMoveHeldForTwentyMinutesNeverAlerts` pins the rest. No migration, no new
+  key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

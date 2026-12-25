@@ -45,6 +45,7 @@ package factory
 //     a run of the fixer's is in flight or you are in its pane (FixAtWork),
 //     or while a fixer that reloads the checkout's project config cannot be
 //     parked before it (fix_project_move.go; the next turn resumes it),
+//     with one alert once it lasted 30 minutes (fix_carry_wait.go),
 //     and one that fails is tried again a poll later, carryMoveTries times
 //     in all, then the cycle ends. A conflict, or a fixer that is no fixer
 //     App, gets one more held turn in the same conversation (carryText;
@@ -135,23 +136,27 @@ type localCarry struct {
 }
 
 // carryRecord is carry.json in the PR work's folder, the progress of the
-// carry job of PR work Work's cycle Cycle, which only the job writes: the
-// carry it is of (Base, Held), the PR's head it fetched and merged (To),
-// the factory's merge (Merge, written before the checkout moves to it),
-// whether the move went through (Moved), and the moves that failed in a
-// row (Fails, the last at Failed, its words Why).
+// carry job of PR work Work's cycle Cycle, which only the job writes, but
+// for Alerted: the carry it is of (Base, Held), the PR's head it fetched and
+// merged (To), the factory's merge (Merge, written before the checkout moves
+// to it), whether the move went through (Moved), the moves that failed in a
+// row (Fails, the last at Failed, its words Why), and since when something
+// has held the move (HeldSince; zero for nothing) and whether that wait
+// alerted (fix_carry_wait.go).
 type carryRecord struct {
-	Work   int64     `json:"work"`
-	Cycle  int       `json:"cycle"`
-	Base   string    `json:"base"`
-	Held   string    `json:"held"`
-	To     string    `json:"to,omitempty"`
-	Merge  string    `json:"merge,omitempty"`
-	Moved  bool      `json:"moved,omitempty"`
-	Fails  int       `json:"fails,omitempty"`
-	Failed time.Time `json:"failed,omitzero"`
-	Why    string    `json:"why,omitempty"`
-	At     time.Time `json:"at"`
+	Work      int64     `json:"work"`
+	Cycle     int       `json:"cycle"`
+	Base      string    `json:"base"`
+	Held      string    `json:"held"`
+	To        string    `json:"to,omitempty"`
+	Merge     string    `json:"merge,omitempty"`
+	Moved     bool      `json:"moved,omitempty"`
+	Fails     int       `json:"fails,omitempty"`
+	Failed    time.Time `json:"failed,omitzero"`
+	Why       string    `json:"why,omitempty"`
+	HeldSince time.Time `json:"held_since,omitzero"`
+	Alerted   bool      `json:"alerted,omitempty"`
+	At        time.Time `json:"at"`
 }
 
 // carryPath is carry.json of PR work w.
@@ -357,11 +362,14 @@ const (
 
 // carryResult is what a carry job found, which the tick takes (carryEnded):
 // its kind (carry*), the PR's head it fetched and merged (to), the merge,
-// the paths that conflict, and a wait's cause and words or an end's words.
+// the paths that conflict, a wait's cause and words or an end's words, and
+// what holds the checkout's move (heldBy: the move's error, which
+// claimWaitWhat names; nil for any other wait).
 type carryResult struct {
 	kind, to, merge string
 	paths           []string
 	cause, words    string
+	heldBy          error
 }
 
 // carryWaits is a carry job's wait of cause (after carryWaitCause), in
@@ -429,6 +437,7 @@ func (e *Engine) tendCarry(ctx context.Context, w registry.PRWork, t fixerTurn) 
 				"factory pushes nothing", textx.ShortSHA(c.To), textx.Clip(textx.FirstLine(job.err.Error()), 300)))
 			return
 		}
+		e.alertHeldMove(ctx, w, c, job) // fix_carry_wait.go
 		e.carryEnded(ctx, w, t, c, job.carry)
 		return
 	}
@@ -525,6 +534,7 @@ func (e *Engine) carryJob(ctx context.Context, git MergeGit, in carryIn, job *pa
 		return carryResult{kind: kind, to: to, paths: paths}, nil
 	}
 	rec.To, rec.Merge, rec.Moved, rec.Fails, rec.Failed, rec.Why = to, merge, false, 0, time.Time{}, ""
+	rec.HeldSince, rec.Alerted = time.Time{}, false
 	return e.recordAndMove(ctx, in, job, rec)
 }
 
@@ -653,7 +663,8 @@ func (e *Engine) isCarryMerge(ctx context.Context, dir, head string, c localCarr
 // rec (MoveFix) off the loop, unless the record says it moved, and records
 // the move. A move that waits for a pane in the checkout or a hold of it
 // (claimWaitWhat: a run of the fixer's in flight, you in its pane, a
-// guard) costs nothing and is tried again at the next tick; one that fails
+// guard) costs nothing and is tried again at the next tick (heldMove, which
+// records since when, across the tries and a restart); one that fails
 // counts in the record, its next try a poll later, and the carryMoveTries-
 // th in a row ends the carry (P3-4 of the carry's review).
 func (e *Engine) carryMoveTo(ctx context.Context, in carryIn, job *parentJob, rec carryRecord) (carryResult, error) {
@@ -668,9 +679,9 @@ func (e *Engine) carryMoveTo(ctx context.Context, in carryIn, job *parentJob, re
 	case ctx.Err() != nil: // a drain or a stop cut it: the record goes on, and the move runs again from it
 		return carryResult{}, ctx.Err()
 	case claimWaitWhat(err) != "":
-		return carryWaits("move held", fmt.Sprintf("the checkout's move to the merge %s of the PR's new head %s waits: %s", textx.ShortSHA(rec.Merge),
-			textx.ShortSHA(rec.To), claimWaitWhat(err))), nil
+		return e.heldMove(in.w, job, rec, err)
 	default:
+		rec.HeldSince, rec.Alerted = time.Time{}, false
 		rec.Fails, rec.Failed, rec.Why = rec.Fails+1, e.now().UTC(), textx.Clip(textx.FirstLine(err.Error()), 200)
 		e.log.Warn("fix lane: move a fix checkout to a carry's merge", "work", in.w.ID, "merge", textx.ShortSHA(rec.Merge), "try", rec.Fails, "err", err)
 		if werr := e.writeCarry(in.w, job, rec); errors.Is(werr, context.Canceled) {
@@ -684,7 +695,7 @@ func (e *Engine) carryMoveTo(ctx context.Context, in carryIn, job *parentJob, re
 		return carryWaits("move", fmt.Sprintf("the checkout cannot move to the merge %s of the PR's new head %s (%s): try %d of %d failed, and "+
 			"the next comes a poll later", textx.ShortSHA(rec.Merge), textx.ShortSHA(rec.To), rec.Why, rec.Fails, carryMoveTries)), nil
 	}
-	rec.Moved, rec.Fails, rec.Failed, rec.Why = true, 0, time.Time{}, ""
+	rec.Moved, rec.Fails, rec.Failed, rec.Why, rec.HeldSince, rec.Alerted = true, 0, time.Time{}, "", time.Time{}, false
 	if err := e.writeCarry(in.w, job, rec); errors.Is(err, context.Canceled) {
 		return carryResult{}, err
 	} else if err != nil { // the tick takes the move from the result; a restart moves again, which MoveFix's steps keep to nothing

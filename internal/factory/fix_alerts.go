@@ -21,6 +21,9 @@ package factory
 //     magnum's registry, and magnum has no review of it;
 //   - the fixer's dialog: the work is at work on that run, and the runtime
 //     says its fixer's pane is still blocked;
+//   - a carry's move that something in the checkout has held for 30 minutes
+//     (fix_carry_wait.go): the turn's carry still waits for its move, in the
+//     wait that alerted;
 //   - failed starts that wait on you (fix_start_trouble.go): the work's
 //     ledger still has the run of the alert's class at its head waiting on
 //     you (fixwork.StartFail.OnYou), and you did not take the PR out of the
@@ -103,6 +106,9 @@ const (
 	// behind a hold: the PR's attention, your stop, the day's cap
 	// (heartbeat.go).
 	fixAlertBehind
+	// fixAlertHeldMove is a carry's move that something in the checkout has
+	// held for long (fix_carry_wait.go).
+	fixAlertHeldMove
 )
 
 // startFailsShort is the short wait of failed starts that wait on you: a
@@ -160,6 +166,8 @@ func readFixAlert(text string) (fixAlert, bool) {
 		a.kind, a.short = fixAlertLook, "items left"
 	case m[4] == fixNeedsYouWords && strings.HasPrefix(rest, behindLead):
 		a.kind, a.short = fixAlertBehind, "review waits"
+	case m[4] == fixNeedsYouWords && strings.HasPrefix(rest, heldMoveLead):
+		a.kind, a.short = fixAlertHeldMove, "fix held up"
 	case m[4] == fixNeedsYouWords:
 		a.kind, a.short = fixAlertHeld, fixWaitShort(rest)
 	case m[4] != fixNeedsYouWords && strings.HasPrefix(rest, retakeFailedLead):
@@ -286,6 +294,8 @@ func (e *Engine) fixAlertStandsOn(ctx context.Context, a fixAlert, ev registry.E
 		return f != nil && f.Cause == a.cause && strings.HasPrefix(f.Head, a.head)
 	case fixAlertBehind:
 		return e.behindStands(ctx, w, ev) // heartbeat.go
+	case fixAlertHeldMove:
+		return e.heldMoveStands(w, ev) // fix_carry_wait.go
 	case fixAlertRetake: // retake.go: until a later retake of the PR begins or ends well
 		rec, ok, err := e.readRetake(w)
 		return err != nil || ok && rec.Step == retakeFailed
