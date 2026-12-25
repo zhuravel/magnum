@@ -1396,6 +1396,15 @@ enabled = true                    # false turns it off; `magnum heartbeat --dry-
 # off = ["moved_on"]              # rules it skips (none by default): "dead_lease", "rereview_posted", "default_proven",
                                   # "moved_on", "review_waits", "raise_gone"
 
+[factory.finding_verdict]         # on your own PR whose fix loop rests, one short model call judges the optional findings
+                                  # (P3s, simplifications) nobody answered: worth a fix (the fixer takes them up, once a
+                                  # PR), or not, with the reason and the risk posted in the thread
+command = ["claude", "-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]
+                                  # the prompt arrives on stdin; the model must get no tools: the prompt holds the PR's
+                                  # text. [] = none is judged, and none is answered without a fixer
+timeout = "4m"                    # a call that fails or runs out of time posts nothing and is tried again
+prompt = "factory-verdict.md"
+
 [factory.kind_words]              # the words of a free prompt that suggest a kind of task (you can change it before the start)
 bug = ["bug", "fix", "broken", "crash", "error", "regression", "fails"]
 feature = ["add", "feature", "implement", "support", "new"]

@@ -130,7 +130,11 @@ type Facts struct {
 	// NoResult is the run of the head's last review of magnum's when it
 	// was posted but stored no result (store.PostedNoResult), so no review
 	// stands at the head (Sum nil); "" otherwise.
-	NoResult   string
+	NoResult string
+	// Unjudged are the links of magnum's optional findings at the head that
+	// nobody answered and no verdict could be had for: rule 12's words name
+	// them.
+	Unjudged   []string
 	Pending    int
 	Raised     bool // the look's own raise holds it (Ledger.RaisedHere), not a loop's or a round's Needs you
 	Whole      bool
@@ -627,6 +631,9 @@ func idleWords(f Facts, short string) (why string, optional []string) {
 		optional = OptionalLinks(f.Optional)
 		why += " · " + OptionalCallsWords(optional)
 	}
+	if n := len(f.Unjudged); n > 0 {
+		why += " · " + textx.Count(n, "optional finding", "optional findings") + " open, not judged: " + strings.Join(f.Unjudged, ", ")
+	}
 	if c := f.CIFix; ciAfter(f) != "" && len(c.Last.Entries) > 0 { // ci_fix.go: the CI fix's push passed
 		why += fmt.Sprintf(" · CI fix %d of %d made %s pass", c.LastN, CIFixMax, MissingWhat(c.Last.Entries))
 	}
@@ -919,6 +926,7 @@ var itemNouns = map[string][2]string{
 	ItemMagnum:   {"reply of magnum's", "replies of magnum's"},
 	ItemFinding:  {"skipped finding", "skipped findings"},
 	ItemFindings: {"review of magnum's", "reviews of magnum's"},
+	ItemPolish:   {"small finding worth a fix", "small findings worth a fix"},
 	ItemConflict: {"conflict with the base", "conflicts with the base"},
 	ItemCI:       {"CI fix", "CI fixes"},
 }

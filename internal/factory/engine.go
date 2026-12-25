@@ -847,6 +847,10 @@ type Engine struct {
 	look lookState
 	// pushed is the push notes' work off the loop (push_notes.go).
 	pushed pushState
+	// verdicts is the calls that judge optional findings (verdicts.go), and
+	// codeOf what reads their code in tests (nil: git).
+	verdicts verdictState
+	codeOf   func(ctx context.Context, w registry.PRWork, head string, findings []verdictFinding) (verdictCode, error)
 
 	// talking are the tasks whose talk request runs off the loop
 	// (talkRequest), and talkingCalls the PRs, by runtime.CallKey, whose

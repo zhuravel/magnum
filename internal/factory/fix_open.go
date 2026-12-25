@@ -488,7 +488,8 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	}
 	f.Raised = s.l.RaisedHere(pr, f.Attention) // fix_open_needs.go
 	f.Sum, f.NoResult = look.Stands, look.NoResult
-	if p := e.ctl.pause.Load(); p != nil { // the factory's own pause holds its starts (rule 9)
+	f.Unjudged = e.unjudgedOf(w, pr.HeadSHA) // verdicts.go
+	if p := e.ctl.pause.Load(); p != nil {   // the factory's own pause holds its starts (rule 9)
 		f.Pause, f.PauseUntil = p.Words(), p.Until
 	}
 	f.Pauses = pass.pauses

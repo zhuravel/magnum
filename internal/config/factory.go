@@ -171,6 +171,9 @@ type Factory struct {
 	// Heartbeat is the daemon's recheck, each tick, of what holds the fix
 	// loops ([factory.heartbeat]).
 	Heartbeat FactoryHeartbeat `toml:"heartbeat"`
+	// FindingVerdict is the short model call that judges the optional
+	// findings nobody works on.
+	FindingVerdict FactoryFindingVerdict `toml:"finding_verdict"`
 	// Repos are the repositories the factory writes code in
 	// ([[factory.repo]]), appended from every layer. A repository needs a
 	// [[watch]] that covers it: the first local round runs the review roles
@@ -200,6 +203,35 @@ type Factory struct {
 	// kind of task to the words of a free prompt that suggest it.
 	KindByJiraType map[string]string   `toml:"kind_by_jira_type"`
 	KindWords      map[string][]string `toml:"kind_words"`
+}
+
+// FactoryFindingVerdict is [factory.finding_verdict]: on your own PR whose
+// fix loop rests, a model says for each optional finding nobody answered
+// whether it is worth a fix, and why not.
+type FactoryFindingVerdict struct {
+	// Command is the model's CLI, an argument vector: the prompt arrives on
+	// its stdin and its stdout is the answer. It must give the model no
+	// tools: the prompt holds the PR's text. Empty: no finding is judged,
+	// and none is answered without a fixer.
+	Command []string `toml:"command"`
+	// Timeout bounds the command.
+	Timeout Duration `toml:"timeout"`
+	// Prompt is the template file (Config.ResolvePrompt).
+	Prompt string `toml:"prompt"`
+}
+
+func (v FactoryFindingVerdict) validate() []error {
+	var errs []error
+	if v.Prompt == "" {
+		errs = append(errs, errors.New("factory.finding_verdict.prompt must name a prompt file"))
+	}
+	if len(v.Command) > 0 && strings.TrimSpace(v.Command[0]) == "" {
+		errs = append(errs, errors.New("factory.finding_verdict.command must name the model's CLI (an argument list), or be empty"))
+	}
+	if v.Timeout.Duration <= 0 {
+		errs = append(errs, fmt.Errorf("factory.finding_verdict.timeout must be positive, got %s", v.Timeout.Duration))
+	}
+	return errs
 }
 
 // FactoryHeartbeat is [factory.heartbeat]: each tick the factory's daemon
@@ -1030,7 +1062,9 @@ func DefaultFactory() Factory {
 		Sensitive:      []string{"Gemfile.lock", ".github/workflows/**", "config/**"},
 		LocalReview:    FactoryLocalReview{Cycles: 3, ExtraCycles: 2, CapGoOn: 2, MaxRounds: 8, LaterWithout: []string{RoleClaudeSimplify}, SecondJudge: FactorySecondJudgeWide},
 		Heartbeat:      FactoryHeartbeat{Enabled: true},
-		Roles:          DefaultFactoryRoles(),
+		FindingVerdict: FactoryFindingVerdict{Timeout: Duration{4 * time.Minute}, Prompt: "factory-verdict.md",
+			Command: []string{"claude", "-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"}},
+		Roles: DefaultFactoryRoles(),
 		CodexFallback: map[string]string{"fx-cause": "fx-cause-claude", "fx-critic": "fx-critic-claude", "fx-critic-narrow": "fx-critic-claude",
 			"fx-points-codex": "fx-points"},
 		Kinds:          DefaultFactoryKinds(),
@@ -1330,6 +1364,10 @@ func (c *Config) mergeFactory(md toml.MetaData, prev, src Factory, rawRoles []ma
 	mergeDefined(reflect.ValueOf(&f.Heartbeat).Elem(), reflect.ValueOf(src.Heartbeat), nil, func(p []string) bool {
 		return md.IsDefined(append([]string{"factory", "heartbeat"}, p...)...)
 	})
+	f.FindingVerdict = prev.FindingVerdict
+	mergeDefined(reflect.ValueOf(&f.FindingVerdict).Elem(), reflect.ValueOf(src.FindingVerdict), nil, func(p []string) bool {
+		return md.IsDefined(append([]string{"factory", "finding_verdict"}, p...)...)
+	})
 }
 
 // mergedMap is base with the entries of over set on top, in a new map.
@@ -1504,6 +1542,7 @@ func (c *Config) validateFactory() []error {
 	}
 	errs = append(errs, f.LocalReview.validate()...)
 	errs = append(errs, f.Heartbeat.validate()...)
+	errs = append(errs, f.FindingVerdict.validate()...)
 	errs = append(errs, c.validateFactoryRoles()...)
 	errs = append(errs, c.validateFactoryKinds()...)
 	errs = append(errs, c.validateFactoryPickers()...)

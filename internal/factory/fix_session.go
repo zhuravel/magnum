@@ -452,6 +452,9 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			if l.Look { // fix_open_start.go: one of the look's starts of the day, at the loop's start (a free conflict's: its head)
 				e.noteLookStart(ctx, w, l.StartedAt, l.Free)
 			}
+			if len(l.Polish) > 0 {
+				e.notePolished(w) // verdicts.go: the PR's one start on such findings
+			}
 			e.dropAsk(w)
 		}
 		l.Counts.Cycle = w.Cycle
@@ -601,6 +604,10 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 		in.NoReview, in.ReviewURL, in.ReviewFile, in.ReviewerLogin = true, "", "", ""
 	case (l.ForMerge != nil || l.Others) && w.Cycle <= 1: // the merge alone, or the other reviewers' items: magnum's review found nothing
 		in.NoFindings = true
+	case w.Cycle <= 1: // verdicts.go: the optional findings judged worth a fix
+		for _, id := range l.Polish {
+			in.Polish = append(in.Polish, fmt.Sprintf("%s#discussion_r%d", run.pr.URL, id))
+		}
 	}
 	return in
 }

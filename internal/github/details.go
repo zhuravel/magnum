@@ -82,7 +82,7 @@ type PRDetails struct {
 	// UpdatedAt it does not move for what a reviewer never sees (a project
 	// field, a resolved thread, someone's pending review, a deleted comment),
 	// nor for the factory's own notes: the fix loop's seen note
-	// (seenNoteMarker), which says only that the loop saw a finding, and the
+	// (seenNoteMarker), its answer on a finding nobody works on, and the
 	// push note (PushNoteMarker), which says only that a commit changed a
 	// comment's lines. Zero when GitHub returned no timeline.
 	ActivityAt time.Time

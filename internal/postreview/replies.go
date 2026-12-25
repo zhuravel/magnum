@@ -73,15 +73,15 @@ func ParseReplyMarker(body string) (runID, kind string, ok bool) {
 // seenRunPrefix starts the run id of the fix loop's seen notes (SeenNoteRun).
 const seenRunPrefix = "seen-"
 
-// SeenNoteRun is the run id of the fix loop's seen notes of magnum's review
+// SeenNoteRun is the run id of the factory's notes of magnum's review
 // reviewID ("seen-<review id>"): the factory posts, through RunReplies with
 // that run id and the kind ack, one note in each thread of the review that
 // nobody answered and nobody works on (internal/factory/seen_notes.go).
 func SeenNoteRun(reviewID int64) string { return seenRunPrefix + strconv.FormatInt(reviewID, 10) }
 
 // IsSeenNote reports whether body is a seen note: its reply marker's run id
-// is a SeenNoteRun and its kind ack. A seen note says only that the fix
-// loop saw a finding: it answers nothing, it is no activity on the pull
+// is a SeenNoteRun and its kind ack. A seen note is the factory's answer on
+// a finding nobody works on: it closes nothing, it is no activity on the pull
 // request (the poll's reader matches the same marker: github's
 // seenNoteMarker) and no new round for `magnum comment` (reviewedSince). As
 // with every marker, it means that only in a comment of one of magnum's

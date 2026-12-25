@@ -53,3 +53,20 @@ func (c *Client) ReplyToReviewComment(ctx context.Context, owner, repo string, n
 	}
 	return reply, nil
 }
+
+// EditReviewComment replaces the text of review comment commentID with body
+// (PATCH /repos/{o}/{r}/pulls/comments/{id}) as the client's identity, which
+// must have written it. It is marked Mutates, so execx.DryRun only plans it.
+func (c *Client) EditReviewComment(ctx context.Context, owner, repo string, commentID int64, body string) error {
+	if err := checkRepo(owner, repo); err != nil {
+		return err
+	}
+	if commentID <= 0 || strings.TrimSpace(body) == "" {
+		return fmt.Errorf("github: an edit of review comment %d needs its id and a body", commentID)
+	}
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	path := fmt.Sprintf("repos/%s/%s/pulls/comments/%d", owner, repo, commentID)
+	return c.restInput(ctx, fmt.Sprintf("edit review comment %s/%s/%d", owner, repo, commentID), "PATCH", path, map[string]string{"body": body}, true, &out)
+}

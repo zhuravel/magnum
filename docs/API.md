@@ -1999,10 +1999,13 @@ type FixPromptInput struct {
 	HeadRef, ReviewURL, ReviewFile, ExternalFile, ReviewerLogin, DBLockCommand, FixReplyCommand string
 	FixSyncCommand, PushCommand, FixerLogin                                                     string
 	NoFindings, NoReview                                                                        bool
-	NotesParts                                                                                  NotesParts
-	ConflictBase, ConflictSHA                                                                   string
-	ConflictPaths                                                                               []string
-	OwnPR                                                                                       bool
+	// Polish are the links of the review's optional findings the run is on,
+	// each judged worth a fix; nil: a run on the whole review.
+	Polish                    []string
+	NotesParts                NotesParts
+	ConflictBase, ConflictSHA string
+	ConflictPaths             []string
+	OwnPR                     bool
 	// TakeDefaults: the fixer may take a call's safer option by default
 	// (RoleData.TakeDefaults).
 	TakeDefaults bool
@@ -4372,6 +4375,10 @@ type RoleData struct {
 	// alone, and merges the base when the PR conflicts with it (the fix job
 	// starts on such a review only when one of the two waits).
 	NoFindings bool
+	// Polish is the fix prompt's too: the links of the review's optional
+	// findings the run changes code for, each judged worth a fix, and no
+	// other finding of it.
+	Polish []string
 	// NoReview is the fix prompt's too: magnum has not reviewed the PR's
 	// head, in a repository magnum reviews only when you ask (the
 	// factory's loop in a manual repository), so the prompt names no review,
@@ -8978,6 +8985,9 @@ type Factory struct {
 	// Heartbeat is the daemon's recheck, each tick, of what holds the fix
 	// loops ([factory.heartbeat]).
 	Heartbeat FactoryHeartbeat `toml:"heartbeat"`
+	// FindingVerdict is the short model call that judges the optional
+	// findings nobody works on.
+	FindingVerdict FactoryFindingVerdict `toml:"finding_verdict"`
 	// Repos are the repositories the factory writes code in
 	// ([[factory.repo]]), appended from every layer. A repository needs a
 	// [[watch]] that covers it: the first local round runs the review roles
@@ -9035,6 +9045,21 @@ func (f Factory) QAReportsPath(home string) (string, bool)
     copied to ([factory] qa_reports_dir), a leading ~/ expanded to home; false
     for none: the key is empty, or it starts with ~/ and home is not absolute (a
     path validation refuses is never one either).
+
+type FactoryFindingVerdict struct {
+	// Command is the model's CLI, an argument vector: the prompt arrives on
+	// its stdin and its stdout is the answer. It must give the model no
+	// tools: the prompt holds the PR's text. Empty: no finding is judged,
+	// and none is answered without a fixer.
+	Command []string `toml:"command"`
+	// Timeout bounds the command.
+	Timeout Duration `toml:"timeout"`
+	// Prompt is the template file (Config.ResolvePrompt).
+	Prompt string `toml:"prompt"`
+}
+    FactoryFindingVerdict is [factory.finding_verdict]: on your own PR whose fix
+    loop rests, a model says for each optional finding nobody answered whether
+    it is worth a fix, and why not.
 
 type FactoryHeartbeat struct {
 	// Enabled runs the heartbeat (on by default).
@@ -27942,6 +27967,7 @@ const (
 	ItemMagnum   = "magnum"   // magnum's thread whose rebuttal waits for an answer
 	ItemFinding  = "finding"  // a finding of a handed review the fixer skipped without a word
 	ItemFindings = "findings" // magnum's review with work for the fixer
+	ItemPolish   = "polish"   // an optional finding judged worth a fix, whose review is no work by itself
 	ItemConflict = "conflict"
 )
     Kinds of an open item (Item.Kind).
@@ -28898,6 +28924,9 @@ func ParentNote(label, why, byHand string) string
     ParentNote is what you are told of a merge of the parent of label the
     daemon did not push (why): "magnum did not merge the parent of <PR>: <why>;
     " and what to do (byHand, MergeByHand's words).
+
+func PolishRoots(items []Item) []int64
+    PolishRoots are the threads of the ItemPolish items among items.
 
 func PushbacksOf(keys []string) map[string]time.Time
     PushbacksOf are the reviewers and times of the pushback keys among keys
@@ -29971,7 +30000,11 @@ type Facts struct {
 	// NoResult is the run of the head's last review of magnum's when it
 	// was posted but stored no result (store.PostedNoResult), so no review
 	// stands at the head (Sum nil); "" otherwise.
-	NoResult   string
+	NoResult string
+	// Unjudged are the links of magnum's optional findings at the head that
+	// nobody answered and no verdict could be had for: rule 12's words name
+	// them.
+	Unjudged   []string
 	Pending    int
 	Raised     bool // the look's own raise holds it (Ledger.RaisedHere), not a loop's or a round's Needs you
 	Whole      bool
@@ -30529,6 +30562,11 @@ func OthersItemsOf(read LookRead, quiet QuietRules) []Item
     threads, their unanswered review bodies and comments that are not quiet, and
     their threads a fixer login resolved. They do not depend on magnum's review,
     so the look keeps them with its read (LedgerRead.Others).
+
+func PolishItem(root int64, url string) Item
+    PolishItem is the item of an optional finding of magnum's judged worth a
+    fix, by its thread's first comment and link: work, though the review that
+    holds it leaves none (ReviewWork).
 
 func SortOpen(items []Item, l Ledger) (work, needs []Item)
     SortOpen splits items by the ledger: work, never handed (and magnum's review
@@ -32425,6 +32463,11 @@ func (c *Client) EditIssueComment(ctx context.Context, owner, repo string, comme
     someone deleted is an error matching ErrNotFound. It is marked Mutates,
     so execx.DryRun only plans it.
 
+func (c *Client) EditReviewComment(ctx context.Context, owner, repo string, commentID int64, body string) error
+    EditReviewComment replaces the text of review comment commentID with body
+    (PATCH /repos/{o}/{r}/pulls/comments/{id}) as the client's identity, which
+    must have written it. It is marked Mutates, so execx.DryRun only plans it.
+
 func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]byte, error)
     FileAt reads the raw content of path at ref (a commit SHA, a branch
     or a tag): GET /repos/{o}/{r}/contents/{path}?ref={ref} with Accept:
@@ -32931,7 +32974,7 @@ type PRDetails struct {
 	// UpdatedAt it does not move for what a reviewer never sees (a project
 	// field, a resolved thread, someone's pending review, a deleted comment),
 	// nor for the factory's own notes: the fix loop's seen note
-	// (seenNoteMarker), which says only that the loop saw a finding, and the
+	// (seenNoteMarker), its answer on a finding nobody works on, and the
 	// push note (PushNoteMarker), which says only that a commit changed a
 	// comment's lines. Zero when GitHub returned no timeline.
 	ActivityAt time.Time
@@ -42513,10 +42556,10 @@ func IsOwnAnswer(body string) bool
 
 func IsSeenNote(body string) bool
     IsSeenNote reports whether body is a seen note: its reply marker's run id
-    is a SeenNoteRun and its kind ack. A seen note says only that the fix loop
-    saw a finding: it answers nothing, it is no activity on the pull request
-    (the poll's reader matches the same marker: github's seenNoteMarker) and
-    no new round for `magnum comment` (reviewedSince). As with every marker,
+    is a SeenNoteRun and its kind ack. A seen note is the factory's answer on a
+    finding nobody works on: it closes nothing, it is no activity on the pull
+    request (the poll's reader matches the same marker: github's seenNoteMarker)
+    and no new round for `magnum comment` (reviewedSince). As with every marker,
     it means that only in a comment of one of magnum's logins.
 
 func ParseReplyMarker(body string) (runID, kind string, ok bool)
@@ -42533,10 +42576,10 @@ func RunMarker(runID, head string) string
     magnum:run=<run id> head=<first 7 of head> -->`.
 
 func SeenNoteRun(reviewID int64) string
-    SeenNoteRun is the run id of the fix loop's seen notes of magnum's review
-    reviewID ("seen-<review id>"): the factory posts, through RunReplies with
-    that run id and the kind ack, one note in each thread of the review that
-    nobody answered and nobody works on (internal/factory/seen_notes.go).
+    SeenNoteRun is the run id of the factory's notes of magnum's review reviewID
+    ("seen-<review id>"): the factory posts, through RunReplies with that run id
+    and the kind ack, one note in each thread of the review that nobody answered
+    and nobody works on (internal/factory/seen_notes.go).
 
 func WriteHeld(dir string, o Options, req github.ReviewRequest) (string, error)
     WriteHeld keeps req, the review a hold planned for the run o names, in dir's

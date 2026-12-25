@@ -22,14 +22,20 @@ import (
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-// The seen notes (DECISIONS "A finding nobody works on gets a seen note").
-// On your own PRs every finding of magnum's gets an answer in its thread,
-// also when no fixer turn follows: a thread of magnum's that is unresolved
-// and holds no reply at all, on a PR whose loop is at rest and on which the
-// look starts nothing, gets one note that says the loop saw it and why
-// nobody works on it now. The daemon posts it, with no agent, as the PR's
-// reviewing identity, through postreview.RunReplies with the kind ack, the
-// run id "seen-<review id>" and no fix marker.
+// The answers on findings nobody works on (DECISIONS "An optional finding
+// nobody works on is judged"; the "seen notes" by their marker and record).
+// On your own PRs every optional finding of magnum's (a P3 or a
+// simplification) gets an answer in its thread, also when no fixer turn
+// follows: a thread of magnum's that is unresolved and holds no reply at
+// all, on a PR whose loop is at rest and on which the look starts nothing,
+// is judged by one short model call (verdicts.go). A finding judged worth a
+// fix becomes the look's work once a PR (canPolish), and its fixer answers
+// it; any other gets one or two sentences about the finding: "Not fixed:"
+// with the reason and what stays at risk. One that could not be judged gets
+// nothing, and the look's words name it. A P0 to P2 gets nothing here
+// either: it holds the merge and the look asks you. The daemon posts as the
+// PR's reviewing identity, through postreview.RunReplies with the kind ack,
+// the run id "seen-<review id>" and no fix marker.
 //
 // When (seenNotes, a pass on each tick; all hold):
 //   - the factory owns the PR's fixes, the PR is your own, not muted, and
@@ -67,7 +73,9 @@ import (
 // (written after it), which never get another, whatever a read shows. At
 // most twenty notes a review, also after a lost record (the threads that
 // hold the review's note count), and the threads of four PRs read a tick
-// (the look's bound); never an edit.
+// (the look's bound). The one edit is of a note in the words of the builds
+// before (loopNote), which said only what the loop does: it gets the answer
+// in its place.
 //
 // The note starts nothing: no fix cycle, no reply round, no re-review (the
 // loop of 2026-12-21, whose fixes and re-reviews fed each other cycle after
@@ -84,9 +92,8 @@ import (
 // magnum's own (pipeline's ownThreads). A PR reviewed as its author's own
 // account gets none: there the note would read as the author's answer.
 //
-// Its words are fixed: a lead by the finding's kind, read from its heading
-// through blocking.go's parsers, and a sentence by the state of the loop
-// that saw this review (seenNoteLoopSaw). No PR text, no clock.
+// Its words are the verdict's, checked (postable), under a fixed lead. They
+// say nothing of loops, cycles or what is owed.
 
 // seenNotesFile is the seen notes' record in a PR work's folder.
 const seenNotesFile = "seen-notes.json"
@@ -118,26 +125,19 @@ const opSeenNotes = "factory-seen-notes"
 // identity's.
 var _ postreview.GitHub = (*github.Client)(nil)
 
-// The notes' leads, by the finding's kind (seenNoteLead).
+// The notes' words: a finding not worth a fix (its reason and its risk), one
+// worth a fix that a fixer will take up (in place of an older build's note
+// alone: else its fixer's reply is the answer), one worth a fix that no
+// fixer takes up now, and a call the review leaves to the author.
 const (
-	seenNoteOptional     = "**Fix loop:** seen. This one is optional: no reply is owed and it does not block the merge."
-	seenNoteOpen         = "**Fix loop:** seen, not fixed yet."
-	seenNoteCall         = "**Fix loop:** seen. The review leaves this choice to the author, so the fixer changed nothing. Reply here with the choice."
-	seenNoteOptionalCall = "**Fix loop:** seen. This one is optional and the choice is the author's, so the fixer changed nothing."
+	answerNotFixed = "Not fixed: %s What stays at risk: %s"
+	answerFix      = "Worth fixing: %s"
+	answerFixLater = "Not fixed yet, but worth fixing: %s"
+	answerCall     = "This one is the author's choice: reply here with it."
 )
 
-// The notes' reasons, by the loop's state (seenNoteReason); seenNoteWhyCap
-// takes the loop's cap ("5 cycles").
-const (
-	seenNoteWhyDecision = "Not worked on now: the loop waits for the author's decision on another finding of this PR."
-	seenNoteWhyCap      = "Not worked on now: the loop stopped at its limit of %s."
-	seenNoteWhyAborted  = "Not worked on now: the author stopped the loop."
-	seenNoteWhyOff      = "Not worked on now: automatic fixes are off for this PR."
-	seenNoteWhyFailed   = "Not worked on now: the loop stopped on an error and waits for the author."
-	seenNoteWhyFallout  = "Not worked on: the loop ended, and a finding in the code of the loop's own fix starts no new fix cycle. " +
-		"It stays open for the author."
-	seenNoteWhyEnded = "Not worked on now: the loop ended. It stays open for the author."
-)
+// loopNote starts a note of the builds before the verdicts.
+const loopNote = "**Fix loop:** seen"
 
 // seenNoteState is why nobody works on a PR's findings now, as the fixed
 // fields of its work at rest and its loop's record say (seenNoteStateOf).
@@ -145,7 +145,7 @@ type seenNoteState int
 
 const (
 	// seenNoteNoLoop: no loop saw magnum's standing review (none ran, or
-	// the record is of an older head). The lead alone.
+	// the record is of an older head).
 	seenNoteNoLoop   seenNoteState = iota
 	seenNoteDecision               // held for you (needs_you)
 	seenNoteCapped                 // held at its cap
@@ -226,31 +226,22 @@ func (e *Engine) seenNoteLoopSaw(w registry.PRWork, l fixLoop, run, head string)
 	return slices.ContainsFunc(rec.Cycles, func(c lookCycle) bool { return c.Review == run && !c.At.Before(l.StartedAt) })
 }
 
-// seenNoteKind is a finding's kind as its heading says it: optional (a P3
-// or a simplification) and fallout (a P3 in the code of an earlier fix).
-type seenNoteKind struct{ optional, fallout bool }
-
-// seenNoteKindOf reads the kind of the finding whose comment is body from
+// optionalFinding reports whether a finding is optional (a P3 or a
+// simplification). It reads the kind of the finding whose comment is body from
 // its heading, the body's first line, as normTitle reads a title: a
-// simplification by its word, a finding by its priority (titlePriority), a
-// P3's fallout by the judge's mark, as the loop reads it
-// (store.FindingOrigin), and a heading with neither by the optional suffix
-// alone (optionalSuffix). ok is false for a heading that names no kind:
-// the thread gets no note.
-func seenNoteKindOf(body string) (kind seenNoteKind, ok bool) {
+// simplification by its word, a finding by its priority (titlePriority), and
+// a heading with neither by the optional suffix alone (optionalSuffix). ok
+// is false for a heading that names no kind: the thread gets no note.
+func optionalFinding(body string) (optional, ok bool) {
 	head := strings.ToLower(strings.ReplaceAll(textx.FirstLine(body), "*", ""))
 	head = strings.Join(strings.Fields(head), " ")
 	if strings.HasPrefix(head, "simplification") {
-		return seenNoteKind{optional: true}, true
+		return true, true
 	}
-	prio := titlePriority.FindString(head)
-	switch {
-	case prio == "":
-		return seenNoteKind{optional: true}, optionalSuffix.MatchString(head)
-	case !strings.Contains(prio, "p3"):
-		return seenNoteKind{}, true
+	if prio := titlePriority.FindString(head); prio != "" {
+		return strings.Contains(prio, "p3"), true
 	}
-	return seenNoteKind{optional: true, fallout: store.FindingOrigin(head) == store.OriginFallout}, true
+	return true, optionalSuffix.MatchString(head)
 }
 
 // seenNoteCalls are the threads the loop's record l names as calls, by the
@@ -287,50 +278,6 @@ func seenNoteCalls(l fixLoop) map[int64]bool {
 	return out
 }
 
-// seenNoteLead is the note's first sentence for a finding of kind k; call:
-// the loop's record names its thread as a call and the choice is the
-// author's.
-func seenNoteLead(k seenNoteKind, call bool) string {
-	switch {
-	case call && k.optional:
-		return seenNoteOptionalCall
-	case call:
-		return seenNoteCall
-	case k.optional:
-		return seenNoteOptional
-	}
-	return seenNoteOpen
-}
-
-// seenNoteReason is the sentence that says why nobody works on a finding of
-// kind k of PR work w in state s; "" when no fixed field says it: no loop
-// that saw the review, a cap the row does not hold, and a loop held for you
-// that names no call in another thread (others).
-func seenNoteReason(s seenNoteState, w registry.PRWork, k seenNoteKind, others bool) string {
-	switch s {
-	case seenNoteDecision:
-		if others {
-			return seenNoteWhyDecision
-		}
-	case seenNoteCapped:
-		if w.Cap > 0 {
-			return fmt.Sprintf(seenNoteWhyCap, textx.Count(w.Cap, "cycle", "cycles"))
-		}
-	case seenNoteFailed:
-		return seenNoteWhyFailed
-	case seenNoteAborted:
-		return seenNoteWhyAborted
-	case seenNoteOff:
-		return seenNoteWhyOff
-	case seenNoteEnded:
-		if k.fallout {
-			return seenNoteWhyFallout
-		}
-		return seenNoteWhyEnded
-	}
-	return ""
-}
-
 // seenNotesRecord is seen-notes.json: magnum's review the record is of and
 // the threads a note of that review was planned in (by their first
 // comment's id, written before the call: the review's cap counts them); the
@@ -341,7 +288,12 @@ func seenNoteReason(s seenNoteState, w registry.PRWork, k seenNoteKind, others b
 // when a look left no thread that can get a note (Whole, Print: nothing is
 // read again until the row changes); when the pass last read the threads
 // (the PRs read longest ago come first); and when a look failed or was cut
-// short (Tried: the next one waits seenNoteRetry).
+// short (Tried: the next one waits seenNoteRetry). Verdicts are what the
+// model said of the findings at the head they name, Unjudged those it said
+// nothing of, JudgeFails and JudgeNext the calls that failed in a row and
+// when the next is due; Polish the findings the look has as work, and
+// Polished when a fixer's first turn on such findings went out, the PR's
+// one.
 type seenNotesRecord struct {
 	Review   int64     `json:"review"`
 	Threads  []int64   `json:"threads,omitempty"`
@@ -352,17 +304,25 @@ type seenNotesRecord struct {
 	Print    string    `json:"print,omitempty"`
 	Looked   time.Time `json:"looked,omitzero"`
 	Tried    time.Time `json:"tried,omitzero"`
+
+	Verdicts   []findingVerdict `json:"verdicts,omitempty"`
+	Unjudged   unjudged         `json:"unjudged,omitzero"`
+	JudgeFails int              `json:"judge_fails,omitempty"`
+	JudgeNext  time.Time        `json:"judge_next,omitzero"`
+	Polish     *polishAsk       `json:"polish,omitempty"`
+	Polished   time.Time        `json:"polished,omitzero"`
 }
 
 // of is the record for magnum's review id: r when it is of that review,
 // else a new one with the review's own threads and cap, which keeps what
-// outlives a review (the noted threads, the last note's time, the rest and
-// the last read).
+// outlives a review (the noted threads, the last note's time, the rest, the
+// last read, the verdicts, which name their head, and the start spent).
 func (r seenNotesRecord) of(review int64) seenNotesRecord {
 	if r.Review == review {
 		return r
 	}
-	return seenNotesRecord{Review: review, Posted: r.Posted, PostedAt: r.PostedAt, Rest: r.Rest, Looked: r.Looked}
+	return seenNotesRecord{Review: review, Posted: r.Posted, PostedAt: r.PostedAt, Rest: r.Rest, Looked: r.Looked, Verdicts: r.Verdicts,
+		Polished: r.Polished}
 }
 
 // seenNotesPath is PR work w's record.
@@ -490,6 +450,9 @@ type seenNotesStep struct {
 	shown    time.Time
 	review   int64
 	state    seenNoteState
+	head     string
+	base     string
+	polish   bool // a finding worth a fix may become the look's work (canPolish)
 	print    string
 	opts     postreview.Options
 	identity string
@@ -506,10 +469,16 @@ func (e *Engine) seenNotesPR(ctx context.Context, s *seenNotesStep, pass lookPas
 		return
 	}
 	s.rec = s.rec.of(s.review)
-	if s.rec.Whole && s.rec.Print == s.print {
+	e.takeVerdicts(ctx, s.w, &s.rec, s.head)
+	switch {
+	case e.judging(s.w.ID): // its answer kicks a tick
+		return
+	case s.rec.Whole && s.rec.Print == s.print:
+		e.keepSeenNotes(s.w, s.rec)
 		return
 	}
 	if _, low := e.threadsLow(ctx, s.w); low {
+		e.keepSeenNotes(s.w, s.rec) // an answer taken is not asked again
 		return
 	}
 	*reads++
@@ -517,12 +486,37 @@ func (e *Engine) seenNotesPR(ctx context.Context, s *seenNotesStep, pass lookPas
 	if !ok {
 		return
 	}
-	reply, more := s.plan(threads)
-	if reply != nil && !e.seenNotesPost(ctx, s, *reply) {
+	p := s.plan(threads)
+	if len(p.ask) > 0 && !s.now.Before(s.rec.JudgeNext) && e.judge(s.w, s.head, s.base, p.ask) {
+		e.keepSeenNotes(s.w, s.rec)
 		return
 	}
-	s.looked(complete, more)
+	if !e.seenNotesEdit(ctx, s, p.edits) {
+		return
+	}
+	if len(p.polish) > 0 { // its fixer answers every finding of the review
+		s.rec.Polish = &polishAsk{Review: s.review, Head: s.head, Threads: p.polish}
+		s.rec.Tried = s.now // the look takes it up at the next tick
+		e.keepSeenNotes(s.w, s.rec)
+		return
+	}
+	if !s.polish {
+		s.rec.Polish = nil
+	}
+	if p.reply != nil && !e.seenNotesPost(ctx, s, *p.reply) {
+		return
+	}
+	s.looked(complete, p.more || len(p.ask) > 0)
 	e.keepSeenNotes(s.w, s.rec)
+}
+
+// canPolish reports whether a finding worth a fix may become the look's work
+// on PR work w, whose loop is in state st: once a PR (rec.Polished), with
+// nothing else open (the look's verdict v is idle), on a PR you did not take
+// out or stop, whose loop ended by itself, within the day's cap of loops.
+func (e *Engine) canPolish(w registry.PRWork, v fixwork.OpenVerdict, rec seenNotesRecord, st seenNoteState) bool {
+	return rec.Polished.IsZero() && v.Verdict == fixwork.OpenIdle && w.FixOff == nil && (st == seenNoteNoLoop || st == seenNoteEnded) &&
+		!w.Ledger.Stopped.Holds(v.Head, time.Time{}) && e.loopsLeft(w)
 }
 
 // seenNotePolled reports whether magnum's poll of the step's watch is not
@@ -565,7 +559,9 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 	}
 	owner, name, _ := strings.Cut(w.Repo, "/")
 	s.review, s.identity, s.print, s.shown = sum.ReviewID, id.Name, openPrint(pr), store.Deref(pr.GHUpdatedAt)
+	s.head, s.base = pr.HeadSHA, store.Deref(pr.BaseRef)
 	s.state = seenNoteStateOf(w, s.loop, e.seenNoteLoopSaw(w, s.loop, sum.RunID, pr.HeadSHA))
+	s.polish = e.canPolish(w, v, s.rec, s.state)
 	s.opts = postreview.Options{Owner: owner, Repo: name, Number: w.Number, HeadSHA: pr.HeadSHA, RunID: postreview.SeenNoteRun(sum.ReviewID),
 		Login: id.Login, FormerLogins: e.formerLogins(look.fixPR())}
 	if s.opts.Check() != nil {
@@ -610,46 +606,121 @@ func (s *seenNotesStep) noted(replies []github.ThreadComment) (some, mine bool) 
 	return some, mine
 }
 
-// plan is the one note the step posts in threads, in GitHub's order: in the
-// first thread of magnum's that is unresolved and holds its first comment
-// alone, whose heading names a kind, and that the record does not say was
-// noted. A thread past the review's cap gets none; more says another thread
-// can get one at a later pass. The planned thread joins the record, and so
-// does each thread that holds a note the record lost: the threads that
-// hold the review's count toward its cap.
-func (s *seenNotesStep) plan(threads []github.Thread) (reply *postreview.Reply, more bool) {
-	var open []github.ThreadComment
+// threadRoot is a thread's first comment with where the thread stands (was:
+// the line before the code under it changed), and the thread's one reply
+// when it is a note of the builds before (old: loopNote).
+type threadRoot struct {
+	root      github.ThreadComment
+	path      string
+	line, was int
+	old       *github.ThreadComment
+}
+
+// noteEdit is an older build's note, by its comment's id, and its new words.
+type noteEdit struct {
+	id   int64
+	body string
+}
+
+// notePlan is what a look at the threads leaves to do: the findings to judge
+// (ask), the ones judged worth a fix that may become the look's work
+// (polish, by thread), the older notes to edit, the one note to post (more:
+// another thread can get one at a later pass).
+type notePlan struct {
+	ask    []verdictFinding
+	polish []int64
+	edits  []noteEdit
+	reply  *postreview.Reply
+	more   bool
+}
+
+// unanswered are the threads of magnum's that are unresolved and hold their
+// first comment alone, or an older build's note under it, and that the
+// record does not say were answered. Each thread that holds a note the
+// record lost joins the record: the threads that hold the review's count
+// toward its cap.
+func (s *seenNotesStep) unanswered(threads []github.Thread) []threadRoot {
+	var open []threadRoot
 	for _, t := range threads {
 		all := t.AllComments()
 		if len(all) == 0 || !s.own(all[0]) {
 			continue
 		}
-		root := all[0]
+		r := threadRoot{root: all[0], path: t.Path, line: t.Line, was: t.OriginalLine}
+		if len(all) == 2 && t.CommentCount <= 2 && postreview.IsSeenNote(all[1].Body) && strings.HasPrefix(all[1].Body, loopNote) &&
+			github.SameAccount(github.Account(all[1].AuthorLogin, all[1].AuthorType), s.opts.Login) {
+			r.old = &all[1]
+		}
 		if some, mine := s.noted(all[1:]); some {
-			s.notePosted(root.ID)
-			if mine && !slices.Contains(s.rec.Threads, root.ID) {
-				s.rec.Threads = append(s.rec.Threads, root.ID)
+			s.notePosted(r.root.ID)
+			if mine && !slices.Contains(s.rec.Threads, r.root.ID) {
+				s.rec.Threads = append(s.rec.Threads, r.root.ID)
 			}
 		}
-		if !t.Resolved && len(all) == 1 && t.CommentCount <= 1 && !slices.Contains(s.rec.Posted, root.ID) {
-			open = append(open, root)
+		alone := len(all) == 1 && t.CommentCount <= 1 && !slices.Contains(s.rec.Posted, r.root.ID)
+		if !t.Resolved && (alone || r.old != nil) {
+			open = append(open, r)
 		}
 	}
-	for _, root := range open {
-		kind, ok := seenNoteKindOf(root.Body)
-		planned := slices.Contains(s.rec.Threads, root.ID)
-		switch {
-		case !ok, !planned && len(s.rec.Threads) >= seenNotesPerReview:
+	return open
+}
+
+// plan is what the step does about threads, in GitHub's order (notePlan). A
+// call of the author's gets its fixed words, an optional finding its
+// verdict's, and any other finding nothing. A thread past the review's cap
+// gets no new note.
+func (s *seenNotesStep) plan(threads []github.Thread) notePlan {
+	var p notePlan
+	calls := seenNoteCalls(s.loop)
+	type answer struct {
+		r    threadRoot
+		text string
+	}
+	var answers []answer
+	for _, r := range s.unanswered(threads) {
+		optional, ok := optionalFinding(r.root.Body)
+		if !ok {
 			continue
-		case reply != nil:
-			return reply, true
 		}
-		reply = &postreview.Reply{CommentID: root.ID, Kind: postreview.ReplyAck, Body: s.note(root, kind)}
-		if !planned {
-			s.rec.Threads = append(s.rec.Threads, root.ID)
+		if authors, called := calls[r.root.ID]; called && (authors || fixwork.HasAuthorsCall(r.root.Body)) {
+			answers = append(answers, answer{r, answerCall})
+			continue
+		}
+		if !optional {
+			continue
+		}
+		v, judged := s.rec.verdictOf(r.root.ID, s.head)
+		switch {
+		case !judged && len(p.ask) < seenNotesPerReview:
+			p.ask = append(p.ask, verdictFindingOf(r))
+		case v.Verdict == verdictFix && s.polish:
+			p.polish = append(p.polish, r.root.ID)
+			if r.old != nil {
+				answers = append(answers, answer{r, fmt.Sprintf(answerFix, v.Reason)})
+			}
+		case v.Verdict == verdictFix:
+			answers = append(answers, answer{r, fmt.Sprintf(answerFixLater, v.Reason)})
+		case v.Verdict == verdictNotFixed:
+			answers = append(answers, answer{r, fmt.Sprintf(answerNotFixed, v.Reason, v.Risk)})
 		}
 	}
-	return reply, false
+	for _, a := range answers {
+		id := a.r.root.ID
+		planned := slices.Contains(s.rec.Threads, id)
+		switch {
+		case a.r.old != nil:
+			p.edits = append(p.edits, noteEdit{id: a.r.old.ID, body: a.text + "\n\n" + postreview.ReplyMarker(s.opts.RunID, postreview.ReplyAck)})
+		case len(p.polish) > 0, !planned && len(s.rec.Threads) >= seenNotesPerReview:
+		case p.reply != nil:
+			p.more = true
+		default:
+			p.reply = &postreview.Reply{CommentID: id, Kind: postreview.ReplyAck, Body: a.text}
+			if !planned {
+				s.rec.Threads = append(s.rec.Threads, id)
+			}
+		}
+	}
+	return p
 }
 
 // notePosted records that the thread comment id starts holds a note.
@@ -661,28 +732,6 @@ func (s *seenNotesStep) notePosted(id int64) {
 	if n := len(s.rec.Posted); n > seenNotesPostedMax {
 		s.rec.Posted = slices.Clone(s.rec.Posted[n-seenNotesPostedMax:])
 	}
-}
-
-// note is the words of the note under root, a finding of kind k: its lead
-// and, unless it is the author's call, the loop's state. A call is a thread
-// the loop's record names as one whose choice is the author's: the record
-// says so, or the review's own comment does ("This is the author's call.").
-func (s *seenNotesStep) note(root github.ThreadComment, k seenNoteKind) string {
-	calls := seenNoteCalls(s.loop)
-	authors, called := calls[root.ID]
-	call := called && (authors || fixwork.HasAuthorsCall(root.Body))
-	lead := seenNoteLead(k, call)
-	if call {
-		return lead
-	}
-	others := false // the loop's record names a call in another thread
-	for id := range calls {
-		others = others || id != root.ID
-	}
-	if why := seenNoteReason(s.state, s.w, k, others); why != "" {
-		return lead + " " + why
-	}
-	return lead
 }
 
 // looked records what the step's look leaves, once its note is posted: a
@@ -729,9 +778,42 @@ func (e *Engine) seenNotesPost(ctx context.Context, s *seenNotesStep, reply post
 	s.notePosted(reply.CommentID)
 	s.rec.PostedAt = e.now()
 	if slices.ContainsFunc(out.Replies, func(r postreview.PostedReply) bool { return !r.Already }) {
-		e.event(ctx, w.TaskID, "fix.seen_notes", registry.PhaseInfo, fmt.Sprintf("%s: the seen note posted in a thread of magnum's that nobody "+
+		e.event(ctx, w.TaskID, "fix.seen_notes", registry.PhaseInfo, fmt.Sprintf("%s: the answer posted in a thread of magnum's that nobody "+
 			"works on now (comment %d), as %s (review %d): it answers no finding and starts no fix", workKey(w), reply.CommentID,
 			s.identity, s.review))
 	}
+	return true
+}
+
+// noteEditor edits a comment of a review thread as its client's identity.
+type noteEditor interface {
+	EditReviewComment(ctx context.Context, owner, repo string, commentID int64, body string) error
+}
+
+// seenNotesEdit gives the older builds' notes their new words, as the
+// identity that posted them. An edit is no review and no activity, so they
+// wait for no poll between them. One that fails is logged and waits
+// seenNoteRetry.
+func (e *Engine) seenNotesEdit(ctx context.Context, s *seenNotesStep, edits []noteEdit) bool {
+	if len(edits) == 0 {
+		return true
+	}
+	gh, ok := s.gh.(noteEditor)
+	if !ok {
+		return true
+	}
+	for i, ed := range edits {
+		pctx, cancel := context.WithTimeout(github.WithOp(ctx, opSeenNotes), e.fixReadFor())
+		err := gh.EditReviewComment(pctx, s.opts.Owner, s.opts.Repo, ed.id, ed.body)
+		cancel()
+		if err != nil {
+			e.log.Warn("seen notes: edit an older note", "work", s.w.ID, "edited", i, "err", textx.Clip(oneLine(err.Error()), 300))
+			s.rec.Tried = e.now()
+			e.keepSeenNotes(s.w, s.rec)
+			return false
+		}
+	}
+	e.event(ctx, s.w.TaskID, "fix.seen_notes", registry.PhaseInfo, fmt.Sprintf("%s: %s of an older build now %s the finding, as %s (review %d)",
+		workKey(s.w), textx.Count(len(edits), "note", "notes"), textx.Plural(len(edits), "answers", "answer"), s.identity, s.review))
 	return true
 }

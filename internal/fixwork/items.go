@@ -3,6 +3,7 @@ package fixwork
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,6 +57,29 @@ func MagnumItemsOf(mine []MagnumThread, sum *store.ReviewSummary, handed bool, c
 	}
 	if conflict.SHA != "" && head != "" {
 		out = append(out, Item{Key: conflictKey(head), Class: ClassConflict, Kind: ItemConflict})
+	}
+	return out
+}
+
+// polishPrefix starts the key of an ItemPolish.
+const polishPrefix = "polish:"
+
+// PolishItem is the item of an optional finding of magnum's judged worth a
+// fix, by its thread's first comment and link: work, though the review that
+// holds it leaves none (ReviewWork).
+func PolishItem(root int64, url string) Item {
+	return Item{Key: polishPrefix + strconv.FormatInt(root, 10), Class: ClassMagnum, Kind: ItemPolish, URL: url}
+}
+
+// PolishRoots are the threads of the ItemPolish items among items.
+func PolishRoots(items []Item) []int64 {
+	var out []int64
+	for _, it := range items {
+		if s, ok := strings.CutPrefix(it.Key, polishPrefix); ok {
+			if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+				out = append(out, n)
+			}
+		}
 	}
 	return out
 }

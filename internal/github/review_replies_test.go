@@ -95,3 +95,38 @@ func TestReplyToReviewCommentReportsGitHubRefusals(t *testing.T) {
 		t.Fatalf("dry run: planned %d", len(dry.Planned))
 	}
 }
+
+// An edit replaces the comment's text alone, sent as JSON on stdin, never on
+// the command line; one without an id, a body or a repository is refused
+// before any call.
+func TestEditReviewCommentSendsTheNewTextOnStdin(t *testing.T) {
+	f := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api", "-X", "PATCH"}, Result: execx.Result{Stdout: []byte(`{"id":4321}`)}}}}
+	c := &Client{Run: f}
+	body := "Not fixed: $(rm -rf) stays text."
+	if err := c.EditReviewComment(t.Context(), "talkable", "talkable", 4321, body); err != nil {
+		t.Fatal(err)
+	}
+	cmd := f.Calls[0]
+	if want := []string{"api", "-X", "PATCH", "repos/talkable/talkable/pulls/comments/4321", "--hostname", "github.com", "--input", "-"}; !reflect.DeepEqual(cmd.Args, want) {
+		t.Errorf("args = %q, want %q", cmd.Args, want)
+	}
+	if !cmd.Mutates {
+		t.Error("an edit must be marked Mutates")
+	}
+	var sent map[string]any
+	if err := json.Unmarshal(cmd.Stdin, &sent); err != nil || len(sent) != 1 || sent["body"] != body {
+		t.Errorf("stdin = %s (%v)", cmd.Stdin, err)
+	}
+	for name, err := range map[string]error{
+		"no id":    c.EditReviewComment(t.Context(), "talkable", "talkable", 0, body),
+		"no body":  c.EditReviewComment(t.Context(), "talkable", "talkable", 4321, " \n"),
+		"bad repo": c.EditReviewComment(t.Context(), "talkable", "../x", 4321, body),
+	} {
+		if err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	if len(f.Calls) != 1 {
+		t.Errorf("%d calls, want the one edit", len(f.Calls))
+	}
+}

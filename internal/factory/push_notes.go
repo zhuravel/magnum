@@ -491,24 +491,8 @@ func (e *Engine) provePushes(s *pushNoteStep, words []pushWord, whole bool) {
 // lacks then was started on a commit a force push took away, and one whose
 // file git gives no history of gets none.
 func pushedChanges(ctx context.Context, git *gitx.Client, clone string, number int, head string, words []pushWord) (map[int64][]string, error) {
-	has := func(sha string) (bool, error) {
-		_, err := git.RevParse(ctx, clone, sha)
-		if errors.Is(err, gitx.ErrNoSuchRef) {
-			return false, nil
-		}
-		return err == nil, err
-	}
-	there, err := has(head)
-	if err == nil && !there {
-		if _, err = git.FetchPRInto(ctx, clone, number, lookRef(number)); err == nil {
-			there, err = has(head)
-		}
-	}
-	if err != nil {
+	if err := ensureHead(ctx, git, clone, number, head); err != nil {
 		return nil, err
-	}
-	if !there {
-		return nil, fmt.Errorf("the clone has no commit %s after a fetch of the PR's head", textx.ShortSHA(head))
 	}
 	type file struct{ commit, path string }
 	files := map[file][]gitx.FileCommit{}
@@ -517,7 +501,8 @@ func pushedChanges(ctx context.Context, git *gitx.Client, clone string, number i
 		f := file{w.commit, w.path}
 		history, read := files[f]
 		if !read {
-			if there, err = has(w.commit); err != nil {
+			there, err := hasCommit(ctx, git, clone, w.commit)
+			if err != nil {
 				return nil, err
 			}
 			if there {
@@ -533,6 +518,30 @@ func pushedChanges(ctx context.Context, git *gitx.Client, clone string, number i
 		out[w.id] = changedBy(history, w)
 	}
 	return out, nil
+}
+
+// hasCommit reports whether clone has the commit sha.
+func hasCommit(ctx context.Context, git *gitx.Client, clone, sha string) (bool, error) {
+	_, err := git.RevParse(ctx, clone, sha)
+	if errors.Is(err, gitx.ErrNoSuchRef) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// ensureHead makes sure that clone has head, PR number's: it fetches the
+// PR's head into the look's ref (lookRef) when clone lacks it.
+func ensureHead(ctx context.Context, git *gitx.Client, clone string, number int, head string) error {
+	there, err := hasCommit(ctx, git, clone, head)
+	if err == nil && !there {
+		if _, err = git.FetchPRInto(ctx, clone, number, lookRef(number)); err == nil {
+			there, err = hasCommit(ctx, git, clone, head)
+		}
+	}
+	if err == nil && !there {
+		err = fmt.Errorf("the clone has no commit %s after a fetch of the PR's head", textx.ShortSHA(head))
+	}
+	return err
 }
 
 // changedBy are the commits of history, a file's from the commit word w's

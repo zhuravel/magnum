@@ -59,7 +59,8 @@ func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 	}
 	f.Items = append(slices.Clone(l.Read.Others), fixwork.MagnumItemsOf(mine, f.Sum, handed, openFixConflict(l.Conflict, pr.HeadSHA),
 		pr.HeadSHA, optional, f.Described)...)
-	if f.Attention == attention.KindFix && !f.Failed && len(f.Cut) == 0 { // your decisions answer the fixer's calls
+	f.Items = append(f.Items, e.polishItems(w, f.Sum, pr.HeadSHA, mine)...) // verdicts.go: optional findings judged worth a fix
+	if f.Attention == attention.KindFix && !f.Failed && len(f.Cut) == 0 {   // your decisions answer the fixer's calls
 		msg, decided := s.attn, func(root int64) bool { return fixwork.DecisionOf(f.Items, root) } // magnum's row's, or one a loop's end kept
 		f.Decided = fixwork.CallsDecided(msg, decided)
 		// the calls you did not decide wait beside a loop on other work, which carries them to its end

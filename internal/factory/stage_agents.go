@@ -2754,6 +2754,7 @@ func PromptNames(cfg *config.Config) []string {
 	add(ReviewFixPrompt)
 	add(QAFixPrompt)
 	add(RecommendPrompt)
+	add(cfg.Factory.FindingVerdict.Prompt)
 	return names
 }
 
@@ -2770,7 +2771,7 @@ func fixerCheckData() []any {
 		ReviewFile: dir + "/review.json", ExternalFile: dir + "/external-threads.json", ReviewerLogin: "magnum-app[bot]",
 		DBLockCommand: agents.DBLockLine("magnum", "/factory/copies/fix1", config.FactoryFixerRole), FixReplyCommand: "magnum fix-reply",
 		SkillPath: "/magnum/factory-skill/abc/SKILL.md", FixSyncCommand: "magnum fix-sync", PushCommand: agents.PushLine("magnum", "", "master"),
-		FixerLogin: "fixer-app[bot]", NoFindings: true, OwnPR: true, MergeOnly: true, CIOnly: true, CIFile: dir + "/ci-failures.json",
+		FixerLogin: "fixer-app[bot]", NoFindings: true, OwnPR: true, Polish: []string{"https://github.com/example/app/pull/1#discussion_r1"}, MergeOnly: true, CIOnly: true, CIFile: dir + "/ci-failures.json",
 		QAOnly: true, QAFile: dir + "/" + QABugsFile, QAEnv: "void",
 		ConflictBase: "master", ConflictSHA: sha, ConflictPaths: []string{"app/models/credit.rb"}, ConflictFiles: 1,
 		MergedBase: "master", MergedSHA: sha,

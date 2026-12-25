@@ -58,6 +58,7 @@ const (
 	ItemMagnum   = "magnum"   // magnum's thread whose rebuttal waits for an answer
 	ItemFinding  = "finding"  // a finding of a handed review the fixer skipped without a word
 	ItemFindings = "findings" // magnum's review with work for the fixer
+	ItemPolish   = "polish"   // an optional finding judged worth a fix, whose review is no work by itself
 	ItemConflict = "conflict"
 )
 
@@ -199,7 +200,7 @@ func itemReason(it Item) NeedReason {
 		return ReasonRemark
 	case ItemMagnum:
 		return ReasonReply
-	case ItemFinding, ItemFindings:
+	case ItemFinding, ItemFindings, ItemPolish:
 		return ReasonFindings
 	case ItemConflict:
 		return ReasonConflict

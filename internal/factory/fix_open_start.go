@@ -80,6 +80,10 @@ type fixAsk struct {
 	CIChecks []string           `json:"ci_checks,omitempty"`
 	NoReview bool               `json:"no_review,omitempty"`
 	Free     bool               `json:"free,omitempty"`
+	// Polish are the threads of the optional findings judged worth a fix
+	// that the look's start is on (verdicts.go), its review leaving no other
+	// work.
+	Polish []int64 `json:"polish,omitempty"`
 }
 
 // askPath is ask.json of PR work w.
@@ -259,8 +263,11 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	ask.Free = !ci && fixwork.FreeConflict(s.f, s.work, s.needs)
 	// fix_manual.go: in a manual repository a head no review of magnum's stands at starts on the others alone, with no review
 	ask.NoReview = !ci && s.f.Sum == nil && s.f.Manual
+	if !ci {
+		ask.Polish = fixwork.PolishRoots(s.work)
+	}
 	var conflict *fixwork.Conflict
-	if sum := s.f.Sum; ask.NoReview || !ci && sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
+	if sum := s.f.Sum; ask.NoReview || !ci && len(ask.Polish) == 0 && sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
 		others, c, err := e.lookAlone(ctx, s, w)
 		var nothing nothingToFix
 		switch {

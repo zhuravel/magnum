@@ -5381,7 +5381,7 @@ never picks one of its options, and its entry asks which to take. Those go under
 the call stays yours, and so does a finding it fixed and pushed but could not answer (its thread is answered already, or its reply failed); each entry
 says `fixed in <sha7>.` or `not fixed.` after the finding's place. A P3 whose **Fix** ends so is optional:
 the fixer leaves the code as it is, posts no reply (on a PR the factory fixes under `autofix = "open"`, the
-factory posts the seen note in its thread: "A finding nobody works on", below) and lists it under `Optional
+factory answers it in its thread: "A finding nobody works on", below) and lists it under `Optional
 calls` in its report, with its
 options. Magnum raises no attention for it and the loop ends without you; the
 call is yours to take or leave at the merge (Autofix on anything open names it in the idle verdict, and
@@ -5725,8 +5725,9 @@ skill = "/Users/you/.config/magnum/skills/my-fix/SKILL.md"
   says "(in the fix for <earlier title>)") is polish: a re-review whose only new findings are such P3s ends the
   loop as done, under every autofix value ("the fix loop ends after 2 fix cycles: the re-review of <sha7> left only
   2 optional P3s in the loop's own fixes ("in the fix for …"), which start no cycle"). They stay posted as optional
-  findings, and no next cycle, autofix, look or `magnum fix` counts them as work; beside other work the next cycle
-  runs as before.
+  findings, and no next cycle, autofix, look or `magnum fix` counts them as work, but for the one start a PR gets on
+  optional findings judged worth a fix ("A finding nobody works on"); beside other work the next cycle runs as
+  before.
 - **Replies only.** The fixer pushed nothing and left nothing to you. It answered every finding in the
   threads. An info toast says "PR #N: claude-fix pushed nothing, replied to 3 findings". The judge reads the
   replies in its usual reply round.
@@ -6937,6 +6938,12 @@ later_without = ["claude-simplify"]  # round 1 runs the review roles of the repo
 second_judge = "wide"                # after a clean round of a Codex judge, one more with judge_fallback: wide | always | never
 left_blocks = false                  # true: P3 defects a round leaves open block the loop's exit as P2 ones do (default false)
 
+[factory.finding_verdict]            # one short model call judges the optional findings of your own PRs nobody works on
+command = ["claude", "-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]
+                                     # the prompt arrives on stdin; give the model no tools ([] = no finding is judged)
+timeout = "4m"                       # a call past it posts nothing and is tried again
+prompt = "factory-verdict.md"
+
 [factory.heartbeat]                  # each tick the daemon rechecks what holds its fix loops, with no agent
 enabled = true                       # false: no recheck
 off = ["review_waits"]               # rules it skips (default none)
@@ -6988,7 +6995,7 @@ stages = [
 
 - **Merging.** Your config's `[factory]` keys replace the built-in values. A `[[factory.role]]` named like a
   role overrides the keys it sets (any other name is appended), a `[factory.kinds.<name>]` replaces that
-  kind of task and keeps the others, `[factory.local_review]`, `[factory.heartbeat]` and the `codex_fallback`,
+  kind of task and keeps the others, `[factory.local_review]`, `[factory.finding_verdict]`, `[factory.heartbeat]` and the `codex_fallback`,
   `kind_by_jira_type` and `kind_words` tables merge entry by entry, and `[[factory.repo]]` blocks are appended.
 - **Limits and intervals.** `max_active`, `heavy_stages` and `[factory.local_review] cycles` (1 to 10) are
   at least 1; `[factory.local_review] extra_cycles` is 0 to 10 (default 2, 0 turns the extra rounds off); `[factory.local_review] cap_go_on` is an integer from 0 to 5 (default 2, 0 turns the go-on at the cap off); `[factory.local_review] max_rounds` is an integer from 0 to 30 (default 8, 0 turns the round limit off); `fix_go_on`
@@ -7460,33 +7467,34 @@ stages = [
   gh identity asks none, and the event says why. Your stop's hold of the head holds the answer and the request too,
   until the hold ends (a failed start's backoff holds neither). A body edited after the judgment, one the fixer
   judged to ask something of its own, and every such body on a watch with no look wait for you as before.
-- **A finding nobody works on.** On your own PR that the factory fixes, every finding of Magnum's gets an answer
-  in its thread, also when no fixer turn follows: once Magnum's review of the head is 10 minutes old, each
-  unresolved thread of Magnum's that holds no reply at all gets one seen note, when the PR's loop is at rest
-  (idle, or held with an end recorded) and autofix's look has decided on that review and starts nothing (its
-  verdict says it needs you, is idle, or is off). So only a watch with `autofix = "open"` gets the notes, and a
-  thread the loop left you as a call gets its note when the loop rests. The note says that the loop saw the
-  finding and, in fixed words, why nobody works on it now: "**Fix loop:** seen. This one is optional: no reply is
-  owed and it does not block the merge." for a P3 or a simplification, "**Fix loop:** seen, not fixed yet." for a
-  P0 to P2, then one of "Not worked on now: the loop waits for the author's decision on another finding of this
-  PR.", "… the loop stopped at its limit of 5 cycles.", "… the author stopped the loop.", "… automatic fixes are
-  off for this PR.", "… the loop stopped on an error and waits for the author.", "… the loop ended. It stays open
-  for the author." (for a P3 in the code of the loop's own fix: "Not worked on: the loop ended, and a finding in
-  the code of the loop's own fix starts no new fix cycle. It stays open for the author."). The reason is said
-  only by a loop that worked on this review; after a loop that ended on an older head, the note is its first
-  sentence alone. A call whose choice the review leaves to you gets "**Fix loop:** seen. The review leaves this
-  choice to the author, so the fixer changed nothing. Reply here with the choice." (a P3's: "This one is optional
-  and the choice is the author's, so the fixer changed nothing."). The daemon posts it with no agent, as the
-  identity that reviews the PR, with the judge's reply marker of kind `ack` and no fix marker, so it answers no
-  finding and starts no fix cycle, no reply round and no re-review: the finding stays as open as it was, and your
-  reply under the note counts as before. A note is no activity on the PR either: the board's UPDATED and
-  autofix's `settle_quiet` count from what happened before it, so a PR that is idle stays idle through its
-  notes, and `magnum comment` takes no note for a new round. The notes go out one at a time: a PR gets its next
-  note only after Magnum polled it again (each note is a review on GitHub, and Magnum's poll reads a PR's two
-  newest reviews, so a burst would hide your reply from it), none while Magnum's poll is behind or something on
-  the PR is newer than its last poll or than what Magnum's row of the PR shows, and one tick reads the threads
-  of 4 PRs at most. Each thread gets it once (`seen-notes.json` in
-  the PR's folder; `fix.seen_notes`), at most 20 a review, never edited. A colleague's PR, a muted PR, a thread
+- **A finding nobody works on.** On your own PR that the factory fixes, every optional finding of Magnum's (a P3 or
+  a simplification) gets a real answer in its thread, also when no fixer turn follows. Once Magnum's review of the
+  head is 10 minutes old, the PR's loop is at rest (idle, or held with an end recorded) and autofix's look starts
+  nothing on that review (its verdict is needs you, idle or off), one short model call
+  (`[factory.finding_verdict]`) judges the optional findings whose threads hold no reply. It gets the findings, their
+  files at the head and the PR's diff of them, and no tools. Its answer per finding:
+  - Worth a fix: a small and safe change, above all one the finding already holds or a missing test. The look starts
+    one fix loop on these findings, and the fixer's own reply is the answer. That start happens once in a PR's life,
+    and only when nothing else waits on the PR, autofix is on, no stop or failure holds the loop and the day's cap of
+    loops leaves one. Without a start the thread gets "Not fixed yet, but worth fixing: <why>."
+  - Not worth it: "Not fixed: <the reason in this code>. What stays at risk: <what can go wrong, and when>." The model
+    must quote the line of code its reason stands on. A quote that is not in the code counts as no judgment.
+  - No judgment (the model is unsure, or the call failed or ran out of time): nothing is posted. The board names
+    the finding as open and not judged, with its link. A failed call is tried again after 10 minutes, and once an
+    hour from the third failure on.
+
+  A finding whose choice the review leaves to you gets "This one is the author's choice: reply here with it." A P0 to
+  P2 gets no such reply: it holds the merge, and the board asks you. An older note that only said what the fix loop
+  does ("**Fix loop:** seen …") is edited in place to the real answer. Only a watch with `autofix = "open"` gets the
+  answers. The daemon posts them as the identity that reviews the PR, with the judge's reply marker of kind `ack` and
+  no fix marker, so an answer starts no fix cycle, no reply round and no re-review: the finding stays as open as it
+  was, and your reply under it counts as before. An answer is no activity on the PR either: the board's UPDATED and
+  autofix's `settle_quiet` count from what happened before it, and `magnum comment` takes no answer for a new round.
+  They go out one at a time: a PR gets its next one only after Magnum polled it again (each is a review on GitHub, and
+  Magnum's poll reads a PR's two newest reviews, so a burst would hide your reply from it), none while Magnum's poll
+  is behind or something on the PR is newer than its last poll or than what Magnum's row of the PR shows, and one tick
+  reads the threads of 4 PRs at most. Each thread gets one (`seen-notes.json` in the PR's folder; events
+  `fix.verdicts`, `fix.verdicts_failed`, `fix.seen_notes`), at most 20 a review. A colleague's PR, a muted PR, a thread
   someone else started and a PR reviewed as your own login get none.
 - **A pushed fix a reviewer cannot see.** The fix loop answers other reviewers, but it can wait an hour or more, for
   Magnum's re-review and then for a free loop. Meanwhile, on your own PR that the factory fixes, the daemon posts one

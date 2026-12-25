@@ -204,6 +204,9 @@ type fixLoop struct {
 	Free     string `json:"free,omitempty"`
 	Others   bool   `json:"others,omitempty"`
 	NoReview bool   `json:"no_review,omitempty"`
+	// Polish are the threads of the optional findings the loop's first cycle
+	// is on, judged worth a fix (verdicts.go).
+	Polish []int64 `json:"polish,omitempty"`
 	// ParkOwed is the park of the PR's fixer a loop's end could not make
 	// (its run still at work, you in its pane, herdr busy: fix_park.go),
 	// which the lane pays once nobody is at work in it (payFixParks), and
@@ -721,7 +724,7 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	}
 	if a, ok := e.queuedAsk(w); ok { // fix_open_start.go: the look's start, or a fix of the other reviewers' items alone
 		// fix_manual.go: NoReview, no review of magnum's at the head
-		l.Look, l.Others, l.NoReview = a.Look, a.Others, a.NoReview
+		l.Look, l.Others, l.NoReview, l.Polish = a.Look, a.Others, a.NoReview, a.Polish
 		if a.Free { // a start on a conflict alone that the day's cap left free, at the head it was queued at
 			l.Free = a.Head
 		}

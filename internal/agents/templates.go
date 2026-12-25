@@ -935,6 +935,10 @@ type RoleData struct {
 	// alone, and merges the base when the PR conflicts with it (the fix job
 	// starts on such a review only when one of the two waits).
 	NoFindings bool
+	// Polish is the fix prompt's too: the links of the review's optional
+	// findings the run changes code for, each judged worth a fix, and no
+	// other finding of it.
+	Polish []string
 	// NoReview is the fix prompt's too: magnum has not reviewed the PR's
 	// head, in a repository magnum reviews only when you ask (the
 	// factory's loop in a manual repository), so the prompt names no review,
@@ -1085,10 +1089,13 @@ type FixPromptInput struct {
 	HeadRef, ReviewURL, ReviewFile, ExternalFile, ReviewerLogin, DBLockCommand, FixReplyCommand string
 	FixSyncCommand, PushCommand, FixerLogin                                                     string
 	NoFindings, NoReview                                                                        bool
-	NotesParts                                                                                  NotesParts
-	ConflictBase, ConflictSHA                                                                   string
-	ConflictPaths                                                                               []string
-	OwnPR                                                                                       bool
+	// Polish are the links of the review's optional findings the run is on,
+	// each judged worth a fix; nil: a run on the whole review.
+	Polish                    []string
+	NotesParts                NotesParts
+	ConflictBase, ConflictSHA string
+	ConflictPaths             []string
+	OwnPR                     bool
 	// TakeDefaults: the fixer may take a call's safer option by default
 	// (RoleData.TakeDefaults).
 	TakeDefaults bool
@@ -1158,7 +1165,7 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
 		URL: pr.URL, Number: pr.Number, HeadSHA: cmp.Or(run.TargetSHA, pr.HeadSHA), ReportPath: report, RunID: run.ID,
 		HeadRef: in.HeadRef, ReviewURL: in.ReviewURL, ReviewFile: in.ReviewFile, ExternalFile: in.ExternalFile, ReviewerLogin: in.ReviewerLogin,
 		DBLockCommand: in.DBLockCommand, FixReplyCommand: in.FixReplyCommand, SkillPath: m.d.Config.SkillFile(config.RoleSkillPath(spec, m.d.Layout)),
-		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, NoReview: in.NoReview,
+		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, Polish: in.Polish, NoReview: in.NoReview,
 		NotesParts: in.NotesParts, OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile, HoldPush: in.HoldPush,
 		RetakeShots: in.RetakeShots, TakeDefaults: in.TakeDefaults, QAOnly: in.QAOnly && in.QAFile != "", QAFile: in.QAFile, QAEnv: in.QAEnv,
 	}

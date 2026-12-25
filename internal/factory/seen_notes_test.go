@@ -33,20 +33,11 @@ var appPR = PRRef{Repo: "example/app", Number: 7}
 
 const appPage = "https://github.com/example/app/pull/7"
 
-// The notes' words, as the tests expect them word for word.
+// The notes' words, as the tests expect them word for word: the fake model
+// (seenRig.verdicts) finds nothing worth a fix unless a test says so.
 const (
-	noteOptional     = "**Fix loop:** seen. This one is optional: no reply is owed and it does not block the merge."
-	noteOpen         = "**Fix loop:** seen, not fixed yet."
-	noteCall         = "**Fix loop:** seen. The review leaves this choice to the author, so the fixer changed nothing. Reply here with the choice."
-	noteOptionalCall = "**Fix loop:** seen. This one is optional and the choice is the author's, so the fixer changed nothing."
-
-	whyDecision = " Not worked on now: the loop waits for the author's decision on another finding of this PR."
-	whyCap5     = " Not worked on now: the loop stopped at its limit of 5 cycles."
-	whyAborted  = " Not worked on now: the author stopped the loop."
-	whyOff      = " Not worked on now: automatic fixes are off for this PR."
-	whyFailed   = " Not worked on now: the loop stopped on an error and waits for the author."
-	whyFallout  = " Not worked on: the loop ended, and a finding in the code of the loop's own fix starts no new fix cycle. It stays open for the author."
-	whyEnded    = " Not worked on now: the loop ended. It stays open for the author."
+	noteJudged = "Not fixed: The refund path never reaches `total`. What stays at risk: A cart with two refunds shows the old total."
+	noteCall   = "This one is the author's choice: reply here with it."
 )
 
 // The headings of magnum's findings, as its judge writes them.
@@ -69,6 +60,7 @@ type seenGitHub struct {
 	posts   []seenPost
 	postErr error
 	nextID  int64
+	edits   int
 }
 
 // seenPost is one reply the fake took: the identity that posted it, the
@@ -180,6 +172,34 @@ func (c seenClient) ReplyToReviewComment(_ context.Context, _, _ string, number 
 	return github.ReviewCommentReply{}, fmt.Errorf("no thread starts with comment %d", commentID)
 }
 
+// EditReviewComment replaces the text of comment id; only its author may.
+func (c seenClient) EditReviewComment(_ context.Context, _, _ string, id int64, body string) error {
+	g := c.g
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.postErr != nil {
+		return g.postErr
+	}
+	for number, ths := range g.threads {
+		for i, th := range ths {
+			for j, cm := range th.Comments {
+				if cm.ID != id {
+					continue
+				}
+				if acc := g.cfg.IdentityByName(c.id); acc == nil || !github.SameAccount(acc.Login, github.Account(cm.AuthorLogin, cm.AuthorType)) {
+					return errors.New("403: not its author")
+				}
+				th.Comments = slices.Clone(th.Comments)
+				th.Comments[j].Body = body
+				g.threads[number][i] = th
+				g.edits++
+				return nil
+			}
+		}
+	}
+	return errors.New("404")
+}
+
 func (seenClient) PullSHAs(context.Context, string, string, int) (string, string, error) {
 	return "", "", errSeenUnused
 }
@@ -219,6 +239,7 @@ type seenRig struct {
 	gh    *seenGitHub
 	reqs  *fakeMagnumRequests
 	w     registry.PRWork
+	model *verdictModel
 }
 
 func newSeenRig(t *testing.T) *seenRig {
@@ -234,6 +255,11 @@ func newSeenRig(t *testing.T) *seenRig {
 	r := &seenRig{harness: h, fixes: fixes, gh: gh, reqs: &fakeMagnumRequests{fixes: fixes}}
 	r.deps.MagnumRequests, r.e.d.MagnumRequests = r.reqs, r.reqs
 	r.w = r.own(appPR)
+	r.model = &verdictModel{verdicts: map[int64]string{}}
+	r.e.run = r.model
+	r.e.codeOf = func(context.Context, registry.PRWork, string, []verdictFinding) (verdictCode, error) {
+		return verdictCode{Files: []verdictFile{{Path: "app/total.rb", Text: "1\treturn total if refunds.empty?\n", Raw: "return total if refunds.empty?\n"}}}, nil
+	}
 	return r
 }
 
@@ -370,10 +396,20 @@ func heldForCall(id int64, at time.Time) func(l *fixLoop) {
 	}
 }
 
-// pass runs the seen notes' pass alone, as the tick calls it.
+// pass runs the seen notes' pass alone, as the tick calls it, and again for
+// each answer of the model's that came in, as the ticks they kick do.
 func (r *seenRig) pass() {
 	r.t.Helper()
-	r.e.seenNotes(r.ctx)
+	for {
+		r.e.seenNotes(r.ctx)
+		r.e.waitBackground()
+		r.e.verdicts.mu.Lock()
+		answered := len(r.e.verdicts.done) > 0
+		r.e.verdicts.mu.Unlock()
+		if !answered {
+			return
+		}
+	}
 }
 
 // passes runs the pass a minute apart, each after a poll of magnum's
@@ -658,11 +694,11 @@ func TestAStoppedLoopNotesEveryUnansweredThreadOnce(t *testing.T) {
 	}
 
 	r.wantNotes(map[int64]string{
-		101: noteOptional + whyDecision,
-		102: noteOptional + whyDecision,
-		103: noteOptional + whyDecision,
-		104: noteOptional + whyDecision,
-		105: noteOptional + whyDecision,
+		101: noteJudged,
+		102: noteJudged,
+		103: noteJudged,
+		104: noteJudged,
+		105: noteJudged,
 		106: noteCall,
 	})
 	for _, p := range r.gh.posted() {
@@ -769,7 +805,7 @@ func TestTheNotesLeaveAnIdlePRIdle(t *testing.T) {
 			l.Optional = append(l.Optional, fixwork.OptionalCall{Thread: id, URL: fmt.Sprintf("%s#discussion_r%d", appPage, id),
 				At: r.clock.Now().Add(-30 * time.Minute)})
 			threads = append(threads, seenThread(id, seenHeadP3, seenAuthorsCall))
-			want[id] = noteOptionalCall
+			want[id] = noteCall
 		}
 	})
 	r.gh.set(7, threads...)
@@ -832,10 +868,10 @@ func TestTheLookReadsASeenNoteAsNoAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.edit(appPR, func(l *FixLook) { l.Stands.At = r.clock.Now().Add(-5 * time.Minute) })
-		p3, p2 := seenThread(1601, seenHeadP3), seenThread(1602, seenHeadP2)
+		p3, p2 := seenThread(1601, seenHeadP3), seenThread(1602, seenHeadP3)
 		if noted {
-			p3 = seenAnswered(p3, "rev-ann[bot]", noteOptional+whyEnded+seenMarker(1))
-			p2 = seenAnswered(p2, "rev-ann[bot]", noteOpen+whyEnded+seenMarker(1))
+			p3 = seenAnswered(p3, "rev-ann[bot]", noteJudged+seenMarker(1))
+			p2 = seenAnswered(p2, "rev-ann[bot]", noteJudged+seenMarker(1))
 		}
 		r.gh.set(7, p3, p2)
 		r.fixTick()
@@ -863,143 +899,6 @@ func TestTheLookReadsASeenNoteAsNoAnswer(t *testing.T) {
 	if with.phase != without.phase || with.fixers != without.fixers || with.queued != without.queued {
 		t.Errorf("with the notes the work is %s, %d fixers, %d fixes queued; without them %s, %d, %d: a note starts and stops nothing",
 			with.phase, with.fixers, with.queued, without.phase, without.fixers, without.queued)
-	}
-}
-
-func TestANoteSaysTheLoopsState(t *testing.T) {
-	const (
-		p3, fallout, simplify, p2 = int64(201), int64(202), int64(203), int64(204)
-	)
-	all := func() []github.Thread {
-		return []github.Thread{seenThread(p3, seenHeadP3), seenThread(fallout, seenHeadFallout), seenThread(simplify, seenHeadSimplify), seenThread(p2, seenHeadP2)}
-	}
-	every := func(reason string) map[int64]string {
-		return map[int64]string{p3: noteOptional + reason, fallout: noteOptional + reason, simplify: noteOptional + reason, p2: noteOpen + reason}
-	}
-	off := func(u *registry.PRWorkUpdate) {
-		u.FixOff(&fixwork.FixOff{Since: t0.Add(-20 * time.Minute), By: "magnum fix --off"})
-	}
-	for _, tc := range []struct {
-		name    string
-		phase   string
-		loop    func(l *fixLoop)
-		set     func(u *registry.PRWorkUpdate)
-		verdict string // the look's ("": needs_you)
-		threads []github.Thread
-		want    map[int64]string
-	}{
-		{name: "held for the author's decision", phase: registry.PRWorkHeld, loop: heldForCall(290, t0.Add(-30*time.Minute)),
-			threads: append(all(), seenAnswered(seenThread(290, seenHeadP2, seenAuthorsCall), "zhuravel", "Keep the old total.")), want: every(whyDecision)},
-		{name: "the cap reached", phase: registry.PRWorkHeld, loop: loopEndedAs(causeCapped),
-			set: func(u *registry.PRWorkUpdate) { u.Set("cycle", 5) }, threads: all(), want: every(whyCap5)},
-		{name: "a cap of one cycle", phase: registry.PRWorkHeld, loop: loopEndedAs(causeCapped),
-			set: func(u *registry.PRWorkUpdate) { u.Set("cap", 1) }, threads: []github.Thread{seenThread(p2, seenHeadP2)},
-			want: map[int64]string{p2: noteOpen + " Not worked on now: the loop stopped at its limit of 1 cycle."}},
-		{name: "aborted", phase: registry.PRWorkIdle, loop: loopEndedAs("stopped"), threads: all(), want: every(whyAborted)},
-		{name: "off", phase: registry.PRWorkIdle, loop: loopEndedAs("ended"), set: off, verdict: fixwork.OpenOff, threads: all(), want: every(whyOff)},
-		{name: "off with no loop", phase: registry.PRWorkIdle, set: off, verdict: fixwork.OpenOff, threads: all(), want: every(whyOff)},
-		{name: "off, held with no end recorded", phase: registry.PRWorkHeld, loop: func(*fixLoop) {}, set: off, verdict: fixwork.OpenOff,
-			threads: all(), want: every(whyOff)},
-		{name: "failed", phase: registry.PRWorkHeld, loop: loopEndedAs(causeFailed), threads: all(), want: every(whyFailed)},
-		{name: "ended clean", phase: registry.PRWorkIdle, loop: loopEndedAs("done"), verdict: fixwork.OpenIdle, threads: all(), want: map[int64]string{
-			p3: noteOptional + whyEnded, fallout: noteOptional + whyFallout, simplify: noteOptional + whyEnded, p2: noteOpen + whyEnded}},
-		{name: "ended", phase: registry.PRWorkIdle, loop: loopEndedAs("ended"), verdict: fixwork.OpenIdle, threads: all(), want: map[int64]string{
-			p3: noteOptional + whyEnded, fallout: noteOptional + whyFallout, simplify: noteOptional + whyEnded, p2: noteOpen + whyEnded}},
-		{name: "a fallout finding that blocks is no polish", phase: registry.PRWorkIdle, loop: loopEndedAs("done"),
-			threads: []github.Thread{seenThread(p2, "**[P2] The refund is counted twice (in the fix for Wrong total)**")},
-			want:    map[int64]string{p2: noteOpen + whyEnded}},
-		{name: "P0 and P1 read as P2 does", phase: registry.PRWorkHeld, loop: loopEndedAs(causeFailed),
-			threads: []github.Thread{seenThread(p3, "**[P0] Every order is charged twice**"), seenThread(p2, "**[P1] The total is negative (missed earlier)**")},
-			want:    map[int64]string{p3: noteOpen + whyFailed, p2: noteOpen + whyFailed}},
-		{name: "the author's call", phase: registry.PRWorkHeld, loop: heldForCall(p2, t0.Add(-30*time.Minute)),
-			threads: []github.Thread{seenThread(p3, seenHeadP3), seenThread(p2, seenHeadP2, seenAuthorsCall)},
-			want:    map[int64]string{p3: noteOptional + whyDecision, p2: noteCall}},
-		{name: "an optional call", phase: registry.PRWorkIdle, loop: func(l *fixLoop) {
-			l.Ended = "done"
-			l.Optional = []fixwork.OptionalCall{{Thread: p3, URL: fmt.Sprintf("%s#discussion_r%d", appPage, p3), At: t0.Add(-30 * time.Minute)}}
-		}, threads: []github.Thread{seenThread(p3, seenHeadP3, seenAuthorsCall), seenThread(simplify, seenHeadSimplify)},
-			want: map[int64]string{p3: noteOptionalCall, simplify: noteOptional + whyEnded}},
-		{name: "an author's call no loop recorded", phase: registry.PRWorkIdle, loop: loopEndedAs("done"),
-			threads: []github.Thread{seenThread(p2, seenHeadP2, seenAuthorsCall), seenThread(p3, seenHeadP3, seenAuthorsCall)},
-			want:    map[int64]string{p2: noteOpen + whyEnded, p3: noteOptional + whyEnded}},
-		{name: "a call that is not the author's choice", phase: registry.PRWorkHeld, loop: func(l *fixLoop) {
-			l.Ended = causeNeedsYou
-			l.NeedsYou = []string{fmt.Sprintf("%d P2 app/total.rb:4: not fixed. The fix needs the billing team's answer", p2)}
-			l.Calls = map[string]time.Time{fmt.Sprint(p2): t0.Add(-30 * time.Minute)}
-		}, threads: []github.Thread{seenThread(p2, seenHeadP2), seenThread(p3, seenHeadP3)},
-			want: map[int64]string{p2: noteOpen, p3: noteOptional + whyDecision}},
-		{name: "held for you with no call in a thread", phase: registry.PRWorkHeld, loop: loopEndedAs(causeNeedsYou), threads: all(), want: every("")},
-		{name: "no loop ran", phase: registry.PRWorkIdle, verdict: fixwork.OpenIdle, threads: all(), want: every("")},
-		{name: "a heading that names no kind", phase: registry.PRWorkIdle, loop: loopEndedAs("done"),
-			threads: []github.Thread{seenThread(p3, "A remark with no heading"), seenThread(p2, seenHeadP2)}, want: map[int64]string{p2: noteOpen + whyEnded}},
-		{name: "an old optional simplification heading", phase: registry.PRWorkIdle, loop: loopEndedAs("done"),
-			threads: []github.Thread{seenThread(simplify, "**Simplification** (optional, no reply needed)")},
-			want:    map[int64]string{simplify: noteOptional + whyEnded}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newSeenRig(t)
-			var set []func(u *registry.PRWorkUpdate)
-			if tc.set != nil {
-				set = append(set, tc.set)
-			}
-			r.state(r.w, tc.phase, tc.loop, set...)
-			if tc.verdict != "" {
-				r.verdict(r.w, tc.verdict, headA, r.clock.Now().Add(-30*time.Minute))
-			}
-			r.gh.set(7, tc.threads...)
-			r.passes()
-			r.wantNotes(tc.want)
-			r.passes()
-			r.wantNotes(tc.want)
-		})
-	}
-}
-
-// The sentence that says why nobody works on a finding is read from a loop
-// that saw magnum's standing review: one of its cycles fixed that review,
-// or it pushed the head the review stands at. A record of an older head
-// (the loop ended or was stopped there, then you pushed and magnum reviewed
-// the new head) says nothing of this review: its threads get the lead
-// alone, and none while the look has not decided on the new review.
-func TestALoopRecordOlderThanTheReviewGivesNoReason(t *testing.T) {
-	const p3, p2 = int64(251), int64(252)
-	threads := func() []github.Thread { return []github.Thread{seenThread(p3, seenHeadP3), seenThread(p2, seenHeadP2)} }
-	lead := map[int64]string{p3: noteOptional, p2: noteOpen}
-	for _, tc := range []struct {
-		name    string
-		phase   string
-		loop    func(l *fixLoop)
-		pushed  string // a head the loop pushed ("": none)
-		verdict string
-		want    map[int64]string
-	}{
-		{name: "a loop that ended on an older head", phase: registry.PRWorkIdle, loop: loopEndedAs("done"), verdict: fixwork.OpenIdle, want: lead},
-		{name: "a loop the author stopped on an older head", phase: registry.PRWorkIdle, loop: loopEndedAs("stopped"), verdict: fixwork.OpenNeedsYou, want: lead},
-		{name: "a loop held at its cap on an older head", phase: registry.PRWorkHeld, loop: loopEndedAs(causeCapped), verdict: fixwork.OpenNeedsYou, want: lead},
-		{name: "the look has not decided on the new review", phase: registry.PRWorkIdle, loop: loopEndedAs("done"), verdict: fixwork.OpenWaits, want: nil},
-		{name: "the look starts a loop on the new review", phase: registry.PRWorkIdle, loop: loopEndedAs("stopped"), verdict: fixwork.OpenFixing, want: nil},
-		{name: "a loop that pushed the head the review stands at", phase: registry.PRWorkIdle, loop: loopEndedAs("done"), pushed: headA,
-			verdict: fixwork.OpenIdle, want: map[int64]string{p3: noteOptional + whyEnded, p2: noteOpen + whyEnded}},
-		{name: "a loop that pushed another head", phase: registry.PRWorkIdle, loop: loopEndedAs("done"), pushed: headB, verdict: fixwork.OpenIdle, want: lead},
-		{name: "a merge of the parent alone that pushed the head", phase: registry.PRWorkIdle, loop: func(l *fixLoop) {
-			l.Ended, l.Mode = "done", FixModeMerge
-		}, pushed: headA, verdict: fixwork.OpenIdle, want: lead},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newSeenRig(t)
-			w := r.state(r.w, tc.phase, tc.loop)
-			r.cycle(w, "r-older", r.clock.Now().Add(-89*time.Minute)) // the loop's cycle fixed magnum's review of the head before
-			if tc.pushed != "" {
-				push := []fixwork.CIPush{{Head: tc.pushed, At: r.clock.Now().Add(-80 * time.Minute)}}
-				if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Pushed(push) }); err != nil {
-					t.Fatal(err)
-				}
-			}
-			r.verdict(w, tc.verdict, headA, r.clock.Now().Add(-30*time.Minute))
-			r.gh.set(7, threads()...)
-			r.passes()
-			r.wantNotes(tc.want)
-		})
 	}
 }
 
@@ -1038,7 +937,7 @@ func TestANoteWaitsForTheLooksVerdictOnTheStandingReview(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSeenRig(t)
 			r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-			r.gh.set(7, seenThread(261, seenHeadP2))
+			r.gh.set(7, seenThread(261, seenHeadP3))
 			tc.edit(r)
 			r.passes()
 			if !tc.want {
@@ -1048,7 +947,7 @@ func TestANoteWaitsForTheLooksVerdictOnTheStandingReview(t *testing.T) {
 				}
 				return
 			}
-			r.wantNotes(map[int64]string{261: noteOpen + whyFailed})
+			r.wantNotes(map[int64]string{261: noteJudged})
 		})
 	}
 }
@@ -1058,7 +957,7 @@ func TestANoteWaitsForTheLooksVerdictOnTheStandingReview(t *testing.T) {
 // in those ticks. A queued fix is at work too, also under a pause.
 func TestALoopAtWorkGetsNoNote(t *testing.T) {
 	threads := func() []github.Thread {
-		return []github.Thread{seenThread(401, seenHeadP3), seenThread(402, seenHeadSimplify), seenThread(403, seenHeadP2), seenThread(404, seenHeadP2, seenAuthorsCall)}
+		return []github.Thread{seenThread(401, seenHeadP3), seenThread(402, seenHeadSimplify), seenThread(403, seenHeadP3), seenThread(404, seenHeadP2, seenAuthorsCall)}
 	}
 	for _, tc := range []struct {
 		name   string
@@ -1106,7 +1005,7 @@ func TestTheThreadsOfALoopThatStopsGetTheirNotesThen(t *testing.T) {
 
 	r.state(r.w, registry.PRWorkHeld, call)
 	r.passes()
-	r.wantNotes(map[int64]string{504: noteCall, 501: noteOptional + whyDecision})
+	r.wantNotes(map[int64]string{504: noteCall, 501: noteJudged})
 }
 
 // The pass never posts in the tick in which the lane brought the work to
@@ -1116,7 +1015,7 @@ func TestTheThreadsOfALoopThatStopsGetTheirNotesThen(t *testing.T) {
 func TestNoNoteGoesOutInTheTickTheLaneBroughtTheWorkToRest(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(511, seenHeadP2), seenThread(512, seenHeadP3))
+	r.gh.set(7, seenThread(511, seenHeadP3), seenThread(512, seenHeadP3))
 
 	r.pass()
 	r.wantNotes(nil)
@@ -1125,7 +1024,7 @@ func TestNoNoteGoesOutInTheTickTheLaneBroughtTheWorkToRest(t *testing.T) {
 	}
 	r.clock.Add(time.Minute)
 	r.pass()
-	r.wantNotes(map[int64]string{511: noteOpen + whyFailed})
+	r.wantNotes(map[int64]string{511: noteJudged})
 
 	// The loop ran again and ended otherwise: its rest is a new one.
 	r.clock.Add(time.Minute)
@@ -1135,10 +1034,10 @@ func TestNoNoteGoesOutInTheTickTheLaneBroughtTheWorkToRest(t *testing.T) {
 	})
 	r.polled()
 	r.pass()
-	r.wantNotes(map[int64]string{511: noteOpen + whyFailed})
+	r.wantNotes(map[int64]string{511: noteJudged})
 	r.clock.Add(time.Minute)
 	r.pass()
-	r.wantNotes(map[int64]string{511: noteOpen + whyFailed, 512: noteOptional + whyEnded})
+	r.wantNotes(map[int64]string{511: noteJudged, 512: noteJudged})
 }
 
 // Magnum's poll reads a PR's two newest reviews, and a note is a review of
@@ -1170,7 +1069,7 @@ func TestANoteWaitsUntilMagnumPolledPastTheLastWordOnThePR(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSeenRig(t)
 			r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-			r.gh.set(7, seenThread(521, seenHeadP2))
+			r.gh.set(7, seenThread(521, seenHeadP3))
 			last := r.clock.Now().Add(-10 * time.Second) // the last word on the PR
 			tc.edit(r, last)
 			r.pass() // sees the work at rest
@@ -1183,7 +1082,7 @@ func TestANoteWaitsUntilMagnumPolledPastTheLastWordOnThePR(t *testing.T) {
 			}
 			r.clock.Add(time.Second)
 			r.pass()
-			r.wantNotes(map[int64]string{521: noteOpen + whyFailed})
+			r.wantNotes(map[int64]string{521: noteJudged})
 		})
 	}
 
@@ -1192,8 +1091,8 @@ func TestANoteWaitsUntilMagnumPolledPastTheLastWordOnThePR(t *testing.T) {
 	t.Run("a reply in a thread that magnum has not polled yet", func(t *testing.T) {
 		r := newSeenRig(t)
 		r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-		r.gh.set(7, seenThread(531, seenHeadP2),
-			seenAnsweredAt(seenThread(532, seenHeadP2), "zhuravel", "This one is wrong: the total is frozen.", r.clock.Now().Add(-5*time.Second)))
+		r.gh.set(7, seenThread(531, seenHeadP3),
+			seenAnsweredAt(seenThread(532, seenHeadP3), "zhuravel", "This one is wrong: the total is frozen.", r.clock.Now().Add(-5*time.Second)))
 		r.pass() // sees the work at rest
 		r.pass()
 		r.wantNotes(nil)
@@ -1209,7 +1108,7 @@ func TestANoteWaitsUntilMagnumPolledPastTheLastWordOnThePR(t *testing.T) {
 		r.clock.Add(time.Minute)
 		r.polled() // magnum's row shows the reply by now
 		r.pass()
-		r.wantNotes(map[int64]string{531: noteOpen + whyFailed})
+		r.wantNotes(map[int64]string{531: noteJudged})
 	})
 }
 
@@ -1220,7 +1119,7 @@ func TestANoteWaitsUntilMagnumPolledPastTheLastWordOnThePR(t *testing.T) {
 func TestAPRGetsOneNoteBetweenTwoPolls(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(541, seenHeadP2), seenThread(542, seenHeadP3), seenThread(543, seenHeadSimplify))
+	r.gh.set(7, seenThread(541, seenHeadP3), seenThread(542, seenHeadP3), seenThread(543, seenHeadSimplify))
 	radar := func(at time.Time) { // magnum's last good poll of the watch
 		r.fixes.mu.Lock()
 		defer r.fixes.mu.Unlock()
@@ -1259,7 +1158,7 @@ func TestAPRGetsOneNoteBetweenTwoPolls(t *testing.T) {
 	r.fixes.polls = nil // magnum polls well from here on
 	r.fixes.mu.Unlock()
 	r.passes()
-	r.wantNotes(map[int64]string{541: noteOpen + whyFailed, 542: noteOptional + whyFailed, 543: noteOptional + whyFailed})
+	r.wantNotes(map[int64]string{541: noteJudged, 542: noteJudged, 543: noteJudged})
 }
 
 // With the review daemon down or its poll behind, magnum's row of the PR
@@ -1282,7 +1181,7 @@ func TestNoNoteGoesOutWhileMagnumsPollIsBehind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSeenRig(t)
 			r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-			r.gh.set(7, seenThread(551, seenHeadP2))
+			r.gh.set(7, seenThread(551, seenHeadP3))
 			r.pass() // sees the work at rest
 			r.fixes.mu.Lock()
 			tc.edit(r)
@@ -1298,7 +1197,7 @@ func TestNoNoteGoesOutWhileMagnumsPollIsBehind(t *testing.T) {
 			r.fixes.polls, r.fixes.passErr = nil, nil // magnum polls again
 			r.fixes.mu.Unlock()
 			r.pass()
-			r.wantNotes(map[int64]string{551: noteOpen + whyFailed})
+			r.wantNotes(map[int64]string{551: noteJudged})
 		})
 	}
 }
@@ -1315,7 +1214,7 @@ func TestNoNoteGoesOutOverAReplyMagnumsRowDoesNotShow(t *testing.T) {
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
 	replied := r.clock.Now().Add(-time.Minute) // two poll intervals ago: magnum's radar answered since, its details read failed
 	r.gh.set(7,
-		seenAnsweredAt(seenThread(561, seenHeadP2), "alice", "The old orders are frozen: it stays.", replied),
+		seenAnsweredAt(seenThread(561, seenHeadP3), "alice", "The old orders are frozen: it stays.", replied),
 		seenThread(562, seenHeadP3), seenThread(563, seenHeadSimplify))
 	shown := *r.fixes.looks[appPR].PR.GHUpdatedAt
 	if !shown.Before(replied) {
@@ -1350,15 +1249,15 @@ func TestNoNoteGoesOutOverAReplyMagnumsRowDoesNotShow(t *testing.T) {
 		t.Fatalf("after magnum's poll the row's GitHub time is %s, want the reply's %s", got, replied)
 	}
 	r.pass()
-	r.wantNotes(map[int64]string{562: noteOptional + whyFailed})
+	r.wantNotes(map[int64]string{562: noteJudged})
 	// The same holds for the note: while the row does not show it, the
 	// second one stays in, whatever the radar's record says.
 	r.clock.Add(seenNoteRetry)
 	r.pass()
-	r.wantNotes(map[int64]string{562: noteOptional + whyFailed})
+	r.wantNotes(map[int64]string{562: noteJudged})
 	r.clock.Add(seenNoteRetry)
 	r.passes()
-	r.wantNotes(map[int64]string{562: noteOptional + whyFailed, 563: noteOptional + whyFailed})
+	r.wantNotes(map[int64]string{562: noteJudged, 563: noteJudged})
 }
 
 func TestAnAnsweredThreadGetsNoNote(t *testing.T) {
@@ -1370,18 +1269,18 @@ func TestAnAnsweredThreadGetsNoNote(t *testing.T) {
 	theirs.Comments[0].AuthorLogin, theirs.Comments[0].AuthorType, theirs.Comments[0].AuthorAssociation = "alice", "User", "MEMBER"
 	otherBot := seenThread(606, seenHeadP3)
 	otherBot.Comments[0].AuthorLogin = "lint-app"
-	long := seenThread(607, seenHeadP2)
+	long := seenThread(607, seenHeadP3)
 	long.CommentCount = 120 // GitHub counts replies the read did not carry
 	r.gh.set(7,
-		seenAnswered(seenThread(601, seenHeadP2), "zhuravel", "won't fix: the old orders are frozen"),
-		seenAnswered(seenThread(602, seenHeadP2), "fixer-app[bot]", "Fixed in abc1234.\n\n"+postreview.FixReplyMarker),
-		seenAnswered(seenThread(603, seenHeadP2), "rev-ann[bot]", "Still wrong at the head.\n\n"+postreview.ReplyMarker("r-review-2", postreview.ReplyRebuttal)),
+		seenAnswered(seenThread(601, seenHeadP3), "zhuravel", "won't fix: the old orders are frozen"),
+		seenAnswered(seenThread(602, seenHeadP3), "fixer-app[bot]", "Fixed in abc1234.\n\n"+postreview.FixReplyMarker),
+		seenAnswered(seenThread(603, seenHeadP3), "rev-ann[bot]", "Still wrong at the head.\n\n"+postreview.ReplyMarker("r-review-2", postreview.ReplyRebuttal)),
 		resolved, theirs, otherBot, long,
 		seenThread(608, seenHeadP3))
 
 	r.passes()
 
-	r.wantNotes(map[int64]string{608: noteOptional + whyFailed})
+	r.wantNotes(map[int64]string{608: noteJudged})
 }
 
 func TestAColleaguesPRGetsNoNote(t *testing.T) {
@@ -1438,7 +1337,7 @@ func TestAColleaguesPRGetsNoNote(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSeenRig(t)
 			r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-			r.gh.set(7, seenThread(701, seenHeadP3), seenThread(702, seenHeadP2))
+			r.gh.set(7, seenThread(701, seenHeadP3), seenThread(702, seenHeadP3))
 			tc.edit(r)
 			r.passes() // the pass alone: a tick's lane imports a PR handed over, and it is the factory's then
 			r.clock.Add(time.Hour)
@@ -1458,7 +1357,7 @@ func TestANoteNeverGoesOutUnderTheAuthorsName(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
 	r.edit(appPR, func(l *FixLook) { l.PR.Identity = "zhuravel" })
-	th := seenThread(801, seenHeadP2)
+	th := seenThread(801, seenHeadP3)
 	th.Comments[0].AuthorLogin, th.Comments[0].AuthorType = "zhuravel", "User"
 	r.gh.set(7, th)
 	r.passes()
@@ -1470,7 +1369,7 @@ func TestANoteNeverGoesOutUnderTheAuthorsName(t *testing.T) {
 func TestAReviewYoungerThanTenMinutesGetsNoNote(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(901, seenHeadP2))
+	r.gh.set(7, seenThread(901, seenHeadP3))
 	posted := r.clock.Now().Add(-9 * time.Minute)
 	r.edit(appPR, func(l *FixLook) { l.Stands.At, l.PR.UpdatedAt = posted, posted })
 	r.verdict(r.w, fixwork.OpenNeedsYou, headA, posted.Add(time.Minute))
@@ -1486,7 +1385,7 @@ func TestAReviewYoungerThanTenMinutesGetsNoNote(t *testing.T) {
 
 	r.clock.Add(time.Second)
 	r.pass()
-	r.wantNotes(map[int64]string{901: noteOpen + whyFailed})
+	r.wantNotes(map[int64]string{901: noteJudged})
 }
 
 func TestAHeadMagnumHasNotReviewedGetsNoNote(t *testing.T) {
@@ -1501,7 +1400,7 @@ func TestAHeadMagnumHasNotReviewedGetsNoNote(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSeenRig(t)
 			r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-			r.gh.set(7, seenThread(951, seenHeadP2))
+			r.gh.set(7, seenThread(951, seenHeadP3))
 			r.edit(appPR, tc.edit)
 			r.verdict(r.w, fixwork.OpenNeedsYou, r.fixes.looks[appPR].PR.HeadSHA, r.clock.Now().Add(-30*time.Minute))
 			r.passes()
@@ -1526,7 +1425,7 @@ func TestTheCapsHold(t *testing.T) {
 		many = append(many, seenThread(1000+int64(i), seenHeadP3))
 	}
 	r.gh.set(7, many...)
-	r.gh.set(8, seenThread(2001, seenHeadP3), seenThread(2002, seenHeadP2), seenThread(2003, seenHeadSimplify))
+	r.gh.set(8, seenThread(2001, seenHeadP3), seenThread(2002, seenHeadP3), seenThread(2003, seenHeadSimplify))
 
 	for range 30 {
 		a, b := r.count(7), r.count(8)
@@ -1588,11 +1487,13 @@ func TestATickReadsAtMostFourPRsThreads(t *testing.T) {
 	rig := func(t *testing.T) *seenRig {
 		t.Helper()
 		r := newSeenRig(t)
-		r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-		r.gh.set(7, seenThread(7001, seenHeadP2))
+		// calls of the author's, whose words need no model
+		r.state(r.w, registry.PRWorkHeld, heldForCall(7001, r.clock.Now()))
+		r.gh.set(7, seenThread(7001, seenHeadP2, seenAuthorsCall))
 		for n := 8; n <= 12; n++ {
-			r.state(r.own(PRRef{Repo: "example/app", Number: n}), registry.PRWorkHeld, loopEndedAs(causeFailed))
-			r.gh.set(n, seenThread(int64(n)*1000+1, seenHeadP2))
+			id := int64(n)*1000 + 1
+			r.state(r.own(PRRef{Repo: "example/app", Number: n}), registry.PRWorkHeld, heldForCall(id, r.clock.Now()))
+			r.gh.set(n, seenThread(id, seenHeadP2, seenAuthorsCall))
 		}
 		r.pass()
 		if n := r.gh.threadReads(); n != 0 {
@@ -1643,7 +1544,7 @@ func TestATickReadsAtMostFourPRsThreads(t *testing.T) {
 	t.Run("reads that plan nothing", func(t *testing.T) {
 		r := rig(t)
 		for n := 7; n <= 12; n++ {
-			r.gh.set(n, seenAnswered(seenThread(int64(n)*1000+1, seenHeadP2), "zhuravel", "won't fix"))
+			r.gh.set(n, seenAnswered(seenThread(int64(n)*1000+1, seenHeadP3), "zhuravel", "won't fix"))
 		}
 		r.clock.Add(time.Minute)
 		r.pass()
@@ -1658,7 +1559,7 @@ func TestATickReadsAtMostFourPRsThreads(t *testing.T) {
 func TestAFailedPostIsTriedAgainLater(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(1101, seenHeadP3), seenThread(1102, seenHeadP2, seenAuthorsCall))
+	r.gh.set(7, seenThread(1101, seenHeadP3), seenThread(1102, seenHeadP3))
 	r.gh.postErr = errors.New("502 Bad Gateway")
 
 	r.pass() // sees the work at rest
@@ -1681,14 +1582,14 @@ func TestAFailedPostIsTriedAgainLater(t *testing.T) {
 	}
 	r.clock.Add(time.Minute)
 	r.passes()
-	r.wantNotes(map[int64]string{1101: noteOptional + whyFailed, 1102: noteOpen + whyFailed})
+	r.wantNotes(map[int64]string{1101: noteJudged, 1102: noteJudged})
 }
 
 // A read of the threads that fails posts nothing and is tried again later.
 func TestAFailedReadOfTheThreadsPostsNothing(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(1201, seenHeadP2))
+	r.gh.set(7, seenThread(1201, seenHeadP3))
 	r.gh.fail(errors.New("503 Service Unavailable"))
 	r.pass() // sees the work at rest
 	r.pass()
@@ -1698,7 +1599,7 @@ func TestAFailedReadOfTheThreadsPostsNothing(t *testing.T) {
 	r.wantNotes(nil)
 	r.clock.Add(10 * time.Minute)
 	r.pass()
-	r.wantNotes(map[int64]string{1201: noteOpen + whyFailed})
+	r.wantNotes(map[int64]string{1201: noteJudged})
 }
 
 // A list of threads GitHub cut short is no whole look: the note it shows
@@ -1706,13 +1607,13 @@ func TestAFailedReadOfTheThreadsPostsNothing(t *testing.T) {
 func TestAThreadListCutShortIsReadAgain(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(1301, seenHeadP2))
+	r.gh.set(7, seenThread(1301, seenHeadP3))
 	r.gh.mu.Lock()
 	r.gh.cut = true
 	r.gh.mu.Unlock()
 	r.pass() // sees the work at rest
 	r.pass()
-	r.wantNotes(map[int64]string{1301: noteOpen + whyFailed})
+	r.wantNotes(map[int64]string{1301: noteJudged})
 	reads := r.gh.threadReads()
 	r.gh.mu.Lock()
 	r.gh.cut = false
@@ -1724,7 +1625,7 @@ func TestAThreadListCutShortIsReadAgain(t *testing.T) {
 	if got := r.gh.threadReads(); got == reads {
 		t.Fatal("the pass after a list cut short read no thread, want it to look again")
 	}
-	r.wantNotes(map[int64]string{1301: noteOpen + whyFailed, 1302: noteOptional + whyFailed})
+	r.wantNotes(map[int64]string{1301: noteJudged, 1302: noteJudged})
 }
 
 // "Never a second note" rests on the pass's own record, not on GitHub's
@@ -1735,15 +1636,15 @@ func TestAThreadTheRecordSaysWasNotedGetsNoSecondNote(t *testing.T) {
 	t.Run("a read that does not show the note", func(t *testing.T) {
 		r := newSeenRig(t)
 		r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-		r.gh.set(7, seenThread(1701, seenHeadP2))
+		r.gh.set(7, seenThread(1701, seenHeadP3))
 		r.gh.mu.Lock()
 		r.gh.cut = true // no whole look: the pass reads again ten minutes later
 		r.gh.mu.Unlock()
 		r.pass() // sees the work at rest
 		r.pass()
-		r.wantNotes(map[int64]string{1701: noteOpen + whyFailed})
+		r.wantNotes(map[int64]string{1701: noteJudged})
 
-		r.gh.set(7, seenThread(1701, seenHeadP2)) // GitHub lists the thread as it was before the note
+		r.gh.set(7, seenThread(1701, seenHeadP3)) // GitHub lists the thread as it was before the note
 		reads := r.gh.threadReads()
 		r.clock.Add(10 * time.Minute)
 		r.passes()
@@ -1788,7 +1689,7 @@ func TestNoNoteGoesOutWhileTheFactoryFixesNothingOrDrains(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSeenRig(t)
 			r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-			r.gh.set(7, seenThread(1401, seenHeadP2))
+			r.gh.set(7, seenThread(1401, seenHeadP3))
 			r.pass() // sees the work at rest
 			tc.edit(r)
 			r.passes()
@@ -1806,7 +1707,7 @@ func TestNoNoteGoesOutWhileTheFactoryFixesNothingOrDrains(t *testing.T) {
 func TestAPRTheLookLeftGetsNoRecord(t *testing.T) {
 	r := newSeenRig(t)
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(1451, seenHeadP2))
+	r.gh.set(7, seenThread(1451, seenHeadP3))
 	record := filepath.Join(r.e.workDir(r.w), "seen-notes.json")
 	if err := os.Remove(r.e.openPath(r.w)); err != nil {
 		t.Fatal(err)
@@ -1837,7 +1738,7 @@ func TestTheNotesWaitForTheGitHubBudget(t *testing.T) {
 	r := newSeenRig(t)
 	r.cfg.GitHub.BudgetFloor = 500
 	r.state(r.w, registry.PRWorkHeld, loopEndedAs(causeFailed))
-	r.gh.set(7, seenThread(1501, seenHeadP2))
+	r.gh.set(7, seenThread(1501, seenHeadP3))
 	r.gh.mu.Lock()
 	r.gh.rates["talkable-app"] = github.RateLimit{Limit: 5000, Remaining: 100, ResetAt: r.clock.Now().Add(30 * time.Minute)}
 	r.gh.mu.Unlock()
@@ -1848,5 +1749,5 @@ func TestTheNotesWaitForTheGitHubBudget(t *testing.T) {
 	}
 	r.clock.Add(31 * time.Minute)
 	r.passes()
-	r.wantNotes(map[int64]string{1501: noteOpen + whyFailed})
+	r.wantNotes(map[int64]string{1501: noteJudged})
 }
