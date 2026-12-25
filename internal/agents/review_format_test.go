@@ -2553,6 +2553,14 @@ func saysTheEnvRuleOnce(t *testing.T, name, text string) {
 	}
 }
 
+// findingVerdictFixture has the shape of the factory's verdict data
+// (internal/factory verdictPromptData, which this package cannot import).
+type findingVerdictFixture struct {
+	Findings []struct{ ID, Path, Line, Body string }
+	Files    []struct{ Path, Text string }
+	Diff     string
+}
+
 // envRulePrompts are the prompt files whose own text carries the rule, each
 // with the data it renders with. The factory's prompts (factory-*.md) render
 // with the factory's data and are held to the rule in internal/factory.
@@ -2564,6 +2572,7 @@ func envRulePrompts() map[string]any {
 		"claude-review-local.md": localReviewer(),
 		"claude-simplify.md":     roleFixture(),
 		"fix.md":                 fixFixture(),
+		"finding-verdict.md":     findingVerdictFixture{Findings: []struct{ ID, Path, Line, Body string }{{ID: "1", Path: "app/a.rb", Line: "1", Body: "P3"}}, Diff: "+a"},
 		"judge-own-pass.md":      judgeFixture(),
 		"judge-initial.md":       judgeFixture(),
 		"judge-rereview.md":      judgeFixture(),

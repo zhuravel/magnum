@@ -1021,10 +1021,10 @@ func TestEveryDefaultPromptHasAGolden(t *testing.T) {
 	want := []string{"claude-rereview.md", "claude-restart.md", "claude-review-local.md", "claude-review.md", "claude-simplify.md", "codex-review.sh", "fix.md", "held-edit.md", "judge-continue.md",
 		"judge-initial.md", "judge-nudge.md", "judge-own-pass.md", "judge-recovery.md", "judge-rereview.md", "model-fallback.md", "notes-critic.md", "notes-curate.md", "retro.md",
 		"skill-edit.md", "staging-resolve.md", "triage.md", "whiteboard.md"}
-	// The factory's prompts (factory-*.md) render with the factory's own data
+	// The factory's prompts (factory-*.md, finding-verdict.md) render with the factory's own data
 	// (internal/factory), not the review pipeline's three shapes, and are
 	// tested there.
-	got := slices.DeleteFunc(prompts.Names(), func(n string) bool { return strings.HasPrefix(n, "factory-") })
+	got := slices.DeleteFunc(prompts.Names(), func(n string) bool { return strings.HasPrefix(n, "factory-") || n == "finding-verdict.md" })
 	if !slices.Equal(got, want) {
 		t.Fatalf("prompts.Names() = %v, want %v (add a golden case)", got, want)
 	}
