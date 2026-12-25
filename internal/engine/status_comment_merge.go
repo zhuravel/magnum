@@ -356,12 +356,13 @@ const mergeOwnStart = fixwork.OpenStalePolls * time.Minute
 // only the day's cap of loops keeps it (mergeLoopsUsed); under "own" magnum
 // just posted a review of the head with fix work that is no approval, and no
 // loop moved since. A verdict from before the factory's loop moved last starts
-// none: what it names is what that loop had. No other autofix starts one.
+// none: what it names is what that loop had; what holds the next start is
+// said all the same (mergeFix.rests). No other autofix starts one.
 func (s mergeSays) due(pr store.PR, fix *mergeFix, review *store.ReviewSummary, now time.Time) bool {
 	switch s.autofix {
 	case config.AutofixOpen:
 		v := s.verdict
-		if !s.current(pr) || fix.loop != nil && fix.loop.PhaseAt.After(v.At) {
+		if !s.current(pr) {
 			return false
 		}
 		if fix.loop != nil {
@@ -370,6 +371,10 @@ func (s mergeSays) due(pr store.PR, fix *mergeFix, review *store.ReviewSummary, 
 				reviewed = review.At
 			}
 			fix.stop = fix.loop.Look.Stopped.Holds(pr.HeadSHA, reviewed)
+			if fix.loop.PhaseAt.After(v.At) {
+				fix.rests()
+				return false
+			}
 		}
 		switch {
 		case v.Verdict == OpenFixing, v.Verdict == OpenWaits && v.Open > 0:
@@ -509,6 +514,19 @@ func (f *mergeFix) start() bool {
 	}
 	*state = waits.MergeFixNone
 	return !f.factory || f.looks
+}
+
+// rests gives a loop that ended with nothing to say, before the look decided
+// again, what holds the next one: your stop, or what the daemon that fixes
+// the PR starts none for (hold).
+func (f *mergeFix) rests() {
+	switch {
+	case f.fix.State != waits.MergeFixNone:
+	case f.stop:
+		f.fix.State = waits.MergeFixStopped
+	default:
+		f.fix.State = f.hold
+	}
 }
 
 // mergeFixOf is pr's fix loop by who fixes the PR: the factory's (loops)

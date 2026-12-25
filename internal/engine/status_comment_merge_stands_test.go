@@ -188,3 +188,27 @@ func TestABlockWhoseRulesCannotBeReadKeepsItsWords(t *testing.T) {
 		t.Error("a read is due in a repository no watch covers")
 	}
 }
+
+// Right after a loop ended, before the look decided again, the line says
+// what holds the next one: a pause of the factory, or your stop of the head.
+func TestAHoldIsSaidBeforeTheLookDecidesAgain(t *testing.T) {
+	h := mergeLineHarness(t)
+	h.mergeReviewed(mergeOwn(statusHead), mergeResultProblem)
+	db := h.mergeFactory(h.pr(7))
+	h.cfg.Pipeline.Autofix = config.AutofixOpen
+	h.mergeRuleVerdict("fixing", "fixing, cycle 1 of 5", h.clock.Now(), "")
+	h.advance(5 * time.Minute)
+	h.mergeWork(db, "idle", h.clock.Now(), statusHead, 1, 5, "", `{"ended":"done"}`)
+	h.mergeLooked(h.clock.Now())
+	if got := h.mergeLineNow(); got != mergeNobody+mergeLeft {
+		t.Fatalf("nothing holds: %q\nwant %q", got, mergeNobody+mergeLeft)
+	}
+	h.mergePause(true)
+	if got, want := h.mergeLineNow(), mergeNobody+"automatic fixes are paused, "+mergeLeft; got != want {
+		t.Errorf("paused: %q\nwant %q", got, want)
+	}
+	h.mergeLedger(db, `{"stopped":{"head":"`+statusHead+`","at":"2027-01-01T00:00:00Z"}}`)
+	if got, want := h.mergeLineNow(), mergeNobody+"the author stopped the fix loop, "+mergeLeft; got != want {
+		t.Errorf("stopped: %q\nwant %q", got, want)
+	}
+}
