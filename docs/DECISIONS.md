@@ -49982,6 +49982,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestAHeldMovesNextWaitCountsAnew`; `TestAMoveHeldForTwentyMinutesNeverAlerts` pins the rest. No migration, no new
   key, no new dependency.
 
+- **A fixer parked for its checkout's move waits out an outage of the pane server** (2026-12-25, amends "The factory
+  parks a fixer that reloads the project config before its checkout moves"). A resume that failed ended the loop. So
+  a pane server that did not answer for one moment ended a cycle whose next try would have worked.
+  - `herdr.ErrUnavailable` in the resume is a `WaitError` now, as a cancelled start is: the turn is not given, and the
+    next tick resumes the same conversation. Every other error, a timeout too, ends the turn as before, since only an
+    unreachable server says that the session itself is not at fault.
+  - The next try must find the parked conversation again. The start that the outage cut leaves a session row that never
+    came up, newer than the parked one, and the try took that row for the fixer. `movedUnder` skips such rows (still
+    starting, or lost with no session id). A daemon stopped in the middle of a resume left the same row, so that case
+    is mended too.
+  Tests, failing first: `TestAResumeAfterAMoveWaitsOutAPaneServersOutage` and
+  `TestAResumeThatFailsAfterAnOutageStillFails`, which also pins that every other error ends the turn. No migration, no
+  new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

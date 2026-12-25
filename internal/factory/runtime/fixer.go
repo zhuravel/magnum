@@ -644,7 +644,8 @@ const FixerContinued = "continued"
 // Under the holds of a start (a pause still in force, the drain: a
 // *WaitError); a session that is no longer live is ErrFixerGone, but for one
 // ParkReloading parked for a move of the checkout, which is resumed first
-// (fixer_move.go), and one whose pane acts as another identity than f.Role's now (fixRenewKeys: the
+// (fixer_move.go; a pane server that does not answer then is a *WaitError),
+// and one whose pane acts as another identity than f.Role's now (fixRenewKeys: the
 // fix identity or the App's user_id changed during the pause, the
 // reviewer's B5 on T4a.2b) is ErrFixerIdentity, with nothing sent: the turn
 // must not go on as the old identity. Past those, the run the pause ended
@@ -665,10 +666,7 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
 	if _, err := r.mayStart(ctx, f.Role); err != nil {
 		return FixerTurn{}, err
 	}
-	s, err := r.liveFixer(ctx, pr, f.Key, f.Role.Name)
-	if errors.Is(err, ErrFixerGone) {
-		s, err = r.backAfterMove(ctx, pr, f, err) // fixer_move.go
-	}
+	s, err := r.fixerToContinue(ctx, pr, f) // fixer_move.go
 	if err != nil {
 		return FixerTurn{}, err
 	}

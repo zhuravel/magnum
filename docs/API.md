@@ -25427,15 +25427,16 @@ func (r *Runtime) CompactFixer(ctx context.Context, work int64, role string) err
 func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn, error)
     ContinueFixer goes on with a fixer's turn whose run paused (a usage limit,
     a logout, an overload: the run was abandoned as paused) once its kind's
-    pause is over, in the same live session, which keeps the conversation (the
-    reviewer's P2-3 on T4a.2): a new run of kind fix in it, recorded by the
-    lane (f.Record) before its prompt (f.Text) goes out. Under the holds of a
-    start (a pause still in force, the drain: a *WaitError); a session that
-    is no longer live is ErrFixerGone, but for one ParkReloading parked for
-    a move of the checkout, which is resumed first (fixer_move.go), and one
-    whose pane acts as another identity than f.Role's now (fixRenewKeys: the
-    fix identity or the App's user_id changed during the pause, the reviewer's
-    B5 on T4a.2b) is ErrFixerIdentity, with nothing sent: the turn must not go
+    pause is over, in the same live session, which keeps the conversation
+    (the reviewer's P2-3 on T4a.2): a new run of kind fix in it, recorded
+    by the lane (f.Record) before its prompt (f.Text) goes out. Under the
+    holds of a start (a pause still in force, the drain: a *WaitError);
+    a session that is no longer live is ErrFixerGone, but for one ParkReloading
+    parked for a move of the checkout, which is resumed first (fixer_move.go;
+    a pane server that does not answer then is a *WaitError), and one whose
+    pane acts as another identity than f.Role's now (fixRenewKeys: the fix
+    identity or the App's user_id changed during the pause, the reviewer's B5
+    on T4a.2b) is ErrFixerIdentity, with nothing sent: the turn must not go
     on as the old identity. Past those, the run the pause ended (f.Paused) is
     marked FixerContinued before the new run is made (F1 of T4a.3b's review),
     so a crash between the two leaves a turn the restart goes on with, never one
