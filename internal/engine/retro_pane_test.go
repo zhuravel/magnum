@@ -510,7 +510,9 @@ func TestASlowReplyOfAPaneAgentDoesNotRunItsTurnOutOfTime(t *testing.T) {
 	job := p.job(run, 7)
 	enough := int64(p.cfg.Learn.Timeout.Duration/p.step) + 10
 	p.ag.reply = func(int, string) bool {
-		for from := p.polls.Load(); p.polls.Load() < from+enough && p.ctx.Err() == nil; {
+		// The bound ends a nudged turn's reply, whose polls never come.
+		bound := time.Now().Add(clockGuard)
+		for from := p.polls.Load(); p.polls.Load() < from+enough && p.ctx.Err() == nil && time.Now().Before(bound); {
 			time.Sleep(time.Millisecond)
 		}
 		validAnswer(t, job)
