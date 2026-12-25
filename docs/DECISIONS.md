@@ -29409,6 +29409,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
   next push is the author's move). Tests, failing first: TestAStoppedThreadWhoseLastAnswerIsAFixIsNoStalemate,
   TestAStartDropsAStalemateThatEndedInAFix, TestARoundsStopSaysWhetherItsLastAnswerIsAFix and
   TestAFixStandsWhenItsAuthorsLastReplyAnswersAnotherPerson. No new dependencies.
+- **evidence.sh lists a thread once, tells an agent's reply from a person's, names a crash's parent and counts the
+  environment values in transcripts** (2026-12-25).
+  - The answered threads are keyed by the PR in their URLs, from the threads file written last. Before, the key was the
+    report's folder, and a fix cycle keeps a copy of the file in `factory-fix/fix/<n>/<sha>`: 1,821 rows for 1,781
+    threads. "last reply by" says `agent` for a reply that starts with an agent's tag ("(Claude)", 700 of 984 last
+    replies). The new column "classes in order" shows "fixed > won't fix" where the author fixed a finding and
+    declined a further case. The class of a thread is read as `threadAnswer` reads it. The factory's seen note counts
+    as magnum's own reply, whoever's login the file gives it.
+  - Each group of crashes names its parent processes, since 33 of 45 kept reports were no role's. For magnum's own
+    crashes it also names `termination.indicator` and `coalitionName` (the launchd job).
+  - "Environment values in transcripts" counts, per role and day, the tool results in the Claude transcripts that show a
+    secret-looking variable, by its name and a class (`empty`, `masked`, `VALUE`), never a value. The names come from
+    the environment the script runs in and from the sessions' recorded pane environment, and hold KEY, TOKEN, SECRET,
+    PASSWORD, PASSWD or CREDENTIAL. A name found only in a transcript is not taken: it is mostly a fixture's text, and
+    a piece of a key can look like a name. So a variable only a checkout sets is not counted. The search is Python with
+    its errors thrown away, not `jq`, which the script needs nowhere else.
+  - The misses table says `covered`, not `rejected`, for a point the judge dropped as a duplicate (`reason_code`
+    `duplicate`): a thread had it already, so the rejection was right.
+  Tests: selftest.sh's misses check and its cases 31, 34 and 35. The last one uses a fake variable, and its fake value
+  is nowhere in the output. No new dependencies.
 
 ## The factory (2026-11-03)
 

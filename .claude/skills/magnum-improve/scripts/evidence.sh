@@ -13,6 +13,9 @@
 #                 matched
 #   factory-reports.txt   the report directories of the factory's local review rounds written since then
 #                 (<tasks>/<id>/local-review/<round>/reviews/<owner>/<repo>/<number>/<sha>)
+# "Every answered thread" lists each thread of a PR once, from the PR's newest threads file: its class, the classes of
+# the replies that are not magnum's in order ("fixed > won't fix"), and who replied last: agent (a reply that starts with
+# an agent's tag, "(Claude)"), fixer or person.
 # With a factory registry, evidence.md ends with the factory's tasks, the PRs they published, their local reviews,
 # their waits and failures, its holds and alerts, the time per stage, the waits on you by cause, the take rate of the
 # recommended answers by role, what they asked of the operator, and the liaison's notes (each task folder's notes.md,
@@ -21,11 +24,14 @@
 # Then evidence.md has the skills and subagents of the Claude agents, per role: the skills the sessions started since
 # <since> loaded, starred where magnum's prompts, skills or default config name them, and their subagent calls by
 # model, read from the sessions' transcripts (MAGNUM_CLAUDE_PROJECTS replaces the projects folder Claude Code keeps
-# them in; no path, prompt or session id is printed).
+# them in; no path, prompt or session id is printed). After it, the environment values in transcripts: per role and day,
+# the tool results that show a secret-looking variable of this environment, by its name and a class (empty, masked,
+# VALUE), never a value.
 # At its end evidence.md has the crashes: the crash reports macOS wrote since <since> of a process in a pane, one an agent
-# CLI or a shell started, or magnum's own, grouped by app, signal and top frames with the roles at work then, and
-# launchd's sandbox denials of the last day at most (log show, cut at MAGNUM_CRASH_LOG_TIMEOUT seconds: a finite number
-# above 0, else 120). On Linux it has the core dumps coredumpctl lists. MAGNUM_CRASH_DIRS (folders separated by colons) and
+# CLI or a shell started, or magnum's own, grouped by app, signal and top frames with the parent process (for magnum's
+# own also what ended it and its launchd job) and the roles at work then, and launchd's sandbox denials of the last day
+# at most (log show, cut at MAGNUM_CRASH_LOG_TIMEOUT seconds: a finite number above 0, else 120). On Linux it has the
+# core dumps coredumpctl lists. MAGNUM_CRASH_DIRS (folders separated by colons) and
 # MAGNUM_EVAL_DIR replace the crash folders and the eval replays' folder, MAGNUM_CRASH_OS the system's name, and
 # MAGNUM_CRASH_COREDUMPCTL the coredumpctl it runs (a path; one that is not there counts as no coredumpctl).
 # It reads the registries read-only (sqlite3 -readonly, and mode=ro in the crash section) and never writes to them.
@@ -639,7 +645,12 @@ PY
 	   group by 1, 2 order by 1, 2"
 	echo
 	echo "## Misses (retro)"
-	q "select class, coalesce(scope, '-') as scope, coalesce(severity, '-') as pri, raised, state, $miss_from as \"from\",
+	echo
+	echo "\`raised\` is what magnum did with the point: none (it never raised it), rejected (its judge dropped it) or covered"
+	echo "(the judge dropped it as a duplicate: a thread had the point already, so it is no wrong rejection)."
+	echo
+	q "select class, coalesce(scope, '-') as scope, coalesce(severity, '-') as pri,
+	          case when raised = 'rejected' and reason_code = 'duplicate' then 'covered' else raised end as raised, state, $miss_from as \"from\",
 	          $miss_origin, count(*) as n
 	   from misses where created_at >= '$since' group by 1, 2, 3, 4, 5, 6, 7, 8, 9 order by 10 desc"
 	q "select substr(created_at, 1, 10) as at, severity as pri, scope, $miss_from as \"from\", $miss_origin, title, lesson
@@ -695,7 +706,9 @@ newer_dirs "$reviews" 4 "" "$since" >"$dir/reports.txt" || true
 newer_dirs "$ftasks" 8 '*/local-review/*/reviews/*' "$fsince" >"$dir/factory-reports.txt" || true
 
 # Every reply to magnum's threads: the newest review-threads.json of each PR
-# reviewed since then. The class is magnum's keyword guess only, made when the
+# reviewed since then. The PR is the one its threads' URLs name, not the
+# folder: a fix cycle keeps a copy of the file in a folder of its own
+# (factory-fix/fix/<n>/<sha>), which listed the PR twice. The class is magnum's keyword guess only, made when the
 # round wrote the file (an older round, an older classifier); people answer in
 # free form (a score such as "Net: -3", a deferral, an argument), so the
 # declined-findings lens reads each reply and decides its meaning itself. A
@@ -716,7 +729,9 @@ newer_dirs "$ftasks" 8 '*/local-review/*/reviews/*' "$fsince" >"$dir/factory-rep
 # empty when the reply names none. "by" says who replied, in order: "fixer"
 # for magnum's fixer, which posts as the PR's author and ends every reply
 # with <!-- magnum:fix --> (skills/magnum-fix/SKILL.md), "own" for magnum's
-# reviewer, "person" for anyone else, and "person?" for a reply the file cut
+# reviewer (the factory's seen note too, whoever's login it has: it answers
+# nothing), "agent" for a reply that starts with an agent's tag ("(Claude)",
+# "[Codex]"), "person" for anyone else, and "person?" for a reply the file cut
 # at 600 characters without the marker in what it kept, which may still be
 # the fixer's. A marked reply counts as an answer even when the file calls
 # it own (a watch that posts as the fixer's login). A thread whose last
@@ -724,14 +739,28 @@ newer_dirs "$ftasks" 8 '*/local-review/*/reviews/*' "$fsince" >"$dir/factory-rep
 # both the class and the "last reply by" columns: the author never answered
 # the rebuttal, and the reply shown (the last by anyone else) is the one it
 # answered, which a class such as "fixed" would otherwise present as the
-# thread's end.
+# thread's end. The class is else the last reply's by anyone else, or "fixed"
+# when that reply, classed other, answers another person and its author's
+# earlier fix stands (answer, as pipeline's threadAnswer reads it). "classes
+# in order" holds the class of every reply that is not magnum's, so a fix
+# followed by a decline of the rest shows as both.
 python3 - "$dir/reports.txt" "$db" "$repo" >>"$out" <<'PY'
 import hashlib, json, os, re, subprocess, sys, collections
-latest = {}
-for d in open(sys.argv[1]).read().split():
-    pr = os.path.dirname(d)
-    if pr not in latest and os.path.exists(os.path.join(d, "review-threads.json")):
-        latest[pr] = os.path.join(d, "review-threads.json")
+PR_URL = re.compile(r"https?://[^/]+/[^/]+/[^/]+/pull/\d+")
+latest = {}  # PR (its URL, or the report's folder for threads without one) -> (the file's time, its threads)
+for d in open(sys.argv[1]).read().splitlines():
+    path = os.path.join(d, "review-threads.json")
+    try:
+        at = os.stat(path).st_mtime
+        with open(path) as f:
+            threads = json.load(f)
+    except (OSError, ValueError):
+        continue
+    threads = threads if isinstance(threads, list) else threads.get("threads", [])
+    url = next((m.group(0) for m in (PR_URL.match(t.get("url") or "") for t in threads) if m), None)
+    pr = url or os.path.dirname(d)
+    if pr not in latest or at > latest[pr][0]:
+        latest[pr] = (at, threads)
 
 def sql(q):
     try:
@@ -773,23 +802,42 @@ if not cur and changed and changed[0]["n"] == 0:
 
 FIX = "<!-- magnum:fix -->"
 REBUTTED = "rebutted, unanswered"
+SEEN = re.compile(r"<!-- magnum:reply run=seen-\S+ kind=ack -->")
+# The tag an agent puts before its replies, as the reply classifier drops it (internal/pipeline/replies.go).
+AGENT = re.compile(r"\s*[(\[](?:claude|codex|copilot|cursor|gemini|devin|agent|bot|ai)(?:[ -][a-z]+)?[)\]]", re.I)
 
 def who(r):
     body = r.get("body") or ""
     if FIX in body:
         return "fixer"
-    if r.get("own"):
+    if r.get("own") or SEEN.search(body):
         return "own"
+    if AGENT.match(body):
+        return "agent"
     return "person?" if r.get("truncated") else "person"
+
+def answer(replies):
+    """The class of a thread's last reply that is not magnum's, or fixed when that reply, classed other, answers another
+    person and its author's earlier fix stands: no rebuttal of magnum's and no other verdict of theirs came after it."""
+    n = max(i for i, r in enumerate(replies) if who(r) != "own")
+    last, asked = replies[n], False
+    cls = last.get("class") or "-"
+    if cls != "other":
+        return cls
+    for r in reversed(replies[:n]):
+        if who(r) == "own":
+            if (r.get("kind") or "rebuttal") == "rebuttal":
+                return cls
+        elif r.get("author") != last.get("author"):
+            asked = True
+        elif r.get("class") != "other":
+            return "fixed" if asked and r.get("class") == "fixed" else cls
+    return cls
 
 guess, by, rows, unanswered, under_current = collections.Counter(), collections.Counter(), [], 0, 0
 untimed, no_skill, no_run = 0, 0, 0
-for pr, f in sorted(latest.items()):
-    try:
-        threads = json.load(open(f))
-    except Exception:
-        continue
-    for t in threads if isinstance(threads, list) else threads.get("threads", []):
+for pr, (_, threads) in sorted(latest.items()):
+    for t in threads:
         replies = t.get("replies") or []
         theirs = [r for r in replies if who(r) != "own"]
         own = len(replies) - len(theirs)
@@ -798,7 +846,8 @@ for pr, f in sorted(latest.items()):
             continue
         last = theirs[-1]
         rebutted = who(replies[-1]) == "own" and replies[-1].get("kind") == "rebuttal"
-        cls = REBUTTED if rebutted else last.get("class") or "-"
+        cls = REBUTTED if rebutted else answer(replies)
+        order = " > ".join(r.get("class") or "-" for r in theirs)
         repliers = []
         for r in replies:
             if not repliers or repliers[-1] != who(r):
@@ -817,7 +866,7 @@ for pr, f in sorted(latest.items()):
             under_current += 1
         text = " ".join((last.get("body") or "").split())[:400].replace("|", "/")
         by[REBUTTED if rebutted else who(last)] += 1
-        rows.append(f"| {cls} | {net(last.get('body'))} | {len(theirs)}/{own} | {', '.join(repliers)} | {at} | {answered} | {sk} | {where} | {t.get('finding','')[:90]} | {t.get('location','')} | {t.get('url','')} | {text} |")
+        rows.append(f"| {cls} | {order} | {net(last.get('body'))} | {len(theirs)}/{own} | {', '.join(repliers)} | {at} | {answered} | {sk} | {where} | {t.get('finding','')[:90]} | {t.get('location','')} | {t.get('url','')} | {text} |")
 print("\n## Replies to magnum's threads (latest round per PR)\n")
 skill_note = f", {under_current} of them posted under the current skill" if current else ""
 if from_file:
@@ -826,7 +875,8 @@ print(f"{len(rows)} answered threads{skill_note}, {unanswered} without a reply. 
 print("read every reply below and decide what it says. A thread whose last reply is magnum's own rebuttal reads \"rebutted, unanswered\" in the")
 print("class and \"last reply by\" columns: the author has not answered it, and the reply shown is the author's earlier one, which the rebuttal")
 print("answered. \"(here)\" and \"follow-up\" in a reply mark a deferral (\"fixed (here) ... template follow-up\": part of the work is done and the")
-print("rest waits for a later change), not a fix.\n")
+print("rest waits for a later change), not a fix. \"classes in order\" holds the class of every reply that is not magnum's: \"fixed > won't fix\"")
+print("fixed the finding and declined a further case. \"agent\" is a reply that starts with an agent's tag such as \"(Claude)\".\n")
 print("\"answered\" is when the reply shown was written (its created_at); \"skill\" is the hash of the skill copy that the run that")
 print("posted the finding named in its prompt (<state>/skill/<hash>/SKILL.md), the skill version to read a reply against.")
 def one(n, single, plural):
@@ -849,9 +899,9 @@ print("\n| last reply by | threads |\n|---|---|")
 for k, v in by.most_common():
     print(f"| {k} | {v} |")
 print("\n### Every answered thread\n")
-print("| class at round time | net | replies theirs/own | by | posted (UTC) | answered (UTC) | skill | round | finding | where | thread | last reply (first 400 chars) |")
-print("|---|---|---|---|---|---|---|---|---|---|---|---|")
-print("\n".join(rows) or "| - | - | - | - | - | - | - | - | - | - | - | - |")
+print("| class at round time | classes in order | net | replies theirs/own | by | posted (UTC) | answered (UTC) | skill | round | finding | where | thread | last reply (first 400 chars) |")
+print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+print("\n".join(rows) or "| - | - | - | - | - | - | - | - | - | - | - | - | - |")
 PY
 
 # How often each review rule shows in the reports: the phrase counts of rules.txt (one `<rule> | <pattern>` line
@@ -1485,13 +1535,156 @@ else:
 PY
 	echo "(the Claude agents' transcripts could not be read: see the error evidence.sh printed)" >>"$out"
 
+# Environment values in transcripts (lens 8): an agent that lists its environment writes the operator's keys into its
+# transcript. Per role and day since <since>, the tool results of the Claude transcripts (a session's subagents
+# included) that show NAME=... of a secret-looking variable, the name in a class: VALUE, masked (<hidden>, ***, $NAME) or
+# empty; a result that shows it in two classes counts for the worse one. The names are the variables of this script's
+# environment, whose shell sets the panes' too, and of the sessions' recorded pane environment that hold KEY, TOKEN,
+# SECRET, PASSWORD, PASSWD or CREDENTIAL in any case. Any other name in a transcript is text of a file or a fixture, or
+# a piece of a key itself, so it is never printed. Only names are read here, never a variable's value. A transcript's
+# session id joins the sessions of the review registry and the factory's agents store for its role.
+# The program prints no value, no line of a transcript, no path and no session id, and its errors go nowhere: an error
+# can quote the text it failed on.
+python3 -I - "$since" "$db" "$adb" "${MAGNUM_CLAUDE_PROJECTS:-}" >>"$out" 2>/dev/null <<'PY' ||
+import glob, json, os, re, sqlite3, sys
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+since_s, db, adb, projects = sys.argv[1:5]
+since = datetime.strptime(since_s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+SECRET = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.I)
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+CLASSES = ("empty", "masked", "VALUE")  # the worse one last
+MASKED = re.compile(r"[<*…$({\[]|\.\.\.|(?:x{3,}|\W*(?:redacted|hidden|masked))\b", re.I)
+
+
+def rows(path):
+    """(role, session id, pane environment) of a registry's sessions; a registry in WAL mode with no -shm beside it opens
+    immutable. None for a registry that is not there or cannot be read."""
+    for mode in ("mode=ro", "mode=ro&immutable=1"):
+        try:
+            con = sqlite3.connect("file:%s?%s" % (quote(path), mode), uri=True, timeout=5)
+            try:
+                cols = {r[1] for r in con.execute("pragma table_info(sessions)")}
+                if not {"role", "session_id"} <= cols:
+                    return []
+                return con.execute("select role, session_id, %s from sessions where session_id <> ''" % (
+                    "env_json" if "env_json" in cols else "'{}'")).fetchall()
+            finally:
+                con.close()
+        except sqlite3.Error:
+            pass
+    return None
+
+
+roles, names = {}, set(os.environ)
+roots = {projects} if projects else {os.path.join(d, "projects") for d in
+                                     (os.environ.get("CLAUDE_CONFIG_DIR"), os.path.expanduser("~/.claude")) if d}
+unread = 0
+for path in (db, adb):
+    found = rows(path) if os.path.isfile(path) else []
+    unread += found is None
+    for role, sid, env in found or []:
+        roles[sid] = role
+        try:
+            env = json.loads(env or "{}")
+        except ValueError:
+            continue
+        if isinstance(env, dict):
+            names.update(env)
+            if not projects and isinstance(env.get("CLAUDE_CONFIG_DIR"), str) and env["CLAUDE_CONFIG_DIR"]:
+                roots.add(os.path.join(env["CLAUDE_CONFIG_DIR"], "projects"))
+names = sorted((n for n in names if NAME.fullmatch(n) and SECRET.search(n)), key=lambda n: (-len(n), n))
+
+
+def transcripts():
+    """(session id, path) of each transcript changed since the since, a subagent's under its session's id."""
+    seen = set()
+    for root in sorted(roots):
+        for pattern in ("*/*.jsonl", "*/*/subagents/*.jsonl"):
+            for path in glob.glob(os.path.join(glob.escape(root), pattern)):
+                real = os.path.realpath(path)
+                try:
+                    if real in seen or os.stat(path).st_mtime < since:
+                        continue
+                except OSError:
+                    continue
+                seen.add(real)
+                parts = path.split(os.sep)
+                yield parts[-3] if parts[-2] == "subagents" else parts[-1][:-6], path
+
+
+def text(content):
+    if isinstance(content, str):
+        return content
+    return "\n".join(c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str)) \
+        if isinstance(content, list) else ""
+
+
+def class_of(value):
+    return "empty" if not value else "masked" if MASKED.match(value) else "VALUE"
+
+
+results, sessions, read = Counter(), defaultdict(set), 0
+if names:
+    either = "|".join(map(re.escape, names))
+    hint = re.compile((r"(?:%s)=" % either).encode())
+    # A value ends at a space, a quote or a shell's separator; == compares, it sets nothing.
+    shown = re.compile(r"(?<![A-Za-z0-9_])(%s)=(?!=)\\?[\"']?([^\s\"'\\;|&)]*)" % either)
+    for sid, path in transcripts():
+        read += 1
+        try:
+            with open(path, "rb") as f:
+                for raw in f:
+                    if b'"tool_result"' not in raw or not hint.search(raw):
+                        continue
+                    try:
+                        rec = json.loads(raw)
+                    except (ValueError, RecursionError):
+                        continue
+                    msg = rec.get("message") if isinstance(rec, dict) else None
+                    at = str(rec.get("timestamp") or "") if msg else ""
+                    if not isinstance(msg, dict) or not re.match(r"\d{4}-\d\d-\d\dT", at) or at[:19] < since_s[:19]:
+                        continue
+                    for c in msg.get("content") if isinstance(msg.get("content"), list) else []:
+                        if not isinstance(c, dict) or c.get("type") != "tool_result":
+                            continue
+                        worst = {}
+                        for name, value in shown.findall(text(c.get("content"))):
+                            worst[name] = max(worst.get(name, 0), CLASSES.index(class_of(value)))
+                        for name, n in worst.items():
+                            key = (roles.get(sid) or "(in no registry)", at[:10], name, CLASSES[n])
+                            results[key] += 1
+                            sessions[key].add(sid)
+        except OSError:
+            continue
+
+print("\n## Environment values in transcripts\n")
+print("Per role and day, the tool results in the Claude agents' transcripts since %s (a session's subagents included, no" % since_s)
+print("Codex rollouts) that show a secret-looking variable: one of this environment or of a pane's recorded one whose name")
+print("holds the word key, token, secret, password or credential. VALUE means that the transcript holds the variable's value: never")
+print("open that result. Only the name and a class are printed.\n")
+if not names:
+    print("(this environment holds no such variable, so nothing was looked for)")
+else:
+    if results:
+        print("| role | day | variable | class | tool results | sessions |\n|---|---|---|---|---|---|")
+        for key in sorted(results, key=lambda k: (k[1], k[0], k[2], -CLASSES.index(k[3]))):
+            print("| %s | %s | %s | %s | %d | %d |" % (*key, results[key], len(sessions[key])))
+    else:
+        print("No tool result shows one.")
+    print("\n%d transcripts read for %d variables%s." % (read, len(names), ", %d registries unreadable" % unread if unread else ""))
+PY
+	echo "(the transcripts could not be searched for environment values)" >>"$out"
+
 # Crashes (lens 5): the crash reports macOS wrote since <since> of a process that ran in a pane (its responsible process
 # is a pane host), that an agent CLI or a shell started (its parent), or of magnum's own binaries, grouped by app,
 # signal and the top frames of the crashed thread, with the roles whose runs were at work at those times (a crash
 # that codex or claude started counts only that CLI's runs), roles with the same count together. Then launchd's
 # "Sandbox restriction" denials of the last day at most, by the process that asked. On Linux, the core dumps
-# coredumpctl lists. A crash shows its app, signal, frames and times and nothing else: no path, argument or
-# environment value. The run registries are read only when a crash is kept.
+# coredumpctl lists. A crash shows its app, signal, frames, parent process and times, magnum's own also what ended it
+# and its launchd job, and nothing else: no path, argument or environment value. The run registries are read only when a crash is kept.
 crash_dirs=${MAGNUM_CRASH_DIRS:-$HOME/Library/Logs/DiagnosticReports:/Library/Logs/DiagnosticReports}
 evaldir=${MAGNUM_EVAL_DIR:-$HOME/.local/state/magnum/eval}
 python3 -I - "$since" "$crash_dirs" "$db" "$adb" "$ftasks" "$evaldir" >>"$out" <<'PY' ||
@@ -1641,6 +1834,17 @@ def kept_as(body):
     return None
 
 
+def ended_by(body):
+    """What ended a process and the launchd job it ran in: termination.indicator and coalitionName, no path."""
+    term = body.get("termination") if isinstance(body.get("termination"), dict) else {}
+    return ", ".join(cell(re.sub(r"\S*/\S*", "...", str(v)), 50) for v in (term.get("indicator"), body.get("coalitionName")) if v)
+
+
+def tally(counter):
+    """A counter's keys with their counts, most first; - for none."""
+    return ", ".join("%s %d" % (k, n) for k, n in sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))) or "-"
+
+
 def top_frames(body):
     """The first TOP frames of the crashed thread outside SKIP_IMAGES: a frame's symbol, else its image's name."""
     threads = body.get("threads") if isinstance(body.get("threads"), list) else []
@@ -1690,10 +1894,13 @@ def mac_crashes(groups):
         exc = body.get("exception") if isinstance(body.get("exception"), dict) else {}
         app = body.get("procName") or header.get("app_name") or header.get("name")
         key = (cell(app, 40), cell(exc.get("signal") or exc.get("type") or "-", 40), top_frames(body))
-        g = groups.setdefault(key, {"times": [], "parents": [], "via": Counter()})
+        g = groups.setdefault(key, {"times": [], "parents": [], "via": Counter(), "parent": Counter(), "ended": Counter()})
         g["times"].append(t)
         g["parents"].append(str(body.get("parentProc") or "").lower())
         g["via"][why] += 1
+        g["parent"][cell(os.path.basename(str(body.get("parentProc") or "?")), 40)] += 1
+        if why == "magnum" and ended_by(body):
+            g["ended"][ended_by(body)] += 1
         counts["kept"] += 1
     counts["capped"] = max(0, len(files) - MAX_FILES)
     return counts
@@ -1727,7 +1934,7 @@ def linux_crashes(groups):
         sig = row.get("sig")
         key = (cell(os.path.basename(str(row.get("exe") or "?")), 40),
                LINUX_SIGNALS.get(sig, str(sig)) if isinstance(sig, int) else cell(sig or "-", 20), ())
-        g = groups.setdefault(key, {"times": [], "parents": [], "via": Counter()})
+        g = groups.setdefault(key, {"times": [], "parents": [], "via": Counter(), "parent": Counter(), "ended": Counter()})
         g["times"].append(t)
         g["parents"].append("")
         g["via"]["core dump"] += 1
@@ -1883,13 +2090,15 @@ if system == "Darwin":
         "The crash reports macOS wrote since %s (in MAGNUM_CRASH_DIRS, by default your DiagnosticReports and the "
         "system's, and one folder below) of a process that ran in a pane (its responsible process is herdr-core, herdr, "
         "rex, iTerm2 or Terminal: via pane), that an agent CLI or a shell started (its parent is codex, claude, node or "
-        "a shell: via agent), or of magnum's own binaries (via magnum). A group is one app with one signal and the same "
+        "a shell: via agent), or of magnum's own binaries (via magnum). \"Parent\" counts the group's crashes by the "
+        "process that started them, and \"ended by\" says for magnum's own crashes what ended the process and the launchd "
+        "job it ran in. A group is one app with one signal and the same "
         "top %d frames of its crashed thread, without the kernel's, pthread's and libc's. \"In a run\" counts the "
         "crashes inside a magnum run (from its prompt to %d minutes after its end, %d hours when it has none), and "
         "\"roles then\" gives each role at work then with how many of the group's crashes its runs cover (n/total), "
         "roles with the same count together. A crash that codex or claude started counts only the runs of that CLI. "
         "The roles of one round run side by side, so overlap says which roles could have caused a crash, not which "
-        "did. Times are UTC. A crash shows its app, signal, frames and times, nothing else." % (
+        "did. Times are UTC. A crash shows these and its app, signal, frames and times, nothing else." % (
             since_s, TOP, GRACE.seconds // 60, NO_END.seconds // 3600), 118))
 elif system == "Linux":
     counts = linux_crashes(groups)
@@ -1913,13 +2122,14 @@ if counts is not None:
         hi = (max(times) + GRACE).strftime("%Y-%m-%dT%H:%M:%SZ")
         paths, local, evals = registries()
         spans, read, bad = runs(paths, lo, hi)
-        print("\n| app | signal | top frames | via | n | first | last | in a run | roles then |")
-        print("|---|---|---|---|---|---|---|---|---|")
+        print("\n| app | signal | top frames | via | parent | ended by | n | first | last | in a run | roles then |")
+        print("|---|---|---|---|---|---|---|---|---|---|---|")
         order = sorted(groups.items(), key=lambda kv: (-len(kv[1]["times"]), -max(kv[1]["times"]).timestamp(), kv[0]))
         for (app, sig, frames), g in order[:MAX_GROUPS]:
             inside, then = coverage(g, spans)
-            print("| %s | %s | %s | %s | %d | %s | %s | %d | %s |" % (
-                app, sig, " < ".join(frames) or "-", ", ".join(sorted(g["via"])), len(g["times"]), utc(min(g["times"])),
+            print("| %s | %s | %s | %s | %s | %s | %d | %s | %s | %d | %s |" % (
+                app, sig, " < ".join(frames) or "-", ", ".join(sorted(g["via"])), cell(tally(g["parent"]), 200),
+                cell(tally(g["ended"]), 200), len(g["times"]), utc(min(g["times"])),
                 utc(max(g["times"])), inside, cell(then or "-", 400)))
         if len(order) > MAX_GROUPS:
             print("\n%d smaller groups left out." % (len(order) - MAX_GROUPS))

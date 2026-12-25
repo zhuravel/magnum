@@ -45,7 +45,8 @@
 #     the same, lens 13's stats command with the local date of the factory's since, and a since that is no real time
 #     and wrong arguments refused.
 #   - evidence.sh's crashes, from synthetic crash reports: the crashes of panes, agents and magnum grouped by app, signal
-#     and top frames, with the roles at work then (the review registry, the factory's agents store, a local review
+#     and top frames, with the parent process (magnum's own crash with what ended it and its launchd job too) and the
+#     roles at work then (the review registry, the factory's agents store, a local review
 #     round, an eval replay), each with the crashes its runs cover, tied roles together, and a crash codex started
 #     counted only for codex's runs, other processes, an old report, no crash and an unreadable one left out, nothing
 #     shown beyond app, signal, frames and times, launchd's denials counted from a fake log show cut at a day and at
@@ -58,6 +59,11 @@
 #     sessions loaded (starred where the checkout's prompts name one) and its subagent calls by model, a Codex session,
 #     an old one and one without a transcript left out, no prompt, path or id printed, and a registry without the
 #     columns. No run reads the machine's transcripts.
+#   - evidence.sh's answered threads: a PR with a fix-cycle folder listed once, from the newest file, a reply an agent
+#     tagged as an agent's, the classes of a thread's replies in order, a fix that stands when its author's last reply
+#     answers another person, and a seen note as no answer.
+#   - evidence.sh's environment values in transcripts, from a fake transcript with a fake variable and a fake value: the
+#     variable's name and a class per role and day, and the value nowhere in the output.
 # git, make and sqlite3 are real. mise, go, log, uname (it says Darwin) and bin/magnum are fakes on PATH.
 # It prints one line per check and stops at the first failure.
 set -euo pipefail
@@ -607,7 +613,7 @@ create table runs (id text primary key, pr_id integer, round integer, role text,
 create table findings (id integer primary key, run_id text, pr_id integer, round integer, finding_id text, severity text,
   path text, line integer, sources_json text, verdict text, reason_code text, created_at text, title text);
 create table misses (class text, scope text, severity text, raised text, state text, created_at text, source_url text,
-  title text, lesson text, origin text, stage text, posted_caught integer not null default 0);
+  title text, lesson text, origin text, stage text, posted_caught integer not null default 0, reason_code text);
 create table declines (id integer primary key, source_url text, finding_row_id integer, outcome text);
 create table events (id integer primary key, level text, kind text, at text, subject text, data_json text);
 create table requests (kind text, state text, created_at text);
@@ -673,6 +679,10 @@ insert into misses (class, scope, severity, raised, state, created_at, source_ur
    'Scope dropped', 'When X, check Y.', 'factory', 'review', 1),
   ('miss', 'general', 'P2', 'none', 'new', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r302',
    'Plain miss', 'When A, check B.', null, null, 0);
+insert into misses (class, scope, severity, raised, reason_code, state, created_at, source_url) values
+  ('not_issue', null, 'P3', 'rejected', 'duplicate', 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r303'),
+  ('not_issue', null, 'P3', 'rejected', 'speculative', 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r304'),
+  ('not_issue', null, 'P3', 'rejected', null, 'dropped', '2026-10-12T09:00:00Z', 'https://github.com/example/app/pull/1#discussion_r305');
 -- The fix runs split at a PR's handover to the factory: PR 4 the factory fixes since its flip at 2026-10-12T00:00Z
 -- (its owner row), so magnum's fix run before it counts (mfx4a, which pushed nothing) and the one after it does not
 -- (mfx4b, which pushed); PR 5 has no owner row (the way back returned it), so magnum's run counts (mfx5).
@@ -761,6 +771,11 @@ grep -Fxq '| miss | general | P2 | none | new | comment | factory | review | 1 |
     grep -Fq '| comment | factory | review | 1 | Scope dropped |' <<<"$rows" ||
     fail "the misses tables name the origin, the stage and the posted catch: $(sed -n '/^## Misses/,/^## Warn/p' "$ev_md" | tr -s ' ' | tr '\n' ';')"
 ok "evidence.sh's misses say which the factory's local review missed, at which stage, and which magnum caught"
+# A point the judge rejected as a duplicate had a thread already: covered, no wrong rejection.
+grep -Fxq '| not_issue | - | P3 | covered | dropped | comment | - | - | 0 | 1 |' <<<"$rows" &&
+    grep -Fxq '| not_issue | - | P3 | rejected | dropped | comment | - | - | 0 | 2 |' <<<"$rows" ||
+    fail "a miss rejected as a duplicate reads covered: $(sed -n '/^## Misses/,/^## Warn/p' "$ev_md" | tr -s ' ' | tr '\n' ';')"
+ok "evidence.sh's misses say covered for a point rejected as a duplicate of a thread"
 
 # PR 1's posted finding is no test gap; of PR 2's five, the two of its first review (one opening with "Regression",
 # the case of many real titles, so the words match the lowered title) and the one whose specs stay green are, and
@@ -808,10 +823,10 @@ ok "evidence.sh's fixer trial counts the held turn of a cycle that stopped befor
 # Each answered thread shows when its reply was written ("-" in a file from before replies carried it) and the skill
 # hash of the run that posted the finding ("-" when no run names one, or none posted it), and the summary says how
 # many lack either.
-grep -Fq '| fixed |  | 1/0 | fixer | 2026-10-11 10:00 | 2026-10-11 12:00 | abc123def456 | run j1, r1 initial | **[P2] Regression test missing' "$ev_md" &&
-    grep -Fq '| fixed |  | 1/0 | person? | 2026-10-11 10:00 | - | abc123def456 | run j1, r1 initial | ' "$ev_md" &&
-    grep -Fq "| won't fix |  | 1/0 | person | 2026-10-11 11:00 | 2026-10-11 13:30 | - | run j2, r2 rereview | " "$ev_md" &&
-    grep -Fq '| fixed |  | 1/0 | fixer | 2026-10-09 10:00 | - | - | - | **[P2] Old finding**' "$ev_md" ||
+grep -Fq '| fixed | fixed |  | 1/0 | fixer | 2026-10-11 10:00 | 2026-10-11 12:00 | abc123def456 | run j1, r1 initial | **[P2] Regression test missing' "$ev_md" &&
+    grep -Fq '| fixed | fixed |  | 1/0 | person? | 2026-10-11 10:00 | - | abc123def456 | run j1, r1 initial | ' "$ev_md" &&
+    grep -Fq "| won't fix | won't fix |  | 1/0 | person | 2026-10-11 11:00 | 2026-10-11 13:30 | - | run j2, r2 rereview | " "$ev_md" &&
+    grep -Fq '| fixed | fixed |  | 1/0 | fixer | 2026-10-09 10:00 | - | - | - | **[P2] Old finding**' "$ev_md" ||
     fail "the answered threads' time and skill: $(grep -F '| 1/0 |' "$ev_md" | cut -c1-120 | tr '\n' ';')"
 grep -Fxq "Of the answered threads, 2 come from a threads file written before replies carried their time (answered \`-\`); the registry's runs hold no skill hash for 1 (no run of its review names a skill copy: skill \`-\`); 1 has no run in the registry that posted its review (round and skill \`-\`)." "$ev_md" ||
     fail "the summary of what the answered threads lack: $(grep '^Of the answered' "$ev_md" || echo none)"
@@ -1354,7 +1369,7 @@ mkdir -p "$cr/reports/Retired" "$cr/tasks/7/local-review/1-local-abc" "$cr/eval/
 # with a path, an argument and an environment value that must never show.
 ips() {
     printf '{"app_name":"%s","timestamp":"%s","bug_type":"309","name":"%s"}\n' "$2" "$5" "$2" >"$1"
-    printf '{"procName":"%s","procPath":"/Users/alice/SECRET-PATH/%s","parentProc":"%s","responsibleProc":"%s","captureTime":"%s","exception":{"type":"EXC_CRASH","signal":"%s"},"asi":{"Example":["SECRET-ASI TOKEN=hunter2"]},"faultingThread":0,"threads":[{"triggered":true,"frames":%s}],"usedImages":[{"name":"libsystem_kernel.dylib","path":"/usr/lib/system/libsystem_kernel.dylib"},{"name":"libsystem_pthread.dylib"},{"name":"libsystem_c.dylib"},{"name":"HIServices"},{"name":"Example Framework","path":"/Users/alice/SECRET-PATH/Example Framework"}]}\n' \
+    printf '{"procName":"%s","procPath":"/Users/alice/SECRET-PATH/%s","parentProc":"%s","responsibleProc":"%s","captureTime":"%s","coalitionName":"com.example.job","termination":{"namespace":"SIGNAL","indicator":"Killed: 9","details":["SECRET-DETAIL"]},"exception":{"type":"EXC_CRASH","signal":"%s"},"asi":{"Example":["SECRET-ASI TOKEN=hunter2"]},"faultingThread":0,"threads":[{"triggered":true,"frames":%s}],"usedImages":[{"name":"libsystem_kernel.dylib","path":"/usr/lib/system/libsystem_kernel.dylib"},{"name":"libsystem_pthread.dylib"},{"name":"libsystem_c.dylib"},{"name":"HIServices"},{"name":"Example Framework","path":"/Users/alice/SECRET-PATH/Example Framework"}]}\n' \
         "$2" "$2" "$3" "$4" "$5" "$6" "$7" >>"$1"
 }
 abort='[{"imageIndex":0,"symbol":"__pthread_kill"},{"imageIndex":1,"symbol":"pthread_kill"},{"imageIndex":2,"symbol":"abort"},{"imageIndex":3,"symbol":"_RegisterApplication"},{"imageIndex":3,"symbol":"GetCurrentProcess"},{"imageIndex":4,"symbol":"ChromeMain"},{"imageIndex":4}]'
@@ -1423,19 +1438,19 @@ run env "${crash_env[@]}" FAKE_LOG_SHOW="$cr/log-show.txt" FAKE_LOG_ARGS="$cr/lo
 c_md=$cr/out/evidence.md
 [[ $rc == 0 ]] || fail "evidence.sh runs with crash reports (rc $rc)"
 csect() { sed -n '/^## Crashes/,/^## /p' "$1"; }
-csect "$c_md" | grep -Fxq '| Google Chrome | SIGABRT | _RegisterApplication < GetCurrentProcess < ChromeMain | agent, pane | 2 | 2026-12-07 10:06 | 2026-12-07 10:15 | 2 | 2/2: codex-review. 1/2: claude-review |' ||
+csect "$c_md" | grep -Fxq '| Google Chrome | SIGABRT | _RegisterApplication < GetCurrentProcess < ChromeMain | agent, pane | Exited process 1, codex 1 | - | 2 | 2026-12-07 10:06 | 2026-12-07 10:15 | 2 | 2/2: codex-review. 1/2: claude-review |' ||
     fail "two Chrome aborts are one group: codex started the first, so only codex-review covers it, and the claude-review run beside it covers the second alone: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
-csect "$c_md" | grep -Fxq '| firefox | SIGTRAP | Example Framework < XRE_main | agent | 1 | 2026-12-07 13:00 | 2026-12-07 13:00 | 1 | 1/1: codex-review (local review), fx-writer |' ||
+csect "$c_md" | grep -Fxq '| firefox | SIGTRAP | Example Framework < XRE_main | agent | codex 1 | - | 1 | 2026-12-07 13:00 | 2026-12-07 13:00 | 1 | 1/1: codex-review (local review), fx-writer |' ||
     fail "a crash in the Retired folder is read, two codex roles of a local review round and the factory that cover it are tied, and the eval replay's claude-review run is not counted for a crash codex started: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
-csect "$c_md" | grep -Fxq '| magnum | SIGKILL (Code Signature Invalid) | Example Framework < XRE_main | magnum | 1 | 2026-12-08 09:00 | 2026-12-08 09:00 | 0 | - |' ||
-    fail "magnum's own crash is kept, in no run: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
+csect "$c_md" | grep -Fxq '| magnum | SIGKILL (Code Signature Invalid) | Example Framework < XRE_main | magnum | launchd 1 | Killed: 9, com.example.job 1 | 1 | 2026-12-08 09:00 | 2026-12-08 09:00 | 0 | - |' ||
+    fail "magnum's own crash is kept, in no run, with its parent, what ended it and its launchd job: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
 csect "$c_md" | grep -Fxq '7 reports read: 4 kept, 1 of other processes left out, 1 no crash, 0 from before the since, 1 unreadable.' &&
     csect "$c_md" | grep -Fq 'Runs read from 4 registries: the review registry, the factory'"'"'s agents store, and the local review rounds (1) and eval replays (1) written since' &&
     ! csect "$c_md" | grep -Eq '^\| (Mail|Google Chrome .*2026-11-01)' ||
     fail "the counts say what was kept and what was left out, and the mail app and the old report are not listed: $(csect "$c_md" | tr '\n' ';' | cut -c1-900)"
 ! grep -Eq 'SECRET|hunter2|/Users/alice|__pthread_kill|pthread_kill|abort <' "$c_md" ||
     fail "a crash shows nothing beyond its app, signal, frames and times: $(grep -Eo '.{0,40}(SECRET|hunter2|/Users/alice|pthread_kill|abort <).{0,20}' "$c_md" | head -3 | tr '\n' ';')"
-ok "evidence.sh groups the crashes of panes, agents and magnum by app, signal and top frames, with the roles at work then and a crash an agent CLI started counted only for its runs"
+ok "evidence.sh groups the crashes of panes, agents and magnum by app, signal and top frames, with the parent process, magnum's own with what ended it and its job, the roles at work then and a crash an agent CLI started counted only for its runs"
 csect "$c_md" | grep -Fxq '| zsh | com.apple.logd | 2 | 2026-12-08 16:03 |' &&
     csect "$c_md" | grep -Fxq '| Google Chrome | com.apple.windowserver.active | 1 | 2026-12-08 16:05 |' &&
     csect "$c_md" | grep -Fxq '3 denials of 2 requestor and service pairs.' && ! csect "$c_md" | grep -Fq 'com.example.other' &&
@@ -1462,7 +1477,7 @@ chmod +x "$cr/linux-bin/coredumpctl"
 crash_env[${#crash_env[@]} - 1]=MAGNUM_CRASH_OS=Linux
 run env MAGNUM_CRASH_COREDUMPCTL="$cr/linux-bin/coredumpctl" "${crash_env[@]}" FAKE_COREDUMP_ARGS="$cr/coredump-args" \
     FAKE_LOG_ARGS="$cr/linux-log-args" "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$cr/linux"
-[[ $rc == 0 ]] && csect "$cr/linux/evidence.md" | grep -Fxq '| app-server | SIGSEGV | - | core dump | 2 | 2026-12-07 09:00 | 2026-12-07 09:10 | 1 | 1/2: claude-review |' &&
+[[ $rc == 0 ]] && csect "$cr/linux/evidence.md" | grep -Fxq '| app-server | SIGSEGV | - | core dump | - | - | 2 | 2026-12-07 09:00 | 2026-12-07 09:10 | 1 | 1/2: claude-review |' &&
     ! grep -Eq 'SECRET|/home/alice|^\| old ' "$cr/linux/evidence.md" && [[ ! -e $cr/linux-log-args ]] &&
     [[ $(tr '\n' ' ' <"$cr/coredump-args") == "--no-pager --json=short list --since 2026-12-01 00:00:00 UTC " ]] ||
     fail "on Linux the core dumps since the since are grouped by program and signal (rc $rc): $(cat "$cr/coredump-args" 2>/dev/null | tr '\n' ' '); $(csect "$cr/linux/evidence.md" | tr '\n' ';' | cut -c1-600)"
@@ -1608,5 +1623,105 @@ run env "${skill_env[@]}" MAGNUM_DB="$ev/magnum.db" MAGNUM_FACTORY_AGENTS_DB="$s
 rm "$repo/prompts/claude-review.md"
 rmdir "$repo/prompts"
 ok "evidence.sh lists the skills the Claude agents loaded and their subagents by model, per role, with no prompt, path or id"
+
+# 34. The answered threads: a PR whose fix cycle keeps a copy of its threads file in a folder of its own
+#     (factory-fix/fix/<n>/<sha>) is listed once, from the file written last, though the copy's folder is the newer one. A
+#     reply that starts with an agent's tag is "agent" (a truncated one too), one that starts "(a)" is a person's. The
+#     order column holds the classes of the replies that are not magnum's. A fix stands when its author's last reply
+#     answers another person, and not when magnum rebutted it. The factory's seen note is no answer, whoever's login it has.
+th=$tmp/threads
+mkdir -p "$th/reviews/example/app/5/aaaaaaaaaaaa" "$th/reviews/factory-fix/fix/9/bbbbbbbbbbbb"
+python3 -I - "$th/reviews" <<'PY'
+import json, os, sys
+root = sys.argv[1]
+SEEN = "**Fix loop:** seen, not fixed yet.\n\n<!-- magnum:reply run=seen-101 kind=ack -->"
+def own(kind, body="Still open."):
+    return {"author": "talkable", "own": True, "kind": kind, "body": body}
+def by(author, cls, body, **more):
+    return {"author": author, "class": cls, "body": body, **more}
+def threads(line):
+    replies = {
+        1: [by("alice", "fixed", "(Claude) Fixed in 1a2b3c4."), own("rebuttal"), by("alice", "won't fix", "(Claude) Won't fix the rest.")],
+        2: [by("alice", "fixed", "(Codex) Fixed in 1a2b3c4.")],
+        3: [by("alice", "fixed", "(Cursor) Fixed in 1a2b3c4, and more", truncated=True)],
+        4: [by("alice", "fixed", "Fixed in 1a2b3c4."), by("rev-ann", "other", "Is this needed there?"), by("alice", "other", "(a) No change is necessary there.")],
+        5: [by("alice", "fixed", "Fixed in 1a2b3c4."), own("rebuttal"), by("rev-ann", "other", "Is this needed there?"),
+            by("alice", "other", "No change is necessary there.")],
+        6: [own("ack", SEEN)],
+        7: [by("alice", "other", SEEN)],
+    }
+    return [{"id": "T%d" % n, "url": "https://github.com/example/app/pull/5#discussion_r%d" % n, "finding": "**[P2] Finding %d**" % n,
+             "location": "app/a.rb:%d" % (line + n), "replies": r} for n, r in replies.items()]
+for sub, line, mtime in (("example/app/5/aaaaaaaaaaaa", 40, 2000), ("factory-fix/fix/9/bbbbbbbbbbbb", 10, 1000)):
+    path = os.path.join(root, sub, "review-threads.json")
+    with open(path, "w") as f:
+        json.dump(threads(line), f)
+    base = os.stat(path).st_mtime
+    os.utime(path, (base - 5000 + mtime, base - 5000 + mtime))
+    os.utime(os.path.join(root, sub), (base - mtime, base - mtime))
+PY
+run env MAGNUM_DB="$ev/magnum.db" MAGNUM_REVIEWS="$th/reviews" MAGNUM_FACTORY_DB="$th/none.db" \
+    MAGNUM_FACTORY_TASKS="$th/tasks" "$scripts/evidence.sh" 1d "$th/out"
+tsect() { sed -n "/^## Replies to magnum's threads/,/^## Rules applied/p" "$th/out/evidence.md"; }
+[[ $rc == 0 && $(wc -l <"$th/out/reports.txt") -eq 2 ]] && tsect | grep -q '^5 answered threads, 2 without a reply\.' &&
+    [[ $(tsect | grep -c '#discussion_r1 |') == 1 ]] && tsect | grep -q '| app/a.rb:41 |' && ! tsect | grep -q '| app/a.rb:11 |' ||
+    fail "a PR with a fix-cycle folder is listed once, from the newest file (rc $rc): $(tsect | grep -E 'answered threads|discussion_r' | cut -c1-200 | tr '\n' ';')"
+ok "evidence.sh lists the answered threads of a PR with a fix-cycle folder once, from the file written last"
+tsect | grep -Fxq '| agent | 3 |' && tsect | grep -Fxq '| person | 2 |' && [[ $(tsect | sed -n '/^| last reply by/,/^$/p' | grep -c '^| ') == 3 ]] ||
+    fail "a reply with an agent's tag is an agent's: $(tsect | sed -n '/^| last reply by/,/^$/p' | tr '\n' ';')"
+ok "evidence.sh tells a reply an agent tagged from a person's"
+tsect | grep -Fq "| won't fix | fixed > won't fix |  | 2/1 | agent, own, agent |" &&
+    tsect | grep -Fq '| fixed | fixed > other > other |  | 3/0 | person |' &&
+    tsect | grep -Fq '| other | fixed > other > other |  | 3/1 | person, own, person |' ||
+    fail "the classes in order: $(tsect | grep 'discussion_r' | cut -c1-120 | tr '\n' ';')"
+ok "evidence.sh shows the classes of a thread's replies in order, and a fix stands when its author's last reply answers another person"
+
+# 35. Environment values in transcripts: a fake variable of the environment, EXAMPLE_FAKE_API_KEY, in tool results of fake
+#     transcripts. Per role and day the table names it with a class, a subagent's transcript counted for its session's
+#     role, a session no registry holds apart, and the fake value is nowhere in evidence.md or the output. A variable whose
+#     name is no secret's, a secret-looking name this environment does not hold (a fixture's text), a result before the
+#     since and the agent's own command text are left out.
+en=$tmp/envvals
+mkdir -p "$en/projects/-w-review1/cccccccc-0001/subagents" "$en/projects/-w-own"
+cp "$ev/magnum.db" "$en/magnum.db"
+sqlite3 "$en/magnum.db" "create table sessions (id integer primary key, role text, agent_kind text, session_id text, cwd text,
+  env_json text not null default '{}', started_at text);
+  insert into sessions (role, agent_kind, session_id, cwd, env_json, started_at) values
+  ('claude-review', 'claude', 'cccccccc-0001', '/w/review1', '{\"EXAMPLE_PANE_TOKEN\":\"\"}', '2026-11-20T10:00:00Z');"
+python3 -I - "$en/projects" <<'PY'
+import json, os, sys
+root, value = sys.argv[1], "fakevalue" + "7f3a"
+def result(at, text, blocks=False):
+    return {"type": "user", "timestamp": at, "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t", "content": [{"type": "text", "text": text}] if blocks else text}]}}
+def write(path, *records):
+    with open(os.path.join(root, path), "w") as f:
+        f.write("not json EXAMPLE_FAKE_API_KEY=%s \"tool_result\"\n" % value)
+        for r in records:
+            f.write(json.dumps(r) + "\n")
+write("-w-review1/cccccccc-0001.jsonl",
+      result("2026-12-08T10:00:00.000Z", "HOME=/w\nEXAMPLE_FAKE_API_KEY=%s\nEXAMPLE_FAKE_PLAIN=%splain\n" % (value, value)),
+      result("2026-12-08T11:00:00.000Z", "export EXAMPLE_FAKE_API_KEY=\"%s\"" % value, blocks=True),
+      result("2026-12-08T12:00:00.000Z", "EXAMPLE_FAKE_API_KEY=<hidden>\nEXAMPLE_PANE_TOKEN="),
+      result("2026-12-09T12:00:00.000Z", "EXAMPLE_FAKE_API_KEY=\nEXAMPLE_FAKE_API_KEY=***\nOTHER_FIXTURE_TOKEN=%s" % value),
+      result("2026-11-30T12:00:00.000Z", "EXAMPLE_FAKE_API_KEY=%s" % value),
+      {"type": "assistant", "timestamp": "2026-12-08T10:00:00.000Z", "message": {"role": "assistant", "content": [
+          {"type": "tool_use", "name": "Bash", "input": {"command": "EXAMPLE_FAKE_API_KEY=%s tool_result" % value}}]}})
+write("-w-review1/cccccccc-0001/subagents/agent-1.jsonl", result("2026-12-08T10:30:00.000Z", "x:3:EXAMPLE_FAKE_API_KEY=%s" % value))
+write("-w-own/dddddddd-0001.jsonl", result("2026-12-08T10:30:00.000Z", "EXAMPLE_FAKE_API_KEY='%s'" % value))
+PY
+run env MAGNUM_DB="$en/magnum.db" MAGNUM_REVIEWS="$en/none" MAGNUM_FACTORY_DB="$en/none.db" MAGNUM_FACTORY_TASKS="$en/tasks" \
+    MAGNUM_CLAUDE_PROJECTS="$en/projects" EXAMPLE_FAKE_API_KEY=set EXAMPLE_FAKE_PLAIN=set "$scripts/evidence.sh" 2026-12-01T00:00:00Z "$en/out"
+got=$(sed -n '/^## Environment values in transcripts$/,/^## /p' "$en/out/evidence.md")
+rows_ok=1
+for row in '| claude-review | 2026-12-08 | EXAMPLE_FAKE_API_KEY | VALUE | 3 | 1 |' '| claude-review | 2026-12-08 | EXAMPLE_FAKE_API_KEY | masked | 1 | 1 |' \
+    '| claude-review | 2026-12-08 | EXAMPLE_PANE_TOKEN | empty | 1 | 1 |' '| claude-review | 2026-12-09 | EXAMPLE_FAKE_API_KEY | masked | 1 | 1 |' \
+    '| (in no registry) | 2026-12-08 | EXAMPLE_FAKE_API_KEY | VALUE | 1 | 1 |'; do
+    grep -Fxq -- "$row" <<<"$got" || rows_ok=0
+done
+! grep -rqi 'fakevalue' "$en/out" "$tmp/out" || { : >"$tmp/out"; fail "the environment table shows a value"; }
+[[ $rc == 0 && $rows_ok == 1 && $(grep -c '^| ' <<<"$got") == 6 ]] && ! grep -q 'OTHER_FIXTURE_TOKEN\|EXAMPLE_FAKE_PLAIN\|cccccccc\|/w' <<<"$got" ||
+    fail "the environment values in transcripts per role and day (rc $rc): $(tr '\n' ';' <<<"$got" | cut -c1-900)"
+ok "evidence.sh counts the tool results that show a secret-looking variable of the environment, by name and class, and shows no value"
 
 echo "selftest: $checks checks passed"

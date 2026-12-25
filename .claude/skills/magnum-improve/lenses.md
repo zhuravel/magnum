@@ -12,7 +12,8 @@ This lens is the loop's main teacher; start it in every run. Inputs: `magnum mis
 classification of other reviewers' comments on closed PRs), the evidence's misses section (its `from` column
 labels own-thread misses "declined finding"; count only "comment" rows as what others found; a row of `origin`
 factory is a miss of the factory's local review, with the retro's `stage`, and one with `posted` 1 magnum's posted
-round caught, so it is no miss of magnum's review), and, for open PRs, the
+round caught, so it is no miss of magnum's review; `raised` covered means that a thread had the point already, so the
+judge's rejection was right), and, for open PRs, the
 comments and reviews by people (not magnum's logins, not the author) posted after magnum's latest review on the same
 head: read them with `gh api` (GET) for the PRs magnum reviewed since `since`, at most 30 PRs.
 
@@ -65,7 +66,9 @@ accept it and defer the fix to a ticket, fix only part of it, argue with its pre
 while changing something else. The class in the table is magnum's keyword guess when the round ran (an older round
 had an older classifier) and misses much of this: read every reply and classify it yourself as fixed, accepted but
 not fixed yet, declined with a reason, deferred, argued, question, or unrelated. Report where your reading and the
-keyword guess differ: that is evidence for the reply classifier and for the judge's reply contract. `posted` says when
+keyword guess differ: that is evidence for the reply classifier and for the judge's reply contract. `classes in order`
+holds the class of each reply that is not magnum's: `fixed > won't fix` fixed the finding and declined a further case. In
+"last reply by", `agent` is a reply an agent tagged ("(Claude)"), `fixer` magnum's own fixer. `posted` says when
 magnum posted the finding and marks one posted under the current skill; judge the skill by those.
 
 For each finding that was declined, deferred or argued (by your reading), decide who was right at that head:
@@ -110,7 +113,8 @@ cause in the code (file and line), how often it happened, and the smallest fix.
 
 The Crashes section of evidence.md is this lens's too. It groups the crash reports of processes in a pane, of
 processes an agent CLI or a shell started, and of magnum's own binaries. Each group has its app, signal and top
-frames, and the roles whose runs were at work at those times, each with how many of the group's crashes its runs
+frames, its parent processes (what started the crashed process; for magnum's own crashes also what ended them and the
+launchd job), and the roles whose runs were at work at those times, each with how many of the group's crashes its runs
 cover. A crash that codex or claude started counts only that CLI's runs. It also counts launchd's sandbox denials.
 For each group that repeats, find what started the crash: a role's command, a skill or prompt that sends agents to a
 tool, the sandbox a role runs in, or a magnum step such as a rebuild under a live daemon. Overlap shows which roles
@@ -151,6 +155,12 @@ change have none.
 Inputs a PR controls (files in the checkout, PR text, branch names, configuration files the agent CLIs load) and
 where they reach a prompt, a command, a log or an agent's configuration. Secrets in the slots' environment. Any path
 from PR content to code execution outside the sandbox or to a write on GitHub as someone else.
+
+evidence.md's "Environment values in transcripts" counts, per role and day, the tool results in the Claude transcripts
+that show a secret-looking variable of the environment, by name and class. A `VALUE` row means the key itself is in a
+transcript: report the role, the count and the change since the last run, and find the command by its text alone. Never
+open or print the result. The names come from the environment evidence.sh ran in and the panes' recorded one, so a
+variable only a checkout sets is not counted.
 
 ## 9. New capabilities
 
