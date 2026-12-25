@@ -333,6 +333,15 @@ func (e *Engine) forgetParentJob(id int64, job *parentJob) {
 	}
 }
 
+// parentStepEnds counts a step of PR work id off the loop as ended.
+func (e *Engine) parentStepEnds(id int64) {
+	e.parentMu.Lock()
+	defer e.parentMu.Unlock()
+	if e.parentSteps[id]--; e.parentSteps[id] <= 0 {
+		delete(e.parentSteps, id)
+	}
+}
+
 // goParent runs step for PR work w off the loop (kind, at cycle and head),
 // named what in the record of the work a restart would cut (WorkMerge), on
 // a context of its own under the engine's (a drain or the loop's end ends
@@ -342,11 +351,13 @@ func (e *Engine) goParent(w registry.PRWork, kind string, head, what string, ste
 	job := &parentJob{kind: kind, cycle: w.Cycle, head: head, done: make(chan struct{}), cancel: cancel}
 	e.parentMu.Lock()
 	e.parentJobs[w.ID] = job
+	e.parentSteps[w.ID]++
 	e.parentMu.Unlock()
 	endWork := e.beginWork(WorkMerge, w.TaskID, what)
 	e.bg.Go(func() {
 		defer endWork()
 		defer close(job.done)
+		defer e.parentStepEnds(w.ID)
 		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {

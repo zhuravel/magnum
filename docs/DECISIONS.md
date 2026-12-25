@@ -49718,6 +49718,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestALoopWhoseFixerStaysAtWorkAfterTheMergeIsStoppedAgain`; `TestALoopOfAnOpenPRRunsOn` pins the rest. No
     migration, no new key, no new dependency.
 
+- **A kept commit's record follows its clone, and the hourly pass waits for a keep that runs** (2026-12-25, spec 16
+  of the 2026-12-24 run; amends "A stop names the commit it kept"). Two faults of the hourly pass that holds the
+  records of the fixers' kept commits to the clone's refs (`syncKept`).
+  - A main clone moved to another folder took its kept refs along, but the record went on naming the old path, so
+    status said a `git -C <old path>` that fails. A record whose clone is not there any more and whose ref the
+    repository's present clone has now names the present clone, with its time and no second `fix.kept`. A clone that
+    is there and does not read, and a ref the present clone lacks (an unplugged drive), move nothing.
+  - A pass while a claim, or a move of the checkout off the loop, had made its ref and not said it yet adopted the
+    ref first: `fix.kept` said git's count, and the keep's own note then replaced the record without a word. The
+    pass now leaves a PR alone while its claim or a step of its merge runs, one its loop's end stopped included, and
+    until the loop recorded what it kept.
+  - Tests, failing first: `TestAKeptCommitOfAMovedCloneNamesThePresentClone` (real git),
+    `TestAKeptCommitMovesOnlyFromAGoneCloneToOneThatHasItsRef`, `TestTheKeptPassLeavesAPRAloneWhileItsClaimRuns`,
+    `TestTheKeptPassLeavesAPRAloneWhileAMoveRuns`. No migration, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

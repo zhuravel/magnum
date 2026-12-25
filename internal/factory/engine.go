@@ -954,6 +954,9 @@ type Engine struct {
 	// guards, with their stops and the writes of their records.
 	parentMu   sync.Mutex
 	parentJobs map[int64]*parentJob
+	// parentSteps count the steps that run, one its loop's end stopped and
+	// forgot included, until its goroutine ended (fix_kept.go).
+	parentSteps map[int64]int
 	// heldTips is when the tick last read GitHub's base tip of each PR
 	// work's held merge (fix_held_merge.go: heldTipDue), the loop's own.
 	heldTips map[int64]time.Time
@@ -1159,6 +1162,7 @@ func New(d Deps) *Engine {
 		fixReviews:    map[int64]*localRound{},
 		stoppedFix:    map[int64]*localRound{},
 		parentJobs:    map[int64]*parentJob{},
+		parentSteps:   map[int64]int{},
 		heldTips:      map[int64]time.Time{},
 		pushLooks:     map[int64]pushLook{},
 		work:          map[int]WorkItem{},
