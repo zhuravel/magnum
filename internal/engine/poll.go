@@ -278,8 +278,8 @@ func (e *Engine) pollRepo(ctx context.Context, w config.Watch, gh GitHub, rr git
 	e.seedWholeRetry(ctx, repo, stored)                                         // whole_files.go: a restart's first poll of the repository
 	always := e.withWholeDue(withHeld(awaited, held), full, rr.PRs, now)        // whole_files.go: the whole file lists read again
 	always = e.withMergeUnread(always, rr.PRs, byNode, now)                     // merge_facts.go: a merge state GitHub was still computing
-	details, needed := e.fetchDetails(e.betweenCalls(ctx), gh, repo.ID, full, rr.PRs, byNode, always)
-	errs, inRadar := e.applyRadarPRs(ctx, w, gh, repo, rr.PRs, byNode, details, needed, firstSync, now)
+	details, unread := e.fetchDetails(e.betweenCalls(ctx), gh, w, repo.ID, full, rr.PRs, byNode, always)
+	errs, inRadar := e.applyRadarPRs(ctx, w, gh, repo, rr.PRs, byNode, details, unread, firstSync, now)
 
 	var missing []store.PR
 	for _, p := range stored {
@@ -335,9 +335,10 @@ func (e *Engine) pollRows(ctx context.Context, repoID int64, radar []github.PRRa
 // approval waits for (baseGateRefusal). "4" (2026-11-26): every file of a
 // head whose Details' list GitHub cut at 100 (withWholeFiles), so a head an
 // earlier build refused as one of more files than GitHub lists
-// (too_many_files) is weighed again on its whole list. Bump it only for
-// such a change: each bump costs one Details batch per repository.
-const detailsEpoch = "4"
+// (too_many_files) is weighed again on its whole list. "5" (2026-12-25):
+// the replies behind two of magnum's own reviews (readPastOwn). Bump it only
+// for such a change: each bump costs one Details batch per repository.
+const detailsEpoch = "5"
 
 // kvRepoDetailsEpoch holds the detailsEpoch of the last poll of the
 // repository that read the Details of every open PR magnum reviewed at its
@@ -345,8 +346,10 @@ const detailsEpoch = "4"
 func kvRepoDetailsEpoch(repoID int64) string { return fmt.Sprintf("repo.%d.details_epoch", repoID) }
 
 // fetchDetails fetches the Details of the radar PRs that are new or changed
-// (or never had them) in one call; needed lists every PR asked for. A
-// failure is reported once per distinct error (the next poll asks again).
+// (or never had them) in one call; unread lists the PRs asked for whose
+// Details, or whose reviews behind magnum's own (readPastOwn), GitHub did not
+// give: their updatedAt is not recorded, so the next poll asks again. A
+// failure is reported once per distinct error.
 // A finished CI run does not move a PR's updatedAt: its checks are fetched
 // again when the rollup readCI read differs from the stored checks' or
 // those are not the head's, or when its failed, pending or passed count
@@ -362,11 +365,11 @@ func kvRepoDetailsEpoch(repoID int64) string { return fmt.Sprintf("repo.%d.detai
 // (withMergeUnread). Until a poll of the repository on this build read them
 // (kvRepoDetailsEpoch), every open PR magnum reviewed at its head is
 // fetched too.
-func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, repoID int64, full string, prs []github.PRRadar, byNode map[string]store.PR, awaited map[int]bool) (map[int]github.PRDetails, map[int]bool) {
+func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, w config.Watch, repoID int64, full string, prs []github.PRRadar, byNode map[string]store.PR, awaited map[int]bool) (map[int]github.PRDetails, map[int]bool) {
 	epoch, _ := e.getKV(ctx, kvRepoDetailsEpoch(repoID))
 	reread := epoch != detailsEpoch
 	var need []int
-	needed := map[int]bool{}
+	unread := map[int]bool{}
 	for _, p := range prs {
 		cur, ok := byNode[p.NodeID]
 		// DetailsAt == nil: a PR recorded before the board fields existed
@@ -381,7 +384,7 @@ func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, repoID int64, full
 			cur.GHState != store.GHOpen || cur.GHUpdatedAt == nil || !cur.GHUpdatedAt.Equal(p.UpdatedAt) ||
 			awaited[p.Number] || (reread && p.HeadRefOid != "" && deref(cur.ReviewedSHA) == p.HeadRefOid) {
 			need = append(need, p.Number)
-			needed[p.Number] = true
+			unread[p.Number] = true
 		}
 	}
 	details := map[int]github.PRDetails{}
@@ -389,7 +392,7 @@ func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, repoID int64, full
 		if reread {
 			e.setKV(ctx, kvRepoDetailsEpoch(repoID), detailsEpoch)
 		}
-		return details, needed
+		return details, unread
 	}
 	owner, name, _ := strings.Cut(full, "/")
 	d, _, err := gh.Details(ctx, owner, name, need)
@@ -397,14 +400,21 @@ func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, repoID int64, full
 		if e.changed("details:"+full, err.Error()) {
 			e.event(ctx, "warn", "repo:"+full, "poll.details_error", fmt.Sprintf("details of %d PRs: %v", len(need), err), nil)
 		}
-		return details, needed
+		return details, unread
 	}
 	e.changed("details:"+full, "")
-	if reread {
+	for n := range d {
+		delete(unread, n)
+	}
+	hidden := e.readPastOwn(ctx, gh, w, full, d, byNode) // replies.go
+	for _, n := range hidden {
+		unread[n] = true
+	}
+	if reread && len(hidden) == 0 {
 		e.setKV(ctx, kvRepoDetailsEpoch(repoID), detailsEpoch)
 	}
 	e.resolveAnswers(ctx, gh, full, d, byNode) // replies.go
-	return d, needed
+	return d, unread
 }
 
 // applyRadarPRs upserts the repository's open PRs from the radar (with their
@@ -412,7 +422,7 @@ func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, repoID int64, full
 // classified (a baseline on the repository's first sync), a known one goes
 // through onSeenPR. It returns the errors and the node ids seen.
 func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, repo store.Repo, prs []github.PRRadar,
-	byNode map[string]store.PR, details map[int]github.PRDetails, needed map[int]bool, firstSync bool, now time.Time) ([]error, map[string]bool) {
+	byNode map[string]store.PR, details map[int]github.PRDetails, unread map[int]bool, firstSync bool, now time.Time) ([]error, map[string]bool) {
 	full := repo.FullName()
 	selfLogins := e.watchLogins(w)
 	compares := maxComparesPerRepo
@@ -434,8 +444,8 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 			URL: fmt.Sprintf("https://github.com/%s/pull/%d", full, p.Number), BaseRef: new(p.BaseRefName),
 			GHState: store.GHOpen, Identity: w.Identity,
 		}
-		if !p.UpdatedAt.IsZero() && (hasD || !needed[p.Number]) {
-			in.GHUpdatedAt = new(p.UpdatedAt) // else: details missed, fetch them next poll
+		if !p.UpdatedAt.IsZero() && !unread[p.Number] {
+			in.GHUpdatedAt = new(p.UpdatedAt) // else: details (or hidden reviews) missed, fetch them next poll
 		}
 		if p.CIKnown {
 			in.CIState = new(p.CIState) // fillDetails replaces it with the Details' (newer) one
@@ -446,7 +456,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 		var renamed *renamedFiles
 		if hasD {
 			fillDetails(&in, d, selfLogins, now)
-			in.Replies = repliesOf(d, e.ownLogins(ctx, w, cur), e.cfg.FixerLogins(&w))
+			in.Replies = keepUnlisted(repliesOf(d, e.ownLogins(ctx, w, cur), e.cfg.FixerLogins(&w)), cur, d.ReviewsFrom)
 			e.noteTruncatedLabels(ctx, w, repo, d)
 			var known int64
 			if exists {

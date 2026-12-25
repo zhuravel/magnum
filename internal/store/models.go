@@ -231,7 +231,8 @@ type PR struct {
 	ReviewRequests []ReviewRequest `json:"review_requests"`
 	// ActivityAt (migration 0018) is the PR's last activity: the latest of
 	// the Details' (github.PRDetails.ActivityAt) and the head moves the
-	// poller saw, or its close or merge; nil until the next Details fetch.
+	// poller saw, or its close or merge, never earlier than it was; nil
+	// until the next Details fetch.
 	// The screens show Activity; radar change detection and the dispatch
 	// order read GHUpdatedAt.
 	ActivityAt *time.Time `json:"activity_at"`

@@ -311,7 +311,7 @@ func TestEveryCallLabelNamesItsKind(t *testing.T) {
 	if labels < 20 {
 		t.Fatalf("found only %d call labels; the scan is broken", labels)
 	}
-	for _, batch := range []string{"details", "confirm"} {
+	for _, batch := range []string{"details", "confirm", "last reviews"} {
 		if callKind(batch+" talkable/talkable (3)") == "other" {
 			t.Errorf("the batch kind %q is no call kind", batch)
 		}

@@ -21,9 +21,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
@@ -98,7 +100,7 @@ func (e *Engine) ownLogins(ctx context.Context, w config.Watch, pr store.PR) []s
 // whole); one whose inline comments only start threads or answer someone
 // else's (elsewhere) is the author's own finding, never a reply (DECISIONS
 // "An author's own inline threads are not replies"), and a review older than
-// the last two reviews Details resolves (AnswersKnown false) counts as
+// the reviews Details or readPastOwn resolves (AnswersKnown false) counts as
 // before. Other
 // replies start nothing; the judge still reads them in the threads file.
 // "(Claude)" replies an author's agent posts as the author are the author's.
@@ -142,6 +144,99 @@ func repliesOf(d github.PRDetails, own, fixers []string) []store.Reply {
 	return out
 }
 
+// readPastOwn reads the last ten reviews (github.Client.LastReviews) of each
+// PR whose last two, all that Details reads, are magnum's own (onlyOwn): a
+// reply in a thread is a review of its own, so magnum's replies (the
+// factory's seen notes, a fixer's turn, the judge's answers) hide the
+// person's reply before them, and no reply round would answer it. What it
+// finds joins the PR's Remarks and activity, as if Details had read it. A
+// reply behind ten reviews of magnum's own that no poll read before stays
+// unseen. One call a poll for up to ten such PRs of a repository (1 point),
+// none for a PR GitHub has no older review of or magnum never reviewed. The
+// PRs GitHub did not answer for come back in failed, with their remarks and
+// activity unknown, which keeps the stored ones; the failure is reported
+// once per distinct error.
+func (e *Engine) readPastOwn(ctx context.Context, gh GitHub, w config.Watch, full string, details map[int]github.PRDetails, byNode map[string]store.PR) (failed []int) {
+	var ask []int
+	for _, n := range slices.Sorted(maps.Keys(details)) {
+		d := details[n]
+		cur, ok := byNode[d.NodeID]
+		if !ok || cur.ReviewedAt == nil || d.ReviewsFrom.IsZero() {
+			continue
+		}
+		if onlyOwn(d.Remarks, append(e.ownLogins(ctx, w, cur), e.cfg.FixerLogins(&w)...)) {
+			ask = append(ask, n)
+		}
+	}
+	if len(ask) == 0 {
+		return nil
+	}
+	owner, name, _ := strings.Cut(full, "/")
+	got, err := gh.LastReviews(ctx, owner, name, ask)
+	for _, n := range ask {
+		d := details[n]
+		if r, ok := got[n]; ok {
+			d.AddReviews(r)
+		} else {
+			d.Remarks, d.ActivityAt = nil, time.Time{}
+			failed = append(failed, n)
+		}
+		details[n] = d
+	}
+	msg := ""
+	if len(failed) > 0 {
+		msg = fmt.Sprintf("the reviews behind magnum's own of %s: %v; the next poll reads them again",
+			textx.Count(len(failed), "PR", "PRs"), cmp.Or(err, errNoReviews))
+	}
+	if e.changed("last_reviews:"+full, msg) && msg != "" {
+		e.event(ctx, "warn", "repo:"+full, "poll.last_reviews_error", msg, nil)
+	}
+	return failed
+}
+
+// errNoReviews is readPastOwn's reason when GitHub answered without a PR.
+var errNoReviews = errors.New("GitHub gave none")
+
+// onlyOwn reports whether the reviews Details resolved among remarks (the
+// last two, before resolveAnswers) are all by logins, and there is one: a
+// pending review among the two is no remark.
+func onlyOwn(remarks []github.Remark, logins []string) bool {
+	read := 0
+	for _, r := range remarks {
+		if !r.Review || !r.AnswersKnown {
+			continue
+		}
+		if !slices.ContainsFunc(logins, func(l string) bool { return github.SameAccount(l, r.Author) }) {
+			return false
+		}
+		read++
+	}
+	return read > 0
+}
+
+// keepUnlisted is replies (repliesOf) with cur's stored thread replies that
+// no judge read yet (PendingReplies) and that are older than from
+// (github.PRDetails.ReviewsFrom), the oldest review read: that this read does
+// not list them says nothing, and without them the wait for their reply
+// round would end (dropReplyWait) as more reviews came in after them. Each
+// goes before the first later reply. Nil replies stay nil.
+func keepUnlisted(replies []store.Reply, cur store.PR, from time.Time) []store.Reply {
+	if replies == nil || from.IsZero() {
+		return replies
+	}
+	for _, r := range cur.PendingReplies() {
+		if !r.Thread || !r.At.Before(from) || slices.ContainsFunc(replies, r.Equal) {
+			continue
+		}
+		i := slices.IndexFunc(replies, func(o store.Reply) bool { return o.At.After(r.At) })
+		if i < 0 {
+			i = len(replies)
+		}
+		replies = slices.Insert(replies, i, r)
+	}
+	return replies
+}
+
 // maxAnsweredReviews caps the reviews of one PR whose answered threads
 // resolveAnswers reads: the newest ten (the activity timeline Details reads
 // lists ten items).
@@ -149,7 +244,7 @@ const maxAnsweredReviews = 10
 
 // resolveAnswers reads what the inline comments of a PR's reviews answer
 // where Details left it unknown (Remark.AnswersKnown: Details resolves the
-// last two reviews only), for every review newer than magnum's latest review
+// last two reviews only, readPastOwn ten), for every review newer than magnum's latest review
 // of the PR (reviewed_at: the review a reply round would answer), up to
 // maxAnsweredReviews per PR, the newest; older ones beyond the cap stay
 // unknown, and repliesOf keeps its old rule for them. The 12031 shape (eight
@@ -275,7 +370,8 @@ func (e *Engine) considerReplies(ctx context.Context, repo store.Repo, w config.
 }
 
 // dropReplyWait takes back the wait for a reply round whose replies are
-// gone (deleted, or past the timeline items GitHub lists): the PR waits at
+// gone (deleted, or past the timeline items GitHub lists; a thread reply
+// that only more reviews hide is kept, keepUnlisted): the PR waits at
 // the head magnum reviewed (rereview_pending, not forced, open) for nothing
 // else, so it goes back to reviewed in a compare-and-set on both commits;
 // its round, no longer a reply round, would post a review of the unchanged

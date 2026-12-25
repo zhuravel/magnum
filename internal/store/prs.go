@@ -182,9 +182,10 @@ type GitHubPR struct {
 	// "" keeps the stored list.
 	FilesUnlisted string
 	// ActivityAt is the Details' activity time (nil = keep the stored one).
-	// The stored prs.activity_at is the later of it and the PR's last head
-	// move the poller saw (head_changed_at, but not its insertion); a head
-	// move moves a stored one without Details too. Not Changed either: it
+	// The stored prs.activity_at is the latest of the stored one, this and
+	// the PR's last head move the poller saw (head_changed_at, but not its
+	// insertion), so it never steps back; a head move moves a stored one
+	// without Details too. Not Changed either: it
 	// moves no eligibility.
 	ActivityAt *time.Time
 	// ReviewGate is the Details' review gate (nil = keep the stored one).
@@ -354,14 +355,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 
 	return res.LastInsertId()
 }
 
-// activityAt is a known PR's prs.activity_at after an upsert: the Details'
-// activity time (else the stored one), or the PR's last head move when
-// later: now when the head just moved, else head_changed_at when it is after
-// the PR's insertion (which sets it too, and is no push); nil while neither
-// the Details nor the registry know one.
+// activityAt is a known PR's prs.activity_at after an upsert: the later of
+// the stored one and the Details' activity time (which goes back when newer
+// items push an activity out of what the Details read, or a comment is
+// deleted), or the PR's last head move when later: now when the head just
+// moved, else head_changed_at when it is after the PR's insertion (which
+// sets it too, and is no push); nil while neither the Details nor the
+// registry know one.
 func activityAt(details *time.Time, cur PR, headChanged bool, now time.Time) *time.Time {
 	at := cur.ActivityAt
-	if details != nil {
+	if details != nil && (at == nil || details.After(*at)) {
 		at = details
 	}
 	if at == nil {

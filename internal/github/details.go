@@ -95,8 +95,40 @@ type PRDetails struct {
 	// and those of the last two reviews it does not list, each before the
 	// first remark submitted after it; nil when GitHub returned no
 	// timeline. A reply in a review thread is a review of its own, with no
-	// body, which the timeline never lists.
+	// body, which the timeline never lists. AddReviews adds those of a wider
+	// read (LastReviews).
 	Remarks []Remark
+	// ReviewsFrom is when the oldest of the last reviews read (the last two,
+	// or AddReviews' ten) was submitted, when GitHub has reviews before them:
+	// a thread reply before it may exist though Remarks holds none. Zero
+	// when every review was read.
+	ReviewsFrom time.Time
+}
+
+// ReviewWindow is what the last reviews of a pull request say: the last two
+// Details reads, or the ten of LastReviews.
+type ReviewWindow struct {
+	Remarks []Remark // the submitted ones, as GitHub lists them, each resolved (Remark.AnswersKnown)
+	// From is PRDetails.ReviewsFrom: the oldest one's submission when GitHub
+	// has reviews before them, zero when it has none.
+	From time.Time
+	// ActivityAt is when the latest one that is not the fix loop's seen note
+	// was submitted (PRDetails.ActivityAt); zero when there is none.
+	ActivityAt time.Time
+}
+
+// AddReviews adds a wider read of the pull request's last reviews
+// (LastReviews) to d: the reviews Remarks lacks, each before the first
+// remark submitted after it, what those it holds answer, their activity,
+// and ReviewsFrom. Without a timeline Remarks and ActivityAt stay unknown.
+func (d *PRDetails) AddReviews(w ReviewWindow) {
+	d.ReviewsFrom = w.From
+	if d.Remarks != nil {
+		d.Remarks = insertReviews(d.Remarks, w.Remarks)
+	}
+	if !d.ActivityAt.IsZero() {
+		d.ActivityAt = latest(d.ActivityAt, w.ActivityAt)
+	}
 }
 
 // Remark is a submitted review or an issue comment on a pull request
@@ -114,8 +146,8 @@ type Remark struct {
 	Association string
 	// Answers are the authors (Account form) of the threads the review's
 	// inline comments reply to: GitHub's replyTo, a thread's first comment.
-	// Details reads them for the last two reviews only
-	// (AnswersKnown; ReviewAnswers reads them for others, Resolve), with
+	// Details reads them for the last two reviews only, LastReviews for the
+	// last ten (AnswersKnown; ReviewAnswers reads them for others, Resolve), with
 	// Comments, how many inline comments the review has (of its first ten):
 	// a comment that starts a thread answers none, so a review whose
 	// comments all start threads has Comments and no Answers, and one with a
@@ -147,7 +179,8 @@ const reviewCommentsFields = `comments(first: 10) { nodes { replyTo { author { l
 // reviewCommentsFields does and each comment's text, by which the fix
 // loop's seen note is told (seenNote). GitHub prices connections, not
 // fields, so the text costs no point (detailsFragment's doc); it is the
-// text of at most ten comments of each of a pull request's last two reviews.
+// text of at most ten comments of each of a pull request's last two reviews
+// (of its last ten in LastReviews, which reads the same).
 const repliesCommentsFields = `comments(first: 10) { nodes { body replyTo { author { login __typename } } } }`
 
 // reviewCommentsJSON is a review's inline comments as reviewCommentsFields
@@ -348,6 +381,11 @@ type PRState struct {
 // pages (Check.URL) are fields, which GitHub does not price, and so is the
 // base branch's tip (baseRef's target, PRDetails.BaseTipOid): an object
 // and its field, no connection.
+// The connection's pageInfo (PRDetails.ReviewsFrom) is a field too. By
+// GitHub's rule (one request per connection, a hundred requests a point,
+// which gives the dry runs above) a pull request is 13 requests of up to 583
+// nodes here, 0.13 points; the reviews behind magnum's own are read apart,
+// for the pull requests that need it (LastReviews).
 const detailsFragment = `fragment PRDetails on PullRequest {
   id number title url
   author { login __typename } authorAssociation
@@ -363,9 +401,13 @@ const detailsFragment = `fragment PRDetails on PullRequest {
   latestOpinionatedReviews(first: 100, writersOnly: true) { totalCount pageInfo { hasNextPage } nodes { state submittedAt author { login __typename } commit { oid } } }
   timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 10) { nodes { ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } } } }
   activity: timelineItems(last: 10, itemTypes: [` + activityTypes + `]) { nodes { __typename ... on PullRequestReview { id submittedAt author { login __typename } authorAssociation } ... on IssueComment { createdAt author { login __typename } authorAssociation } ` + activityEvents + ` } }
-  replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation ` + repliesCommentsFields + ` } }
+  replies: reviews(last: 2) { ` + reviewWindowFields + ` }
   headCommit: commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { totalCount pageInfo { hasNextPage } ` + stateCountFields + ` ` + contextNodes + ` } } committedDate } } }
 }`
+
+// reviewWindowFields selects what reviewWindowJSON reads of a pull
+// request's last reviews.
+const reviewWindowFields = `pageInfo { hasPreviousPage } nodes { id submittedAt author { login __typename } authorAssociation ` + repliesCommentsFields + ` }`
 
 // contextNodes selects what Details and CommitChecks read of each context of
 // a check rollup (contextJSON): a check run's name, status, conclusion,
@@ -513,15 +555,7 @@ type detailsJSON struct {
 	// their inline comments reply to (Remark.Answers): GitHub's reviews,
 	// whose list holds a reply in a thread (a review with no body whose
 	// comments all reply), which the timeline never lists.
-	Replies *struct {
-		Nodes []struct {
-			ID          string             `json:"id"`
-			SubmittedAt time.Time          `json:"submittedAt"` // null while pending
-			Author      *actorJSON         `json:"author"`      // null: a ghost
-			Association string             `json:"authorAssociation"`
-			Comments    reviewCommentsJSON `json:"comments"`
-		} `json:"nodes"`
-	} `json:"replies"`
+	Replies    *reviewWindowJSON `json:"replies"`
 	HeadCommit struct {
 		Nodes []struct {
 			Commit struct {
@@ -701,73 +735,121 @@ func (d detailsJSON) details() PRDetails {
 	out.CI = d.ci()
 	out.ActivityAt = d.activityAt()
 	out.ReviewGate = d.reviewGate()
-	out.Remarks = d.remarks()
+	replies := d.Replies.window(d.Author)
+	out.Remarks, out.ReviewsFrom = d.remarks(replies.Remarks), replies.From
 	return out
 }
 
+// reviewWindowJSON is a pull request's last reviews as reviewWindowFields
+// reads them.
+type reviewWindowJSON struct {
+	PageInfo struct {
+		HasPreviousPage bool `json:"hasPreviousPage"`
+	} `json:"pageInfo"`
+	Nodes []reviewJSON `json:"nodes"`
+}
+
+// reviewJSON is one review of a reviewWindowJSON.
+type reviewJSON struct {
+	ID          string             `json:"id"`
+	SubmittedAt time.Time          `json:"submittedAt"` // null while pending
+	Author      *actorJSON         `json:"author"`      // null: a ghost
+	Association string             `json:"authorAssociation"`
+	Comments    reviewCommentsJSON `json:"comments"`
+}
+
+// account is a in Account form; "" for a ghost.
+func (a *actorJSON) account() string {
+	if a == nil {
+		return ""
+	}
+	return Account(a.Login, a.Typename)
+}
+
+// seenNote reports whether r is the fix loop's seen note, which is no
+// activity: its comments are (reviewCommentsJSON.seenNote) and it is not by
+// the pull request's author, under whose account no note goes out.
+func (r reviewJSON) seenNote(prAuthor *actorJSON) bool {
+	return r.Comments.seenNote() && r.Author.account() != prAuthor.account()
+}
+
+// window is what the reviews say of a pull request by prAuthor; zero when
+// GitHub returned none.
+func (w *reviewWindowJSON) window(prAuthor *actorJSON) ReviewWindow {
+	var out ReviewWindow
+	if w == nil {
+		return out
+	}
+	for _, n := range w.Nodes {
+		if n.SubmittedAt.IsZero() {
+			continue // pending
+		}
+		if w.PageInfo.HasPreviousPage && (out.From.IsZero() || n.SubmittedAt.Before(out.From)) {
+			out.From = n.SubmittedAt
+		}
+		if !n.seenNote(prAuthor) {
+			out.ActivityAt = latest(out.ActivityAt, n.SubmittedAt)
+		}
+		if n.ID == "" {
+			continue
+		}
+		r := Remark{Review: true, ID: n.ID, At: n.SubmittedAt, Association: n.Association}
+		r.Resolve(n.Comments.answer())
+		if n.Author != nil {
+			r.Author, r.Bot = n.Author.account(), IsBot(n.Author.Typename, n.Author.Login)
+		}
+		out.Remarks = append(out.Remarks, r)
+	}
+	return out
+}
+
+// insertReviews adds reviews to remarks: one remarks holds already (by its
+// ID) takes what the review answers, any other goes before the first remark
+// submitted after it. The order of remarks stays.
+func insertReviews(remarks, reviews []Remark) []Remark {
+	for _, r := range reviews {
+		if i := slices.IndexFunc(remarks, func(o Remark) bool { return o.Review && o.ID == r.ID }); i >= 0 {
+			remarks[i].AnswersKnown, remarks[i].Answers, remarks[i].Comments = r.AnswersKnown, r.Answers, r.Comments
+			continue
+		}
+		i := slices.IndexFunc(remarks, func(o Remark) bool { return o.At.After(r.At) })
+		if i < 0 {
+			i = len(remarks)
+		}
+		remarks = slices.Insert(remarks, i, r)
+	}
+	return remarks
+}
+
 // remarks is PRDetails.Remarks: the activity timeline's submitted reviews
-// and issue comments, each review's answered threads and inline comment
-// count from the replies connection when it lists the review, and the
-// submitted reviews of the replies connection the timeline does not list (a
-// reply in a thread, which the timeline never lists), each placed before
-// the first remark submitted after it; nil without a timeline.
-func (d detailsJSON) remarks() []Remark {
+// and issue comments, with the last reviews (reviews): what those the
+// timeline lists answer, and those it does not list (a reply in a thread,
+// which the timeline never lists); nil without a timeline.
+func (d detailsJSON) remarks(reviews []Remark) []Remark {
 	if d.Activity == nil {
 		return nil
 	}
-	answers := map[string]ReviewAnswer{}
-	if d.Replies != nil {
-		for _, n := range d.Replies.Nodes {
-			if n.ID != "" {
-				answers[n.ID] = n.Comments.answer()
-			}
-		}
-	}
 	out := []Remark{}
-	listed := map[string]bool{} // the reviews the timeline lists
 	for _, n := range d.Activity.Nodes {
 		var r Remark
 		switch n.Typename {
 		case "PullRequestReview":
-			listed[n.ID] = true
 			if n.SubmittedAt.IsZero() {
 				continue // pending
 			}
 			r = Remark{Review: true, ID: n.ID, At: n.SubmittedAt}
-			if a, ok := answers[n.ID]; ok && n.ID != "" {
-				r.Resolve(a)
-			}
 		case "IssueComment":
 			r = Remark{At: n.CreatedAt}
 		default:
 			continue
 		}
 		if n.Author != nil {
-			r.Author, r.Bot = Account(n.Author.Login, n.Author.Typename), IsBot(n.Author.Typename, n.Author.Login)
+			r.Author, r.Bot = n.Author.account(), IsBot(n.Author.Typename, n.Author.Login)
 		}
 		r.Association = n.Association
 		out = append(out, r)
 	}
-	if d.Replies == nil {
-		return out
-	}
-	for _, n := range d.Replies.Nodes {
-		if n.ID == "" || listed[n.ID] || n.SubmittedAt.IsZero() {
-			continue // the timeline's, or pending
-		}
-		listed[n.ID] = true
-		r := Remark{Review: true, ID: n.ID, At: n.SubmittedAt, Association: n.Association}
-		r.Resolve(answers[n.ID])
-		if n.Author != nil {
-			r.Author, r.Bot = Account(n.Author.Login, n.Author.Typename), IsBot(n.Author.Typename, n.Author.Login)
-		}
-		i := slices.IndexFunc(out, func(o Remark) bool { return o.At.After(r.At) })
-		if i < 0 {
-			i = len(out)
-		}
-		out = slices.Insert(out, i, r)
-	}
-	return out
+	return insertReviews(out, reviews)
 }
 
 // reviewGate is PRDetails.ReviewGate; nil when the answer has no
@@ -804,11 +886,11 @@ func (d detailsJSON) reviewGate() *ReviewGate {
 // is no push time but never after one: capped at updatedAt, which every push
 // moves, in case the committer's clock ran ahead. Zero when the timeline is
 // missing. One of the last two reviews that is the fix loop's seen note
-// (seenNote, and not by the pull request's author, under whose account no
-// note goes out) is left out, in the latest reviews too, where it is its
+// (reviewJSON.seenNote) is left out, in the latest reviews too, where it is its
 // author's review of the same time: autofix's settle counts from the last
 // activity, and a note is the loop's own word on a PR nobody else touched.
-// An older note needs no telling: the two reviews after it are later.
+// An older note needs no telling: the two reviews after it are later. What
+// two notes hide is AddReviews' to add.
 func (d detailsJSON) activityAt() time.Time {
 	if d.Activity == nil {
 		return time.Time{}
@@ -817,18 +899,12 @@ func (d detailsJSON) activityAt() time.Time {
 		by string
 		at time.Time
 	}
-	by := func(a *actorJSON) string {
-		if a == nil {
-			return ""
-		}
-		return Account(a.Login, a.Typename)
-	}
 	noteIDs, notes := map[string]bool{}, map[submitted]bool{}
 	at := latest(d.CreatedAt, d.LastEditedAt, d.MergedAt, d.ClosedAt)
 	if d.Replies != nil {
 		for _, r := range d.Replies.Nodes {
-			if who := by(r.Author); r.Comments.seenNote() && who != by(d.Author) {
-				noteIDs[r.ID], notes[submitted{who, r.SubmittedAt}] = r.ID != "", true
+			if r.seenNote(d.Author) {
+				noteIDs[r.ID], notes[submitted{r.Author.account(), r.SubmittedAt}] = r.ID != "", true
 				continue
 			}
 			at = latest(at, r.SubmittedAt)
@@ -841,7 +917,7 @@ func (d detailsJSON) activityAt() time.Time {
 		at = latest(at, n.CreatedAt, n.SubmittedAt)
 	}
 	for _, r := range d.LatestReviews.Nodes {
-		if notes[submitted{by(r.Author), r.SubmittedAt}] {
+		if notes[submitted{r.Author.account(), r.SubmittedAt}] {
 			continue
 		}
 		at = latest(at, r.SubmittedAt)

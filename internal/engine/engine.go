@@ -68,6 +68,9 @@ type GitHub interface {
 	// node id: the reviews since magnum's latest review that Details left
 	// unresolved (resolveAnswers, poll.go).
 	ReviewAnswers(ctx context.Context, ids []string) (map[string]github.ReviewAnswer, error)
+	// LastReviews reads the last ten reviews of the PRs whose last two are
+	// magnum's own (readPastOwn, replies.go).
+	LastReviews(ctx context.Context, owner, repo string, numbers []int) (map[int]github.ReviewWindow, error)
 	ConfirmStates(ctx context.Context, owner, repo string, numbers []int) (map[int]github.PRState, []int, error)
 	Compare(ctx context.Context, owner, repo, base, head string) (github.CompareStats, error)
 	// CompareFiles reads base...head's changed files with their patches

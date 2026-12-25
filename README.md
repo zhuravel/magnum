@@ -1628,8 +1628,12 @@ review tool, say) or answer another reviewer's is no reply. The poll's read says
 reviews; for every other review since Magnum's latest review of the PR (up to ten) it asks GitHub in one
 more call for the batch (1 point, none when nothing needs it), and a review it could not ask about counts
 as before. A reply in a thread is a review with no body, which GitHub's timeline never lists: the poll
-finds it among the PR's last two reviews, so a reply with two newer reviews after it and no push starts
-nothing (the next round's judge still reads it in the threads). Since replies often fill those two, a newer
+finds it among the PR's last two reviews, and when both are Magnum's own (its replies and the fixer App's are
+reviews too) among the last ten, one more call of 1 point for up to ten such PRs of a repository. If GitHub
+refuses that call, `poll.last_reviews_error` says so once and the next poll reads the PR again. A reply with ten
+newer reviews of Magnum's own after it, or two of which one is somebody else's, before a poll read it and no push
+starts nothing (the next round's judge still reads it in the threads); one a poll read keeps its wait whatever
+follows. Since replies often fill those two, a newer
 review with a body is then asked about in that one more call. The first poll of each repository with this
 build reads every open PR Magnum reviewed at its head once, changed or not, so a reply an earlier build
 could not see is read too. Anyone else's reply in a thread (in a public repository anyone may

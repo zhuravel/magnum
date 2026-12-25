@@ -136,6 +136,15 @@ func TestUpsertKeepsTheLastActivity(t *testing.T) {
 	}
 	check("comment", t0.Add(3*time.Hour))
 
+	// Later Details that no longer read the comment (it was deleted, or the
+	// fix loop's notes pushed a reply out of the reviews read): the last
+	// activity never steps back.
+	in.ActivityAt = new(t0.Add(-48 * time.Hour))
+	if _, err = st.UpsertPRFromGitHub(ctx, in); err != nil {
+		t.Fatal(err)
+	}
+	check("older Details", t0.Add(3*time.Hour))
+
 	// No Details (their fetch failed): kept; a push without them moves it.
 	clk.Add(time.Hour)
 	in.ActivityAt = nil

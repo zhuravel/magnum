@@ -553,7 +553,7 @@ func TestDetailsReadsTheTimelinesRemarksAndTheThreadsTheyAnswer(t *testing.T) {
 	q := oneLine(decodeReq(t, f.Calls[0]).Query)
 	for _, want := range []string{
 		"... on PullRequestReview { id submittedAt author { login __typename } authorAssociation } ... on IssueComment { createdAt author { login __typename } authorAssociation }",
-		"replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { body replyTo { author { login __typename } } } } } }",
+		"replies: reviews(last: 2) { pageInfo { hasPreviousPage } nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { body replyTo { author { login __typename } } } } } }",
 	} {
 		if !strings.Contains(q, want) {
 			t.Errorf("query lacks %q: %s", want, q)
@@ -609,7 +609,7 @@ func TestDetailsReadsAReplyOnlyReviewTheTimelineLeavesOut(t *testing.T) {
 		t.Fatalf("got %d, missing %v, err %v", len(got), missing, err)
 	}
 	q := oneLine(decodeReq(t, f.Calls[0]).Query)
-	if want := "replies: reviews(last: 2) { nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { body replyTo { author { login __typename } } } } } }"; !strings.Contains(q, want) {
+	if want := "replies: reviews(last: 2) { pageInfo { hasPreviousPage } nodes { id submittedAt author { login __typename } authorAssociation comments(first: 10) { nodes { body replyTo { author { login __typename } } } } } }"; !strings.Contains(q, want) {
 		t.Errorf("query lacks %q: %s", want, q)
 	}
 	at := func(s string) time.Time {

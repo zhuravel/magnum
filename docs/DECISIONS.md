@@ -23364,7 +23364,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   build reads the Details of every open PR magnum reviewed at its head once, changed or not (`detailsEpoch`,
   `repo.<id>.details_epoch`; one Details batch per repository, then nothing more), and the replies that waited
   start reply rounds (the debounce holds). Limits: only the last two reviews are read, so a reply with two newer
-  reviews after it and no push is still missed; an App fixer's replies in magnum's threads count for the first
+  reviews after it and no push is still missed (since 2026-12-25 not when those two are magnum's own: "The poll
+  reads past magnum's own reviews"); an App fixer's replies in magnum's threads count for the first
   time. Rejected: a scalar `reviews(last: 10)` beside the two
   resolved ones (another connection, to be priced first; `resolveAnswers` would resolve them); reading every
   review's comments (the doubled price of the nested connection on every timeline review). Tests, failing first:
@@ -29491,6 +29492,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAnExpiredLoginToastsOnceWhateverCommandsItFails (engine). The goldens of the judge prompts gain the block, and
   TestRereviewHandsTheJudgeItsThreads' ghost reply gets words of its own, since the block says "by design" too. No new
   dependencies.
+
+- **The poll reads past magnum's own reviews** (2026-12-25, amends "A reply in a thread is read from the PR's reviews,
+  not its timeline" of 2026-11-09 and the limit the seen notes' entry states). A reply through GitHub's API is a
+  review of its own, and Details reads a PR's last two. So two replies of magnum's own (the factory's seen notes,
+  often six in ten minutes on one PR, a fixer's turn, the judge's answers) hid a person's reply that came before
+  them, and nobody answered it until the next push.
+  - The wider read. When the last two reviews are all by magnum's logins (`ownLogins`) or the watch's fixer App
+    (`FixerLogins`, which `magnum comment` posts as too) and GitHub has older ones, the same poll reads the last ten
+    of that PR (`readPastOwn`, `github.Client.LastReviews`) and adds them to its Details (`PRDetails.AddReviews`):
+    the remarks, what they answer, the activity. A reply found there is handled as one of the last two is, by its
+    own time: one the judge read already (`replies_read_at`) stays read. A pending review among the two counts for
+    neither side.
+  - The cost, computed from the queries by GitHub's rule (one request per connection, a hundred requests a point; the
+    rule gives the dry runs of 2026-10-06 exactly). Details: 13 requests and up to 583 nodes a PR, 0.13 points,
+    unchanged (the new `pageInfo` is a field). The wider read: 11 requests and up to 110 nodes a PR more, 0.11
+    points, billed as 1 point per call of up to ten PRs of a repository, only in a poll that reads the Details of
+    such a PR. For the reviews it read, `ReviewAnswers` is not asked again, which often saves its point.
+  - A burst. Up to nine reviews of magnum's own may follow a reply that no poll read; behind ten it stays unseen. A
+    reply that a poll did read, and that waits for its round (up to `reply_min_interval`), is kept however many
+    reviews follow (`keepUnlisted`): that a read which does not reach back to it leaves it out says nothing.
+    Before, the wait ended as if the reply was deleted. The price: a reply that was deleted and is older than the
+    reviews read keeps its wait, and its round answers nothing.
+  - A read that fails keeps the replies and the activity the registry has and does not record the PR's updatedAt, so
+    the next poll reads the PR again (`poll.last_reviews_error`, once per distinct error), and the seen notes, which
+    go by that time, wait meanwhile.
+  - The last activity never steps back (`prs.activity_at`). It took what the newest Details said, also an earlier
+    time: the author's reply at 12:00, then two seen notes, which are no activity, and UPDATED went back to what the
+    timeline shows. Now the registry keeps the later of the two. So a deleted comment keeps its time.
+  - `detailsEpoch` "5": the first poll of each repository on this build reads the Details of the PRs reviewed at
+    their head once, so a reply that is hidden now gets its round.
+  What stays open: a reply no poll read, behind one review of magnum's own and one of somebody else's in the same gap
+  (or behind two of other people's). Rejected: ten reviews in the Details query (8 points for a batch of 40, not 5,
+  at every poll); skipping the wider read when the judge read the threads after the older of the two reviews
+  (GitHub lists a review where it was begun, so one begun before and submitted after would be missed). Tests,
+  failing first: engine's TestAReplyBehindUpToNineOwnReviewsStartsAReplyRoundAndBehindTenNot,
+  TestAnAnsweredReplyBehindOwnReviewsStartsNoSecondRound, TestAReplyThatWaitsForItsRoundStaysWhenABurstPushesItOut,
+  TestAFailedWiderReadIsTriedAgainAtTheNextPoll and TestTheLastActivityStaysAtAReplyThatTwoNotesHide, store's
+  TestUpsertKeepsTheLastActivity (its older Details), github's
+  TestLastReviewsFindsTheReplyTwoOwnRepliesHideFromDetails and TestLastReviewsReadsTenPullRequestsACall;
+  TestAPRWhoseLastTwoReviewsAreAPersonsOrAllItHasCostsNoWiderRead pins the cost. No new dependencies.
 
 ## The factory (2026-11-03)
 

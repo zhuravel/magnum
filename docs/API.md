@@ -15228,6 +15228,9 @@ type GitHub interface {
 	// node id: the reviews since magnum's latest review that Details left
 	// unresolved (resolveAnswers, poll.go).
 	ReviewAnswers(ctx context.Context, ids []string) (map[string]github.ReviewAnswer, error)
+	// LastReviews reads the last ten reviews of the PRs whose last two are
+	// magnum's own (readPastOwn, replies.go).
+	LastReviews(ctx context.Context, owner, repo string, numbers []int) (map[int]github.ReviewWindow, error)
 	ConfirmStates(ctx context.Context, owner, repo string, numbers []int) (map[int]github.PRState, []int, error)
 	Compare(ctx context.Context, owner, repo, base, head string) (github.CompareStats, error)
 	// CompareFiles reads base...head's changed files with their patches
@@ -32284,6 +32287,16 @@ func (c *Client) JobLogTail(ctx context.Context, owner, repo string, jobID int64
     (90 days) answers HTTP 404 or 410, and a job id that is no id is refused
     before any call. The identity needs Actions: read.
 
+func (c *Client) LastReviews(ctx context.Context, owner, repo string, numbers []int) (map[int]ReviewWindow, error)
+    LastReviews reads the last ten reviews of the given pull requests of
+    owner/repo (PRDetails.AddReviews), where Details reads two: a reply in
+    a thread is a review of its own, so two replies of magnum's own hide the
+    person's reply before them. By GitHub's rule a pull request is 11 requests
+    (its reviews, and the comments of each) of up to 110 nodes, so a call of
+    up to ten pull requests costs 1 point (computed, no dry run priced it).
+    A number GitHub cannot resolve is missing from the result. A call that fails
+    ends the read: what was read before it comes back with the error.
+
 func (c *Client) ListFiles(ctx context.Context, owner, repo string, number int) (files []string, complete bool, err error)
     ListFiles reads the files a pull request changes: GET
     /repos/{o}/{r}/pulls/{n}/files, up to three pages of 100. A rename
@@ -32717,12 +32730,24 @@ type PRDetails struct {
 	// and those of the last two reviews it does not list, each before the
 	// first remark submitted after it; nil when GitHub returned no
 	// timeline. A reply in a review thread is a review of its own, with no
-	// body, which the timeline never lists.
+	// body, which the timeline never lists. AddReviews adds those of a wider
+	// read (LastReviews).
 	Remarks []Remark
+	// ReviewsFrom is when the oldest of the last reviews read (the last two,
+	// or AddReviews' ten) was submitted, when GitHub has reviews before them:
+	// a thread reply before it may exist though Remarks holds none. Zero
+	// when every review was read.
+	ReviewsFrom time.Time
 }
     PRDetails is what the poller stores for a pull request whose radar row
     changed. Logins are GraphQL logins, which never carry the "[bot]" suffix;
     compare them with SameLogin.
+
+func (d *PRDetails) AddReviews(w ReviewWindow)
+    AddReviews adds a wider read of the pull request's last reviews
+    (LastReviews) to d: the reviews Remarks lacks, each before the first
+    remark submitted after it, what those it holds answer, their activity,
+    and ReviewsFrom. Without a timeline Remarks and ActivityAt stay unknown.
 
 type PRRadar struct {
 	NodeID      string
@@ -32844,8 +32869,8 @@ type Remark struct {
 	Association string
 	// Answers are the authors (Account form) of the threads the review's
 	// inline comments reply to: GitHub's replyTo, a thread's first comment.
-	// Details reads them for the last two reviews only
-	// (AnswersKnown; ReviewAnswers reads them for others, Resolve), with
+	// Details reads them for the last two reviews only, LastReviews for the
+	// last ten (AnswersKnown; ReviewAnswers reads them for others, Resolve), with
 	// Comments, how many inline comments the review has (of its first ten):
 	// a comment that starts a thread answers none, so a review whose
 	// comments all start threads has Comments and no Answers, and one with a
@@ -32976,6 +33001,18 @@ type ReviewRequestEvent struct {
 	Reviewer Reviewer
 }
     ReviewRequestEvent is one ReviewRequestedEvent of a pull request's timeline.
+
+type ReviewWindow struct {
+	Remarks []Remark // the submitted ones, as GitHub lists them, each resolved (Remark.AnswersKnown)
+	// From is PRDetails.ReviewsFrom: the oldest one's submission when GitHub
+	// has reviews before them, zero when it has none.
+	From time.Time
+	// ActivityAt is when the latest one that is not the fix loop's seen note
+	// was submitted (PRDetails.ActivityAt); zero when there is none.
+	ActivityAt time.Time
+}
+    ReviewWindow is what the last reviews of a pull request say: the last two
+    Details reads, or the ten of LastReviews.
 
 type Reviewer struct {
 	Type  string // User | Bot | Mannequin | Team
@@ -47916,9 +47953,10 @@ type GitHubPR struct {
 	// "" keeps the stored list.
 	FilesUnlisted string
 	// ActivityAt is the Details' activity time (nil = keep the stored one).
-	// The stored prs.activity_at is the later of it and the PR's last head
-	// move the poller saw (head_changed_at, but not its insertion); a head
-	// move moves a stored one without Details too. Not Changed either: it
+	// The stored prs.activity_at is the latest of the stored one, this and
+	// the PR's last head move the poller saw (head_changed_at, but not its
+	// insertion), so it never steps back; a head move moves a stored one
+	// without Details too. Not Changed either: it
 	// moves no eligibility.
 	ActivityAt *time.Time
 	// ReviewGate is the Details' review gate (nil = keep the stored one).
@@ -48520,7 +48558,8 @@ type PR struct {
 	ReviewRequests []ReviewRequest `json:"review_requests"`
 	// ActivityAt (migration 0018) is the PR's last activity: the latest of
 	// the Details' (github.PRDetails.ActivityAt) and the head moves the
-	// poller saw, or its close or merge; nil until the next Details fetch.
+	// poller saw, or its close or merge, never earlier than it was; nil
+	// until the next Details fetch.
 	// The screens show Activity; radar change detection and the dispatch
 	// order read GHUpdatedAt.
 	ActivityAt *time.Time `json:"activity_at"`

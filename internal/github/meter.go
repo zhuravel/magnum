@@ -84,6 +84,7 @@ var callKinds = func() [][2]string {
 		{"reviews", "reviews"},
 		{"all reviews", "all reviews"},
 		{"recent reviews", "recent reviews"},
+		{"last reviews", "last reviews"},
 		{"review", "review"},
 		{"dismiss review", "dismiss review"},
 		{"update review", "update review"},
