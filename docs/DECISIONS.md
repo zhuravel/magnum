@@ -11497,8 +11497,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Rejected: two schedules at work for one alert, a shorter dedupe window of the urgent
     toasts (it would repeat them without an end, in the quiet hours too, one per item), and a new config key.
 - **A message to the phone about what only you can end is marked, checked and recorded** (2026-12-25). The login
-  messages of 2026-12-24 went out four times as plain ones, among about 570 messages of agents that day. The phone's
-  server had dropped four of magnum's that afternoon, and nothing recorded it.
+  messages of 2026-12-24 went out four times as plain ones. A plain message may not be pushed at all: the program's log
+  has no push for any of magnum's 15 plain messages of that day, and it has one for a marked test message of the next
+  morning, which arrived. So a plain one seems to reach the program's inbox alone. The other urgent toasts still go out
+  plain.
   - The form is `notify --error --strict --source magnum --title <title> -- <words>`, built in one function
     (`notify.phoneArgs`). `--strict` makes the exit status the server's word. It can take 40 s, so a try has a minute
     and never runs on a daemon's loop. Every other urgent toast keeps the plain call.
@@ -11521,6 +11523,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the three tries every 15 minutes until one is accepted, the phone was told, or the loop moves.
   - A refused try is no message, for the schedule, for the limit and for the quiet hours. It was counted as one at
     first, and the quiet hours then held an alert that the phone never got.
+  - Two schedules. What stops the work (a pause, a daemon) keeps the reminders' steps. A PR in needs_attention stops
+    nothing else, and four old ones would have been 8 messages every day: a phone that rings for old news teaches you to
+    ignore it. So a new one is one message, then comes one reminder an hour after the last message, then one a day, and
+    each covers all such PRs. The daemon in the job's place does the same, so it puts them into one message too.
+  - A row the daemon made itself waits the job's minute even when no job claims the phone. Else the first start of a build
+    sends its own message for each old cause, right before the restarted job says that it is there.
   - The limit is 8 messages of one cause in 24 hours, not of one episode: a login pause that is lifted and set again
     every few minutes was 288 messages a day. A return within an hour goes on with the schedule, a later one goes at
     once inside the same count. The first goes in the quiet hours and during a snooze. Both hold only the repeats, so a

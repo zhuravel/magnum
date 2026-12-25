@@ -3,6 +3,7 @@ package nudge
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -53,7 +54,8 @@ func pushes(s Settings, st *State, last time.Duration, pass func(d time.Duration
 
 // What only you can end reaches the phone at once, on a locked screen, on a
 // call and while audio plays too, then on the reminders' schedule for as
-// long as it stays; once it ends nothing more goes out, and when it comes
+// long as it stays (a pause; a stuck PR's is calmer:
+// TestStuckPRsGoTogetherAndSeldom); once it ends nothing more goes out, and when it comes
 // back after a stable hour it is new. A wait that is not one of these never does.
 func TestWhatOnlyYouCanEndIsPushedAtOnceThenOnTheRemindersSchedule(t *testing.T) {
 	want := []time.Duration{0, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour}
@@ -61,7 +63,7 @@ func TestWhatOnlyYouCanEndIsPushedAtOnceThenOnTheRemindersSchedule(t *testing.T)
 		s, st := testSettings(t), &State{}
 		at := pushes(s, st, 3*time.Hour, func(d time.Duration) Pass {
 			p := hold
-			p.Now, p.Items = base.Add(d), []needyou.Item{attn(7, "failed", base)}
+			p.Now, p.Items = base.Add(d), []needyou.Item{login("claude", base, base)}
 			return p
 		})
 		if !slices.Equal(at, want) {
@@ -71,8 +73,8 @@ func TestWhatOnlyYouCanEndIsPushedAtOnceThenOnTheRemindersSchedule(t *testing.T)
 		if got := push(s, st, Pass{Now: gone}); got != "" {
 			t.Errorf("%s: ended: pushed %q, kept %v", name, got, st.Pushes)
 		}
-		if got := push(s, st, Pass{Now: gone.Add(time.Hour), Items: []needyou.Item{attn(7, "failed", gone)}}); got == "" {
-			t.Errorf("%s: a new attention of the PR was not pushed", name)
+		if got := push(s, st, Pass{Now: gone.Add(time.Hour), Items: []needyou.Item{login("claude", gone, gone)}}); got == "" {
+			t.Errorf("%s: a new pause was not pushed", name)
 		}
 	}
 	s, st := testSettings(t), &State{}
@@ -81,8 +83,8 @@ func TestWhatOnlyYouCanEndIsPushedAtOnceThenOnTheRemindersSchedule(t *testing.T)
 	}
 }
 
-// One step pushes one message for everything that is true, whichever of
-// them is due, and names at most three.
+// One step pushes one message for the pauses and the stuck PRs that are due,
+// with the others of their sort, and names at most three.
 func TestSeveralAreOnePush(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	items := []needyou.Item{login("claude", base.Add(-time.Hour), base), attn(7, "failed", base.Add(-40*time.Minute))}
@@ -92,8 +94,8 @@ func TestSeveralAreOnePush(t *testing.T) {
 	}
 	items = append(items, attn(8, "blocked", base), attn(9, "agent_busy", base), attn(10, "a kind of another build", base))
 	got := push(s, st, Pass{Now: base.Add(time.Minute), Items: items})
-	if want := "magnum: 5 need you | shop#8 needs you: its judge is blocked; shop#9 needs you: an agent of its last round is stuck; " +
-		"shop#10 needs you: its review stopped; and 2 more; the oldest for 1 hour"; got != want {
+	if want := "magnum: 4 need you | shop#8 needs you: its judge is blocked; shop#9 needs you: an agent of its last round is stuck; " +
+		"shop#10 needs you: its review stopped; and 1 more; the oldest for 41 minutes"; got != want {
 		t.Errorf("five: %q\nwant %q", got, want)
 	}
 	n := 0
@@ -119,7 +121,7 @@ func TestSeveralAreOnePush(t *testing.T) {
 func TestQuietHoursHoldTheRepeatsNotTheFirstPush(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	night := time.Date(2026, 12, 10, 23, 0, 0, 0, time.Local)
-	items := []needyou.Item{attn(7, "failed", night)}
+	items := []needyou.Item{login("claude", night, night)}
 	var at []string
 	for d := time.Duration(0); d <= 10*time.Hour; d += 30 * time.Second {
 		if push(s, st, Pass{Now: night.Add(d), Items: items}) != "" {
@@ -129,7 +131,16 @@ func TestQuietHoursHoldTheRepeatsNotTheFirstPush(t *testing.T) {
 	if want := []string{"23:00", "08:00", "09:00"}; !slices.Equal(at, want) {
 		t.Errorf("pushed at %v, want %v", at, want)
 	}
-	st, items = &State{}, []needyou.Item{attn(7, "failed", base)}
+	st, items, at = &State{}, []needyou.Item{attn(7, "failed", night)}, nil
+	for d := time.Duration(0); d <= 34*time.Hour; d += 30 * time.Second {
+		if push(s, st, Pass{Now: night.Add(d), Items: items}) != "" {
+			at = append(at, night.Add(d).Format("15:04"))
+		}
+	}
+	if want := []string{"23:00", "08:00", "08:00"}; !slices.Equal(at, want) {
+		t.Errorf("a stuck PR: pushed at %v, want %v", at, want)
+	}
+	st, items = &State{}, []needyou.Item{login("claude", base, base)}
 	snoozed := base.Add(time.Hour)
 	if got := push(s, st, Pass{Now: base, Snoozed: snoozed, Items: items}); got == "" {
 		t.Error("a snooze held a new alert")
@@ -182,13 +193,13 @@ func TestARestartKeepsThePushSchedule(t *testing.T) {
 // accepted one ends the failure.
 func TestAFailedPushHasThreeTriesAStep(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	items := []needyou.Item{attn(7, "failed", base)}
+	items := []needyou.Item{login("claude", base, base)}
 	var at []time.Duration
 	var gave []bool
 	for d := time.Duration(0); d <= 16*time.Minute; d += 30 * time.Second {
 		p := Pass{Now: base.Add(d), Items: items}
 		for i, u := range PlanPush(s, st, p) {
-			if want := len(at)%3 + 1; i > 0 || u.Alerts[0].Try != want || u.Alerts[0].Kind != needyou.AlertAttention || u.Alerts[0].Key != "example/shop#7" {
+			if want := len(at)%3 + 1; i > 0 || u.Alerts[0].Try != want || u.Alerts[0].Kind != needyou.AlertLogin || u.Alerts[0].Key != "pause:claude" {
 				t.Errorf("at %v: %+v, want try %d", d, u.Alerts, want)
 			}
 			at, gave = append(at, d), append(gave, Pushed(st, u, p.Now, false))
@@ -296,23 +307,23 @@ func TestANewItemIsAlwaysNamed(t *testing.T) {
 // takes no step from an alert that was not due.
 func TestTheDaemonsMessagesCount(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	items := []needyou.Item{attn(7, "failed", base)}
-	heard := map[string][]time.Time{"example/shop#7": {base.Add(time.Minute)}}
+	items := []needyou.Item{login("claude", base, base)}
+	heard := map[string][]time.Time{"pause:claude": {base.Add(time.Minute)}}
 	if got := push(s, st, Pass{Now: base.Add(5 * time.Minute), Items: items, Heard: heard}); got != "" {
 		t.Errorf("told again: %q", got)
 	}
 	if got := push(s, st, Pass{Now: base.Add(15 * time.Minute), Items: items, Heard: heard}); got == "" {
 		t.Error("the first reminder did not go")
 	}
-	before := st.Pushes["example/shop#7"]
-	items = append(items, attn(8, "failed", base))
+	before := st.Pushes["pause:claude"]
+	items = append(items, login("codex", base, base))
 	if got := try(s, st, Pass{Now: base.Add(16 * time.Minute), Items: items, Heard: heard}, false); !strings.Contains(got, "2 need you") {
 		t.Errorf("the new one: %q", got)
 	}
-	if after := st.Pushes["example/shop#7"]; after.Tries != 0 || !after.Last.Equal(before.Last) {
+	if after := st.Pushes["pause:claude"]; after.Tries != 0 || !after.Last.Equal(before.Last) {
 		t.Errorf("a failed message moved the other's schedule: %+v, was %+v", after, before)
 	}
-	heard["example/shop#8"] = []time.Time{base.Add(16*time.Minute + 30*time.Second)}
+	heard["pause:codex"] = []time.Time{base.Add(16*time.Minute + 30*time.Second)}
 	if got := push(s, st, Pass{Now: base.Add(17 * time.Minute), Items: items, Heard: heard}); got != "" {
 		t.Errorf("the daemon's message did not end the step: %q", got)
 	}
@@ -349,5 +360,60 @@ func TestAPushHoldsNoTextOfAPROrAScreen(t *testing.T) {
 				t.Errorf("the push holds %q: %q", no, got)
 			}
 		}
+	}
+}
+
+// Stuck PRs stop no other work, so they must not teach you to ignore the
+// phone: a message when a new one appears, one reminder an hour after the
+// last change, then one a day, each for all of them. A pause's repeats name
+// none of them.
+func TestStuckPRsGoTogetherAndSeldom(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	s.Quiet = Quiet{}
+	at := map[time.Duration]string{}
+	for d := time.Duration(0); d <= 73*time.Hour; d += 30 * time.Second {
+		now := base.Add(d)
+		items := []needyou.Item{attn(1, "failed", base), attn(2, "blocked", base)}
+		if d >= 40*time.Minute {
+			items = append(items, attn(3, "agent_busy", base.Add(40*time.Minute)))
+		}
+		if got := push(s, st, Pass{Now: now, Items: items}); got != "" {
+			at[d] = got
+		}
+	}
+	h := time.Hour
+	want := []time.Duration{0, 40 * time.Minute, h + 40*time.Minute, 25*h + 40*time.Minute, 49*h + 40*time.Minute}
+	if got := slices.Sorted(maps.Keys(at)); !slices.Equal(got, want) {
+		t.Fatalf("pushed at %v, want %v", got, want)
+	}
+	if !strings.HasPrefix(at[40*time.Minute], "magnum: 3 need you | shop#3 needs you: an agent of its last round is stuck; shop#1 ") {
+		t.Errorf("the new one: %q", at[40*time.Minute])
+	}
+	for d, got := range at {
+		if d >= h && (!strings.Contains(got, "shop#1 ") || !strings.Contains(got, "shop#2 ") || !strings.Contains(got, "shop#3 ")) {
+			t.Errorf("at %v: %q, want all three", d, got)
+		}
+	}
+
+	st = &State{}
+	items := []needyou.Item{login("claude", base, base), attn(1, "failed", base)}
+	push(s, st, Pass{Now: base, Items: items})
+	if got := push(s, st, Pass{Now: base.Add(15 * time.Minute), Items: items}); !strings.HasPrefix(got, "magnum needs you | log in to claude") || strings.Contains(got, "shop#1") {
+		t.Errorf("the pause's reminder: %q", got)
+	}
+}
+
+// A stuck PR the phone never got is tried again each hour, not each day.
+func TestAStuckPRThePhoneNeverGotIsTriedEachHour(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	s.Quiet = Quiet{}
+	tried := map[int]bool{}
+	for d := time.Duration(0); d < 6*time.Hour; d += 30 * time.Second {
+		if try(s, st, Pass{Now: base.Add(d), Items: []needyou.Item{attn(7, "failed", base)}}, false) != "" {
+			tried[int(d/time.Hour)] = true
+		}
+	}
+	if len(tried) != 6 {
+		t.Errorf("tried in the hours %v, want all six", slices.Sorted(maps.Keys(tried)))
 	}
 }

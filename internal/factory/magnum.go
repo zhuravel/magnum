@@ -878,23 +878,10 @@ func (m *magnumRegistry) fillMagnumFix(ctx context.Context, st *store.Store, v *
 	switch raw, held, err := st.GetKV(ctx, engine.KVPRFixHeld(pr.ID)); {
 	case err != nil:
 		return err
-	case held && !(pr.Muted && heldBy(raw) == engine.AutofixBy):
+	case held && engine.HeldFixTakes(raw, pr.Muted):
 		v.FixHeld = engine.HeldFixStarts(raw)
 	}
 	return nil
-}
-
-// heldBy is who asked for the held fix raw (a KVPRFixHeld value):
-// engine.AutofixBy for an autofix, else `magnum fix` ("" for a record that
-// does not read). An autofix held on a PR you muted since starts nothing:
-// autofix refuses a muted PR at its start and drops the hold, so the PR
-// reads as holding no fix (fillMagnumFix; the review of 94f895e2, P3-1).
-func heldBy(raw string) string {
-	var h fixwork.HeldFix
-	if json.Unmarshal([]byte(raw), &h) != nil {
-		return ""
-	}
-	return h.By
 }
 
 // factoryLoopsKey is the context key of a frame's read of the factory's fix

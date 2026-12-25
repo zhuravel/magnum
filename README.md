@@ -10761,14 +10761,16 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   word of `openers`, in turn.
 - What only you can end (the first lines of the list) also goes to your phone, when `[herdr] urgent_push` names a
   program and `[herdr] notify` is on. A new one goes at the next pass, in the quiet hours and during a snooze too.
-  Then it goes again at the reminders' steps (15, 30 and 60 minutes after it was first seen, then every hour) until
-  it ends. One message covers all of them, and names three: `magnum: 2 need you`, `log in to claude: its login
-  expired at 20:29; shop#7 needs you: its review kept failing; the oldest for 1 hour`. New ones come first in it, and
+  What stops the work (a pause, a daemon that stopped or stands still) goes again at the reminders' steps (15, 30 and
+  60 minutes after it was first seen, then every hour) until it ends. A PR in needs_attention goes more seldom: one
+  message when a new one appears, one reminder an hour after the last message if no new one came, then one a day. Each
+  covers every such PR. A message names three: `magnum: 2 need you`, `log in to claude: its login expired at 20:29;
+  shop#7 needs you: its review kept failing; the oldest for 1 hour`. New ones come first in it, and
   new ones beyond the three are said by their kind (`2 more need you: its judge is blocked`). It holds fixed words,
   the repository's name and the PR's number, never a title, a review's text or a line of a screen. A locked screen, a
   call and audio do not hold it. The quiet hours hold the repeats of what the phone got, and so does `magnum nudge
   snooze`: use it to say "I know". When the hold ends, one message goes out.
-- The phone takes at most 8 messages about one cause in 24 hours, which is about 5 hours of repeats. The last one says
+- The phone takes at most 8 messages about one cause in 24 hours, which is about 5 hours of a pause's repeats. The last one says
   `the last message about it today`. A cause that ends and comes back within an hour goes on with the same schedule. One
   that comes back later goes out at once, and the count of the day goes on. The schedule is in `nudge.json`, so a
   restart sends nothing twice.
@@ -10793,7 +10795,9 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   test` also sends such a message to the phone.
 - The nudges and the review daemon share that record, so one message is enough. While the nudges run and read the
   daemon's list, the daemon leaves its alerts to them. It sends an alert itself when no message about it was accepted
-  within a minute, or at once when the nudges do not run or cannot read the list. Then it also sends the repeats. That
+  within a minute, or at once when the nudges do not run or cannot read the list. What stood already when the daemon
+  started waits that minute too, so the nudges can start first. The daemon also sends the repeats then, on the same
+  schedules. That
   covers all that stands, also what an older build or the factory raised. When in doubt it sends: a message can come
   twice, never not at all. While a fixer works on a PR or has it in line, neither tells of it.
 - A daemon that stands still tells the phone itself when the nudges did not within 3 minutes. It tries three times,
@@ -12189,7 +12193,8 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   default) names a program, by its name on `PATH` or by its absolute path, that every urgent toast (an
   identity leak, a paused agent kind, the factory's "N need you") also runs beside its banner, never in its
   place, as `<prog> notify --source magnum --title <title> -- <message>`, with no shell and a 45 s timeout:
-  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. What only you can
+  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. The program may keep
+  such a plain message in its inbox and not push it to the phone at all. What only you can
   end (a login, the hooks' review, an identity leak, a PR in needs_attention, a daemon that stands still) goes out as
   `<prog> notify --error --strict --source magnum --title <title> -- <message>` instead: the program must exit 0 only
   once its server took the message, within a minute, and each try is recorded. A factory toast

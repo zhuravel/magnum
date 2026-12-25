@@ -206,16 +206,18 @@ toast_every_review = false        # also toast every automatic review posted
 urgent_push = ""                  # "" = none; else a program's name on PATH or an absolute path (~ expands) that
                                   # every urgent toast (an identity leak, the factory's "N need you") also runs, beside
                                   # its banner, as `<prog> notify --source magnum --title <title> -- <message>`, with
-                                  # no shell: a phone push, such as "moshi-hook". A failure is only logged. A factory
+                                  # no shell: a phone push, such as "moshi-hook". A failure is only logged, and the
+                                  # program may keep such a plain message in its inbox without a push. A factory
                                   # toast of news alone (a go-on at the cap, a step it took by itself) is a plain
                                   # toast: it never pushes and plays no sound. What only you can end (a pause that
                                   # waits for your login, a PR in needs_attention, a daemon that stopped) goes out as
                                   # `<prog> notify --error --strict --source magnum --title <title> -- <message>`: the
                                   # program must wait for its server and exit 0 only when it took the message, within a
                                   # minute. A try that fails is repeated twice; then `magnum needs` and `magnum status`
-                                  # say so. With [nudge] on, `magnum nudge run` sends these at once and at the reminders'
-                                  # steps until they end, at most 8 in 24 hours for one cause; the text is fixed words,
-                                  # never a title or a screen's line
+                                  # say so. With [nudge] on, `magnum nudge run` sends these at once, then a pause or a
+                                  # stopped daemon at the reminders' steps until it ends, at most 8 in 24 hours for one
+                                  # cause, and the PRs in needs_attention after an hour, then once a day, all in one
+                                  # message; the text is fixed words, never a title or a screen's line
 
 [terminal]
 app = "Terminal"                  # Terminal | iTerm2 | Ghostty | WezTerm | custom | any other app name (only brought

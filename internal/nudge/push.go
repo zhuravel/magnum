@@ -12,9 +12,12 @@ import (
 
 // The phone push of what only you can end (needyou.Item.MustAct: a pause
 // that waits for your login, a PR in needs_attention) and of a daemon that
-// stopped or stands still (Alarm). It has a schedule of its own, the
-// reminders' steps up to PushLimit, since it goes on where the voice and
-// the banners stop: on a call, while audio plays, on a locked screen.
+// stopped or stands still (Alarm). It has schedules of its own, since it
+// goes on where the voice and the banners stop: on a call, while audio
+// plays, on a locked screen. What stops the work (a pause, a daemon) goes at
+// the reminders' steps up to PushLimit; the PRs in needs_attention are calm
+// (PushEntry.Calm): a message when a new one appears, one reminder, then one
+// a day, each for all of them.
 
 const (
 	// PushLimit is how many messages about one cause the phone takes in
@@ -31,6 +34,10 @@ const (
 	// PushStable is how long a cause must be over before its return is a
 	// new one, sent at once; an earlier return goes on with its schedule.
 	PushStable = time.Hour
+	// calmRemind is how long after a calm cause's last message its one
+	// reminder goes, calmEvery how long after that each later one.
+	calmRemind = time.Hour
+	calmEvery  = 24 * time.Hour
 	// pushNames is how many items one push names; it counts the others.
 	pushNames = 3
 	// pushSlack is how much earlier than the first look at a cause its
@@ -47,17 +54,21 @@ const LastToday = "; the last message about it today"
 // PushEntry is what a sender (the planner here, the review daemon) keeps of
 // a cause it tells the phone of: since when it stands, when its last step
 // ended (zero for never: taken, or its tries all failed), when the server
-// took its messages in the last PushDay, the failed tries of the step under
-// way and when the next may go, since when the cause is over (zero while it
-// stands), and the daemon whose list names it.
+// took its messages in the last PushDay and the last one since it stands
+// (Told, zero for none), the failed tries of the step under way and when the
+// next may go, since when the cause is over (zero while it stands), the
+// daemon whose list names it, and whether it is calm: a PR in
+// needs_attention, which stops no other work.
 type PushEntry struct {
 	First  time.Time   `json:"first"`
 	Last   time.Time   `json:"last,omitzero"`
 	Heard  []time.Time `json:"heard,omitempty"`
+	Told   time.Time   `json:"told,omitzero"`
 	Tries  int         `json:"tries,omitempty"`
 	Retry  time.Time   `json:"retry,omitzero"`
 	Ended  time.Time   `json:"ended,omitzero"`
 	Daemon string      `json:"daemon,omitempty"`
+	Calm   bool        `json:"calm,omitempty"`
 }
 
 // PushAlert is one alert a push covers: what it is about
@@ -84,10 +95,10 @@ type Push struct {
 // count on.
 func (e PushEntry) Seen(now time.Time) PushEntry {
 	if e.First.IsZero() || !e.Ended.IsZero() && now.Sub(e.Ended) >= PushStable {
-		e = PushEntry{First: now, Heard: e.Heard, Daemon: e.Daemon}
+		e = PushEntry{First: now, Heard: e.Heard, Daemon: e.Daemon, Calm: e.Calm}
 	}
 	e.Ended = time.Time{}
-	e.First, e.Last = notAfter(e.First, now), notAfter(e.Last, now)
+	e.First, e.Last, e.Told = notAfter(e.First, now), notAfter(e.Last, now), notAfter(e.Told, now)
 	e.Heard = heardLately(e.Heard, now)
 	return e
 }
@@ -110,6 +121,9 @@ func (e PushEntry) With(heard []time.Time, now time.Time) PushEntry {
 			continue
 		}
 		e.Heard = append(slices.Clone(e.Heard), t)
+		if e.since(t) && t.After(e.Told) {
+			e.Told = t
+		}
 		if e.since(t) && t.After(e.Last) {
 			e.Last, e.Tries, e.Retry = t, 0, time.Time{}
 		}
@@ -123,7 +137,7 @@ func (e PushEntry) With(heard []time.Time, now time.Time) PushEntry {
 func (e PushEntry) since(t time.Time) bool { return !t.Before(e.First.Add(-pushSlack)) }
 
 // Got reports whether the phone got a message since the cause stands.
-func (e PushEntry) Got() bool { return slices.ContainsFunc(e.Heard, e.since) }
+func (e PushEntry) Got() bool { return !e.Told.IsZero() }
 
 // LastToday reports whether the next message is the last PushLimit allows.
 func (e PushEntry) LastToday() bool { return len(e.Heard) == PushLimit-1 }
@@ -136,8 +150,8 @@ func heardLately(heard []time.Time, now time.Time) []time.Time {
 // PushDue reports whether the cause of e, as Seen at now, goes to the phone:
 // at once while no step of it ended, then at the reminders' steps
 // (Settings.next: RemindAfter from when it was first seen, then
-// RemindEvery), PushLimit messages in PushDay at most; a step whose try
-// failed when its wait is over. The quiet hours and a snooze (your "I know")
+// RemindEvery) or a calm cause's (nextCalm), PushLimit messages in PushDay
+// at most; a step whose try failed when its wait is over. The quiet hours and a snooze (your "I know")
 // hold the repeats of a cause the phone got, never its first message.
 func (s Settings) PushDue(e PushEntry, now, snoozed time.Time) bool {
 	switch {
@@ -150,8 +164,22 @@ func (s Settings) PushDue(e PushEntry, now, snoozed time.Time) bool {
 		return true
 	case e.Got() && (s.Quiet.In(now) || snoozed.After(now)):
 		return false
+	case e.Calm:
+		return !e.nextCalm().After(now)
 	}
 	return !s.next(Entry{First: e.First, Last: e.Last}).After(now)
+}
+
+// nextCalm is when calm cause e goes again: calmRemind after its last
+// message, until one went that long after it was first seen (its one
+// reminder) or while the phone got none, then calmEvery after the last. A
+// message about another calm cause covers it and puts its own off, so there
+// is one reminder after the last change and not one for each cause.
+func (e PushEntry) nextCalm() time.Time {
+	if !e.Got() || e.Last.Sub(e.First) < calmRemind-pushSlack {
+		return e.Last.Add(calmRemind)
+	}
+	return e.Last.Add(calmEvery)
 }
 
 // Sent is e after a try at now: an accepted one ends its step and counts, a
@@ -166,7 +194,7 @@ func (e PushEntry) Sent(now time.Time, accepted bool) (after PushEntry, gaveUp b
 		}
 		gaveUp = true
 	} else {
-		e.Heard = append(slices.Clone(e.Heard), now)
+		e.Heard, e.Told = append(slices.Clone(e.Heard), now), now
 	}
 	e.Last, e.Tries, e.Retry = now, 0, time.Time{}
 	return e, gaveUp
@@ -181,9 +209,9 @@ func MayTell(heard []time.Time, now time.Time) bool {
 }
 
 // PlanPush is what pass p sends to the phone; call it after Plan on the same
-// pass, and Pushed with each one's result. One push covers every item of the
-// list only you can end, whichever is due, and counts as each one's step;
-// each of p.Alarms has a push of its own. A locked screen, a call and audio
+// pass, and Pushed with each one's result. One push covers the pauses
+// when one of them is due, and the PRs in needs_attention when one of those
+// is, and counts as the step of each it covers; each of p.Alarms has a push of its own. A locked screen, a call and audio
 // hold nothing. Steps missed (a hold, the job down) are one push. An item is
 // known by its PR (else its key), so its schedule stays when the other
 // daemon's item names the PR, and it stays while its list is not read
@@ -215,7 +243,7 @@ func PlanPush(s Settings, st *State, p Pass) []Push {
 	if len(listed) > 0 && st.Pushes == nil {
 		st.Pushes = map[string]PushEntry{}
 	}
-	look := func(k, daemon string, since time.Time) (due bool) {
+	look := func(k, daemon string, calm bool, since time.Time) (due bool) {
 		e, known := st.Pushes[k]
 		e = e.Seen(p.Now)
 		heard := p.Heard[k]
@@ -223,22 +251,23 @@ func PlanPush(s Settings, st *State, p Pass) []Push {
 			e.First = notAfter(since, p.Now) // the daemon told of it already: its schedule goes on
 		}
 		e = e.With(heard, p.Now)
-		e.Daemon = daemon
+		e.Daemon, e.Calm = daemon, calm
 		st.Pushes[k] = e
 		return s.PushDue(e, p.Now, p.Snoozed)
 	}
 	var out []Push
-	due := map[string]bool{}
+	due, covers := map[string]bool{}, map[bool]bool{} // covers: the pauses (false), the calm PRs (true)
 	for _, it := range items {
-		if look(pushKey(it), it.Daemon, it.Since) {
-			due[pushKey(it)] = true
+		if look(pushKey(it), it.Daemon, calm(it), it.Since) {
+			due[pushKey(it)], covers[calm(it)] = true, true
 		}
 	}
 	if len(due) > 0 {
+		items = slices.DeleteFunc(items, func(it needyou.Item) bool { return !covers[calm(it)] })
 		out = append(out, s.pushOf(st, items, due, p.Now))
 	}
 	for _, a := range p.Alarms {
-		if k := a.Key(); look(k, "", a.Since) {
+		if k := a.Key(); look(k, "", false, a.Since) {
 			push, e := a.push(p.Now), st.Pushes[k]
 			if e.LastToday() {
 				push.Message += LastToday
@@ -264,6 +293,22 @@ func Pushed(st *State, u Push, now time.Time, accepted bool) (gaveUp bool) {
 		gaveUp = gaveUp || over
 	}
 	return gaveUp
+}
+
+// calm reports whether item it is a PR in needs_attention (PushEntry.Calm).
+func calm(it needyou.Item) bool { return it.Kind != needyou.KindPause }
+
+// PushText is the title and the text of one message about items, whose
+// entries by PR or key are entries: PlanPush's words, for the daemon that
+// sends in the nudge job's place.
+func (s Settings) PushText(items []needyou.Item, entries map[string]PushEntry, now time.Time) (title, message string) {
+	due := map[string]bool{}
+	for _, it := range items {
+		k := pushKey(it)
+		due[k] = s.PushDue(entries[k], now, time.Time{})
+	}
+	u := s.pushOf(&State{Pushes: entries}, items, due, now)
+	return u.Title, u.Message
 }
 
 // pushKey is what a pushed item is known by.

@@ -70,8 +70,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"run, which runs `magnum needs --json` there), the list comes from its output instead of this machine's "+
 			"registries, and a click on a notification runs nothing. With [herdr] urgent_push set, what only you can end (the "+
 			"first lines of `magnum needs`: a pause that waits for your login, a PR in needs_attention) also goes to the "+
-			"phone, in fixed words: at once, in the quiet hours too, then at the reminders' steps until it ends, one message "+
-			"for all of them, at most 8 in 24 hours for one cause. A locked screen, a call and audio do not hold it; the quiet "+
+			"phone, in fixed words: at once, in the quiet hours too, then a pause at the reminders' steps until it ends (at most "+
+			"8 messages in 24 hours for one cause), and the PRs in needs_attention after an hour, then once a day, all in one message. A locked screen, a call and audio do not hold it; the quiet "+
 			"hours and a snooze hold its repeats. A daemon that stopped or stands still gets a message of its own, unless you "+
 			"stopped it or its drained restart is under way. The program must exit 0 only when its server took the message; "+
 			"three tries that fail say `the phone channel failed` in `magnum needs` and `magnum status`. The nudges run on the Mac. Off by default ([nudge] "+

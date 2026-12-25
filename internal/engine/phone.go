@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +38,8 @@ func kvPhoneAlert(key string) string { return "phone.alert." + key }
 // phoneAlert is an alert only you can end: what it is about
 // (needyou.AlertLogin and the others), its key ("pause:claude",
 // "example/shop#7"), its message in fixed words, and what tells that it
-// stands: the agent kind, the watch's owner or the PR. Once: it is over when
+// stands: the agent kind, the watch's owner or the PR (with its attention's
+// kind, Cause). Once: it is over when
 // the phone got it, though its PR goes on (a fixer's calls while the
 // re-review runs).
 type phoneAlert struct {
@@ -48,16 +50,20 @@ type phoneAlert struct {
 	Tool  string `json:"tool,omitempty"`
 	Owner string `json:"owner,omitempty"`
 	PR    int64  `json:"pr,omitempty"`
+	Cause string `json:"cause,omitempty"`
 	Once  bool   `json:"once,omitempty"`
 }
 
 // phoneRow is an alert and the schedule of its messages: since when its
-// first one is left to the nudge job (Left), and whether a fixer's work on
-// its PR holds them (Held).
+// first one is left to the nudge job (Left), whether it waits that minute
+// also when no job says it sends (Owed: the daemon made the row itself, as
+// at its start, when a job that starts too has claimed nothing yet), and
+// whether a fixer's work on its PR holds them (Held).
 type phoneRow struct {
 	phoneAlert
 	Entry nudge.PushEntry `json:"entry"`
 	Left  time.Time       `json:"left,omitzero"`
+	Owed  bool            `json:"owed,omitempty"`
 	Held  bool            `json:"held,omitempty"`
 }
 
@@ -65,9 +71,10 @@ type phoneRow struct {
 // to the nudge job first.
 func (row phoneRow) seen(now time.Time) phoneRow {
 	if row.Entry.First.IsZero() || !row.Entry.Ended.IsZero() {
-		row.Left = now
+		row.Left, row.Owed = now, false
 	}
 	row.Entry = row.Entry.Seen(now)
+	row.Entry.Calm = row.PR != 0
 	return row
 }
 
@@ -150,8 +157,10 @@ func (e *Engine) owePhone(ctx context.Context) {
 				row.Entry.First = since
 			}
 			row.Left = now
+		} else {
+			row = row.seen(now)
 		}
-		row.phoneAlert = s.phoneAlert
+		row.phoneAlert, row.Owed = s.phoneAlert, true
 		e.savePhoneRow(ctx, row)
 	}
 }
@@ -244,8 +253,8 @@ func (e *Engine) phoneStands(ctx context.Context, row phoneRow) bool {
 	return pr.State == store.PRNeedsAttention && strings.EqualFold(pr.GHState, store.GHOpen)
 }
 
-// fixerHas reports whether magnum's own fixer works on row's PR or has it in
-// line, or the factory's works on it: `magnum needs` leaves such a PR out
+// fixerHas reports whether magnum's own fixer or the factory's works on row's
+// PR or has it in line: `magnum needs` leaves such a PR out
 // (tui.ReviewNeeds), so no sender tells of it meanwhile. A record that does
 // not read holds nothing.
 func (e *Engine) fixerHas(ctx context.Context, row phoneRow) bool {
@@ -263,7 +272,7 @@ func (e *Engine) fixerHas(ctx context.Context, row phoneRow) bool {
 		return true
 	}
 	v, ok := e.leaseOf(ctx, pr)
-	return ok && v.fixing()
+	return ok && (v.fixing() || v.queued())
 }
 
 // sendPhoneRow sends row's message when it is due, one try on a goroutine of
@@ -285,10 +294,10 @@ func (e *Engine) sendPhoneRow(ctx context.Context, row phoneRow, heard map[strin
 	switch {
 	case held, e.phoneBusy[row.Key]:
 		return
-	case e.d.Notifier.NudgeSends(time.Now()) && (row.Entry.Got() || left > 0):
-		if !row.Entry.Got() {
-			e.phoneLater(row.Key, min(left, phoneTakeover))
-		}
+	case !row.Entry.Got() && left > 0 && (row.Owed || e.d.Notifier.NudgeSends(time.Now())):
+		e.phoneLater(row.Key, min(left, phoneTakeover))
+		return
+	case row.Entry.Got() && e.d.Notifier.NudgeSends(time.Now()):
 		return
 	case !e.cfg.Nudge.Settings().PushDue(row.Entry, now, time.Time{}):
 		return
@@ -300,18 +309,67 @@ func (e *Engine) sendPhoneRow(ctx context.Context, row phoneRow, heard map[strin
 	if row.Entry.LastToday() {
 		words += nudge.LastToday
 	}
+	title, rows := row.Title, []phoneRow{row}
+	if row.PR != 0 {
+		if rows = append(rows, e.phoneOthers(ctx, row, heard)...); len(rows) > 1 {
+			title, words = e.phoneText(rows)
+		}
+	}
 	if e.phoneBusy == nil {
 		e.phoneBusy = map[string]bool{}
 	}
-	e.phoneBusy[row.Key] = true
-	try := row.Entry.Tries + 1
-	if !e.toastAside("phone:"+row.Key, row.Title, words, func(ctx context.Context) error {
-		r := e.d.Notifier.Alert(ctx, row.Title, words)
-		e.phoneTried(context.WithoutCancel(ctx), row.phoneAlert, try, r)
+	told := make([]phoneTold, len(rows))
+	for i, r := range rows {
+		e.phoneBusy[r.Key] = true
+		told[i] = phoneTold{r.phoneAlert, r.Entry.Tries + 1, i == 0 || e.cfg.Nudge.Settings().PushDue(r.Entry, now, time.Time{})}
+	}
+	if !e.toastAside("phone:"+row.Key, title, words, func(ctx context.Context) error {
+		r := e.d.Notifier.Alert(ctx, title, words)
+		e.phoneTried(context.WithoutCancel(ctx), told, r)
 		return nil
 	}) {
-		delete(e.phoneBusy, row.Key)
+		for _, r := range rows {
+			delete(e.phoneBusy, r.Key)
+		}
 	}
+}
+
+// phoneOthers are the other PRs' alerts that stand, which one message covers
+// with row's: the PRs in needs_attention go together (nudge.PlanPush). One
+// that a fixer has, that a message on its way covers or that had its day's
+// messages is left out. The caller holds phoneMu.
+func (e *Engine) phoneOthers(ctx context.Context, row phoneRow, heard map[string][]time.Time) (out []phoneRow) {
+	keys, err := e.st.KVKeys(ctx, kvPhoneAlert("*"))
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "read the phone's alerts")
+		return nil
+	}
+	now := e.now()
+	for _, key := range keys {
+		r := e.phoneRow(ctx, key)
+		if r.PR == 0 || r.Key == row.Key || e.phoneBusy[r.Key] || !e.phoneStands(ctx, r) || e.fixerHas(ctx, r) {
+			continue
+		}
+		r = r.seen(now)
+		if r.Entry = r.Entry.With(heard[r.Key], now); len(r.Entry.Heard) >= nudge.PushLimit {
+			continue
+		}
+		e.savePhoneRow(ctx, r)
+		out = append(out, r)
+	}
+	return out
+}
+
+// phoneText is one message about the PRs of rows, in the nudge job's words.
+func (e *Engine) phoneText(rows []phoneRow) (title, words string) {
+	items, entries := make([]needyou.Item, len(rows)), map[string]nudge.PushEntry{}
+	for i, r := range rows {
+		repo, number, _ := strings.Cut(r.Key, "#")
+		n, _ := strconv.Atoi(number)
+		items[i] = needyou.Item{Key: r.Key, Kind: needyou.KindPR, Repo: repo, PR: n, Since: r.Entry.First, Cause: r.Cause}
+		entries[r.Key] = r.Entry
+	}
+	return e.cfg.Nudge.Settings().PushText(items, entries, e.now())
 }
 
 // phoneLater looks at key's row again after d, unless such a look is
@@ -365,35 +423,59 @@ func (e *Engine) stopPhone() {
 	clear(e.phoneTimers)
 }
 
-// phoneTried counts a try of a's message in its row and records it. One the
-// shutdown cut short counts for nothing: the next daemon sends it.
-func (e *Engine) phoneTried(ctx context.Context, a phoneAlert, try int, r notify.PhoneResult) {
+// phoneTold is an alert a message covers, which try of its step it was, and
+// whether that step was due, not only covered with another's.
+type phoneTold struct {
+	phoneAlert
+	try int
+	due bool
+}
+
+// phoneTried counts a try of a message in the row of each alert it covers
+// and records it; one that failed counts for those that were due alone. One
+// the shutdown cut short counts for nothing: the next daemon sends it.
+func (e *Engine) phoneTried(ctx context.Context, told []phoneTold, r notify.PhoneResult) {
 	e.phoneMu.Lock()
 	defer e.phoneMu.Unlock()
-	delete(e.phoneBusy, a.Key)
+	for _, a := range told {
+		delete(e.phoneBusy, a.Key)
+	}
 	if r == notify.PhoneCut {
 		return
 	}
-	row := e.phoneRow(ctx, kvPhoneAlert(a.Key))
-	if row.Key == "" {
-		row.phoneAlert = a
+	tries, gaveUp := make([]store.PhoneTry, len(told)), false
+	for i, a := range told {
+		tries[i] = store.PhoneTry{Alert: a.Alert, Key: a.Key, Try: a.try, Result: string(r)}
+		if r != notify.PhoneAccepted && !a.due {
+			continue
+		}
+		row := e.phoneRow(ctx, kvPhoneAlert(a.Key))
+		if row.Key == "" {
+			row.phoneAlert = a.phoneAlert
+		}
+		var over bool
+		row.Entry, over = row.Entry.Sent(e.now(), r == notify.PhoneAccepted)
+		e.savePhoneRow(ctx, row)
+		gaveUp = gaveUp || over
 	}
-	var gaveUp bool
-	row.Entry, gaveUp = row.Entry.Sent(e.now(), r == notify.PhoneAccepted)
-	e.savePhoneRow(ctx, row)
-	e.notePhone(ctx, a.Alert, a.Key)(try, r, gaveUp)
+	e.recordPhone(ctx, tries, gaveUp)
 }
 
 // notePhone records each try of an alert's message to the phone.
 func (e *Engine) notePhone(ctx context.Context, alert, key string) func(int, notify.PhoneResult, bool) {
 	return func(try int, r notify.PhoneResult, gaveUp bool) {
-		t := store.PhoneTry{Alert: alert, Key: key, Try: try, Result: string(r)}
-		if err := e.st.RecordPhoneTries(ctx, []store.PhoneTry{t}, gaveUp); err != nil {
-			e.warnUnlessStopped(ctx, err, "a phone alert is not recorded", "alert", alert)
-		}
-		if r != notify.PhoneAccepted {
-			e.log.Warn("a phone alert failed", "alert", alert, "key", key, "try", try, "result", string(r))
-		}
+		e.recordPhone(ctx, []store.PhoneTry{{Alert: alert, Key: key, Try: try, Result: string(r)}}, gaveUp)
+	}
+}
+
+// recordPhone records a try of one message, by the alerts it covers.
+func (e *Engine) recordPhone(ctx context.Context, tries []store.PhoneTry, gaveUp bool) {
+	t := tries[0]
+	if err := e.st.RecordPhoneTries(ctx, tries, gaveUp); err != nil {
+		e.warnUnlessStopped(ctx, err, "a phone alert is not recorded", "alert", t.Alert)
+	}
+	if t.Result != string(notify.PhoneAccepted) {
+		e.log.Warn("a phone alert failed", "alert", t.Alert, "key", t.Key, "try", t.Try, "result", t.Result, "alerts", len(tries))
 	}
 }
 
@@ -459,6 +541,6 @@ func phoneLeak(owner string) phoneAlert {
 
 // phonePR is the alert of a PR in needs_attention for cause.
 func phonePR(repo string, pr store.PR, cause string) phoneAlert {
-	return phoneAlert{Alert: needyou.AlertAttention, Key: needyou.PRKey(repo, pr.Number), PR: pr.ID, Words: needyou.AttentionWait(cause),
+	return phoneAlert{Alert: needyou.AlertAttention, Key: needyou.PRKey(repo, pr.Number), PR: pr.ID, Cause: cause, Words: needyou.AttentionWait(cause),
 		Once: cause == needyou.CauseFix}
 }

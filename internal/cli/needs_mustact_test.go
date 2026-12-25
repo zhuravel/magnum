@@ -157,10 +157,10 @@ func TestANudgePassPushesWhatOnlyYouCanEndToThePhone(t *testing.T) {
 	if got := pushed(); len(got) != 1 {
 		t.Errorf("a restart pushed again: %q", got)
 	}
-	h.now = h.now.Add(15 * time.Minute)
+	h.now = h.now.Add(time.Hour)
 	h.loop(t).pass(t.Context())
-	if got := pushed(); len(got) != 2 || !strings.HasSuffix(got[1], "for 55 minutes") {
-		t.Errorf("the first reminder: %q", got)
+	if got := pushed(); len(got) != 2 || !strings.HasSuffix(got[1], "for 2 hours") {
+		t.Errorf("the one reminder: %q", got)
 	}
 	if log := h.log.String(); !strings.Contains(log, "nudge: pushed to the phone") || strings.Contains(log, "judge is blocked") {
 		t.Errorf("the log:\n%s", log)
@@ -252,7 +252,7 @@ func TestARefusedPhoneMessageIsRecordedTriedAgainAndThenListed(t *testing.T) {
 	}
 	step(time.Minute, 3)
 	fail = nil
-	step(15*time.Minute, 4)
+	step(time.Hour, 4)
 	if got := failed(); got != "" {
 		t.Errorf("listed after an accepted message: %q", got)
 	}
@@ -263,7 +263,7 @@ func TestARefusedPhoneMessageIsRecordedTriedAgainAndThenListed(t *testing.T) {
 		t.Errorf("events %q\nwant   %q", got, want)
 	}
 	h.ctx.preset.Herdr.Notify = false
-	step(2*time.Hour, 4)
+	step(25*time.Hour, 4)
 }
 
 // `magnum status` says since when the messages to the phone fail.
@@ -532,10 +532,10 @@ func TestTheNudgeJobGoesOnFromTheDaemonsMessage(t *testing.T) {
 	if got := pushed(); len(got) != 0 {
 		t.Errorf("told again: %q", got)
 	}
-	h.now = h.now.Add(10 * time.Minute)
+	h.now = h.now.Add(56 * time.Minute)
 	n.pass(t.Context())
 	if got := pushed(); len(got) != 1 {
-		t.Errorf("the 15 minutes' step: %q", got)
+		t.Errorf("the one reminder: %q", got)
 	}
 }
 

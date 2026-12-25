@@ -15171,6 +15171,7 @@ type FixLease struct {
 	ReadAt    time.Time
 	Starting  bool
 	StartWait string
+	Queued    bool
 }
     FixLease is what the factory's registry says of its fix work on a PR:
     Fixing, the factory holds the PR's lease and works on it now, in Phase
@@ -15183,7 +15184,8 @@ type FixLease struct {
     fixing has sent no turn yet (it waits to start: its claim, the park of an
     earlier fixer or a hold keeps it), and StartWait why (fixwork.StartWait*):
     it still holds the PR's rounds (holds), and the status comment says it waits
-    to start, never that it fixes.
+    to start, never that it fixes. Queued: the factory holds the PR's first fix
+    in line (factoryread.FixLoop.Queued); it holds no round.
 
 type FixOff = fixwork.FixOff
     FixOff is a PR's opt-out of the fix job (KVPRFixOff): fixwork.FixOff.
@@ -39299,12 +39301,12 @@ something waits on you (needyou's list), and what it says: a new item at once,
 then reminders on a schedule until it leaves the list, several at once as one
 line, nothing in quiet hours, on quiet days, while snoozed or while the screen
 is locked, nothing aloud while a call is on (its notifications still go out),
-and one summary line when such a hold ends that lasted a reminder's step; while
-another app plays sound, each line as its notifications alone, never said later.
-What only you can end also goes to the phone, on the same schedule (PlanPush).
-`magnum nudge run` runs the planner every pass and speaks and posts what it
-returns; the voice and the notifier are the operator's commands, never this
-package's.
+and one summary line when such a hold ends that lasted a reminder's step;
+while another app plays sound, each line as its notifications alone, never
+said later. What only you can end also goes to the phone, on schedules of its
+own (PlanPush). `magnum nudge run` runs the planner every pass and speaks and
+posts what it returns; the voice and the notifier are the operator's commands,
+never this package's.
 
 It imports the standard library and needyou only: the planner is pure.
 
@@ -39584,15 +39586,15 @@ type Push struct {
 
 func PlanPush(s Settings, st *State, p Pass) []Push
     PlanPush is what pass p sends to the phone; call it after Plan on the same
-    pass, and Pushed with each one's result. One push covers every item of the
-    list only you can end, whichever is due, and counts as each one's step; each
-    of p.Alarms has a push of its own. A locked screen, a call and audio hold
-    nothing. Steps missed (a hold, the job down) are one push. An item is known
-    by its PR (else its key), so its schedule stays when the other daemon's
-    item names the PR, and it stays while its list is not read (KeepUnread).
-    One that ends keeps its count for a day (PushEntry.Over). p.Heard are the
-    messages the server took, the daemon's too. The phone channel's own failure
-    is no push.
+    pass, and Pushed with each one's result. One push covers the pauses when
+    one of them is due, and the PRs in needs_attention when one of those is,
+    and counts as the step of each it covers; each of p.Alarms has a push of its
+    own. A locked screen, a call and audio hold nothing. Steps missed (a hold,
+    the job down) are one push. An item is known by its PR (else its key),
+    so its schedule stays when the other daemon's item names the PR, and it
+    stays while its list is not read (KeepUnread). One that ends keeps its
+    count for a day (PushEntry.Over). p.Heard are the messages the server took,
+    the daemon's too. The phone channel's own failure is no push.
 
 type PushAlert struct {
 	Kind string
@@ -39608,17 +39610,21 @@ type PushEntry struct {
 	First  time.Time   `json:"first"`
 	Last   time.Time   `json:"last,omitzero"`
 	Heard  []time.Time `json:"heard,omitempty"`
+	Told   time.Time   `json:"told,omitzero"`
 	Tries  int         `json:"tries,omitempty"`
 	Retry  time.Time   `json:"retry,omitzero"`
 	Ended  time.Time   `json:"ended,omitzero"`
 	Daemon string      `json:"daemon,omitempty"`
+	Calm   bool        `json:"calm,omitempty"`
 }
     PushEntry is what a sender (the planner here, the review daemon) keeps of a
     cause it tells the phone of: since when it stands, when its last step ended
     (zero for never: taken, or its tries all failed), when the server took its
-    messages in the last PushDay, the failed tries of the step under way and
-    when the next may go, since when the cause is over (zero while it stands),
-    and the daemon whose list names it.
+    messages in the last PushDay and the last one since it stands (Told, zero
+    for none), the failed tries of the step under way and when the next may go,
+    since when the cause is over (zero while it stands), the daemon whose list
+    names it, and whether it is calm: a PR in needs_attention, which stops no
+    other work.
 
 func (e PushEntry) Got() bool
     Got reports whether the phone got a message since the cause stands.
@@ -39696,10 +39702,16 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
 func (s Settings) PushDue(e PushEntry, now, snoozed time.Time) bool
     PushDue reports whether the cause of e, as Seen at now, goes to the phone:
     at once while no step of it ended, then at the reminders' steps
-    (Settings.next: RemindAfter from when it was first seen, then RemindEvery),
-    PushLimit messages in PushDay at most; a step whose try failed when its wait
-    is over. The quiet hours and a snooze (your "I know") hold the repeats of a
-    cause the phone got, never its first message.
+    (Settings.next: RemindAfter from when it was first seen, then RemindEvery)
+    or a calm cause's (nextCalm), PushLimit messages in PushDay at most;
+    a step whose try failed when its wait is over. The quiet hours and a snooze
+    (your "I know") hold the repeats of a cause the phone got, never its first
+    message.
+
+func (s Settings) PushText(items []needyou.Item, entries map[string]PushEntry, now time.Time) (title, message string)
+    PushText is the title and the text of one message about items, whose entries
+    by PR or key are entries: PlanPush's words, for the daemon that sends in the
+    nudge job's place.
 
 func (s Settings) VoiceHold(p Pass) string
     VoiceHold is why pass p must say nothing aloud while it still posts the

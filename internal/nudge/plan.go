@@ -6,7 +6,7 @@
 // (its notifications still go out), and one summary line when such a hold
 // ends that lasted a reminder's step; while another app plays sound, each
 // line as its notifications alone, never said later. What only you can end
-// also goes to the phone, on the same schedule (PlanPush). `magnum nudge run`
+// also goes to the phone, on schedules of its own (PlanPush). `magnum nudge run`
 // runs the planner every pass and speaks and posts what it returns; the
 // voice and the notifier are the operator's commands, never this package's.
 //

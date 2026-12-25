@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -26,8 +27,8 @@ func (h *harness) blockedPR2() store.PR {
 }
 
 // What stands without a record of its own (raised by an older build, while
-// no phone was set, or by the factory) is owed to the phone too: at once
-// while no nudge job sends, after its minute when one does, and never again
+// no phone was set, or by the factory) is owed to the phone too, after the
+// nudge job's minute, also while no job says it sends, and never again
 // before the next step when the job told of it already.
 func TestAStandingCauseWithNoRecordReachesThePhone(t *testing.T) {
 	storetest.Parallel(t)
@@ -64,8 +65,10 @@ func TestAStandingCauseWithNoRecordReachesThePhone(t *testing.T) {
 				pushed := h.phone()
 				h.clock.Add(time.Minute)
 				switch job {
-				case "dead":
-					h.phoneAt(pushed, time.Second, 1)
+				case "dead": // or not claimed yet: both just started
+					h.phoneAt(pushed, time.Second, 0)
+					h.phoneAt(pushed, 58*time.Second, 0)
+					h.phoneAt(pushed, 2*time.Second, 1)
 					if got := pushed(); len(got) == 1 && !strings.Contains(got[0], c.words) {
 						t.Errorf("said %q, want %q", got[0], c.words)
 					}
@@ -116,6 +119,7 @@ func TestAPRWhoseFixerWorksIsHeldNotEnded(t *testing.T) {
 		"autofix in line":               {kv(KVPRFixHeld, `{"by":"autofix"}`), false, true},
 		"autofix in line on a muted PR": {kv(KVPRFixHeld, `{"by":"autofix"}`), true, false},
 		"the factory's fixer works":     {lease(FixLease{Fixing: true, Phase: FixPhaseFixing}, nil), false, true},
+		"the factory's fix in line":     {lease(FixLease{Queued: true}, nil), false, true},
 		"the factory's fixer does not":  {lease(FixLease{}, nil), false, false},
 		"its lease does not read":       {lease(FixLease{Fixing: true}, errors.New("no")), false, false},
 	} {
@@ -131,7 +135,8 @@ func TestAPRWhoseFixerWorksIsHeldNotEnded(t *testing.T) {
 			}
 			pushed := h.phone()
 			if !c.held {
-				h.phoneAt(pushed, time.Second, 1)
+				h.phoneAt(pushed, time.Second, 0)
+				h.phoneAt(pushed, time.Minute, 1)
 				return
 			}
 			h.phoneAt(pushed, time.Second, 0)
@@ -244,4 +249,65 @@ func TestAMergedPRIsOwedToNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.phoneAt(pushed, 2*time.Minute, 0)
+}
+
+// The daemon that sends in the job's place follows the job's schedule for
+// stuck PRs: all in one message, the new one first, one reminder, then one a
+// day. A refused message is tried again as one.
+func TestTheDaemonTellsOfAllStuckPRsInOneMessage(t *testing.T) {
+	h := newHarness(t)
+	h.e.cfg.Nudge.QuietHours = ""
+	first := h.blockedPR2()
+	stick := func(n int) {
+		t.Helper()
+		up, err := h.st.UpsertPRFromGitHub(h.ctx, store.GitHubPR{RepoID: first.RepoID, NodeID: fmt.Sprintf("PR_%d", n), Number: n, HeadSHA: "c1",
+			URL: fmt.Sprintf("https://github.com/talkable/talkable/pull/%d", n), GHState: store.GHOpen, InitialState: store.PRNeedsAttention, Identity: first.Identity})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.e.setKV(h.ctx, KVPRAttention(up.PR.ID), attention.KindAgentBusy)
+	}
+	stick(3)
+	pushed := h.phone()
+	h.phoneErr = &execx.ExitError{Code: 1}
+	h.phoneAt(pushed, time.Second, 0)
+	h.phoneAt(pushed, time.Minute, 1)
+	h.phoneErr = nil
+	h.phoneAt(pushed, time.Minute, 2)
+	h.phoneAt(pushed, 30*time.Minute, 2)
+	stick(4)
+	h.phoneAt(pushed, time.Second, 2)
+	h.phoneAt(pushed, time.Minute, 3)
+	h.phoneAt(pushed, 59*time.Minute, 3)
+	h.phoneAt(pushed, time.Minute, 4)
+	h.phoneAt(pushed, 23*time.Hour, 4)
+	h.phoneAt(pushed, time.Hour, 5)
+	h.phoneAt(pushed, time.Hour, 5)
+	got := pushed()
+	if want := "magnum: 2 need you | talkable#2 needs you: its judge is blocked; talkable#3 needs you: an agent of its last round is stuck; "; !strings.HasPrefix(got[1], want) {
+		t.Errorf("the first: %q, want %q", got[1], want)
+	}
+	if want := "magnum: 3 need you | talkable#4 needs you: "; !strings.HasPrefix(got[2], want) {
+		t.Errorf("the new one: %q, want %q", got[2], want)
+	}
+}
+
+// Only the row the daemon made itself waits without a job: a pause that is
+// raised again later goes out at once.
+func TestARaiseAfterAnOwedAlertGoesAtOnce(t *testing.T) {
+	h := newHarness(t)
+	h.e.cfg.Nudge.QuietHours = ""
+	pause := func() {
+		h.e.pauseTool(h.ctx, pipeline.Pause{Tool: "claude", Kind: string(agents.HealthLoginRequired)})
+	}
+	pause()
+	h.settle()
+	pushed := h.phone()
+	h.phoneAt(pushed, time.Second, 0)
+	h.phoneAt(pushed, time.Minute, 1)
+	h.e.clearToolPause(h.ctx, "claude")
+	h.phoneAt(pushed, time.Second, 1)
+	h.clock.Add(2 * time.Hour)
+	pause()
+	h.wantPushes(pushed, "raised again", 2)
 }

@@ -647,7 +647,8 @@ func TestTheFactorysLeaseIsReadAsTheReviewSideTakesIt(t *testing.T) {
 		{factoryread.Lease{Phase: registry.PRWorkReviewing, Head: "c3c3c3c", Cycle: 1, Cap: 3, Worked: true},
 			FixLease{Phase: FixPhaseReviewing, Head: "c3c3c3c", Cycle: 1, Cap: 3, Worked: true, ReadAt: now}},
 		{factoryread.Lease{Phase: registry.PRWorkFixing, Cycle: 1, Cap: 3}, FixLease{Cycle: 1, Cap: 3, ReadAt: now}}, // the lease ran out
-		{factoryread.Lease{Phase: registry.PRWorkQueued}, FixLease{ReadAt: now}},
+		{factoryread.Lease{Phase: registry.PRWorkQueued, Cycle: 1}, FixLease{Cycle: 1, ReadAt: now, Queued: true}},
+		{factoryread.Lease{Phase: registry.PRWorkQueued, Cycle: 2}, FixLease{Cycle: 2, ReadAt: now}}, // a next cycle: the list shows its PR
 	} {
 		if got := leaseFromFactory(tc.lease, now); got != tc.want {
 			t.Errorf("leaseFromFactory(%+v) = %+v, want %+v", tc.lease, got, tc.want)

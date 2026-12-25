@@ -51,7 +51,9 @@ import (
 // the loop in phase fixing has sent no turn yet (it waits to start: its
 // claim, the park of an earlier fixer or a hold keeps it), and StartWait
 // why (fixwork.StartWait*): it still holds the PR's rounds (holds), and
-// the status comment says it waits to start, never that it fixes.
+// the status comment says it waits to start, never that it fixes. Queued:
+// the factory holds the PR's first fix in line (factoryread.FixLoop.Queued);
+// it holds no round.
 type FixLease struct {
 	Fixing    bool
 	Phase     string
@@ -62,6 +64,7 @@ type FixLease struct {
 	ReadAt    time.Time
 	Starting  bool
 	StartWait string
+	Queued    bool
 }
 
 // leaseFromFactory is the factory's lease as factoryread reads it from its
@@ -72,7 +75,8 @@ type FixLease struct {
 // magnum's re-review is FixPhaseReviewing, and any other (idle, queued,
 // held, a lease that ran out) holds nothing.
 func leaseFromFactory(l factoryread.Lease, now time.Time) FixLease {
-	out := FixLease{Fixing: l.Fixing, Head: l.Head, Cycle: l.Cycle, Cap: l.Cap, Worked: l.Worked, ReadAt: now}
+	out := FixLease{Fixing: l.Fixing, Head: l.Head, Cycle: l.Cycle, Cap: l.Cap, Worked: l.Worked, ReadAt: now,
+		Queued: factoryread.FixLoop{Phase: l.Phase, Cycle: l.Cycle}.Queued()}
 	switch {
 	case l.Fixing:
 		out.Phase = FixPhaseFixing
@@ -222,6 +226,9 @@ func (v leaseView) unreadWords() string { return wordsOf(v.source).wait }
 // fixing reports whether the factory works on the PR now (its lease held,
 // in any phase).
 func (v leaseView) fixing() bool { return v.owned && v.err == nil && v.lease.Fixing }
+
+// queued reports whether the factory holds a fix of the PR in line.
+func (v leaseView) queued() bool { return v.owned && v.err == nil && v.lease.Queued }
 
 // holds reports whether the factory's fixer works on the PR (phase
 // fixing): its rounds wait.
