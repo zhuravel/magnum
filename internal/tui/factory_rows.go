@@ -302,9 +302,11 @@ type FactoryPRFacts struct {
 	// snooze ends (zero: not snoozed; `magnum snooze`, z).
 	Muted        bool
 	SnoozedUntil time.Time
-	// CodexFlag is the PR's Codex flag in one cell ("" when not flagged): the
-	// review keys refuse it, as `magnum review` does.
-	CodexFlag string
+	// CodexFlag is the PR's Codex flag in one cell ("" when not flagged, or
+	// when a fallback judge reviews it): the review keys refuse it, as
+	// `magnum review` does. JudgeNote says who that fallback judge is
+	// ("Claude reviews this one"), as PRBoardRow.JudgeNote.
+	CodexFlag, JudgeNote string
 	// MergedUnreviewed says GitHub merged it before magnum reviewed its last
 	// push; FlagDismissed that a mute dismissed that flag (M and U act on it).
 	MergedUnreviewed, FlagDismissed bool

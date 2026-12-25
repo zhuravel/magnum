@@ -207,7 +207,8 @@ func TestACodexFixerDoesNotStartOnAFlaggedPR(t *testing.T) {
 }
 
 // The refusal's words name what keeps Codex off the PR's work and what
-// lifts each, never promising that `magnum codex-flag clear` lifts a mark
+// lifts each (a flag whose fallback judge reviews the PR asks for no clear),
+// never promising that `magnum codex-flag clear` lifts a mark
 // it does not: magnum's flag, which clear lifts; the factory's own mark on
 // the PR's work, which goes once magnum's flag reads back (or once you flag
 // a PR magnum would not); and the mark never for Codex of a task tied to
@@ -229,9 +230,16 @@ func TestARefusalNamesWhatKeepsCodexOffAndWhatLiftsIt(t *testing.T) {
 	const lead = "fx-fixer runs on Codex, and example/shop#7 is flagged ("
 
 	r.magnum.flag(shopPR, &magnumFlag)
-	if got := ask(); !strings.Contains(got, lead+"Codex flagged · judge claude-judge): Codex never works on it again; magnum's flag keeps it "+
+	if got := ask(); !strings.Contains(got, lead+"Codex flagged · judge claude-judge): Codex never works on it again; magnum's flag keeps it off") ||
+		strings.Contains(got, "codex-flag clear") {
+		t.Fatalf("magnum's flag alone: %q, want it named and no clear asked for: its fallback judge reviews the PR", got)
+	}
+	held := magnumFlag
+	held.Fallback = ""
+	r.magnum.flag(shopPR, &held)
+	if got := ask(); !strings.Contains(got, lead+"Codex flagged · never reviewed again): Codex never works on it again; magnum's flag keeps it "+
 		"off (`magnum codex-flag clear example/shop#7` lifts that flag)") {
-		t.Fatalf("magnum's flag alone: %q, want it named with the clear that lifts it", got)
+		t.Fatalf("magnum's flag with no fallback judge: %q, want it named with the clear that lifts it", got)
 	}
 	r.magnum.flag(shopPR, nil)
 
@@ -714,7 +722,7 @@ func TestTheStatusOfAFlaggedPRsLoopHoldsNoFlagWord(t *testing.T) {
 }
 
 // The factory screen's PR row names the PR's Codex flag in the board's
-// words: magnum's registry's flag (PRStates reads it: a record that does
+// words, and only who reviews the PR while its fallback judge does: magnum's registry's flag (PRStates reads it: a record that does
 // not parse counts) on its long form and its help line; a PR without one
 // says nothing of it.
 func TestTheFactoryScreensPRRowNamesTheCodexFlag(t *testing.T) {
@@ -739,19 +747,32 @@ func TestTheFactoryScreensPRRowNamesTheCodexFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for ref, want := range map[PRRef]string{refs[0]: "Codex flagged · judge claude-judge", refs[1]: "Codex flagged · never reviewed again", refs[2]: ""} {
+	for ref, want := range map[PRRef]string{refs[0]: "Claude reviews this one", refs[1]: "Codex flagged · never reviewed again", refs[2]: ""} {
 		v := views[ref]
 		if v.CodexFlag != want {
 			t.Fatalf("#%d's flag %q, want %q", ref.Number, v.CodexFlag, want)
 		}
 		w := magnumWait(v, ref.Number, clockOf(openWatchConfig(), time.Now()))
 		long := cmp.Or(w.on.Long, w.on.What)
-		if got := strings.Contains(long, "Codex flagged"); got != (want != "") || (want != "" && !strings.HasSuffix(long, " · "+want)) {
+		if (want == "" && strings.Contains(long, "Codex")) || (want != "" && !strings.HasSuffix(long, " · "+want)) {
 			t.Fatalf("#%d's row says %q, want the flag %q named last", ref.Number, long, want)
 		}
 		if want != "" && w.help != "" && !strings.HasSuffix(w.help, " · "+want) {
 			t.Fatalf("#%d's help line %q, want the flag named", ref.Number, w.help)
 		}
+	}
+}
+
+// The factory's own mark on a PR's work reads the same on the row: who
+// reviews the PR, or, with no judge of another kind, that none does.
+func TestTheFactorysMarkReadsAsTheFallbackJudgeOnThePRRow(t *testing.T) {
+	cfg := openWatchConfig()
+	o := prOff{ref: shopPR, mark: &fixwork.CodexMark{Kind: config.KindCodex}}
+	if got := o.rowWords(cfg); got != "Claude reviews this one" {
+		t.Errorf("a marked PR with a fallback judge: %q", got)
+	}
+	if got := o.rowWords(nil); got != "Codex flagged by the factory · no judge of another kind" {
+		t.Errorf("a marked PR without one: %q", got)
 	}
 }
 

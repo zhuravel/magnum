@@ -29879,6 +29879,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestHooksStatusShowsTheSessionSkill, TestHooksUninstallRemovesOnlyMagnumsSkill,
   TestDoctorWarnsWhileTheSessionSkillIsMissingOrOld and TestTheSessionSkillIsOneFileForEveryCodexHome. No new
   dependencies.
+- **A refused PR with a fallback judge asks nothing of the operator, and its next round starts at once** (2026-12-25,
+  amends "A refused PR goes on with the fallback judge"). Codex refused the re-review of a draft, claude-judge took the
+  PR over, and the PR then waited the draft re-review interval (2 hours) for it. The operator pressed `R` meanwhile
+  and read that the PR was flagged and which command lifts the flag. "Why should I care about this? I need the
+  review." The key had refused in the screen itself (`actionRefusal`, on any flag), although the daemon and `magnum
+  review` allowed the review, so no request was ever sent.
+  - One place says whether a flag has anything to tell. `CodexFlag.Held(cfg)` is the flag only while it holds the PR
+    (no fallback judge that is still a declared judge of another kind), and `CodexFlag.JudgeNote(cfg)` names who
+    reviews it otherwise, by the fallback role's kind: "Claude reviews this one". The board (wide and narrow cell, card,
+    views, hidden rows), the factory screen, `magnum status`, `magnum review`, the status comment and the factory's
+    refusals read them. With a fallback the row is one like any other, the refusal leaves no `last_error`, the event
+    is an info and there is no toast. The flag's words and `magnum codex-flag clear` stay where no fallback resolves.
+  - At once. The refusal writes `pr.<id>.fallback_due` before the flag, and the throttle then holds the PR for its
+    snooze and the quiet period of a push after the refusal alone (`PRFacts.FallbackAt`), as a judge's late result
+    passes the interval. The refused round is refunded (reason `refused`), so the daily cap does not count it and a
+    review request it took stays pending. Quiet hours let the round go. Mute, pause, pins, slots and a close hold it.
+  - Bounded. Only the refusal of a PR that had no flag of its own writes the record, and the end of the next round
+    that really ended deletes it (a shutdown or a usage pause keeps it). A fallback judge that fails goes by the usual
+    backoff and interval; one that refuses names no fallback, and holds the PR for good. A restart between the refusal
+    and the round finds the record; one between the record and the flag finds the refusal again in the round's setup.
+  - What the refused round was carries over: a full pass is followed by one with the same reason, and a review a
+    person asked for stays forced, with its dry run and its on-request roles, so a `--no-post` review never posts
+    through its follow-up. A mute set while the round ran takes the forced mark away. A fix loop's re-review, magnum's
+    and the factory's, goes on as the same forced round, and the loop waits for it: ended "did not post (refused)", it
+    asked the operator about a review that was about to run, and the attention took the PR out of line.
+  Rejected: the forced mark for every refused round (it runs under a pause and reads as the operator's; the older
+  entry's reason holds); a shorter interval for flagged PRs (it would hold for every later push too); keeping the flag
+  on the card in dim words (it is no news and nothing to do). Tests:
+  TestARefusedRoundGoesOnAtOnceWithTheFallbackJudge, TestAFallbackJudgeThatFailsOrRefusesNeverLoops,
+  TestARefusalOfAPRFlaggedBeforeIsNotDueAtOnce, TestTheFallbackRoundIsDueAtOnceAfterARestart,
+  TestARefusedFullPassIsFollowedByAFullPass, TestTheFallbackRoundPassesTheDailyCap,
+  TestAPushBeforeTheFallbackRoundWaitsItsQuietPeriodAlone, TestTheFallbackRoundKeepsWhatTheOperatorAskedFor,
+  TestAFixLoopWaitsForTheFallbackJudgesReReview, TestTheFactorysReReviewGoesOnWithTheFallbackJudge,
+  TestWhatStillHoldsTheFallbackRound, TestPRBoardReviewsAPRItsFallbackJudgeTookOver and
+  TestStatusAndTheBoardSayNothingOfAFlagItsFallbackJudgeTook. No new dependencies.
 
 ## The factory (2026-11-03)
 

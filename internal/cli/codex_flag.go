@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -19,7 +20,9 @@ func newCodexFlagCmd(c *Context) *cobra.Command {
 			"Codex refuses (\"This content was flagged for possible cybersecurity risk\", its other safety warnings: "+
 			"[kinds.<kind>.health_patterns] refused) ends at once and flags its PR: magnum never reviews that PR again, "+
 			"on any head, by itself or when asked (no retry, continue, reply round or delta check; `magnum review` and the "+
-			"board's review keys refuse with the reason). The board reads \"Codex flagged · never reviewed again\".\n\n"+
+			"board's review keys refuse with the reason). The board reads \"Codex flagged · never reviewed again\". "+
+			"With a fallback judge of another kind ([pipeline] judge_fallback, claude-judge by default) none of that shows and "+
+			"there is nothing to do: that judge reviews the PR at once and from then on, without Codex.\n\n"+
 			"`set` flags a PR by hand, one Codex warned about elsewhere or before magnum could tell; the words after the ref "+
 			"are the reason the card shows. `clear` lifts the flag after a y/N question on a terminal that names the "+
 			"account risk; magnum then reviews the PR again as its watch says. A PR the factory published is flagged at once "+
@@ -96,6 +99,20 @@ func codexFlagMain(ctx context.Context, c *Context, d *actDeps, clear bool, ref,
 		return 0
 	}
 	return out.print(c.Stdout, c.Stderr)
+}
+
+// codexHeldOf is the Codex flag that holds the PR (engine.CodexFlag.Held),
+// when it has one: magnum never reviews it. A flagged PR that goes on with
+// its fallback judge has none, and note says who reviews it ("Claude
+// reviews this one", engine.CodexFlag.JudgeNote); every screen and command
+// that words a PR's flag reads it here.
+func codexHeldOf(ctx context.Context, st *store.Store, cfg *config.Config, prID int64) (held engine.CodexFlag, note string, ok bool) {
+	f, flagged := codexFlagOf(ctx, st, prID)
+	if !flagged {
+		return engine.CodexFlag{}, "", false
+	}
+	held, ok = f.Held(cfg)
+	return held, f.JudgeNote(cfg), ok
 }
 
 // codexFlagOf is the PR's Codex flag (store.KVPRCodexFlag), when it has

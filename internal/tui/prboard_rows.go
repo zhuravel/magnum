@@ -328,8 +328,12 @@ type PRBoardRow struct {
 	// reviewed again", engine.CodexFlag.Short): its provider refused a round
 	// as a possible cybersecurity risk, so magnum never reviews it again,
 	// and the review keys refuse. CodexFlagSentence is the card's account
-	// of it, with the command that lifts it. "" while the PR is not flagged.
-	CodexFlag, CodexFlagSentence string
+	// of it, with the command that lifts it. "" while the PR is not flagged,
+	// and for one that a fallback judge of another kind reviews: that row
+	// is one like any other, and JudgeNote ("Claude reviews this one",
+	// engine.CodexFlag.JudgeNote) says so on the card and in the question
+	// before a review.
+	CodexFlag, CodexFlagSentence, JudgeNote string
 	// MuteReason is why the PR was muted (the latest `magnum mute`'s
 	// reason), for the card; "" when it was muted without one or is not.
 	MuteReason string
@@ -1117,6 +1121,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	r.Wait, r.WaitDetail, r.SnoozedBy = cleanText(r.Wait), cleanText(r.WaitDetail), cleanText(r.SnoozedBy)
 	r.WaitNarrow, r.PinnedBy = cleanText(r.WaitNarrow), cleanText(r.PinnedBy)
 	r.CodexFlag, r.CodexFlagSentence, r.MuteReason = cleanText(r.CodexFlag), cleanText(r.CodexFlagSentence), cleanText(r.MuteReason)
+	r.JudgeNote = cleanText(r.JudgeNote)
 	r.Fixing, r.AttentionSum, r.Fixer = cleanText(r.Fixing), cleanText(r.AttentionSum), cleanText(r.Fixer)
 	r.HeldMerge, r.FixUnread, r.KeptAttention = cleanText(r.HeldMerge), cleanText(r.FixUnread), cleanText(r.KeptAttention)
 	r.FixHeld, r.HeldReview, r.HeldReviewHead = cleanText(r.FixHeld), cleanText(r.HeldReview), cleanText(r.HeldReviewHead)

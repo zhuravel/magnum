@@ -834,11 +834,11 @@ func statusGatherPRs(ctx context.Context, d statusDeps, now time.Time, r *status
 			r.Queue = append(r.Queue, line)
 		case slices.Contains(statusClosing, pr.State):
 			r.Closing = append(r.Closing, line)
-		case pr.GHState == store.GHOpen && statusFlaggedHeld(ctx, st, pr):
+		case pr.GHState == store.GHOpen && statusFlaggedHeld(ctx, st, d.Config, pr):
 			// Codex flagged it and no fallback judge took over: never reviewed again, so it waits for a
 			// review by hand (codex_flag.go).
 			ref := inspPRLabel(repo, pr.Number)
-			f, _ := codexFlagOf(ctx, st, pr.ID)
+			f, _, _ := codexHeldOf(ctx, st, d.Config, pr.ID)
 			msg := f.Short()
 			if f.Detail != "" {
 				msg += ": " + errorSummary(f.Detail)
@@ -941,18 +941,11 @@ func statusOverdue(ctx context.Context, st *store.Store, prs []store.PR, repoByI
 	}
 }
 
-// statusFlagged reports whether Codex flagged pr (store.KVPRCodexFlag).
-func statusFlagged(ctx context.Context, st *store.Store, pr store.PR) bool {
-	_, ok := codexFlagOf(ctx, st, pr.ID)
-	return ok
-}
-
 // statusFlaggedHeld reports whether Codex flagged pr and no fallback judge
-// took its rounds over (engine.CodexFlag.Fallback), so it waits for a
-// review by hand.
-func statusFlaggedHeld(ctx context.Context, st *store.Store, pr store.PR) bool {
-	f, ok := codexFlagOf(ctx, st, pr.ID)
-	return ok && f.Fallback == ""
+// took its rounds over (codexHeldOf), so it waits for a review by hand.
+func statusFlaggedHeld(ctx context.Context, st *store.Store, cfg *config.Config, pr store.PR) bool {
+	_, _, ok := codexHeldOf(ctx, st, cfg, pr.ID)
+	return ok
 }
 
 // statusMergedUnreviewed lists the PRs GitHub merged before magnum reviewed
@@ -1661,7 +1654,7 @@ func statusGatherDetail(ctx context.Context, d statusDeps, r statusReport, ref s
 	if w, ok := statusWait(ctx, d.Store, pr); ok && t.Repo != nil {
 		det.Next = w.Sentence(actRefLabel(defRepo, t.Repo.FullName(), pr.Number), now)
 	}
-	if f, ok := codexFlagOf(ctx, d.Store, pr.ID); ok && t.Repo != nil && !slices.Contains(prInFlight, pr.State) {
+	if f, _, ok := codexHeldOf(ctx, d.Store, d.Config, pr.ID); ok && t.Repo != nil && !slices.Contains(prInFlight, pr.State) {
 		det.Next = f.Sentence(actRefLabel(defRepo, t.Repo.FullName(), pr.Number))
 	}
 	if det.Slot == nil {

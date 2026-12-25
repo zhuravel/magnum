@@ -1199,24 +1199,30 @@ which flags the PR whose content its session saw last. The retro reads a PR's Co
 factory's stack links give it) before it hands the PR's content to its classifier. When `[learn] kind` is a Codex
 kind, a flagged PR goes to no classifier: its candidates are stored unclassified, and the retro goes on with the
 next PR. A flag that cannot be read stops the retro, and the PR stays due. A Claude classifier classifies a flagged
-PR as any other, because Claude takes over the work Codex refused. Each time, the round's outcome and
-the PR's last error say "Codex refused the review: content flagged as a cybersecurity risk (codex-judge,
-run r-…)". The PR is flagged for good (the refused head, role, run and time) and one toast says so. By
+PR as any other, because Claude takes over the work Codex refused. Each time, the round's outcome says
+"Codex refused the review: content flagged as a cybersecurity risk (codex-judge, run r-…)", and the PR is
+flagged for good (the refused head, role, run and time). By
 default (`[pipeline] judge_fallback = "claude-judge"`; a `[[watch]]` may set its own) the PR goes on: it is
 flagged for Codex, which never sees it again, its roles of that kind (`codex-judge`, `codex-review`) are
 dropped, and `claude-judge`, the second built-in judge held in reserve (Claude Opus at xhigh, the judge's
 prompts and skill), judges it from the next round on, starting fresh through the recovery prompt that
-reads the earlier reviews and threads from GitHub. The PR goes back in line (a reviewed one as
-`rereview_pending`, an unreviewed one `queued`) and waits the usual re-review interval, keeps its slot
-and agents, and `magnum review` works; the board's cell reads `Codex flagged · judge claude-judge`.
+reads the earlier reviews and threads from GitHub. You have nothing to do. The PR goes back in line (a
+reviewed one as `rereview_pending`, an unreviewed one `queued`), keeps its slot and agents, and its next
+round starts at once: no re-review interval, daily cap or quiet hours hold it, the refused round is taken
+back from the cap, a refused full pass is followed by a full pass, and a review you asked for stays yours (a
+dry run stays one). A push that came after the refusal waits its quiet period; a mute, a snooze, a pin and `magnum
+pause` hold the round as ever. Only the refusal that newly flagged the PR does this, so a fallback judge that
+fails retries as any round does. The row, its card and `magnum status` show the PR's ordinary state, with no
+flag and no toast; `r`, `R` and `magnum review` start the review and say `Claude reviews this one`, as the
+card does (`judge_note` in `tui --json`).
 `magnum roles` names each watch's fallback judge. The built-in default is off, with no error and no
 warning, for a watch it does not fit: one whose judge is `claude-judge` or another Claude judge, or every
 watch of a base config (`--config`) whose own `[[role]]` list has no `claude-judge`; a value you write
 must fit (see [Roles and kinds](#roles-and-kinds-the-review-pipeline)). Without a fallback judge
 (`judge_fallback = ""`, or the default off for the watch), after a refusal by the fallback's kind too, or
-with a fallback no longer declared as a judge of another kind, magnum never reviews the PR again, on any
+with a fallback no longer declared as a judge of another kind, one toast says so and magnum never reviews the PR again, on any
 head, by itself or when asked (no retry, continue, reply round or delta check; `magnum review` and the
-board's `r`/`R` refuse with the reason): the board's state cell and
+board's `r`/`R` refuse with the reason): the PR's last error is the refusal, the board's state cell and
 card read `Codex flagged · never reviewed again`, the card says when and where and how to lift it,
 `magnum status` lists the PR among what needs you, `magnum tui` prints `codex-flagged` in STATE and
 `tui --json` has `codex_flag` and `codex_flag_detail`; `magnum stats` counts such rounds as `refused`.
@@ -1302,7 +1308,7 @@ work waits (`codex flag` for a stage). The wait names the PR, or for a held.json
 aside lifts. magnum's
 own review rounds of the task's PR walk the same links with the same code, at once, from the factory's registry opened
 read only and its tasks' folders: a linked PR's flag in magnum's registry, a linked task's mark, or the mark of the PR's
-own task flags the PR at once, with no request of the factory's (`Codex flagged · judge claude-judge`, set by `the
+own task flags the PR at once, with no request of the factory's (set by `the
 factory's stack links`, its words naming the linked PR or the task's key; the factory's later request finds the first
 flag standing and changes nothing). magnum reads the links once a tick, and again at once wherever a Codex role
 starts: a round's setup and its fresh-judge restart, a judge a round starts again mid-round, magnum's fixer, the
@@ -1329,8 +1335,9 @@ mark comes after the clear, and a second clear lifts it. A linked PR's flag that
 B on its own: B's walk reaches its cause, a mark or a flag, at that cause's own time. A task marked already (read
 again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory
 never asks again, so a later `magnum codex-flag clear` stands on magnum's side, while the task's mark keeps Codex off
-the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7:
-Codex flagged · judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by
+the factory's own work on the PR. The factory screen's PR row says `Claude reviews this one`, or the flag in the board's
+words when no fallback judge takes the PR. `magnum factory status`, which lists the PRs whose fix work runs no Codex
+(`codex flag example/shop#7: Codex flagged · judge claude-judge`, `codex_flags` in `--json`), says `Codex flagged by
 the factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix and the
 staging resolver's agent refuse a fix role of the flagged kind on a flagged PR, naming the flag, and so does the
 whiteboard job's writer, whose last check comes before its pane is laid out. `magnum open` (the board's `o`) starts
@@ -1352,7 +1359,8 @@ request's on GitHub too) and the continue of a judge turn a usage limit paused w
 (`re-review · quiet hours → 07:00`), while their timing rules keep counting. A round of the judge alone
 still starts: a delta check of a small push, a reply round, and a re-review of the head Magnum reviewed
 (a review request after a reply), each one turn of a few minutes. `magnum review`, the board's and the
-picker's review keys still start any round, and a round in flight finishes. Under `autofix = "open"` no new
+picker's review keys still start any round, and a round in flight finishes; so does the one that a
+fallback judge does again after a refusal. Under `autofix = "open"` no new
 fix loop starts by itself inside it (a loop that runs goes on, and `f` still starts one). Nothing else stops: the poll,
 auto-approval, the retro, notes curation, parking and cleanup go on. The window includes its start and
 excludes its end, and crosses midnight when the end comes first (`"22:00-06:00"` covers 22:00 to 05:59); a
@@ -1794,7 +1802,7 @@ App reviews, so the request alone does not count twice).
 
 The daily cap (`max_rounds_per_pr_per_day`, default 12) counts automatic rounds when they start:
 requested rounds and `magnum review` never count. A round Magnum itself cut short is refunded
-(`round.refunded`): one a shutdown, restart, drain, abort or the PR's close on GitHub stopped, one that
+(`round.refunded`): one Codex refused that the fallback judge does again, one a shutdown, restart, drain, abort or the PR's close on GitHub stopped, one that
 failed before any agent was prompted or on a prompt this build could not render, and one whose judge ran
 out of fallback models. Posted, blocked, timed-out and needs-attention rounds count.
 
@@ -10607,7 +10615,7 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum pin\|unpin\|release\|mute\|unmute <ref>`, `magnum mute <ref> [reason…]` | Hold a PR's slot and sessions, hand them back, stop automation for a PR (on a merged PR `mute` dismisses its merged-unreviewed flag and `unmute` restores it). `pin` of a PR `magnum open` holds makes the hold a lasting pin (the answer says so), and `unpin` ends the hold with the pin. The words after a muted PR are the mute's reason, kept in the request, its answer and the `pr.muted` event, and shown under the head of the board's card (`muted: <reason>`; `mute_reason` in `tui --json`); a mute takes a PR waiting for an automatic round out of the queue at once (ineligible, `muted`), and `unmute` decides its eligibility again. A mute stops every automatic round. To leave only autofix alone, use `magnum fix --off`, which the board shows as `fix off` where it shows `muted`. `unpin` of a PR (or a slot) that no pin holds but a guard does, for a `head_drift` or `unpushed_commits` hold, acknowledges the hold: the folder's HEAD becomes the checkout Magnum expects, and the answer says "acknowledged the head_drift hold of slot <name>: HEAD <sha7> is now the checkout magnum expects; the next release resets it". `release` also takes `--force` (discard tracked changes and release inside the close grace; it never overrides a pin or a running agent), `--wait` (follow the daemon's release to its end instead of printing the queued request) and `--yes` (skip the y/N question a terminal asks first; `--json` there needs it). |
 | `magnum snooze <ref> [--for 2h \| --until 18:00 \| --off]` | Hold a PR's automatic reviews until then (default 2h): no push, re-review, reply round or delta check starts a round, while `magnum review`, the board and a GitHub review request still do; it ends on its own and survives restarts, `--off` lifts it (see Configuration). Board key `z`. |
 | `magnum star <ref> [--off] [--json]` | Star a PR you must deliver, your own or a colleague's: the board lists it first in its section, newest update first among the starred whatever the sort, and marks it ✪ (The PR board). Starring again keeps when it was first starred, `--off` unstars it, and both print the PR's state (`--json`: `ref`, `starred`, `starred_at`, `starred_by`, `changed`); it sets the state and never toggles. The registry keeps the star (`pr.<id>.star`), written at once without the daemon, which never reads it: no review, queue, dispatch or `magnum pick` changes. A PR the registry does not know yet is refused. Board key `*`. |
-| `magnum codex-flag set <ref> [reason...]`, `magnum codex-flag clear <ref>` | Flag a PR Codex warned about (a round Codex refuses flags its PR by itself, a refused helper agent of a role too, and a PR the factory published is flagged at once when a PR its stacks link it to is flagged, or a task they link it to is marked never for Codex): magnum never reviews it again, not even `magnum review` or the board's `r`/`R`, parks its agents and releases its pool slot unless `magnum open` pinned it, and names it in no other PR's `related.json`; with `[pipeline] judge_fallback` set, the PR goes on without Codex, with that judge (see "Codex may block an account" above). `clear` lifts the flag after a y/N question on a terminal that names the account risk; the PR is then judged by its watch again (see Configuration), and the clear stands against the links: a linked flag or mark from before it no longer flags the PR, one after it does, while a Codex refusal in a session of the linked work still keeps Codex off the PR and flags it again (the clear passes over the PR's own sessions alone). A clear while the links cannot be read is refused. |
+| `magnum codex-flag set <ref> [reason...]`, `magnum codex-flag clear <ref>` | Flag a PR Codex warned about (a round Codex refuses flags its PR by itself, a refused helper agent of a role too, and a PR the factory published is flagged at once when a PR its stacks link it to is flagged, or a task they link it to is marked never for Codex): magnum never reviews it again, not even `magnum review` or the board's `r`/`R`, parks its agents and releases its pool slot unless `magnum open` pinned it, and names it in no other PR's `related.json`; with `[pipeline] judge_fallback` set (the default), none of that holds: that judge reviews the PR, at once after a refusal, without Codex, and there is nothing to clear (see "Codex may block an account" above). `clear` lifts the flag after a y/N question on a terminal that names the account risk; the PR is then judged by its watch again (see Configuration), and the clear stands against the links: a linked flag or mark from before it no longer flags the PR, one after it does, while a Codex refusal in a session of the linked work still keeps Codex off the PR and flags it again (the clear passes over the PR's own sessions alone). A clear while the links cannot be read is refused. |
 | `magnum abort <ref>` | Kill a PR's running (or paused) review: its agents are interrupted, its runs abandoned, its sessions parked and a pool slot handed back. A review that waits in line (one `magnum review` asked for, or an automatic one) is taken back before it starts: its forced mark and what it asked for go, and nothing else is touched. The PR returns to reviewed (or baseline) until the next push. It also ends a PR's fix loop, whether its fixer works (the PR stays reviewed meanwhile) or the loop waits for its re-review or next cycle: the fixer is interrupted, its run abandoned and the slot put back. On a PR the factory fixes, the stop keeps the fixer's commits that are on no remote under a ref of the repository's main clone, and its answer names the ref, the clone, how long the ref stays and the git command that takes the commits (`cherry-pick <sha>` for one, `git merge <sha>` on the PR's branch for a merge or for several; a stop that kept nothing names none, and one whose checkout cannot go yet says that the keep comes with its release and that `magnum status <ref>` names it then); `magnum factory status` lists them. A whiteboard job at work is stopped the same way: the writer is interrupted, its run abandoned and the slot put back. |
 | `magnum approve <ref> [-m TEXT] [--as IDENTITY] [--force]`, `magnum request-changes <ref> [-m TEXT] [--force]` | Your own verdict on the head magnum reviewed, posted by the daemon as the PR's posting identity with a body that names magnum's review and its findings: for repositories where magnum only comments, or when you decide differently. The head must still be the reviewed one unless `--force`. A manual approval follows the head like magnum's own; magnum's later rounds never dismiss a manual verdict as their own stale review. `--as` the watch's `auto_approve_as` posts your own approval, which GitHub counts (an App's never does), followed like an automatic one (PRs that need you, below); `--as` the PR's posting identity is the approval without it. Board keys `A` and `C`. |
 | `magnum unapprove <ref> [--resume] [--yes] [--json]` | Withdraw the approval Magnum posted as you on the PR (Approving as you), dismissing it as you, and stop it approving that PR as you; without one standing it only stops it. Asks y/N on a terminal. `--resume` lets Magnum approve the PR as you again; your reviews from before then no longer stop it. Board key `D`. On a terminal `--json` needs `--yes`: without it the command refuses (exit 2) instead of skipping the question. |
@@ -10708,8 +10716,8 @@ What only you can end leads the list, whatever else waited longer:
    budget, the network or memory ends by itself, and `magnum pause` is your own choice, so they are not in the
    list. A pause has no row on a screen: its line says what to do.
 2. Every open PR in needs_attention, a colleague's too, in the fixed words of the attention's kind (`example/shop#7
-   needs you: its judge is blocked`; a held review keeps `review held: split`). A PR that Codex flagged is among
-   them: the board's state cell shows the flag alone then. A PR that a fixer works on, or has in line, is not.
+   needs you: its judge is blocked`; a held review keeps `review held: split`). A PR that Codex flagged and no
+   fallback judge reviews is among them: the board's state cell shows the flag alone then. A PR that a fixer works on, or has in line, is not.
 
 The list joins three sources and gives each PR one item:
 

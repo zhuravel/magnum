@@ -106,3 +106,57 @@ func TestPRBoardCardShowsTheMuteReason(t *testing.T) {
 		}
 	}
 }
+
+// A PR whose judge's provider refused a round, and which a judge of another
+// kind reviews since, is a row like any other: its ordinary state in the
+// wide and the narrow cell, no flag on its card (one neutral line says who
+// reviews it), in no list for the flag alone, and r and R ask the usual y/N,
+// naming the judge, and start the review on y.
+func TestPRBoardReviewsAPRItsFallbackJudgeTookOver(t *testing.T) {
+	const note = "Claude reviews this one"
+	rows := boardRows()
+	at := slices.IndexFunc(rows, func(r PRBoardRow) bool { return r.Number == 11950 })
+	plain := rows[at]
+	rows[at].JudgeNote = note
+	act := &fakeActions{}
+	m := testPRBoard(context.Background(), &fakeBoardSource{rows: rows}, act, PRBoardOptions{Now: func() time.Time { return boardNow }, SelfLogins: boardSelf})
+	m, _ = send(t, m, tea.WindowSizeMsg{Width: 220, Height: 50}, prbDataMsg{rows: rows})
+	i := slices.Index(boardRefs(m), snzOpen)
+	if i < 0 {
+		t.Fatalf("%s is not on the board: %v", snzOpen, boardRefs(m))
+	}
+	m.moveTo(i)
+	p := m.painter()
+	r, _ := m.selected()
+	if got, want := p.stateWaitCell(r).render(nil), p.stateWaitCell(plain).render(nil); got != want {
+		t.Errorf("state cell %q, want the ordinary %q", ansi.Strip(got), ansi.Strip(want))
+	}
+	if got, want := p.cells(r, [3]int{}).stateFit(16).render(nil), p.cells(plain, [3]int{}).stateFit(16).render(nil); got != want {
+		t.Errorf("narrow state cell %q, want the ordinary %q", ansi.Strip(got), ansi.Strip(want))
+	}
+	card := ansi.Strip(strings.Join(p.cardContent(r, 160), "\n"))
+	mustContain(t, card, note)
+	for _, word := range []string{"flag", "codex-flag", "never"} {
+		if strings.Contains(card, word) {
+			t.Errorf("the card says %q:\n%s", word, card)
+		}
+	}
+	for _, state := range []string{"ineligible", "baseline"} { // where the filters put any PR
+		skipped := r
+		skipped.State = state
+		if ViewMagnum.has(skipped, nil) != ViewMagnum.has(PRBoardRow{State: state}, nil) || hiddenRow(skipped) != hiddenRow(PRBoardRow{State: state}) {
+			t.Errorf("a %s row is listed for its judge", state)
+		}
+	}
+	for _, k := range []string{"r", "R"} {
+		act.calls = nil
+		m2, _ := send(t, m, keyMsg(k))
+		if m2.confirm == nil || !strings.Contains(m2.confirm.question, note) || strings.Contains(m2.confirm.question, "flag") {
+			t.Fatalf("%s asked %+v, want the usual question naming the judge", k, m2.confirm)
+		}
+		boardAct(t, m2, "y")
+		if len(act.calls) != 1 || !strings.Contains(act.calls[0], "eview") {
+			t.Fatalf("y after %s ran %v, want one review", k, act.calls)
+		}
+	}
+}

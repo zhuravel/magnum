@@ -405,12 +405,13 @@ type PRState struct {
 	Stagings      []engine.StagingEnv
 	DeployingEnvs []string
 
-	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
-	// words: magnum's (Short: "Codex flagged · judge claude-judge"), else,
-	// for a PR the factory fixes, the factory's own mark on its work
-	// ("Codex flagged by the factory · judge claude-judge"); "" for none.
-	// The factory screen's row says it, as the board's does; it never
-	// reaches GitHub.
+	// CodexFlag is what the PR's Codex flag means for its reviews, in one
+	// cell: "Claude reviews this one" while a judge of another kind takes
+	// them over (engine.CodexFlag.JudgeNote), else engine.CodexFlag's words
+	// ("Codex flagged · never reviewed again"). For a PR the factory fixes,
+	// its own mark on the PR's work says the same until magnum's flag reads
+	// back; "" for none. The factory screen's row says it, as the board's
+	// does; it never reaches GitHub.
 	CodexFlag string
 }
 
@@ -775,7 +776,11 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	if raw, flagged, err := st.GetKV(ctx, store.KVPRCodexFlag(pr.ID)); err != nil {
 		return err
 	} else if flagged { // codex_off.go: a record that does not parse is a flag still
-		v.CodexFlag = engine.ParseCodexFlag(raw).Short()
+		f := engine.ParseCodexFlag(raw)
+		v.CodexFlag = f.JudgeNote(m.cfg)
+		if held, ok := f.Held(m.cfg); ok {
+			v.CodexFlag = held.Short()
+		}
 	}
 	if err := m.fillOpen(ctx, st, v, repo, pr, pass); err != nil {
 		return err
@@ -974,7 +979,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 		}
 		if v.CodexFlag == "" && loop.CodexMark != nil { // codex_off.go: the factory's own mark, until magnum's flag reads back
 			o := prOff{ref: v.Ref, mark: loop.CodexMark}
-			v.CodexFlag = o.short(fallbackName(m.cfg, v.Ref.Repo, o))
+			v.CodexFlag = o.rowWords(m.cfg)
 		}
 		if loop.Running() {
 			v.Fix, v.Fixing = loop.State(m.fixerRole(v.Ref.Repo)), true

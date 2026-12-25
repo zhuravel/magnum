@@ -401,7 +401,7 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // the long form and the help line, and the defaults its fixers took
 // (PRState.Defaults) end the long form, as information, with their links
 // (fixwork.DefaultsWords), those on the local review's findings after them
-// with the fixer's report (fixwork.LocalDefaultsWords), and its Codex flag (PRState.CodexFlag) ends
+// with the fixer's report (fixwork.LocalDefaultsWords), and what its Codex flag means (PRState.CodexFlag) ends
 // both, as the board names it. A muted PR
 // whose merge is yours says the mute on its why's not automatic line
 // (prWait.muted).

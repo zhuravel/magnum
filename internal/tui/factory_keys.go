@@ -498,7 +498,7 @@ func (m factoryModel) prActRow(r FactoryRow, reviewOnR bool) actRow {
 	row.state, row.ghState = normState(cleanText(f.State)), strings.ToUpper(strings.TrimSpace(cleanText(f.GHState)))
 	row.head, row.reviewed = cleanText(f.Head), cleanText(f.Reviewed)
 	row.muted, row.mutedKnown = f.Muted || row.state == "ignored", true
-	row.snoozedUntil, row.flag = f.SnoozedUntil, cleanText(f.CodexFlag)
+	row.snoozedUntil, row.flag, row.judgeNote = f.SnoozedUntil, cleanText(f.CodexFlag), cleanText(f.JudgeNote)
 	row.mergedUnreviewed, row.flagDismissed, row.replies = f.MergedUnreviewed, f.FlagDismissed, f.Replies
 	row.attentionKind, row.seen = cleanText(f.AttentionKind), strings.TrimSpace(f.AttentionSum)
 	row.facts = reviewFacts(row.state, "", &ReviewFacts{HeadSHA: row.head, ReviewedSHA: row.reviewed}, row.now)

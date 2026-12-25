@@ -126,6 +126,63 @@ func TestStatusShowsAFlaggedPR(t *testing.T) {
 	}
 }
 
+// A PR a fallback judge reviews (its own provider refused it) is one like
+// any other in `magnum status`: no row among what needs the operator for a
+// PR the filters skip, and its card says its ordinary wait, nothing of the
+// flag. The board's row carries who reviews it and no flag.
+func TestStatusAndTheBoardSayNothingOfAFlagItsFallbackJudgeTook(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	seed := func(n int, state string) store.PR {
+		_, pr := inspSeedPR(t, st, "talkable/talkable", n, state, func(*store.PRUpdate) {})
+		if err := st.SetKV(ctx, store.KVPRCodexFlag(pr.ID), `{"kind":"codex","role":"codex-judge","at":"`+now.Format(time.RFC3339)+
+			`","fallback":"claude-judge"}`); err != nil {
+			t.Fatal(err)
+		}
+		return pr
+	}
+	seed(11990, store.PRIneligible)
+	seed(11991, store.PRRereviewPending)
+	r, err := statusGather(ctx, d, statusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range r.Attention {
+		if strings.Contains(a.Subject, "#1199") {
+			t.Errorf("attention row %+v", a)
+		}
+	}
+	for _, ref := range []string{"11990", "11991"} {
+		if r, err = statusGather(ctx, d, statusOptions{Ref: ref}); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		statusRender(&out, r)
+		if s := out.String(); strings.Contains(s, "flagged") || strings.Contains(s, "codex-flag") {
+			t.Errorf("card of #%s:\n%s", ref, s)
+		}
+	}
+	rows, err := prsSource(st, d.Config, store.BoardFilter{}, nil, d.Layout)(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, row := range rows {
+		if row.Number != 11990 && row.Number != 11991 {
+			continue
+		}
+		if n++; row.CodexFlag != "" || row.CodexFlagSentence != "" || row.JudgeNote != "Claude reviews this one" {
+			t.Errorf("#%d: flag %q, sentence %q, judge note %q", row.Number, row.CodexFlag, row.CodexFlagSentence, row.JudgeNote)
+		}
+		if s := prsStateCell(row, now); strings.Contains(s, "flag") {
+			t.Errorf("#%d: STATE = %q", row.Number, s)
+		}
+	}
+	if n != 2 {
+		t.Fatalf("%d of the 2 PRs on the board", n)
+	}
+}
+
 // `magnum stats` counts a round Codex refused as refused, apart from the
 // rounds whose judge failed (needs_attention), whether the round.end event
 // or the judge run's outcome says it.
@@ -164,7 +221,8 @@ func TestReviewRefusesAFlaggedPR(t *testing.T) {
 	}
 
 	// A flag that names a fallback judge (engine judge_fallback.go) does not
-	// refuse the review: the request reaches the daemon, which decides.
+	// refuse the review: the request reaches the daemon, and the output says
+	// who reviews the PR, nothing of the flag.
 	f := engine.CodexFlag{Kind: "codex", Role: "codex-judge", Head: "abc1234def5678", At: h.now.Add(-time.Hour), Fallback: "claude-judge"}
 	b, err := json.Marshal(f)
 	if err != nil {
@@ -176,8 +234,8 @@ func TestReviewRefusesAFlaggedPR(t *testing.T) {
 	h.out.Reset()
 	h.errb.Reset()
 	h.cmd("review", "talkable#5")
-	if strings.Contains(h.errb.String(), "Codex flagged this PR") {
-		t.Fatalf("review of a PR with a fallback judge refused by the CLI: %s", h.errb.String())
+	if out := h.out.String() + h.errb.String(); strings.Contains(out, "flag") || !strings.Contains(out, "talkable#5: Claude reviews this one\n") {
+		t.Fatalf("review of a PR with a fallback judge: %s", out)
 	}
 	if n := len(h.requests()); n != 1 {
 		t.Fatalf("requests queued: %d, want the review request", n)

@@ -427,7 +427,8 @@ func (s *factoryScreenSource) prFactsOf(ctx context.Context, st *store.Store, fu
 			f.SnoozedUntil = z.Until
 		}
 	}
-	if flag, ok := codexFlagOf(ctx, st, pr.ID); ok { // codex_flag.go, as the board reads it
+	flag, note, held := codexHeldOf(ctx, st, s.c.Config, pr.ID) // codex_flag.go, as the board reads it
+	if f.JudgeNote = note; held {
 		f.CodexFlag = flag.Short()
 	}
 	if w := s.c.Config.WatchFor(repo.FullName()); w != nil {

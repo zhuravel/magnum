@@ -181,9 +181,11 @@ type actRow struct {
 	// or the screen does not know); x waits for it as the daemon does.
 	releaseAfter time.Time
 	// flag is the PR's Codex flag in one cell (PRBoardRow.CodexFlag; "": not
-	// flagged, or the screen does not know): the review keys refuse it, as
-	// `magnum review` does.
-	flag string
+	// flagged, a fallback judge reviews it, or the screen does not know):
+	// the review keys refuse it, as `magnum review` does. judgeNote names
+	// that fallback judge (PRBoardRow.JudgeNote), which the review's
+	// question says.
+	flag, judgeNote string
 	// fixOff is the PR's opt-out of autofix (PRBoardRow.FixOff, PRRow.FixOff;
 	// false: not switched out, or the screen does not know), which F
 	// toggles; fixLoop says the PR has a fix loop in either phase
@@ -598,12 +600,12 @@ func actionQuestion(a rowAct, r actRow) string {
 	case actReview, actFresh, actSimplify:
 		o := reviewOptsFor(a, r)
 		if o.Replies {
-			return repliesQuestion(l, r.replies, r.facts)
+			return repliesQuestion(l, r.replies, joinFacts(r.facts, r.judgeNote))
 		}
 		if r.merged() {
 			return postMergeQuestion(l, o)
 		}
-		facts := r.facts
+		facts := joinFacts(r.facts, r.judgeNote)
 		if r.pinKnown && r.pinned { // the daemon unpins it (its slot's guards still hold a person's changes)
 			facts = joinFacts(facts, "pinned: the review unpins it")
 		}
@@ -1049,7 +1051,7 @@ func boardActRow(r PRBoardRow, label string, now time.Time) actRow {
 		pinned: r.Pinned, pinKnown: true, starred: r.Starred, muted: r.Muted || normState(r.State) == "ignored", mutedKnown: true,
 		hold: r.SlotHold, holdSlot: r.Slot, inSlot: r.Slot != "", slotKnown: true, mergedUnreviewed: r.MergedUnreviewed, flagDismissed: r.FlagDismissed,
 		auto: r.AutoApproved, autoKnown: true, snoozedUntil: r.SnoozedUntil, releaseAfter: r.ReleaseAfter, now: now,
-		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, fixOff: r.FixOff, fixLoop: r.FixLoop, fixUnread: r.FixUnread != "",
+		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, judgeNote: r.JudgeNote, fixOff: r.FixOff, fixLoop: r.FixLoop, fixUnread: r.FixUnread != "",
 		attentionKind: r.AttentionKind, seen: r.AttentionSum, kept: r.KeptAttention, fixer: r.Fixer, stagings: r.Stagings,
 		heldReview: r.HeldReview, heldHead: r.HeldReviewHead}
 	if r.LastReview != nil {

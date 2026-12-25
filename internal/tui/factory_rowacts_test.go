@@ -132,6 +132,23 @@ func TestThePRKeysRefuseWhereTheBoardsDo(t *testing.T) {
 	if h.act.calls() != 0 {
 		t.Errorf("a refused key ran %d calls: %q", h.act.calls(), h.act.prCalls())
 	}
+
+	// One whose fallback judge reviews it: the usual y/N, naming the judge.
+	h.facts("#4611", FactoryPRFacts{State: "reviewed", GHState: "OPEN", JudgeNote: "Claude reviews this one"})
+	h.press("g")
+	h.selectRow("#4611")
+	for _, k := range []string{"r", "R"} {
+		h.press(k)
+		v := h.view()
+		mustContain(t, v, "Claude reviews this one", "y/N")
+		mustNotContain(t, v, "flagged", "codex-flag")
+		h.press("n")
+	}
+	h.press("r")
+	h.press("y")
+	if h.act.calls() != 1 {
+		t.Errorf("r and y ran %d calls: %q, want the review", h.act.calls(), h.act.prCalls())
+	}
 }
 
 // r on a PR whose reviewed head has replies waiting for the judge has the

@@ -205,9 +205,9 @@ func reviewMain(ctx context.Context, c *Context, d *actDeps, ref string, o revie
 	progress := reviewProgress(c, o)
 
 	// Never reviewed again (codex_flag.go), unless a fallback judge took the
-	// PR over (engine judge_fallback.go; the daemon checks that the role is
-	// still a judge of another kind when it answers).
-	if f, ok := codexFlagOf(ctx, d.Store, t.PR.ID); ok && f.Fallback == "" {
+	// PR over (engine judge_fallback.go).
+	f, judgeNote, held := codexHeldOf(ctx, d.Store, d.Cfg, t.PR.ID)
+	if held {
 		return reviewFailJSON(c, o, out, fmt.Errorf("%s: %s", label, f.Sentence(label)))
 	}
 	merged := t.PR.GHState == store.GHMerged
@@ -224,6 +224,9 @@ func reviewMain(ctx context.Context, c *Context, d *actDeps, ref string, o revie
 		return reviewFailJSON(c, o, out, err)
 	case slices.Contains(prInFlight, t.PR.State):
 		return reviewAttach(ctx, c, d, t, label, o, out)
+	}
+	if judgeNote != "" {
+		fmt.Fprintf(progress, "%s: %s\n", label, judgeNote)
 	}
 	if merged {
 		fmt.Fprintf(progress, "%s was merged: a post-merge review of %s, posted as a comment only\n", label, reviewPostMergeScope(t.PR))

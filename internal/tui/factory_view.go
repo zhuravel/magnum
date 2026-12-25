@@ -472,6 +472,7 @@ func cleanFactoryPR(pr *FactoryPR) *FactoryPR {
 		f := *c.Facts
 		f.State, f.GHState, f.Head, f.Reviewed = cleanText(f.State), cleanText(f.GHState), cleanText(f.Head), cleanText(f.Reviewed)
 		f.CodexFlag, f.AttentionKind, f.AttentionSum = cleanText(f.CodexFlag), cleanText(f.AttentionKind), cleanText(f.AttentionSum)
+		f.JudgeNote = cleanText(f.JudgeNote)
 		c.Facts = &f
 	}
 	c.StagingDeploys, c.StagingEnvs = cleanStagingDeploys(c.StagingDeploys), cleanAll(c.StagingEnvs)

@@ -358,6 +358,9 @@ func (p *prbPainter) cardContent(r PRBoardRow, inner int) []string {
 	if r.SnoozedUntil.After(p.now) {
 		add(p.pal.yellow.Render(truncate(p.snoozeSentence(r), inner)))
 	}
+	if r.JudgeNote != "" {
+		add(p.st.Dim.Render(truncate(r.JudgeNote, inner)))
+	}
 	if r.CodexFlagSentence != "" {
 		for l := range strings.SplitSeq(lipgloss.NewStyle().Width(inner).Render(oneLine(r.CodexFlagSentence)), "\n") {
 			add(p.pal.red.Render(l))

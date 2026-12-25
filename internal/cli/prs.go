@@ -566,7 +566,8 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			boardFixOf(ctx, st, cfg, layout, owners, panes, held, r, &row)
 			boardScopeHold(ctx, st, r.PRID, &row) // held_review.go
 			row.Whiteboard = boardWhiteboard(ctx, st, r.PRID)
-			if f, ok := codexFlagOf(ctx, st, r.PRID); ok { // codex_flag.go
+			f, note, held := codexHeldOf(ctx, st, cfg, r.PRID) // codex_flag.go
+			if row.JudgeNote = note; held {
 				row.CodexFlag, row.CodexFlagSentence = f.Short(), f.Sentence(actRefLabel(defaultRepo(cfg), full, r.Number))
 			}
 			if r.Muted {

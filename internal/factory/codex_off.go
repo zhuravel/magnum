@@ -200,7 +200,9 @@ func (o prOff) of(kind string) prOff {
 }
 
 // keepers say what keeps the kind off the PR's work, each with what lifts
-// it: magnum's flag, which `magnum codex-flag clear` lifts; the factory's
+// it: magnum's flag, which `magnum codex-flag clear` lifts (said only when
+// the flag names no fallback judge, as with one the PR's reviews go on and
+// nothing asks for a clear); the factory's
 // own mark on the PR's work, which goes once magnum's flag of the PR reads
 // back (one whose request magnum refused, once `magnum codex-flag set`
 // flags the PR); and the mark never for Codex of a task tied to the PR,
@@ -209,7 +211,10 @@ func (o prOff) of(kind string) prOff {
 func (o prOff) keepers() string {
 	label := prLabel(o.ref)
 	var out []string
-	if o.flag != nil {
+	switch {
+	case o.flag != nil && o.flag.Fallback != "":
+		out = append(out, "magnum's flag keeps it off")
+	case o.flag != nil:
 		out = append(out, "magnum's flag keeps it off (`magnum codex-flag clear "+label+"` lifts that flag)")
 	}
 	switch {
@@ -256,6 +261,16 @@ func (o prOff) short(fallback string) string {
 	return ""
 }
 
+// rowWords is short for the factory screen's row, as a flag of magnum's
+// reads there (PRState.CodexFlag): "Claude reviews this one" when a judge
+// of another kind in cfg takes the PR's reviews over.
+func (o prOff) rowWords(cfg *config.Config) string {
+	if name := fallbackName(cfg, o.ref.Repo, o); name != "" {
+		return engine.CodexFlag{Kind: cmp.Or(o.kinds()...), Fallback: name}.JudgeNote(cfg)
+	}
+	return o.short("")
+}
+
 // markShort is the factory's flag of a PR in one cell: kind's provider
 // flagged by the factory, with the judge that takes its place.
 func markShort(kind, fallback string) string {
@@ -295,6 +310,9 @@ func (e *Engine) prOffOf(ctx context.Context, ref PRRef) prOff {
 		if err != nil {
 			cause("magnum's registry", err)
 		} else if f, ok := flagFor(flags, ref); ok {
+			if held, ok := f.Held(e.cfg); ok {
+				f = held // without a fallback judge that is gone from the config
+			}
 			o.flag = &f
 		}
 	}
@@ -1472,8 +1490,11 @@ func (e *Engine) tendCodexMarks(ctx context.Context, marked []registry.PRWork, f
 				e.log.Warn("codex flag: drop a mark magnum's flag took over", "work", w.ID, "err", err)
 				continue
 			}
-			e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseOK, fmt.Sprintf("%s: magnum flagged the PR (%s): its flag rules from now on, "+
-				"and `magnum codex-flag clear %s` lifts it", workKey(w), f.Short(), workKey(w)))
+			said := fmt.Sprintf("%s: magnum flagged the PR (%s): its flag rules from now on", workKey(w), f.Short())
+			if _, held := f.Held(e.cfg); held {
+				said += fmt.Sprintf(", and `magnum codex-flag clear %s` lifts it", workKey(w))
+			}
+			e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseOK, said)
 			continue
 		}
 		if m.Request == 0 {

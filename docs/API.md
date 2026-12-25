@@ -11965,6 +11965,11 @@ type PRFacts struct {
 	// next round adopts, prompting nothing; zero = none. Throttle then
 	// holds the PR only for its snooze, as for CIRedAt.
 	LateAt time.Time
+	// FallbackAt is when a round of the PR was refused by its judge's
+	// provider, while the judge of another kind that takes over has not
+	// reviewed the PR since; zero = none. Throttle then holds the PR for its
+	// snooze and for the quiet period of a push after that time alone.
+	FallbackAt time.Time
 
 	// Own: the PR's author is one of the operator's own logins
 	// (config.SelfLogins, the board's "mine"): include_own = false skips it
@@ -12073,6 +12078,10 @@ func Throttle(d config.Daemon, f PRFacts, now time.Time) ThrottleDecision
       - A late result (LateAt set, no request): the judge posted the head's
         review after its round ended without its result, and the next round
         adopts it: as for CI red, only the snooze holds it.
+      - A refused round (FallbackAt set, no request): the PR's other judge does
+        it again, so the interval, the daily cap, the small delta and the reply
+        rules do not hold it, and the quiet period counts only for a push that
+        came after the refusal.
       - Forced bypasses all of it: always ready.
 
     A zero timestamp or zero duration never blocks. When several rules hold
@@ -12454,6 +12463,7 @@ const (
 	RefundInfra       = "infra"        // an infrastructure failure paused dispatch
 	RefundLogin       = "login"        // the judge's login was gone before it took a prompt: the kind paused
 	RefundShell       = "shell"        // a restart kept the checkout under a shell command that still runs
+	RefundRefused     = "refused"      // the provider refused the round, which the PR's fallback judge does again
 )
     Refund reasons (the round.refunded event's data).
 
@@ -14379,10 +14389,23 @@ func UnreadableCodexFlag(why string) CodexFlag
     UnreadableCodexFlag is the flag of a PR whose flag record could not be read
     (why): it counts as flagged.
 
+func (f CodexFlag) Held(cfg *config.Config) (held CodexFlag, ok bool)
+    Held is the flag as it holds its PR under cfg, for the words on it:
+    ok is false when its fallback judge takes the PR's rounds (flagFallback),
+    so nothing is held and nothing is said but JudgeNote. A fallback that is
+    gone from cfg goes from the flag too, whose words then say that the PR is
+    never reviewed and which command lifts it. Without a config (nil) the flag's
+    own word counts.
+
+func (f CodexFlag) JudgeNote(cfg *config.Config) string
+    JudgeNote says who reviews the flag's PR, by the kind of its fallback judge
+    under cfg: "Claude reviews this one"; "" when the flag holds the PR.
+
 func (f CodexFlag) Sentence(ref string) string
     Sentence is the flag in full, for the card, `magnum status` and the
-    refusals: when and where it was flagged, what happens and how to lift it
-    (ref names the PR on the command line).
+    refusals: when and where it was flagged, what happens and, for a PR that is
+    never reviewed again, how to lift it (ref names the PR on the command line).
+    A screen asks Held first: a PR with a fallback judge says none of it.
 
 func (f CodexFlag) Short() string
     Short is the flag in one cell: "Codex flagged · never reviewed again", or
@@ -21686,12 +21709,13 @@ type PRState struct {
 	Stagings      []engine.StagingEnv
 	DeployingEnvs []string
 
-	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
-	// words: magnum's (Short: "Codex flagged · judge claude-judge"), else,
-	// for a PR the factory fixes, the factory's own mark on its work
-	// ("Codex flagged by the factory · judge claude-judge"); "" for none.
-	// The factory screen's row says it, as the board's does; it never
-	// reaches GitHub.
+	// CodexFlag is what the PR's Codex flag means for its reviews, in one
+	// cell: "Claude reviews this one" while a judge of another kind takes
+	// them over (engine.CodexFlag.JudgeNote), else engine.CodexFlag's words
+	// ("Codex flagged · never reviewed again"). For a PR the factory fixes,
+	// its own mark on the PR's work says the same until magnum's flag reads
+	// back; "" for none. The factory screen's row says it, as the board's
+	// does; it never reaches GitHub.
 	CodexFlag string
 	// Has unexported fields.
 }
@@ -55320,9 +55344,11 @@ type FactoryPRFacts struct {
 	// snooze ends (zero: not snoozed; `magnum snooze`, z).
 	Muted        bool
 	SnoozedUntil time.Time
-	// CodexFlag is the PR's Codex flag in one cell ("" when not flagged): the
-	// review keys refuse it, as `magnum review` does.
-	CodexFlag string
+	// CodexFlag is the PR's Codex flag in one cell ("" when not flagged, or
+	// when a fallback judge reviews it): the review keys refuse it, as
+	// `magnum review` does. JudgeNote says who that fallback judge is
+	// ("Claude reviews this one"), as PRBoardRow.JudgeNote.
+	CodexFlag, JudgeNote string
 	// MergedUnreviewed says GitHub merged it before magnum reviewed its last
 	// push; FlagDismissed that a mute dismissed that flag (M and U act on it).
 	MergedUnreviewed, FlagDismissed bool
@@ -55904,8 +55930,12 @@ type PRBoardRow struct {
 	// reviewed again", engine.CodexFlag.Short): its provider refused a round
 	// as a possible cybersecurity risk, so magnum never reviews it again,
 	// and the review keys refuse. CodexFlagSentence is the card's account
-	// of it, with the command that lifts it. "" while the PR is not flagged.
-	CodexFlag, CodexFlagSentence string
+	// of it, with the command that lifts it. "" while the PR is not flagged,
+	// and for one that a fallback judge of another kind reviews: that row
+	// is one like any other, and JudgeNote ("Claude reviews this one",
+	// engine.CodexFlag.JudgeNote) says so on the card and in the question
+	// before a review.
+	CodexFlag, CodexFlagSentence, JudgeNote string
 	// MuteReason is why the PR was muted (the latest `magnum mute`'s
 	// reason), for the card; "" when it was muted without one or is not.
 	MuteReason string

@@ -79,8 +79,9 @@ type prsJSONRow struct {
 	SnoozedUntil     time.Time         `json:"snoozed_until,omitzero"` // when the PR's snooze ends (magnum snooze); left out while not snoozed
 	SnoozedAt        time.Time         `json:"snoozed_at,omitzero"`    // when the snooze was set
 	SnoozedBy        string            `json:"snoozed_by"`             // by whom: "magnum snooze", "the board"; "" while not snoozed
-	CodexFlag        string            `json:"codex_flag"`             // "Codex flagged · never reviewed again" (magnum codex-flag); "" while not flagged
+	CodexFlag        string            `json:"codex_flag"`             // "Codex flagged · never reviewed again" (magnum codex-flag); "" while not flagged, or while a fallback judge reviews it
 	CodexFlagDetail  string            `json:"codex_flag_detail"`      // when and where it was flagged, and how to lift the flag
+	JudgeNote        string            `json:"judge_note,omitempty"`   // who reviews a PR its judge's provider refused: "Claude reviews this one" (it has no codex_flag then)
 	MuteReason       string            `json:"mute_reason"`            // the latest mute's reason; "" when none was given
 	Fixing           string            `json:"fixing"`                 // "fixing 1/3 · claude-fix" while its fixer works (magnum fix, autofix; the factory's loop also "fixing 1/3 · local review", "· pushing"); "" otherwise
 	FixLoop          bool              `json:"fix_loop"`               // has a fix loop in either phase, the fixer at work or waiting for its re-review (magnum abort ends it)
@@ -468,7 +469,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		WaitNarrow: r.WaitNarrow, PinWait: r.PinWait, PinnedBy: r.PinnedBy, HeldUntil: r.HeldUntil,
 		OpenRestores: r.OpenRestores, OpenHoldSeconds: wholeSeconds(r.OpenHold), ReleaseAfter: r.ReleaseAfter, DeltaCheck: r.DeltaCheck, Note: r.Note, ProjectNote: r.ProjectNote,
 		SnoozedUntil: r.SnoozedUntil, SnoozedAt: r.SnoozedAt, SnoozedBy: r.SnoozedBy,
-		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, FixHeld: r.FixHeld, Fixer: r.Fixer,
+		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, JudgeNote: r.JudgeNote, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, FixHeld: r.FixHeld, Fixer: r.Fixer,
 		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge, HeldReview: r.HeldReview, HeldReviewHead: r.HeldReviewHead, KeptAttention: r.KeptAttention,
 		Whiteboard:    mapPtr(r.Whiteboard, func(w tui.PRWhiteboard) prsJSONWhiteboard { return prsJSONWhiteboard{Session: w.Session, Head: w.Head} }),
 		RequestedToMe: mapPtr(r.RequestedToMe, prsJSONRequestOf), LastRequest: mapPtr(r.LastRequest, prsJSONRequestOf),

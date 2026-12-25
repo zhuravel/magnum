@@ -475,6 +475,7 @@ func TestTheFactoryScreenReadsWhatThePRKeysGoBy(t *testing.T) {
 	for key, v := range map[string]string{
 		engine.KVPRSnooze(taskPR.ID):   fmt.Sprintf(`{"until":%q,"at":%q,"by":"the board"}`, until.Format(time.RFC3339), until.Format(time.RFC3339)),
 		store.KVPRCodexFlag(own.ID):    `{"kind":"codex","at":"2026-11-01T10:00:00Z"}`,
+		store.KVPRCodexFlag(gone.ID):   `{"kind":"codex","at":"2026-11-01T10:00:00Z","fallback":"claude-judge"}`,
 		engine.KVPRSnooze(gone.ID):     `{"until":"2020-01-01T00:00:00Z","at":"2020-01-01T00:00:00Z"}`,
 		engine.KVPRSnooze(own.ID + 99): `{"until":"2099-01-01T00:00:00Z","at":"2020-01-01T00:00:00Z"}`,
 	} {
@@ -505,7 +506,7 @@ func TestTheFactoryScreenReadsWhatThePRKeysGoBy(t *testing.T) {
 		"example/shop#4530": {State: store.PRReviewed, GHState: store.GHOpen, Head: headTask, Reviewed: headTask, Muted: true,
 			SnoozedUntil: until, Autofix: true, Replies: 1},
 		"example/widget#12": {State: store.PRReviewed, GHState: store.GHOpen, Head: headOwn, CodexFlag: "Codex flagged · never reviewed again"},
-		"example/widget#13": {State: store.PRReviewed, GHState: store.GHOpen, Head: headOwn},
+		"example/widget#13": {State: store.PRReviewed, GHState: store.GHOpen, Head: headOwn, JudgeNote: "Claude reviews this one"},
 		"example/widget#14": nil, // no row of it in magnum's registry
 	}
 	if len(facts) != len(want) {
