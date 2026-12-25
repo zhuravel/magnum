@@ -198,8 +198,17 @@ type Action struct {
 	Branch    string `json:"branch,omitempty"`
 	Base      string `json:"base,omitempty"`
 
-	Force   bool `json:"force,omitempty"`
-	Confirm bool `json:"confirm,omitempty"` // needs typed confirmation (Apply's confirmed)
+	Force   bool   `json:"force,omitempty"`
+	By      string `json:"by,omitempty"`      // who asked (AskedBy)
+	Confirm bool   `json:"confirm,omitempty"` // needs typed confirmation (Apply's confirmed)
+}
+
+// AskedBy records who asked for the plan in each of its actions, and so in
+// their events: a person's command or the daemon's own cleanup.
+func (p *Plan) AskedBy(by string) {
+	for i := range p.Actions {
+		p.Actions[i].By = by
+	}
 }
 
 // Skip is something the options selected that the plan leaves alone.

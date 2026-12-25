@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -274,6 +275,7 @@ func cleanupExec(ctx context.Context, c *Context, pl cleanupPlanner, st *store.S
 		return cmdFail(c, cmd, opsHolderErr(who))
 	}
 	defer unlock()
+	plan.AskedBy(incidents.ByPerson)
 	rep, aerr := pl.Apply(ctx, plan, confirmed)
 	if f.asJSON {
 		if err := writeJSON(c.Stdout, cleanupJSONOut{Plan: plan, Report: &rep}); err != nil {

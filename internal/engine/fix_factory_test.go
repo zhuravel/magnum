@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -1159,8 +1160,8 @@ func TestTheFactorysAbortStopsOnlyItsOwnRound(t *testing.T) {
 		if r := abort(h, &ref); r.State != store.RequestDone || !strings.Contains(deref(r.Result), "aborted talkable/talkable#2") {
 			t.Errorf("the factory's abort of its round: %s %q", r.State, deref(r.Result))
 		}
-		if h.e.roundActive(pr.ID) || !h.hasEvent("pr:talkable/talkable#2", "pr.aborted") {
-			t.Error("the factory's round was not aborted")
+		if h.e.roundActive(pr.ID) || h.stopAskedBy("pr:talkable/talkable#2") != incidents.ByFactory {
+			t.Error("the factory's round was not aborted as the factory's")
 		}
 	})
 	t.Run("another round", func(t *testing.T) {

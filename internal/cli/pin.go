@@ -10,6 +10,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -277,6 +278,7 @@ func releaseMain(ctx context.Context, c *Context, d *actDeps, t actTarget, label
 		fmt.Fprintln(w, strings.TrimSpace(cleanup.Render(plan)))
 		fmt.Fprintln(ew, "no daemon is running: releasing here…")
 	}
+	plan.AskedBy(incidents.ByPerson)
 	rep, err := d.Cleanup.Apply(ctx, plan, false)
 	if o.json {
 		out := struct {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -123,6 +124,7 @@ func (e *Engine) applyCleanup(ctx context.Context, opts cleanup.Options, what st
 	if len(plan.Actions) == 0 {
 		return nil
 	}
+	plan.AskedBy(incidents.ByDaemon)
 	rep, err := e.d.Cleanup.Apply(ctx, plan, false)
 	if opts.DryRun {
 		for _, a := range plan.Actions {

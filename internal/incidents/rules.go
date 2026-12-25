@@ -14,6 +14,11 @@ import (
 // the longest window of a rule.
 const Lookback = 24 * time.Hour
 
+// Reach is how long before a period's first day the events of Kinds are read,
+// so that an incident raised before it and ended in it is seen whole: as long
+// as [daemon] keep_events keeps them by default.
+const Reach = 30 * 24 * time.Hour
+
 // Rule turns events that repeat, or a hold that lasts, into an incident of
 // Class or a mention in the daily line. Days evaluates the rules when the
 // line is read; nothing runs in the daemon.

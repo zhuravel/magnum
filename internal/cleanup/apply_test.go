@@ -58,6 +58,22 @@ func TestApplyReleaseClosedPR(t *testing.T) {
 	}
 }
 
+// A closed PR's release reads alike whoever asked for it, so its event's data
+// says who did.
+func TestACleanupEventSaysWhoAsked(t *testing.T) {
+	f := newFixture(t)
+	pr := f.closedPR(f.talkable, 11700, store.GHMerged, -time.Minute)
+	sl := f.poolSlot("review5", store.SlotHeld, pr.ID, true, nil)
+	plan := f.plan(Options{})
+	plan.AskedBy("person")
+	if _, err := f.apply(plan, false); err != nil {
+		t.Fatal(err)
+	}
+	if evs := f.events("slot:" + sl.Name); len(evs) != 1 || !strings.Contains(string(evs[0].Data), `"by":"person"`) {
+		t.Fatalf("slot events = %+v", evs)
+	}
+}
+
 func TestApplyFinishesSlotlessClosedPRs(t *testing.T) {
 	f := newFixture(t)
 	never := f.closedPR(f.talkable, 1, store.GHMerged, -time.Minute)       // closed without ever holding a slot

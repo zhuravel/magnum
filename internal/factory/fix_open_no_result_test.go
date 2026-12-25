@@ -7,6 +7,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/incidents"
 )
 
 // A PR whose review of magnum's at the head was posted but stored no result
@@ -24,7 +25,7 @@ func TestTheLookReReviewsAPostedReviewWithNoResultOncePerHead(t *testing.T) {
 		t.Fatalf("review requests = %+v, want one", reqs)
 	}
 	var p engine.ReviewPayload
-	if err := json.Unmarshal([]byte(reqs[0].payload), &p); err != nil || p.Repo != shopPR.Repo || p.Number != shopPR.Number || p.FixRef != nil {
+	if err := json.Unmarshal([]byte(reqs[0].payload), &p); err != nil || p.Repo != shopPR.Repo || p.Number != shopPR.Number || p.FixRef != nil || p.Asker != incidents.ByFactory {
 		t.Errorf("the request %s (%v), want a plain review of the PR", reqs[0].payload, err)
 	}
 	if l := r.ledger(); l.NoResult.Head != headA || l.NoResult.Run != "r-bare" {

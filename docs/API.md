@@ -6278,8 +6278,9 @@ type Action struct {
 	Branch    string `json:"branch,omitempty"`
 	Base      string `json:"base,omitempty"`
 
-	Force   bool `json:"force,omitempty"`
-	Confirm bool `json:"confirm,omitempty"` // needs typed confirmation (Apply's confirmed)
+	Force   bool   `json:"force,omitempty"`
+	By      string `json:"by,omitempty"`      // who asked (AskedBy)
+	Confirm bool   `json:"confirm,omitempty"` // needs typed confirmation (Apply's confirmed)
 }
     Action is one planned change. The identifying fields (SlotID, PRID, Path,
     Slug, ...) let Apply re-check it against the current state.
@@ -6349,6 +6350,10 @@ type Plan struct {
 	Warnings  []string  `json:"warnings,omitempty"` // inventory sources that could not be read
 }
     Plan is a deterministic list of actions plus what was skipped and why.
+
+func (p *Plan) AskedBy(by string)
+    AskedBy records who asked for the plan in each of its actions, and so in
+    their events: a person's command or the daemon's own cleanup.
 
 func (p Plan) NeedsConfirmation() bool
     NeedsConfirmation reports whether any action needs typed confirmation.
@@ -16490,7 +16495,10 @@ type ReviewPayload struct {
 	// reviewed already. No CLI sends it any more; it stays so a request an
 	// older CLI queued with --again still decodes (decode refuses unknown fields).
 	Again bool `json:"again,omitempty"`
-	Fresh bool `json:"fresh,omitempty"` // park the sessions and start new conversations
+	// Asker is incidents.ByFactory when the factory asks without a FixRef
+	// (lookNoResult); empty is a person.
+	Asker string `json:"asker,omitempty"`
+	Fresh bool   `json:"fresh,omitempty"` // park the sessions and start new conversations
 	// Full asks for a full pass (`magnum review --full`, fullpass.go): fresh
 	// sessions, and every role reviews the whole PR again as a first review
 	// does, the judge deciding every earlier thread; on a PR never reviewed
@@ -35860,9 +35868,22 @@ cause it was.
 
 CONSTANTS
 
+const (
+	ByPerson  = "person"
+	ByDaemon  = "daemon"
+	ByFactory = "factory"
+)
+    Who asked for what an event records: the value of its data's field `by`.
+    An event of a build before the field does not say.
+
 const Lookback = 24 * time.Hour
     Lookback is how long before a period's first day Days needs its events:
     the longest window of a rule.
+
+const Reach = 30 * 24 * time.Hour
+    Reach is how long before a period's first day the events of Kinds are read,
+    so that an incident raised before it and ended in it is seen whole: as long
+    as [daemon] keep_events keeps them by default.
 
 
 VARIABLES
@@ -35895,12 +35916,14 @@ var NotCounted = []Skip{
     incident: a test holds each attention kind to one of the two lists.
 
 var NotSteps = []Skip{
+	{Kind: "pr.abort_requested", Why: "pr.aborted follows once the review stopped"},
 	{Kind: "pr.muted", Why: "the PR's attention stays"},
 	{Kind: "pr.snoozed", Why: "the PR's attention stays"},
 	{Kind: "pr.unsnoozed", Why: "the PR's attention stays"},
 	{Kind: "pr.pinned", Why: "it keeps magnum off the slot"},
 	{Kind: "pr.unpinned", Why: "a review that comes with it writes pr.forced"},
 	{Kind: "pr.codex_flag_cleared", Why: "it ends a stop for safety, which is no incident"},
+	{Kind: "fix.start", Why: "`magnum fix` or the daemon's own fix: it answers a review, and its push counts as a push"},
 	{Kind: "fix.decided", Why: "a decision on a finding, which is no incident"},
 	{Kind: "fix.acknowledged", Why: "it ends what a fix left to you, which is no incident"},
 	{Kind: "tool.resumed", Why: "a pause of an agent kind is no incident"},
@@ -35914,6 +35937,7 @@ var Origins = []OriginRow{
 	{Cause: "failed", Says: ` hook "`, Is: OriginRepository, Why: "a hook of the checkout failed"},
 	{Cause: "failed", Says: "slots: per-PR hooks: ", Is: OriginRepository, Why: "the checkout's worktree config does not read"},
 	{Cause: "failed", Data: Field{"stage", "dependencies"}, Is: OriginRepository, Why: "the checkout's dependency install failed"},
+	{Cause: "failed", Says: ", and macOS may hold ", Is: OriginPermission, Why: "an agent's start timed out on a volume that only a person can allow"},
 	{Cause: "failed", Data: Field{"stage", "agents"}, Is: OriginMagnum, Why: "an agent's start, prompt or quit failed"},
 	{Cause: "failed", Data: Field{"stage", "fetch"}, Is: OriginMagnum, Why: "magnum's own fetch failed"},
 	{Cause: "failed", Says: ", so the checkout cannot move: ", Is: OriginMagnum, Why: "an agent did not quit"},
@@ -35927,8 +35951,9 @@ var Origins = []OriginRow{
 	{Cause: "shell_hold", Is: OriginMagnum, Why: "a pane"},
 	{Cause: "incomplete", Is: OriginMagnum, Why: "a reviewer, an agent"},
 	{Cause: "launches", Is: OriginMagnum, Why: "an agent CLI"},
-	{Cause: "release", Data: Field{"state", "releasing"}, Is: OriginMagnum, Why: "magnum's own release step"},
-	{Cause: "release", Is: OriginNotKnown, Why: "the schema reload runs the checkout's own commands"},
+	{Cause: "release", Says: ": slots: deps ", Is: OriginRepository, Why: "the checkout's own dependency or build command failed"},
+	{Cause: "release", Says: ` hook "`, Is: OriginRepository, Why: "a hook of the checkout failed"},
+	{Cause: "release", Is: OriginNotKnown, Why: "git, MySQL and the checkout's own schema reload fail there alike"},
 	{Cause: "slot", Is: OriginNotKnown, Why: "a repair runs the checkout's own setup, and its event does not say which step failed"},
 }
     Origins is the table of causes; the first row that matches a raise counts,
@@ -36023,46 +36048,58 @@ var Rules = []Rule{
 
 var Steps = []Step{
 
-	{Kind: "pr.forced", Says: "magnum review: reviewed → ", By: EndNotKnown,
-		Why: "the factory asks the same words for a PR whose posted review stored no result, which is in reviewed"},
-	{Kind: "pr.forced", Lead: "magnum review", By: EndCommand, Command: "review", Words: "review started again", Agent: true,
-		Why: "a request of `magnum review`; the fix loop's, the factory's and a held review's lead with other words"},
+	{Kind: "pr.forced", Data: askedByFactory, Why: "the factory asked"},
+	{Kind: "pr.forced", Data: askedByPerson, By: EndCommand, Misses: inLine, Command: "review", Words: "review started again", Agent: true,
+		Why: "`magnum review`"},
+	{Kind: "pr.forced", Says: "magnum review: reviewed → ", By: EndNotKnown, Command: "review", Words: "review started again",
+		Why: "before the field `by`, the factory asked in the same words for a PR in reviewed"},
+	{Kind: "pr.forced", Lead: "magnum review", By: EndCommand, Misses: inLine, Command: "review", Words: "review started again", Agent: true,
+		Why: "`magnum review`; the fix loop's, the factory's and a held review's lead with other words"},
+	{Kind: "pr.aborted", Data: askedByFactory, Why: "the factory took back its own re-review"},
+	{Kind: "pr.aborted", Data: askedByPerson, By: EndCommand, Command: "abort", Words: "review stopped", Agent: true,
+		Why: "`magnum abort` interrupts the agents and parks their sessions; it is no end, since no review follows by itself"},
+	{Kind: "pr.aborted", By: EndNotKnown, Command: "abort", Words: "review stopped", Why: "before the field `by`: you or the factory"},
+	{Kind: "agent.restarted", Says: "(magnum restart-sessions)", By: EndCommand, Command: "restart", Words: "sessions restarted", Agent: true,
+		Why: "`magnum restart-sessions`; a changed login and the drain for a reboot give their own reason"},
+	{Kind: "cleanup.release", Level: "info", Data: askedByPerson, By: EndCommand, Ends: theSlot, Command: "release", Words: "released", Agent: true,
+		Why: "`magnum release` parks the PR's sessions and frees the slot"},
+	{Kind: "cleanup.release", Level: "info", Says: " (requested", By: EndCommand, Ends: theSlot, Command: "release", Words: "released", Agent: true,
+		Why: "`magnum release` before the field `by`"},
+	{Kind: "cleanup.release", Level: "info", Data: askedByDaemon, Ends: theSlot, Why: "the daemon's own cleanup"},
+	{Kind: "cleanup.release", Level: "info", By: EndNotKnown, Ends: theSlot, Command: "release", Words: "released", Why: "before the field `by`: a closed PR's release reads alike"},
+	{Kind: "cleanup.remove_worktree", Level: "info", Data: askedByPerson, By: EndCommand, Command: "release", Words: "released", Agent: true,
+		Why: "`magnum release` of a PR with a worktree of its own"},
+	{Kind: "cleanup.remove_worktree", Level: "info", Says: " (requested", By: EndCommand, Command: "release", Words: "released", Agent: true,
+		Why: "the same before the field `by`"},
+	{Kind: "cleanup.remove_slot", Level: "info", Data: askedByDaemon, Ends: theSlot, Why: "the pool shrank"},
+	{Kind: "cleanup.remove_slot", Level: "info", By: EndCommand, Ends: theSlot, Command: "remove_slot", Words: "slot removed",
+		Why: "it deletes the checkout, which is not on the list"},
+	{Kind: "slot.repaired", Level: "info", By: EndCommand, Ends: theSlot, Command: "repair_slot", Words: "slot repaired",
+		Why: "`magnum slots repair`; the daemon's own repair is slot.auto_repaired. It is not on the list"},
+	{Kind: "slot.repair_failed", By: EndNotKnown, Look: true, Command: "repair_slot", Words: "a slot repair that failed", Why: "`magnum slots repair`"},
+	{Kind: "pr.opened", By: EndNotKnown, Look: true, Command: "open", Words: "its panes opened",
+		Why: "`magnum open`; what was then typed in the panes is not recorded"},
 	{Kind: "pr.ignored", By: EndCommand, Ends: []string{anyCause}, Command: "ignore", Words: "reviews of the PR switched off",
 		Why: "only `magnum ignore` writes it, and whether a PR is reviewed is a person's decision"},
-	{Kind: "pr.opened", By: EndCommand, Command: "open", Words: "its panes opened",
-		Why: "only `magnum open` writes it; what was then typed in the panes is not recorded"},
-	{Kind: "cleanup.release", Level: "info", Says: " (requested", By: EndCommand, Ends: []string{"release"}, Command: "release", Words: "released", Agent: true,
-		Why: "`magnum release`; the daemon's own cleanup gives another reason than a request"},
-	{Kind: "cleanup.remove_slot", Level: "info", Says: " (requested", By: EndCommand, Ends: []string{"release", "slot"}, Command: "remove_slot", Words: "slot removed",
-		Why: "`magnum cleanup --remove`: it deletes the checkout, which is not on the list"},
-	{Kind: "slot.repaired", Level: "info", By: EndCommand, Ends: []string{"release", "slot"}, Command: "repair_slot", Words: "slot repaired",
-		Why: "`magnum slots repair`; the daemon's own repair is slot.auto_repaired. It is not on the list"},
-	{Kind: "slot.repair_failed", By: EndCommand, Command: "repair_slot", Words: "slot repair asked",
-		Why: "`magnum slots repair`, which failed"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", "request"}, By: EndCommand, Ends: []string{"launches"}, Command: "resume", Words: "agent CLI resumed",
 		Why: "`magnum resume`: the end of a pause of an agent kind is a person's"},
-
-	{Kind: "pr.abort_requested", Lead: "magnum abort", By: EndNotKnown, Ends: []string{anyCause},
-		Why: "`magnum abort`, or the factory that takes back its own re-review"},
-	{Kind: "pr.aborted", By: EndNotKnown, Ends: []string{anyCause},
-		Why: "`magnum abort`, or the factory that takes back its own re-review"},
-	{Kind: "agent.restarted", By: EndNotKnown,
-		Why: "`magnum restart-sessions`, a changed login or the drain before a reboot"},
-	{Kind: "kind.hold_lifted", Data: Field{"by", ""}, By: EndNotKnown, Ends: []string{"launches"},
-		Why: "a build before the field `by`"},
+	{Kind: "kind.hold_lifted", Data: Field{"by", ""}, By: EndNotKnown, Ends: []string{"launches"}, Command: "resume", Words: "agent CLI resumed",
+		Why: "before the field `by`: you or a probe"},
 
 	{Kind: "pr.head_changed", By: EndPush, Why: "the poll saw a new head"},
 	{Kind: "pr.retried_after_restart", By: EndBuild, Why: "the daemon's start found another build or config and runs the PR once more"},
-	{Kind: "pr.review_requested", By: EndGitHub, Why: "somebody asked for a review on GitHub, or marked a draft ready"},
+	{Kind: "pr.review_requested", Says: "; the next round skips ", By: EndGitHub,
+		Why: "somebody asked for a review on GitHub, or marked a draft ready; without these words the request starts no round"},
 	{Kind: "pr.closed", By: EndClosed, Ends: []string{anyCause}, Why: "a closed or merged PR waits for nobody"},
 
 	{Kind: "engine.round_result", Data: Field{"outcome", "posted"}, Ends: []string{anyCause}, Why: "a round ended with its review"},
 	{Kind: "engine.round_result", Data: Field{"outcome", "replied"}, Ends: []string{anyCause}, Why: "a round ended with its answers"},
 	{Kind: "engine.round_result", Data: Field{"outcome", "held"}, Ends: []string{anyCause}, Why: "a round ended with a review that waits for your word"},
-	{Kind: "engine.round_start", Ends: []string{"agent_busy", "shell_hold"}, Why: "a round got the checkout, so nothing keeps it busy"},
+	{Kind: "engine.round_start", Ends: inLine, Why: "a round got the checkout, so nothing keeps it busy"},
 	{Kind: "pr.busy_stale_ended", Ends: []string{"agent_busy"}, Why: "the agent is idle, or no longer magnum's to stop"},
 	{Kind: "pr.shell_hold_ended", Ends: []string{"shell_hold"}, Why: "the shell panes are clear"},
-	{Kind: "cleanup.release", Level: "info", Ends: []string{"release"}, Why: "the daemon's own cleanup released the slot"},
+	{Kind: "slot.evicted", Ends: []string{"release"}, Why: "the daemon ended the release for another PR"},
+	{Kind: "slot.schema_unchanged", Ends: []string{"release"}, Why: "a round uses the slot"},
 }
     Steps is the table of steps; the first row that matches an event counts.
 
@@ -36084,6 +36121,14 @@ func Levels() []string
 
 TYPES
 
+type Answer struct {
+	Count     int      `json:"count"`
+	Moments   int      `json:"moments"`
+	Incidents []Judged `json:"incidents"`
+}
+    Answer is a list of incidents. Those of one cause raised within momentWindow
+    are one moment: a shared outage breaks several PRs at once.
+
 type Class string
     Class is what became of an incident.
 
@@ -36094,24 +36139,16 @@ const (
 )
     The classes.
 
-type DatedIncident struct {
-	Date string `json:"date"`
-	Incident
-}
-    DatedIncident is an incident and its day.
-
 type Day struct {
 	Date      string     `json:"date"` // 2006-01-02
 	Incidents []Incident `json:"incidents"`
 	Mentions  []string   `json:"mentions,omitempty"` // what the rules say besides
 }
-    Day is a local day's incidents, in the order they began.
+    Day is a local day's incidents, in the order they began. A thing that needed
+    a person, worked and broke again the same day is two of them.
 
 func Days(events []Event, from, to time.Time) []Day
-    Days folds events, oldest first, into one Day for each local day from from's
-    to to's, the days without an incident too. A raise the code took back is
-    taken back on the day it was raised. The rules need the events from Lookback
-    before the first day on.
+    Days are the days of Fold.
 
 func (d Day) Count(c Class) int
     Count is how many of the day's incidents are of class c.
@@ -36125,13 +36162,13 @@ type End string
     End is how an incident that needed a person ended.
 
 const (
-	EndCommand  End = "command"   // a person's command came after the raise
+	EndCommand  End = "command"   // a person's command acted on the thing, and nothing else came between
 	EndPush     End = "push"      // a new head
 	EndCode     End = "code"      // no command, push or other step is recorded
 	EndBuild    End = "build"     // the retry a new build or config made possible
 	EndGitHub   End = "github"    // a review request on GitHub, by anyone
 	EndClosed   End = "closed"    // the PR was closed or merged
-	EndNotKnown End = "not_known" // an event a person's command and the daemon both write
+	EndNotKnown End = "not_known" // a person did something, and the events do not say that it ended the thing
 	EndOpen     End = "open"
 )
     The ends. EndOpen: nothing recorded yet says that it is over.
@@ -36167,40 +36204,48 @@ type Incident struct {
 	Cause   string `json:"cause"`
 	Class   Class  `json:"class"`
 	Words   string `json:"words"`
-	// Of an incident that needed a person: how it ended as far as the events
-	// tell now, the command that ended it (Step.Command, its words in Ended)
-	// and whose cause it was.
-	End     End    `json:"end,omitempty"`
-	Command string `json:"command,omitempty"`
-	Ended   string `json:"ended,omitempty"`
-	Origin  Origin `json:"origin,omitempty"`
+	// Of an incident that needed a person: when it was first raised and when
+	// it ended, how as far as the events tell now, the person's step that
+	// ended it or was the last before its end (Step.Command, its words in
+	// Ended), and whose cause it was.
+	Raised  time.Time `json:"raised,omitzero"`
+	EndedAt time.Time `json:"ended_at,omitzero"`
+	End     End       `json:"end,omitempty"`
+	Command string    `json:"command,omitempty"`
+	Ended   string    `json:"ended,omitempty"`
+	Origin  Origin    `json:"origin,omitempty"`
 }
     Incident is one subject and cause on one local day.
 
-type LeftOut struct {
-	Repository []DatedIncident `json:"repository"` // the cause is in the repository
-	NotKnown   []DatedIncident `json:"not_known"`  // the cause is not known: a person can judge them
-	OtherStep  []DatedIncident `json:"other_step"` // the command is a person's alone
+type Judged struct {
+	Incident
+	Why string `json:"why,omitempty"`
 }
-    LeftOut are the other incidents a person's command ended.
+    Judged is an incident and, for a person to judge, what is not known.
+
+type LeftOut struct {
+	Repository []Judged `json:"repository"`  // the cause is in the repository
+	PersonOnly []Judged `json:"person_only"` // the command is a person's alone
+}
+    LeftOut are the incidents that say nothing for or against such an agent.
 
 type OperatorQuestion struct {
-	Count     int             `json:"count"`
-	Incidents []DatedIncident `json:"incidents"`
-	LeftOut   LeftOut         `json:"left_out"`
+	// Clear: a person's command that such an agent may take alone acted on the
+	// thing that was broken, and it ended after it.
+	Clear Answer `json:"clear"`
+	// Judge: a person has to look; Why says what the events do not tell.
+	Judge   Answer  `json:"judge_by_hand"`
+	LeftOut LeftOut `json:"left_out"`
 }
-    OperatorQuestion answers whether an operator agent would have helped:
-    the different incidents (a subject and cause once) that a person ended with
-    a step such an agent may take alone (Step.Agent), without those whose cause
-    is in the repository.
+    OperatorQuestion answers whether an operator agent would have helped,
+    by name: every incident a person ended, or may have ended, is in one list.
 
-func Operator(days []Day) OperatorQuestion
-    Operator reads the answer from days. A thing that ended more than once
-    counts at its best: one end an agent could have made is enough.
+func Operator(p Period) OperatorQuestion
+    Operator reads the answer from p.
 
-func (q OperatorQuestion) Line() string
-    Line is the answer in one line. The incidents whose cause is not known are
-    named, so that a person can judge them.
+func (q OperatorQuestion) Lines() []string
+    Lines are the answer: each list with its incidents by name, then both
+    counts.
 
 type Origin string
     Origin is whose cause an incident was.
@@ -36208,6 +36253,7 @@ type Origin string
 const (
 	OriginRepository Origin = "repository" // the checkout's own hook or dependency install failed
 	OriginMagnum     Origin = "magnum"     // an agent, a pane, a session, the agent API or a step of magnum's
+	OriginPermission Origin = "permission" // macOS held a volume until a person allows it
 	OriginNotKnown   Origin = "not_known"
 )
     The origins.
@@ -36220,6 +36266,24 @@ type OriginRow struct {
 	Why   string
 }
     OriginRow says whose cause the raises of Cause are that pass its filters.
+
+type Period struct {
+	Days []Day
+	// Before are the incidents that needed a person, were raised before the
+	// first day alone and ended in the period.
+	Before []Incident
+	// NeedsPerson are the period's incidents that needed a person, each once:
+	// raised or ended in it.
+	NeedsPerson []Incident
+}
+    Period is what broke in a period.
+
+func Fold(events []Event, from, to time.Time) Period
+    Fold folds events, oldest first, into one Day for each local day from from's
+    to to's, the days without an incident too. A raise the code took back is
+    taken back on the day it was raised. The rules need the events from Lookback
+    before the first day on, and how an incident ended needs those of Kinds from
+    its raise on (Reach).
 
 type Row struct {
 	Kind  string
@@ -36269,18 +36333,25 @@ type Skip struct{ Kind, Lead, Why string }
 type Step struct {
 	Kind, Level, Lead, Says string
 	Data                    Field
-	// By is what the step was; "" for one that only shows that the thing
-	// works again.
+	// By is what the step was: EndCommand for a person's command that acts on
+	// the thing, EndNotKnown for one that may be a person's or may not have
+	// acted; "" for an event that only shows that the thing works again.
 	By End
 	// Ends are the causes whose incident is over with this event. A step
 	// without them (a review put in line) is no proof: the incident ends with
 	// the next event that is.
 	Ends []string
-	// Command and Words name a person's command (EndCommand). Agent says that
-	// an operator agent may take it alone.
+	// Misses are the causes a command does not act on: a review waits in line
+	// behind an agent that stays busy.
+	Misses []string
+	// Command and Words name a person's command. Agent says that an operator
+	// agent may take it alone.
 	Command, Words string
 	Agent          bool
-	Why            string
+	// Look says that the command changed nothing: it never is an end, and a
+	// push after it is one.
+	Look bool
+	Why  string
 }
     Step is an event after a raise that can say how the incident ended.
     The filters are a Row's.
@@ -36296,8 +36367,8 @@ type Total struct {
     that lasts counts each day it is seen again, and Things counts each subject
     and cause that needed a person once.
 
-func Sum(days []Day) Total
-    Sum is the total of days.
+func Sum(p Period) Total
+    Sum is the total of p, the incidents that began before it with it.
 
 func (t Total) Line() string
     Line is the total in one line.

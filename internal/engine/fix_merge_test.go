@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -359,8 +360,8 @@ func TestAStopDuringTheBaseFetchStopsTheFixQuietly(t *testing.T) {
 	if r := h.request(abort); r.State != store.RequestDone {
 		t.Errorf("abort: %s %q", r.State, deref(r.Result))
 	}
-	if _, ok := h.fixEvent("pr.aborted"); !ok {
-		t.Error("no pr.aborted event")
+	if h.stopAskedBy("pr:talkable/talkable#2") != incidents.ByPerson {
+		t.Error("no pr.aborted event that says you asked")
 	}
 	if done, err := h.st.StepDone(h.ctx, "pr:talkable/talkable#2", "fix.guard"); err != nil || done {
 		t.Errorf("the guard step done = %v, %v; want it ended by the stop", done, err)

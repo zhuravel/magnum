@@ -232,7 +232,7 @@ func TestTheDailyLine(t *testing.T) {
 // count once: a slot broken for two days is two incidents of one thing.
 func TestSumAddsTheDaysAndCountsAThingOnce(t *testing.T) {
 	broken := func(d int, subject string) Event { return ev(at(d, 9), subject, "slot.release_given_up", "x") }
-	s := Sum(Days([]Event{broken(24, "slot:review1"), ev(at(24, 9), "slot:review3", "slot.auto_repaired", "x"),
+	s := Sum(Fold([]Event{broken(24, "slot:review1"), ev(at(24, 9), "slot:review3", "slot.auto_repaired", "x"),
 		ev(at(24, 10), pr12, "slot.auto_repair_failed", "x"), broken(25, "slot:review1"), broken(25, "slot:review2")}, at(24, 0), at(26, 0)))
 	if want := (Total{NeedsPerson: 3, Things: 2, Ends: Ends{Open: 3}, Repaired: 1, FailedTries: 1}); s != want {
 		t.Fatalf("total %+v, want %+v", s, want)

@@ -852,6 +852,7 @@ func (e *Engine) stopFix(ctx context.Context, job *fixJob, orders []stopOrder) {
 	}
 	data := job.eventData()
 	data["fix"] = true
+	data["by"] = stoppedBy(!slices.ContainsFunc(orders, func(o stopOrder) bool { return !o.fix }))
 	e.event(ctx, level, job.subject(), kind, res, data)
 	e.toastFixStopped(job.repo, job.pr, job.state, res)
 	for _, o := range orders {

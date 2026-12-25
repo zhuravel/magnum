@@ -9,11 +9,11 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 )
 
-// A warning that repeats in the daemon's log becomes one event at the next
-// tick, and the daily line mentions it with its count.
+// A warning that repeats in the daemon's log becomes one event a day at the
+// next tick, and the daily line mentions it with its count.
 func TestARepeatedLogWarningIsAnEventAndInTheDailyLine(t *testing.T) {
+	reports := []app.LogRepeat{{Line: "heavy job failed", Count: 33}}
 	h := newHarness(t, func(h *harness) {
-		reports := []app.LogRepeat{{Line: "heavy job failed", Count: 33}}
 		h.d.LogRepeats = func() []app.LogRepeat {
 			out := reports
 			reports = nil
@@ -21,6 +21,7 @@ func TestARepeatedLogWarningIsAnEventAndInTheDailyLine(t *testing.T) {
 		}
 	})
 	h.tick()
+	reports = []app.LogRepeat{{Line: "heavy job failed", Count: 40}} // the counter of a restarted daemon, the same day
 	h.tick()
 	evs, err := h.st.EventsOfKindsSince(h.ctx, time.Time{}, eventLogRepeated)
 	if err != nil || len(evs) != 1 || evs[0].Level != "warn" {

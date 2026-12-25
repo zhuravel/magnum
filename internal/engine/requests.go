@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -100,7 +101,10 @@ type ReviewPayload struct {
 	// reviewed already. No CLI sends it any more; it stays so a request an
 	// older CLI queued with --again still decodes (decode refuses unknown fields).
 	Again bool `json:"again,omitempty"`
-	Fresh bool `json:"fresh,omitempty"` // park the sessions and start new conversations
+	// Asker is incidents.ByFactory when the factory asks without a FixRef
+	// (lookNoResult); empty is a person.
+	Asker string `json:"asker,omitempty"`
+	Fresh bool   `json:"fresh,omitempty"` // park the sessions and start new conversations
 	// Full asks for a full pass (`magnum review --full`, fullpass.go): fresh
 	// sessions, and every role reviews the whole PR again as a first review
 	// does, the judge deciding every earlier thread; on a PR never reviewed
@@ -631,8 +635,20 @@ func (e *Engine) forceReview(ctx context.Context, repo store.Repo, pr store.PR, 
 	if postMerge(pr) {
 		forced = "forced, post-merge"
 	}
-	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.forced", fmt.Sprintf("%s: %s → %s (%s)", by, pr.State, to, forced), nil)
+	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.forced", fmt.Sprintf("%s: %s → %s (%s)", by, pr.State, to, forced), map[string]any{"by": forcedBy(by, p)})
 	return to, nil
+}
+
+// forcedBy is who asked for a forced review, for pr.forced's data: by names
+// the command or the daemon's part, as forceReview takes it.
+func forcedBy(by string, p ReviewPayload) string {
+	switch {
+	case p.FixRef != nil, p.Asker == incidents.ByFactory:
+		return incidents.ByFactory
+	case by == fixBy, by == approvalBy:
+		return incidents.ByDaemon
+	}
+	return incidents.ByPerson
 }
 
 // markDryRun settles the PR's dry-run marker for a review request before the
@@ -1007,6 +1023,7 @@ func (e *Engine) cleanupAsync(ctx context.Context, id int64, p CleanupPayload) {
 			}
 			plan = &pl
 		}
+		plan.AskedBy(incidents.ByPerson)
 		if e.d.DryRun {
 			plan.DryRun = true
 		}

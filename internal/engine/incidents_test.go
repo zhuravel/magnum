@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -65,19 +68,34 @@ func TestABusyAgentsEndIsARepairOnlyWhenItIsIdle(t *testing.T) {
 	}
 }
 
-// Only the review you ask for reads as your command in the incidents table:
-// the fix loop, the factory and a held review force rounds with the same
-// event.
-func TestOnlyAReviewYouAskedForIsYourCommand(t *testing.T) {
-	for _, c := range []struct {
-		by   string
-		fix  *fixwork.FixRef
+// Only what you asked for reads as your command in the incidents table: the
+// fix loop, the factory and a held review force rounds with the same event,
+// and the factory takes its own re-review back as `magnum abort` does.
+func TestOnlyWhatYouAskedForIsYourCommand(t *testing.T) {
+	review := func(by string, p ReviewPayload) func(h *harness, repo store.Repo, pr store.PR) error {
+		return func(h *harness, repo store.Repo, pr store.PR) error {
+			_, err := h.e.forceReview(h.ctx, repo, pr, p, nil, by)
+			return err
+		}
+	}
+	abort := func(by string) func(h *harness, repo store.Repo, pr store.PR) error {
+		return func(h *harness, repo store.Repo, pr store.PR) error {
+			_, err := h.e.dropQueued(h.ctx, repo, pr, by)
+			return err
+		}
+	}
+	for name, c := range map[string]struct {
+		do   func(h *harness, repo store.Repo, pr store.PR) error
+		kind string
 		want incidents.End
 	}{
-		{"magnum review", nil, incidents.EndCommand},
-		{"magnum review", &fixwork.FixRef{}, incidents.EndCode},
-		{fixBy, nil, incidents.EndCode},
-		{approvalBy, nil, incidents.EndCode},
+		"your review":            {review("magnum review", ReviewPayload{}), "pr.forced", incidents.EndCommand},
+		"the factory's fix":      {review("magnum review", ReviewPayload{FixRef: &fixwork.FixRef{}}), "pr.forced", incidents.EndCode},
+		"the factory's look":     {review("magnum review", ReviewPayload{Asker: incidents.ByFactory}), "pr.forced", incidents.EndCode},
+		"the fix loop's review":  {review(fixBy, ReviewPayload{}), "pr.forced", incidents.EndCode},
+		"a held review's review": {review(approvalBy, ReviewPayload{}), "pr.forced", incidents.EndCode},
+		"your abort":             {abort("magnum abort"), "pr.aborted", incidents.EndCommand},
+		"the factory's abort":    {abort(factoryAbortBy), "pr.aborted", incidents.EndCode},
 	} {
 		h := newHarness(t)
 		reqPoll(h, prSpec{n: 1, head: "a1"})
@@ -86,12 +104,12 @@ func TestOnlyAReviewYouAskedForIsYourCommand(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := h.e.forceReview(h.ctx, repo, pr, ReviewPayload{FixRef: c.fix}, nil, c.by); err != nil {
+		if err := c.do(h, repo, pr); err != nil {
 			t.Fatal(err)
 		}
-		evs, err := h.st.EventsOfKindsSince(h.ctx, time.Time{}, "pr.forced")
+		evs, err := h.st.EventsOfKindsSince(h.ctx, time.Time{}, c.kind)
 		if err != nil || len(evs) != 1 {
-			t.Fatalf("%d events, %v", len(evs), err)
+			t.Fatalf("%s: %d events, %v", name, len(evs), err)
 		}
 		e, subject := evs[0], prSubject(repo, pr.Number)
 		days := incidents.Days([]incidents.Event{
@@ -100,7 +118,37 @@ func TestOnlyAReviewYouAskedForIsYourCommand(t *testing.T) {
 			{At: e.At, Subject: subject, Kind: eventRoundResult, Data: []byte(`{"outcome":"` + pipeline.OutcomePosted + `"}`)},
 		}, e.At, e.At)
 		if got := days[0].Incidents[0].End; got != c.want {
-			t.Errorf("%s (fix %v): %s, want %s; event %q", c.by, c.fix != nil, got, c.want, e.Message)
+			t.Errorf("%s: %s, want %s; event %q %s", name, got, c.want, e.Message, e.Data)
 		}
+	}
+}
+
+// stopAskedBy is who the last pr.aborted of subject says asked, "" without
+// one.
+func (h *harness) stopAskedBy(subject string) string {
+	h.t.Helper()
+	evs := kindOf(subjectEvents(h.t, h, subject), "pr.aborted")
+	if len(evs) == 0 {
+		return ""
+	}
+	var d struct {
+		By string `json:"by"`
+	}
+	if err := json.Unmarshal(evs[len(evs)-1].Data, &d); err != nil {
+		h.t.Fatal(err)
+	}
+	return d.By
+}
+
+// A release or cleanup that a request brings is marked as yours in its
+// event, also when it fails.
+func TestARequestedCleanupIsMarkedAsYours(t *testing.T) {
+	h := newHarness(t)
+	h.enqueue(ReqCleanup, CleanupPayload{Plan: &cleanup.Plan{Actions: []cleanup.Action{
+		{Kind: cleanup.KindRelease, Subject: "review9", Why: "requested", SlotID: 999, Slot: "review9"}}}})
+	h.tick()
+	evs, err := h.st.EventsOfKindsSince(h.ctx, time.Time{}, "cleanup."+cleanup.KindRelease)
+	if err != nil || len(evs) != 1 || !strings.Contains(string(evs[0].Data), `"by":"`+incidents.ByPerson+`"`) {
+		t.Fatalf("events %+v, %v: want one that says a person asked", evs, err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -346,7 +347,7 @@ func (e *Engine) dropQueued(ctx context.Context, repo store.Repo, pr store.PR, b
 	if note := e.stopCompletion(ctx, repo, pr); note != "" { // complete.go: no later pass queues it again
 		res += ", " + note
 	}
-	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.aborted", res, map[string]any{"queued": true, "forced": pr.Forced, "state": to})
+	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.aborted", res, map[string]any{"queued": true, "forced": pr.Forced, "state": to, "by": stoppedBy(by == factoryAbortBy)})
 	return res, nil
 }
 
@@ -519,6 +520,9 @@ func (e *Engine) stopPR(ctx context.Context, prID int64, ignore, factory, roundR
 	}
 	res := what + " " + label
 	data := map[string]any{"round_ran": roundRan, "parked": parked, "state": to}
+	if closed == nil {
+		data["by"] = stoppedBy(factory)
+	}
 	if len(done) > 0 {
 		res += ": " + strings.Join(done, ", ")
 	}
@@ -543,6 +547,15 @@ func (e *Engine) stopPR(ctx context.Context, prID int64, ignore, factory, roundR
 		return "", errors.New(res)
 	}
 	return res, nil
+}
+
+// stoppedBy is who asked for a stop, for the data of pr.aborted and
+// pr.ignored.
+func stoppedBy(factory bool) string {
+	if factory {
+		return incidents.ByFactory
+	}
+	return incidents.ByPerson
 }
 
 // interruptPR interrupts the PR's live sessions: an agent herdr shows

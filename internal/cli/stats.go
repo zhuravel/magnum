@@ -125,7 +125,7 @@ func newStatsCmd(c *Context) *cobra.Command {
 			"--incidents prints something else: one line per local day since --since (that whole day), with the "+
 			"incidents code repaired by itself and those that stayed broken after a repair and needed you, then their "+
 			"count over the period and how they ended. An incident counts once a day per subject and cause. The last "+
-			"line counts the different incidents a person ended with a step an operator agent could take.\n\n"+
+			"lines name the incidents a person ended with a step an operator agent could take, and those to judge by hand.\n\n"+
 			"--since takes N days (7d), a Go duration (36h, 90m) or a date (2026-10-01, local midnight).",
 		func(pos []string) int { return runStats(c, f, pos) })
 	fs := cmd.Flags()

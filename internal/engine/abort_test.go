@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -153,8 +154,8 @@ func TestAbortStopsTheRunningRound(t *testing.T) {
 	if h.e.roundActive(pr.ID) {
 		t.Error("still reserved")
 	}
-	if !h.hasEvent("pr:talkable/talkable#7", "pr.aborted") {
-		t.Error("no pr.aborted event")
+	if h.stopAskedBy("pr:talkable/talkable#7") != incidents.ByPerson {
+		t.Error("no pr.aborted event that says you asked")
 	}
 
 	// Nothing brings the head back: the next push does.

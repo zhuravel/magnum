@@ -40,6 +40,9 @@ func ends(d Day) []string {
 // the event that shows it is over; a step alone is no end.
 func TestHowAnIncidentEnded(t *testing.T) {
 	other := func(h int, kind, msg string) Event { return ev(at(24, h), pr12, kind, msg) }
+	by := func(h int, kind, who string) Event {
+		return evData(at(24, h), pr12, kind, "magnum review: reviewed → rereview_pending (forced)", `{"by":"`+who+`"}`)
+	}
 	raise := raised(24, 8, "failed")
 	for name, c := range map[string]struct {
 		events []Event
@@ -49,21 +52,31 @@ func TestHowAnIncidentEnded(t *testing.T) {
 		"a command with no result yet":    {[]Event{forced(24, 9)}, "failed open"},
 		"a command":                       {[]Event{forced(24, 9), posted(24, 10)}, "failed command review"},
 		"a push":                          {[]Event{pushed(24, 9), posted(24, 10)}, "failed push"},
-		"a push before a command":         {[]Event{pushed(24, 9), forced(24, 10), posted(24, 11)}, "failed command review"},
-		"a command before a push":         {[]Event{forced(24, 9), pushed(24, 10), posted(24, 11)}, "failed command review"},
+		"a push before a command":         {[]Event{pushed(24, 9), forced(24, 10), posted(24, 11)}, "failed not_known review"},
+		"a command before a push":         {[]Event{forced(24, 9), pushed(24, 10), posted(24, 11)}, "failed not_known review"},
 		"no step":                         {[]Event{posted(24, 10)}, "failed code"},
 		"a new build":                     {[]Event{other(9, "pr.retried_after_restart", "x"), posted(24, 10)}, "failed build"},
-		"a request on GitHub":             {[]Event{other(9, "pr.review_requested", "x"), posted(24, 10)}, "failed github"},
+		"a request on GitHub":             {[]Event{other(9, "pr.review_requested", "x; the next round skips the timing rules"), posted(24, 10)}, "failed github"},
 		"the PR closed":                   {[]Event{forced(24, 9), other(10, "pr.closed", "merged on GitHub")}, "failed closed"},
 		"reviews switched off":            {[]Event{other(9, "pr.ignored", "x")}, "failed command ignore"},
 		"the fix loop's review":           {[]Event{other(9, "pr.forced", "magnum fix: needs_attention → queued (forced)"), posted(24, 10)}, "failed code"},
 		"the factory's review":            {[]Event{other(9, "pr.forced", "the factory's fix: needs_attention → queued (forced)"), posted(24, 10)}, "failed code"},
-		"a review the factory may ask":    {[]Event{other(9, "pr.forced", "magnum review: reviewed → rereview_pending (forced)"), posted(24, 10)}, "failed not_known"},
-		"an abort anybody may have asked": {[]Event{other(9, "pr.aborted", "aborted example/app#12")}, "failed not_known"},
-		"sessions anybody restarted":      {[]Event{other(9, "agent.restarted", "x"), posted(24, 10)}, "failed not_known"},
+		"a review the factory may ask":    {[]Event{other(9, "pr.forced", "magnum review: reviewed → rereview_pending (forced)"), posted(24, 10)}, "failed not_known review"},
+		"an abort anybody may have asked": {[]Event{other(9, "pr.aborted", "x"), posted(24, 10)}, "failed not_known abort"},
+		"sessions a new login restarted":  {[]Event{other(9, "agent.restarted", "parked claude-review (the Claude login changed): x"), posted(24, 10)}, "failed code"},
+		"sessions you restarted":          {[]Event{other(9, "agent.restarted", "parked claude-review (magnum restart-sessions): x"), posted(24, 10)}, "failed command restart"},
+		"an abort alone":                  {[]Event{by(9, "pr.aborted", "person")}, "failed open"},
+		"an abort, then a review":         {[]Event{by(9, "pr.aborted", "person"), by(10, "pr.forced", "person"), posted(24, 11)}, "failed command review"},
+		"an old abort, then a review":     {[]Event{other(9, "pr.aborted", "x"), other(10, "pr.forced", "magnum review: reviewed → rereview_pending (forced)"), posted(24, 11)}, "failed not_known review"},
+		"the factory's abort":             {[]Event{by(9, "pr.aborted", "factory"), posted(24, 11)}, "failed code"},
+		"a review the factory asked":      {[]Event{by(9, "pr.forced", "factory"), posted(24, 11)}, "failed code"},
+		"a look at the panes":             {[]Event{forced(24, 9), other(10, "pr.opened", "x"), posted(24, 11)}, "failed command review"},
+		"a look, then a push":             {[]Event{other(9, "pr.opened", "x"), pushed(24, 10), posted(24, 11)}, "failed push"},
+		"a look alone":                    {[]Event{other(9, "pr.opened", "x"), posted(24, 11)}, "failed not_known open"},
+		"a request that starts no round":  {[]Event{other(9, "pr.review_requested", "x; manual repository: no round starts by itself"), posted(24, 11)}, "failed code"},
 		"a round that failed again":       {[]Event{forced(24, 9), evData(at(24, 10), pr12, "engine.round_result", "x", `{"outcome":"error"}`)}, "failed open"},
 		"a push after a command failed":   {[]Event{forced(24, 9), raised(24, 10, "failed"), pushed(24, 11), posted(24, 12)}, "failed push"},
-		"nothing after a command failed":  {[]Event{forced(24, 9), raised(24, 10, "failed"), posted(24, 12)}, "failed command review"},
+		"nothing after a command failed":  {[]Event{forced(24, 9), raised(24, 10, "failed"), posted(24, 12)}, "failed not_known review"},
 		"another PR's command":            {[]Event{ev(at(24, 9), "pr:example/app#13", "pr.forced", "magnum review: x → y (forced)"), posted(24, 10)}, "failed code"},
 	} {
 		if got := ends(day(t, 24, append([]Event{raise}, c.events...)...)); !slices.Equal(got, []string{c.want}) {
@@ -87,8 +100,8 @@ func TestAnEndBelongsToItsOwnRaise(t *testing.T) {
 
 // An agent that stayed busy for three hours: two pushes and two forced
 // reviews did not free the PR, a person ended the process by hand, which no
-// event records, and then the agent read idle. That is one incident a person
-// ended, and no repair by code, on that day or the next.
+// event records, and then the agent read idle. That is one incident to judge by
+// hand, and no repair by code, on that day or the next.
 func TestAnAgentAPersonFreedIsNoRepairByCode(t *testing.T) {
 	m := func(d, h, minute int, kind, msg string) Event {
 		return ev(at(d, h).Add(time.Duration(minute)*time.Minute), pr12, kind, msg)
@@ -111,7 +124,7 @@ func TestAnAgentAPersonFreedIsNoRepairByCode(t *testing.T) {
 	}
 	d := day(t, 24, append(slices.Clone(before), after(24, 22)...)...)
 	wantClasses(t, d, "example/app#12 agent_busy needs_person")
-	if got := ends(d); got[0] != "agent_busy command review" {
+	if got := ends(d); got[0] != "agent_busy not_known review" {
 		t.Fatalf("end %q", got)
 	}
 	days := Days(append(slices.Clone(before), after(25, 1)...), at(24, 0), at(25, 23))
@@ -129,7 +142,9 @@ func TestHowASlotsIncidentEnded(t *testing.T) {
 	up := ev(at(24, 9), "slot:review1", "slot.release_given_up", "x")
 	for _, c := range []struct{ kind, msg, want string }{
 		{"cleanup.release", "release slot:review1 (requested, holds example/app#12): ok", "release command release"},
-		{"cleanup.release", "release example/app#12 (merged 14m ago): ok", "release code"},
+		{"cleanup.release", "release example/app#12 (merged 14m ago): ok", "release not_known release"},
+		{"slot.evicted", "review1 released for another PR", "release code"},
+		{"slot.schema_unchanged", "schema unchanged", "release code"},
 		{"cleanup.remove_slot", "remove_slot slot:review1 (requested): ok", "release command remove_slot"},
 		{"slot.repaired", "review1 repaired (request)", "release command repair_slot"},
 	} {
@@ -137,21 +152,36 @@ func TestHowASlotsIncidentEnded(t *testing.T) {
 			t.Errorf("%s: %q, want %q", c.msg, got, c.want)
 		}
 	}
+	for who, want := range map[string]string{"person": "release command release", "daemon": "release code"} {
+		if got := ends(day(t, 24, up, evData(at(24, 10), "slot:review1", "cleanup.release", "release example/app#12 (merged 14m ago): ok", `{"by":"`+who+`"}`))); got[0] != want {
+			t.Errorf("a closed PR's release by the %s: %q, want %q", who, got, want)
+		}
+	}
+	if got := ends(day(t, 24, up, ev(at(24, 10), "slot:review1", "slot.repair_failed", "x"), evData(at(24, 11), "slot:review1", "slot.evicted", "x", ""))); got[0] != "release not_known repair_slot" {
+		t.Errorf("a repair that failed: %q", got)
+	}
 	failed := ev(at(24, 10), "slot:review1", "cleanup.release", "release slot:review1 (requested) failed: x")
 	failed.Level = "error"
 	if got := ends(day(t, 24, up, failed)); got[0] != "release open" {
 		t.Errorf("a release that failed: %q", got)
 	}
-	// The release of a PR's slot is a command for the PR too.
-	rel := evData(at(24, 9), "slot:review1", "cleanup.release", "release example/app#12 (requested (PR open)): ok", `{"subject":"example/app#12"}`)
-	if got := ends(day(t, 24, raised(24, 8, "failed"), rel, posted(24, 10))); got[0] != "failed command release" {
-		t.Errorf("a PR whose slot was released: %q", got)
+	// The release of a PR's slot is a command for the PR too, with a pool slot,
+	// by the slot's name, or with a worktree of its own.
+	for _, c := range []struct{ kind, data string }{
+		{"cleanup.release", `{"subject":"example/app#12"}`},
+		{"cleanup.release", `{"subject":"slot:review1","why":"requested, holds example/app#12"}`},
+		{"cleanup.remove_worktree", `{"subject":"example/app#12"}`},
+	} {
+		rel := evData(at(24, 9), "slot:review1", c.kind, "x (requested (PR open)): ok", c.data)
+		if got := ends(day(t, 24, raised(24, 8, "agent_busy"), rel, ev(at(24, 10), pr12, "pr.busy_stale_ended", "x"))); got[0] != "agent_busy command release" {
+			t.Errorf("a PR released by %+v: %q", c, got)
+		}
 	}
 }
 
 func TestAHeldAgentCLIsEnd(t *testing.T) {
 	held := ev(at(24, 1), "tool:codex", "kind.held", "x")
-	for data, want := range map[string]string{`{"by":"request"}`: "launches command resume", `{"by":"probe"}`: "launches code", `{}`: "launches not_known"} {
+	for data, want := range map[string]string{`{"by":"request"}`: "launches command resume", `{"by":"probe"}`: "launches code", `{}`: "launches not_known resume"} {
 		if got := ends(day(t, 24, held, evData(at(24, 12), "tool:codex", "kind.hold_lifted", "x", data))); got[0] != want {
 			t.Errorf("%s: %q, want %q", data, got, want)
 		}
@@ -169,6 +199,7 @@ func TestWhoseCauseAnIncidentWas(t *testing.T) {
 		{tries + "checkout in review1: deps review1: bundle install: mise -C x exited 1: y", "dependencies", OriginRepository},
 		{tries + `per-PR worktree: post-create hook "setup": x exited 1: y`, "worktree", OriginRepository},
 		{tries + "quit claude-review before the checkout moves: agents: quit session 1: x", "agents", OriginMagnum},
+		{tries + "start codex-judge: agents: start x: timeout; the pane's folder /v is on /v, and macOS may hold x from reading it", "agents", OriginPermission},
 		{tries + "claude-review has not quit for 50m1s, so the checkout cannot move: x", "checkout", OriginMagnum},
 		{tries + "error: pipeline: judge prompt refused, also after a restart of the judge: x", "checkout", OriginMagnum},
 		{tries + "error: the judge reported an error: bundle install fails", "dependencies", OriginNotKnown},
@@ -183,11 +214,13 @@ func TestWhoseCauseAnIncidentWas(t *testing.T) {
 			t.Errorf("%s (stage %q): %s, want %s", c.msg, c.stage, got, c.want)
 		}
 	}
-	given := func(state string) Origin {
-		return day(t, 24, evData(at(24, 9), "slot:review1", "slot.release_given_up", "x", `{"state":"`+state+`"}`)).Incidents[0].Origin
-	}
-	if a, b := given("releasing"), given("dirty_schema"); a != OriginMagnum || b != OriginNotKnown {
-		t.Errorf("a release: %s, a schema reload: %s", a, b)
+	for msg, want := range map[string]Origin{
+		"failed in 3 resumptions in a row: slots: deps review1: make assets: mise exited 1: x": OriginRepository,
+		"failed in 3 resumptions in a row: slots: release review1: x":                          OriginNotKnown,
+	} {
+		if got := day(t, 24, ev(at(24, 9), "slot:review1", "slot.release_given_up", msg)).Incidents[0].Origin; got != want {
+			t.Errorf("%s: %s, want %s", msg, got, want)
+		}
 	}
 }
 
@@ -217,7 +250,7 @@ func TestEveryCauseSaysWhoseItIs(t *testing.T) {
 		}
 	}
 	for _, o := range Origins {
-		if o.Why == "" || !slices.Contains([]Origin{OriginRepository, OriginMagnum, OriginNotKnown}, o.Is) {
+		if o.Why == "" || !slices.Contains([]Origin{OriginRepository, OriginMagnum, OriginPermission, OriginNotKnown}, o.Is) {
 			t.Errorf("origin %+v lacks its reason or a known answer", o)
 		}
 		delete(missing, o.Cause)
@@ -236,70 +269,99 @@ func TestEveryCauseSaysWhoseItIs(t *testing.T) {
 func TestTheStepsAnAgentMayTakeAlone(t *testing.T) {
 	agent := map[string]bool{}
 	for _, s := range Steps {
-		if s.Kind == "" || s.Why == "" || (s.By == EndCommand) != (s.Command != "" && s.Words != "") || s.Agent && s.By != EndCommand {
+		if s.Kind == "" || s.Why == "" || (s.By == EndCommand || s.By == EndNotKnown) != (s.Command != "" && s.Words != "") || s.Agent && s.By != EndCommand {
 			t.Errorf("step %+v is not whole", s)
 		}
-		if was, ok := agent[s.Command]; ok && s.Command != "" && was != s.Agent {
-			t.Errorf("command %s is on the list and off it", s.Command)
-		}
-		agent[s.Command] = s.Agent
+		agent[s.Command] = agent[s.Command] || s.Agent
 	}
 	maps.DeleteFunc(agent, func(_ string, on bool) bool { return !on })
-	if got := slices.Sorted(maps.Keys(agent)); !slices.Equal(got, []string{"release", "review"}) {
+	if got := slices.Sorted(maps.Keys(agent)); !slices.Equal(got, []string{"abort", "release", "restart", "review"}) {
 		t.Errorf("an agent may take %q alone", got)
 	}
 }
 
-// The total says how the incidents ended, and the operator question counts
-// each different one that a person ended with a step an agent may take, and
-// names those whose cause nobody recorded.
-func TestTheOperatorQuestion(t *testing.T) {
-	on := func(n string, e Event) Event {
-		e.Subject = "pr:example/app#" + n
-		return e
+// Two incidents of one PR and cause on one day are two, each with its end,
+// and the line names the PR once.
+func TestAThingThatBrokeTwiceInADayIsTwoIncidents(t *testing.T) {
+	p := Fold([]Event{raised(24, 8, "agent_busy"), evData(at(24, 9), pr12, "pr.aborted", "x", `{"by":"person"}`), ev(at(24, 10), pr12, "engine.round_start", "x"),
+		raised(24, 14, "agent_busy"), pushed(24, 15), ev(at(24, 16), pr12, "engine.round_start", "x")}, at(24, 0), at(24, 23))
+	if got := ends(p.Days[0]); !slices.Equal(got, []string{"agent_busy command abort", "agent_busy push"}) {
+		t.Fatalf("ends %q", got)
 	}
-	failed := func(n, stage string, d int) Event {
-		return on(n, evData(at(d, 8), "", "pr.needs_attention", "failed: x", `{"stage":"`+stage+`"}`))
+	if got, want := p.Days[0].Line("incidents today"), "incidents today: 2 stayed broken and needed you: "+
+		"example/app#12 (an agent that did not stop, 2 times; ended by your command: review stopped and by a new push)"; got != want {
+		t.Errorf("line %q\nwant %q", got, want)
 	}
-	fixedBy := func(n string, d int, step Event) []Event { return []Event{on(n, step), on(n, posted(d, 12))} }
-	var in []Event
-	in = append(in, failed("1", "agents", 24))
-	in = append(in, fixedBy("1", 24, forced(24, 9))...) // counts, once, though it broke twice
-	in = append(in, failed("2", "dependencies", 24))
-	in = append(in, fixedBy("2", 24, forced(24, 9))...) // the repository's
-	in = append(in, failed("3", "checkout", 24))
-	in = append(in, fixedBy("3", 24, forced(24, 9))...) // not known
-	in = append(in, failed("4", "agents", 24))
-	in = append(in, fixedBy("4", 24, pushed(24, 9))...) // no command
-	in = append(in, failed("5", "agents", 24), on("5", ev(at(24, 9), "", "pr.ignored", "x")), failed("1", "agents", 25))
-	in = append(in, fixedBy("1", 25, forced(25, 9))...)
-	in = append(in, evData(at(25, 13), "slot:review1", "slot.release_given_up", "x", `{"state":"releasing"}`),
-		evData(at(25, 14), "slot:review1", "cleanup.release", "release slot:review1 (requested): ok", ""),
-		failed("6", "agents", 25), ev(at(25, 9), "slot:review2", "slot.auto_repaired", "x"))
-	slices.SortStableFunc(in, func(a, b Event) int { return a.At.Compare(b.At) })
-	days := Days(in, at(24, 0), at(25, 23))
-
-	total := Sum(days)
-	if want := (Ends{Command: 6, Push: 1, Open: 1}); total.Ends != want {
-		t.Errorf("ends %+v, want %+v", total.Ends, want)
-	}
-	if got, want := total.Line(), "8 incidents stayed broken after a repair (7 different things): 6 ended by your command, 1 by a new push, 1 still open; 1 repaired by code"; got != want {
-		t.Errorf("total %q\nwant  %q", got, want)
-	}
-	q := Operator(days)
-	if q.Count != 2 || len(q.Incidents) != 2 || len(q.LeftOut.Repository) != 1 || len(q.LeftOut.NotKnown) != 1 || len(q.LeftOut.OtherStep) != 1 {
+	if q := Operator(p); q.Clear.Count != 1 {
 		t.Errorf("operator question %+v", q)
 	}
-	if got, want := q.Line(), "for the operator question: 2 different incidents a person ended with a step an agent could take: "+
-		"example/app#1 (review started again), slot review1 (released); left out: 1 with the cause in the repository, "+
-		"1 with the cause not known: example/app#3 (review started again), 1 ended with a step that is a person's alone"; got != want {
-		t.Errorf("line %q\nwant %q", got, want)
+	if total := Sum(p); total.Ends != (Ends{Command: 1, Push: 1}) || total.Things != 1 {
+		t.Errorf("total %+v", total)
 	}
-	if got, want := Operator(nil).Line(), "for the operator question: 0 different incidents a person ended with a step an agent could take"; got != want {
-		t.Errorf("line %q\nwant %q", got, want)
+}
+
+// An incident belongs to the period when it was raised or ended in it, once.
+func TestAnIncidentThatBeganBeforeThePeriodAndEndedInIt(t *testing.T) {
+	events := []Event{raised(10, 9, "agent_busy"), evData(at(24, 9), pr12, "pr.aborted", "x", `{"by":"person"}`), ev(at(24, 10), pr12, "engine.round_start", "x")}
+	p := Fold(events, at(24, 0), at(25, 0))
+	if len(p.Before) != 1 || !p.Before[0].Raised.Equal(at(10, 9)) || len(p.Days[0].Incidents) != 0 || Sum(p).NeedsPerson != 1 || Operator(p).Clear.Count != 1 {
+		t.Fatalf("period %+v", p)
 	}
-	if got, want := (Total{Repaired: 5}).Line(), "0 incidents stayed broken after a repair; 5 repaired by code"; got != want {
+	for name, p := range map[string]Period{"ended before": Fold(events, at(25, 0), at(26, 0)), "still open": Fold(events[:1], at(24, 0), at(25, 0))} {
+		if len(p.Before) != 0 || len(p.NeedsPerson) != 0 {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+	if p := Fold(events, at(10, 0), at(24, 23)); len(p.Before) != 0 || len(p.NeedsPerson) != 1 {
+		t.Errorf("raised in the period: %+v", p)
+	}
+}
+
+// The answer names every incident a person ended or may have ended, in the
+// list it belongs to; those of one cause raised within ten minutes are one
+// moment.
+func TestTheOperatorQuestion(t *testing.T) {
+	one := func(n, minutes int, msg, stage string, steps ...Event) []Event {
+		subject := "pr:example/app#" + string(rune('0'+n))
+		out := []Event{evData(at(24, 8).Add(time.Duration(minutes)*time.Minute), "", "pr.needs_attention", "failed: "+msg, `{"stage":"`+stage+`"}`)}
+		out = append(out, steps...)
+		out = append(out, posted(24, 12))
+		for i := range out {
+			out[i].Subject = subject
+		}
+		return out
+	}
+	ignored := ev(at(24, 9), "", "pr.ignored", "x")
+	in := slices.Concat(
+		one(1, 0, "x", "agents", forced(24, 9)),
+		one(2, 5, "x", "agents", forced(24, 9)),
+		one(3, 30, "x", "agents", forced(24, 9)),
+		one(4, 0, "x", "agents", pushed(24, 9)),
+		one(5, 0, "x", "agents", pushed(24, 9), forced(24, 10)),
+		one(6, 1, "x", "checkout", forced(24, 9)),
+		one(7, 30, "start x: agents: x is on /v, and macOS may hold x", "agents", forced(24, 9)),
+		one(8, 0, "x", "dependencies", forced(24, 9)),
+		one(9, 0, "x", "agents", ignored),
+	)
+	slices.SortStableFunc(in, func(a, b Event) int { return a.At.Compare(b.At) })
+	p := Fold(in, at(24, 0), at(24, 23))
+	const words = " (review started again"
+	want := []string{
+		"ended by a step an agent could take: example/app#1 2026-12-24 08:00" + words + "), example/app#2 2026-12-24 08:05" + words + "), example/app#3 2026-12-24 08:30" + words + ")",
+		"to judge by hand: example/app#5 2026-12-24 08:00" + words + "; not known: whether the step ended it), example/app#6 2026-12-24 08:01" + words +
+			"; not known: whose cause it was), example/app#7 2026-12-24 08:30" + words + "; not known: whether a macOS permission you gave ended it)",
+		"left out, the cause is in the repository: example/app#8 2026-12-24 08:00" + words + ")",
+		"left out, a step only a person may take: example/app#9 2026-12-24 08:00 (reviews of the PR switched off)",
+		"for the operator question: 3 incidents in 2 moments that a person ended with a step an agent could take; 3 incidents in 2 moments to judge by hand: look at each before you count",
+	}
+	if got := Operator(p).Lines(); !slices.Equal(got, want) {
+		t.Errorf("lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := Sum(p).Line(), "9 incidents stayed broken after a repair (9 different things): 7 ended by your command, 1 by a new push, 1 ended, how is not known; 0 repaired by code"; got != want {
 		t.Errorf("total %q\nwant  %q", got, want)
+	}
+	if got, want := Operator(Period{}).Lines(), []string{"for the operator question: 0 incidents in 0 moments that a person ended with a step an agent could take"}; !slices.Equal(got, want) {
+		t.Errorf("lines %q\nwant %q", got, want)
 	}
 	if got, want := (Total{NeedsPerson: 1, Things: 1, Ends: Ends{Push: 1}}).Line(), "1 incident stayed broken after a repair (1 thing): 1 ended by a new push; 0 repaired by code"; got != want {
 		t.Errorf("total %q\nwant  %q", got, want)
@@ -308,22 +370,21 @@ func TestTheOperatorQuestion(t *testing.T) {
 
 // The day's line names the end once it is known.
 func TestTheDailyLineNamesTheEnd(t *testing.T) {
-	if got, want := day(t, 24, raised(24, 8, "agent_busy"), forced(24, 9), ev(at(24, 10), pr12, "engine.round_start", "x")).Line("incidents today"),
-		"incidents today: 1 stayed broken and needed you: example/app#12 (an agent that did not stop; ended by your command: review started again)"; got != want {
+	if got, want := day(t, 24, raised(24, 8, "agent_busy"), evData(at(24, 9), pr12, "pr.aborted", "x", `{"by":"person"}`), ev(at(24, 10), pr12, "engine.round_start", "x")).Line("incidents today"),
+		"incidents today: 1 stayed broken and needed you: example/app#12 (an agent that did not stop; ended by your command: review stopped)"; got != want {
 		t.Errorf("line %q\nwant %q", got, want)
 	}
 }
 
-// A thing that broke twice, once from a cause nobody recorded and once from
-// magnum's, counts once, for the end an agent could have made.
-func TestTheOperatorQuestionCountsAThingAtItsBest(t *testing.T) {
-	failed := func(d int, stage string) Event {
-		return evData(at(d, 8), pr12, "pr.needs_attention", "failed: x", `{"stage":"`+stage+`"}`)
-	}
-	for _, stages := range [][2]string{{"checkout", "agents"}, {"agents", "checkout"}} {
-		q := Operator(Days([]Event{failed(24, stages[0]), forced(24, 9), posted(24, 10), failed(25, stages[1]), forced(25, 9), posted(25, 10)}, at(24, 0), at(25, 23)))
-		if q.Count != 1 || len(q.LeftOut.NotKnown) != 0 {
-			t.Errorf("stages %v: %+v", stages, q)
+// An abort ends nothing by itself; the review after it names both steps.
+func TestAReviewAfterAnAbortSaysBoth(t *testing.T) {
+	stop := evData(at(24, 9), pr12, "pr.aborted", "x", `{"by":"person"}`)
+	for want, events := range map[string][]Event{
+		"review started again":             {raised(24, 8, "failed"), forced(24, 10), posted(24, 11)},
+		"review stopped and started again": {raised(24, 8, "failed"), stop, forced(24, 10), posted(24, 11)},
+	} {
+		if got := day(t, 24, events...).Incidents[0].Ended; got != want {
+			t.Errorf("ended by %q, want %q", got, want)
 		}
 	}
 }

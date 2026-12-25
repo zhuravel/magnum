@@ -9,7 +9,6 @@
 package incidents
 
 import (
-	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -114,16 +113,20 @@ type Incident struct {
 	Cause   string `json:"cause"`
 	Class   Class  `json:"class"`
 	Words   string `json:"words"`
-	// Of an incident that needed a person: how it ended as far as the events
-	// tell now, the command that ended it (Step.Command, its words in Ended)
-	// and whose cause it was.
-	End     End    `json:"end,omitempty"`
-	Command string `json:"command,omitempty"`
-	Ended   string `json:"ended,omitempty"`
-	Origin  Origin `json:"origin,omitempty"`
+	// Of an incident that needed a person: when it was first raised and when
+	// it ended, how as far as the events tell now, the person's step that
+	// ended it or was the last before its end (Step.Command, its words in
+	// Ended), and whose cause it was.
+	Raised  time.Time `json:"raised,omitzero"`
+	EndedAt time.Time `json:"ended_at,omitzero"`
+	End     End       `json:"end,omitempty"`
+	Command string    `json:"command,omitempty"`
+	Ended   string    `json:"ended,omitempty"`
+	Origin  Origin    `json:"origin,omitempty"`
 }
 
-// Day is a local day's incidents, in the order they began.
+// Day is a local day's incidents, in the order they began. A thing that
+// needed a person, worked and broke again the same day is two of them.
 type Day struct {
 	Date      string     `json:"date"` // 2006-01-02
 	Incidents []Incident `json:"incidents"`
@@ -146,105 +149,113 @@ type key struct{ subject, cause string }
 
 // hit is one result of an incident.
 type hit struct {
+	at     time.Time
 	class  Class
 	words  string
 	origin Origin   // of a raise
-	of     *trouble // of a raise: what it is part of
+	of     *trouble // of a raise that stands: what it is part of
 }
 
 // dayFold gathers one day's hits.
 type dayFold struct {
 	date string
 	keys []key // in the order they began
-	hits map[key][]hit
+	hits map[key][]*hit
 	// mentions are the rules' words.
 	mentions []string
 }
 
-func (f *dayFold) add(k key, h hit) {
+func (f *dayFold) add(k key, h *hit) {
 	if _, ok := f.hits[k]; !ok {
 		f.keys = append(f.keys, k)
 	}
 	f.hits[k] = append(f.hits[k], h)
 }
 
-// takeBack gives the last raise of k the result h; false when k has none.
-func (f *dayFold) takeBack(k key, h hit) bool {
-	for i, was := range slices.Backward(f.hits[k]) {
-		if was.class == NeedsPerson {
-			f.hits[k][i] = h
-			return true
-		}
-	}
-	return false
-}
-
-// day is the fold's result: an incident that needed a person stays one, else
-// its last result counts.
+// day is the fold's result: what needed a person stays that, else the last
+// result counts.
 func (f *dayFold) day() Day {
 	d := Day{Date: f.date, Incidents: []Incident{}, Mentions: f.mentions}
 	for _, k := range f.keys {
-		hits := f.hits[k]
-		h := hits[len(hits)-1]
-		for _, was := range slices.Backward(hits) {
-			if was.class == NeedsPerson {
-				h = was
-				break
+		var seen []*trouble
+		for _, h := range f.hits[k] {
+			if h.of != nil && !slices.Contains(seen, h.of) {
+				seen = append(seen, h.of)
+				d.Incidents = append(d.Incidents, h.of.incident())
 			}
 		}
-		d.Incidents = append(d.Incidents, h.incident(k))
+		if len(seen) == 0 {
+			h := f.hits[k][len(f.hits[k])-1]
+			d.Incidents = append(d.Incidents, Incident{Subject: label(k.subject), Cause: k.cause, Class: h.class, Words: h.words})
+		}
 	}
 	return d
 }
 
-// incident is what the hit says of k.
-func (h hit) incident(k key) Incident {
-	i := Incident{Subject: label(k.subject), Cause: k.cause, Class: h.class, Words: h.words}
-	if h.class != NeedsPerson {
-		return i
-	}
-	i.Origin, i.End = h.origin, cmp.Or(h.of.end, EndOpen)
-	if by := h.of.by; by != nil {
-		i.Command, i.Ended = by.Command, by.Words
-	}
-	return i
+// Period is what broke in a period.
+type Period struct {
+	Days []Day
+	// Before are the incidents that needed a person, were raised before the
+	// first day alone and ended in the period.
+	Before []Incident
+	// NeedsPerson are the period's incidents that needed a person, each once:
+	// raised or ended in it.
+	NeedsPerson []Incident
 }
 
-// Days folds events, oldest first, into one Day for each local day from
+// Fold folds events, oldest first, into one Day for each local day from
 // from's to to's, the days without an incident too. A raise the code took
 // back is taken back on the day it was raised. The rules need the events
-// from Lookback before the first day on.
-func Days(events []Event, from, to time.Time) []Day {
+// from Lookback before the first day on, and how an incident ended needs
+// those of Kinds from its raise on (Reach).
+func Fold(events []Event, from, to time.Time) Period {
 	var folds []*dayFold
 	byDate := map[string]*dayFold{}
 	y, m, d := from.Local().Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 	for i := 0; ; i++ {
 		day := time.Date(y, m, d+i, 0, 0, 0, 0, time.Local)
 		if day.After(to) {
 			break
 		}
-		f := &dayFold{date: dateOf(day), hits: map[key][]hit{}}
+		f := &dayFold{date: dateOf(day), hits: map[key][]*hit{}}
 		folds, byDate[f.date] = append(folds, f), f
 	}
-	w := walk{folds: folds, byDate: byDate, open: troubles{}, raises: ruleRaises(events, to)}
+	w := walk{byDate: byDate, troubles: troubles{open: map[key]*trouble{}}, raises: ruleRaises(events, to)}
 	for _, e := range events {
 		w.raiseBefore(e.At)
 		w.event(e)
 	}
 	w.raiseBefore(to.Add(1))
 	mention(byDate, events, to)
-	out := make([]Day, len(folds))
+	p := Period{Days: make([]Day, len(folds)), Before: []Incident{}, NeedsPerson: []Incident{}}
 	for i, f := range folds {
-		out[i] = f.day()
+		p.Days[i] = f.day()
 	}
-	return out
+	for _, t := range w.all {
+		raises := t.standing()
+		if len(raises) == 0 {
+			continue
+		}
+		inside := !raises[len(raises)-1].at.Before(start)
+		if !inside && t.ended.Before(start) { // over before, or still open and seen no more
+			continue
+		}
+		p.NeedsPerson = append(p.NeedsPerson, t.incident())
+		if !inside {
+			p.Before = append(p.Before, t.incident())
+		}
+	}
+	return p
 }
+
+// Days are the days of Fold.
+func Days(events []Event, from, to time.Time) []Day { return Fold(events, from, to).Days }
 
 // walk goes through the events of Days, oldest first.
 type walk struct {
-	folds  []*dayFold
+	troubles
 	byDate map[string]*dayFold
-	open   troubles
 	raises []raise // the rules', oldest first, those still to come
 }
 
@@ -260,15 +271,17 @@ func (w *walk) raiseBefore(t time.Time) {
 	for len(w.raises) > 0 && w.raises[0].at.Before(t) {
 		r := w.raises[0]
 		w.raises = w.raises[1:]
-		w.add(r.at, key{r.by.Subject, r.of.Cause}, hit{class: r.of.Class, words: r.of.Words}, r.by)
+		w.add(r.at, key{r.by.Subject, r.of.Cause}, &hit{class: r.of.Class, words: r.of.Words}, r.by)
 	}
 }
 
 // add counts h, read from e, on the day of at; one that needs a person
 // starts a trouble or goes on with it, also on a day outside the period.
-func (w *walk) add(at time.Time, k key, h hit, e Event) {
+func (w *walk) add(at time.Time, k key, h *hit, e Event) {
+	h.at = at
 	if h.class == NeedsPerson {
-		h.origin, h.of = originOf(k.cause, e), w.open.raise(k)
+		h.origin = originOf(k.cause, e)
+		w.raise(k, h)
 	}
 	if f := w.byDate[dateOf(at)]; f != nil {
 		f.add(k, h)
@@ -279,30 +292,22 @@ func (w *walk) event(e Event) {
 	if i := slices.IndexFunc(Rows, func(r Row) bool { return r.matches(e) }); i >= 0 {
 		w.row(Rows[i], e)
 	}
-	w.open.step(e)
+	w.step(e)
 }
 
-// row counts e as r says. Nothing is a repair by code once a person's
-// command came for a raise of the subject that still stands.
+// row counts e as r says. Nothing is a repair by code once a person did
+// something about a raise of the subject that still stands.
 func (w *walk) row(r Row, e Event) {
-	k, h := key{e.Subject, r.Cause}, hit{class: r.Class, words: r.Words}
-	byPerson := (r.Class == Repaired || r.TakesBack) && w.open.commanded(e.Subject)
-	if !byPerson && (!r.TakesBack || !takeBack(w.folds, k, h, dateOf(e.At))) {
-		w.add(e.At, k, h, e)
+	k := key{e.Subject, r.Cause}
+	switch {
+	case r.Class == Repaired && w.commanded(e.Subject):
+	case r.TakesBack && w.takeBack(k, r):
+	default:
+		w.add(e.At, k, &hit{class: r.Class, words: r.Words}, e)
 	}
 	if r.Class == Repaired {
-		w.open.end(k, false)
+		w.end(k, e.At, false)
 	}
-}
-
-// takeBack takes back the newest raise of k on a day up to until.
-func takeBack(folds []*dayFold, k key, h hit, until string) bool {
-	for _, f := range slices.Backward(folds) {
-		if f.date <= until && f.takeBack(k, h) {
-			return true
-		}
-	}
-	return false
 }
 
 func dateOf(t time.Time) string { return t.Local().Format(time.DateOnly) }

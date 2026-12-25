@@ -891,33 +891,45 @@ incidents today: 4 repaired by code, 1 stayed broken and needed you: example/app
 An incident *stayed broken and needed you* when a repair, or every retry, had failed first: a round that failed
 on every try, a judge that left no review after its nudge, an agent that did not stop, a slot whose release was
 given up. A decision that waits for you (a held review, a finding the fixer left to you), a stop for safety and a
-wait that ends by itself (a usage limit, a login, the network) are no incidents. An incident counts once a day per
-subject and cause, however often its event repeats. `magnum stats --incidents --since 2026-12-24` prints the
+wait that ends by itself (a usage limit, a login, the network) are no incidents. An incident counts once a day,
+however often its event repeats; the same thing that worked and broke again counts again. `magnum stats --incidents --since 2026-12-24` prints the
 same line for each local day since that date and ends with the count over the period and how those incidents ended:
 
 ```text
-2026-12-24: 1 stayed broken and needed you: slot review1 (a slot that does not release; ended by your command: released)
+2026-12-24: 1 stayed broken and needed you: example/app#12 (an agent that did not stop; ended by your command: released)
 2026-12-25: none
-2026-12-26: 1 repaired by code, 1 stayed broken and needed you: example/app#12 (its rounds failed on every try)
-since 2026-12-24: 2 incidents stayed broken after a repair (2 different things): 1 ended by your command, 1 still open; 1 repaired by code
-for the operator question: 1 different incident a person ended with a step an agent could take: slot review1 (released)
+2026-12-26: 1 repaired by code, 1 stayed broken and needed you: example/app#14 (its rounds failed on every try; ended in a way not known, after a step of yours: review started again)
+since 2026-12-24: 2 incidents stayed broken after a repair (2 different things): 1 ended by your command, 1 ended, how is not known; 1 repaired by code
+ended by a step an agent could take: example/app#12 2026-12-24 18:50 (released)
+to judge by hand: example/app#14 2026-12-26 09:10 (review started again; not known: whether the step ended it)
+for the operator question: 1 incident in 1 moment that a person ended with a step an agent could take; 1 incident in 1 moment to judge by hand: look at each before you count
 ```
 
-How an incident ended is read from the events after it, up to the one that shows the thing works again. It ended *by
-your command* when a command came after it (one that an agent session ran for you counts too), else by a new push, a
-new build or config, a review request on GitHub, or the PR's close. It ended *by code* when no such step is
-recorded, so a step outside magnum, such as a process you ended by hand, is not seen. It is *not known how* when the
-only step is one that both you and the daemon write in the same words (an abort, a restart of sessions). Nothing
-counts as repaired by code once a command of yours came for the same PR or slot.
+How an incident ended is read from the events after its last raise, up to the one that shows the thing works again. It
+ended *by your command* only when a command acted on the broken thing and nothing else, such as a push, came between
+(a command that an agent session ran for you counts too). `magnum review` does not act on an agent that stays busy: the
+review waits in line behind it. `magnum open` is a look, never an end. When a person did something and the events do not
+say that it ended the thing, the end is *not known*. Without a step of a person's it ended by a new push, a new build
+or config, a review request on GitHub, the PR's close or *by code*; a step outside magnum, such as a process you ended
+by hand, leaves no event. Nothing counts as repaired by code once a person did something about the same PR or slot. An
+incident that began before the first day and ended in the period is counted too, on a line of its own.
 
-The last line answers one question: would an operator agent have helped? It counts the different incidents that a
-person ended with a step such an agent may take alone: put a review back in line, or release a PR's sessions and slot. The
-end of a pause, a login, a config change, a push and a decision on a finding are not such steps. An incident whose
-cause is in the repository (its hook or its dependency install failed) is left out. One whose cause the events do not
-tell is left out too, but the line names it, so that a person can judge it. The count of rounds that *failed on every
-try* above that line covers the repository's causes too. `--json` has the end and the cause's origin per incident,
-`total.ends`, and `operator_question` with `count`, `incidents` and `left_out`. The steps, the list of those an
-agent may take and the causes are in `internal/incidents/ends.go`.
+The lines after the total answer one question: would an operator agent have helped? They name every incident that a
+person ended, or may have ended, once each however many days it lasted, in one of four lists:
+
+- *ended by a step an agent could take*: a review put back in line, a review stopped (and started again), sessions
+  restarted, or a PR's sessions and slot released. The cause was on magnum's side.
+- *to judge by hand*: the events do not tell whether the step ended it or whose cause it was, or a macOS permission may
+  have ended it. Look at each before you count.
+- *left out, the cause is in the repository*: its hook, dependency install or build command failed. The count of rounds
+  that *failed on every try* above covers these too.
+- *left out, a step only a person may take*: for example the end of a pause, or reviews switched off.
+
+Incidents of one cause raised within 10 minutes are one *moment*, since a shared outage breaks several PRs at once. A
+limit such as "at least three" is read on the moments of the first list. `--json` has the raise, the end and the cause's
+origin per incident, `before`, `total.ends`, and `operator_question` with `clear`, `judge_by_hand` and `left_out`. The
+steps and the causes are in `internal/incidents/ends.go`. An event from a build that did not record yet who asked (`by`
+in its data) goes to the second list when its words do not say it.
 
 A short table of rules adds what no single event says. A slot whose own repair failed three times in 24 hours, and
 an agent CLI held for more than 6 hours after its launches failed, count as broken and needing you. Five things are

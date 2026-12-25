@@ -7,6 +7,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -17,7 +18,8 @@ import (
 // ask that cannot be written is tried again by the next look.
 func (e *Engine) lookNoResult(ctx context.Context, s *lookStep) {
 	w, pr := s.c.in.w, s.f.PR
-	id, err := e.askMagnum(ctx, engine.ReqReview, engine.ReviewPayload{PRTarget: engine.PRTarget{Repo: w.Repo, Number: w.Number}})
+	id, err := e.askMagnum(ctx, engine.ReqReview, engine.ReviewPayload{PRTarget: engine.PRTarget{Repo: w.Repo, Number: w.Number},
+		Asker: incidents.ByFactory})
 	if err != nil {
 		e.fixNote(ctx, w, "no result rereview", "magnum's re-review of "+textx.ShortSHA(pr.HeadSHA)+", whose posted review carries no result, "+
 			"cannot be asked yet ("+err.Error()+"): the next look tries again")

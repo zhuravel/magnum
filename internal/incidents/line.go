@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // lineNames is how many incidents that needed a person the line names.
@@ -17,15 +18,17 @@ func (d Day) Line(label string) string {
 	if n := d.Count(Repaired); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d repaired by code", n))
 	}
+	seen := map[key]bool{}
 	for _, i := range d.Incidents {
-		if i.Class == NeedsPerson {
-			names = append(names, i.Subject+" ("+i.Words+endWords(i)+")")
+		if k := (key{i.Subject, i.Cause}); i.Class == NeedsPerson && !seen[k] {
+			seen[k] = true
+			names = append(names, i.Subject+" ("+i.Words+d.ends(k)+")")
 		}
 	}
-	if n := len(names); n > 0 {
+	if n := d.Count(NeedsPerson); n > 0 {
 		more := ""
-		if n > lineNames {
-			names, more = names[:lineNames], fmt.Sprintf(" and %d more", n-lineNames)
+		if len(names) > lineNames {
+			names, more = names[:lineNames], fmt.Sprintf(" and %d more", len(names)-lineNames)
 		}
 		parts = append(parts, fmt.Sprintf("%d stayed broken and needed you: %s%s", n, strings.Join(names, ", "), more))
 	}
@@ -35,23 +38,46 @@ func (d Day) Line(label string) string {
 	return label + ": " + strings.Join(append([]string{strings.Join(parts, ", ")}, d.Mentions...), "; ")
 }
 
-// endWords is how i ended, for the line; "" while it is open.
-func endWords(i Incident) string {
+// ends is how the day's incidents of k ended, for the line, and how many
+// they are when more than one.
+func (d Day) ends(k key) string {
+	n, ended := 0, []string{}
+	for _, i := range d.Incidents {
+		if i.Class != NeedsPerson || (key{i.Subject, i.Cause}) != k {
+			continue
+		}
+		n++
+		if w := i.endWords(); w != "" && !slices.Contains(ended, w) {
+			ended = append(ended, w)
+		}
+	}
+	out := ""
+	if n > 1 {
+		out = fmt.Sprintf(", %d times", n)
+	}
+	if len(ended) > 0 {
+		out += "; ended " + strings.Join(ended, " and ")
+	}
+	return out
+}
+
+// endWords is how i ended, after "ended "; "" while it is open.
+func (i Incident) endWords() string {
 	switch i.End {
 	case EndCommand:
-		return "; ended by your command: " + i.Ended
+		return "by your command: " + i.Ended
 	case EndPush:
-		return "; ended by a new push"
+		return "by a new push"
 	case EndCode:
-		return "; ended by code"
+		return "by code"
 	case EndBuild:
-		return "; ended by a new build or config"
+		return "by a new build or config"
 	case EndGitHub:
-		return "; ended by a review request on GitHub"
+		return "by a review request on GitHub"
 	case EndClosed:
-		return "; ended with the PR closed"
+		return "with the PR closed"
 	case EndNotKnown:
-		return "; ended, not known how"
+		return "in a way not known, after a step of yours: " + i.Ended
 	}
 	return ""
 }
@@ -100,11 +126,11 @@ func (n *Ends) add(e End) {
 	}
 }
 
-// Sum is the total of days.
-func Sum(days []Day) Total {
+// Sum is the total of p, the incidents that began before it with it.
+func Sum(p Period) Total {
 	var t Total
 	things := map[key]bool{}
-	for _, d := range days {
+	for _, d := range append(slices.Clone(p.Days), Day{Incidents: p.Before}) {
 		t.Repaired += d.Count(Repaired)
 		t.FailedTries += d.Count(FailedTry)
 		for _, i := range d.Incidents {
@@ -134,7 +160,7 @@ func (t Total) Line() string {
 			{t.Ends.GitHub, "by a review request on GitHub"},
 			{t.Ends.Closed, "with the PR closed"},
 			{t.Ends.Code, "by code"},
-			{t.Ends.NotKnown, "ended, not known how"},
+			{t.Ends.NotKnown, "ended, how is not known"},
 			{t.Ends.Open, "still open"},
 		} {
 			if e.n == 0 {
@@ -151,102 +177,115 @@ func (t Total) Line() string {
 	return out + fmt.Sprintf("; %d repaired by code", t.Repaired)
 }
 
-// OperatorQuestion answers whether an operator agent would have helped: the
-// different incidents (a subject and cause once) that a person ended with a
-// step such an agent may take alone (Step.Agent), without those whose cause
-// is in the repository.
+// OperatorQuestion answers whether an operator agent would have helped, by
+// name: every incident a person ended, or may have ended, is in one list.
 type OperatorQuestion struct {
-	Count     int             `json:"count"`
-	Incidents []DatedIncident `json:"incidents"`
-	LeftOut   LeftOut         `json:"left_out"`
+	// Clear: a person's command that such an agent may take alone acted on the
+	// thing that was broken, and it ended after it.
+	Clear Answer `json:"clear"`
+	// Judge: a person has to look; Why says what the events do not tell.
+	Judge   Answer  `json:"judge_by_hand"`
+	LeftOut LeftOut `json:"left_out"`
 }
 
-// LeftOut are the other incidents a person's command ended.
+// Answer is a list of incidents. Those of one cause raised within
+// momentWindow are one moment: a shared outage breaks several PRs at once.
+type Answer struct {
+	Count     int      `json:"count"`
+	Moments   int      `json:"moments"`
+	Incidents []Judged `json:"incidents"`
+}
+
+// LeftOut are the incidents that say nothing for or against such an agent.
 type LeftOut struct {
-	Repository []DatedIncident `json:"repository"` // the cause is in the repository
-	NotKnown   []DatedIncident `json:"not_known"`  // the cause is not known: a person can judge them
-	OtherStep  []DatedIncident `json:"other_step"` // the command is a person's alone
+	Repository []Judged `json:"repository"`  // the cause is in the repository
+	PersonOnly []Judged `json:"person_only"` // the command is a person's alone
 }
 
-// DatedIncident is an incident and its day.
-type DatedIncident struct {
-	Date string `json:"date"`
+// Judged is an incident and, for a person to judge, what is not known.
+type Judged struct {
 	Incident
+	Why string `json:"why,omitempty"`
 }
 
-// Operator reads the answer from days. A thing that ended more than once
-// counts at its best: one end an agent could have made is enough.
-func Operator(days []Day) OperatorQuestion {
-	const kinds = 4 // counted, not known, repository, other step
-	var lists [kinds][]DatedIncident
-	best := map[key]int{}
-	each := func(f func(k key, rank int, i DatedIncident)) {
-		for _, d := range days {
-			for _, i := range d.Incidents {
-				if i.End == EndCommand {
-					f(key{i.Subject, i.Cause}, operatorRank(i), DatedIncident{d.Date, i})
-				}
-			}
+const momentWindow = 10 * time.Minute
+
+// Operator reads the answer from p.
+func Operator(p Period) OperatorQuestion {
+	sure, judge, repo, alone := []Judged{}, []Judged{}, []Judged{}, []Judged{}
+	for _, i := range p.NeedsPerson {
+		switch {
+		case i.End != EndCommand && i.End != EndNotKnown:
+		case i.Origin == OriginRepository:
+			repo = append(repo, Judged{i, ""})
+		case i.End == EndNotKnown:
+			judge = append(judge, Judged{i, "whether the step ended it"})
+		case !agentMay(i.Command):
+			alone = append(alone, Judged{i, ""})
+		case i.Origin == OriginPermission:
+			judge = append(judge, Judged{i, "whether a macOS permission you gave ended it"})
+		case i.Origin == OriginNotKnown:
+			judge = append(judge, Judged{i, "whose cause it was"})
+		default:
+			sure = append(sure, Judged{i, ""})
 		}
 	}
-	each(func(k key, rank int, _ DatedIncident) {
-		if was, ok := best[k]; !ok || rank < was {
-			best[k] = rank
+	return OperatorQuestion{Clear: answer(sure), Judge: answer(judge), LeftOut: LeftOut{Repository: repo, PersonOnly: alone}}
+}
+
+func agentMay(command string) bool {
+	return slices.ContainsFunc(Steps, func(s Step) bool { return s.Command == command && s.Agent })
+}
+
+func answer(is []Judged) Answer {
+	slices.SortStableFunc(is, func(a, b Judged) int { return a.Raised.Compare(b.Raised) })
+	a := Answer{Count: len(is), Incidents: is}
+	began := map[string]time.Time{}
+	for _, i := range is {
+		if at, ok := began[i.Cause]; !ok || i.Raised.Sub(at) > momentWindow {
+			began[i.Cause] = i.Raised
+			a.Moments++
 		}
-	})
-	for i := range lists {
-		lists[i] = []DatedIncident{}
 	}
-	each(func(k key, rank int, i DatedIncident) {
-		if was, ok := best[k]; ok && was == rank {
-			lists[rank] = append(lists[rank], i)
-			delete(best, k)
+	return a
+}
+
+// Lines are the answer: each list with its incidents by name, then both
+// counts.
+func (q OperatorQuestion) Lines() []string {
+	var out []string
+	for _, l := range []struct {
+		head string
+		is   []Judged
+	}{
+		{"ended by a step an agent could take", q.Clear.Incidents},
+		{"to judge by hand", q.Judge.Incidents},
+		{"left out, the cause is in the repository", q.LeftOut.Repository},
+		{"left out, a step only a person may take", q.LeftOut.PersonOnly},
+	} {
+		if len(l.is) > 0 {
+			out = append(out, l.head+": "+named(l.is))
 		}
-	})
-	return OperatorQuestion{Count: len(lists[0]), Incidents: lists[0], LeftOut: LeftOut{NotKnown: lists[1], Repository: lists[2], OtherStep: lists[3]}}
+	}
+	last := "for the operator question: " + q.Clear.words() + " that a person ended with a step an agent could take"
+	if q.Judge.Count > 0 {
+		last += "; " + q.Judge.words() + " to judge by hand: look at each before you count"
+	}
+	return append(out, last)
 }
 
-// operatorRank is i's list in Operator.
-func operatorRank(i Incident) int {
-	agent := slices.ContainsFunc(Steps, func(s Step) bool { return s.Command == i.Command && s.Agent })
-	switch {
-	case !agent:
-		return 3
-	case i.Origin == OriginRepository:
-		return 2
-	case i.Origin == OriginMagnum:
-		return 0
-	}
-	return 1
+func (a Answer) words() string {
+	return count(a.Count, "incident", "incidents") + " in " + count(a.Moments, "moment", "moments")
 }
 
-// Line is the answer in one line. The incidents whose cause is not known are
-// named, so that a person can judge them.
-func (q OperatorQuestion) Line() string {
-	out := "for the operator question: " + count(q.Count, "different incident", "different incidents") + " a person ended with a step an agent could take"
-	if q.Count > 0 {
-		out += ": " + named(q.Incidents)
-	}
-	var left []string
-	if n := len(q.LeftOut.Repository); n > 0 {
-		left = append(left, fmt.Sprintf("%d with the cause in the repository", n))
-	}
-	if n := len(q.LeftOut.NotKnown); n > 0 {
-		left = append(left, fmt.Sprintf("%d with the cause not known: %s", n, named(q.LeftOut.NotKnown)))
-	}
-	if n := len(q.LeftOut.OtherStep); n > 0 {
-		left = append(left, fmt.Sprintf("%d ended with a step that is a person's alone", n))
-	}
-	if len(left) > 0 {
-		out += "; left out: " + strings.Join(left, ", ")
-	}
-	return out
-}
-
-func named(is []DatedIncident) string {
+func named(is []Judged) string {
 	out := make([]string, len(is))
 	for n, i := range is {
-		out[n] = i.Subject + " (" + i.Ended + ")"
+		what := i.Ended
+		if i.Why != "" {
+			what += "; not known: " + i.Why
+		}
+		out[n] = i.Subject + " " + i.Raised.Local().Format("2006-01-02 15:04") + " (" + what + ")"
 	}
 	return strings.Join(out, ", ")
 }
