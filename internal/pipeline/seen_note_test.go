@@ -127,3 +127,23 @@ func TestTheJudgeReadsASeenNoteAsNoAnswer(t *testing.T) {
 		}
 	})
 }
+
+// The seen note's words claim no verdict, whoever's login a reader takes
+// them for: no lead or reason of the note reads as a fix or a decline.
+func TestTheSeenNotesWordsClaimNoVerdict(t *testing.T) {
+	for _, lead := range []string{"seen, not fixed yet.",
+		"seen. This one is optional: no reply is owed and it does not block the merge.",
+		"seen. The review leaves this choice to the author, so the fixer changed nothing. Reply here with the choice.",
+		"seen. This one is optional and the choice is the author's, so the fixer changed nothing."} {
+		for _, why := range []string{"", "Not worked on now: the loop waits for the author's decision on another finding of this PR.",
+			"Not worked on now: the loop stopped at its limit of 5 cycles.", "Not worked on now: the author stopped the loop.",
+			"Not worked on now: automatic fixes are off for this PR.", "Not worked on now: the loop stopped on an error and waits for the author.",
+			"Not worked on: the loop ended, and a finding in the code of the loop's own fix starts no new fix cycle. It stays open for the author.",
+			"Not worked on now: the loop ended. It stays open for the author."} {
+			body := "**Fix loop:** " + lead + " " + why + "\n\n" + postreview.ReplyMarker("seen-101", postreview.ReplyAck)
+			if got := ClassifyReply(body); got != ReplyOther {
+				t.Errorf("ClassifyReply(%q) = %q, want %q", body, got, ReplyOther)
+			}
+		}
+	}
+}

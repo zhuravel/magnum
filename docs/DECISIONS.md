@@ -29375,6 +29375,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAFreshActivityIsNoYesUntilItSettled, TestAVerdictFromBeforeTheLoopsEndStartsNoLoop, TestAnOutsidersThreadIsNoYes
     (engine); TestTheLookCountsWhatOutsidersWrote (factory). No new dependencies.
 
+- **The reply classifier reads a long confirmation, "Not in this PR" and a change taken back** (2026-12-25, amends
+  "The reply classifier reads a fix described by its change and a deferral without a commit"). Of 984 threads answered
+  under one skill version, 11 ended as `other`, and 8 of those are fixes. Three plain forms were not read.
+  - A reply's first clause that says more than "Confirmed" acknowledges, as the lone word does: "Confirmed with your
+    spec (2 frames). Fixed in <sha>" is `fixed`, and a "won't fix" in a later clause counts too. A change described
+    after it does not count ("Confirmed on staging: the page now shows two totals" describes the defect). "Confirmed
+    and fixed in <sha>" is `fixed`.
+  - "Not in this PR" (push, round), alone in its clause, is `won't fix`, as "Not fixed in this PR" is.
+  - "Taken back in <sha>" and "Reverted in <sha>" at the start of a reply are `won't fix`: the author takes back a
+    change that the finding asked for. After an acknowledgement ("Good catch, reverted in <sha>") the revert may be
+    the fix, so such a reply stays `other`.
+  Read over the 9,478 stored replies (their 600-character excerpts), against master: 6 move from `other` to `fixed` and 4 to
+  `won't fix`, each as a person reads it, and none of another class moves.
+  Test, failing first: TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange, with the neighbours that
+  keep their class. TestTheSeenNotesWordsClaimNoVerdict pins that no words of the factory's seen note read as a fix or
+  a decline. No new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

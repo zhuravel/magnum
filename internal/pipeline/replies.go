@@ -73,6 +73,17 @@ var (
 	replyAck = regexp.MustCompile(`(?i)^(?:(?:good|nice|great)\s+(?:catch|find|point|call)|valid(?:\s+(?:point|concern|finding|catch))?|` +
 		`analy[sz]ed|noted|low\s+priority(?:\s*\([^)]*\)?)?|thanks?(?:\s+you)?|agreed|true|right|correct|confirmed|acknowledged|fair(?:\s+(?:point|enough))?|` +
 		`yes|yep|ok(?:ay)?|sure|investigated|checked|verified|reviewed|correction|you(?:'re|\s+are)\s+(?:right|correct))$`)
+	// replyConfirms is a first clause that acknowledges with more words than
+	// replyAck's "Confirmed": "Confirmed with your spec (2 frames)",
+	// "Confirmed both cases with failing specs". What follows it may
+	// describe the defect ("the page now shows two totals"), so only a
+	// verdict counts after it, never a change it describes (replyChanged).
+	replyConfirms = regexp.MustCompile(`(?i)^confirmed\s`)
+	// replyTakenBack is a reply's first clause that takes a change the
+	// finding asked for back in a commit: "Taken back in 1a2b3c4", "Reverted
+	// in 1a2b3c4". After an acknowledgement ("Good catch, reverted in
+	// 1a2b3c4") it may be the fix, so it claims nothing there.
+	replyTakenBack = regexp.MustCompile("(?i)^(?:taken\\s+back|reverted)\\s+in\\s+`?[0-9a-f]{7,40}\\b")
 	// replyLowPriority is the acknowledgement that declines the fix unless a
 	// clause says it was made.
 	replyLowPriority = regexp.MustCompile(`(?i)^low\s+priority\b`)
@@ -83,7 +94,7 @@ var (
 		class string
 		re    *regexp.Regexp
 	}{
-		{ReplyFixed, regexp.MustCompile("(?i)^(?:(?:already\\s+)?(?:fixed|done|addressed|applied)\\b|" +
+		{ReplyFixed, regexp.MustCompile("(?i)^(?:(?:already\\s+)?(?:fixed|done|addressed|applied)\\b|confirmed\\s+and\\s+fixed\\s+in\\s+`?[0-9a-f]{7,40}\\b|" +
 			"(?:|.*\\b(?:is|are|was|were|been)\\s+)(?:already\\s+|now\\s+)?(?:covered\\s+in|resolved\\s+(?:by|in)|(?:added|removed)\\s+in|(?:closed|resolved)\\s+by\\s+.+?\\s+in)\\s+`?[0-9a-f]{7,40}\\b|" +
 			"(?:|.*\\b(?:is|are|was|were|been|now|also|landed)\\s+)on\\s+this\\s+branch\\s+as\\s+`?[0-9a-f]{7,40}\\b|" +
 			"follow(?:ed)?[- ]?up\\s+(?:in\\s+)?`?[0-9a-f]{7,40}\\b)")},
@@ -91,7 +102,7 @@ var (
 			`(?:incorrect|moot(?:\s+point)?|not\s+applicable)$|(?:(?:this|the)\s+(?:concern|finding|comment|issue)\s+)?does(?:\s+not|n't)\s+apply\b)`)},
 		{ReplyWontFix, regexp.MustCompile(`(?i)^(?:(?:won't\s+fix|wont\s+fix|will\s+not\s+fix|wontfix|out\s+of\s+scope|follow[- ]?up|declined|deprioriti[sz]ed|` +
 			`left\s+open|deferred|not\s+(?:fixed|changed)\s+in\s+this\s+(?:pr|push|round))\b|` +
-			`(?:not\s+(?:added|changed)|no\s+change)$|` +
+			`(?:not\s+(?:added|changed|in\s+this\s+(?:pr|push|round))|no\s+change)$|` +
 			`(?:(?:i|we)(?:'m)?\s+)?(?:not\s+adding|(?:won't|wont|will\s+not)\s+add)(?:$|\s+(?:it|this|that|them|a|an|the|any|more)\b)|` +
 			`(?:kept|keeping|left|leaving)(?:\s+(?:it|this|that))?\s+as[- ]is\b|kept$|` +
 			`.*\bstay(?:s|ing)?\s+as(?:\s+it\s+|[- ])is\b|(?:no|not|nothing|none|kept|keeping|left|leaving)\b.*\bfor\s+now$)`)},
@@ -175,8 +186,10 @@ var (
 // (ReplyNotABug); "won't fix", "declined", "out of scope", "follow-up", "kept
 // as is", "<it> stays as is", "left open", "deferred", "not fixed in this
 // PR" (or push, round; or "not changed"), "No guard for now", "not adding
-// it", "won't add", "Not added", "Not changed" and "No change" (each alone in
-// its clause; "Not added yet." claims nothing) (ReplyWontFix); "Not changed
+// it", "won't add", "Not added", "Not changed", "No change" and "Not in this
+// PR" (or push, round) (each alone in its clause; "Not added yet." claims
+// nothing), and "Taken back in <sha>" or "Reverted in <sha>" at the reply's
+// start (replyTakenBack) (ReplyWontFix); "Not changed
 // here", "not changing it here" and "no fix in this PR" in any clause decline
 // the fix too (replyDeclines). A "follow-up" with no commit after it
 // ("follow-up PR", "follow-up later", "deferred to a follow-up") is a
@@ -191,8 +204,10 @@ var (
 // verdict on to a later clause of the first paragraph ("Good catch, fixed in
 // <sha>", "Noted — left as is", "Noted. <why>. Deferred.", "Correction:
 // you're right. <where it landed>. The same fix is now on this branch as
-// <sha>"); a low priority acknowledgement no verdict follows is ReplyWontFix
-// ("Low priority (Net +1): not worth a change on its own"; "Low priority —
+// <sha>"), as does a first clause that says more than "Confirmed" ("Confirmed
+// with your spec (2 frames). Fixed in <sha>", replyConfirms; "Confirmed and
+// fixed in <sha>" is ReplyFixed); a low priority acknowledgement no verdict
+// follows is ReplyWontFix ("Low priority (Net +1): not worth a change on its own"; "Low priority —
 // fixed in <sha>" stays ReplyFixed). "Resolved", "added" or "closed" without a
 // commit is no verdict, but a first clause (past any acknowledgement) that
 // describes its change without one is ReplyFixed (replyChanged): it starts
@@ -249,6 +264,15 @@ func ClassifyReply(body string) string {
 	for _, c := range clauses {
 		if class := replyVerdict(c.text); class != "" {
 			return class
+		}
+		if !acked && !said { // the reply's first clause
+			if replyTakenBack.MatchString(c.text) {
+				return ReplyWontFix
+			}
+			if replyConfirms.MatchString(c.text) {
+				acked, said = true, true
+				continue
+			}
 		}
 		if replyAck.MatchString(c.text) {
 			acked = true

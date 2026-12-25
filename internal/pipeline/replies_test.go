@@ -562,6 +562,60 @@ func TestClassifyReplyReadsDescribedFixesAndDeferrals(t *testing.T) {
 	}
 }
 
+// Four plain forms of 984 answered threads ended as other. A first clause
+// that says more than "Confirmed" ("Confirmed with your spec (2 frames).
+// Fixed in <sha>") acknowledges, so a verdict in a later clause counts;
+// "Confirmed and fixed in <sha>" is the fix in one clause. "Not in this PR",
+// alone in its clause, defers, as "Not fixed in this PR" does. "Taken back in
+// <sha>" and "Reverted in <sha>" at a reply's start take back a change the
+// finding asked for: won't fix. The fourth form is a thread's, not a reply's
+// (TestAFixStandsWhenItsAuthorsLastReplyAnswersAnotherPerson).
+func TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		// Confirmed with more words, then the verdict.
+		{"Confirmed with your spec (2 frames). Fixed in c362b4c15: the relaunch now also checks the criteria.", ReplyFixed},
+		{"(Claude) Confirmed with failing specs (same customer, repeated guest `{}`, and a removed frame). Fixed in c362b4c15.", ReplyFixed},
+		{"Confirmed both cases with failing specs. Fixed in 4b4b3e318.", ReplyFixed},
+		{"Confirmed and fixed in fb02fc4. The spec has two examples now.", ReplyFixed},
+		{"Confirmed with your spec. Won't fix: the page is going away.", ReplyWontFix},
+		{"Confirmed on staging, but out of scope for this PR.", ReplyWontFix},
+		// Its neighbours keep their class.
+		{"Confirmed", ReplyOther},
+		{"Confirmed.", ReplyOther},
+		{"Confirmed. Fixed in c362b4c15.", ReplyFixed},
+		{"Confirmed, but we will not fix it", ReplyOther},
+		{"Confirmed with your spec (2 frames).", ReplyOther},
+		{"Confirmed with your spec, not fixed yet.", ReplyOther},
+		{"Confirmed and fixed locally, not pushed yet.", ReplyOther},
+		{"Confirmed that the job was fixed in c362b4c15 of another branch.", ReplyOther},
+		// Past a long confirmation, "now shows" describes the defect, not a change.
+		{"Confirmed on staging: the page now shows two totals.", ReplyOther},
+		// Not in this PR.
+		{"Not in this PR.", ReplyWontFix},
+		{"(Claude) not in this PR: a bump also changes the version lines every copy is checked against.", ReplyWontFix},
+		{"Good catch, but not in this PR.", ReplyWontFix},
+		{"Not in this push.", ReplyWontFix},
+		{"Not fixed in this PR.", ReplyWontFix},
+		{"Not in this PR yet.", ReplyOther},
+		{"The helper is not in this PR.", ReplyOther},
+		{"Fixed in c362b4c15. Not in this PR: the docs.", ReplyFixed},
+		// A change taken back in a commit.
+		{"Taken back in 1a2b3c4: the reader takes the value as true.", ReplyWontFix},
+		{"(Claude) Taken back in `1a2b3c4`.", ReplyWontFix},
+		{"Reverted in 1a2b3c4: the block no longer sends it.", ReplyWontFix},
+		{"Taken back the question", ReplyOther},
+		{"Taken back in the next PR.", ReplyOther},
+		{"Reverted in a later PR.", ReplyOther},
+		{"Good catch, reverted in 1a2b3c4.", ReplyOther}, // it agrees: which change went is not said
+		{"Fixed in 1a2b3c4. Reverted in 5e6f7a8: the second guard.", ReplyFixed},
+		{"Fixed in 1a2b3c4", ReplyFixed},
+	} {
+		if got := ClassifyReply(tc.body); got != tc.want {
+			t.Errorf("ClassifyReply(%q) = %q, want %q", tc.body, got, tc.want)
+		}
+	}
+}
+
 func TestExcerpt(t *testing.T) {
 	if s, cut := excerpt("  short  ", 600); s != "short" || cut {
 		t.Fatalf("short = %q, %v", s, cut)
