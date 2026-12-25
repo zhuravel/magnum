@@ -19980,7 +19980,7 @@ type Copies interface {
 	FixClone(ctx context.Context, w registry.PRWork) (string, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
-	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
+	PruneFixKept(ctx context.Context, clone string, refs []string) (gone []string, err error)
 	FixKeptRefs(ctx context.Context, clone string) (refs []string, ok bool, err error)
 	FixKeptRead(ctx context.Context, clone, ref, head string) (fixwork.KeptCommit, error)
 	StartServer(ctx context.Context, c Copy) error
@@ -20042,11 +20042,15 @@ func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx
 type CopiesAtWork interface {
 	AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
 	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
+	ParkReloading(ctx context.Context, work int64) (roles []string, err error)
 }
     CopiesAtWork is who is at work where the factory's copies would change a
     checkout (the runtime has it; NewCopies' atWork): in task t's copy (AtWork)
     and in PR work work's fix checkout (FixAtWork), the role whose run is in
-    flight, or, you true, the role whose pane you are in.
+    flight, or, you true, the role whose pane you are in. ParkReloading parks,
+    before that checkout moves, the work's live sessions that reload the project
+    config they loaded from it (their roles; agents.ErrBusy while one cannot be
+    parked).
 
 type Copy = runtime.Copy
     Copy is a task's copy of a repository: its name and path, its number (copy
@@ -21174,6 +21178,7 @@ type MergeGit interface {
 	MergeTree(ctx context.Context, dir, head, base string) (tree string, conflicts []string, err error)
 	CommitTree(ctx context.Context, dir, tree string, parents []string, message string, who gitx.Signature) (string, error)
 	ChangedPaths(ctx context.Context, dir, base, head string, pathspecs ...string) ([]string, error)
+	ChangedNames(ctx context.Context, dir, base, head string) ([]string, error)
 	DifferingPaths(ctx context.Context, dir, a, b string, paths ...string) ([]string, error)
 	FirstParentIdentities(ctx context.Context, dir, from, to string) ([]gitx.CommitIdentity, error)
 	PushLeaseGitHubAs(ctx context.Context, dir, owner, repo, sha, branch, expect string, env map[string]string) error
@@ -22413,6 +22418,9 @@ type Runtime interface {
 	AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	AskFixAgain(ctx context.Context, w registry.PRWork, role config.Role, text string) error
 	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
+	// FixReloads are the agent kinds of the work's live sessions that reload
+	// the checkout's project config while they run (fix_project_move.go).
+	FixReloads(ctx context.Context, work int64) (kinds []string, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -25101,19 +25109,21 @@ const (
     The kinds of Event.
 
 type FixerContinue struct {
-	Work   int64
-	Key    string
-	Role   config.Role
-	Env    map[string]string
-	Cycle  int
-	Paused string
-	Text   func(run store.Run) string
-	Record func(ctx context.Context, run store.Run) error
+	Work     int64
+	Key      string
+	Checkout string
+	Role     config.Role
+	Env      map[string]string
+	Cycle    int
+	Paused   string
+	Text     func(run store.Run) string
+	Record   func(ctx context.Context, run store.Run) error
 }
     FixerContinue is a fixer's turn that goes on in its live session after its
     run paused on its kind's pause (ContinueFixer): the PR's fix work and its
-    PR (Work, Key), the fixer role as the PR's watch resolves it now, the pane
-    env its identity is read from (Env, as FixerStart's), the loop's cycle,
+    PR (Work, Key), its checkout (Checkout, which a fixer parked for a move of
+    it is resumed in), the fixer role as the PR's watch resolves it now, the
+    pane env its identity is read from (Env, as FixerStart's), the loop's cycle,
     the run the pause ended (Paused, the turn's run: marked FixerContinued
     before the new run is made), the prompt as the new run's (Text: its report
     and marker are the new run's) and Record, the lane's record of the new run
@@ -25410,17 +25420,18 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
     pause is over, in the same live session, which keeps the conversation (the
     reviewer's P2-3 on T4a.2): a new run of kind fix in it, recorded by the
     lane (f.Record) before its prompt (f.Text) goes out. Under the holds of a
-    start (a pause still in force, the drain: a *WaitError); a session that is
-    no longer live is ErrFixerGone, and one whose pane acts as another identity
-    than f.Role's now (fixRenewKeys: the fix identity or the App's user_id
-    changed during the pause, the reviewer's B5 on T4a.2b) is ErrFixerIdentity,
-    with nothing sent: the turn must not go on as the old identity. Past those,
-    the run the pause ended (f.Paused) is marked FixerContinued before the new
-    run is made (F1 of T4a.3b's review), so a crash between the two leaves a
-    turn the restart goes on with, never one counted twice; a mark that cannot
-    be written is a *WaitError, with no new run: the turn goes on at a later
-    try. A new run that cannot be made takes the mark back: the turn fails,
-    and its paused run stays its cycle's.
+    start (a pause still in force, the drain: a *WaitError); a session that
+    is no longer live is ErrFixerGone, but for one ParkReloading parked for
+    a move of the checkout, which is resumed first (fixer_move.go), and one
+    whose pane acts as another identity than f.Role's now (fixRenewKeys: the
+    fix identity or the App's user_id changed during the pause, the reviewer's
+    B5 on T4a.2b) is ErrFixerIdentity, with nothing sent: the turn must not go
+    on as the old identity. Past those, the run the pause ended (f.Paused) is
+    marked FixerContinued before the new run is made (F1 of T4a.3b's review),
+    so a crash between the two leaves a turn the restart goes on with, never one
+    counted twice; a mark that cannot be written is a *WaitError, with no new
+    run: the turn goes on at a later try. A new run that cannot be made takes
+    the mark back: the turn fails, and its paused run stays its cycle's.
 
 func (r *Runtime) DBLockCommand(copyPath string, role config.Role) string
     DBLockCommand is the command prefix a role runs every command that touches
@@ -25469,6 +25480,10 @@ func (r *Runtime) FixAtWork(ctx context.Context, work int64) (role string, you b
     cycle (the carry's merge, the copies' MoveFix) waits for both, so it never
     switches the checkout under you while you talk to the fixer. A work whose
     row was never made has nobody at work.
+
+func (r *Runtime) FixReloads(ctx context.Context, work int64) (kinds []string, err error)
+    FixReloads are the agent kinds of PR work work's live sessions that reload
+    the checkout's project config while they run.
 
 func (r *Runtime) FixerPane(ctx context.Context, work int64, role string) (FixerPane, error)
     FixerPane reads the pane of the live fixer of PR work work (role, its role's
@@ -25674,6 +25689,13 @@ func (r *Runtime) ParkLeft(ctx context.Context, f FixerLeft) (FixerParked, error
     started between the look and the park, an agent working or blocked) is
     agents.ErrBusy, its sessions unchanged. A work with no owner row, or whose
     row has no live session, parks nothing: no error.
+
+func (r *Runtime) ParkReloading(ctx context.Context, work int64) (roles []string, err error)
+    ParkReloading parks, before the checkout of PR work work moves to another
+    head, its live sessions that reload the project config (reloading), their
+    conversations kept (agents.Manager.ParkSessions), and answers their roles. A
+    session at work, or one that does not quit, is agents.ErrBusy: the checkout
+    must not move under it. ContinueFixer resumes a fixer parked so.
 
 func (r *Runtime) Paused(kind string) *WaitError
     Paused is the wait of agent kind's pause in force (a usage limit's,
@@ -27872,10 +27894,10 @@ const KVPRFixOwnerGlob = "pr.*.fix_owner"
     KVPRFixOwnerGlob matches every KVPRFixOwner row, for one read of them all
     (FactoryFixed).
 
-const KeptUntil = "until 14 days after the PR closes"
+const KeptUntil = "for at least 14 days and until 14 days after the PR closes"
     KeptUntil is how long a kept commit's ref stays, in words: the factory
-    deletes a PR's kept refs 14 days after the PR closed or merged (its
-    fixKeptKeep, which a test holds these words to).
+    deletes it once both its keep and the end of its PR (closed or merged) are
+    14 days old (its fixKeptKeep, which a test holds these words to).
 
 const LookAlertWindow = 24 * time.Hour
     LookAlertWindow is how long the factory's look alerts a set of raised
@@ -30362,6 +30384,7 @@ type KeptCommit struct {
 	Merge   bool      `json:"merge,omitempty"`
 	Clone   string    `json:"clone"`
 	At      time.Time `json:"at,omitzero"`
+	Found   time.Time `json:"found,omitzero"`
 }
     KeptCommit is a commit of a PR's fix checkout that the factory kept under
     Ref in the repository's main clone (Clone, its path on this machine):
@@ -30369,11 +30392,11 @@ type KeptCommit struct {
     the count could not be read). Merge says that SHA has two parents or more
     (a held turn's merge of the base, a carry's merge of the PR's new head),
     which no cherry-pick takes. A record with no time is of a ref the factory
-    found in the clone with no record (kept by a build that recorded none,
-    or by a keep whose daemon stopped before its note), its count and kind read
-    from git then. The ref stays until the factory prunes it (KeptUntil) or you
-    delete it; the ledger drops the record once the ref is gone, or once the
-    PR's head holds the commit.
+    found in the clone with no record (kept by a build that recorded none, or by
+    a keep whose daemon stopped before its note), its count and kind read from
+    git then, at Found. The ref stays until the factory prunes it (KeptUntil,
+    from Since) or you delete it; the ledger drops the record once the ref is
+    gone, or once the PR's head holds the commit.
 
 func (k KeptCommit) Count() string
     Count is how many commits the kept commit carries, in words: "1 commit on no
@@ -30384,6 +30407,12 @@ func (k KeptCommit) Line(clone string) string
     Line says the kept commit in one line of a list whose reader knows the PR,
     as `magnum factory status` does: how many commits, the ref and the command
     that takes them (clone: Take's).
+
+func (k KeptCommit) Since() time.Time
+    Since is when the commit's stay began, which the prune counts from: its
+    keep, or for a record with no time of one when the factory found the ref;
+    zero for a record of a build that wrote neither, which the factory's next
+    pass dates.
 
 func (k KeptCommit) Take(clone string) string
     Take is the git command that takes the kept commits, with what it does:
@@ -30506,8 +30535,8 @@ type Ledger struct {
 	// refs of the main clone (kept.go: KeptCommit), oldest first, while those
 	// refs are there and the PR lacks their commits: the factory records one
 	// at each keep, adopts a ref it finds with no record, and drops a record
-	// once its ref is gone (its prune, 14 days after the PR closed, or your
-	// `git update-ref -d`) or the PR's head holds the commit. Empty in a
+	// once its ref is gone (its prune, KeptUntil, or your `git update-ref
+	// -d`) or the PR's head holds the commit. Empty in a
 	// ledger of magnum's.
 	Kept []KeptCommit `json:"kept,omitempty"`
 }
@@ -30542,6 +30571,11 @@ func (l Ledger) Clone() Ledger
     Clone is a copy of l that shares no map, slice or request with it:
     the factory's look changes its step's ledger in place (a prune, a seed,
     a request's answer) and compares it with the one it read before it writes.
+
+func (l *Ledger) DateKept(now time.Time) (dated bool)
+    DateKept starts the stay of the records with no time of their own
+    (KeptCommit.Since) at now, in a list of its own, and reports whether it
+    dated any.
 
 func (l *Ledger) DropKept(refs []string) bool
     DropKept drops from the ledger's list the kept commits whose ref is among
@@ -39414,8 +39448,8 @@ func (l Layout) FactoryPRWork(repo string, number int) string
     (owner/name), <owner>/<name>/pr-<number> under factory/pr-work,
     nested as FactoryCheckout is. The factory daemon prunes the saves in it
     past 14 days (FactorySaveFolders, slots.PruneSaves); the PR's kept refs
-    (refs/magnum/factory-kept/<number>/) go 14 days after the PR closed or
-    merged.
+    (refs/magnum/factory-kept/<number>/) go once both their keep and the PR's
+    close or merge are 14 days old.
 
 func (l Layout) FactoryPRWorkSaves(repo string, number int) string
     FactoryPRWorkSaves is where the saves of the fix checkouts of PR number of
