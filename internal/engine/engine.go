@@ -125,6 +125,11 @@ type Agents interface {
 	// LoggedOut reports whether a session's agent sits on its login error,
 	// which is no dialog (login_wait.go); it presses nothing.
 	LoggedOut(ctx context.Context, s store.Session) (bool, error)
+	// LoginStuck proves a session stuck on a lost login from its CLI's own
+	// record, or says what is missing; ReplaceLoggedOut proves it again and
+	// ends its process by one signal, with no key (login_repair.go).
+	LoginStuck(ctx context.Context, s store.Session) (agents.LoginEnd, agents.LoginHold, error)
+	ReplaceLoggedOut(ctx context.Context, s store.Session, end agents.LoginEnd) error
 	Park(ctx context.Context, pr store.PR) error
 	// ParkHard is Park for an agent that will not quit: one still its
 	// pane's foreground process after ctrl+c and its kind's exit keys has
@@ -1128,9 +1133,6 @@ type Engine struct {
 	// tick, a round's settle and the heavy worker change them.
 	restartMu sync.Mutex
 	restarts  map[int64]restartMark
-	// loginQuits are the quits of sessions on their login error that did
-	// not take yet, by session id (login_wait.go), under restartMu too.
-	loginQuits map[int64]reloadWait
 
 	// hooks is the webhooks consumer's memory in shadow mode (webhooks.go).
 	hooks webhookState
@@ -1781,16 +1783,17 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// github_floor.go: the work the GitHub budget held, once it recovered,
 	// before dispatch gives the PR to another round.
 	e.continueBudgetHeld(ctx)
-	e.continuePauseHeld(ctx)    // fix_held.go: the held fixes the fixer's pause held, once it ended
-	e.endOpenHolds(ctx)         // open_hold.go: a PR whose hold ended goes on in this dispatch
-	e.ciAfterPushes(ctx)        // ci_dispatch.go: the CI of magnum's own pushes, before the look reads their starts
-	e.handOvers(ctx)            // fix_handover.go: a PR whose fix work ended flips to the factory before the look could start a loop
-	e.sweepLeaseUnreads(ctx)    // fix_lease.go: a failed read of the factory's lease lasts only while it does
-	_ = e.autofixOpen(ctx)      // fix_open.go: a loop it starts reserves its PR before dispatch can claim it
-	e.restartLoggedOut(ctx, ts) // login_wait.go: marks the agents on their login error whose login is back
-	e.restartSessions(ctx, ts)  // session_restart.go: a PR whose marked sessions park now waits in dispatch
-	e.checkServices(ctx)        // services.go: the machine's services the pools need, said once; their probes run off the tick
-	e.moveWatches(ctx)          // watch_move.go: a watch's move of its panes holds its PRs in this dispatch
+	e.continuePauseHeld(ctx)   // fix_held.go: the held fixes the fixer's pause held, once it ended
+	e.endOpenHolds(ctx)        // open_hold.go: a PR whose hold ended goes on in this dispatch
+	e.ciAfterPushes(ctx)       // ci_dispatch.go: the CI of magnum's own pushes, before the look reads their starts
+	e.handOvers(ctx)           // fix_handover.go: a PR whose fix work ended flips to the factory before the look could start a loop
+	e.sweepLeaseUnreads(ctx)   // fix_lease.go: a failed read of the factory's lease lasts only while it does
+	_ = e.autofixOpen(ctx)     // fix_open.go: a loop it starts reserves its PR before dispatch can claim it
+	e.tendLogins(ctx, ts)      // login_repair.go: the agents stuck on a lost login, once it is back
+	e.requeueMovedLogin(ctx)   // login_repair.go: a round a login paused never goes on at a head a push replaced
+	e.restartSessions(ctx, ts) // session_restart.go: a PR whose marked sessions park now waits in dispatch
+	e.checkServices(ctx)       // services.go: the machine's services the pools need, said once; their probes run off the tick
+	e.moveWatches(ctx)         // watch_move.go: a watch's move of its panes holds its PRs in this dispatch
 	e.dispatch(ctx, ts)
 	e.noteWaits(ctx, ts)
 	e.noteStatusComments(ctx) // status_comment.go: after the waits it names

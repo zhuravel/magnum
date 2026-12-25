@@ -19,6 +19,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -50,8 +51,9 @@ func (e *Engine) parkReloading(ctx context.Context, job *roundJob) ([]string, st
 		if probe.leavesProjectAlone(ctx, s) {
 			continue
 		}
-		if e.atWork(ctx, s) {
-			return quit, probe.fetched, fmt.Errorf("%s is %s and reloads the checkout's project config, so the checkout waits: %w", s.Role, deref(s.AgentStatus), agents.ErrBusy)
+		switch st := herdr.Status(deref(s.AgentStatus)); st {
+		case herdr.StatusWorking, herdr.StatusBlocked:
+			return quit, probe.fetched, fmt.Errorf("%s is %s and reloads the checkout's project config, so the checkout waits: %w", s.Role, st, agents.ErrBusy)
 		}
 		if err := e.quitReloading(ctx, job, s); err != nil { // reload_quit.go: a wait, the hard quit, or charged
 			return quit, probe.fetched, err

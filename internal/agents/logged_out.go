@@ -16,11 +16,19 @@ import (
 // elsewhere does not clear it in this process. On 2026-12-24 a judge that
 // sat there read as an agent on a dialog, so the restart that a change of
 // login brings refused it, as did the one asked for by hand, and its PR
-// needed attention three times. Such an agent is logged out: it parks and
-// quits as an idle one (restLook, parkCheckLive), and a prompt it refuses
-// says that the login is gone (loginBlocked). A dialog stays a dialog: a
-// block for a permission or a question, or a screen that shows one, is
-// never logged out, whatever error is still above it.
+// needed attention three times. Such an agent is logged out: a prompt it
+// refuses says that the login is gone (loginBlocked), and once the login is
+// back it is replaced, on proof (login_repair.go). It still takes no key
+// and no quit of an idle agent, as any blocked one. A dialog stays a
+// dialog: a block for a permission or a question, or a screen that shows
+// one, is never logged out, whatever error is still above it.
+
+// LoggedOut is good only for what harms nobody when it is wrong: not to
+// call an agent busy or on a dialog, to word a refusal or a wait, and to
+// restart an agent at rest by its ordinary park, which has checks of its
+// own. Its screen half reads words that any text can hold. Whatever ends an
+// agent's process rests on LoginStuck's proof instead (login_repair.go),
+// which reads the CLI's own record.
 
 // LoggedOut reports whether session s's agent sits on its login error: it
 // waits for its login by its pane's own word (herdr.BlockAuth), or it is at
@@ -60,22 +68,6 @@ func (m *Manager) loggedOutAt(ctx context.Context, s store.Session, p herdr.Pane
 	}
 	return !dialogShown(text) && composerShown(text) &&
 		classify(m.healthRules(m.healthKind(s)), text, m.now()).Kind == HealthLoginRequired, nil
-}
-
-// loggedOutBlock reports whether session s's agent, blocked in pane p, is
-// blocked for its lost login alone; a pane that cannot be read is not known
-// to be, so it stays blocked.
-func (m *Manager) loggedOutBlock(ctx context.Context, s store.Session, p herdr.Pane) bool {
-	if p.AgentStatus != herdr.StatusBlocked {
-		return false
-	}
-	out, err := m.loggedOutAt(ctx, s, p)
-	return err == nil && out
-}
-
-// blockOf is agent a's pane, as far as loggedOutBlock reads it.
-func blockOf(a herdr.AgentInfo) herdr.Pane {
-	return herdr.Pane{ID: a.PaneID, Agent: a.Agent, AgentStatus: a.AgentStatus, BlockKind: a.BlockKind}
 }
 
 // loginBlocked is err, a prompt's refusal by session s's agent, with

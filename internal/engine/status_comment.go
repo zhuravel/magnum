@@ -1069,7 +1069,7 @@ func (e *Engine) statusFailed(ctx context.Context, repo store.Repo, pr store.PR,
 // review's full pass while it waits (approvalPassDue: the posted line says
 // that it follows). A park whose cause is on magnum's side says that magnum
 // failed (parkedOnOurSide), and one that waits for a login that it is in line
-// for it, as a paused round and a queued PR do (waitsForLogin). It reads the registry only for a forced PR's dry
+// for it, as a paused round and a queued PR do (reviewWaitsForLogin). It reads the registry only for a forced PR's dry
 // run, a declined request, a parked PR's cause, a waiting PR's wait, a
 // draft's request, whether a round under way is a full pass, a round on the
 // reviewed head and a held review: the tick asks it of every PR.
@@ -1129,7 +1129,7 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 			v.since = *pr.LastRoundStartedAt
 		}
 		return v, true
-	case pr.State == store.PRNeedsAttention && !pr.Muted && e.waitsForLogin(ctx, pr, Wait{}):
+	case pr.State == store.PRNeedsAttention && !pr.Muted && e.reviewWaitsForLogin(ctx, pr):
 		v.stage, v.wait = statusScheduled, loginWaitWords // it goes back in line by itself (requeueLoginBlocked)
 		e.statusEarlier(ctx, pr, &v, reads.last)
 		return v, true
@@ -1153,14 +1153,14 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 		raw, _ := e.getKV(ctx, KVPRWait(pr.ID))
 		if w, ok := ParseWait(raw); ok {
 			v.wait = statusWaitWords(w, now)
-			if e.waitsForLogin(ctx, pr, w) {
+			if e.reviewWaitsForLogin(ctx, pr) {
 				v.wait = loginWaitWords
 			}
 		}
 		e.statusEarlier(ctx, pr, &v, reads.last)
 		v.asked = pr.IsDraft && e.reviewAsked(ctx, pr)
 		return v, true
-	case pr.State == store.PRPaused && e.waitsForLogin(ctx, pr, Wait{}):
+	case pr.State == store.PRPaused && e.reviewWaitsForLogin(ctx, pr):
 		v.stage, v.wait = statusScheduled, loginWaitWords // login_wait.go: the round goes on by itself
 		e.statusEarlier(ctx, pr, &v, reads.last)
 		v.asked = pr.IsDraft && e.reviewAsked(ctx, pr)

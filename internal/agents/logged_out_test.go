@@ -2,7 +2,6 @@ package agents
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -48,39 +47,6 @@ func TestAPromptRefusedOverALostLoginSaysTheLoginIsGone(t *testing.T) {
 				t.Fatalf("run %+v, %d sends, typed %q; want a failed run and nothing typed", run, sends(b), b.Typed(pane))
 			}
 		})
-	}
-}
-
-// An agent that sits on its login error parks as an idle one does: one
-// ctrl+c, its exit keys, its conversation kept for the next prompt to
-// resume. Before, its status blocked refused the park for ever, since no
-// login elsewhere clears it.
-func TestAnAgentOnItsLoginErrorParksAsAnIdleOne(t *testing.T) {
-	for _, on := range hintBackends {
-		for name, quit := range map[string]func(e *env, s store.Session) error{
-			"the early park": func(e *env, s store.Session) error {
-				_, err := e.m.ParkSessions(e.ctx, e.pr, []int64{s.ID})
-				return err
-			},
-			"the quit": func(e *env, s store.Session) error { return e.m.Quit(e.ctx, s) },
-		} {
-			t.Run(on.name+", "+name, func(t *testing.T) {
-				e, b, pane, s := idleClaudeOverShim(t, on.backend, on.traits)
-				e.wake(ownEvent(e, s, agenthooks.NameStop, proofSID))
-				b.SetBlocked(pane, KindClaude, authBlock)
-				show(b, pane, claudeLoggedOut)
-				if err := quit(e, s); err != nil {
-					t.Fatalf("quit of a logged-out agent: %v", err)
-				}
-				want := append([]string{"ctrl+c"}, e.exitKeys(KindClaude)...)
-				if got := keysPressed(b, pane); !slices.Equal(got, want) {
-					t.Fatalf("keys %q, want %q", got, want)
-				}
-				if got, _ := e.st.SessionByID(e.ctx, s.ID); got.State != store.SessionParked || store.Deref(got.SessionID) != proofSID {
-					t.Fatalf("session %+v, want parked with its conversation", got)
-				}
-			})
-		}
 	}
 }
 

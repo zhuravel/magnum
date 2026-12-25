@@ -148,8 +148,7 @@ type parkPlan struct {
 // nothing. The PR must be parkable (parkablePR) and no session's agent at
 // work or blocked, except an agent blocked on a dialog after a command of
 // magnum's own past stuckBlockAfter: those are the whole plan (stuck), and
-// the rest waits for the next tick. One on its login error counts as idle
-// (onLoginError). A session is past its threshold when it has idled its
+// the rest waits for the next tick. A session is past its threshold when it has idled its
 // role's parkAfter since its idleClock (its own last activity, or the end
 // of the PR's last round, fix job or whiteboard job if later). Every live
 // session past its own: the whole PR. Else the sessions past theirs that
@@ -173,9 +172,6 @@ func (e *Engine) planPark(ctx context.Context, prID int64, sessions []store.Sess
 		case herdr.StatusWorking:
 			return plan, false
 		case herdr.StatusBlocked:
-			if e.onLoginError(ctx, s) {
-				break // login_wait.go: on no dialog, it parks as an idle one does
-			}
 			st, ok := e.stuckAfterCommand(ctx, pr, s, now)
 			if !ok {
 				return plan, false

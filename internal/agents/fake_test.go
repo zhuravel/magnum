@@ -638,6 +638,9 @@ type env struct {
 	toasts *toastSink
 	// sigs are the signals the manager sent (Deps.Signal).
 	sigs *signalSink
+	// psRow, when set, changes the agent's row of loginStuck's process table
+	// at each read.
+	psRow func(row string) string
 	// newScratch makes a fresh scratch space on scratchVolume's fake disks
 	// (a daemon after a restart: nothing held).
 	newScratch func() *scratch.Space

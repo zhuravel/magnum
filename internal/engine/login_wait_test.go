@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/attention"
-	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -42,6 +42,22 @@ func (h *harness) loginBack() {
 	h.ag.loggedOut = nil
 	h.ag.mu.Unlock()
 	h.advance(2 * time.Minute)
+}
+
+// loginFailed records that the live agents of roles ended their last turn on
+// the login now (LoginStuck's proof), and shows them blocked there.
+func (h *harness) loginFailed(prID int64, roles ...string) {
+	h.t.Helper()
+	h.ag.mu.Lock()
+	h.ag.onLogin, h.ag.loginEnds = map[string]bool{}, map[string]time.Time{}
+	for _, r := range roles {
+		h.ag.onLogin[r], h.ag.loginEnds[r] = true, h.clock.Now()
+	}
+	h.ag.mu.Unlock()
+	for _, r := range roles {
+		h.agentStatus(prID, r, herdr.StatusBlocked)
+	}
+	h.advance(time.Second)
 }
 
 // parkedOn leaves PR #2 in needs_attention of kind with the error msg, as a
@@ -107,8 +123,9 @@ func TestAnAgentOnItsLoginErrorRestartsWhenTheLoginIsBack(t *testing.T) {
 			pr := h.reviewedPR(2, "b1")
 			h.withSessionIDs(pr.ID)
 			judge := h.liveSessionOf(pr.ID, store.RoleJudge)
-			h.agentStatus(pr.ID, store.RoleJudge, c.status)
 			h.loginGone(agents.KindCodex, store.RoleJudge)
+			h.loginFailed(pr.ID, store.RoleJudge)
+			h.agentStatus(pr.ID, store.RoleJudge, c.status)
 			h.advance(40 * time.Minute) // past min_rereview_interval
 			h.pushB2()
 			before := len(h.rd.all())
@@ -137,30 +154,6 @@ func TestAnAgentOnItsLoginErrorRestartsWhenTheLoginIsBack(t *testing.T) {
 	}
 }
 
-// A daemon that starts, or runs on, with no login pause finds an agent a
-// round left on its login error (the pause ended under an older build): it
-// restarts, and an agent on a real dialog stays as it is.
-func TestAnAgentLeftOnItsLoginErrorRestartsWithNoPauseOn(t *testing.T) {
-	h := newHarness(t)
-	pr := h.reviewedPR(2, "b1")
-	h.withSessionIDs(pr.ID)
-	judge, other := h.liveSessionOf(pr.ID, store.RoleJudge), h.liveSessionOf(pr.ID, "claude-simplify")
-	h.agentStatus(pr.ID, "claude-simplify", herdr.StatusBlocked) // a permission prompt
-	h.tick()
-	if marks := h.e.restartMarks(h.ctx); len(marks) != 0 {
-		t.Fatalf("an agent on a dialog is to restart: %+v", marks)
-	}
-	h.agentStatus(pr.ID, "claude-simplify", herdr.StatusIdle)
-	h.agentStatus(pr.ID, store.RoleJudge, herdr.StatusBlocked)
-	h.ag.mu.Lock()
-	h.ag.onLogin = map[string]bool{store.RoleJudge: true}
-	h.ag.mu.Unlock()
-	h.tick()
-	if a, b := h.sessionState(judge.ID), h.sessionState(other.ID); a != store.SessionParked || b != store.SessionLive {
-		t.Fatalf("the judge is %s and claude-simplify %s, want parked and live", a, b)
-	}
-}
-
 // A pinned PR's sessions are the operator's: magnum restarts none, and no
 // round prompts the one on its login error, which would only refuse and
 // pause the kind again, each minute.
@@ -186,72 +179,6 @@ func TestAPinnedPRsAgentOnItsLoginErrorHoldsItsRound(t *testing.T) {
 	}
 	if w, _ := h.waitOf(2); !strings.Contains(w.Detail, "login error") {
 		t.Fatalf("the PR's wait = %+v, want the agent's login error", w)
-	}
-}
-
-// An agent on its login error that does not leave as an idle one does is
-// quit the hard way: at once where it only stayed or could not be proven at
-// rest, its composer's text saved first and cleared only once it stayed, a
-// screen with no composer (a login menu) closed after reloadQuitHardAfter.
-// One on a real dialog keeps magnum's rule: no key.
-func TestAnAgentOnItsLoginErrorThatStaysIsQuitTheHardWay(t *testing.T) {
-	storetest.Parallel(t)
-	look := func(cause agents.QuitLook, digest string) error {
-		return &agents.QuitLookError{Cause: cause, Digest: digest, What: "its screen", When: "before its keys"}
-	}
-	for _, c := range []struct {
-		name    string
-		err     error
-		onLogin bool
-		atOnce  string // the hard quit of the first try ("" none)
-		later   string // the hard quit once the state lasted ("" none)
-	}{
-		{"unproven at rest", look(agents.LookUnproven, ""), true, "quit_hard", "quit_hard"},
-		{"text in its composer", look(agents.LookComposer, "d1"), true, "", "quit_hard"},
-		{"no composer on its screen", look(agents.LookComposer, ""), true, "", "quithard"},
-		{"a dialog on its screen", look(agents.LookDialog, ""), true, "", ""},
-		{"herdr does not answer", herdr.ErrUnavailable, true, "", ""},
-		{"a real dialog, no login error", look(agents.LookUnproven, ""), false, "", ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h := newHarness(t)
-			h.cfg.Daemon.ParkIdleAfter = config.Duration{} // the restart alone acts
-			pr := h.reviewedPR(2, "b1")
-			h.withSessionIDs(pr.ID)
-			judge := h.liveSessionOf(pr.ID, store.RoleJudge)
-			h.ag.mu.Lock()
-			h.ag.parkSessionsErr, h.ag.quitErr = c.err, c.err
-			h.ag.onLogin = map[string]bool{store.RoleJudge: c.onLogin}
-			h.ag.mu.Unlock()
-			hard := func() string {
-				for _, kind := range []string{"quit_hard", "quithard"} {
-					if h.ag.count(kind+":"+itoa(pr.ID)+":"+store.RoleJudge) > 0 {
-						return kind
-					}
-				}
-				return ""
-			}
-			h.e.markRestart(h.ctx, []store.Session{judge}, restartLoginBack)
-			h.tick()
-			if got := hard(); got != c.atOnce {
-				t.Fatalf("first try: hard quit %q, want %q (%v)", got, c.atOnce, h.ag.all())
-			}
-			for range 30 {
-				h.advance(3 * time.Minute)
-				h.tick()
-			}
-			if got := hard(); got != c.later {
-				t.Fatalf("later: hard quit %q, want %q (%v)", got, c.later, h.ag.all())
-			}
-			evs := h.events(eventRestartForced)
-			live := h.sessionState(judge.ID) == store.SessionLive
-			if live != (c.later == "") || (len(evs) == 1) != (c.later != "") {
-				t.Fatalf("live %v, %s events %+v", live, eventRestartForced, evs)
-			}
-			if terms := h.ag.terms(); c.later == "quit_hard" && (len(terms) != 1 || terms[0].DraftDir == "") {
-				t.Fatalf("hard quit on the terms %+v, want one with the PR's drafts folder", terms)
-			}
-		})
 	}
 }
 
@@ -410,20 +337,18 @@ func TestAPRRaisedForAnAgentOnItsLoginErrorGoesBackInLine(t *testing.T) {
 	h.wantState(2, store.PRRereviewPending)
 }
 
-// A drain for a reboot named an agent on its login error as one whose
-// dialog a person must answer; it parks as an idle one does.
+// A drain for a reboot named an agent on its login error as one whose dialog
+// a person must answer: it has none, so the drain names it for what it is.
 func TestADrainAsksNobodyToAnswerALoginError(t *testing.T) {
 	h := newHarness(t)
 	pr := h.reviewedPR(2, "b1")
 	h.agentStatus(pr.ID, store.RoleJudge, herdr.StatusBlocked)
-	if got := h.e.blockedSessions(h.ctx); len(got) != 1 {
-		t.Fatalf("an agent on a dialog: %v, want it named", got)
+	if got := h.e.blockedSessions(h.ctx); len(got) != 1 || !strings.Contains(got[0], "shows a dialog") {
+		t.Fatalf("an agent on a dialog: %v, want its dialog named", got)
 	}
-	h.ag.mu.Lock()
-	h.ag.onLogin = map[string]bool{store.RoleJudge: true}
-	h.ag.mu.Unlock()
-	if got := h.e.blockedSessions(h.ctx); len(got) != 0 {
-		t.Fatalf("an agent on its login error: %v, want none", got)
+	h.loginFailed(pr.ID, store.RoleJudge)
+	if got := h.e.blockedSessions(h.ctx); len(got) != 1 || strings.Contains(got[0], "dialog") || !strings.Contains(got[0], "login error") {
+		t.Fatalf("an agent on its login error: %v, want its login error named and no dialog", got)
 	}
 }
 
@@ -441,48 +366,14 @@ func TestTheRoundsReadTheLoginPause(t *testing.T) {
 	}
 }
 
-// Everywhere else an agent on its login error counts as one at rest: a
-// fresh judge or a rotation quits it, a moved checkout parks it, the idle
-// park takes it. Each left it as an agent on a dialog.
-func TestAnAgentOnItsLoginErrorCountsAsOneAtRest(t *testing.T) {
+// The daemon gives every pipeline the engine's answer: without it a round's
+// judge that fails while its kind waits for a login ends the round failed.
+func TestTheDaemonGivesItsPipelinesTheLoginPause(t *testing.T) {
 	h := newHarness(t)
-	pr := h.reviewedPR(2, "b1")
-	h.withSessionIDs(pr.ID)
-	h.agentStatus(pr.ID, store.RoleJudge, herdr.StatusBlocked)
-	h.agentStatus(pr.ID, store.RoleClaude, herdr.StatusBlocked)
-	h.ag.mu.Lock()
-	h.ag.reloads = map[string]bool{store.RoleClaude: true}
-	h.ag.mu.Unlock()
-	repo, err := h.st.RepoByFullName(h.ctx, "talkable/talkable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	job := &roundJob{pr: h.pr(2), repo: repo}
-	h.hd.mu.Lock()
-	h.hd.agents = nil // herdr drops an agent once it quit
-	h.hd.mu.Unlock()
-	h.advance(h.cfg.Daemon.ParkIdleAfter.Duration + time.Hour)
-	live, err := h.st.LiveSessions(h.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	look := func() (parks, renews bool, reload error) {
-		t.Helper()
-		_, parks = h.e.planPark(h.ctx, pr.ID, live, h.clock.Now())
-		renews, err := h.e.quitToRenew(h.ctx, h.liveSessionOf(pr.ID, store.RoleJudge), "test")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _, reload = h.e.parkReloading(h.ctx, job)
-		return parks, renews, reload
-	}
-	if parks, renews, reload := look(); parks || renews || reload == nil {
-		t.Fatalf("on a dialog: parks %v, renews %v, the checkout's wait %v; want no, no and a wait", parks, renews, reload)
-	}
-	h.ag.mu.Lock()
-	h.ag.onLogin = map[string]bool{store.RoleJudge: true, store.RoleClaude: true}
-	h.ag.mu.Unlock()
-	if parks, renews, reload := look(); !parks || !renews || reload != nil {
-		t.Fatalf("on the login error: parks %v, renews %v, the checkout's wait %v; want yes, yes and none", parks, renews, reload)
+	r := &pipeline.Runner{}
+	hookApp(&app.App{Pipeline: map[string]*pipeline.Runner{"example": r}}, h.e)
+	h.loginGone(agents.KindCodex)
+	if r.LoginPaused == nil || !r.LoginPaused(h.ctx, agents.KindCodex) || r.LoginPaused(h.ctx, agents.KindClaude) {
+		t.Fatal("a pipeline does not read the engine's login pause")
 	}
 }

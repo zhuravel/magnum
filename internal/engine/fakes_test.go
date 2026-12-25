@@ -1169,9 +1169,16 @@ type fakeAgents struct {
 	loggedOut map[string]bool
 	// onLogin names the roles whose live sessions LoggedOut reports on
 	// their login error.
-	onLogin    map[string]bool
-	loginStamp map[string]string // LoginStamp per kind ("" = no login file)
-	resumeIDs  map[agents.Role]string
+	onLogin map[string]bool
+	// loginEnds are what LoginStuck proves, by role (a role left out:
+	// loginHolds, else no_proof); replaceErr is ReplaceLoggedOut's error,
+	// replaceHook runs before it.
+	loginEnds   map[string]time.Time
+	loginHolds  map[string]agents.LoginHold
+	replaceErr  error
+	replaceHook func()
+	loginStamp  map[string]string // LoginStamp per kind ("" = no login file)
+	resumeIDs   map[agents.Role]string
 	// resumeParked: ResumeID answers, for a role resumeIDs leaves out, the
 	// session id of the role's newest parked or lost session, as
 	// agents.Manager.ResumeID does.
@@ -1608,6 +1615,51 @@ func (f *fakeAgents) LoginStamp(kind string) string {
 	return f.loginStamp[kind]
 }
 
+// deaf is the refusal of a park or a quit of s when it sits blocked on its
+// login error: no key moves that agent, only the signal ReplaceLoggedOut
+// stands for (nil: s is not such a one).
+func (f *fakeAgents) deaf(s store.Session) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.onLogin[s.Role] || !isLive(s) || deref(s.AgentStatus) != string(herdr.StatusBlocked) {
+		return nil
+	}
+	return fmt.Errorf("%s is blocked: %w", s.Role, agents.ErrBusy)
+}
+
+// LoginStuck answers as loginEnds and loginHolds say.
+func (f *fakeAgents) LoginStuck(_ context.Context, s store.Session) (agents.LoginEnd, agents.LoginHold, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if hold := f.loginHolds[s.Role]; hold != "" || !f.onLogin[s.Role] {
+		return agents.LoginEnd{}, cmp.Or(hold, agents.LoginHoldNotLoggedOut), nil
+	}
+	at := f.loginEnds[s.Role]
+	if at.IsZero() {
+		return agents.LoginEnd{}, agents.LoginHoldNoProof, nil
+	}
+	return agents.LoginEnd{Session: s.ID, Pane: deref(s.HerdrPaneID), Conversation: deref(s.SessionID), At: at}, "", nil
+}
+
+// ReplaceLoggedOut parks the session, as agents.Manager does once its signal
+// ended the agent.
+func (f *fakeAgents) ReplaceLoggedOut(ctx context.Context, s store.Session, _ agents.LoginEnd) error {
+	f.record("replace_logged_out:" + s.Role)
+	f.mu.Lock()
+	err, hook := f.replaceErr, f.replaceHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	delete(f.onLogin, s.Role)
+	f.mu.Unlock()
+	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionLive}, store.SessionParked, nil)
+}
+
 // LoggedOut answers for the roles onLogin names.
 func (f *fakeAgents) LoggedOut(_ context.Context, s store.Session) (bool, error) {
 	f.mu.Lock()
@@ -1656,6 +1708,11 @@ func (f *fakeAgents) parkSessions(ctx context.Context, pr store.PR) error {
 		return err
 	}
 	for _, s := range ss {
+		if err := f.deaf(s); err != nil {
+			return err
+		}
+	}
+	for _, s := range ss {
 		if s.State == store.SessionLive || s.State == store.SessionStarting {
 			_ = f.st.TransitionSession(ctx, s.ID, []string{s.State}, store.SessionParked, nil)
 		}
@@ -1697,6 +1754,11 @@ func (f *fakeAgents) ParkSessions(ctx context.Context, pr store.PR, ids []int64)
 	f.mu.Lock()
 	err, ok := f.parkSessionsErr, f.parkSessionsOK
 	f.mu.Unlock()
+	for _, s := range ss {
+		if derr := f.deaf(s); derr != nil {
+			return nil, derr
+		}
+	}
 	var parked []store.Session
 	for _, s := range ss {
 		if err == nil || slices.Contains(ok, s.Role) {
@@ -1774,8 +1836,8 @@ func (f *fakeAgents) Quit(ctx context.Context, s store.Session) error {
 	if onQuit != nil {
 		onQuit(s)
 	}
-	if quitErr != nil {
-		return quitErr
+	if err := cmp.Or(quitErr, f.deaf(s)); err != nil {
+		return err
 	}
 	return f.st.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, store.SessionParked, nil)
 }

@@ -307,9 +307,11 @@ type Deps struct {
 	// takes; nil = none.
 	HookFailure func(session store.Session, failure StopFailure, screen Health)
 	// Signal sends sig to process pid, or to the process group -pid when
-	// pid is negative (the daemon passes syscall.Kill). Only StopShell
-	// signals, and only processes of a command it proved an own run of
-	// magnum (ownShell, captureJob). nil = nothing is ever signalled, so a
+	// pid is negative (the daemon passes syscall.Kill). StopShell signals
+	// processes of a command it proved an own run of magnum (ownShell,
+	// captureJob), EndLeftovers what an agent left running, and
+	// ReplaceLoggedOut the one process of an agent it proved stuck on a lost
+	// login. nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
 	// HeldVolume answers, for the folder dir of a pane on a hint backend

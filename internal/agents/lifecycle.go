@@ -865,7 +865,7 @@ func (m *Manager) parkCheckRuns(ctx context.Context, pr store.PR) error {
 }
 
 // parkCheckLive refuses (ErrBusy) while a live session's agent works or is
-// blocked (but for its lost login alone, loggedOutBlock), or a live shell role's pane runs a command, and records the
+// blocked, or a live shell role's pane runs a command, and records the
 // session ids herdr shows (live[i].SessionID too).
 func (m *Manager) parkCheckLive(ctx context.Context, pr store.PR, snap herdr.Snapshot, live []store.Session) error {
 	panes := paneIndex(snap)
@@ -876,7 +876,7 @@ func (m *Manager) parkCheckLive(ctx context.Context, pr store.PR, snap herdr.Sna
 			if !ok {
 				continue // its surviving pane, if any, is checked with the workspace
 			}
-			if a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked && !m.loggedOutBlock(ctx, s, blockOf(a)) {
+			if a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked {
 				return fmt.Errorf("agents: park pr %d: %s is %s: %w", pr.Number, Role(s.Role).Label(), a.AgentStatus, ErrBusy)
 			}
 			if v := reportedID(a.AgentSession); v != "" {
@@ -897,14 +897,13 @@ func (m *Manager) parkCheckLive(ctx context.Context, pr store.PR, snap herdr.Sna
 }
 
 // parkCheckPane refuses (ErrBusy) a pane about to be closed or interrupted
-// unless it holds an idle agent, one blocked for its lost login alone
-// (loggedOutBlock) or an idle shell.
+// unless it holds an idle agent or an idle shell.
 func (m *Manager) parkCheckPane(ctx context.Context, pr store.PR, snap herdr.Snapshot, p herdr.Pane) error {
 	for _, a := range snap.Agents {
 		if a.PaneID != p.ID {
 			continue
 		}
-		if a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked && !m.loggedOutBlock(ctx, store.Session{AgentKind: &a.Agent}, blockOf(a)) {
+		if a.AgentStatus == herdr.StatusWorking || a.AgentStatus == herdr.StatusBlocked {
 			return fmt.Errorf("agents: park pr %d: agent %s in pane %s is %s: %w", pr.Number, a.Name, p.ID, a.AgentStatus, ErrBusy)
 		}
 		return nil

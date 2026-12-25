@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -196,9 +197,8 @@ func (e *Engine) restartSessions(ctx context.Context, ts tickState) {
 
 // restartBlocked says why the PR's marked sessions cannot park now ("" =
 // they can): a round, a fix or a whiteboard job holds the PR, or another
-// park does; one of its agents works or is blocked on a dialog (busy: the
-// tick saw one of its live agents at work), never one on its login error,
-// which only a restart ends (atWork); the PR or its slot is pinned; a human typed
+// park does; one of its agents works or is blocked (busy: the tick saw one
+// of its live agents at work); the PR or its slot is pinned; a human typed
 // into its panes within human_cooldown; its last park failed and waits out
 // its backoff (parkHeld). all are the PR's live sessions.
 func (e *Engine) restartBlocked(ctx context.Context, pr store.PR, marked, all []store.Session, busy bool, now time.Time) string {
@@ -206,8 +206,9 @@ func (e *Engine) restartBlocked(ctx context.Context, pr store.PR, marked, all []
 		return "its agents are at work"
 	}
 	for _, s := range marked {
-		if e.atWork(ctx, s) {
-			return s.Role + " is " + deref(s.AgentStatus)
+		switch st := herdr.Status(deref(s.AgentStatus)); st {
+		case herdr.StatusWorking, herdr.StatusBlocked:
+			return s.Role + " is " + string(st)
 		}
 	}
 	if e.pinnedPR(ctx, pr) {
@@ -317,9 +318,7 @@ func (e *Engine) restartJob(prID int64, at time.Time) func(ctx context.Context) 
 
 // parkToRestart parks sessions of pr: the resumable ones (resumableSession)
 // through the early park, the others by Quit once the early park parked
-// all of its own. One on its login error that does not go that way is quit
-// the hard way (quitLoggedOut). It returns the sessions it parked beside
-// the failures.
+// all of its own. It returns the sessions it parked beside the failures.
 func (e *Engine) parkToRestart(ctx context.Context, pr store.PR, sessions []store.Session) ([]store.Session, error) {
 	var resumable, other []store.Session
 	for _, s := range sessions {
@@ -338,20 +337,13 @@ func (e *Engine) parkToRestart(ctx context.Context, pr store.PR, sessions []stor
 		got, err := e.d.Agents.ParkSessions(ctx, pr, ids)
 		parked = append(parked, got...)
 		if err != nil {
-			left := slices.DeleteFunc(slices.Clone(resumable), func(s store.Session) bool {
-				return slices.ContainsFunc(got, func(g store.Session) bool { return g.ID == s.ID })
-			})
-			quit, err := e.quitLoggedOut(ctx, pr, left, err)
-			if parked = append(parked, quit...); err != nil {
-				return parked, err
-			}
+			return parked, err
 		}
 	}
 	var errs []error
 	for _, s := range other {
 		if err := e.d.Agents.Quit(ctx, s); err != nil {
-			quit, err := e.quitLoggedOut(ctx, pr, []store.Session{s}, err)
-			parked, errs = append(parked, quit...), append(errs, err)
+			errs = append(errs, err)
 			continue
 		}
 		parked = append(parked, s)
@@ -483,7 +475,10 @@ func (e *Engine) requestRestartSessions(ctx context.Context, p RestartSessionsPa
 	herdrDown := e.herdrUp != nil && !*e.herdrUp
 	for _, id := range slices.Sorted(maps.Keys(byPR)) {
 		all := sessionsOf(live, id)
-		busy := slices.ContainsFunc(all, func(s store.Session) bool { return e.atWork(ctx, s) })
+		busy := slices.ContainsFunc(all, func(s store.Session) bool {
+			st := herdr.Status(deref(s.AgentStatus))
+			return st == herdr.StatusWorking || st == herdr.StatusBlocked
+		})
 		if !herdrDown && e.queueRestart(ctx, id, byPR[id], all, busy, at) {
 			now += len(byPR[id])
 		} else {

@@ -999,6 +999,10 @@ var ErrIdentityUnavailable = errors.New("its GitHub env cannot be made now")
     identity whose env cannot be made now (its token's request got no answer
     from GitHub): a later try may make it, so what needs the env can wait.
 
+var ErrLoginChanged = errors.New("the session is not as it was proven")
+    ErrLoginChanged is ReplaceLoggedOut's answer when the session is not as
+    LoginStuck had proven it: nothing was done.
+
 var ErrNoIdentity = errors.New("the identity is not declared")
     ErrNoIdentity is Deps.IdentityEnv's error for an identity that is not
     declared.
@@ -1947,9 +1951,11 @@ type Deps struct {
 	// takes; nil = none.
 	HookFailure func(session store.Session, failure StopFailure, screen Health)
 	// Signal sends sig to process pid, or to the process group -pid when
-	// pid is negative (the daemon passes syscall.Kill). Only StopShell
-	// signals, and only processes of a command it proved an own run of
-	// magnum (ownShell, captureJob). nil = nothing is ever signalled, so a
+	// pid is negative (the daemon passes syscall.Kill). StopShell signals
+	// processes of a command it proved an own run of magnum (ownShell,
+	// captureJob), EndLeftovers what an agent left running, and
+	// ReplaceLoggedOut the one process of an agent it proved stuck on a lost
+	// login. nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
 	// HeldVolume answers, for the folder dir of a pane on a hint backend
@@ -2595,6 +2601,35 @@ type LeaderKeys interface {
     keys this way, for the process their look proved (idlePrompt); a Herdr
     without it gets none there (leaderKeys).
 
+type LoginEnd struct {
+	Session      int64
+	Pane         string
+	PID          int
+	Started      string // the process's start, as the process table words it
+	Conversation string
+	Run          string
+	At           time.Time
+}
+    LoginEnd is the proof that a session is stuck on a lost login: what of it
+    was looked at (its pane, the process that leads it by pid and start, its
+    conversation) and the turn that failed (its run, and when its CLI recorded
+    the error). Two looks that found the same are equal.
+
+type LoginHold string
+    LoginHold is why a session is not replaced for a lost login, one of a fixed
+    list ("" = it may be).
+
+const (
+	LoginHoldNotLoggedOut LoginHold = "not_logged_out" // its pane does not wait for its login: a dialog, work, or an agent at rest
+	LoginHoldNoProof      LoginHold = "no_proof"       // its own record does not say that its last turn ended on the login
+	LoginHoldRunning      LoginHold = "running"        // a run of it is in flight
+	LoginHoldDialog       LoginHold = "dialog"         // its screen shows a dialog
+	LoginHoldDraft        LoginHold = "draft"          // its composer holds text, a person's draft perhaps
+	LoginHoldUnreadable   LoginHold = "unreadable"     // its screen shows no composer
+	LoginHoldNoProcess    LoginHold = "no_process"     // the one process of its agent, by pid and start, cannot be told
+)
+    The holds, in the order LoginStuck looks for them.
+
 type Manager struct {
 	// Has unexported fields.
 }
@@ -2926,6 +2961,16 @@ func (m *Manager) LoginStamp(kind string) string
     a CODEX_HOME that only a role's own env sets (config.Role.Env) is not seen,
     while the launches of that role read it (codexOff).
 
+func (m *Manager) LoginStuck(ctx context.Context, s store.Session) (end LoginEnd, hold LoginHold, err error)
+    LoginStuck reports whether session s is stuck on a lost login, by proof:
+    its agent, of its kind, blocked in its pane for its login (LoggedOut);
+    no run of it in flight; its CLI's own record of the conversation ending on
+    an authentication error, in the turn of the session's newest prompted run
+    or one after it (loginEndOf); a screen with no dialog and a bare composer;
+    and the agent's own process leading its pane (loginProcess). Otherwise hold
+    says what is missing. An error is a read that failed, which proves nothing.
+    It presses nothing.
+
 func (m *Manager) NewRun(ctx context.Context, pr store.PR, role Role, kind string, round int) (store.Run, error)
     NewRun inserts a pending run for pr's role (a configured role name or
     alias; the run gets the name): id = NewRunID, target_sha = pr.HeadSHA,
@@ -3247,6 +3292,18 @@ func (m *Manager) ReloadsProject(ctx context.Context, s store.Session) bool
     conversation) before it moves the checkout, and its next start decides with
     the new head (checkoutProject). False for a kind without project_untrust:
     a changed config would load anyway.
+
+func (m *Manager) ReplaceLoggedOut(ctx context.Context, s store.Session, end LoginEnd) error
+    ReplaceLoggedOut ends the agent of session s, which LoginStuck proved stuck
+    on a lost login as end, and retires the session: under the session's turn
+    at its pane it reads the row again and proves it all again, looks at the
+    process once more right before it acts, and only when nothing changed (else
+    ErrLoginChanged, nothing done) sends that process one SIGTERM. No key is
+    typed, no group is signalled and no SIGKILL follows: an agent that ignores
+    the signal is a person's, and the error says so. Once its pane is an idle
+    shell the session retires as after any quit: parked when its conversation
+    can be resumed, for the next prompt to resume in a new process under the
+    login of then, else closed.
 
 func (m *Manager) ResumeID(ctx context.Context, prID int64, role Role) (string, error)
     ResumeID is the session id to resume for a PR role: the newest parked or
@@ -13861,6 +13918,11 @@ type Agents interface {
 	// LoggedOut reports whether a session's agent sits on its login error,
 	// which is no dialog (login_wait.go); it presses nothing.
 	LoggedOut(ctx context.Context, s store.Session) (bool, error)
+	// LoginStuck proves a session stuck on a lost login from its CLI's own
+	// record, or says what is missing; ReplaceLoggedOut proves it again and
+	// ends its process by one signal, with no key (login_repair.go).
+	LoginStuck(ctx context.Context, s store.Session) (agents.LoginEnd, agents.LoginHold, error)
+	ReplaceLoggedOut(ctx context.Context, s store.Session, end agents.LoginEnd) error
 	Park(ctx context.Context, pr store.PR) error
 	// ParkHard is Park for an agent that will not quit: one still its
 	// pane's foreground process after ctrl+c and its kind's exit keys has

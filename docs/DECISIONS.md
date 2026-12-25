@@ -9756,21 +9756,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   one on a dialog, which nothing quits, and a login error never leaves the screen by itself.
   - The fact: `agents.Manager.LoggedOut` reads a session's pane now. It is logged out when the pane backend blocks
     it for `auth` (`herdr.BlockAuth`), or, blocked with no reason given or at rest, its screen shows a composer, no
-    dialog and, as its latest error, its kind's own `login_required` pattern (`[kinds.*.health_patterns]`). No role and no CLI is named in the engine or the pipeline. A pane that cannot be
-    read, and any other block, stays a dialog, on which magnum presses no key.
+    dialog and, as its latest error, its kind's own `login_required` pattern (`[kinds.*.health_patterns]`). No role
+    and no CLI is named in the engine or the pipeline. A pane that cannot be read, and any other block, stays a
+    dialog, on which magnum presses no key.
   - The round (`pipeline/login_wait.go`): a judge's prompt refused for the login, and any failure of a judge whose
     kind is paused for a login at that moment (`Runner.LoginPaused`), ends `login_required`: the PR pauses, is not
     charged, and goes on by itself. A result or a review the judge did leave stands. A round whose judge took no
     prompt is refunded (`login`). A refused prompt pauses the kind without a proof: the login file's stamp holds a
     pause only for a run that failed on the login after it took its prompt.
   - The agents (`engine/login_wait.go`): one on its login error is not at work and on no dialog, for the stale-agent
-    look, the restart, the idle park, a fresh judge, a moved checkout and the reboot drain. Once its kind is paused
-    for no login it restarts: on each tick when its pane blocks (a pause that ended under an older build or while the
-    daemon was down, a round that ended long ago), and at the end of the login pause, by whatever way it ends, also
-    when it is at rest. One that does not leave as an idle agent does is quit the hard way: at once when it only
-    stayed, a composer's text after it stayed `human_cooldown` and saved to the PR's drafts folder first, a screen
-    with no composer closed after 3 minutes (`agent.restart_forced`). A pinned PR's agents stay, and its round waits
-    and says so.
+    look and the dispatch, and the reboot drain names its login error. At the end of the login pause, by whatever way
+    it ends, one at rest restarts as an idle agent does. One its pane blocks takes no key and no quit; the next entry
+    is about it. A pinned PR's agents stay, and its round waits and says so.
+  - The hold: a review that waits for a login (`Engine.reviewWaitsForLogin`) is held by its kind's login pause alone.
+    It ends when a login check ends the pause (with the login file unchanged, 2 hours after it), with
+    `magnum resume --tool`, or when the PR closes, which takes it out of line.
   - The PRs: one in needs_attention only for this goes back in line once no login pause holds its judge's kind, at a
     health check or the daemon's start (`pr.login_back`): the kind `blocked` with the refusal naming the login, or
     with its judge on its login error now. An `agent_busy` one goes back through the stale episode's end.
@@ -9785,6 +9785,50 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAJudgePromptRefusedForItsLoginWaitsForTheLogin, TestAJudgesFailureWhileItsKindWaitsForALoginIsThatWait,
     TestAJudgesOwnResultStandsWhileItsKindWaitsForALogin, TestAReviewerPromptRefusedForItsLoginIsNoDialog
     (pipeline); the tests of `login_wait_test.go` (engine).
+- **A session stuck on a lost login is replaced once, on proof** (2026-12-25). An agent its pane blocks for its login
+  stays so after the login is back: it takes no prompt, no key moves it, and a login made elsewhere never reaches its
+  process. On the evening of the entry above two ctrl+c by hand did nothing, a SIGTERM to the process ended the agent
+  at once, and the daemon parked the session and reviewed the latest head by itself within a minute. Ending the process
+  is the wrong step for an agent that asks a question or that a person works with, so magnum does it on proof, and once.
+  - The proof (`agents.Manager.LoginStuck`): the last user or assistant record of the session's own transcript is the
+    one Claude Code writes for an API call its login failed (`isApiErrorMessage`, `error: "authentication_failed"`),
+    after magnum's last prompt in the file's own order; only bookkeeping rows may follow it. The screen's words, a
+    warning and a subagent's error prove nothing. Its pane must be blocked for the login, no run of it in flight, no
+    dialog on its screen and its composer bare. `LoggedOut`, which reads words on the screen, serves only what harms
+    nobody when wrong (not to call an agent busy, the words of a wait). Codex writes no such record, so a Codex
+    session is never replaced: the PR needs you.
+  - The login (`Engine.loginProved`): a login check passed after that turn failed. The check that ended the kind's
+    pause counts. A pause that ended by time or by `magnum resume` does not: then the login file or the account must
+    have changed after the failure, and a check asked now must pass.
+  - Nobody there: a pin, a held slot, a person in the PR's panes since the failure or within `human_cooldown`, and any
+    of these that cannot be read, keep the agent.
+  - The act (`ReplaceLoggedOut`): under the PR's reservation all of it is read again and must be the same (pane,
+    conversation, run, time of the failure, and the process by pid and start). Then the process is read once more: it
+    must still lead the pane's foreground under the pane's shell, be named by the backend as the kind's program, and
+    have the same start. It gets one SIGTERM and no key. No group is signalled, no SIGKILL follows, and without a pid
+    or a start nothing is sent. Once the pane is an idle shell the session parks as after any quit, and the next
+    prompt resumes the conversation in a new process.
+  - The signal goes through `agents.Deps.Signal`, which StopShell and EndLeftovers use already, with its fake. It is
+    apart from `internal/runaway`, whose signaler kills whole process groups by CPU and memory and by design knows no
+    session: this one ends one process because of what its conversation says.
+  - One try an incident (session and time of the failure), written to kv (`login.incident.<session>`) before the act,
+    so a daemon's restart does not repeat it. A try that found the session changed did nothing and does not count.
+    After a failed try, or 20 minutes after the login is back when something is missing, the PR needs you
+    (`agent_busy`, with the plain cause) and goes back in line by itself once the agent is gone. A pin, a person at
+    work and a run in flight only wait.
+  - The events, fixed shape: `login.incident`, `login.repair_begin`, `login.repair_none`, `login.repair_failed`,
+    `login.repaired`, `login.needs_person`, each with `incident`, `session`, `role`, `kind`, `run`, `cause`,
+    `failed_at` and `at`. Events and kv do for the query; a table of its own would hold the same.
+  - One review: a round the login paused on a head that a push replaced goes back in line once the login is back, and
+    is not continued, which would review the old head and then the new one. It is given back to the day's cap, waits
+    for the throttle as any PR and runs only while its watch accepts it. When its judge wrote that it posted its
+    review, it continues, which adopts that review. No judge is replaced with a run in flight, and every ended judge
+    turn read GitHub for its marker or is adopted by the next round on its head (`findUnverified`).
+  - Rejected: quitting such an agent the hard way on the screen's words (built first, dropped: it types keys, which
+    did nothing that evening, and a dialog can stand under an old login error); closing the pane (nothing proves which
+    process that ends, and the person's screen goes with it); a second try; a try on a login pause's end by time.
+  - Tests: `login_repair_test.go` (agents and engine); TestALoginLostInARoundEndsInOneReviewOfTheLatestHead replays
+    the evening.
 
 ## Screens and commands
 

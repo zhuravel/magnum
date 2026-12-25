@@ -355,10 +355,15 @@ func (e *Engine) blockedSessions(ctx context.Context) []string {
 	}
 	var out []string
 	for _, s := range live {
-		if herdr.Status(deref(s.AgentStatus)) != herdr.StatusBlocked || e.onLoginError(ctx, s) {
+		if herdr.Status(deref(s.AgentStatus)) != herdr.StatusBlocked {
 			continue
 		}
 		pr := e.prWords(ctx, s.PRID)
+		if e.onLoginError(ctx, s) { // no dialog to answer (login_repair.go)
+			out = append(out, fmt.Sprintf("%s of %s sits on its login error: magnum replaces it once the login is back, or end it in its pane (`magnum open %s`)",
+				s.Role, pr, pr))
+			continue
+		}
 		out = append(out, fmt.Sprintf("%s of %s shows a dialog: answer it in its pane (`magnum open %s`)", s.Role, pr, pr))
 	}
 	return out

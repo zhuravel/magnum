@@ -576,6 +576,9 @@ func (e *Engine) attentionRole(ctx context.Context, prID int64, kind string) str
 		if r, ok := e.staleRecOf(ctx, prID); ok {
 			return r.Role // busy_stale.go: the finished round's agent that holds the PR
 		}
+		if role := e.loginStuckRole(ctx, prID); role != "" {
+			return role // login_repair.go: the agent stuck on its login error
+		}
 	}
 	if kind == attention.KindFix {
 		if pr, err := e.st.PRByID(ctx, prID); err == nil {
@@ -640,6 +643,9 @@ func (e *Engine) health(ctx context.Context) {
 					tool, p.Reason, humanDuration(loginStampHold)), nil)
 				continue
 			}
+		}
+		if p.Reason == string(agents.HealthLoginRequired) && e.d.Agents != nil {
+			e.setKV(ctx, kvLoginProved(tool), store.FormatTime(now)) // login_repair.go: by the check, not by time
 		}
 		e.clearToolPause(ctx, tool)
 		e.event(ctx, "info", "tool:"+tool, "tool.resumed", fmt.Sprintf("%s pause (%s) ended", tool, p.Reason), nil)

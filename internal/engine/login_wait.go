@@ -9,22 +9,25 @@ package engine
 // be on a dialog. An agent on its login error (agents.Manager.LoggedOut) is
 // on no dialog:
 //   - it does not count as an agent of its PR at work or on a dialog
-//     (observe, planStale, restartBlocked, planPark, the reboot drain);
-//   - once its kind is paused for no login, it restarts, whatever brought
-//     the login back (restartLoggedOut on each tick for one its pane shows
-//     blocked, restartAfterLogin at the pause's end for one at rest too),
-//     the hard way when it does not go as an idle agent does
-//     (quitLoggedOut);
+//     (observe, planStale), and a reboot's drain names it for what it is;
+//   - once its login is back, one at rest restarts as an idle agent does
+//     (restartAfterLogin), and a blocked one, which leaves by no key, is
+//     replaced once, on proof (login_repair.go);
 //   - a PR a round left in needs_attention only for it goes back in line
 //     then (requeueLoginBlocked; an agent_busy one through endStale).
+//
+// Every wait here has an owner and an end. A review that waits for a login
+// (reviewWaitsForLogin) is held by its kind's login pause, and by nothing
+// of its own: it goes on once a login check ends that pause (health; after
+// loginStampHold also with the login file unchanged), once you end it
+// (`magnum resume --tool`), and never when the PR closes first, which takes
+// it out of line as it does any waiting PR (poll).
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -39,18 +42,15 @@ const (
 
 	// eventLoginBack is recorded (info) under a PR that went back in line
 	// because only a lost login had parked it (requeueLoginBlocked; data to,
-	// kind). eventRestartForced is recorded (warn) under the PR of a session
-	// on its login error that quit only the hard way (quitLoggedOut; data
-	// role, session, draft).
-	eventLoginBack     = "pr.login_back"
-	eventRestartForced = "agent.restart_forced"
+	// kind).
+	eventLoginBack = "pr.login_back"
 
 	// loginBlock is how the refusal of a prompt says that its agent is
 	// blocked for its login (herdrshim's agent_blocked).
 	loginBlock = "is blocked (" + herdr.BlockAuth + ")"
 
 	// loginWaitWords is what the status comment of a PR that waits for a
-	// login says (waitsForLogin): fixed words, no account and no CLI.
+	// login says (reviewWaitsForLogin): fixed words, no account and no CLI.
 	loginWaitWords = "waits for the reviewer's login; it runs by itself once the login is back"
 )
 
@@ -105,31 +105,11 @@ func (e *Engine) sessionKind(s store.Session) string {
 	return ""
 }
 
-// restartLoggedOut marks for a restart, on each tick before
-// restartSessions, every session the tick found blocked on its login error
-// (ts.loggedOut) whose kind is paused for no login: the login is back, or
-// was never gone for a new process. It covers a pause that ended while the
-// daemon was down, and an agent whose round ended long ago. A PR a round or
-// job holds and a pinned one are left alone.
-func (e *Engine) restartLoggedOut(ctx context.Context, ts tickState) {
-	if e.d.DryRun {
-		return
-	}
-	for prID, ss := range ts.loggedOut {
-		if e.roundActive(prID) {
-			continue
-		}
-		if pinned, err := prPinned(ctx, e.st, prID); err != nil || pinned {
-			continue
-		}
-		e.markLoginBack(ctx, slices.DeleteFunc(slices.Clone(ss), func(s store.Session) bool { return e.LoginPaused(ctx, e.sessionKind(s)) }))
-	}
-}
-
 // restartAfterLogin marks for a restart, as the login pause of kind ends,
-// every live session of it that sits on its login error, blocked or at
-// rest: the process may keep the lost login, whether the account changed or
-// not. Pinned PRs' sessions stay (RestartableSessions).
+// every live session of it at rest that sits on its login error: the
+// process may keep the lost login, whether the account changed or not. One
+// blocked there takes no key, so it is login_repair.go's. Pinned PRs'
+// sessions stay (RestartableSessions).
 func (e *Engine) restartAfterLogin(ctx context.Context, kind string) {
 	if e.d.Agents == nil || e.d.DryRun {
 		return
@@ -139,143 +119,15 @@ func (e *Engine) restartAfterLogin(ctx context.Context, kind string) {
 		e.warnUnlessStopped(ctx, err, "the login is back: live sessions", "tool", kind)
 		return
 	}
-	e.markLoginBack(ctx, slices.DeleteFunc(sessions, func(s store.Session) bool { return !e.sitsOnLogin(ctx, s) }))
-}
-
-// markLoginBack marks sessions for a restart now that their login is back;
-// a PR it marks one of anew forgets its earlier failed parks, whose wait is
-// not this restart's.
-func (e *Engine) markLoginBack(ctx context.Context, sessions []store.Session) {
+	sessions = slices.DeleteFunc(sessions, func(s store.Session) bool {
+		return herdr.Status(deref(s.AgentStatus)) == herdr.StatusBlocked || !e.sitsOnLogin(ctx, s)
+	})
 	added := e.markRestart(ctx, sessions, restartLoginBack)
 	for _, s := range sessions {
 		if slices.Contains(added, s.ID) {
-			e.parkWorked(s.PRID)
+			e.parkWorked(s.PRID) // its earlier failed parks' wait is not this restart's
 		}
 	}
-}
-
-// loginGate is why pr, some of whose agents sit on their login error
-// (sessions), waits: a restart that cannot come while the PR is pinned (the
-// zero gate when none sits there, or its kind's pause is what holds the
-// round). Without it a round would prompt that agent, refuse and pause the
-// kind again each minute.
-func (e *Engine) loginGate(ctx context.Context, sessions []store.Session) gate {
-	for _, s := range sessions {
-		if !e.LoginPaused(ctx, e.sessionKind(s)) {
-			return otherGate(s.Role + " sits on its login error and must restart first")
-		}
-	}
-	return gate{}
-}
-
-// quitLoggedOut goes on where the early park of sessions failed with err,
-// for those of them on their login error: such an agent never leaves by
-// itself. Each is quit again and then the hard way (Agents.QuitOrForce), a
-// composer's text cleared only once it stayed, and saved to the PR's drafts
-// folder first, as before a checkout moves (reload_quit.go); one whose
-// screen shows no composer to press a key in (a login menu) is quit hard,
-// its pane closed, once that lasted reloadQuitHardAfter. It returns the
-// sessions it quit, and err or its own failures for the others. The
-// caller's checks hold: no round, no pin, no person active in the panes.
-func (e *Engine) quitLoggedOut(ctx context.Context, pr store.PR, sessions []store.Session, err error) ([]store.Session, error) {
-	if ctx.Err() != nil || backendDown(err) {
-		return nil, err
-	}
-	var quit []store.Session
-	var errs []error
-	other := false // err is of a session not on its login error
-	for _, s := range sessions {
-		if !e.sitsOnLogin(ctx, s) {
-			other = true
-			continue
-		}
-		if qerr := e.forceLoggedOut(ctx, pr, s); qerr != nil {
-			errs = append(errs, qerr)
-			continue
-		}
-		quit = append(quit, s)
-	}
-	if other {
-		errs = append(errs, err)
-	}
-	return quit, errors.Join(errs...)
-}
-
-// forceLoggedOut quits session s of pr, on its login error, as
-// quitLoggedOut says.
-func (e *Engine) forceLoggedOut(ctx context.Context, pr store.PR, s store.Session) error {
-	repo, err := e.st.RepoByID(ctx, pr.RepoID)
-	if err != nil {
-		return err
-	}
-	now := e.now()
-	w := e.loginQuit(s.ID, now)
-	out, err := e.d.Agents.QuitOrForce(ctx, s, func(qerr error) (agents.ForceTerms, bool) {
-		terms := agents.ForceTerms{DraftDir: e.d.Layout.PRDrafts(repo.Owner, repo.Name, pr.Number)}
-		if backendDown(qerr) {
-			return terms, false
-		}
-		look, isLook := errors.AsType[*agents.QuitLookError](qerr)
-		if !isLook {
-			return terms, agentStayed(qerr)
-		}
-		if look.Cause == agents.LookComposer {
-			w.composer(look.Digest, true, now)
-			w.note(reloadRefused, now)
-			if composerStayed(w, now, e.cfg.Daemon.HumanCooldown.Duration) {
-				terms.Composer = w.Composer
-				return terms, true
-			}
-			return terms, false
-		}
-		return terms, look.Cause == agents.LookUnproven
-	})
-	forced := out.Forced
-	if look, ok := errors.AsType[*agents.QuitLookError](err); ok && look.Cause == agents.LookComposer && look.Digest == "" &&
-		w.Tries > 1 && now.Sub(w.Since) >= reloadQuitHardAfter {
-		forced, err = true, e.d.Agents.QuitHard(ctx, s)
-	}
-	if err != nil {
-		e.saveLoginQuit(s.ID, w)
-		return err
-	}
-	e.forgetLoginQuit(s.ID)
-	if forced {
-		msg := s.Role + " sat on its login error and did not leave as an idle agent does: quit the hard way"
-		if out.Draft != "" {
-			msg += "; what its composer held is saved in " + out.Draft
-		}
-		e.event(ctx, "warn", prSubject(repo, pr.Number), eventRestartForced, msg,
-			map[string]any{"role": s.Role, "session": s.ID, "draft": out.Draft})
-	}
-	return nil
-}
-
-// loginQuit is the wait of session id's quit (forceLoggedOut), a new one
-// begun at now when there is none. It lives in memory: after a daemon's
-// restart a composer's text waits again.
-func (e *Engine) loginQuit(id int64, now time.Time) reloadWait {
-	e.restartMu.Lock()
-	defer e.restartMu.Unlock()
-	if w, ok := e.loginQuits[id]; ok {
-		return w
-	}
-	return reloadWait{Session: id, Begun: now}
-}
-
-func (e *Engine) saveLoginQuit(id int64, w reloadWait) {
-	e.restartMu.Lock()
-	defer e.restartMu.Unlock()
-	if e.loginQuits == nil {
-		e.loginQuits = map[int64]reloadWait{}
-	}
-	e.loginQuits[id] = w
-}
-
-func (e *Engine) forgetLoginQuit(id int64) {
-	e.restartMu.Lock()
-	defer e.restartMu.Unlock()
-	delete(e.loginQuits, id)
 }
 
 // loginBlocked reports whether pr sits in needs_attention only because its
@@ -347,17 +199,25 @@ func (e *Engine) requeueLoginBlocked(ctx context.Context) {
 	}
 }
 
-// waitsForLogin reports whether pr's review waits for a login and nothing
-// else, for its status comment: a round paused for it (PRPaused), a PR in
-// line behind the pause of a kind its round runs (w, its wait), or one an
-// older round left blocked on it (loginBlocked).
-func (e *Engine) waitsForLogin(ctx context.Context, pr store.PR, w Wait) bool {
+// reviewWaitsForLogin reports whether pr's review waits for a login and
+// nothing else: a round paused for it (PRPaused), a PR in line behind the
+// login pause of a kind its round runs (its wait, KVPRWait), or one an
+// older round left blocked on it (loginBlocked). It is the one place that
+// says so; the status comment reads it.
+func (e *Engine) reviewWaitsForLogin(ctx context.Context, pr store.PR) bool {
 	switch pr.State {
 	case store.PRPaused:
-		return strings.HasPrefix(deref(pr.LastError), pipeline.OutcomeLoginRequired+":")
+		return pausedForLogin(pr)
 	case store.PRQueued, store.PRRereviewPending:
-		return w.Reason == WaitKind && e.LoginPaused(ctx, w.Subject)
+		raw, _ := e.getKV(ctx, KVPRWait(pr.ID))
+		w, ok := ParseWait(raw)
+		return ok && w.Reason == WaitKind && e.LoginPaused(ctx, w.Subject)
 	}
 	_, ok := e.loginBlocked(ctx, pr)
 	return ok
+}
+
+// pausedForLogin reports whether pr's round paused for a lost login.
+func pausedForLogin(pr store.PR) bool {
+	return pr.State == store.PRPaused && strings.HasPrefix(deref(pr.LastError), pipeline.OutcomeLoginRequired+":")
 }
