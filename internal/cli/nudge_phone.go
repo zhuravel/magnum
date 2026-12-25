@@ -243,8 +243,8 @@ func nudgeStopped(ctx context.Context, c *Context, daemon, label string, lastTic
 }
 
 // markStopped records that you stopped the daemon (needyou.DaemonReview or
-// needyou.DaemonFactory), so its silence is no alarm; the daemon's next
-// start removes it (unmarkStopped).
+// needyou.DaemonFactory), so its silence is no alarm, until a command loads
+// its job again (unmarkStopped).
 func markStopped(c *Context, daemon string) {
 	path := c.Layout.DaemonStopped(daemon)
 	err := os.MkdirAll(filepath.Dir(path), 0o700)
@@ -256,7 +256,9 @@ func markStopped(c *Context, daemon string) {
 	}
 }
 
-// unmarkStopped removes markStopped's record as the daemon starts.
+// unmarkStopped removes markStopped's record, right before an install or a
+// reload unloads the job to load it: from then on the daemon is to run. A
+// start of the daemon by hand keeps the record, so its end is no alarm.
 func unmarkStopped(c *Context, daemon string) { _ = os.Remove(c.Layout.DaemonStopped(daemon)) }
 
 // nudgeTestPhone sends the test message to the phone as a must-act alert and

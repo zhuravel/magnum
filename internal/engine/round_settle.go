@@ -13,7 +13,6 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
-	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -318,8 +317,7 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		// msg is the pipeline's sentence: review N carrying the run's marker was posted as "x", not "y".
 		e.setKV(ctx, store.KVWatchPaused(job.repo.WatchOwner), fmt.Sprintf("identity leak on %s#%d: %s", job.repo.FullName(), pr.Number, msg))
 		e.needsAttention(ctx, job, pr, from, outcome, msg, nil)
-		words, _ := needyou.AttentionWords(attention.KindIdentityLeak)
-		e.mustAct(ctx, phoneAlert{Alert: needyou.AlertLeak, Key: needyou.PauseWatchKey(job.repo.WatchOwner), Owner: job.repo.WatchOwner, Words: words + "; its watch is paused"},
+		e.mustAct(ctx, phoneLeak(job.repo.WatchOwner),
 			fmt.Sprintf("leak:%d", pr.ID), "magnum: IDENTITY LEAK on "+job.repo.Name+fmt.Sprintf("#%d", pr.Number),
 			msg+". Automation for "+job.repo.WatchOwner+" is paused (magnum resume --watch "+job.repo.WatchOwner+").", 0)
 	case pipeline.OutcomeClosed:

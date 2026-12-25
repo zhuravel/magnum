@@ -11510,6 +11510,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     keeps each alert as a row of the registry (`phone.alert.<key>`) from the moment it is raised, and sends it itself
     when no accepted try is on record within a minute. The record is the one truth for both senders. A shorter life of
     the claim alone would narrow the hole and not close it.
+  - The daemon makes the missing row of whatever stands: raised by an older build, while no phone was set, or by the
+    factory. Its schedule counts from when the cause began, so what the job told already counts.
+  - Both senders follow the list's rule: a PR whose fixer works or waits in line is held, and its message goes after
+    that. A fixer's record that does not read holds nothing. One difference stays: a fixer's call during the re-review
+    is on no list, so the daemon alone tells of it, once, though you may have answered it by then.
+  - A tick can take longer than the minute the job gets, so a timer looks at a first message after it. The ticks stay
+    as the fallback, and one lock keeps the two from sending twice.
+  - A stall's own message is no row, since the loop that reads the rows is the one that hangs. Its goroutine repeats
+    the three tries every 15 minutes until one is accepted, the phone was told, or the loop moves.
   - A refused try is no message, for the schedule, for the limit and for the quiet hours. It was counted as one at
     first, and the quiet hours then held an alert that the phone never got.
   - The limit is 8 messages of one cause in 24 hours, not of one episode: a login pause that is lifted and set again
@@ -11520,7 +11529,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     it watches both (`nudge.Watch`). It reads the pidfile, the ticks and the drains with the pid of their command.
   - An unloaded launchd job does not prove a stop of yours: an install that is killed between unloading and loading
     leaves the same, for good. So `daemon-stop` and the uninstalls record your stop, and only that record excuses it.
-    The load step of the installs also runs to its end when the command is cancelled.
+    The installs and `daemon-restart`'s reload remove the record right before they unload the job, so one that fails
+    is an alarm. The daemon's own start leaves it: `mise run dev` stops the daemon and runs one by hand, whose end is
+    no alarm. The load step of the installs also runs to its end when the command is cancelled.
   - Known gap: a daemon that stops while the nudge job is down too reaches nobody. Closing it needs each daemon to
     watch the other one and the job.
 

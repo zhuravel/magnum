@@ -14,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/systemd"
 )
@@ -421,6 +422,7 @@ func reloadUnspawnable(ctx context.Context, c *Context, run execx.Runner, uid in
 		if chk = reloadGuard(ctx, run, c.Layout, uid, label, oldPID); !chk.reload() {
 			return errReloadHeld
 		}
+		unmarkStopped(c, needyou.DaemonReview)
 		return nil
 	})
 	notReloaded := errors.Is(err, launchd.ErrNotReloaded)

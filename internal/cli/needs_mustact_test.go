@@ -331,6 +331,7 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 		"a crash after your last stop":  {daemon{0, loaded, time.Hour, 0, "stopped"}, ticks, "the review daemon stopped review_stopped/daemon:review"},
 		"the factory never installed":   {ticks, daemon{0, unloaded, time.Hour, 0, "new"}, ""},
 		"drained for a reboot":          {daemon{0, loaded, time.Hour, 0, "reboot"}, ticks, ""},
+		"the reboot it waited for came": {daemon{0, loaded, time.Hour, 0, "rebooted"}, ticks, "the review daemon stopped review_stopped/daemon:review"},
 		"drained restarts in flight":    {daemon{0, loaded, time.Hour, 77, ""}, daemon{0, loaded, time.Hour, 77, ""}, ""},
 		"the restart's command is gone": {daemon{0, loaded, time.Hour, 66, ""}, ticks, "the review daemon stopped review_stopped/daemon:review"},
 	} {
@@ -375,8 +376,8 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 				if c.review.drain > 0 {
 					kv[engine.KVDaemonDraining] = engine.Drain{Since: start, PID: c.review.drain}.Value()
 				}
-				if c.review.note == "reboot" {
-					kv[engine.KVDaemonRebootDrain] = engine.RebootDrain{Generation: 1, Since: start, Until: engine.DrainUntilBoot, Boot: engine.BootID{Session: "one"}}.Value()
+				if boot, ok := map[string]string{"reboot": "one", "rebooted": "the boot before"}[c.review.note]; ok {
+					kv[engine.KVDaemonRebootDrain] = engine.RebootDrain{Generation: 1, Since: start, Until: engine.DrainUntilBoot, Boot: engine.BootID{Session: boot}}.Value()
 				}
 				for k, v := range kv {
 					if err := st.SetKV(t.Context(), k, v); err != nil {
@@ -457,7 +458,47 @@ func TestTheNudgeJobClaimsOnlyWhatItReads(t *testing.T) {
 	}
 }
 
-// Your stop is on record until the daemon starts again.
+// An install and daemon-restart's reload take your stop back as they unload
+// the job, so one that fails after that is an alarm; a daemon that starts by
+// hand (`mise run dev`) leaves the record, and its end is no alarm.
+func TestALoadTakesYourStopBack(t *testing.T) {
+	noLoad := execx.Rule{Prefix: []string{"launchctl", "bootstrap"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1, Stderr: "Bootstrap failed"}
+	}}
+	check := func(what string, dt *daemonGroupTest, daemon string) {
+		t.Helper()
+		if _, err := os.Stat(dt.ctx.Layout.DaemonStopped(daemon)); !os.IsNotExist(err) {
+			t.Errorf("a failed %s leaves your stop on record: %v", what, err)
+		}
+	}
+	dt := newDaemonGroupTest(t, append([]execx.Rule{noLoad}, installRules(herdrPluginListEmpty)...)...)
+	dt.writeBinary(t)
+	markStopped(dt.ctx, needyou.DaemonReview)
+	if code := dt.run("install"); code == 0 {
+		t.Fatalf("install passed: %s", dt.stdout)
+	}
+	check("install", dt, needyou.DaemonReview)
+
+	dt, _ = factoryInstallTest(t)
+	dt.fake.Rules = append([]execx.Rule{noLoad}, dt.fake.Rules...)
+	markStopped(dt.ctx, needyou.DaemonFactory)
+	if code := dt.run("factory", "install", "--now"); code == 0 {
+		t.Fatalf("factory install passed: %s", dt.stdout)
+	}
+	check("factory install", dt, needyou.DaemonFactory)
+
+	f := newFakeLaunchd()
+	f.spawnFails, f.bootstrap = true, execx.Result{Code: 1}
+	dt, _, _ = restartSetup(t, f)
+	storetest.Seed(t, dt.ctx.Layout.DB())
+	markStopped(dt.ctx, needyou.DaemonReview)
+	if code := dt.run("daemon-restart"); code == 0 {
+		t.Fatalf("daemon-restart passed: %s", dt.stdout)
+	}
+	check("reload", dt, needyou.DaemonReview)
+}
+
+// Your stop is on record until the daemon is installed again.
 func TestDaemonStopAndTheUninstallsRecordYourStop(t *testing.T) {
 	for cmd, daemon := range map[string]string{"daemon-stop": needyou.DaemonReview, "uninstall": needyou.DaemonReview, "factory uninstall": needyou.DaemonFactory} {
 		args := strings.Fields(cmd)
@@ -469,10 +510,6 @@ func TestDaemonStopAndTheUninstallsRecordYourStop(t *testing.T) {
 		mark := dt.ctx.Layout.DaemonStopped(daemon)
 		if _, err := os.Stat(mark); err != nil {
 			t.Errorf("%s records no stop: %v", cmd, err)
-		}
-		unmarkStopped(dt.ctx, daemon)
-		if _, err := os.Stat(mark); !os.IsNotExist(err) {
-			t.Errorf("%s: the start keeps the record: %v", cmd, err)
 		}
 	}
 }

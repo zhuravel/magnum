@@ -10778,9 +10778,10 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   once it is over the threshold `magnum status` uses for a stall (5 minutes or more) and the Mac was awake for one more
   of its intervals and 30 seconds. There is no message for a daemon that you stopped with `magnum daemon-stop`,
   `magnum uninstall` or `magnum factory uninstall`, which magnum records (`stopped-review` and `stopped-factory` in the
-  state directory, removed when the daemon starts), nor for one that was never installed, for one whose `--drain`
-  restart is under way, or for one you drained to restart the Mac. An install that fails or is killed and leaves the
-  daemon unloaded is one.
+  state directory, removed when an install loads the daemon again), nor for one that was never installed, for one whose
+  `--drain` restart is under way, or for one you drained to restart the Mac. An install that fails or is killed and
+  leaves the daemon unloaded is one. A daemon you stopped with an older build has no such record: run `magnum
+  daemon-stop` once more to end its messages.
 - Known gap: when a daemon stops while the nudges do not run either, nothing tells you. `magnum nudge` says whether
   they run.
 - Each such message goes out as `<prog> notify --error --strict --source magnum --title <title> -- <message>`. The
@@ -10792,8 +10793,11 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   test` also sends such a message to the phone.
 - The nudges and the review daemon share that record, so one message is enough. While the nudges run and read the
   daemon's list, the daemon leaves its alerts to them. It sends an alert itself when no message about it was accepted
-  within a minute, or at once when the nudges do not run or cannot read the list. Then it also sends the repeats. When
-  in doubt it sends: a message can come twice, never not at all.
+  within a minute, or at once when the nudges do not run or cannot read the list. Then it also sends the repeats. That
+  covers all that stands, also what an older build or the factory raised. When in doubt it sends: a message can come
+  twice, never not at all. While a fixer works on a PR or has it in line, neither tells of it.
+- A daemon that stands still tells the phone itself when the nudges did not within 3 minutes. It tries three times,
+  and again every 15 minutes, until a message is accepted or the daemon works again.
 - With `needs_command` set the daemons run on another machine, which has no `nudge.json`. The nudges then do not watch
   them and record nothing, and the daemons there send their own messages when `urgent_push` is set there too, so an
   alert comes twice. For one message, set `urgent_push` on one machine only: on the server, whose messages are recorded

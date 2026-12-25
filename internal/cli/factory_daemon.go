@@ -39,7 +39,6 @@ import (
 	"github.com/zhuravel/magnum/internal/jira"
 	"github.com/zhuravel/magnum/internal/linear"
 	"github.com/zhuravel/magnum/internal/mysqlx"
-	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/reveal"
@@ -104,7 +103,6 @@ func runFactoryDaemonCmd(c *Context, level string, pos []string) int {
 		return 1
 	}
 	defer unlock()
-	unmarkStopped(c, needyou.DaemonFactory)
 	d, err := startFactoryDaemon(context.Background(), c, lvl)
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)

@@ -398,3 +398,46 @@ func TestAStallWaitsForTheNudgeJobAndThenSpeaksItself(t *testing.T) {
 		}
 	}
 }
+
+// A stall the server refused is owed until a message about it is taken: the
+// three tries go again every stallRetry, until one is accepted, the phone
+// was told or the loop moved (told), or the daemon stops.
+func TestAStallsMessageIsTriedUntilItIsTaken(t *testing.T) {
+	prog := pushProgram(t, t.TempDir())
+	for name, c := range map[string]struct {
+		refused int // the server's first refusals
+		toldAt  int // the look from which told says yes; 0: never
+		stopAt  int // the wait of stallRetry that the stop cuts; 0: none
+		sent    int
+	}{
+		"taken at the sixth try":   {5, 0, 0, 6},
+		"the loop moves meanwhile": {99, 3, 0, 6},
+		"the daemon stops":         {99, 0, 2, 6},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sent, looks, long := 0, 0, 0
+			r := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{prog}, Fn: func(execx.Cmd) (execx.Result, error) {
+				if sent++; sent > 12 {
+					t.Fatal("it never ends")
+				}
+				if sent <= c.refused {
+					return execx.Result{}, &execx.ExitError{Code: 1}
+				}
+				return execx.Result{}, nil
+			}}}}
+			n := &Notifier{Runner: r, Enabled: true, UrgentPush: prog, Sleep: func(_ context.Context, d time.Duration) error {
+				if d != 15*time.Minute {
+					return nil
+				}
+				if long++; long == c.stopAt {
+					return context.Canceled
+				}
+				return nil
+			}}
+			n.StallAlert(t.Context(), "T", "w", func() bool { looks++; return c.toldAt > 0 && looks >= c.toldAt }, func(int, PhoneResult, bool) {})
+			if sent != c.sent {
+				t.Errorf("%d messages, want %d", sent, c.sent)
+			}
+		})
+	}
+}

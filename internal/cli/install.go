@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -190,6 +191,7 @@ func installLaunchAgent(ctx context.Context, c *Context, run execx.Runner, dry b
 			fmt.Fprintf(out, "stopped the daemon running outside launchd (pid %d)\n", pid)
 		}
 	}
+	unmarkStopped(c, needyou.DaemonReview) // it is to run again: a load that fails is an alarm
 	if err := launchd.Install(ctx, run, uid, path, plist); err != nil {
 		fmt.Fprintf(c.Stderr, "magnum install: %v\nfix: check `launchctl print gui/%d/%s`, %s and %s, then re-run magnum install\n",
 			err, uid, label, c.Layout.DaemonLog(), launchd.LogPath(c.Layout.Logs()))

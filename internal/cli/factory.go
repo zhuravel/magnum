@@ -163,6 +163,7 @@ func runFactoryInstallCmd(c *Context, dry bool, f restartFlags, pos []string) in
 	// than the daemon's the install stops, is the new daemon's.
 	began := daemonSys.now()
 	old, _ := daemonSys.factoryPID(c.Layout)
+	unmarkStopped(c, needyou.DaemonFactory) // it is to run again: a load that fails is an alarm
 	if err := launchd.Install(ctx, run, uid, path, plist); err != nil {
 		lift()
 		return fail("%v\nfix: check `launchctl print gui/%d/%s`, %s and %s, then re-run magnum factory install",

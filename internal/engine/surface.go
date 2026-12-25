@@ -88,6 +88,7 @@ func (e *Engine) stopToasts() {
 	e.toastMu.Lock()
 	e.toastsClosed = true
 	e.toastMu.Unlock()
+	e.stopPhone() // phone.go
 	done := make(chan struct{})
 	go func() { e.toastWG.Wait(); close(done) }()
 	wait := e.toastWait

@@ -41,6 +41,9 @@ const (
 	// stallGrace is how long a daemon that stands still waits for the nudge
 	// job's message about it (nudge.Watch rings within about two minutes).
 	stallGrace = 3 * time.Minute
+	// stallRetry is the wait before a stall's message whose tries all failed
+	// is tried again.
+	stallRetry = 15 * time.Minute
 )
 
 // phoneRetries are the waits before the second and the third try of an
@@ -100,17 +103,18 @@ func (n *Notifier) Alert(ctx context.Context, title, words string) PhoneResult {
 
 // AlertTries sends a must-act alert until the server takes it, at most three
 // tries, and tells note each one's number, its result and whether it was the
-// last of three that failed. A shutdown ends it with nothing told.
-func (n *Notifier) AlertTries(ctx context.Context, title, words string, note func(try int, r PhoneResult, gaveUp bool)) {
+// last of three that failed. A shutdown ends it with nothing told. gaveUp
+// says that all three failed.
+func (n *Notifier) AlertTries(ctx context.Context, title, words string, note func(try int, r PhoneResult, gaveUp bool)) (gaveUp bool) {
 	for try := 1; ; try++ {
 		r := n.Alert(ctx, title, words)
 		if r == PhoneCut {
-			return
+			return false
 		}
 		last := try > len(phoneRetries)
 		note(try, r, last && r != PhoneAccepted)
 		if r == PhoneAccepted || last || n.sleep(ctx, phoneRetries[try-1]) != nil {
-			return
+			return last && r != PhoneAccepted
 		}
 	}
 }
@@ -119,12 +123,17 @@ func (n *Notifier) AlertTries(ctx context.Context, title, words string, note fun
 // which only a goroutine beside that loop can. While the nudge job says it
 // watches the daemons (NudgeWatches) it waits stallGrace for the job's
 // message first. told reports that the phone heard of it, or that there is
-// no more to tell; nothing is sent then.
+// no more to tell; nothing is sent then. Tries that all failed go again
+// every stallRetry until one is accepted, told says so or ctx ends.
 func (n *Notifier) StallAlert(ctx context.Context, title, words string, told func() bool, note func(try int, r PhoneResult, gaveUp bool)) {
-	if !n.HasPhone() || n.NudgeWatches(time.Now()) && n.sleep(ctx, stallGrace) != nil || told() {
+	if !n.HasPhone() || n.NudgeWatches(time.Now()) && n.sleep(ctx, stallGrace) != nil {
 		return
 	}
-	n.AlertTries(ctx, title, words, note)
+	for !told() {
+		if !n.AlertTries(ctx, title, words, note) || n.sleep(ctx, stallRetry) != nil {
+			return
+		}
+	}
 }
 
 // ToastMustAct is ToastUrgent for a must-act alert: the banner alone, whose

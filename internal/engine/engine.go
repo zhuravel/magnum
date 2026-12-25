@@ -855,8 +855,12 @@ type Engine struct {
 	toastMu      sync.Mutex
 	toastsClosed bool
 	toastWG      sync.WaitGroup
-	phoneMu      sync.Mutex      // phone.go: the rows of the phone's alerts
-	phoneBusy    map[string]bool // the keys whose message is on its way
+	phoneMu      sync.Mutex             // phone.go: the rows of the phone's alerts
+	phoneBusy    map[string]bool        // the keys whose message is on its way
+	phoneTimers  map[string]func() bool // the stops of the looks phoneLater planned, by the row's key
+	phoneCtx     context.Context        // a stall's message waits on it
+	phoneStop    context.CancelFunc
+	phoneAfter   func(time.Duration, func()) (stop func() bool) // time.AfterFunc's timer; a test's own
 	toastCtx     context.Context
 	toastStop    context.CancelFunc
 	toastWait    time.Duration // how long shutdown waits for them (0 = toastDrain)
@@ -1259,6 +1263,7 @@ func New(d Deps) *Engine {
 	}
 	e.rec = &Recorder{log: d.Logger, st: d.Store, now: d.Now}
 	e.toastCtx, e.toastStop = context.WithCancel(context.Background())
+	e.phoneCtx, e.phoneStop = context.WithCancel(context.Background())
 	e.stagingCtx, e.stagingStop = context.WithCancel(context.Background())
 	if d.Notifier != nil && !d.DryRun {
 		// Informational toasts (reviews posted, new repositories) share one

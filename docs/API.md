@@ -39187,10 +39187,11 @@ func (n *Notifier) Alert(ctx context.Context, title, words string) PhoneResult
     It blocks up to alertTimeout, so it never runs on a daemon's loop. title and
     words must be fixed words, names, numbers and times.
 
-func (n *Notifier) AlertTries(ctx context.Context, title, words string, note func(try int, r PhoneResult, gaveUp bool))
+func (n *Notifier) AlertTries(ctx context.Context, title, words string, note func(try int, r PhoneResult, gaveUp bool)) (gaveUp bool)
     AlertTries sends a must-act alert until the server takes it, at most three
     tries, and tells note each one's number, its result and whether it was the
-    last of three that failed. A shutdown ends it with nothing told.
+    last of three that failed. A shutdown ends it with nothing told. gaveUp says
+    that all three failed.
 
 func (n *Notifier) HasPhone() bool
     HasPhone reports whether UrgentPush names a program to run.
@@ -39216,7 +39217,8 @@ func (n *Notifier) StallAlert(ctx context.Context, title, words string, told fun
     only a goroutine beside that loop can. While the nudge job says it watches
     the daemons (NudgeWatches) it waits stallGrace for the job's message first.
     told reports that the phone heard of it, or that there is no more to tell;
-    nothing is sent then.
+    nothing is sent then. Tries that all failed go again every stallRetry until
+    one is accepted, told says so or ctx ends.
 
 func (n *Notifier) Toast(ctx context.Context, key, title, body string, window time.Duration) (bool, error)
     Toast shows title/body to the user and reports whether a toast was actually
@@ -39849,8 +39851,8 @@ func (l Layout) DaemonLog() string
 
 func (l Layout) DaemonStopped(daemon string) string
     DaemonStopped says that you stopped the daemon ("review", "factory"):
-    `magnum daemon-stop` and the uninstalls write it, the daemon's next start
-    removes it, under State.
+    `magnum daemon-stop` and the uninstalls write it, the next install (or
+    daemon-restart's reload) removes it, under State.
 
 func (l Layout) Data() string
     Data is where the registry, reports and notes live (see data).
