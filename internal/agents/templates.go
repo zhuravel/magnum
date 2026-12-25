@@ -350,8 +350,9 @@ type JudgeData struct {
 	// `local: true` with `description_file`, only then: no PR is on GitHub,
 	// so the judge reads the title and the body from DescriptionFile (the
 	// factory's description.md) and the ticket from TicketFile, and makes no
-	// gh call (the skill's "Local round"). A round of a PR on GitHub leaves
-	// both zero, and its prompts render as they always did.
+	// gh call (the prompt's "Local round", its `blind` block). A round of a
+	// PR on GitHub leaves both zero, and its prompts render as they always
+	// did.
 	Local           bool
 	DescriptionFile string
 	// RemergeFile (with Local): the factory's narrow round of a base merge

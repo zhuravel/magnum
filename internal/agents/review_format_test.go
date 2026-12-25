@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"bytes"
+	"encoding/json"
 	"maps"
 	"os"
 	"path/filepath"
@@ -135,8 +137,9 @@ func threadsFilePrompts(t *testing.T) map[string]string {
 // The prompts describe a reply's class the way the classifier makes it: from
 // the reply's first clause, past an acknowledgement ("Good catch, fixed in
 // …"), not from its first words. The three prompts that name the threads
-// file say so; since 2026-10-21 the skill only names the classes, as a hint,
-// instead of saying it a second time.
+// file say so; from 2026-10-21 the skill only named the classes, as a hint,
+// instead of saying it a second time, and since 2026-12-25 it leaves the
+// class to those prompts, which every round with a threads file gets.
 func TestJudgePromptsSayTheReplyClassComesFromTheFirstClause(t *testing.T) {
 	prompts := threadsFilePrompts(t)
 	promptsSay(t, prompts, "Each reply's `class` is what its first clause claims: a claim to check, not a verdict.")
@@ -145,8 +148,7 @@ func TestJudgePromptsSayTheReplyClassComesFromTheFirstClause(t *testing.T) {
 			t.Errorf("%s says the class comes from the first words:\n%s", name, got)
 		}
 	}
-	skillSays(t, []string{"`class` (`fixed`, `not a bug`, `won't fix` or `other`) is a hint."},
-		[]string{"first words", "first clause claims, past an acknowledgement"})
+	skillSays(t, nil, []string{"first words", "first clause claims, past an acknowledgement", "is a hint"})
 }
 
 // A reply is decided by what it does, not by its keywords: a judge kept a
@@ -157,7 +159,7 @@ func TestJudgePromptsSayTheReplyClassComesFromTheFirstClause(t *testing.T) {
 func TestSkillDecidesAReplyByWhatItDoes(t *testing.T) {
 	promptsSay(t, threadsFilePrompts(t), "a claim to check, not a verdict.")
 	skillSays(t, []string{
-		"is a hint. Decide a reply by what it does.",
+		"Decide a reply by what it does.",
 		"- **answered**: a reply that disputes the finding or declines the fix with a reason.",
 		"Weighing the fix and turning it down (a negative score, \"not worth it\", \"we accept the risk\") is `won't fix`, even if the reply calls the thread open or the remedy undecided.",
 		"Honour it unless you prove the reason wrong at `head_sha` (say, the impact is larger).",
@@ -677,8 +679,25 @@ func TestSkillOwnPassOfAReReviewCoversTheNewCommits(t *testing.T) {
 // rule says (16), the verdict's "P0 to P2" (15), "because of them" (7),
 // "inside" (4) and "issue comments or another review", which "the only
 // other writes" and section 0's one review say (26).
+// Then 38,881 (2026-12-25, spec 21 of the 2026-12-24 run: the skill at
+// 38,631 bytes and 250 of room for the skill editor). The cap comes down
+// for the first time since 2026-10-07, by 1,117: at 39,996 bytes the skill
+// came back cut in 95 of 110 whole-file reads of Codex judges
+// (TestTheSkillPrintedAsAJSONObjectFitsOneToolOutput), and a cap the editor
+// can fill must stay under what one tool output returns. 1,365 bytes went
+// and no rule with them: the Local round section (563) and the gh
+// identity's login check (365) moved, word for word, to the prompts of the
+// rounds that need them (the local branch of the `blind` block, the
+// `gh-identity` block), and the skill dropped what a judge prompt says in
+// full: claude-simplify's report as no defect claims (134: the `simplify`
+// block), the double start and the local launcher mode among the rare
+// preconditions (109) and a hot table's lock timeout (67), both among the
+// own pass's shapes, a reply's `class` as a hint (66: the `threads` block),
+// a finding dropped or marked fixed for commits after `head_sha` (42:
+// section 6's "does not count") and "or a full test suite" (19: the own
+// pass's prompt allows one at a time).
 // Every rule added must replace or shorten text.
-const skillMaxBytes = 39998
+const skillMaxBytes = 38881
 
 // skillCeilingBytes bounds SKILL.md whatever skillMaxBytes says. Codex's
 // default output budget returns at most 10,000 tokens of one tool call's
@@ -686,13 +705,56 @@ const skillMaxBytes = 39998
 // exec tool asks for that much unless the model asks for more, and the
 // codex kind's tool_output_limit raises only the ceiling of such a request.
 // Every judge reads the skill in its first turn (and again after a
-// compaction). At 37,676 bytes
-// the skill was 9,068 tokens, about 4.15 bytes a token, so a read of about
-// 40,000 bytes is the most that comes back whole, and only when the skill
-// is read by itself, as the prompts that link it say: from 2026-10-18 to
-// 10-21, 5 of 101 Codex judges read it in one call with another file and
-// lost sections 5 and 6, the comment form and the re-review mode.
+// compaction). Codex counts an output's tokens as its bytes / 4, so 40,000
+// bytes are the most that come back whole, and only when the skill is read
+// by itself, as the prompts that link it say: from 2026-10-18 to 10-21, 5
+// of 101 Codex judges read it in one call with another file and lost
+// sections 5 and 6, the comment form and the re-review mode. The bytes are
+// the printed output's, not the file's (skillObjectBytes).
 const skillCeilingBytes = 40000
+
+// skillObjectBytes is what the result object of a tool call adds around
+// the skill's text when a Codex judge prints it: the usual read,
+// `text(await tools.exec_command({cmd:"cat <skill>"}))`, prints the whole
+// object, the skill as a JSON string in it, so each line break and each
+// double quote of the skill takes two bytes and the object's other fields
+// about 110 more. On 2026-12-23 and 12-24 the skill of 39,996 bytes
+// printed as 40,568: 95 of 110 first whole-file reads came back with
+// "Warning: truncated output" and without the end of section 4's paragraph
+// on reachability (every read that printed the object was cut, 96 of 96;
+// every one that printed its `output` alone came back whole, 22 of 22), and
+// 29 sessions never read those lines again.
+const skillObjectBytes = 150
+
+// skillPrintedBytes is the length of skill as a JSON string, the way
+// JavaScript prints it: a backslash before each line break, double quote
+// and backslash, `<`, `>` and `&` as they are.
+func skillPrintedBytes(t *testing.T, skill []byte) int {
+	t.Helper()
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(string(skill)); err != nil {
+		t.Fatal(err)
+	}
+	return b.Len() - 1 // Encode ends the value with a line break
+}
+
+// The skill fits one tool output of a Codex judge in the form the judge
+// prints it, a JSON string in the call's result object, and so does a skill
+// that fills its cap: the room skillMaxBytes leaves counts twice, as if the
+// skill editor filled it with quotes and line breaks.
+func TestTheSkillPrintedAsAJSONObjectFitsOneToolOutput(t *testing.T) {
+	n, printed := len(magnum.Skill), skillPrintedBytes(t, magnum.Skill)
+	if got := printed + skillObjectBytes; got > skillCeilingBytes {
+		t.Fatalf("SKILL.md is %d bytes and prints as a JSON string of %d, %d with its object: %d over the %d bytes one tool output of Codex returns whole; shorten it",
+			n, printed, got, got-skillCeilingBytes, skillCeilingBytes)
+	}
+	if room := skillMaxBytes - n; room > 0 && printed+2*room+skillObjectBytes > skillCeilingBytes {
+		t.Fatalf("skillMaxBytes leaves %d bytes of room over the skill's %d, which printed as a JSON string of %d is %d bytes with its object and that room twice: over the ceiling of %d; lower the cap",
+			room, n, printed, printed+2*room+skillObjectBytes, skillCeilingBytes)
+	}
+}
 
 func TestSkillStaysTight(t *testing.T) {
 	const why = "Codex's default output budget returns at most 10,000 tokens of one tool call's output and drops the middle, sections 5 and 6, of a longer skill"
@@ -813,9 +875,9 @@ func TestSkillFindingsProveFiveFactsAndRankByReachability(t *testing.T) {
 // A visible rendering defect is at least P2 in every review, never optional:
 // a factory local round rated a settings page's raw `<span data-bs-…>`
 // tooltip markup P3, the factory listed it as Known, and the PR shipped with
-// it (2026-11-07). The rule is in section 4, which every round reads, not in
-// the Local round section, so magnum's GitHub reviews and its eval replays
-// rank it the same way. It holds for what users see in normal use: an error
+// it (2026-11-07). The rule is in section 4, which every round reads, not
+// among the local round's rules, so magnum's GitHub reviews and its eval
+// replays rank it the same way. It holds for what users see in normal use: an error
 // page only a hand-typed or malformed parameter reaches stays under the
 // section's "an input no caller, documented API or user sends is P3 at most".
 func TestAVisibleRenderingDefectIsAtLeastP2InEveryReview(t *testing.T) {
@@ -879,6 +941,8 @@ func TestJudgePromptsPostAtMostTheConfiguredSimplificationsThatRemoveSomething(t
 		"`**Simplification** (keeps behavior: apply it, or reply with the risk)`",
 		"marked `(equivalence probe)`",
 		`Add ` + "`" + `"candidates":{"claude-simplify":{"suggested":N}}` + "`" + ` to the result file`,
+		"claude-simplify's report holds optional simplification proposals, each with its current and replacement lines, no defect claims: " +
+			"never judge them by the defect standard or put them in the ledger.",
 	}
 	gone := []string{"there is no cap", "a clearer name or structure", "Post at most three", "Post at most 0",
 		"authorization, sandboxing, money or usage recording, or concurrency code"}
@@ -917,8 +981,11 @@ func TestJudgePromptsPostAtMostTheConfiguredSimplificationsThatRemoveSomething(t
 			t.Errorf("%s names simplifications without a claude-simplify report: %v\n%s", name, err, got)
 		}
 	}
-	skillSays(t, []string{"`claude-simplify.md` holds optional simplification proposals, no defect claims: handle them as the prompt says, never in the ledger."},
-		append(want[:6:6], gone...))
+	// The skill said in one line that the report holds no defect claims and
+	// stays out of the ledger; the prompt of a round with the report says
+	// both (the last want), so since 2026-12-25 the skill names no report of
+	// claude-simplify.
+	skillSays(t, nil, slices.Concat(want[:6], gone, []string{"`claude-simplify.md`", "optional simplification proposals"}))
 }
 
 // A comment states the trigger and the consequence first and ends with the
@@ -1454,10 +1521,21 @@ func TestJudgePromptsReadTheSkillFirstByItselfAndLoadNoOther(t *testing.T) {
 // now passes; the stacked base the block names; and the root AGENTS.md
 // Codex already loaded. A gh identity's check stays, once, before the first
 // write: it uses the operator's own gh login, which can change under a round.
+// Of 303 judge prompts of two days 299 were an App's and the 4 of a gh
+// identity were local rounds, which write nothing, so since 2026-12-25 the
+// posting prompts of a gh identity carry the check (ghLoginCheck, the
+// `gh-identity` block) and the skill, which every session reads, does not.
 func TestSkillLeavesWhatCodeEnforcesToTheCode(t *testing.T) {
+	for _, name := range judgePrompts {
+		got, err := RenderPrompt(prompt(t, name), ghJudge())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := strings.Count(got, ghLoginCheck); n != 1 {
+			t.Errorf("%s of a gh identity that posts carries the login check %d times, want once, word for word:\n%s", name, n, got)
+		}
+	}
 	skillSays(t, []string{
-		"Before your first GitHub write with `identity: gh`, check once that `gh api user --jq .login` prints `reviewer_login`",
-		"An `app` identity's token posts only as the App: no check.",
 		"exit 0, `posted` or `already_posted`: it has read the review back;",
 		"nothing after it (`post_review` adds the run's marker, magnum the footer)",
 		"`self_authored`: the PR author is `reviewer_login` (or the human behind it); both events are then `COMMENT`.",
@@ -1467,7 +1545,56 @@ func TestSkillLeavesWhatCodeEnforcesToTheCode(t *testing.T) {
 		"If one already carries `magnum:run=<run_id>`", "magnum:run=<run_id> head=<sha7>",
 		"GitHub refuses a self-verdict", "For a stacked PR compare the parent feature branch",
 		"Read all repository instruction files", "`previous_findings.rebutted`", "planned_replies",
+		"gh api user", "Before your first GitHub write", "posts only as the App",
 	})
+}
+
+// ghLoginCheck is the check a gh identity's judge runs once before its first
+// GitHub write, word for word as the skill's section 7 held it until
+// 2026-12-25. The skill's next sentence, that an App's token posts only as
+// the App and needs no check, is the block's condition now: an App's prompt
+// names no check.
+const ghLoginCheck = "Before your first GitHub write with `identity: gh`, check once that `gh api user --jq .login` prints `reviewer_login`; " +
+	"rerun a connection error, timeout or HTTP 5xx after 10 seconds, up to 3 attempts. " +
+	"A mismatch or a lasting error: write `{\"status\":\"identity_error\",\"blocker\":\"<one sentence>\"}` and stop."
+
+// The login check reaches only a round that writes to GitHub as a gh
+// identity: an App's prompts name none (its token posts only as the App), nor
+// do an own pass, which posts nothing, a dry run, a blind replay and the
+// factory's local round, which make no GitHub write (a local round's prompt
+// may hold no `gh api` at all), and the nudge, whose session got the check
+// with the prompt it stopped on.
+func TestOnlyAGhIdentitysPostingPromptChecksTheLogin(t *testing.T) {
+	type render struct {
+		round, name string
+		data        JudgeData
+	}
+	dry, blind := ghJudge(), ghJudge()
+	dry.DryRun = true
+	blind.DryRun, blind.Blind = true, true
+	renders := []render{{"the nudge of a gh identity", "judge-nudge.md", ghJudge()},
+		{"a local round", "judge-initial.md", localJudge()}, {"a local round", "judge-own-pass.md", localOwnPass()},
+		{"a blind replay of a gh identity", "judge-initial.md", blind}}
+	for _, name := range judgePrompts {
+		renders = append(renders, render{"an App's round", name, judgeFixture()}, render{"a dry run of a gh identity", name, dry})
+	}
+	for _, mode := range []string{ModeInitial, ModeRereview, "recovery"} {
+		for round, d := range map[string]JudgeData{"an App's own pass": judgeFixture(), "a gh identity's own pass": ghJudge()} {
+			d.Mode, d.Phase, d.OwnFindings, d.Reports = mode, PhaseOwnPass, "/r/judge-own.md", nil
+			renders = append(renders, render{round + " (" + mode + ")", "judge-own-pass.md", d})
+		}
+	}
+	for _, r := range renders {
+		got, err := RenderPrompt(prompt(t, r.name), r.data)
+		if err != nil {
+			t.Fatalf("%s: %v", r.name, err)
+		}
+		for _, leak := range []string{"gh api user", "identity_error", "Before your first GitHub write"} {
+			if strings.Contains(got, leak) {
+				t.Errorf("%s of %s names the login check (%q):\n%s", r.name, r.round, leak, got)
+			}
+		}
+	}
 }
 
 // The judge echoed its whole result as its last line every round (median 888
@@ -2292,8 +2419,11 @@ func TestTheFixSkillAndThePromptsSendScratchWorkToTheScratchFolder(t *testing.T)
 // next suite started, while another full suite ran beside it: the workers
 // lost their parent and kept their memory until the machine ran short. The
 // prompts that run tests (the claude reviewers' and the judge's own pass)
-// allow one full suite at a time and stop a run by its process group; the
-// skill stays at its byte cap.
+// allow one full suite at a time and stop a run by its process group. The
+// skill forbade every full suite beside the database commands that drop or
+// build a database, against the own pass's prompt (the operator's rule of
+// 2026-12-12, the newer one): since 2026-12-25 it forbids those commands
+// alone, and the prompt's sentence is the one rule for a full suite.
 func TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup(t *testing.T) {
 	const say = "Run at most one full test suite at a time, and stop a test run by its process group (`kill -- -<pgid>`), never with `pkill` on a name."
 	for _, name := range []string{"claude-review.md", "claude-rereview.md", "claude-restart.md", "judge-own-pass.md"} {
@@ -2305,6 +2435,7 @@ func TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup(t *testing.
 			t.Errorf("%s does not say once: %s", name, say)
 		}
 	}
+	skillSays(t, []string{"Never run `db:drop`, `db:create` or `db:setup`."}, []string{"or a full test suite"})
 }
 
 // On 2026-12-24 a reviewer ran Jest through `node -e`: each child Jest

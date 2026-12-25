@@ -35,6 +35,7 @@ The head is unchanged (`{{.PreviousHeadShort}}`): re-read the replies and the co
 {{- template "post-merge-rereview" .}}
 {{- template "hold-approval" .}}
 {{- template "no-approval" .}}
+{{- template "gh-identity" .}}
 {{- template "strict-scope" .}}
 {{- template "strict-voice" .}}
 {{- template "strict-hold" .}}

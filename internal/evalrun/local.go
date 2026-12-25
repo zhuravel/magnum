@@ -168,10 +168,10 @@ type LocalResult struct {
 // LocalFinding is one finding of a local round: its Severity (P0 to P3, ""
 // for a simplification), Title, Path and Line (0 for one in the review's
 // body), its Body, whether it is a simplification or a question for the
-// operator (the judge's provenance marks it, the skill's Local round), and
-// its Sources, the roles that raised it as the provenance names them
-// (`judge` for the judge's own pass; none for a finding no entry of the
-// provenance names).
+// operator (the judge's provenance marks it, as a local round's prompt
+// says), and its Sources, the roles that raised it as the provenance names
+// them (`judge` for the judge's own pass; none for a finding no entry of
+// the provenance names).
 type LocalFinding struct {
 	Severity, Title, Path    string
 	Line                     int

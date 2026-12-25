@@ -2219,8 +2219,9 @@ type JudgeData struct {
 	// `local: true` with `description_file`, only then: no PR is on GitHub,
 	// so the judge reads the title and the body from DescriptionFile (the
 	// factory's description.md) and the ticket from TicketFile, and makes no
-	// gh call (the skill's "Local round"). A round of a PR on GitHub leaves
-	// both zero, and its prompts render as they always did.
+	// gh call (the prompt's "Local round", its `blind` block). A round of a
+	// PR on GitHub leaves both zero, and its prompts render as they always
+	// did.
 	Local           bool
 	DescriptionFile string
 	// RemergeFile (with Local): the factory's narrow round of a base merge
@@ -18254,10 +18255,10 @@ type LocalFinding struct {
 }
     LocalFinding is one finding of a local round: its Severity (P0 to P3, "" for
     a simplification), Title, Path and Line (0 for one in the review's body),
-    its Body, whether it is a simplification or a question for the operator (the
-    judge's provenance marks it, the skill's Local round), and its Sources,
-    the roles that raised it as the provenance names them (`judge` for the
-    judge's own pass; none for a finding no entry of the provenance names).
+    its Body, whether it is a simplification or a question for the operator
+    (the judge's provenance marks it, as a local round's prompt says), and its
+    Sources, the roles that raised it as the provenance names them (`judge` for
+    the judge's own pass; none for a finding no entry of the provenance names).
 
 type LocalInputs struct {
 	Task    int64     `json:"task"`

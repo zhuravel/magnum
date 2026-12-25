@@ -3,6 +3,7 @@
 {{template "test-runner" .}}
 {{template "env-values" .}}
 {{- template "no-approval" .}}
+{{- template "gh-identity" .}}
 {{- template "strict-voice" .}}
 {{- template "notes-line-limit" .}}
 

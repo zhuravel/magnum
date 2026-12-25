@@ -28959,6 +28959,69 @@ skill versions); people add theirs to the sections before it, at the end of the 
   record cannot parse it and starts at 2 minutes. Tests, failing first: TestAHandResumeResetsTheInfraBackoff (the
   resume kept the backoff of 16 minutes), TestAnOldInfraBackoffStartsAtTheFirstStep (30 minutes in place of 2)
   (engine). No new dependencies.
+- **The review skill fits one tool output of a Codex judge in the form the judge prints it, and the rules of its
+  rare rounds are in those rounds' prompts** (2026-12-25, spec 21 of the 2026-12-24 run; builds on "The review skill
+  loses 489 bytes that the code or a prompt already says, may never pass 40,000 bytes"). Evidence, from the 114
+  Codex judge sessions of 2026-12-23 and 12-24 (303 judge prompts): 110 sessions read
+  `skills/magnum-review/SKILL.md` first with one whole-file `cat`, and 95 of those reads came back cut (`Warning:
+  truncated output (original token count: 10142)`), always without the same text, lines 104 to 106: the end of
+  section 4's sentence on helper agents, "Reachability decides the priority" and the rule for a trigger that needs
+  an operator-typed setting. 29 of the 95 sessions never read those lines again. Cause: Codex counts an output's
+  tokens as its bytes / 4 and keeps 10,000 of them, and the usual read, `text(await tools.exec_command({cmd:"cat
+  <skill>"}))`, prints the call's result object, where the skill is a JSON string: its 238 line breaks and 224
+  double quotes take two bytes each and the object's other fields about 110 more, so the skill of 39,996 bytes
+  printed as 40,568. Every whole-file read that printed the object was cut (96 of 96, later reads counted), and
+  every one that printed its `output` alone came back whole (22 of 22). `skillCeilingBytes` (40,000) measured the
+  file, as if the raw file came back.
+  - The ceiling measures what Codex gets: `TestTheSkillPrintedAsAJSONObjectFitsOneToolOutput` prints the skill as a
+    JSON string the way JavaScript does (a backslash before each line break and double quote, `<` and `>` as they
+    are), adds 150 bytes for the object (`skillObjectBytes`) and refuses a sum over 40,000. It refuses a
+    `skillMaxBytes` too whose room, counted twice as if it were all quotes and line breaks, would pass the ceiling:
+    the skill editor reads that cap from the pins file and may fill it.
+  - Moved, word for word, to the prompts of the rounds that need them. The "Local round" section (563 bytes; 4 of
+    the 303 prompts were local rounds) is in the local branch of the `blind` block of `judge-shared.md`, which the
+    own-pass and the initial prompt of a local round render and which ended "The skill's \"Local round\" section
+    says the rest": no `gh` call, `description_file` and `ticket` as data, `base.repo.private` as false, a product
+    question as `"question": true`, the factory's plan as no person's intent. That branch no longer tells the judge
+    to skip an identity check, since its prompt names none. The `gh` identity's login check before the first GitHub
+    write (365 bytes; none of the 303 prompts needed it: 299 were an App's, and the 4 of a `gh` identity were the
+    local rounds, which write nothing) is the new block `gh-identity`, which the initial, rereview, recovery and
+    continue prompts render for a `gh` identity outside a dry run. Its last sentence, "An `app` identity's token
+    posts only as the App: no check.", is the block's condition now: an App's prompt, a dry run, a blind replay, a
+    local round and an own pass name no check.
+  - Dropped, because a judge prompt says it in full: "`claude-simplify.md` holds optional simplification proposals,
+    no defect claims ... never in the ledger" (134; the `simplify` block of every prompt with such a report says "no
+    defect claims: never judge them by the defect standard or put them in the ledger"), the double start of a
+    one-off manual job and the gap in one local launcher mode among section 4's rare preconditions (109; the general
+    rule and its third example stay, and the own pass's shapes rank both P3 at most), "(a foreign key or ALTER on a
+    hot table needs a short lock timeout)" (67; the own pass's shapes say it with its reason), "`class` (`fixed`,
+    `not a bug`, `won't fix` or `other`) is a hint." (66; the `threads` block of every prompt with a threads file
+    calls the class "a claim to check, not a verdict", and "Decide a reply by what it does." stays), and "or drop or
+    mark fixed a finding for them" after section 7's ban on reading newer commits (42; the reply contract's "a
+    commit after `head_sha` does not count"). The own pass's shapes are also the claude reviewers', so a round
+    without an own pass still gets the lock timeout and the two examples as candidates.
+  - One rule for a full test suite. Section 2 said "Never run `db:drop`, `db:create`, `db:setup` or a full test
+    suite", and the own pass's prompt says "Run at most one full test suite at a time" (the operator's rule of
+    2026-12-12, the newer one). The skill loses "or a full test suite" (19) and forbids the three database commands
+    alone.
+  - The skill goes from 39,996 to 38,631 bytes, 39,225 printed with its object, and `skillMaxBytes` from 39,998 to
+    38,881: the new size plus 250 of room for the skill editor, which filled at its worst prints as 39,725. The pins
+    file's cap line follows, and its pins of the moved and dropped sentences go: the tests that held them read the
+    rendered prompts now.
+  Not done: part commands for the skill in the `notes_parts` style (more reads per session, and the cuts pay the
+  ceiling), and the merges of pinned wording the analysis lists (out of the spec's scope). Measure: whole-file skill
+  reads with a truncation warning in the next run's rollouts, 95 of 110 now, expect 0. Tests:
+  TestTheSkillPrintedAsAJSONObjectFitsOneToolOutput; TestTheLocalJudgePromptSaysWhatALocalRoundTakesInPlaceOfGitHub
+  and TestTheLocalJudgePromptReadsTheFactorysPlanAsItsGuessNotThePersonsIntent (they were TestTheSkillSays... and
+  TestTheSkillReads..., and read the two prompts of a local round); TestLiveJudgePromptsRenderUnchanged (no prompt
+  of a PR on GitHub, a blind replay's included, carries a sentence of the local rules);
+  TestSkillLeavesWhatCodeEnforcesToTheCode (the four posting prompts of a `gh` identity carry the check once) and
+  TestOnlyAGhIdentitysPostingPromptChecksTheLogin (no other round's prompt does);
+  TestJudgePromptsPostAtMostTheConfiguredSimplificationsThatRemoveSomething,
+  TestJudgePromptsSayTheReplyClassComesFromTheFirstClause, TestSkillDecidesAReplyByWhatItDoes and
+  TestThePromptsThatRunTestsRunOneSuiteAndStopItByItsProcessGroup (each gains the skill's side). The goldens
+  `judge_own_pass_local`, `judge_initial_local` and `judge_initial_gh` are new; no other golden changed. No new
+  dependencies.
 
 ## The factory (2026-11-03)
 

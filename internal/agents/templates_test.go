@@ -758,6 +758,13 @@ func TestRenderGolden(t *testing.T) {
 		{"judge_own_pass_dry_run", "judge-own-pass.md", ownDryRun},
 		{"judge_own_pass_restart", "judge-own-pass.md", ownRestart},
 		{"judge_own_pass_related", "judge-own-pass.md", withRelated(ownPass("initial"))},
+		// The rounds whose prompts carry what the skill held for them alone
+		// until 2026-12-25: the factory's local round (its own pass, then its
+		// review), with the local round's rules, and a round that posts under
+		// a gh identity, with the login check.
+		{"judge_own_pass_local", "judge-own-pass.md", localOwnPass()},
+		{"judge_initial_local", "judge-initial.md", localJudge()},
+		{"judge_initial_gh", "judge-initial.md", ghJudge()},
 		{"judge_initial_related", "judge-initial.md", withRelated(judgeFixture())},
 		{"judge_recovery_candidates_related", "judge-recovery.md", withRelated(candidates(judgeFixture()))},
 		{"judge_rereview_delta_check_related", "judge-rereview.md", withRelated(deltaCheck)},
