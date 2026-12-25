@@ -17,9 +17,9 @@ var (
 	mlRounds = []string{"", "due", "runs", "unknown"}
 	mlFixes  = []string{"", "works", "pushed", "queued", "held", "capped", "stopped", "failed", "off", "paused", "no_fixer", "daily_cap", "restart",
 		"unread", "stale"}
-	mlProofs = []string{"", "soon", "counted"}
+	mlProofs = []string{"", "soon", "counted", "settling"}
 	mlCI     = []string{"", "passed", "none", "failed", "runs", "missing"}
-	mlStage  = []string{"", "first", "deploying", "retrying", "unread", "unlisted"}
+	mlStage  = []string{"", "first", "deploying", "retrying", "unread", "unlisted", "cut"}
 )
 
 // "yes" is one positive proof: over every combination of the round, the fix
@@ -40,12 +40,12 @@ func TestYesIsOnlyForTheListedStates(t *testing.T) {
 			f.Fix, f.Due, f.Open = MergeFix{State: MergeFixState(fix), Cycle: 2, Cap: 5, Optional: optional}, due, open
 		}))
 		free := round == "" && !due && open == (MergeOpen{}) && (slices.Contains(rests, fix) || fix == "held" && optional) &&
-			(ci == "passed" || ci == "none") && stage == ""
-		if got, want := l.Answer == MergeYes, free && proof == "counted"; got != want {
+			(ci == "passed" || ci == "none") && (stage == "" || stage == "cut")
+		if got, want := l.Answer == MergeYes, free && proof == "counted" && stage == ""; got != want {
 			t.Fatalf("round %q, loop %q (optional %v), due %v, proof %q, open %+v, checks %q, staging %q: %q, want a yes: %v", round, fix, optional,
 				due, proof, open, ci, stage, l.Public, want)
 		}
-		if got, want := l.Answer == MergeYourCall, free && proof != "counted" && proof != "soon"; got != want {
+		if got, want := l.Answer == MergeYourCall, free && proof != "soon" && proof != "settling" && (proof != "counted" || stage == "cut"); got != want {
 			t.Fatalf("round %q, loop %q (optional %v), due %v, proof %q, open %+v, checks %q, staging %q: %q, want your call: %v", round, fix,
 				optional, due, proof, open, ci, stage, l.Public, want)
 		}
@@ -135,6 +135,17 @@ func TestYourCallSaysWhatWasNotChecked(t *testing.T) {
 	if want := "merge: your call · magnum's review has no open problem, CI passed, approved · threads of other reviewers were not checked · 2 optional left"; l.Local != want {
 		t.Errorf("local\n  %s\nwant\n  %s", l.Local, want)
 	}
+	l = MergeLineOf(mlWith(func(f *MergeLineFacts) {
+		f.Verdict, f.Staging = MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy}, "cut"
+	}))
+	if want := "merge: your call · magnum's review has no open problem, CI passed, approved · GitHub blocks the merge and does not say why · " +
+		"magnum read only a part of the list of its files, which can miss a migration that needs a staging deploy first · 2 optional left"; l.Local != want {
+		t.Errorf("local\n  %s\nwant\n  %s", l.Local, want)
+	}
+	// A link beside a count of nothing is no open item.
+	if l = MergeLineOf(mlWith(func(f *MergeLineFacts) { f.Open.URL = mlThread })); l.Answer != MergeYes {
+		t.Errorf("a link left beside no open item: %s", l.Public)
+	}
 }
 
 // A posted line stands over an activity nobody looked at only where the
@@ -150,6 +161,7 @@ func TestALineKeepsThePostedOneOnlyForTheLookAlone(t *testing.T) {
 	}{
 		{"only the look", func(*MergeLineFacts) {}, true},
 		{"a look that never decided on the head", func(f *MergeLineFacts) { f.Moved = false }, false},
+		{"a count that has not settled", func(f *MergeLineFacts) { f.Proof, f.Moved = "settling", false }, true},
 		{"the checks are not read either", func(f *MergeLineFacts) { f.CI = MergeCIUnknown }, false},
 		{"something blocks", func(f *MergeLineFacts) { f.CI = MergeCIFailed }, false},
 	} {
@@ -164,6 +176,7 @@ func TestALineKeepsThePostedOneOnlyForTheLookAlone(t *testing.T) {
 		{func(*MergeLineFacts) {}, true},
 		{func(f *MergeLineFacts) { f.Proof = MergeProofNone }, true},
 		{soon, false},
+		{func(f *MergeLineFacts) { f.Proof = "settling" }, false},
 		{func(f *MergeLineFacts) { f.CI = MergeCIFailed }, false},
 	} {
 		if l := MergeLineOf(mlWith(c.change)); MergePromises(l.Public) != c.want {

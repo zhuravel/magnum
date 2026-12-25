@@ -284,7 +284,7 @@ func countOpen(f Facts) *OpenCount {
 	if !f.Whole || f.Failed || f.PollStale || len(f.Cut) > 0 {
 		return nil
 	}
-	c := &OpenCount{}
+	c := &OpenCount{Outside: f.Ledger.Read.Outside}
 	if f.Sum != nil {
 		c.Magnum = f.Sum.Counts[0] + f.Sum.Counts[1] + f.Sum.Counts[2] + f.Sum.OpenProblems()
 	}

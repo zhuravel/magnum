@@ -172,7 +172,7 @@ func TestMergeLineSaysYesOnlyWhenAllIsKnown(t *testing.T) {
 		short  string
 	}{
 		{"the head is not reviewed", func(f *MergeLineFacts) { f.Reviewed = false }, MergeYourCall,
-			"**Merge:** your call. Magnum has not reviewed `a1b2c3d`, CI passed, approved.", "your call"},
+			"**Merge:** the author's call. Magnum has not reviewed `a1b2c3d`, CI passed, approved.", "your call"},
 		{"a round is due", func(f *MergeLineFacts) { f.Round = MergeRoundDue }, MergeNotYet,
 			"**Merge:** not yet. Magnum's review of `a1b2c3d` waits in line.", "review"},
 		{"a round runs", func(f *MergeLineFacts) { f.Round = MergeRoundRuns }, MergeNotYet, "", "review"},
@@ -219,8 +219,18 @@ func TestMergeLineSaysYesOnlyWhenAllIsKnown(t *testing.T) {
 			"**Merge:** not yet. Nobody works on it: the branch is behind its base. 2 optional left.", "behind"},
 		{"GitHub still computes the merge", func(f *MergeLineFacts) { f.Verdict = MergeVerdict{Class: BlockedUnknown, Why: UnknownWhy} }, MergeNotKnown,
 			"**Merge:** not known yet. Nobody works on it: Magnum cannot tell yet whether GitHub allows the merge. 2 optional left.", "looking"},
-		{"a block magnum cannot read", func(f *MergeLineFacts) { f.Verdict = MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy} }, MergeNotKnown,
-			"", "looking"},
+		{"a block magnum cannot read", func(f *MergeLineFacts) { f.Verdict = MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy} }, MergeYourCall,
+			"**Merge:** the author's call. Magnum's review has no open problem, CI passed, approved. GitHub blocks the merge and does not say why. 2 optional left.",
+			"your call"},
+		{"a block magnum cannot read beside a red check", func(f *MergeLineFacts) {
+			f.CI, f.Verdict = MergeCIFailed, MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy}
+		}, MergeNotYet, "**Merge:** not yet. Nobody works on it: CI failed at `a1b2c3d`. 2 optional left.", "CI red"},
+		{"a block magnum cannot read on a PR nobody approved", func(f *MergeLineFacts) {
+			f.Decision, f.Verdict = "", MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy}
+		}, MergeNotYet, "**Merge:** not yet. Nobody works on it: GitHub blocks the merge and does not say why. 2 optional left.", "blocked"},
+		{"the head's file list is cut", func(f *MergeLineFacts) { f.Staging = "cut" }, MergeYourCall,
+			"**Merge:** the author's call. Magnum's review has no open problem, CI passed, approved. " +
+				"Magnum read only a part of the list of its files, which can miss a migration that needs a staging deploy first. 2 optional left.", "your call"},
 		{"no verdict of the judge", func(f *MergeLineFacts) { f.Verdict = MergeVerdict{} }, MergeNotKnown, "", "looking"},
 		{"a staging deploy comes first", func(f *MergeLineFacts) { f.Staging = MergeStagingFirst }, MergeNotYet,
 			"**Merge:** not yet. Nobody works on it: a staging deploy comes before the merge. 2 optional left.", "deploy"},
@@ -236,7 +246,11 @@ func TestMergeLineSaysYesOnlyWhenAllIsKnown(t *testing.T) {
 		if l.Answer != c.want || l.Answer == MergeYes {
 			t.Errorf("%s: answer %q, want %q: %s", c.name, l.Answer, c.want, l.Public)
 		}
-		if !strings.HasPrefix(l.Public, "**Merge:** "+string(c.want)+". ") || !strings.HasPrefix(l.Local, "merge: "+string(c.want)+" · ") {
+		public := string(c.want)
+		if c.want == MergeYourCall { // GitHub's form is read by others too
+			public = "the author's call"
+		}
+		if !strings.HasPrefix(l.Public, "**Merge:** "+public+". ") || !strings.HasPrefix(l.Local, "merge: "+string(c.want)+" · ") {
 			t.Errorf("%s: the forms do not lead with %q:\n  %s\n  %s", c.name, c.want, l.Public, l.Local)
 		}
 		if c.public != "" && l.Public != c.public {
@@ -399,7 +413,7 @@ func TestMergeLineNeverSaysYesOverWhatItCannotTell(t *testing.T) {
 		{"a look is still to come", func(f *MergeLineFacts) { f.Proof = MergeProofSoon }, MergeNotKnown,
 			"**Merge:** not known yet. Nobody works on it: Magnum has not looked at the PR's last activity yet. 2 optional left.", "looking"},
 		{"no look comes", func(f *MergeLineFacts) { f.Proof = MergeProofNone }, MergeYourCall,
-			"**Merge:** your call. Magnum's review has no open problem, CI passed, approved. Threads of other reviewers were not checked. 2 optional left.", "your call"},
+			"**Merge:** the author's call. Magnum's review has no open problem, CI passed, approved. Threads of other reviewers were not checked. 2 optional left.", "your call"},
 		{"open items of other reviewers", func(f *MergeLineFacts) { f.Open = MergeOpen{Others: 2, URL: mlThread} }, MergeNotYet,
 			"**Merge:** not yet. Nobody works on it: [2 open items of other reviewers](" + mlThread + "). 2 optional left.", "2 threads"},
 		{"open items of other reviewers behind a stop", func(f *MergeLineFacts) {
@@ -414,16 +428,18 @@ func TestMergeLineNeverSaysYesOverWhatItCannotTell(t *testing.T) {
 		{"a blocking review with problems", func(f *MergeLineFacts) { f.Blocking, f.Problems = true, 2 }, MergeNotYet,
 			"**Merge:** not yet. Nobody works on it: 2 problems to fix. 2 optional left.", "2 to fix"},
 		{"a review whose result does not read", func(f *MergeLineFacts) { f.Reviewed, f.ReviewUnread = false, true }, MergeYourCall,
-			"**Merge:** your call. Magnum cannot read the result of its review of `a1b2c3d`, CI passed, approved.", "your call"},
+			"**Merge:** the author's call. Magnum cannot read the result of its review of `a1b2c3d`, CI passed, approved.", "your call"},
 		{"a review gate magnum has not read", func(f *MergeLineFacts) { f.GateUnread, f.Decision = true, "" }, MergeNotKnown,
 			"**Merge:** not known yet. Nobody works on it: Magnum has not read GitHub's review decision yet. 2 optional left.", "looking"},
-		{"a loop record that does not read", func(f *MergeLineFacts) { f.Fix = MergeFix{State: MergeFixUnread} }, MergeNotKnown,
-			"**Merge:** not known yet. Magnum cannot tell who works on it: the fix loop's record does not read. 2 optional left.", "looking"},
+		{"a loop record that does not read", func(f *MergeLineFacts) { f.Fix = MergeFix{State: MergeFixUnread} }, MergeNotYet,
+			"**Merge:** not yet. Magnum cannot tell who works on it: the fix loop's record does not read. 2 optional left.", "unread"},
+		{"an activity that has not settled", func(f *MergeLineFacts) { f.Proof = "settling" }, MergeNotKnown,
+			"**Merge:** not known yet. Nobody works on it: a reviewer can still be at work after the PR's last activity. 2 optional left.", "looking"},
 		{"a fixer whose records are old", func(f *MergeLineFacts) { f.Fix = MergeFix{State: MergeFixStale, Cycle: 2, Cap: 5} }, MergeNotKnown,
 			"**Merge:** not known yet. Magnum cannot tell who works on it: the fixer's records are not current. 2 optional left.", "looking"},
 		{"a loop record that does not read beside red CI", func(f *MergeLineFacts) {
 			f.Fix, f.CI = MergeFix{State: MergeFixUnread}, MergeCIFailed
-		}, MergeNotYet, "**Merge:** not yet. Magnum cannot tell who works on it: CI failed at `a1b2c3d`. 2 optional left.", "CI red"},
+		}, MergeNotYet, "**Merge:** not yet. Magnum cannot tell who works on it: the fix loop's record does not read, CI failed at `a1b2c3d`. 2 optional left.", "unread"},
 		{"a loop held for a restart", func(f *MergeLineFacts) { f.Fix = MergeFix{State: MergeFixRestart, Cycle: 2, Cap: 5} }, MergeNotYet,
 			"**Merge:** not yet. The fixer waits for Magnum's restart (cycle 2 of 5). 2 optional left.", "fixing 2/5"},
 		{"the fixer pushed the head and its review is posted", func(f *MergeLineFacts) {
@@ -465,7 +481,7 @@ func mlEveryWord() map[string]string {
 			}
 		}
 	}
-	for _, proof := range []MergeProof{MergeProofNone, MergeProofSoon} {
+	for _, proof := range []MergeProof{MergeProofNone, MergeProofSoon, "settling"} {
 		add(func(f *MergeLineFacts) { f.Proof = proof })
 	}
 	for _, n := range []int{1, 2, 123, 12345} {
@@ -484,9 +500,12 @@ func mlEveryWord() map[string]string {
 		{Class: BlockedUnknown, Why: DraftWhy}, {Class: BlockedUnknown, Why: BehindWhy}, {Class: BlockedUnknown, Why: BlockedWhy}} {
 		add(func(f *MergeLineFacts) { f.Verdict = v })
 	}
-	for _, s := range []MergeStaging{MergeStagingFirst, MergeStagingDeploying, MergeStagingRetrying, MergeStagingUnread, MergeStagingUnlisted} {
+	for _, s := range []MergeStaging{MergeStagingFirst, MergeStagingDeploying, MergeStagingRetrying, MergeStagingUnread, MergeStagingUnlisted, "cut"} {
 		add(func(f *MergeLineFacts) { f.Staging = s })
 	}
+	add(func(f *MergeLineFacts) {
+		f.Decision, f.Verdict = "", MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy}
+	})
 	add(func(f *MergeLineFacts) { f.Calls = []MergeCall{{URL: mlThread}} })
 	add(func(f *MergeLineFacts) { f.Blocking = true })
 	add(func(f *MergeLineFacts) { f.Reviewed = false })
@@ -509,7 +528,7 @@ func TestMergeLineWordsFitTheBoardsTag(t *testing.T) {
 	for _, want := range []string{"yes", "review", "fixing 2/5", "fixing 10", "fixing 9", "fixing", "your call", "cap 12/12", "cap", "stopped", "off",
 		"paused", "no fixer", "daily cap", "1 thread", "2 threads", "threads",
 		"123 to fix", "to fix", "CI red", "CI runs", "no CI", "approval", "changes", "conflicts", "draft", "behind", "deploy", "deploying", "retrying",
-		"blocking", "needs you", "looking"} {
+		"blocking", "blocked", "unread", "needs you", "looking"} {
 		if _, ok := words[want]; !ok {
 			t.Errorf("no state says the word %q", want)
 		}

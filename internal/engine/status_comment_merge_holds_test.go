@@ -421,7 +421,8 @@ func TestAFactorysSilenceLeavesACleanLine(t *testing.T) {
 	db := h.mergeFactory(pr)
 	h.cfg.Pipeline.Autofix = config.AutofixOpen
 	h.mergeWork(db, "idle", h.clock.Now(), statusHead, 0, 0, "", "")
-	idle := OpenVerdict{Verdict: OpenIdle, Why: "nothing open at a1b2c3d", Head: statusHead, At: h.clock.Now(), Counted: &fixwork.OpenCount{}}
+	idle := OpenVerdict{Verdict: OpenIdle, Why: "nothing open at a1b2c3d", Head: statusHead, At: h.clock.Now(), ReadAt: h.clock.Now(),
+		Counted: &fixwork.OpenCount{}}
 	h.mergeVerdict(idle)
 	h.advance(7 * time.Minute)
 	h.mergeLooked(h.clock.Now())
@@ -459,9 +460,10 @@ func TestAFactorysSilenceLeavesACleanLine(t *testing.T) {
 }
 
 // A file list magnum cannot read whole says nothing of a staging deploy:
-// with none, one of another head, one cut at its limit or one that does
-// not read, the line is "not known yet" and says that magnum cannot tell
-// whether the PR needs a staging deploy first. A cut list that already
+// with none, one of another head or one that does not read, the line is
+// "not known yet" and says that magnum cannot tell whether the PR needs a
+// staging deploy first. One cut at its limit is never whole, so the merge is
+// the author's call. A cut list that already
 // names a migration no staging holds still says that the deploy comes
 // first.
 func TestAnUnreadFileListIsNoStagingAnswer(t *testing.T) {
@@ -483,8 +485,10 @@ func TestAnUnreadFileListIsNoStagingAnswer(t *testing.T) {
 		}
 	}
 	exec(`UPDATE pr_files SET truncated = 1 WHERE pr_id = ?`, pr.ID)
-	if got := h.mergeLineNow(); got != mergeStagingAsks {
-		t.Errorf("a list cut at its limit: %q\nwant %q", got, mergeStagingAsks)
+	const cut = mergeCounted + "Threads of other reviewers were not checked. " +
+		"Magnum read only a part of the list of its files, which can miss a migration that needs a staging deploy first. 2 optional left."
+	if got := h.mergeLineNow(); got != cut {
+		t.Errorf("a list cut at its limit: %q\nwant %q", got, cut)
 	}
 	exec(`UPDATE pr_files SET paths_json = ? WHERE pr_id = ?`, `["db/migrate/20261105011921_add_metric_indexes.rb"]`, pr.ID)
 	const first = "**Merge:** not yet. Nobody works on it: a staging deploy comes before the merge. 2 optional left."

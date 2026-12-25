@@ -34,6 +34,7 @@ func TestAVerdictCountsWhatIsOpen(t *testing.T) {
 			f.Items, f.Stalemate = []Item{reply}, []string{reply.URL}
 		}, &OpenCount{Magnum: 1}},
 		{"a conflict", func(f *Facts) { f.Items = []Item{conflict} }, &OpenCount{Conflict: true}},
+		{"comments of people outside the repository", func(f *Facts) { f.Ledger.Read.Outside = 2 }, &OpenCount{Outside: 2}},
 		{"no whole read", func(f *Facts) { f.Whole = false }, nil},
 		{"a read that failed", func(f *Facts) { f.Failed = true }, nil},
 		{"a poll that is behind", func(f *Facts) { f.PollStale = true }, nil},

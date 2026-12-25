@@ -51,7 +51,7 @@ func TestAnAttentionOrAReplyIsNeverYes(t *testing.T) {
 		at   time.Time
 		want string
 	}{{"decided before the reply", *pr.ReviewedAt, mergeNotLooked}, {"decided after the reply", pr.ReviewedAt.Add(2 * time.Minute), mergeLineYes}} {
-		b, err := json.Marshal(OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: c.at, Counted: &fixwork.OpenCount{}})
+		b, err := json.Marshal(OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: c.at, ReadAt: c.at, Counted: &fixwork.OpenCount{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,7 +90,7 @@ func TestAStateNobodyListedIsNeverYes(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.mergeWork(db, "a_later_builds", h.clock.Now(), statusHead, 1, 5, "", "")
-	const unread = "**Merge:** not known yet. Magnum cannot tell who works on it: the fix loop's record does not read. 2 optional left."
+	const unread = "**Merge:** not yet. Magnum cannot tell who works on it: the fix loop's record does not read. 2 optional left."
 	if got := h.mergeLineNow(); got != unread {
 		t.Errorf("a phase nobody knows: %q\nwant %q", got, unread)
 	}

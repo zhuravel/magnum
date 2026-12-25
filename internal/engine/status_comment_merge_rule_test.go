@@ -20,13 +20,14 @@ const (
 )
 
 // mergeRuleVerdict writes the factory's verdict of PR #7 at the head,
-// decided at at, as its JSON holds it: more is its other fields.
+// read and decided at at, as its JSON holds it: more is its other fields.
 func (h *harness) mergeRuleVerdict(verdict, why string, at time.Time, more string) {
 	h.t.Helper()
 	if more != "" {
 		more = "," + more
 	}
-	h.mergeFile("open.json", fmt.Sprintf(`{"verdict":%q,"why":%q,"head":%q,"at":%q%s}`, verdict, why, statusHead, store.FormatTime(at), more))
+	h.mergeFile("open.json", fmt.Sprintf(`{"verdict":%q,"why":%q,"head":%q,"at":%q,"read_at":%q%s}`, verdict, why, statusHead, store.FormatTime(at),
+		store.FormatTime(at), more))
 }
 
 // "Yes" stands on a verdict that is not older than the PR's last activity

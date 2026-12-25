@@ -13,7 +13,7 @@ import (
 // are left:
 //
 //	line     = "**Merge:** " answer ". " (work [": " blocks] | yours) ". " [optional "."]
-//	answer   = "yes" | "your call" | "not yet" | "not known yet"
+//	answer   = "yes" | "the author's call" ("your call" in the local form) | "not yet" | "not known yet"
 //	work     = "Magnum reviews `<sha7>` now" | "Magnum's review of `<sha7>` waits in line"
 //	         | "The fixer works on it now (cycle N of M)"
 //	         | "The fixer pushed `<sha7>` and Magnum reviews it now (cycle N of M)"
@@ -22,18 +22,19 @@ import (
 //	         | "Magnum's facts of this PR are not current"
 //	blocks   = up to three, joined by ", ", in this order: the author's decision, the loop's stop,
 //	           open problems, other reviewers' open items, CI, approval, conflicts, the staging deploy
-//	yours    = "Magnum's review has no open problem, CI passed, approved. Threads of other reviewers were not checked"
+//	yours    = "Magnum's review has no open problem, CI passed, approved" and what keeps it from a yes (mergeDoubts):
+//	           ". Threads of other reviewers were not checked", ". GitHub blocks the merge and does not say why"
 //	optional = "N optional left" | "No optional left"
 //
 // "yes" needs one positive proof (mergeProven): a look that is not older
 // than the PR's last activity counted no open item of another reviewer and
 // no open problem of magnum's, and nothing else can stand in for that, no
 // reason a look or a loop gives. With all else read and clear and no such
-// count, the answer is the author's: "your call" says what magnum knows and
-// that nobody checked the others' threads. A known block says "not yet",
-// and "not known yet" is what a running daemon clears by itself: a look
-// that has not taken in the last activity, checks or a review decision not
-// read yet. Facts that are not current say that alone, in the place of the
+// count, or with a doubt no daemon clears (mergeDoubts), the answer is the
+// author's: "your call" says what magnum knows and what it does not. A known
+// block says "not yet", and "not known yet" is what a running daemon clears
+// by itself: a look that has not taken in the last activity, an activity
+// that has not settled, checks or a review decision not read yet. Facts that are not current say that alone, in the place of the
 // work. A fixer is named only while one works, waits in line or is due by
 // itself; a loop that stopped is nobody at work, and the line says why only
 // while something is left for it. Every word is fixed here: a sha, a count
@@ -154,9 +155,10 @@ type MergeStaging string
 // MergeStagingRetrying: magnum's own deploy waits to try again.
 // MergeStagingUnread: magnum cannot read the stagings yet, so it cannot
 // tell whether a deploy comes first. MergeStagingUnlisted: magnum has no
-// whole list of the files the head changes (none, another head's, one cut
-// at its limit, or one that did not read), so it cannot tell whether the
-// head changes a migration.
+// list of the files the head changes yet (none, another head's, or one that
+// did not read), so it cannot tell whether the head changes a migration.
+// MergeStagingCut: the head's list is cut at its limit and names no
+// migration to deploy first; no later read makes it whole.
 const (
 	MergeStagingNone      MergeStaging = ""
 	MergeStagingFirst     MergeStaging = "first"
@@ -164,6 +166,7 @@ const (
 	MergeStagingRetrying  MergeStaging = "retrying"
 	MergeStagingUnread    MergeStaging = "unread"
 	MergeStagingUnlisted  MergeStaging = "unlisted"
+	MergeStagingCut       MergeStaging = "cut"
 )
 
 // MergeProof is whether a look of the PR's automatic fix counted what is
@@ -174,23 +177,30 @@ type MergeProof string
 // automatic fix looks at the PR, the look leaves it alone or cannot count,
 // or its daemon stopped before the last activity. MergeProofSoon: none did
 // yet, and a daemon that looks will by itself. MergeProofCounted: one did;
-// MergeLineFacts.Open is all there is. A word this build does not know is
-// none.
+// MergeLineFacts.Open is all there is. MergeProofSettling: one did, and the
+// last activity is so fresh that its reviewer can still be at work. A word
+// this build does not know is none.
 const (
-	MergeProofNone    MergeProof = ""
-	MergeProofSoon    MergeProof = "soon"
-	MergeProofCounted MergeProof = "counted"
+	MergeProofNone     MergeProof = ""
+	MergeProofSoon     MergeProof = "soon"
+	MergeProofCounted  MergeProof = "counted"
+	MergeProofSettling MergeProof = "settling"
 )
 
 // MergeOpen is what the last look that counted found open on the PR's head
 // (fixwork.OpenCount), without the items the calls name: the items of other
 // reviewers (URL: the first one's link, "" when not known), those of
 // magnum's review that are not optional, and a conflict with the base.
+// Outside are the comments of people outside the repository, which no fixer
+// reads: they block nothing, and a count with one proves nothing.
 type MergeOpen struct {
-	Others, Magnum int
-	URL            string
-	Conflict       bool
+	Others, Magnum, Outside int
+	URL                     string
+	Conflict                bool
 }
+
+// blocks reports whether o holds something that blocks the merge.
+func (o MergeOpen) blocks() bool { return o.Others > 0 || o.Magnum > 0 || o.Conflict }
 
 // MergeLineFacts are what MergeLineOf decides from: the PR's head; whether
 // magnum's last review is of it, with a result that reads (Reviewed; a
@@ -243,10 +253,10 @@ type MergeLineFacts struct {
 // fixer", "daily cap", "2 to fix", "to fix", "blocking", "2 threads",
 // "threads", "CI red", "CI runs", "no CI", "approval", "changes",
 // "conflicts", "draft", "behind", "deploy", "deploying", "retrying",
-// "looking"), never longer than MergeShortMax. Keeps says that the line
-// waits for nothing but a look at the PR's last activity
-// (MergeLineFacts.Moved): a posted line that promised nothing (MergePromises)
-// stands until then.
+// "looking", "blocked", "unread"), never longer than MergeShortMax. Keeps
+// says that the line waits for nothing but a look at the PR's last activity
+// (MergeLineFacts.Moved) or that activity to settle: a posted line that
+// promised nothing (MergePromises) stands until then.
 type MergeLine struct {
 	Answer MergeAnswer
 	Public string
@@ -256,13 +266,20 @@ type MergeLine struct {
 }
 
 // MergePromises reports whether line, a merge line in GitHub's form, tells
-// the author that the merge is theirs: "yes" or "your call".
+// the author that the merge is theirs: "yes" or "the author's call".
 func MergePromises(line string) bool {
 	return strings.HasPrefix(line, mergeLead(MergeYes)) || strings.HasPrefix(line, mergeLead(MergeYourCall))
 }
 
-// mergeLead is how GitHub's form of a line with answer begins.
-func mergeLead(answer MergeAnswer) string { return "**Merge:** " + string(answer) + ". " }
+// mergeLead is how GitHub's form of a line with answer begins. Colleagues
+// read that form too, so the author's call is named as theirs there.
+func mergeLead(answer MergeAnswer) string {
+	words := string(answer)
+	if answer == MergeYourCall {
+		words = "the author's call"
+	}
+	return "**Merge:** " + words + ". "
+}
 
 // MergeShortMax is the room the board's tag has for the line's word
 // (MergeLine.Short), in cells: its narrowest title column (18) less
@@ -328,7 +345,7 @@ func MergeLineOf(f MergeLineFacts) MergeLine {
 		out.Answer = MergeNotYet
 	case len(unknown) > 0:
 		out.Answer, blocks = MergeNotKnown, unknown
-		out.Keeps = f.Moved && len(unknown) == 1 && f.Proof == MergeProofSoon
+		out.Keeps = len(unknown) == 1 && (f.Moved && f.Proof == MergeProofSoon || f.Proof == MergeProofSettling)
 	case mergeProven(f): // the one way to a "yes"
 		out.Answer = MergeYes
 	}
@@ -386,10 +403,41 @@ func MergeLineOf(f MergeLineFacts) MergeLine {
 
 // mergeProven is the one proof behind every "yes": a look counted what is
 // open on the PR, its last activity taken in, and found no item of another
-// reviewer and no problem of magnum's review, which reads.
+// reviewer and no problem of magnum's review, which reads, with no doubt
+// left (mergeDoubts).
 func mergeProven(f MergeLineFacts) bool {
-	return f.Proof == MergeProofCounted && f.Open == (MergeOpen{}) && f.Reviewed
+	return f.Proof == MergeProofCounted && !f.Open.blocks() && f.Reviewed && len(mergeDoubts(f)) == 0
 }
+
+// mergeDoubts is what keeps f from a "yes" where nothing blocks the merge
+// and no daemon clears it, in GitHub's words: threads no look counted, or
+// those of people outside the repository, a block GitHub does not explain
+// on an approved PR (in some repositories every PR has one, by a rule their
+// admins pass by), and a file list cut at its limit.
+func mergeDoubts(f MergeLineFacts) []string {
+	var out []string
+	switch {
+	case f.Proof != MergeProofCounted:
+		out = append(out, "Threads of other reviewers were not checked")
+	case f.Open.Outside > 0:
+		out = append(out, "Comments of people outside the repository were not checked")
+	}
+	if mergeUnexplained(f) {
+		out = append(out, mergeUnexplainedWords)
+	}
+	if f.Staging == MergeStagingCut {
+		out = append(out, "Magnum read only a part of the list of its files, which can miss a migration that needs a staging deploy first")
+	}
+	return out
+}
+
+// mergeUnexplained reports whether GitHub blocks f's merge and neither says
+// why nor lets magnum tell that you can merge past it (BlockedWhy).
+func mergeUnexplained(f MergeLineFacts) bool {
+	return f.Verdict.Class == BlockedUnknown && f.Verdict.Why == BlockedWhy
+}
+
+const mergeUnexplainedWords = "GitHub blocks the merge and does not say why"
 
 // mergeAtRest reports whether no review round and no fixer works on the PR
 // or waits to: it lists the states of either in which that is so, and every
@@ -475,13 +523,15 @@ func mergeFixing(fix MergeFix) string {
 }
 
 // mergeBlocks are what blocks f's merge, in the line's order: the author's
-// decision (the calls, else a PR that waits for its author), the loop's stop
+// decision (the calls, else a PR that waits for its author), a loop whose
+// record does not read, the loop's stop
 // (while something is left for it and nobody works on the PR, idle: a fixer
 // at work, in line or due is who the line names, and a stop its record still
 // says is over), the open problems (a blocking review that counts none says
 // that it blocks), the open items of other reviewers, CI, the approval, the
-// conflicts (a draft and a branch behind its base with them) and the staging
-// deploy.
+// conflicts (a draft and a branch behind its base with them; a block GitHub
+// does not explain where no approval and no failed check does: an approved PR
+// leaves that to its author, mergeDoubts) and the staging deploy.
 func mergeBlocks(f MergeLineFacts, sha string, idle bool) []mergeBlock {
 	var out []mergeBlock
 	if b, ok := mergeCallBlock(f); ok {
@@ -489,7 +539,10 @@ func mergeBlocks(f MergeLineFacts, sha string, idle bool) []mergeBlock {
 	} else if f.Author {
 		out = append(out, mergeBlock{public: "the PR waits for the author", lead: "waits for you", then: "it waits for you", short: "needs you"})
 	}
-	if idle && (f.Problems > 0 || len(f.Calls) > 0 || f.Open != (MergeOpen{})) {
+	if idle && f.Fix.State == MergeFixUnread {
+		out = append(out, mergeSame("the fix loop's record does not read", "unread"))
+	}
+	if idle && (f.Problems > 0 || len(f.Calls) > 0 || f.Open.blocks()) {
 		if b, ok := mergeStopBlock(f.Fix); ok {
 			out = append(out, b)
 		}
@@ -542,6 +595,8 @@ func mergeBlocks(f MergeLineFacts, sha string, idle bool) []mergeBlock {
 		out = append(out, mergeSame("the PR is a draft", "draft"))
 	case f.Verdict.Class == BlockedUnknown && f.Verdict.Why == BehindWhy:
 		out = append(out, mergeSame("the branch is behind its base", "behind"))
+	case mergeUnexplained(f) && f.Decision == "" && !f.GateUnread && (f.CI == MergeCIPassed || f.CI == MergeCINone):
+		out = append(out, mergeSame(mergeUnexplainedWords, "blocked"))
 	}
 	switch f.Staging {
 	case MergeStagingFirst:
@@ -655,9 +710,9 @@ func mergeStopBlock(fix MergeFix) (mergeBlock, bool) {
 }
 
 // mergeUnknown is what of f magnum has not read, each as a block of a line
-// that is not known yet: a loop whose record does not read or is not
-// current, a look that has not taken in the PR's last activity, the head's
-// checks, GitHub's review decision, whether GitHub allows the merge (a merge
+// that is not known yet: a loop whose record is not current, a look that
+// has not taken in the PR's last activity, an activity that has not settled,
+// the head's checks, GitHub's review decision, whether GitHub allows the merge (a merge
 // state it cannot judge, or a check the judge owes that the CI read does not
 // show), the stagings, and whether the head changes a migration a staging
 // must take first. A state of the checks or of the staging deploy it does
@@ -668,14 +723,15 @@ func mergeUnknown(f MergeLineFacts, sha string) []mergeBlock {
 	add := func(public, local string) {
 		out = append(out, mergeBlock{public: public, lead: local, then: local, short: "looking"})
 	}
-	switch f.Fix.State {
-	case MergeFixUnread:
-		add("the fix loop's record does not read", "the fix loop's record does not read")
-	case MergeFixStale:
+	if f.Fix.State == MergeFixStale {
 		add("the fixer's records are not current", "the fixer's records are not current")
 	}
-	if f.Proof == MergeProofSoon {
+	switch f.Proof {
+	case MergeProofSoon:
 		add("Magnum has not looked at the PR's last activity yet", "magnum has not looked at the PR's last activity yet")
+	case MergeProofSettling:
+		const words = "a reviewer can still be at work after the PR's last activity"
+		add(words, words)
 	}
 	owed := f.Verdict.Class == ChecksOwed && (f.CI == MergeCIPassed || f.CI == MergeCINone)
 	if owed || !slices.Contains([]MergeCI{MergeCIPassed, MergeCINone, MergeCIFailed, MergeCIRuns, MergeCIMissing}, f.CI) {
@@ -686,12 +742,12 @@ func mergeUnknown(f MergeLineFacts, sha string) []mergeBlock {
 	}
 	switch c := f.Verdict.Class; {
 	case c.Yours(), c == ChecksOwed, c == NoApproval, c == NewApproval, c == Conflicts:
-	case c == BlockedUnknown && (f.Verdict.Why == DraftWhy || f.Verdict.Why == BehindWhy):
+	case c == BlockedUnknown && (f.Verdict.Why == DraftWhy || f.Verdict.Why == BehindWhy), mergeUnexplained(f):
 	default:
 		add("Magnum cannot tell yet whether GitHub allows the merge", "magnum cannot tell yet whether GitHub allows the merge")
 	}
 	switch f.Staging {
-	case MergeStagingNone, MergeStagingFirst, MergeStagingDeploying, MergeStagingRetrying:
+	case MergeStagingNone, MergeStagingFirst, MergeStagingDeploying, MergeStagingRetrying, MergeStagingCut:
 	case MergeStagingUnread:
 		add("Magnum cannot read the staging environments yet", "magnum cannot read the staging environments yet")
 	default: // MergeStagingUnlisted
@@ -718,10 +774,10 @@ func mergeClear(f MergeLineFacts, problems string) string {
 	return problems + ", " + ci + ", " + review
 }
 
-// mergeYourCall is what a line says where nothing blocks the merge and no
-// look proved it clear, in GitHub's words and the parts of the local ones:
-// what magnum knows of its own review, the checks and the approval, and that
-// nobody checked the other reviewers' threads, unless a look did.
+// mergeYourCall is what a line says where nothing blocks the merge and
+// nothing proved it clear, in GitHub's words and the parts of the local
+// ones: what magnum knows of its own review, the checks and the approval,
+// and what it does not (mergeDoubts).
 func mergeYourCall(f MergeLineFacts, sha string) (public string, local []string) {
 	review := "Magnum's review has no open problem"
 	switch {
@@ -731,13 +787,14 @@ func mergeYourCall(f MergeLineFacts, sha string) (public string, local []string)
 	default:
 		review = "Magnum has not reviewed `" + sha + "`"
 	}
-	public = mergeClear(f, review)
-	local = []string{strings.ReplaceAll(strings.Replace(public, "Magnum", "magnum", 1), "`", "")}
-	if f.Proof != MergeProofCounted {
-		public += ". Threads of other reviewers were not checked"
-		local = append(local, "threads of other reviewers were not checked")
+	said := append([]string{mergeClear(f, review)}, mergeDoubts(f)...)
+	for _, s := range said {
+		if !strings.HasPrefix(s, "GitHub") {
+			s = strings.ToLower(s[:1]) + s[1:]
+		}
+		local = append(local, strings.ReplaceAll(s, "`", ""))
 	}
-	return public, local
+	return strings.Join(said, ". "), local
 }
 
 // count is n with its noun: "1 problem", "2 problems".

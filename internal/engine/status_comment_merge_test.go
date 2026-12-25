@@ -93,7 +93,7 @@ func (h *harness) statusEdits() int { return h.gh.count("edit_issue_comment:talk
 
 const (
 	mergeResultOptional = `{"event":"COMMENT","verdict":"non_blocking","findings":{"P3":2}}`
-	mergeLineYours      = "**Merge:** your call. Magnum's review has no open problem, CI passed, approved. Threads of other reviewers were not checked. 2 optional left."
+	mergeLineYours      = "**Merge:** the author's call. Magnum's review has no open problem, CI passed, approved. Threads of other reviewers were not checked. 2 optional left."
 	mergeLineYes        = "**Merge:** yes. Nobody works on it: no open problems, CI passed, approved. 2 optional left." // the look counted
 )
 

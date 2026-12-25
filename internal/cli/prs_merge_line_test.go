@@ -76,10 +76,11 @@ func TestTheBoardsOwnRowsCarryTheMergeLine(t *testing.T) {
 
 // The board's merge line keeps what the status comment's says of a head
 // whose file list says nothing of its migrations: in a repository with
-// staging envs, a PR with no list yet, or one cut at its limit that names
-// no migration, is "not known yet" on the board too (magnum cannot tell
-// whether a staging deploy comes first), never the "yes" the row's own
-// staging fields would give (they say nothing for such a list). A whole
+// staging envs, a PR with no list yet is "not known yet" on the board too
+// (magnum cannot tell whether a staging deploy comes first), and one whose
+// list is cut at its limit and names no migration is your call, never the
+// "yes" the row's own staging fields would give (they say nothing for such
+// a list). A whole
 // list of the head without a migration clears it. Mutant: the board's
 // staging fields override the line's unlisted file list.
 func TestTheBoardsMergeLineKeepsAnUnreadFileList(t *testing.T) {
@@ -89,7 +90,7 @@ func TestTheBoardsMergeLineKeepsAnUnreadFileList(t *testing.T) {
 	mine := func(files *store.PRFiles) {
 		t.Helper()
 		if _, err := h.st.UpsertPRFromGitHub(h.ctx, store.GitHubPR{RepoID: pr.RepoID, NodeID: pr.NodeID, Number: pr.Number, URL: pr.URL,
-			HeadSHA: pr.HeadSHA, AuthorLogin: new("zhuravel"), GHState: store.GHOpen, ReviewGate: &store.ReviewGate{Decision: "APPROVED"},
+			HeadSHA: pr.HeadSHA, AuthorLogin: new("zhuravel"), GHState: store.GHOpen, ReviewGate: &store.ReviewGate{Decision: "APPROVED"}, CIState: new("SUCCESS"),
 			Files: files}); err != nil {
 			t.Fatal(err)
 		}
@@ -121,8 +122,9 @@ func TestTheBoardsMergeLineKeepsAnUnreadFileList(t *testing.T) {
 		t.Errorf("no file list yet: %q, want not known yet with %q", got, asks)
 	}
 	mine(&store.PRFiles{HeadSHA: pr.HeadSHA, Paths: []string{"app/models/metric.rb"}, Truncated: true})
-	if got := line(); !strings.Contains(got, asks) {
-		t.Errorf("a list cut at its limit: %q, want %q", got, asks)
+	const part = "magnum read only a part of the list of its files"
+	if got := line(); !strings.HasPrefix(got, "merge: your call · ") || !strings.Contains(got, part) {
+		t.Errorf("a list cut at its limit: %q, want your call with %q", got, part)
 	}
 	mine(&store.PRFiles{HeadSHA: pr.HeadSHA, Paths: []string{"app/models/metric.rb"}})
 	if got := line(); strings.Contains(got, "staging") {

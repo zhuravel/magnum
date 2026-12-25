@@ -135,7 +135,7 @@ func mergeWords() []mergeWord {
 			}
 		}
 	}
-	for _, proof := range []waits.MergeProof{waits.MergeProofNone, waits.MergeProofSoon} {
+	for _, proof := range []waits.MergeProof{waits.MergeProofNone, waits.MergeProofSoon, waits.MergeProofSettling} {
 		add(func(f *waits.MergeLineFacts) { f.Proof = proof })
 	}
 	for _, n := range []int{1, 2, 12345} {
@@ -155,9 +155,12 @@ func mergeWords() []mergeWord {
 		add(func(f *waits.MergeLineFacts) { f.Verdict = v })
 	}
 	for _, st := range []waits.MergeStaging{waits.MergeStagingFirst, waits.MergeStagingDeploying, waits.MergeStagingRetrying,
-		waits.MergeStagingUnread, waits.MergeStagingUnlisted} {
+		waits.MergeStagingUnread, waits.MergeStagingUnlisted, waits.MergeStagingCut} {
 		add(func(f *waits.MergeLineFacts) { f.Staging = st })
 	}
+	add(func(f *waits.MergeLineFacts) {
+		f.Decision, f.Verdict = "", waits.MergeVerdict{Class: waits.BlockedUnknown, Why: waits.BlockedWhy}
+	})
 	add(func(f *waits.MergeLineFacts) { f.Calls = []waits.MergeCall{{URL: mergeThread}} })
 	add(func(f *waits.MergeLineFacts) { f.Blocking = true })
 	add(func(f *waits.MergeLineFacts) { f.Reviewed = false })
@@ -277,7 +280,7 @@ func TestTheBoardRowStaysOneLine(t *testing.T) {
 	for _, want := range []string{"yes", "review", "fixing 2/5", "fixing 10", "fixing 9", "fixing", "your call", "needs you", "cap 5/5", "cap 12/12",
 		"cap", "stopped", "off", "paused", "no fixer", "daily cap", "2 threads", "threads", "2 to fix", "123 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI",
 		"approval", "changes", "conflicts",
-		"draft", "behind", "deploy", "deploying", "retrying", "looking"} {
+		"draft", "behind", "deploy", "deploying", "retrying", "looking", "blocked", "unread"} {
 		if !said[want] {
 			t.Errorf("no state of the merge line says the word %q: the board's words are %d", want, len(words))
 		}

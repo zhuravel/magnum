@@ -30621,11 +30621,13 @@ type LedgerRead struct {
 	Cut      []string       `json:"cut,omitempty"`
 	Others   []Item         `json:"others,omitempty"`
 	Mine     []MagnumThread `json:"mine,omitempty"`
+	Outside  int            `json:"outside,omitempty"`
 	FailedAt time.Time      `json:"failed_at,omitzero"`
 }
     LedgerRead is the look's last read of GitHub: the PR's read fingerprint then
     (openPrint), when it read, at which head, what GitHub cut short, the other
-    reviewers' items and magnum's threads it found, and when a read failed last
+    reviewers' items and magnum's threads it found, how many comments of people
+    outside the repository it left out (Outside), and when a read failed last
     (zero: the last read did not fail).
 
 type LocalDefault struct {
@@ -30970,6 +30972,7 @@ func OpenCIOf(pr store.PR, required store.RequiredChecks, strict bool, enforced 
 type OpenCount struct {
 	Others   int    `json:"others"`
 	Magnum   int    `json:"magnum"`
+	Outside  int    `json:"outside,omitempty"`
 	URL      string `json:"url,omitempty"`
 	Conflict bool   `json:"conflict,omitempty"`
 }
@@ -30980,7 +30983,9 @@ type OpenCount struct {
     magnum's review that are not optional (its open P0 to P2, and each of its
     threads whose reply waits for an answer), and Conflict a conflict of the
     head with its base. What a loop was handed and nobody answered counts,
-    as a verdict's needs do; what waits for no one (SortOpen) does not.
+    as a verdict's needs do; what waits for no one (SortOpen) does not. Outside
+    are the comments of people outside the repository (LookRead.Outside),
+    which are no item of a fixer's.
 
 type OpenNeed struct {
 	Kind   string     `json:"kind"`
@@ -56307,7 +56312,7 @@ func MergeOnset(f MergeFacts, review time.Time) (time.Time, string)
 
 func MergePromises(line string) bool
     MergePromises reports whether line, a merge line in GitHub's form, tells the
-    author that the merge is theirs: "yes" or "your call".
+    author that the merge is theirs: "yes" or "the author's call".
 
 func NewApprovalOnset(f MergeFacts, login string, pushes []Push) (time.Time, string)
     NewApprovalOnset is since when a merge waits on a new approval of login,
@@ -56851,10 +56856,10 @@ type MergeLine struct {
     "cap 5/5", "cap", "stopped", "off", "paused", "no fixer", "daily cap", "2
     to fix", "to fix", "blocking", "2 threads", "threads", "CI red", "CI runs",
     "no CI", "approval", "changes", "conflicts", "draft", "behind", "deploy",
-    "deploying", "retrying", "looking"), never longer than MergeShortMax. Keeps
-    says that the line waits for nothing but a look at the PR's last activity
-    (MergeLineFacts.Moved): a posted line that promised nothing (MergePromises)
-    stands until then.
+    "deploying", "retrying", "looking", "blocked", "unread"), never longer than
+    MergeShortMax. Keeps says that the line waits for nothing but a look at
+    the PR's last activity (MergeLineFacts.Moved) or that activity to settle:
+    a posted line that promised nothing (MergePromises) stands until then.
 
 func MergeLineOf(f MergeLineFacts) MergeLine
     MergeLineOf is the merge line of f. "not yet" names who works on the PR and
@@ -56910,14 +56915,16 @@ type MergeLineFacts struct {
     fact of its own, never this).
 
 type MergeOpen struct {
-	Others, Magnum int
-	URL            string
-	Conflict       bool
+	Others, Magnum, Outside int
+	URL                     string
+	Conflict                bool
 }
     MergeOpen is what the last look that counted found open on the PR's head
     (fixwork.OpenCount), without the items the calls name: the items of other
     reviewers (URL: the first one's link, "" when not known), those of magnum's
-    review that are not optional, and a conflict with the base.
+    review that are not optional, and a conflict with the base. Outside are the
+    comments of people outside the repository, which no fixer reads: they block
+    nothing, and a count with one proves nothing.
 
 type MergePastFacts struct {
 	Head    string
@@ -56937,16 +56944,18 @@ type MergeProof string
     on it (MergeOpen) since the PR's last activity.
 
 const (
-	MergeProofNone    MergeProof = ""
-	MergeProofSoon    MergeProof = "soon"
-	MergeProofCounted MergeProof = "counted"
+	MergeProofNone     MergeProof = ""
+	MergeProofSoon     MergeProof = "soon"
+	MergeProofCounted  MergeProof = "counted"
+	MergeProofSettling MergeProof = "settling"
 )
     The proofs. MergeProofNone: no look did, and none comes by itself:
-    no automatic fix looks at the PR, the look leaves it alone or cannot count,
-    or its daemon stopped before the last activity. MergeProofSoon: none did
-    yet, and a daemon that looks will by itself. MergeProofCounted: one did;
-    MergeLineFacts.Open is all there is. A word this build does not know is
-    none.
+    no automatic fix looks at the PR, the look leaves it alone or cannot
+    count, or its daemon stopped before the last activity. MergeProofSoon:
+    none did yet, and a daemon that looks will by itself. MergeProofCounted:
+    one did; MergeLineFacts.Open is all there is. MergeProofSettling: one did,
+    and the last activity is so fresh that its reviewer can still be at work.
+    A word this build does not know is none.
 
 type MergeRound string
     MergeRound is the review round of the PR's head: none, one that waits to
@@ -56971,16 +56980,18 @@ const (
 	MergeStagingRetrying  MergeStaging = "retrying"
 	MergeStagingUnread    MergeStaging = "unread"
 	MergeStagingUnlisted  MergeStaging = "unlisted"
+	MergeStagingCut       MergeStaging = "cut"
 )
     The staging states. MergeStagingNone: no deploy comes before the merge.
     MergeStagingFirst: the head changes a migration no staging env holds.
     MergeStagingDeploying: a deploy of the head is on its way.
     MergeStagingRetrying: magnum's own deploy waits to try again.
-    MergeStagingUnread: magnum cannot read the stagings yet, so it cannot tell
-    whether a deploy comes first. MergeStagingUnlisted: magnum has no whole list
-    of the files the head changes (none, another head's, one cut at its limit,
-    or one that did not read), so it cannot tell whether the head changes a
-    migration.
+    MergeStagingUnread: magnum cannot read the stagings yet, so it cannot
+    tell whether a deploy comes first. MergeStagingUnlisted: magnum has no
+    list of the files the head changes yet (none, another head's, or one that
+    did not read), so it cannot tell whether the head changes a migration.
+    MergeStagingCut: the head's list is cut at its limit and names no migration
+    to deploy first; no later read makes it whole.
 
 type MergeVerdict struct {
 	Class MergeClass

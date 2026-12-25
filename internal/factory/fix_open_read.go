@@ -93,7 +93,7 @@ func (e *Engine) openRead(ctx context.Context, s *lookStep) {
 		e.answerSummaries(ctx, s, &read)
 	}
 	l.Read = fixwork.LedgerRead{Print: s.fp, At: now, Head: pr.HeadSHA, Cut: read.cut, Others: fixwork.OthersItemsOf(read.look, e.quietRules()),
-		Mine: read.look.Mine}
+		Mine: read.look.Mine, Outside: read.look.Outside}
 	s.read = &read
 }
 

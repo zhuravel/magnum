@@ -540,7 +540,8 @@ func (e *Engine) openRead(ctx context.Context, repo store.Repo, w config.Watch, 
 		return
 	}
 	l.ReadFails = 0
-	l.Read = openRead{Print: fp, At: now, Head: pr.HeadSHA, Cut: read.cut, Others: othersItemsOf(read, e.quietRules()), Mine: read.mine}
+	l.Read = openRead{Print: fp, At: now, Head: pr.HeadSHA, Cut: read.cut, Others: othersItemsOf(read, e.quietRules()), Mine: read.mine,
+		Outside: read.outside}
 	e.openReads[pr.ID] = read
 }
 

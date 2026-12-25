@@ -129,13 +129,13 @@ func TestADueFixLoopIsNeverYes(t *testing.T) {
 		{"work waits for the settle", OpenVerdict{Verdict: OpenWaits, Head: statusHead, At: at, Open: 2}, mergeInLine},
 		{"the look starts a loop", OpenVerdict{Verdict: OpenFixing, Head: statusHead, At: at, Open: 2}, mergeInLine},
 		{"the look waits with no work, not counted", OpenVerdict{Verdict: OpenWaits, Head: statusHead, At: at}, mergeNotLooked},
-		{"the look waits with no work", OpenVerdict{Verdict: OpenWaits, Head: statusHead, At: at, Counted: &fixwork.OpenCount{}}, mergeLineYes},
-		{"the look needs the author", OpenVerdict{Verdict: OpenNeedsYou, Head: statusHead, At: at, Open: 1, Counted: &fixwork.OpenCount{Others: 1}},
+		{"the look waits with no work", OpenVerdict{Verdict: OpenWaits, Head: statusHead, At: at, ReadAt: at, Counted: &fixwork.OpenCount{}}, mergeLineYes},
+		{"the look needs the author", OpenVerdict{Verdict: OpenNeedsYou, Head: statusHead, At: at, ReadAt: at, Open: 1, Counted: &fixwork.OpenCount{Others: 1}},
 			"**Merge:** not yet. Nobody works on it: 1 open item of other reviewers. 2 optional left."},
 		{"the look could not read GitHub", OpenVerdict{Verdict: OpenUnknown, Head: statusHead, At: at}, mergeNotLooked},
 		{"a verdict of another head", OpenVerdict{Verdict: OpenIdle, Head: statusPush, At: at}, mergeNotLooked},
 		{"a verdict from before the review", OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: pr.ReviewedAt.Add(-time.Minute)}, mergeNotLooked},
-		{"nothing open", OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: at, Counted: &fixwork.OpenCount{}}, mergeLineYes},
+		{"nothing open", OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: at, ReadAt: at, Counted: &fixwork.OpenCount{}}, mergeLineYes},
 		{"nothing open, by a build that counts nothing", OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: at}, mergeLineYours},
 		{"a PR the look does not cover", OpenVerdict{Verdict: OpenOff, Head: statusHead, At: at, Off: fixwork.OpenOffManual}, mergeLineYours},
 	} {
@@ -241,7 +241,7 @@ func TestTheMergeLineReadsTheHeadsChecks(t *testing.T) {
 		{"a rollup magnum has not read", with(nil), unread},
 		{"a rollup magnum cannot read", with(new("STALE"), lint(store.CheckPassed)), unread},
 		{"a head without checks", with(new("")),
-			"**Merge:** your call. Magnum's review has no open problem, no checks to pass, approved. Threads of other reviewers were not checked. 2 optional left."},
+			"**Merge:** the author's call. Magnum's review has no open problem, no checks to pass, approved. Threads of other reviewers were not checked. 2 optional left."},
 		{"a green rollup", with(new("SUCCESS"), lint(store.CheckPassed)), mergeLineYours},
 	} {
 		if got := h.mergeLineOfPR(c.pr); got != c.want {
@@ -283,7 +283,7 @@ func TestTheMergeLineFollowsAHeadMagnumDoesNotReview(t *testing.T) {
 	h.wantState(7, store.PRIneligible)
 	after := h.statusComment(7)
 	line := mergeLineOf(t, after)
-	if !strings.HasPrefix(line, "**Merge:** your call. Magnum has not reviewed `b2c3d4e`, ") || h.statusEdits() != edits+1 {
+	if !strings.HasPrefix(line, "**Merge:** the author's call. Magnum has not reviewed `b2c3d4e`, ") || h.statusEdits() != edits+1 {
 		t.Fatalf("after the push: %q with %d edits, want your call at the new head with one", line, h.statusEdits()-edits)
 	}
 	if rest := strings.Replace(after.body, line, mergeLineYours, 1); rest != c.body {
@@ -359,7 +359,8 @@ func TestMagnumsOwnLoopReadsInItsTrueWords(t *testing.T) {
 			"**Merge:** not yet. The fixer pushed `b2c3d4e` and Magnum's review of it waits in line (cycle 2 of 5)."},
 		{"a next cycle a drain held", KVPRFix(pr.ID), `{"cycle":2,"cap":5,"phase":"reviewing","head":"` + statusHead + `","held":true}`,
 			"**Merge:** not yet. The fixer waits for Magnum's restart (cycle 2 of 5): " + mergeLeft},
-		{"a row that does not read", KVPRFix(pr.ID), `{"cycle":0}`, "**Merge:** not yet. Magnum cannot tell who works on it: " + mergeLeft},
+		{"a row that does not read", KVPRFix(pr.ID), `{"cycle":0}`,
+			"**Merge:** not yet. Magnum cannot tell who works on it: the fix loop's record does not read, " + mergeLeft},
 		{"a fix held in line", KVPRFixHeld(pr.ID), `{"why":"the GitHub budget"}`, "**Merge:** not yet. The fixer waits in line: " + mergeLeft},
 		{"a fix a drain held", KVPRFixHeld(pr.ID), `{}`, "**Merge:** not yet. The fixer waits for Magnum's restart (cycle 1): " + mergeLeft},
 		{"your stop", kvPRFixSeen(pr.ID), string(stop), nobody + "the author stopped the fix loop, " + mergeLeft},
@@ -379,7 +380,7 @@ func TestAnUnreadLoopRowIsNeverYes(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
 	h.e.setKV(h.ctx, KVPRFix(pr.ID), `{"cycle":0}`)
-	const want = "**Merge:** not known yet. Magnum cannot tell who works on it: the fix loop's record does not read. 2 optional left."
+	const want = "**Merge:** not yet. Magnum cannot tell who works on it: the fix loop's record does not read. 2 optional left."
 	if got := h.mergeLineNow(); got != want {
 		t.Fatalf("a loop row that does not read: %q\nwant %q", got, want)
 	}

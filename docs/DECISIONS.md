@@ -29163,47 +29163,58 @@ skill versions); people add theirs to the sections before it, at the end of the 
   worked on the PR, waited in line or was held for a decision, and nothing on the PR said whether it could merge: the
   operator asked an agent for that answer, PR by PR. Now one line says it, built once (`waits.MergeLineOf`, pure,
   stdlib only) and shown on every surface from the same facts (`engine.MergeLineFacts`).
-  - The grammar: `**Merge:** <answer>. <work>[: <blocks>]. [<optional>.]`. The answer is "yes", "your call",
-    "not yet" or "not known yet". The work is who works on the PR now: "Magnum reviews `<sha7>` now", "The fixer
-    works on it now (cycle N of M)", "The fixer pushed `<sha7>` and Magnum reviews it now (cycle N of M)", "The fixer waits in line", "The
-    fixer waits for Magnum's restart (cycle N of M)", "Nobody works on it" or, where the loop's record cannot say,
-    "Magnum cannot tell who works on it". The blocks are at most three, in this order: the author's decision (the
-    calls, else a PR parked for the author), a fix loop that stopped, the open problems (a blocking review that counts
-    none says that it blocks), the open items of other reviewers with the first one's link, CI, the approval, the branch
-    (conflicts, a draft, behind its base) and the staging deploy. The optional count is the
-    last review's P3s and simplifications. The ten lines of the design are the test's table, word for word.
-  - "Yes" has one proof (after four reviews each found states from which a list of accepted verdicts
-    and loop states let a wrong "yes" through). The look writes what it counted open into its verdict
-    (`fixwork.OpenVerdict.Counted`, an `OpenCount`), in one place, `DecideOpen`, which both daemons' looks go through:
-    the open items of other reviewers with the first one's link, those of magnum's review that are not optional (its
-    open P0 to P2 and each of its threads whose reply waits), and a conflict. It counts before any reason to stop
-    (off, a hold, needs you), and writes nothing where it did not read the whole PR. "Yes" needs that count at zero, in
-    a verdict of this head that is not older than magnum's review and the PR's last activity (`prs.activity_at`). The
-    verdict's word, the loop's state and whether the factory still runs decide nothing about it; a verdict without the
-    count (an older build) proves nothing. Besides, as before: no round, no loop at work, in line or due, no call, no
-    attention of another kind than the loop's end, no pending reply the count does not hold, the checks passed, the
-    review decision read, the merge the author's by the merge judge, no staging deploy first, fresh facts. An
+  - The grammar: `**Merge:** <answer>. <work>[: <blocks>]. [<optional>.]`. The answer is "yes", "the author's call",
+    "not yet" or "not known yet". The work is who works on the PR now: "Magnum reviews `<sha7>` now", "The fixer works
+    on it now (cycle N of M)", "The fixer pushed `<sha7>` and Magnum reviews it now (cycle N of M)", "The fixer waits in
+    line", "The fixer waits for Magnum's restart (cycle N of M)", "Nobody works on it" or, where the loop's record
+    cannot say, "Magnum cannot tell who works on it". The blocks are at most three, in this order: the author's decision
+    (the calls, else a PR parked for the author), a fix loop that stopped, the open problems (a blocking review that
+    counts none says that it blocks), the open items of other reviewers with the first one's link, CI, the approval, the
+    branch (conflicts, a draft, behind its base) and the staging deploy. The optional count is the last review's P3s and
+    simplifications. The ten lines of the design are the test's table, word for word.
+  - "Yes" has one proof (after four reviews each found states from which a list of accepted verdicts and loop states let
+    a wrong "yes" through). The look writes what it counted open into its verdict (`fixwork.OpenVerdict.Counted`, an
+    `OpenCount`), in one place, `DecideOpen`, which both daemons' looks go through: the open items of other reviewers
+    with the first one's link, those of magnum's review that are not optional (its open P0 to P2 and each of its threads
+    whose reply waits), and a conflict. It counts before any reason to stop (off, a hold, needs you), and writes nothing
+    where it did not read the whole PR. "Yes" needs that count at zero, in a verdict of this head that is not older than
+    magnum's review and whose read of GitHub (`read_at`) is not older than the PR's last activity (`prs.activity_at`).
+    The time of the decision is no proof: a look decides again on the read it has, and a reviewer who approved with a
+    thread after that read got a "yes" that stood for good once the factory stopped. The activity must have settled too
+    (`settle_quiet`, 3 minutes): until then "a reviewer can still be at work after the PR's last activity", not known
+    yet. The verdict's word, the loop's state and whether the factory still runs decide nothing about it; a verdict
+    without the count (an older build) proves nothing. Besides, as before: no round, no loop at work, in line or due, no
+    call, no attention of another kind than the loop's end, no pending reply the count does not hold, the checks passed,
+    the review decision read, the merge the author's by the merge judge, no staging deploy first, fresh facts. An
     activity makes the look read the PR again (its read's key holds `activity_at`), so the verdict after it is new.
-  - Without the proof and with nothing that blocks, the answer is "your call": "Magnum's review has no open problem, CI
+  - Without the proof and with nothing that blocks, the answer is the author's ("the author's call" on GitHub, where
+    colleagues read it, "your call" on the board and in `magnum status`): "Magnum's review has no open problem, CI
     passed, approved. Threads of other reviewers were not checked." Autofix "never" and "own" have no look, an off PR
     may have no count, and a factory can stop: "not known yet" there would stand for ever, and "yes" would claim what
-    nobody read. A head magnum has not reviewed, or a review whose result does not read, is the author's call too, in
-    its own first words.
+    nobody read. Three doubts no daemon clears end there too, each in its own sentence (`mergeDoubts`): comments of
+    people outside the repository, deleted accounts among them (`OpenCount.Outside`: no fixer reads them, and an open
+    thread of one was a "yes"); a block GitHub does not explain on an approved PR whose checks passed (in some
+    repositories every approved PR reads BLOCKED by a rule its admins pass by, so "not yet" would be wrong there and
+    "not known yet" stood for ever); and a file list cut at its 100 paths. A head magnum has not reviewed, or a review
+    whose result does not read, is the author's call too, in its own first words.
   - "Not known yet" is what a running daemon clears by itself: a look that has not counted the last activity, checks or
     a review decision not read yet, stagings not read. An activity (a comment) would then cost two edits, to "not known
-    yet" and back, so while the look is all the line waits for, a posted line that says neither "yes" nor "your call"
+    yet" and back, so while the look or the settle is all the line waits for, a posted line that says neither "yes" nor
+    "the author's call"
     stands (`waits.MergeLine.Keeps`, `MergePromises`; `pr.<id>.merge_line` therefore holds the line, not its sum).
-    Three states can stay "not known yet" longer: a loop record that does not read or is not current, a file list cut
-    at its 100 paths, and a merge state GitHub does not explain.
-  - A known block says "not yet". Facts that are not fresh (a registry read or a read of the factory's loops that
-    failed; on the board, a daemon whose last tick is four polls old) say only "Magnum's facts of this PR are not
-    current": a block from them may be over. While magnum reviews the head, or waits to, the line names no block and no
-    count, since that review says them; a paused round of a muted PR is none. A loop that stopped is named only while
-    something is left for it.
+    One state can stay "not known yet" longer: a loop's record that says it works while the factory stopped.
+  - A known block says "not yet". Open items the look counted on this head are one also when an activity or a review of
+    magnum's followed and the factory stopped: only a stale zero says nothing. So are a fix loop's record that does not
+    read, and a block GitHub does not explain where the base requires no review. Facts that are not fresh (a registry
+    read or a read of the factory's loops that failed; on the board, a daemon whose last tick is four polls old) say
+    only "Magnum's facts of this PR are not current": a block from them may be over. While magnum reviews the head, or
+    waits to, the line names no block and no count, since that review says them; a paused round of a muted PR is none. A
+    loop that stopped is named only while something is left for it.
   - A fix loop that is due is work (the first review of this change found "yes" on a P3-only review that the factory
     queued a loop on a tick later). Under "open" the look's verdict starts one, or holds work for one; under "own" one
     is due for 4 minutes after a review with work for a fixer (magnum starts its loop at the round's end, the factory
-    at its next tick), until the factory's work on the PR moves. A loop that did not come by then was refused, and
+    at its next tick), until the factory's work on the PR moves. A verdict from before the factory's loop moved last
+    starts none: it names what that loop had. A loop that did not come by then was refused, and
     nobody works on the PR. That clock replaces three records a former version kept of the round's end and of the
     factory's refusals.
   - The loop's words are its true ones. Magnum's posted review of the fixer's push wins over a factory record that
@@ -29225,7 +29236,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     is not public text of magnum's. The local form (the board's card and `magnum status <pr>`) says "you", quotes
     the first call's question (one line, 120 runes) and says "waits for you" only where the next step is the
     operator's alone (a call, a loop that stopped, a staging deploy); a failed CI or a change request is said plainly,
-    since a fix loop may take it a moment later. "Your call" is said in the same words on every surface.
+    since a fix loop may take it a moment later.
   - The facts come from magnum's registry (the PR's state, the last review's stored result, the fix rows, the merge
     facts and required checks the poll recorded, the staging record) and from the factory's fix loops, read once a
     tick and only in a tick that has an own PR the factory fixes (`factoryread.ReadEveryFixLoop`). No call to GitHub
@@ -29246,17 +29257,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The board: the row stays one line. The tag `open: <word>` is now `merge: <word>`: "yes", "review", "fixing 2/5",
     "your call", "cap 5/5", "stopped", "off", "CI red", "CI runs", "approval", "changes", "conflicts", "looking", and,
     beyond the design's list, "fixing" (a loop that is due), "needs you", "2 to fix", "blocking", "no CI", "draft",
-    "behind", "deploy", "deploying", "retrying", "paused", "daily cap", "no fixer", "2 threads" (open items of other
-    reviewers, or magnum's threads that wait). "Your call" is a call the loop left, or the answer. Every word is at most 10 cells (`waits.MergeShortMax`): the
-    title column's floor of 18 less "merge: " and the cell of a cut title's mark, so the tag is whole at every width.
-    A number that would not fit is left out of the word, never cut: "fixing 10" for cycle 10 of 12 ("merge: fixing
-    10/12" took 19 cells), "to fix", "cap". The test measures every word the function can say, not a list. The
-    card's verdict line is the local form, wrapped; under it the look's own word and reason stay (the words `--json`
-    has in `open.why`): in yellow while the verdict needs you ("needs you: ..."), because they may name what is no
-    part of the merge (a thread of a person, a stalemate), plain while it waits, fixes or is off ("waits: ...",
-    "fixing: ...", "off: ..."), and none for an idle look, one that could not tell or a stale verdict. `magnum tui
-    --json` has the two as `merge` and `merge_line` in a PR's `open` object. The board reads the staging deploy from
-    its row, which knows the live deploys too.
+    "behind", "deploy", "deploying", "retrying", "paused", "daily cap", "no fixer", "blocked", "unread", "2 threads"
+    (open items of other reviewers, or magnum's threads that wait). "Your call" is a call the loop left, or the answer.
+    Every word is at most 10 cells (`waits.MergeShortMax`): the title column's floor of 18 less "merge: " and the cell
+    of a cut title's mark, so the tag is whole at every width. A number that would not fit is left out of the word,
+    never cut: "fixing 10" for cycle 10 of 12 ("merge: fixing 10/12" took 19 cells), "to fix", "cap". The test measures
+    every word the function can say, not a list. The card's verdict line is the local form, wrapped; under it the look's
+    own word and reason stay (the words `--json` has in `open.why`): in yellow while the verdict needs you ("needs you:
+    ..."), because they may name what is no part of the merge (a thread of a person, a stalemate), plain while it waits,
+    fixes or is off ("waits: ...", "fixing: ...", "off: ..."), and none for an idle look, one that could not tell or a
+    stale verdict. `magnum tui --json` has the two as `merge` and `merge_line` in a PR's `open` object. The board reads
+    the staging deploy from its row, which knows the live deploys too.
   - The tag is yellow on the rows the look's verdict marks as waiting on you (it needs you, or a staging deploy before
     the merge is yours), as before, and not by the word alone. The red line at the top counts those rows, and "every
     row the board marks as needing you has an item" (TestEveryRowTheBoardMarksAsNeedingYouHasAnItem) must hold: a
@@ -29285,31 +29296,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - `magnum approve` and `magnum request-changes` post a review with no run of its own, and the line had no result to
     read for good. The findings are now the last run's of the same head (`pr.<id>.manual_verdict` names the review),
     and the verdict is the operator's: a request blocks, an approval does not.
-  - The file list is a fact of "yes" (the board's rule for the staging deploy says nothing for a list that is
-    missing or of another head, and the list holds the first 100 paths). In a repository with staging envs, a list
-    that did not read, none yet, one of another head and one at its limit that names no migration to deploy first
-    are "not known yet": "Magnum cannot tell whether the PR needs a staging deploy first"
-    (`waits.MergeStagingUnlisted`). A migration among the paths a cut list holds still says the deploy comes first.
-    The board keeps that answer where its row's staging fields say nothing; its old staging rule is unchanged.
+  - The file list is a fact of "yes" (the board's rule for the staging deploy says nothing for a list that is missing or
+    of another head, and the list holds the first 100 paths). In a repository with staging envs, a list that did not
+    read, none yet and one of another head are "not known yet": "Magnum cannot tell whether the PR needs a staging
+    deploy first" (`waits.MergeStagingUnlisted`). One at its limit that names no migration to deploy first stays cut, so
+    it is the author's call (`waits.MergeStagingCut`). A migration among the paths a cut list holds still says the
+    deploy comes first. The board keeps that answer where its row's staging fields say nothing; its old staging rule is
+    unchanged.
   - A call is counted once. A loop's record lists its calls on optional items as calls too, and the line said
     "decision on 6 findings ... 5 optional left" for one P2 and five P3. A call on a P3 (the action "decide magnum's
     P3 ...", or a fixer's entry with the priority P3) is left to the optional count and is no decision; a loop held
     for such calls alone blocks nothing (`waits.MergeFix.Optional`), and one held with no call that reads still
     waits for the decision.
-  - The gatherer reads first (`readMergeSays`) and decides without a read (`mergeSays.decide`). A state of the PR or a
-    phase of the factory's that this build does not know is "not known yet": "Magnum cannot tell whether a review or a
-    fix of `<sha7>` still comes" (`mergeAtRest` lists the states at rest). Two tests go over the whole product of the
+  - The gatherer reads first (`readMergeSays`) and decides without a read (`mergeSays.decide`). A state of the PR that this
+    build does not know is "not known yet": "Magnum cannot tell whether a review or a fix of `<sha7>` still comes"
+    (`mergeAtRest` lists the states at rest); a phase of the factory's that it does not know is a record that does not
+    read. Two tests go over the whole product of the
     states and hold the answer to the rule in its plain words, and a third fails when a state is added to the types
     and not to the lists.
-  - Known and left. The words for a held strict review and a sha in the "yes" text are not in the line. A pause with an
-    end and the day's cap of loops count as "nobody works on it" although a loop may start once they end: the line
-    holds no clock, and it changes when the loop is due. A slot that is held or broken stays "The fixer waits in line":
-    magnum repairs a broken pool slot by itself, and a guard lifts most holds. `[factory] fix` and `autofix` are read
-    from the config of the process that shows the line, which can be newer than the one the factory daemon loaded.
-    The last cycle's question of a factory loop is not read (its record's details are not among what
-    `factoryread` reads), so the local form then says "decide 1 finding". The tag shows on the rows that carry
-    autofix = "open"'s verdict, as the old tag did. The factory screen, a colleague's PR and a second line on the
-    board are out of scope.
+  - Known and left. An approval whose text asks for something is no open item, so the line can say "yes" over it; and a
+    thread someone reopens moves no activity time, so the look sees it only at its next read. The words for a held
+    strict review and a sha in the "yes" text are not in the line. A pause with an end and the day's cap of loops count
+    as "nobody works on it" although a loop may start once they end: the line holds no clock, and it changes when the
+    loop is due. A slot that is held or broken stays "The fixer waits in line": magnum repairs a broken pool slot by
+    itself, and a guard lifts most holds. `[factory] fix` and `autofix` are read from the config of the process that
+    shows the line, which can be newer than the one the factory daemon loaded. The last cycle's question of a factory
+    loop is not read (its record's details are not among what `factoryread` reads), so the local form then says "decide
+    1 finding". The tag shows on the rows that carry autofix = "open"'s verdict, as the old tag did. The factory screen,
+    a colleague's PR and a second line on the board are out of scope.
   - `magnum status <pr>` says the line of your own open PR right after the card's url (`statusMergeOf`,
     status_merge.go): "  merge:     not yet · waits for you: decide "..." · then a reviewer's change request · 5
     optional left", the local form the board's card shows, from the same gatherer (`engine.MergeLineFacts`) over the
@@ -29356,7 +29370,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAHoldStandsBesideALoopThatEnded, TestAManualVerdictLeavesTheReviewsFindings,
     TestAMutedPausedRoundIsNoReview, TestAnActivityKeepsAPostedLineThatPromisesNothing,
     TestTheLineIsTheSameFiveMinutesLater, TestAnAttentionOrAReplyIsNeverYes, TestAStateNobodyListedIsNeverYes,
-    TestAStartOnlyYouCanFreeSaysThatNoFixerComes (engine). No new dependencies.
+    TestAStartOnlyYouCanFreeSaysThatNoFixerComes (engine). From the fifth review's: TestACountIsAsOldAsItsRead,
+    TestAStaleCountOfOpenThreadsStillBlocks, TestABlockGitHubDoesNotExplainIsTheAuthorsCall,
+    TestAFreshActivityIsNoYesUntilItSettled, TestAVerdictFromBeforeTheLoopsEndStartsNoLoop, TestAnOutsidersThreadIsNoYes
+    (engine); TestTheLookCountsWhatOutsidersWrote (factory). No new dependencies.
 
 ## The factory (2026-11-03)
 

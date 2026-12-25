@@ -783,7 +783,7 @@ func prsMergeLine(ctx context.Context, st *store.Store, cfg *config.Config, owne
 		f.Staging = waits.MergeStagingDeploying
 	case row.StagingUnread != "":
 		f.Staging = waits.MergeStagingUnread
-	case f.Staging != waits.MergeStagingUnlisted: // a file list that says nothing of the head's migrations: the row's fields say nothing of it either
+	case f.Staging != waits.MergeStagingUnlisted && f.Staging != waits.MergeStagingCut: // a file list that says nothing of the head's migrations: the row's fields say nothing of it either
 		f.Staging = waits.MergeStagingNone
 	}
 	f.Fresh = f.Fresh && looks

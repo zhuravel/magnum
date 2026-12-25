@@ -22,7 +22,7 @@ import (
 // counted open (open).
 type mergeCase struct {
 	autofix, state, attention, verdict string
-	age                                string // "none", "another head", "before the activity", "current"
+	age                                string // "none", "another head", "before the activity", "read before" (decided after it on a read from before), "current"
 	open                               string // "not counted", "nothing", "others", "magnum", "conflict"
 	loop, hold                         waits.MergeFixState
 	factory, looks, reply              bool
@@ -42,7 +42,7 @@ func TestTheAnswerFollowsTheOneRule(t *testing.T) {
 		l := c.line()
 		seen[l.Answer]++
 		atWork := c.atWork()
-		read := c.autofix == config.AutofixOpen && (c.age == "current" || c.age == "before the activity" && c.lookComes())
+		onHead := c.autofix == config.AutofixOpen && c.age != "none" && c.age != "another head" // a stale count of open items still blocks
 		switch {
 		case (l.Answer == waits.MergeYes) != c.yes():
 			t.Fatalf("%+v: %q, want a yes: %v", c, l.Public, c.yes())
@@ -50,11 +50,11 @@ func TestTheAnswerFollowsTheOneRule(t *testing.T) {
 			t.Fatalf("%+v: %q", c, l.Public)
 		case atWork && l.Answer != waits.MergeNotYet && c.known():
 			t.Fatalf("%+v: %q, want not yet: somebody works on it", c, l.Public)
-		case read && !c.reviewComes() && slices.Contains([]string{"others", "magnum", "conflict"}, c.open) && l.Answer != waits.MergeNotYet:
+		case onHead && !c.reviewComes() && slices.Contains([]string{"others", "magnum", "conflict"}, c.open) && l.Answer != waits.MergeNotYet:
 			t.Fatalf("%+v: %q, want not yet: %s is open", c, l.Public, c.open)
 		case l.Answer == waits.MergeNotKnown && c.known() && !c.lookComes():
 			t.Fatalf("%+v: %q, and no daemon clears it", c, l.Public)
-		case l.Answer == waits.MergeYourCall && c.lookComes() && c.age != "current":
+		case l.Answer == waits.MergeYourCall && c.lookComes() && !c.taken():
 			t.Fatalf("%+v: %q, and the look decides on it soon", c, l.Public)
 		}
 	}
@@ -63,6 +63,13 @@ func TestTheAnswerFollowsTheOneRule(t *testing.T) {
 			t.Errorf("no combination answers %q", a)
 		}
 	}
+}
+
+// taken reports whether the look took in the PR's last activity: what it
+// counted is as old as its read, and what it decided without a count as old
+// as the decision.
+func (c mergeCase) taken() bool {
+	return c.age == "current" || c.age == "read before" && c.open == "not counted"
 }
 
 // yes is the rule for a "yes", in its own words.
@@ -96,7 +103,7 @@ func (c mergeCase) atWork() bool {
 	if c.loop == waits.MergeFixQueued && c.hold == waits.MergeFixOff { // its daemon starts none of it
 		return c.reviewComes()
 	}
-	starts := (c.verdict == "fixing" || c.verdict == "work") && (c.age == "current" || c.age == "before the activity")
+	starts := (c.verdict == "fixing" || c.verdict == "work") && c.age != "none" && c.age != "another head"
 	return c.reviewComes() || runs || starts && c.lookComes() && c.hold == "" && c.loop != waits.MergeFixOff
 }
 
@@ -115,12 +122,14 @@ func (c mergeCase) line() waits.MergeLine {
 	if c.reply {
 		pr.Replies = []store.Reply{{At: activity.Add(time.Hour), By: "alice"}}
 	}
-	v := OpenVerdict{Head: head, At: activity}
+	v := OpenVerdict{Head: head, At: activity, ReadAt: activity}
 	switch c.age {
 	case "another head":
 		v.Head = statusPush
 	case "before the activity":
-		v.At = activity.Add(-time.Minute)
+		v.At, v.ReadAt = activity.Add(-time.Minute), activity.Add(-time.Minute)
+	case "read before":
+		v.ReadAt = activity.Add(-time.Minute)
 	}
 	switch v.Verdict = c.verdict; c.verdict {
 	case "work":
@@ -158,7 +167,7 @@ func mergeCases() []mergeCase {
 	looked = append(looked, mergeCase{autofix: config.AutofixOpen, age: "none", open: "not counted"})
 	for _, verdict := range []string{OpenIdle, OpenOff, OpenFixing, OpenWaits, OpenNeedsYou, OpenUnknown, "work", "your stop", "no fixer",
 		"the day's cap", mergeLater} {
-		for _, age := range []string{"another head", "before the activity", "current"} {
+		for _, age := range []string{"another head", "before the activity", "read before", "current"} {
 			for _, open := range []string{"not counted", "nothing", "others", "magnum", "conflict"} {
 				looked = append(looked, mergeCase{autofix: config.AutofixOpen, verdict: verdict, age: age, open: open})
 			}

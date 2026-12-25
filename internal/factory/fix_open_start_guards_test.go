@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -160,5 +161,21 @@ func TestTheLookCountsAgainAfterAnActivity(t *testing.T) {
 	r.look()
 	if v := r.wantOpen(fixwork.OpenIdle, "nothing open"); v.At.Before(at) || v.Counted == nil {
 		t.Errorf("after an activity at %s the verdict is of %s, counted %+v", at, v.At, v.Counted)
+	}
+}
+
+// A thread of someone outside the repository (a deleted account, a former
+// member) is no item of a fixer's, and the factory's count still says it.
+func TestTheLookCountsWhatOutsidersWrote(t *testing.T) {
+	r := newLookRig(t)
+	th := r.colleagueThread(4322458360)
+	for i := range th.Comments {
+		th.Comments[i].AuthorLogin, th.Comments[i].AuthorType, th.Comments[i].AuthorAssociation = "", "", "NONE"
+	}
+	r.threads.set(7, th)
+	r.look()
+	v, _ := r.verdictOf(shopPR)
+	if b, err := json.Marshal(v.Counted); err != nil || v.Verdict != fixwork.OpenIdle || !strings.Contains(string(b), `"outside":1`) {
+		t.Errorf("%s, counted %s (%v), want idle with the outsider's comment", v.Verdict, b, err)
 	}
 }

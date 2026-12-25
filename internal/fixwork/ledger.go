@@ -136,10 +136,12 @@ type OpenVerdict struct {
 // each of its threads whose reply waits for an answer), and Conflict a
 // conflict of the head with its base. What a loop was handed and nobody
 // answered counts, as a verdict's needs do; what waits for no one
-// (SortOpen) does not.
+// (SortOpen) does not. Outside are the comments of people outside the
+// repository (LookRead.Outside), which are no item of a fixer's.
 type OpenCount struct {
 	Others   int    `json:"others"`
 	Magnum   int    `json:"magnum"`
+	Outside  int    `json:"outside,omitempty"`
 	URL      string `json:"url,omitempty"`
 	Conflict bool   `json:"conflict,omitempty"`
 }
@@ -458,7 +460,8 @@ func LookKeysID(keys []string) string {
 
 // LedgerRead is the look's last read of GitHub: the PR's read fingerprint
 // then (openPrint), when it read, at which head, what GitHub cut short, the
-// other reviewers' items and magnum's threads it found, and when a read
+// other reviewers' items and magnum's threads it found, how many comments
+// of people outside the repository it left out (Outside), and when a read
 // failed last (zero: the last read did not fail).
 type LedgerRead struct {
 	Print    string         `json:"print,omitempty"`
@@ -467,6 +470,7 @@ type LedgerRead struct {
 	Cut      []string       `json:"cut,omitempty"`
 	Others   []Item         `json:"others,omitempty"`
 	Mine     []MagnumThread `json:"mine,omitempty"`
+	Outside  int            `json:"outside,omitempty"`
 	FailedAt time.Time      `json:"failed_at,omitzero"`
 }
 

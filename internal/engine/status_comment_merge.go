@@ -18,8 +18,8 @@ package engine
 // status <pr>` show the same line from the same facts.
 //
 // "Yes" has one source (mergeSays.proof): the look's count of what is open
-// on the PR (fixwork.OpenCount), in a verdict of the head that is not older
-// than the PR's last activity. Neither the verdict's word nor the loop's
+// on the PR (fixwork.OpenCount), in a verdict of the head whose read of
+// GitHub is not older than the PR's last activity, once that has settled. Neither the verdict's word nor the loop's
 // state can stand in for it, and without it the answer is the author's.
 //
 // A fixer is in the line only while one works, waits in line or is due by
@@ -206,13 +206,16 @@ func mergeReview(ctx context.Context, st *store.Store, pr store.PR) (review *sto
 // mergeSays is what the registries say of a PR's automatic fix, as
 // readMergeSays read it: the autofix of its watch (config.AutofixNever for a
 // repository no watch covers, "" with no configuration read), the look's
-// verdict under "open" (looked: one that reads), and the kind of the
-// attention the PR is parked with (attention, "" when none is recorded).
+// verdict under "open" (looked: one that reads), the kind of the attention
+// the PR is parked with (attention, "" when none is recorded), and how long
+// after an activity a reviewer can still be at work (settle: [pipeline]
+// settle_quiet).
 type mergeSays struct {
 	autofix   string
 	verdict   OpenVerdict
 	looked    bool
 	attention string
+	settle    time.Duration
 }
 
 // readMergeSays reads mergeSays of pr in repository full: the verdict is
@@ -220,7 +223,7 @@ type mergeSays struct {
 // (FixLoop.Verdict). read is false when magnum's registry failed.
 func readMergeSays(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR, fix mergeFix) (s mergeSays, read bool) {
 	if cfg != nil {
-		s.autofix = config.AutofixNever
+		s.autofix, s.settle = config.AutofixNever, cfg.Pipeline.SettleQuiet.Duration
 		if w := cfg.WatchFor(full); w != nil {
 			s.autofix = cfg.AutofixFor(w)
 		}
@@ -253,19 +256,23 @@ func readMergeSays(ctx context.Context, st *store.Store, cfg *config.Config, ful
 // author does so for an attention that is not its fix loop's end, or for a
 // reply to magnum's review that no round re-decides (one that a round takes
 // puts the PR in line in the poll that reads it) and no look counted: one
-// that still looks takes it in soon.
+// that still looks takes it in soon. A count of a PR whose last activity has
+// not settled proves nothing yet (waits.MergeProofSettling), whoever looks.
 func (s mergeSays) decide(f *waits.MergeLineFacts, pr store.PR, fix *mergeFix, review *store.ReviewSummary, now time.Time) {
 	f.Round = mergeRound(pr)
 	s.proof(f, pr, fix)
 	f.Due = s.due(pr, fix, review, now)
 	pending := pr.PendingReplies()
 	replies := len(pending) > 0
-	switch newer := func(r store.Reply) bool { return r.At.After(s.verdict.At) }; {
+	switch newer := func(r store.Reply) bool { return r.At.After(s.verdict.ReadAt) }; {
 	case !replies || s.verdict.Verdict == OpenOff:
 	case f.Proof == waits.MergeProofCounted && !slices.ContainsFunc(pending, newer):
 		replies = false // the look counted with them
 	case s.looks(fix):
 		f.Proof, f.Moved, replies = waits.MergeProofSoon, s.current(pr), false
+	}
+	if f.Proof == waits.MergeProofCounted && pr.ActivityAt != nil && now.Sub(*pr.ActivityAt) < s.settle {
+		f.Proof = waits.MergeProofSettling
 	}
 	f.Author = f.Round == waits.MergeRoundNone && !f.Due && !fix.moves() && (replies || pr.State == store.PRNeedsAttention && !fix.parked(s.attention))
 }
@@ -285,25 +292,35 @@ func (s mergeSays) current(pr store.PR) bool {
 
 // proof writes into f what the look counted open on pr (fixwork.OpenCount)
 // and whether that proves the count: only a verdict on the head that is not
-// older than magnum's review of it and the PR's last activity, and that
-// holds the count, whatever it says and whether its daemon still runs. One
-// that an activity followed is counted again soon where the daemon looks
-// (Moved), and its count stands until then; where it stopped, the count is
-// of a PR that moved and says nothing. A verdict that leaves the PR alone,
+// older than magnum's review of it, that holds the count, and whose read of
+// GitHub is not older than the PR's last activity, whatever it says and
+// whether its daemon still runs. The read's time counts and not the
+// decision's: a look decides again on the read it has, which knows nothing
+// of a thread the poll has not brought yet. One that an activity followed is
+// counted again soon where the daemon looks (Moved). What it counted open on
+// this head blocks also when it is stale (magnum's own items only until its
+// next review, which says them); a stale zero says nothing. A verdict that leaves the PR alone,
 // needs the author or was idle in a build that kept no count brings none by
 // itself; every other one without a count (GitHub not read yet) is decided
 // again soon.
 func (s mergeSays) proof(f *waits.MergeLineFacts, pr store.PR, fix *mergeFix) {
 	v, current := s.verdict, s.current(pr)
-	fresh := current && !v.At.Before(deref(pr.ActivityAt))
+	as := v.At
+	if v.Counted != nil {
+		as = v.ReadAt
+	}
+	fresh := current && !as.Before(deref(pr.ActivityAt))
 	switch {
 	case fresh && v.Counted != nil:
 		f.Proof = waits.MergeProofCounted
 	case s.looks(fix) && !(fresh && (v.Verdict == OpenOff || v.Verdict == OpenNeedsYou || v.Verdict == OpenIdle)):
 		f.Proof, f.Moved = waits.MergeProofSoon, current
 	}
-	if c := v.Counted; c != nil && current && f.Proof != waits.MergeProofNone {
-		f.Open = waits.MergeOpen{Others: c.Others, Magnum: c.Magnum, URL: c.URL, Conflict: c.Conflict}
+	if c := v.Counted; c != nil && s.looked && v.Head == pr.HeadSHA {
+		f.Open = waits.MergeOpen{Others: c.Others, Outside: c.Outside, URL: c.URL, Conflict: c.Conflict}
+		if current {
+			f.Open.Magnum = c.Magnum
+		}
 	}
 }
 
@@ -318,12 +335,13 @@ const mergeOwnStart = fixwork.OpenStalePolls * time.Minute
 // or work waits for a start (the settle, quiet hours, a start's backoff), or
 // only the day's cap of loops keeps it (mergeLoopsUsed); under "own" magnum
 // just posted a review of the head with fix work that is no approval, and no
-// loop moved since. No other autofix starts one.
+// loop moved since. A verdict from before the factory's loop moved last starts
+// none: what it names is what that loop had. No other autofix starts one.
 func (s mergeSays) due(pr store.PR, fix *mergeFix, review *store.ReviewSummary, now time.Time) bool {
 	switch s.autofix {
 	case config.AutofixOpen:
 		v := s.verdict
-		if !s.current(pr) {
+		if !s.current(pr) || fix.loop != nil && fix.loop.PhaseAt.After(v.At) {
 			return false
 		}
 		if fix.loop != nil {
@@ -795,9 +813,9 @@ func mergeLineCI(ctx context.Context, st *store.Store, cfg *config.Config, full 
 // on its way, then a migration no env holds (StagingFirst), then stagings
 // magnum cannot read yet (StagingUnread); none for a repository without
 // staging envs and for a PR that can never deploy to one. A list that says
-// nothing of the head's migrations is unlisted, never none: one that did
-// not read, none yet, another head's, and one cut at its limit
-// (store.PRFiles.Truncated) that names no migration to deploy first.
+// nothing of the head's migrations is never none: one that did not read,
+// none yet and another head's are unlisted, and one cut at its limit
+// (store.PRFiles.Truncated) that names no migration to deploy first is cut.
 func mergeLineStaging(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR, now time.Time) waits.MergeStaging {
 	envs := StagingEnvs(cfg, full)
 	if len(envs) == 0 || StagingNeverDeploys(pr) {
@@ -828,7 +846,7 @@ func mergeLineStaging(ctx context.Context, st *store.Store, cfg *config.Config, 
 	case StagingUnread(files, listed, pr.HeadSHA, shown) != "":
 		return waits.MergeStagingUnread
 	case files.Truncated:
-		return waits.MergeStagingUnlisted
+		return waits.MergeStagingCut
 	}
 	return waits.MergeStagingNone
 }
