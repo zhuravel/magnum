@@ -7055,7 +7055,8 @@ stages = [
   fixer works, or you are in its pane, the loop waits (`fix.waits`). A turn that is due while the token of the
   fixer's App cannot be made (GitHub does not answer, or answers a server error or a rate limit) waits too, and goes
   out at a later tick in the same conversation; after 30 minutes one alert names the identity and the cause, and the
-  wait goes on; a pane server that does not answer for the fixer's pane alerts the same way. A credential GitHub
+  wait goes on. A resume after the checkout's move that finds the pane server away waits and alerts the same way (at
+  any other step that still ends the loop, with its alert). A credential GitHub
   refuses (HTTP 401, 403, 404 or 422) ends the loop with GitHub's answer. A loop's end that cannot park its fixer
   (its run still works after a time-up) owes the park (`fix.park_owed`): the factory parks it once nobody is at work
   in it and then lets the checkout go (`fix.park_paid`), or a new loop's first claim pays it. A fix of a PR whose repository the fixer App's `token_repositories` leave out

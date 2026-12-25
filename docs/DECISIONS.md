@@ -50033,7 +50033,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The factory's runtime makes a `WaitError` of `ErrIdentityUnavailable` in one place (`onlyIdentityToken`), so the
     start, the resume, the prompt and the next turn all wait. A start asks before it parks an earlier loop's fixer.
   - The fix lane takes every wait of a turn in one place (`turnWaits`). An outage (`WaitError.Outage`: the identity's
-    env, or a pane server that does not answer for the fixer's pane, which waited with no alert) is said once by
+    env, or a pane server that does not answer in a resume after the checkout's move, the one step that waits for
+    it, which had no alert; elsewhere it ends the loop as before) is said once by
     what is down, not by the cause, whose words change with each try. After 30 minutes (`releaseAlertAfter`) one
     alert names the cause, and the wait goes on. Since when is in the loop's record (`outage` of loop.json), so a
     restart, and the drain before it, count on and alert no second time. A turn that went out ends it, and so does a
