@@ -174,16 +174,22 @@ func TestTheRoundAlarmDoesNotCountQuietHours(t *testing.T) {
 // the PR never needs attention. The first tick that sees it wait for the
 // retry starts its stall, which lasts through every try (a setup in flight
 // keeps it, and no round records a start), and goes off after two hours
-// with the retry's cause.
+// with the retry's cause. Each tick holds its setup until it noted the
+// waits: one that failed between the tick's list of the waiting PRs and
+// noteOverdue's read of the PR ended the stall, whose clock then started
+// again, and a loaded machine hit that moment (the gate of 2026-12-24).
+// That race is the daemon's own and still there: this test only keeps clear
+// of it. A test of it holds the setup with fakeAgents.ensureGate and lets it
+// fail between the two reads, never with tickHoldingSetups.
 func TestARoundWhoseSetupFailsUnchargedAtEveryTryAlarmsAfterTwoHours(t *testing.T) {
 	h := newHarness(t, noEveryReview)
 	pushedAfter(t, h, 40*time.Minute)
 	h.ag.ensureErr = fmt.Errorf("start claude-review: %w", agents.ErrBusy)
 	h.advance(6 * time.Minute)
-	h.tick()
+	h.tickHoldingSetups()
 	for range 250 { // every poll_interval: a tick that sees the retry's minute starts the stall
 		h.advance(30 * time.Second)
-		h.tick()
+		h.tickHoldingSetups()
 	}
 	pr := h.wantState(2, store.PRRereviewPending)
 	if pr.Attempts >= maxAttempts {

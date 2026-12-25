@@ -1179,6 +1179,10 @@ type fakeAgents struct {
 	parkGate     chan struct{} // when set, Park signals parkStarted and waits for a value (or ctx)
 	parkStarted  chan struct{}
 	ensureErr    error
+	// ensureGate, when set, holds EnsureWorkspace until it is closed (or ctx
+	// ends): a round's setup stays in flight, its PR claiming, for as long
+	// as a test keeps it (tickHoldingSetups).
+	ensureGate   chan struct{}
 	paneErr      error // EnsurePane's error when set
 	wsMovedFrom  string
 	startedRoles []agents.Role
@@ -1444,12 +1448,19 @@ func paneOf(role string) string {
 	return "p-" + role
 }
 
-func (f *fakeAgents) EnsureWorkspace(_ context.Context, pr store.PR, slotPath string, env map[string]string, label string, roles []config.Role) (agents.Workspace, error) {
+func (f *fakeAgents) EnsureWorkspace(ctx context.Context, pr store.PR, slotPath string, env map[string]string, label string, roles []config.Role) (agents.Workspace, error) {
 	names := make([]string, len(roles))
 	for i, r := range roles {
 		names[i] = r.Name
 	}
 	f.record(fmt.Sprintf("ensure_workspace:%d:%s:%s:%s:%s", pr.ID, slotPath, label, env["WT_BRANCH"], strings.Join(names, ",")))
+	if gate := f.ensureGate; gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return agents.Workspace{}, ctx.Err()
+		}
+	}
 	if f.ensureErr != nil {
 		return agents.Workspace{}, f.ensureErr
 	}
@@ -3206,6 +3217,24 @@ func (h *harness) tick() {
 		h.t.Fatalf("tick: %v", err)
 	}
 	h.settle()
+}
+
+// tickHoldingSetups is tick with the setups of the rounds it dispatches held
+// at their workspace until the tick's own work is done, so a setup that
+// fails (ensureErr) fails after the tick noted its waits, never in the
+// middle of them, whatever the machine's speed. So a test that uses it says
+// nothing of a setup that fails while the tick works, as the daemon's can.
+func (h *harness) tickHoldingSetups() {
+	h.t.Helper()
+	gate := make(chan struct{})
+	h.ag.ensureGate = gate
+	err := h.e.Tick(h.ctx)
+	close(gate)
+	h.settle()
+	h.ag.ensureGate = nil
+	if err != nil {
+		h.t.Fatalf("tick: %v", err)
+	}
 }
 
 // awaitRound waits until more than before rounds reached the pipeline: a
