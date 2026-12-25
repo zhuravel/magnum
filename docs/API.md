@@ -39943,17 +39943,19 @@ FUNCTIONS
 
 func ClassifyReply(body string) string
     ClassifyReply says what a reply claims from its first clause: "fixed",
-    "done", "addressed", "applied", "already addressed", "<it> is covered in
-    <sha>", "(already) resolved by <sha>" (or "in"), "<it> is now on this branch
-    as <sha>", "added in <sha>", "removed in <sha>", "closed (or resolved) by
-    <what> in <sha>", "follow-up in <sha>" (or "follow up <sha>", "followed
-    up in <sha>") or a commit and a verb ("84c0b1e adds …") (ReplyFixed);
-    "not a bug", "incorrect", "moot", "by design", "intended", "intentional"
-    (ReplyNotABug); "won't fix", "declined", "out of scope", "follow-up", "kept
-    as is", "<it> stays as is", "left open", "deferred", "not fixed in this PR"
-    (or push, round; or "not changed"), "No guard for now", "not adding it",
-    "won't add", "Not added", "Not changed" and "No change" (each alone in its
-    clause; "Not added yet." claims nothing) (ReplyWontFix); "Not changed here",
+    "done", "addressed", "applied", "already addressed", "<it> is covered
+    in <sha>", "(already) resolved by <sha>" (or "in"), "<it> is now on
+    this branch as <sha>", "added in <sha>", "removed in <sha>", "closed (or
+    resolved) by <what> in <sha>", "follow-up in <sha>" (or "follow up <sha>",
+    "followed up in <sha>") or a commit and a verb ("84c0b1e adds …")
+    (ReplyFixed); "not a bug", "incorrect", "moot", "by design", "intended",
+    "intentional" (ReplyNotABug); "won't fix", "declined", "out of scope",
+    "follow-up", "kept as is", "<it> stays as is", "left open", "deferred",
+    "not fixed in this PR" (or push, round; or "not changed"), "No guard for
+    now", "not adding it", "won't add", "Not added", "Not changed", "No change"
+    and "Not in this PR" (or push, round) (each alone in its clause; "Not added
+    yet." claims nothing), and "Taken back in <sha>" or "Reverted in <sha>"
+    at the reply's start (replyTakenBack) (ReplyWontFix); "Not changed here",
     "not changing it here" and "no fix in this PR" in any clause decline the fix
     too (replyDeclines). A "follow-up" with no commit after it ("follow-up PR",
     "follow-up later", "deferred to a follow-up") is a deferral; "followed up"
@@ -39965,31 +39967,33 @@ func ClassifyReply(body string) string
     catch", "Valid", "Analyzed", "Noted", "Low priority", "Low priority (Net
     0)", "Correction", "You're right") passes the verdict on to a later clause
     of the first paragraph ("Good catch, fixed in <sha>", "Noted — left as is",
-    "Noted. <why>. Deferred.", "Correction: you're right. <where it landed>. The
-    same fix is now on this branch as <sha>"); a low priority acknowledgement
-    no verdict follows is ReplyWontFix ("Low priority (Net +1): not worth a
-    change on its own"; "Low priority — fixed in <sha>" stays ReplyFixed).
-    "Resolved", "added" or "closed" without a commit is no verdict, but a first
-    clause (past any acknowledgement) that describes its change without one is
-    ReplyFixed (replyChanged): it starts with the change and what it changed
-    ("Added the cases you listed", "Renamed the flag"; not "Added in 12 places")
-    or says "<subject> now <verb>s" ("Section 4 now lists the steps"), and
-    holds no negation, later time, follow-up, "still" or "fails", its sentence
-    going on to no "yet" or "later" ("Changed it locally, not pushed yet") and
-    asking nothing; one that keeps what the finding would change ("Keeping the
-    current count", "Kept as a warning", replyKeeps) is ReplyWontFix. Anything
-    else is ReplyOther, as is another acknowledgement no verdict follows,
-    unless the paragraph declines the fix before any clause says fixed or not a
-    bug (replyDeclined: "Confirmed. Still open … so I score that fix at −8", "I
-    did not make this change", "we are not patching them here", "Deferring this
-    to the follow-up PR" and "moving this to a follow-up PR" are ReplyWontFix,
-    replyDefersFix), or says "by design" or "by decision" anywhere and no clause
-    names a verdict (ReplyNotABug: "…, so such a behaviour is by design"). The
-    class is a hint for the judge, not a verdict. Case does not matter; leading
-    quoted lines (">"), markup, emoji, an agent's "(Claude)" tag (however often
-    it repeats) and the comment it answers ("Re 4100000001:") are skipped,
-    and a verdict may follow "but" or "this is" ("Valid, but out of scope",
-    "Analyzed — this is intentional").
+    "Noted. <why>. Deferred.", "Correction: you're right. <where it landed>.
+    The same fix is now on this branch as <sha>"), as does a first clause that
+    says more than "Confirmed" ("Confirmed with your spec (2 frames). Fixed
+    in <sha>", replyConfirms; "Confirmed and fixed in <sha>" is ReplyFixed);
+    a low priority acknowledgement no verdict follows is ReplyWontFix ("Low
+    priority (Net +1): not worth a change on its own"; "Low priority — fixed in
+    <sha>" stays ReplyFixed). "Resolved", "added" or "closed" without a commit
+    is no verdict, but a first clause (past any acknowledgement) that describes
+    its change without one is ReplyFixed (replyChanged): it starts with the
+    change and what it changed ("Added the cases you listed", "Renamed the
+    flag"; not "Added in 12 places") or says "<subject> now <verb>s" ("Section
+    4 now lists the steps"), and holds no negation, later time, follow-up,
+    "still" or "fails", its sentence going on to no "yet" or "later" ("Changed
+    it locally, not pushed yet") and asking nothing; one that keeps what the
+    finding would change ("Keeping the current count", "Kept as a warning",
+    replyKeeps) is ReplyWontFix. Anything else is ReplyOther, as is another
+    acknowledgement no verdict follows, unless the paragraph declines the fix
+    before any clause says fixed or not a bug (replyDeclined: "Confirmed. Still
+    open … so I score that fix at −8", "I did not make this change", "we are not
+    patching them here", "Deferring this to the follow-up PR" and "moving this
+    to a follow-up PR" are ReplyWontFix, replyDefersFix), or says "by design"
+    or "by decision" anywhere and no clause names a verdict (ReplyNotABug: "…,
+    so such a behaviour is by design"). The class is a hint for the judge,
+    not a verdict. Case does not matter; leading quoted lines (">"), markup,
+    emoji, an agent's "(Claude)" tag (however often it repeats) and the comment
+    it answers ("Re 4100000001:") are skipped, and a verdict may follow "but" or
+    "this is" ("Valid, but out of scope", "Analyzed — this is intentional").
 
 func CompletionRoles(roles, toRun []config.Role, names []string) []config.Role
     CompletionRoles is the roles a completion runs: the first judge of toRun
@@ -40001,6 +40005,11 @@ func CompletionRoles(roles, toRun []config.Role, names []string) []config.Role
 func EvidenceMapPath(l paths.Layout, owner, repo string, number int) string
     EvidenceMapPath is PR owner/repo#number's evidence map: EvidenceFile in the
     root of its review reports, above the per-head directories.
+
+func FixedThreads(path string) (fixed map[string]int64, ok bool)
+    FixedThreads are the threads of the threads file at path (ThreadsFile) whose
+    answer is a fix (threadAnswer), each with its last reply's id; ok is false
+    when the file cannot be read.
 
 func JudgeEvents(cfg *config.Config, fullName string, id *config.Identity, author string, commentOnly bool, reports ...agents.Report) (noFindings, blocking string)
     JudgeEvents are the review events the judge's prompt names for a round
@@ -41093,6 +41102,9 @@ type StopThread struct {
 	ID        string // GraphQL node id
 	URL       string // its first comment's
 	LastReply int64  // the answer after the second rebuttal (the thread's last reply)
+	// Fixed: that answer is a fix (threadAnswer), so nothing is left to
+	// argue: the engine raises no stalemate for the thread.
+	Fixed bool
 }
     StopThread is a thread where the reviewer stopped arguing
     (agents.ReviewThread.Stop).

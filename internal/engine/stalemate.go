@@ -1,7 +1,8 @@
 package engine
 
 // Stalemates (DECISIONS "Replies on magnum's threads get an answer without
-// a push"): after two of magnum's rebuttals in one thread an author's agent
+// a push" and "A stopped thread whose last answer is a fix is no
+// stalemate"): after two of magnum's rebuttals in one thread an author's agent
 // and magnum's judge could argue forever, a round each. A thread where
 // someone answered again after the second rebuttal is marked stop in the
 // threads file (pipeline.StopThread): the judge replies there no more,
@@ -13,13 +14,16 @@ package engine
 // settles a flagged one clears the flag without marking it seen; a
 // continued turn or an adopted review, which read no threads, settles the
 // flag its earlier round raised before its judge decided
-// (pipeline.RoundResult.StopsOpen).
+// (pipeline.RoundResult.StopsOpen). A stopped thread whose last answer is a
+// fix is no stalemate, whatever the judge says of it: nobody argues there,
+// and the review names what is still open.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -70,7 +74,8 @@ func ParseStalemate(s string) (Stalemate, bool) {
 
 // noteStalemates records, after a round that read the threads
 // (RoundResult.ThreadsRead), the stopped threads the operator has not seen
-// (kvPRStalemateSeen) as the PR's stalemate, with an event when it grows;
+// (kvPRStalemateSeen) as the PR's stalemate, but for those whose last answer
+// is a fix (pipeline.StopThread.Fixed), with an event when it grows;
 // none left clears it. A round that read none but carries the decision of
 // the judge an earlier round gave them to (RoundResult.StopsOpen: a
 // continued turn, an adopted review) settles that round's flag
@@ -88,7 +93,7 @@ func (e *Engine) noteStalemates(ctx context.Context, repo store.Repo, pr store.P
 	}
 	var cur Stalemate
 	for _, s := range res.Stops {
-		if seen[s.ID] != s.LastReply {
+		if !s.Fixed && seen[s.ID] != s.LastReply {
 			cur.Threads = append(cur.Threads, StalemateThread{ID: s.ID, URL: s.URL, LastReply: s.LastReply})
 		}
 	}
@@ -167,9 +172,45 @@ func (e *Engine) seeStalemates(ctx context.Context, prID int64) {
 	e.delKV(ctx, KVPRStalemate(prID))
 }
 
-// dateStalemates gives each flag a build before Stalemate.Since wrote the
-// time it provably stood (stalemateSince), at the daemon's start, so both
-// screens count the wait from there and never from the PR row's last write.
+// dropFixedStalemates takes the threads whose flagged answer is a fix out of
+// flag st of the PR (key), as the PR's newest threads file says it
+// (pipeline.FixedThreads): an earlier build flagged those too, and a PR that
+// gets no more rounds would keep them. It returns what is left, no threads
+// when the flag went.
+func (e *Engine) dropFixedStalemates(ctx context.Context, prID int64, key string, st Stalemate) Stalemate {
+	runs, err := e.st.RunsByPR(ctx, prID)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "read a stalemate's runs", "pr", prID)
+		return st
+	}
+	for _, r := range slices.Backward(runs) {
+		if r.ReportPath == nil {
+			continue
+		}
+		fixed, ok := pipeline.FixedThreads(filepath.Join(filepath.Dir(*r.ReportPath), pipeline.ThreadsFile))
+		if !ok {
+			continue // a round that read no threads
+		}
+		n := len(st.Threads)
+		st.Threads = slices.DeleteFunc(st.Threads, func(t StalemateThread) bool {
+			last, ok := fixed[t.ID]
+			return ok && last == t.LastReply
+		})
+		if len(st.Threads) == 0 {
+			e.delKV(ctx, key)
+		} else if b, err := json.Marshal(st); err == nil && len(st.Threads) < n {
+			e.setKV(ctx, key, string(b))
+		}
+		break
+	}
+	return st
+}
+
+// dateStalemates drops, at the daemon's start, the flagged threads that
+// ended in a fix (dropFixedStalemates), and gives each flag a build before
+// Stalemate.Since wrote the time it provably stood (stalemateSince), so
+// both screens count the wait from there and never from the PR row's last
+// write.
 func (e *Engine) dateStalemates(ctx context.Context) {
 	vals, err := e.st.KVValues(ctx, "pr.*.stalemate")
 	if err != nil {
@@ -182,7 +223,10 @@ func (e *Engine) dateStalemates(ctx context.Context) {
 			continue
 		}
 		st, ok := ParseStalemate(vals[key])
-		if !ok || !st.Since.IsZero() {
+		if !ok {
+			continue
+		}
+		if st = e.dropFixedStalemates(ctx, id, key, st); len(st.Threads) == 0 || !st.Since.IsZero() {
 			continue
 		}
 		pr, err := e.st.PRByID(ctx, id)

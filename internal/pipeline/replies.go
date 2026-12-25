@@ -546,32 +546,90 @@ func (rd *round) judgedStops(ctx context.Context, res judgeResult) (open []strin
 	return res.StopsOpen, true
 }
 
+// FixedThreads are the threads of the threads file at path (ThreadsFile)
+// whose answer is a fix (threadAnswer), each with its last reply's id; ok
+// is false when the file cannot be read.
+func FixedThreads(path string) (fixed map[string]int64, ok bool) {
+	ts, ok := readThreads(path)
+	fixed = map[string]int64{}
+	for _, t := range ts {
+		if threadAnswer(t.Replies) == ReplyFixed {
+			fixed[t.ID] = t.Replies[len(t.Replies)-1].ID
+		}
+	}
+	return fixed, ok
+}
+
+// readThreads reads the threads file at path; ok is false when it cannot
+// be read.
+func readThreads(path string) (ts []agents.ReviewThread, ok bool) {
+	b, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(b, &ts) != nil {
+		return nil, false
+	}
+	return ts, true
+}
+
 // threadIDs are the ids of the threads in the threads file at path; ok is
 // false when it cannot be read.
 func threadIDs(path string) (ids []string, ok bool) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	var ts []agents.ReviewThread
-	if json.Unmarshal(b, &ts) != nil {
-		return nil, false
-	}
+	ts, ok := readThreads(path)
 	for _, t := range ts {
 		ids = append(ids, t.ID)
 	}
-	return ids, true
+	return ids, ok
 }
 
-// rebuttals counts the reviewer's rebuttals among a thread's replies (its
-// own replies of kind rebuttal, and those without a kind: magnum's
-// rebuttals carried no reply marker before reply rounds existed) and
-// reports whether it stops arguing there: after two of them, the last
-// reply is someone else's. post-review refuses another reply in such a
-// thread, and the engine asks the operator.
+// threadAnswer is what a thread's replies answer its finding: the class of
+// the last one that is not the reviewer's, "" for none. A last reply of
+// class other gives way to its author's earlier fixed when it answers
+// another person (someone else wrote between the two: "No change is needed
+// there"), as long as the fix stands: the reviewer did not rebut it, and
+// its author claimed nothing else since. evidence.sh reads the class of a
+// thread the same way (its answer).
+func threadAnswer(replies []agents.ThreadReply) string {
+	n := len(replies) - 1
+	for n >= 0 && replies[n].Own {
+		n--
+	}
+	if n < 0 {
+		return ""
+	}
+	last, asked := replies[n], false
+	if last.Class != ReplyOther {
+		return last.Class
+	}
+	for _, r := range slices.Backward(replies[:n]) {
+		switch {
+		case isRebuttal(r):
+			return ReplyOther
+		case r.Own:
+		case r.Author != last.Author:
+			asked = true
+		case r.Class == ReplyFixed && asked:
+			return ReplyFixed
+		case r.Class != ReplyOther:
+			return ReplyOther
+		}
+	}
+	return ReplyOther
+}
+
+// isRebuttal reports whether a reply is a rebuttal of the reviewer's: its
+// own reply of kind rebuttal, or without a kind (magnum's rebuttals carried
+// no reply marker before reply rounds existed).
+func isRebuttal(r agents.ThreadReply) bool {
+	return r.Own && (r.Kind == "" || r.Kind == postreview.ReplyRebuttal)
+}
+
+// rebuttals counts the reviewer's rebuttals among a thread's replies
+// (isRebuttal) and reports whether it stops arguing there: after two of
+// them, the last reply is someone else's. post-review refuses another reply
+// in such a thread, and the engine asks the operator, unless the thread's
+// answer is a fix (StopThread.Fixed).
 func rebuttals(replies []agents.ThreadReply) (n int, stop bool) {
 	for _, r := range replies {
-		if r.Own && (r.Kind == "" || r.Kind == postreview.ReplyRebuttal) {
+		if isRebuttal(r) {
 			n++
 		}
 	}
@@ -686,7 +744,8 @@ func (rd *round) addThreads(ctx context.Context, jd *agents.JudgeData) {
 	var stops []StopThread
 	for _, t := range threads {
 		if t.Stop {
-			stops = append(stops, StopThread{ID: t.ID, URL: t.URL, LastReply: t.Replies[len(t.Replies)-1].ID})
+			stops = append(stops, StopThread{ID: t.ID, URL: t.URL, LastReply: t.Replies[len(t.Replies)-1].ID,
+				Fixed: threadAnswer(t.Replies) == ReplyFixed})
 		}
 	}
 	jd.StopThreads = len(stops)

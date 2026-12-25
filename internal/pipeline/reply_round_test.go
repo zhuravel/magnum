@@ -320,6 +320,52 @@ func TestTwoRebuttalsAndAnAnswerStopTheThread(t *testing.T) {
 	mustContain(t, "judge prompt", e.ag.submitsFor(agents.RoleJudge)[0].Text, "1 thread is marked `stop`: you rebutted twice there")
 }
 
+// A stopped thread's answer is a fix when its author says fixed, also when
+// their last reply answers another person after the fix (threadAnswer): the
+// round marks the stop fixed, for the engine to raise no stalemate, and the
+// threads file still marks the thread stop. FixedThreads reads the same
+// from that file.
+func TestARoundsStopSaysWhetherItsLastAnswerIsAFix(t *testing.T) {
+	e := newEnv(t)
+	reply := func(id int64, login, typ, body string) github.ThreadComment {
+		return github.ThreadComment{ID: id, AuthorLogin: login, AuthorType: typ, Body: body, URL: "https://example.test/c", CreatedAt: t0.Add(-time.Hour)}
+	}
+	rebuttal := "One sentence.\n\n" + postreview.ReplyMarker("r-old", postreview.ReplyRebuttal)
+	stopped := func(id string, root int64, answers ...string) github.Thread {
+		cs := []github.ThreadComment{reply(root, "talkable", "Bot", "**[P2] "+id+"**"), reply(root+1, "talkable", "Bot", rebuttal), reply(root+2, "talkable", "Bot", rebuttal)}
+		for i, a := range answers {
+			login, body, _ := strings.Cut(a, ": ")
+			cs = append(cs, reply(root+3+int64(i), login, "User", body))
+		}
+		return github.Thread{ID: id, Comments: cs}
+	}
+	e.r.GitHub = &replyGitHub{fakeGitHub: e.gh, threads: []github.Thread{
+		stopped("PRRT_FIXED", 100, "alice: Fixed in 1a2b3c4."),
+		stopped("PRRT_DECLINED", 200, "alice: Won't fix."),
+		stopped("PRRT_ANSWERED", 300, "alice: Fixed in 1a2b3c4.", "rev-ann: Is this needed there too?", "alice: The other caller checks it."),
+		stopped("PRRT_ASKED", 400, "alice: Fixed in 1a2b3c4.", "rev-ann: Is this needed there too?"),
+	}}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{judgeReplies(t, e.r.GitHub.(*replyGitHub), nil, 0)}
+	res, err := e.r.RunRound(e.ctx, e.replyInput())
+	if err != nil || res.Outcome != OutcomeReplied {
+		t.Fatalf("RunRound = %+v, %v", res, err)
+	}
+	got := map[string]bool{}
+	for _, s := range res.Stops {
+		got[s.ID] = s.Fixed
+	}
+	if want := map[string]bool{"PRRT_FIXED": true, "PRRT_DECLINED": false, "PRRT_ANSWERED": true, "PRRT_ASKED": false}; !maps.Equal(got, want) {
+		t.Errorf("stops fixed = %v, want %v", got, want)
+	}
+	fixed, ok := FixedThreads(filepath.Join(res.ReportDir, ThreadsFile))
+	if want := map[string]int64{"PRRT_FIXED": 103, "PRRT_ANSWERED": 305}; !ok || !maps.Equal(fixed, want) {
+		t.Errorf("FixedThreads = %v, %v; want %v", fixed, ok, want)
+	}
+	if _, ok := FixedThreads(filepath.Join(res.ReportDir, "none.json")); ok {
+		t.Error("FixedThreads of no file is ok")
+	}
+}
+
 // The live cases (2026-11-09): a round whose judge accepted the author's
 // last answer in a stopped thread ("Fixed: …", "Answered: … accepted")
 // flagged that thread as a stalemate all the same, and since a stopped

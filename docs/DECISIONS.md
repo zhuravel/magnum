@@ -29391,6 +29391,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Test, failing first: TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange, with the neighbours that
   keep their class. TestTheSeenNotesWordsClaimNoVerdict pins that no words of the factory's seen note read as a fix or
   a decline. No new dependencies.
+- **A stopped thread whose last answer is a fix is no stalemate** (2026-12-25, amends "Replies on magnum's threads get
+  an answer without a push" and "The judge names the stopped threads it keeps open"). 26 `pr.stalemate` events named 37
+  threads, and in 31 of them the author's last answer was "fixed". Two of the three stalemates in `magnum needs` ended
+  so and had waited for over 30 days. Nobody argues in such a thread, and the review names what is still open. Now a
+  round marks such a stop (`pipeline.StopThread.Fixed`) and the engine raises no flag and no event for it, also when the
+  judge's `stops_open` names it. Any other last answer stays a stalemate. The thread keeps its `stop` mark: magnum
+  still posts no third rebuttal.
+  - The answer is the thread's, not the last reply's alone (`threadAnswer`). A thread that was fixed and whose author
+    then answers another person ("No change is needed there") read `other`. The author's earlier `fixed` stands now,
+    unless magnum rebutted it or the author claimed something else after it. A last reply by another person keeps its
+    own class.
+  - A PR that gets no more rounds would keep the flag an earlier build raised. So the daemon's start drops the threads
+    whose flagged answer is a fix by the PR's newest `review-threads.json`. A thread answered again since that file,
+    and a PR without one, keep the flag. It writes no event and no seen mark.
+  Rejected: to keep the flag when the judge holds a fixed thread open (that is the case the 31 threads are in, and the
+  next push is the author's move). Tests, failing first: TestAStoppedThreadWhoseLastAnswerIsAFixIsNoStalemate,
+  TestAStartDropsAStalemateThatEndedInAFix, TestARoundsStopSaysWhetherItsLastAnswerIsAFix and
+  TestAFixStandsWhenItsAuthorsLastReplyAnswersAnotherPerson. No new dependencies.
 
 ## The factory (2026-11-03)
 

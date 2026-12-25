@@ -616,6 +616,48 @@ func TestClassifyReplyReadsALongConfirmationNotInThisPRAndATakenBackChange(t *te
 	}
 }
 
+// A thread fixed earlier whose last reply answers another person ("No change
+// is necessary there") read other, though the fix stands. The last reply's
+// other class gives way to the same author's fixed when someone else wrote
+// between the two; a reply that claims something, a rebuttal of magnum's
+// after the fix, and another person's remark at the end keep the last
+// reply's own class.
+func TestAFixStandsWhenItsAuthorsLastReplyAnswersAnotherPerson(t *testing.T) {
+	by := func(author, class string) agents.ThreadReply { return agents.ThreadReply{Author: author, Class: class} }
+	own := func(kind string) agents.ThreadReply {
+		return agents.ThreadReply{Author: "talkable", Own: true, Kind: kind}
+	}
+	for _, tc := range []struct {
+		name    string
+		replies []agents.ThreadReply
+		want    string
+	}{
+		{"no reply", nil, ""},
+		{"magnum's alone", []agents.ThreadReply{own(postreview.ReplyAck)}, ""},
+		{"a fix", []agents.ThreadReply{by("alice", ReplyFixed)}, ReplyFixed},
+		{"a fix, then an answer to another person", []agents.ThreadReply{by("alice", ReplyWontFix), by("alice", ReplyFixed),
+			by("rev-ann", ReplyOther), by("alice", ReplyOther)}, ReplyFixed},
+		{"two answers to the other person", []agents.ThreadReply{by("alice", ReplyFixed), by("rev-ann", ReplyOther),
+			by("alice", ReplyOther), by("alice", ReplyOther)}, ReplyFixed},
+		{"magnum's acknowledgement between", []agents.ThreadReply{by("alice", ReplyFixed), own(postreview.ReplyAck),
+			by("rev-ann", ReplyOther), by("alice", ReplyOther)}, ReplyFixed},
+		{"a second word with no other person", []agents.ThreadReply{by("alice", ReplyFixed), by("alice", ReplyOther)}, ReplyOther},
+		{"a decline to the other person", []agents.ThreadReply{by("alice", ReplyFixed), by("rev-ann", ReplyOther), by("alice", ReplyWontFix)}, ReplyWontFix},
+		{"declined after the fix", []agents.ThreadReply{by("alice", ReplyFixed), by("alice", ReplyWontFix), by("rev-ann", ReplyOther),
+			by("alice", ReplyOther)}, ReplyOther},
+		{"magnum rebutted the fix", []agents.ThreadReply{by("alice", ReplyFixed), own(postreview.ReplyRebuttal), by("rev-ann", ReplyOther),
+			by("alice", ReplyOther)}, ReplyOther},
+		{"an unmarked rebuttal of the fix", []agents.ThreadReply{by("alice", ReplyFixed), own(""), by("rev-ann", ReplyOther),
+			by("alice", ReplyOther)}, ReplyOther},
+		{"the other person has the last word", []agents.ThreadReply{by("alice", ReplyFixed), by("rev-ann", ReplyOther)}, ReplyOther},
+		{"another author's fix", []agents.ThreadReply{by("rev-ann", ReplyFixed), by("alice", ReplyOther)}, ReplyOther},
+	} {
+		if got := threadAnswer(tc.replies); got != tc.want {
+			t.Errorf("%s: threadAnswer = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestExcerpt(t *testing.T) {
 	if s, cut := excerpt("  short  ", 600); s != "short" || cut {
 		t.Fatalf("short = %q, %v", s, cut)

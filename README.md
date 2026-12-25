@@ -1658,7 +1658,9 @@ ATTENTION, the dashboard's and `magnum tui --needs-me`, until you act on it
 (`magnum review`, a verdict, a mute). The judge still decides the finding, and writes the stopped threads
 whose finding it keeps open as `stops_open` in its result: a thread whose answer it accepts is not
 flagged, and a later round that settles a flagged thread clears the flag (so does the continued turn of a
-round a usage limit paused after flagging). A list with an entry that names no thread of the threads file
+round a usage limit paused after flagging). A stopped thread whose last answer says fixed is not flagged either,
+whatever the judge says of it: nobody argues there, and the review names what is still open. The daemon's start
+drops such threads from the flags an earlier build raised. A list with an entry that names no thread of the threads file
 by its id decides nothing, with a warning: every stopped thread stays flagged. Replies older than the daemon's first start with this build start nothing on their own; the board
 counts them (`↩N`), and `magnum review --replies` (the board's `r` on such a row) re-decides them now.
 

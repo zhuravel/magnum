@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -568,6 +570,110 @@ func TestAThreadMagnumStoppedArguingInFlagsThePRUntilTheOperatorActs(t *testing.
 	h.tick()
 	if st, ok := ParseStalemate(mustKV(t, h, KVPRStalemate(pr.ID))); !ok || st.Threads[0].LastReply != 207 {
 		t.Fatalf("a newer answer: stalemate %+v", st)
+	}
+}
+
+// 31 of the 37 threads the pr.stalemate events named ended in the author's
+// "fixed": nothing was left to argue, yet the PR waited on the operator, two
+// of them for over 30 days. A stopped thread whose last answer is a fix
+// (pipeline.StopThread.Fixed) raises no flag and no event; beside a declined
+// one it is not named; and a flagged thread whose author then says fixed
+// leaves the flag, with no seen mark.
+func TestAStoppedThreadWhoseLastAnswerIsAFixIsNoStalemate(t *testing.T) {
+	h := newHarness(t)
+	h.reviewedPR(2, "b1")
+	fixed := pipeline.StopThread{ID: "PRRT_A", URL: "https://github.com/talkable/talkable/pull/2#discussion_r1", LastReply: 206, Fixed: true}
+	declined := pipeline.StopThread{ID: "PRRT_B", URL: "https://github.com/talkable/talkable/pull/2#discussion_r2", LastReply: 306}
+	id := h.pr(2).ID
+	round := func(stops ...pipeline.StopThread) {
+		t.Helper()
+		repliedRounds(h, stops...)
+		h.advance(3 * time.Hour)
+		reqPoll(h, prSpec{n: 2, head: "b1", remarks: []github.Remark{threadReply(h, "alice")}})
+		h.advance(3 * time.Minute)
+		h.tick()
+		h.wantState(2, store.PRReviewed)
+	}
+	round(fixed)
+	if v, ok := kvValue(h, KVPRStalemate(id)); ok {
+		t.Errorf("stalemate = %s for a thread its author fixed", v)
+	}
+	if evs := approvalEvents(t, h, 2, "pr.stalemate"); len(evs) != 0 {
+		t.Errorf("stalemate events for a thread its author fixed: %+v", evs)
+	}
+	round(fixed, declined)
+	if st, ok := ParseStalemate(mustKV(t, h, KVPRStalemate(id))); !ok || len(st.Threads) != 1 || st.Threads[0].ID != declined.ID {
+		t.Errorf("stalemate = %+v, want the declined thread alone", st)
+	}
+	evs := approvalEvents(t, h, 2, "pr.stalemate")
+	if len(evs) != 1 || evs[0].Message != "magnum stopped arguing in 1 thread after two rebuttals and an answer; the operator decides" ||
+		strings.Contains(string(evs[0].Data), fixed.URL) {
+		t.Errorf("stalemate events = %+v, want one that names the declined thread alone", evs)
+	}
+	declined.LastReply, declined.Fixed = 307, true
+	round(fixed, declined)
+	if v, ok := kvValue(h, KVPRStalemate(id)); ok {
+		t.Errorf("stalemate = %s after the declined thread was fixed", v)
+	}
+	if v, ok := kvValue(h, kvPRStalemateSeen(id)); ok {
+		t.Errorf("stalemate_seen = %s: a fix is no act of the operator", v)
+	}
+}
+
+// A flag an earlier build raised for a fix stays on a PR that gets no more
+// rounds, so the daemon's start drops it: the PR's newest threads file
+// says that the flagged answer is a fix. A thread it calls declined, one
+// answered again since (another last reply), and a PR whose rounds left no
+// such file keep their flag.
+func TestAStartDropsAStalemateThatEndedInAFix(t *testing.T) {
+	h := newHarness(t)
+	h.reviewedPR(2, "b1")
+	flag := func(n int, threads ...StalemateThread) int64 {
+		t.Helper()
+		v, _ := json.Marshal(Stalemate{Threads: threads, Since: h.clock.Now()})
+		id := h.pr(n).ID
+		if err := h.st.SetKV(h.ctx, KVPRStalemate(id), string(v)); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	thread := func(id string, reply int64, class string) string {
+		return fmt.Sprintf(`{"id":%q,"stop":true,"replies":[{"id":1,"author":"alice","class":"other"},{"id":%d,"author":"alice","class":%q}]}`, id, reply, class)
+	}
+	threadsRun := func(prID int64, round int, threads ...string) {
+		t.Helper()
+		dir := t.TempDir()
+		if threads != nil {
+			if err := os.WriteFile(filepath.Join(dir, pipeline.ThreadsFile), []byte("["+strings.Join(threads, ",")+"]"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.advance(time.Minute)
+		if _, err := h.st.CreateRun(h.ctx, store.Run{PRID: prID, Round: round, Role: store.RoleJudge, Kind: pipeline.KindRereview, TargetSHA: "b1",
+			ReviewerLogin: magnumApp, State: store.RunFailed, PromptText: "judge", ReportPath: new(filepath.Join(dir, "codex-judge.json"))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	two := flag(2, StalemateThread{ID: "A", URL: "u1", LastReply: 206}, StalemateThread{ID: "B", URL: "u2", LastReply: 306},
+		StalemateThread{ID: "C", URL: "u3", LastReply: 407})
+	one := flag(1, StalemateThread{ID: "D", URL: "u4", LastReply: 506})
+	threadsRun(two, 2, thread("A", 206, "won't fix"), thread("B", 306, "fixed")) // an older round's
+	threadsRun(two, 3, thread("A", 206, "fixed"), thread("B", 306, "won't fix"), thread("C", 406, "fixed"))
+	threadsRun(two, 4) // a continued turn reads no threads
+	threadsRun(one, 1)
+	h.startup()
+	st, _ := ParseStalemate(mustKV(t, h, KVPRStalemate(two)))
+	if len(st.Threads) != 2 || st.Threads[0].ID != "B" || st.Threads[1].ID != "C" {
+		t.Errorf("#2's flag = %+v, want B (declined) and C (answered since)", st.Threads)
+	}
+	if st, _ := ParseStalemate(mustKV(t, h, KVPRStalemate(one))); len(st.Threads) != 1 {
+		t.Errorf("#1's flag = %+v, want it kept: no threads file says its answer", st.Threads)
+	}
+	h.advance(time.Minute)
+	threadsRun(two, 5, thread("B", 306, "fixed"), thread("C", 407, "fixed"))
+	h.startup()
+	if v, ok := kvValue(h, KVPRStalemate(two)); ok {
+		t.Errorf("#2's flag = %s, want none: both answers are fixes", v)
 	}
 }
 

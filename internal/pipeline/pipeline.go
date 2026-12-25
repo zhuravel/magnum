@@ -727,6 +727,9 @@ type StopThread struct {
 	ID        string // GraphQL node id
 	URL       string // its first comment's
 	LastReply int64  // the answer after the second rebuttal (the thread's last reply)
+	// Fixed: that answer is a fix (threadAnswer), so nothing is left to
+	// argue: the engine raises no stalemate for the thread.
+	Fixed bool
 }
 
 // RunRound runs one round and blocks until it ends. The error is non-nil only
