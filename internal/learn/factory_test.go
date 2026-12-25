@@ -287,7 +287,7 @@ func TestParseOutputLeavesAnUnknownMissingOrUnaskedStageEmpty(t *testing.T) {
 	cands := []Candidate{{ID: "t1", Origin: OriginFactory}, {ID: "t2", Origin: OriginFactory}, {ID: "t3"},
 		{ID: "t4", Origin: OriginFactory}}
 	out := `{"items":[` + strings.Replace(goodMiss, `"scope":"general"`, `"scope":"general","stage":"deploy"`, 1) +
-		`,{"id":"t2","class":"style"},{"id":"t3","class":"style","stage":"review"},{"id":"t4","class":"not_issue","stage":"plan"}]}`
+		`,{"id":"t2","class":"style"},{"id":"t3","class":"style","stage":"review"},{"id":"t4","class":"not_issue","because":"wrong","stage":"plan"}]}`
 	items, _, err := ParseOutput([]byte(out), cands, nil, nil)
 	if err != nil {
 		t.Fatal(err)

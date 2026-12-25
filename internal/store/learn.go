@@ -42,7 +42,9 @@ const (
 
 // Why a comment is outside (misses.outside_reason, class outside only): the
 // retro's candidate builder (learn.Build) found it on code magnum did not
-// review, or the classifier said so.
+// review, or the classifier said so. The last two are no place but the end
+// of a row an earlier retro stored: the comment is no miss, and a new one
+// like it gets no row (learn.Settle).
 const (
 	MissOutsideBeforeReview   = "before_review"   // made before magnum's first review of the PR
 	MissOutsideFileChanged    = "file_changed"    // on a later commit whose file changed since the review before it
@@ -50,6 +52,8 @@ const (
 	MissOutsideNoCompare      = "no_compare"      // no comparison could tell: a 404, a file list GitHub cut, no commit
 	MissOutsideBodyUnreviewed = "body_unreviewed" // a review body on a commit magnum did not review, after one it did
 	MissOutsideClassifier     = "classifier"      // the classifier's answer for a candidate
+	MissOutsideCaught         = "caught"          // magnum had caught it: posted, or dropped as a duplicate of it
+	MissOutsideSummary        = "summary"         // a review summary that only repeats its own inline comments
 )
 
 // MissOriginFactory is where a miss came from (misses.origin): a comment on
@@ -96,7 +100,7 @@ var (
 	// The outside reasons have no CHECK (migration 0029), so a new one
 	// needs no rebuild of the table notes_proposal_misses references.
 	missOutsideReasons = []string{MissOutsideBeforeReview, MissOutsideFileChanged, MissOutsideNotDescendant, MissOutsideNoCompare,
-		MissOutsideBodyUnreviewed, MissOutsideClassifier}
+		MissOutsideBodyUnreviewed, MissOutsideClassifier, MissOutsideCaught, MissOutsideSummary}
 )
 
 // oneOf returns an error unless v is one of allowed.
@@ -211,6 +215,18 @@ type Miss struct {
 	// "" and nil when none did; Misses fills them.
 	Dismissed   string `json:"dismissed,omitempty"`
 	DismissedBy *int64 `json:"dismissed_by,omitempty"`
+}
+
+// reasonDuplicate is the reason code of a finding the judge rejected because
+// a review thread already covers it.
+const reasonDuplicate = "duplicate"
+
+// Covered reports whether a thread covered m's point before the comment:
+// the finding it is linked to was rejected as a duplicate, which agrees
+// with the comment. Such a row is no wrong rejection and no miss to learn
+// from: the skill editor does not get it and no learned case is made of it.
+func (m Miss) Covered() bool {
+	return m.Raised == MissRaisedRejected && m.ReasonCode == reasonDuplicate
 }
 
 var missColumns = []string{"id", "pr_id", "source_url", "source_kind", "reviewer", "path", "line", "reviewed_sha",

@@ -2,6 +2,7 @@ package learn
 
 import (
 	"slices"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -21,24 +22,47 @@ type Rejected struct {
 	Path     string `json:"path,omitempty"`
 	Reason   string `json:"reason"`             // the judge's reason code
 	Priority string `json:"priority,omitempty"` // P0..P3 as the judge wrote it
+	// ReviewAt is when the review whose judge rejected it was posted (zero
+	// when unknown).
+	ReviewAt time.Time `json:"-"`
+}
+
+// PostedMax bounds the posted findings a review summary is given: the
+// newest of the pull request's.
+const PostedMax = 40
+
+// Posted is a finding magnum had posted by the time a review summary was
+// written against, as the classifier gets it to say that the summary only
+// repeats it (Item.Posted). Every field is magnum's own text.
+type Posted struct {
+	ID       string `json:"id"` // "<run id>/<finding id>"
+	Title    string `json:"title"`
+	Path     string `json:"path,omitempty"`
+	Priority string `json:"priority,omitempty"`
 }
 
 // findingRef is how a miss names a finding: "<run id>/<finding id>".
 func findingRef(f store.Finding) string { return f.RunID + "/" + f.FindingID }
 
-// rejectedRows are the RejectedMax newest rejected findings of fs, oldest
-// first; a row recorded before findings had titles is left out, as there
-// is nothing to match it by.
-func rejectedRows(fs []store.Finding) []Rejected {
-	fs = slices.Clone(fs)
+// titled are the findings of fs of verdict, oldest first; a row recorded
+// before findings had titles is left out, as there is nothing to match it
+// by.
+func titled(fs []store.Finding, verdict string) []store.Finding {
+	fs = slices.DeleteFunc(slices.Clone(fs), func(f store.Finding) bool { return f.Verdict != verdict || f.Title == "" })
 	slices.SortStableFunc(fs, func(a, b store.Finding) int { return a.CreatedAt.Compare(b.CreatedAt) })
+	return fs
+}
+
+// rejectedRows are the RejectedMax newest rejected findings of fs, oldest
+// first, each with the time its run's review was posted (postedAt).
+func rejectedRows(fs []store.Finding, postedAt map[string]time.Time) []Rejected {
+	fs = titled(fs, store.FindingRejected)
 	var out []Rejected
-	for _, f := range fs {
-		if f.Verdict == store.FindingRejected && f.Title != "" {
-			out = append(out, Rejected{ID: findingRef(f), Title: f.Title, Path: f.Path, Reason: f.ReasonCode, Priority: f.Severity})
-		}
+	for _, f := range fs[max(len(fs)-RejectedMax, 0):] {
+		out = append(out, Rejected{ID: findingRef(f), Title: f.Title, Path: f.Path, Reason: f.ReasonCode, Priority: f.Severity,
+			ReviewAt: postedAt[f.RunID]})
 	}
-	return out[max(len(out)-RejectedMax, 0):]
+	return out
 }
 
 // LinkRejected returns a copy of cands in which each candidate whose item
@@ -59,4 +83,37 @@ func LinkRejected(cands []Candidate, items map[string]Item, rows []Rejected) []C
 		}
 	}
 	return cands
+}
+
+// Settle applies the classifier's answer to res's candidates: kept are the
+// ones to store, each linked to the rejected finding its item names
+// (LinkRejected), and gone the ones that are no miss and get no row, with
+// why in OutsideReason. Gone is a review summary that only repeats its
+// own inline comments (ClassSummary: their rows, or magnum's catch, say it
+// all) and a comment magnum caught: its item names a finding magnum had
+// posted (Item.Posted), or one the judge rejected as a duplicate in a review
+// after the comment (rejectedAsDuplicate, which Build asks by position). A
+// caught one the factory's local round missed is kept, PostedCaught, as in
+// Build. A comment made after the review that rejected the duplicate keeps
+// its row, which says that a thread covered it (store.Miss.Covered). With
+// no items every candidate is kept as Build left it.
+func Settle(res Result, items map[string]Item) (kept, gone []Candidate) {
+	for _, c := range LinkRejected(res.Candidates, items, res.Rejected) {
+		it := items[c.ID]
+		caught := it.Posted != "" || slices.ContainsFunc(res.Rejected, func(r Rejected) bool {
+			return it.Rejected != "" && r.ID == it.Rejected && rejectedAsDuplicate(r.Reason, c.CreatedAt, r.ReviewAt)
+		})
+		switch {
+		case it.Class == ClassSummary:
+			c.OutsideReason = store.MissOutsideSummary
+			gone = append(gone, c)
+		case caught && c.Origin == "":
+			c.OutsideReason = store.MissOutsideCaught
+			gone = append(gone, c)
+		default:
+			c.PostedCaught = c.PostedCaught || caught
+			kept = append(kept, c)
+		}
+	}
+	return kept, gone
 }

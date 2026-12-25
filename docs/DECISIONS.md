@@ -29087,6 +29087,50 @@ skill versions); people add theirs to the sections before it, at the end of the 
   and their waits recorded). Tests: TestAStallGoesOnWhenASetupFailsWhileTheTickNotesItsWaits (failing first) and
   TestAStallEndsWhenItsRoundStartedAndThePRWaitsAgain (engine). No new dependencies.
 
+- **A review summary that only repeats its inline comments is no miss** (2026-12-25, spec 06 of the 2026-12-24 run,
+  amends "Learning loop: daily retro" and "The retro's classifier names the rejected finding a miss matches"). A review
+  body has no line, so nothing was near it and `learn.Build` made a candidate of every one: of a window's 4 comment
+  misses 3 were bodies of 250 to 300 characters that summed up inline comments the retro had just counted as caught,
+  both P1s among them, and one of those points magnum had posted 17 hours before the person. A review summary's
+  candidate now lists the inline comments of its review (`inline`: `id`, `path`, `line`, `body` and `found`, what became
+  of each: `posted`, `duplicate`, `candidate`, `outside`, `short` or `reply`) and the 40 newest findings magnum had posted
+  at the body's reviewed commit or at one it reviewed before (`posted`: the rule by which a posted finding catches an
+  inline comment, since its thread stays open on the later heads). The classifier answers `summary` for a body that adds
+  no point of its own, which gets no row (`learn.Settle`: the inline comments' rows, or magnum's catch, say it all),
+  classes any other body for its own point alone, and names the posted finding that reports that point (`posted`), which
+  makes the body caught. `summary` is refused for anything but a body with inline comments. The entry of 2026-10-08
+  rejected matching posted findings by meaning because "a comment near a posted one is caught before the classifier sees
+  it"; that is false for a body, which is near nothing, and this is the new evidence. An inline comment still gets no
+  `posted` list: its position decides. Rejected: dropping every body that has inline comments without asking (a body with
+  a point of its own would be lost). Tests, failing first: TestAReviewSummaryThatRepeatsACaughtInlineCommentIsNoMiss,
+  TestASummaryOfThreeCaughtInlineCommentsMakesNoMissRow, TestASummaryAndItsInlineCommentMakeOneMiss and
+  TestASummaryThatRepeatsAPostedFindingIsCaught (engine). No new dependencies.
+- **A finding dropped as a duplicate is no wrong rejection, by meaning too** (2026-12-25, spec 06 of the 2026-12-24 run,
+  amends "A comment the judge read and rejected as a duplicate is caught, not a miss"). That rule held only for a finding
+  within 3 lines; when the classifier named the finding, `learn.LinkRejected` stored "raised and rejected" and never asked
+  why it was rejected. 42 misses were linked to a `duplicate` rejection, and in each the judge's reason said that a thread
+  covers the point. Now the same test (`rejectedAsDuplicate`) runs on the finding the classifier names: a comment made
+  before that review is caught and gets no row. One made after it keeps its row, but a thread covered its point already
+  (`store.Miss.Covered`): `magnum misses` shows RAISED `covered`, the skill editor does not get it and no learned case is
+  made of it. `covered` is derived from `raised = rejected` and `reason_code = duplicate`, not stored: a new value of
+  `raised` would need a rebuild of the table for its CHECK, and derived it holds for the rows stored before. The notes
+  curation's input is as it was. Tests, failing first: TestAClassifierLinkToADuplicateFindingOfALaterReviewIsCaught,
+  TestAClassifierLinkToADuplicateFindingOfAnEarlierReviewIsCoveredAndNoEditorInput (engine). No new dependencies.
+- **`magnum retro --again` takes a comment that is no miss out of the misses** (2026-12-25, spec 06 of the 2026-12-24
+  run). A comment that is caught or a repeated summary gets no row, but one an earlier retro stored stayed a miss, since a
+  retro only wrote the rows of its candidates. Such a row now becomes class `outside` with the reason `caught` or
+  `summary` (`outside_reason` has no CHECK) and loses its severity, title, lesson and scope; it keeps its state. The same
+  goes for a row of a comment `learn.Build` catches by position. No migration rewrites old rows: the operator repairs them
+  PR by PR. Rejected: deleting the row (notes and skill proposals name it by id). Test, failing first:
+  TestRetroAgainRepairsTheRowsOfAnEarlierRetro (engine). No new dependencies.
+- **A `not_issue` says why, and "already handled" names the line** (2026-12-25, spec 06 of the 2026-12-24 run). The
+  classifier called a correct blocking comment `not_issue` because "the code already handles it"; the file did nothing of
+  the kind, and the author fixed it later. A `not_issue` item now needs `because`: `wrong`, `question`, or the
+  `<path>:<line>` that handles the point. Anything else makes the answer invalid (one nudge, as for any off-schema
+  answer), so a claim without a line becomes another class. Magnum checks the form, not the line: the answer stays in the
+  retro's files for 30 days, and no column holds it. Test, failing first:
+  TestANotIssueThatSaysTheCodeHandlesItNamesTheLine (learn). No new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

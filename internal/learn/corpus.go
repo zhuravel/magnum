@@ -25,14 +25,15 @@ var learnedSeverities = []string{"P0", "P1", "P2"}
 // CaseFromMiss is the learned case of miss m: ok when m is a miss (class
 // miss) of scope general, P0 to P2, still new or used (or dismissed as
 // covered at a gate's baseline, learnedState), on a reviewed commit
-// the case can pin. The case is miss-<id> on m's PR at that commit, why its
+// the case can pin, and no thread covered its point already
+// (store.Miss.Covered). The case is miss-<id> on m's PR at that commit, why its
 // title, with one defect to find, miss-<id>: m's path (literally, not as a
 // glob), its lines (or its line), the match expressions that compile and
 // its severity. A row the corpus would refuse (no path nor match left, a
 // PR it cannot name) makes no case.
 func CaseFromMiss(m store.Miss) (eval.Case, bool) {
 	if m.Class != store.MissMiss || m.Scope != store.MissScopeGeneral || !slices.Contains(learnedSeverities, m.Severity) ||
-		!learnedState(m.State, m.Dismissed) {
+		!learnedState(m.State, m.Dismissed) || m.Covered() {
 		return eval.Case{}, false
 	}
 	name := fmt.Sprintf("miss-%d", m.ID)

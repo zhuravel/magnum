@@ -571,7 +571,7 @@ func TestRetroWithThePaneClassifier(t *testing.T) {
 	p.ag.reply = func(n int, text string) bool {
 		out := learn.Output{}
 		for _, id := range []string{"t101", "t103", "t105", "r201"} {
-			out.Items = append(out.Items, learn.Item{ID: id, Class: "not_issue"})
+			out.Items = append(out.Items, learn.Item{ID: id, Class: "not_issue", Because: learn.BecauseWrong})
 		}
 		b, _ := json.Marshal(out)
 		path := text[strings.Index(text, "Write `")+len("Write `"):]

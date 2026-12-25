@@ -613,3 +613,18 @@ func missesTitlesOf(out string, titles ...string) []string {
 	}
 	return got
 }
+
+// TestMissesShowADuplicateLinkAsCovered: a miss linked to a finding magnum
+// dropped as a duplicate is no wrong rejection, so RAISED says covered; the
+// JSON keeps what is stored.
+func TestMissesShowADuplicateLinkAsCovered(t *testing.T) {
+	for _, tc := range []struct{ raised, reason, want string }{
+		{store.MissRaisedRejected, "duplicate", "covered"},
+		{store.MissRaisedRejected, "speculative", "rejected:speculative"},
+		{store.MissRaisedNone, "", ""},
+	} {
+		if got := missesRaised(store.Miss{Raised: tc.raised, ReasonCode: tc.reason}); got != tc.want {
+			t.Errorf("raised %s, reason %q: %q, want %q", tc.raised, tc.reason, got, tc.want)
+		}
+	}
+}

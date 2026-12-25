@@ -4,9 +4,10 @@ package engine
 // magnum reviewed closes, the comments other reviewers made on it are
 // collected, what magnum already posted is dropped (internal/learn), the
 // rest is written to a directory with the commented files, a Classifier
-// sorts it, and every comment becomes a row of the misses table, every
-// finding of magnum's that someone answered a row of declines
-// (retro_declines.go). It runs in its own goroutine, one at a time, once a
+// sorts it, and every comment becomes a row of the misses table (but one
+// that magnum caught or that only sums up its review's inline comments,
+// learn.Settle), every finding of magnum's that someone answered a row of
+// declines (retro_declines.go). It runs in its own goroutine, one at a time, once a
 // day after [learn] daily_at when [learn] enabled, or whenever `magnum
 // retro` asks (ReqRetro), and takes a PR only once it closed [learn] settle
 // ago (unless `magnum retro <ref>` names it), so the reviews posted right
@@ -799,11 +800,8 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	}
 	// A comment only the posted round caught is magnum's catch all the
 	// same, though it is a candidate (learn.Candidate.PostedCaught).
-	caught, origins := res.Caught, 0
+	caught, origins := res.Caught+postedCaught(res.Candidates), 0
 	for _, c := range res.Candidates {
-		if c.PostedCaught {
-			caught++
-		}
 		if c.Origin == learn.OriginFactory {
 			origins++
 		}
@@ -813,6 +811,7 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 		e.storeMiss(ctx, subject, pr, c, learn.Item{Class: store.MissOutside})
 	}
 	counts := map[string]any{"candidates": len(res.Candidates), "outside": len(res.Outside), "caught": caught, "dropped": res.Dropped}
+	e.retireMisses(ctx, subject, pr, res.CaughtComments)
 	if len(res.Threads) > 0 {
 		counts["threads"] = len(res.Threads)
 	}
@@ -832,7 +831,7 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	job, err := e.retroFiles(ctx, run, repo, pr, gh, in.Reviewed, res.Candidates, res.Rejected, res.Threads, task)
 	if err != nil {
 		if ctx.Err() == nil {
-			e.storeCandidates(ctx, subject, repo, pr, in.Own, res.Candidates, nil)
+			e.storeCandidates(ctx, subject, repo, pr, in.Own, res, nil)
 		}
 		return fail(o, err)
 	}
@@ -881,9 +880,14 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 			o.status = store.RetroClassified
 		}
 	}
-	rejected, repoMisses := e.storeCandidates(ctx, subject, repo, pr, in.Own, learn.LinkRejected(res.Candidates, items, res.Rejected), items)
-	o.repoMisses = repoMisses
-	for _, c := range res.Candidates {
+	stored := e.storeCandidates(ctx, subject, repo, pr, in.Own, res, items)
+	o.repoMisses = stored.forNotes
+	caught += stored.caught
+	o.caught, counts["caught"] = caught, caught
+	if stored.summaries > 0 {
+		counts["summaries"] = stored.summaries
+	}
+	for _, c := range stored.kept {
 		if items[c.ID].Class != store.MissMiss {
 			continue
 		}
@@ -896,11 +900,11 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	}
 	// Only a classified answer is stored: a decline is the classifier's
 	// outcome, and an own thread has nothing to store without one.
-	stored, declined, derr := e.storeDeclines(ctx, pr, in, reviews, res.Threads, threadItems)
+	answered, declined, derr := e.storeDeclines(ctx, pr, in, reviews, res.Threads, threadItems)
 	if derr != nil {
 		e.log.Warn("retro: store the declines", "subject", subject, "err", derr)
 	}
-	o.declines, o.declined = stored, declined
+	o.declines, o.declined = answered, declined
 	o.repoDeclines = e.declinesForNotes(ctx, pr, res.Threads, threadItems)
 	if why != nil {
 		return fail(o, why)
@@ -915,20 +919,22 @@ func (e *Engine) retroPR(ctx context.Context, run RetroRun, pr store.PR, classif
 	if len(res.Threads) > 0 {
 		counts["declines"], counts["declined"] = o.declines, o.declined
 	}
-	if len(rejected) > 0 {
-		counts["lesson_rejected"] = rejected
+	if len(stored.rejected) > 0 {
+		counts["lesson_rejected"] = stored.rejected
 	}
 	if o.factory > 0 {
 		counts["factory"] = o.factory
 	}
-	e.event(ctx, "info", subject, "retro.ok", retroOKWords(res, o, caught, len(rejected), flag), counts)
+	e.event(ctx, "info", subject, "retro.ok", retroOKWords(res, o, stored, flag), counts)
 	return record(o, "")
 }
 
 // retroOKWords is the retro.ok event's message of a PR's retro: what it
-// classified, or left unclassified (res, o), and why a flag kept its
-// content from the classifier (flag, nil for none).
-func retroOKWords(res learn.Result, o retroOutcome, caught, rejected int, flag *CodexFlag) string {
+// classified, or left unclassified (res, o), what it made no row of
+// (stored), and why a flag kept its content from the classifier (flag, nil
+// for none).
+func retroOKWords(res learn.Result, o retroOutcome, stored storedCandidates, flag *CodexFlag) string {
+	caught := o.caught
 	if o.status == store.RetroClassified {
 		answered := ""
 		if len(res.Threads) > 0 {
@@ -939,8 +945,11 @@ func retroOKWords(res learn.Result, o retroOutcome, caught, rejected int, flag *
 		}
 		msg := fmt.Sprintf("retro: %d candidate(s) classified, %d miss(es)%s (%d outside, %d caught, %d dropped)",
 			len(res.Candidates), o.misses, answered, len(res.Outside), caught, res.Dropped)
-		if rejected > 0 {
-			msg += fmt.Sprintf("; %d lesson(s) rejected (lesson_rejected)", rejected)
+		if stored.summaries > 0 {
+			msg += "; " + textx.Count(stored.summaries, "review summary repeats its inline comments", "review summaries repeat their inline comments")
+		}
+		if n := len(stored.rejected); n > 0 {
+			msg += fmt.Sprintf("; %d lesson(s) rejected (lesson_rejected)", n)
 		}
 		return msg
 	}
@@ -1205,23 +1214,39 @@ func (e *Engine) retroFetch(ctx context.Context, root *os.Root, repo store.Repo,
 	return ""
 }
 
-// storeCandidates stores one misses row per candidate, classified by items
-// (nil = unclassified, which never replaces an earlier classification:
-// store.UpsertMiss), and returns the ids whose lesson was dropped
-// (learn.ScrubLesson), each also a retro.lesson_rejected event with the
-// reason and never the lesson, and how many stored rows are misses for the
-// repository's notes (class miss, scope repo, state new). own are magnum's
-// logins.
+// storedCandidates is what storeCandidates made of a PR's candidates.
+type storedCandidates struct {
+	kept      []learn.Candidate // the ones with a row
+	caught    int               // the ones the classifier's answer showed magnum caught
+	summaries int               // the review summaries that only repeat their inline comments
+	rejected  []string          // the ids whose lesson was dropped (learn.ScrubLesson)
+	forNotes  int               // the rows for the repository's notes (class miss, scope repo, state new)
+}
+
+// storeCandidates stores one misses row per candidate of res that is kept
+// (learn.Settle), classified by items (nil = unclassified, which never
+// replaces an earlier classification: store.UpsertMiss); a candidate that
+// is no miss gets no row, and one an earlier retro stored is no miss from
+// then on (retireMisses). A dropped lesson is also a retro.lesson_rejected
+// event with the reason and never the lesson. own are magnum's logins.
 func (e *Engine) storeCandidates(ctx context.Context, subject string, repo store.Repo, pr store.PR, own []string,
-	cands []learn.Candidate, items map[string]learn.Item) ([]string, int) {
+	res learn.Result, items map[string]learn.Item) storedCandidates {
 	people := []string{deref(pr.AuthorLogin)}
-	for _, c := range cands {
+	for _, c := range res.Candidates {
 		people = append(people, c.Reviewer)
 	}
 	repoWords := []string{repo.Owner, repo.Name}
-	var rejected []string
-	forNotes := 0
-	for _, c := range cands {
+	kept, gone := learn.Settle(res, items)
+	out := storedCandidates{kept: kept, caught: postedCaught(kept) - postedCaught(res.Candidates)}
+	for _, c := range gone {
+		if c.OutsideReason == store.MissOutsideSummary {
+			out.summaries++
+			continue
+		}
+		out.caught++
+	}
+	e.retireMisses(ctx, subject, pr, gone)
+	for _, c := range kept {
 		it, ok := items[c.ID]
 		if !ok {
 			it = learn.Item{Class: store.MissUnclassified}
@@ -1229,17 +1254,52 @@ func (e *Engine) storeCandidates(ctx context.Context, subject string, repo store
 		if it.Lesson != "" {
 			var reason string
 			if it.Lesson, reason = learn.ScrubLesson(it.Lesson, it.Scope, people, own, repoWords); reason != "" {
-				rejected = append(rejected, c.ID)
+				out.rejected = append(out.rejected, c.ID)
 				e.event(ctx, "info", subject, "retro.lesson_rejected", fmt.Sprintf("retro: the lesson of %s was dropped (%s)", c.ID, reason),
 					map[string]any{"candidate": c.ID, "reason": reason})
 			}
 		}
 		if m, ok := e.storeMiss(ctx, subject, pr, c, it); ok && m.Class == store.MissMiss && m.Scope == store.MissScopeRepo && m.State == store.MissNew &&
 			!m.PostedCaught {
-			forNotes++
+			out.forNotes++
 		}
 	}
-	return rejected, forNotes
+	return out
+}
+
+// postedCaught counts the candidates only the factory's local round missed
+// (learn.Candidate.PostedCaught).
+func postedCaught(cands []learn.Candidate) int {
+	n := 0
+	for _, c := range cands {
+		if c.PostedCaught {
+			n++
+		}
+	}
+	return n
+}
+
+// retireMisses takes the rows an earlier retro stored of gone, comments
+// that are no miss (Candidate.OutsideReason says why), out of the misses:
+// class outside with that reason, without severity, title, lesson and
+// scope. A row is never deleted, since proposals name it, and keeps its
+// state; a comment with no row gets none.
+func (e *Engine) retireMisses(ctx context.Context, subject string, pr store.PR, gone []learn.Candidate) {
+	if len(gone) == 0 {
+		return
+	}
+	rows, err := e.st.Misses(context.WithoutCancel(ctx), store.MissFilter{PRID: pr.ID, WithPostedCaught: true})
+	if err != nil {
+		e.log.Warn("retro: read the stored misses", "subject", subject, "err", err)
+		return
+	}
+	for _, c := range gone {
+		if slices.ContainsFunc(rows, func(m store.Miss) bool {
+			return m.SourceURL == c.URL && (m.Class != store.MissOutside || m.OutsideReason != c.OutsideReason)
+		}) {
+			e.storeMiss(ctx, subject, pr, c, learn.Item{Class: store.MissOutside})
+		}
+	}
 }
 
 // storeMiss upserts candidate c as classified by it and returns the stored

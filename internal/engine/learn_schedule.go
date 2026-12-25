@@ -369,7 +369,8 @@ func (e *Engine) editWindow(ctx context.Context) ([]store.Miss, []store.Decline,
 // editorEvidence is the editor's evidence now in st: the general misses of
 // P0 to P2 and the general findings declined as wrong or over-ranked, still
 // new, whether or not a gate can replay them (editWindow leaves out those
-// none can).
+// none can). A miss whose point a thread covered already
+// (store.Miss.Covered) is no evidence.
 func editorEvidence(ctx context.Context, st *store.Store) ([]store.Miss, []store.Decline, error) {
 	misses, err := st.Misses(ctx, store.MissFilter{Classes: []string{store.MissMiss}, Scopes: []string{store.MissScopeGeneral},
 		States: []string{store.MissNew}})
@@ -381,7 +382,9 @@ func editorEvidence(ctx context.Context, st *store.Store) ([]store.Miss, []store
 	if err != nil {
 		return nil, nil, err
 	}
-	return slices.DeleteFunc(misses, func(m store.Miss) bool { return !slices.Contains(editSeverities, m.Severity) }), declines, nil
+	return slices.DeleteFunc(misses, func(m store.Miss) bool {
+		return !slices.Contains(editSeverities, m.Severity) || m.Covered()
+	}), declines, nil
 }
 
 // LearnInputs counts what the jobs that learn from the retro will take now,

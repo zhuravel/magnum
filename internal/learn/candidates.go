@@ -168,7 +168,7 @@ type Candidate struct {
 	// near the comment and rejected it (FindingRef "<run id>/<finding id>",
 	// ReasonCode its reason; not for a duplicate of a comment made before
 	// the review, which is caught), else store.MissRaisedNone. A rejected
-	// finding the classifier names replaces it (LinkRejected).
+	// finding the classifier names replaces it (Settle).
 	Raised     string `json:"raised"`
 	FindingRef string `json:"finding_ref,omitempty"`
 	ReasonCode string `json:"reason_code,omitempty"`
@@ -190,10 +190,40 @@ type Candidate struct {
 	File        string `json:"file,omitempty"`
 	FileSkipped string `json:"file_skipped,omitempty"`
 
-	// OutsideReason says why Build put the comment in Result.Outside
+	// Inline are the inline comments of a review summary's own review with
+	// what became of each, and Posted the findings magnum had posted at
+	// ReviewedSHA or a commit it reviewed before: a body has no line, so
+	// nothing is near it, and the classifier says whether it only repeats
+	// one of them (ClassSummary, Item.Posted). Both only on KindReview.
+	Inline []InlineComment `json:"inline,omitempty"`
+	Posted []Posted        `json:"posted,omitempty"`
+
+	// OutsideReason says why Build put the comment in Result.Outside, or
+	// why it is no miss (Result.CaughtComments, Settle)
 	// (store.MissOutside*); "" for a candidate. The classifier never sees
 	// an outside comment, so it is not in the candidates file.
 	OutsideReason string `json:"-"`
+}
+
+// What became of an inline comment (InlineComment.Found).
+const (
+	FoundPosted    = "posted"    // caught: near a finding magnum posted
+	FoundDuplicate = "duplicate" // caught: magnum dropped its own finding as a duplicate of it
+	FoundCandidate = "candidate" // a candidate of its own
+	FoundOutside   = "outside"   // stored as outside, on code magnum did not review
+	FoundShort     = "short"     // too short to be a candidate: nothing is stored of it
+	FoundReply     = "reply"     // a reply in a thread that was there already: never a candidate
+)
+
+// InlineComment is an inline comment of a review whose body is a candidate:
+// its id as a candidate's ("t<comment id>"), where it is, what it says and
+// what became of it (Found*).
+type InlineComment struct {
+	ID    string `json:"id"`
+	Path  string `json:"path"`
+	Line  int    `json:"line,omitempty"`
+	Body  string `json:"body"`
+	Found string `json:"found"`
 }
 
 // finding is the candidate as escapes places it: its path and line range,
@@ -225,9 +255,12 @@ type Result struct {
 	// a comment on code its local round saw is caught only when that round
 	// caught it too (else it is a candidate, PostedCaught).
 	Caught, Dropped int
+	// CaughtComments are the comments Caught counts, for a row an earlier
+	// retro stored of one: it is no miss.
+	CaughtComments []Candidate
 	// Rejected are the findings the judge rejected, the newest RejectedMax
 	// with a title, oldest first: the classifier names the one that
-	// reports a candidate's problem (Item.Rejected, LinkRejected).
+	// reports a candidate's problem (Item.Rejected, Settle).
 	Rejected []Rejected
 	// Threads are magnum's own findings that someone answered
 	// (OwnThreads), for the classifier beside the candidates.
@@ -242,7 +275,11 @@ type Result struct {
 // (OwnThreads).
 //
 // A comment shorter than MinChars without its quotes and code blocks, or
-// that only approves, is dropped. A comment made on a reviewed commit
+// that only approves, is dropped. A review's body lists the review's own
+// inline comments with what became of them and the findings magnum had
+// posted (Candidate.Inline, Posted), since nothing is near a body: the
+// classifier says when it only repeats them. A comment made on a reviewed
+// commit
 // applies to it; an inline comment on another commit applies to the newest
 // commit magnum reviewed before the comment when that commit descends from
 // the reviewed one and the commented file did not change between the two
@@ -281,124 +318,203 @@ type Result struct {
 // request: an outside one (on code magnum's review did not see either) and
 // one on a file that changed after the factory approved it (localSaw).
 func Build(in Input) (Result, error) {
-	res := Result{Rejected: rejectedRows(in.Findings), Threads: OwnThreads(in)}
-	b := builder{in: in, reviewed: map[string]time.Time{}, compared: map[[2]string]compared{}}
+	postedAt := in.postedAt()
+	b := builder{in: in, reviewed: map[string]time.Time{}, compared: map[[2]string]compared{}, postedAt: postedAt, found: map[int64]string{},
+		res: Result{Rejected: rejectedRows(in.Findings, postedAt), Threads: OwnThreads(in)}}
 	for _, r := range in.Reviewed {
 		if at, ok := b.reviewed[r.SHA]; !ok || r.At.Before(at) {
 			b.reviewed[r.SHA] = r.At
 		}
 	}
-	postedAt := in.postedAt()
-
 	for _, t := range in.Threads {
-		if len(t.Comments) == 0 {
-			continue
-		}
-		cm := t.Comments[0]
-		who := github.Account(cm.AuthorLogin, cm.AuthorType)
-		if !in.other(who, cm.AuthorType) || cm.ID <= 0 || cm.URL == "" || t.Path == "" {
-			continue
-		}
-		if tooShort(cm.Body, in.MinChars) {
-			res.Dropped++
-			continue
-		}
-		c := Candidate{ID: fmt.Sprintf("t%d", cm.ID), Kind: KindThread, URL: cm.URL, Reviewer: who, Path: t.Path,
-			Line: t.OriginalLine, Side: t.DiffSide, CommentSHA: cm.OriginalCommitOid, DiffHunk: cm.DiffHunk, Body: cm.Body,
-			CreatedAt: cm.CreatedAt, Raised: store.MissRaisedNone}
-		if t.OriginalStartLine > 0 && t.OriginalStartLine < t.OriginalLine {
-			c.StartLine = t.OriginalStartLine
-		}
-		if t.DiffSide == "LEFT" { // deleted lines: numbered in the old file, not the reviewed one
-			c.Line, c.StartLine = 0, 0
-		}
-		base := in.reviewedBefore(cm.CreatedAt)
-		why, err := b.place(&c, base)
-		if err != nil {
+		if err := b.thread(t); err != nil {
 			return Result{}, err
 		}
-		// A comment outside is measured against the review before it, and
-		// takes no part in the local round's (tagLocal): it is on no
-		// reviewed commit.
-		if b.postedNear(c, cmp.Or(c.ReviewedSHA, base)) {
-			if err := b.tagLocal(&c); err != nil {
-				return Result{}, err
-			}
-			if c.Origin == "" {
-				res.Caught++
-				continue
-			}
-			c.PostedCaught = true
-			res.Candidates = append(res.Candidates, c)
-			continue
-		}
-		if why != "" {
-			c.ReviewedSHA, c.OutsideReason = cmp.Or(base, c.CommentSHA, in.newest()), why
-			res.Outside = append(res.Outside, c)
-			continue
-		}
-		if err := b.tagLocal(&c); err != nil {
-			return Result{}, err
-		}
-		f, err := b.rejectedNear(c)
-		if err != nil {
-			return Result{}, err
-		}
-		if f != nil {
-			if rejectedAsDuplicate(*f, cm.CreatedAt, postedAt) {
-				if c.Origin == "" {
-					res.Caught++
-					continue
-				}
-				c.PostedCaught = true
-				res.Candidates = append(res.Candidates, c)
-				continue
-			}
-			c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, findingRef(*f), f.ReasonCode
-		}
-		res.Candidates = append(res.Candidates, c)
 	}
+	for _, r := range in.Reviews { // after the threads: a summary lists what became of its inline comments
+		if err := b.review(r); err != nil {
+			return Result{}, err
+		}
+	}
+	return b.res, nil
+}
 
-	for _, r := range in.Reviews {
-		who := github.Account(r.AuthorLogin, r.AuthorType)
-		switch {
-		case r.State != "COMMENTED" && r.State != "CHANGES_REQUESTED" && r.State != "APPROVED":
-			continue
-		case strings.TrimSpace(r.Body) == "" || !in.other(who, r.AuthorType) || r.DatabaseID <= 0 || r.URL == "":
-			continue
-		case tooShort(r.Body, in.MinChars):
-			res.Dropped++
-			continue
-		}
-		c := Candidate{ID: fmt.Sprintf("r%d", r.DatabaseID), Kind: KindReview, URL: r.URL, Reviewer: who,
-			CommentSHA: r.CommitOid, Body: r.Body, CreatedAt: r.SubmittedAt, Raised: store.MissRaisedNone}
-		if _, ok := b.reviewed[r.CommitOid]; ok && r.CommitOid != "" {
-			c.ReviewedSHA = r.CommitOid
-			if err := b.tagLocal(&c); err != nil { // a body has no line: the local round's miss
-				return Result{}, err
-			}
-			res.Candidates = append(res.Candidates, c)
-			continue
-		}
-		// A body has no file to compare: one after a review is on a commit
-		// magnum did not review.
-		base := in.reviewedBefore(r.SubmittedAt)
-		c.ReviewedSHA, c.OutsideReason = cmp.Or(base, r.CommitOid, in.newest()), store.MissOutsideBodyUnreviewed
-		if base == "" {
-			c.OutsideReason = store.MissOutsideBeforeReview
-		}
-		res.Outside = append(res.Outside, c)
+// thread sorts the root comment of t into the result (Build) and notes in
+// found what became of it; a comment that is no other reviewer's is left
+// out of both.
+func (b *builder) thread(t github.Thread) error {
+	if len(t.Comments) == 0 {
+		return nil
 	}
-	return res, nil
+	cm := t.Comments[0]
+	who := github.Account(cm.AuthorLogin, cm.AuthorType)
+	if !b.in.other(who, cm.AuthorType) || cm.ID <= 0 || cm.URL == "" || t.Path == "" {
+		return nil
+	}
+	if tooShort(cm.Body, b.in.MinChars) {
+		b.res.Dropped++
+		b.found[cm.ID] = FoundShort
+		return nil
+	}
+	c := Candidate{ID: fmt.Sprintf("t%d", cm.ID), Kind: KindThread, URL: cm.URL, Reviewer: who, Path: t.Path,
+		Line: t.OriginalLine, Side: t.DiffSide, CommentSHA: cm.OriginalCommitOid, DiffHunk: cm.DiffHunk, Body: cm.Body,
+		CreatedAt: cm.CreatedAt, Raised: store.MissRaisedNone}
+	if t.OriginalStartLine > 0 && t.OriginalStartLine < t.OriginalLine {
+		c.StartLine = t.OriginalStartLine
+	}
+	if t.DiffSide == "LEFT" { // deleted lines: numbered in the old file, not the reviewed one
+		c.Line, c.StartLine = 0, 0
+	}
+	base := b.in.reviewedBefore(cm.CreatedAt)
+	why, err := b.place(&c, base)
+	if err != nil {
+		return err
+	}
+	// A comment outside is measured against the review before it, and
+	// takes no part in the local round's (tagLocal): it is on no
+	// reviewed commit.
+	if b.postedNear(c, cmp.Or(c.ReviewedSHA, base)) {
+		if err := b.tagLocal(&c); err != nil {
+			return err
+		}
+		c.ReviewedSHA = cmp.Or(c.ReviewedSHA, base)
+		b.found[cm.ID] = FoundPosted
+		b.caught(c)
+		return nil
+	}
+	if why != "" {
+		c.ReviewedSHA, c.OutsideReason = cmp.Or(base, c.CommentSHA, b.in.newest()), why
+		b.found[cm.ID] = FoundOutside
+		b.res.Outside = append(b.res.Outside, c)
+		return nil
+	}
+	if err := b.tagLocal(&c); err != nil {
+		return err
+	}
+	f, err := b.rejectedNear(c)
+	if err != nil {
+		return err
+	}
+	if f != nil {
+		if rejectedAsDuplicate(f.ReasonCode, cm.CreatedAt, b.postedAt[f.RunID]) {
+			b.found[cm.ID] = FoundDuplicate
+			b.caught(c)
+			return nil
+		}
+		c.Raised, c.FindingRef, c.ReasonCode = store.MissRaisedRejected, findingRef(*f), f.ReasonCode
+	}
+	b.found[cm.ID] = FoundCandidate
+	b.res.Candidates = append(b.res.Candidates, c)
+	return nil
+}
+
+// caught counts c, which magnum caught, or on a pull request the factory
+// published keeps it as the candidate its local round missed
+// (PostedCaught).
+func (b *builder) caught(c Candidate) {
+	if c.Origin != "" {
+		c.PostedCaught = true
+		b.res.Candidates = append(b.res.Candidates, c)
+		return
+	}
+	c.OutsideReason = store.MissOutsideCaught
+	b.res.Caught++
+	b.res.CaughtComments = append(b.res.CaughtComments, c)
+}
+
+// review sorts the body of r into the result (Build).
+func (b *builder) review(r github.Review) error {
+	who := github.Account(r.AuthorLogin, r.AuthorType)
+	switch {
+	case r.State != "COMMENTED" && r.State != "CHANGES_REQUESTED" && r.State != "APPROVED":
+		return nil
+	case strings.TrimSpace(r.Body) == "" || !b.in.other(who, r.AuthorType) || r.DatabaseID <= 0 || r.URL == "":
+		return nil
+	case tooShort(r.Body, b.in.MinChars):
+		b.res.Dropped++
+		return nil
+	}
+	c := Candidate{ID: fmt.Sprintf("r%d", r.DatabaseID), Kind: KindReview, URL: r.URL, Reviewer: who,
+		CommentSHA: r.CommitOid, Body: r.Body, CreatedAt: r.SubmittedAt, Raised: store.MissRaisedNone}
+	if _, ok := b.reviewed[r.CommitOid]; ok && r.CommitOid != "" {
+		c.ReviewedSHA = r.CommitOid
+		c.Inline, c.Posted = b.inline(r.DatabaseID), b.postedBy(c.ReviewedSHA)
+		if err := b.tagLocal(&c); err != nil { // a body has no line: the local round's miss
+			return err
+		}
+		b.res.Candidates = append(b.res.Candidates, c)
+		return nil
+	}
+	// A body has no file to compare: one after a review is on a commit
+	// magnum did not review.
+	base := b.in.reviewedBefore(r.SubmittedAt)
+	c.ReviewedSHA, c.OutsideReason = cmp.Or(base, r.CommitOid, b.in.newest()), store.MissOutsideBodyUnreviewed
+	if base == "" {
+		c.OutsideReason = store.MissOutsideBeforeReview
+	}
+	b.res.Outside = append(b.res.Outside, c)
+	return nil
+}
+
+// inline are the inline comments of review id, in the threads' order, each
+// with what became of it (found); a reply is no candidate and says so.
+func (b *builder) inline(id int64) []InlineComment {
+	var out []InlineComment
+	for _, t := range b.in.Threads {
+		for i, cm := range t.AllComments() {
+			if cm.ReviewID != id {
+				continue
+			}
+			found := FoundReply
+			if i == 0 {
+				found = b.found[cm.ID]
+			}
+			if found == "" {
+				continue
+			}
+			ic := InlineComment{ID: fmt.Sprintf("t%d", cm.ID), Path: t.Path, Line: t.OriginalLine, Body: cm.Body, Found: found}
+			if t.DiffSide == "LEFT" {
+				ic.Line = 0
+			}
+			out = append(out, ic)
+		}
+	}
+	return out
+}
+
+// postedBy are the findings magnum had posted when it reviewed ref, at that
+// commit or at one it reviewed before (seenAt, as postedNear counts them):
+// the PostedMax newest with a title, oldest first.
+func (b *builder) postedBy(ref string) []Posted {
+	var out []Posted
+	for _, f := range titled(b.in.Findings, store.FindingPosted) {
+		if b.seenAt(f, b.reviewed[ref]) {
+			out = append(out, Posted{ID: findingRef(f), Title: f.Title, Path: f.Path, Priority: f.Severity})
+		}
+	}
+	return out[max(len(out)-PostedMax, 0):]
+}
+
+// seenAt reports whether f's run reviewed its commit (Targets) at or before
+// at, the time of another review.
+func (b *builder) seenAt(f store.Finding, at time.Time) bool {
+	head := b.in.Targets[f.RunID]
+	headAt, ok := b.reviewed[head]
+	return ok && head != "" && !headAt.After(at)
 }
 
 // builder is Build's state: the reviewed commits with when magnum reviewed
 // each (the earliest when one was reviewed twice), and GitHub's
-// comparisons, each asked once.
+// comparisons, each asked once, when each run's review was posted, the
+// result so far and what became of each inline comment (Found*, by comment
+// id).
 type builder struct {
 	in       Input
 	reviewed map[string]time.Time
 	compared map[[2]string]compared
+	postedAt map[string]time.Time
+	res      Result
+	found    map[int64]string
 }
 
 // compared is one comparison's answer; gone when GitHub could not make it
@@ -481,8 +597,7 @@ func (b *builder) postedNear(c Candidate, ref string) bool {
 		return false
 	}
 	for _, f := range nearby(b.in.Findings, store.FindingPosted, c) {
-		head := b.in.Targets[f.RunID]
-		if headAt, ok := b.reviewed[head]; ok && head != "" && !headAt.After(at) {
+		if b.seenAt(*f, at) {
 			return true
 		}
 	}
@@ -617,17 +732,16 @@ func (in Input) postedAt() map[string]time.Time {
 	return at
 }
 
-// rejectedAsDuplicate reports whether f, a rejected finding near a comment
-// made at commentAt, says the comment already covered the problem: the
-// judge dropped f as a duplicate (reasonDuplicate) in a review posted
-// after the comment (postedAt, by f's run), so it read the comment and
-// agreed. Any other reason means the judge disagreed or dismissed the
+// rejectedAsDuplicate reports whether a finding rejected for reason, near a
+// comment made at commentAt or named for it by the classifier, says the
+// comment already covered the problem: the judge dropped it as a duplicate
+// (reasonDuplicate) in a review posted after the comment (reviewAt, zero
+// when unknown), so it read the comment and agreed. Any other reason means the judge disagreed or dismissed the
 // problem, a comment made at or after the review was never read by that
 // judge, and a review of unknown time proves nothing, so none of them is
 // caught.
-func rejectedAsDuplicate(f store.Finding, commentAt time.Time, postedAt map[string]time.Time) bool {
-	at, ok := postedAt[f.RunID]
-	return f.ReasonCode == reasonDuplicate && ok && commentAt.Before(at)
+func rejectedAsDuplicate(reason string, commentAt, reviewAt time.Time) bool {
+	return reason == reasonDuplicate && !reviewAt.IsZero() && commentAt.Before(reviewAt)
 }
 
 // reviewedBefore is the newest commit magnum reviewed before t ("" when

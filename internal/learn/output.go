@@ -35,6 +35,17 @@ const (
 	PatternMax = 120 // bytes per pattern
 )
 
+// ClassSummary is the classifier's class of a review summary that adds no
+// point of its own to its inline comments (Candidate.Inline): no miss class
+// of the registry, since such a comment gets no row (Settle).
+const ClassSummary = "summary"
+
+// Why a comment is no issue (Item.Because) when no line handles its point.
+const (
+	BecauseWrong    = "wrong"    // the comment is wrong
+	BecauseQuestion = "question" // it asks, and names no defect
+)
+
 // Candidates is the candidates file.
 type Candidates struct {
 	PR           string      `json:"pr"`            // the pull request's URL
@@ -67,6 +78,12 @@ type Item struct {
 	// reports the comment's problem, by meaning; "" when none does. Any
 	// class may name one.
 	Rejected string `json:"rejected,omitempty"`
+	// Posted is the id of the finding magnum had posted (Candidate.Posted)
+	// that reports a review summary's point; "" when none does.
+	Posted string `json:"posted,omitempty"`
+	// Because says why a not_issue is none: BecauseWrong, BecauseQuestion,
+	// or the "<path>:<line>" of the code that already handles the point.
+	Because string `json:"because,omitempty"`
 	// Stage is where a factory-origin candidate went wrong
 	// (store.MissStages): kept only on such a candidate of class miss,
 	// style or outside, and only when it is one of them.
@@ -87,8 +104,10 @@ type Output struct {
 // TitleMax runes, a lesson, a scope (repo or general), lines [from, to]
 // with 1 <= from <= to and one to MatchMax patterns of at most PatternMax
 // bytes that compile as case-insensitive Go regular expressions. Only a
-// miss keeps those fields: the other classes keep their id, class and
-// rejected finding. A factory-origin candidate (Candidate.Origin) of class
+// miss keeps those fields: the other classes keep their id, class,
+// rejected and posted finding. A posted finding an item names must be one
+// of its candidate's; class summary is only for a review summary with
+// inline comments; a not_issue says why (checkBecause). A factory-origin candidate (Candidate.Origin) of class
 // miss, style or outside also keeps its stage when it is plan, code or
 // review (itemStage); any other stage is dropped, never an error. Likewise one thread item per own thread, no other id
 // and a known outcome; a declined or argued one also has a verdict, and a
@@ -102,18 +121,18 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 	if err := dec.Decode(&out); err != nil {
 		return nil, nil, fmt.Errorf("not a JSON object with an \"items\" list: %s", jsonProblem(err))
 	}
-	want := map[string]bool{}
-	factory := map[string]bool{}
+	want := map[string]Candidate{}
 	for _, c := range cands {
-		want[c.ID], factory[c.ID] = true, c.Origin == OriginFactory
+		want[c.ID] = c
 	}
 	items := map[string]Item{}
 	seen := map[string]bool{}
 	var errs []error
 	for i, it := range out.Items {
 		id := strings.TrimSpace(it.ID)
+		c, known := want[id]
 		switch {
-		case !want[id]:
+		case !known:
 			errs = append(errs, fmt.Errorf("item %d: its id is no candidate's", i+1))
 			continue
 		case seen[id]:
@@ -127,12 +146,21 @@ func ParseOutput(data []byte, cands []Candidate, rejected []Rejected, threads []
 			errs = append(errs, fmt.Errorf("item %s: rejected names no rejected finding of the candidates file", id))
 			continue
 		}
+		it.Posted = strings.TrimSpace(it.Posted)
+		if it.Posted != "" && !slices.ContainsFunc(c.Posted, func(p Posted) bool { return p.ID == it.Posted }) {
+			errs = append(errs, fmt.Errorf("item %s: posted names no posted finding of its candidate", id))
+			continue
+		}
+		if it.Class == ClassSummary && len(c.Inline) == 0 {
+			errs = append(errs, fmt.Errorf("item %s: class summary is only for a review summary with inline comments", id))
+			continue
+		}
 		v, err := checkItem(it)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("item %s: %w", id, err))
 			continue
 		}
-		v.Stage = itemStage(it, factory[id])
+		v.Stage = itemStage(it, c.Origin == OriginFactory)
 		items[id] = v
 	}
 	for _, c := range cands {
@@ -190,10 +218,10 @@ func parseThreads(got []ThreadItem, threads []OwnThread) (map[string]ThreadItem,
 // itemStage is the stage kept of item it: one of store.MissStages, any case
 // and spacing aside, on a factory-origin candidate of class miss, style or
 // outside; "" otherwise (none given, an unknown value, a candidate not of
-// the factory, a not_issue), never guessed and never an error.
+// the factory, a not_issue, a summary), never guessed and never an error.
 func itemStage(it Item, factory bool) string {
 	stage := strings.ToLower(strings.TrimSpace(it.Stage))
-	if !factory || it.Class == store.MissNotIssue || !slices.Contains(store.MissStages, stage) {
+	if !factory || it.Class == store.MissNotIssue || it.Class == ClassSummary || !slices.Contains(store.MissStages, stage) {
 		return ""
 	}
 	return stage
@@ -202,12 +230,16 @@ func itemStage(it Item, factory bool) string {
 // checkItem validates one item and returns what is kept of it.
 func checkItem(it Item) (Item, error) {
 	switch it.Class {
-	case store.MissNotIssue, store.MissStyle, store.MissOutside:
-		return Item{ID: it.ID, Class: it.Class, Rejected: it.Rejected}, nil
+	case store.MissNotIssue:
+		because, err := checkBecause(it.Because)
+		return Item{ID: it.ID, Class: it.Class, Rejected: it.Rejected, Posted: it.Posted, Because: because}, err
+	case store.MissStyle, store.MissOutside, ClassSummary:
+		return Item{ID: it.ID, Class: it.Class, Rejected: it.Rejected, Posted: it.Posted}, nil
 	case store.MissMiss:
 	default:
-		return Item{}, fmt.Errorf("class must be miss, not_issue, style or outside")
+		return Item{}, fmt.Errorf("class must be miss, not_issue, style, outside or summary")
 	}
+	it.Because = ""
 	var errs []error
 	switch it.Severity {
 	case "P0", "P1", "P2", "P3":
@@ -233,6 +265,22 @@ func checkItem(it Item) (Item, error) {
 		return Item{}, errors.Join(errs...)
 	}
 	return it, nil
+}
+
+// handledRe is a place in a file: "<path>:<line>", or a range of lines.
+var handledRe = regexp.MustCompile(`^[^\s:].*:[1-9]\d*(-[1-9]\d*)?$`)
+
+// checkBecause is why a comment is no issue: BecauseWrong, BecauseQuestion
+// or the "<path>:<line>" of the code that handles its point. "The code
+// already handles it" without the line is refused: that claim, unchecked,
+// has hidden a real miss.
+func checkBecause(because string) (string, error) {
+	because = strings.TrimSpace(because)
+	if because == BecauseWrong || because == BecauseQuestion || handledRe.MatchString(because) {
+		return because, nil
+	}
+	return "", fmt.Errorf("a not_issue needs because: %s, %s, or the <path>:<line> of the code that handles it (without such a line it is no not_issue)",
+		BecauseWrong, BecauseQuestion)
 }
 
 // checkMatch checks the patterns of what (a miss, a verdict): one to

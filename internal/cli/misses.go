@@ -45,7 +45,7 @@ var missesClasses = []missesClass{
 	{store.MissMiss, "a real defect a careful reviewer should have reported"},
 	{store.MissNotIssue, "the comment is wrong, already handled or a question"},
 	{store.MissStyle, "taste or naming, no effect on behaviour"},
-	{store.MissOutside, "about code magnum did not review or the PR did not change, or a product choice"},
+	{store.MissOutside, "about code magnum did not review or the PR did not change, or a product choice; or no miss after all (caught, summary)"},
 	{store.MissUnclassified, "stored without a classifier"},
 }
 
@@ -419,11 +419,16 @@ func missesOrigin(m store.Miss) string {
 }
 
 // missesRaised is what magnum did with the point: rejected:<reason>,
-// posted when its posted round caught it (a factory-origin miss only), or
-// blank when it never raised it.
+// covered when it dropped its own finding as a duplicate of a thread that
+// has the point (store.Miss.Covered: no wrong rejection), posted when its
+// posted round caught it (a factory-origin miss only), or blank when it
+// never raised it.
 func missesRaised(m store.Miss) string {
 	if m.PostedCaught {
 		return "posted"
+	}
+	if m.Covered() {
+		return "covered"
 	}
 	if m.Raised != store.MissRaisedRejected {
 		return ""

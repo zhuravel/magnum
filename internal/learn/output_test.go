@@ -41,12 +41,12 @@ func TestParseOutputKeepsOneItemPerCandidate(t *testing.T) {
 // reference is kept, and an item that names none has no reference.
 func TestParseOutputKeepsTheRejectedFindingAnItemNames(t *testing.T) {
 	out := `{"items":[` + strings.Replace(goodMiss, `"scope":"general"`, `"scope":"general","rejected":" r-1/F2 "`, 1) +
-		`,{"id":"r2","class":"not_issue","rejected":"r-1/F2"}]}`
+		`,{"id":"r2","class":"not_issue","because":"wrong","rejected":"r-1/F2"}]}`
 	items, _, err := ParseOutput([]byte(out), outCands, outRejected, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if items["t1"].Rejected != "r-1/F2" || !reflect.DeepEqual(items["r2"], Item{ID: "r2", Class: store.MissNotIssue, Rejected: "r-1/F2"}) {
+	if items["t1"].Rejected != "r-1/F2" || !reflect.DeepEqual(items["r2"], Item{ID: "r2", Class: store.MissNotIssue, Because: BecauseWrong, Rejected: "r-1/F2"}) {
 		t.Fatalf("items = %+v", items)
 	}
 	items, _, err = ParseOutput([]byte(`{"items":[`+goodMiss+`,{"id":"r2","class":"style"}]}`), outCands, nil, nil)

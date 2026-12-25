@@ -436,8 +436,9 @@ func retroNudge(job ClassifyJob, missing bool) string {
 			"argued, and \"lesson\", \"scope\" and \"match\" for a wrong, over_ranked or missing_context verdict.", strings.Join(tids, ", "))
 	}
 	return fmt.Sprintf("`%s` %s. Write it now: {\"items\": [...]} with exactly one item per candidate of `%s` (%s), "+
-		"each with \"id\" and \"class\" (miss, not_issue, style or outside), and for a miss \"severity\", \"title\", "+
-		"\"lesson\", \"scope\", \"lines\" and \"match\" as the first prompt describes.%s Write `%s.tmp`, move it to `%s`, then stop.",
+		"each with \"id\" and \"class\" (miss, not_issue, style or outside, or summary for a review summary with inline comments), "+
+		"for a miss \"severity\", \"title\", \"lesson\", \"scope\", \"lines\" and \"match\" as the first prompt describes, "+
+		"and for a not_issue \"because\" (wrong, question, or the <path>:<line> of the code that handles it).%s Write `%s.tmp`, move it to `%s`, then stop.",
 		job.OutputPath, what, job.CandidatesPath, strings.Join(ids, ", "), threads, job.OutputPath, job.OutputPath)
 }
 
