@@ -76,7 +76,8 @@ install --drain` after a `daemon-restart` that exited 3 anyway.
 The factory daemon is a second daemon with its own launchd job. It loads its prompts (`prompts/factory-*.md`) and
 writes this build's review skill as its local review's candidate when it starts. So a landing in `internal/factory`,
 in a factory prompt, or in the review skill or prompts that the local review uses is live there only after
-`magnum factory install`, which drains it and starts it on the build. A factory migration needs the same command
+`magnum factory install --drain`, which waits for the work in flight and starts the daemon on the build (plain
+`install` refuses while work runs). A factory migration needs the same command
 before the factory CLI works again. Then make sure that `magnum factory status` shows the daemon running, and read
 the warnings of `~/.local/state/magnum/logs/factory.log` since the restart.
 
