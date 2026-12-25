@@ -4682,7 +4682,8 @@ there and runs the line, which:
    the judge's scratch files and checkouts are; outside a repository path or URL; the problem names it, in
    a reply too), puts the head of each `**Fix**` on a line of its own with a blank line before the Fix's
    text (the judge writes the text on the head's line in some rounds; a line in a fenced block stays as
-   written), and appends the run marker when the body lacks it;
+   written), closes the bold of an inline comment's title that starts `**[P` and that nothing closes, at the
+   end of its line, and appends the run marker when the body lacks it;
 2. checks every inline comment against the PR's diff as GitHub shows it (`pulls/{n}/files`, both sides,
    context lines included; a multi-line comment within one hunk). A file GitHub sends without a patch
    is checked against `git diff` from the merge base in the checkout; a line neither can check is kept
@@ -4694,8 +4695,10 @@ there and runs the line, which:
    and a PR with more whose reviews read carry no marker posts nothing either (`error`: the review may be
    among the later ones);
 4. posts the review once on the reviewed head, the JSON on gh's stdin: a 422 refusing a verdict on the
-   identity's own PR is retried once as `COMMENT` (`event_downgraded`), another refusal is `rejected`,
-   and a failure whose outcome is unclear (a 502, an empty answer, a dropped connection) is settled by
+   identity's own PR is retried once as `COMMENT` (`event_downgraded`); a 422 whose details say only that
+   GitHub's Git service is unavailable is GitHub's own outage, so the review is posted again after 10, 20 and
+   40 seconds, each time only when a look finds no review with the marker (a look that fails is `error`);
+   another refusal, or an outage that outlasts the waits, is `rejected`; and a failure whose outcome is unclear (a 502, an empty answer, a dropped connection) is settled by
    looking for the marker again, at once and after 3 and 10 more seconds (GitHub can list a review whose
    answer was lost a little late); with no review carrying it, it is `error`, and the review is never
    posted again (GitHub can list it later still, and cannot delete a submitted review; the pipeline's own

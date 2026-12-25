@@ -91,9 +91,10 @@ func markerRe(runID string) *regexp.Regexp {
 // Parse decodes and checks the judge's review file for the run o names. It
 // returns the review to post, with each comment's side (RIGHT unless
 // given) and a multi-line comment's start side filled in, the head of each
-// Fix on a line of its own (fixOnItsOwnLine) and the run's marker appended
-// as the body's last line when the body lacks it (appended reports that),
-// or the problems found, each naming its field.
+// Fix on a line of its own (fixOnItsOwnLine), each comment's bold title
+// closed (closeTitle) and the run's marker appended as the body's last line
+// when the body lacks it (appended reports that), or the problems found,
+// each naming its field.
 // An APPROVE in a round whose no-findings event is COMMENT
 // (Options.NoFindingsEvent) is one of them.
 func Parse(data []byte, o Options) (r Review, appended bool, problems []string) {
@@ -107,7 +108,7 @@ func Parse(data []byte, o Options) (r Review, appended bool, problems []string) 
 	}
 	r.Body = fixOnItsOwnLine(r.Body)
 	for i := range r.Comments {
-		r.Comments[i].Body = fixOnItsOwnLine(r.Comments[i].Body)
+		r.Comments[i].Body = closeTitle(fixOnItsOwnLine(r.Comments[i].Body))
 	}
 	switch r.Event {
 	case EventApprove:
@@ -183,6 +184,68 @@ func fixOnItsOwnLine(text string) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+// closeTitle is text, a comment's body, with the bold of its title closed at
+// the end of the first line when that line starts as a finding's title does
+// ("**[P2] …") and nothing closes it: a judge that forgets the mark posts
+// the stars as they are. A mark in the title's code closes nothing, and a
+// title that runs on into the lines below it and is closed there stays.
+func closeTitle(text string) string {
+	first, rest, _ := strings.Cut(text, "\n")
+	title, ok := strings.CutPrefix(first, "**")
+	if !ok || !strings.HasPrefix(title, "[P") || strings.Contains(withoutCode(title), "**") {
+		return text
+	}
+	var para []string
+	for line := range strings.Lines(rest) {
+		if strings.TrimSpace(line) == "" {
+			break
+		}
+		para = append(para, line)
+	}
+	if strings.Count(withoutCode(strings.Join(para, "")), "**")%2 == 1 {
+		return text // one mark more than its own bold text needs: the title's
+	}
+	end := len(strings.TrimRight(first, " \t\r"))
+	return text[:end] + "**" + text[end:]
+}
+
+// withoutCode is text without its inline code: each run of backticks up to
+// the next run as long. A run nothing closes is text.
+func withoutCode(text string) string {
+	var b strings.Builder
+	for {
+		i := strings.IndexByte(text, '`')
+		if i < 0 {
+			return b.String() + text
+		}
+		b.WriteString(text[:i])
+		n := leadingTicks(text[i:])
+		run, after := text[i:i+n], text[i+n:]
+		if end := codeEnd(after, n); end >= 0 {
+			text = after[end:]
+			continue
+		}
+		b.WriteString(run)
+		text = after
+	}
+}
+
+// codeEnd is where in text the code that a run of n backticks opened ends,
+// after its closing run; -1 when none closes it.
+func codeEnd(text string, n int) int {
+	for i := 0; i < len(text); {
+		run := leadingTicks(text[i:])
+		if run == n {
+			return i + n
+		}
+		i += max(run, 1)
+	}
+	return -1
+}
+
+// leadingTicks counts the backticks text starts with.
+func leadingTicks(text string) int { return len(text) - len(strings.TrimLeft(text, "`")) }
 
 // fenceRun is the run of three or more backticks or tildes that line, a
 // fenced block's first line, starts with; "" for any other line.

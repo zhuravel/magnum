@@ -1,11 +1,14 @@
 package postreview
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
@@ -320,6 +323,146 @@ func TestRunReportsARefusedReviewWithoutRetrying(t *testing.T) {
 	}
 	if w.postCount() != 1 || w.calls("gh", "api", "graphql") != 2 {
 		t.Errorf("%d POSTs, %d lists; want 1 and 2 (before, and to confirm)", w.postCount(), w.calls("gh", "api", "graphql"))
+	}
+}
+
+// gitOutage answers a review POST as GitHub does while its Git service is
+// down: a 422 whose one error detail joins the same words once per inline
+// comment (a round of 2026-12-22 with 8 comments).
+func gitOutage(comments int) func(execx.Cmd) (execx.Result, error) {
+	detail := "Git service unavailable"
+	switch {
+	case comments == 2:
+		detail += " and Git service unavailable"
+	case comments > 2:
+		detail = strings.Repeat("Git service unavailable, ", comments-1) + "and Git service unavailable"
+	}
+	return func(c execx.Cmd) (execx.Result, error) { return apiFail(c, 422, "Unprocessable Entity", detail) }
+}
+
+// GitHub answers a review 422 while its own Git service is down: no refusal
+// of the review, so the same review goes out again after a wait, each time
+// after a look for the run's marker, and it ends posted once.
+func TestAReviewRefusedForGitHubsOwnOutageIsPostedAgain(t *testing.T) {
+	file := review("COMMENT", "x", comment("app/x.rb", 12, ""), comment("app/x.rb", 13, ""), comment("app/x.rb", 14, ""))
+	w := newWorld(t)
+	w.posts = []func(execx.Cmd) (execx.Result, error){gitOutage(3), gitOutage(3)}
+	out := w.run(opts(), file)
+	if out.Status != StatusPosted || out.ReviewID != 900 || *out.Comments != 3 || out.Message != "" {
+		t.Fatalf("outcome = %+v after %d POSTs", out, w.postCount())
+	}
+	if w.postCount() != 3 || !slices.Equal(w.slept, outageWaits[:2]) || w.lists != 3 {
+		t.Errorf("%d POSTs, waits %v, %d lists; want 3 POSTs, a wait and a look before each one after the first", w.postCount(), w.slept, w.lists)
+	}
+	if !reflect.DeepEqual(w.sent[0], w.sent[2]) {
+		t.Errorf("sent %+v, then %+v", w.sent[0], w.sent[2])
+	}
+
+	// An outage that outlasts the waits is a refusal, one POST per wait and
+	// the first.
+	down := newWorld(t)
+	for range 10 {
+		down.posts = append(down.posts, gitOutage(3))
+	}
+	out = down.run(opts(), file)
+	if out.Status != StatusRejected || out.ExitCode() != 1 || down.postCount() != 1+len(outageWaits) || !slices.Equal(down.slept, outageWaits) ||
+		!strings.Contains(out.Message, "Git service unavailable") {
+		t.Fatalf("outcome = %+v after %d POSTs and waits %v", out, down.postCount(), down.slept)
+	}
+
+	// A try after the outage that GitHub refuses for the review's content
+	// is final.
+	other := newWorld(t)
+	other.posts = []func(execx.Cmd) (execx.Result, error){gitOutage(3), func(c execx.Cmd) (execx.Result, error) {
+		return apiFail(c, 422, "Unprocessable Entity", "Pull request review thread line must be part of the diff")
+	}}
+	if out = other.run(opts(), file); out.Status != StatusRejected || other.postCount() != 2 {
+		t.Fatalf("outcome = %+v after %d POSTs", out, other.postCount())
+	}
+}
+
+// A review whose POST GitHub answered with its outage, and which it lists
+// all the same, is the posted review: the look before the next try finds
+// it. A look that fails proves nothing, so nothing is posted after it, nor
+// after a wait the run's end cut short.
+func TestAReviewGitHubListsAfterItsOutageIsNotPostedAgain(t *testing.T) {
+	w := newWorld(t)
+	outage := []func(execx.Cmd) (execx.Result, error){gitOutage(1), gitOutage(1), gitOutage(1), gitOutage(1), gitOutage(1)}
+	w.posts = slices.Clone(outage)
+	w.posts[1] = func(c execx.Cmd) (execx.Result, error) {
+		w.nodes = append(w.nodes, node{ID: 907, Body: w.sent[1].Body, Author: "talkable", Bot: true})
+		return gitOutage(1)(c)
+	}
+	out := w.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusPosted || out.ReviewID != 907 || w.postCount() != 2 {
+		t.Fatalf("outcome = %+v after %d POSTs", out, w.postCount())
+	}
+
+	blind := newWorld(t)
+	blind.posts = slices.Clone(outage)
+	blind.posts[0] = func(c execx.Cmd) (execx.Result, error) {
+		blind.listFails = 100
+		return gitOutage(1)(c)
+	}
+	out = blind.run(opts(), review("COMMENT", "x", comment("app/x.rb", 12, "")))
+	if out.Status != StatusError || blind.postCount() != 1 || !strings.Contains(out.Message, "look for the run marker failed") {
+		t.Fatalf("a look that failed: outcome = %+v after %d POSTs", out, blind.postCount())
+	}
+
+	cut := newWorld(t)
+	cut.posts = slices.Clone(outage)
+	d := cut.deps()
+	d.Sleep = func(context.Context, time.Duration) error { return context.Canceled }
+	out = Run(context.Background(), d, opts(), []byte(review("COMMENT", "x", comment("app/x.rb", 12, ""))))
+	if out.Status != StatusError || cut.postCount() != 1 {
+		t.Fatalf("a wait cut short: outcome = %+v after %d POSTs", out, cut.postCount())
+	}
+}
+
+// Only a 422 whose every detail says that the Git service is unavailable,
+// and nothing else, is GitHub's outage: one other word about the review and
+// it is a refusal.
+func TestGitHubsOutageIsToldFromARefusal(t *testing.T) {
+	const down, line = "Git service unavailable", "Pull request review thread line must be part of the diff"
+	for _, tc := range []struct {
+		name    string
+		status  int
+		message string
+		details []string
+		want    bool
+	}{
+		{"one comment", 422, "Unprocessable Entity", []string{down}, true},
+		{"two joined", 422, "Unprocessable Entity", []string{down + " and " + down}, true},
+		{"three joined", 422, "Unprocessable Entity", []string{down + ", " + down + ", and " + down}, true},
+		{"a detail each", 422, "Unprocessable Entity", []string{down, down}, true},
+		{"another reason in the same detail", 422, "Unprocessable Entity", []string{down + ", " + line + ", and " + down}, false},
+		{"another reason in its own detail", 422, "Unprocessable Entity", []string{down, line}, false},
+		{"another reason alone", 422, "Unprocessable Entity", []string{line}, false},
+		{"no details", 422, down, nil, false},
+		{"another status", 403, "Forbidden", []string{down}, false},
+	} {
+		if got := outage(&github.APIError{Status: tc.status, Message: tc.message, Details: tc.details}); got != tc.want {
+			t.Errorf("%s: outage = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if outage(errors.New(down)) {
+		t.Error("an error GitHub did not answer taken for its outage")
+	}
+}
+
+// The judge runs the command in one tool call: a Claude judge's moves to the
+// background after 120 s (its default), and the daemon's post of a held
+// review is killed after 3 minutes. Every wait of one run together leaves
+// room in the shorter one for the calls between them.
+func TestTheWaitsOfOneRunFitTheJudgesToolCall(t *testing.T) {
+	var sum time.Duration
+	// The outage's waits, the late looks after a last try whose outcome is
+	// unclear, then the read-back of the review and of its comments.
+	for _, d := range slices.Concat(outageWaits, lateLookWaits, readBackWaits, readBackWaits) {
+		sum += d
+	}
+	if sum >= 115*time.Second {
+		t.Errorf("the waits of one run add up to %s", sum)
 	}
 }
 

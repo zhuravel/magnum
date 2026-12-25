@@ -62,6 +62,14 @@ var readBackWaits = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.S
 // judge's turn adopts it then.
 var lateLookWaits = []time.Duration{3 * time.Second, 10 * time.Second}
 
+// outageWaits are the waits before each new POST of a review that GitHub
+// answered with its own outage (outage). They are short because the judge
+// runs the command in one tool call: all the waits of a run and the calls
+// between them fit the 120 s after which a Claude judge's command moves to
+// the background, and the 3 minutes after which the daemon's post of a held
+// review is killed.
+var outageWaits = []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second}
+
 // Options are the run's facts, from the judge's <magnum> block.
 type Options struct {
 	Owner, Repo string
@@ -216,7 +224,8 @@ func (o Outcome) Summary() string {
 // Run posts the judge's review file data for the run o names: check the
 // file, check its inline anchors against the pull request's diff, look for
 // a review already carrying the run's marker, then post (or, in a dry run,
-// plan) the review once and read it back.
+// plan) the review once and read it back. A POST that GitHub's own outage
+// refused goes out again (outageWaits), after a look for the marker.
 func Run(ctx context.Context, d Deps, o Options, data []byte) Outcome {
 	if err := o.Check(); err != nil {
 		return Outcome{Status: StatusError, Message: err.Error()}
@@ -272,7 +281,7 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 		}
 		return Outcome{Status: status, Event: req.Event, CommitID: req.CommitID, Comments: &n, PlannedReview: &req}
 	}
-	downgraded := false
+	downgraded, outages := false, 0
 	for {
 		posted, err := r.d.GitHub.SubmitReview(ctx, r.o.Owner, r.o.Repo, r.o.Number, req)
 		if err == nil {
@@ -282,41 +291,68 @@ func (r *run) post(ctx context.Context, req github.ReviewRequest) Outcome {
 			req.Event, downgraded = EventComment, true
 			continue
 		}
-		// Refused or unclear: a review carrying the marker counts as posted.
-		// It is never posted again: GitHub can list a review it made seconds
-		// late, and a submitted review cannot be deleted.
-		found, lerr := r.findPosted(ctx)
-		if lerr == nil && found == nil && !refused(err) {
-			found, lerr = r.lookLate(ctx)
+		if outages == len(outageWaits) || !outage(err) {
+			return r.settle(ctx, err, req, downgraded)
 		}
-		if lerr == nil && found != nil {
-			return r.readBack(ctx, found.DatabaseID, found.URL, &req, downgraded)
+		// GitHub's own outage, no word about the review: the same review
+		// again, once a look after the wait shows that none carries the
+		// marker. A look that failed shows nothing, so it ends the run.
+		found, lerr := r.lookAfter(ctx, outageWaits[outages])
+		if lerr != nil || found != nil {
+			return r.settled(ctx, err, found, lerr, req, downgraded)
 		}
-		if lerr == nil && refused(err) {
-			return Outcome{Status: StatusRejected, Message: err.Error(), Event: req.Event, EventDowngraded: downgraded}
-		}
-		msg := "post the review: " + err.Error()
-		if lerr != nil {
-			msg += "; then listing the reviews to look for the run marker failed: " + lerr.Error()
-		} else {
-			msg += "; no review carries the run marker"
-		}
-		return Outcome{Status: StatusError, Message: msg, Event: req.Event, EventDowngraded: downgraded}
+		outages++
 	}
+}
+
+// settle ends a run whose POST of req failed with err, refused or unclear:
+// a review carrying the marker counts as posted. It is never posted again:
+// GitHub can list a review it made seconds late, and a submitted review
+// cannot be deleted.
+func (r *run) settle(ctx context.Context, err error, req github.ReviewRequest, downgraded bool) Outcome {
+	found, lerr := r.findPosted(ctx)
+	if lerr == nil && found == nil && !refused(err) {
+		found, lerr = r.lookLate(ctx)
+	}
+	return r.settled(ctx, err, found, lerr, req, downgraded)
+}
+
+// settled is the outcome of a POST of req that failed with err, after a look
+// for the run's marker found found (nil: none) or failed with lerr.
+func (r *run) settled(ctx context.Context, err error, found *github.Review, lerr error, req github.ReviewRequest, downgraded bool) Outcome {
+	switch {
+	case lerr == nil && found != nil:
+		return r.readBack(ctx, found.DatabaseID, found.URL, &req, downgraded)
+	case lerr == nil && refused(err):
+		return Outcome{Status: StatusRejected, Message: err.Error(), Event: req.Event, EventDowngraded: downgraded}
+	}
+	msg := "post the review: " + err.Error()
+	if lerr != nil {
+		msg += "; then listing the reviews to look for the run marker failed: " + lerr.Error()
+	} else {
+		msg += "; no review carries the run marker"
+	}
+	return Outcome{Status: StatusError, Message: msg, Event: req.Event, EventDowngraded: downgraded}
 }
 
 // lookLate looks for a review carrying the run's marker again after each
 // of lateLookWaits, and returns the first it finds (nil: none).
 func (r *run) lookLate(ctx context.Context) (*github.Review, error) {
 	for _, d := range lateLookWaits {
-		if err := r.sleep(ctx, d); err != nil {
-			return nil, err
-		}
-		if found, err := r.findPosted(ctx); err != nil || found != nil {
+		if found, err := r.lookAfter(ctx, d); err != nil || found != nil {
 			return found, err
 		}
 	}
 	return nil, nil
+}
+
+// lookAfter waits d, then looks for a review carrying the run's marker
+// (findPosted).
+func (r *run) lookAfter(ctx context.Context, d time.Duration) (*github.Review, error) {
+	if err := r.sleep(ctx, d); err != nil {
+		return nil, err
+	}
+	return r.findPosted(ctx)
 }
 
 // sleep waits d (Deps.Sleep), or until ctx ends.
@@ -374,6 +410,20 @@ func selfVerdict(err error) bool {
 	}
 	text := strings.ToLower(strings.Join(append([]string{apiErr.Message}, apiErr.Details...), " "))
 	return strings.Contains(text, "your own pull request")
+}
+
+// outageRe matches an error detail that says only that GitHub's Git service
+// is unavailable: GitHub joins the same words once per inline comment into
+// one detail ("X", "X and X", "X, X, and X").
+var outageRe = regexp.MustCompile(`(?i)^git service unavailable(?:(?:, and |, | and )git service unavailable)*$`)
+
+// outage reports whether err is GitHub refusing a review because its own Git
+// service is down: a 422 whose every detail says so and nothing else
+// (outageRe). Any word about the review itself makes it a refusal.
+func outage(err error) bool {
+	var apiErr *github.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == 422 && len(apiErr.Details) > 0 &&
+		!slices.ContainsFunc(apiErr.Details, func(d string) bool { return !outageRe.MatchString(d) })
 }
 
 // refused reports whether GitHub answered err with a 4xx: the request was

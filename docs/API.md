@@ -41294,7 +41294,8 @@ func Run(ctx context.Context, d Deps, o Options, data []byte) Outcome
     Run posts the judge's review file data for the run o names: check the file,
     check its inline anchors against the pull request's diff, look for a review
     already carrying the run's marker, then post (or, in a dry run, plan) the
-    review once and read it back.
+    review once and read it back. A POST that GitHub's own outage refused goes
+    out again (outageWaits), after a look for the marker.
 
 func RunReplies(ctx context.Context, d Deps, o Options, data []byte) Outcome
     RunReplies posts the judge's replies file data for the run o names (o's head
@@ -41366,10 +41367,11 @@ func Parse(data []byte, o Options) (r Review, appended bool, problems []string)
     Parse decodes and checks the judge's review file for the run o names.
     It returns the review to post, with each comment's side (RIGHT unless
     given) and a multi-line comment's start side filled in, the head of each
-    Fix on a line of its own (fixOnItsOwnLine) and the run's marker appended
-    as the body's last line when the body lacks it (appended reports that),
-    or the problems found, each naming its field. An APPROVE in a round whose
-    no-findings event is COMMENT (Options.NoFindingsEvent) is one of them.
+    Fix on a line of its own (fixOnItsOwnLine), each comment's bold title
+    closed (closeTitle) and the run's marker appended as the body's last line
+    when the body lacks it (appended reports that), or the problems found,
+    each naming its field. An APPROVE in a round whose no-findings event is
+    COMMENT (Options.NoFindingsEvent) is one of them.
 
 type ReviewRequestPart struct {
 	Requested []string `json:"requested"`

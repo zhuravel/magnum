@@ -310,3 +310,55 @@ func TestParseLeavesAFixLineInAFencedBlockAsItIs(t *testing.T) {
 		}
 	}
 }
+
+// A judge can forget the closing mark of a finding's bold title (all four
+// findings of one review of 2026-12-22), and GitHub then shows the stars.
+// The title is closed at the end of its line; its words stay the same, so
+// what reads a title without its marks reads what it read before.
+func TestAnUnclosedFindingTitleIsClosed(t *testing.T) {
+	for name, tc := range map[string]struct{ body, want string }{
+		"with text below":              {"**[P2] A pipe drops the cell\n\nThe row splits.", "**[P2] A pipe drops the cell**\n\nThe row splits."},
+		"the title alone":              {"**[P2] A pipe drops the cell", "**[P2] A pipe drops the cell**"},
+		"blanks at the line's end":     {"**[P2] A pipe drops the cell  \r\n\r\nThe row splits.", "**[P2] A pipe drops the cell**  \r\n\r\nThe row splits."},
+		"bold text right below":        {"**[P3] A pipe drops the cell\n**Fix** the split.", "**[P3] A pipe drops the cell**\n**Fix**\n\nthe split."},
+		"a mark in the title's code":   {"**[P2] The `**Fix**` head is dropped\n\nx", "**[P2] The `**Fix**` head is dropped**\n\nx"},
+		"code of two backticks":        {"**[P2] The ``a ` **`` head is dropped\n\nx", "**[P2] The ``a ` **`` head is dropped**\n\nx"},
+		"emphasis at the title's end":  {"**[P2] The cell is *lost*\n\nx", "**[P2] The cell is *lost***\n\nx"},
+		"bold text in a later section": {"**[P2] A pipe drops the cell\n\nThe row splits.\n\n**Fix**\n\nEscape it.", "**[P2] A pipe drops the cell**\n\nThe row splits.\n\n**Fix**\n\nEscape it."},
+	} {
+		if got := parsedComment(t, tc.body); got != tc.want {
+			t.Errorf("%s: posted %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// A title that is closed, in its line or in the next, and a first line that
+// is no finding's title are posted byte for byte.
+func TestAClosedFindingTitleStaysAsItIs(t *testing.T) {
+	for _, body := range []string{
+		"**[P2] A pipe drops the cell**\n\nThe row splits.",
+		"**[P2] A pipe drops the cell**  \n\nThe row splits.",
+		"**[P2]** A pipe drops the cell\n\nThe row splits.",
+		"**[P2] A pipe drops the cell** (optional, no reply needed)\n\nThe row splits.",
+		"**[P2] A pipe\ndrops the cell**\n\nThe row splits.",
+		"**[P2] A stray ` before the close**\n\nThe row splits.",
+		"**Simplification** (keeps behavior: apply it, or reply with the risk)\n\nInline it.",
+		"**Simplification (keeps behavior\n\nInline it.",
+		"The row splits.\n\n**[P2] quoted from the last review\n\nx",
+		"[P2] A pipe drops the cell\n\nThe row splits.",
+	} {
+		if got := parsedComment(t, body); got != body {
+			t.Errorf("posted %q, want it unchanged: %q", got, body)
+		}
+	}
+}
+
+// parsedComment is the body Parse gives a review's one comment of body.
+func parsedComment(t *testing.T, body string) string {
+	t.Helper()
+	r, _, problems := Parse([]byte(review("COMMENT", "x", comment("app/x.rb", 14, fmt.Sprintf(`"body":%q`, body)))), opts())
+	if len(problems) > 0 {
+		t.Fatal(problems)
+	}
+	return r.Comments[0].Body
+}

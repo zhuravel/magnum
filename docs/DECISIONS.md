@@ -29027,6 +29027,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `judge_own_pass_local`, `judge_initial_local` and `judge_initial_gh` are new; the goldens of a delta check and a
   local check render without reviewer reports, as those rounds run, and the three of a round with a local round's
   file gain the sentence on claude-simplify's report. No new dependencies.
+- **post-review posts again after GitHub's own outage, and closes a bold title** (2026-12-25). Two small faults.
+  - On 2026-12-22 GitHub answered a finished review of 8 comments with a 422 whose one error detail said "Git
+    service unavailable" once per comment ("X, X, … and X"). post-review took it, like every 4xx, for a refusal of
+    the review: the review was thrown away and the PR ran a whole second round 129 minutes later. A 422 whose every
+    detail says only that (`outage`) is now no refusal. The same review goes out again after 10, 20 and 40 seconds
+    (`outageWaits`), each time after a look for the run's marker: a review GitHub made all the same is found and
+    read back, and a look that fails proves nothing, so it ends the run in `error` with no other POST. One other
+    word in the details (a line off the diff) and the 422 is final, as is every other 4xx. After the last wait the
+    outage is `rejected`, as before.
+  - The waits were planned as 10 s, 30 s and 2 minutes. The judge runs the command in one tool call: a Claude
+    judge's moves to the background after 120 s (its default; the command runs on, but the judge must wait for it
+    apart), and the daemon's post of a held review is killed after 3 minutes (`heldPostTimeout`). All the waits of
+    one run (these, the late looks, the read-back) now add up to 111 s at most, and
+    TestTheWaitsOfOneRunFitTheJudgesToolCall keeps them under 115. An outage longer than about 70 s still costs a
+    round. A command that is cut posts nothing twice: the next run of it looks for the marker first.
+  - All four findings of one review had a bold title nothing closed (`**[P2] A pipe drops the cell`), which
+    GitHub shows with its stars. An inline comment whose first line starts `**[P` gets the closing `**` at the end
+    of that line (`closeTitle`), and nothing else changes. A mark inside the title's code closes nothing; a title
+    that is closed on the next line stays. What reads a finding's title reads it by its start (`**[P2]`) or
+    without its marks, so it reads the same title. The review file on disk stays as the judge wrote it.
+  - Measures: round errors of this outage (1 in three days before), unclosed titles (4 of 1,118 findings before).
+  Rejected: every 422 as worth another try (most refuse the review's content, and the judge must hear it at once);
+  the same second try for thread replies (no case yet). Tests, failing first:
+  TestAReviewRefusedForGitHubsOwnOutageIsPostedAgain, TestAReviewGitHubListsAfterItsOutageIsNotPostedAgain,
+  TestGitHubsOutageIsToldFromARefusal, TestAnUnclosedFindingTitleIsClosed. No new dependencies.
 
 ## The factory (2026-11-03)
 
