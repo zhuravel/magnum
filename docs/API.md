@@ -13424,7 +13424,8 @@ func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, lo
     never both. The checks are the head's as the merge judge reads the required
     ones, then its rollup (mergeLineCI); the review gate is unread while the
     registry holds none; the verdict is the judge's (waits.JudgeMerge over
-    ReadMergeFacts), and the staging deploy what the registry's staging record
+    ReadMergeFacts; MergeUnread while what a block rests on is not read yet:
+    mergeReadsDue), and the staging deploy what the registry's staging record
     and the head's file list say comes before the merge (mergeLineStaging).
     Fresh is false when a read failed, the factory's registry included; a record
     that does not parse is a fact of its own (waits.MergeFixUnread), or none,
@@ -57042,6 +57043,7 @@ type MergeLineFacts struct {
 	CI           MergeCI
 	Decision     string
 	GateUnread   bool
+	MergeUnread  bool
 	Verdict      MergeVerdict
 	Staging      MergeStaging
 	Fresh        bool
@@ -57064,8 +57066,11 @@ type MergeLineFacts struct {
     GateUnread while magnum has not read it) and the merge judge's verdict over
     the same facts (Verdict); the staging deploy before the merge (Staging); and
     whether the reads worked (Fresh: false when the registry or the factory's
-    registry failed, which a later read mends; a record that does not parse is a
-    fact of its own, never this).
+    registry failed, which a later read mends; a record that does not parse is
+    a fact of its own, never this). MergeUnread says that magnum has not read
+    yet what a merge GitHub blocks rests on (the branch rules, or whether the
+    operator can merge past the block) and will by itself; a read that failed,
+    or that never comes, is none.
 
 type MergeOpen struct {
 	Others, Magnum, Outside int

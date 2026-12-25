@@ -133,7 +133,8 @@ type MergeLoops func() (MergeFactory, error)
 // both. The checks are the head's as the merge judge reads the required
 // ones, then its rollup (mergeLineCI); the review gate is unread while the
 // registry holds none; the verdict is the judge's (waits.JudgeMerge over
-// ReadMergeFacts), and the staging deploy what the registry's staging
+// ReadMergeFacts; MergeUnread while what a block rests on is not read yet:
+// mergeReadsDue), and the staging deploy what the registry's staging
 // record and the head's file list say comes before the merge
 // (mergeLineStaging). Fresh is false when a read failed, the factory's
 // registry included; a record that does not parse is a fact of its own
@@ -170,12 +171,31 @@ func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, lo
 	if err != nil {
 		f.Fresh = false
 	}
-	f.Decision, f.Verdict = m.Decision, waits.JudgeMerge(m, now)
+	f.Decision, f.Verdict, f.MergeUnread = m.Decision, waits.JudgeMerge(m, now), mergeReadsDue(cfg, full, pr, m)
 	if f.CI, err = mergeLineCI(ctx, st, cfg, full, pr); err != nil {
 		f.Fresh = false
 	}
 	f.Staging = mergeLineStaging(ctx, st, cfg, full, pr, now)
 	return f
+}
+
+// mergeReadsDue reports whether the poll still brings by itself, for the
+// first time, what the merge of pr past a block of GitHub's rests on (m, the
+// facts of its merge): the rules of its base branch (keepRepoRules), then,
+// of an approved PR blocked at its head, whether the operator can merge past
+// the block (keepMergePasts; the judge names an unpassed check before it).
+// Nothing is due of a repository no watch covers, of a base whose rules
+// magnum does not read, with no gh identity to ask as, or once a read was
+// tried: a failed one may fail for good.
+func mergeReadsDue(cfg *config.Config, full string, pr store.PR, m waits.MergeFacts) bool {
+	switch {
+	case cfg == nil || cfg.WatchFor(full) == nil || deref(pr.BaseRef) == "" || m.OtherBase != "" || m.MergeState != "BLOCKED" ||
+		m.MergeStateHead != m.Head:
+		return false
+	case m.RulesReadAt.IsZero():
+		return m.RulesFailedAt.IsZero()
+	}
+	return m.Decision == "APPROVED" && !m.NoOperator && (m.MergePast == nil || m.MergePast.Head != m.Head)
 }
 
 // mergeReview is magnum's review of pr's head as the merge line counts it

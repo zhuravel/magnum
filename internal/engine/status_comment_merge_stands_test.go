@@ -1,10 +1,13 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // A comment that names the fixer does not keep that line once the loop
@@ -72,5 +75,116 @@ func TestALineThatNamesTheReviewEndsWithIt(t *testing.T) {
 	m := h.e.statusMergeLine(h.ctx, h.repo(), h.pr(7), statusView{}, h.clock.Now())
 	if m.line != mergeSettles || !m.changed() {
 		t.Errorf("the line after the review: %q, want %q", m.line, mergeSettles)
+	}
+}
+
+// blockedUnread is a harness whose clients read no merge facts, with the
+// operator's PR #7 reviewed, approved, green and BLOCKED by GitHub: the test
+// writes what the poll would have read.
+func blockedUnread(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, statusOn)
+	h.mergeReviewed(blockedPR(7, statusHead), mergeResultOptional)
+	return h
+}
+
+// mergeRules writes the read of the base's branch rules as the poll does.
+func (h *harness) mergeRules(r RepoRules) {
+	h.t.Helper()
+	r.Branch, r.TriedAt = "main", h.clock.Now()
+	if err := writeKVJSON(h.ctx, h.e, KVRepoRules("talkable/talkable"), "the branch rules", r); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// mergePastRead writes the read of the operator's power to merge #7.
+func (h *harness) mergePastRead(p MergePast) {
+	h.t.Helper()
+	p.TriedAt = h.clock.Now()
+	if err := writeKVJSON(h.ctx, h.e, KVPRMergePast(h.pr(7).ID), "the merge past the block", p); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+const (
+	mergeUnreadLine = "**Merge:** not known yet. Nobody works on it: Magnum cannot tell yet whether GitHub allows the merge. 2 optional left."
+	mergeNoCause    = "GitHub blocks the merge and does not say why"
+)
+
+// Before magnum read the branch rules, and whether the operator can merge
+// past them, a blocked merge is not known yet and the comment names no
+// cause; the reads cost one edit together.
+func TestABlockIsNotKnownBeforeItsRulesAreRead(t *testing.T) {
+	h := blockedUnread(t)
+	if got := mergeLineOf(t, h.statusComment(7)); got != mergeUnreadLine {
+		t.Fatalf("before the reads: %q\nwant %q", got, mergeUnreadLine)
+	}
+	edits := h.statusEdits()
+	h.mergeRules(RepoRules{ReadAt: h.clock.Now(), Rules: github.BranchRules{Approvals: 1}})
+	h.advance(3 * time.Minute)
+	h.tick()
+	if got := mergeLineOf(t, h.statusComment(7)); got != mergeUnreadLine || h.statusEdits() != edits {
+		t.Fatalf("with the rules alone: %q with %d edits, want no edit", got, h.statusEdits()-edits)
+	}
+	h.mergePastRead(MergePast{Head: statusHead, Can: true, At: h.clock.Now()})
+	for range 3 {
+		h.advance(3 * time.Minute)
+		h.tick()
+	}
+	if got := mergeLineOf(t, h.statusComment(7)); got != mergeLineYours || h.statusEdits() != edits+1 {
+		t.Errorf("after the reads: %q with %d edits, want %q with one", got, h.statusEdits()-edits, mergeLineYours)
+	}
+}
+
+// A read that never comes, or fails, leaves no "not known yet" that stands
+// for ever: the line keeps the words it had for a block nobody explains.
+func TestABlockWhoseRulesCannotBeReadKeepsItsWords(t *testing.T) {
+	h := blockedUnread(t)
+	now := h.clock.Now()
+	read := RepoRules{ReadAt: now, Rules: github.BranchRules{Approvals: 1}}
+	for _, c := range []struct {
+		name   string
+		change func()
+		unread bool
+	}{
+		{"the rules' read failed", func() { h.mergeRules(RepoRules{Err: "403"}) }, false},
+		{"the rules read, the merge past not yet", func() { h.mergeRules(read) }, true},
+		{"the merge past read at another head", func() { h.mergePastRead(MergePast{Head: statusPush, Can: true, At: now}) }, true},
+		{"the merge past failed", func() { h.mergePastRead(MergePast{Head: statusHead, Err: "404"}) }, false},
+		{"GitHub says no", func() { h.mergePastRead(MergePast{Head: statusHead, At: now}) }, false},
+	} {
+		c.change()
+		got := h.mergeLineNow()
+		if strings.Contains(got, mergeNoCause) == c.unread || (got == mergeUnreadLine) != c.unread {
+			t.Errorf("%s: %q, want it not known: %v", c.name, got, c.unread)
+		}
+	}
+
+	// Nothing reads these, so nothing would clear a "not known yet".
+	pr := h.pr(7)
+	facts, err := ReadMergeFacts(h.ctx, h.st, h.cfg, "talkable/talkable", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts.MergePast = nil
+	if !mergeReadsDue(h.cfg, "talkable/talkable", pr, facts) {
+		t.Fatal("an unread merge past is not due")
+	}
+	for name, change := range map[string]func(*waits.MergeFacts){
+		"no gh identity":     func(f *waits.MergeFacts) { f.NoOperator = true },
+		"another base":       func(f *waits.MergeFacts) { f.OtherBase = "release" },
+		"no review required": func(f *waits.MergeFacts) { f.Decision = "" },
+		"a state of another head": func(f *waits.MergeFacts) {
+			f.MergeStateHead = statusPush
+		},
+	} {
+		f := facts
+		change(&f)
+		if mergeReadsDue(h.cfg, "talkable/talkable", pr, f) {
+			t.Errorf("%s: a read is due that never comes", name)
+		}
+	}
+	if mergeReadsDue(h.cfg, "example/unwatched", pr, facts) {
+		t.Error("a read is due in a repository no watch covers")
 	}
 }

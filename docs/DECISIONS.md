@@ -29474,6 +29474,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   (`waits.MergeStands`), and any other gives way to the line that is true now, which stands in its turn. The limit of
   one write per PR in 2 minutes is as before. Tests, failing first: `TestALineThatNamesTheFixerEndsWithItsLoop`,
   `TestALineThatNamesTheReviewEndsWithIt`. No new dependencies.
+- **The merge line names no cause before the branch rules are read** (2026-12-25). A blocked PR read "GitHub blocks the
+  merge and does not say why" for the polls before magnum had read the rules of its base, or whether you can merge past
+  the block, and was edited when the reads came. While such a read is still to come (`mergeReadsDue`,
+  `MergeLineFacts.MergeUnread`), the line says "not known yet" with "Magnum cannot tell yet whether GitHub allows the
+  merge", words it had.
+  - Nothing is to come once a read was tried and failed, in a repository no watch covers, for a base whose rules magnum
+    does not read, or with no `gh` identity to ask as. Those PRs keep the words they had, so no "not known yet" stands
+    for ever.
+  - The fact only takes a line away from "blocked" or "the author's call". It never makes a "yes": the author's call
+    still counts the block as a doubt. Beside a look that comes it does not end the posted line, so it costs no edit.
+  Tests, failing first: `TestABlockIsNotKnownBeforeItsRulesAreRead`, `TestABlockNotReadYetIsNotKnownAndNoYes`;
+  `TestABlockWhoseRulesCannotBeReadKeepsItsWords` covers the reads that never come. No new dependencies.
 
 - **A failure of the review machine has a kind, and noise is none** (2026-12-25, spec 08 of the 2026-12-24 run;
   amends "The review machine's failures reach the operator"). Of 16 `environment_failures` entries behind the

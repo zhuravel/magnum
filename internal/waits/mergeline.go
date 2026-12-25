@@ -221,7 +221,10 @@ func (o MergeOpen) blocks() bool { return o.Others > 0 || o.Magnum > 0 || o.Conf
 // judge's verdict over the same facts (Verdict); the staging deploy before
 // the merge (Staging); and whether the reads worked (Fresh: false when the
 // registry or the factory's registry failed, which a later read mends; a
-// record that does not parse is a fact of its own, never this).
+// record that does not parse is a fact of its own, never this). MergeUnread
+// says that magnum has not read yet what a merge GitHub blocks rests on (the
+// branch rules, or whether the operator can merge past the block) and will
+// by itself; a read that failed, or that never comes, is none.
 type MergeLineFacts struct {
 	Head         string
 	Reviewed     bool
@@ -240,6 +243,7 @@ type MergeLineFacts struct {
 	CI           MergeCI
 	Decision     string
 	GateUnread   bool
+	MergeUnread  bool
 	Verdict      MergeVerdict
 	Staging      MergeStaging
 	Fresh        bool
@@ -351,7 +355,11 @@ func MergeLineOf(f MergeLineFacts) MergeLine {
 		out.Answer = MergeNotYet
 	case len(unknown) > 0:
 		out.Answer, blocks = MergeNotKnown, unknown
-		out.Keeps = len(unknown) == 1 && (f.Moved && f.Proof == MergeProofSoon || f.Proof == MergeProofSettling)
+		rest := len(unknown)
+		if mergeUnreadYet(f) { // read within a poll or two: it costs no edit of its own beside the look
+			rest--
+		}
+		out.Keeps = rest == 1 && (f.Moved && f.Proof == MergeProofSoon || f.Proof == MergeProofSettling)
 	case mergeProven(f): // the one way to a "yes"
 		out.Answer = MergeYes
 	}
@@ -442,6 +450,10 @@ func mergeDoubts(f MergeLineFacts) []string {
 func mergeUnexplained(f MergeLineFacts) bool {
 	return f.Verdict.Class == BlockedUnknown && f.Verdict.Why == BlockedWhy
 }
+
+// mergeUnreadYet reports whether f's unexplained block is one that magnum
+// has not read what it rests on yet: not known, and no cause to name.
+func mergeUnreadYet(f MergeLineFacts) bool { return mergeUnexplained(f) && f.MergeUnread }
 
 const mergeUnexplainedWords = "GitHub blocks the merge and does not say why"
 
@@ -601,7 +613,7 @@ func mergeBlocks(f MergeLineFacts, sha string, idle bool) []mergeBlock {
 		out = append(out, mergeSame("the PR is a draft", "draft"))
 	case f.Verdict.Class == BlockedUnknown && f.Verdict.Why == BehindWhy:
 		out = append(out, mergeSame("the branch is behind its base", "behind"))
-	case mergeUnexplained(f) && f.Decision == "" && !f.GateUnread && (f.CI == MergeCIPassed || f.CI == MergeCINone):
+	case mergeUnexplained(f) && !mergeUnreadYet(f) && f.Decision == "" && !f.GateUnread && (f.CI == MergeCIPassed || f.CI == MergeCINone):
 		out = append(out, mergeSame(mergeUnexplainedWords, "blocked"))
 	}
 	switch f.Staging {
@@ -719,8 +731,8 @@ func mergeStopBlock(fix MergeFix) (mergeBlock, bool) {
 // that is not known yet: a loop whose record is not current, a look that
 // has not taken in the PR's last activity, an activity that has not settled,
 // the head's checks, GitHub's review decision, whether GitHub allows the merge (a merge
-// state it cannot judge, or a check the judge owes that the CI read does not
-// show), the stagings, and whether the head changes a migration a staging
+// state it cannot judge, a block whose rules magnum has not read yet, or a
+// check the judge owes that the CI read does not show), the stagings, and whether the head changes a migration a staging
 // must take first. A state of the checks or of the staging deploy it does
 // not know is unread too, and where none of these says why, a round or a
 // loop that is not at rest (mergeAtRest) is.
@@ -748,7 +760,7 @@ func mergeUnknown(f MergeLineFacts, sha string) []mergeBlock {
 	}
 	switch c := f.Verdict.Class; {
 	case c.Yours(), c == ChecksOwed, c == NoApproval, c == NewApproval, c == Conflicts:
-	case c == BlockedUnknown && (f.Verdict.Why == DraftWhy || f.Verdict.Why == BehindWhy), mergeUnexplained(f):
+	case c == BlockedUnknown && (f.Verdict.Why == DraftWhy || f.Verdict.Why == BehindWhy), mergeUnexplained(f) && !mergeUnreadYet(f):
 	default:
 		add("Magnum cannot tell yet whether GitHub allows the merge", "magnum cannot tell yet whether GitHub allows the merge")
 	}

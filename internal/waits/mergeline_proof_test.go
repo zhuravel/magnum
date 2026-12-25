@@ -196,3 +196,37 @@ func TestALineKeepsThePostedOneOnlyForTheLookAlone(t *testing.T) {
 		t.Error("a comment with no line has one that stands")
 	}
 }
+
+// A block whose rules magnum has not read yet is not known yet, in the words
+// the line has for that, and names no cause; it never makes a "yes", over
+// every proof and decision, and once the reads came or failed the line
+// says what it said before. Beside a look that comes it costs no edit of its
+// own.
+func TestABlockNotReadYetIsNotKnownAndNoYes(t *testing.T) {
+	t.Parallel()
+	const words = "Magnum cannot tell yet whether GitHub allows the merge"
+	for _, proof := range mlProofs {
+		for _, decision := range []string{"APPROVED", ""} {
+			blocked := func(unread bool) MergeLine {
+				return MergeLineOf(mlWith(func(f *MergeLineFacts) {
+					f.Proof, f.Moved, f.Decision = MergeProof(proof), proof == "soon", decision
+					f.Verdict, f.MergeUnread = MergeVerdict{Class: BlockedUnknown, Why: BlockedWhy}, unread
+				}))
+			}
+			l := blocked(true)
+			if l.Answer != MergeNotKnown || !strings.Contains(l.Public, words) || strings.Contains(l.Public, "does not say why") {
+				t.Errorf("proof %q, decision %q, not read: %s", proof, decision, l.Public)
+			}
+			if want := proof == "soon" || proof == "settling"; l.Keeps != want {
+				t.Errorf("proof %q, decision %q, not read: keeps %v, want %v", proof, decision, l.Keeps, want)
+			}
+			if l := blocked(false); l.Answer == MergeYes || strings.Contains(l.Public, words) {
+				t.Errorf("proof %q, decision %q, read: %s", proof, decision, l.Public)
+			}
+		}
+	}
+	unread := mlWith(func(f *MergeLineFacts) { f.MergeUnread = true })
+	if l := MergeLineOf(unread); l.Answer != MergeYes {
+		t.Errorf("a merge GitHub allows needs no such read: %s", l.Public)
+	}
+}
