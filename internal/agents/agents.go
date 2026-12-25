@@ -229,6 +229,12 @@ type Deps struct {
 	// "<tag> <owner> <role>". nil, or a "" answer, keeps "PR #<number>". The
 	// agent's herdr name (AgentName) always keeps the row's number.
 	OwnerName func(store.PR) string
+	// DefaultBranch is the default branch of the repository a stored PR row
+	// stands for, where the row's repository row cannot say it (the
+	// factory's rows of many repositories share one): what a session's start
+	// takes the team's project config from (ProjectBase). nil, or a ""
+	// answer, keeps the repository row's.
+	DefaultBranch func(ctx context.Context, pr store.PR) string
 	// IdentityEnv is the GitHub env (identity.Source.Env) of the configured
 	// identity name, false when it is not declared or cannot make its env.
 	// A pane of a role with an identity (config.Role.Identity) gets that env
@@ -251,9 +257,9 @@ type Deps struct {
 	// it): Codex did not save the hook trust magnum answered
 	// (EventHooksTrustUnsaved). It must not block; nil = none.
 	Toast func(ctx context.Context, key, title, body string)
-	// The callbacks below the collaborators (OwnerName, IdentityEnv,
-	// FixerEnv, Toast, Signal, Log) may run under the Manager's observe
-	// lock, on an observe pass or a look of Wake's: none may wait for a
+	// The callbacks below the collaborators (OwnerName, DefaultBranch,
+	// IdentityEnv, FixerEnv, Toast, Signal, Log) may run under the Manager's
+	// observe lock, on an observe pass or a look of Wake's: none may wait for a
 	// pass, and a lock one of them takes must never be held around a pass
 	// or a Wake call (the factory's OwnerName takes Runtime.mu).
 	//

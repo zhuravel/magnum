@@ -1534,7 +1534,7 @@ func (m *Manager) shellProjectBase(ctx context.Context, prID int64, base string)
 	if err == nil {
 		var repo store.Repo
 		if repo, err = m.d.Store.RepoByID(ctx, pr.RepoID); err == nil {
-			return ProjectBase(pr, repo, base)
+			return ProjectBase(pr, m.withDefaultBranch(ctx, pr, repo), base)
 		}
 	}
 	m.logErr(ctx, err, "agents: pr %d: cannot read its base branch, so its shell line leaves the project config out: %v", prID, err)

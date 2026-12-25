@@ -371,6 +371,15 @@ func ProjectBase(pr store.PR, repo store.Repo, base string) string {
 	return "origin/" + def
 }
 
+// withDefaultBranch is repo, the repository row of pr, with the default
+// branch the caller names for pr (Deps.DefaultBranch), when it names one.
+func (m *Manager) withDefaultBranch(ctx context.Context, pr store.PR, repo store.Repo) store.Repo {
+	if m.d.DefaultBranch != nil {
+		repo.DefaultBranch = cmp.Or(m.d.DefaultBranch(ctx, pr), repo.DefaultBranch)
+	}
+	return repo
+}
+
 // diskPaths are what git compares for one checkout (projectConfig.onDisk).
 type diskPaths struct {
 	// git: each path (a path in any directory as gitx.AnyDir and its

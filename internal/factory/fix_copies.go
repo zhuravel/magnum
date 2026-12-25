@@ -137,7 +137,8 @@ type FixReservation struct {
 }
 
 // fixOwner upserts the owner row of PR work w in the agents store: number
-// w's id, URL the PR's page, head the PR's remote head the claim fetched.
+// w's id, URL the PR's page, head the PR's remote head the claim fetched,
+// base the PR's base branch (fixBase).
 func (c *copySet) fixOwner(ctx context.Context, w registry.PRWork, head string) (store.PR, error) {
 	repo, err := c.st.UpsertRepo(ctx, store.Repo{NodeID: fixOwnerRepo, Owner: fixOwnerRepo, Name: fixOwnerName,
 		WatchOwner: fixOwnerRepo, Mode: store.RepoModePerPR})
@@ -146,7 +147,7 @@ func (c *copySet) fixOwner(ctx context.Context, w registry.PRWork, head string) 
 	}
 	title := workKey(w)
 	up, err := c.st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: fixOwnerNode(w.ID), Number: int(w.ID),
-		URL: "https://github.com/" + w.Repo + "/pull/" + strconv.Itoa(w.Number), HeadSHA: head, Title: &title,
+		URL: "https://github.com/" + w.Repo + "/pull/" + strconv.Itoa(w.Number), HeadSHA: head, Title: &title, BaseRef: c.fixBase(ctx, w),
 		GHState: store.GHOpen, InitialState: store.PRClaiming, Identity: fixOwnerIdentity})
 	if err != nil {
 		return store.PR{}, fmt.Errorf("the owner row of %s: %w", workKey(w), err)

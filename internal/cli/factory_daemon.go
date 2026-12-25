@@ -421,6 +421,13 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// rounds, and your overrule of Codex's reading (`magnum resume --tool
 	// codex`), which the runtime's launch gate honors as the engine does.
 	magnum := factory.NewMagnum(l, cfg)
+	// A PR's base and its repository's default branch, for the agents of its
+	// fix work (DECISIONS "An agent of the factory compares the project
+	// config with its own repository's base").
+	var prBase factory.PRBase
+	if fixes, ok := magnum.(factory.MagnumFixes); ok {
+		prBase = factory.PRBaseOf(fixes, d.Log)
+	}
 	// The factory's scratch space (root "f" on each copy's volume): its
 	// panes' TMPDIR, and its local review rounds' (the same space, so its
 	// sweep never takes a folder a round holds). None in a test binary.
@@ -440,7 +447,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// gh identity with its own gh_config_dir (gh's default login stays
 		// empty there); nil for a Mac's, whose panes keep gh's default login.
 		OperatorEnv:   func(repo string) map[string]string { return factory.OperatorPaneEnv(cfg, repo) },
-		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp, Stacks: stacks, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
+		CodexOverrule: magnum.CodexOverrule, PRBase: prBase, Log: d.Log, Scratch: sp, Stacks: stacks, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
 		Alerts: alerts}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
 	}
@@ -522,7 +529,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// a stall (factory/stall.go): read from the mount table, never opened.
 	deps.Stall.Volumes = func() []string { return stall.System().Volumes(cfg.FactoryWorkPaths()) }
 	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs, deps.Services), d.Agents, git, run, copyDBs,
-		d.Runtime.Herdr().Snapshot, d.Runtime.Owner, d.Runtime)
+		d.Runtime.Herdr().Snapshot, d.Runtime.Owner, d.Runtime, prBase)
 	deps.Copies = d.Copies
 	// The publish: gh as your gh identity, the one the local review runs as.
 	d.GitHub = factory.NewGitHub(cfg, run)

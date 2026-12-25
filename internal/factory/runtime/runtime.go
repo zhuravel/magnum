@@ -159,6 +159,12 @@ type Deps struct {
 	// (factory.OperatorPaneEnv). nil, or an empty map for a repo, keeps the
 	// copy's env: gh's default login, as on a Mac.
 	OperatorEnv func(repo string) map[string]string
+	// PRBase is the base branch of PR number of repo (owner/name) and its
+	// repository's default branch, as magnum's registry has them
+	// (factory.PRBaseOf), "" for each it cannot say: what the agents of a
+	// PR's fix work compare the checkout's project config with
+	// (defaultBranch). nil says neither.
+	PRBase func(ctx context.Context, repo string, number int) (base, def string)
 	// Scratch is the factory's scratch space (scratch.New, root "f"),
 	// which the daemon shares with its local review rounds' apps: every
 	// pane the runtime's agents manager makes gets its copy's and role's
@@ -437,7 +443,7 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 		commands: agents.MagnumCommands(&cfg), drained: make(chan struct{}), soon: make(chan struct{}, 1)}
 	r.mgr = agents.New(agents.Deps{Herdr: d.Herdr, Store: d.Store, Runner: d.Runner, Config: &cfg, Layout: d.Layout,
 		Clock: d.Clock, Sleep: s.sleep, ClaudeDir: s.claudeDir, CodexHome: s.codexHome, Log: slogLogger{log},
-		Tag: Tag, OwnerName: r.ownerName, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
+		Tag: Tag, OwnerName: r.ownerName, DefaultBranch: r.defaultBranch, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
 		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch, Stacks: d.Stacks, HeldVolume: d.HeldVolume,
 		Refusals: r.refusals}) // gate.go: every Codex start and text reads the work's Codex sessions first
 	// The runtime's own reads (snapshots, screens, closes) go through the

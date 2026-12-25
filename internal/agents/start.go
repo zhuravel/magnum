@@ -252,6 +252,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	}
 	ref := paneRef{name: name, pane: paneID}
 	model, onFallback := m.startModel(ctx, role, kind)
+	repo = m.withDefaultBranch(ctx, pr, repo) // project.go: the factory's rows share a repository row
 	base := cmp.Or(store.Deref(pr.BaseRef), repo.DefaultBranch)
 	project := m.checkoutProject(ctx, role, dir, ProjectBase(pr, repo, "origin/"+strings.TrimPrefix(base, "origin/")), "")
 	servers, plugins := m.codexOff(role)

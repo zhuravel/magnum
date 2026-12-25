@@ -49774,6 +49774,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAFixerParkedForItsCheckoutsMoveGoesOnInItsConversation`; `TestOnlyAFixerParkedForAMoveIsResumedForItsNextTurn`
     pins the rest. No migration, no new key, no new dependency.
 
+- **An agent of the factory compares the project config with its own repository's base** (2026-12-25, spec 16 of the
+  2026-12-24 run; completes the 2026-11-07 fix, which gave the owner row its base alone). A session's start loads
+  the checkout's `.claude/`, `.codex/` and instruction files only when the PR does not change them against the
+  team's (`agents.ProjectBase`): the PR's base when that is the repository's default branch, else
+  `origin/<default branch>`. The factory's rows kept the store's default branch, master, so for a repository whose
+  base is main every PR read as stacked, the start asked git for an `origin/master` that is not there, and the
+  agent worked without the team's rules.
+  - A task's owner row gives its repository row the task's base as the default branch (runtime/owner.go).
+  - A fix row carries its PR's base (the claim, `copySet.fixOwner`; the staging walker's row, `AskWalk`), read in
+    magnum's registry (`factory.PRBaseOf`). A read that fails keeps the base the row has.
+  - The default branch comes by row, not by repository row (`agents.Deps.DefaultBranch`): every PR's fix row shares
+    the repository row factory-fix/fix, and two owners' repositories of one name share `factory/<name>`, so one
+    stored value would be another repository's half of the time. A task's is its row's base, a fix row's what
+    magnum's registry has. The review daemon sets no such callback, and its starts are as before.
+  - A PR stacked on another PR's branch in a main-based repository compares with `origin/main`, as one in a
+    master-based repository does with `origin/master`. Nothing said of a PR (not in magnum's registry) is as before:
+    master, and the config stays out when git cannot compare.
+  - Tests, failing first: `TestOwnerRowOfAMainBasedRepositoryComparesWithOriginMain`,
+    `TestAFixRowsAgentComparesWithItsRepositorysDefaultBranch` (internal/factory/runtime),
+    `TestFixRowOfAMainBasedPRComparesWithOriginMain` (internal/factory),
+    `TestAStartTakesTheDefaultBranchOfTheRowsRepository` (internal/agents). Pins of the new readers:
+    `TestOwnerRowsOfOneNameCompareWithTheirOwnBase`, `TestAPRsBaseThatDoesNotReadIsNone`. No migration, no new key,
+    no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

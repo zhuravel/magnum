@@ -172,7 +172,7 @@ func (r *Runtime) EndAskFix(ctx context.Context, w registry.PRWork, role string)
 // carries (the factory's staging QA, staging_qa_own.go): the work's fix row
 // is made first when the work has none yet (a PR whose fix never claimed a
 // checkout), as the copies' claim makes it (owner factory-fix/fix, number
-// the work's id, URL the PR's page, head the PR's head), so the walker's
+// the work's id, URL the PR's page, head the PR's head, base its base), so the walker's
 // session hangs on the work's row as the retake's walker does, never on a
 // row of its own. A row that is there is kept as it is: its head is the
 // claim's, and the walk changes nothing of it.
@@ -185,8 +185,14 @@ func (r *Runtime) AskWalk(ctx context.Context, w registry.PRWork, head string, r
 			return "", fmt.Errorf("ask %s of %s: the fix row: %w", role.Name, fixWorkName(w), err)
 		}
 		title := fixWorkName(w)
+		var base *string // the PR's base branch, as the claim's row has it; nil: magnum's registry does not say
+		if r.d.PRBase != nil {
+			if b, _ := r.d.PRBase(ctx, w.Repo, w.Number); b != "" {
+				base = &b
+			}
+		}
 		if _, err := r.st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: FixNode(w.ID), Number: int(w.ID),
-			URL: "https://github.com/" + w.Repo + "/pull/" + strconv.Itoa(w.Number), HeadSHA: head, Title: &title,
+			URL: "https://github.com/" + w.Repo + "/pull/" + strconv.Itoa(w.Number), HeadSHA: head, Title: &title, BaseRef: base,
 			GHState: store.GHOpen, InitialState: store.PRClaiming, Identity: ownerIdentity}); err != nil {
 			return "", fmt.Errorf("ask %s of %s: the fix row: %w", role.Name, fixWorkName(w), err)
 		}

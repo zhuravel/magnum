@@ -320,7 +320,7 @@ func (r *copiesRig) newCopies() *copySet {
 	c, ok := NewCopies(r.cfg, r.sm, r.st, r.git, routeRunner{real: r.real, fake: &execx.Fake{Rules: []execx.Rule{
 		{Prefix: []string{"mise"}, Fn: r.mise},
 		{Prefix: []string{"redis-cli"}, Fn: r.redis},
-	}}, ran: r.ranGit}, r.dbs, r.factoryHerdr.Snapshot, r.owner, rigAtWork{r}).(*copySet)
+	}}, ran: r.ranGit}, r.dbs, r.factoryHerdr.Snapshot, r.owner, rigAtWork{r}, nil).(*copySet)
 	if !ok {
 		r.t.Fatal("NewCopies is not the copies' set")
 	}

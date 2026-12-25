@@ -95,6 +95,9 @@ type copySet struct {
 	// of a PR work's fixer in its fix checkout (a run in flight, or you in
 	// one of its panes); nil: nobody can say.
 	atWork CopiesAtWork
+	// prBase is a PR's base branch, for its fix row (fix_pr_base.go); nil:
+	// nothing says it.
+	prBase PRBase
 
 	// mu guards the copies' bookkeeping, held only while a claim counts the
 	// copies, reserves one or picks the one it adds or repairs: adding names
@@ -157,15 +160,16 @@ var _ CopiesAtWork = (*runtime.Runtime)(nil)
 // the runtime, who of the claiming task is at work in the copy (AtWork:
 // its own sessions hold a claim only then) and who of a PR work's fixer is
 // at work in its checkout (FixAtWork: its sessions hold a move, MoveFix,
-// only then); nil: they always do. A claim adds copy n on demand with
+// only then); nil: they always do. prBase is a PR's base branch, which its
+// fix row carries (PRBaseOf; nil: none). A claim adds copy n on demand with
 // sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to
 // max_copies. sm saves what a copy's or a fix checkout's tree held before
 // it discards it in the factory's folders (saveDir).
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
-	atWork CopiesAtWork) Copies {
+	atWork CopiesAtWork, prBase PRBase) Copies {
 	sm.SetSaveDir(func(_ store.Slot, pr store.PR) string { return saveDir(cfg.Layout, pr) })
-	c := &copySet{cfg: cfg, slots: sm, st: st, git: git, run: run, my: my, panes: panes, owner: owner, atWork: atWork,
+	c := &copySet{cfg: cfg, slots: sm, st: st, git: git, run: run, my: my, panes: panes, owner: owner, atWork: atWork, prBase: prBase,
 		adding: map[string]bool{}, repairs: map[string]*copyRepairs{}, locks: map[string]*sync.Mutex{},
 		kill:   func(pgid int, sig syscall.Signal) error { return syscall.Kill(-pgid, sig) },
 		signal: syscall.Kill, exists: isFile, lookPath: exec.LookPath, dial: dialTCP,

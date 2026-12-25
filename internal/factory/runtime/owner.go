@@ -88,11 +88,19 @@ func (r *Runtime) owner(ctx context.Context, t registry.Task, head string) (stor
 	if head == "" {
 		head = "t" + strconv.FormatInt(t.ID, 10)
 	}
+	// The task's base, on the row and as its repository's default branch: an
+	// agent's start compares the copy's project config with origin/<base>
+	// when the two agree, else with origin/<default branch>, and a repository
+	// whose base is main has no origin/master, the store's default.
+	fr, _ := r.cfg.FactoryRepo(t.Repo)
+	base := cmp.Or(fr.Base, config.DefaultFactoryBase)
 	// One row per repository name: the store holds a name once per owner,
-	// and the task's id, the row's number, tells the tasks apart.
+	// and the task's id, the row's number, tells the tasks apart. Two owners'
+	// repositories of one name share it, so a start reads the default branch
+	// by the task's row (defaultBranch).
 	name := repoName(t.Repo)
 	repo, err := r.st.UpsertRepo(ctx, store.Repo{NodeID: ownerRepo + ":" + name, Owner: ownerRepo, Name: name,
-		WatchOwner: ownerRepo, Mode: store.RepoModePerPR})
+		WatchOwner: ownerRepo, Mode: store.RepoModePerPR, DefaultBranch: base})
 	if err != nil {
 		return store.PR{}, fmt.Errorf("owner of %s: %w", taskKey(t), err)
 	}
@@ -100,11 +108,6 @@ func (r *Runtime) owner(ctx context.Context, t registry.Task, head string) (stor
 	if t.Title != "" {
 		title += ": " + t.Title
 	}
-	// The task's base: an agent's start compares the copy's project config
-	// with origin/<base>, and a repository whose base is main has no
-	// origin/master (the row's repository has the store's default).
-	fr, _ := r.cfg.FactoryRepo(t.Repo)
-	base := cmp.Or(fr.Base, config.DefaultFactoryBase)
 	up, err := r.st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: ownerNode(t.ID), Number: int(t.ID),
 		URL: "file://" + r.d.Layout.FactoryTaskDir(t.ID), HeadSHA: head, Title: &title, BaseRef: &base, GHState: store.GHOpen,
 		InitialState: store.PRClaiming, Identity: ownerIdentity})

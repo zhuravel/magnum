@@ -1860,6 +1860,12 @@ type Deps struct {
 	// "<tag> <owner> <role>". nil, or a "" answer, keeps "PR #<number>". The
 	// agent's herdr name (AgentName) always keeps the row's number.
 	OwnerName func(store.PR) string
+	// DefaultBranch is the default branch of the repository a stored PR row
+	// stands for, where the row's repository row cannot say it (the
+	// factory's rows of many repositories share one): what a session's start
+	// takes the team's project config from (ProjectBase). nil, or a ""
+	// answer, keeps the repository row's.
+	DefaultBranch func(ctx context.Context, pr store.PR) string
 	// IdentityEnv is the GitHub env (identity.Source.Env) of the configured
 	// identity name, false when it is not declared or cannot make its env.
 	// A pane of a role with an identity (config.Role.Identity) gets that env
@@ -1882,9 +1888,9 @@ type Deps struct {
 	// it): Codex did not save the hook trust magnum answered
 	// (EventHooksTrustUnsaved). It must not block; nil = none.
 	Toast func(ctx context.Context, key, title, body string)
-	// The callbacks below the collaborators (OwnerName, IdentityEnv,
-	// FixerEnv, Toast, Signal, Log) may run under the Manager's observe
-	// lock, on an observe pass or a look of Wake's: none may wait for a
+	// The callbacks below the collaborators (OwnerName, DefaultBranch,
+	// IdentityEnv, FixerEnv, Toast, Signal, Log) may run under the Manager's
+	// observe lock, on an observe pass or a look of Wake's: none may wait for a
 	// pass, and a lock one of them takes must never be held around a pass
 	// or a Wake call (the factory's OwnerName takes Runtime.mu).
 	//
@@ -20016,7 +20022,7 @@ type Copies interface {
 
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
-	atWork CopiesAtWork) Copies
+	atWork CopiesAtWork, prBase PRBase) Copies
     NewCopies returns the factory's copies: sm is magnum's slot manager over st,
     the factory's agents store (Layout.FactoryAgentsDB, magnum's schema), whose
     guard sees herdr.GuardView; git and run run the claim protocol's commands,
@@ -20027,10 +20033,11 @@ func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx
     for, and atWork the runtime, who of the claiming task is at work in the copy
     (AtWork: its own sessions hold a claim only then) and who of a PR work's
     fixer is at work in its checkout (FixAtWork: its sessions hold a move,
-    MoveFix, only then); nil: they always do. A claim adds copy n on demand with
-    sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to max_copies.
-    sm saves what a copy's or a fix checkout's tree held before it discards it
-    in the factory's folders (saveDir).
+    MoveFix, only then); nil: they always do. prBase is a PR's base branch,
+    which its fix row carries (PRBaseOf; nil: none). A claim adds copy n on
+    demand with sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to
+    max_copies. sm saves what a copy's or a fix checkout's tree held before it
+    discards it in the factory's folders (saveDir).
 
 type CopiesAtWork interface {
 	AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
@@ -21310,6 +21317,16 @@ type OverridePayload struct {
     past answers: an option's label or your own words, never an ask. Surface is
     where you gave it, for the record of your input.
 
+type PRBase = func(ctx context.Context, repo string, number int) (base, def string)
+    PRBase answers the base branch of PR number of repo (owner/name) and its
+    repository's default branch, "" for each it does not know.
+
+func PRBaseOf(fixes MagnumFixes, log *slog.Logger) PRBase
+    PRBaseOf is PRBase from magnum's registry (MagnumFixes.FixPR), which the
+    runtime (runtime.Deps.PRBase) and the copies (NewCopies) take; a read that
+    fails is logged to log and answers "" for both, as a PR magnum does not
+    have.
+
 type PRCI interface {
 	BaseChecks(ctx context.Context, name, owner, repo, sha string) ([]github.CommitWithChecks, error)
 	Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
@@ -22410,9 +22427,10 @@ type Runtime interface {
 	// rewrite of a report that does not fit the skill's format).
 	RetellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
-	// StopFixer is ParkFixer for your stop of the loop (stopFix): a fixer
-	// at work is interrupted first, its run abandoned.
-	StopFixer(ctx context.Context, work int64) error
+	// StopFixer is ParkFixer for your stop of the loop (stopFix) and the end
+	// of the loop of a closed PR (endClosedLoop): a fixer at work is
+	// interrupted first, its run abandoned with why.
+	StopFixer(ctx context.Context, work int64, why string) error
 	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
 	// once nobody is at work in it (fix_park.go).
 	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)
@@ -24954,6 +24972,12 @@ type Deps struct {
 	// (factory.OperatorPaneEnv). nil, or an empty map for a repo, keeps the
 	// copy's env: gh's default login, as on a Mac.
 	OperatorEnv func(repo string) map[string]string
+	// PRBase is the base branch of PR number of repo (owner/name) and its
+	// repository's default branch, as magnum's registry has them
+	// (factory.PRBaseOf), "" for each it cannot say: what the agents of a
+	// PR's fix work compare the checkout's project config with
+	// (defaultBranch). nil says neither.
+	PRBase func(ctx context.Context, repo string, number int) (base, def string)
 	// Scratch is the factory's scratch space (scratch.New, root "f"),
 	// which the daemon shares with its local review rounds' apps: every
 	// pane the runtime's agents manager makes gets its copy's and role's
@@ -25351,10 +25375,10 @@ func (r *Runtime) AskWalk(ctx context.Context, w registry.PRWork, head string, r
     (the factory's staging QA, staging_qa_own.go): the work's fix row is made
     first when the work has none yet (a PR whose fix never claimed a checkout),
     as the copies' claim makes it (owner factory-fix/fix, number the work's id,
-    URL the PR's page, head the PR's head), so the walker's session hangs on
-    the work's row as the retake's walker does, never on a row of its own.
-    A row that is there is kept as it is: its head is the claim's, and the walk
-    changes nothing of it.
+    URL the PR's page, head the PR's head, base its base), so the walker's
+    session hangs on the work's row as the retake's walker does, never on a row
+    of its own. A row that is there is kept as it is: its head is the claim's,
+    and the walk changes nothing of it.
 
 func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
     AtWork names who is at work in task t's copy, "" for nobody: the role whose
@@ -25868,15 +25892,17 @@ func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string
     for PR work w. The fixer's own session and runs on the row are left as they
     are.
 
-func (r *Runtime) StopFixer(ctx context.Context, id int64) error
+func (r *Runtime) StopFixer(ctx context.Context, id int64, why string) error
     StopFixer parks the fixer of PR work id at your stop of its fix loop
-    (`magnum abort`: the fix lane's stopFix), as the engine's stop of a pane
-    agent does: the plain park (ParkFixer) refuses a run in flight and an agent
-    herdr shows at work, so a loop whose fixer worked could not be stopped.
-    The row's runs in flight are abandoned (fixerStoppedWhy), each after an
-    esc to its agent, and agents.ParkStopped waits for herdr to show the row's
-    agents at rest and tries Park while it reports them busy. A work whose row
-    was never made has none. The error is Park's last: the stop refuses with it.
+    (`magnum abort`: the fix lane's stopFix), or at the end of the loop of a PR
+    that merged or closed while it worked (endClosedLoop), as the engine's stop
+    of a pane agent does: the plain park (ParkFixer) refuses a run in flight
+    and an agent herdr shows at work, so a loop whose fixer worked could not be
+    stopped. The row's runs in flight are abandoned with why as their error,
+    each after an esc to its agent, and agents.ParkStopped waits for herdr to
+    show the row's agents at rest and tries Park while it reports them busy.
+    A work whose row was never made has none. The error is Park's last: the stop
+    refuses with it.
 
 func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error
     SweepScratch sweeps the factory's scratch roots (agents.Manager.
