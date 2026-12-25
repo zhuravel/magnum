@@ -432,7 +432,7 @@ func (e *Engine) waitFor(ctx context.Context, pr store.PR, global *Wait, now tim
 	if pr.Muted && !pr.Forced {
 		return with(Wait{Reason: WaitMuted, Detail: "nothing: the PR is muted"})
 	}
-	if spec := e.cfg.Daemon.QuietHours; !pr.Forced && quietHoursHold(spec, now, base.DeltaCheck || e.sameHeadDue(ctx, pr) && !base.Complete) {
+	if spec := e.cfg.Daemon.QuietHours; !pr.Forced && f.FallbackAt.IsZero() && quietHoursHold(spec, now, base.DeltaCheck || e.sameHeadDue(ctx, pr) && !base.Complete) {
 		return with(Wait{Reason: WaitQuietHours, Until: quietHoursEnd(spec, now), Detail: "the end of quiet hours (" + spec + ")"})
 	}
 	if global != nil {

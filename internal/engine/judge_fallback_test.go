@@ -47,17 +47,16 @@ func TestARefusedRoundSwitchesTheJudgeToTheFallback(t *testing.T) {
 	if !ok || f.Kind != "codex" || f.Role != "codex-judge" || f.Fallback != "claude-judge" {
 		t.Fatalf("flag = %+v, %v", f, ok)
 	}
-	if deref(pr.SkipReason) != "" || !strings.Contains(deref(pr.LastError), "Codex refused the review") {
+	if deref(pr.SkipReason) != "" || deref(pr.LastError) != "" {
 		t.Errorf("PR = skip_reason %q, last_error %q", deref(pr.SkipReason), deref(pr.LastError))
 	}
 	if f.Short() != "Codex flagged · judge claude-judge" {
 		t.Errorf("Short() = %q", f.Short())
 	}
-	if s := f.Sentence("talkable/talkable#2"); !strings.Contains(s, "without Codex from now on, with claude-judge as judge") {
+	if s := f.Sentence("talkable/talkable#2"); !strings.Contains(s, "without Codex from now on, with claude-judge as judge") || strings.Contains(s, "clear") {
 		t.Errorf("Sentence() = %q", s)
 	}
-	h.wantToasts("judge claude-judge", 1)
-	h.wantToasts(flagToast, 0)
+	h.wantToasts("flagged", 0) // nothing waits on the operator
 	if !h.hasEvent("pr:talkable/talkable#2", "pr.codex_flagged") {
 		t.Error("no pr.codex_flagged event")
 	}
@@ -105,8 +104,7 @@ func TestARefusedRereviewGoesBackInLineForTheFallback(t *testing.T) {
 	h.tick()
 	h.rd.script = nil
 	h.wantState(2, store.PRRereviewPending)
-	h.advance(35 * time.Minute) // past the minimum re-review interval, counted from the refused round
-	h.tick()
+	h.tick() // at once: TestARefusedRoundGoesOnAtOnceWithTheFallbackJudge
 	reqWantRounds(t, h, 3)
 	in := h.rd.all()[2]
 	if in.Kind != pipeline.KindRereview && in.Kind != pipeline.KindRecovery {

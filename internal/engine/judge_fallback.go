@@ -11,13 +11,142 @@ package engine
 // reads the earlier reviews and threads from GitHub. A flag whose fallback
 // is no longer a declared judge of another kind holds the PR as a flag
 // without one does (flagHolds).
+//
+// Such a PR is one like any other to a person (DECISIONS "A refused PR
+// with a fallback judge asks nothing of the operator"): every screen and
+// command asks Held whether the flag has anything to say, and says at most
+// JudgeNote ("Claude reviews this one"). The refusal that set the flag also
+// makes the PR due at once (kvPRFallbackDue), as its round reviewed nothing.
 
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/store"
 )
+
+// Held is the flag as it holds its PR under cfg, for the words on it: ok is
+// false when its fallback judge takes the PR's rounds (flagFallback), so
+// nothing is held and nothing is said but JudgeNote. A fallback that is
+// gone from cfg goes from the flag too, whose words then say that the PR is
+// never reviewed and which command lifts it. Without a config (nil) the
+// flag's own word counts.
+func (f CodexFlag) Held(cfg *config.Config) (held CodexFlag, ok bool) {
+	if cfg == nil {
+		return f, f.Fallback == ""
+	}
+	if _, goesOn := flagFallback(cfg, f); goesOn {
+		return CodexFlag{}, false
+	}
+	f.Fallback = ""
+	return f, true
+}
+
+// JudgeNote says who reviews the flag's PR, by the kind of its fallback
+// judge under cfg: "Claude reviews this one"; "" when the flag holds the PR.
+func (f CodexFlag) JudgeNote(cfg *config.Config) string {
+	fb, ok := flagFallback(cfg, f)
+	if !ok {
+		return ""
+	}
+	return agents.KindName(fb.AgentKind()) + " reviews this one"
+}
+
+// kvPRFallbackDue holds what makes a refused PR due at once for its
+// fallback judge (fallbackDue, JSON): written by the refusal that set the
+// PR's flag alone (continueWithFallback), deleted once a round of the PR
+// really ended (finish) or its waiting review was taken back, so neither a
+// fallback judge that fails nor one that refuses is started again by it.
+func kvPRFallbackDue(prID int64) string { return fmt.Sprintf("pr.%d.fallback_due", prID) }
+
+// fallbackDue is when the refusal was, and, for a refused full pass, the
+// rule and reason it ran by, which the fallback's full pass keeps.
+type fallbackDue struct {
+	At       time.Time `json:"at"`
+	Rule     string    `json:"full_pass_rule,omitempty"`
+	FullPass string    `json:"full_pass,omitempty"`
+}
+
+// fallbackDueOf is the PR's record of kvPRFallbackDue, when it has one.
+func (e *Engine) fallbackDueOf(ctx context.Context, prID int64) (fallbackDue, bool) {
+	rec, ok, _ := readKVJSON[fallbackDue](ctx, e, kvPRFallbackDue(prID), "fallback due")
+	return rec, ok
+}
+
+// markFallbackDue makes the PR of job, whose round was refused at now, due
+// at once: the record, and a full pass next when the refused round was one.
+// It goes before the flag, so a daemon that dies between them starts the
+// PR's next round at once whichever way it finds the refusal (prRefusal).
+func (e *Engine) markFallbackDue(ctx context.Context, job *roundJob, now time.Time) {
+	rec := fallbackDue{At: now.UTC()}
+	if job.fullPass != "" || job.fullPassRan || e.fullPassRunning(ctx, job.pr.ID) {
+		rec.Rule, rec.FullPass = job.fullPassRule, job.fullPass
+		if rec.FullPass == "" { // a paused full pass that continued: its reason went with the round before
+			rec.Rule, rec.FullPass = "requested", "the refused round was a full pass"
+		}
+		e.setKV(ctx, store.KVPRFresh(job.pr.ID), store.FreshFullPass)
+	}
+	if err := writeKVJSON(ctx, e, kvPRFallbackDue(job.pr.ID), "fallback due", rec); err != nil {
+		e.warnUnlessStopped(ctx, err, "make a refused PR due for its fallback judge", "pr", job.pr.ID)
+	}
+}
+
+// refusedNext is what follows a refused round (nextAfterRefusal).
+type refusedNext struct {
+	atOnce bool // the PR is due at once for its fallback judge
+	asked  bool // it stays the review a person asked for: forced, a dry run, with its roles
+}
+
+// nextAfterRefusal says what follows job's refused round of pr, whose flag
+// is f. The PR is due at once when this refusal sets the flag (flagged: it
+// had one before) and the flag names a fallback judge; a review a person or
+// a fix loop asked for stays theirs then, unless the PR was muted while the
+// round ran. A post-merge review only goes on as a person's: no other round
+// reviews a merged PR.
+func nextAfterRefusal(job *roundJob, pr store.PR, f CodexFlag, flagged bool) refusedNext {
+	if f.Fallback == "" || flagged || job.evalHead != "" {
+		return refusedNext{}
+	}
+	asked := pr.Forced && (!pr.Muted || job.pr.Muted)
+	return refusedNext{atOnce: asked || !job.postMerge, asked: asked}
+}
+
+// stateAfterRefusal is the state pr leaves its refused round for: back in
+// line with a fallback judge (a reviewed PR for a re-review, which the
+// fallback starts fresh as a recovery, an unreviewed one for its first
+// round), a post-merge review nobody waits for closed again, else held.
+func stateAfterRefusal(job *roundJob, pr store.PR, f CodexFlag, next refusedNext) string {
+	switch {
+	case job.postMerge && !next.asked:
+		return store.PRClosed
+	case f.Fallback != "":
+		return claimableState(pr)
+	}
+	return store.PRIneligible
+}
+
+// refusedGoesOn reports whether the review a person or a fix loop asked for,
+// which ended with outcome, goes on as the fallback judge's forced round
+// (pr as the round left it).
+func (e *Engine) refusedGoesOn(ctx context.Context, pr store.PR, outcome string) bool {
+	if outcome != pipeline.OutcomeRefused || !pr.Forced {
+		return false
+	}
+	_, due := e.fallbackDueOf(ctx, pr.ID)
+	return due
+}
+
+// refundRefused takes back a refused round that the fallback judge does
+// again: it reviewed nothing, so neither the daily cap nor the review
+// request it took counts it.
+func (e *Engine) refundRefused(ctx context.Context, job *roundJob, round int) {
+	e.refund(ctx, job, round, RefundRefused, pipeline.OutcomeRefused)
+}
 
 // fallbackRole is the judge role f's PR runs with: f.Fallback when it names
 // a declared judge, an agent session, of another kind than the one that

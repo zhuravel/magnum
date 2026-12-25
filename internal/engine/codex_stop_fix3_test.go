@@ -78,11 +78,9 @@ func (h *harness) tickGoesOn(what string) {
 func (h *harness) wantFlagStopped(what string) {
 	h.t.Helper()
 	cur := h.wantState(2, store.PRQueued)
-	if !strings.Contains(deref(cur.LastError), "its round ran Codex while the PR was flagged") || !strings.Contains(deref(cur.LastError), what) {
-		h.t.Fatalf("B's last error %q, want the flag's stop naming %q", deref(cur.LastError), what)
-	}
-	if evs := h.events("round.stopped"); len(evs) != 1 || !strings.Contains(evs[0].Message, "nothing of it posts") {
-		h.t.Fatalf("round.stopped events %+v", evs)
+	if evs := h.events("round.stopped"); len(evs) != 1 || !strings.Contains(evs[0].Message, "nothing of it posts") ||
+		!strings.Contains(evs[0].Message, "its round ran Codex while the PR was flagged") || !strings.Contains(evs[0].Message, what) {
+		h.t.Fatalf("round.stopped events %+v, want the flag's stop naming %q", evs, what)
 	}
 	if deref(cur.ReviewedSHA) != "" {
 		h.t.Fatal("the stopped round's review was recorded")
@@ -238,12 +236,9 @@ func TestAJudgeRestartedOnAPRFlaggedMidRoundStartsNoCodexJudge(t *testing.T) {
 		if codexStarts(after) != codexStarts(before) {
 			t.Fatalf("%s: agent starts %v → %v, want no Codex judge started again", shape, before, after)
 		}
-		cur := h.wantState(2, store.PRQueued)
-		if !strings.Contains(deref(cur.LastError), what) {
-			t.Fatalf("%s: B's last error %q, want the flag's stop naming %q", shape, deref(cur.LastError), what)
-		}
-		if evs := h.events("round.stopped"); len(evs) != 1 || !strings.Contains(evs[0].Message, "nothing of it posts") {
-			t.Fatalf("%s: round.stopped events %+v", shape, evs)
+		h.wantState(2, store.PRQueued)
+		if evs := h.events("round.stopped"); len(evs) != 1 || !strings.Contains(evs[0].Message, "nothing of it posts") || !strings.Contains(evs[0].Message, what) {
+			t.Fatalf("%s: round.stopped events %+v, want the flag's stop naming %q", shape, evs, what)
 		}
 		h.rd.mu.Lock()
 		h.rd.script = nil

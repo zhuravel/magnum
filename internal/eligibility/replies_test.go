@@ -135,3 +135,26 @@ func TestThrottleTheRoundOfALateResultWaitsOnlyForASnooze(t *testing.T) {
 	f.SnoozedUntil = now.Add(time.Hour)
 	wantDecision(t, Throttle(d, f, now), false, now.Add(time.Hour), ReasonSnoozed)
 }
+
+// A round the judge's provider refused is done again by the PR's other judge
+// at once (FallbackAt): the interval, the daily cap, the small delta and the
+// reply rules do not hold it, a snooze does, and a push holds it for its
+// quiet period only when it came after the refusal.
+func TestARefusedRoundsFollowUpPassesTheReReviewRules(t *testing.T) {
+	now := time.Date(2026, 12, 25, 18, 0, 0, 0, time.UTC)
+	d := config.Daemon{PushQuietPeriod: config.Duration{Duration: 5 * time.Minute}, MinRereviewInterval: config.Duration{Duration: time.Hour},
+		DraftMinRereviewInterval: config.Duration{Duration: 2 * time.Hour}, MaxRoundsPerPRPerDay: 1, ReplyDebounce: config.Duration{Duration: 10 * time.Minute}}
+	f := PRFacts{ReviewedSHA: "a", IsDraft: true, RoundsToday: 1, LastRoundStartedAt: now.Add(-3 * time.Minute),
+		HeadChangedAt: now.Add(-4 * time.Minute), RepliedAt: now.Add(-time.Minute), FallbackAt: now.Add(-time.Minute)}
+	if td := Throttle(d, f, now); !td.Ready {
+		t.Errorf("held by %s until %s", td.Reason, td.NextEligibleAt)
+	}
+	f.HeadChangedAt = now.Add(-30 * time.Second)
+	if td := Throttle(d, f, now); td.Ready || td.Rule != RuleQuiet {
+		t.Errorf("a push after the refusal: %+v, want its quiet period", td)
+	}
+	f.SnoozedUntil = now.Add(time.Hour)
+	if td := Throttle(d, f, now); td.Ready || td.Rule != RuleSnoozed {
+		t.Errorf("a snoozed PR: %+v, want the snooze", td)
+	}
+}

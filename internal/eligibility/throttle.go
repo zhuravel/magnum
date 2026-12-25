@@ -86,6 +86,10 @@ const (
 //   - A late result (LateAt set, no request): the judge posted the head's
 //     review after its round ended without its result, and the next round
 //     adopts it: as for CI red, only the snooze holds it.
+//   - A refused round (FallbackAt set, no request): the PR's other judge does
+//     it again, so the interval, the daily cap, the small delta and the reply
+//     rules do not hold it, and the quiet period counts only for a push that
+//     came after the refusal.
 //   - Forced bypasses all of it: always ready.
 //
 // A zero timestamp or zero duration never blocks. When several rules hold the
@@ -127,7 +131,8 @@ func Throttle(d config.Daemon, f PRFacts, now time.Time) ThrottleDecision {
 	if !f.CIRedAt.IsZero() || !f.CompleteAt.IsZero() || !f.LateAt.IsZero() {
 		return decide()
 	}
-	if !f.RepliedAt.IsZero() {
+	refused := !f.FallbackAt.IsZero()
+	if !f.RepliedAt.IsZero() && !refused {
 		if debounce := d.ReplyDebounce.Duration; debounce > 0 {
 			hold(f.RepliedAt.Add(debounce), RuleReplies, fmt.Sprintf("%s (%s after the last)", ReasonReplies, debounce))
 		}
@@ -146,11 +151,11 @@ func Throttle(d config.Daemon, f PRFacts, now time.Time) ThrottleDecision {
 	if rereview && f.PendingSince.After(anchor) {
 		anchor = f.PendingSince
 	}
-	if quiet > 0 && !anchor.IsZero() {
+	if quiet > 0 && !anchor.IsZero() && (!refused || anchor.After(f.FallbackAt)) {
 		hold(anchor.Add(quiet), quietRule, fmt.Sprintf("waiting for %s (%s)", why, quiet))
 	}
 
-	if rereview {
+	if rereview && !refused {
 		interval, intervalRule, name := d.MinRereviewInterval.Duration, RuleInterval, "min re-review interval"
 		if f.IsDraft && d.DraftMinRereviewInterval.Duration > 0 {
 			interval, intervalRule, name = d.DraftMinRereviewInterval.Duration, RuleDraftInterval, "draft re-review interval"

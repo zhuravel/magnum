@@ -64,7 +64,7 @@ func TestTheEnginesFixRefusesAFlaggedKindsFixRole(t *testing.T) {
 	h.handle()
 	r := h.request(id)
 	if r.State != store.RequestFailed || !strings.Contains(store.Deref(r.Result), "claude-fix runs on Codex, and the PR is flagged (Codex flagged") ||
-		!strings.Contains(store.Deref(r.Result), "`magnum codex-flag clear talkable/talkable#2` lifts the flag") {
+		strings.Contains(store.Deref(r.Result), "codex-flag clear") {
 		t.Fatalf("magnum fix on a flagged PR = %s %q, want it refused naming the flag", r.State, store.Deref(r.Result))
 	}
 	if h.ag.count("submit:") != 0 {

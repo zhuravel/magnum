@@ -194,7 +194,8 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 	case cancelled, outcome == pipeline.OutcomeUsageLimit, outcome == pipeline.OutcomeLoginRequired, outcome == pipeline.OutcomeOverloaded:
 		// The round goes on later (a recovery, a continue): it keeps its kind.
 	default:
-		e.delKV(ctx, KVPRDeltaCheck(pr.ID), kvPRFullPassRound(pr.ID), kvPRApprovalHoldRound(pr.ID))
+		job.fullPassRan = e.fullPassRunning(ctx, pr.ID) // a refused full pass is followed by one (markFallbackDue)
+		e.delKV(ctx, KVPRDeltaCheck(pr.ID), kvPRFullPassRound(pr.ID), kvPRApprovalHoldRound(pr.ID), kvPRFallbackDue(pr.ID))
 	}
 	msg := res.Error
 	if msg == "" && runErr != nil {
@@ -302,7 +303,7 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 			break
 		}
 		e.toPaused(ctx, pr, from, outcome+": "+msg, now.Add(backoff(attempts)), setAttempts)
-	case pipeline.OutcomeRefused: // the PR is flagged: never reviewed again (codex_flag.go)
+	case pipeline.OutcomeRefused: // the PR is flagged: never reviewed by that kind again (codex_flag.go)
 		e.onRefused(ctx, job, pr, in, res, from)
 	case pipeline.OutcomeBlocked, pipeline.OutcomeNeedsAttention:
 		e.keptApprovalFailed(ctx, job.repo, pr, "its round ended "+outcome)

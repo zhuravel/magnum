@@ -163,7 +163,8 @@ func (e *Engine) planFullPass(ctx context.Context, job *roundJob) {
 // fullPassDue reports why job, a re-review the dispatcher plans, runs as a
 // full pass (the zero fullPassWhy = it does not), its rules in this order:
 // `magnum review --full` asked for one, or a held review did
-// (approval_hold.go: rule fullPassApproval); this automatic re-review is the
+// (approval_hold.go: rule fullPassApproval), or the round Codex refused was
+// one (judge_fallback.go: that round's own rule and reason); this automatic re-review is the
 // full_pass_every-th since the PR's first review or its last full pass
 // (rereviewsSinceFullPass); the churn since the baseline reached
 // full_pass_lines lines or full_pass_files files, or a quarter of the PR's
@@ -184,6 +185,9 @@ func (e *Engine) fullPassDue(ctx context.Context, job *roundJob) fullPassWhy {
 	if v == store.FreshFullPass {
 		if h, ok := e.heldReviewOf(ctx, pr.ID, deref(pr.LastReviewID)); ok { // approval_hold.go: the held review's full pass
 			return fullPassWhy{fullPassApproval, h.reason()}
+		}
+		if due, ok := e.fallbackDueOf(ctx, pr.ID); ok && due.FullPass != "" { // judge_fallback.go: the refused full pass, again
+			return fullPassWhy{due.Rule, due.FullPass}
 		}
 		return fullPassWhy{"requested", "requested by magnum review --full"}
 	}

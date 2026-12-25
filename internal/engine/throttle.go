@@ -58,7 +58,8 @@ func (e *Engine) throttle(ctx context.Context, w config.Watch, pr store.PR, f el
 
 // throttleFacts completes f with what the registry's kv holds for pr: its
 // recent pushes, its snooze (snoozeOf), a pending review request
-// (pendingRequest; none for a forced PR), else the judge's late result for
+// (pendingRequest; none for a forced PR), the refusal its fallback judge
+// follows up (fallbackDueOf), else the judge's late result for
 // the head (lateResultWait), else a due completion of the
 // reviewed head's review (completionWait), else a due judge check of the
 // reviewed head's red CI (ciRedWait), else the replies to re-decide
@@ -74,6 +75,9 @@ func (e *Engine) throttleFacts(ctx context.Context, pr store.PR, f eligibility.P
 	}
 	if pr.ReviewedAt != nil && !f.PendingSince.IsZero() && !f.PendingSince.After(*pr.ReviewedAt) {
 		f.LastRoundStartedAt = time.Time{}
+	}
+	if due, ok := e.fallbackDueOf(ctx, pr.ID); ok && !f.Forced {
+		f.FallbackAt = due.At // judge_fallback.go: the refused round again, with the PR's other judge
 	}
 	if req, ok := e.pendingRequest(ctx, pr); ok && !f.Forced {
 		f.RequestedAt = req.At

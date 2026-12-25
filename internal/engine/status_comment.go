@@ -520,8 +520,7 @@ func (e *Engine) noteStatusComments(ctx context.Context) {
 		if w == nil || !e.cfg.StatusCommentFor(w) {
 			continue
 		}
-		_, unwritten := e.unwrittenFlag(pr.ID)
-		reads := statusReads{flagged: flagged[pr.ID] || unwritten, last: sums[pr.ID], declined: declined[pr.ID],
+		reads := statusReads{flagged: e.flaggedAway(ctx, pr.ID, flagged[pr.ID]), last: sums[pr.ID], declined: declined[pr.ID],
 			draftOn: followedDraft(*w, pr) && pr.State != store.PRIneligible}
 		if id := e.cfg.AutoApproveFor(repo.FullName()); id != nil {
 			reads.approval = approvals.of(repo.FullName(), id.Login, pr.ID)
@@ -532,8 +531,22 @@ func (e *Engine) noteStatusComments(ctx context.Context) {
 	}
 }
 
+// flaggedAway reports whether a Codex flag holds PR prID, so magnum does not
+// review it (recorded: the registry has a flag of it): not one whose rounds
+// go on with the fallback judge.
+func (e *Engine) flaggedAway(ctx context.Context, prID int64, recorded bool) bool {
+	if _, unwritten := e.unwrittenFlag(prID); !recorded && !unwritten {
+		return false
+	}
+	f, ok := e.codexOwnFlag(ctx, prID)
+	if ok {
+		_, ok = f.Held(e.cfg)
+	}
+	return ok
+}
+
 // statusReads is what noteStatusComments reads once a tick for all PRs and
-// hands each PR's comment: whether the PR holds a Codex flag, the summary
+// hands each PR's comment: whether a Codex flag holds the PR (flaggedAway), the summary
 // of its last posted review (store.LastReviewSummaries; zero = none), the
 // time of the review request on it its mute or the filters declined
 // (kvPRRequestDeclined; zero = none), whether it is a draft magnum goes on

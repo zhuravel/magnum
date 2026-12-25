@@ -85,6 +85,11 @@ type PRFacts struct {
 	// next round adopts, prompting nothing; zero = none. Throttle then
 	// holds the PR only for its snooze, as for CIRedAt.
 	LateAt time.Time
+	// FallbackAt is when a round of the PR was refused by its judge's
+	// provider, while the judge of another kind that takes over has not
+	// reviewed the PR since; zero = none. Throttle then holds the PR for its
+	// snooze and for the quiet period of a push after that time alone.
+	FallbackAt time.Time
 
 	// Own: the PR's author is one of the operator's own logins
 	// (config.SelfLogins, the board's "mine"): include_own = false skips it

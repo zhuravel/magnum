@@ -7,10 +7,12 @@ package engine
 // magnum never reviews that PR again: no automatic round on any head, no
 // retry, no continue, no reply round or delta check, and no forced round
 // either (`magnum review` and the board's review keys refuse with the
-// reason). The flag is the PR's store.KVPRCodexFlag record (the refused
-// head, role, run and time), set by the refused round (onRefused, one
-// toast) or by `magnum codex-flag set` for a PR found before, and lifted
-// only by `magnum codex-flag clear`, which asks y/N naming the account
+// reason). That holds for a PR without a fallback judge: with one its
+// rounds go on without the refused kind (judge_fallback.go). The flag is
+// the PR's store.KVPRCodexFlag record (the refused head, role, run and
+// time), set by the refused round (onRefused, one toast when nobody else
+// reviews the PR) or by `magnum codex-flag set` for a PR found before, and
+// lifted only by `magnum codex-flag clear`, which asks y/N naming the account
 // risk. The engine's classify reads it like a filter (the PR is ineligible
 // with the flag's reason, also after a push or a review request), and
 // dispatch holds whatever still waits (holdFlagged).
@@ -151,8 +153,9 @@ func (f CodexFlag) SkipReason() string {
 }
 
 // Sentence is the flag in full, for the card, `magnum status` and the
-// refusals: when and where it was flagged, what happens and how to lift it
-// (ref names the PR on the command line).
+// refusals: when and where it was flagged, what happens and, for a PR that
+// is never reviewed again, how to lift it (ref names the PR on the command
+// line). A screen asks Held first: a PR with a fallback judge says none of it.
 func (f CodexFlag) Sentence(ref string) string {
 	if f.unread && f.links != "" {
 		return "whether a PR or task the factory's stacks link " + ref + " to is flagged for " + f.Who() + " cannot be read (" + f.links +
@@ -185,8 +188,7 @@ func (f CodexFlag) Sentence(ref string) string {
 		s += ": " + textx.Clip(f.Detail, 160)
 	}
 	if f.Fallback != "" {
-		return s + ". magnum reviews it without " + f.Who() + " from now on, with " + f.Fallback + " as judge; `magnum codex-flag clear " + ref +
-			"` lifts the flag (" + f.Who() + " may block an account it flags)"
+		return s + ". magnum reviews it without " + f.Who() + " from now on, with " + f.Fallback + " as judge"
 	}
 	return s + ". magnum never reviews it again, not even `magnum review`: review it by hand; `magnum codex-flag clear " + ref +
 		"` lifts the flag (" + f.Who() + " may block an account it flags)"
@@ -317,10 +319,11 @@ func (e *Engine) codexFlagRefusal(ctx context.Context, label string, pr store.PR
 	if !ok {
 		return ""
 	}
-	if _, ok := e.fallbackRole(f); ok {
+	held, ok := f.Held(e.cfg)
+	if !ok {
 		return "" // the PR goes on with its fallback judge (judge_fallback.go)
 	}
-	return label + ": " + f.Sentence(label)
+	return label + ": " + held.Sentence(label)
 }
 
 // flaggedRole is why role, a fix role's agent on PR prID (label: the PR on
@@ -340,8 +343,12 @@ func (e *Engine) flaggedRole(ctx context.Context, label string, prID int64, role
 	if f.unread && f.links != "" {
 		return fmt.Errorf("%s: %s runs on %s, and %s", label, role.Name, f.Who(), f.SkipReason())
 	}
-	err := fmt.Errorf("%s: %s runs on %s, and the PR is flagged (%s): %s never works on it again; `magnum codex-flag clear %s` lifts the flag",
-		label, role.Name, f.Who(), f.Short(), f.Who(), label)
+	lift := ""
+	if held, ok := f.Held(e.cfg); ok {
+		f, lift = held, "; `magnum codex-flag clear "+label+"` lifts the flag"
+	}
+	err := fmt.Errorf("%s: %s runs on %s, and the PR is flagged (%s): %s never works on it again%s",
+		label, role.Name, f.Who(), f.Short(), f.Who(), lift)
 	if f.unread { // a flag that may read at the next look
 		return err
 	}
@@ -402,7 +409,7 @@ func (e *Engine) holdFlagged(ctx context.Context, pr store.PR, f CodexFlag) bool
 		return false
 	}
 	e.delKV(ctx, store.KVPRDryRun(pr.ID), store.KVPRFresh(pr.ID), kvPRFreshParkBusy(pr.ID), kvPRReloadQuit(pr.ID), kvPRRedecide(pr.ID), store.KVPRGate(pr.ID),
-		kvPRGateReason(pr.ID), KVPRWait(pr.ID))
+		kvPRGateReason(pr.ID), KVPRWait(pr.ID), kvPRFallbackDue(pr.ID))
 	e.clearRequested(ctx, pr.ID)
 	repo, _ := e.st.RepoByID(ctx, pr.RepoID)
 	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.codex_flag_held", fmt.Sprintf("%s → %s: %s", pr.State, to, f.SkipReason()),
@@ -416,6 +423,9 @@ func (e *Engine) holdFlagged(ctx context.Context, pr store.PR, f CodexFlag) bool
 // (interruptPR; the pipeline cut the turns it ran), a kept approval goes,
 // the PR becomes ineligible with the flag's reason and the refusal as its
 // last error (a post-merge round's PR: closed again), and one toast says so.
+// With a fallback judge the PR goes back in line instead, with no error and
+// no toast, and the refusal that newly flags it makes it due at once
+// (nextAfterRefusal, judge_fallback.go).
 // A flag it cannot write is kept in memory, which holds the PR as the
 // record would, and written again every tick (writeUnwritten). The tick it
 // asks for (Kick) parks the PR's agents and releases its slot
@@ -433,6 +443,13 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 	}
 	f := CodexFlag{Kind: ref.Kind, Role: ref.Role, Run: ref.RunID, Head: in.TargetSHA, Detail: ref.DetailWhere(), At: now.UTC(),
 		By: by, Fallback: e.refusalFallback(&job.watch, ref.Kind)}
+	_, flagged := e.codexOwnFlag(ctx, pr.ID)
+	next := nextAfterRefusal(job, pr, f, flagged)
+	if next.atOnce { // before the flag: judge_fallback.go
+		e.markFallbackDue(context.WithoutCancel(ctx), job, now)
+	} else {
+		e.delKV(ctx, kvPRFallbackDue(pr.ID))
+	}
 	if err := e.setCodexFlag(context.WithoutCancel(ctx), pr.ID, f); err != nil {
 		e.keepUnwritten(pr.ID, f)
 		e.log.Warn("flag a refused PR: the write failed; the flag holds the PR and is written again every tick", "pr", pr.ID, "err", err)
@@ -443,29 +460,25 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 		e.log.Info("refused round: agents interrupted", "subject", subject, "agents", n)
 	}
 	e.keptApprovalFailed(ctx, job.repo, pr, f.Who()+" refused its round")
-	// With a fallback judge the PR goes back in line (judge_fallback.go):
-	// a reviewed PR for a re-review, which the fallback starts fresh as a
-	// recovery, an unreviewed one for its first round. Else it is held.
-	to := store.PRIneligible
-	switch {
-	case job.postMerge:
-		to = store.PRClosed
-	case f.Fallback != "" && deref(pr.ReviewedSHA) != "":
-		to = store.PRRereviewPending
-	case f.Fallback != "":
-		to = store.PRQueued
+	if next.atOnce {
+		e.refundRefused(ctx, job, res.Round)
 	}
+	to := stateAfterRefusal(job, pr, f, next)
 	err := e.st.TransitionPR(ctx, pr.ID, from, to, func(u *store.PRUpdate) {
+		var failure any = msg
 		switch to {
 		case store.PRClosed:
 			u.Set("release_after", e.releaseAfter())
 		case store.PRIneligible:
 			u.Set("skip_reason", f.SkipReason())
-		default:
+		default: // its fallback judge reviews it: nothing failed that a person must know of
 			u.Set("skip_reason", nil)
+			failure = nil
 		}
-		u.Set("last_error", msg)
-		u.Set("forced", false)
+		u.Set("last_error", failure)
+		if !next.asked {
+			u.Set("forced", false)
+		}
 		u.Set("attempts", 0)
 		u.Set("next_attempt_at", nil)
 		u.Set("next_eligible_at", nil)
@@ -473,30 +486,30 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 	if err != nil && !errors.Is(err, store.ErrConflict) {
 		e.log.Warn("refused round: PR state", "pr", pr.ID, "err", err)
 	}
-	e.delKV(ctx, store.KVPRDryRun(pr.ID), kvPRRedecide(pr.ID))
-	e.clearRequested(ctx, pr.ID)
+	if !next.asked {
+		e.delKV(ctx, store.KVPRDryRun(pr.ID), kvPRRedecide(pr.ID))
+		e.clearRequested(ctx, pr.ID)
+	}
 	if job.hasSlot {
 		_ = e.st.TransitionSlot(ctx, job.slot.ID, []string{store.SlotClaimed, store.SlotBusy}, store.SlotHeld, nil)
 	}
 	e.sayFlagged(ctx, job.repo, pr, f, msg)
 }
 
-// sayFlagged is the pr.codex_flagged event and the urgent toast of PR pr's
-// new flag f, set for msg (a refused round's error, or the refusal a job
-// met: refusedJob).
+// sayFlagged says that PR pr has the new flag f, set for msg (a refused
+// round's error, or the refusal a job met: refusedJob): a pr.codex_flagged
+// event, and an urgent toast when the PR is never reviewed again. With a
+// fallback judge nothing waits on the operator, so there is no toast.
 func (e *Engine) sayFlagged(ctx context.Context, repo store.Repo, pr store.PR, f CodexFlag, msg string) {
 	subject := prSubject(repo, pr.Number)
-	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
-	if f.Fallback != "" {
-		e.event(ctx, "warn", subject, "pr.codex_flagged",
-			fmt.Sprintf("%s; flagged: never reviewed by %s again; %s judges it from the next round on, without %s's roles", msg, f.Who(), f.Fallback, f.Who()),
-			map[string]any{"kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head, "by": f.By, "fallback": f.Fallback})
-		e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
-			msg+". Its rounds go on without "+f.Who()+", with "+f.Fallback+" as judge; `magnum codex-flag clear "+label+"` lifts the flag.", attentionWindow)
+	data := map[string]any{"kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head, "by": f.By}
+	if note := f.JudgeNote(e.cfg); note != "" {
+		data["fallback"] = f.Fallback
+		e.event(ctx, "info", subject, "pr.codex_flagged", fmt.Sprintf("%s; %s (%s), without %s's roles", msg, note, f.Fallback, f.Who()), data)
 		return
 	}
-	e.event(ctx, "error", subject, "pr.codex_flagged", msg+"; flagged: never reviewed again",
-		map[string]any{"kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head, "by": f.By})
+	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
+	e.event(ctx, "error", subject, "pr.codex_flagged", msg+"; flagged: never reviewed again", data)
 	e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
 		msg+". Review it by hand; `magnum codex-flag clear "+label+"` lifts the flag ("+f.Who()+" may block an account it flags).", attentionWindow)
 }
@@ -616,7 +629,7 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 	e.event(ctx, "warn", subject, "pr.codex_flagged", msg, map[string]any{"by": by, "kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head,
 		"fallback": f.Fallback})
 	if _, ok := e.fallbackRole(f); ok {
-		res := "flagged " + label + ": magnum reviews it without " + f.Who() + " from now on, with " + f.Fallback + " as judge (`magnum codex-flag clear " + label + "` lifts it)"
+		res := "flagged " + label + ": magnum reviews it without " + f.Who() + " from now on, with " + f.Fallback + " as judge"
 		if e.roundActive(pr.ID) || slices.Contains(store.InFlightStates, pr.State) {
 			res += "; " + inFlightWords(f, label)
 		}

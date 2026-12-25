@@ -28,10 +28,11 @@ func (job *roundJob) judgeOnly() bool {
 // go): a round nobody forced waits inside them, unless it is a re-review of
 // the judge alone that continues no paused turn
 // (eligibility.QuietHoursHold); a completion runs reviewers too, so it
-// waits.
+// waits. The round that follows a refused one at once goes too
+// (roundJob.fallbackDue): that one had started.
 func (e *Engine) quietHoursGate(job *roundJob) gate {
 	spec := e.cfg.Daemon.QuietHours
-	if job.pr.Forced || !quietHoursHold(spec, e.now(), job.judgeOnly() && job.complete == nil && !job.continued) {
+	if job.pr.Forced || job.fallbackDue || !quietHoursHold(spec, e.now(), job.judgeOnly() && job.complete == nil && !job.continued) {
 		return gate{}
 	}
 	return gate{reason: WaitQuietHours,

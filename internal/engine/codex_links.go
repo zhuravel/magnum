@@ -595,6 +595,7 @@ func (e *Engine) stopFlagged(ctx context.Context, prID int64, f CodexFlag) {
 		to = store.PRQueued
 	}
 	err = e.st.TransitionPR(ctx, pr.ID, store.InFlightStates, to, func(u *store.PRUpdate) {
+		var failure any = why
 		switch to {
 		case store.PRClosed:
 			u.Set("release_after", e.releaseAfter())
@@ -602,8 +603,11 @@ func (e *Engine) stopFlagged(ctx context.Context, prID int64, f CodexFlag) {
 			u.Set("skip_reason", f.SkipReason())
 		default:
 			u.Set("skip_reason", nil)
+			if !f.unread { // the fallback judge reviews it: nothing for a person to act on
+				failure = nil
+			}
 		}
-		u.Set("last_error", why)
+		u.Set("last_error", failure)
 		u.Set("forced", false)
 		u.Set("attempts", 0)
 		u.Set("next_attempt_at", nil)

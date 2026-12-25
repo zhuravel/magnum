@@ -470,8 +470,8 @@ func TestAClearOverALinkedRefusalSaysTheGateStillRefusesAndTheFlagNamesWhere(t *
 	if !ok || f.Role != "codex-judge" || !strings.HasPrefix(f.Detail, where+": ") || f.By != "a round's setup" {
 		t.Fatalf("#2's flag = %+v, %v; want a round setup's flag whose detail starts with %q", f, ok, where)
 	}
-	if pr := h.pr(2); !strings.Contains(deref(pr.LastError), "("+where+")") {
-		t.Fatalf("#2's last error %q, want it to name %s", deref(pr.LastError), where)
+	if flags := h.events("pr.codex_flagged"); !strings.Contains(flags[len(flags)-1].Message, "("+where+")") {
+		t.Fatalf("pr.codex_flagged events %+v, want the last to name %s", flags, where)
 	}
 	evs := h.events("engine.setup_refused")
 	if len(evs) != 1 || !strings.Contains(evs[0].Message, "round setup: "+where+" holds a Codex refusal") {

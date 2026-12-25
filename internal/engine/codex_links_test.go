@@ -522,10 +522,11 @@ func TestARoundInFlightEndsWhenItsLinkFlagsIt(t *testing.T) {
 	h.settle()
 	h.wantLinkFlag(2, "talkable/talkable#1")
 	cur := h.wantState(2, store.PRQueued)
-	if !strings.Contains(deref(cur.LastError), "its round ran Codex while the PR was flagged") {
+	if deref(cur.LastError) != "" { // its fallback judge reviews it
 		t.Fatalf("B's last error %q", deref(cur.LastError))
 	}
-	if evs := h.events("round.stopped"); len(evs) != 1 || !strings.Contains(evs[0].Message, "nothing of it posts") {
+	if evs := h.events("round.stopped"); len(evs) != 1 || !strings.Contains(evs[0].Message, "its round ran Codex while the PR was flagged") ||
+		!strings.Contains(evs[0].Message, "nothing of it posts") {
 		t.Fatalf("round.stopped events %+v", evs)
 	}
 	if deref(cur.ReviewedSHA) != "" {

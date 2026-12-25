@@ -337,7 +337,7 @@ func (e *Engine) dropQueued(ctx context.Context, repo store.Repo, pr store.PR, b
 		return "", fmt.Errorf("%s moved on meanwhile; `magnum status %s` says where it is", label, label)
 	}
 	e.endFixRef(ctx, repo, pr, pipeline.OutcomeStopped, by) // fix_factory.go
-	e.delKV(ctx, store.KVPRDryRun(pr.ID), store.KVPRFresh(pr.ID), kvPRFreshParkBusy(pr.ID), kvPRReloadQuit(pr.ID), kvPRRedecide(pr.ID), store.KVPRGate(pr.ID), KVPRWait(pr.ID))
+	e.delKV(ctx, store.KVPRDryRun(pr.ID), store.KVPRFresh(pr.ID), kvPRFreshParkBusy(pr.ID), kvPRReloadQuit(pr.ID), kvPRRedecide(pr.ID), store.KVPRGate(pr.ID), KVPRWait(pr.ID), kvPRFallbackDue(pr.ID))
 	e.clearRequested(ctx, pr.ID)
 	what := "queued review"
 	if pr.Forced {
@@ -502,7 +502,7 @@ func (e *Engine) stopPR(ctx context.Context, prID int64, ignore, factory, roundR
 	}
 	e.endFixRef(ctx, repo, pr, fixOutcome, fixBy) // fix_factory.go: the factory's re-review this round was
 	e.delKV(ctx, store.KVPRDryRun(pr.ID), store.KVPRFresh(pr.ID), kvPRFreshParkBusy(pr.ID), kvPRReloadQuit(pr.ID), kvPRRedecide(pr.ID), store.KVPRGate(pr.ID),
-		kvPRGateReason(pr.ID), KVPRWait(pr.ID))
+		kvPRGateReason(pr.ID), KVPRWait(pr.ID), kvPRFallbackDue(pr.ID))
 	e.clearRequested(ctx, pr.ID)
 	if note := e.endFixLoop(ctx, repo, pr, by); note != "" {
 		done = append(done, note) // the loop whose re-review this was

@@ -82,6 +82,12 @@ type roundJob struct {
 	// fired: the [pipeline] key, or "requested".
 	fullPass     string
 	fullPassRule string
+	// fullPassRan: the round ended, and it was a full pass, also as the
+	// continue of a paused one (finish, before it drops the record).
+	fullPassRan bool
+	// fallbackDue: the round is the one a refusal made due at once for the
+	// PR's fallback judge (kvPRFallbackDue): quiet hours do not hold it.
+	fallbackDue bool
 	// audit says why the re-review runs as an audit pass (auditDue,
 	// audit.go): every session fresh, the judge probing the evidence map's
 	// unknown and stale areas first; "" = it does not, as whenever a full
@@ -378,8 +384,9 @@ func (e *Engine) dispatch(ctx context.Context, ts tickState) {
 // holds back although the throttle lets them through, and that the
 // candidates in have lack: a requested round (pendingRequest) skips all of
 // those rules, and so do a reply round (replyTrigger), a judge check of
-// red CI (ciRedWait), a completion (completionWait) and the round that
-// adopts the judge's late review (lateResultWait), while a head that
+// red CI (ciRedWait), a completion (completionWait), the round that
+// adopts the judge's late review (lateResultWait) and the one that follows
+// a refused round (fallbackDueOf), while a head that
 // arrived during the PR's last review (arrivedDuringReview) skips the
 // interval. They are read again without the
 // backstop and kept when eligibility.Throttle, under their watch, says ready.
@@ -402,7 +409,8 @@ func (e *Engine) relaxedCandidates(ctx context.Context, p store.CandidateParams,
 			_, _, replied := e.replyTrigger(ctx, pr)
 			_, red := e.ciRedWait(ctx, pr)
 			_, late := e.lateResultWait(ctx, pr)
-			if _, completes := e.completionWait(ctx, pr); !replied && !red && !completes && !late {
+			_, refused := e.fallbackDueOf(ctx, pr.ID)
+			if _, completes := e.completionWait(ctx, pr); !replied && !red && !completes && !late && !refused {
 				continue
 			}
 		}
@@ -586,6 +594,7 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 	} else {
 		job.fixRef, job.fixRefRaw = e.fixRefOf(ctx, pr.ID) // fix_factory.go
 	}
+	_, job.fallbackDue = e.fallbackDueOf(ctx, pr.ID)
 	if job.kind == pipeline.KindRereview {
 		f := e.factsFor(ctx, pr, *w, e.now())
 		e.deltaFacts(ctx, pr, &f)

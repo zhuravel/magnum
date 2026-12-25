@@ -6,7 +6,8 @@ package engine
 // restart, then sat seven hours through six pushes). A round that ended
 // because of magnum is refunded: rounds_today goes back down and
 // last_round_started_at back to the round before, so neither the cap nor
-// the re-review interval holds the PR for it.
+// the re-review interval holds the PR for it. So is the refused round that
+// its PR's fallback judge does again (refundRefused, judge_fallback.go).
 
 import (
 	"context"
@@ -29,6 +30,7 @@ const (
 	RefundInfra       = "infra"        // an infrastructure failure paused dispatch
 	RefundLogin       = "login"        // the judge's login was gone before it took a prompt: the kind paused
 	RefundShell       = "shell"        // a restart kept the checkout under a shell command that still runs
+	RefundRefused     = "refused"      // the provider refused the round, which the PR's fallback judge does again
 )
 
 // recordStart remembers that enterReviewing recorded job's round start
@@ -197,6 +199,8 @@ func refundWhy(reason string) string {
 		return "an infrastructure failure"
 	case RefundShell:
 		return "a shell command still ran in the checkout, so the restart could not switch it"
+	case RefundRefused:
+		return "its model provider refused it, and another judge does it again"
 	}
 	return reason
 }
