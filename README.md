@@ -891,7 +891,9 @@ incidents today: 4 repaired by code, 1 stayed broken and needed you: example/app
 An incident *stayed broken and needed you* when a repair, or every retry, had failed first: a round that failed
 on every try, a judge that left no review after its nudge, an agent that did not stop, a slot whose release was
 given up. A decision that waits for you (a held review, a finding the fixer left to you), a stop for safety and a
-wait that ends by itself (a usage limit, a login, the network) are no incidents. An incident counts once a day,
+wait that ends by itself (a usage limit, a login, the network) are no incidents. An agent stuck on a lost login
+is one, once the login is back: repaired by code when magnum replaced the agent, and needing you when that failed or
+magnum had to leave the agent. A login that you renew is none. An incident counts once a day,
 however often its event repeats; the same thing that worked and broke again counts again. `magnum stats --incidents --since 2026-12-24` prints the
 same line for each local day since that date and ends with the count over the period and how those incidents ended:
 
@@ -911,7 +913,7 @@ ended *by your command* only when a command acted on the broken thing and nothin
 review waits in line behind it. `magnum open` is a look, never an end. When a person did something and the events do not
 say that it ended the thing, the end is *not known*. Without a magnum command of yours it ended by a new push, a new build
 or config, a review request on GitHub, the PR's close or *by code*; a step outside magnum, such as a process you ended
-by hand, leaves no event. Nothing counts as repaired by code once a person did something about the same PR or slot. An
+by hand, leaves no event. When an agent of the PR went away outside magnum and no command came, the end is *not known* too. Nothing counts as repaired by code once a person did something about the same PR or slot. An
 incident that began before the first day is counted too, on a line of its own, when it ended in the period or is open
 and had a step of yours in it.
 

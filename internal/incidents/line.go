@@ -77,6 +77,9 @@ func (i Incident) endWords() string {
 	case EndClosed:
 		return "with the PR closed"
 	case EndNotKnown:
+		if i.Ended == "" {
+			return "in a way not known"
+		}
 		return "in a way not known, after a step of yours: " + i.Ended
 	}
 	return ""

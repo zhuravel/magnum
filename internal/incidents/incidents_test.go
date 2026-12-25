@@ -88,7 +88,7 @@ func TestEveryKindOfTheTableIsStillInTheCode(t *testing.T) {
 	if len(missing) < len(Rows)/2 {
 		t.Fatalf("only %d kinds read from the table", len(missing))
 	}
-	for _, dir := range []string{"agents", "app", "cleanup", "engine", "pipeline", "slots", "store"} {
+	for _, dir := range []string{"agents", "app", "cleanup", "cli", "engine", "pipeline", "slots", "store"} {
 		err := filepath.WalkDir(filepath.Join("..", dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err

@@ -29834,6 +29834,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests, failing first: TestARestartReloadsTheNudgesAgentInsteadOfKickstartingIt,
     TestARestartSaysWhenTheNudgesAgentCannotSpawn, TestARestartLeavesNoNudgesAgentUnloaded,
     TestARestartKickstartsANudgesAgentWithoutItsPlist and TestDoctorWarnsOfANudgeAgentLaunchdCannotSpawn.
+- **An agent stuck on a lost login is one incident, of the attention it raises** (2026-12-25). The login repair writes
+  its own events, and an agent that magnum leaves also raises its PR as `agent_busy`. Both have the cause `agent_busy`
+  in `internal/incidents/table.go`, so one stuck agent counts once with no rule for it: `login.repaired` is a repair by
+  code, `login.repair_failed` and `login.needs_person` need a person. `login.repair_none` is no incident: the agent
+  changed right before the try, nobody is asked, and `login.needs_person` follows if that lasts. A login that a person
+  renews, with `pr.login_back` after it, is a wait. A raise whose cause is a pin, a person in the panes or a login that
+  nothing proves is judged by hand, since an operator agent could not have ended it alone.
+  Two ends changed with it, for every cause. `magnum unpin` makes the end a doubt: the pin kept magnum off, so "no
+  magnum command ended it" was false when the repair followed the unpin. An agent that went away outside magnum with no
+  command is an end not known, and no longer "by code": after a failed replacement magnum does nothing more.
+  The phone's events are messages about waits that other events count, and `nudge.restart_failed` belongs to a restart
+  a person runs and that tells them; none is an incident. Tests: internal/incidents (login_test.go);
+  TestAStuckLoginCountsOnceInTheDailyLine (engine, on the events the login repair writes). No new dependencies.
 
 ## The factory (2026-11-03)
 

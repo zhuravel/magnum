@@ -146,6 +146,8 @@ var Steps = []Step{
 		Why: "`magnum resume`: the end of a pause of an agent kind is a person's"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", ""}, By: EndNotKnown, Ends: []string{"launches"}, Command: "resume", Words: "agent CLI resumed",
 		Why: "before the field `by`: you or a probe"},
+	{Kind: "pr.unpinned", By: EndNotKnown, Command: "unpin", Words: "unpinned",
+		Why: "`magnum unpin`, or a command that unpins first: a pin keeps magnum off the PR, so its end can be what let a repair or a round go on"},
 	{Kind: "agent.lost", Says: " session lost (pane or agent gone)", Gone: true,
 		Why: "closed by hand or crashed; magnum's own ends of a session, and one it resumes by itself, use other words"},
 
@@ -175,7 +177,6 @@ var NotSteps = []Skip{
 	{Kind: "pr.snoozed", Why: "the PR's attention stays"},
 	{Kind: "pr.unsnoozed", Why: "the PR's attention stays"},
 	{Kind: "pr.pinned", Why: "it keeps magnum off the slot"},
-	{Kind: "pr.unpinned", Why: "a review that comes with it writes pr.forced"},
 	{Kind: "pr.codex_flag_cleared", Why: "it ends a stop for safety, which is no incident"},
 	{Kind: "fix.start", Why: "`magnum fix` or the daemon's own fix: it answers a review, and its push counts as a push"},
 	{Kind: "fix.decided", Why: "a decision on a finding, which is no incident"},
@@ -212,6 +213,9 @@ var Origins = []OriginRow{
 	{Cause: "failed", Data: Field{"stage", "checkout"}, Is: OriginNotKnown, Why: "the stage of every failure that no other stage fits"},
 	{Cause: "overloaded", Is: OriginMagnum, Why: "the agent API"},
 	{Cause: "needs_attention", Is: OriginMagnum, Why: "the judge, an agent"},
+	{Cause: "agent_busy", Data: Field{"cause", "pinned"}, Is: OriginNotKnown, Why: "a pin of a person's kept magnum from the agent"},
+	{Cause: "agent_busy", Data: Field{"cause", "person"}, Is: OriginNotKnown, Why: "a person typed in the PR's panes, so magnum left the agent"},
+	{Cause: "agent_busy", Data: Field{"cause", "login_unproven"}, Is: OriginNotKnown, Why: "the login may still be gone, which only a person can renew"},
 	{Cause: "agent_busy", Is: OriginMagnum, Why: "an agent"},
 	{Cause: "shell_hold", Is: OriginMagnum, Why: "a pane"},
 	{Cause: "incomplete", Is: OriginMagnum, Why: "a reviewer, an agent"},
@@ -306,7 +310,7 @@ func (t *trouble) close(at time.Time, closed bool) {
 		t.end = EndNotKnown
 	case t.other != "":
 		t.end = t.other
-	case t.last != nil:
+	case t.last != nil, t.gone: // an agent that went away outside magnum is no repair of its
 		t.end = EndNotKnown
 	default:
 		t.end = EndCode
