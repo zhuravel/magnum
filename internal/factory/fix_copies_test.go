@@ -52,6 +52,7 @@ type fakeFixes struct {
 	onMove     func(head string) // runs at each move that answers, with no lock held (a rig's checkout follows it)
 	clone      string
 	cloneErr   error
+	onClone    func() // runs at each FixClone, with no lock held
 	// recreates says, for each claim, whether it carried your ask to
 	// recreate the fix copy's databases (fixwork.Ledger.Recreate).
 	recreates []bool
@@ -97,6 +98,12 @@ func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string
 }
 
 func (f *fakeCopies) FixClone(context.Context, registry.PRWork) (string, error) {
+	f.mu.Lock()
+	on := f.fix.onClone
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fix.cloneErr != nil {

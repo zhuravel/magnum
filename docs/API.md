@@ -22867,6 +22867,7 @@ func (c *ThreadClients) Summarizer(name string) (SummaryGitHub, bool)
 
 type ThreadReader interface {
 	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)
+	ReviewThreadsAtHead(ctx context.Context, owner, repo string, number int) (threads []github.Thread, head string, complete bool, err error)
 	AllReviews(ctx context.Context, owner, repo string, number int) ([]github.Review, bool, error)
 	IssueComments(ctx context.Context, owner, repo string, number int, stop func(github.PRComment) bool) ([]github.PRComment, bool, error)
 }
@@ -32659,6 +32660,11 @@ func (c *Client) ReviewThreads(ctx context.Context, owner, repo string, number i
     comments (Thread.PushNotes). A missing repository or pull request is an
     error matching ErrNotFound.
 
+func (c *Client) ReviewThreadsAtHead(ctx context.Context, owner, repo string, number int) (threads []Thread, head string, complete bool, err error)
+    ReviewThreadsAtHead is AllReviewThreads that also gives the pull request's
+    head as the same answers show it: a caller that says something of a head
+    compares it with the one it means. "" when the head moved between two pages.
+
 func (c *Client) Reviews(ctx context.Context, owner, repo string, number int) ([]Review, error)
     Reviews is AllReviews without saying whether the list is complete: for a
     reader that takes the first reviewsMaxPages pages as they are. A caller that
@@ -33249,7 +33255,11 @@ type Thread struct {
 	// StartDiffSide is the side a multi-line thread's first line is on, ""
 	// for a single-line thread.
 	StartDiffSide string
-	Resolved      bool
+	// SubjectType is what the thread is on: "LINE", or "FILE" for the whole
+	// file. A FILE thread reads as one of line 1 on the right side, and as
+	// outdated, all the same.
+	SubjectType string
+	Resolved    bool
 	// ResolvedBy is who resolved the thread (Account form: an App's login
 	// keeps its "[bot]"); "" for an unresolved thread and for a deleted
 	// account.

@@ -583,7 +583,7 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 // read that gives none makes the PR wait seenNoteRetry.
 func (e *Engine) seenNoteThreads(ctx context.Context, s *seenNotesStep) (threads []github.Thread, complete, ok bool) {
 	s.rec.Looked = s.now
-	if threads, complete, ok = e.notesThreads(ctx, "seen notes", opSeenNotes, s.w, s.polled, s.shown); ok {
+	if threads, _, complete, ok = e.notesThreads(ctx, "seen notes", opSeenNotes, s.w, s.polled, s.shown); ok {
 		return threads, complete, true
 	}
 	s.rec.Tried = s.now

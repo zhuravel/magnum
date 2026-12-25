@@ -47,6 +47,8 @@ type fakeThreads struct {
 	onRead func(what string)
 	// cut has GitHub list the review threads cut short (complete false).
 	cut bool
+	// heads are the PRs' heads as GitHub shows them, by number.
+	heads map[int]string
 	// errOn, when set, has err fail only the reads of what it names.
 	errOn string
 }
@@ -60,7 +62,7 @@ type threadRead struct {
 
 func newFakeThreads() *fakeThreads {
 	return &fakeThreads{threads: map[int][]github.Thread{}, reviews: map[int][]github.Review{}, comments: map[int][]github.PRComment{},
-		rates: map[string]github.RateLimit{}}
+		heads: map[int]string{}, rates: map[string]github.RateLimit{}}
 }
 
 func (f *fakeThreads) Reader(name string) (ThreadReader, bool) {
@@ -125,6 +127,13 @@ func (r fakeThreadReader) AllReviewThreads(ctx context.Context, _, _ string, num
 		out[i] = out[i].WithoutPushNotes() // as github.Client gives them
 	}
 	return out, !r.f.cut, nil
+}
+
+func (r fakeThreadReader) ReviewThreadsAtHead(ctx context.Context, owner, repo string, number int) ([]github.Thread, string, bool, error) {
+	out, complete, err := r.AllReviewThreads(ctx, owner, repo, number)
+	r.f.mu.Lock()
+	defer r.f.mu.Unlock()
+	return out, r.f.heads[number], complete, err
 }
 
 func (r fakeThreadReader) AllReviews(ctx context.Context, _, _ string, number int) ([]github.Review, bool, error) {

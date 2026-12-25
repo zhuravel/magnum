@@ -31,7 +31,9 @@ package factory
 // anything that leaves their place unsure does. The history is read off the
 // loop (provePushes), with a fetch of the PR's head when the clone lacks
 // it; the next tick reads the threads again and posts, so a reply that
-// landed meanwhile keeps the note away.
+// landed meanwhile keeps the note away. That read shows GitHub's head too:
+// when it is not the one the proof is of (a push magnum's poll has not
+// read), nothing is posted until magnum's row moves.
 //
 // The note answers nothing. Every reader of threads gets them from
 // github.Client.AllReviewThreads, which gives the notes apart from the
@@ -83,15 +85,14 @@ const (
 )
 
 // pushNotesRecord is push-notes.json: the head the count is of and how many
-// notes went out at it; the reviewers' words, by comment id, a note is
-// planned for (written before the calls) and those it was posted for (the
-// newest seenNotesPostedMax), with when the last one was; and, as
+// notes went out at it; the reviewers' words, by comment id, a note was
+// posted for (the newest seenNotesPostedMax), with when the last one was;
+// and, as
 // seenNotesRecord has them, the PR's print when a look left nothing to
 // note, when the threads were last read and when a look failed.
 type pushNotesRecord struct {
 	Head     string    `json:"head,omitempty"`
 	Notes    int       `json:"notes,omitempty"`
-	Planned  []int64   `json:"planned,omitempty"`
 	Posted   []int64   `json:"posted,omitempty"`
 	PostedAt time.Time `json:"posted_at,omitzero"`
 	Print    string    `json:"print,omitempty"`
@@ -118,6 +119,9 @@ type pushProof struct {
 	commits     map[int64][]string
 	err         error
 }
+
+// errNoPushClone is a proof with no clone to read the history in.
+var errNoPushClone = errors.New("the PR's fix has no clone yet")
 
 // pushWord is a reviewer's last word that may get a note: its comment's id
 // and time, its thread's first comment (thread), and the lines the thread
@@ -278,6 +282,9 @@ func (e *Engine) pushNotesPR(ctx context.Context, s *pushNoteStep, pass lookPass
 	}
 	proof := e.pushProofOf(s.w.ID, s.head)
 	switch {
+	case errors.Is(proof.err, errNoPushClone):
+		e.pushNotesLater(s)
+		return
 	case proof.err != nil:
 		e.log.Info("push notes: the history of the commented files", "work", s.w.ID, "err", textx.Clip(oneLine(proof.err.Error()), 300))
 		e.pushNotesLater(s)
@@ -291,14 +298,18 @@ func (e *Engine) pushNotesPR(ctx context.Context, s *pushNoteStep, pass lookPass
 	}
 	*reads++
 	s.rec.Looked = s.now
-	threads, complete, ok := e.notesThreads(ctx, "push notes", opPushNotes, s.w, s.polled, s.shown)
+	threads, head, complete, ok := e.notesThreads(ctx, "push notes", opPushNotes, s.w, s.polled, s.shown)
 	if !ok {
 		e.pushNotesLater(s)
 		return
 	}
+	if head != s.head { // the proof is of another head than GitHub's
+		e.pushNotesDone(s)
+		return
+	}
 	words := s.words(threads)
 	if slices.ContainsFunc(words, func(w pushWord) bool { _, asked := proof.commits[w.id]; return !asked }) {
-		e.provePushes(ctx, s, words, complete)
+		e.provePushes(s, words, complete)
 		return
 	}
 	words = slices.DeleteFunc(words, func(w pushWord) bool { return len(proof.commits[w.id]) == 0 })
@@ -334,8 +345,8 @@ func (e *Engine) pushNotesDone(s *pushNoteStep) {
 
 // words are the last words of other reviewers in threads that may get a
 // note (this file's doc), in GitHub's order. A thread on deleted lines, on
-// a whole file or whose first comment's commit GitHub does not name has no
-// lines git can follow.
+// a whole file (GitHub gives it line 1) or whose first comment's commit
+// GitHub does not name has no lines git can follow.
 func (s *pushNoteStep) words(threads []github.Thread) []pushWord {
 	is := func(c github.ThreadComment, logins ...string) bool {
 		a := github.Account(c.AuthorLogin, c.AuthorType)
@@ -349,7 +360,7 @@ func (s *pushNoteStep) words(threads []github.Thread) []pushWord {
 	for _, t := range threads {
 		all := t.AllComments()
 		if t.Resolved || !t.Outdated || len(all) == 0 || !reviewer(all[0]) || all[0].OriginalCommitOid == "" ||
-			t.DiffSide != "RIGHT" || t.StartDiffSide == "LEFT" || t.OriginalLine <= 0 {
+			t.SubjectType != "LINE" || t.DiffSide != "RIGHT" || t.StartDiffSide == "LEFT" || t.OriginalLine <= 0 {
 			continue
 		}
 		last := all[0]
@@ -373,8 +384,9 @@ func (s *pushNoteStep) words(threads []github.Thread) []pushWord {
 	return out
 }
 
-// pushNotesPost posts the notes of words as the fixer App, the record
-// written first and after each. A post that fails is logged and waits
+// pushNotesPost posts the notes of words as the fixer App, and records each
+// after it went out; a record that cannot be written stops them before the
+// first. A note whose record a crash lost is seen in its thread. A post that fails is logged and waits
 // seenNoteRetry; a note it left all the same is seen in its thread then.
 func (e *Engine) pushNotesPost(ctx context.Context, s *pushNoteStep, words []pushWord, proof pushProof) bool {
 	rd, ok := e.d.Threads.Reader(s.id.Name)
@@ -386,10 +398,6 @@ func (e *Engine) pushNotesPost(ctx context.Context, s *pushNoteStep, words []pus
 	if !ok {
 		e.pushNotesLater(s)
 		return false
-	}
-	s.rec.Planned = nil
-	for _, w := range words {
-		s.rec.Planned = append(s.rec.Planned, w.id)
 	}
 	if !e.keepPushNotes(s) {
 		return false
@@ -405,7 +413,6 @@ func (e *Engine) pushNotesPost(ctx context.Context, s *pushNoteStep, words []pus
 			e.pushNotesLater(s)
 			return false
 		}
-		s.rec.Planned = slices.DeleteFunc(s.rec.Planned, func(id int64) bool { return id == w.id })
 		s.rec.Posted = append(s.rec.Posted, w.id)
 		s.rec.Posted = slices.Clone(s.rec.Posted[max(0, len(s.rec.Posted)-seenNotesPostedMax):])
 		s.rec.PostedAt, s.rec.Notes = e.now(), s.rec.Notes+1
@@ -446,33 +453,35 @@ func (e *Engine) dropPushProof(id int64) {
 
 // provePushes asks git, off the loop, which commits up to the step's head
 // change the lines of words, all the PR's when whole, in the clone the PR's
-// fix works from; the next tick reads the answer. A PR with no clone yet
-// waits seenNoteRetry: only a fix's claim makes one.
-func (e *Engine) provePushes(ctx context.Context, s *pushNoteStep, words []pushWord, whole bool) {
-	clone, err := e.d.Copies.FixClone(ctx, s.w)
-	if err != nil || clone == "" {
-		e.pushNotesLater(s)
-		return
-	}
-	id, number, proof := s.w.ID, s.w.Number, pushProof{head: s.head, print: s.print, whole: whole}
+// fix works from; the next tick reads the answer. Where that clone is, is
+// asked off the loop too: a stat of it can hang with its volume. A PR with
+// no clone yet waits seenNoteRetry (errNoPushClone): only a fix's claim
+// makes one.
+func (e *Engine) provePushes(s *pushNoteStep, words []pushWord, whole bool) {
+	w, proof := s.w, pushProof{head: s.head, print: s.print, whole: whole}
 	e.pushed.mu.Lock()
 	if e.pushed.running == nil {
 		e.pushed.running, e.pushed.proofs = map[int64]bool{}, map[int64]pushProof{}
 	}
-	e.pushed.running[id] = true
+	e.pushed.running[w.ID] = true
 	e.pushed.mu.Unlock()
 	e.goBackground("the push notes' history", func(ctx context.Context) {
 		proof.err = errors.New("the read did not end") // a panic
 		defer func() {
 			e.pushed.mu.Lock()
-			delete(e.pushed.running, id)
-			e.pushed.proofs[id] = proof
+			delete(e.pushed.running, w.ID)
+			e.pushed.proofs[w.ID] = proof
 			e.pushed.mu.Unlock()
 			e.Kick()
 		}()
 		ctx, cancel := context.WithTimeout(ctx, e.lookFetchBound())
 		defer cancel()
-		proof.commits, proof.err = pushedChanges(ctx, e.d.Git, clone, number, proof.head, words)
+		clone, err := e.d.Copies.FixClone(ctx, w)
+		if err != nil || clone == "" {
+			proof.err = errNoPushClone
+			return
+		}
+		proof.commits, proof.err = pushedChanges(ctx, e.d.Git, clone, w.Number, proof.head, words)
 	})
 }
 

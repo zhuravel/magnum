@@ -60,6 +60,7 @@ const opFixThreads = "factory-fix"
 // them all (*github.Client).
 type ThreadReader interface {
 	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)
+	ReviewThreadsAtHead(ctx context.Context, owner, repo string, number int) (threads []github.Thread, head string, complete bool, err error)
 	AllReviews(ctx context.Context, owner, repo string, number int) ([]github.Review, bool, error)
 	IssueComments(ctx context.Context, owner, repo string, number int, stop func(github.PRComment) bool) ([]github.PRComment, bool, error)
 }

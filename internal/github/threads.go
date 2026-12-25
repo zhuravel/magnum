@@ -27,7 +27,11 @@ type Thread struct {
 	// StartDiffSide is the side a multi-line thread's first line is on, ""
 	// for a single-line thread.
 	StartDiffSide string
-	Resolved      bool
+	// SubjectType is what the thread is on: "LINE", or "FILE" for the whole
+	// file. A FILE thread reads as one of line 1 on the right side, and as
+	// outdated, all the same.
+	SubjectType string
+	Resolved    bool
 	// ResolvedBy is who resolved the thread (Account form: an App's login
 	// keeps its "[bot]"); "" for an unresolved thread and for a deleted
 	// account.
@@ -105,10 +109,11 @@ var threadsQuery = fmt.Sprintf(`query($owner: String!, $name: String!, $number: 
   `+rateLimitFields+`
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      headRefOid
       reviewThreads(first: $first, after: $cursor) {
         pageInfo { hasNextPage endCursor }
         nodes {
-          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
+          id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide subjectType
           resolvedBy { login __typename }
           comments(first: %d) {
             totalCount
@@ -175,15 +180,23 @@ func (c *Client) ReviewThreads(ctx context.Context, owner, repo string, number i
 // threads, the later ones left out. A caller that acts on what the list
 // lacks (no open thread of another reviewer) reads it.
 func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]Thread, bool, error) {
+	out, _, complete, err := c.ReviewThreadsAtHead(ctx, owner, repo, number)
+	return out, complete, err
+}
+
+// ReviewThreadsAtHead is AllReviewThreads that also gives the pull request's
+// head as the same answers show it: a caller that says something of a head
+// compares it with the one it means. "" when the head moved between two
+// pages.
+func (c *Client) ReviewThreadsAtHead(ctx context.Context, owner, repo string, number int) (threads []Thread, head string, complete bool, err error) {
 	if err := checkRepo(owner, repo); err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	if number <= 0 {
-		return nil, false, fmt.Errorf("github: invalid pull request number %d", number)
+		return nil, "", false, fmt.Errorf("github: invalid pull request number %d", number)
 	}
 	op := fmt.Sprintf("review threads %s/%s#%d", owner, repo, number)
 	out := []Thread{}
-	complete := false
 	var cursor any // nil: the first page
 	// budget is how many threads the pages may still ask for, so pages made
 	// smaller for an answer that was cut (ErrAnswerTooLarge) still read up
@@ -194,6 +207,7 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 		var data struct {
 			Repository *struct {
 				PullRequest *struct {
+					HeadRefOid    string `json:"headRefOid"`
 					ReviewThreads struct {
 						PageInfo struct {
 							HasNextPage bool   `json:"hasNextPage"`
@@ -210,6 +224,7 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 							OriginalStartLine *int       `json:"originalStartLine"`
 							DiffSide          string     `json:"diffSide"`
 							StartDiffSide     string     `json:"startDiffSide"`
+							SubjectType       string     `json:"subjectType"`
 							ResolvedBy        *actorJSON `json:"resolvedBy"`
 							Comments          struct {
 								TotalCount int                 `json:"totalCount"`
@@ -238,15 +253,20 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 			_, notFound, err = c.graphql(ctx, op, threadsQuery, vars, &data)
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, "", false, err
 		}
 		if len(notFound) > 0 || data.Repository == nil || data.Repository.PullRequest == nil {
-			return nil, false, &APIError{Op: op, Errors: notFoundOr(notFound, op)}
+			return nil, "", false, &APIError{Op: op, Errors: notFoundOr(notFound, op)}
 		}
 		rt := data.Repository.PullRequest.ReviewThreads
+		if at := data.Repository.PullRequest.HeadRefOid; cursor == nil {
+			head = at
+		} else if at != head {
+			head = ""
+		}
 		for _, n := range rt.Nodes {
-			t := Thread{ID: n.ID, Path: n.Path, DiffSide: n.DiffSide, StartDiffSide: n.StartDiffSide, Resolved: n.IsResolved,
-				Outdated: n.IsOutdated, CommentCount: n.Comments.TotalCount}
+			t := Thread{ID: n.ID, Path: n.Path, DiffSide: n.DiffSide, StartDiffSide: n.StartDiffSide, SubjectType: n.SubjectType,
+				Resolved: n.IsResolved, Outdated: n.IsOutdated, CommentCount: n.Comments.TotalCount}
 			if n.ResolvedBy != nil {
 				t.ResolvedBy = Account(n.ResolvedBy.Login, n.ResolvedBy.Typename)
 			}
@@ -282,12 +302,12 @@ func (c *Client) AllReviewThreads(ctx context.Context, owner, repo string, numbe
 		cursor = rt.PageInfo.EndCursor
 	}
 	if err := c.readTails(ctx, op, out); err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	for i := range out {
 		out[i] = out[i].WithoutPushNotes()
 	}
-	return out, complete, nil
+	return out, head, complete, nil
 }
 
 // readTails sets the Tail of each thread of ts that has more comments than

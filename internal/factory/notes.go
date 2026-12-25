@@ -83,7 +83,8 @@ func (e *Engine) notesLook(ctx context.Context, what string, w registry.PRWork) 
 
 // notesThreads reads PR work w's review threads for the pass called what
 // (op labels the call) as its watch's poll identity, under the fix lane's
-// bound, and whether GitHub listed them all. A read that fails is logged,
+// bound, whether GitHub listed them all, and the PR's head as that answer
+// shows it ("" when it moved meanwhile). A read that fails is logged,
 // and one that shows a comment magnum's poll has not read yet (a reply its
 // row of the PR does not show) gives no threads either (ok false): the
 // caller waits seenNoteRetry. A comment is unread when it is newer than
@@ -94,21 +95,21 @@ func (e *Engine) notesLook(ctx context.Context, what string, w registry.PRWork) 
 // moves only with a details read, and is GitHub's clock, as a comment's
 // time is. A row with no such time shows nothing.
 func (e *Engine) notesThreads(ctx context.Context, what, op string, w registry.PRWork, polled, shown time.Time) (threads []github.Thread,
-	complete, ok bool) {
+	head string, complete, ok bool) {
 	owner, name, _ := strings.Cut(w.Repo, "/")
 	rd, _, err := e.threadReader(w)
 	if err == nil {
 		rctx, cancel := context.WithTimeout(github.WithOp(ctx, op), e.fixReadFor())
 		defer cancel()
-		threads, complete, err = rd.AllReviewThreads(rctx, owner, name, w.Number)
+		threads, head, complete, err = rd.ReviewThreadsAtHead(rctx, owner, name, w.Number)
 	}
 	if err != nil {
 		e.log.Warn(what+": read the PR's review threads", "work", w.ID, "err", textx.Clip(oneLine(err.Error()), 300))
-		return nil, false, false
+		return nil, "", false, false
 	}
 	unread := func(c github.ThreadComment) bool { return c.CreatedAt.After(polled) || c.CreatedAt.After(shown) }
 	if slices.ContainsFunc(threads, func(t github.Thread) bool { return slices.ContainsFunc(t.AllComments(), unread) }) {
-		return nil, false, false
+		return nil, "", false, false
 	}
-	return threads, complete, true
+	return threads, head, complete, true
 }

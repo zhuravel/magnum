@@ -50348,8 +50348,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     files, cuts long patches, and cannot say through whose merge a line came. The lines are followed from the commit
     the thread was started on through every hunk. A merge that changes them, a rename, a delete, a change that reaches
     beyond them or a commit off the chain (a force push) ends the search: unsure is no note. A PR whose clone is not
-    there yet waits. The log runs off the loop, and the next tick reads the threads again before it posts, so a reply
-    that landed meanwhile keeps the note away.
+    there yet waits. The clone's lookup and the log run off the loop, since the clone's volume can hang, and the next
+    tick reads the threads again before it posts, so a reply that landed meanwhile keeps the note away.
+  - That read asks GitHub for the PR's head and each thread's `subjectType` too, in the same query. A head that is not
+    the one the proof is of (a push the poll has not read) posts nothing until magnum's row moves. A comment on a whole
+    file reads as one on line 1 and as outdated, so only a thread whose subject is `LINE` gets a note.
   - The note answers nothing, and one place holds that: `github.Client.AllReviewThreads` gives push notes apart from a
     thread's comments (`Thread.PushNotes`), so the look, the fixer's file, calls, decisions, the merge line, the judge's
     threads, the learning reads, `magnum comment` and `magnum fix-reply` read the thread as before it. A flag that each
@@ -50360,8 +50363,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The poll leaves it out of a PR's last activity as it does the seen note, and `repliesOf` never counted the App's
     reply in a thread magnum did not start. `magnum comment` posts as the same App, whose own reviews are no new round.
     The fix skill's look before each reply reads GitHub itself, so it says in one sentence that a push note is no answer.
-  - One note for each word of a reviewer, by the thread's own notes and by `push-notes.json`, written before the post.
-    At most 5 between two polls, since the poll reads a PR's ten newest reviews behind magnum's own and each note is
+  - One note for each word of a reviewer, by the thread's own notes and by `push-notes.json`, written after each
+    post: after a crash between the two, the note in the thread keeps it to one. At most 5 between two polls, since the poll reads a PR's ten newest reviews behind magnum's own and each note is
     one, and 20 a head.
   Tests: `TestAPushThatChangesACommentsLinesGetsOneNote` (the live case) and the tests beside it (internal/factory),
   `TestRealFileHistoryFollowsAFileAlongThePRsCommits`, `TestReviewThreadsGiveThePushNotesApart`,

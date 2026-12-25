@@ -109,3 +109,32 @@ func TestAPushNoteIsNoActivity(t *testing.T) {
 		}
 	}
 }
+
+// The threads' query reads what a thread is on, which alone tells a comment
+// on a whole file from one on line 1, and the head the threads are of; a
+// head that moved between two pages is none.
+func TestReviewThreadsReadTheirSubjectAndTheHead(t *testing.T) {
+	for name, tc := range map[string]struct{ second, want string }{"one head": {"aaa", "aaa"}, "a push between the pages": {"bbb", ""}} {
+		page := func(head, subject, more string) string {
+			return `{"data":{"repository":{"pullRequest":{"headRefOid":"` + head + `","reviewThreads":{"pageInfo":{"hasNextPage":` + more + `,"endCursor":"c1"},"nodes":[
+			 {"id":"PRRT_1","isOutdated":true,"path":"a.go","line":1,"originalLine":1,"diffSide":"RIGHT","subjectType":"` + subject + `",
+			  "comments":{"totalCount":1,"nodes":[{"databaseId":1,"body":"x","createdAt":"2026-10-03T09:00:00Z","author":null}]}}]}}}}}`
+		}
+		f := &execx.Fake{Rules: []execx.Rule{gqlRule(t, func(_ execx.Cmd, req gqlReq) (execx.Result, error) {
+			if q := oneLine(req.Query); !strings.Contains(q, "headRefOid reviewThreads(") || !strings.Contains(q, "startDiffSide subjectType") {
+				t.Errorf("query lacks the head or the subject: %s", q)
+			}
+			if req.Variables["cursor"] == nil {
+				return okResult(compact(t, page("aaa", "FILE", "true")))
+			}
+			return okResult(compact(t, page(tc.second, "LINE", "false")))
+		})}}
+		got, head, complete, err := (&Client{Run: f}).ReviewThreadsAtHead(context.Background(), "talkable", "talkable", 5)
+		if err != nil || !complete || len(got) != 2 || len(f.Calls) != 2 {
+			t.Fatalf("%s: threads %+v, complete %v, %d calls, err %v", name, got, complete, len(f.Calls), err)
+		}
+		if head != tc.want || got[0].SubjectType != "FILE" || got[1].SubjectType != "LINE" {
+			t.Errorf("%s: head %q, subjects %q and %q; want %q, FILE and LINE", name, head, got[0].SubjectType, got[1].SubjectType, tc.want)
+		}
+	}
+}

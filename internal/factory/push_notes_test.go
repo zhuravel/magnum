@@ -1,13 +1,16 @@
 package factory
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -114,11 +117,19 @@ func (r *pushNoteRig) merge(at time.Time) string {
 	return r.git("rev-parse", "HEAD")
 }
 
-// pushed makes sha the PR's head, which magnum's poll saw at at.
+// pushed makes sha the PR's head, on GitHub too, which magnum's poll saw at at.
 func (r *pushNoteRig) pushed(sha string, at time.Time) {
 	r.edit(appPR, func(l *FixLook) {
 		l.PR.HeadSHA, l.PR.HeadChangedAt, l.PR.ActivityAt, l.PR.GHUpdatedAt = sha, at, new(at), new(at)
 	})
+	r.githubHead(sha)
+}
+
+// githubHead makes sha the PR's head on GitHub alone.
+func (r *pushNoteRig) githubHead(sha string) {
+	r.gh.mu.Lock()
+	defer r.gh.mu.Unlock()
+	r.gh.heads[7] = sha
 }
 
 func (r *pushNoteRig) phase(phase string) {
@@ -132,7 +143,8 @@ func (r *pushNoteRig) phase(phase string) {
 // comment is the outdated thread rev-ann, a member, started on line 10 of
 // pushFile at the PR's first commit, an hour ago.
 func (r *pushNoteRig) comment(id int64) github.Thread {
-	return github.Thread{ID: fmt.Sprintf("PRRT_%d", id), Path: pushFile, OriginalLine: 10, DiffSide: "RIGHT", Outdated: true, CommentCount: 1,
+	return github.Thread{ID: fmt.Sprintf("PRRT_%d", id), Path: pushFile, OriginalLine: 10, DiffSide: "RIGHT", SubjectType: "LINE", Outdated: true,
+		CommentCount: 1,
 		Comments: []github.ThreadComment{{ID: id, AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER",
 			Body: "Ten is wrong here.", URL: fmt.Sprintf("%s#discussion_r%d", appPage, id), CreatedAt: t0.Add(-time.Hour), OriginalCommitOid: r.first}}}
 }
@@ -379,6 +391,7 @@ func TestAPushNoteGoesOnlyWhereAReviewerWaits(t *testing.T) {
 		{"the author's thread", root("zhuravel", "User", "OWNER"), false},
 		{"on deleted lines", func(th github.Thread) github.Thread { th.DiffSide = "LEFT"; return th }, false},
 		{"from a deleted line", func(th github.Thread) github.Thread { th.StartDiffSide, th.OriginalStartLine = "LEFT", 9; return th }, false},
+		{"of a kind GitHub does not name", func(th github.Thread) github.Thread { th.SubjectType = ""; return th }, false},
 		{"on a commit GitHub no longer names", func(th github.Thread) github.Thread { th.Comments[0].OriginalCommitOid = ""; return th }, false},
 		{"on a commit the clone does not have", func(th github.Thread) github.Thread {
 			th.Comments[0].OriginalCommitOid = strings.Repeat("d", 40)
@@ -470,6 +483,119 @@ func TestNoPushNoteOnAPRThatIsNotReadyForOne(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A comment on a whole file reads as one on line 1 of the right side, and as
+// outdated, whatever changed: a commit that changes line 1 says nothing of
+// it. The same thread on the line itself gets the note.
+func TestACommentOnAWholeFileGetsNoPushNote(t *testing.T) {
+	for kind, noted := range map[string]bool{"FILE": false, "LINE": true} {
+		t.Run(kind, func(t *testing.T) {
+			r := newPushNoteRig(t)
+			sha := r.commit("line 1", t0.Add(-31*time.Minute), pushLines(map[int]string{1: "one", 10: "ten"}))
+			r.pushed(sha, t0.Add(-30*time.Minute))
+			th := r.comment(701)
+			th.Line, th.OriginalLine, th.SubjectType = 1, 1, kind
+			r.gh.set(7, th)
+			r.look()
+			want := map[int64]string{}
+			if noted {
+				want[701] = pushNote(sha)
+			}
+			r.wantPushNotes(want)
+		})
+	}
+}
+
+// A push that magnum's poll has not read yet: the threads GitHub shows are
+// of another head than the one the proof is of, whose commit may be gone. The
+// note waits for the row to move, with no more reads until then, and then
+// names what the new head holds.
+func TestNoPushNoteOfAHeadGitHubNoLongerShows(t *testing.T) {
+	r := newPushNoteRig(t)
+	r.fixPushed()
+	r.gh.set(7, r.comment(701))
+	r.git("reset", "--quiet", "--hard", r.first)
+	next := r.commit("fix ten again", t0.Add(-20*time.Minute), pushLines(map[int]string{10: "10"}))
+	r.githubHead(next)
+	r.look()
+	r.wantPushNotes(map[int64]string{})
+	n := r.gh.threadReads()
+	r.look()
+	if got := r.gh.threadReads(); got != n || n != 1 {
+		t.Errorf("the threads were read %d times, then %d: want one read until the row moves", n, got)
+	}
+	r.pushed(next, t0.Add(-15*time.Minute))
+	r.look()
+	r.wantPushNotes(map[int64]string{701: pushNote(next)})
+}
+
+// The head moves on GitHub between the proof and the post.
+func TestNoPushNoteWhenTheHeadMovesAfterTheProof(t *testing.T) {
+	r := newPushNoteRig(t)
+	r.fixPushed()
+	r.gh.set(7, r.comment(701))
+	r.polled()
+	r.e.pushNotes(r.ctx)
+	r.e.waitBackground()
+	r.githubHead(strings.Repeat("e", 40))
+	r.look()
+	r.wantPushNotes(map[int64]string{})
+}
+
+// Where the clone is can take a stat of a volume that hangs, so the tick
+// never waits for it.
+func TestThePushNotesCloneIsLookedUpOffTheLoop(t *testing.T) {
+	r := newPushNoteRig(t)
+	sha := r.fixPushed()
+	r.gh.set(7, r.comment(701))
+	held := make(chan struct{})
+	release := sync.OnceFunc(func() { close(held) })
+	defer release()
+	r.copies.mu.Lock()
+	r.copies.fix.onClone = func() { <-held }
+	r.copies.mu.Unlock()
+	r.polled()
+	passed := make(chan struct{})
+	go func() { defer close(passed); r.e.pushNotes(r.ctx) }()
+	select {
+	case <-passed:
+	case <-time.After(10 * time.Second):
+		t.Error("the pass waits for the clone's volume")
+	}
+	release()
+	<-passed
+	r.e.waitBackground()
+	r.look()
+	r.wantPushNotes(map[int64]string{701: pushNote(sha)})
+}
+
+// A PR with no clone yet waits ten minutes a time and says nothing in the
+// log: only a fix's claim makes the clone.
+func TestAPushNoteWaitsForTheCloneQuietly(t *testing.T) {
+	r := newPushNoteRig(t)
+	var logs bytes.Buffer
+	r.e.log = slog.New(slog.NewTextHandler(&logs, nil))
+	sha := r.fixPushed()
+	r.gh.set(7, r.comment(701))
+	cloneErr := func(err error) {
+		r.copies.mu.Lock()
+		defer r.copies.mu.Unlock()
+		r.copies.fix.cloneErr = err
+	}
+	cloneErr(errors.New("no clone of example/app yet"))
+	r.look()
+	r.look()
+	if n := r.gh.threadReads(); n != 1 {
+		t.Errorf("the threads were read %d times within ten minutes, want once", n)
+	}
+	if strings.Contains(logs.String(), "push notes") {
+		t.Errorf("a clone that is not there yet is logged: %s", logs.String())
+	}
+	cloneErr(nil)
+	r.clock.Add(seenNoteRetry)
+	r.look()
+	r.wantPushNotes(map[int64]string{701: pushNote(sha)})
 }
 
 // A clone that lacks the PR's head gets it by a fetch, off the loop.
