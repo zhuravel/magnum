@@ -126,10 +126,11 @@ type Agents interface {
 	// which is no dialog (login_wait.go); it presses nothing.
 	LoggedOut(ctx context.Context, s store.Session) (bool, error)
 	// LoginStuck proves a session stuck on a lost login from its CLI's own
-	// record, or says what is missing; ReplaceLoggedOut proves it again and
-	// ends its process by one signal, with no key (login_repair.go).
+	// record, or says what is missing; ReplaceLoggedOut proves it again,
+	// asks recheck right before it acts, and ends its process by one
+	// signal, with no key (login_repair.go).
 	LoginStuck(ctx context.Context, s store.Session) (agents.LoginEnd, agents.LoginHold, error)
-	ReplaceLoggedOut(ctx context.Context, s store.Session, end agents.LoginEnd) error
+	ReplaceLoggedOut(ctx context.Context, s store.Session, end agents.LoginEnd, recheck func(context.Context) error) error
 	Park(ctx context.Context, pr store.PR) error
 	// ParkHard is Park for an agent that will not quit: one still its
 	// pane's foreground process after ctrl+c and its kind's exit keys has

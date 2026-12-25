@@ -623,6 +623,9 @@ func (e *Engine) health(ctx context.Context) {
 		}
 		if p.Reason == string(agents.HealthLoginRequired) && e.d.Agents != nil {
 			if err := e.d.Agents.Preflight(ctx, tool); err != nil {
+				if errors.Is(err, agents.ErrLoginRequired) {
+					e.setKV(ctx, kvLoginLost(tool), store.FormatTime(now)) // login_repair.go: a check that passes later found it changed
+				}
 				e.setKV(ctx, store.KVToolPausedUntil(tool), store.FormatTime(now.Add(loginRecheck)))
 				e.log.Info("still paused", "tool", tool, "reason", p.Reason, "err", err)
 				continue
@@ -643,9 +646,6 @@ func (e *Engine) health(ctx context.Context) {
 					tool, p.Reason, humanDuration(loginStampHold)), nil)
 				continue
 			}
-		}
-		if p.Reason == string(agents.HealthLoginRequired) && e.d.Agents != nil {
-			e.setKV(ctx, kvLoginProved(tool), store.FormatTime(now)) // login_repair.go: by the check, not by time
 		}
 		e.clearToolPause(ctx, tool)
 		e.event(ctx, "info", "tool:"+tool, "tool.resumed", fmt.Sprintf("%s pause (%s) ended", tool, p.Reason), nil)

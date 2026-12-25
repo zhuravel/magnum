@@ -9791,21 +9791,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
   at once, and the daemon parked the session and reviewed the latest head by itself within a minute. Ending the process
   is the wrong step for an agent that asks a question or that a person works with, so magnum does it on proof, and once.
   - The proof (`agents.Manager.LoginStuck`): the last user or assistant record of the session's own transcript is the
-    one Claude Code writes for an API call its login failed (`isApiErrorMessage`, `error: "authentication_failed"`),
-    after magnum's last prompt in the file's own order; only bookkeeping rows may follow it. The screen's words, a
-    warning and a subagent's error prove nothing. Its pane must be blocked for the login, no run of it in flight, no
-    dialog on its screen and its composer bare. `LoggedOut`, which reads words on the screen, serves only what harms
-    nobody when wrong (not to call an agent busy, the words of a wait). Codex writes no such record, so a Codex
-    session is never replaced: the PR needs you.
-  - The login (`Engine.loginProved`): a login check passed after that turn failed. The check that ended the kind's
-    pause counts. A pause that ended by time or by `magnum resume` does not: then the login file or the account must
-    have changed after the failure, and a check asked now must pass.
-  - Nobody there: a pin, a held slot, a person in the PR's panes since the failure or within `human_cooldown`, and any
-    of these that cannot be read, keep the agent.
+    one Claude Code writes for an API call its login failed (`isApiErrorMessage`, `error: "authentication_failed"`), in
+    the turn that magnum's newest prompt began. Any prompt or command after that one is a person's, also when its turn
+    failed on the login too. The screen's words, a warning and a subagent's error prove nothing. The pane must be
+    blocked for the login, no run of the session in flight, no dialog on its screen and its composer bare. `LoggedOut`,
+    which reads words on the screen, serves only what harms nobody when wrong (not to call an agent busy, the words of
+    a wait). Codex writes no such record, so a Codex session is never replaced: the PR needs you.
+  - The process: a lost login blocks every Claude Code at once, a person's own in the same pane too, so the record and
+    the block name no process. The one that leads the pane must be the kind's program and run the session's
+    conversation, by what a quit's keys need already: the pane is still the session's, and herdr's `agent_session`, or
+    off herdr the record its own hooks left in the registry, names the conversation and this process
+    (`conversationGap`). That record outlives a restart of the daemon and a turn that ends on the error. A wrapper that
+    leads the pane, a terminal of another machine, and no record mean no signal.
+  - The login (`Engine.loginProved`): a check that passes proves nothing alone, since it passes with a login its
+    service no longer takes. Either a turn of the same kind, prompted after the failure, brought its result; or the
+    login changed after the failure (a check failed after it, or its file or its account changed) and a check asked now
+    passes. A login that came back unchanged with neither asks a person.
+  - Nobody there: a pin, a held slot, a person in the PR's panes since the prompt whose turn failed or within
+    `human_cooldown`, and any of these that cannot be read, keep the agent. They are read again inside the pane's turn,
+    right before the signal. The wait for that turn ends after 30 seconds.
   - The act (`ReplaceLoggedOut`): under the PR's reservation all of it is read again and must be the same (pane,
-    conversation, run, time of the failure, and the process by pid and start). Then the process is read once more: it
-    must still lead the pane's foreground under the pane's shell, be named by the backend as the kind's program, and
-    have the same start. It gets one SIGTERM and no key. No group is signalled, no SIGKILL follows, and without a pid
+    conversation, run, time of the failure, and the process by pid and start). Then the process and its conversation
+    are read once more: it must still lead the pane's foreground under the pane's shell and have the same start. It gets one SIGTERM and no key. No group is signalled, no SIGKILL follows, and without a pid
     or a start nothing is sent. Once the pane is an idle shell the session parks as after any quit, and the next
     prompt resumes the conversation in a new process.
   - The signal goes through `agents.Deps.Signal`, which StopShell and EndLeftovers use already, with its fake. It is
@@ -9813,9 +9820,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     session: this one ends one process because of what its conversation says.
   - One try an incident (session and time of the failure), written to kv (`login.incident.<session>`) before the act,
     so a daemon's restart does not repeat it. A try that found the session changed did nothing and does not count.
-    After a failed try, or 20 minutes after the login is back when something is missing, the PR needs you
-    (`agent_busy`, with the plain cause) and goes back in line by itself once the agent is gone. A pin, a person at
-    work and a run in flight only wait.
+    After a failed try, or 20 minutes after the login is back when anything is missing or keeps changing, the PR needs
+    you (`agent_busy`, with the plain cause) and goes back in line by itself once the agent is gone. Only a pin or held
+    slot of yours and a person at work ask nobody: the first ends with your unpin, the second with the cooldown.
+    `TestEveryHoldOfALoginIncidentHasAnEnd` reads the reasons from the source, so a new one needs an end too.
   - The events, fixed shape: `login.incident`, `login.repair_begin`, `login.repair_none`, `login.repair_failed`,
     `login.repaired`, `login.needs_person`, each with `incident`, `session`, `role`, `kind`, `run`, `cause`,
     `failed_at` and `at`. Events and kv do for the query; a table of its own would hold the same.
@@ -9828,7 +9836,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     did nothing that evening, and a dialog can stand under an old login error); closing the pane (nothing proves which
     process that ends, and the person's screen goes with it); a second try; a try on a login pause's end by time.
   - Tests: `login_repair_test.go` (agents and engine); TestALoginLostInARoundEndsInOneReviewOfTheLatestHead replays
-    the evening.
+    the evening, and TestAnAgentThatOnlyASignalEndsIsReplacedByTheWholeDaemon runs it with the real agents.Manager.
 
 ## Screens and commands
 

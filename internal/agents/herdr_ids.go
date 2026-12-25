@@ -300,20 +300,12 @@ func (v herdrView) stale(s store.Session) string {
 // next tick, so a later quit reaches it). A pane that is not s's is logged
 // (warn), naming ids, never its text or directory.
 func (m *Manager) beforeKeys(ctx context.Context, s store.Session, pane string) (gone bool, err error) {
-	snap, err := m.d.Herdr.Snapshot(ctx)
+	snap, listed, why, err := m.paneTheirs(ctx, s, pane)
 	if err != nil {
 		return false, fmt.Errorf("read herdr before a key to pane %s: %w", pane, err)
 	}
-	if on := unlistedOn(snap, pane, store.Deref(s.HerdrWorkspaceID)); len(on) > 0 {
-		return false, fmt.Errorf("read herdr before a key to pane %s: %w", pane, errUnlisted(on))
-	}
-	p, ok := paneIndex(snap)[pane]
-	if !ok {
-		return true, nil
-	}
-	why := m.viewOf(ctx, s.PRID, snap, []store.Session{s}).paneReason(p, s)
-	if why == "" {
-		return false, nil
+	if !listed || why == "" {
+		return !listed, nil
 	}
 	name := store.Deref(s.AgentName)
 	if a, ok := snap.AgentByName(name); ok && name != "" && a.PaneID != "" && a.PaneID != pane {
@@ -324,6 +316,23 @@ func (m *Manager) beforeKeys(ctx context.Context, s store.Session, pane string) 
 	m.logAt(slog.LevelWarn, "agents: %s session %d: its pane %s is not its own any more (%s): no key sent; herdr lists its agent nowhere, so it counts as quit",
 		s.Role, s.ID, pane, notTheirs(why))
 	return true, nil
+}
+
+// paneTheirs reads herdr fresh for whether pane is session s's: listed
+// says whether herdr has the pane, why is paneReason's word against it (""
+// for none). A herdr that cannot say is an error.
+func (m *Manager) paneTheirs(ctx context.Context, s store.Session, pane string) (snap herdr.Snapshot, listed bool, why string, err error) {
+	if snap, err = m.d.Herdr.Snapshot(ctx); err != nil {
+		return snap, false, "", err
+	}
+	if on := unlistedOn(snap, pane, store.Deref(s.HerdrWorkspaceID)); len(on) > 0 {
+		return snap, false, "", errUnlisted(on)
+	}
+	p, listed := paneIndex(snap)[pane]
+	if !listed {
+		return snap, false, "", nil
+	}
+	return snap, true, m.viewOf(ctx, s.PRID, snap, []store.Session{s}).paneReason(p, s), nil
 }
 
 // notTheirs says in words what a reason other than idsOtherPR found in a

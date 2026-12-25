@@ -7,9 +7,9 @@ package engine
 // session and the time its turn failed, kept in kv (loginIncident) so that a
 // daemon's restart neither forgets nor repeats what was tried:
 //   - while its kind is paused for the login, the pause holds the PR;
-//   - then, once a login check passed after the failure and nothing speaks
-//     against it (loginLook), its process gets one SIGTERM, no key is typed, and the
-//     next prompt resumes its conversation in a new process;
+//   - then, once the login is proven to be back (loginProved) and nothing
+//     speaks against it (loginLook), its process gets one SIGTERM, no key is
+//     typed, and the next prompt resumes its conversation in a new process;
 //   - an attempt that failed is not repeated, and an incident nothing may be
 //     tried for within loginNeedsAfter of the login's return ends the same
 //     way: the PR needs you, with the plain cause.
@@ -58,32 +58,39 @@ const (
 type loginCause = agents.LoginHold
 
 const (
-	causeUnproven    loginCause = "login_unproven" // no login check passed after the failure
-	causePerson      loginCause = "person"         // a person typed in the PR's panes since the failure
-	causeActive      loginCause = "person_active"  // a person typed in them within human_cooldown
-	causePinned      loginCause = "pinned"         // the PR or its slot is pinned or held
-	causeFailed      loginCause = "replace_failed" // the one attempt failed
-	causeInterrupted loginCause = "interrupted"    // the daemon stopped during the one attempt
-	causeUnread      loginCause = "unread"         // a fact the replacement needs could not be read
+	causeUnproven    loginCause = "login_unproven"       // nothing proves that the login works again
+	causePerson                 = agents.LoginHoldPerson // a person typed in the PR's panes since the prompt whose turn failed
+	causeActive      loginCause = "person_active"        // a person typed in them within human_cooldown
+	causePinned      loginCause = "pinned"               // the PR or its slot is pinned or held
+	causeFailed      loginCause = "replace_failed"       // the one attempt failed
+	causeInterrupted loginCause = "interrupted"          // the daemon stopped during the one attempt
+	causeUnread      loginCause = "unread"               // a fact the replacement needs could not be read
+	causeChanged     loginCause = "changed"              // it changed right before each try, until loginNeedsAfter passed
 )
 
 // loginCauseWords are the causes as a PR's attention says them.
 var loginCauseWords = map[loginCause]string{
-	agents.LoginHoldNoProof:    "its own record does not say that its last turn ended on the login",
-	agents.LoginHoldDialog:     "its screen shows a dialog",
-	agents.LoginHoldDraft:      "its composer holds text",
-	agents.LoginHoldUnreadable: "its composer cannot be read",
-	agents.LoginHoldNoProcess:  "its process cannot be told for sure",
-	causeUnproven:              "no login check has passed since",
-	causePerson:                "someone typed in the PR's panes since",
-	causeFailed:                "the one try to end it failed",
-	causeInterrupted:           "the daemon stopped during the one try to end it",
-	causeUnread:                "what the replacement needs to know could not be read",
+	agents.LoginHoldNotLoggedOut: "its pane does not say for sure that it waits for its login",
+	agents.LoginHoldRunning:      "a run of it has not ended",
+	agents.LoginHoldNoProof:      "its own record does not say that its last turn ended on the login",
+	agents.LoginHoldDialog:       "its screen shows a dialog",
+	agents.LoginHoldDraft:        "its composer holds text",
+	agents.LoginHoldUnreadable:   "its composer cannot be read",
+	agents.LoginHoldNoProcess:    "its process cannot be told for sure",
+	agents.LoginHoldConversation: "nothing proves that its pane still runs its conversation",
+	causeUnproven:                "nothing proves that the login works again",
+	causePerson:                  "someone typed in the PR's panes since",
+	causeFailed:                  "the one try to end it failed",
+	causeInterrupted:             "the daemon stopped during the one try to end it",
+	causeUnread:                  "what the replacement needs to know could not be read",
+	causeChanged:                 "it changed each time magnum was about to end it",
 }
 
-// loginWaits are the causes that only wait: what holds the replacement ends
-// by itself or is yours already, and its own gate says so.
-var loginWaits = []loginCause{causeActive, causePinned, agents.LoginHoldRunning, agents.LoginHoldNotLoggedOut}
+// loginWaits are the only causes that ask nobody: a person at work there,
+// whose cooldown ends by itself, and your own pin or held slot, which holds
+// the PR's rounds with or without the incident and which its own gate names.
+// Every other one needs a person after loginNeedsAfter.
+var loginWaits = []loginCause{causeActive, causePinned}
 
 // loginIncident is one agent stuck on a lost login: what it is, when its
 // turn failed (zero while unproven), when magnum found it and saw its login
@@ -112,9 +119,11 @@ func (in loginIncident) id() string {
 // kvLoginIncident is session id's incident (loginIncident, JSON).
 func kvLoginIncident(id int64) string { return fmt.Sprintf("login.incident.%d", id) }
 
-// kvLoginProved is when a login check of kind last passed after its login
-// was lost: the check that ended the pause (health; never its end by time),
-// or loginProved's own. kvLoginChecked is when loginProved last asked.
+// kvLoginLost is when a login check of kind last failed (health): one that
+// passes later found the login changed since. kvLoginProved is when
+// loginProved's own check last passed on a login that changed,
+// kvLoginChecked when it last asked.
+func kvLoginLost(kind string) string    { return kind + ".login_lost_at" }
 func kvLoginProved(kind string) string  { return kind + ".login_proved_at" }
 func kvLoginChecked(kind string) string { return kind + ".login_checked_at" }
 
@@ -345,16 +354,10 @@ func (e *Engine) keepLogin(ctx context.Context, in loginIncident) {
 
 // loginLook reads everything the replacement of session s of pr rests on:
 // cause is "" only when all of it holds, and end is what proves the failed
-// turn (zero without a proof). A pin, a held slot and a person in the panes,
-// now or since the failure, keep the agent as it is, and so does any of
-// these facts that cannot be read.
+// turn (zero without a proof).
 func (e *Engine) loginLook(ctx context.Context, pr store.PR, s store.Session) (end agents.LoginEnd, cause loginCause) {
-	slot, has, err := e.slotOf(ctx, pr.ID)
-	switch {
-	case err != nil:
-		return end, causeUnread
-	case e.pinnedPR(ctx, pr) || has && (slot.Pinned || slot.HoldReason != nil):
-		return end, causePinned
+	if cause = e.loginKept(ctx, pr.ID, time.Time{}); cause != "" {
+		return end, cause
 	}
 	end, hold, err := e.d.Agents.LoginStuck(ctx, s)
 	switch {
@@ -364,13 +367,8 @@ func (e *Engine) loginLook(ctx context.Context, pr store.PR, s store.Session) (e
 	case hold != "":
 		return agents.LoginEnd{}, hold
 	}
-	if h := pr.HumanActiveAt; h != nil {
-		if e.now().Before(e.cfg.Daemon.CooldownUntil(h)) {
-			return end, causeActive
-		}
-		if h.After(end.At) {
-			return end, causePerson
-		}
+	if cause = e.loginKept(ctx, pr.ID, end.Prompted); cause != "" {
+		return end, cause
 	}
 	if !e.loginProved(ctx, e.sessionKind(s), end.At) {
 		return end, causeUnproven
@@ -378,28 +376,59 @@ func (e *Engine) loginLook(ctx context.Context, pr store.PR, s store.Session) (e
 	return end, ""
 }
 
-// loginProved reports whether a login check of kind passed after failed, when
-// one of its turns lost the login. The check that ended the kind's pause
-// counts, and with none (you ended the pause, it ran out by time, or there
-// was none) one asked here, at most once each loginRecheck, once the login
-// itself changed after the failure: the check alone passes with a login its
+// loginKept is why a person keeps the agents of PR prID, read now: a pin, a
+// held slot and, for the turn whose prompt was submitted at prompted (zero:
+// not asked), someone in the PR's panes since then, or within
+// human_cooldown. A person's own turn there can have failed on the login
+// too, so the prompt counts and not the failure. A fact that cannot be read
+// keeps them as well ("" nothing does).
+func (e *Engine) loginKept(ctx context.Context, prID int64, prompted time.Time) loginCause {
+	pr, err := e.st.PRByID(ctx, prID)
+	if err != nil {
+		return causeUnread
+	}
+	slot, has, err := e.slotOf(ctx, prID)
+	switch {
+	case err != nil:
+		return causeUnread
+	case e.pinnedPR(ctx, pr) || has && (slot.Pinned || slot.HoldReason != nil):
+		return causePinned
+	}
+	h := pr.HumanActiveAt
+	switch {
+	case h == nil || prompted.IsZero():
+		return ""
+	case e.now().Before(e.cfg.Daemon.CooldownUntil(h)):
+		return causeActive
+	case !h.Before(prompted):
+		return causePerson
+	}
+	return ""
+}
+
+// loginProved reports whether the login of kind works again after failed,
+// when one of its turns lost it. A turn of the kind that began after it and
+// brought its result proves it. Else the login must have changed since: a
+// login check failed after it (kvLoginLost), or its file or its account
+// changed after it. A check asked here, at most once each loginRecheck,
+// must then pass; alone it proves nothing, since it passes with a login its
 // service no longer takes (LoginStamp).
 func (e *Engine) loginProved(ctx context.Context, kind string, failed time.Time) bool {
-	if at, ok := e.kvTime(ctx, kvLoginProved(kind)); ok && at.After(failed) {
+	if at, ok := e.kvTime(ctx, kvLoginProved(kind)); ok && at.After(failed) || e.loginUsed(ctx, kind, failed) {
 		return true
 	}
-	changed, ok := loginStampTime(e.d.Agents.LoginStamp(kind))
-	if !ok || !changed.After(failed) {
-		cli, watched := e.loginOf(kind)
-		if !watched {
-			return false
-		}
-		if changed, ok = e.kvTime(ctx, cli.at); !ok || !changed.After(failed) {
-			return false
-		}
+	stamp, stamped := loginStampTime(e.d.Agents.LoginStamp(kind))
+	changed := stamped && stamp.After(failed)
+	keys := []string{kvLoginLost(kind)}
+	if cli, watched := e.loginOf(kind); watched {
+		keys = append(keys, cli.at)
+	}
+	for _, k := range keys {
+		at, ok := e.kvTime(ctx, k)
+		changed = changed || ok && at.After(failed)
 	}
 	now := e.now()
-	if at, ok := e.kvTime(ctx, kvLoginChecked(kind)); ok && now.Sub(at) < loginRecheck {
+	if at, ok := e.kvTime(ctx, kvLoginChecked(kind)); !changed || ok && now.Sub(at) < loginRecheck {
 		return false
 	}
 	e.setKV(ctx, kvLoginChecked(kind), store.FormatTime(now))
@@ -410,11 +439,28 @@ func (e *Engine) loginProved(ctx context.Context, kind string, failed time.Time)
 	return true
 }
 
+// loginUsed reports whether a turn of an agent of kind, prompted after
+// failed, brought its result.
+func (e *Engine) loginUsed(ctx context.Context, kind string, failed time.Time) bool {
+	runs, err := e.st.RunsOfRoundsSince(ctx, failed)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "an agent stuck on a lost login: the turns since")
+		return false
+	}
+	return slices.ContainsFunc(runs, func(r store.RoundRun) bool {
+		if r.State != store.RunVerified || r.SessionID == nil || r.SubmittedAt == nil || !r.SubmittedAt.After(failed) {
+			return false
+		}
+		s, err := e.st.SessionByID(ctx, *r.SessionID)
+		return err == nil && e.sessionKind(s) == kind
+	})
+}
+
 // loginRepairJob is the one replacement of session id of the PR, under the
 // reservation tendLogin took (and ends it). It looks at everything again,
 // writes the try down before it acts, so that no restart repeats it, and
 // writes how it failed; a session found changed right before the act was not
-// touched, and that try does not count.
+// touched, and that try does not count, until loginNeedsAfter passed.
 //
 // A judge's review needs no look of its own here: a run in flight refuses
 // the replacement, every ended judge turn read GitHub for its marker before
@@ -444,10 +490,19 @@ func (e *Engine) loginRepairJob(id, prID int64) func(ctx context.Context) error 
 			return err
 		}
 		e.loginEvent(ctx, "info", eventLoginRepairBegin, in, "", "sits on its login error with the login back: magnum ends its process with one SIGTERM and types nothing")
-		err = e.d.Agents.ReplaceLoggedOut(ctx, s, end)
+		err = e.d.Agents.ReplaceLoggedOut(ctx, s, end, func(ctx context.Context) error {
+			if cause := e.loginKept(ctx, prID, end.Prompted); cause != "" {
+				return fmt.Errorf("its PR is kept: %s", cause)
+			}
+			return nil
+		})
 		wctx := context.WithoutCancel(ctx) // what happened outlives a stop
 		if errors.Is(err, agents.ErrLoginChanged) {
 			e.loginEvent(wctx, "info", eventLoginRepairNone, in, "", "changed right before its replacement: left as it is")
+			if e.now().Sub(in.BackAt) >= loginNeedsAfter {
+				in.Failed = causeChanged // the next tick asks a person
+				return e.saveLogin(wctx, in)
+			}
 			in.TriedAt = time.Time{}
 			return e.saveLogin(wctx, in)
 		}
@@ -536,7 +591,7 @@ func (e *Engine) requeueMovedLogin(ctx context.Context) {
 			continue
 		}
 		j := e.latestJudge(runs)
-		if j.prompted == nil || j.marker.TargetSHA == pr.HeadSHA { // never prompted: it starts over on the head there is
+		if !e.judgePrompted(ctx, pr) || j.marker.TargetSHA == pr.HeadSHA { // its judge got no prompt: it starts over on the head there is
 			continue
 		}
 		role, ok := e.cfg.RoleByNameOrAlias(nil, j.prompted.Role)

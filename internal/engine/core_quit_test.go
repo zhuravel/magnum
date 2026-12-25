@@ -175,10 +175,18 @@ func (h *coreHerdr) startOpts() []herdr.AgentStartOptions {
 func newCoreHarness(t *testing.T) (*harness, *coreHerdr, *agents.Manager, string) {
 	t.Helper()
 	ch := &coreHerdr{evalHerdr: newEvalHerdr(), group: map[string]int{}}
+	h, m, cli := newCoreHarnessOn(t, ch, ch, nil)
+	return h, ch, m, cli
+}
+
+// newCoreHarnessOn is newCoreHarness over the view hd and hda (one value,
+// as the engine and the agents take it), the agents' Deps changed by mod.
+func newCoreHarnessOn(t *testing.T, hd Herdr, hda agents.Herdr, mod func(*agents.Deps)) (*harness, *agents.Manager, string) {
+	t.Helper()
 	var m *agents.Manager
 	cli := t.TempDir()
 	h := newHarness(t, func(hs *harness) {
-		hs.d.Herdr = ch
+		hs.d.Herdr = hd
 		hs.d.Git = &projectGit{}
 		run := &execx.Fake{Rules: []execx.Rule{
 			{Prefix: []string{"codex", "login", "status"}, Result: execx.Result{Stdout: []byte("Logged in using ChatGPT\n")}},
@@ -186,13 +194,17 @@ func newCoreHarness(t *testing.T) (*harness, *coreHerdr, *agents.Manager, string
 			{Prefix: []string{"zsh", "-ic", "whence -w codex"}, Result: execx.Result{Stdout: []byte("codex: function\n")}},
 			{Prefix: []string{"zsh", "-ic", "whence -w claude"}, Result: execx.Result{Stdout: []byte("claude: function\n")}},
 		}}
-		m = agents.New(agents.Deps{Herdr: ch, Store: hs.st, Refusals: agents.RegistryReader(hs.st), Runner: run, Config: hs.cfg, Layout: hs.layout,
+		d := agents.Deps{Herdr: hda, Store: hs.st, Refusals: agents.RegistryReader(hs.st), Runner: run, Config: hs.cfg, Layout: hs.layout,
 			Clock: hs.clock.Now, CodexConfig: cli + "/codex.toml", ClaudeConfig: cli + "/claude.json",
 			ClaudeSettings: cli + "/settings.json", ClaudeDir: cli, CodexHome: cli,
-			Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }})
+			Sleep: func(ctx context.Context, _ time.Duration) error { return ctx.Err() }}
+		if mod != nil {
+			mod(&d)
+		}
+		m = agents.New(d)
 		hs.d.Agents = m
 	})
-	return h, ch, m, cli
+	return h, m, cli
 }
 
 // claudeStarted is what the SessionStart hook of session s's Claude Code

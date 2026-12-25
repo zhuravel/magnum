@@ -1175,6 +1175,7 @@ type fakeAgents struct {
 	// replaceHook runs before it.
 	loginEnds   map[string]time.Time
 	loginHolds  map[string]agents.LoginHold
+	loginErr    error // LoginStuck's
 	replaceErr  error
 	replaceHook func()
 	loginStamp  map[string]string // LoginStamp per kind ("" = no login file)
@@ -1627,10 +1628,14 @@ func (f *fakeAgents) deaf(s store.Session) error {
 	return fmt.Errorf("%s is blocked: %w", s.Role, agents.ErrBusy)
 }
 
-// LoginStuck answers as loginEnds and loginHolds say.
+// LoginStuck answers as loginEnds and loginHolds say, the prompt a minute
+// before the failure.
 func (f *fakeAgents) LoginStuck(_ context.Context, s store.Session) (agents.LoginEnd, agents.LoginHold, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.loginErr != nil {
+		return agents.LoginEnd{}, "", f.loginErr
+	}
 	if hold := f.loginHolds[s.Role]; hold != "" || !f.onLogin[s.Role] {
 		return agents.LoginEnd{}, cmp.Or(hold, agents.LoginHoldNotLoggedOut), nil
 	}
@@ -1638,12 +1643,12 @@ func (f *fakeAgents) LoginStuck(_ context.Context, s store.Session) (agents.Logi
 	if at.IsZero() {
 		return agents.LoginEnd{}, agents.LoginHoldNoProof, nil
 	}
-	return agents.LoginEnd{Session: s.ID, Pane: deref(s.HerdrPaneID), Conversation: deref(s.SessionID), At: at}, "", nil
+	return agents.LoginEnd{Session: s.ID, Pane: deref(s.HerdrPaneID), Conversation: deref(s.SessionID), Prompted: at.Add(-time.Minute), At: at}, "", nil
 }
 
 // ReplaceLoggedOut parks the session, as agents.Manager does once its signal
-// ended the agent.
-func (f *fakeAgents) ReplaceLoggedOut(ctx context.Context, s store.Session, _ agents.LoginEnd) error {
+// ended the agent, unless the caller's recheck speaks against it.
+func (f *fakeAgents) ReplaceLoggedOut(ctx context.Context, s store.Session, _ agents.LoginEnd, recheck func(context.Context) error) error {
 	f.record("replace_logged_out:" + s.Role)
 	f.mu.Lock()
 	err, hook := f.replaceErr, f.replaceHook
@@ -1653,6 +1658,9 @@ func (f *fakeAgents) ReplaceLoggedOut(ctx context.Context, s store.Session, _ ag
 	}
 	if err != nil {
 		return err
+	}
+	if err := recheck(ctx); err != nil {
+		return fmt.Errorf("%w: %w", err, agents.ErrLoginChanged)
 	}
 	f.mu.Lock()
 	delete(f.onLogin, s.Role)
