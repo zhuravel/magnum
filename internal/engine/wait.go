@@ -335,7 +335,7 @@ func (w Wait) Sentence(ref string, now time.Time) string {
 // waiting for a round waits (KVPRWait, rewritten only when it changed).
 func (e *Engine) noteWaits(ctx context.Context, ts tickState) {
 	e.sweepFreshParkBusy(ctx) // fresh_park.go: a PR out of the round states keeps no busy count
-	prs, err := e.st.ListPRs(ctx, store.PRFilter{States: []string{store.PRQueued, store.PRRereviewPending}})
+	prs, err := e.st.ListPRs(ctx, store.PRFilter{States: waitingStates})
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "wait reasons")
 		return

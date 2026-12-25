@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -169,8 +170,10 @@ func overdueKind(w Wait) string {
 // (alarmOverdue). It ends when the PR records a round's start after it,
 // when a wait it does not count takes over, and when the PR stops waiting
 // other than for a round's setup (claiming: a setup that fails sends it
-// back to wait, and the stall goes on). round_overdue_after 0 ends every
-// stall.
+// back to wait, and the stall goes on). The setup runs beside the tick, so
+// it can fail after noteWaits listed the waiting PRs: a PR that is not in
+// waits but reads as waiting now still waits, and the next tick's list has
+// it. round_overdue_after 0 ends every stall.
 func (e *Engine) noteOverdue(ctx context.Context, waits []prWait, now time.Time) {
 	recs, err := e.st.KVValues(ctx, "pr.*.overdue")
 	if err != nil {
@@ -235,8 +238,12 @@ func (e *Engine) noteOverdue(ctx context.Context, waits []prWait, now time.Time)
 			continue
 		}
 		o, _ := ParseOverdue(raw)
+		started := roundPastStart(pr.State) || pr.LastRoundStartedAt != nil && pr.LastRoundStartedAt.After(o.Since)
+		if !started && slices.Contains(waitingStates, pr.State) {
+			continue // its round's setup failed since noteWaits listed the waiting PRs
+		}
 		why := "it no longer waits for a round (" + pr.State + ")"
-		if roundPastStart(pr.State) || pr.LastRoundStartedAt != nil && pr.LastRoundStartedAt.After(o.Since) {
+		if started {
 			why = "its round started"
 		}
 		e.endOverdue(ctx, pr, o, why)

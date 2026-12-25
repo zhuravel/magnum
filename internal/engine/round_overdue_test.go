@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,22 +175,16 @@ func TestTheRoundAlarmDoesNotCountQuietHours(t *testing.T) {
 // the PR never needs attention. The first tick that sees it wait for the
 // retry starts its stall, which lasts through every try (a setup in flight
 // keeps it, and no round records a start), and goes off after two hours
-// with the retry's cause. Each tick holds its setup until it noted the
-// waits: one that failed between the tick's list of the waiting PRs and
-// noteOverdue's read of the PR ended the stall, whose clock then started
-// again, and a loaded machine hit that moment (the gate of 2026-12-24).
-// That race is the daemon's own and still there: this test only keeps clear
-// of it. A test of it holds the setup with fakeAgents.ensureGate and lets it
-// fail between the two reads, never with tickHoldingSetups.
+// with the retry's cause.
 func TestARoundWhoseSetupFailsUnchargedAtEveryTryAlarmsAfterTwoHours(t *testing.T) {
 	h := newHarness(t, noEveryReview)
 	pushedAfter(t, h, 40*time.Minute)
 	h.ag.ensureErr = fmt.Errorf("start claude-review: %w", agents.ErrBusy)
 	h.advance(6 * time.Minute)
-	h.tickHoldingSetups()
+	h.tick()
 	for range 250 { // every poll_interval: a tick that sees the retry's minute starts the stall
 		h.advance(30 * time.Second)
-		h.tickHoldingSetups()
+		h.tick()
 	}
 	pr := h.wantState(2, store.PRRereviewPending)
 	if pr.Attempts >= maxAttempts {
@@ -199,6 +194,71 @@ func TestARoundWhoseSetupFailsUnchargedAtEveryTryAlarmsAfterTwoHours(t *testing.
 	if len(got) != 1 || !strings.Contains(got[0], "re-review due 2h ago and not started: a retry (attempt ") ||
 		!strings.Contains(got[0], "agent busy") {
 		t.Fatalf("toasts = %q, want one alarm naming the retry", h.nh.shown())
+	}
+}
+
+// stalledRetry leaves #2's re-review due with a setup that fails as busy at
+// every try, its stall begun, and returns the stall.
+func (h *harness) stalledRetry() Overdue {
+	h.t.Helper()
+	pushedAfter(h.t, h, 40*time.Minute)
+	h.ag.ensureErr = fmt.Errorf("start claude-review: %w", agents.ErrBusy)
+	h.advance(6 * time.Minute)
+	h.tick() // the first setup fails: a retry in a minute
+	h.advance(30 * time.Second)
+	h.tick() // the PR waits for its retry
+	o, ok := overdueOf(h, 2)
+	if !ok {
+		h.t.Fatalf("no stall at the tick that saw the retry's wait (%+v)", waitOf(h.t, h, 2))
+	}
+	return o
+}
+
+// A setup runs beside the tick that dispatched it, so it can fail after the
+// tick listed the waiting PRs (its PR claiming, so not among them) and
+// before noteOverdue reads the PR, which waits again by then: the PR still
+// waits, so its stall goes on. It ended, and the alarm's two hours started
+// again (a gate of 2026-12-24 failed on it).
+func TestAStallGoesOnWhenASetupFailsWhileTheTickNotesItsWaits(t *testing.T) {
+	h := newHarness(t, noEveryReview)
+	before := h.stalledRetry()
+	h.advance(time.Minute) // the retry is due
+	h.ag.ensureGate = make(chan struct{})
+	if err := h.e.Tick(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.wantState(2, store.PRClaiming)
+	waits, err := h.st.ListPRs(h.ctx, store.PRFilter{States: waitingStates})
+	if err != nil || slices.ContainsFunc(waits, func(pr store.PR) bool { return pr.Number == 2 }) {
+		t.Fatalf("the waiting PRs %+v, %v; want them without the claiming #2", waits, err)
+	}
+	close(h.ag.ensureGate) // the setup fails after that list
+	h.settle()
+	h.ag.ensureGate = nil
+	h.wantState(2, store.PRRereviewPending)
+	h.e.noteOverdue(h.ctx, nil, h.clock.Now())
+	if o, ok := overdueOf(h, 2); !ok || !o.Since.Equal(before.Since) {
+		t.Fatalf("stall = %+v (kept: %v), want it since %s", o, ok, before.Since)
+	}
+	h.advance(30 * time.Second)
+	h.tick()
+	if o, ok := overdueOf(h, 2); !ok || !o.Since.Equal(before.Since) {
+		t.Fatalf("stall at the next tick = %+v (kept: %v), want it since %s", o, ok, before.Since)
+	}
+}
+
+// A PR that waits again after its round started and ended while the tick
+// noted its waits has a new wait: the stall before that round ends.
+func TestAStallEndsWhenItsRoundStartedAndThePRWaitsAgain(t *testing.T) {
+	h := newHarness(t, noEveryReview)
+	before := h.stalledRetry()
+	pr := h.wantState(2, store.PRRereviewPending)
+	if err := h.st.UpdatePR(h.ctx, pr.ID, func(u *store.PRUpdate) { u.Set("last_round_started_at", before.Since.Add(time.Second)) }); err != nil {
+		t.Fatal(err)
+	}
+	h.e.noteOverdue(h.ctx, nil, h.clock.Now())
+	if o, ok := overdueOf(h, 2); ok {
+		t.Fatalf("stall = %+v, want it ended by its round's start", o)
 	}
 }
 

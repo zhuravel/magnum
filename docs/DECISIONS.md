@@ -29071,10 +29071,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the receive-pack of a push to a local remote, so the origin, the repository that is cloned, would still start
   its maintenance. Magnum's own git commands do not change. Tests: TestAFixturesGitStartsNoMaintenance
   (gitxtest) and TestTheRigsGitStartsNoMaintenance (factory) read git's trace of a commit and its push, and fail
-  without the config. Two engine tests that failed under load were changed the same day, in test code only. The
-  round alarm's test holds each round's setup until its tick noted the waits (`tickHoldingSetups`). The fake pane
-  agents' clock stands still while a reply is at work, and the harness's cleanup waits for the replies, one of
-  which had reported after its test ended. No new dependencies.
+  without the config. An engine test that failed under load was changed the same day, in test code only: the
+  fake pane agents' clock stands still while a reply is at work, and the harness's cleanup waits for the replies,
+  one of which had reported after its test ended. No new dependencies.
+- **A setup that fails while the tick notes its waits does not end the round's stall** (2026-12-25; amends "The
+  round alarm"). A setup in flight (claiming) keeps a stall, but it runs beside the tick that dispatched it.
+  `noteWaits` lists the waiting PRs, without the claiming one, and `noteOverdue` then reads each PR that has a
+  stall and is not in that list. When the setup failed between the two, the PR read as waiting again, which was
+  taken for "it no longer waits for a round": the stall ended and its two hours started again, so the alarm came
+  late, and one that had gone off said it had ended and could go off a second time. A landing gate failed on it on
+  2026-12-24, in a test nobody had changed. Now a PR that reads as waiting (`waitingStates`, the list's own
+  condition) keeps its stall, unless its round started after the stall began. The other way round cannot happen:
+  only the tick's own dispatch claims a waiting PR, before the list, so a listed PR starts no round before
+  `noteOverdue` ends. Rejected: one read of the PRs for both (the claiming PRs would have to be listed as waiting,
+  and their waits recorded). Tests: TestAStallGoesOnWhenASetupFailsWhileTheTickNotesItsWaits (failing first) and
+  TestAStallEndsWhenItsRoundStartedAndThePRWaitsAgain (engine). No new dependencies.
 
 ## The factory (2026-11-03)
 

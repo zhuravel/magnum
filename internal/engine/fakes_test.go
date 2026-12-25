@@ -1181,7 +1181,7 @@ type fakeAgents struct {
 	ensureErr    error
 	// ensureGate, when set, holds EnsureWorkspace until it is closed (or ctx
 	// ends): a round's setup stays in flight, its PR claiming, for as long
-	// as a test keeps it (tickHoldingSetups).
+	// as a test keeps it.
 	ensureGate   chan struct{}
 	paneErr      error // EnsurePane's error when set
 	wsMovedFrom  string
@@ -3245,24 +3245,6 @@ func (h *harness) tick() {
 		h.t.Fatalf("tick: %v", err)
 	}
 	h.settle()
-}
-
-// tickHoldingSetups is tick with the setups of the rounds it dispatches held
-// at their workspace until the tick's own work is done, so a setup that
-// fails (ensureErr) fails after the tick noted its waits, never in the
-// middle of them, whatever the machine's speed. So a test that uses it says
-// nothing of a setup that fails while the tick works, as the daemon's can.
-func (h *harness) tickHoldingSetups() {
-	h.t.Helper()
-	gate := make(chan struct{})
-	h.ag.ensureGate = gate
-	err := h.e.Tick(h.ctx)
-	close(gate)
-	h.settle()
-	h.ag.ensureGate = nil
-	if err != nil {
-		h.t.Fatalf("tick: %v", err)
-	}
 }
 
 // awaitRound waits until more than before rounds reached the pipeline: a
