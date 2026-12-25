@@ -478,3 +478,46 @@ func TestThePRsTextHoldsNoTagOfThePrompt(t *testing.T) {
 		t.Errorf("the data reads %q", got)
 	}
 }
+
+// A fix the note promised that cannot start yet stays the look's work; when
+// none can come any more, the note says so.
+func TestAPromisedFixIsKeptOrTakenBack(t *testing.T) {
+	r := falloutRig(t)
+	r.gh.set(7, seenAnswered(seenThread(731, seenHeadFallout), "rev-ann[bot]", oldNote+seenMarker(1)))
+	r.model.verdicts[731] = verdictFix
+	note := func() string { return r.gh.thread(t, 7, 731).Comments[1].Body }
+	const why = "The new case protects the guard in `total`."
+	r.verdict(r.w, fixwork.OpenIdle, headA, r.clock.Now())
+	for range 3 { // the lane starts nothing meanwhile: the notes' pass alone runs
+		r.passes()
+		r.clock.Add(11 * time.Minute)
+	}
+	rec, err := readSeenNotes(r.e.seenNotesPath(r.w))
+	if err != nil || rec.Polish == nil || r.gh.edits != 1 || note() != "Worth fixing: "+why+seenMarker(1) {
+		t.Fatalf("after three passes the work is %+v (%v), %d edits, the note %q", rec.Polish, err, r.gh.edits, note())
+	}
+	if err := r.e.spendPolish(r.w); err != nil {
+		t.Fatal(err)
+	}
+	r.passes()
+	if want := "Not fixed yet, but worth fixing: " + why + seenMarker(1); note() != want {
+		t.Errorf("the note says %q, want %q", note(), want)
+	}
+}
+
+// A record that cannot be read is no empty one: the PR waits, and nothing
+// writes over the start it may hold as spent.
+func TestARecordThatCannotBeReadIsLeftAsItIs(t *testing.T) {
+	r := falloutRig(t, 741)
+	path := r.e.seenNotesPath(r.w)
+	if err := os.WriteFile(path, []byte(`{"polished": `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.passes()
+	if b, err := os.ReadFile(path); err != nil || string(b) != `{"polished": ` || r.model.calls() != 0 {
+		t.Errorf("the record reads %q (%v) after %d calls", b, err, r.model.calls())
+	}
+	if r.e.spendPolish(r.w) == nil {
+		t.Error("a start is recorded over a record that cannot be read")
+	}
+}

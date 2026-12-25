@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -131,7 +133,8 @@ var _ postreview.GitHub = (*github.Client)(nil)
 // fixer takes up now, and a call the review leaves to the author.
 const (
 	answerNotFixed = "Not fixed: %s What stays at risk: %s"
-	answerFix      = "Worth fixing: %s"
+	worthLead      = "Worth fixing: "
+	answerFix      = worthLead + "%s"
 	answerFixLater = "Not fixed yet, but worth fixing: %s"
 	answerCall     = "This one is the author's choice: reply here with it."
 )
@@ -334,6 +337,19 @@ func (e *Engine) seenNotesPath(w registry.PRWork) string {
 	return filepath.Join(e.workDir(w), seenNotesFile)
 }
 
+// readSeenNotes is the record at path, empty when there is none. One that
+// cannot be read is an error.
+func readSeenNotes(path string) (rec seenNotesRecord, err error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return rec, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &rec)
+	}
+	return rec, err
+}
+
 // writeSeenNotes writes PR work w's record into its folder, which holds the
 // look's verdict (seenNoteCand); a folder that is gone is not made again.
 func (e *Engine) writeSeenNotes(w registry.PRWork, rec seenNotesRecord) error {
@@ -415,7 +431,11 @@ func (e *Engine) seenNoteCand(w registry.PRWork, now time.Time) *seenNotesStep {
 	if err != nil {
 		return nil // a record that cannot be read says nothing fixed of the loop
 	}
-	rec := readNotes[seenNotesRecord](e.seenNotesPath(w))
+	rec, err := readSeenNotes(e.seenNotesPath(w))
+	if err != nil {
+		e.log.Warn("seen notes: read the PR's record", "work", w.ID, "err", err)
+		return nil // an empty one in its place would give the PR a second start
+	}
 	rest, rested, atRest := seenNoteRest(w, l)
 	if rec.Rest != rest {
 		rec.Rest, rec.Whole = rest, false
@@ -594,12 +614,10 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 func (e *Engine) seenNoteThreads(ctx context.Context, s *seenNotesStep) (threads []github.Thread, complete, ok bool) {
 	s.rec.Looked = s.now
 	threads, head, complete, ok := e.notesThreads(ctx, "seen notes", opSeenNotes, s.w, s.polled, s.shown)
-	switch {
-	case ok && head != s.head: // a push magnum's row does not show yet: the verdicts are of another head
-		return nil, false, false
-	case ok:
+	if ok && head == s.head {
 		return threads, complete, true
 	}
+	// a read that failed, or a push magnum's row does not show yet: the verdicts are of another head
 	s.rec.Tried = s.now
 	e.keepSeenNotes(s.w, s.rec)
 	return nil, false, false
@@ -626,7 +644,8 @@ func (s *seenNotesStep) noted(replies []github.ThreadComment) (some, mine bool) 
 
 // threadRoot is a thread's first comment with where the thread stands (was:
 // the line before the code under it changed), and the thread's one reply
-// when it is a note of the builds before (old: loopNote).
+// when it is a note of the builds before (old: loopNote), or the one that
+// says a fix comes (worthLead): it is edited again if none does.
 type threadRoot struct {
 	root      github.ThreadComment
 	path      string
@@ -667,7 +686,7 @@ func (s *seenNotesStep) unanswered(threads []github.Thread) []threadRoot {
 			continue
 		}
 		r := threadRoot{root: all[0], path: t.Path, line: t.Line, was: t.OriginalLine}
-		if len(all) == 2 && t.CommentCount <= 2 && postreview.IsSeenNote(all[1].Body) && strings.HasPrefix(all[1].Body, loopNote) &&
+		if len(all) == 2 && t.CommentCount <= 2 && postreview.IsSeenNote(all[1].Body) && (strings.HasPrefix(all[1].Body, loopNote) || strings.HasPrefix(all[1].Body, worthLead)) &&
 			github.SameAccount(github.Account(all[1].AuthorLogin, all[1].AuthorType), s.opts.Login) {
 			r.old = &all[1]
 		}
@@ -730,6 +749,7 @@ func (s *seenNotesStep) plan(threads []github.Thread) notePlan {
 		id := a.r.root.ID
 		planned := slices.Contains(s.rec.Threads, id)
 		switch {
+		case a.r.old != nil && strings.HasPrefix(a.r.old.Body, a.text): // it says so already
 		case a.r.old != nil:
 			p.edits = append(p.edits, noteEdit{id: a.r.old.ID, body: a.text + "\n\n" + postreview.ReplyMarker(s.opts.RunID, postreview.ReplyAck)})
 		case len(p.polish) > 0, !planned && len(s.rec.Threads) >= seenNotesPerReview:

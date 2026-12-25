@@ -466,9 +466,9 @@ func (e *Engine) loopsLeft(w registry.PRWork) bool {
 // the review sum that stands at head, in the threads of mine nobody
 // answered.
 func (e *Engine) polishItems(w registry.PRWork, sum *store.ReviewSummary, head string, mine []fixwork.MagnumThread) []fixwork.Item {
-	rec := readNotes[seenNotesRecord](e.seenNotesPath(w))
+	rec, err := readSeenNotes(e.seenNotesPath(w))
 	p := rec.Polish
-	if p == nil || !rec.Polished.IsZero() || sum == nil || p.Review != sum.ReviewID || p.Head != head || !e.loopsLeft(w) {
+	if err != nil || p == nil || !rec.Polished.IsZero() || sum == nil || p.Review != sum.ReviewID || p.Head != head || !e.loopsLeft(w) {
 		return nil
 	}
 	var out []fixwork.Item
@@ -492,7 +492,10 @@ func (e *Engine) unjudgedOf(w registry.PRWork, head string) []string {
 // spendPolish records that PR work w's one start on findings judged worth a
 // fix is taken, by the loop that starts on them now.
 func (e *Engine) spendPolish(w registry.PRWork) error {
-	rec := readNotes[seenNotesRecord](e.seenNotesPath(w))
+	rec, err := readSeenNotes(e.seenNotesPath(w))
+	if err != nil {
+		return err
+	}
 	rec.Polished, rec.Polish = e.now(), nil
 	return e.writeSeenNotes(w, rec)
 }
