@@ -748,8 +748,8 @@ func (c *copySet) switchFix(ctx context.Context, sl store.Slot, a store.Assignme
 // carries when a claim's switch or a release would leave them on no ref
 // (keepUnpushed): fixKeptRef, apart from the fix refs
 // (refs/magnum/factory-fix/<N>, which a release deletes) and the review's
-// refs/magnum/pr/<N>. They are yours to look at until 14 days after their PR
-// closed or merged, when they go (pruneKept).
+// refs/magnum/pr/<N>. They are yours to look at until both their keep and
+// their PR's close or merge are 14 days old, when they go (pruneKept).
 const fixKeptPrefix = "refs/magnum/factory-kept/"
 
 // fixKeptRef is where commit sha of PR number's fix checkout is kept.

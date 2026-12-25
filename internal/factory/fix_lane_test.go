@@ -528,7 +528,7 @@ func (f *fakeCopies) FixKeptRead(_ context.Context, clone, ref, _ string) (fixwo
 // PruneFixKept deletes nothing: the copies' prune is tested over git
 // (fix_kept_test.go).
 
-func (f *fakeCopies) PruneFixKept(context.Context, registry.PRWork) ([]string, error) {
+func (f *fakeCopies) PruneFixKept(context.Context, string, []string) ([]string, error) {
 	return nil, nil
 }
 

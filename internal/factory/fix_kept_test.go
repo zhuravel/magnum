@@ -15,9 +15,9 @@ import (
 
 // The fixer's commits a claim or a release kept under
 // refs/magnum/factory-kept/<N>/<sha> of the main clone (no silent loss: the
-// T3b rulings) go 14 days after their PR closed or merged, as the saves of
-// its checkouts do, with an event that names them; a PR still open, one
-// closed 13 days ago and another PR's refs keep theirs.
+// T3b rulings) go once their keep and their PR's close or merge are 14 days
+// old, as the saves of its checkouts do, with an event that names them; a PR
+// still open, one closed 13 days ago and another PR's refs keep theirs.
 func TestTheKeptRefsOfAPRGoFourteenDaysAfterItClosed(t *testing.T) {
 	r := newFixRig(t, 1, 0)
 	shop := r.addShop()
@@ -25,27 +25,26 @@ func TestTheKeptRefsOfAPRGoFourteenDaysAfterItClosed(t *testing.T) {
 	kept := func() string {
 		return r.gitIn(clone, "for-each-ref", "--format=%(refname)", "refs/magnum/factory-kept/")
 	}
+	h := newHarness(t, func(d *Deps) { d.Registry, d.Copies, d.Clock = r.reg, r.c, r.clock.Now })
 	for _, n := range []int{5, 6, 9} {
 		r.pushPR(shop, n, "fix.txt", "v1\n")
 		w := r.prWork("example/shop", n)
 		pc := r.claimFix(w)
 		r.commit(pc.Path, "fix.txt", "mine\n")
-		r.releaseFix(w)
+		h.e.noteKept(h.ctx, w, r.releaseFix(w))
 	}
 	before := kept()
 	if strings.Count(before, "\n")+1 != 3 {
 		t.Fatalf("kept refs %q, want one of each PR", before)
 	}
-	now := r.clock.Now()
+	now := r.clock.Now().Add(15 * 24 * time.Hour)
+	r.clock.Set(now)
 	merged, closed13 := now.Add(-15*24*time.Hour), now.Add(-13*24*time.Hour)
-	magnum := &fakeMagnum{prs: map[PRRef]PRState{
+	h.e.d.Magnum = &fakeMagnum{prs: map[PRRef]PRState{
 		{Repo: "example/shop", Number: 5}: {Found: true, GHState: store.GHMerged, MergedAt: &merged},
 		{Repo: "example/shop", Number: 6}: {Found: true, GHState: store.GHClosed, ClosedAt: &closed13},
 		{Repo: "example/shop", Number: 9}: {Found: true, GHState: store.GHOpen},
 	}}
-	h := newHarness(t, func(d *Deps) {
-		d.Registry, d.Copies, d.Clock, d.Magnum = r.reg, r.c, r.clock.Now, magnum
-	})
 	h.e.pruneKept(h.ctx, now)
 	got := kept()
 	if strings.Contains(got, "factory-kept/5/") || !strings.Contains(got, "factory-kept/6/") || !strings.Contains(got, "factory-kept/9/") {

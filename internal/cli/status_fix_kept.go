@@ -65,8 +65,8 @@ func statusKept(view *statusFixLoop, kept []fixwork.KeptCommit) *statusFixLoop {
 }
 
 // statusKeptLine is the card's line of one kept commit: "kept: 1 commit on
-// no remote as refs/magnum/factory-kept/7/<sha> since 16:28, until 14 days
-// after the PR closes: `git -C ~/Projects/shop cherry-pick <sha>` takes it"
+// no remote as refs/magnum/factory-kept/7/<sha> since 16:28, for at least
+// 14 days and until 14 days after the PR closes: `git -C ~/Projects/shop cherry-pick <sha>` takes it"
 // (the clone as keptClone names it, factory_kept.go; for a merge, `git
 // merge`: fixwork.KeptCommit.Take). A commit the factory found in the clone
 // with no record has no time, and its line no "since".

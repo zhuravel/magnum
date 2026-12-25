@@ -28,31 +28,31 @@ func TestAKeptCommitNamesItsRefItsCloneAndTheCommandThatTakesIt(t *testing.T) {
 		shortForClone string
 	}{
 		{name: "one commit that is a merge", commits: 1, merge: true, clone: "/srv/clones/shop",
-			words: "1 commit on no remote is kept as " + ref + " in /srv/clones/shop until 14 days after the PR closes: " +
+			words: "1 commit on no remote is kept as " + ref + " in /srv/clones/shop for at least 14 days and until 14 days after the PR closes: " +
 				"`git -C /srv/clones/shop show " + sha + "` shows the merge, `git merge " + sha + "` on the PR's branch takes it",
 			line: "1 commit on no remote as " + ref + ": `git -C ~/clones/shop show " + sha + "` shows the merge, `git merge " + sha +
 				"` on the PR's branch takes it", shortForClone: "~/clones/shop"},
 		{name: "several commits under a merge", commits: 3, merge: true, clone: "/srv/clones/shop",
-			words: "3 commits on no remote are kept as " + ref + " in /srv/clones/shop until 14 days after the PR closes: " +
+			words: "3 commits on no remote are kept as " + ref + " in /srv/clones/shop for at least 14 days and until 14 days after the PR closes: " +
 				"`git -C /srv/clones/shop log --oneline " + sha + " --not --remotes` lists them, `git merge " + sha + "` on the PR's branch takes them",
 			line: "3 commits on no remote as " + ref + ": `git -C /srv/clones/shop log --oneline " + sha + " --not --remotes` lists them, " +
 				"`git merge " + sha + "` on the PR's branch takes them"},
 		{name: "one commit", commits: 1, clone: "/srv/clones/shop",
-			words: "1 commit on no remote is kept as " + ref + " in /srv/clones/shop until 14 days after the PR closes: " +
+			words: "1 commit on no remote is kept as " + ref + " in /srv/clones/shop for at least 14 days and until 14 days after the PR closes: " +
 				"`git -C /srv/clones/shop cherry-pick " + sha + "` takes it",
 			line: "1 commit on no remote as " + ref + ": `git -C ~/clones/shop cherry-pick " + sha + "` takes it", shortForClone: "~/clones/shop"},
 		{name: "several commits", commits: 4, clone: "/srv/clones/shop",
-			words: "4 commits on no remote are kept as " + ref + " in /srv/clones/shop until 14 days after the PR closes: " +
+			words: "4 commits on no remote are kept as " + ref + " in /srv/clones/shop for at least 14 days and until 14 days after the PR closes: " +
 				"`git -C /srv/clones/shop log --oneline " + sha + " --not --remotes` lists them, `git merge " + sha + "` on the PR's branch takes them",
 			line: "4 commits on no remote as " + ref + ": `git -C /srv/clones/shop log --oneline " + sha + " --not --remotes` lists them, " +
 				"`git merge " + sha + "` on the PR's branch takes them"},
 		{name: "a count that could not be read", commits: 0, clone: "/srv/clones/shop",
-			words: "commits on no remote are kept as " + ref + " in /srv/clones/shop until 14 days after the PR closes: " +
+			words: "commits on no remote are kept as " + ref + " in /srv/clones/shop for at least 14 days and until 14 days after the PR closes: " +
 				"`git -C /srv/clones/shop log --oneline " + sha + " --not --remotes` lists them, `git merge " + sha + "` on the PR's branch takes them",
 			line: "commits on no remote as " + ref + ": `git -C /srv/clones/shop log --oneline " + sha + " --not --remotes` lists them, " +
 				"`git merge " + sha + "` on the PR's branch takes them"},
 		{name: "a clone a shell would split", commits: 1, clone: "/srv/my clones/shop",
-			words: "1 commit on no remote is kept as " + ref + " in /srv/my clones/shop until 14 days after the PR closes: " +
+			words: "1 commit on no remote is kept as " + ref + " in /srv/my clones/shop for at least 14 days and until 14 days after the PR closes: " +
 				"`git -C '/srv/my clones/shop' cherry-pick " + sha + "` takes it",
 			line: "1 commit on no remote as " + ref + ": `git -C '/srv/my clones/shop' cherry-pick " + sha + "` takes it"},
 	} {

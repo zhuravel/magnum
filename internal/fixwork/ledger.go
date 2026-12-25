@@ -372,8 +372,8 @@ type Ledger struct {
 	// refs of the main clone (kept.go: KeptCommit), oldest first, while those
 	// refs are there and the PR lacks their commits: the factory records one
 	// at each keep, adopts a ref it finds with no record, and drops a record
-	// once its ref is gone (its prune, 14 days after the PR closed, or your
-	// `git update-ref -d`) or the PR's head holds the commit. Empty in a
+	// once its ref is gone (its prune, KeptUntil, or your `git update-ref
+	// -d`) or the PR's head holds the commit. Empty in a
 	// ledger of magnum's.
 	Kept []KeptCommit `json:"kept,omitempty"`
 }

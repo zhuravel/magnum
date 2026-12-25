@@ -10,8 +10,9 @@ package factory
 // (noteKept), so the stop's answer, `magnum factory status` and the PR's card
 // name the ref and the git command that takes the commits. Nothing needs
 // them once their PR closed or merged and you had the time its saves are
-// kept for (slots.SaveKeep, 14 days) to look: then they go, with an event
-// that names them, and the ledger's list with them. The same hourly pass
+// kept for (slots.SaveKeep, 14 days) to look, counted from the later of the
+// two, the PR's end and the keep: then they go, with an event that names
+// them, and their records with them. The same hourly pass
 // holds each ledger's list to the clone's refs (syncKept): the record of a
 // ref you deleted goes, so does one whose commit the PR's head holds by
 // now, and a ref with no record is adopted with its count and kind read
@@ -35,11 +36,12 @@ import (
 )
 
 // fixKeptKeep is how long a PR's kept commits stay after it closed or
-// merged: as long as the saves of its checkouts.
+// merged, and after their keep: as long as the saves of its checkouts.
 const fixKeptKeep = slots.SaveKeep
 
-// pruneKept deletes the kept commit refs of each PR with fix work that
-// closed or merged fixKeptKeep or longer ago, as magnum's registry says
+// pruneKept deletes the kept commit refs whose keep is fixKeptKeep old
+// (keptRefDue) of each PR with fix work that closed or merged fixKeptKeep or
+// longer ago, as magnum's registry says
 // (Magnum.PRStates; a PR it cannot read keeps them), at most once per
 // pruneEvery, with a fix.kept_pruned event per PR that names how many and
 // where. A read of the fix work or of magnum's registry that fails, and a
@@ -69,32 +71,56 @@ func (e *Engine) pruneKept(ctx context.Context, now time.Time) {
 		e.log.Warn("prune the fixers' kept commits: read the PRs in magnum's registry", "err", err)
 		return
 	}
+	before := newKeptPass(now)
 	for i, w := range rows {
-		e.pruneKeptOf(ctx, w, states[refs[i]], now)
+		e.pruneKeptOf(ctx, before, w, states[refs[i]])
 	}
-	pass := &keptPass{clones: map[string]string{}, refs: map[string][]string{}, silent: map[string]bool{}, gone: map[string]bool{}}
+	pass := newKeptPass(now)
 	for i, w := range rows { // after every delete: a clone's refs are listed once for all its PRs
 		e.syncKept(ctx, pass, w, states[refs[i]].Head)
 	}
 }
 
 // pruneKeptOf is pruneKept for PR work w, whose PR is st in magnum's
-// registry: its kept refs go once the PR closed or merged fixKeptKeep or
-// longer ago.
-func (e *Engine) pruneKeptOf(ctx context.Context, w registry.PRWork, st PRState, now time.Time) {
+// registry: its kept refs that are due (keptRefDue) go once the PR closed or
+// merged fixKeptKeep or longer ago.
+func (e *Engine) pruneKeptOf(ctx context.Context, p *keptPass, w registry.PRWork, st PRState) {
 	at, how := closedAt(st)
-	if at.IsZero() || now.Sub(at) < fixKeptKeep {
+	if at.IsZero() || p.now.Sub(at) < fixKeptKeep {
 		return
 	}
-	gone, err := e.d.Copies.PruneFixKept(ctx, w)
+	clone := e.keptCloneOf(ctx, p, w)
+	refs, ok := e.keptRefsIn(ctx, p, clone, w)
+	if !ok {
+		return
+	}
+	due := slices.DeleteFunc(slices.Clone(refs), func(ref string) bool { return !e.keptRefDue(ctx, p, w, clone, ref, st.Head) })
+	if len(due) == 0 {
+		return
+	}
+	gone, err := e.d.Copies.PruneFixKept(ctx, clone, due)
 	if err != nil {
 		e.log.Warn("prune the fixers' kept commits", "pr", workKey(w), "err", err)
-		return
 	}
 	if len(gone) > 0 {
 		e.event(ctx, w.TaskID, "fix.kept_pruned", registry.PhaseInfo, fmt.Sprintf("%s: deleted its %d kept commit ref(s) under %s%d/: the "+
-			"PR %s on %s, at least 14 days ago", workKey(w), len(gone), fixKeptPrefix, w.Number, how, at.Local().Format("Jan 2")))
+			"PR %s on %s, and both that and the keep are at least 14 days old", workKey(w), len(gone), fixKeptPrefix, w.Number, how,
+			at.Local().Format("Jan 2")))
 	}
+}
+
+// keptRefDue reports whether the kept ref of PR work w in clone, whose PR
+// ended fixKeptKeep ago, may go: its record's stay (fixwork.KeptCommit.Since)
+// is as old. A record with no time starts its stay at this pass (syncKept),
+// and so does a ref with no record, which the pass adopts; but one whose
+// commit head, the PR's head, or a remote holds keeps nothing, and goes.
+func (e *Engine) keptRefDue(ctx context.Context, p *keptPass, w registry.PRWork, clone, ref, head string) bool {
+	if i := slices.IndexFunc(w.Ledger.Kept, func(k fixwork.KeptCommit) bool { return k.Ref == ref }); i >= 0 {
+		since := w.Ledger.Kept[i].Since()
+		return !since.IsZero() && p.now.Sub(since) >= fixKeptKeep
+	}
+	now, ok := e.keptNow(ctx, w, clone, ref, head)
+	return ok && now.Commits == 0
 }
 
 // closedAt is when the PR st closed or merged, and which; zero for an open
@@ -192,14 +218,19 @@ func keptClause(kept []fixwork.KeptCommit) string {
 	return b.String()
 }
 
-// keptPass is one pass of syncKept over the PRs' fix work: a repository's
-// main clone is looked up once and a clone's kept refs are listed once, for
-// every PR of it.
+// keptPass is one pass over the PRs' fix work, at now: a repository's main
+// clone is looked up once and a clone's kept refs are listed once, for every
+// PR of it.
 type keptPass struct {
+	now    time.Time
 	clones map[string]string   // a repository's main clone, "" for none
 	refs   map[string][]string // a clone's kept refs, every PR's
 	silent map[string]bool     // the clones that say nothing of theirs
 	gone   map[string]bool     // the silent ones that are not there
+}
+
+func newKeptPass(now time.Time) *keptPass {
+	return &keptPass{now: now.UTC(), clones: map[string]string{}, refs: map[string][]string{}, silent: map[string]bool{}, gone: map[string]bool{}}
 }
 
 // syncKept holds PR work w's list of kept commits to what its main clone
@@ -215,9 +246,12 @@ type keptPass struct {
 //     a remote does: a carry's held head once the factory pushed the merge
 //     that holds it); its ref stays for the prune;
 //   - a kept ref with no record is adopted, its count and kind read from git,
-//     with no time, and a fix.kept event says it once: what a build that
-//     recorded nothing kept, a keep whose daemon stopped between the ref and
-//     its note, and a fix claim that still ran at the daemon's stop.
+//     with no time of a keep and the pass's as when it was found, and a
+//     fix.kept event says it once: what a build that recorded nothing kept,
+//     a keep whose daemon stopped between the ref and its note, and a fix
+//     claim that still ran at the daemon's stop;
+//   - a record with neither time (an older build's adoption) counts as found
+//     at this pass, so its stay ends (keptRefDue).
 //
 // A clone that is not there (a drive unplugged) or does not read says
 // nothing of its refs: their records stay and nothing is adopted. A PR whose
@@ -230,7 +264,8 @@ func (e *Engine) syncKept(ctx context.Context, p *keptPass, w registry.PRWork, h
 	w.Ledger.Kept = keptInClone(w.Ledger.Kept, moved)
 	gone := e.keptGone(ctx, p, w, head)
 	found := e.keptFound(ctx, p, w, head)
-	if len(moved) == 0 && len(gone) == 0 && len(found) == 0 {
+	undated := slices.ContainsFunc(w.Ledger.Kept, func(k fixwork.KeptCommit) bool { return k.Since().IsZero() })
+	if len(moved) == 0 && len(gone) == 0 && len(found) == 0 && !undated {
 		return
 	}
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
@@ -241,7 +276,8 @@ func (e *Engine) syncKept(ctx context.Context, p *keptPass, w registry.PRWork, h
 	l.Kept = keptInClone(l.Kept, moved)
 	dropped := l.DropKept(gone)
 	added, changed := l.AddKept(found...)
-	if len(moved) == 0 && !dropped && !changed {
+	dated := l.DateKept(p.now)
+	if len(moved) == 0 && !dropped && !changed && !dated {
 		return
 	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
@@ -356,6 +392,7 @@ func (e *Engine) keptFound(ctx context.Context, p *keptPass, w registry.PRWork, 
 			continue
 		}
 		if now, ok := e.keptNow(ctx, w, clone, ref, head); ok && now.Commits > 0 {
+			now.Found = p.now
 			found = append(found, now)
 		}
 	}
@@ -409,24 +446,11 @@ func (e *Engine) keptNow(ctx context.Context, w registry.PRWork, clone, ref, hea
 	return now, true
 }
 
-// PruneFixKept deletes PR work w's kept commit refs in its main clone
-// (fixKeptRef: refs/magnum/factory-kept/<N>/*) and returns them; none when
-// the clone is not there.
-func (c *copySet) PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error) {
-	place, err := c.fixPlaceOf(ctx, w)
-	if _, wait := errors.AsType[noCopy](err); wait {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	all, _, err := c.FixKeptRefs(ctx, place.clone)
-	if err != nil {
-		return nil, err
-	}
-	var gone []string
-	for _, ref := range keptRefsOf(all, w.Number) {
-		if err := c.git.UpdateRefDelete(ctx, place.clone, ref); err != nil {
+// PruneFixKept deletes the kept commit refs refs (fixKeptRef) of the main
+// clone clone and returns the ones it deleted, with an error too.
+func (c *copySet) PruneFixKept(ctx context.Context, clone string, refs []string) (gone []string, err error) {
+	for _, ref := range refs {
+		if err := c.git.UpdateRefDelete(ctx, clone, ref); err != nil {
 			return gone, err
 		}
 		gone = append(gone, ref)

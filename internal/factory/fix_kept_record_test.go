@@ -125,7 +125,7 @@ func TestTheStopOfALoopNamesTheCommitItKeptAndTheCommandThatTakesIt(t *testing.T
 		t.Fatal(err)
 	}
 	ref := fixKeptRef(5, mine)
-	words := fmt.Sprintf("1 commit on no remote is kept as %s in %s until 14 days after the PR closes: `git -C %s cherry-pick %s` takes it",
+	words := fmt.Sprintf("1 commit on no remote is kept as %s in %s for at least 14 days and until 14 days after the PR closes: `git -C %s cherry-pick %s` takes it",
 		ref, k.clone, k.clone, mine)
 	if !strings.HasPrefix(answer, "stopped the fix loop on example/shop#5") || !strings.HasSuffix(answer, "; "+words) {
 		t.Fatalf("the stop's answer = %q\nwant it to end with %q", answer, "; "+words)
@@ -156,7 +156,7 @@ func TestAStopThatKeptSeveralCommitsNamesTheLogAndTheMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf("; 3 commits on no remote are kept as %s in %s until 14 days after the PR closes: `git -C %s log --oneline %s --not "+
+	want := fmt.Sprintf("; 3 commits on no remote are kept as %s in %s for at least 14 days and until 14 days after the PR closes: `git -C %s log --oneline %s --not "+
 		"--remotes` lists them, `git merge %s` on the PR's branch takes them", fixKeptRef(5, tip), k.clone, k.clone, tip, tip)
 	if !strings.HasSuffix(answer, want) {
 		t.Fatalf("the stop's answer = %q\nwant it to end with %q", answer, want)
@@ -294,7 +294,8 @@ func TestWhatAMoveOffTheLoopKeptIsRecordedAtTheNextTick(t *testing.T) {
 	}
 }
 
-// The prune of a PR's kept refs, 14 days after it merged, clears the
+// The prune of a PR's kept refs, 14 days after it merged and they were
+// kept, clears the
 // ledger's kept commits with them, so nothing names a ref that is gone.
 func TestTheKeptPruneClearsTheLedgersKeptCommits(t *testing.T) {
 	k := newKeptRig(t)
@@ -312,7 +313,7 @@ func TestTheKeptPruneClearsTheLedgersKeptCommits(t *testing.T) {
 	}
 	merged := now.Add(-15 * 24 * time.Hour)
 	k.h.deps.Magnum.(*fakeMagnum).prs = map[PRRef]PRState{k.pr: {Found: true, GHState: store.GHMerged, MergedAt: &merged}}
-	later := now.Add(2 * time.Hour)
+	later := now.Add(fixKeptKeep)
 	k.r.clock.Set(later)
 	k.h.e.pruneKept(k.h.ctx, later)
 	if got := k.r.keptRefs(k.clone); got != "" {
@@ -350,7 +351,7 @@ func TestAKeptCommitWhoseRefIsGoneLeavesTheLedgerAndOneOfAnAbsentCloneStays(t *t
 // The words say the days the prune keeps a PR's kept refs for: they are one
 // constant in fixwork and one duration here.
 func TestTheKeptWordsSayThePrunesDays(t *testing.T) {
-	if want := fmt.Sprintf("until %d days after the PR closes", int(fixKeptKeep.Hours()/24)); fixwork.KeptUntil != want {
+	if want := fmt.Sprintf("for at least %[1]d days and until %[1]d days after the PR closes", int(fixKeptKeep.Hours()/24)); fixwork.KeptUntil != want {
 		t.Fatalf("fixwork.KeptUntil = %q, want %q: the prune keeps a PR's kept refs %s", fixwork.KeptUntil, want, fixKeptKeep)
 	}
 }
@@ -369,7 +370,7 @@ func TestAStopThatKeptAMergeNamesTheMergeAndNoCherryPick(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := fixKeptRef(5, merge)
-	words := fmt.Sprintf("; 1 commit on no remote is kept as %s in %s until 14 days after the PR closes: `git -C %s show %s` shows the merge, "+
+	words := fmt.Sprintf("; 1 commit on no remote is kept as %s in %s for at least 14 days and until 14 days after the PR closes: `git -C %s show %s` shows the merge, "+
 		"`git merge %s` on the PR's branch takes it", ref, k.clone, k.clone, merge, merge)
 	if !strings.HasSuffix(answer, words) || strings.Contains(answer, "cherry-pick") {
 		t.Fatalf("the stop's answer = %q\nwant it to end with %q and to name no cherry-pick", answer, words)
@@ -416,7 +417,8 @@ func TestTheCherryPickAStopNamesTakesTheKeptCommit(t *testing.T) {
 // a keep whose daemon was killed between the ref and its note, a fix claim
 // still running at the daemon's stop. Status and the card read the ledger,
 // so before, their silence about such a ref read as "nothing kept". The
-// record has no time (nothing says when the ref was made), one fix.kept
+// record has no time of a keep (nothing says when the ref was made) and the
+// pass's as when it was found, one fix.kept
 // event says it, and the next pass says nothing again.
 func TestAKeptRefWithNoRecordIsAdoptedWithItsCountAndKindFromGit(t *testing.T) {
 	k := newKeptRig(t)
@@ -429,8 +431,8 @@ func TestAKeptRefWithNoRecordIsAdoptedWithItsCountAndKindFromGit(t *testing.T) {
 	k.r.gitIn(k.clone, "update-ref", fixKeptRef(6, tip), tip) // another PR's: never this PR's to adopt
 	k.prune()
 	want := []fixwork.KeptCommit{ // in the order the clone lists its refs: by name
-		{Ref: plain, SHA: tip, Commits: 2, Clone: k.clone},
-		{Ref: merged, SHA: merge, Commits: 3, Merge: true, Clone: k.clone},
+		{Ref: plain, SHA: tip, Commits: 2, Clone: k.clone, Found: k.r.clock.Now().UTC()},
+		{Ref: merged, SHA: merge, Commits: 3, Merge: true, Clone: k.clone, Found: k.r.clock.Now().UTC()},
 	}
 	if merged < plain {
 		want[0], want[1] = want[1], want[0]
@@ -544,6 +546,7 @@ func TestTheKeptPassDropsWhatThePRHoldsAndAdoptsWhatHasNoRecord(t *testing.T) {
 	h.copies.mu.Unlock()
 	h.e.pruneKept(h.ctx, h.clock.Now())
 	cur, err := h.reg.PRWorkByID(h.ctx, w.ID)
+	found.Found = h.clock.Now().UTC() // its stay begins at the pass
 	if err != nil || len(cur.Ledger.Kept) != 1 || cur.Ledger.Kept[0] != found {
 		t.Fatalf("the ledger's kept commits = %+v, %v, want %+v alone", cur.Ledger.Kept, err, found)
 	}

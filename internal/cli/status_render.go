@@ -913,8 +913,8 @@ func inspDedupe(ss []string) []string {
 // and names the stop ("…: the loop at work still finishes this cycle and
 // pushes; `magnum abort owner/repo#7` stops it now"), and a line per commit
 // the factory kept of the PR's fix checkout follows it ("kept: 1 commit on
-// no remote as <ref> since 16:28, until 14 days after the PR closes: `git -C
-// ~/Projects/shop cherry-pick <sha>` takes it"): status_fix_kept.go.
+// no remote as <ref> since 16:28, for at least 14 days and until 14 days
+// after the PR closes: `git -C ~/Projects/shop cherry-pick <sha>` takes it"): status_fix_kept.go.
 func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits bool, now time.Time) {
 	label := "  fix:       "
 	if view != nil && view.Unread != "" { // the factory's loop: nothing of magnum's in its place

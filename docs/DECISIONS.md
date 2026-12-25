@@ -49729,7 +49729,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     ref first: `fix.kept` said git's count, and the keep's own note then replaced the record without a word. The
     pass now leaves a PR alone while its claim or a step of its merge runs, one its loop's end stopped included, and
     until the loop recorded what it kept.
-  - Tests, failing first: `TestAKeptCommitOfAMovedCloneNamesThePresentClone` (real git),
+  - The prune counts a ref's 14 days from the later of the PR's end and the keep, ref by ref. It counted from the
+    PR's end alone, so a factory that was off for two weeks ended a merged PR's loop, kept its commits, said so and
+    deleted them in one tick. A ref with no time of a keep (one the pass adopts, or a record an older build adopted)
+    starts its 14 days at the pass that finds it (`KeptCommit.Found`); one with no record whose commit the PR's head
+    or a remote holds keeps nothing, and goes with the PR's 14 days. The words say "for at least 14 days and until
+    14 days after the PR closes".
+  - Tests, failing first: `TestACommitKeptLongAfterThePRMergedStaysFourteenDays`,
+    `TestAKeptRefWithNoTimeStaysFourteenDaysFromItsAdoption`, `TestAKeptCommitOfAMovedCloneNamesThePresentClone` (real
+    git),
     `TestAKeptCommitMovesOnlyFromAGoneCloneToOneThatHasItsRef`, `TestTheKeptPassLeavesAPRAloneWhileItsClaimRuns`,
     `TestTheKeptPassLeavesAPRAloneWhileAMoveRuns`. No migration, no new dependency.
 

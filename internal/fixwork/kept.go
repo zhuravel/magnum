@@ -27,9 +27,9 @@ import (
 // cherry-pick takes. A record with no time is of a ref the factory found in
 // the clone with no record (kept by a build that recorded none, or by a keep
 // whose daemon stopped before its note), its count and kind read from git
-// then. The ref stays until the factory prunes it (KeptUntil) or you delete
-// it; the ledger drops the record once the ref is gone, or once the PR's
-// head holds the commit.
+// then, at Found. The ref stays until the factory prunes it (KeptUntil, from
+// Since) or you delete it; the ledger drops the record once the ref is gone,
+// or once the PR's head holds the commit.
 type KeptCommit struct {
 	Ref     string    `json:"ref"`
 	SHA     string    `json:"sha"`
@@ -37,12 +37,24 @@ type KeptCommit struct {
 	Merge   bool      `json:"merge,omitempty"`
 	Clone   string    `json:"clone"`
 	At      time.Time `json:"at,omitzero"`
+	Found   time.Time `json:"found,omitzero"`
+}
+
+// Since is when the commit's stay began, which the prune counts from: its
+// keep, or for a record with no time of one when the factory found the ref;
+// zero for a record of a build that wrote neither, which the factory's next
+// pass dates.
+func (k KeptCommit) Since() time.Time {
+	if k.At.IsZero() {
+		return k.Found
+	}
+	return k.At
 }
 
 // KeptUntil is how long a kept commit's ref stays, in words: the factory
-// deletes a PR's kept refs 14 days after the PR closed or merged (its
-// fixKeptKeep, which a test holds these words to).
-const KeptUntil = "until 14 days after the PR closes"
+// deletes it once both its keep and the end of its PR (closed or merged) are
+// 14 days old (its fixKeptKeep, which a test holds these words to).
+const KeptUntil = "for at least 14 days and until 14 days after the PR closes"
 
 // Count is how many commits the kept commit carries, in words: "1 commit on
 // no remote", "4 commits on no remote", and "commits on no remote" for a
@@ -114,6 +126,19 @@ func (l *Ledger) AddKept(kept ...KeptCommit) (added []KeptCommit, changed bool) 
 		}
 	}
 	return added, changed
+}
+
+// DateKept starts the stay of the records with no time of their own
+// (KeptCommit.Since) at now, in a list of its own, and reports whether it
+// dated any.
+func (l *Ledger) DateKept(now time.Time) (dated bool) {
+	l.Kept = slices.Clone(l.Kept)
+	for i, k := range l.Kept {
+		if k.Since().IsZero() {
+			l.Kept[i].Found, dated = now, true
+		}
+	}
+	return dated
 }
 
 // DropKept drops from the ledger's list the kept commits whose ref is

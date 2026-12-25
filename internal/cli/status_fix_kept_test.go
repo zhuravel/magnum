@@ -51,7 +51,7 @@ func TestStatusNamesTheKeptCommitOfAPRTheFactoryFixes(t *testing.T) {
 	card, js := statusCard(t, d, trialRepo+"#1")
 	want := "  fix:       off since " + inspClock(now, offAt) + " (magnum fix --off (cli))\n" +
 		"             kept: 1 commit on no remote as refs/magnum/factory-kept/1/" + one + " since " + inspClock(now, keptAt) +
-		", until 14 days after the PR closes: `git -C ~/Projects/trial cherry-pick " + one + "` takes it\n"
+		", for at least 14 days and until 14 days after the PR closes: `git -C ~/Projects/trial cherry-pick " + one + "` takes it\n"
 	if !strings.Contains(card, want) {
 		t.Errorf("the card of #1 lacks %q:\n%s", want, card)
 	}
@@ -68,7 +68,7 @@ func TestStatusNamesTheKeptCommitOfAPRTheFactoryFixes(t *testing.T) {
 
 	card, _ = statusCard(t, d, trialRepo+"#2")
 	want = "  fix:       kept: 4 commits on no remote as refs/magnum/factory-kept/2/" + four + " since " + inspClock(now, keptAt) +
-		", until 14 days after the PR closes: `git -C /srv/clones/trial log --oneline " + four + " --not --remotes` lists them, " +
+		", for at least 14 days and until 14 days after the PR closes: `git -C /srv/clones/trial log --oneline " + four + " --not --remotes` lists them, " +
 		"`git merge " + four + "` on the PR's branch takes them\n"
 	if !strings.Contains(card, want) {
 		t.Errorf("the card of #2 lacks %q:\n%s", want, card)
@@ -97,10 +97,10 @@ func TestStatusNamesAKeptMergeAndAKeptCommitWithNoTime(t *testing.T) {
 	})
 	card, js := statusCard(t, d, trialRepo+"#1")
 	want := "  fix:       kept: 1 commit on no remote as refs/magnum/factory-kept/1/" + merge + " since " + inspClock(now, keptAt) +
-		", until 14 days after the PR closes: `git -C /srv/clones/trial show " + merge + "` shows the merge, `git merge " + merge +
+		", for at least 14 days and until 14 days after the PR closes: `git -C /srv/clones/trial show " + merge + "` shows the merge, `git merge " + merge +
 		"` on the PR's branch takes it\n" +
 		"             kept: 2 commits on no remote as refs/magnum/factory-kept/1/" + found +
-		", until 14 days after the PR closes: `git -C /srv/clones/trial log --oneline " + found + " --not --remotes` lists them, " +
+		", for at least 14 days and until 14 days after the PR closes: `git -C /srv/clones/trial log --oneline " + found + " --not --remotes` lists them, " +
 		"`git merge " + found + "` on the PR's branch takes them\n"
 	if !strings.Contains(card, want) || strings.Contains(card, "cherry-pick") {
 		t.Errorf("the card lacks %q, or names a cherry-pick:\n%s", want, card)

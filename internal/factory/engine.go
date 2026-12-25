@@ -272,7 +272,7 @@ type Copies interface {
 	FixClone(ctx context.Context, w registry.PRWork) (string, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
-	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
+	PruneFixKept(ctx context.Context, clone string, refs []string) (gone []string, err error)
 	FixKeptRefs(ctx context.Context, clone string) (refs []string, ok bool, err error)
 	FixKeptRead(ctx context.Context, clone, ref, head string) (fixwork.KeptCommit, error)
 	StartServer(ctx context.Context, c Copy) error

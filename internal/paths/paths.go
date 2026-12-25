@@ -408,8 +408,8 @@ func (l Layout) FactoryTaskSaves(id int64) string {
 // (owner/name), <owner>/<name>/pr-<number> under factory/pr-work, nested
 // as FactoryCheckout is. The factory daemon prunes the saves in it past
 // 14 days (FactorySaveFolders, slots.PruneSaves); the PR's kept refs
-// (refs/magnum/factory-kept/<number>/) go 14 days after the PR closed or
-// merged.
+// (refs/magnum/factory-kept/<number>/) go once both their keep and the PR's
+// close or merge are 14 days old.
 func (l Layout) FactoryPRWork(repo string, number int) string {
 	owner, name, _ := strings.Cut(repo, "/")
 	return filepath.Join(l.FactoryPRWorks(), owner, name, "pr-"+strconv.Itoa(number))

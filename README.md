@@ -7224,8 +7224,8 @@ stages = [
   (`autofix holds owner/repo#7: you stopped its fix loop at b2c3d4e: …`) and the screens say the hold, which
   raises no attention or alert of its own. A stop that let a checkout go with commits of the fixer on no remote
   names each commit it kept, in its answer and in `fix.stopped`: "…; 1 commit on no remote is kept as
-  refs/magnum/factory-kept/7/<sha> in /path/to/shop until 14 days after the PR closes: `git -C /path/to/shop
-  cherry-pick <sha>` takes it" (for several commits, "`git -C /path/to/shop log --oneline <sha> --not --remotes`
+  refs/magnum/factory-kept/7/<sha> in /path/to/shop for at least 14 days and until 14 days after the PR closes:
+  `git -C /path/to/shop cherry-pick <sha>` takes it" (for several commits, "`git -C /path/to/shop log --oneline <sha> --not --remotes`
   lists them, `git merge <sha>` on the PR's branch takes them"; the log can also list commits that only another
   ref of Magnum's or another PR's head holds; for one commit that is a merge, such as a held turn's merge of
   the base, "`git -C /path/to/shop show <sha>` shows the merge, `git merge <sha>` on the PR's branch takes it",
@@ -7735,8 +7735,9 @@ stages = [
   Each is a step of `slot:<checkout>:fix:<n>:<head>` with begin and ok or fail events, after the checkout's
   guard: a claim a restart cut runs only the steps it left undone, and a restart keeps the checkout the PR's.
   The switch's guard keeps the commits on no remote that the checkout's HEAD carries, the fixer's or yours, under
-  `refs/magnum/factory-kept/<N>/<sha>` of the main clone (a `factory.fix_kept` event names the ref; it goes 14
-  days after the PR closed or merged, with a `fix.kept_pruned` event, or sooner with `git update-ref -d` once you
+  `refs/magnum/factory-kept/<N>/<sha>` of the main clone (a `factory.fix_kept` event names the ref; it goes
+  once both the keep, or for a ref with no time of one the pass that found it, and the PR's close or merge are 14
+  days old, with a `fix.kept_pruned` event, or sooner with `git update-ref -d` once you
   looked; the factory also records each kept commit on the PR's work, from a claim's switch, a move, a release
   and the end of a carry alike: a `fix.kept` event under the PR's key, in the factory's registry, says the ref,
   the clone and the git command that takes the commits, once per ref, and `magnum factory status` lists it,

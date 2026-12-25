@@ -69,8 +69,8 @@ package factory
 //     checkout that is not clean at the held head, a conflict the fixer did
 //     not resolve, a move that kept failing): the held head is kept under
 //     refs/magnum/factory-kept/<N>/<sha> of the main clone (fixKeptRef),
-//     which the event names, and which pruneKept deletes 14 days after the
-//     PR closed or merged.
+//     which the event names, and which pruneKept deletes once both the keep
+//     and the PR's close or merge are 14 days old.
 
 import (
 	"cmp"

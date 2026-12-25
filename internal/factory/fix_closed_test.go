@@ -326,7 +326,7 @@ func TestALoopEndedByAMergeKeepsItsUnpushedCommits(t *testing.T) {
 	}
 	k.h.e.fixLane(k.h.ctx)
 	ref := fixKeptRef(5, mine)
-	words := fmt.Sprintf("; 1 commit on no remote is kept as %s in %s until 14 days after the PR closes: `git -C %s cherry-pick %s` takes it",
+	words := fmt.Sprintf("; 1 commit on no remote is kept as %s in %s for at least 14 days and until 14 days after the PR closes: `git -C %s cherry-pick %s` takes it",
 		ref, k.clone, k.clone, mine)
 	if evs := k.h.events(0, "fix.ended"); len(evs) != 1 || !strings.HasSuffix(evs[0].Text, words) {
 		t.Fatalf("fix.ended %+v\nwant one that ends with %q", evs, words)
