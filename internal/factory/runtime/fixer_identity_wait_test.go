@@ -26,7 +26,7 @@ func (g *rig) identityFails() (set func(err error)) {
 }
 
 // errIdentityDown is the answer of an identity whose token request timed out.
-var identityDown = fmt.Errorf("identity fixer-app: %w: connection timed out", agents.ErrIdentityUnavailable)
+var errIdentityDown = fmt.Errorf("identity fixer-app: %w: connection timed out", agents.ErrIdentityUnavailable)
 
 // wantIdentityWait fails t unless err is the wait for the fixer's identity,
 // in words that name the identity and the cause.
@@ -51,7 +51,7 @@ func TestAFixersNextTurnWaitsOutItsIdentitysOutage(t *testing.T) {
 	next := FixerContinue{Work: 5, Key: "example/shop#7", Checkout: g.copy, Role: g.fixerRole("fixer-app"), Cycle: 1, Paused: first.Run,
 		Text: func(store.Run) string { return "Now push." }}
 
-	fails(identityDown)
+	fails(errIdentityDown)
 	_, err := g.r.ContinueFixer(g.ctx, next)
 	wantIdentityWait(t, "ContinueFixer", err)
 	if n := len(g.h.promptTexts()); n != prompts || store.Deref(g.storeRun(first.Run).Outcome) == FixerContinued {
@@ -81,7 +81,7 @@ func TestEveryStepOfTheFixerWaitsOutItsIdentitysOutage(t *testing.T) {
 	g.fixRow(6, "example/shop", 8, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")
 	fresh := start
 	fresh.Work, fresh.Key = 6, "example/shop#8"
-	fails(identityDown)
+	fails(errIdentityDown)
 	_, err := g.r.StartFixer(g.ctx, fresh)
 	wantIdentityWait(t, "StartFixer with no earlier fixer", err)
 	if n := len(g.h.startCalls()); n != 0 {
@@ -92,7 +92,7 @@ func TestEveryStepOfTheFixerWaitsOutItsIdentitysOutage(t *testing.T) {
 	g.startFixerTurn(5, 7) // an earlier loop's, as fixer-app
 	g.endFixerTurn(5, "fix-conversation")
 	left := g.fixerLive(5)
-	fails(identityDown)
+	fails(errIdentityDown)
 	_, err = g.r.StartFixer(g.ctx, start)
 	wantIdentityWait(t, "StartFixer", err)
 	_, err = g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, nil, role))
