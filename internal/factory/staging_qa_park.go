@@ -30,7 +30,8 @@ package factory
 // fails for another cause, the park's look at a pane that is not ready for
 // its quit included (agents.QuitLookError: text in the composer, a dialog),
 // is logged, once while the cause stays the same, and left for
-// walkerParkRetry.
+// walkerParkRetry. The walker of a task or a PR that left before the new
+// daemon's first pass, and one that stays at work, are staging_qa_left.go's.
 
 import (
 	"context"
@@ -57,11 +58,17 @@ const walkerParkRetry = 10 * time.Minute
 // walkers' parks: the park of each walker that failed for a cause of its
 // own (held, by walkerKey, behind Engine.walkMu), and the failed read of the
 // live walkers the pass last logged (readErr, the loop's own: "" after a
-// read that worked). A restart loses both and loses no walker: the pass
-// reads them from the agents registry.
+// read that worked), the walkers whose own turn refuses their park (atWork,
+// by walkerKey, the loop's own: walkerStays) and the PR works whose live
+// walker the task's pass met with no walk in flight, each with whether that
+// turn refused its park (works, the loop's own: endLeftOwnWalkers takes
+// them). A restart loses them all and loses no walker: the pass reads them
+// from the agents registry.
 type walkerParks struct {
 	held    map[string]walkerHold
 	readErr string
+	atWork  map[string]*walkerAtWork
+	works   map[int64]bool
 }
 
 // walkerHold is a walker's park left for now: until when, and the cause as
@@ -126,6 +133,9 @@ func (e *Engine) endWalker(ctx context.Context, q *qaSubject, env, cut string) {
 	e.holdWalkerPark(key, parkWhy(err))
 }
 
+// walkerTurnRuns is parkOwed's word of the walker's own turn.
+const walkerTurnRuns = "the walker's turn still runs"
+
 // parkOwed says, for the log, why the park of a walker that err refused is
 // owed and tried again at the next pass, "" when err is no such refusal:
 // you in its pane, another role's turn on its row (the task's liaison, the
@@ -144,7 +154,7 @@ func parkOwed(err error) string {
 	case other:
 		return "another role's turn runs on the walker's row"
 	case errors.Is(err, agents.ErrBusy):
-		return "the walker's turn still runs"
+		return walkerTurnRuns
 	}
 	return ""
 }
@@ -164,6 +174,9 @@ func (e *Engine) cutWalker(ctx context.Context, q *qaSubject, env, cut string) {
 	case errors.Is(err, agents.ErrHumanActive):
 		e.log.Info("staging QA: you are in the walker's pane: the cut sends it no key, and its park is owed",
 			"task", q.t.ID, "pr", prLabel(q.pr), "env", env, "err", err)
+	case errors.Is(err, runtime.ErrPanesUnread):
+		e.log.Info("staging QA: the pane server did not answer: the cut sends the walker no key, and its park is owed",
+			"task", q.t.ID, "pr", prLabel(q.pr), "env", env, "err", parkWhy(err))
 	default:
 		e.log.Warn("staging QA: end the turn of a cut walk's walker", "task", q.t.ID, "pr", prLabel(q.pr), "env", env, "err", err)
 	}
@@ -192,7 +205,9 @@ func (e *Engine) stopWalkerAsk(ctx context.Context, q *qaSubject, role string, i
 // the next pass, with no word; one that fails for another cause is left for
 // walkerParkRetry, and logged unless the walk's end or an earlier pass
 // logged that cause of that walker (walkerParkFailed). It parks and never
-// interrupts.
+// interrupts. A walker whose task is not published any more, or whose PR
+// left your list, has what a daemon that is gone left of its walk closed and
+// its turn ended with no key (staging_qa_left.go).
 func (e *Engine) parkLeftWalkers(ctx context.Context) {
 	if e.d.Runtime == nil {
 		return
@@ -210,20 +225,46 @@ func (e *Engine) parkLeftWalkers(ctx context.Context) {
 	for _, a := range live {
 		key := walkerKey(a.Task, a.Work)
 		keys[key] = true
-		if e.walkerWalks(a) || e.walkerParkHeld(key) {
+		if e.walkerWalks(a) {
 			continue
 		}
-		switch err := e.parkLiveAsk(ctx, a); {
-		case err == nil:
-			e.log.Info("staging QA: parked a live walker no walk needs", "task", a.Task, "work", a.Work)
-		case parkOwed(err) != "": // a turn goes on, or you are there: the next pass
-		default:
-			e.walkerParkFailed(key, a, err)
+		atWork := !e.walkerParkHeld(key) && e.parkLeftWalker(ctx, key, a)
+		if a.Task != 0 {
+			e.endLeftTaskWalker(ctx, a.Task, atWork)
+		} else {
+			e.leftWork(a.Work, atWork)
+		}
+	}
+	for key := range e.walkerParks.atWork {
+		if !keys[key] { // gone from the agents registry: closed by you, or lost with its pane
+			e.walkerRests(key)
 		}
 	}
 	e.walkMu.Lock()
 	maps.DeleteFunc(e.walkerParks.held, func(key string, _ walkerHold) bool { return !keys[key] }) // a walker no longer live holds nothing
 	e.walkMu.Unlock()
+}
+
+// parkLeftWalker is parkLeftWalkers' try to park live walker a (key:
+// walkerKey). It reports whether the walker's own turn refused it.
+func (e *Engine) parkLeftWalker(ctx context.Context, key string, a runtime.LiveAsk) (atWork bool) {
+	err := e.parkLiveAsk(ctx, a)
+	if err == nil {
+		e.log.Info("staging QA: parked a live walker no walk needs", "task", a.Task, "work", a.Work)
+		e.walkerRests(key)
+		return false
+	}
+	switch parkOwed(err) {
+	case walkerTurnRuns:
+		e.walkerStays(ctx, key, a)
+		return true
+	case "":
+		if _, rests := errors.AsType[*agents.QuitLookError](err); rests {
+			e.walkerRests(key)
+		}
+		e.walkerParkFailed(key, a, err)
+	} // another role's turn, or you are there: the next pass
+	return false
 }
 
 // walkerParkFailed leaves the park of live walker a (key: walkerKey), which the

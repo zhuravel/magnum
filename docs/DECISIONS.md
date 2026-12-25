@@ -49361,6 +49361,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (internal/pipeline); `TestTheTitleMarksAreTheOnesTheRegistryReads` holds the pipeline's copy of the marks to
     `store.FindingOrigin`. No configuration key, no new dependency, no new export.
 
+- **A staging walker left at work is ended and said** (2026-12-25, spec 25 of the 2026-12-24 run; amends "A cut
+  staging walk ends its walker's turn, the next pass parks it, and a restart forgets no walker").
+  - Why. Two reviews of that entry's change found a walker nobody ended and one nobody spoke of. A daemon's tick moves
+    a task to done and the daemon dies before its staging pass: the next daemon steps the published tasks alone and
+    has no walk in memory, so the walk's record stayed `walking`, and the walker's run, still in flight, refused its
+    park at each pass with no line. And a walker cut with no key that hangs, on a dialog for one, refuses its park as
+    at work ("agent busy") at each pass for ever, with no line either.
+  - The left walk is closed (internal/factory/staging_qa_left.go). The pass that finds a live walker with no walk in
+    flight reads its task's state; a PR work's walker waits for the same tick's pass of your own PRs, which has the
+    list. When the task is not published, or the list lacks the PR, the walk its record still holds in flight ends as
+    a crash's cut does (`endRun` with `crash`): the walker's runs abandoned with no key, the env's browser stopped, the
+    run interrupted, uncounted, "the task is done, and the daemon that walked it is gone: its walk ends". The next
+    pass parks the walker, once its agent rests. The record is closed too when the walker's turn had ended before the
+    new daemon's first pass and the park works at once. With no such record, a walker whose own turn refuses the park
+    has that turn ended alone, with no key. A tick that cannot list your PRs ends none, and the next one that can does.
+    No migration: the record is the task's or the PR's `staging-qa.json`, and the browser's name follows from the
+    task or the PR and the env.
+  - The walker that stays at work is one warning: `staging QA: a walker no walk needs stays at work past its role's
+    timeout`, with the role, the task and its PR, and for how long, never the pane's text. It comes once the walker's
+    own turn has refused its park for longer than the role's `timeout` (50 minutes for `fx-qa-staging`). It gets no key
+    and is not closed: nothing proves that it is not at work, and its park is tried at each pass as before. One info
+    line says its end (`staging QA: a walker that stayed at work no longer does`): parked, at rest, or no longer live.
+    You in its pane, another role's turn on its row and the walks held for it are not its end.
+  - The cut's line tells the pane server from you. A snapshot that fails counted as you in the pane, so the cut said
+    "you are in the walker's pane" of a pane nobody had read. `StopAsk` and `StopAskFix` answer `ErrPanesUnread` for it,
+    and for a snapshot that could not list the pane's own server, which was not said at all: `staging QA: the pane
+    server did not answer: the cut sends the walker no key, and its park is owed`. No key goes out, as before.
+  - Known, not covered. The time at work is in the daemon's memory, so a restart begins it again. A park refused
+    because the pane server does not answer still says that you are in the pane (`parkAsk`, `operatorOn`). A walk left
+    on an env whose QA is turned off while no daemon runs stays open in its record while its task is published; the
+    start of a daemon stops the browsers the last one left.
+  - Tests, failing first: `TestAWalkerOfATaskThatLeftBeforeTheNewDaemonIsEndedAndParked` (its turn at work, its turn
+    ended meanwhile, your own PR), `TestAWalkerWhoseSubjectIsStillThereKeepsItsTurn`,
+    `TestAWalkerThatStaysAtWorkPastItsTimeoutIsSaidOnce` (a task that left, beside walks held for it, your own PR),
+    `TestACutWhileThePaneServerIsSilentNamesThePaneServer` (internal/factory) and
+    `TestACutWhileThePaneServerDoesNotAnswerSaysSo` (internal/factory/runtime). No configuration key, no new
+    dependency; new export `runtime.ErrPanesUnread`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

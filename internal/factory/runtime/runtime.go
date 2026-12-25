@@ -714,30 +714,38 @@ func (r *Runtime) operatorIn(ctx context.Context, st *roleState) bool {
 // operatorOn is operatorIn for role's pane of owner row pr (a task's, or
 // its liaison's).
 func (r *Runtime) operatorOn(ctx context.Context, pr store.PR, role string) bool {
+	on, err := r.operatorSeen(ctx, pr, role)
+	return on || err != nil
+}
+
+// operatorSeen is operatorOn for a caller that says why it leaves the pane
+// alone: err is the pane server's, which could not say whether you are in
+// it.
+func (r *Runtime) operatorSeen(ctx context.Context, pr store.PR, role string) (bool, error) {
 	if r.now().Before(r.cfg.Daemon.CooldownUntil(pr.HumanActiveAt)) {
-		return true
+		return true, nil
 	}
 	s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, role)
 	if err != nil {
-		return false // no pane to be in
+		return false, nil //nolint:nilerr // no pane to be in
 	}
 	pane := store.Deref(s.HerdrPaneID)
 	snap, err := r.d.Herdr.Snapshot(ctx)
 	if err != nil {
-		return true
+		return false, err
 	}
 	if since := r.PaneFocus().Since; since.IsZero() || !r.now().Before(r.cfg.Daemon.CooldownUntil(&since)) {
-		return false // no proof of you in any factory pane lately: the focus rests
+		return false, nil // no proof of you in any factory pane lately: the focus rests
 	}
 	if pane != "" && snap.FocusedPaneID == pane {
-		return true
+		return true, nil
 	}
 	for _, p := range snap.Panes {
 		if p.ID == pane && p.Focused {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // calm ends the watchdog's and the recoveries' work on role of attempt: its

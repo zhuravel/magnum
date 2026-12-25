@@ -57,6 +57,7 @@ type fakeHerdr struct {
 	onPrompt func(f *fakeHerdr, target, text string)
 	onRun    func(f *fakeHerdr, pane, command string)
 	snapErr  error
+	unlisted []string // the destinations a snapshot could not list (herdr.Snapshot.Unlisted)
 	// closeErr, when set, is what WorkspaceClose answers, closing nothing.
 	closeErr error
 	// promptErr, when set, is what AgentPrompt answers for text, after it
@@ -141,7 +142,7 @@ func (f *fakeHerdr) Snapshot(context.Context) (herdr.Snapshot, error) {
 		return herdr.Snapshot{}, f.snapErr
 	}
 	s := herdr.Snapshot{Workspaces: slices.Clone(f.workspaces), Panes: slices.Clone(f.panes), Agents: slices.Clone(f.agents),
-		FocusedPaneID: f.focused}
+		FocusedPaneID: f.focused, Unlisted: slices.Clone(f.unlisted)}
 	for i := range s.Panes {
 		s.Panes[i].Focused = s.Panes[i].ID == f.focused
 		for _, a := range s.Agents {

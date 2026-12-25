@@ -568,11 +568,7 @@ func (e *Engine) cutWalk(ctx context.Context, q *qaSubject, w *stagingWalk, why,
 	}
 	dir := e.qaDir(q)
 	f := readStagingQA(dir)
-	rec := f.env(w.env)
-	env, ok := e.stagingEnvOf(q.repo(), w.env)
-	if !ok {
-		env = config.FactoryStaging{Name: w.env}
-	}
+	rec, env := f.env(w.env), e.cutEnv(q, w.env)
 	if run := rec.inFlight(); run != nil && run.N == w.n {
 		e.endRun(ctx, q, env, rec, run, walkInterrupted, why, cut)
 		rec.set(StagingQAWaiting, run.Head, why+": the next walk starts afresh", "", e.now())
@@ -586,6 +582,15 @@ func (e *Engine) cutWalk(ctx context.Context, q *qaSubject, w *stagingWalk, why,
 		e.walkMu.Unlock()
 	}
 	e.dropEndedSignIns()
+}
+
+// cutEnv is the env name of subject q's repository for a walk that is cut:
+// one whose QA went off, or that is configured no more, by its name alone.
+func (e *Engine) cutEnv(q *qaSubject, name string) config.FactoryStaging {
+	if env, ok := e.stagingEnvOf(q.repo(), name); ok {
+		return env
+	}
+	return config.FactoryStaging{Name: name}
 }
 
 // dropEndedSignIns removes the sign-in outputs of the walks that ended
@@ -1383,15 +1388,22 @@ func (e *Engine) renderWalker(ctx context.Context, q *qaSubject, role, runAs con
 
 // endWalkerAsk parks the live session of the staging walker role (as it
 // runs) that subject q's last walk asked: a task's beside its liaison
-// (EndAsk), your own PR's on its work's fix row (EndAskFix).
+// (EndAsk), your own PR's on its work's fix row (EndAskFix). One it parked
+// is no longer at work (walkerRests), so the next one starts its own time.
 func (e *Engine) endWalkerAsk(ctx context.Context, q *qaSubject, role string) error {
-	if q.taskless() {
-		if q.work.ID == 0 {
-			return nil // no work row: no walker was ever asked
-		}
-		return e.d.Runtime.EndAskFix(ctx, q.work, role)
+	if q.taskless() && q.work.ID == 0 {
+		return nil // no work row: no walker was ever asked
 	}
-	return e.d.Runtime.EndAsk(ctx, q.t, role)
+	var err error
+	if q.taskless() {
+		err = e.d.Runtime.EndAskFix(ctx, q.work, role)
+	} else {
+		err = e.d.Runtime.EndAsk(ctx, q.t, role)
+	}
+	if err == nil {
+		e.walkerRests(walkerKey(q.t.ID, q.work.ID))
+	}
+	return err
 }
 
 // stagingShims is the staging walker's own shims folder in the factory's

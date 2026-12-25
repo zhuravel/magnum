@@ -326,7 +326,8 @@ func (e *Engine) anyQAOn() bool {
 // stagingQAOwnPass is the tick's staging QA of your own PRs own (ownQAPRs;
 // listed false: the list could not be read), their staging statuses
 // stagings (stagingPass): the walks of PRs no longer listed are cut first
-// (endLeftOwnWalks), then each PR's QA steps as a task's does
+// (endLeftOwnWalks), and the walkers a daemon that is gone left on such PRs
+// ended (endLeftOwnWalkers), then each PR's QA steps as a task's does
 // (stagingQASubject). A PR with no record yet gets one only once its head
 // is on an env with QA on (onQAEnv). While the list cannot be read, the
 // walks in flight go on from their records (tendOwnWalks).
@@ -336,6 +337,7 @@ func (e *Engine) stagingQAOwnPass(ctx context.Context, own []PRState, listed boo
 		return
 	}
 	e.endLeftOwnWalks(ctx, own)
+	e.endLeftOwnWalkers(ctx, own) // staging_qa_left.go
 	for _, st := range own {
 		repo, _ := e.cfg.FactoryRepo(st.Ref.Repo)
 		ts := stagings[st.Ref]
@@ -378,12 +380,22 @@ func (e *Engine) endLeftOwnWalks(ctx context.Context, own []PRState) {
 		q := ownSubjectOf(w)
 		_, on := e.stagingEnvOf(w.pr.Repo, w.env)
 		switch {
-		case !slices.ContainsFunc(own, func(st PRState) bool { return strings.EqualFold(prLabel(st.Ref), prLabel(w.pr)) }):
-			e.cutWalk(ctx, q, w, prLabel(w.pr)+" is no longer an open PR of yours that no task carries: its walk ends", qaCutTask)
+		case !ownLists(own, w.pr):
+			e.cutWalk(ctx, q, w, ownLeftWords(w.pr)+": its walk ends", qaCutTask)
 		case !on:
 			e.cutWalk(ctx, q, w, "QA on "+w.env+" is off now: its walk ends", qaCutTask)
 		}
 	}
+}
+
+// ownLists reports whether own, your own PRs staging QA walks, lists pr.
+func ownLists(own []PRState, pr PRRef) bool {
+	return slices.ContainsFunc(own, func(st PRState) bool { return strings.EqualFold(prLabel(st.Ref), prLabel(pr)) })
+}
+
+// ownLeftWords say that your own PR pr left the list.
+func ownLeftWords(pr PRRef) string {
+	return prLabel(pr) + " is no longer an open PR of yours that no task carries"
 }
 
 // ownSubjectOf is the subject of walk w of your own PR, from what the walk

@@ -32,6 +32,12 @@ import (
 // askStoppedWhy is the error of a run that the cut of its walk ended.
 const askStoppedWhy = "the factory cut its walk"
 
+// ErrPanesUnread is StopAsk's and StopAskFix's answer when the pane server
+// did not say what is in the agent's pane: nobody knows whether you are
+// there, so the agent got no key, as with you in it
+// (agents.ErrHumanActive), and the caller says which of the two it was.
+var ErrPanesUnread = errors.New("the pane server did not answer")
+
 // LiveAsk is a live session of a role an ask started, as the agents store
 // keeps it: on task Task's liaison row (Ask, AskIn) or on PR work Work's fix
 // row (AskFix, AskWalk); the other is 0.
@@ -104,8 +110,9 @@ func (r *Runtime) StopAskFix(ctx context.Context, w registry.PRWork, role string
 // a run in flight, interrupt is set, you are not in its pane and the pane
 // is proven the session's (ownsPane); a role with no run in flight is at
 // rest and gets none. It never parks and never waits. The error wraps
-// agents.ErrHumanActive when you in the pane kept the esc back, so the
-// caller can say why the walker works on.
+// agents.ErrHumanActive when you in the pane kept the esc back, and
+// ErrPanesUnread when the pane server did not say what is in the pane, so
+// the caller can say why the walker works on.
 func (r *Runtime) stopAsk(ctx context.Context, pr store.PR, role, key string, interrupt bool) error {
 	s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, role)
 	if errors.Is(err, store.ErrNotFound) {
@@ -118,8 +125,14 @@ func (r *Runtime) stopAsk(ctx context.Context, pr store.PR, role, key string, in
 	if len(runs) == 0 {
 		return nil
 	}
-	yours := interrupt && r.operatorOn(ctx, pr, role)
-	if interrupt && !yours && r.ownsPane(ctx, s) {
+	var yours, owned bool
+	var unread error
+	if interrupt {
+		if yours, unread = r.operatorSeen(ctx, pr, role); !yours && unread == nil {
+			owned, unread = r.ownsPane(ctx, s)
+		}
+	}
+	if owned {
 		if err := r.d.Herdr.AgentSendKeys(context.WithoutCancel(ctx), store.Deref(s.AgentName), "esc"); err != nil {
 			r.log.Warn("interrupt an asked agent whose turn the factory cut", "session", s.ID, "err", err)
 		}
@@ -127,8 +140,11 @@ func (r *Runtime) stopAsk(ctx context.Context, pr store.PR, role, key string, in
 	for _, id := range runs {
 		r.abandon(ctx, id, askStoppedWhy)
 	}
-	if yours {
+	switch {
+	case yours:
 		return fmt.Errorf("end the turn of %s of %s: you are in its pane, so it gets no key: %w", role, key, agents.ErrHumanActive)
+	case unread != nil:
+		return fmt.Errorf("end the turn of %s of %s: it gets no key: %w: %w", role, key, ErrPanesUnread, unread)
 	}
 	return nil
 }
@@ -140,23 +156,26 @@ func (r *Runtime) stopAsk(ctx context.Context, pr store.PR, role, key string, in
 // after it restarts, so a recorded id may be another agent's, or a shell of
 // yours, by now, and an agent under s's name may sit in a pane s never
 // recorded. A session with no agent name or no pane, a pane herdr lists no
-// agent in, a snapshot that fails or that could not list the pane's server:
-// none is proven.
-func (r *Runtime) ownsPane(ctx context.Context, s store.Session) bool {
+// agent in: none is proven. Neither is one of a snapshot that fails or that
+// could not list the pane's server, which err says.
+func (r *Runtime) ownsPane(ctx context.Context, s store.Session) (owned bool, err error) {
 	name, pane := store.Deref(s.AgentName), store.Deref(s.HerdrPaneID)
 	if name == "" || pane == "" {
-		return false
+		return false, nil
 	}
 	snap, err := r.d.Herdr.Snapshot(ctx)
-	if err != nil || snap.Unknown(pane) {
-		return false
+	if err != nil {
+		return false, err
+	}
+	if snap.Unknown(pane) {
+		return false, fmt.Errorf("pane %s is not listed", pane)
 	}
 	for _, a := range snap.Agents {
 		if a.PaneID == pane {
-			return a.Name == name
+			return a.Name == name, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // parkAsk parks session s of role on owner row pr alone (key names the

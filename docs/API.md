@@ -24680,6 +24680,12 @@ var ErrOperatorInPane = errors.New("you're in that pane")
     ErrOperatorInPane is Send's answer while the operator types in the role's
     pane (agents.ErrHumanActive): the prompt waits; nothing was sent.
 
+var ErrPanesUnread = errors.New("the pane server did not answer")
+    ErrPanesUnread is StopAsk's and StopAskFix's answer when the pane server did
+    not say what is in the agent's pane: nobody knows whether you are there,
+    so the agent got no key, as with you in it (agents.ErrHumanActive), and the
+    caller says which of the two it was.
+
 var RecoveryWaits = [MaxRecoveries]time.Duration{0, time.Minute, 5 * time.Minute}
     RecoveryWaits are the waits before the first, the second and the third
     recovery of a lost pane: the first runs at once, as a lost pane's always
