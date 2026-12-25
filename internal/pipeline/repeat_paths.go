@@ -40,7 +40,7 @@ const repeatRounds = 3
 // fixForMark starts the judge's title suffix for a finding in code written
 // to fix an earlier one: "(in the fix for <earlier title>)" (the skill's
 // section 6, store.FindingOrigin).
-const fixForMark = "(in the fix for "
+const fixForMark = falloutMark + " "
 
 // repeatPaths is repeat-paths.json.
 type repeatPaths struct {
@@ -192,11 +192,20 @@ func inTheFixFor(title string) (string, bool) {
 }
 
 // titledRound is the latest round before round in which a posted finding of
-// found is titled title, 0 when none is.
+// found is titled title, 0 when none is. The titles' own words are compared
+// (titleWords), since either may carry the judge's marks; a title the bound
+// cut ("An older request can r…") is the start of the one it names.
 func titledRound(found []store.Finding, title string, round int) int {
-	latest := 0
+	latest, words := 0, titleWords(title)
+	if words == "" {
+		return 0
+	}
+	cut := strings.HasSuffix(title, "…")
 	for _, f := range found {
-		if f.Verdict == store.FindingPosted && f.Round < round && strings.TrimSpace(f.Title) == title {
+		if f.Verdict != store.FindingPosted || f.Round >= round {
+			continue
+		}
+		if w := titleWords(f.Title); w == words || cut && strings.HasPrefix(w, words) {
 			latest = max(latest, f.Round)
 		}
 	}

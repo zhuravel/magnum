@@ -174,3 +174,35 @@ func TestInTheFixForReadsTheEarlierTitle(t *testing.T) {
 		}
 	}
 }
+
+// A title in the registry carries the judge's marks, and since 2026-12-25
+// every posted one does (a posted round takes them from its comments),
+// while the judge names an earlier finding with or without them. The
+// earlier finding of an "(in the fix for ...)" is found by its title's own
+// words: what stands before the marks and a P3's "(optional, no reply
+// needed)". Compared whole, "Total skips tax" no longer found the finding
+// stored as "Total skips tax (missed earlier)".
+func TestAFixForFindsTheEarlierFindingByItsTitlesOwnWords(t *testing.T) {
+	found := []store.Finding{
+		{Round: 1, Verdict: store.FindingPosted, Title: "Total skips tax (missed earlier)"},
+		{Round: 2, Verdict: store.FindingPosted, Title: "Wrong field named (in the fix for Total skips tax) (optional, no reply needed)"},
+		{Round: 2, Verdict: store.FindingRejected, Title: "Refund keeps tax"},
+		{Round: 3, Verdict: store.FindingPosted, Title: "Credit keeps tax"},
+		{Round: 5, Verdict: store.FindingPosted, Title: "Total skips tax"},
+	}
+	for title, want := range map[string]int{
+		"Total skips tax":                               1,
+		"Total skips tax (missed earlier)":              1,
+		"Wrong field named":                             2,
+		"Wrong field named (optional, no reply needed)": 2,
+		"Credit keeps tax (missed earlier)":             3,
+		"Total skips":                                   0,
+		"Total sk…":                                     1, // cut at the title's bound
+		"Refund…":                                       0,
+		"Refund keeps tax":                              0,
+	} {
+		if got := titledRound(found, title, 4); got != want {
+			t.Errorf("titledRound(%q) = %d, want %d", title, got, want)
+		}
+	}
+}

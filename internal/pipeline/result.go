@@ -10,7 +10,6 @@ import (
 	"unicode"
 
 	"github.com/zhuravel/magnum/internal/store"
-	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // judgeResult is the judge's result (codex-judge.json, or the MAGNUM_RESULT line):
@@ -39,8 +38,7 @@ type judgeResult struct {
 	// before the skill asked for it).
 	Provenance []findingRecord
 	// FalloutP3 counts the posted P3s of Provenance whose titles carry the
-	// judge's fallout mark (store.CountFalloutP3, over the titles as
-	// written).
+	// judge's fallout mark (store.CountFalloutP3, over the titles of Raw).
 	FalloutP3 int
 	// HarnessUsed are the files of the repository notes' harness the judge
 	// ran or read this round (SKILL.md section 8), as written.
@@ -59,8 +57,13 @@ type judgeResult struct {
 	// ScopeRedo or ScopeDecision, lower case); "" for none or another
 	// value, which counts as ScopeGo.
 	Scope  string
-	Raw    string // the JSON as written
+	Raw    string // the JSON as written, or with the marks its titles took from the posted review (addTitleMarks)
 	Source string // file | pane
+	// marks is how many titles of Provenance took the mark of their posted
+	// comment, marksErr why the posted review could not be read for them
+	// (addTitleMarks; the result as the registry keeps it has neither).
+	marks    int
+	marksErr error
 }
 
 // findingRecord is one entry of the result's provenance list.
@@ -139,31 +142,9 @@ func parseProvenance(m json.RawMessage) []findingRecord {
 	var out []findingRecord
 	seen := map[string]bool{}
 	for i, it := range items {
-		var o map[string]json.RawMessage
-		if json.Unmarshal(it, &o) != nil || o == nil {
+		f, ok := parseFinding(it)
+		if !ok {
 			continue
-		}
-		f := findingRecord{
-			ID:         strings.TrimSpace(jsonString(o["id"])),
-			Title:      findingTitle(jsonString(o["title"])),
-			Severity:   strings.ToUpper(strings.TrimSpace(jsonString(o["severity"]))),
-			Path:       strings.TrimSpace(jsonString(o["path"])),
-			Line:       int(max(jsonInt(o["line"]), 0)),
-			Sources:    parseSources(o["sources"]),
-			ReasonCode: reasonCode(jsonString(o["reason_code"])),
-		}
-		switch strings.ToLower(strings.TrimSpace(jsonString(o["verdict"]))) {
-		case store.FindingPosted, "accepted":
-			f.Verdict, f.ReasonCode = store.FindingPosted, ""
-		case store.FindingRejected, "dropped":
-			f.Verdict, f.Nearby = store.FindingRejected, jsonTrue(o["nearby"])
-		default:
-			continue
-		}
-		if f.ID == "" {
-			if n := jsonInt(o["id"]); n != 0 {
-				f.ID = strconv.FormatInt(n, 10)
-			}
 		}
 		if f.ID == "" || seen[f.ID] {
 			f.ID = "#" + strconv.Itoa(i+1)
@@ -174,16 +155,50 @@ func parseProvenance(m json.RawMessage) []findingRecord {
 	return out
 }
 
-// findingTitle is a provenance title as one line: invalid UTF-8 dropped,
-// control characters and runs of blanks folded to one space, cut to
-// maxTitleRunes.
-func findingTitle(s string) string {
-	return textx.Clip(strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+// parseFinding reads one entry of the provenance list (parseProvenance); its
+// ID is "" when the entry gives none. ok is false for an entry that is
+// skipped.
+func parseFinding(it json.RawMessage) (f findingRecord, ok bool) {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(it, &o) != nil || o == nil {
+		return findingRecord{}, false
+	}
+	f = findingRecord{
+		ID:         strings.TrimSpace(jsonString(o["id"])),
+		Title:      findingTitle(jsonString(o["title"])),
+		Severity:   strings.ToUpper(strings.TrimSpace(jsonString(o["severity"]))),
+		Path:       strings.TrimSpace(jsonString(o["path"])),
+		Line:       int(max(jsonInt(o["line"]), 0)),
+		Sources:    parseSources(o["sources"]),
+		ReasonCode: reasonCode(jsonString(o["reason_code"])),
+	}
+	switch strings.ToLower(strings.TrimSpace(jsonString(o["verdict"]))) {
+	case store.FindingPosted, "accepted":
+		f.Verdict, f.ReasonCode = store.FindingPosted, ""
+	case store.FindingRejected, "dropped":
+		f.Verdict, f.Nearby = store.FindingRejected, jsonTrue(o["nearby"])
+	default:
+		return findingRecord{}, false
+	}
+	if n := jsonInt(o["id"]); f.ID == "" && n != 0 {
+		f.ID = strconv.FormatInt(n, 10)
+	}
+	return f, true
+}
+
+// findingTitle is a provenance title as one line (titleLine) of at most
+// maxTitleRunes; the judge's mark at its end survives the cut (boundTitle).
+func findingTitle(s string) string { return boundTitle(titleLine(s)) }
+
+// titleLine is s as one line: invalid UTF-8 dropped, control characters and
+// runs of blanks folded to one space.
+func titleLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 		return r
-	}, strings.ToValidUTF8(s, ""))), " "), maxTitleRunes)
+	}, strings.ToValidUTF8(s, ""))), " ")
 }
 
 // jsonTrue reports whether m is true or the string "true" (any case).
@@ -395,13 +410,18 @@ func parsePreviousOpen(m json.RawMessage) map[string]int {
 	return out
 }
 
-// readResultFile reads the judge's result file.
+// readResultFile reads the judge's result file; the titles of a posted
+// review's findings take the marks that only the posted review, the file
+// beside it, carries (addTitleMarks).
 func readResultFile(path string) (judgeResult, bool) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return judgeResult{}, false
 	}
 	r, ok := parseResult(b)
+	if ok {
+		addTitleMarks(&r, path)
+	}
 	r.Source = "file"
 	return r, ok
 }
@@ -476,11 +496,13 @@ func isChangesRequested(event string) bool { return normalizeEvent(event) == "CH
 
 // recordFindings stores the provenance of a posted round's result on the
 // judge's run (store.RecordFindings) for `magnum stats`. A result without
-// provenance records nothing; a failure is logged, never the round's.
+// provenance records nothing; a failure is logged, never the round's. It
+// says first what the titles took from the posted review (noteTitleMarks).
 func (rd *round) recordFindings(ctx context.Context, runID string, res *judgeResult) {
 	if res == nil || len(res.Provenance) == 0 {
 		return
 	}
+	rd.noteTitleMarks(ctx, res)
 	fs := make([]store.Finding, 0, len(res.Provenance))
 	for _, f := range res.Provenance {
 		fs = append(fs, store.Finding{FindingID: f.ID, Title: f.Title, Severity: f.Severity, Path: f.Path, Line: f.Line,

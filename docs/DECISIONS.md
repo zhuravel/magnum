@@ -49233,6 +49233,75 @@ skill versions); people add theirs to the sections before it, at the end of the 
     one definition of the note's run id and marker for the factory and the comment tool (internal/github cannot
     import it and matches the same line, which both packages' tests pin); a new event kind, `fix.seen_notes`.
 
+- **A finding's title takes the judge's mark from the posted review, and a title's bound keeps the mark**
+  (2026-12-25, amends "A P3 in the fix loop's own fixes is polish: it starts no cycle and no loop", whose count read
+  the titles of the result file alone).
+  - Why. The judge ends the bold title of a posted comment with "(in the fix for <earlier title>)" for a finding in
+    code written to fix an earlier one, and with "(missed earlier)" for one its earlier reviews missed (the skill's
+    section 6). The `title` of the same finding in the result's `provenance` is "a short title" (section 8) and
+    often goes without the mark: from 2026-12-21 to 2026-12-24 that lost 391 of 676 marks (189 of 285 "(in the fix
+    for", 202 of 391 "(missed earlier)"; both judges do it). The registry reads the mark in that title
+    (`store.FindingOrigin`), so three readers were wrong. The fallout rule counted too few P3s in 32 of the 41
+    rounds that posted only such P3s, so a fix cycle could start that the rule forbids. The cap's words ("1 new, 0
+    missed earlier, 2 fallout of the fixes") and `magnum stats` CONVERGENCE ("missed earlier 15%") were too low.
+  - The rule. When the pipeline reads the judge's result file, it copies a mark that only the posted title carries
+    into the entry's title (`addTitleMarks` in internal/pipeline/title_marks.go, called by `readResultFile`), so
+    before anything counts or stores the result. It reads the round's review file: `review.json` beside the result
+    file, which the judge handed `magnum post-review` before it wrote its result, as a regular file of at most
+    8 MiB. The posted title of a posted entry is the bold title of the one inline comment at its path and line, with
+    a closed mark right after the bold. Of several comments on that line it is the
+    one whose title holds the entry's own words, when exactly one does. With no comment there (a finding in the
+    review body) it is the entry's words in the body with a mark right after them; a P3's "(optional, no reply
+    needed)" may stand between, and a line that only names the finding gives none. An entry without a posted title
+    keeps its own, and so does every rejected entry. Only the mark is copied, on one line: its fixed words and, for
+    a fix, the earlier title the judge wrote, never another word of the review. It goes where the judge writes it,
+    after the title's words and before "(optional, no reply needed)". A mark is added only when it changes where
+    the registry says the finding comes from: a title that has it stays as it is, and a title that names a fix
+    takes no "(missed earlier)".
+  - One result for every reader. The step rewrites the result's JSON (the same values, the entries in their order,
+    the keys of its objects sorted) and parses it again, so the round's `FalloutP3`, the stored findings
+    (`store.RecordFindings`) and `runs.result_json`, which `ParseReviewResult` and `CountFalloutP3` read, all hold
+    the marks. The judge's result file on disk stays as the judge wrote it. The step runs for a result with the
+    status `posted` or `held`: of a review GitHub shows, of one GitHub could not be asked about and of a held one (a
+    later round adopts both with the result stored now), and of one the judge wrote after its round gave up. The
+    result line in the judge's pane, the fallback for a missing file, has no provenance and so no titles. A result
+    with no posted entry reads no review file. A review file that is missing, no regular file, too large or no JSON
+    review changes nothing: the round is posted, with one warning ("title marks: the findings keep the titles of
+    the judge's result, the posted review's were not read: …"). An info event `round.title_marks` counts the titles
+    a round changed. Both are said when the round that read the file records the findings.
+  - The bound. A title holds at most 120 runes, and with its mark, which names another title, 5 of 6 titles of a
+    fix are longer. The plain cut kept the mark's first words only while the title's own words left room, and
+    dropped its closing parenthesis. `findingTitle` now keeps the mark (`boundTitle`), in a long title the judge
+    wrote itself too. "(missed earlier)" stays whole and the title's own words are cut. "(in the fix for <earlier
+    title>)" keeps its parentheses and gives up the end of the earlier title first, down to 40 runes; only then are
+    the title's own words cut. What follows the mark (a P3's suffix) is dropped. A title of 221 runes was "A retry
+    of a request that the page never sent can wait for ever when a wrapper awaits the link before it forwards the
+    f…" and read as new; it is now "A retry of a request that the page never sent can wait for ever when a
+    wrapper… (in the fix for An older request can r…)". The common case, 172 runes, keeps its own words: "A retry
+    can wait for ever on its own unsent request (in the fix for An older request can replace a newer referral
+    link…)".
+  - The readers of the stored titles. `repeat-paths.json` looked for the earlier finding of a mark by its whole
+    title (`titledRound`), so a finding stored as "Total skips tax (missed earlier)" would no longer be found for
+    "(in the fix for Total skips tax)": it compares the titles' own words now (`titleWords`: what stands before the
+    marks and a P3's suffix), and takes an earlier title the bound cut as the start of the one it names. The cap's
+    split (`store.SplitFindingTitles`), `magnum stats` and the improvement
+    loop's evidence read the mark by its first words, and the factory's title hash strips a closed mark
+    (`normTitle`): they need no change. No reader needs the titles without the marks.
+  - The measures jump at this commit, and old rounds are not rewritten: no backfill, no migration. From here on
+    `magnum stats` CONVERGENCE shows about twice the "missed earlier" and "fallout of fixes" of re-reviews, the
+    fallout rule takes more P3s out of the fix work, and `repeat-paths.json` names more earlier findings. That is
+    the correction of the count, not a change in the reviews.
+  - Rejected: asking the judge for the whole posted title in the result (the skill and the prompts stay as they are:
+    both judges shorten the title in half the entries, and the posted comment is what the author reads); reading
+    the posted comments from GitHub (a call per round for text the report folder holds); a backfill.
+  - Tests, failing first: `TestAFalloutMarkOnlyInThePostedCommentCounts`,
+    `TestAMissedEarlierMarkOnlyInThePostedCommentIsStored`, `TestALongTitleKeepsItsMarkWithinTheBound`,
+    `TestTwoCommentsOnOneLineAreMatchedByTheirTitlesAndABodyFindingByItsTitle`,
+    `TestAMissingOrBrokenReviewFileChangesNoTitleAndFailsNoRound`,
+    `TestAnAdoptedReviewTakesTheMarksOfItsPostedReview` and `TestAFixForFindsTheEarlierFindingByItsTitlesOwnWords`
+    (internal/pipeline); `TestTheTitleMarksAreTheOnesTheRegistryReads` holds the pipeline's copy of the marks to
+    `store.FindingOrigin`. No configuration key, no new dependency, no new export.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
