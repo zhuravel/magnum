@@ -60,7 +60,7 @@ func TestEveryRowHasAClassAndAReason(t *testing.T) {
 			t.Errorf("row %s: class %q", r.Kind, r.Class)
 		}
 	}
-	for _, s := range NotCounted {
+	for _, s := range slices.Concat(NotCounted, NotSteps) {
 		if s.Kind == "" || s.Why == "" {
 			t.Errorf("%+v lacks its kind or reason", s)
 		}
@@ -76,13 +76,19 @@ func TestEveryKindOfTheTableIsStillInTheCode(t *testing.T) {
 	for _, k := range Kinds() {
 		missing[k] = true
 	}
-	for _, s := range NotCounted {
+	for _, s := range slices.Concat(NotCounted, NotSteps) {
 		missing[s.Kind] = true
+	}
+	for k := range missing { // the planner writes "cleanup." and its action's kind
+		if action, ok := strings.CutPrefix(k, "cleanup."); ok {
+			delete(missing, k)
+			missing["cleanup."], missing[action] = true, true
+		}
 	}
 	if len(missing) < len(Rows)/2 {
 		t.Fatalf("only %d kinds read from the table", len(missing))
 	}
-	for _, dir := range []string{"agents", "app", "engine", "pipeline", "slots", "store"} {
+	for _, dir := range []string{"agents", "app", "cleanup", "engine", "pipeline", "slots", "store"} {
 		err := filepath.WalkDir(filepath.Join("..", dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 				return err
@@ -228,7 +234,7 @@ func TestSumAddsTheDaysAndCountsAThingOnce(t *testing.T) {
 	broken := func(d int, subject string) Event { return ev(at(d, 9), subject, "slot.release_given_up", "x") }
 	s := Sum(Days([]Event{broken(24, "slot:review1"), ev(at(24, 9), "slot:review3", "slot.auto_repaired", "x"),
 		ev(at(24, 10), pr12, "slot.auto_repair_failed", "x"), broken(25, "slot:review1"), broken(25, "slot:review2")}, at(24, 0), at(26, 0)))
-	if want := (Total{NeedsPerson: 3, Things: 2, Repaired: 1, FailedTries: 1}); s != want {
+	if want := (Total{NeedsPerson: 3, Things: 2, Ends: Ends{Open: 3}, Repaired: 1, FailedTries: 1}); s != want {
 		t.Fatalf("total %+v, want %+v", s, want)
 	}
 }

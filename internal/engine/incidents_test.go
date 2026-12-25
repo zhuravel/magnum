@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/incidents"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -60,5 +62,45 @@ func TestABusyAgentsEndIsARepairOnlyWhenItIsIdle(t *testing.T) {
 	}
 	if got := end("a round or job of the PR took it"); len(got) != 0 {
 		t.Fatalf("an agent a new round took is classed %q, want none", got)
+	}
+}
+
+// Only the review you ask for reads as your command in the incidents table:
+// the fix loop, the factory and a held review force rounds with the same
+// event.
+func TestOnlyAReviewYouAskedForIsYourCommand(t *testing.T) {
+	for _, c := range []struct {
+		by   string
+		fix  *fixwork.FixRef
+		want incidents.End
+	}{
+		{"magnum review", nil, incidents.EndCommand},
+		{"magnum review", &fixwork.FixRef{}, incidents.EndCode},
+		{fixBy, nil, incidents.EndCode},
+		{approvalBy, nil, incidents.EndCode},
+	} {
+		h := newHarness(t)
+		reqPoll(h, prSpec{n: 1, head: "a1"})
+		pr := h.wantState(1, store.PRQueued)
+		repo, err := h.st.RepoByID(h.ctx, pr.RepoID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.e.forceReview(h.ctx, repo, pr, ReviewPayload{FixRef: c.fix}, nil, c.by); err != nil {
+			t.Fatal(err)
+		}
+		evs, err := h.st.EventsOfKindsSince(h.ctx, time.Time{}, "pr.forced")
+		if err != nil || len(evs) != 1 {
+			t.Fatalf("%d events, %v", len(evs), err)
+		}
+		e, subject := evs[0], prSubject(repo, pr.Number)
+		days := incidents.Days([]incidents.Event{
+			{At: e.At, Subject: subject, Kind: store.EventPRNeedsAttention, Message: attentionEventMsg(attention.KindFailed, "x")},
+			{At: e.At, Level: e.Level, Subject: store.Deref(e.Subject), Kind: e.Kind, Message: e.Message, Data: e.Data},
+			{At: e.At, Subject: subject, Kind: eventRoundResult, Data: []byte(`{"outcome":"` + pipeline.OutcomePosted + `"}`)},
+		}, e.At, e.At)
+		if got := days[0].Incidents[0].End; got != c.want {
+			t.Errorf("%s (fix %v): %s, want %s; event %q", c.by, c.fix != nil, got, c.want, e.Message)
+		}
 	}
 }

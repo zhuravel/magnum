@@ -4,10 +4,12 @@
 // person (stdlib only, pure). The table of events is table.go; Days folds a
 // period's events into one Day per local day, in which an incident (one
 // subject, one cause) counts once however often its event repeats, and
-// evaluates the rules on repeated events (rules.go).
+// evaluates the rules on repeated events (rules.go). ends.go says how an
+// incident that needed a person ended, and whose cause it was.
 package incidents
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -71,6 +73,9 @@ func Kinds() []string {
 			out = append(out, r.Until)
 		}
 	}
+	for _, s := range Steps {
+		out = append(out, s.Kind)
+	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
@@ -109,10 +114,16 @@ type Incident struct {
 	Cause   string `json:"cause"`
 	Class   Class  `json:"class"`
 	Words   string `json:"words"`
+	// Of an incident that needed a person: how it ended as far as the events
+	// tell now, the command that ended it (Step.Command, its words in Ended)
+	// and whose cause it was.
+	End     End    `json:"end,omitempty"`
+	Command string `json:"command,omitempty"`
+	Ended   string `json:"ended,omitempty"`
+	Origin  Origin `json:"origin,omitempty"`
 }
 
-// Day is a local day's incidents, in the order they began, those of a rule
-// last.
+// Day is a local day's incidents, in the order they began.
 type Day struct {
 	Date      string     `json:"date"` // 2006-01-02
 	Incidents []Incident `json:"incidents"`
@@ -135,8 +146,10 @@ type key struct{ subject, cause string }
 
 // hit is one result of an incident.
 type hit struct {
-	class Class
-	words string
+	class  Class
+	words  string
+	origin Origin   // of a raise
+	of     *trouble // of a raise: what it is part of
 }
 
 // dayFold gathers one day's hits.
@@ -173,12 +186,28 @@ func (f *dayFold) day() Day {
 	for _, k := range f.keys {
 		hits := f.hits[k]
 		h := hits[len(hits)-1]
-		if i := slices.IndexFunc(hits, func(h hit) bool { return h.class == NeedsPerson }); i >= 0 {
-			h = hits[i]
+		for _, was := range slices.Backward(hits) {
+			if was.class == NeedsPerson {
+				h = was
+				break
+			}
 		}
-		d.Incidents = append(d.Incidents, Incident{Subject: label(k.subject), Cause: k.cause, Class: h.class, Words: h.words})
+		d.Incidents = append(d.Incidents, h.incident(k))
 	}
 	return d
+}
+
+// incident is what the hit says of k.
+func (h hit) incident(k key) Incident {
+	i := Incident{Subject: label(k.subject), Cause: k.cause, Class: h.class, Words: h.words}
+	if h.class != NeedsPerson {
+		return i
+	}
+	i.Origin, i.End = h.origin, cmp.Or(h.of.end, EndOpen)
+	if by := h.of.by; by != nil {
+		i.Command, i.Ended = by.Command, by.Words
+	}
+	return i
 }
 
 // Days folds events, oldest first, into one Day for each local day from
@@ -197,26 +226,73 @@ func Days(events []Event, from, to time.Time) []Day {
 		f := &dayFold{date: dateOf(day), hits: map[key][]hit{}}
 		folds, byDate[f.date] = append(folds, f), f
 	}
+	w := walk{folds: folds, byDate: byDate, open: troubles{}, raises: ruleRaises(events, to)}
 	for _, e := range events {
-		i := slices.IndexFunc(Rows, func(r Row) bool { return r.matches(e) })
-		if i < 0 {
-			continue
-		}
-		r := Rows[i]
-		k, h := key{e.Subject, r.Cause}, hit{r.Class, r.Words}
-		if r.TakesBack && takeBack(folds, k, h, dateOf(e.At)) {
-			continue
-		}
-		if f := byDate[dateOf(e.At)]; f != nil {
-			f.add(k, h)
-		}
+		w.raiseBefore(e.At)
+		w.event(e)
 	}
-	applyRules(byDate, events, to)
+	w.raiseBefore(to.Add(1))
+	mention(byDate, events, to)
 	out := make([]Day, len(folds))
 	for i, f := range folds {
 		out[i] = f.day()
 	}
 	return out
+}
+
+// walk goes through the events of Days, oldest first.
+type walk struct {
+	folds  []*dayFold
+	byDate map[string]*dayFold
+	open   troubles
+	raises []raise // the rules', oldest first, those still to come
+}
+
+// raise is an incident of a rule.
+type raise struct {
+	at time.Time
+	by Event
+	of Rule
+}
+
+// raiseBefore adds the rules' raises from before t.
+func (w *walk) raiseBefore(t time.Time) {
+	for len(w.raises) > 0 && w.raises[0].at.Before(t) {
+		r := w.raises[0]
+		w.raises = w.raises[1:]
+		w.add(r.at, key{r.by.Subject, r.of.Cause}, hit{class: r.of.Class, words: r.of.Words}, r.by)
+	}
+}
+
+// add counts h, read from e, on the day of at; one that needs a person
+// starts a trouble or goes on with it, also on a day outside the period.
+func (w *walk) add(at time.Time, k key, h hit, e Event) {
+	if h.class == NeedsPerson {
+		h.origin, h.of = originOf(k.cause, e), w.open.raise(k)
+	}
+	if f := w.byDate[dateOf(at)]; f != nil {
+		f.add(k, h)
+	}
+}
+
+func (w *walk) event(e Event) {
+	if i := slices.IndexFunc(Rows, func(r Row) bool { return r.matches(e) }); i >= 0 {
+		w.row(Rows[i], e)
+	}
+	w.open.step(e)
+}
+
+// row counts e as r says. Nothing is a repair by code once a person's
+// command came for a raise of the subject that still stands.
+func (w *walk) row(r Row, e Event) {
+	k, h := key{e.Subject, r.Cause}, hit{class: r.Class, words: r.Words}
+	byPerson := (r.Class == Repaired || r.TakesBack) && w.open.commanded(e.Subject)
+	if !byPerson && (!r.TakesBack || !takeBack(w.folds, k, h, dateOf(e.At))) {
+		w.add(e.At, k, h, e)
+	}
+	if r.Class == Repaired {
+		w.open.end(k, false)
+	}
 }
 
 // takeBack takes back the newest raise of k on a day up to until.

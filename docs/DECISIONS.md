@@ -29782,6 +29782,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
   instead of counting it. Tests: TestARepeatedLogWarningIsReportedOnceADay,
   TestARepeatedLogLineIsRedactedAndBounded, TestOnlyTheDaemonCountsItsLogWarnings (app),
   TestARepeatedLogWarningIsAnEventAndInTheDailyLine (engine). No new dependencies.
+- **An incident says how it ended, and one line answers the operator question** (2026-12-25). Whether to build an
+  operator agent depends on how many different incidents a person ended with a step such an agent may take alone, and
+  the raw count could not say that. `internal/incidents/ends.go` reads the end from the events after the last
+  raise, up to one that shows the thing works again (a posted round, an idle agent, a released slot). A command
+  after that raise wins over a push, and a push over the daemon's own steps, because code had failed before. After a
+  command, no later repair of the same subject is credited to code: a person had ended an agent's process by hand,
+  which no event records, and the agent's idle state read as a repair. The end is not guessed: `pr.aborted`,
+  `pr.abort_requested` and `agent.restarted` are written in the same words for a person and for a daemon, and
+  so is a forced review of a PR in `reviewed`, which the factory asks when a posted review stored no result. These end
+  as *not known*. The list of an agent's steps is `Step.Agent` in that file, and a test pins it. A slot's repair or
+  removal is off it, as the operator did not name them. The cause comes from the raise's recorded stage and from fixed words of
+  magnum's own, never from a command's output; `checkout`, the stage of all that fits no other, is *not known*, and such an
+  incident is named in the line so that a person can judge it. *failed* still counts the repository's causes in the
+  totals. Rejected: a field `by` in each command's event, which is exact but would cover only events from then on; the
+  requests table, which is pruned after 7 days. Tests: internal/incidents (ends_test.go);
+  TestOnlyAReviewYouAskedForIsYourCommand (engine); TestStatsIncidentsPrintsALineADayAndTheTotal (cli). No new
+  dependencies.
 
 - **A detail read GitHub could not answer in time is asked again in smaller parts (2026-12-25).** The first poll after
   a restart with a new `detailsEpoch` asked for the Details of 69 pull requests of one repository. GitHub ended the

@@ -8,7 +8,6 @@ import (
 
 	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/store"
-	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // The daily incident line (internal/incidents): today's in `magnum status`,
@@ -59,6 +58,8 @@ type statsIncidents struct {
 	Until time.Time       `json:"until"`
 	Days  []incidents.Day `json:"days"`
 	Total incidents.Total `json:"total"`
+	// Operator is the count an operator agent is decided by.
+	Operator incidents.OperatorQuestion `json:"operator_question"`
 	// Partial is the last day whose events may be pruned already
 	// ([daemon] keep_events), "" when the period has none.
 	Partial string `json:"partial,omitempty"`
@@ -71,7 +72,7 @@ func statsGatherIncidents(ctx context.Context, st *store.Store, since, now time.
 	if err != nil {
 		return statsIncidents{}, err
 	}
-	r := statsIncidents{Since: dayStart(since), Until: now, Days: days, Total: incidents.Sum(days)}
+	r := statsIncidents{Since: dayStart(since), Until: now, Days: days, Total: incidents.Sum(days), Operator: incidents.Operator(days)}
 	if oldest := now.Add(-keep); keep > 0 && r.Since.Before(oldest) {
 		r.Partial = store.DayKey(oldest)
 	}
@@ -79,17 +80,14 @@ func statsGatherIncidents(ctx context.Context, st *store.Store, since, now time.
 }
 
 // statsRenderIncidents prints one line per day, then the period's count of
-// the incidents that needed you.
+// the incidents that needed you, how they ended, and the answer to the
+// operator question.
 func statsRenderIncidents(w io.Writer, r statsIncidents, keep time.Duration) {
 	for _, d := range r.Days {
 		fmt.Fprintln(w, statusSafe(d.Line(d.Date), 0))
 	}
-	t := r.Total
-	fmt.Fprintf(w, "since %s: %s stayed broken after a repair and needed you", store.DayKey(r.Since), textx.Count(t.NeedsPerson, "incident", "incidents"))
-	if t.NeedsPerson > 0 {
-		fmt.Fprintf(w, " (%s)", textx.Count(t.Things, "thing", "different things"))
-	}
-	fmt.Fprintf(w, ", %d repaired by code\n", t.Repaired)
+	fmt.Fprintln(w, statusSafe("since "+store.DayKey(r.Since)+": "+r.Total.Line(), 0))
+	fmt.Fprintln(w, statusSafe(r.Operator.Line(), 0))
 	if r.Partial != "" {
 		fmt.Fprintf(w, "events are kept %d days ([daemon] keep_events): the days up to %s can lack incidents\n", int(keep/(24*time.Hour)), r.Partial)
 	}

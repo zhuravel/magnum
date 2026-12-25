@@ -105,21 +105,32 @@ func (r Rule) trips(events []Event, to time.Time) []trip {
 	return out
 }
 
-// applyRules adds what the rules say of events to their days.
-func applyRules(byDate map[string]*dayFold, events []Event, to time.Time) {
+// ruleRaises are the incidents the rules make of events, oldest first.
+func ruleRaises(events []Event, to time.Time) []raise {
+	var out []raise
 	for _, r := range Rules {
+		if r.Class == "" {
+			continue
+		}
+		for _, t := range r.trips(events, to) {
+			out = append(out, raise{t.at, t.by, r})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b raise) int { return a.at.Compare(b.at) })
+	return out
+}
+
+// mention adds what the other rules say of events to their days.
+func mention(byDate map[string]*dayFold, events []Event, to time.Time) {
+	for _, r := range Rules {
+		if r.Class != "" {
+			continue
+		}
 		most := map[key]trip{} // by date and group: the day's largest count
 		for _, t := range r.trips(events, to) {
-			f := byDate[dateOf(t.at)]
-			switch {
-			case f == nil:
-			case r.Class != "":
-				f.add(key{t.by.Subject, r.Cause}, hit{r.Class, r.Words})
-			default:
-				group, _ := r.counts(t.by)
-				if k := (key{f.date, group}); t.n > most[k].n {
-					most[k] = t
-				}
+			group, _ := r.counts(t.by)
+			if k := (key{dateOf(t.at), group}); byDate[k.subject] != nil && t.n > most[k].n {
+				most[k] = t
 			}
 		}
 		for _, t := range slices.SortedFunc(maps.Values(most), func(a, b trip) int {

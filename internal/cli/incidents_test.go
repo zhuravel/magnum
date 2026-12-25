@@ -54,7 +54,7 @@ func TestStatusSaysTodaysIncidents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"subject":"example/app#12","cause":"agent_busy","class":"needs_person","words":"an agent that did not stop"}`; !strings.Contains(string(js), want) {
+	if want := `{"subject":"example/app#12","cause":"agent_busy","class":"needs_person","words":"an agent that did not stop","end":"open","origin":"magnum"}`; !strings.Contains(string(js), want) {
 		t.Fatalf("--json lacks %s: %s", want, js)
 	}
 	if r, got := line(statusScreenOptions(o)); r.Incidents != nil || got != "" {
@@ -73,16 +73,19 @@ func TestStatsIncidentsPrintsALineADayAndTheTotal(t *testing.T) {
 	statsEvent(t, st, at(23), "slot:review1", "slot.release_given_up", "x", "")
 	statsEvent(t, st, at(24), "slot:review1", "slot.release_given_up", "x", "")
 	statsEvent(t, st, at(26), "slot:review1", "slot.release_given_up", "x", "")
-	statsEvent(t, st, at(26), "pr:example/app#12", store.EventPRNeedsAttention, "failed: x", "")
+	statsEvent(t, st, at(26), "pr:example/app#12", store.EventPRNeedsAttention, "failed: x", `{"stage":"agents"}`)
+	statsEvent(t, st, at(26).Add(time.Hour), "pr:example/app#12", "pr.forced", "magnum review: needs_attention → queued (forced)", "")
+	statsEvent(t, st, at(26).Add(2*time.Hour), "pr:example/app#12", "engine.round_result", "x", `{"outcome":"posted"}`)
 	statsEvent(t, st, at(26), "slot:review2", "slot.auto_repaired", "x", "")
 	if code := f.run("stats", "--incidents", "--since", "2026-12-24"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err)
 	}
 	want := `2026-12-24: 1 stayed broken and needed you: slot review1 (a slot that does not release)
 2026-12-25: none
-2026-12-26: 1 repaired by code, 2 stayed broken and needed you: slot review1 (a slot that does not release), example/app#12 (its rounds failed on every try)
+2026-12-26: 1 repaired by code, 2 stayed broken and needed you: slot review1 (a slot that does not release), example/app#12 (its rounds failed on every try; ended by your command: review started again)
 2026-12-27: none
-since 2026-12-24: 3 incidents stayed broken after a repair and needed you (2 different things), 1 repaired by code
+since 2026-12-24: 3 incidents stayed broken after a repair (2 different things): 1 ended by your command, 2 still open; 1 repaired by code
+for the operator question: 1 different incident a person ended with a step an agent could take: example/app#12 (review started again)
 `
 	if got := f.Out.String(); got != want {
 		t.Fatalf("output\n%s\nwant\n%s", got, want)
@@ -90,11 +93,16 @@ since 2026-12-24: 3 incidents stayed broken after a repair and needed you (2 dif
 	if code := f.run("stats", "--incidents", "--since", "2026-12-24", "--json"); code != 0 {
 		t.Fatalf("exit %d: %s", code, f.Err)
 	}
+	for _, field := range []string{`"operator_question":`, `"left_out":`, `"not_known":[]`} {
+		if !strings.Contains(strings.ReplaceAll(f.Out.String(), ": ", ":"), field) {
+			t.Fatalf("--json lacks %s:\n%s", field, f.Out)
+		}
+	}
 	var rep statsIncidents
 	if err := json.Unmarshal(f.Out.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if len(rep.Days) != 4 || rep.Total != (incidents.Total{NeedsPerson: 3, Things: 2, Repaired: 1}) {
+	if len(rep.Days) != 4 || rep.Total != (incidents.Total{NeedsPerson: 3, Things: 2, Ends: incidents.Ends{Command: 1, Open: 2}, Repaired: 1}) || rep.Operator.Count != 1 {
 		t.Fatalf("--json %+v", rep)
 	}
 }
