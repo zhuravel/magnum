@@ -153,9 +153,9 @@ func repliesOf(d github.PRDetails, own, fixers []string) []store.Reply {
 // reply behind ten reviews of magnum's own that no poll read before stays
 // unseen. One call a poll for up to ten such PRs of a repository (1 point),
 // none for a PR GitHub has no older review of or magnum never reviewed. The
-// PRs GitHub did not answer for come back in failed, with their remarks and
-// activity unknown, which keeps the stored ones; the failure is reported
-// once per distinct error.
+// PRs GitHub did not answer for come back in failed with what Details itself
+// read of them (a comment there still moves the activity, which the merge
+// line's "yes" goes by); the failure is reported once per distinct error.
 func (e *Engine) readPastOwn(ctx context.Context, gh GitHub, w config.Watch, full string, details map[int]github.PRDetails, byNode map[string]store.PR) (failed []int) {
 	var ask []int
 	for _, n := range slices.Sorted(maps.Keys(details)) {
@@ -178,7 +178,6 @@ func (e *Engine) readPastOwn(ctx context.Context, gh GitHub, w config.Watch, ful
 		if r, ok := got[n]; ok {
 			d.AddReviews(r)
 		} else {
-			d.Remarks, d.ActivityAt = nil, time.Time{}
 			failed = append(failed, n)
 		}
 		details[n] = d

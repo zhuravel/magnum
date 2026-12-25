@@ -238,11 +238,15 @@ func TestAFailedWiderReadIsTriedAgainAtTheNextPoll(t *testing.T) {
 	g.reply(h, magnumApp, true)
 	g.reply(h, magnumApp, true)
 	g.err = errors.New("HTTP 502")
-	spec := quiet(h.clock.Now().Add(-24 * time.Hour))
-	spec.updated = h.clock.Now()
+	comment := h.clock.Now() // what Details itself read: the merge line's "yes" must not stand over it
+	spec := quiet(comment)
+	spec.updated = comment
 	reqPoll(h, spec)
 	reqPoll(h, spec)
 	pr := h.wantState(2, store.PRReviewed)
+	if pr.ActivityAt == nil || !pr.ActivityAt.Equal(comment) {
+		t.Fatalf("activity = %v, want what Details read, %v", pr.ActivityAt, comment)
+	}
 	if !pr.GHUpdatedAt.Equal(*before.GHUpdatedAt) {
 		t.Fatalf("gh_updated_at = %v, want the last whole read's %v", pr.GHUpdatedAt, before.GHUpdatedAt)
 	}

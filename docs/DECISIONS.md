@@ -29515,9 +29515,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reviews follow (`keepUnlisted`): that a read which does not reach back to it leaves it out says nothing.
     Before, the wait ended as if the reply was deleted. The price: a reply that was deleted and is older than the
     reviews read keeps its wait, and its round answers nothing.
-  - A read that fails keeps the replies and the activity the registry has and does not record the PR's updatedAt, so
-    the next poll reads the PR again (`poll.last_reviews_error`, once per distinct error), and the seen notes, which
-    go by that time, wait meanwhile.
+  - A read that fails keeps what Details itself read (a new comment still moves the activity, so no merge line says
+    "yes" over it) and does not record the PR's updatedAt, so the next poll reads the PR again
+    (`poll.last_reviews_error`, once per distinct error), and the seen notes, which go by that time, wait meanwhile.
   - The last activity never steps back (`prs.activity_at`). It took what the newest Details said, also an earlier
     time: the author's reply at 12:00, then two seen notes, which are no activity, and UPDATED went back to what the
     timeline shows. Now the registry keeps the later of the two. So a deleted comment keeps its time.
