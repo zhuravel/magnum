@@ -922,8 +922,10 @@ type statusMergeLine struct {
 // the line and back, and only an edit the comment's other parts ask for
 // writes that the facts are not current. While the line waits for nothing
 // but the look at the PR's last activity (waits.MergeLine.Keeps), a posted
-// line that does not leave the merge to the author stands: a comment then
-// costs one edit, never two.
+// line that names nobody at work and does not leave the merge to the author
+// stands (waits.MergeStands): a comment then costs one edit, never two. A
+// line that names a review or a fixer is over by then, so the line that is
+// true now takes its place.
 func (e *Engine) statusMergeLine(ctx context.Context, repo store.Repo, pr store.PR, v statusView, now time.Time) statusMergeLine {
 	var m statusMergeLine
 	m.shown, _ = e.getKV(ctx, kvPRMergeLine(pr.ID))
@@ -933,7 +935,7 @@ func (e *Engine) statusMergeLine(ctx context.Context, repo store.Repo, pr store.
 	f := MergeLineFacts(ctx, e.st, e.cfg, e.mergeLoops(ctx, now), repo.FullName(), pr, now)
 	l := waits.MergeLineOf(f)
 	m.line, m.unread = l.Public, !f.Fresh
-	if l.Keeps && m.shown != "" && !waits.MergePromises(m.shown) {
+	if l.Keeps && waits.MergeStands(m.shown) {
 		m.line = m.shown
 	}
 	return m

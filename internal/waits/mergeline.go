@@ -256,7 +256,7 @@ type MergeLineFacts struct {
 // "looking", "blocked", "unread"), never longer than MergeShortMax. Keeps
 // says that the line waits for nothing but a look at the PR's last activity
 // (MergeLineFacts.Moved) or that activity to settle: a posted line that
-// promised nothing (MergePromises) stands until then.
+// names nobody at work and promises nothing (MergeStands) stands until then.
 type MergeLine struct {
 	Answer MergeAnswer
 	Public string
@@ -265,11 +265,17 @@ type MergeLine struct {
 	Keeps  bool
 }
 
-// MergePromises reports whether line, a merge line in GitHub's form, tells
-// the author that the merge is theirs: "yes" or "the author's call".
-func MergePromises(line string) bool {
-	return strings.HasPrefix(line, mergeLead(MergeYes)) || strings.HasPrefix(line, mergeLead(MergeYourCall))
+// MergeStands reports whether line, a merge line in GitHub's form that a PR's
+// comment carries, may stay there while the line now waits only for the
+// PR's last activity (MergeLine.Keeps): it says that nobody works on the PR
+// and does not leave the merge to the author. One that names a review or a
+// fixer, or says that magnum cannot tell, may be over.
+func MergeStands(line string) bool {
+	return strings.HasPrefix(line, mergeLead(MergeNotYet)+mergeNobody) || strings.HasPrefix(line, mergeLead(MergeNotKnown)+mergeNobody)
 }
+
+// mergeNobody is the work of a line whose PR nobody works on.
+const mergeNobody = "Nobody works on it"
 
 // mergeLead is how GitHub's form of a line with answer begins. Colleagues
 // read that form too, so the author's call is named as theirs there.
@@ -333,7 +339,7 @@ func MergeLineOf(f MergeLineFacts) MergeLine {
 	reviewing := f.Round == MergeRoundDue || f.Round == MergeRoundRuns || f.Fix.State == MergeFixPushed && !mergePosted(f)
 	nobody := "Magnum cannot tell who works on it"
 	if mergeAtRest(f) {
-		nobody = "Nobody works on it"
+		nobody = mergeNobody
 	}
 	var blocks, unknown []mergeBlock
 	if !reviewing {

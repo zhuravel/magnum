@@ -2620,8 +2620,9 @@ needs a staging deploy first" (the repository has staging envs, and the list is 
 
 `not known yet` is what a running daemon clears by itself: "Magnum has not looked at the PR's last activity yet" (a
 push, a comment or a review the look has not counted) and "a reviewer can still be at work after the PR's last
-activity" (it is younger than `settle_quiet`; when the posted line says neither `yes` nor `the author's call` it
-stands through both, so a comment costs one edit at most), "the fixer's records are not current", "Magnum has not read
+activity" (it is younger than `settle_quiet`; a posted line that says `not yet` or
+`not known yet` and "Nobody works on it" stands through both, so a comment costs one edit at most; one that names a
+review or a fixer gives way to the line that is true now), "the fixer's records are not current", "Magnum has not read
 the checks of `54fc258`" (also a rollup GitHub has not given yet), "Magnum has not read GitHub's review decision yet",
 "Magnum cannot tell yet whether GitHub allows the merge", "Magnum cannot read the staging environments yet", "Magnum
 cannot tell whether the PR needs a staging deploy first" (the repository has staging envs and the head's file list

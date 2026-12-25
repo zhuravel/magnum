@@ -149,8 +149,8 @@ func TestYourCallSaysWhatWasNotChecked(t *testing.T) {
 }
 
 // A posted line stands over an activity nobody looked at only where the
-// look is all the line waits for (Keeps), and a line promises the merge in
-// the two answers that leave it to the author.
+// look is all the line waits for (Keeps), and only where it says that nobody
+// works on the PR and does not leave the merge to the author (MergeStands).
 func TestALineKeepsThePostedOneOnlyForTheLookAlone(t *testing.T) {
 	t.Parallel()
 	soon := func(f *MergeLineFacts) { f.Proof, f.Moved = MergeProofSoon, true }
@@ -170,17 +170,29 @@ func TestALineKeepsThePostedOneOnlyForTheLookAlone(t *testing.T) {
 		}
 	}
 	for _, c := range []struct {
+		name   string
 		change func(*MergeLineFacts)
 		want   bool
 	}{
-		{func(*MergeLineFacts) {}, true},
-		{func(f *MergeLineFacts) { f.Proof = MergeProofNone }, true},
-		{soon, false},
-		{func(f *MergeLineFacts) { f.Proof = "settling" }, false},
-		{func(f *MergeLineFacts) { f.CI = MergeCIFailed }, false},
+		{"a yes", func(*MergeLineFacts) {}, false},
+		{"the author's call", func(f *MergeLineFacts) { f.Proof = MergeProofNone }, false},
+		{"a look that comes", soon, true},
+		{"an activity that settles", func(f *MergeLineFacts) { f.Proof = "settling" }, true},
+		{"a block", func(f *MergeLineFacts) { f.CI = MergeCIFailed }, true},
+		{"a fixer at work", func(f *MergeLineFacts) { f.Fix = MergeFix{State: MergeFixWorks, Cycle: 1, Cap: 5} }, false},
+		{"a fixer in line", func(f *MergeLineFacts) { f.Due = true }, false},
+		{"a fixer that waits for the restart", func(f *MergeLineFacts) { f.Fix.State = MergeFixRestart }, false},
+		{"a push under review", func(f *MergeLineFacts) { f.Fix, f.Reviewed = MergeFix{State: MergeFixPushed}, false }, false},
+		{"a review that runs", func(f *MergeLineFacts) { f.Round = MergeRoundRuns }, false},
+		{"a review in line", func(f *MergeLineFacts) { f.Round = MergeRoundDue }, false},
+		{"records nobody keeps", func(f *MergeLineFacts) { f.Fix.State = MergeFixStale }, false},
+		{"facts that are not current", func(f *MergeLineFacts) { f.Fresh = false }, false},
 	} {
-		if l := MergeLineOf(mlWith(c.change)); MergePromises(l.Public) != c.want {
-			t.Errorf("promises %v, want %v: %s", !c.want, c.want, l.Public)
+		if l := MergeLineOf(mlWith(c.change)); MergeStands(l.Public) != c.want {
+			t.Errorf("%s: stands %v, want %v: %s", c.name, !c.want, c.want, l.Public)
 		}
+	}
+	if MergeStands("") {
+		t.Error("a comment with no line has one that stands")
 	}
 }

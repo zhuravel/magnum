@@ -29467,6 +29467,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `duplicate` or `covered`): a thread had it already, so the rejection was right.
   Tests: selftest.sh's misses check and its cases 31, 34 and 35. The last one uses a fake variable, and its fake value
   is nowhere in the output. No new dependencies.
+- **A posted merge line stands only when it names nobody at work** (2026-12-25, amends the "Merge" line of the status
+  comment). While the line waits only for the PR's last activity to settle, the posted one stood, so that a comment
+  costs one edit. A line that named the fixer or a review stood too, after the loop had ended or beside "Review
+  posted". Such a line is over by then. Now only "not yet" and "not known yet" lines that say "Nobody works on it" stand
+  (`waits.MergeStands`), and any other gives way to the line that is true now, which stands in its turn. The limit of
+  one write per PR in 2 minutes is as before. Tests, failing first: `TestALineThatNamesTheFixerEndsWithItsLoop`,
+  `TestALineThatNamesTheReviewEndsWithIt`. No new dependencies.
 
 - **A failure of the review machine has a kind, and noise is none** (2026-12-25, spec 08 of the 2026-12-24 run;
   amends "The review machine's failures reach the operator"). Of 16 `environment_failures` entries behind the
