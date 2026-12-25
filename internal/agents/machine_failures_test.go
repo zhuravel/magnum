@@ -39,7 +39,7 @@ func TestJudgePromptSaysWhatIsNoMachineFailure(t *testing.T) {
 		}
 		for _, want := range []string{
 			"An `environment_failures` entry is only a check or a reviewer's report that did not run or did not finish on this machine.",
-			"Such a check still gets its Checks line, which says that it did not run and why.",
+			"A check that did not run still gets its Checks line, which says so and why.",
 			"`setup` (a tool, a browser, a database or a schema that is missing or broken here)",
 			"`login` (a credential of the operator's that expired: name it, never its value)",
 			"`load` (a timeout or a kill under load)",

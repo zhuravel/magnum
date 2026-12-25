@@ -29475,8 +29475,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   two unrelated causes of one test command.
   - The new block `machine-failures` of `judge-shared.md`, in every judge prompt but the nudge, says what an entry is
     (a check or a reviewer's report that did not run or did not finish on this machine), its `kind` (`setup`, `login`
-    or `load`), the five cases that get no entry, and that such a check still gets its Checks line. It is in the prompts and not in the review skill, which is at its size cap; the
-    rounds of the judge alone render it too, through `review-rules`.
+    or `load`), the five cases that get no entry, and that a check that did not run still gets its Checks line. It is
+    in the prompts and not in the review skill, which is at its size cap; the rounds of the judge alone render it
+    too, through `review-rules`.
   - `parseEnvFailures` keeps the three words (`pipeline.EnvKind`) and reads any other as none; the entry stays.
   - The kind is part of a group's key (`engine.MachineGroups`), so two causes of one command are two groups. An entry
     without a kind, each one written before this change among them, groups by the command alone, as before.
