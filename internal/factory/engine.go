@@ -186,9 +186,10 @@ type Runtime interface {
 	// rewrite of a report that does not fit the skill's format).
 	RetellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
-	// StopFixer is ParkFixer for your stop of the loop (stopFix): a fixer
-	// at work is interrupted first, its run abandoned.
-	StopFixer(ctx context.Context, work int64) error
+	// StopFixer is ParkFixer for your stop of the loop (stopFix) and the end
+	// of the loop of a closed PR (endClosedLoop): a fixer at work is
+	// interrupted first, its run abandoned with why.
+	StopFixer(ctx context.Context, work int64, why string) error
 	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
 	// once nobody is at work in it (fix_park.go).
 	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)

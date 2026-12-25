@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
-	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -162,10 +161,13 @@ func (e *Engine) payReleaseDebts(ctx context.Context, tasks []registry.Task) {
 // queued again since. Its checkout then goes (payFixDebts).
 const fixIdleEnd = 10 * time.Minute
 
-// fixEnd is PR work whose fix ended, and why, in a release's words.
+// fixEnd is PR work whose fix ended, and why, in a release's words; atWork
+// says that a loop of it is still at work on a PR that merged or closed,
+// which the lane ends first (endClosedLoops).
 type fixEnd struct {
-	w   registry.PRWork
-	why string
+	w      registry.PRWork
+	why    string
+	atWork bool
 }
 
 // payFixDebts lets go the checkouts the PRs' fix work holds
@@ -176,10 +178,12 @@ type fixEnd struct {
 // holds the checkout) or cut is tried again after claimBackoff (oweFix),
 // and after 30 minutes one alert names the checkout and why; the tries go
 // on. The debt is the stores', not the daemon's memory: a restart finds it.
-// A checkout of work that has not ended stays, whatever a restart did. While
-// a service of the machine its repository needs is down, its release is not
-// tried (its schema check would fail on it): it waits for the service, with
-// no event for each try (services.go).
+// A checkout of work that has not ended stays, whatever a restart did, and
+// one whose loop is at work on a PR that merged or closed goes with the end
+// of the loop, in the lane (fix_closed.go). While a service of the machine
+// its repository needs is down, its release is not tried (its schema check
+// would fail on it): it waits for the service, with no event for each try
+// (services.go).
 func (e *Engine) payFixDebts(ctx context.Context) {
 	if e.d.Copies == nil {
 		return
@@ -193,7 +197,7 @@ func (e *Engine) payFixDebts(ctx context.Context) {
 	now := e.now()
 	for _, r := range res {
 		end, ok := ended[r.WorkID]
-		if !ok {
+		if !ok || end.atWork {
 			continue
 		}
 		e.claimMu.Lock()
@@ -261,11 +265,8 @@ func (e *Engine) fixEnded(ctx context.Context, res []FixReservation) map[int64]f
 		return out
 	}
 	for id, w := range open {
-		switch states[PRRef{Repo: w.Repo, Number: w.Number}].GHState {
-		case store.GHMerged:
-			out[id] = fixEnd{w: w, why: "the PR merged"}
-		case store.GHClosed:
-			out[id] = fixEnd{w: w, why: "the PR closed"}
+		if why := closedPRWhy(states[PRRef{Repo: w.Repo, Number: w.Number}].GHState); why != "" {
+			out[id] = fixEnd{w: w, why: why, atWork: e.endsWithPR(w)}
 		}
 	}
 	return out

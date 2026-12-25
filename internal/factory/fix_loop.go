@@ -137,7 +137,7 @@ type fixLoop struct {
 	// made in one may be a gh fixer's, which posts as you (busy). A cycle's
 	// span opens at its start (beginLoop for a loop's first, startFix for a
 	// next one) and closes at its push's re-review (toReviewing) or at any
-	// end of its loop (endFixLoop, stopFix, failFix), and a start closes one
+	// end of its loop (endFixLoop, cutLoop, failFix), and a start closes one
 	// a crash left open (openSpan): no re-review and no ended loop holds a
 	// word of yours. A start that did not go out (refused, the lane
 	// switched off) leaves no span (dropStartSpan). SpansCut says the

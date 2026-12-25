@@ -15,12 +15,12 @@ import (
 // StopFixer is the fake's stop of the fixer of PR work work: the run of its
 // live fixer, while in flight, abandoned with the runtime's words, then the
 // park (ParkFixer).
-func (f *fakeRuntime) StopFixer(ctx context.Context, work int64) error {
+func (f *fakeRuntime) StopFixer(ctx context.Context, work int64, why string) error {
 	f.mu.Lock()
 	if run, ok := f.fixer.live[work]; ok {
 		switch f.fixer.runs[run].State {
 		case store.RunPending, store.RunSubmitted, store.RunWorking:
-			f.fixer.runs[run] = runtime.FixerRunState{State: store.RunAbandoned, Why: "you stopped its fix loop"}
+			f.fixer.runs[run] = runtime.FixerRunState{State: store.RunAbandoned, Why: why}
 		}
 	}
 	f.mu.Unlock()
@@ -60,13 +60,13 @@ func (b *busyFixer) ParkFixer(ctx context.Context, work int64) error {
 	return b.fakeRuntime.ParkFixer(ctx, work)
 }
 
-func (b *busyFixer) StopFixer(ctx context.Context, work int64) error {
+func (b *busyFixer) StopFixer(ctx context.Context, work int64, why string) error {
 	if !b.still {
-		return b.fakeRuntime.StopFixer(ctx, work)
+		return b.fakeRuntime.StopFixer(ctx, work, why)
 	}
 	b.mu.Lock()
 	if run, ok := b.fixer.live[work]; ok {
-		b.fixer.runs[run] = runtime.FixerRunState{State: store.RunAbandoned, Why: "you stopped its fix loop"}
+		b.fixer.runs[run] = runtime.FixerRunState{State: store.RunAbandoned, Why: why}
 	}
 	b.mu.Unlock()
 	return fmt.Errorf("agents: park pr %d: fx-fixer is working: %w", work, agents.ErrBusy)

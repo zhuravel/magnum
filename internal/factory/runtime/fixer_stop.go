@@ -10,20 +10,17 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 )
 
-// fixerStoppedWhy is the error of a run that your stop of its fix loop
-// ended.
-const fixerStoppedWhy = "you stopped its fix loop"
-
 // StopFixer parks the fixer of PR work id at your stop of its fix loop
-// (`magnum abort`: the fix lane's stopFix), as the engine's stop of a pane
-// agent does: the plain park (ParkFixer) refuses a run in flight and an
-// agent herdr shows at work, so a loop whose fixer worked could not be
-// stopped. The row's runs in flight are abandoned (fixerStoppedWhy), each
-// after an esc to its agent, and agents.ParkStopped waits for herdr to show
-// the row's agents at rest and tries Park while it reports them busy. A work
-// whose row was never made has none. The error is Park's last: the stop
-// refuses with it.
-func (r *Runtime) StopFixer(ctx context.Context, id int64) error {
+// (`magnum abort`: the fix lane's stopFix), or at the end of the loop of a
+// PR that merged or closed while it worked (endClosedLoop), as the engine's
+// stop of a pane agent does: the plain park (ParkFixer) refuses a run in
+// flight and an agent herdr shows at work, so a loop whose fixer worked
+// could not be stopped. The row's runs in flight are abandoned with why as
+// their error, each after an esc to its agent, and agents.ParkStopped waits
+// for herdr to show the row's agents at rest and tries Park while it
+// reports them busy. A work whose row was never made has none. The error is
+// Park's last: the stop refuses with it.
+func (r *Runtime) StopFixer(ctx context.Context, id int64, why string) error {
 	pr, err := fixRowIn(ctx, r.st, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
@@ -44,7 +41,7 @@ func (r *Runtime) StopFixer(ctx context.Context, id int64) error {
 					interrupted = r.esc(ctx, s) || interrupted
 				}
 			}
-			r.abandon(ctx, run.ID, fixerStoppedWhy)
+			r.abandon(ctx, run.ID, why)
 		}
 	}
 	return agents.ParkStopped(ctx, fixerStop{r, pr}, interrupted)

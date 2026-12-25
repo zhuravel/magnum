@@ -49687,6 +49687,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestACutWhileThePaneServerDoesNotAnswerSaysSo` (internal/factory/runtime). No configuration key, no new
     dependency; new export `runtime.ErrPanesUnread`.
 
+- **A fix loop at work ends when its PR merges or closes** (2026-12-25, spec 16 of the 2026-12-24 run). A PR
+  merged at 15:40 and its fix loop worked until 16:48: a local review, a fixer's turn of 33 minutes, another local
+  review, and a push the PR refused. The factory's release pass tried only to take the checkout back
+  (`payFixDebts`), which a fixer at work refuses.
+  - Each pass of the fix lane now reads the PRs of its loops at work in magnum's registry (`endClosedLoops`,
+    fix_closed.go) and ends the loop of a merged or closed one as your stop ends one: the fixer interrupted and
+    parked (its pane, its run and its scratch folder go), the local review's round and a claim cancelled, a merge of
+    the parent stopped, a re-review asked of magnum taken back, the lease released, the checkout let go. The stop
+    and this end share the code (`cutLoop`), so neither can forget a step of the other. The phases are fixing,
+    local_review and reviewing; a queued fix, a loop held for you and the push of a merge held for your y ended by
+    themselves already.
+  - `fix.ended` says it: "… the fix loop ends: the PR merged (fixing, cycle 2 of 5)", with the commits the release
+    kept and the command that takes them. No alert, no attention on the PR, no autofix hold (a closed PR may open
+    again), and the loop's record says "ended", not "stopped": you did not stop it.
+  - The fixer's commits on no remote are kept as a stop keeps them, under `refs/magnum/factory-kept/<N>/<sha>`
+    until 14 days after the PR closed. A release that is refused says that the keep comes with it.
+  - A fixer still at work after the interrupt keeps the loop, which no pass tends meanwhile: its cut run would read
+    as a fixer's failure and alert you. The stop is tried again as an owed release is (1, 2, 4, then every 5
+    minutes; one alert after 30 minutes). With you in the fixer's pane between two turns the loop ends and the park
+    is owed, as at any end of a loop.
+  - A re-review whose round ended already is not taken back: magnum would refuse the abort.
+  - The release pass leaves the checkout of such a loop to the lane, so the ref and the ledger name the commits once
+    and `fix.ended` can name them.
+  - Limits. A PR that went back to draft or changed its base keeps its loop. A failed read of magnum's registry
+    keeps it for that pass. While the factory's pane server is down no loop ends, since the lane does not run.
+  - Tests, failing first: `TestALoopAtWorkEndsWhenItsPRMerges`, `TestALoopEndedByAMergeRaisesNoAlertAndSetsNoHold`,
+    `TestALoopEndedByAMergeKeepsItsUnpushedCommits` (real git), `TestALoopEndedByAMergeCancelsItsClaim`,
+    `TestALoopEndedByAMergeWaitsToParkThePaneYouAreIn`, `TestALoopEndedByAMergeTakesBackNoReReviewThatEnded`,
+    `TestALoopWhoseFixerStaysAtWorkAfterTheMergeIsStoppedAgain`; `TestALoopOfAnOpenPRRunsOn` pins the rest. No
+    migration, no new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

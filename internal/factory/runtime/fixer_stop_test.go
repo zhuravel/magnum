@@ -39,7 +39,7 @@ func TestStopFixerInterruptsAFixerAtWorkAndParksIt(t *testing.T) {
 	g.h.mu.Lock()
 	g.h.escRests = true
 	g.h.mu.Unlock()
-	if err := g.r.StopFixer(g.ctx, 5); err != nil {
+	if err := g.r.StopFixer(g.ctx, 5, "you stopped its fix loop"); err != nil {
 		t.Fatalf("StopFixer of a fixer at work: %v", err)
 	}
 	if n := g.escsTo(name); n != 1 {
@@ -70,7 +70,7 @@ func TestStopFixerRefusesAFixerStillAtWorkAfterTheEscAndTheTries(t *testing.T) {
 	name := fixerAgent(5)
 	live := g.fixerLive(5)
 	slept := len(g.sleeps())
-	err := g.r.StopFixer(g.ctx, 5)
+	err := g.r.StopFixer(g.ctx, 5, "you stopped its fix loop")
 	if !errors.Is(err, agents.ErrBusy) {
 		t.Fatalf("StopFixer of a fixer that stays at work = %v, want agents.ErrBusy", err)
 	}

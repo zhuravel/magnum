@@ -67,7 +67,7 @@ func (e *Engine) fixLane(ctx context.Context) {
 		e.log.Warn("fix lane: read the loops at work", "err", err)
 		return
 	}
-	for _, w := range busy {
+	for _, w := range e.endClosedLoops(ctx, busy) { // fix_closed.go: a loop whose PR merged or closed ends here
 		e.tendFix(ctx, w)
 	}
 	// A loop that waits for magnum's re-review reads its end with the key
@@ -77,7 +77,7 @@ func (e *Engine) fixLane(ctx context.Context) {
 		e.log.Warn("fix lane: read the loops in re-review", "err", err)
 		return
 	}
-	for _, w := range reviewing {
+	for _, w := range e.endClosedLoops(ctx, reviewing) {
 		e.tendReviewing(ctx, w)
 	}
 	// A loop held for you whose end's attention raise magnum's table did
@@ -745,60 +745,23 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if w.Phase == registry.PRWorkQueued {
 		waited = e.queuedWaitOf(ctx, w)
 	}
-	if err := e.d.Runtime.StopFixer(ctx, w.ID); err != nil {
+	if err := e.d.Runtime.StopFixer(ctx, w.ID, "you stopped its fix loop"); err != nil {
 		return "", fmt.Errorf("the fixer of %s could not be parked (%w): its loop runs on", prLabel(pr), err)
 	}
 	e.clearParkDebt(w) // fix_park.go: the park an earlier end owed is made
 	settling := w.Phase == registry.PRWorkHeld && e.settleDue(w)
-	stay := "" // fix_open_loops.go: the cycle you stopped hands nothing, recorded before the phase moves; a final one stands
-	if began := w.Phase != registry.PRWorkQueued || w.Cycle > 1; began {
-		stay = othersStay(e.endOpenFixCycles(w, e.loopOf(w).StartedAt, cycleEndStopped))
-	}
-	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
+	cut, err := e.cutLoop(ctx, w, loopCut{ended: "stopped", cycle: cycleEndStopped, ci: fixwork.CIOutcomeStopped,
+		why: "you stopped the loop", release: "its fix loop was stopped", yours: true}) // fix_closed.go
+	if err != nil {
 		return "", err
 	}
-	e.noteDrainWait(w, "", "") // restart.go: a stopped loop waits on no drain
-	cleared := e.clearUnreadLoop(w)
-	l := e.loopOf(w)
-	asked := reReviewAsked(w, l)
-	if asked { // its forced re-review goes too, in line or in its round, from the answer wait on (the reviewer's P3-3, the review's P3-3)
-		e.abortReReview(ctx, w, l, "you stopped the loop")
-	}
-	// A queued first fix never began: it writes no loop record, so the next
-	// start begins from what this one would have (R-P3-1 of the review of
-	// T4a.3a's fix round: a record here made the next loop skip magnum's
-	// imported calls).
-	if began := w.Phase != registry.PRWorkQueued || w.Cycle > 1; began {
-		l.Ended = "stopped"
-		l.closeSpan(e.now().UTC())
-		if err := e.writeLoop(w, l); err != nil {
-			e.log.Warn("fix lane: record a stopped loop", "work", w.ID, "err", err)
-		}
-	}
-	switch { // fix_ci.go: a CI fix you stopped, or one whose turn never went out
-	case (w.Phase != registry.PRWorkQueued || w.Cycle > 1) && l.CIHead != "" && !l.Unstarted:
-		e.ciLoopEnd(ctx, w, l, fixwork.CIOutcomeStopped, "", "")
-	default:
-		e.ciUnstarted(ctx, w)
-	}
-	if err := e.reg.ReleasePRWorkLease(ctx, w.ID, w.LeaseHolder); err != nil {
-		e.log.Warn("fix lane: release a stopped loop's lease", "work", w.ID, "err", err)
-	}
-	delete(e.fixRuns, w.ID)
-	delete(e.fixNotes, w.ID)
-	e.dropCompaction(w.ID)
-	e.dropParent(w)                   // fix_parent.go: a merge of the parent off the loop stops with it, quietly
-	e.dropQAFix(w)                    // fix_qa.go: a QA fix still queued stops with it
-	e.stopFixRound(ctx, w)            // fix_local.go: no local round runs on in a checkout let go
-	e.endRetakeSession(ctx, w, false) // retake.go: no walk's server runs on in a checkout let go; the retake walks again later
-	kept, released := e.releaseFixKept(ctx, w, "", "its fix loop was stopped")
-	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go: a wait's attention lifts at the loop's end
-	held := e.holdAutofix(ctx, w)     // fix_autofix_holds.go: your stop holds autofix off the head
+	stay := othersStay(cut.openOthers)
+	held := e.holdAutofix(ctx, w) // fix_autofix_holds.go: your stop holds autofix off the head
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
 	answer := fmt.Sprintf("stopped the fix loop on %s", prLabel(pr))
-	if asked {
-		what += "; magnum is asked to take back its re-review"
-		answer += "; magnum is asked to take back its re-review"
+	if cut.tookBack {
+		what += "; " + takenBackWords
+		answer += "; " + takenBackWords
 	}
 	if w.Phase == registry.PRWorkQueued {
 		dropped := "the queued fix is dropped"
@@ -813,17 +776,14 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 		answer += ": the fixer's ended turn that waited for its settle is dropped (its record stays in " +
 			e.d.Layout.FactoryPRWork(w.Repo, w.Number) + " until a new loop starts on the PR)"
 	}
-	if !released {
+	if !cut.released {
 		answer += "; its checkout goes once nothing holds it"
 	}
-	took := keptClause(kept) // fix_kept.go: the fixer's commits on no remote, and the command that takes them
-	if !released && len(kept) == 0 {
-		// The release is owed (a pane in the checkout, a claim still running), and the keep is a step of
-		// it: nothing is kept yet, and the release that goes through records what it keeps on the PR's work.
-		later := fmt.Sprintf(": what its fixer committed and did not push is kept under a ref then, and `magnum status %s` names it", prLabel(pr))
-		what, answer = what+"; its checkout goes once nothing holds it"+later, answer+later
+	took := keptClause(cut.kept) // fix_kept.go: the fixer's commits on no remote, and the command that takes them
+	if later := cut.laterWords(w); later != "" {
+		what, answer = what+later, answer+keptLaterWords(w)
 	}
-	what, answer = what+stay+held+cleared+took, answer+stay+cleared+took // the hold is said in the event, the verdict and the status
+	what, answer = what+stay+held+cut.cleared+took, answer+stay+cut.cleared+took // the hold is said in the event, the verdict and the status
 	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, what)
 	return answer, nil
 }
