@@ -100,7 +100,7 @@ func Pause(name, cause string, since, now time.Time) Item {
 // PauseWatch is the pause of the watch of owner, set when a review went
 // out under the wrong login.
 func PauseWatch(owner string, since, now time.Time) Item {
-	return pauseItem(pauseWatchKey+owner, CauseLeak, "check that review, then `magnum resume --watch "+owner+"`: "+
+	return pauseItem(PauseWatchKey(owner), CauseLeak, "check that review, then `magnum resume --watch "+owner+"`: "+
 		attentionWords[CauseLeak]+atClock(since, now), since)
 }
 
@@ -119,6 +119,13 @@ func PhonePause(result string, since, now time.Time) Item {
 func pauseItem(key, cause, line string, since time.Time) Item {
 	return Item{Key: key, Kind: KindPause, Line: line, Wait: line, Words: line, Since: since, Cause: cause}
 }
+
+// DaemonKey is the key of an alert about a daemon that stopped or stands
+// still: "daemon:review".
+func DaemonKey(daemon string) string { return "daemon:" + daemon }
+
+// PauseWatchKey is the key of the pause of the watch of owner.
+func PauseWatchKey(owner string) string { return pauseWatchKey + strings.ToLower(owner) }
 
 // PauseKey is the key of agent kind name's pause.
 func PauseKey(name string) string { return pauseKey + name }

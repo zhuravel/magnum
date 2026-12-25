@@ -473,7 +473,10 @@ type Deps struct {
 	// token on a workspace of the factory's herdr session
 	// (notify.Notifier.Sidebar); nil reports none.
 	Notifier *notify.Notifier
-	Sidebar  func(ctx context.Context, workspaceID string, tokens map[string]string) error
+	// Phone is magnum's record of the messages to the phone, which the
+	// stall's message reads and writes (stall.go); zero keeps none.
+	Phone   PhoneRecord
+	Sidebar func(ctx context.Context, workspaceID string, tokens map[string]string) error
 	// Staging reads where the published tasks' PRs stand on their
 	// repositories' staging envs (staging.go: NewStaging, over
 	// internal/staging's client, which the daemon builds only when a
@@ -634,6 +637,7 @@ type Engine struct {
 	// loopBeat is the loop's heartbeat, which RunLocked and each tick beat
 	// and the watchdog reads from its own goroutine (stall.go).
 	loopBeat stall.Heartbeat
+	stallWG  sync.WaitGroup // the stall's message to the phone
 	// tickUnsaved: the last write of tick.json failed (logged once).
 	tickUnsaved bool
 	// helds are the live tasks' held waits as the log knows them (logHeld).

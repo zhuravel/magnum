@@ -11505,17 +11505,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Each try is an event (`phone.alert`), and three failed tries of one message write `phone.failed` and a row that
     `magnum needs` and `magnum status` show until a message is accepted. The failed channel sends no message: it
     would go through the same channel. The events hold the alert's kind and key, the try and its result, never words.
-  - One sender at a time. The nudge job says in `nudge.json` that it has a phone and is at work, and the daemons then
-    show their banner alone. Without it a daemon sends its own, and repeats a login pause on the same schedule, whose
-    state is a registry row, so a restart goes on with it. Only the login repeats there, because it stops every round.
-  - The limit is 8 messages of one alert, about 5 hours. The first goes in the quiet hours and during a snooze. Both
-    hold only the repeats, so a snooze says "I know" and no new command was needed.
+  - Silence is worse than a double message. The nudge job sends, and says in `nudge.json` that it does, but only of a
+    pass that read the review daemon's list. That claim is no proof: the job can die a second later. So the daemon
+    keeps each alert as a row of the registry (`phone.alert.<key>`) from the moment it is raised, and sends it itself
+    when no accepted try is on record within a minute. The record is the one truth for both senders. A shorter life of
+    the claim alone would narrow the hole and not close it.
+  - A refused try is no message, for the schedule, for the limit and for the quiet hours. It was counted as one at
+    first, and the quiet hours then held an alert that the phone never got.
+  - The limit is 8 messages of one cause in 24 hours, not of one episode: a login pause that is lifted and set again
+    every few minutes was 288 messages a day. A return within an hour goes on with the schedule, a later one goes at
+    once inside the same count. The first goes in the quiet hours and during a snooze. Both hold only the repeats, so a
+    snooze says "I know" and no new command was needed.
   - A daemon cannot say that it stopped, and one that hangs may not either. The nudge job is a process of its own, so
-    it watches both (`nudge.Watch`). It reads what magnum records already: the pidfile, the ticks, the drains with the
-    pid of their command, and whether launchd knows the job. `magnum daemon-stop` unloads the job, so a job that is
-    not loaded was stopped by you.
-  - Known and accepted: a restart that fails between unloading and loading the job looks like a stop of yours, and is
-    no message. The command that failed says so itself.
+    it watches both (`nudge.Watch`). It reads the pidfile, the ticks and the drains with the pid of their command.
+  - An unloaded launchd job does not prove a stop of yours: an install that is killed between unloading and loading
+    leaves the same, for good. So `daemon-stop` and the uninstalls record your stop, and only that record excuses it.
+    The load step of the installs also runs to its end when the command is cancelled.
+  - Known gap: a daemon that stops while the nudge job is down too reaches nobody. Closing it needs each daemon to
+    watch the other one and the job.
 
 ## Operations
 

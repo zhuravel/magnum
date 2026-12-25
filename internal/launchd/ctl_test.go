@@ -295,19 +295,22 @@ func TestInstallStopsWaitingWhenStatusFails(t *testing.T) {
 	}
 }
 
-func TestInstallStopsWhenContextCancelledDuringTheWait(t *testing.T) {
+// A cancel between the bootout and the bootstrap (ctrl+c, the end of the
+// shell that ran the install) must not leave the job unloaded.
+func TestInstallLoadsTheJobThoughCancelledDuringTheWait(t *testing.T) {
 	path := filepath.Join(t.TempDir(), testLabel+".plist")
 	var prints int
-	f := &execx.Fake{Rules: okRules(loadedFor(1_000_000, &prints))}
+	f := &execx.Fake{Rules: okRules(loadedFor(3, &prints))}
 	ctx, cancel := context.WithCancel(context.Background())
 	clk := newClock()
 	clk.onWait = cancel
 	err := install(ctx, f, 501, path, testPlist(), clk.timing())
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
+	if err != nil || len(f.CallsWithPrefix("launchctl", "bootstrap")) != 1 {
+		t.Fatalf("err = %v, calls %q; want the job loaded", err, argvs(f))
 	}
-	if len(f.CallsWithPrefix("launchctl", "bootstrap")) != 0 {
-		t.Fatalf("bootstrap ran after cancellation: %q", argvs(f))
+	f = &execx.Fake{Rules: okRules()}
+	if err := install(ctx, f, 501, path, testPlist(), newClock().timing()); !errors.Is(err, context.Canceled) || len(f.CallsWithPrefix("launchctl", "bootout")) != 0 {
+		t.Fatalf("cancelled before the bootout: %v, calls %q; want the job left as it was", err, argvs(f))
 	}
 }
 
@@ -395,19 +398,16 @@ func TestInstallIgnoresBootoutAndEnableErrors(t *testing.T) {
 	}
 }
 
-func TestInstallStopsWhenContextCancelledDuringBackoff(t *testing.T) {
+func TestInstallRetriesThoughCancelledDuringBackoff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), testLabel+".plist")
 	var n int
-	f := &execx.Fake{Rules: okRules(eioThenOK(100, &n))}
+	f := &execx.Fake{Rules: okRules(eioThenOK(1, &n))}
 	ctx, cancel := context.WithCancel(context.Background())
 	clk := newClock()
 	clk.onWait = cancel
 	err := install(ctx, f, 501, path, testPlist(), clk.timing())
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
-	if got := len(f.CallsWithPrefix("launchctl", "bootstrap")); got != 1 {
-		t.Fatalf("bootstrap attempts = %d, want 1", got)
+	if got := len(f.CallsWithPrefix("launchctl", "bootstrap")); err != nil || got != 2 {
+		t.Fatalf("err = %v, bootstrap attempts = %d, want the second to load the job", err, got)
 	}
 }
 

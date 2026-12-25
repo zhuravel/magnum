@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -311,21 +312,27 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 		pid   int
 		jobs  bool // launchd knows the job
 		tick  time.Duration
-		drain int // the pid of the command that drains it for a restart
+		drain int    // the pid of the command that drains it for a restart
+		note  string // "stopped": you stopped it, "reboot": it is drained for a reboot, "new": never installed
 	}
-	ticks := daemon{pid, loaded, 0, 0}
+	ticks := daemon{pid, loaded, 0, 0, ""}
 	for name, c := range map[string]struct {
 		review, factory daemon
 		want            string // the message's title and its alert, "" for none
 	}{
 		"both tick":                     {ticks, ticks, ""},
-		"review stopped":                {daemon{0, loaded, time.Hour, 0}, ticks, "the review daemon stopped review_stopped/daemon:review"},
-		"factory stopped":               {ticks, daemon{0, loaded, time.Hour, 0}, "the factory daemon stopped factory_stopped/daemon:factory"},
-		"review stands still":           {daemon{pid, loaded, time.Hour, 0}, ticks, "the review daemon stands still review_not_ticking/daemon:review"},
-		"factory stands still":          {ticks, daemon{pid, loaded, time.Hour, 0}, "the factory daemon stands still factory_not_ticking/daemon:factory"},
-		"you stopped both":              {daemon{0, unloaded, time.Hour, 0}, daemon{0, unloaded, time.Hour, 0}, ""},
-		"drained restarts in flight":    {daemon{0, loaded, time.Hour, 77}, daemon{0, loaded, time.Hour, 77}, ""},
-		"the restart's command is gone": {daemon{0, loaded, time.Hour, 66}, ticks, "the review daemon stopped review_stopped/daemon:review"},
+		"review stopped":                {daemon{0, loaded, time.Hour, 0, ""}, ticks, "the review daemon stopped review_stopped/daemon:review"},
+		"factory stopped":               {ticks, daemon{0, loaded, time.Hour, 0, ""}, "the factory daemon stopped factory_stopped/daemon:factory"},
+		"review stands still":           {daemon{pid, loaded, time.Hour, 0, ""}, ticks, "the review daemon stands still review_not_ticking/daemon:review"},
+		"factory stands still":          {ticks, daemon{pid, loaded, time.Hour, 0, ""}, "the factory daemon stands still factory_not_ticking/daemon:factory"},
+		"you stopped both":              {daemon{0, unloaded, time.Hour, 0, "stopped"}, daemon{0, unloaded, time.Hour, 0, "stopped"}, ""},
+		"an install failed, review":     {daemon{0, unloaded, time.Hour, 0, ""}, ticks, "the review daemon stopped review_stopped/daemon:review"},
+		"an install failed, factory":    {ticks, daemon{0, unloaded, time.Hour, 0, ""}, "the factory daemon stopped factory_stopped/daemon:factory"},
+		"a crash after your last stop":  {daemon{0, loaded, time.Hour, 0, "stopped"}, ticks, "the review daemon stopped review_stopped/daemon:review"},
+		"the factory never installed":   {ticks, daemon{0, unloaded, time.Hour, 0, "new"}, ""},
+		"drained for a reboot":          {daemon{0, loaded, time.Hour, 0, "reboot"}, ticks, ""},
+		"drained restarts in flight":    {daemon{0, loaded, time.Hour, 77, ""}, daemon{0, loaded, time.Hour, 77, ""}, ""},
+		"the restart's command is gone": {daemon{0, loaded, time.Hour, 66, ""}, ticks, "the review daemon stopped review_stopped/daemon:review"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var fail error
@@ -346,6 +353,12 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 			controlSys.FactoryAlive = func(paths.Layout) int { return c.factory.pid }
 			daemonSys.DaemonPID = func(paths.Layout) (int, error) { return c.review.pid, nil }
 			nudgeSys.Daemons, nudgeSys.DrainerAlive = nil, func(pid int) bool { return pid == 77 }
+			controlSys.Boot = func(context.Context) (engine.BootID, error) { return engine.BootID{Session: "one"}, nil }
+			for name, d := range map[string]daemon{needyou.DaemonReview: c.review, needyou.DaemonFactory: c.factory} {
+				if d.note == "stopped" {
+					markStopped(h.ctx, name)
+				}
+			}
 			start := h.now
 			at := func(d daemon) time.Time { // a daemon that ticks does so at each pass
 				if d.tick == 0 {
@@ -362,6 +375,9 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 				if c.review.drain > 0 {
 					kv[engine.KVDaemonDraining] = engine.Drain{Since: start, PID: c.review.drain}.Value()
 				}
+				if c.review.note == "reboot" {
+					kv[engine.KVDaemonRebootDrain] = engine.RebootDrain{Generation: 1, Since: start, Until: engine.DrainUntilBoot, Boot: engine.BootID{Session: "one"}}.Value()
+				}
 				for k, v := range kv {
 					if err := st.SetKV(t.Context(), k, v); err != nil {
 						t.Fatal(err)
@@ -371,6 +387,9 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 					if err := factory.WriteDrain(h.ctx.Layout, factory.Drain{Since: start, PID: c.factory.drain}.Value()); err != nil {
 						t.Fatal(err)
 					}
+				}
+				if c.factory.note == "new" {
+					return
 				}
 				b, _ := json.Marshal(factory.TickRecord{PID: pid, At: at(c.factory), Ended: at(c.factory)})
 				if err := os.MkdirAll(filepath.Dir(h.ctx.Layout.FactoryTick()), 0o700); err != nil {
@@ -410,5 +429,74 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 				t.Errorf("a restart pushed again: %q", got)
 			}
 		})
+	}
+}
+
+// The job claims the daemon's alerts only of a pass that read the review
+// daemon's list, and the daemons' own stalls only of one that could look at
+// both; else each daemon sends its own.
+func TestTheNudgeJobClaimsOnlyWhatItReads(t *testing.T) {
+	var fail error
+	h := newNudgeHarness(t)
+	h.registry(t)
+	h.phone(t, &fail)
+	review, unknown := true, false
+	nudgeSys.Needs = func(context.Context, *Context) (needyou.List, error) {
+		return needyou.List{At: h.now, Factory: true, Review: review}, nil
+	}
+	nudgeSys.Daemons = func(context.Context, *Context, time.Time) []nudge.DaemonLook {
+		return []nudge.DaemonLook{{Daemon: needyou.DaemonReview, Unknown: unknown, Running: true, Ticking: true}}
+	}
+	n := h.loop(t)
+	for _, want := range []bool{true, false} {
+		review, unknown = want, !want
+		n.pass(t.Context())
+		if rec, _, err := readNudgeRecord(h.ctx.Layout); err != nil || rec.Phone != want || rec.Watches != want {
+			t.Errorf("list read %v: phone %v, watches %v, %v", want, rec.Phone, rec.Watches, err)
+		}
+	}
+}
+
+// Your stop is on record until the daemon starts again.
+func TestDaemonStopAndTheUninstallsRecordYourStop(t *testing.T) {
+	for cmd, daemon := range map[string]string{"daemon-stop": needyou.DaemonReview, "uninstall": needyou.DaemonReview, "factory uninstall": needyou.DaemonFactory} {
+		args := strings.Fields(cmd)
+		dt := newDaemonGroupTest(t, daemonRuleExit([]string{"launchctl", "print"}, 113, "Could not find service"), daemonRuleOK([]string{"launchctl"}, ""),
+			daemonRuleOK([]string{"herdr"}, herdrPluginListEmpty))
+		if code := dt.run(args[0], args[1:]...); code != 0 {
+			t.Fatalf("%s: %d: %s", cmd, code, dt.stderr)
+		}
+		mark := dt.ctx.Layout.DaemonStopped(daemon)
+		if _, err := os.Stat(mark); err != nil {
+			t.Errorf("%s records no stop: %v", cmd, err)
+		}
+		unmarkStopped(dt.ctx, daemon)
+		if _, err := os.Stat(mark); !os.IsNotExist(err) {
+			t.Errorf("%s: the start keeps the record: %v", cmd, err)
+		}
+	}
+}
+
+// The job goes on with the schedule of an alert the daemon told the phone of
+// while it was down, instead of telling it again.
+func TestTheNudgeJobGoesOnFromTheDaemonsMessage(t *testing.T) {
+	var fail error
+	h := newNudgeHarness(t)
+	h.registry(t)
+	pushed := h.phone(t, &fail)
+	h.items = []needyou.Item{stuck(7, h.now.Add(-5*time.Minute))}
+	try := store.PhoneTry{Alert: needyou.AlertAttention, Key: h.items[0].Key, Try: 1, Result: "accepted"}
+	if err := loaded(t, h.ctx).recordPhone(t.Context(), h.now.Add(-4*time.Minute), []store.PhoneTry{try}, false); err != nil {
+		t.Fatal(err)
+	}
+	n := h.loop(t)
+	n.pass(t.Context())
+	if got := pushed(); len(got) != 0 {
+		t.Errorf("told again: %q", got)
+	}
+	h.now = h.now.Add(10 * time.Minute)
+	n.pass(t.Context())
+	if got := pushed(); len(got) != 1 {
+		t.Errorf("the 15 minutes' step: %q", got)
 	}
 }

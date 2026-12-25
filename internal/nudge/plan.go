@@ -136,7 +136,9 @@ func (st *State) Clone() *State {
 // the factory daemon does not run): the items st heard from those are kept
 // for KeepUnread, not forgotten, so a daemon's restart does not make its
 // items new again. Alarms are the daemons that stopped or stand still
-// (Watch), which go to the phone alone (PlanPush).
+// (Watch), which go to the phone alone (PlanPush). Heard is when the phone's
+// server took a message about a cause in the last PushDay, by the cause's
+// key, whoever sent it.
 type Pass struct {
 	Now     time.Time
 	Items   []needyou.Item
@@ -146,6 +148,7 @@ type Pass struct {
 	Playing bool
 	Unread  []string
 	Alarms  []Alarm
+	Heard   map[string][]time.Time
 }
 
 // The holds that keep a pass silent (Settings.Hold), its words and its

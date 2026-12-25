@@ -8,6 +8,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/needyou"
 )
 
 func newDaemonStopCmd(c *Context) *cobra.Command {
@@ -68,6 +69,7 @@ func runDaemonStopCmd(c *Context, pos []string, now bool) int {
 	if !stopped {
 		fmt.Fprintln(c.Stdout, "the daemon is not running and launchd does not manage it")
 	}
+	markStopped(c, needyou.DaemonReview)
 	return 0
 }
 

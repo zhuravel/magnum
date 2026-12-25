@@ -54,7 +54,7 @@ func pushes(s Settings, st *State, last time.Duration, pass func(d time.Duration
 // What only you can end reaches the phone at once, on a locked screen, on a
 // call and while audio plays too, then on the reminders' schedule for as
 // long as it stays; once it ends nothing more goes out, and when it comes
-// back it is new. A wait that is not one of these never does.
+// back after a stable hour it is new. A wait that is not one of these never does.
 func TestWhatOnlyYouCanEndIsPushedAtOnceThenOnTheRemindersSchedule(t *testing.T) {
 	want := []time.Duration{0, 15 * time.Minute, 30 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour}
 	for name, hold := range map[string]Pass{"free": {}, "locked": {Locked: true}, "on a call": {OnCall: true}, "audio": {Playing: true}} {
@@ -68,10 +68,10 @@ func TestWhatOnlyYouCanEndIsPushedAtOnceThenOnTheRemindersSchedule(t *testing.T)
 			t.Errorf("%s: pushed at %v, want %v", name, at, want)
 		}
 		gone := base.Add(3*time.Hour + time.Minute)
-		if got := push(s, st, Pass{Now: gone}); got != "" || len(st.Pushes) != 0 {
+		if got := push(s, st, Pass{Now: gone}); got != "" {
 			t.Errorf("%s: ended: pushed %q, kept %v", name, got, st.Pushes)
 		}
-		if got := push(s, st, Pass{Now: gone.Add(time.Minute), Items: []needyou.Item{attn(7, "failed", gone)}}); got == "" {
+		if got := push(s, st, Pass{Now: gone.Add(time.Hour), Items: []needyou.Item{attn(7, "failed", gone)}}); got == "" {
 			t.Errorf("%s: a new attention of the PR was not pushed", name)
 		}
 	}
@@ -92,8 +92,8 @@ func TestSeveralAreOnePush(t *testing.T) {
 	}
 	items = append(items, attn(8, "blocked", base), attn(9, "agent_busy", base), attn(10, "a kind of another build", base))
 	got := push(s, st, Pass{Now: base.Add(time.Minute), Items: items})
-	if want := "magnum: 5 need you | log in to claude: its login expired at 09:00; shop#7 needs you: its review kept failing; " +
-		"shop#8 needs you: its judge is blocked; and 2 more; the oldest for 1 hour"; got != want {
+	if want := "magnum: 5 need you | shop#8 needs you: its judge is blocked; shop#9 needs you: an agent of its last round is stuck; " +
+		"shop#10 needs you: its review stopped; and 2 more; the oldest for 1 hour"; got != want {
 		t.Errorf("five: %q\nwant %q", got, want)
 	}
 	n := 0
@@ -202,19 +202,119 @@ func TestAFailedPushHasThreeTriesAStep(t *testing.T) {
 	}
 }
 
-// An alert that stays for days sends PushLimit messages and no more; a new
-// one is sent beside it.
-func TestAnAlertThatStaysStopsAtTheLimit(t *testing.T) {
-	s, st := testSettings(t), &State{}
-	s.Quiet = Quiet{}
-	items := []needyou.Item{login("claude", base, base)}
-	at := pushes(s, st, 48*time.Hour, func(d time.Duration) Pass { return Pass{Now: base.Add(d), Items: items} })
-	if len(at) != PushLimit {
-		t.Errorf("%d messages in two days, want %d: %v", len(at), PushLimit, at)
+// inADay is the most messages any 24 hours of at hold.
+func inADay(at []time.Duration) (most int) {
+	for i := range at {
+		n := 0
+		for _, d := range at[i:] {
+			if d-at[i] < PushDay {
+				n++
+			}
+		}
+		most = max(most, n)
 	}
-	items = append(items, attn(7, "failed", base))
-	if got := push(s, st, Pass{Now: base.Add(49 * time.Hour), Items: items}); !strings.Contains(got, "2 need you") {
-		t.Errorf("a new alert beside it: %q", got)
+	return most
+}
+
+// The limit belongs to the cause for a day, whether it stays or comes and
+// goes: a login pause that is lifted and set again, a daemon that ticks now
+// and then. The last message says so.
+func TestACausesLimitHoldsForADayAlsoWhenItComesAndGoes(t *testing.T) {
+	for name, stands := range map[string]func(d time.Duration) bool{
+		"stays":                    func(time.Duration) bool { return true },
+		"4 minutes on, 1 off":      func(d time.Duration) bool { return d%(5*time.Minute) < 4*time.Minute },
+		"back after a stable hour": func(d time.Duration) bool { return d%(2*time.Hour) < 30*time.Minute },
+	} {
+		for _, what := range []string{"login", "alarm"} {
+			s, st := testSettings(t), &State{}
+			s.Quiet = Quiet{}
+			var at []time.Duration
+			var last string
+			for d := time.Duration(0); d <= 48*time.Hour; d += 30 * time.Second {
+				p := Pass{Now: base.Add(d)}
+				if stands(d) && what == "login" {
+					p.Items = []needyou.Item{login("claude", base, base)}
+				} else if stands(d) {
+					p.Alarms = []Alarm{{Kind: needyou.AlertReviewQuiet, Daemon: needyou.DaemonReview, Since: base}}
+				}
+				if got := push(s, st, p); got != "" {
+					at = append(at, d)
+					if len(at) == PushLimit {
+						last = got
+					} else if len(at) < PushLimit && strings.Contains(got, "last message") {
+						t.Errorf("%s, %s: message %d says it is the last: %q", name, what, len(at), got)
+					}
+				}
+			}
+			if n := inADay(at); n != PushLimit {
+				t.Errorf("%s, %s: %d messages in 24 hours, want %d: %v", name, what, n, PushLimit, at)
+			}
+			if !strings.HasSuffix(last, "; the last message about it today") {
+				t.Errorf("%s, %s: the last message: %q", name, what, last)
+			}
+		}
+	}
+}
+
+// A return within the stable hour goes on with the schedule, a later one is
+// new and goes at once.
+func TestAReturnIsNewOnlyAfterAStableHour(t *testing.T) {
+	for off, want := range map[time.Duration]bool{5 * time.Minute: false, time.Hour: true} {
+		s, st := testSettings(t), &State{}
+		items := []needyou.Item{login("claude", base, base)}
+		push(s, st, Pass{Now: base, Items: items})
+		push(s, st, Pass{Now: base.Add(time.Minute)})
+		back := base.Add(time.Minute + off)
+		if got := push(s, st, Pass{Now: back, Items: items}); (got != "") != want {
+			t.Errorf("back after %v: %q, want a message %v", off, got, want)
+		}
+	}
+}
+
+// New items are named first, each by its kind, whatever old ones the list
+// holds; those that do not fit are said by their kind.
+func TestANewItemIsAlwaysNamed(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	items := []needyou.Item{attn(1, "failed", base), attn(2, "failed", base), attn(3, "failed", base)}
+	push(s, st, Pass{Now: base, Items: items})
+	items = append(items, attn(4, "blocked", base))
+	got := push(s, st, Pass{Now: base.Add(time.Minute), Items: items})
+	if !strings.HasPrefix(got, "magnum: 4 need you | shop#4 needs you: its judge is blocked; ") || !strings.Contains(got, "and 1 more") {
+		t.Errorf("a new one beside three: %q", got)
+	}
+	items = append(items, attn(5, "blocked", base), attn(6, "failed", base), attn(7, "agent_busy", base), attn(8, "blocked", base), attn(9, "blocked", base))
+	got = push(s, st, Pass{Now: base.Add(2 * time.Minute), Items: items})
+	for _, want := range []string{"shop#5 needs you: its judge is blocked; shop#6 ", "shop#7 ", "2 more need you: its judge is blocked", "and 4 more"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("five new ones: %q, want %q", got, want)
+		}
+	}
+}
+
+// What the daemon sent counts: the job that comes back goes on with its
+// schedule, and a try of its own that failed ends with it. A failed message
+// takes no step from an alert that was not due.
+func TestTheDaemonsMessagesCount(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	items := []needyou.Item{attn(7, "failed", base)}
+	heard := map[string][]time.Time{"example/shop#7": {base.Add(time.Minute)}}
+	if got := push(s, st, Pass{Now: base.Add(5 * time.Minute), Items: items, Heard: heard}); got != "" {
+		t.Errorf("told again: %q", got)
+	}
+	if got := push(s, st, Pass{Now: base.Add(15 * time.Minute), Items: items, Heard: heard}); got == "" {
+		t.Error("the first reminder did not go")
+	}
+	before := st.Pushes["example/shop#7"]
+	items = append(items, attn(8, "failed", base))
+	if got := try(s, st, Pass{Now: base.Add(16 * time.Minute), Items: items, Heard: heard}, false); !strings.Contains(got, "2 need you") {
+		t.Errorf("the new one: %q", got)
+	}
+	if after := st.Pushes["example/shop#7"]; after.Tries != 0 || !after.Last.Equal(before.Last) {
+		t.Errorf("a failed message moved the other's schedule: %+v, was %+v", after, before)
+	}
+	heard["example/shop#8"] = []time.Time{base.Add(16*time.Minute + 30*time.Second)}
+	if got := push(s, st, Pass{Now: base.Add(17 * time.Minute), Items: items, Heard: heard}); got != "" {
+		t.Errorf("the daemon's message did not end the step: %q", got)
 	}
 }
 

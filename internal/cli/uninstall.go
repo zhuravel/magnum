@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/needyou"
 )
 
 const uninstallUsage = "uninstall [--now] [--dry-run]"
@@ -69,6 +70,7 @@ func runUninstallCmd(c *Context, dry, now bool, pos []string) int {
 				failed = true
 			} else {
 				fmt.Fprintf(out, "launchd: unloaded gui/%d/%s and removed %s\n", uid, label, path)
+				markStopped(c, needyou.DaemonReview)
 			}
 		}
 	}

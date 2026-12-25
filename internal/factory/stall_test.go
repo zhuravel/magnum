@@ -2,9 +2,12 @@ package factory
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -12,9 +15,11 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/stall"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // stallRig is the watchdog's seams for a test: its own clock, which only
@@ -170,6 +175,48 @@ func TestTheFactoryWatchdogToastsOnceWhileATickIsStuck(t *testing.T) {
 	}
 	if n := len(stalledToasts(th)); n != 1 {
 		t.Fatalf("%d stall toasts in all, want 1", n)
+	}
+}
+
+// The stall's message to the phone is checked and on magnum's record, as any
+// other alert's; one the phone heard of lately is not sent again.
+func TestTheFactorysStallMessageIsRecorded(t *testing.T) {
+	prog := filepath.Join(t.TempDir(), "phone-push")
+	if err := os.WriteFile(prog, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		heard map[string][]time.Time
+		want  []string
+	}{
+		"new":  {nil, []string{"factory_not_ticking daemon:factory 1 refused false", "factory_not_ticking daemon:factory 2 accepted false"}},
+		"told": {map[string][]time.Time{"daemon:factory": {t0}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tries := 0
+			run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{prog}, Fn: func(execx.Cmd) (execx.Result, error) {
+				if tries++; tries == 1 {
+					return execx.Result{}, &execx.ExitError{Code: 1}
+				}
+				return execx.Result{}, nil
+			}}}}
+			var got []string
+			h := newHarness(t, func(d *Deps) {
+				d.Notifier = &notify.Notifier{Herdr: &toastHerdr{}, Enabled: true, Runner: run, UrgentPush: prog, Sleep: func(context.Context, time.Duration) error { return nil }}
+				d.Phone = PhoneRecord{Heard: func(context.Context, time.Time) (map[string][]time.Time, error) { return c.heard, nil },
+					Tried: func(_ context.Context, _ time.Time, ts []store.PhoneTry, gaveUp bool) error {
+						for _, x := range ts {
+							got = append(got, fmt.Sprint(x.Alert, " ", x.Key, " ", x.Try, " ", x.Result, " ", gaveUp))
+						}
+						return nil
+					}}
+			})
+			h.e.loopStalled(h.ctx, 5*time.Minute)
+			h.e.stallWG.Wait()
+			if !slices.Equal(got, c.want) {
+				t.Errorf("recorded %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 

@@ -39,6 +39,7 @@ import (
 	"github.com/zhuravel/magnum/internal/jira"
 	"github.com/zhuravel/magnum/internal/linear"
 	"github.com/zhuravel/magnum/internal/mysqlx"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/reveal"
@@ -103,6 +104,7 @@ func runFactoryDaemonCmd(c *Context, level string, pos []string) int {
 		return 1
 	}
 	defer unlock()
+	unmarkStopped(c, needyou.DaemonFactory)
 	d, err := startFactoryDaemon(context.Background(), c, lvl)
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "magnum factory daemon: %v\n", err)
@@ -522,6 +524,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}, UrgentPush: cfg.Herdr.UrgentPush,
 		NudgeState: c.Layout.NudgeState()}
 	deps.Notifier = d.Notifier
+	deps.Phone = factory.PhoneRecord{Heard: c.phoneHeard, Tried: c.recordPhone}
 	if panes.Herdr != nil {
 		d.Sidebar = &notify.Notifier{Herdr: panes.Herdr, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 		deps.Sidebar, deps.Reveal = d.Sidebar.Sidebar, factoryRevealSession(cfg, panes.Binding.Name, run)

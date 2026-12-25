@@ -14,10 +14,6 @@ const (
 	// stoppedAfter is how long a daemon is seen not running before it is an
 	// alarm: a restart is shorter.
 	stoppedAfter = 3 * time.Minute
-	// quietAfter is how long a daemon that ticked last longer ago than its
-	// stall threshold is seen so: a Mac that wakes shows an old tick until
-	// the daemon's next one.
-	quietAfter = time.Minute
 	// unsettledAfter is how long a daemon may be up and down with no tick:
 	// one that dies at each start is neither stopped nor stalled for long.
 	unsettledAfter = 10 * time.Minute
@@ -30,7 +26,8 @@ const (
 // needyou.DaemonFactory). Unknown: it could not be told. Excused: it does
 // not run and should not (you stopped it, or its restart is under way).
 // Ticking: its last tick is within the stall threshold; Stalled: that tick
-// and its start are both older.
+// and its start are both older. Chance is how long an awake daemon may take
+// to its next tick: a Mac that wakes shows an old tick until then.
 type DaemonLook struct {
 	Daemon   string
 	Unknown  bool
@@ -39,6 +36,7 @@ type DaemonLook struct {
 	Ticking  bool
 	Stalled  bool
 	LastTick time.Time
+	Chance   time.Duration
 }
 
 // Down is a daemon the passes see not at work: since the first of them, and
@@ -57,11 +55,14 @@ type Alarm struct {
 }
 
 // Key is the alarm's key: "daemon:review".
-func (a Alarm) Key() string { return "daemon:" + a.Daemon }
+func (a Alarm) Key() string { return needyou.DaemonKey(a.Daemon) }
 
 // Watch is the alarms of a pass at now that sees looks, the pass before it
 // at prev, and st.Down after it.
 func Watch(st *State, now, prev time.Time, looks []DaemonLook) []Alarm {
+	// The wall clock: Go's monotonic one stops while macOS sleeps, so a
+	// night's sleep would look like no gap at all.
+	now, prev = now.Round(0), prev.Round(0)
 	var out []Alarm
 	for _, l := range looks {
 		d, seen := st.Down[l.Daemon]
@@ -105,7 +106,7 @@ func (l DaemonLook) alarm(age time.Duration) string {
 	switch {
 	case !l.Running && age >= stoppedAfter:
 		return stopped
-	case l.Running && (l.Stalled && age >= quietAfter || age >= unsettledAfter):
+	case l.Running && (l.Stalled && age >= l.Chance || age >= unsettledAfter):
 		return quiet
 	}
 	return ""

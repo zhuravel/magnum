@@ -2,8 +2,8 @@ package nudge
 
 import (
 	"fmt"
-	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,34 +17,47 @@ import (
 // the banners stop: on a call, while audio plays, on a locked screen.
 
 const (
-	// PushLimit is how many steps of one alert the phone gets at most: the
-	// first, the reminders (15m, 30m, 1h by default) and then the hourly
-	// ones, about five hours in all. The list and the voice go on.
+	// PushLimit is how many messages about one cause the phone takes in
+	// PushDay at most, also when the cause ends and comes back: the first,
+	// the reminders (15m, 30m, 1h by default) and then the hourly ones,
+	// about five hours in all. The list and the voice go on.
 	PushLimit = 8
+	// PushDay is the time PushLimit counts over.
+	PushDay = 24 * time.Hour
 	// PushTries is how many times one step is tried.
 	PushTries = 3
 	// PushRetryMax is the longest wait between two tries.
 	PushRetryMax = 3 * time.Minute
+	// PushStable is how long a cause must be over before its return is a
+	// new one, sent at once; an earlier return goes on with its schedule.
+	PushStable = time.Hour
 	// pushNames is how many items one push names; it counts the others.
 	pushNames = 3
+	// pushSlack is how much earlier than the first look at a cause its
+	// message may have gone: the two senders see it at different times.
+	pushSlack = time.Minute
 )
 
 // pushRetries are the waits after a step's first and second failed try.
 var pushRetries = [PushTries - 1]time.Duration{time.Minute, PushRetryMax}
 
-// PushEntry is what the planner keeps of an alert it pushes: when it first
-// saw it, when its last step ended (zero for never: sent, or its tries all
-// failed), how many steps it had and how many the server took, the failed
-// tries of the step under way and when the next may go, and the daemon whose
-// list names it.
+// LastToday ends the last message PushLimit allows.
+const LastToday = "; the last message about it today"
+
+// PushEntry is what a sender (the planner here, the review daemon) keeps of
+// a cause it tells the phone of: since when it stands, when its last step
+// ended (zero for never: taken, or its tries all failed), when the server
+// took its messages in the last PushDay, the failed tries of the step under
+// way and when the next may go, since when the cause is over (zero while it
+// stands), and the daemon whose list names it.
 type PushEntry struct {
-	First  time.Time `json:"first"`
-	Last   time.Time `json:"last,omitzero"`
-	Times  int       `json:"times,omitempty"`
-	Got    int       `json:"got,omitempty"`
-	Tries  int       `json:"tries,omitempty"`
-	Retry  time.Time `json:"retry,omitzero"`
-	Daemon string    `json:"daemon,omitempty"`
+	First  time.Time   `json:"first"`
+	Last   time.Time   `json:"last,omitzero"`
+	Heard  []time.Time `json:"heard,omitempty"`
+	Tries  int         `json:"tries,omitempty"`
+	Retry  time.Time   `json:"retry,omitzero"`
+	Ended  time.Time   `json:"ended,omitzero"`
+	Daemon string      `json:"daemon,omitempty"`
 }
 
 // PushAlert is one alert a push covers: what it is about
@@ -54,7 +67,7 @@ type PushAlert struct {
 	Key  string
 	Try  int
 
-	entry string // its key in State.Pushes
+	due bool // its step, not only counted in with another's
 }
 
 // Push is one message to the phone: its title, its text and the alerts it
@@ -66,30 +79,85 @@ type Push struct {
 	Alerts  []PushAlert
 }
 
-// PushDue reports whether alert e goes to the phone at now: at once while no
-// step of it ended, then at the reminders' steps (Settings.next: RemindAfter
-// from when it was first seen, then RemindEvery) until PushLimit; a step
-// whose try failed when its wait is over. The quiet hours and a snooze (your
-// "I know") hold the repeats of an alert the phone got, never its first.
+// Seen is e of a cause that stands at now: one that is new, or was over for
+// PushStable, starts a schedule of its own; the messages of the last PushDay
+// count on.
+func (e PushEntry) Seen(now time.Time) PushEntry {
+	if e.First.IsZero() || !e.Ended.IsZero() && now.Sub(e.Ended) >= PushStable {
+		e = PushEntry{First: now, Heard: e.Heard, Daemon: e.Daemon}
+	}
+	e.Ended = time.Time{}
+	e.First, e.Last = notAfter(e.First, now), notAfter(e.Last, now)
+	e.Heard = heardLately(e.Heard, now)
+	return e
+}
+
+// Over is e of a cause that no longer stands at now, and whether to keep it:
+// for PushDay, so a return goes on with its schedule and its count.
+func (e PushEntry) Over(now time.Time) (after PushEntry, keep bool) {
+	if e.Ended.IsZero() || e.Ended.After(now) {
+		e.Ended = now
+	}
+	return e, now.Sub(e.Ended) < PushDay
+}
+
+// With is e with heard, when the server took messages about the cause,
+// whoever sent them (the registry's record): one since the cause stands ends
+// the step under way.
+func (e PushEntry) With(heard []time.Time, now time.Time) PushEntry {
+	for _, t := range heard {
+		if slices.ContainsFunc(e.Heard, func(h time.Time) bool { return h.Sub(t).Abs() < time.Second }) || t.After(now) {
+			continue
+		}
+		e.Heard = append(slices.Clone(e.Heard), t)
+		if e.since(t) && t.After(e.Last) {
+			e.Last, e.Tries, e.Retry = t, 0, time.Time{}
+		}
+	}
+	slices.SortFunc(e.Heard, time.Time.Compare)
+	e.Heard = heardLately(e.Heard, now)
+	return e
+}
+
+// since reports whether t is a time since the cause stands.
+func (e PushEntry) since(t time.Time) bool { return !t.Before(e.First.Add(-pushSlack)) }
+
+// Got reports whether the phone got a message since the cause stands.
+func (e PushEntry) Got() bool { return slices.ContainsFunc(e.Heard, e.since) }
+
+// LastToday reports whether the next message is the last PushLimit allows.
+func (e PushEntry) LastToday() bool { return len(e.Heard) == PushLimit-1 }
+
+// heardLately is heard without the messages older than PushDay.
+func heardLately(heard []time.Time, now time.Time) []time.Time {
+	return slices.DeleteFunc(slices.Clone(heard), func(t time.Time) bool { return now.Sub(t) >= PushDay })
+}
+
+// PushDue reports whether the cause of e, as Seen at now, goes to the phone:
+// at once while no step of it ended, then at the reminders' steps
+// (Settings.next: RemindAfter from when it was first seen, then
+// RemindEvery), PushLimit messages in PushDay at most; a step whose try
+// failed when its wait is over. The quiet hours and a snooze (your "I know")
+// hold the repeats of a cause the phone got, never its first message.
 func (s Settings) PushDue(e PushEntry, now, snoozed time.Time) bool {
-	if e.Tries > 0 {
+	switch {
+	case len(e.Heard) >= PushLimit:
+		return false
+	case e.Tries > 0:
 		wait := e.Retry.Sub(now)
 		return wait <= 0 || wait > PushRetryMax // a clock that jumped back waits no longer
-	}
-	switch {
 	case e.Last.IsZero():
 		return true
-	case e.Times >= PushLimit:
-		return false
-	case e.Got > 0 && (s.Quiet.In(now) || snoozed.After(now)):
+	case e.Got() && (s.Quiet.In(now) || snoozed.After(now)):
 		return false
 	}
 	return !s.next(Entry{First: e.First, Last: e.Last}).After(now)
 }
 
-// Sent is e after a try at now: an accepted one ends its step, a failed one
-// is tried again after a wait, and the last of PushTries ends the step too
-// (gaveUp), so the next one goes at the schedule's next step.
+// Sent is e after a try at now: an accepted one ends its step and counts, a
+// failed one is tried again after a wait, and the last of PushTries ends the
+// step too (gaveUp), so the next one goes at the schedule's next step. A
+// message the server did not take never counts as one the phone got.
 func (e PushEntry) Sent(now time.Time, accepted bool) (after PushEntry, gaveUp bool) {
 	if !accepted {
 		if e.Tries++; e.Tries < PushTries {
@@ -98,10 +166,18 @@ func (e PushEntry) Sent(now time.Time, accepted bool) (after PushEntry, gaveUp b
 		}
 		gaveUp = true
 	} else {
-		e.Got++
+		e.Heard = append(slices.Clone(e.Heard), now)
 	}
-	e.Last, e.Times, e.Tries, e.Retry = now, e.Times+1, 0, time.Time{}
+	e.Last, e.Tries, e.Retry = now, 0, time.Time{}
 	return e, gaveUp
+}
+
+// MayTell reports whether one more message about a cause that keeps no entry
+// (a daemon's own stall) may go at now, given when the server took the
+// earlier ones: PushLimit in PushDay, and none within the last hour.
+func MayTell(heard []time.Time, now time.Time) bool {
+	heard = heardLately(heard, now)
+	return len(heard) < PushLimit && !slices.ContainsFunc(heard, func(t time.Time) bool { return now.Sub(t) < PushStable })
 }
 
 // PlanPush is what pass p sends to the phone; call it after Plan on the same
@@ -111,8 +187,9 @@ func (e PushEntry) Sent(now time.Time, accepted bool) (after PushEntry, gaveUp b
 // hold nothing. Steps missed (a hold, the job down) are one push. An item is
 // known by its PR (else its key), so its schedule stays when the other
 // daemon's item names the PR, and it stays while its list is not read
-// (KeepUnread). An alert that ends is forgotten. The phone channel's own
-// failure is no push.
+// (KeepUnread). One that ends keeps its count for a day (PushEntry.Over).
+// p.Heard are the messages the server took, the daemon's too. The phone
+// channel's own failure is no push.
 func PlanPush(s Settings, st *State, p Pass) []Push {
 	var items []needyou.Item
 	listed := map[string]bool{}
@@ -125,38 +202,48 @@ func PlanPush(s Settings, st *State, p Pass) []Push {
 	for _, a := range p.Alarms {
 		listed[a.Key()] = true
 	}
-	maps.DeleteFunc(st.Pushes, func(k string, e PushEntry) bool { return !listed[k] && !st.keeps(e.Daemon, p.Now) })
+	for k, e := range st.Pushes {
+		if listed[k] || st.keeps(e.Daemon, p.Now) {
+			continue
+		}
+		if e, keep := e.Over(p.Now); keep {
+			st.Pushes[k] = e
+		} else {
+			delete(st.Pushes, k)
+		}
+	}
 	if len(listed) > 0 && st.Pushes == nil {
 		st.Pushes = map[string]PushEntry{}
 	}
-	look := func(k, daemon string) (due bool) {
-		e, ok := st.Pushes[k]
-		if !ok {
-			e.First = p.Now
+	look := func(k, daemon string, since time.Time) (due bool) {
+		e, known := st.Pushes[k]
+		e = e.Seen(p.Now)
+		heard := p.Heard[k]
+		if !known && !since.IsZero() && slices.ContainsFunc(heard, func(t time.Time) bool { return !t.Before(since) }) {
+			e.First = notAfter(since, p.Now) // the daemon told of it already: its schedule goes on
 		}
-		e.First, e.Last, e.Daemon = notAfter(e.First, p.Now), notAfter(e.Last, p.Now), daemon
+		e = e.With(heard, p.Now)
+		e.Daemon = daemon
 		st.Pushes[k] = e
 		return s.PushDue(e, p.Now, p.Snoozed)
 	}
-	alert := func(kind, key, entry string) PushAlert {
-		return PushAlert{Kind: kind, Key: key, Try: st.Pushes[entry].Tries + 1, entry: entry}
-	}
 	var out []Push
-	due := false
+	due := map[string]bool{}
 	for _, it := range items {
-		due = look(pushKey(it), it.Daemon) || due
-	}
-	if due {
-		push := s.pushOf(st, items, p.Now)
-		for _, it := range items {
-			push.Alerts = append(push.Alerts, alert(needyou.AlertOf(it), it.Key, pushKey(it)))
+		if look(pushKey(it), it.Daemon, it.Since) {
+			due[pushKey(it)] = true
 		}
-		out = append(out, push)
+	}
+	if len(due) > 0 {
+		out = append(out, s.pushOf(st, items, due, p.Now))
 	}
 	for _, a := range p.Alarms {
-		if look(a.Key(), "") {
-			push := a.push(p.Now)
-			push.Alerts = []PushAlert{alert(a.Kind, a.Key(), a.Key())}
+		if k := a.Key(); look(k, "", a.Since) {
+			push, e := a.push(p.Now), st.Pushes[k]
+			if e.LastToday() {
+				push.Message += LastToday
+			}
+			push.Alerts = []PushAlert{{Kind: a.Kind, Key: k, Try: e.Tries + 1, due: true}}
 			out = append(out, push)
 		}
 	}
@@ -164,12 +251,16 @@ func PlanPush(s Settings, st *State, p Pass) []Push {
 }
 
 // Pushed counts a try of u at now in st, and says whether it was the last of
-// a step's tries and failed. A try the shutdown cut short is not counted:
-// the next run sends it.
+// a step's tries and failed. A try that failed counts for the alerts that
+// were due alone: the others lose no step to it. A try the shutdown cut
+// short is not counted: the next run sends it.
 func Pushed(st *State, u Push, now time.Time, accepted bool) (gaveUp bool) {
 	for _, a := range u.Alerts {
-		e, over := st.Pushes[a.entry].Sent(now, accepted)
-		st.Pushes[a.entry] = e
+		if !accepted && !a.due {
+			continue
+		}
+		e, over := st.Pushes[a.Key].Sent(now, accepted)
+		st.Pushes[a.Key] = e
 		gaveUp = gaveUp || over
 	}
 	return gaveUp
@@ -183,32 +274,81 @@ func pushKey(it needyou.Item) string {
 	return it.Key
 }
 
-// pushOf is the message of items, the first of the list first.
-func (s Settings) pushOf(st *State, items []needyou.Item, now time.Time) Push {
-	var words []string
+// pushOf is the message of items, of which due are due. The ones the phone
+// has not heard of come first, then those whose last message of the day it
+// is, then the other due ones; it names pushNames of them, and says the
+// kinds of the new ones beyond those.
+func (s Settings) pushOf(st *State, items []needyou.Item, due map[string]bool, now time.Time) Push {
+	rank := func(it needyou.Item) int {
+		switch e := st.Pushes[pushKey(it)]; {
+		case due[pushKey(it)] && !e.Got():
+			return 0
+		case due[pushKey(it)] && e.LastToday():
+			return 1
+		case due[pushKey(it)]:
+			return 2
+		}
+		return 3
+	}
+	items = slices.Clone(items)
+	slices.SortStableFunc(items, func(a, b needyou.Item) int { return rank(a) - rank(b) })
+	var words, kinds []string
+	var push Push
+	more, count := 0, map[string]int{}
 	oldest := now
 	for i, it := range items {
-		if t := since(it, Entry{First: st.Pushes[pushKey(it)].First}); t.Before(oldest) {
+		k := pushKey(it)
+		e := st.Pushes[k]
+		if t := since(it, Entry{First: e.First}); t.Before(oldest) {
 			oldest = t
 		}
-		if i < pushNames {
-			words = append(words, s.pushWords(it, now))
+		switch {
+		case i < pushNames:
+			w := s.pushWords(it, now)
+			if len(items) == 1 && it.Kind != needyou.KindPause { // a pause's words say since when
+				w += withAge(Age(now.Sub(oldest)))
+			}
+			if e.LastToday() {
+				w += LastToday
+			}
+			words = append(words, w)
+		case rank(it) == 0:
+			kind := needyou.AttentionWait(it.Cause)
+			if it.Kind == needyou.KindPause {
+				kind = s.pushWords(it, now)
+			}
+			if count[kind]++; count[kind] == 1 {
+				kinds = append(kinds, kind)
+			}
+		default:
+			more++
+			if e.LastToday() {
+				continue // its last message names it
+			}
+		}
+		if len(e.Heard) < PushLimit {
+			push.Alerts = append(push.Alerts, PushAlert{Kind: needyou.AlertOf(it), Key: k, Try: e.Tries + 1, due: due[k]})
 		}
 	}
-	age := Age(now.Sub(oldest))
-	if len(items) == 1 {
-		if items[0].Kind == needyou.KindPause { // its words say since when
-			age = ""
+	for _, kind := range kinds {
+		if n := count[kind]; n == 1 {
+			words = append(words, "1 more "+kind)
+		} else {
+			words = append(words, fmt.Sprintf("%d more %s", n, strings.Replace(kind, "needs you", "need you", 1)))
 		}
-		return Push{Title: "magnum needs you", Message: words[0] + withAge(age)}
 	}
-	if n := len(items) - pushNames; n > 0 {
-		words = append(words, fmt.Sprintf("and %d more", n))
+	if more > 0 {
+		words = append(words, fmt.Sprintf("and %d more", more))
 	}
-	if age != "" {
-		words = append(words, "the oldest "+age)
+	push.Title = "magnum needs you"
+	if len(items) > 1 {
+		push.Title = fmt.Sprintf("magnum: %d need you", len(items))
+		if age := Age(now.Sub(oldest)); age != "" {
+			words = append(words, "the oldest "+age)
+		}
 	}
-	return Push{Title: fmt.Sprintf("magnum: %d need you", len(items)), Message: strings.Join(words, "; ")}
+	push.Message = strings.Join(words, "; ")
+	return push
 }
 
 // plainName is a name a push may hold: a repository's, an agent kind's.

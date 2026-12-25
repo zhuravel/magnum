@@ -11,6 +11,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
@@ -31,13 +35,15 @@ import (
 // voice, one try of each message, all at once: the job may wait a minute for
 // them, never a minute each. A try the shutdown cut short is not counted.
 // Without a program it keeps no schedule, so setting the key sends at the
-// next pass.
-func (n *nudgeLoop) pushPhone(ctx context.Context, p nudge.Pass) {
-	n.rec.Phone = n.phone != ""
+// next pass. review says the pass read the review daemon's list: only then
+// does the job claim the daemon's alerts (nudgeRecord.Phone).
+func (n *nudgeLoop) pushPhone(ctx context.Context, p nudge.Pass, review bool) {
+	n.rec.Phone = n.phone != "" && review
 	if n.phone == "" {
 		n.rec.State.Pushes = nil
 		return
 	}
+	p.Heard = n.heard(ctx, p.Now)
 	pushes := nudge.PlanPush(n.set, &n.rec.State, p)
 	results := make([]notify.PhoneResult, len(pushes))
 	phone := notify.Notifier{Runner: n.run, Enabled: true, UrgentPush: n.phone}
@@ -67,6 +73,32 @@ func (n *nudgeLoop) pushPhone(ctx context.Context, p nudge.Pass) {
 	}
 }
 
+// heard is when the phone's server took a message about each key in the last
+// day, the daemons' messages too; nil when the registry does not say.
+func (n *nudgeLoop) heard(ctx context.Context, now time.Time) map[string][]time.Time {
+	heard, err := n.c.phoneHeard(ctx, now)
+	if err != nil {
+		n.warn(now, "phone heard", "nudge: magnum's record of the phone's messages is not read", "err", execx.Redact(err.Error()))
+	}
+	return heard
+}
+
+// phoneHeard is when the phone's server took a message about each key in the
+// day before now, read from the registry opened read-only.
+func (c *Context) phoneHeard(ctx context.Context, now time.Time) (map[string][]time.Time, error) {
+	if len(c.Config.Nudge.NeedsCommand) > 0 {
+		return nil, nil // the registry is on the other machine
+	}
+	db, err := c.registryReadOnly()
+	if err != nil || db == nil {
+		return nil, err
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(ctx, completeTimeout)
+	defer cancel()
+	return store.PhoneHeard(ctx, db, now.Add(-nudge.PushDay))
+}
+
 // recordPhone writes tries of one message to the registry, opened without
 // creating or migrating it.
 func (c *Context) recordPhone(ctx context.Context, at time.Time, tries []store.PhoneTry, gaveUp bool) error {
@@ -82,6 +114,7 @@ func (c *Context) recordPhone(ctx context.Context, at time.Time, tries []store.P
 // none without a phone, nor with [nudge] needs_command, whose daemons run
 // on another machine.
 func (n *nudgeLoop) alarms(ctx context.Context, now time.Time) []nudge.Alarm {
+	n.rec.Watches = false
 	if n.phone == "" || len(n.cfg.NeedsCommand) > 0 {
 		n.rec.State.Down = nil
 		return nil
@@ -90,8 +123,14 @@ func (n *nudgeLoop) alarms(ctx context.Context, now time.Time) []nudge.Alarm {
 	if look == nil {
 		look = nudgeDaemons
 	}
-	return nudge.Watch(&n.rec.State, now, n.rec.At, look(ctx, n.c, now))
+	looks := look(ctx, n.c, now)
+	n.rec.Watches = !slices.ContainsFunc(looks, func(l nudge.DaemonLook) bool { return l.Unknown })
+	return nudge.Watch(&n.rec.State, now, n.rec.At, looks)
 }
+
+// nudgePollTimeout bounds one call of a daemon's poll (identity's GitHub
+// client): a tick the Mac's sleep cut waits that long before the next one.
+const nudgePollTimeout = 30 * time.Second
 
 // nudgeDaemons is what a pass at now sees of the review and the factory
 // daemon.
@@ -102,7 +141,7 @@ func nudgeDaemons(ctx context.Context, c *Context, now time.Time) []nudge.Daemon
 // nudgeReviewLook reads the review daemon's pidfile and its ticks from the
 // registry, read-only.
 func nudgeReviewLook(ctx context.Context, c *Context, now time.Time) nudge.DaemonLook {
-	l := nudge.DaemonLook{Daemon: needyou.DaemonReview}
+	l := nudge.DaemonLook{Daemon: needyou.DaemonReview, Chance: reviewPoll(c.Config) + nudgePollTimeout}
 	pid, err := daemonSys.DaemonPID(c.Layout)
 	if err != nil {
 		l.Unknown = true
@@ -128,13 +167,13 @@ func nudgeReviewLook(ctx context.Context, c *Context, now time.Time) nudge.Daemo
 	}
 	drain, draining := engine.ParseDrain(rows[engine.KVDaemonDraining])
 	l.Excused = draining && nudgeDrainer(drain.PID) || nudgeRebooting(ctx, rows[engine.KVDaemonRebootDrain]) ||
-		!nudgeJobLoaded(ctx, launchd.DefaultLabel)
+		nudgeStopped(ctx, c, l.Daemon, launchd.DefaultLabel, l.LastTick)
 	return l
 }
 
 // nudgeFactoryLook reads the factory daemon's pidfile and its tick.json.
 func nudgeFactoryLook(ctx context.Context, c *Context, now time.Time) nudge.DaemonLook {
-	l := nudge.DaemonLook{Daemon: needyou.DaemonFactory}
+	l := nudge.DaemonLook{Daemon: needyou.DaemonFactory, Chance: factory.Poll(c.Config) + nudgePollTimeout}
 	pid := controlSys.FactoryAlive(c.Layout)
 	l.Running = pid > 0
 	rec, ok, err := factory.ReadTick(c.Layout)
@@ -153,7 +192,8 @@ func nudgeFactoryLook(ctx context.Context, c *Context, now time.Time) nudge.Daem
 	drain, _ := factory.ReadDrain(c.Layout)
 	d, draining := factory.ParseDrain(drain)
 	reboot, _ := factory.ReadRebootDrain(c.Layout)
-	l.Excused = draining && nudgeDrainer(d.PID) || nudgeRebooting(ctx, reboot) || !nudgeJobLoaded(ctx, factory.LaunchLabel)
+	l.Excused = draining && nudgeDrainer(d.PID) || nudgeRebooting(ctx, reboot) ||
+		nudgeStopped(ctx, c, l.Daemon, factory.LaunchLabel, l.LastTick)
 	return l
 }
 
@@ -180,18 +220,44 @@ func nudgeRebooting(ctx context.Context, record string) bool {
 	return err != nil || !boot.Other(d.Boot)
 }
 
-// nudgeJobLoaded reports whether launchd knows the job label: `magnum
-// daemon-stop` and an uninstall unload it, so a job that is not loaded was
-// stopped by you (or never installed). An answer launchctl cannot give
-// counts as loaded, since the daemon does not run. Off macOS systemd's admin
-// decides what runs, so no daemon there is an alarm.
-func nudgeJobLoaded(ctx context.Context, label string) bool {
+// nudgeStopped reports whether the daemon, which does not run, was stopped
+// by you or never installed. launchd not knowing its job label proves
+// neither: an install that failed or was killed between unloading and
+// loading it leaves the same. So your stop is the mark that `magnum
+// daemon-stop` and the uninstalls write (markStopped), and never installed
+// is no plist and no tick on record. An answer launchctl cannot give counts
+// as loaded. Off macOS systemd's admin decides what runs, so no daemon there
+// is an alarm.
+func nudgeStopped(ctx context.Context, c *Context, daemon, label string, lastTick time.Time) bool {
 	if daemonSys.underSystemd() {
+		return true
+	}
+	if st, err := launchd.Status(ctx, nudgeSys.runner(), daemonSys.UID(), label); err != nil || st.Loaded() {
 		return false
 	}
-	st, err := launchd.Status(ctx, nudgeSys.runner(), daemonSys.UID(), label)
-	return err != nil || st.Loaded()
+	if fsx.Exists(c.Layout.DaemonStopped(daemon)) {
+		return true
+	}
+	home, err := daemonSys.UserHome()
+	return err == nil && lastTick.IsZero() && !fsx.Exists(launchd.AgentPath(home, label))
 }
+
+// markStopped records that you stopped the daemon (needyou.DaemonReview or
+// needyou.DaemonFactory), so its silence is no alarm; the daemon's next
+// start removes it (unmarkStopped).
+func markStopped(c *Context, daemon string) {
+	path := c.Layout.DaemonStopped(daemon)
+	err := os.MkdirAll(filepath.Dir(path), 0o700)
+	if err == nil {
+		err = fsx.WriteFileAtomic(path, []byte(store.FormatTime(time.Now())+"\n"), 0o600)
+	}
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum: warning: your stop is not recorded, so the nudges may say that the %s daemon stopped: %v\n", daemon, err)
+	}
+}
+
+// unmarkStopped removes markStopped's record as the daemon starts.
+func unmarkStopped(c *Context, daemon string) { _ = os.Remove(c.Layout.DaemonStopped(daemon)) }
 
 // nudgeTestPhone sends the test message to the phone as a must-act alert and
 // says how it ended: true when the server took it, which also ends a

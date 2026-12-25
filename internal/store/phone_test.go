@@ -57,3 +57,24 @@ func TestPhoneTriesAreRecordedAndTheChannelsFailureWithThem(t *testing.T) {
 		t.Errorf("no accepted try among %+v", evs)
 	}
 }
+
+// What the server took is read back by key, whoever wrote it; a refused try
+// and an old one are not heard.
+func TestPhoneHeardIsWhatTheServerTook(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := context.Background()
+	at := clk.Now()
+	for _, r := range []string{"accepted", "refused"} {
+		if err := st.RecordPhoneTries(ctx, []PhoneTry{{Alert: "login", Key: "pause:claude", Try: 1, Result: r}, {Alert: "attention", Key: "example/shop#7", Try: 1, Result: r}}, false); err != nil {
+			t.Fatal(err)
+		}
+		clk.Add(time.Minute)
+	}
+	heard, err := st.PhoneHeard(ctx, at.Add(-time.Hour))
+	if err != nil || len(heard) != 2 || len(heard["pause:claude"]) != 1 || !heard["pause:claude"][0].Equal(at) {
+		t.Errorf("heard %v, %v", heard, err)
+	}
+	if heard, _ := st.PhoneHeard(ctx, at.Add(time.Second)); len(heard) != 0 {
+		t.Errorf("an old message is heard: %v", heard)
+	}
+}

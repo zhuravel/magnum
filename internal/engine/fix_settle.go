@@ -27,7 +27,6 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
-	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/steps"
 	"github.com/zhuravel/magnum/internal/store"
@@ -261,7 +260,7 @@ func (e *Engine) settleReport(ctx context.Context, job *fixJob, rep FixReport, p
 		e.event(ctx, "warn", subject, "fix.needs_you", needs+"; the re-review of "+textx.ShortSHA(target)+" runs first", data)
 		e.finishFixRun(ctx, job.run, store.RunVerified, "pushed", "")
 		if e.fixReReview(ctx, job, target, rep.NeedsYou, answered) {
-			e.fixCallToast(job, attn) // the operator can act on it while the re-review runs
+			e.fixCallToast(ctx, job, attn) // the operator can act on it while the re-review runs
 		}
 	case pushed:
 		e.finishFixRun(ctx, job.run, store.RunVerified, "pushed", "")
@@ -743,7 +742,7 @@ func (e *Engine) fixAttention(ctx context.Context, job *fixJob, msg string) {
 			fixAttentionKey(job), fixAttentionWindow)
 		e.recordFixCalls(ctx, pr.ID, msg, kept)
 	case slices.Contains(waitingStates, pr.State):
-		e.fixCallToast(job, msg)
+		e.fixCallToast(ctx, job, msg)
 	}
 }
 
@@ -770,10 +769,10 @@ func fixAttentionKey(job *fixJob) string {
 // raises it when the fixer pushed and left findings to the author, so they
 // can act on them while the push is re-reviewed; fixAttention raises it for
 // a PR waiting for a round.
-func (e *Engine) fixCallToast(job *fixJob, msg string) {
+func (e *Engine) fixCallToast(ctx context.Context, job *fixJob, msg string) {
 	label := fmt.Sprintf("%s#%d", job.repo.Name, job.pr.Number)
-	e.mustAct(needyou.AlertAttention, needyou.PRKey(job.repo.FullName(), job.pr.Number), fixAttentionKey(job), "magnum: "+label+" needs attention", attentionToast(attention.Explain(attention.KindFix, msg, label)),
-		needyou.AttentionWait(attention.KindFix), fixAttentionWindow)
+	e.mustAct(ctx, phonePR(job.repo.FullName(), job.pr, attention.KindFix), fixAttentionKey(job), "magnum: "+label+" needs attention",
+		attentionToast(attention.Explain(attention.KindFix, msg, label)), fixAttentionWindow)
 }
 
 // finishFixRun moves the fixer's run to to (verified or failed) with

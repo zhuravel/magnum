@@ -6,7 +6,6 @@ package engine
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,9 +15,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
-	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
-	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -47,75 +44,18 @@ func (e *Engine) urgent(key, title, body string, window time.Duration) {
 	})
 }
 
-// mustAct is urgent for an alert only you can end (needyou.AlertLogin and
-// the others) about subject ("pause:claude", "example/shop#7"): its phone
-// message says words, fixed words, in place of body, which can hold an
-// error's or a screen's line, and is checked, tried again and recorded. The
-// nudge job sends it instead while it is at work (notify.ToastMustAct).
-func (e *Engine) mustAct(alert, subject, key, title, body, words string, window time.Duration) {
-	e.toastAside(key, title, body, func(ctx context.Context) error {
-		_, err := e.d.Notifier.ToastMustAct(ctx, key, title, body, words, window, e.notePhone(ctx, alert, subject))
-		return err
-	})
-}
-
-// notePhone records each try of an alert's message to the phone.
-func (e *Engine) notePhone(ctx context.Context, alert, subject string) func(int, notify.PhoneResult, bool) {
-	return func(try int, r notify.PhoneResult, gaveUp bool) {
-		t := store.PhoneTry{Alert: alert, Key: subject, Try: try, Result: string(r)}
-		if err := e.st.RecordPhoneTries(ctx, []store.PhoneTry{t}, gaveUp); err != nil {
-			e.warnUnlessStopped(ctx, err, "a phone alert is not recorded", "alert", alert)
-		}
-		if r != notify.PhoneAccepted {
-			e.log.Warn("a phone alert failed", "alert", alert, "key", subject, "try", try, "result", string(r))
-		}
-	}
-}
-
-// repeatLogin sends a login pause of tool, since since, to the phone again
-// on the nudges' schedule and up to their limit (nudge.Settings.PushDue),
-// quiet hours included, for as long as it stands, while no nudge job does.
-// The schedule is in the registry, so a restart goes on with it, and
-// clearToolPause ends it.
-func (e *Engine) repeatLogin(ctx context.Context, tool string) {
-	n := e.d.Notifier
-	if e.d.DryRun || n == nil || !n.HasPhone() || n.NudgeSends(time.Now()) {
-		return
-	}
-	now, entry := e.now(), nudge.PushEntry{}
-	if v, ok := e.getKV(ctx, kvPhoneRepeat(tool)); !ok || json.Unmarshal([]byte(v), &entry) != nil {
-		entry = nudge.PushEntry{First: now, Last: now, Times: 1, Got: 1} // the pause's own toast was its first
-	} else if e.cfg.Nudge.Settings().PushDue(entry, now, time.Time{}) {
-		entry, _ = entry.Sent(now, true)
-		reasons, _ := e.st.KVSince(ctx, store.KVToolPausedReason(tool))
-		words := needyou.PauseWords(tool, needyou.CauseLogin, reasons[store.KVToolPausedReason(tool)].At, now)
-		e.toastAside("phone:"+tool, "magnum needs you", words, func(ctx context.Context) error {
-			n.AlertTries(ctx, "magnum needs you", words, e.notePhone(ctx, needyou.AlertLogin, needyou.PauseKey(tool)))
-			return nil
-		})
-	} else {
-		return
-	}
-	if b, err := json.Marshal(entry); err == nil {
-		e.setKV(ctx, kvPhoneRepeat(tool), string(b))
-	}
-}
-
-// kvPhoneRepeat holds the schedule of tool's login pause on the phone
-// (repeatLogin: a nudge.PushEntry), absent while tool is not paused.
-func kvPhoneRepeat(tool string) string { return "phone.repeat." + tool }
-
-// toastAside runs send, the toast key, on a goroutine of its own (urgent).
-func (e *Engine) toastAside(key, title, body string, send func(ctx context.Context) error) {
+// toastAside runs send, the toast key, on a goroutine of its own (urgent);
+// false when none is started: a dry run, no notifier, the shutdown.
+func (e *Engine) toastAside(key, title, body string, send func(ctx context.Context) error) bool {
 	if e.d.DryRun || e.d.Notifier == nil {
 		e.log.Info("toast", "title", title, "body", body)
-		return
+		return false
 	}
 	e.toastMu.Lock()
 	if e.toastsClosed {
 		e.toastMu.Unlock()
 		e.log.Warn("toast after shutdown began; not shown", "key", key, "title", title)
-		return
+		return false
 	}
 	e.toastWG.Add(1)
 	e.toastMu.Unlock()
@@ -127,6 +67,7 @@ func (e *Engine) toastAside(key, title, body string, send func(ctx context.Conte
 			}
 		}, nil)
 	}()
+	return true
 }
 
 // info queues an informational toast (a posted review, a new repository) on

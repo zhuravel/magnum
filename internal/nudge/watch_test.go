@@ -37,9 +37,13 @@ func TestADaemonThatDoesNoWorkBecomesAnAlarm(t *testing.T) {
 	}{
 		"review stopped":  {func(time.Duration) DaemonLook { return DaemonLook{Daemon: review} }, []string{"review_stopped@3m0s"}},
 		"factory stopped": {func(time.Duration) DaemonLook { return DaemonLook{Daemon: fac} }, []string{"factory_stopped@3m0s"}},
-		"review quiet": {func(time.Duration) DaemonLook { return DaemonLook{Daemon: review, Running: true, Stalled: true} },
+		"review quiet": {func(time.Duration) DaemonLook {
+			return DaemonLook{Daemon: review, Running: true, Stalled: true, Chance: time.Minute}
+		},
 			[]string{"review_not_ticking@1m0s"}},
-		"factory quiet": {func(time.Duration) DaemonLook { return DaemonLook{Daemon: fac, Running: true, Stalled: true} },
+		"factory quiet": {func(time.Duration) DaemonLook {
+			return DaemonLook{Daemon: fac, Running: true, Stalled: true, Chance: time.Minute}
+		},
 			[]string{"factory_not_ticking@1m0s"}},
 		"excused": {func(time.Duration) DaemonLook { return DaemonLook{Daemon: review, Excused: true} }, nil},
 		"unknown": {func(time.Duration) DaemonLook { return DaemonLook{Daemon: review, Unknown: true} }, nil},
@@ -57,10 +61,32 @@ func TestADaemonThatDoesNoWorkBecomesAnAlarm(t *testing.T) {
 		}
 	}
 	st := &State{}
-	quiet := []DaemonLook{{Daemon: review, Running: true, Stalled: true}}
+	quiet := []DaemonLook{{Daemon: review, Running: true, Stalled: true, Chance: time.Minute}}
 	Watch(st, base, base, quiet)
 	if got := Watch(st, base.Add(8*time.Hour), base, quiet); len(got) != 0 {
 		t.Errorf("the first pass after a night's sleep rang %v", got)
+	}
+}
+
+// After a wake the old tick is past the threshold at once: the alarm waits
+// for the daemon's own interval and its poll's timeout. The gap is one of the
+// wall clock, since Go's monotonic one stops while the Mac sleeps.
+func TestAfterAWakeADaemonGetsItsChance(t *testing.T) {
+	st, wake := &State{}, base.Add(8*time.Hour)
+	const chance = 5*time.Minute + 30*time.Second
+	prev := base
+	for d := time.Duration(0); d <= chance; d += 30 * time.Second {
+		got := Watch(st, wake.Add(d), prev, []DaemonLook{{Daemon: needyou.DaemonReview, Running: true, Stalled: true, LastTick: base, Chance: chance}})
+		if want := d >= chance; (len(got) > 0) != want {
+			t.Errorf("%v after the wake: %v, want an alarm %v", d, got, want)
+		}
+		prev = wake.Add(d)
+	}
+	st = &State{}
+	now := time.Now()
+	Watch(st, now, now, []DaemonLook{{Daemon: needyou.DaemonReview}})
+	if since := st.Down[needyou.DaemonReview].Since; since != now.Round(0) {
+		t.Errorf("since %v keeps the clock that stops in a sleep", since)
 	}
 }
 

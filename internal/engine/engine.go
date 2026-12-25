@@ -855,6 +855,8 @@ type Engine struct {
 	toastMu      sync.Mutex
 	toastsClosed bool
 	toastWG      sync.WaitGroup
+	phoneMu      sync.Mutex      // phone.go: the rows of the phone's alerts
+	phoneBusy    map[string]bool // the keys whose message is on its way
 	toastCtx     context.Context
 	toastStop    context.CancelFunc
 	toastWait    time.Duration // how long shutdown waits for them (0 = toastDrain)

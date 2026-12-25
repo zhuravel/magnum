@@ -106,3 +106,33 @@ func WritePhoneTries(ctx context.Context, db interface {
 	}
 	return nil
 }
+
+// PhoneHeard is when the phone's server took a message, by the alert's key,
+// since since (EventPhoneAlert), whoever sent it. It reads only columns
+// every schema has.
+func PhoneHeard(ctx context.Context, db interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, since time.Time) (map[string][]time.Time, error) {
+	rows, err := db.QueryContext(ctx, "SELECT at, data_json FROM events WHERE kind = ? AND at >= ? ORDER BY at", EventPhoneAlert, FormatTime(since))
+	if err != nil {
+		return nil, fmt.Errorf("read the phone's record: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]time.Time{}
+	for rows.Next() {
+		var at, data string
+		var t PhoneTry
+		if err := rows.Scan(&at, &data); err != nil {
+			return nil, fmt.Errorf("read the phone's record: %w", err)
+		}
+		if when, err := ParseTime(at); err == nil && json.Unmarshal([]byte(data), &t) == nil && t.Result == phoneAccepted {
+			out[t.Key] = append(out[t.Key], when)
+		}
+	}
+	return out, rows.Err()
+}
+
+// PhoneHeard is the function PhoneHeard on s.
+func (s *Store) PhoneHeard(ctx context.Context, since time.Time) (map[string][]time.Time, error) {
+	return PhoneHeard(ctx, s.db, since)
+}

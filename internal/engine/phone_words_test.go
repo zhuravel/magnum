@@ -94,18 +94,21 @@ func (h *harness) phoneEvents() (out []string) {
 	return out
 }
 
-// A login pause pushes fixed words, never the screen's line that proved it,
-// and each try is on record; three that fail say the channel failed.
-func TestThePhoneGetsNoScreenLineOfALoginPause(t *testing.T) {
+// A login pause pushes fixed words, never the screen's line that proved it.
+// A refused try is on record and no message: it goes again a minute and three
+// minutes later, and at the next step once three failed, the quiet hours
+// included. Three that fail say the channel failed.
+func TestARefusedLoginMessageIsTriedUntilItIsTaken(t *testing.T) {
 	storetest.Parallel(t)
 	h := newHarness(t)
+	h.clock.Set(time.Date(2026, 12, 10, 23, 0, 0, 0, time.Local))
 	pushed := h.phone()
 	h.phoneErr = &execx.ExitError{Code: 1}
 	h.e.pauseTool(h.ctx, pipeline.Pause{Tool: "claude", Kind: string(agents.HealthLoginRequired), Detail: "Please run /login"})
-	got := pushed()
-	if len(got) != 3 || !strings.Contains(got[0], "| log in to claude: its login expired at ") || strings.Contains(got[0], "/login") {
-		t.Errorf("pushed %q", got)
-	}
+	h.wantPushes(pushed, "at the expiry", 1)
+	h.phoneAt(pushed, time.Minute, 2)
+	h.phoneAt(pushed, 2*time.Minute, 2)
+	h.phoneAt(pushed, time.Minute, 3)
 	want := []string{"phone.alert login/pause:claude/1/refused", "phone.alert login/pause:claude/2/refused",
 		"phone.alert login/pause:claude/3/refused", "phone.failed login/pause:claude/3/refused"}
 	if got := h.phoneEvents(); !slices.Equal(got, want) {
@@ -114,55 +117,157 @@ func TestThePhoneGetsNoScreenLineOfALoginPause(t *testing.T) {
 	if v, _, _ := h.st.GetKV(h.ctx, store.KVPhoneFailed); !strings.Contains(v, "refused") {
 		t.Errorf("the channel's failure = %q", v)
 	}
+	h.phoneErr = nil
+	h.phoneAt(pushed, 11*time.Minute, 4)
+	h.phoneAt(pushed, 20*time.Minute, 4) // taken: the quiet hours hold its repeats
+	if got := pushed(); !strings.Contains(got[0], "| log in to claude: its login expired at 23:00") || strings.Contains(got[0], "/login") {
+		t.Errorf("pushed %q", got)
+	}
+}
+
+// phoneAt is the daemon's look at the phone's alerts d later, after which
+// pushed holds want messages.
+func (h *harness) phoneAt(pushed func() []string, d time.Duration, want int) {
+	h.t.Helper()
+	h.clock.Add(d)
+	h.e.sendPhone(h.ctx)
+	h.wantPushes(pushed, d.String()+" more", want)
+}
+
+func (h *harness) wantPushes(pushed func() []string, when string, want int) {
+	h.t.Helper()
+	if got := pushed(); len(got) != want {
+		h.t.Errorf("%s: %d messages, want %d: %q", when, len(got), want, got)
+	}
+}
+
+// nudgeJob writes the nudge job's record: a pass age ago that claims to send.
+func (h *harness) nudgeJob(age time.Duration, sends bool) {
+	h.t.Helper()
+	job := filepath.Join(h.t.TempDir(), "nudge.json")
+	if err := os.WriteFile(job, fmt.Appendf(nil, `{"at":%q,"phone":%v}`, time.Now().Add(-age).Format(time.RFC3339), sends), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+	h.e.d.Notifier.NudgeState = job
 }
 
 // While no nudge job sends, the daemon repeats a login pause itself: on the
-// reminders' steps, up to the limit, from a schedule a restart reads, until
-// the pause ends. While the job is at work the daemon sends nothing.
+// reminders' steps, up to the day's limit, from a schedule a restart reads.
+// A pause that ends and returns goes on in the same count.
 func TestALoginPauseRepeatsOnThePhoneUntilItEndsOrItsLimit(t *testing.T) {
 	storetest.Parallel(t)
 	h := newHarness(t)
+	h.e.cfg.Nudge.QuietHours = ""
 	pushed := h.phone()
 	pause := func() {
 		h.e.pauseTool(h.ctx, pipeline.Pause{Tool: "claude", Kind: string(agents.HealthLoginRequired)})
 	}
-	at := func(d time.Duration, want int) {
-		t.Helper()
-		h.clock.Add(d)
-		h.e.repeatLogin(h.ctx, "claude")
-		if got := pushed(); len(got) != want {
-			t.Errorf("after %v more: %d messages, want %d", d, len(got), want)
+	pause()
+	h.wantPushes(pushed, "at the expiry", 1)
+	h.phoneAt(pushed, 14*time.Minute, 1)
+	h.phoneAt(pushed, time.Minute, 2)
+	h.e.clearToolPause(h.ctx, "claude")
+	h.phoneAt(pushed, time.Minute, 2)
+	pause()
+	h.wantPushes(pushed, "back after a minute", 2)
+	h.clock.Add(15 * time.Minute)
+	h.e.toolPauseForTest(h.ctx, "claude")
+	h.e.health(h.ctx) // the daemon's own tick looks
+	h.wantPushes(pushed, "the 30 minutes' step", 3)
+	h.phoneAt(pushed, 30*time.Minute, 4)
+	for i := range nudge.PushLimit - 4 {
+		h.phoneAt(pushed, time.Hour+time.Minute, 5+i)
+	}
+	h.phoneAt(pushed, 3*time.Hour, nudge.PushLimit)
+	if got := pushed(); !strings.HasSuffix(got[nudge.PushLimit-1], nudge.LastToday) {
+		t.Errorf("the last one: %q", got[nudge.PushLimit-1])
+	}
+}
+
+// toolPauseForTest keeps tool's pause past the health check's own probe.
+func (e *Engine) toolPauseForTest(ctx context.Context, tool string) {
+	e.setKV(ctx, store.KVToolPausedUntil(tool), store.FormatTime(e.now().Add(time.Hour)))
+}
+
+// An alert raised while the nudge job says it sends is owed until a message
+// about it is on record: the daemon sends it itself after a minute, whether
+// the job died, hangs or could not send, and leaves it alone once the job
+// did. Every kind of alert, not the login alone.
+func TestTheDaemonSendsWhatTheNudgeJobDidNot(t *testing.T) {
+	storetest.Parallel(t)
+	raise := map[string]func(h *harness) string{
+		"login": func(h *harness) string {
+			h.e.pauseTool(h.ctx, pipeline.Pause{Tool: "claude", Kind: string(agents.HealthLoginRequired)})
+			return "pause:claude"
+		},
+		"attention": func(h *harness) string {
+			h.rd.script = func(pipeline.RoundInput) (pipeline.RoundResult, error) {
+				return pipeline.RoundResult{Outcome: pipeline.OutcomeBlocked, Round: 1, Error: "x"}, nil
+			}
+			h.reviewedPRExpect(2, "b1", store.PRNeedsAttention)
+			return h.pr2Key()
+		},
+	}
+	for name, raise := range raise {
+		for _, c := range []struct {
+			job       string
+			age       time.Duration
+			sends     bool
+			told      bool
+			first, by int // messages at once and after a minute
+		}{
+			{"at work and silent", 0, true, false, 0, 1},
+			{"dead for a minute", time.Minute, true, false, 0, 1},
+			{"dead for longer", 6 * time.Minute, true, false, 1, 1},
+			{"cannot read the list", 0, false, false, 1, 1},
+			{"at work", 0, true, true, 0, 0},
+		} {
+			t.Run(name+", the job "+c.job, func(t *testing.T) {
+				h := newHarness(t)
+				pushed := h.phone()
+				h.nudgeJob(c.age, c.sends)
+				key := raise(h)
+				h.wantPushes(pushed, "at once", c.first)
+				h.phoneAt(pushed, 30*time.Second, c.first)
+				if c.told {
+					if err := h.st.RecordPhoneTries(h.ctx, []store.PhoneTry{{Alert: name, Key: key, Try: 1, Result: "accepted"}}, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+				h.phoneAt(pushed, 30*time.Second, c.by)
+				h.phoneAt(pushed, 5*time.Minute, c.by)
+			})
 		}
 	}
-	pause()
-	h.e.health(h.ctx) // its look at the pauses starts the schedule
-	if _, ok, _ := h.st.GetKV(h.ctx, kvPhoneRepeat("claude")); !ok {
-		t.Error("the health check keeps no schedule of the pause")
-	}
-	at(0, 1)
-	at(13*time.Minute, 1)
-	at(3*time.Minute, 2)
-	at(time.Minute, 2)
-	at(15*time.Minute, 3)
-	at(30*time.Minute, 4)
-	for i := range nudge.PushLimit - 4 {
-		at(time.Hour+time.Minute, 5+i)
-	}
-	at(3*time.Hour, nudge.PushLimit)
-	h.e.clearToolPause(h.ctx, "claude")
-	if v, ok, _ := h.st.GetKV(h.ctx, kvPhoneRepeat("claude")); ok {
-		t.Errorf("the ended pause keeps its schedule: %s", v)
-	}
+}
 
-	job := filepath.Join(t.TempDir(), "nudge.json")
-	if err := os.WriteFile(job, fmt.Appendf(nil, `{"at":%q,"phone":true}`, time.Now().Format(time.RFC3339)), 0o600); err != nil {
-		t.Fatal(err)
+func (h *harness) pr2Key() string {
+	h.t.Helper()
+	rows, err := h.st.KVValues(h.ctx, kvPhoneAlert("*#2"))
+	if err != nil || len(rows) != 1 {
+		h.t.Fatalf("the PR's alert is not on record: %v, %v", rows, err)
 	}
-	h.e.d.Notifier.NudgeState = job
-	pause()
-	at(time.Minute, nudge.PushLimit)
-	at(time.Hour, nudge.PushLimit)
-	if len(h.nh.all()) < 2 {
-		t.Errorf("the banner of the second pause is missing: %q", h.nh.all())
+	for k := range rows {
+		return strings.TrimPrefix(k, kvPhoneAlert(""))
+	}
+	return ""
+}
+
+// An alert whose cause ended is owed to nobody, and its record goes a day
+// later.
+func TestAnEndedAlertIsNotSent(t *testing.T) {
+	storetest.Parallel(t)
+	h := newHarness(t)
+	pushed := h.phone()
+	h.nudgeJob(0, true)
+	h.e.pauseTool(h.ctx, pipeline.Pause{Tool: "claude", Kind: string(agents.HealthLoginRequired)})
+	h.e.clearToolPause(h.ctx, "claude")
+	h.phoneAt(pushed, 2*time.Minute, 0)
+	if _, ok, _ := h.st.GetKV(h.ctx, kvPhoneAlert("pause:claude")); !ok {
+		t.Error("its count is gone at once")
+	}
+	h.phoneAt(pushed, 25*time.Hour, 0)
+	if v, ok, _ := h.st.GetKV(h.ctx, kvPhoneAlert("pause:claude")); ok {
+		t.Errorf("its record stays: %s", v)
 	}
 }

@@ -278,6 +278,13 @@ func (l Layout) NudgeState() string { return filepath.Join(l.State(), "nudge.jso
 // Z on the PR board and the factory screen), under State.
 func (l Layout) NudgeSnooze() string { return filepath.Join(l.State(), "nudge-snooze.json") }
 
+// DaemonStopped says that you stopped the daemon ("review", "factory"):
+// `magnum daemon-stop` and the uninstalls write it, the daemon's next start
+// removes it, under State.
+func (l Layout) DaemonStopped(daemon string) string {
+	return filepath.Join(l.State(), "stopped-"+daemon)
+}
+
 // NudgeLog is `magnum nudge run`'s log file in Logs.
 func (l Layout) NudgeLog() string { return filepath.Join(l.Logs(), "nudge.log") }
 

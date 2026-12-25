@@ -271,6 +271,7 @@ func runFactoryUninstallCmd(c *Context, dry bool, pos []string) int {
 			err, uid, factory.LaunchLabel)
 		return 1
 	}
+	markStopped(c, needyou.DaemonFactory)
 	fmt.Fprintf(c.Stdout, "launchd: unloaded gui/%d/%s and removed %s\n", uid, factory.LaunchLabel, path)
 	return 0
 }

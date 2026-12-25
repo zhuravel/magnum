@@ -217,7 +217,7 @@ func (e *Engine) heldAttention(ctx context.Context, job *fixJob, msg string) {
 	e.fixAttention(ctx, job, msg)
 	if pr, err := e.st.PRByID(ctx, job.pr.ID); err == nil && pr.State != store.PRReviewed && pr.State != store.PRNeedsAttention &&
 		!slices.Contains(waitingStates, pr.State) {
-		e.fixCallToast(job, msg)
+		e.fixCallToast(ctx, job, msg)
 	}
 }
 
@@ -627,7 +627,7 @@ func (e *Engine) heldPushPanicked(ctx context.Context, job *fixJob, msg string) 
 	e.endFixState(ctx, job)
 	why := fmt.Sprintf("%s: the push of the held merge panicked: %s; the merge stays held, and P asks its push again", job.label(), msg)
 	e.event(ctx, "warn", job.subject(), "fix.failed", why, job.eventData())
-	e.fixCallToast(job, why)
+	e.fixCallToast(ctx, job, why)
 }
 
 // recoverHeldPush ends the loop row (raw, as read) of a held merge's push
@@ -684,7 +684,7 @@ func (e *Engine) runHeldPush(ctx context.Context, job *fixJob, row heldRow) {
 	}
 	e.endFixState(fctx, job)
 	e.event(fctx, "warn", job.subject(), "fix.failed", why, job.eventData())
-	e.fixCallToast(job, why)
+	e.fixCallToast(ctx, job, why)
 }
 
 // stopsAfterHeldPush answers the stops (orders) that came while the push of

@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -178,6 +179,7 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 		return daemonDryRunReport{}, err
 	}
 	defer claim.Release()
+	unmarkStopped(c, needyou.DaemonReview)
 	a, err := daemonApp(ctx, c, o, aopts)
 	if err != nil {
 		return daemonDryRunReport{}, err

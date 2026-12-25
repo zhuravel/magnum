@@ -26,9 +26,12 @@ import (
 
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/notify"
+	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/stall"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // TickRecord is tick.json (paths.Layout.FactoryTick): the pid of the
@@ -114,7 +117,7 @@ func (e *Engine) goStallWatch(ctx context.Context) (stop func()) {
 		}()
 		w.Run(ctx)
 	})
-	return func() { cancel(); wg.Wait() }
+	return func() { cancel(); wg.Wait(); e.stallWG.Wait() }
 }
 
 // loopStalled says a stall of age: a WARN and one urgent toast (none
@@ -127,12 +130,47 @@ func (e *Engine) loopStalled(ctx context.Context, age time.Duration) {
 	if e.d.Notifier == nil {
 		return
 	}
-	if _, err := e.d.Notifier.ToastMustAct(ctx, "", "magnum: factory daemon stalled", msg,
-		"the factory daemon runs but does no work", 0, func(try int, r notify.PhoneResult, _ bool) {
-			e.log.Info("the stall's phone alert", "try", try, "result", string(r))
-		}); err != nil && ctx.Err() == nil {
+	if _, err := e.d.Notifier.ToastMustAct(ctx, "", stallTitle, msg, 0); err != nil && ctx.Err() == nil {
 		e.log.Warn("the stall's toast failed", "err", err)
 	}
+	last := e.loopBeat.Ended()
+	e.stallWG.Go(func() { // beside the watchdog, which must see the recovery
+		e.d.Notifier.StallAlert(ctx, stallTitle, "the factory daemon runs but does no work", func() bool {
+			return e.loopBeat.Ended().After(last) || e.d.Phone.told(ctx, e.now())
+		}, func(try int, r notify.PhoneResult, gaveUp bool) {
+			e.log.Info("the stall's phone alert", "try", try, "result", string(r))
+			if e.d.Phone.Tried == nil {
+				return
+			}
+			t := store.PhoneTry{Alert: needyou.AlertFactoryQuiet, Key: stallKey, Try: try, Result: string(r)}
+			if err := e.d.Phone.Tried(ctx, e.now(), []store.PhoneTry{t}, gaveUp); err != nil {
+				e.log.Warn("the stall's phone alert is not recorded in magnum's registry", "err", err)
+			}
+		})
+	})
+}
+
+const stallTitle = "magnum: factory daemon stalled"
+
+// stallKey is the key of the factory's own stall in the phone's record.
+var stallKey = needyou.DaemonKey(needyou.DaemonFactory)
+
+// PhoneRecord is magnum's record of the messages to the phone: Heard is when
+// the server took one about each key in the day before now, and Tried
+// records tries (store.PhoneHeard, store.WritePhoneTries).
+type PhoneRecord struct {
+	Heard func(ctx context.Context, now time.Time) (map[string][]time.Time, error)
+	Tried func(ctx context.Context, at time.Time, tries []store.PhoneTry, gaveUp bool) error
+}
+
+// told reports whether the phone heard of the factory's stall lately, or as
+// often as a day allows; a record that does not read says no.
+func (p PhoneRecord) told(ctx context.Context, now time.Time) bool {
+	if p.Heard == nil {
+		return false
+	}
+	heard, err := p.Heard(ctx, now)
+	return err == nil && !nudge.MayTell(heard[stallKey], now)
 }
 
 // loopRecovered logs the end of a stall that lasted gap.

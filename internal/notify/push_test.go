@@ -311,9 +311,13 @@ func TestAMustActAlertIsMarkedCheckedAndTriedAgain(t *testing.T) {
 			n := &Notifier{Herdr: h, Runner: r, Enabled: true, UrgentPush: c.key, Sleep: func(context.Context, time.Duration) error { return nil }}
 			var got []string
 			note := func(try int, res PhoneResult, gaveUp bool) { got = append(got, fmt.Sprint(try, " ", res, " ", gaveUp)) }
-			if sent, err := n.ToastMustAct(t.Context(), "", "T", "a screen's line", "fixed words", 0, note); err != nil || !sent {
+			if sent, err := n.ToastMustAct(t.Context(), "", "T", "a screen's line", 0); err != nil || !sent {
 				t.Fatalf("ToastMustAct = %v, %v", sent, err)
 			}
+			if calls := r.CallsWithPrefix(prog); len(calls) != 0 {
+				t.Errorf("the banner pushed %v", calls)
+			}
+			n.AlertTries(t.Context(), "T", "fixed words", note)
 			if s := strings.Join(got, ", "); s != c.want {
 				t.Errorf("tries %q, want %q", s, c.want)
 			}
@@ -332,29 +336,65 @@ func TestAMustActAlertIsMarkedCheckedAndTriedAgain(t *testing.T) {
 	(&Notifier{Runner: pushFake(prog, nil), Enabled: true, UrgentPush: prog}).AlertTries(cut, "T", "w", func(int, PhoneResult, bool) { t.Error("a cut try was told") })
 }
 
-// While the nudge job says it sends to the phone, the daemon shows the
-// banner alone; once its record is old, or says it has no phone, the daemon
-// sends itself.
-func TestTheNudgeJobAtWorkSendsInPlaceOfTheDaemon(t *testing.T) {
-	prog := pushProgram(t, t.TempDir())
+// The nudge job's claim holds for a pass of the last five minutes that says
+// it: a record that is old, missing, unreadable or says no is none.
+func TestTheNudgeJobsClaimIsFreshOrNone(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "nudge.json")
 	now := time.Now().UTC()
-	for rec, want := range map[string]int{
-		"": 1, "not json": 1,
-		fmt.Sprintf(`{"at":%q,"phone":true}`, now.Format(time.RFC3339)):                 0,
-		fmt.Sprintf(`{"at":%q}`, now.Format(time.RFC3339)):                              1,
-		fmt.Sprintf(`{"at":%q,"phone":true}`, now.Add(-time.Hour).Format(time.RFC3339)): 1,
+	rec := func(age time.Duration, claims string) string {
+		return fmt.Sprintf(`{"at":%q%s}`, now.Add(-age).Format(time.RFC3339), claims)
+	}
+	for name, c := range map[string]struct {
+		rec            string
+		sends, watches bool
+	}{
+		"fresh":              {rec(0, `,"phone":true,"watches":true`), true, true},
+		"4 minutes old":      {rec(4*time.Minute, `,"phone":true,"watches":true`), true, true},
+		"6 minutes old":      {rec(6*time.Minute, `,"phone":true,"watches":true`), false, false},
+		"of the future":      {rec(-time.Hour, `,"phone":true,"watches":true`), false, false},
+		"no phone":           {rec(0, `,"phone":false`), false, false},
+		"the daemons unread": {rec(0, `,"phone":true`), true, false},
+		"another build's":    {rec(0, ""), false, false},
+		"not JSON":           {"not json", false, false},
+		"missing":            {"", false, false},
 	} {
-		if err := os.WriteFile(state, []byte(rec), 0o600); err != nil {
+		if c.rec == "" {
+			_ = os.Remove(state)
+		} else if err := os.WriteFile(state, []byte(c.rec), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		n := &Notifier{NudgeState: state}
+		if s, w := n.NudgeSends(now), n.NudgeWatches(now); s != c.sends || w != c.watches {
+			t.Errorf("%s: sends %v, watches %v; want %v, %v", name, s, w, c.sends, c.watches)
+		}
+	}
+}
+
+// A daemon's own stall goes to the phone at once, or after a grace when the
+// nudge job watches the daemons, unless the phone was told by then.
+func TestAStallWaitsForTheNudgeJobAndThenSpeaksItself(t *testing.T) {
+	prog := pushProgram(t, t.TempDir())
+	state := filepath.Join(t.TempDir(), "nudge.json")
+	if err := os.WriteFile(state, fmt.Appendf(nil, `{"at":%q,"watches":true}`, time.Now().Format(time.RFC3339)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		state string
+		told  bool
+		waits []time.Duration
+		sent  int
+	}{
+		"no job":             {"", false, nil, 1},
+		"the job is silent":  {state, false, []time.Duration{stallGrace}, 1},
+		"the job told of it": {state, true, []time.Duration{stallGrace}, 0},
+	} {
+		var waits []time.Duration
 		r := pushFake(prog, nil)
-		n := &Notifier{Herdr: newFakeHerdr(), Runner: r, Enabled: true, UrgentPush: prog, NudgeState: state}
-		if _, err := n.ToastMustAct(t.Context(), "", "T", "B", "w", 0, func(int, PhoneResult, bool) {}); err != nil {
-			t.Fatal(err)
-		}
-		if got := len(r.CallsWithPrefix(prog)); got != want {
-			t.Errorf("%q: %d pushes, want %d", rec, got, want)
+		n := &Notifier{Runner: r, Enabled: true, UrgentPush: prog, NudgeState: c.state,
+			Sleep: func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }}
+		n.StallAlert(t.Context(), "T", "w", func() bool { return c.told }, func(int, PhoneResult, bool) {})
+		if got := len(r.CallsWithPrefix(prog)); got != c.sent || !reflect.DeepEqual(waits, c.waits) {
+			t.Errorf("%s: %d messages after %v, want %d after %v", name, got, waits, c.sent, c.waits)
 		}
 	}
 }

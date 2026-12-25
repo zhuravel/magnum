@@ -214,7 +214,7 @@ urgent_push = ""                  # "" = none; else a program's name on PATH or 
                                   # program must wait for its server and exit 0 only when it took the message, within a
                                   # minute. A try that fails is repeated twice; then `magnum needs` and `magnum status`
                                   # say so. With [nudge] on, `magnum nudge run` sends these at once and at the reminders'
-                                  # steps, at most 8 times (about 5 hours), until they end; the text is fixed words,
+                                  # steps until they end, at most 8 in 24 hours for one cause; the text is fixed words,
                                   # never a title or a screen's line
 
 [terminal]

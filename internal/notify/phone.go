@@ -38,6 +38,9 @@ const (
 	// job counts as at work (a pass runs every 30 s; a slow one takes
 	// minutes).
 	nudgeAlive = 5 * time.Minute
+	// stallGrace is how long a daemon that stands still waits for the nudge
+	// job's message about it (nudge.Watch rings within about two minutes).
+	stallGrace = 3 * time.Minute
 )
 
 // phoneRetries are the waits before the second and the third try of an
@@ -112,36 +115,52 @@ func (n *Notifier) AlertTries(ctx context.Context, title, words string, note fun
 	}
 }
 
-// ToastMustAct is ToastUrgent for a must-act alert: the phone gets words,
-// checked and tried again (AlertTries), never title's banner body, and
-// nothing while the nudge job is at work (NudgeSends), which sends the same
-// alert itself and repeats it.
-func (n *Notifier) ToastMustAct(ctx context.Context, key, title, body, words string, window time.Duration,
-	note func(try int, r PhoneResult, gaveUp bool)) (bool, error) {
-	return n.toast(ctx, urgent, key, title, body, window, func() {
-		if n.HasPhone() && !n.NudgeSends(time.Now()) {
-			n.AlertTries(ctx, title, words, note)
-		}
-	})
+// StallAlert tells the phone of the daemon's own loop that stands still,
+// which only a goroutine beside that loop can. While the nudge job says it
+// watches the daemons (NudgeWatches) it waits stallGrace for the job's
+// message first. told reports that the phone heard of it, or that there is
+// no more to tell; nothing is sent then.
+func (n *Notifier) StallAlert(ctx context.Context, title, words string, told func() bool, note func(try int, r PhoneResult, gaveUp bool)) {
+	if !n.HasPhone() || n.NudgeWatches(time.Now()) && n.sleep(ctx, stallGrace) != nil || told() {
+		return
+	}
+	n.AlertTries(ctx, title, words, note)
 }
 
-// NudgeSends reports whether the nudge job is at work and sends what only
-// you can end to the phone: nudge.json (NudgeState) says so of a pass in the
-// last nudgeAlive.
-func (n *Notifier) NudgeSends(now time.Time) bool {
+// ToastMustAct is ToastUrgent for a must-act alert: the banner alone, whose
+// body can hold an error's or a screen's line. The caller sends the phone's
+// message, in fixed words (Alert).
+func (n *Notifier) ToastMustAct(ctx context.Context, key, title, body string, window time.Duration) (bool, error) {
+	return n.toast(ctx, urgent, key, title, body, window, func() {})
+}
+
+// nudgeClaim is what nudge.json says the nudge job does: its last pass, and
+// whether that pass read the review daemon's list and sends what only you
+// can end to the phone, and whether it could look at both daemons.
+type nudgeClaim struct {
+	At      time.Time `json:"at"`
+	Phone   bool      `json:"phone"`
+	Watches bool      `json:"watches"`
+}
+
+// claim is the nudge job's claim at now: none without a record of a pass in
+// the last nudgeAlive.
+func (n *Notifier) claim(now time.Time) (c nudgeClaim) {
 	if n.NudgeState == "" {
-		return false
+		return c
 	}
 	b, err := os.ReadFile(n.NudgeState)
-	if err != nil {
-		return false
+	if err != nil || json.Unmarshal(b, &c) != nil || now.Sub(c.At).Abs() > nudgeAlive {
+		return nudgeClaim{}
 	}
-	var rec struct {
-		At    time.Time `json:"at"`
-		Phone bool      `json:"phone"`
-	}
-	if json.Unmarshal(b, &rec) != nil {
-		return false
-	}
-	return rec.Phone && now.Sub(rec.At).Abs() <= nudgeAlive
+	return c
 }
+
+// NudgeSends reports whether the nudge job says it is at work and sends what
+// only you can end to the phone. It is no proof: a daemon that leaves an
+// alert to the job sends it itself when no message is recorded soon.
+func (n *Notifier) NudgeSends(now time.Time) bool { return n.claim(now).Phone }
+
+// NudgeWatches reports whether the nudge job says it is at work and watches
+// the daemons for the phone.
+func (n *Notifier) NudgeWatches(now time.Time) bool { return n.claim(now).Watches }

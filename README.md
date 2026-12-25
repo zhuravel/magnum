@@ -10762,28 +10762,42 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
 - What only you can end (the first lines of the list) also goes to your phone, when `[herdr] urgent_push` names a
   program and `[herdr] notify` is on. A new one goes at the next pass, in the quiet hours and during a snooze too.
   Then it goes again at the reminders' steps (15, 30 and 60 minutes after it was first seen, then every hour) until
-  it ends or the phone had 8 messages of it, which takes about 5 hours. One message covers all of them, names three
-  at most and counts the others: `magnum: 2 need you`, `log in to claude: its login expired at 20:29; shop#7 needs
-  you: its review kept failing; the oldest for 1 hour`. It holds fixed words, the repository's name and the PR's
-  number, never a title, a review's text or a line of a screen. A locked screen, a call and audio do not hold it. The
-  quiet hours hold the repeats of what the phone got, and so does `magnum nudge snooze`: use it to say "I know". When
-  the hold ends, one message goes out. The schedule is in `nudge.json`, so a restart sends nothing twice.
+  it ends. One message covers all of them, and names three: `magnum: 2 need you`, `log in to claude: its login
+  expired at 20:29; shop#7 needs you: its review kept failing; the oldest for 1 hour`. New ones come first in it, and
+  new ones beyond the three are said by their kind (`2 more need you: its judge is blocked`). It holds fixed words,
+  the repository's name and the PR's number, never a title, a review's text or a line of a screen. A locked screen, a
+  call and audio do not hold it. The quiet hours hold the repeats of what the phone got, and so does `magnum nudge
+  snooze`: use it to say "I know". When the hold ends, one message goes out.
+- The phone takes at most 8 messages about one cause in 24 hours, which is about 5 hours of repeats. The last one says
+  `the last message about it today`. A cause that ends and comes back within an hour goes on with the same schedule. One
+  that comes back later goes out at once, and the count of the day goes on. The schedule is in `nudge.json`, so a
+  restart sends nothing twice.
 - A daemon that stopped or stands still cannot tell you, so the nudges do, each in a message of its own with the same
   repeats and the same limit: `the review daemon stopped`, `the factory daemon stopped`, `the review daemon stands
-  still`, `the factory daemon stands still`. A daemon counts as stopped after 3 minutes, and as standing still a
-  minute after the threshold `magnum status` uses for a stall (5 minutes or more). There is no message for a daemon
-  you stopped (`magnum daemon-stop`, an uninstall: launchd does not know its job), for one whose `--drain` restart is
-  under way, or for one you drained to restart the Mac. After a sleep of the Mac the count starts again. With
-  `needs_command` set the daemons run elsewhere, and the nudges do not watch them.
+  still`, `the factory daemon stands still`. A daemon counts as stopped after 3 minutes. It counts as standing still
+  once it is over the threshold `magnum status` uses for a stall (5 minutes or more) and the Mac was awake for one more
+  of its intervals and 30 seconds. There is no message for a daemon that you stopped with `magnum daemon-stop`,
+  `magnum uninstall` or `magnum factory uninstall`, which magnum records (`stopped-review` and `stopped-factory` in the
+  state directory, removed when the daemon starts), nor for one that was never installed, for one whose `--drain`
+  restart is under way, or for one you drained to restart the Mac. An install that fails or is killed and leaves the
+  daemon unloaded is one.
+- Known gap: when a daemon stops while the nudges do not run either, nothing tells you. `magnum nudge` says whether
+  they run.
 - Each such message goes out as `<prog> notify --error --strict --source magnum --title <title> -- <message>`. The
   program must accept these arguments, wait until its server took the message, and exit 0 only then. It has 1 minute.
-  A try that fails is repeated after 1 minute and after 3 more. Each try is an event of the registry (`phone.alert`:
-  what it was about, the try's number, and `accepted`, `refused`, `timed_out` or `program_missing`, never the text).
-  After three failed tries of one message, `phone.failed` is written, and `magnum needs` and `magnum status` say `the
-  phone channel failed` until a message is accepted. `magnum nudge test` also sends such a message to the phone.
-- While the nudges run and a phone is set, the daemons leave these messages to them. While they do not, a daemon sends
-  its own once with the banner, tries it three times within half a minute, and repeats only a login pause, at the same
-  steps and up to the same limit.
+  A try that fails is repeated after 1 minute and after 3 more, then at the next step, and does not count as a message.
+  Each try is an event of the registry (`phone.alert`: what it was about, the try's number, and `accepted`, `refused`,
+  `timed_out` or `program_missing`, never the text). After three failed tries of one message, `phone.failed` is written,
+  and `magnum needs` and `magnum status` say `the phone channel failed` until a message is accepted. `magnum nudge
+  test` also sends such a message to the phone.
+- The nudges and the review daemon share that record, so one message is enough. While the nudges run and read the
+  daemon's list, the daemon leaves its alerts to them. It sends an alert itself when no message about it was accepted
+  within a minute, or at once when the nudges do not run or cannot read the list. Then it also sends the repeats. When
+  in doubt it sends: a message can come twice, never not at all.
+- With `needs_command` set the daemons run on another machine, which has no `nudge.json`. The nudges then do not watch
+  them and record nothing, and the daemons there send their own messages when `urgent_push` is set there too, so an
+  alert comes twice. For one message, set `urgent_push` on one machine only: on the server, whose messages are recorded
+  and tried again.
 - Nothing is said or posted in the quiet hours (`quiet_hours`, local time, `22:00-08:00` by default), on a quiet
   day (`quiet_days`), while the nudges are snoozed, or unless your own session is on the console and unlocked
   (macOS's `ioreg`: `IOConsoleLocked`, and the session of your uid in `IOConsoleUsers`, its

@@ -207,8 +207,10 @@ func nudgeUnread(l needyou.List) []string {
 // pass found a call on (on_call_command exited 0: it said nothing aloud),
 // whether it found another app's sound (audio_playing_command exited 0: its
 // line was shown as its notifications alone),
-// whether it sends what only you can end to the phone (the daemons then
-// leave that to it: notify.NudgeSends),
+// whether it sends what only you can end to the phone and read the review
+// daemon's list, and whether it could look at both daemons (each daemon
+// leaves its first message to it for a while then: notify.NudgeSends,
+// notify.NudgeWatches),
 // when macOS last refused terminal-notifier (zero once a post went out), and
 // the planner's state, which also keeps since when each daemon's list is
 // not read (nudge.State.Unread) and what a call held back.
@@ -219,6 +221,7 @@ type nudgeRecord struct {
 	OnCall         bool        `json:"on_call,omitempty"`
 	Playing        bool        `json:"playing,omitempty"`
 	Phone          bool        `json:"phone,omitempty"`
+	Watches        bool        `json:"watches,omitempty"`
 	NotifierDenied time.Time   `json:"notifier_denied,omitzero"`
 	State          nudge.State `json:"state"`
 }
@@ -499,7 +502,7 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
 	n.trackUnread(list, why, now)
 	n.rec.PID, n.rec.At, n.rec.Hold, n.rec.OnCall, n.rec.Playing = os.Getpid(), now, n.set.Hold(p), p.OnCall, p.Playing
-	n.pushPhone(ctx, p)
+	n.pushPhone(ctx, p, list.Review)
 	var posted []string
 	if ok && ctx.Err() == nil {
 		// The log names the items' keys, never the line: it holds PR titles.

@@ -33,6 +33,9 @@ const (
 	bootstrapDelay    = time.Second
 
 	launchctlTimeout = 30 * time.Second
+
+	// loadBudget bounds a load from its bootout to its last bootstrap.
+	loadBudget = bootoutWait + 5*launchctlTimeout
 )
 
 // timing is Install's injectable clock: tests replace it so nothing really
@@ -148,6 +151,14 @@ func load(ctx context.Context, run execx.Runner, uid int, label, path, op string
 			return notReloaded{fmt.Errorf("launchd %s: %w", op, err)}
 		}
 	}
+	// From the bootout on, a cancel (ctrl+c, the end of the shell that ran
+	// the command) must not leave the job unloaded: the rest runs to its end,
+	// bounded.
+	if err := ctx.Err(); err != nil {
+		return notReloaded{fmt.Errorf("launchd %s: %w", op, err)}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loadBudget)
+	defer cancel()
 	// Both are best effort; bootstrap below is the arbiter.
 	_, _ = run.Run(ctx, launchctl("launchctl bootout", true, "bootout", target(uid, label)))
 	stillLoaded, err := waitUnloaded(ctx, run, uid, label, tm)
