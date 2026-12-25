@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/identity"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -345,7 +346,11 @@ func (e *Engine) pauseTool(ctx context.Context, p pipeline.Pause) {
 	}
 	e.event(ctx, "warn", "tool:"+tool, "tool.paused", fmt.Sprintf("%s paused (%s) until %s: %s", tool, p.Kind, until.Local().Format("15:04"), p.Detail), nil)
 	title, body := toolToast(tool, p.Kind, until)
-	e.urgent("pause:"+tool+":"+p.Kind, title, body, time.Hour)
+	if key := "pause:" + tool + ":" + p.Kind; p.Kind == needyou.CauseLogin {
+		e.mustAct(needyou.AlertLogin, needyou.PauseKey(tool), key, title, body, needyou.PauseWords(tool, p.Kind, now, now), time.Hour)
+	} else {
+		e.urgent(key, title, body, time.Hour)
+	}
 	e.spoolPause(alertspool.KindPaused, tool, p.Kind, recordUntil(p.Kind, until), nil, nil) // alerts.go
 }
 
@@ -391,7 +396,7 @@ func (e *Engine) clearToolPause(ctx context.Context, tool string) {
 		e.forgetSend(ctx, "pause:"+tool+":"+reason) // the next pause toasts at once
 	}
 	e.delKV(ctx, store.KVToolPausedUntil(tool), store.KVToolPausedReason(tool), store.KVToolPausedDetail(tool),
-		store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool))
+		store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool), kvPhoneRepeat(tool))
 	if paused {
 		e.spoolPause(alertspool.KindResumed, tool, reason, time.Time{}, nil, nil)
 	}
@@ -608,6 +613,9 @@ func (e *Engine) health(ctx context.Context) {
 	now := e.now()
 	for _, tool := range e.kinds() {
 		p, ok := e.toolPause(ctx, tool)
+		if ok && p.Reason == needyou.CauseLogin {
+			e.repeatLogin(ctx, tool) // surface.go
+		}
 		if !ok || now.Before(p.Until) {
 			continue
 		}

@@ -566,6 +566,7 @@ func (a *App) wire() {
 		Enabled:    cfg.Herdr.Notify && !a.DryRun && a.AgentTag == "",
 		Log:        notifyLog,
 		UrgentPush: cfg.Herdr.UrgentPush,
+		NudgeState: a.Layout.NudgeState(),
 	}
 	if a.Herdr != nil { // sidebar tokens are herdr's alone
 		a.Sidebar = &notify.Notifier{Herdr: a.Herdr, Log: notifyLog}

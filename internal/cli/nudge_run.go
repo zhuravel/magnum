@@ -36,7 +36,6 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/needyou"
-	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/nudge"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
@@ -87,6 +86,11 @@ type nudgeDeps struct {
 	Ticker      func(d time.Duration) (<-chan time.Time, func())
 	Needs       func(ctx context.Context, c *Context) (needyou.List, error)
 	FactoryRuns func(c *Context) bool
+	// Daemons is what a pass sees of the two daemons (nil: nudgeDaemons),
+	// DrainerAlive whether the command that drains one for a restart still
+	// runs (nil: engine.DrainerAlive).
+	Daemons      func(ctx context.Context, c *Context, now time.Time) []nudge.DaemonLook
+	DrainerAlive func(pid int) bool
 }
 
 var nudgeSys nudgeDeps
@@ -203,6 +207,8 @@ func nudgeUnread(l needyou.List) []string {
 // pass found a call on (on_call_command exited 0: it said nothing aloud),
 // whether it found another app's sound (audio_playing_command exited 0: its
 // line was shown as its notifications alone),
+// whether it sends what only you can end to the phone (the daemons then
+// leave that to it: notify.NudgeSends),
 // when macOS last refused terminal-notifier (zero once a post went out), and
 // the planner's state, which also keeps since when each daemon's list is
 // not read (nudge.State.Unread) and what a call held back.
@@ -212,6 +218,7 @@ type nudgeRecord struct {
 	Hold           string      `json:"hold,omitempty"`
 	OnCall         bool        `json:"on_call,omitempty"`
 	Playing        bool        `json:"playing,omitempty"`
+	Phone          bool        `json:"phone,omitempty"`
 	NotifierDenied time.Time   `json:"notifier_denied,omitzero"`
 	State          nudge.State `json:"state"`
 }
@@ -487,11 +494,12 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: readNudgeSnooze(n.c.Layout), Locked: n.locked(ctx, now),
 		Unread: nudgeUnread(list)}
 	p.OnCall, p.Playing = n.voiceHolds(ctx, p, now)
+	p.Alarms = n.alarms(ctx, now) // nudge_phone.go
 	before := n.rec.State.Clone()
 	line, ok := nudge.Plan(n.set, &n.rec.State, p)
 	n.trackUnread(list, why, now)
 	n.rec.PID, n.rec.At, n.rec.Hold, n.rec.OnCall, n.rec.Playing = os.Getpid(), now, n.set.Hold(p), p.OnCall, p.Playing
-	n.pushPhone(ctx, p, before)
+	n.pushPhone(ctx, p)
 	var posted []string
 	if ok && ctx.Err() == nil {
 		// The log names the items' keys, never the line: it holds PR titles.
@@ -510,36 +518,6 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	}
 	n.save(now)
 	return nil
-}
-
-// pushPhone sends to the phone what pass p owes it (nudge.PlanPush) through
-// [herdr] urgent_push, in fixed words, whatever holds the voice; without a
-// program it keeps no schedule, so setting the key sends at the next pass.
-// A push that does not go out counts for nothing (before is the state
-// before the pass) and is tried again after nudge.PushRetryAfter, or by the
-// next run when the shutdown cut it short.
-func (n *nudgeLoop) pushPhone(ctx context.Context, p nudge.Pass, before *nudge.State) {
-	if n.phone == "" {
-		n.rec.State.Pushes = nil
-		return
-	}
-	push, ok := nudge.PlanPush(n.set, &n.rec.State, p)
-	if !ok {
-		return
-	}
-	phone := notify.Notifier{Runner: n.run, Enabled: true, UrgentPush: n.phone}
-	switch _, err := phone.Push(ctx, push.Title, push.Message); {
-	case err == nil:
-		n.log.Info("nudge: pushed to the phone", "items", len(push.Keys), "keys", push.Keys)
-	case ctx.Err() != nil:
-		nudge.Unpush(&n.rec.State, before, time.Time{})
-	default:
-		nudge.Unpush(&n.rec.State, before, p.Now.Add(nudge.PushRetryAfter))
-		if re, ok := errors.AsType[*execx.RunError](err); ok && re.Err != nil {
-			err = re.Err // never the command line
-		}
-		n.warn(p.Now, "phone", "nudge: the phone push failed; it is tried again every "+nudge.PushRetryAfter.String(), "err", execx.Redact(err.Error()))
-	}
 }
 
 // voiceHolds asks whether a call is on ([nudge] on_call_command) and, only

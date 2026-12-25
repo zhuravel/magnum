@@ -157,7 +157,7 @@ func (e *Engine) needsAttentionKeyed(ctx context.Context, job *roundJob, pr stor
 	reason := attention.Explain(why, msg, label)
 	e.event(ctx, "warn", prSubject(job.repo, pr.Number), store.EventPRNeedsAttention, attentionEventMsg(why, msg),
 		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix})
-	e.urgentPhone(key, "magnum: "+label+" needs attention", attentionToast(reason), needyou.AttentionWait(why), window)
+	e.mustAct(needyou.AlertAttention, needyou.PRKey(job.repo.FullName(), pr.Number), key, "magnum: "+label+" needs attention", attentionToast(reason), needyou.AttentionWait(why), window)
 	e.revealAttention(ctx, pr.ID, nil, why, key)
 }
 
@@ -319,7 +319,7 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		e.setKV(ctx, store.KVWatchPaused(job.repo.WatchOwner), fmt.Sprintf("identity leak on %s#%d: %s", job.repo.FullName(), pr.Number, msg))
 		e.needsAttention(ctx, job, pr, from, outcome, msg, nil)
 		words, _ := needyou.AttentionWords(attention.KindIdentityLeak)
-		e.urgentPhone(fmt.Sprintf("leak:%d", pr.ID), "magnum: IDENTITY LEAK on "+job.repo.Name+fmt.Sprintf("#%d", pr.Number),
+		e.mustAct(needyou.AlertLeak, needyou.PRKey(job.repo.FullName(), pr.Number), fmt.Sprintf("leak:%d", pr.ID), "magnum: IDENTITY LEAK on "+job.repo.Name+fmt.Sprintf("#%d", pr.Number),
 			msg+". Automation for "+job.repo.WatchOwner+" is paused (magnum resume --watch "+job.repo.WatchOwner+").", words+"; its watch is paused", 0)
 	case pipeline.OutcomeClosed:
 		if job.postMerge { // merged: no poll will ever close it again

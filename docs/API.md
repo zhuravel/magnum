@@ -38052,9 +38052,25 @@ const (
 	CauseLogin = "login_required"
 	CauseHooks = "hooks_review"
 	CauseLeak  = "identity_leak"
+	// CausePhone is the phone channel itself: an alert's tries all failed.
+	CausePhone = "phone_failed"
 )
     The causes of a pause (Item.Cause), as the review daemon records why it
     paused; a PR's cause is its attention's kind (attention.Kinds).
+
+const (
+	AlertLogin          = "login"
+	AlertHooks          = "hooks"
+	AlertLeak           = "leak"
+	AlertAttention      = "attention"
+	AlertReviewStopped  = "review_stopped"
+	AlertFactoryStopped = "factory_stopped"
+	AlertReviewQuiet    = "review_not_ticking"
+	AlertFactoryQuiet   = "factory_not_ticking"
+	AlertTest           = "test"
+)
+    What a must-act alert to the phone is about (AlertOf), as its record names
+    it (store.PhoneTry).
 
 const (
 	KindTask    = "task"
@@ -38091,6 +38107,9 @@ const TopicRunes = 40
 
 FUNCTIONS
 
+func AlertOf(it Item) string
+    AlertOf is what the alert of an item only you can end is about.
+
 func AttentionWait(cause string) string
     AttentionWait is the short wait of a PR in needs_attention for cause:
     "needs you: its judge is blocked".
@@ -38099,8 +38118,15 @@ func AttentionWords(cause string) (words string, ok bool)
     AttentionWords are the fixed words of an attention's kind; ok is false for a
     kind it does not know, whose words are general.
 
+func Clock(t, now time.Time) string
+    Clock is t in local time as a line says it at now: "20:29" today, "Dec 10
+    20:29" on another day.
+
 func PRKey(repo string, number int) string
     PRKey is PR repo#number as Item.PRKey says it.
+
+func PauseKey(name string) string
+    PauseKey is the key of agent kind name's pause.
 
 func PauseName(key string) string
     PauseName is the agent kind a pause's key names; "" for a watch's pause and
@@ -38192,6 +38218,10 @@ func Pause(name, cause string, since, now time.Time) Item
 func PauseWatch(owner string, since, now time.Time) Item
     PauseWatch is the pause of the watch of owner, set when a review went out
     under the wrong login.
+
+func PhonePause(result string, since, now time.Time) Item
+    PhonePause is the phone channel that fails since since: what only you can
+    end no longer reaches the phone. result is its last try's.
 
 func (it Item) Lane() string
     Lane names where the item's wait comes from, for a line that names it beside
@@ -39125,16 +39155,32 @@ type Notifier struct {
 	// a notify CLI). "" runs none. Best effort: its failure is logged, never
 	// the toast's error (push).
 	UrgentPush string
+	// NudgeState is the path of nudge.json, where the nudge job says that
+	// it sends what only you can end to the phone (NudgeSends); "" for none.
+	NudgeState string
 
 	// Has unexported fields.
 }
     Notifier delivers toasts and status tokens. Its methods are safe for
     concurrent use as long as the injected clients are.
 
-func (n *Notifier) Push(ctx context.Context, title, body string) (sent bool, err error)
-    Push sends title and body through UrgentPush's program alone, with no banner
-    and no dedupe; its caller keeps the schedule (`magnum nudge run`). sent is
-    false with no error when there is no program to run or herdr notify is off.
+func (n *Notifier) Alert(ctx context.Context, title, words string) PhoneResult
+    Alert sends one try of a must-act alert to the phone and says how it ended.
+    It blocks up to alertTimeout, so it never runs on a daemon's loop. title and
+    words must be fixed words, names, numbers and times.
+
+func (n *Notifier) AlertTries(ctx context.Context, title, words string, note func(try int, r PhoneResult, gaveUp bool))
+    AlertTries sends a must-act alert until the server takes it, at most three
+    tries, and tells note each one's number, its result and whether it was the
+    last of three that failed. A shutdown ends it with nothing told.
+
+func (n *Notifier) HasPhone() bool
+    HasPhone reports whether UrgentPush names a program to run.
+
+func (n *Notifier) NudgeSends(now time.Time) bool
+    NudgeSends reports whether the nudge job is at work and sends what only you
+    can end to the phone: nudge.json (NudgeState) says so of a pass in the last
+    nudgeAlive.
 
 func (n *Notifier) Sidebar(ctx context.Context, workspaceID string, tokens map[string]string) error
     Sidebar publishes tokens for the herdr workspace under source "magnum"
@@ -39163,6 +39209,13 @@ func (n *Notifier) Toast(ctx context.Context, key, title, body string, window ti
     delivered. A herdr decision not to show the toast is not an error and keeps
     the reservation, so the window stays consumed.
 
+func (n *Notifier) ToastMustAct(ctx context.Context, key, title, body, words string, window time.Duration,
+	note func(try int, r PhoneResult, gaveUp bool)) (bool, error)
+    ToastMustAct is ToastUrgent for a must-act alert: the phone gets words,
+    checked and tried again (AlertTries), never title's banner body, and nothing
+    while the nudge job is at work (NudgeSends), which sends the same alert
+    itself and repeats it.
+
 func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, window time.Duration) (bool, error)
     ToastUrgent is Toast for alerts that must reach the user: an identity leak,
     a login that needs the user, a paused agent kind, a PR that needs attention.
@@ -39187,10 +39240,17 @@ func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, win
     flush, on its 15 s context, cuts the push at 15 s, not 45 s. A cancelled ctx
     stops the waiting and the push, releases the key and returns ctx's error.
 
-func (n *Notifier) ToastUrgentPhone(ctx context.Context, key, title, body, phone string, window time.Duration) (bool, error)
-    ToastUrgentPhone is ToastUrgent whose push says phone in place of body:
-    for a body that may hold a PR's text or an agent's screen, which the phone
-    must not get.
+type PhoneResult string
+    PhoneResult is how one try of a must-act alert ended.
+
+const (
+	PhoneAccepted PhoneResult = "accepted"        // the server took it (exit 0)
+	PhoneRefused  PhoneResult = "refused"         // the program said no (any other exit)
+	PhoneTimedOut PhoneResult = "timed_out"       // it did not end within alertTimeout
+	PhoneMissing  PhoneResult = "program_missing" // it is not there or does not start
+	PhoneCut      PhoneResult = ""                // the shutdown cut it short: no result
+)
+    How a try ended.
 
 ```
 
@@ -39235,6 +39295,16 @@ const (
 )
     Why a line is said (Line.Why).
 
+const (
+	// PushLimit is how many steps of one alert the phone gets at most: the
+	// first, the reminders (15m, 30m, 1h by default) and then the hourly
+	// ones, about five hours in all. The list and the voice go on.
+	PushLimit = 8
+	// PushTries is how many times one step is tried.
+	PushTries = 3
+	// PushRetryMax is the longest wait between two tries.
+	PushRetryMax = 3 * time.Minute
+)
 const KeepUnread = 15 * time.Minute
     KeepUnread is how long the planner keeps the items of a daemon whose list is
     not read (Pass.Unread): longer than a daemon's restart. A list unread longer
@@ -39245,16 +39315,17 @@ const MaxNotes = 5
     MaxNotes is how many notifications one line posts at most: a summary of more
     due items posts those that went longest without one, so they take turns.
 
-const PushRetryAfter = 5 * time.Minute
-    PushRetryAfter is how long the job waits after a push that did not go out
-    before it tries again.
-
 
 FUNCTIONS
 
 func Age(d time.Duration) string
     Age says how long something has waited in words: "for 40 minutes", "for 2
     hours", "for 3 days" (rounded to the nearest); "" under a minute.
+
+func Pushed(st *State, u Push, now time.Time, accepted bool) (gaveUp bool)
+    Pushed counts a try of u at now in st, and says whether it was the last of
+    a step's tries and failed. A try the shutdown cut short is not counted:
+    the next run sends it.
 
 func SpellNumber(n int) string
     SpellNumber says n as a person says a PR's or a task's number: two digits in
@@ -39276,10 +39347,6 @@ func Unnote(st, before *State, line Line, posted []string)
     aloud once the audio stops. When none went out, the hold the line ended
     (State.Held, State.Call) is back too, so the first pass after the audio says
     what never reached you.
-
-func Unpush(st, before *State, retry time.Time)
-    Unpush undoes what PlanPush counted for a push that did not go out (before
-    is st as it was before Plan), and keeps the next try until retry.
 
 func Unsay(st, before *State, line Line, posted []string)
     Unsay undoes what Plan recorded in st for line when line was not said
@@ -39308,6 +39375,44 @@ func Written(it needyou.Item, names map[string]string) string
 
 
 TYPES
+
+type Alarm struct {
+	Kind   string
+	Daemon string
+	Since  time.Time
+}
+    Alarm is a daemon that stopped or stands still: what
+    (needyou.AlertReviewStopped and the three others), the daemon, and since
+    when.
+
+func Watch(st *State, now, prev time.Time, looks []DaemonLook) []Alarm
+    Watch is the alarms of a pass at now that sees looks, the pass before it at
+    prev, and st.Down after it.
+
+func (a Alarm) Key() string
+    Key is the alarm's key: "daemon:review".
+
+type DaemonLook struct {
+	Daemon   string
+	Unknown  bool
+	Excused  bool
+	Running  bool
+	Ticking  bool
+	Stalled  bool
+	LastTick time.Time
+}
+    DaemonLook is what one pass sees of a daemon (needyou.DaemonReview,
+    needyou.DaemonFactory). Unknown: it could not be told. Excused: it does not
+    run and should not (you stopped it, or its restart is under way). Ticking:
+    its last tick is within the stall threshold; Stalled: that tick and its
+    start are both older.
+
+type Down struct {
+	Since time.Time `json:"since"`
+	Alarm string    `json:"alarm,omitempty"`
+}
+    Down is a daemon the passes see not at work: since the first of them,
+    and the alarm it became ("" while none), which stays until the daemon ticks.
 
 type Entry struct {
 	First  time.Time `json:"first"`
@@ -39399,6 +39504,7 @@ type Pass struct {
 	OnCall  bool
 	Playing bool
 	Unread  []string
+	Alarms  []Alarm
 }
     Pass is one look at the list: its time (in local time: quiet hours are
     local), the items that wait (oldest first, needyou.List's order), until when
@@ -39408,39 +39514,58 @@ type Pass struct {
     audio_playing_command found it, which turns the line into its notifications
     alone, with no catch-up after: VoiceHold), and the daemons whose lists were
     not read (needyou.DaemonFactory while the factory daemon does not run):
-    the items st heard from those are kept for KeepUnread, not forgotten,
-    so a daemon's restart does not make its items new again.
+    the items st heard from those are kept for KeepUnread, not forgotten, so a
+    daemon's restart does not make its items new again. Alarms are the daemons
+    that stopped or stand still (Watch), which go to the phone alone (PlanPush).
 
 type Push struct {
 	Title   string
 	Message string
-	Keys    []string
+	Alerts  []PushAlert
 }
-    Push is one message to the phone: its title, its text and the keys of the
-    items it covers. It holds fixed words, repositories' names, PR numbers,
-    agent kinds' names, counts and times, never a list's own text.
+    Push is one message to the phone: its title, its text and the alerts it
+    covers. It holds fixed words, repositories' names, PR numbers, agent kinds'
+    names, counts and times, never a list's own text.
 
-func PlanPush(s Settings, st *State, p Pass) (Push, bool)
-    PlanPush is what pass p sends to the phone, and the state after it; call it
-    after Plan on the same pass. An item only you can end is pushed at once,
-    then at the reminders' steps (Settings.next: RemindAfter from when it was
-    first seen, then RemindEvery) until it leaves the list. One push covers
-    every such item, whichever is due, and counts as each one's step. The quiet
-    hours hold the repeats, not an item's first push; a snooze holds both;
-    a locked screen, a call and audio hold nothing. Steps missed (a hold,
-    the job down) are one push. An item is known by its PR (else its key),
-    so its schedule stays when the other daemon's item names the PR, and it
-    stays while its list is not read (KeepUnread).
+func PlanPush(s Settings, st *State, p Pass) []Push
+    PlanPush is what pass p sends to the phone; call it after Plan on the same
+    pass, and Pushed with each one's result. One push covers every item of the
+    list only you can end, whichever is due, and counts as each one's step; each
+    of p.Alarms has a push of its own. A locked screen, a call and audio hold
+    nothing. Steps missed (a hold, the job down) are one push. An item is known
+    by its PR (else its key), so its schedule stays when the other daemon's
+    item names the PR, and it stays while its list is not read (KeepUnread).
+    An alert that ends is forgotten. The phone channel's own failure is no push.
+
+type PushAlert struct {
+	Kind string
+	Key  string
+	Try  int
+
+	// Has unexported fields.
+}
+    PushAlert is one alert a push covers: what it is about (needyou.AlertOf),
+    its key and which try of its step the push is.
 
 type PushEntry struct {
 	First  time.Time `json:"first"`
 	Last   time.Time `json:"last,omitzero"`
 	Times  int       `json:"times,omitempty"`
+	Got    int       `json:"got,omitempty"`
+	Tries  int       `json:"tries,omitempty"`
+	Retry  time.Time `json:"retry,omitzero"`
 	Daemon string    `json:"daemon,omitempty"`
 }
-    PushEntry is what the planner keeps of an item it pushes: when it first
-    saw it, when a push last covered it (zero for never), how many did, and the
-    daemon whose list names it.
+    PushEntry is what the planner keeps of an alert it pushes: when it first
+    saw it, when its last step ended (zero for never: sent, or its tries all
+    failed), how many steps it had and how many the server took, the failed
+    tries of the step under way and when the next may go, and the daemon whose
+    list names it.
+
+func (e PushEntry) Sent(now time.Time, accepted bool) (after PushEntry, gaveUp bool)
+    Sent is e after a try at now: an accepted one ends its step, a failed one
+    is tried again after a wait, and the last of PushTries ends the step too
+    (gaveUp), so the next one goes at the schedule's next step.
 
 type Quiet struct {
 	// From and To are minutes after midnight; equal means no quiet hours.
@@ -39489,6 +39614,13 @@ func (s Settings) NextDue(st *State) (key string, at time.Time, ok bool)
     NextDue is when the next reminder of st's items falls, and the key of its
     item; ok is false when the state holds none.
 
+func (s Settings) PushDue(e PushEntry, now, snoozed time.Time) bool
+    PushDue reports whether alert e goes to the phone at now: at once while
+    no step of it ended, then at the reminders' steps (Settings.next:
+    RemindAfter from when it was first seen, then RemindEvery) until PushLimit;
+    a step whose try failed when its wait is over. The quiet hours and a snooze
+    (your "I know") hold the repeats of an alert the phone got, never its first.
+
 func (s Settings) VoiceHold(p Pass) string
     VoiceHold is why pass p must say nothing aloud while it still posts the
     notifications it would post: a call is on (HoldOnCall), or, with no call,
@@ -39507,7 +39639,7 @@ type State struct {
 	Call      bool                 `json:"call,omitempty"`
 	CallSince time.Time            `json:"call_since,omitzero"`
 	Pushes    map[string]PushEntry `json:"pushes,omitempty"`
-	PushRetry time.Time            `json:"push_retry,omitzero"`
+	Down      map[string]Down      `json:"down,omitempty"`
 
 	// Has unexported fields.
 }
@@ -39519,15 +39651,15 @@ type State struct {
     counts as a long one; the first free pass then may say one summary: Plan),
     since when each daemon's list is not read (the first pass of Pass.Unread
     that named it), the daemons whose lists it read and still keeps (Known:
-    a list unread KeepUnread is forgotten), and the entries set aside by
-    key (Aside): an unread list's entry whose key a new item of the other
-    daemon took (the fix lane's waits share the review daemon's key of a PR),
-    kept for its item back as long as that list is kept. While a call holds the
-    voice (Pass.OnCall), Call is set since the call's first pass (or the start
-    of the full hold that pass ended): the first pass free of both ends the hold
-    of the voice, as a full hold's end does (Plan). Pushes are the items only
-    you can end that go to the phone (PlanPush), by PR or key, and PushRetry the
-    earliest next try after a push that did not go out.
+    a list unread KeepUnread is forgotten), and the entries set aside by key
+    (Aside): an unread list's entry whose key a new item of the other daemon
+    took (the fix lane's waits share the review daemon's key of a PR), kept for
+    its item back as long as that list is kept. While a call holds the voice
+    (Pass.OnCall), Call is set since the call's first pass (or the start of the
+    full hold that pass ended): the first pass free of both ends the hold of the
+    voice, as a full hold's end does (Plan). Pushes are the alerts that go to
+    the phone (PlanPush), by PR or key, and Down the daemons seen not at work
+    (Watch).
 
 func (st *State) Clone() *State
     Clone is a copy of st that shares nothing with it.
@@ -47148,6 +47280,21 @@ const (
     (notes_proposal_misses.outcome).
 
 const (
+	// EventPhoneAlert is one try of one alert: data {"alert","key","try",
+	// "result"} (PhoneTry).
+	EventPhoneAlert = "phone.alert"
+	// EventPhoneFailed is written when an alert's tries all failed: data
+	// {"alert","key","try","result"} of the last one.
+	EventPhoneFailed = "phone.failed"
+	// KVPhoneFailed holds PhoneFailure while the phone channel fails: from
+	// an alert whose tries all failed until one is accepted.
+	KVPhoneFailed = "phone.failed"
+)
+    The record of the must-act alerts sent to the phone ([herdr] urgent_push):
+    an event per try, and since when the channel fails. The daemon and the nudge
+    job both write it; it never holds a message's text.
+
+const (
 	RequiredFromConfig = "config" // the [[repo]] block's required_checks
 	RequiredFromGitHub = "github" // the default branch's rulesets or branch protection
 )
@@ -47594,6 +47741,14 @@ func SplitFindingTitles(titles []string) (fresh, missed, fallout int)
 
 func UserVersion(ctx context.Context, q Querier) (int, error)
     UserVersion is the file's PRAGMA user_version: its schema version.
+
+func WritePhoneTries(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, at time.Time, tries []PhoneTry, gaveUp bool) error
+    WritePhoneTries appends the event of each of tries, the alerts one message
+    covered, at at. An accepted one ends the channel's failure; gaveUp says it
+    was the last of a step's tries, which starts it. It uses only columns every
+    schema has, so the nudge job writes a registry of any version.
 
 
 TYPES
@@ -48960,6 +49115,28 @@ func ReadPaths(ctx context.Context, q Querier, envPathKeys []string) ([]PathValu
 func (p PathValue) Where() string
     Where is "table.column of row N", for a refusal.
 
+type PhoneFailure struct {
+	Since  time.Time `json:"since"`
+	Result string    `json:"result"`
+}
+    PhoneFailure is since when the phone channel fails and how its last try
+    ended.
+
+func ParsePhoneFailure(v string) (PhoneFailure, bool)
+    ParsePhoneFailure reads a KVPhoneFailed value; false for "" and anything
+    else.
+
+type PhoneTry struct {
+	Alert  string `json:"alert"`
+	Key    string `json:"key"`
+	Try    int    `json:"try"`
+	Result string `json:"result"`
+}
+    PhoneTry is one try of one alert: what alerts (needyou.AlertLogin and the
+    others), its key ("pause:claude", "example/shop#7", "daemon:review"), which
+    try of its step it was (from 1) and how it ended ("accepted", "refused",
+    "timed_out", "program_missing").
+
 type PostedReview struct {
 	RunID    string
 	Round    int
@@ -50196,6 +50373,9 @@ func (s *Store) RecordNotesVersion(ctx context.Context, in NotesVersionInput) (N
     the same text), the harness files by path and each body once per content
     (harness_blobs). It reports whether a version was added (false: Dedupe found
     the latest version identical).
+
+func (s *Store) RecordPhoneTries(ctx context.Context, tries []PhoneTry, gaveUp bool) error
+    RecordPhoneTries is WritePhoneTries on s.
 
 func (s *Store) RecordRetroPR(ctx context.Context, r RetroPR) error
     RecordRetroPR stores r as the retro record of r.PRID, replacing an

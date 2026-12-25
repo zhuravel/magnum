@@ -26,6 +26,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/stall"
 )
@@ -126,7 +127,10 @@ func (e *Engine) loopStalled(ctx context.Context, age time.Duration) {
 	if e.d.Notifier == nil {
 		return
 	}
-	if _, err := e.d.Notifier.ToastUrgent(ctx, "", "magnum: factory daemon stalled", msg, 0); err != nil && ctx.Err() == nil {
+	if _, err := e.d.Notifier.ToastMustAct(ctx, "", "magnum: factory daemon stalled", msg,
+		"the factory daemon runs but does no work", 0, func(try int, r notify.PhoneResult, _ bool) {
+			e.log.Info("the stall's phone alert", "try", try, "result", string(r))
+		}); err != nil && ctx.Err() == nil {
 		e.log.Warn("the stall's toast failed", "err", err)
 	}
 }

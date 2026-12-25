@@ -24,7 +24,8 @@ var pauseCauses = map[string]string{
 
 // yourPauses are the review daemon's pauses only you can end, as st keeps
 // them: of each agent kind cfg's roles launch (pauseCauses), and of each
-// watch paused since a review went out under the wrong login. Each stands
+// watch paused since a review went out under the wrong login, and the phone
+// channel while its messages fail (store.KVPhoneFailed). Each stands
 // since its reason was written (the daemon renews its end alone). The pause
 // you set (`magnum pause`) is your choice, and the holds that end by
 // themselves (a usage limit, an overload, the budget, the infrastructure's,
@@ -51,6 +52,13 @@ func yourPauses(ctx context.Context, st *store.Store, cfg *config.Config, now ti
 		if r := watches[k]; r.Value != "" && !seen[k] {
 			seen[k] = true
 			out = append(out, needyou.PauseWatch(strings.ToLower(w.Owner), r.At, now))
+		}
+	}
+	if cfg.Herdr.UrgentPush != "" {
+		if v, _, err := st.GetKV(ctx, store.KVPhoneFailed); err != nil {
+			return nil, err
+		} else if f, ok := store.ParsePhoneFailure(v); ok {
+			out = append(out, needyou.PhonePause(f.Result, f.Since, now))
 		}
 	}
 	return out, nil

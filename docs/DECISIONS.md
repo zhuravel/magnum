@@ -11487,17 +11487,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
     stays off the list while a fixer works on the PR or has it in line, as before: that wait is the fixer's.
   - The words are fixed, by cause, in `needyou` (a test holds them to `attention.Kinds`), so the list, the nudges and
     the phone say the same, and nothing of a PR or a screen reaches the phone. An urgent toast of an attention pushed
-    its banner's body before, which can be the judge's own words or a screen's line: `notify.ToastUrgentPhone` gives
-    the push its own text.
+    its banner's body before, which can be the judge's own words or a screen's line: `notify.ToastMustAct` gives the
+    push its own text.
   - The repeats live in the nudges (`nudge.PlanPush`), on the schedule of their reminders, not in the daemons: the
     planner already had the steps, the quiet hours, the snooze and a state that a restart keeps. The push has a
     schedule of its own beside the voice's, since a call and a locked screen hold the voice and the banners but not the
     phone, which is where you are then. One push covers everything that is true. An item's first push does not wait for
     the quiet hours; its repeats do.
-  - Known and accepted: a new item reaches the phone twice within a minute, by the daemon's own toast and by the
-    nudges' first push. The toast still comes when the nudges are off, when nothing repeats.
-  - Rejected: a second repeat in the daemons (two schedules for one alert), a shorter dedupe window of the urgent
+  - Rejected: two schedules at work for one alert, a shorter dedupe window of the urgent
     toasts (it would repeat them without an end, in the quiet hours too, one per item), and a new config key.
+- **A message to the phone about what only you can end is marked, checked and recorded** (2026-12-25). The login
+  messages of 2026-12-24 went out four times as plain ones, among about 570 messages of agents that day. The phone's
+  server had dropped four of magnum's that afternoon, and nothing recorded it.
+  - The form is `notify --error --strict --source magnum --title <title> -- <words>`, built in one function
+    (`notify.phoneArgs`). `--strict` makes the exit status the server's word. It can take 40 s, so a try has a minute
+    and never runs on a daemon's loop. Every other urgent toast keeps the plain call.
+  - Each try is an event (`phone.alert`), and three failed tries of one message write `phone.failed` and a row that
+    `magnum needs` and `magnum status` show until a message is accepted. The failed channel sends no message: it
+    would go through the same channel. The events hold the alert's kind and key, the try and its result, never words.
+  - One sender at a time. The nudge job says in `nudge.json` that it has a phone and is at work, and the daemons then
+    show their banner alone. Without it a daemon sends its own, and repeats a login pause on the same schedule, whose
+    state is a registry row, so a restart goes on with it. Only the login repeats there, because it stops every round.
+  - The limit is 8 messages of one alert, about 5 hours. The first goes in the quiet hours and during a snooze. Both
+    hold only the repeats, so a snooze says "I know" and no new command was needed.
+  - A daemon cannot say that it stopped, and one that hangs may not either. The nudge job is a process of its own, so
+    it watches both (`nudge.Watch`). It reads what magnum records already: the pidfile, the ticks, the drains with the
+    pid of their command, and whether launchd knows the job. `magnum daemon-stop` unloads the job, so a job that is
+    not loaded was stopped by you.
+  - Known and accepted: a restart that fails between unloading and loading the job looks like a stop of yours, and is
+    no message. The command that failed says so itself.
 
 ## Operations
 

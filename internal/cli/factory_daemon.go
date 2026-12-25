@@ -519,7 +519,8 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// factory's session, where their workspaces are, and its reveal:
 	// herdr's alone, so none off herdr.
 	d.Notifier = &notify.Notifier{Herdr: yours, Store: d.Agents, Runner: run, Enabled: cfg.Herdr.Notify,
-		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}, UrgentPush: cfg.Herdr.UrgentPush}
+		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}, UrgentPush: cfg.Herdr.UrgentPush,
+		NudgeState: c.Layout.NudgeState()}
 	deps.Notifier = d.Notifier
 	if panes.Herdr != nil {
 		d.Sidebar = &notify.Notifier{Herdr: panes.Herdr, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}

@@ -208,10 +208,14 @@ urgent_push = ""                  # "" = none; else a program's name on PATH or 
                                   # its banner, as `<prog> notify --source magnum --title <title> -- <message>`, with
                                   # no shell: a phone push, such as "moshi-hook". A failure is only logged. A factory
                                   # toast of news alone (a go-on at the cap, a step it took by itself) is a plain
-                                  # toast: it never pushes and plays no sound. With [nudge] on, `magnum nudge run`
-                                  # also sends what only you can end (a pause that waits for your login, a PR in
-                                  # needs_attention) through it, at once and at the reminders' steps until it ends;
-                                  # what a push says of these is fixed words, never a title or a screen's line
+                                  # toast: it never pushes and plays no sound. What only you can end (a pause that
+                                  # waits for your login, a PR in needs_attention, a daemon that stopped) goes out as
+                                  # `<prog> notify --error --strict --source magnum --title <title> -- <message>`: the
+                                  # program must wait for its server and exit 0 only when it took the message, within a
+                                  # minute. A try that fails is repeated twice; then `magnum needs` and `magnum status`
+                                  # say so. With [nudge] on, `magnum nudge run` sends these at once and at the reminders'
+                                  # steps, at most 8 times (about 5 hours), until they end; the text is fixed words,
+                                  # never a title or a screen's line
 
 [terminal]
 app = "Terminal"                  # Terminal | iTerm2 | Ghostty | WezTerm | custom | any other app name (only brought

@@ -28,6 +28,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -120,7 +121,8 @@ func (e *Engine) checkCodexHooksTrust(ctx context.Context, homes []string, users
 				"`magnum resume --tool codex` starts them anyway until %s changes again.",
 				t.UntrustedSentence(hooksName), t.UntrustedPlaces(), strings.Join(users[home], ", "), hooksName),
 			map[string]any{"hooks": t.Fingerprint, "places": places, "roles": users[home]})
-		e.urgent("codex-hooks-trust:"+t.Fingerprint[:16], hooksHoldTitle, hooksHoldBody, codexHookToastWindow)
+		e.mustAct(needyou.AlertHooks, needyou.PauseKey(agents.KindCodex), "codex-hooks-trust:"+t.Fingerprint[:16], hooksHoldTitle, hooksHoldBody,
+			needyou.PauseWords(agents.KindCodex, needyou.CauseHooks, time.Time{}, time.Time{}), codexHookToastWindow)
 	}
 	e.setKVSet(ctx, KVCodexHooksUntrusted, untrusted)
 	if complete {

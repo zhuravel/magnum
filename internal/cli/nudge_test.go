@@ -70,7 +70,7 @@ func newNudgeHarness(t *testing.T, rules ...execx.Rule) *nudgeHarness {
 	nudgeSys = nudgeDeps{Runner: h.fake, Now: func() time.Time { return h.now }, Needs: func(context.Context, *Context) (needyou.List, error) {
 		h.reads++
 		return needyou.List{At: h.now, Factory: true, Review: true, HomeUnread: h.homeUnread, Items: slices.Clone(h.items)}, nil
-	}}
+	}, Daemons: func(context.Context, *Context, time.Time) []nudge.DaemonLook { return nil }}
 	return h
 }
 

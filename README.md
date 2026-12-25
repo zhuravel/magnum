@@ -10603,7 +10603,9 @@ What only you can end leads the list, whatever else waited longer:
 1. The pauses of the review daemon that do not end before you act (`kind` is `pause`): an agent kind whose login
    expired (`log in to claude: its login expired at 20:29`), an agent kind whose hooks need your trust (`trust the
    hooks of codex: its new sessions wait since 20:29`), and a watch paused since a review went out under the wrong
-   login (check that review, then `magnum resume --watch example`). A pause by a usage limit, an overload, the
+   login (check that review, then `magnum resume --watch example`). The phone channel is among them while its
+   messages fail (`the phone channel failed at 09:12: its server took none of the last tries`), and `magnum status`
+   has a `phone` line that says the same. A pause by a usage limit, an overload, the
    budget, the network or memory ends by itself, and `magnum pause` is your own choice, so they are not in the
    list. A pause has no row on a screen: its line says what to do.
 2. Every open PR in needs_attention, a colleague's too, in the fixed words of the attention's kind (`example/shop#7
@@ -10758,15 +10760,30 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   sixty-three Upgrade Alpine, for 2 hours.` A line about one item, or about new items, starts with the next
   word of `openers`, in turn.
 - What only you can end (the first lines of the list) also goes to your phone, when `[herdr] urgent_push` names a
-  program and `[herdr] notify` is on. A new one goes at once, in the quiet hours too. Then it goes again at the
-  reminders' steps (15, 30 and 60 minutes after it was first seen, then every hour) until it ends. One message
-  covers all of them, names three at most and counts the others: `magnum: 2 need you`, `log in to claude: its login
-  expired at 20:29; shop#7 needs you: its review kept failing; the oldest for 1 hour`. It holds fixed words, the
-  repository's name and the PR's number, never a title, a review's text or a line of a screen. A locked screen, a
-  call and audio do not hold it. The quiet hours hold the repeats, and a snooze holds all of it; when the hold ends,
-  one message goes out. A push that fails is logged once an hour and tried again every 5 minutes. The schedule is in
-  `nudge.json`, so a restart sends nothing twice. While the nudges are off, the daemons' own urgent toasts still
-  push once each, and nothing repeats them.
+  program and `[herdr] notify` is on. A new one goes at the next pass, in the quiet hours and during a snooze too.
+  Then it goes again at the reminders' steps (15, 30 and 60 minutes after it was first seen, then every hour) until
+  it ends or the phone had 8 messages of it, which takes about 5 hours. One message covers all of them, names three
+  at most and counts the others: `magnum: 2 need you`, `log in to claude: its login expired at 20:29; shop#7 needs
+  you: its review kept failing; the oldest for 1 hour`. It holds fixed words, the repository's name and the PR's
+  number, never a title, a review's text or a line of a screen. A locked screen, a call and audio do not hold it. The
+  quiet hours hold the repeats of what the phone got, and so does `magnum nudge snooze`: use it to say "I know". When
+  the hold ends, one message goes out. The schedule is in `nudge.json`, so a restart sends nothing twice.
+- A daemon that stopped or stands still cannot tell you, so the nudges do, each in a message of its own with the same
+  repeats and the same limit: `the review daemon stopped`, `the factory daemon stopped`, `the review daemon stands
+  still`, `the factory daemon stands still`. A daemon counts as stopped after 3 minutes, and as standing still a
+  minute after the threshold `magnum status` uses for a stall (5 minutes or more). There is no message for a daemon
+  you stopped (`magnum daemon-stop`, an uninstall: launchd does not know its job), for one whose `--drain` restart is
+  under way, or for one you drained to restart the Mac. After a sleep of the Mac the count starts again. With
+  `needs_command` set the daemons run elsewhere, and the nudges do not watch them.
+- Each such message goes out as `<prog> notify --error --strict --source magnum --title <title> -- <message>`. The
+  program must accept these arguments, wait until its server took the message, and exit 0 only then. It has 1 minute.
+  A try that fails is repeated after 1 minute and after 3 more. Each try is an event of the registry (`phone.alert`:
+  what it was about, the try's number, and `accepted`, `refused`, `timed_out` or `program_missing`, never the text).
+  After three failed tries of one message, `phone.failed` is written, and `magnum needs` and `magnum status` say `the
+  phone channel failed` until a message is accepted. `magnum nudge test` also sends such a message to the phone.
+- While the nudges run and a phone is set, the daemons leave these messages to them. While they do not, a daemon sends
+  its own once with the banner, tries it three times within half a minute, and repeats only a login pause, at the same
+  steps and up to the same limit.
 - Nothing is said or posted in the quiet hours (`quiet_hours`, local time, `22:00-08:00` by default), on a quiet
   day (`quiet_days`), while the nudges are snoozed, or unless your own session is on the console and unlocked
   (macOS's `ioreg`: `IOConsoleLocked`, and the session of your uid in `IOConsoleUsers`, its
@@ -12150,7 +12167,10 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   default) names a program, by its name on `PATH` or by its absolute path, that every urgent toast (an
   identity leak, a paused agent kind, the factory's "N need you") also runs beside its banner, never in its
   place, as `<prog> notify --source magnum --title <title> -- <message>`, with no shell and a 45 s timeout:
-  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. A factory toast
+  a push to your phone, such as `urgent_push = "moshi-hook"`; a run that fails is only logged. What only you can
+  end (a login, the hooks' review, an identity leak, a PR in needs_attention, a daemon that stands still) goes out as
+  `<prog> notify --error --strict --source magnum --title <title> -- <message>` instead: the program must exit 0 only
+  once its server took the message, within a minute, and each try is recorded. A factory toast
   of news alone (`factory: nothing needs you · PR-12345 went on by itself at the cap`) is not urgent: it never
   pushes and plays no sound. An attention's push says the kind's fixed words (`needs you: its judge is blocked`)
   in place of the banner's text, which can hold a screen's line; `magnum nudge run` sends the repeats

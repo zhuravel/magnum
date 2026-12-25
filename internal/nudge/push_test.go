@@ -25,15 +25,19 @@ func login(name string, since, now time.Time) needyou.Item {
 	return it
 }
 
-// push is one pass of the nudge job as it runs it: Plan, then PlanPush; ""
-// for no push.
-func push(s Settings, st *State, p Pass) string {
+// push is one pass of the nudge job as it runs it, whose messages the
+// server takes: Plan, then PlanPush, then Pushed; "" for no push.
+func push(s Settings, st *State, p Pass) string { return try(s, st, p, true) }
+
+// try is push with whether the server takes the messages.
+func try(s Settings, st *State, p Pass, accepted bool) string {
 	Plan(s, st, p)
-	u, ok := PlanPush(s, st, p)
-	if !ok {
-		return ""
+	var out []string
+	for _, u := range PlanPush(s, st, p) {
+		Pushed(st, u, p.Now, accepted)
+		out = append(out, u.Title+" | "+u.Message)
 	}
-	return u.Title + " | " + u.Message
+	return strings.Join(out, "\n")
 }
 
 // pushes are the offsets from base at which a pass every 30 s pushes
@@ -110,8 +114,8 @@ func TestSeveralAreOnePush(t *testing.T) {
 	}
 }
 
-// Quiet hours hold the repeats, never the first alert; their end pushes
-// once. A snooze, your own word, holds both.
+// Quiet hours and a snooze, your "I know", hold the repeats of an alert the
+// phone got, never its first message; their end pushes once.
 func TestQuietHoursHoldTheRepeatsNotTheFirstPush(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	night := time.Date(2026, 12, 10, 23, 0, 0, 0, time.Local)
@@ -125,11 +129,15 @@ func TestQuietHoursHoldTheRepeatsNotTheFirstPush(t *testing.T) {
 	if want := []string{"23:00", "08:00", "09:00"}; !slices.Equal(at, want) {
 		t.Errorf("pushed at %v, want %v", at, want)
 	}
-	st = &State{}
-	if got := push(s, st, Pass{Now: base, Snoozed: base.Add(time.Hour), Items: items}); got != "" {
+	st, items = &State{}, []needyou.Item{attn(7, "failed", base)}
+	snoozed := base.Add(time.Hour)
+	if got := push(s, st, Pass{Now: base, Snoozed: snoozed, Items: items}); got == "" {
+		t.Error("a snooze held a new alert")
+	}
+	if got := push(s, st, Pass{Now: base.Add(20 * time.Minute), Snoozed: snoozed, Items: items}); got != "" {
 		t.Errorf("snoozed: %q", got)
 	}
-	if got := push(s, st, Pass{Now: base.Add(time.Hour), Items: items}); got == "" {
+	if got := push(s, st, Pass{Now: snoozed, Snoozed: snoozed, Items: items}); got == "" {
 		t.Error("the snooze's end pushed nothing")
 	}
 }
@@ -169,19 +177,51 @@ func TestARestartKeepsThePushSchedule(t *testing.T) {
 	}
 }
 
-// A push that did not go out counts for nothing: it is tried again after
-// PushRetryAfter, not on every pass.
-func TestAFailedPushIsTriedAgainLater(t *testing.T) {
+// A step whose message the server does not take is tried three times, one
+// and three minutes apart, and then waits for the schedule's next step; an
+// accepted one ends the failure.
+func TestAFailedPushHasThreeTriesAStep(t *testing.T) {
 	s, st := testSettings(t), &State{}
-	p := Pass{Now: base, Items: []needyou.Item{attn(7, "failed", base)}}
-	before := st.Clone()
-	if push(s, st, p) == "" {
-		t.Fatal("no push")
+	items := []needyou.Item{attn(7, "failed", base)}
+	var at []time.Duration
+	var gave []bool
+	for d := time.Duration(0); d <= 16*time.Minute; d += 30 * time.Second {
+		p := Pass{Now: base.Add(d), Items: items}
+		for i, u := range PlanPush(s, st, p) {
+			if want := len(at)%3 + 1; i > 0 || u.Alerts[0].Try != want || u.Alerts[0].Kind != needyou.AlertAttention || u.Alerts[0].Key != "example/shop#7" {
+				t.Errorf("at %v: %+v, want try %d", d, u.Alerts, want)
+			}
+			at, gave = append(at, d), append(gave, Pushed(st, u, p.Now, false))
+		}
 	}
-	Unpush(st, before, base.Add(PushRetryAfter))
-	at := pushes(s, st, 10*time.Minute, func(d time.Duration) Pass { p.Now = base.Add(d); return p })
-	if want := []time.Duration{PushRetryAfter}; !slices.Equal(at, want) {
-		t.Errorf("tried again at %v, want %v", at, want)
+	if want := []time.Duration{0, time.Minute, 4 * time.Minute, 15 * time.Minute, 16 * time.Minute}; !slices.Equal(at, want) {
+		t.Errorf("tried at %v, want %v", at, want)
+	}
+	if want := []bool{false, false, true, false, false}; !slices.Equal(gave, want) {
+		t.Errorf("gave up %v, want %v", gave, want)
+	}
+}
+
+// An alert that stays for days sends PushLimit messages and no more; a new
+// one is sent beside it.
+func TestAnAlertThatStaysStopsAtTheLimit(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	s.Quiet = Quiet{}
+	items := []needyou.Item{login("claude", base, base)}
+	at := pushes(s, st, 48*time.Hour, func(d time.Duration) Pass { return Pass{Now: base.Add(d), Items: items} })
+	if len(at) != PushLimit {
+		t.Errorf("%d messages in two days, want %d: %v", len(at), PushLimit, at)
+	}
+	items = append(items, attn(7, "failed", base))
+	if got := push(s, st, Pass{Now: base.Add(49 * time.Hour), Items: items}); !strings.Contains(got, "2 need you") {
+		t.Errorf("a new alert beside it: %q", got)
+	}
+}
+
+// The failure of the phone channel itself is no message to the phone.
+func TestThePhonesOwnFailureIsNotPushed(t *testing.T) {
+	if got := push(testSettings(t), &State{}, Pass{Now: base, Items: []needyou.Item{needyou.PhonePause("refused", base, base)}}); got != "" {
+		t.Errorf("pushed %q", got)
 	}
 }
 

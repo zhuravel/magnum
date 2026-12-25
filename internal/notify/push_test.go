@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -286,41 +287,74 @@ func TestOffMacOSNoToastFallsBackToOsascript(t *testing.T) {
 	assertPush(t, r, prog, "T", "B")
 }
 
-// An urgent toast may give the phone words of its own: the banner keeps its
-// body, the push says the other text and never the body.
-func TestAnUrgentToastCanPushOtherWordsThanItsBanner(t *testing.T) {
-	prog := pushProgram(t, t.TempDir())
-	h, r := newFakeHerdr(), pushFake(prog, nil)
-	n := &Notifier{Herdr: h, Runner: r, Enabled: true, UrgentPush: prog}
-	if sent, err := n.ToastUrgentPhone(context.Background(), "", "T", "a line of a screen", "fixed words", 0); err != nil || !sent {
-		t.Fatalf("ToastUrgentPhone = %v, %v", sent, err)
+// A must-act alert is marked and checked: its banner says the body, the
+// phone fixed words. Each try has a result; a refused one is tried again, at
+// most three times; the shutdown's cut is none.
+func TestAMustActAlertIsMarkedCheckedAndTriedAgain(t *testing.T) {
+	dir := t.TempDir()
+	prog := pushProgram(t, dir)
+	refused := &execx.ExitError{Code: 1}
+	for name, c := range map[string]struct {
+		key  string
+		errs []error
+		want string
+	}{
+		"accepted":        {prog, []error{nil}, "1 accepted false"},
+		"refused once":    {prog, []error{refused, nil}, "1 refused false, 2 accepted false"},
+		"never accepted":  {prog, []error{refused, context.DeadlineExceeded, refused}, "1 refused false, 2 timed_out false, 3 refused true"},
+		"it cannot start": {prog, []error{errors.New("exec format error"), nil}, "1 program_missing false, 2 accepted false"},
+		"no program":      {filepath.Join(dir, "missing"), nil, "1 program_missing false, 2 program_missing false, 3 program_missing true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, i := newFakeHerdr(), 0
+			r := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{prog}, Fn: func(execx.Cmd) (execx.Result, error) { i++; return execx.Result{}, c.errs[i-1] }}}}
+			n := &Notifier{Herdr: h, Runner: r, Enabled: true, UrgentPush: c.key, Sleep: func(context.Context, time.Duration) error { return nil }}
+			var got []string
+			note := func(try int, res PhoneResult, gaveUp bool) { got = append(got, fmt.Sprint(try, " ", res, " ", gaveUp)) }
+			if sent, err := n.ToastMustAct(t.Context(), "", "T", "a screen's line", "fixed words", 0, note); err != nil || !sent {
+				t.Fatalf("ToastMustAct = %v, %v", sent, err)
+			}
+			if s := strings.Join(got, ", "); s != c.want {
+				t.Errorf("tries %q, want %q", s, c.want)
+			}
+			if len(h.shows) != 1 || h.shows[0].Body != "a screen's line" {
+				t.Errorf("banners %+v", h.shows)
+			}
+			for _, call := range r.CallsWithPrefix(prog) {
+				if want := []string{"notify", "--error", "--strict", "--source", "magnum", "--title", "T", "--", "fixed words"}; !reflect.DeepEqual(call.Args, want) || call.Timeout < 45*time.Second {
+					t.Errorf("args %q (timeout %s), want %q", call.Args, call.Timeout, want)
+				}
+			}
+		})
 	}
-	if len(h.shows) != 1 || h.shows[0].Body != "a line of a screen" {
-		t.Errorf("the banner: %+v", h.shows)
-	}
-	assertPush(t, r, prog, "T", "fixed words")
+	cut, cancel := context.WithCancel(t.Context())
+	cancel()
+	(&Notifier{Runner: pushFake(prog, nil), Enabled: true, UrgentPush: prog}).AlertTries(cut, "T", "w", func(int, PhoneResult, bool) { t.Error("a cut try was told") })
 }
 
-// Push sends to the phone alone, with no banner, and says how it failed;
-// without a program it is no push, which is no error.
-func TestPushSendsToThePhoneAloneAndReportsAFailure(t *testing.T) {
+// While the nudge job says it sends to the phone, the daemon shows the
+// banner alone; once its record is old, or says it has no phone, the daemon
+// sends itself.
+func TestTheNudgeJobAtWorkSendsInPlaceOfTheDaemon(t *testing.T) {
 	prog := pushProgram(t, t.TempDir())
-	h, r := newFakeHerdr(), pushFake(prog, nil)
-	n := &Notifier{Herdr: h, Runner: r, Enabled: true, UrgentPush: prog}
-	if sent, err := n.Push(context.Background(), "T", "B"); err != nil || !sent {
-		t.Fatalf("Push = %v, %v", sent, err)
-	}
-	assertPush(t, r, prog, "T", "B")
-	if len(h.shows) != 0 || len(r.Calls) != 1 {
-		t.Errorf("a push showed a banner: %v %v", h.shows, r.Calls)
-	}
-	n.Runner = pushFake(prog, errors.New("exit status 2"))
-	if sent, err := n.Push(context.Background(), "T", "B"); err == nil || sent {
-		t.Errorf("a failed push = %v, %v", sent, err)
-	}
-	for name, off := range map[string]*Notifier{"no program": {Runner: r, Enabled: true}, "notify off": {Runner: r, UrgentPush: prog}} {
-		if sent, err := off.Push(context.Background(), "T", "B"); err != nil || sent || len(r.Calls) != 1 {
-			t.Errorf("%s: Push = %v, %v, calls %d", name, sent, err, len(r.Calls))
+	state := filepath.Join(t.TempDir(), "nudge.json")
+	now := time.Now().UTC()
+	for rec, want := range map[string]int{
+		"": 1, "not json": 1,
+		fmt.Sprintf(`{"at":%q,"phone":true}`, now.Format(time.RFC3339)):                 0,
+		fmt.Sprintf(`{"at":%q}`, now.Format(time.RFC3339)):                              1,
+		fmt.Sprintf(`{"at":%q,"phone":true}`, now.Add(-time.Hour).Format(time.RFC3339)): 1,
+	} {
+		if err := os.WriteFile(state, []byte(rec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := pushFake(prog, nil)
+		n := &Notifier{Herdr: newFakeHerdr(), Runner: r, Enabled: true, UrgentPush: prog, NudgeState: state}
+		if _, err := n.ToastMustAct(t.Context(), "", "T", "B", "w", 0, func(int, PhoneResult, bool) {}); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(r.CallsWithPrefix(prog)); got != want {
+			t.Errorf("%q: %d pushes, want %d", rec, got, want)
 		}
 	}
 }

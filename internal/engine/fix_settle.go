@@ -772,7 +772,7 @@ func fixAttentionKey(job *fixJob) string {
 // a PR waiting for a round.
 func (e *Engine) fixCallToast(job *fixJob, msg string) {
 	label := fmt.Sprintf("%s#%d", job.repo.Name, job.pr.Number)
-	e.urgentPhone(fixAttentionKey(job), "magnum: "+label+" needs attention", attentionToast(attention.Explain(attention.KindFix, msg, label)),
+	e.mustAct(needyou.AlertAttention, needyou.PRKey(job.repo.FullName(), job.pr.Number), fixAttentionKey(job), "magnum: "+label+" needs attention", attentionToast(attention.Explain(attention.KindFix, msg, label)),
 		needyou.AttentionWait(attention.KindFix), fixAttentionWindow)
 }
 

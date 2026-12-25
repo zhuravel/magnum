@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/stall"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -60,7 +61,8 @@ func (e *Engine) loopStalled(age time.Duration) {
 	vols := e.d.Stall.Named()
 	msg := stall.Stalled("review", age, vols)
 	e.log.Warn(msg, "age", age.Round(time.Second), "volumes", vols)
-	e.urgent("", "magnum: review daemon stalled", msg, 0)
+	e.mustAct(needyou.AlertReviewQuiet, "daemon:"+needyou.DaemonReview, "", "magnum: review daemon stalled", msg,
+		"the review daemon runs but does no work", 0)
 	e.spool(alertspool.Record{Kind: alertspool.DaemonStalled}) // alerts.go
 }
 

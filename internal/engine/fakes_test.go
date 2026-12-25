@@ -3125,6 +3125,8 @@ type harness struct {
 	runs   sync.WaitGroup // Run loops goRun started
 	// replies are the pane agents' replies at work (fakePaneAgents.replies).
 	replies sync.WaitGroup
+	// phoneErr is how a message to the phone ends (phone()); set it before the toast.
+	phoneErr error
 }
 
 // leakWait bounds how long a test's cleanup waits for what its engine still

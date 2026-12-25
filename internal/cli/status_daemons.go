@@ -14,7 +14,9 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -39,6 +41,11 @@ func statusGatherControls(ctx context.Context, d statusDeps, r *statusReport) {
 	// status_stall.go: a loop that stopped ticking, beside the pause and the drain.
 	review.Stall = reviewStall(r.Daemon.Running, d.Config, r.GeneratedAt, d.Volumes, r.Daemon.LastTick, r.Daemon.TickEnded, r.Daemon.StartedAt)
 	r.Daemons = []daemonControl{review}
+	if v, _ := storeKV(ctx, d.Store)(store.KVPhoneFailed); d.Config != nil && d.Config.Herdr.UrgentPush != "" {
+		if f, ok := store.ParsePhoneFailure(v); ok {
+			r.PhoneFailed = &f
+		}
+	}
 	if d.Factory != nil {
 		if dc, ok := d.Factory(ctx); ok {
 			if dc.Running {
@@ -49,10 +56,14 @@ func statusGatherControls(ctx context.Context, d statusDeps, r *statusReport) {
 	}
 }
 
-// statusRenderDaemons prints one line per daemon.
+// statusRenderDaemons prints one line per daemon, and one of the phone
+// channel while it fails.
 func statusRenderDaemons(w io.Writer, r statusReport) {
 	for _, dc := range r.Daemons {
 		fmt.Fprintln(w, statusSafe(dc.line(r.GeneratedAt), 0))
+	}
+	if f := r.PhoneFailed; f != nil {
+		fmt.Fprintf(w, "%-8s %s\n", "phone", statusSafe(needyou.PhonePause(f.Result, f.Since, r.GeneratedAt).Line, 0))
 	}
 }
 

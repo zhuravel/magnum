@@ -70,8 +70,10 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"registries, and a click on a notification runs nothing. With [herdr] urgent_push set, what only you can end (the "+
 			"first lines of `magnum needs`: a pause that waits for your login, a PR in needs_attention) also goes to the "+
 			"phone, in fixed words: at once, in the quiet hours too, then at the reminders' steps until it ends, one message "+
-			"for all of them. A locked screen, a call and audio do not hold it; the quiet hours hold its repeats and a "+
-			"snooze holds it whole; one that fails is tried again after 5 minutes. The nudges run on the Mac. Off by default ([nudge] "+
+			"for all of them, at most 8 times (about 5 hours). A locked screen, a call and audio do not hold it; the quiet "+
+			"hours and a snooze hold its repeats. A daemon that stopped or stands still gets a message of its own, unless you "+
+			"stopped it or its drained restart is under way. The program must exit 0 only when its server took the message; "+
+			"three tries that fail say `the phone channel failed` in `magnum needs` and `magnum status`. The nudges run on the Mac. Off by default ([nudge] "+
 			"enabled). With no subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	run := newCommand("", "run", "the nudges' loop, in the foreground (the LaunchAgent runs it)",
@@ -317,6 +319,13 @@ func runNudgeTest(c *Context, pos []string) int {
 			failed = true
 		} else {
 			fmt.Fprintf(c.Stdout, "said it through %s\n", strings.Join(n.VoiceCommand, " "))
+		}
+	}
+	if phone := nudgePhone(c.Config); phone != "" {
+		if nudgeTestPhone(ctx, c, phone) {
+			fmt.Fprintln(c.Stdout, "sent a marked message to the phone, and its server took it")
+		} else {
+			failed = true
 		}
 	}
 	if failed {

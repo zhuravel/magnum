@@ -87,9 +87,8 @@ const KeepUnread = 15 * time.Minute
 // kept. While a call holds the voice (Pass.OnCall), Call is set since the
 // call's first pass (or the start of the full hold that pass ended): the
 // first pass free of both ends the hold of the voice, as a full hold's end
-// does (Plan). Pushes are the items only you can end that go to the phone
-// (PlanPush), by PR or key, and PushRetry the earliest next try after a push
-// that did not go out.
+// does (Plan). Pushes are the alerts that go to the phone (PlanPush), by PR
+// or key, and Down the daemons seen not at work (Watch).
 type State struct {
 	Items     map[string]Entry     `json:"items"`
 	Opener    int                  `json:"opener,omitempty"`
@@ -102,7 +101,7 @@ type State struct {
 	Call      bool                 `json:"call,omitempty"`
 	CallSince time.Time            `json:"call_since,omitzero"`
 	Pushes    map[string]PushEntry `json:"pushes,omitempty"`
-	PushRetry time.Time            `json:"push_retry,omitzero"`
+	Down      map[string]Down      `json:"down,omitempty"`
 
 	// What the last Plan did, for Unsay (never saved): the items that went
 	// on with the entry of another of their PR's waits, by key (the key of
@@ -122,6 +121,7 @@ func (st *State) Clone() *State {
 	c.Known = slices.Clone(st.Known)
 	c.Aside = maps.Clone(st.Aside)
 	c.Pushes = maps.Clone(st.Pushes)
+	c.Down = maps.Clone(st.Down)
 	return &c
 }
 
@@ -135,7 +135,8 @@ func (st *State) Clone() *State {
 // and the daemons whose lists were not read (needyou.DaemonFactory while
 // the factory daemon does not run): the items st heard from those are kept
 // for KeepUnread, not forgotten, so a daemon's restart does not make its
-// items new again.
+// items new again. Alarms are the daemons that stopped or stand still
+// (Watch), which go to the phone alone (PlanPush).
 type Pass struct {
 	Now     time.Time
 	Items   []needyou.Item
@@ -144,6 +145,7 @@ type Pass struct {
 	OnCall  bool
 	Playing bool
 	Unread  []string
+	Alarms  []Alarm
 }
 
 // The holds that keep a pass silent (Settings.Hold), its words and its

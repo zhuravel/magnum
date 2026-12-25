@@ -1,9 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,8 +14,12 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // needsNow is what `magnum needs --json` of f prints.
@@ -138,7 +143,7 @@ func TestANudgePassPushesWhatOnlyYouCanEndToThePhone(t *testing.T) {
 	h.ctx.preset.Nudge.OnCallCommand = []string{"on-call"}
 	h.items = []needyou.Item{stuck(7, h.now.Add(-40*time.Minute)), talkable(9, "Topic", h.now)}
 	h.loop(t).pass(t.Context())
-	const want = "notify --source magnum --title magnum needs you -- talkable#7 needs you: its judge is blocked, for 40 minutes"
+	const want = "notify --error --strict --source magnum --title magnum needs you -- talkable#7 needs you: its judge is blocked, for 40 minutes"
 	if got := pushed(); !slices.Equal(got, []string{want}) {
 		t.Fatalf("pushed %q\nwant   %q", got, want)
 	}
@@ -160,12 +165,49 @@ func TestANudgePassPushesWhatOnlyYouCanEndToThePhone(t *testing.T) {
 	}
 }
 
-// A push that fails is logged once an hour and tried again five minutes
-// later; the rest of the pass goes on. Without a program nothing is counted
-// as pushed, so setting the key sends at the next pass, with no restart.
-func TestAFailedPhonePushIsTriedAgainAndTheKeyAppliesAtOnce(t *testing.T) {
-	fail := errors.New("exit status 2")
+// registry gives h a registry file, as the daemon keeps it, and returns the
+// phone's events in it so far, "level kind alert/key/try/result".
+func (h *nudgeHarness) registry(t *testing.T) func() []string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(h.ctx.Layout.DB()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	storetest.Seed(t, h.ctx.Layout.DB())
+	return func() (out []string) {
+		st := storetest.OpenFile(t, h.ctx.Layout.DB())
+		defer st.Close()
+		rows, err := st.DB().QueryContext(t.Context(), "SELECT level, kind, message, data_json FROM events WHERE kind LIKE 'phone.%' ORDER BY id")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var level, kind, msg, data string
+			var try store.PhoneTry
+			if err := rows.Scan(&level, &kind, &msg, &data); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(data), &try); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprintf("%s %s %s/%s/%d/%s", level, kind, try.Alert, try.Key, try.Try, try.Result))
+			if strings.Contains(msg+data, "judge is blocked") {
+				t.Errorf("an event holds the message: %s %s", msg, data)
+			}
+		}
+		return out
+	}
+}
+
+// Each try of a message is recorded; one the server refuses is tried again a
+// minute and three minutes later. Then the channel's failure waits on you in
+// `magnum needs`, which is no message to the phone, until a try is accepted.
+// Without a program nothing is counted as sent, so setting the key sends at
+// the next pass, with no restart.
+func TestARefusedPhoneMessageIsRecordedTriedAgainAndThenListed(t *testing.T) {
+	var fail error = &execx.ExitError{Code: 1}
 	h := newNudgeHarness(t)
+	events := h.registry(t)
 	h.items = []needyou.Item{stuck(7, h.now)}
 	n := h.loop(t)
 	n.pass(t.Context())
@@ -181,14 +223,192 @@ func TestAFailedPhonePushIsTriedAgainAndTheKeyAppliesAtOnce(t *testing.T) {
 			t.Errorf("after %v more: %d tries, want %d", d, len(got), want)
 		}
 	}
+	failed := func() string {
+		t.Helper()
+		st := storetest.OpenFile(t, h.ctx.Layout.DB())
+		defer st.Close()
+		cfg := *h.ctx.preset
+		items, err := yourPauses(t.Context(), st, &cfg, h.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) == 0 {
+			return ""
+		}
+		return items[0].Key + " " + items[0].Line
+	}
 	step(30*time.Second, 1)
 	step(30*time.Second, 1)
-	fail = nil
-	step(5*time.Minute, 2)
 	step(30*time.Second, 2)
-	if got := strings.Count(h.log.String(), "the phone push failed"); got != 1 {
-		t.Errorf("the failure was logged %d times:\n%s", got, h.log)
+	step(2*time.Minute, 2)
+	if got := failed(); got != "" {
+		t.Errorf("listed before the last try: %q", got)
+	}
+	step(time.Minute, 3)
+	if got := failed(); !strings.HasPrefix(got, "pause:phone ") || !strings.Contains(got, "its server took none of the last tries") {
+		t.Errorf("the failed channel: %q", got)
+	}
+	step(time.Minute, 3)
+	fail = nil
+	step(15*time.Minute, 4)
+	if got := failed(); got != "" {
+		t.Errorf("listed after an accepted message: %q", got)
+	}
+	key := h.items[0].Key
+	want := []string{"warn phone.alert attention/" + key + "/1/refused", "warn phone.alert attention/" + key + "/2/refused",
+		"warn phone.alert attention/" + key + "/3/refused", "warn phone.failed attention/" + key + "/3/refused", "info phone.alert attention/" + key + "/1/accepted"}
+	if got := events(); !slices.Equal(got, want) {
+		t.Errorf("events %q\nwant   %q", got, want)
 	}
 	h.ctx.preset.Herdr.Notify = false
-	step(2*time.Hour, 2)
+	step(2*time.Hour, 4)
+}
+
+// `magnum status` says since when the messages to the phone fail.
+func TestStatusSaysThePhoneChannelFails(t *testing.T) {
+	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.Local)
+	var out bytes.Buffer
+	statusRenderDaemons(&out, statusReport{GeneratedAt: at, PhoneFailed: &store.PhoneFailure{Since: at.Add(-time.Hour), Result: "timed_out"}})
+	if got := out.String(); !strings.HasPrefix(got, "phone ") || !strings.Contains(got, "its last tries got no answer") || !strings.Contains(got, "08:00") {
+		t.Errorf("status = %q", got)
+	}
+	out.Reset()
+	statusRenderDaemons(&out, statusReport{GeneratedAt: at})
+	if out.Len() != 0 {
+		t.Errorf("status with a phone that works = %q", out.String())
+	}
+}
+
+// `magnum nudge test` also sends a marked message to the phone, and its
+// server's word decides the command's end.
+func TestNudgeTestTriesThePhone(t *testing.T) {
+	var fail error
+	h := newNudgeHarness(t)
+	events := h.registry(t)
+	pushed := h.phone(t, &fail)
+	if code := h.run("nudge", "test"); code != 0 || !strings.Contains(h.stdout.String(), "its server took it") {
+		t.Errorf("test: %d: %s%s", code, h.stdout, h.stderr)
+	}
+	fail = &execx.ExitError{Code: 1}
+	if code := h.run("nudge", "test"); code != 1 || !strings.Contains(h.stderr.String(), "urgent_push: refused") {
+		t.Errorf("a refused test: %d: %s", code, h.stderr)
+	}
+	if got := pushed(); len(got) != 2 || !strings.HasPrefix(got[0], "notify --error --strict --source magnum --title magnum nudge -- ") {
+		t.Errorf("pushed %q", got)
+	}
+	if got, want := events(), []string{"info phone.alert test/test/1/accepted", "warn phone.alert test/test/1/refused"}; !slices.Equal(got, want) {
+		t.Errorf("events %q, want %q", got, want)
+	}
+}
+
+// A daemon that stopped or stands still cannot say so: the nudge job does,
+// each in a message of its own within a few minutes, recorded and repeated
+// like any other. A daemon you stopped, one whose drained restart is under
+// way and one that ticks are no alarm.
+func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T) {
+	const loaded, unloaded, pid = true, false, 4242
+	type daemon struct {
+		pid   int
+		jobs  bool // launchd knows the job
+		tick  time.Duration
+		drain int // the pid of the command that drains it for a restart
+	}
+	ticks := daemon{pid, loaded, 0, 0}
+	for name, c := range map[string]struct {
+		review, factory daemon
+		want            string // the message's title and its alert, "" for none
+	}{
+		"both tick":                     {ticks, ticks, ""},
+		"review stopped":                {daemon{0, loaded, time.Hour, 0}, ticks, "the review daemon stopped review_stopped/daemon:review"},
+		"factory stopped":               {ticks, daemon{0, loaded, time.Hour, 0}, "the factory daemon stopped factory_stopped/daemon:factory"},
+		"review stands still":           {daemon{pid, loaded, time.Hour, 0}, ticks, "the review daemon stands still review_not_ticking/daemon:review"},
+		"factory stands still":          {ticks, daemon{pid, loaded, time.Hour, 0}, "the factory daemon stands still factory_not_ticking/daemon:factory"},
+		"you stopped both":              {daemon{0, unloaded, time.Hour, 0}, daemon{0, unloaded, time.Hour, 0}, ""},
+		"drained restarts in flight":    {daemon{0, loaded, time.Hour, 77}, daemon{0, loaded, time.Hour, 77}, ""},
+		"the restart's command is gone": {daemon{0, loaded, time.Hour, 66}, ticks, "the review daemon stopped review_stopped/daemon:review"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var fail error
+			job := func(label string, d daemon) execx.Rule {
+				r := execx.Rule{Prefix: []string{"launchctl", "print", "gui/501/" + label}}
+				if d.jobs {
+					r.Result.Stdout = []byte(launchctlPrint("running", d.pid))
+				} else {
+					r.Result.Code, r.Result.Stderr = 113, []byte("Could not find service")
+				}
+				return r
+			}
+			h := newNudgeHarness(t, job(launchd.DefaultLabel, c.review), job(factory.LaunchLabel, c.factory))
+			events := h.registry(t)
+			pushed := h.phone(t, &fail)
+			old := controlSys
+			t.Cleanup(func() { controlSys = old })
+			controlSys.FactoryAlive = func(paths.Layout) int { return c.factory.pid }
+			daemonSys.DaemonPID = func(paths.Layout) (int, error) { return c.review.pid, nil }
+			nudgeSys.Daemons, nudgeSys.DrainerAlive = nil, func(pid int) bool { return pid == 77 }
+			start := h.now
+			at := func(d daemon) time.Time { // a daemon that ticks does so at each pass
+				if d.tick == 0 {
+					return h.now
+				}
+				return start.Add(-d.tick)
+			}
+			record := func() {
+				t.Helper()
+				st := storetest.OpenFile(t, h.ctx.Layout.DB())
+				defer st.Close()
+				kv := map[string]string{store.KVDaemonStartedAt: store.FormatTime(start.Add(-2 * time.Hour)),
+					store.KVDaemonLastTick: store.FormatTime(at(c.review)), store.KVDaemonTickEnded: store.FormatTime(at(c.review))}
+				if c.review.drain > 0 {
+					kv[engine.KVDaemonDraining] = engine.Drain{Since: start, PID: c.review.drain}.Value()
+				}
+				for k, v := range kv {
+					if err := st.SetKV(t.Context(), k, v); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if c.factory.drain > 0 {
+					if err := factory.WriteDrain(h.ctx.Layout, factory.Drain{Since: start, PID: c.factory.drain}.Value()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				b, _ := json.Marshal(factory.TickRecord{PID: pid, At: at(c.factory), Ended: at(c.factory)})
+				if err := os.MkdirAll(filepath.Dir(h.ctx.Layout.FactoryTick()), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(h.ctx.Layout.FactoryTick(), b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n := h.loop(t)
+			for i := range 11 { // five minutes
+				record()
+				n.pass(t.Context())
+				if got := pushed(); i == 0 && len(got) != 0 {
+					t.Errorf("the first look pushed %q", got)
+				}
+				h.now = h.now.Add(30 * time.Second)
+			}
+			got := pushed()
+			if c.want == "" {
+				if len(got) != 0 {
+					t.Errorf("pushed %q", got)
+				}
+				return
+			}
+			i := strings.LastIndex(c.want, " ")
+			title, alert := c.want[:i], c.want[i+1:]
+			if len(got) != 1 || !strings.HasPrefix(got[0], "notify --error --strict --source magnum --title magnum: "+title+" -- the ") {
+				t.Fatalf("pushed %q, want one %q", got, title)
+			}
+			if ev, want := events(), []string{"info phone.alert " + alert + "/1/accepted"}; !slices.Equal(ev, want) {
+				t.Errorf("events %q, want %q", ev, want)
+			}
+			h.now = h.now.Add(4 * time.Minute)
+			h.loop(t).pass(t.Context()) // a restart of the job
+			if got := pushed(); len(got) != 1 {
+				t.Errorf("a restart pushed again: %q", got)
+			}
+		})
+	}
 }

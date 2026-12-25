@@ -24,7 +24,31 @@ const (
 	CauseLogin = "login_required"
 	CauseHooks = "hooks_review"
 	CauseLeak  = "identity_leak"
+	// CausePhone is the phone channel itself: an alert's tries all failed.
+	CausePhone = "phone_failed"
 )
+
+// What a must-act alert to the phone is about (AlertOf), as its record
+// names it (store.PhoneTry).
+const (
+	AlertLogin          = "login"
+	AlertHooks          = "hooks"
+	AlertLeak           = "leak"
+	AlertAttention      = "attention"
+	AlertReviewStopped  = "review_stopped"
+	AlertFactoryStopped = "factory_stopped"
+	AlertReviewQuiet    = "review_not_ticking"
+	AlertFactoryQuiet   = "factory_not_ticking"
+	AlertTest           = "test"
+)
+
+// AlertOf is what the alert of an item only you can end is about.
+func AlertOf(it Item) string {
+	if it.Kind != KindPause {
+		return AlertAttention
+	}
+	return map[string]string{CauseLogin: AlertLogin, CauseHooks: AlertHooks, CauseLeak: AlertLeak}[it.Cause]
+}
 
 // CauseFix is the attention kind of a fixer's calls, which the factory's
 // own item of the PR says already.
@@ -70,7 +94,7 @@ func (it Item) MustAct() bool { return it.Cause != "" }
 // Pause is the pause of agent kind name for cause (CauseLogin, CauseHooks)
 // since since (zero when unknown), said at now.
 func Pause(name, cause string, since, now time.Time) Item {
-	return pauseItem(pauseKey+name, cause, PauseWords(name, cause, since, now), since)
+	return pauseItem(PauseKey(name), cause, PauseWords(name, cause, since, now), since)
 }
 
 // PauseWatch is the pause of the watch of owner, set when a review went
@@ -80,9 +104,24 @@ func PauseWatch(owner string, since, now time.Time) Item {
 		attentionWords[CauseLeak]+atClock(since, now), since)
 }
 
+// PhonePause is the phone channel that fails since since: what only you can
+// end no longer reaches the phone. result is its last try's.
+func PhonePause(result string, since, now time.Time) Item {
+	why := map[string]string{"refused": "its server took none of the last tries", "timed_out": "its last tries got no answer",
+		"program_missing": "its program does not start"}[result]
+	if why == "" {
+		why = "its last tries failed"
+	}
+	return pauseItem(pauseKey+"phone", CausePhone, "the phone channel failed at "+Clock(since, now)+": "+why+
+		"; check [herdr] urgent_push, then `magnum nudge test`", since)
+}
+
 func pauseItem(key, cause, line string, since time.Time) Item {
 	return Item{Key: key, Kind: KindPause, Line: line, Wait: line, Words: line, Since: since, Cause: cause}
 }
+
+// PauseKey is the key of agent kind name's pause.
+func PauseKey(name string) string { return pauseKey + name }
 
 // PauseName is the agent kind a pause's key names; "" for a watch's pause
 // and for any other key.
@@ -104,7 +143,7 @@ func PauseWords(name, cause string, since, now time.Time) string {
 		if since.IsZero() {
 			return "trust the hooks of " + name + ": its new sessions wait"
 		}
-		return "trust the hooks of " + name + ": its new sessions wait since " + clock(since, now)
+		return "trust the hooks of " + name + ": its new sessions wait since " + Clock(since, now)
 	}
 	return "look at " + name + ": its agents are paused" + atClock(since, now)
 }
@@ -114,12 +153,12 @@ func atClock(t, now time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return " at " + clock(t, now)
+	return " at " + Clock(t, now)
 }
 
-// clock is t in local time as a line says it at now: "20:29" today, "Dec 10
+// Clock is t in local time as a line says it at now: "20:29" today, "Dec 10
 // 20:29" on another day.
-func clock(t, now time.Time) string {
+func Clock(t, now time.Time) string {
 	t, now = t.Local(), now.Local()
 	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
 		return t.Format("15:04")

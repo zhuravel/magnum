@@ -239,15 +239,18 @@ type statusReport struct {
 	// AutoApproved counts the approvals magnum posted as the operator
 	// ([[watch]] auto_approve); nil when no watch auto-approves and none
 	// stands or was posted today.
-	AutoApproved *statusAutoApproved      `json:"auto_approved,omitempty"`
-	Machine      []statusMachine          `json:"machine,omitempty"`
-	Rounds       statusRounds             `json:"rounds"`
-	Agents       *statusAgents            `json:"agents,omitempty"`
-	CLIs         []statusCLI              `json:"clis,omitempty"`
-	Pauses       []statusPause            `json:"pauses"`
-	Pins         []statusPin              `json:"pins,omitempty"`
-	Disk         statusDisk               `json:"disk"`
-	Memory       *statusMemory            `json:"memory,omitempty"`
+	AutoApproved *statusAutoApproved `json:"auto_approved,omitempty"`
+	Machine      []statusMachine     `json:"machine,omitempty"`
+	Rounds       statusRounds        `json:"rounds"`
+	Agents       *statusAgents       `json:"agents,omitempty"`
+	CLIs         []statusCLI         `json:"clis,omitempty"`
+	Pauses       []statusPause       `json:"pauses"`
+	Pins         []statusPin         `json:"pins,omitempty"`
+	Disk         statusDisk          `json:"disk"`
+	Memory       *statusMemory       `json:"memory,omitempty"`
+	// PhoneFailed is since when the messages to the phone fail; nil while
+	// they are taken (store.KVPhoneFailed).
+	PhoneFailed  *store.PhoneFailure      `json:"phone_failed,omitempty"`
 	RunawayGuard string                   `json:"runaway_guard,omitempty"` // its limits in config.toml, or "guard off"
 	Runaways     []runaway.Record         `json:"runaways,omitempty"`      // the last 24 hours, the oldest first
 	Slots        []inventory.SlotView     `json:"slots"`
