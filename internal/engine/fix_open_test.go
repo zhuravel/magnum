@@ -864,8 +864,8 @@ func TestAStartOnlyYouCanFreeSaysThatNoFixerComes(t *testing.T) {
 					t.Errorf("%s later the verdict does not say that no fixer can start: %s", after, raw)
 				}
 				f := MergeLineFacts(h.ctx, h.st, h.cfg, nil, "talkable/talkable", h.pr(2), h.clock.Now())
-				if f.Look != waits.MergeLookNone || f.Fix.State != waits.MergeFixNoFixer {
-					t.Errorf("%s later the merge line reads look %q with the loop %q, want none with no fixer", after, f.Look, f.Fix.State)
+				if f.Due || f.Fix.State != waits.MergeFixNoFixer {
+					t.Errorf("%s later the merge line reads a loop due: %v, with the loop %q, want none with no fixer", after, f.Due, f.Fix.State)
 				}
 			}
 			if n := len(h.fixRuns(h.pr(2).ID)); n != 0 {

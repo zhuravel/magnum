@@ -24,7 +24,7 @@ const (
 // head, nothing open by the look, its checks passed, approved, the merge
 // yours.
 func mergeClean() waits.MergeLineFacts {
-	return waits.MergeLineFacts{Head: mergeHead, Reviewed: true, Look: waits.MergeLookIdle, Optional: 2, CI: waits.MergeCIPassed, Decision: "APPROVED",
+	return waits.MergeLineFacts{Head: mergeHead, Reviewed: true, Proof: waits.MergeProofCounted, Optional: 2, CI: waits.MergeCIPassed, Decision: "APPROVED",
 		Verdict: waits.MergeVerdict{Class: waits.MergeYours}, Fresh: true}
 }
 
@@ -106,7 +106,7 @@ type mergeWord struct {
 // mergeWords are every word the merge line can say on the board
 // (waits.MergeLineOf's Short), sorted, each with the first facts that say
 // it: mergeClean with one fact changed at a time, over every state of the
-// round, the fix loop, the look, the checks, the review decision, the merge
+// round, the fix loop, the look's count, the checks, the review decision, the merge
 // judge and the staging deploy, with cycles and counts of one, two and
 // many digits.
 func mergeWords() []mergeWord {
@@ -126,7 +126,7 @@ func mergeWords() []mergeWord {
 	}
 	for _, st := range []waits.MergeFixState{waits.MergeFixWorks, waits.MergeFixPushed, waits.MergeFixQueued, waits.MergeFixRestart,
 		waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixStopped, waits.MergeFixFailed, waits.MergeFixOff, waits.MergeFixPaused,
-		waits.MergeFixEnded, waits.MergeFixNoFixer, waits.MergeFixDailyCap, waits.MergeFixUnread, waits.MergeFixStale} {
+		waits.MergeFixNoFixer, waits.MergeFixDailyCap, waits.MergeFixUnread, waits.MergeFixStale} {
 		for _, problems := range []int{0, 2, 123, 12345} {
 			for _, fix := range []waits.MergeFix{{State: st, Cycle: 2, Cap: 5}, {State: st}, {State: st, Cycle: 9, Cap: 10},
 				{State: st, Cycle: 10, Cap: 12}, {State: st, Cycle: 12, Cap: 12}, {State: st, Cycle: 100, Cap: 100},
@@ -135,10 +135,14 @@ func mergeWords() []mergeWord {
 			}
 		}
 	}
-	for _, look := range []waits.MergeLook{waits.MergeLookIdle, waits.MergeLookDue, waits.MergeLookWaits, waits.MergeLookNeedsYou,
-		waits.MergeLookUnknown} {
-		add(func(f *waits.MergeLineFacts) { f.Look = look })
+	for _, proof := range []waits.MergeProof{waits.MergeProofNone, waits.MergeProofSoon} {
+		add(func(f *waits.MergeLineFacts) { f.Proof = proof })
 	}
+	for _, n := range []int{1, 2, 12345} {
+		add(func(f *waits.MergeLineFacts) { f.Open.Others = n })
+	}
+	add(func(f *waits.MergeLineFacts) { f.Due = true })
+	add(func(f *waits.MergeLineFacts) { f.Author = true })
 	for _, ci := range []waits.MergeCI{waits.MergeCIUnknown, waits.MergeCINone, waits.MergeCIFailed, waits.MergeCIRuns, waits.MergeCIMissing} {
 		add(func(f *waits.MergeLineFacts) { f.CI = ci })
 	}
@@ -271,9 +275,9 @@ func TestTheBoardRowStaysOneLine(t *testing.T) {
 		t.Fatalf("the longest tag and the mark of a cut title take %d cells, the title column's floor is %d", room, prbFlexMin[colTitle])
 	}
 	for _, want := range []string{"yes", "review", "fixing 2/5", "fixing 10", "fixing 9", "fixing", "your call", "needs you", "cap 5/5", "cap 12/12",
-		"cap", "stopped", "off", "paused", "ended", "no fixer", "daily cap", "2 to fix", "123 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI",
+		"cap", "stopped", "off", "paused", "no fixer", "daily cap", "2 threads", "threads", "2 to fix", "123 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI",
 		"approval", "changes", "conflicts",
-		"draft", "behind", "deploy", "deploying", "retrying", "waits", "looking"} {
+		"draft", "behind", "deploy", "deploying", "retrying", "looking"} {
 		if !said[want] {
 			t.Errorf("no state of the merge line says the word %q: the board's words are %d", want, len(words))
 		}
@@ -416,7 +420,7 @@ func TestTheCardSaysWhyTheLookWaits(t *testing.T) {
 		verdict, why, want string
 		change             func(*waits.MergeLineFacts)
 	}{
-		{"waits", "CI still runs at a1b2c3d", "waits: CI still runs at a1b2c3d", func(f *waits.MergeLineFacts) { f.Look, f.CI = waits.MergeLookWaits, waits.MergeCIRuns }},
+		{"waits", "CI still runs at a1b2c3d", "waits: CI still runs at a1b2c3d", func(f *waits.MergeLineFacts) { f.CI = waits.MergeCIRuns }},
 		{"fixing", "2 findings of magnum's review to fix", "fixing: 2 findings of magnum's review to fix", func(f *waits.MergeLineFacts) {
 			f.Fix, f.Problems = waits.MergeFix{State: waits.MergeFixWorks, Cycle: 2, Cap: 5}, 2
 		}},
@@ -454,7 +458,7 @@ func TestTheCardSaysWhyTheLookWaits(t *testing.T) {
 			t.Errorf("a look that says %s gives a reason line:\n%s", verdict, card)
 		}
 	}
-	wait := mergeRow(8, "Add the export index", "waits", func(f *waits.MergeLineFacts) { f.Look = waits.MergeLookWaits })
+	wait := mergeRow(8, "Add the export index", "waits", nil)
 	wait.Open.Why = ""
 	if got, card := under(wait); strings.HasPrefix(ansi.Strip(got), "waits:") {
 		t.Errorf("a look with no reason gives an empty line:\n%s", card)

@@ -645,7 +645,7 @@ func panesTag(backend string) string {
 // mergeTag is the tag that marks your own PR with its merge line's word
 // (PROpen.Short): "merge: yes", "merge: review", "merge: fixing 2/5",
 // "merge: your call", "merge: cap 5/5", "merge: blocking", "merge: CI red",
-// "merge: approval", "merge: waits", "merge: looking" while magnum cannot
+// "merge: approval", "merge: 2 threads", "merge: looking" while magnum cannot
 // tell. Every word fits the title column's floor beside "merge: " and the
 // mark of a cut title (waits.MergeShortMax), so the tag is whole at every
 // width. It is the short answer to

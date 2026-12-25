@@ -15,11 +15,7 @@ package factory
 // PR. Its refusals are logged, never alerted: nobody asked it. The queued
 // fix starts as yours does (fixStartable: magnum's review of the head with
 // findings), counted as autofix's (fixAsk.By), and is dropped quietly when
-// the PR moved off its head. A review it refuses for a reason that does not
-// clear by itself (the loop's own push, a review a cycle fixed, no fixer
-// that can start on the PR) is recorded in autofix.json with that reason
-// (autofixRefuse), which the review side's merge line reads: it then stops
-// saying that the fixer waits in line.
+// the PR moved off its head.
 
 import (
 	"context"
@@ -34,26 +30,20 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
-	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // autofixFile holds, in a PR work's folder, the review of magnum's that
-// autofix = "own" last queued a loop on, and the one it refuses
-// (autofixRecord); factoryread reads it under the same name.
-const autofixFile = factoryread.AutofixFile
+// autofix = "own" last queued a loop on (autofixRecord).
+const autofixFile = "autofix.json"
 
 // autofixRecord is autofix.json: the run of magnum's review autofix =
-// "own" queued a loop on, and when; and the run of the review it refuses
-// for a reason that does not clear by itself (Refused), with the reason
-// (Why: factoryread.AutofixOwnPush, AutofixNoFixer), until it queues again.
+// "own" queued a loop on, and when.
 type autofixRecord struct {
-	Review  string    `json:"review"`
-	At      time.Time `json:"at"`
-	Refused string    `json:"refused,omitempty"`
-	Why     string    `json:"why,omitempty"`
+	Review string    `json:"review"`
+	At     time.Time `json:"at"`
 }
 
 // autofixPath is autofix.json of PR work w.
@@ -93,9 +83,10 @@ func (e *Engine) autofixOwnPR(ctx context.Context, w registry.PRWork, watch *con
 	if r.SHA != fp.Head || r.WorkFindings() == 0 || approval(r.Event) || e.autofixDone(w, r.RunID) {
 		return
 	}
-	if slices.ContainsFunc(w.Pushed, func(p fixwork.CIPush) bool { return p.Head == r.SHA }) || // a loop's own re-review: its cycles take it
-		e.cycleFixed(w, r.RunID) { // a loop of the factory's fixed it already
-		e.autofixRefuse(w, r.RunID, factoryread.AutofixOwnPush)
+	if slices.ContainsFunc(w.Pushed, func(p fixwork.CIPush) bool { return p.Head == r.SHA }) { // a loop's own re-review: its cycles take it
+		return
+	}
+	if e.cycleFixed(w, r.RunID) { // a loop of the factory's fixed it already
 		return
 	}
 	if _, _, err := e.readLoop(w); err != nil { // never over a loop record that does not read
@@ -103,19 +94,14 @@ func (e *Engine) autofixOwnPR(ctx context.Context, w registry.PRWork, watch *con
 		return
 	}
 	if _, why := e.fixerRoleOf(watch, w.Repo); why != "" {
-		e.autofixRefuse(w, r.RunID, factoryread.AutofixNoFixer)
 		if !e.autofixNoRole[w.ID] {
 			e.autofixNoRole[w.ID] = true
 			e.log.Info("fix lane: autofix: no fixer for "+w.Repo, "pr", prLabel(ref), "why", why)
 		}
 		return
 	}
-	work := w
 	w, err = e.fixWorkAskable(ctx, ref) // magnum's owner row now, the import, your opt-out, no loop at work, a held merge
 	if err != nil {
-		if c := fixRefusalClass(err); c == fixRefusedLaneOff || c == fixRefusedKindOff { // no fixer can start on it
-			e.autofixRefuse(work, r.RunID, factoryread.AutofixNoFixer)
-		}
 		e.log.Info("fix lane: autofix: no fix loop queued", "pr", prLabel(ref), "why", err.Error())
 		return
 	}
@@ -151,36 +137,16 @@ func approval(event string) bool {
 	return e == "APPROVE" || e == "APPROVED"
 }
 
-// readAutofix is PR work w's autofix.json; zero for none, and for one that
-// does not read.
-func (e *Engine) readAutofix(w registry.PRWork) autofixRecord {
-	var rec autofixRecord
-	if b, err := os.ReadFile(e.autofixPath(w)); err != nil || json.Unmarshal(b, &rec) != nil {
-		return autofixRecord{}
-	}
-	return rec
-}
-
 // autofixDone reports whether autofix = "own" queued PR work w's loop on
 // magnum's review run already (autofix.json; one that does not read counts
 // as none).
 func (e *Engine) autofixDone(w registry.PRWork, run string) bool {
-	return e.readAutofix(w).Review == run
-}
-
-// autofixRefuse records that autofix = "own" queues no loop on magnum's
-// review run of PR work w, for a reason that does not clear by itself (why,
-// factoryread.Autofix*), beside the review it last queued on: once per
-// review and reason, so a tick that refuses again writes nothing.
-func (e *Engine) autofixRefuse(w registry.PRWork, run, why string) {
-	rec := e.readAutofix(w)
-	if rec.Refused == run && rec.Why == why {
-		return
+	b, err := os.ReadFile(e.autofixPath(w))
+	if err != nil {
+		return false
 	}
-	rec.Refused, rec.Why = run, why
-	if err := e.writeAutofix(w, rec); err != nil {
-		e.log.Warn("fix lane: autofix: record the review it refuses", "work", w.ID, "err", err)
-	}
+	var rec autofixRecord
+	return json.Unmarshal(b, &rec) == nil && rec.Review == run
 }
 
 // writeAutofix records rec for PR work w (autofix.json).

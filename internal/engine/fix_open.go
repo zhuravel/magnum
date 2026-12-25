@@ -942,7 +942,7 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 	var budget *githubBudgetError
 	var unchecked *mergeUncheckedError
 	var noSlot noFreeFixSlot
-	l.WaitNoFixer = false
+	l.WaitNoFixer, v.NoFixer = false, false
 	switch {
 	case err == nil:
 		if pool != nil {

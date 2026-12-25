@@ -15,43 +15,50 @@ import (
 // a "yes" (TestTheProofsStatesAreAllOfTheTypes).
 var (
 	mlRounds = []string{"", "due", "runs", "unknown"}
-	mlFixes  = []string{"", "works", "pushed", "queued", "held", "capped", "stopped", "failed", "off", "paused", "ended", "no_fixer",
-		"daily_cap", "restart", "unread", "stale"}
-	mlLooks = []string{"", "idle", "due", "waits", "needs_you", "unknown"}
-	mlCI    = []string{"", "passed", "none", "failed", "runs", "missing"}
-	mlStage = []string{"", "first", "deploying", "retrying", "unread", "unlisted"}
+	mlFixes  = []string{"", "works", "pushed", "queued", "held", "capped", "stopped", "failed", "off", "paused", "no_fixer", "daily_cap", "restart",
+		"unread", "stale"}
+	mlProofs = []string{"", "soon", "counted"}
+	mlCI     = []string{"", "passed", "none", "failed", "runs", "missing"}
+	mlStage  = []string{"", "first", "deploying", "retrying", "unread", "unlisted"}
 )
 
-// "yes" is one positive proof: over every combination of the round, the
-// fix loop, the look, the checks and the staging deploy that the types
-// allow, and of a state no build knows yet, the answer is "yes" only for the
-// combinations listed here, in which no review and no fixer can start by
-// itself or by an earlier request. A state nobody listed is "not known yet"
-// where nothing else blocks, and never says that nobody works on the PR.
+// "yes" is one positive proof: over every combination of the round, the fix
+// loop, the count, its proof, the checks and the staging deploy that the
+// types allow, and of a state no build knows yet, the answer is "yes" only
+// where a look counted nothing open and the combinations listed here say
+// that no review and no fixer comes. Without the proof the same combination
+// is never "yes": "not known yet" while a look comes, else the author's
+// call.
 func TestYesIsOnlyForTheListedStates(t *testing.T) {
 	t.Parallel()
 	const later = "a_later_builds"
-	rests := []string{"", "capped", "stopped", "failed", "off", "paused", "ended", "no_fixer", "daily_cap"}
-	yes := 0
+	rests := []string{"", "capped", "stopped", "failed", "off", "paused", "no_fixer", "daily_cap"}
+	seen := map[MergeAnswer]int{}
+	one := func(round, fix, proof, ci, stage string, optional, due bool, open MergeOpen) {
+		l := MergeLineOf(mlWith(func(f *MergeLineFacts) {
+			f.Round, f.Proof, f.CI, f.Staging = MergeRound(round), MergeProof(proof), MergeCI(ci), MergeStaging(stage)
+			f.Fix, f.Due, f.Open = MergeFix{State: MergeFixState(fix), Cycle: 2, Cap: 5, Optional: optional}, due, open
+		}))
+		free := round == "" && !due && open == (MergeOpen{}) && (slices.Contains(rests, fix) || fix == "held" && optional) &&
+			(ci == "passed" || ci == "none") && stage == ""
+		if got, want := l.Answer == MergeYes, free && proof == "counted"; got != want {
+			t.Fatalf("round %q, loop %q (optional %v), due %v, proof %q, open %+v, checks %q, staging %q: %q, want a yes: %v", round, fix, optional,
+				due, proof, open, ci, stage, l.Public, want)
+		}
+		if got, want := l.Answer == MergeYourCall, free && proof != "counted" && proof != "soon"; got != want {
+			t.Fatalf("round %q, loop %q (optional %v), due %v, proof %q, open %+v, checks %q, staging %q: %q, want your call: %v", round, fix,
+				optional, due, proof, open, ci, stage, l.Public, want)
+		}
+		seen[l.Answer]++
+	}
 	for _, round := range append(slices.Clone(mlRounds), later) {
 		for _, fix := range append(slices.Clone(mlFixes), later) {
-			for _, optional := range []bool{false, true} {
-				for _, look := range append(slices.Clone(mlLooks), later) {
-					for _, ci := range append(slices.Clone(mlCI), later) {
-						for _, stage := range append(slices.Clone(mlStage), later) {
-							f := mlWith(func(f *MergeLineFacts) {
-								f.Round, f.Look, f.CI, f.Staging = MergeRound(round), MergeLook(look), MergeCI(ci), MergeStaging(stage)
-								f.Fix = MergeFix{State: MergeFixState(fix), Cycle: 2, Cap: 5, Optional: optional}
-							})
-							want := round == "" && (slices.Contains(rests, fix) || fix == "held" && optional) && (look == "" || look == "idle") &&
-								(ci == "passed" || ci == "none") && stage == ""
-							l := MergeLineOf(f)
-							if got := l.Answer == MergeYes; got != want {
-								t.Fatalf("round %q, loop %q (optional %v), look %q, checks %q, staging %q: %q, want a yes: %v", round, fix, optional, look, ci, stage,
-									l.Public, want)
-							}
-							if want {
-								yes++
+			for _, proof := range append(slices.Clone(mlProofs), later) {
+				for _, ci := range append(slices.Clone(mlCI), later) {
+					for _, stage := range append(slices.Clone(mlStage), later) {
+						for _, open := range []MergeOpen{{}, {Others: 1}, {Magnum: 1}, {Conflict: true}} {
+							for bits := range 4 {
+								one(round, fix, proof, ci, stage, bits&1 != 0, bits&2 != 0, open)
 							}
 						}
 					}
@@ -59,13 +66,14 @@ func TestYesIsOnlyForTheListedStates(t *testing.T) {
 			}
 		}
 	}
-	if yes != (len(rests)*2+1)*2*2 { // each at rest with and without optional calls, held with them alone; two looks; two CI states
-		t.Errorf("%d combinations are a yes, want %d", yes, (len(rests)*2+1)*2*2)
+	for _, a := range []MergeAnswer{MergeYes, MergeYourCall, MergeNotYet, MergeNotKnown} {
+		if seen[a] == 0 {
+			t.Errorf("no combination answers %q", a)
+		}
 	}
 	for name, change := range map[string]func(*MergeLineFacts){
 		"a round": func(f *MergeLineFacts) { f.Round = later },
 		"a loop":  func(f *MergeLineFacts) { f.Fix.State = later },
-		"a look":  func(f *MergeLineFacts) { f.Look = later },
 	} {
 		const want = "**Merge:** not known yet. Magnum cannot tell who works on it: Magnum cannot tell whether a review or a fix of `a1b2c3d` still comes. 2 optional left."
 		if l := MergeLineOf(mlWith(change)); l.Public != want || l.Short != "looking" {
@@ -110,7 +118,7 @@ func TestTheProofsStatesAreAllOfTheTypes(t *testing.T) {
 			}
 		}
 	}
-	for typ, want := range map[string][]string{"MergeRound": mlRounds, "MergeFixState": mlFixes, "MergeLook": mlLooks, "MergeCI": mlCI,
+	for typ, want := range map[string][]string{"MergeRound": mlRounds, "MergeFixState": mlFixes, "MergeProof": mlProofs, "MergeCI": mlCI,
 		"MergeStaging": mlStage} {
 		if got := slices.Sorted(slices.Values(found[typ])); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
 			t.Errorf("%s has the states %q, the proof's test lists %q: say what the new one means for a yes", typ, got, want)
@@ -118,16 +126,48 @@ func TestTheProofsStatesAreAllOfTheTypes(t *testing.T) {
 	}
 }
 
-// "No open problems" of everyone is what a look that decided says. Where
-// none does (no automatic fix covers the PR, or its loop stopped), magnum
-// knows of its own review alone, and the line says so.
-func TestYesWithoutALookSpeaksOfMagnumsReviewAlone(t *testing.T) {
+// "Your call" says what magnum knows (its own review, the checks, the
+// approval) and that nobody checked the other reviewers' threads, in the
+// local form too.
+func TestYourCallSaysWhatWasNotChecked(t *testing.T) {
 	t.Parallel()
-	l := MergeLineOf(mlWith(func(f *MergeLineFacts) { f.Look = MergeLookNone }))
-	if want := "**Merge:** yes. Nobody works on it: no open problems of Magnum's review, CI passed, approved. 2 optional left."; l.Public != want {
-		t.Errorf("public\n  %s\nwant\n  %s", l.Public, want)
-	}
-	if want := "merge: yes · nobody works on it · no open problems of magnum's review, CI passed, approved · 2 optional left"; l.Local != want {
+	l := MergeLineOf(mlWith(func(f *MergeLineFacts) { f.Proof = MergeProofNone }))
+	if want := "merge: your call · magnum's review has no open problem, CI passed, approved · threads of other reviewers were not checked · 2 optional left"; l.Local != want {
 		t.Errorf("local\n  %s\nwant\n  %s", l.Local, want)
+	}
+}
+
+// A posted line stands over an activity nobody looked at only where the
+// look is all the line waits for (Keeps), and a line promises the merge in
+// the two answers that leave it to the author.
+func TestALineKeepsThePostedOneOnlyForTheLookAlone(t *testing.T) {
+	t.Parallel()
+	soon := func(f *MergeLineFacts) { f.Proof, f.Moved = MergeProofSoon, true }
+	for _, c := range []struct {
+		name   string
+		change func(*MergeLineFacts)
+		keeps  bool
+	}{
+		{"only the look", func(*MergeLineFacts) {}, true},
+		{"a look that never decided on the head", func(f *MergeLineFacts) { f.Moved = false }, false},
+		{"the checks are not read either", func(f *MergeLineFacts) { f.CI = MergeCIUnknown }, false},
+		{"something blocks", func(f *MergeLineFacts) { f.CI = MergeCIFailed }, false},
+	} {
+		if l := MergeLineOf(mlWith(func(f *MergeLineFacts) { soon(f); c.change(f) })); l.Keeps != c.keeps {
+			t.Errorf("%s: keeps %v, want %v: %s", c.name, l.Keeps, c.keeps, l.Public)
+		}
+	}
+	for _, c := range []struct {
+		change func(*MergeLineFacts)
+		want   bool
+	}{
+		{func(*MergeLineFacts) {}, true},
+		{func(f *MergeLineFacts) { f.Proof = MergeProofNone }, true},
+		{soon, false},
+		{func(f *MergeLineFacts) { f.CI = MergeCIFailed }, false},
+	} {
+		if l := MergeLineOf(mlWith(c.change)); MergePromises(l.Public) != c.want {
+			t.Errorf("promises %v, want %v: %s", !c.want, c.want, l.Public)
+		}
 	}
 }

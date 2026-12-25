@@ -253,6 +253,7 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 	if v.Approved == "" {
 		v.AfterApproval = 0
 	}
+	v.Counted = countOpen(f)
 	if f.Off != "" {
 		v.Off = f.Off
 		v.Verdict, v.Why = OpenOff, offWords(f.Off)
@@ -273,6 +274,35 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 	}
 	v, work, needs, _ := decideOn(f, v)
 	return v, work, needs
+}
+
+// countOpen counts what is open on f's PR (OpenCount), by the ledger as the
+// rules read it (SortOpen) and whatever verdict they come to; nil where the
+// items are not known: no whole read of GitHub since the PR changed, a
+// failed or a cut one, or a poll that is behind.
+func countOpen(f Facts) *OpenCount {
+	if !f.Whole || f.Failed || f.PollStale || len(f.Cut) > 0 {
+		return nil
+	}
+	c := &OpenCount{}
+	if f.Sum != nil {
+		c.Magnum = f.Sum.Counts[0] + f.Sum.Counts[1] + f.Sum.Counts[2] + f.Sum.OpenProblems()
+	}
+	threads := slices.Clone(f.Stalemate) // magnum's, where it stopped arguing
+	work, needs := SortOpen(f.Items, f.Ledger)
+	for _, it := range slices.Concat(work, needs) {
+		switch {
+		case it.Class == ClassPerson || it.Class == ClassBot:
+			c.Others++
+			c.URL = cmp.Or(c.URL, it.URL)
+		case it.Kind == ItemConflict:
+			c.Conflict = true
+		case it.Kind == ItemMagnum && !slices.Contains(threads, it.URL):
+			threads = append(threads, it.URL)
+		}
+	}
+	c.Magnum += len(threads)
+	return c
 }
 
 // AttentionWhy is rule 2's words for a PR whose attention of kind needs
@@ -481,6 +511,7 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 		v.Verdict, v.Why = verdict, why
 		return v
 	}
+	v.NoFixer = f.Ledger.WaitNoFixer // the last refusal stands until the next try of a start, also while a wait below holds it
 	ww, ci, on := WorkWords(work), len(work) == 1 && work[0].Kind == ItemCI, onWork
 	if ci {
 		ww, on = ciWorkWords(f), onCI

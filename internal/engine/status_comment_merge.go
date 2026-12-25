@@ -8,8 +8,8 @@ package engine
 // (factoryread.ReadFixLoops, ReadEveryFixLoop), never from GitHub, so the
 // tick asks it of every own PR and the board of every own row. The status
 // comment carries GitHub's form right after its marker line (writeStatus),
-// with a sum of its own (kvPRMergeLine) beside the body's and the factory
-// part's: an equal sum edits nothing, a new one edits the comment under
+// and is kept (kvPRMergeLine) beside the sums of the body and the factory
+// part: an equal line edits nothing, a new one edits the comment under
 // the same spacing (statusEvery, statusWritesPerTick), and the comment's
 // last edit drops the line, which answers nothing on a PR that is over.
 // Where magnum's own lines have nothing new to say of the PR (a head it
@@ -17,21 +17,22 @@ package engine
 // never stays "yes" for an older one. The board's tag and card and `magnum
 // status <pr>` show the same line from the same facts.
 //
+// "Yes" has one source (mergeSays.proof): the look's count of what is open
+// on the PR (fixwork.OpenCount), in a verdict of the head that is not older
+// than the PR's last activity. Neither the verdict's word nor the loop's
+// state can stand in for it, and without it the answer is the author's.
+//
 // A fixer is in the line only while one works, waits in line or is due by
-// itself. What keeps a loop from starting is read as a fact, never taken
-// for a loop in line (mergeFix.settle): the author's stop of the loop (the
-// look's ledger), a pause of the daemon that fixes the PR, the factory's
-// fixes switched off, a review the factory refuses for good (its
-// autofix.json), a start refused until the author moves (OpenVerdict.NoFixer),
-// and a look that needs the author only for the loop's own end. Then nobody
-// works on the PR, the loop's state says why, and the answer follows what is
-// left to fix.
+// itself. What keeps a loop from starting is read as a fact (mergeFix.start):
+// the author's stop of the loop (the look's ledger), a pause of the daemon
+// that fixes the PR, the factory's fixes switched off, the day's loops used
+// up, a start refused until the author moves (OpenVerdict.NoFixer) and a
+// factory that no longer looks. Then nobody works on the PR, and the line
+// says why while something is left to fix.
 //
 // The reads and the decision are apart: readMergeSays asks the registry what
 // the automatic fix says, and mergeSays.decide, which reads nothing, makes
-// the round and the look of it. Every value it does not know (a state of the
-// PR, a phase of the factory's, an autofix, a verdict) is unknown, never
-// "nothing comes", so waits.MergeLineOf's one proof of "yes" holds over it.
+// the facts of it.
 
 import (
 	"cmp"
@@ -60,8 +61,8 @@ import (
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
-// kvPRMergeLine holds the sum (statusSum) of the merge line the PR's status
-// comment last carried; absent: none.
+// kvPRMergeLine holds the merge line the PR's status comment last carried;
+// absent: none.
 func kvPRMergeLine(prID int64) string { return fmt.Sprintf("pr.%d.merge_line", prID) }
 
 // kvPRMergeRest holds the text the PR's status comment last carried under
@@ -70,68 +71,12 @@ func kvPRMergeLine(prID int64) string { return fmt.Sprintf("pr.%d.merge_line", p
 // new to say (followMergeLine). Absent with kvPRMergeLine.
 func kvPRMergeRest(prID int64) string { return fmt.Sprintf("pr.%d.merge_rest", prID) }
 
-// kvPRFixAfter holds the id of the review whose round's end is over for the
-// PR's fix loop (fixDecided): fixAfterRound returned, with a loop of
-// magnum's own started or none. The merge line of autofix = "own" reads it:
-// before it names the head's review, a loop may still start. Absent: no
-// round of this build ended on the PR.
-func kvPRFixAfter(prID int64) string { return fmt.Sprintf("pr.%d.fix_after", prID) }
-
-// kvPRFixRound holds when launch began the PR's last round whose end is not
-// over for the fix loop (store.FormatTime): set as the round starts, deleted
-// by fixDecided. The merge line of autofix = "own" reads it for a round this
-// daemon took over from the one before it: its review can be older than this
-// daemon's start, and its end still starts a loop.
-func kvPRFixRound(prID int64) string { return fmt.Sprintf("pr.%d.fix_round", prID) }
-
-// fixDecided records that the end of the round that posted review (its id;
-// 0 for a round that posted none) is over for the PR's fix loop: launch
-// calls it once fixAfterRound returned, or was skipped for a round a stop
-// ended, which starts no loop.
-func (e *Engine) fixDecided(ctx context.Context, prID, review int64) {
-	if ctx.Err() != nil {
-		return
-	}
-	if review != 0 {
-		e.setKV(ctx, kvPRFixAfter(prID), strconv.FormatInt(review, 10))
-	}
-	e.delKV(ctx, kvPRFixRound(prID))
-}
-
-// fixDecidedOn reports whether the end of the round that posted review is
-// over for pr's fix loop: kvPRFixAfter names the review, or the daemon
-// started after the review was posted (store.KVDaemonStartedAt) and began no
-// round of the PR since whose end is still to come (kvPRFixRound).
-func fixDecidedOn(ctx context.Context, st *store.Store, prID int64, review store.ReviewSummary) (bool, error) {
-	v, ok, err := st.GetKV(ctx, kvPRFixAfter(prID))
-	if err != nil || ok && v == strconv.FormatInt(review.ReviewID, 10) {
-		return err == nil, err
-	}
-	v, ok, err = st.GetKV(ctx, store.KVDaemonStartedAt)
-	if err != nil || !ok {
-		return false, err
-	}
-	round, marked, err := st.GetKV(ctx, kvPRFixRound(prID))
-	if err != nil {
-		return false, err
-	}
-	started, bad := store.ParseTime(v)
-	over := bad == nil && review.At.Before(started)
-	if marked {
-		began, bad := store.ParseTime(round)
-		over = over && bad == nil && began.Before(started)
-	}
-	return over, nil
-}
-
 // MergeFactory is one read of the factory for the merge lines: its fix
 // loops (factoryread.ReadFixLoops, ReadEveryFixLoop) and whether its daemon
 // still looks at the PRs it fixes (Looks: its last look, look.json, within
 // fixwork.OpenStalePolls of its polls). Records of a factory that no longer
 // looks say what was, not what is: a loop they show at work, in line or
-// under review is not known then, and so is a loop its look would start; a
-// loop they show stopped still is, and so is a verdict that nothing is
-// open: a factory that does not look starts no fix. Paused is whether a
+// under review is not known then, and it starts no loop. Paused is whether a
 // pause is asked of it (FactoryPaused): it starts no loop until that ends.
 type MergeFactory struct {
 	Loops  *factoryread.FixLoops
@@ -174,13 +119,16 @@ type MergeLoops func() (MergeFactory, error)
 // round under way, or one that waits: queued, a re-review pending,
 // claimed). The counts are those of magnum's last review when it is of the
 // head and its result reads (store.LastReviewSummaries; a review of the
-// head without one is ReviewUnread): the open P0 to P2, new and still open,
+// head without one is ReviewUnread; one that `magnum approve` or `magnum
+// request-changes` posted has none of its own, and the last run's of the
+// same head goes on: mergeReview): the open P0 to P2, new and still open,
 // without the calls that are among them, the optional items the status
 // comment's posted line counts, and whether its verdict is blocking. The
 // fix loop is the factory's of a PR it fixes (its owner row,
-// fixwork.FactoryFixes), else magnum's own rows, and the look what the
-// watch's automatic fix says of the head (readMergeSays, mergeSays.decide),
-// which also reads what keeps a loop from starting into the loop's state. The calls are those on
+// fixwork.FactoryFixes), else magnum's own rows, and what its look counted
+// open, with whether that proves the count, comes from the look's verdict
+// (readMergeSays, mergeSays.decide), which also reads what keeps a loop from
+// starting into the loop's state. The calls are those on
 // problems: a call on an optional item is among the optional items, never
 // both. The checks are the head's as the merge judge reads the required
 // ones, then its rollup (mergeLineCI); the review gate is unread while the
@@ -189,20 +137,19 @@ type MergeLoops func() (MergeFactory, error)
 // record and the head's file list say comes before the merge
 // (mergeLineStaging). Fresh is false when a read failed, the factory's
 // registry included; a record that does not parse is a fact of its own
-// (waits.MergeFixUnread, waits.MergeLookUnknown), never that.
+// (waits.MergeFixUnread), or none, never that.
 func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, loops MergeLoops, full string, pr store.PR,
 	now time.Time) waits.MergeLineFacts {
 	f := waits.MergeLineFacts{Head: pr.HeadSHA, GateUnread: pr.ReviewGate == nil, Fresh: true}
 	problems := 0
 	var review *store.ReviewSummary
 	if pr.HeadSHA != "" && deref(pr.ReviewedSHA) == pr.HeadSHA {
-		sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
-		last, ok := sums[pr.ID]
+		last, blocking, err := mergeReview(ctx, st, pr)
 		switch {
 		case err != nil:
 			f.Fresh = false
-		case ok && last.ReviewID != 0 && last.ReviewID == deref(pr.LastReviewID):
-			f.Reviewed, f.Blocking, review = true, last.Verdict == store.VerdictBlocking, &last
+		case last != nil:
+			f.Reviewed, f.Blocking, review = true, blocking, last
 			problems = last.Counts[0] + last.Counts[1] + last.Counts[2] + last.OpenProblems()
 			f.Optional = last.Counts[3] + last.Simplifications
 			if last.OpenCounts != nil {
@@ -213,10 +160,12 @@ func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, lo
 		}
 	}
 	fix := mergeFixOf(ctx, st, cfg, loops, full, pr, review)
-	says, read := readMergeSays(ctx, st, cfg, full, pr, fix, review)
-	f.Round, f.Look = says.decide(pr, &fix, review)
+	says, read := readMergeSays(ctx, st, cfg, full, pr, fix)
+	says.decide(&f, pr, &fix, review, now)
 	f.Fix, f.Calls, f.Fresh = fix.fix, fix.calls, f.Fresh && fix.read && read
 	f.Problems = max(problems-fix.problems, 0)
+	f.Open.Magnum = max(f.Open.Magnum-fix.problems, 0) // the calls name them
+	f.Open.Others = max(f.Open.Others-len(fix.calls)+fix.problems, 0)
 	m, err := ReadMergeFacts(ctx, st, cfg, full, pr)
 	if err != nil {
 		f.Fresh = false
@@ -229,26 +178,47 @@ func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, lo
 	return f
 }
 
+// mergeReview is magnum's review of pr's head as the merge line counts it
+// (store.LastReviewSummaries), and whether its verdict is blocking; nil for
+// one whose result does not read. A review `magnum approve` or `magnum
+// request-changes` posted (KVPRManualVerdict) has no run, so the findings
+// are the last run's while it reviewed the same head, and the verdict is
+// yours: the request blocks, the approval does not.
+func mergeReview(ctx context.Context, st *store.Store, pr store.PR) (review *store.ReviewSummary, blocking bool, err error) {
+	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
+	last, ok := sums[pr.ID]
+	posted := deref(pr.LastReviewID)
+	switch {
+	case err != nil || !ok || last.ReviewID == 0 || posted == 0:
+		return nil, false, err
+	case last.ReviewID == posted:
+		return &last, last.Verdict == store.VerdictBlocking, nil
+	case last.SHA != pr.HeadSHA:
+		return nil, false, nil
+	}
+	manual, _, err := st.GetKV(ctx, KVPRManualVerdict(pr.ID))
+	if err != nil || manual != strconv.FormatInt(posted, 10) {
+		return nil, false, err
+	}
+	return &last, deref(pr.LastReviewEvent) == "CHANGES_REQUESTED", nil
+}
+
 // mergeSays is what the registries say of a PR's automatic fix, as
 // readMergeSays read it: the autofix of its watch (config.AutofixNever for a
 // repository no watch covers, "" with no configuration read), the look's
-// verdict under "open" (looked: one that reads), whether the end of the
-// round that posted magnum's review of the head is over for magnum's own
-// loop (roundOver, fixDecidedOn), and the kind of the attention the PR is
-// parked with (attention, "" when none is recorded).
+// verdict under "open" (looked: one that reads), and the kind of the
+// attention the PR is parked with (attention, "" when none is recorded).
 type mergeSays struct {
 	autofix   string
 	verdict   OpenVerdict
 	looked    bool
-	roundOver bool
 	attention string
 }
 
 // readMergeSays reads mergeSays of pr in repository full: the verdict is
 // magnum's (KVPROpen) or, for a PR the factory fixes, the factory's
 // (FixLoop.Verdict). read is false when magnum's registry failed.
-func readMergeSays(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR, fix mergeFix,
-	review *store.ReviewSummary) (s mergeSays, read bool) {
+func readMergeSays(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR, fix mergeFix) (s mergeSays, read bool) {
 	if cfg != nil {
 		s.autofix = config.AutofixNever
 		if w := cfg.WatchFor(full); w != nil {
@@ -260,41 +230,102 @@ func readMergeSays(ctx context.Context, st *store.Store, cfg *config.Config, ful
 		s.attention, _, failed = st.GetKV(ctx, KVPRAttention(pr.ID))
 	}
 	switch {
-	case s.autofix == config.AutofixOpen && fix.factory:
+	case s.autofix != config.AutofixOpen:
+	case fix.factory:
 		if fix.loop != nil && fix.loop.Verdict != nil {
 			s.verdict, s.looked = *fix.loop.Verdict, true
 		}
-	case s.autofix == config.AutofixOpen:
+	default:
 		var raw string
 		var found bool
 		if raw, found, err = st.GetKV(ctx, KVPROpen(pr.ID)); err == nil && found {
 			s.verdict, s.looked = ParseOpenVerdict(raw)
 		}
-	case s.autofix == config.AutofixOwn && !fix.factory && review != nil:
-		s.roundOver, err = fixDecidedOn(ctx, st, pr.ID, *review)
 	}
 	return s, err == nil && failed == nil
 }
 
-// decide is the review round of pr's head and what its automatic fix says of
-// it (waits.MergeLook), by the watch's autofix, with no read of its own:
-// none under "never", the look's verdict under "open" (mergeLookOf), settled
-// against what holds a start (mergeFix.settle: the author's stop of the loop,
-// which the factory's ledger is asked for here, a pause, the factory's fixes
-// off, a factory that no longer looks), and ownLook under "own"; another
-// value is unknown. It may change fix: the state of a loop that does not
-// start says why. Where neither a round nor a loop comes of that, it asks
-// what else still moves the PR: an attention of the PR that is not its fix
-// loop's end, and a reply to magnum's review that no round re-decides (one
-// that a round takes puts the PR in line in the poll that reads it), are the
-// author's; and a loop that has not decided on the review of its push
-// (mergeFix.undecided) is unknown.
-func (s mergeSays) decide(pr store.PR, fix *mergeFix, review *store.ReviewSummary) (waits.MergeRound, waits.MergeLook) {
-	round, look := mergeRound(pr), waits.MergeLookUnknown
+// decide writes into f what comes to pr by itself and what is proven of it,
+// with no read of its own: the review round of its head (mergeRound), the
+// look's count and what it proves (proof), and whether a fix loop is due
+// (due), which may change fix: the state of a loop that does not start says
+// why. Where no round, loop or start is the answer, a PR that waits for its
+// author does so for an attention that is not its fix loop's end, or for a
+// reply to magnum's review that no round re-decides (one that a round takes
+// puts the PR in line in the poll that reads it) and no look counted: one
+// that still looks takes it in soon.
+func (s mergeSays) decide(f *waits.MergeLineFacts, pr store.PR, fix *mergeFix, review *store.ReviewSummary, now time.Time) {
+	f.Round = mergeRound(pr)
+	s.proof(f, pr, fix)
+	f.Due = s.due(pr, fix, review, now)
+	pending := pr.PendingReplies()
+	replies := len(pending) > 0
+	switch newer := func(r store.Reply) bool { return r.At.After(s.verdict.At) }; {
+	case !replies || s.verdict.Verdict == OpenOff:
+	case f.Proof == waits.MergeProofCounted && !slices.ContainsFunc(pending, newer):
+		replies = false // the look counted with them
+	case s.looks(fix):
+		f.Proof, f.Moved, replies = waits.MergeProofSoon, s.current(pr), false
+	}
+	f.Author = f.Round == waits.MergeRoundNone && !f.Due && !fix.moves() && (replies || pr.State == store.PRNeedsAttention && !fix.parked(s.attention))
+}
+
+// looks reports whether a look reads the PR by itself: its watch's autofix
+// is "open", and the daemon that fixes it still looks.
+func (s mergeSays) looks(fix *mergeFix) bool {
+	return s.autofix == config.AutofixOpen && (!fix.factory || fix.looks)
+}
+
+// current reports whether the look decided on pr's head since magnum's
+// review of it.
+func (s mergeSays) current(pr store.PR) bool {
+	reviewed := pr.ReviewedAt != nil && deref(pr.ReviewedSHA) == pr.HeadSHA
+	return s.looked && s.verdict.Head == pr.HeadSHA && !(reviewed && s.verdict.At.Before(*pr.ReviewedAt))
+}
+
+// proof writes into f what the look counted open on pr (fixwork.OpenCount)
+// and whether that proves the count: only a verdict on the head that is not
+// older than magnum's review of it and the PR's last activity, and that
+// holds the count, whatever it says and whether its daemon still runs. One
+// that an activity followed is counted again soon where the daemon looks
+// (Moved), and its count stands until then; where it stopped, the count is
+// of a PR that moved and says nothing. A verdict that leaves the PR alone,
+// needs the author or was idle in a build that kept no count brings none by
+// itself; every other one without a count (GitHub not read yet) is decided
+// again soon.
+func (s mergeSays) proof(f *waits.MergeLineFacts, pr store.PR, fix *mergeFix) {
+	v, current := s.verdict, s.current(pr)
+	fresh := current && !v.At.Before(deref(pr.ActivityAt))
+	switch {
+	case fresh && v.Counted != nil:
+		f.Proof = waits.MergeProofCounted
+	case s.looks(fix) && !(fresh && (v.Verdict == OpenOff || v.Verdict == OpenNeedsYou || v.Verdict == OpenIdle)):
+		f.Proof, f.Moved = waits.MergeProofSoon, current
+	}
+	if c := v.Counted; c != nil && current && f.Proof != waits.MergeProofNone {
+		f.Open = waits.MergeOpen{Others: c.Others, Magnum: c.Magnum, URL: c.URL, Conflict: c.Conflict}
+	}
+}
+
+// mergeOwnStart is how long after magnum's review a loop of autofix = "own"
+// is due: magnum starts its own at the end of the review's round, and the
+// factory queues one at its next tick. One that did not come by then was
+// refused, and nobody works on the PR.
+const mergeOwnStart = fixwork.OpenStalePolls * time.Minute
+
+// due reports whether a fix loop that has not begun starts on pr by itself
+// (mergeFix.start weighs what holds it): under "open" the look starts one,
+// or work waits for a start (the settle, quiet hours, a start's backoff), or
+// only the day's cap of loops keeps it (mergeLoopsUsed); under "own" magnum
+// just posted a review of the head with fix work that is no approval, and no
+// loop moved since. No other autofix starts one.
+func (s mergeSays) due(pr store.PR, fix *mergeFix, review *store.ReviewSummary, now time.Time) bool {
 	switch s.autofix {
-	case config.AutofixNever:
-		look = waits.MergeLookNone
 	case config.AutofixOpen:
+		v := s.verdict
+		if !s.current(pr) {
+			return false
+		}
 		if fix.loop != nil {
 			reviewed := time.Time{}
 			if review != nil {
@@ -302,148 +333,33 @@ func (s mergeSays) decide(pr store.PR, fix *mergeFix, review *store.ReviewSummar
 			}
 			fix.stop = fix.loop.Look.Stopped.Holds(pr.HeadSHA, reviewed)
 		}
-		look = fix.settle(mergeLookOf(s.verdict, s.looked, pr, fix))
+		switch {
+		case v.Verdict == OpenFixing, v.Verdict == OpenWaits && v.Open > 0:
+			fix.stop = fix.stop || strings.HasPrefix(v.Why, (&fixwork.StopHold{Head: v.Head}).Words())
+			if v.NoFixer {
+				fix.hold = cmp.Or(fix.hold, waits.MergeFixNoFixer)
+			}
+			return fix.start()
+		case v.Verdict == OpenNeedsYou && mergeLoopsUsed(v.Needs):
+			fix.hold = cmp.Or(fix.hold, waits.MergeFixDailyCap)
+			return fix.start()
+		}
 	case config.AutofixOwn:
-		look = s.ownLook(pr, fix, review)
-	}
-	if round != waits.MergeRoundNone || fix.moves() || look != waits.MergeLookNone && look != waits.MergeLookIdle {
-		return round, look
-	}
-	switch {
-	case pr.State == store.PRNeedsAttention && !fix.parked(s.attention):
-		return round, waits.MergeLookNeedsYou
-	case fix.undecided:
-		return round, waits.MergeLookUnknown
-	case look == waits.MergeLookNone && len(pr.PendingReplies()) > 0: // an idle look decided with them
-		return round, waits.MergeLookNeedsYou
-	}
-	return round, look
-}
-
-// ownLook is decide's look under autofix = "own": a loop starts by itself on
-// a review of the head with fix work that is no approval, on a PR whose loop
-// may start (none, or one the author stopped before this review). Magnum's
-// own loop starts at the end of the review's round, after the PR's row says
-// reviewed: until that end is over for this review (roundOver) magnum cannot
-// tell, and after it its rows say the loop. The factory queues its own at
-// its next tick, on a review posted at this very head: the fixer is in line
-// until its record (FixLoop.Autofix) says that it queued a loop on this
-// review, whose work then moved after it, or that it refuses the review for
-// good (the loop's state then says why). A move of its work alone is no
-// decision on this review (a loop you asked for, or one that ended on it):
-// unknown until the record comes, a tick later. It queues under a pause too, so a pause holds no
-// start here; its fixes off, and a factory that no longer looks, do
-// (mergeFix.settle).
-func (s mergeSays) ownLook(pr store.PR, fix *mergeFix, review *store.ReviewSummary) waits.MergeLook {
-	state := &fix.fix.State
-	startable := *state == waits.MergeFixNone || *state == waits.MergeFixStopped
-	if !startable || review == nil || review.WorkFindings() == 0 || strings.HasPrefix(strings.ToUpper(review.Event), "APPROVE") {
-		return waits.MergeLookNone
-	}
-	if !fix.factory {
-		if s.roundOver {
-			return waits.MergeLookNone
+		if review == nil || review.SHA != pr.HeadSHA || review.WorkFindings() == 0 || strings.HasPrefix(strings.ToUpper(review.Event), "APPROVE") ||
+			now.Sub(review.At) >= mergeOwnStart || fix.ended() || fix.loop != nil && !fix.loop.PhaseAt.Before(review.At) {
+			return false
 		}
-		return waits.MergeLookUnknown
-	}
-	if fix.undecided {
-		return waits.MergeLookUnknown // its loop's next tick decides on this review first
-	}
-	if review.SHA != pr.HeadSHA {
-		return waits.MergeLookNone // a review that stood over a merge of the base: the factory queues none on it
-	}
-	if l := fix.loop; l != nil && review.RunID != "" {
-		switch review.RunID {
-		case l.Autofix.Review:
-			if l.PhaseAt.Before(l.Autofix.At.Truncate(time.Second)) {
-				return waits.MergeLookUnknown // recorded, and not in the queue yet
-			}
-			return waits.MergeLookNone
-		case l.Autofix.Refused:
-			if *state == waits.MergeFixNone {
-				*state = waits.MergeFixEnded
-				if l.Autofix.Why == factoryread.AutofixNoFixer {
-					*state = waits.MergeFixNoFixer
-				}
-			}
-			return waits.MergeLookNone
+		if fix.factory && fix.hold == waits.MergeFixPaused { // it queues under a pause too
+			fix.hold = ""
 		}
+		return fix.start()
 	}
-	if fix.hold == waits.MergeFixPaused {
-		fix.hold = ""
-	}
-	if fix.hold == "" && fix.loop != nil && !fix.loop.PhaseAt.Before(review.At) {
-		return waits.MergeLookUnknown
-	}
-	return fix.settle(waits.MergeLookDue)
-}
-
-// mergeLookOf is the look's verdict v (ok: one that reads) as the merge
-// line takes it, beside the loop fix. A verdict of another head, or one
-// decided before magnum's review of the head was posted, has not decided on
-// what the line shows: unknown, as none is. Off is a PR the look does not
-// cover: no loop comes by itself. Any other verdict of a factory that no
-// longer looks is unknown once the PR had an activity after it (a comment, a
-// review, a push), which nobody looked at; without one it stays, so a silence
-// alone rewrites nothing. Idle is unknown too while a reply to magnum's
-// review is newer. Fixing is a loop that runs or starts: due. Waits is due
-// while it holds work for the fixer (the settle, quiet hours, a start's
-// backoff). One that says the author's stop in the hold's own words
-// (fixwork.StopHold.Words) marks fix as stopped, which mergeFix.settle reads;
-// no other wait does, also one that names no end: a look that waits for the
-// next look says none. One whose start only the author's move frees
-// (NoFixer) holds it as a pause does (fix.hold). Waits with no work is a wait
-// with nothing to fix yet. Needs you is the author's, but for the loop's own
-// end (rule 2's words for a fix job's attention, with no need of its own,
-// over a loop that is held, at its cap or failed): the loop's state says
-// that, and no loop comes by itself. Nor does one while the day's loops are
-// used up and that is the look's only need (mergeLoopsUsed): a loop would be
-// due, and the cap holds its start as a pause does.
-func mergeLookOf(v OpenVerdict, ok bool, pr store.PR, fix *mergeFix) waits.MergeLook {
-	reviewed := pr.ReviewedAt != nil && deref(pr.ReviewedSHA) == pr.HeadSHA
-	newer := func(r store.Reply) bool { return r.At.After(v.At) }
-	switch {
-	case !ok, v.Head != pr.HeadSHA, reviewed && v.At.Before(*pr.ReviewedAt):
-		return waits.MergeLookUnknown
-	case v.Verdict == OpenOff:
-		return waits.MergeLookNone
-	case fix.factory && !fix.looks && pr.ActivityAt != nil && v.At.Before(*pr.ActivityAt):
-		return waits.MergeLookUnknown
-	case v.Verdict == OpenIdle && slices.ContainsFunc(pr.PendingReplies(), newer):
-		return waits.MergeLookUnknown
-	case v.Verdict == OpenIdle:
-		return waits.MergeLookIdle
-	case v.Verdict == OpenFixing:
-		return waits.MergeLookDue
-	case v.Verdict == OpenWaits && v.Open > 0:
-		fix.stop = fix.stop || strings.HasPrefix(v.Why, (&fixwork.StopHold{Head: v.Head}).Words())
-		if v.NoFixer {
-			fix.hold = cmp.Or(fix.hold, waits.MergeFixNoFixer)
-		}
-		return waits.MergeLookDue
-	case v.Verdict == OpenWaits:
-		return waits.MergeLookWaits
-	case v.Verdict == OpenNeedsYou:
-		switch fix.fix.State {
-		case waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixFailed:
-			if len(v.Needs) == 0 && v.Why == fixwork.AttentionWhy(attention.KindFix) {
-				return waits.MergeLookNone
-			}
-		case waits.MergeFixNone, waits.MergeFixStopped:
-			if mergeLoopsUsed(v.Needs) {
-				fix.hold = cmp.Or(fix.hold, waits.MergeFixDailyCap)
-				return waits.MergeLookDue
-			}
-		}
-		return waits.MergeLookNeedsYou
-	}
-	return waits.MergeLookUnknown
+	return false
 }
 
 // mergeLoopsUsed reports whether needs, a look's, are the day's cap of
 // loops alone (fixwork.ReasonLoopsUsed, ReasonLoopsUsedCI): the look would
-// start a loop on the PR and has none left today. A person's item beside
-// it is another need, and the author's.
+// start a loop on the PR and has none left today.
 func mergeLoopsUsed(needs []OpenNeed) bool {
 	for _, n := range needs {
 		if n.Reason != fixwork.ReasonLoopsUsed && n.Reason != fixwork.ReasonLoopsUsedCI {
@@ -456,9 +372,13 @@ func mergeLoopsUsed(needs []OpenNeed) bool {
 // mergeRound is the review round of pr's head, by its state: one under
 // way (reviewing, verifying, paused), one that waits to start (queued, a
 // re-review pending, which a reply its judge has not re-decided is too,
-// or claimed), or none, for the states listed as such; a state it does not
-// list is unknown.
+// or claimed), or none, for the states listed as such and for a paused round
+// of a muted PR, which goes on for nobody; a state it does not list is
+// unknown.
 func mergeRound(pr store.PR) waits.MergeRound {
+	if pr.State == store.PRPaused && pr.Muted {
+		return waits.MergeRoundNone
+	}
 	switch pr.State {
 	case store.PRReviewing, store.PRVerifying, store.PRPaused:
 		return waits.MergeRoundRuns
@@ -482,19 +402,17 @@ func mergeRound(pr store.PR) waits.MergeRound {
 // starts no loop now (waits.MergeFixPaused: its pause; waits.MergeFixOff:
 // the factory's fixes are off; waits.MergeFixDailyCap: the day's loops are
 // used up; waits.MergeFixNoFixer: only the author's move frees the start;
-// "": it does). undecided says that the factory's loop still waits for the
-// review of its push, which is posted: its next tick decides on it.
+// "": it does).
 type mergeFix struct {
-	fix       waits.MergeFix
-	calls     []waits.MergeCall
-	problems  int
-	read      bool
-	factory   bool
-	looks     bool
-	loop      *factoryread.FixLoop
-	stop      bool
-	hold      waits.MergeFixState
-	undecided bool
+	fix      waits.MergeFix
+	calls    []waits.MergeCall
+	problems int
+	read     bool
+	factory  bool
+	looks    bool
+	loop     *factoryread.FixLoop
+	stop     bool
+	hold     waits.MergeFixState
 }
 
 // held is f with a fix in line said as off where the factory's fixes are
@@ -518,41 +436,41 @@ func (f mergeFix) moves() bool {
 	return false
 }
 
-// parked reports whether the PR's attention of kind is the end of f's loop
-// itself, which the loop's state says.
-func (f mergeFix) parked(kind string) bool {
-	switch f.fix.State {
-	case waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixFailed:
-		return kind == attention.KindFix
-	}
-	return false
+// ended reports whether f's loop is held for the author's decision, at its
+// cap or on an error: an end the PR is parked with, and that stands beside
+// whatever the look finds next.
+func (f mergeFix) ended() bool {
+	return slices.Contains([]waits.MergeFixState{waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixFailed}, f.fix.State)
 }
 
-// settle is look, what the automatic fix says of the head, against what
-// keeps a loop from starting, read into f's state. A loop that is due on a
-// PR whose loop can start (none, or one the author stopped; one already
-// held is the same) is none where the author's stop holds the head (the
-// loop then reads as stopped) or the daemon starts no loop now (as paused,
-// off, without a fixer, or at the day's cap): no loop comes by itself, and nobody is in
-// line. It is not known where the factory no longer looks. Else it is due,
-// and a stop the loop's record still names is over. Every other look stays.
-func (f *mergeFix) settle(look waits.MergeLook) waits.MergeLook {
+// parked reports whether the PR's attention of kind is the end of f's loop
+// itself, which the loop's state says.
+func (f mergeFix) parked(kind string) bool { return f.ended() && kind == attention.KindFix }
+
+// start reports whether a loop that is due starts by itself: not while the
+// author's stop holds the head, the daemon that fixes the PR starts none
+// (hold), or it no longer looks. What holds it becomes f's state, which says
+// why nobody works on the PR, unless the loop's own end says that; a stop
+// the record still names is over once a loop is due.
+func (f *mergeFix) start() bool {
 	state := &f.fix.State
-	startable := *state == waits.MergeFixNone || *state == waits.MergeFixStopped || f.hold != "" && *state == f.hold
+	switch *state {
+	case waits.MergeFixNone, waits.MergeFixStopped, waits.MergeFixOff:
+	default:
+		return f.ended() && !f.stop && f.hold == "" && (!f.factory || f.looks)
+	}
 	switch {
-	case look != waits.MergeLookDue || !startable:
-		return look
+	case *state == waits.MergeFixOff:
+		return false
 	case f.stop:
 		*state = waits.MergeFixStopped
-		return waits.MergeLookNone
+		return false
 	case f.hold != "":
 		*state = f.hold
-		return waits.MergeLookNone
-	case f.factory && !f.looks:
-		return waits.MergeLookUnknown
+		return false
 	}
 	*state = waits.MergeFixNone
-	return waits.MergeLookDue
+	return !f.factory || f.looks
 }
 
 // mergeFixOf is pr's fix loop by who fixes the PR: the factory's (loops)
@@ -620,7 +538,7 @@ func mergeFixOf(ctx context.Context, st *store.Store, cfg *config.Config, loops 
 // (waits.MergeFix.Optional).
 func factoryMergeFix(fl factoryread.FixLoop, pr store.PR, ref string, looks bool, review *store.ReviewSummary) mergeFix {
 	out := mergeFix{fix: waits.MergeFix{Cycle: fl.Cycle, Cap: fl.Cap, Head: fl.Head}, read: true, factory: true, looks: looks, loop: &fl}
-	out.fix.State, out.undecided = factoryFixState(fl, pr, review)
+	out.fix.State = factoryFixState(fl, pr, review)
 	if out.fix.State == waits.MergeFixUnread {
 		return out
 	}
@@ -665,38 +583,37 @@ func factoryMergeFix(fl factoryread.FixLoop, pr store.PR, ref string, looks bool
 }
 
 // factoryFixState is the state of the factory's loop fl of pr
-// (factoryMergeFix says each), and whether the loop still waits for review,
-// the posted review of the head its fixer pushed (mergeFix.undecided).
-func factoryFixState(fl factoryread.FixLoop, pr store.PR, review *store.ReviewSummary) (state waits.MergeFixState, undecided bool) {
+// (factoryMergeFix says each); review is magnum's posted review of the head.
+func factoryFixState(fl factoryread.FixLoop, pr store.PR, review *store.ReviewSummary) waits.MergeFixState {
 	switch {
 	case fl.Unread != "":
-		return waits.MergeFixUnread, false
+		return waits.MergeFixUnread
 	case fl.Starting(), fl.Phase == registry.PRWorkQueued:
-		return waits.MergeFixQueued, false
+		return waits.MergeFixQueued
 	case fl.Busy():
-		return waits.MergeFixWorks, false
+		return waits.MergeFixWorks
 	case fl.Phase == registry.PRWorkReviewing && review != nil && (fl.Head == "" || fl.Head == pr.HeadSHA):
 		work := review.WorkFindings() > 0 || review.OpenProblems() > 0 || review.Verdict == store.VerdictBlocking
 		if work && (fl.Cap <= 0 || fl.Cycle < fl.Cap) {
-			return waits.MergeFixQueued, true
+			return waits.MergeFixQueued
 		}
-		return waits.MergeFixNone, true
+		return waits.MergeFixNone
 	case fl.Phase == registry.PRWorkReviewing:
-		return waits.MergeFixPushed, false
+		return waits.MergeFixPushed
 	case fl.Phase == registry.PRWorkHeld && fl.Ended == "capped":
-		return waits.MergeFixCapped, false
+		return waits.MergeFixCapped
 	case fl.Phase == registry.PRWorkHeld && fl.Ended == "failed":
-		return waits.MergeFixFailed, false
+		return waits.MergeFixFailed
 	case fl.Phase == registry.PRWorkHeld:
-		return waits.MergeFixHeld, false
+		return waits.MergeFixHeld
 	case fl.Phase != registry.PRWorkIdle && fl.Phase != "": // a later build's
-		return waits.MergeFixUnread, false
+		return waits.MergeFixUnread
 	case fl.Off != nil:
-		return waits.MergeFixOff, false
+		return waits.MergeFixOff
 	case fl.Ended == "stopped":
-		return waits.MergeFixStopped, false
+		return waits.MergeFixStopped
 	}
-	return waits.MergeFixNone, false
+	return waits.MergeFixNone
 }
 
 // mergeOptionalEntry reports whether entry, a fixer's "## Needs you" entry,
@@ -970,12 +887,12 @@ func (e *Engine) factoryLooks(now time.Time) bool {
 }
 
 // statusMergeLine is the merge line of a PR's status comment at one look: the
-// line in GitHub's form ("" when the comment carries none), its sum, the
-// sum the comment last carried (kvPRMergeLine), and whether a read of its
-// facts failed (unread): the line alone then asks for no edit.
+// line in GitHub's form ("" when the comment carries none), the line the
+// comment last carried (kvPRMergeLine), and whether a read of its facts
+// failed (unread): the line alone then asks for no edit.
 type statusMergeLine struct {
-	line, sum, shown string
-	unread           bool
+	line, shown string
+	unread      bool
 }
 
 // statusMergeLine is the merge line pr's status comment carries at now (v:
@@ -985,7 +902,10 @@ type statusMergeLine struct {
 // read that failed (a registry that erred in this tick) leaves the line the
 // comment carries: it edits nothing by itself, so one bad read never flips
 // the line and back, and only an edit the comment's other parts ask for
-// writes that the facts are not current.
+// writes that the facts are not current. While the line waits for nothing
+// but the look at the PR's last activity (waits.MergeLine.Keeps), a posted
+// line that does not leave the merge to the author stands: a comment then
+// costs one edit, never two.
 func (e *Engine) statusMergeLine(ctx context.Context, repo store.Repo, pr store.PR, v statusView, now time.Time) statusMergeLine {
 	var m statusMergeLine
 	m.shown, _ = e.getKV(ctx, kvPRMergeLine(pr.ID))
@@ -993,15 +913,17 @@ func (e *Engine) statusMergeLine(ctx context.Context, repo store.Repo, pr store.
 		return m
 	}
 	f := MergeLineFacts(ctx, e.st, e.cfg, e.mergeLoops(ctx, now), repo.FullName(), pr, now)
-	m.line, m.unread = waits.MergeLineOf(f).Public, !f.Fresh
-	m.sum = statusSum(m.line)
+	l := waits.MergeLineOf(f)
+	m.line, m.unread = l.Public, !f.Fresh
+	if l.Keeps && m.shown != "" && !waits.MergePromises(m.shown) {
+		m.line = m.shown
+	}
 	return m
 }
 
 // changed reports whether the comment must be edited for its merge line:
-// the line's sum is not the one the comment last carried, and its facts
-// read.
-func (m statusMergeLine) changed() bool { return m.sum != m.shown && !m.unread }
+// the line is not the one the comment last carried, and its facts read.
+func (m statusMergeLine) changed() bool { return m.line != m.shown && !m.unread }
 
 // lead is text, a whole status comment (statusText), with the merge line
 // right after its marker line and a blank line under it; text itself when
@@ -1014,21 +936,21 @@ func (m statusMergeLine) lead(text string) string {
 	return statusMarker + "\n" + m.line + "\n\n" + rest
 }
 
-// saveMergeShown records m's sum as the merge line's the PR's comment now
-// carries, when it is not the one recorded, and rest, the text the comment
+// saveMergeShown records m's line as the one the PR's comment now carries,
+// when it is not the one recorded, and rest, the text the comment
 // carries under the line (kvPRMergeRest), while it carries one.
 func (e *Engine) saveMergeShown(ctx context.Context, prID int64, m statusMergeLine, rest string) {
-	switch m.sum {
+	switch m.line {
 	case m.shown:
 	case "":
 		e.delKV(ctx, kvPRMergeLine(prID))
 	default:
-		e.setKV(ctx, kvPRMergeLine(prID), m.sum)
+		e.setKV(ctx, kvPRMergeLine(prID), m.line)
 	}
 	switch kept, _ := e.getKV(ctx, kvPRMergeRest(prID)); {
-	case m.sum == "" && kept != "":
+	case m.line == "" && kept != "":
 		e.delKV(ctx, kvPRMergeRest(prID))
-	case m.sum != "" && kept != rest:
+	case m.line != "" && kept != rest:
 		e.setKV(ctx, kvPRMergeRest(prID), rest)
 	}
 }

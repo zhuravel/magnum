@@ -15,7 +15,7 @@ import (
 // Your own open PRs on the board carry their merge line beside the look's
 // verdict: the long local form and the board's word, from the registry's
 // facts at the refresh (no call to GitHub). A PR magnum reviews now says
-// so; one magnum has not reviewed is not known yet; and once magnum's
+// so; one whose checks magnum has not read is not known yet; and once magnum's
 // daemon stopped ticking, every line says its facts are not current, never
 // what the registry last held. Another's PR carries none.
 func TestTheBoardsOwnRowsCarryTheMergeLine(t *testing.T) {
@@ -62,7 +62,7 @@ func TestTheBoardsOwnRowsCarryTheMergeLine(t *testing.T) {
 		}
 	}
 	by := rowsAt(time.Now())
-	want(by, 20, "looking", "merge: not known yet · nobody works on it · magnum has not reviewed abcdef0, magnum has not read the checks of abcdef0, magnum has not read GitHub's review decision yet")
+	want(by, 20, "looking", "merge: not known yet · nobody works on it · magnum has not read the checks of abcdef0, magnum has not read GitHub's review decision yet")
 	want(by, 24, "review", "merge: not yet · magnum reviews abcdef0 now")
 	if o := by[23].Open; o != nil {
 		t.Errorf("alice's #23 carries %+v", o)

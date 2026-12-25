@@ -142,3 +142,23 @@ func TestAnOthersFixWhoseItemsWereAnsweredBeforeItsTurnGetsNoPrompt(t *testing.T
 		t.Errorf("fix.failed %+v, want why", r.events(0, "fix.failed"))
 	}
 }
+
+// The factory's look brings the merge line's proof: an idle PR's verdict
+// holds the count, and one whose last activity is newer than its verdict
+// gets the verdict written again, although it says the same.
+func TestTheLookCountsAgainAfterAnActivity(t *testing.T) {
+	r := newLookRig(t)
+	r.look()
+	first := r.wantOpen(fixwork.OpenIdle, "nothing open")
+	if first.Counted == nil || *first.Counted != (fixwork.OpenCount{}) {
+		t.Fatalf("an idle look counted %+v, want nothing open", first.Counted)
+	}
+	r.clock.Add(time.Minute)
+	at := r.clock.Now()
+	r.edit(shopPR, func(l *FixLook) { l.PR.ActivityAt = new(at) })
+	r.clock.Add(10 * time.Minute) // past the settle, before the look reads GitHub again by itself
+	r.look()
+	if v := r.wantOpen(fixwork.OpenIdle, "nothing open"); v.At.Before(at) || v.Counted == nil {
+		t.Errorf("after an activity at %s the verdict is of %s, counted %+v", at, v.At, v.Counted)
+	}
+}

@@ -247,8 +247,9 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 		return v
 	}
 	w, err := e.fixWorkAskable(ctx, ref) // magnum's owner row now, the import, the fixer, your opt-out, no loop at work, a held merge
+	l.WaitNoFixer, v.NoFixer = false, false
 	if err != nil {
-		c := fixRefusalClass(err) // no fixer can start on it, whenever the look asks again (as autofixOwnPR records)
+		c := fixRefusalClass(err) // no fixer can start on it, whenever the look asks again
 		v.NoFixer = c == fixRefusedLaneOff || c == fixRefusedKindOff
 		return refused(err.Error())
 	}

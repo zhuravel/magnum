@@ -109,7 +109,7 @@ func (h *harness) mergeCalls(ids []int, entries ...string) string {
 // nobody works on the PR, the line says why in the loop's own words while a
 // problem is left, and with only optional items left it is "yes". No clock
 // moves it: it reads the same a day later. A person's item beside the
-// day's cap is still the author's.
+// day's cap is named.
 func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 	storetest.Parallel(t)
 	const (
@@ -178,6 +178,11 @@ func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 				h.mergeWork(db, c.phase, at, statusHead, c.cycle, 5, c.fixOff, c.loop)
 				h.mergeLedger(db, c.ledger)
 				h.mergePause(c.paused)
+				counted := &fixwork.OpenCount{}
+				if left.priority == "P2" {
+					counted.Magnum = 1
+				}
+				c.verdict.Counted = counted
 				h.mergeVerdict(c.verdict)
 				h.mergeLooked(h.clock.Now())
 				want := c.want
@@ -207,18 +212,19 @@ func TestAStoppedLoopIsNoFixerInLine(t *testing.T) {
 				t.Errorf("the stopped loop a day later: %q\nwas %q", got, first)
 			}
 			f := MergeLineFacts(h.ctx, h.st, h.cfg, h.e.mergeLoops(h.ctx, h.clock.Now()), "talkable/talkable", h.pr(7), h.clock.Now())
-			if f.Look != waits.MergeLookNone || f.Fix.State != waits.MergeFixStopped {
-				t.Errorf("the author's stop reads as look %q with the loop %q, want none with stopped", f.Look, f.Fix.State)
+			if f.Due || f.Fix.State != waits.MergeFixStopped {
+				t.Errorf("the author's stop reads as a loop due: %v, with the loop %q, want none with stopped", f.Due, f.Fix.State)
 			}
-			// A person's item beside the day's cap is the author's: the PR waits
-			// for the author, whatever is left of magnum's review.
+			// A person's item beside the day's cap is named, whatever is left of
+			// magnum's review.
 			h.mergeWork(db, "idle", at, statusHead, 2, 5, "", `{"ended": "done"}`)
 			h.mergeLedger(db, "")
 			beside := loopsUsed
 			beside.Why, beside.Needs = "1 item needs you: 1 thread of a person", []fixwork.OpenNeed{{Kind: "thread", URL: pr.URL + "#discussion_r9"}}
+			beside.Counted = &fixwork.OpenCount{Others: 1, URL: pr.URL + "#discussion_r9"}
 			h.mergeVerdict(beside)
-			if got := h.mergeLineNow(); !strings.HasPrefix(got, mergeNobody+"the PR waits for the author") {
-				t.Errorf("a person's item beside the day's cap: %q, want the PR to wait for the author", got)
+			if got := h.mergeLineNow(); !strings.HasPrefix(got, mergeNobody) || !strings.Contains(got, "[1 open item of other reviewers]("+pr.URL+"#discussion_r9)") {
+				t.Errorf("a person's item beside the day's cap: %q, want it named with its link", got)
 			}
 			// Once the stop holds no more (magnum reviewed the PR again) and the
 			// look starts a loop, the fixer is in line and the stop is not said.
@@ -256,7 +262,10 @@ func TestMagnumsOwnStoppedLoopIsNoFixerInLine(t *testing.T) {
 			at := h.clock.Now()
 			verdict := func(v OpenVerdict) {
 				t.Helper()
-				v.Head, v.At = statusHead, at
+				v.Head, v.At, v.Counted = statusHead, at, &fixwork.OpenCount{}
+				if left.p2 {
+					v.Counted.Magnum = 1
+				}
 				b, err := json.Marshal(v)
 				if err != nil {
 					t.Fatal(err)
@@ -355,107 +364,42 @@ func TestAnOptionalCallIsCountedOnce(t *testing.T) {
 }
 
 // Under autofix = "own" magnum's own loop starts at the end of the review's
-// round, after the PR's row says reviewed: until that end is recorded for
-// the head's review, a review with work for the fixer is "not known yet",
-// never "yes". The round's end records it whether a loop started or not; a
-// daemon that started after the review has no round's end to come.
-func TestAutofixOwnIsNotKnownBeforeTheRoundsEndDecided(t *testing.T) {
+// round, after the PR's row says reviewed: right after a review with work
+// for the fixer the line says that the fixer waits in line, never "yes", and
+// once no loop came of it that it is your call. Fixes off, and a pause of
+// magnum's, start none.
+func TestAutofixOwnWaitsForTheRoundsEndOnlySoLong(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
 	h.cfg.Pipeline.Autofix = config.AutofixOwn
-	review := strconv.FormatInt(*pr.LastReviewID, 10)
-	if got, _ := h.e.getKV(h.ctx, kvPRFixAfter(pr.ID)); got != review {
-		t.Fatalf("the round's end recorded the review %q, want %q", got, review)
+	if got := h.mergeLineNow(); got != mergeInLine {
+		t.Errorf("right after the review: %q\nwant %q", got, mergeInLine)
 	}
-	if got := h.mergeLineNow(); got != mergeLineYes {
-		t.Fatalf("the round's end decided and started no loop: %q\nwant %q", got, mergeLineYes)
+	for name, key := range map[string]string{"fixes off": KVPRFixOff(pr.ID), "a pause": store.KVDaemonPaused} {
+		h.e.setKV(h.ctx, key, "1")
+		if got := h.mergeLineNow(); got != mergeLineYours {
+			t.Errorf("%s: %q\nwant %q", name, got, mergeLineYours)
+		}
+		h.e.delKV(h.ctx, key)
 	}
-	h.e.delKV(h.ctx, kvPRFixAfter(pr.ID))
-	if got := h.mergeLineNow(); got != mergeNotLooked {
-		t.Errorf("before the round's end decided: %q\nwant %q", got, mergeNotLooked)
-	}
-	h.e.setKV(h.ctx, kvPRFixAfter(pr.ID), "1")
-	if got := h.mergeLineNow(); got != mergeNotLooked {
-		t.Errorf("the end of an earlier review's round: %q\nwant %q", got, mergeNotLooked)
-	}
-	h.e.setKV(h.ctx, KVPRFixOff(pr.ID), `{"since":"2026-10-05T07:00:00Z"}`)
-	if got := h.mergeLineNow(); got != mergeLineYes {
-		t.Errorf("fixes off, which no round's end starts a loop over: %q\nwant %q", got, mergeLineYes)
-	}
-	h.e.delKV(h.ctx, KVPRFixOff(pr.ID))
-	h.e.setKV(h.ctx, store.KVDaemonStartedAt, store.FormatTime(h.clock.Now()))
-	if got := h.mergeLineNow(); got != mergeLineYes {
-		t.Errorf("a daemon that started after the review: %q\nwant %q", got, mergeLineYes)
-	}
-	// Posted right before a restart: the new daemon took the round over, and
-	// its end still starts a loop on a review older than the daemon.
-	round := fmt.Sprintf("pr.%d.fix_round", pr.ID)
-	h.advance(time.Second)
-	h.e.setKV(h.ctx, round, store.FormatTime(h.clock.Now()))
-	if got := h.mergeLineNow(); got != mergeNotLooked {
-		t.Errorf("a round this daemon took over, whose end is still to come: %q\nwant %q", got, mergeNotLooked)
-	}
-	h.advance(time.Second)
-	h.e.setKV(h.ctx, store.KVDaemonStartedAt, store.FormatTime(h.clock.Now()))
-	if got := h.mergeLineNow(); got != mergeLineYes {
-		t.Errorf("a round of the daemon before, which nobody took over: %q\nwant %q", got, mergeLineYes)
-	}
-	h.e.fixDecided(h.ctx, pr.ID, 0)
-	if v, ok := kvValue(h, round); ok {
-		t.Errorf("the round's end left its mark %q", v)
+	h.advance(mergeOwnStart)
+	if got := h.mergeLineNow(); got != mergeLineYours {
+		t.Errorf("no loop came of the review: %q\nwant %q", got, mergeLineYours)
 	}
 }
 
-// A round marks itself as one whose end is to come while it runs, and its
-// end takes the mark away.
-func TestARoundMarksItsEndAsToCome(t *testing.T) {
-	h := mergeLineHarness(t)
-	h.mergeQueued(mergeOwn(statusHead))
-	round, during := fmt.Sprintf("pr.%d.fix_round", h.pr(7).ID), false
-	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
-		_, during, _ = h.st.GetKV(h.ctx, round)
-		return h.rd.posted(h.ctx, in, 1)
-	}
-	h.advance(5 * time.Minute)
-	h.tick()
-	h.wantState(7, store.PRReviewed)
-	if v, after := kvValue(h, round); !during || after {
-		t.Errorf("the mark stands during the round: %v, after its end: %v (%q); want only during it", during, after, v)
-	}
-}
-
-// Under autofix = "own" at the factory the fixer waits in line only until
-// the factory decided on the head's review: a review it refuses for good
-// (autofix.json: one of its loop's own push, or no fixer for the PR) and
-// fixes that are off ([factory] fix) leave nobody at work, with the reason.
-// A refusal of another review, or a record that does not read, decides
-// nothing.
-func TestTheFactorysRefusalEndsTheWaitInLine(t *testing.T) {
+// With the factory's fixes off ([factory] fix) no loop of autofix = "own"
+// comes, and a fix in line starts none: nobody works on the PR, and the line
+// says why.
+func TestTheFactorysFixesOffEndTheWaitInLine(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultProblem)
 	db := h.mergeFactory(pr)
 	h.cfg.Pipeline.Autofix = config.AutofixOwn
 	h.mergeWork(db, "idle", pr.ReviewedAt.Add(-time.Hour), statusHead, 2, 5, "", `{"ended": "done"}`)
-	sums, err := h.st.LastReviewSummaries(h.ctx, []int64{pr.ID})
-	if err != nil || sums[pr.ID].RunID == "" {
-		t.Fatalf("the review's run: %+v, %v", sums[pr.ID], err)
+	if got, want := h.mergeLineNow(), "**Merge:** not yet. The fixer waits in line: "+mergeLeft; got != want {
+		t.Errorf("before the factory's next tick: %q\nwant %q", got, want)
 	}
-	run := sums[pr.ID].RunID
-	const inLine = "**Merge:** not yet. The fixer waits in line: " + mergeLeft
-	for _, c := range []struct{ name, record, want string }{
-		{"no decision yet", "", inLine},
-		{"a review of the loop's own push", `{"review":"r-old","refused":"` + run + `","why":"own_push"}`, mergeNobody + "the fix loop ended, " + mergeLeft},
-		{"no fixer for the PR", `{"refused":"` + run + `","why":"no_fixer"}`, mergeNobody + "no fixer can work on this PR, " + mergeLeft},
-		{"a reason of a later build", `{"refused":"` + run + `","why":"new"}`, mergeNobody + "the fix loop ended, " + mergeLeft},
-		{"a refusal of another review", `{"refused":"r-old","why":"no_fixer"}`, inLine},
-		{"a record that does not read", `{`, inLine},
-	} {
-		h.mergeFile("autofix.json", c.record)
-		if got := h.mergeLineNow(); got != c.want {
-			t.Errorf("%s: %q\nwant %q", c.name, got, c.want)
-		}
-	}
-	h.mergeFile("autofix.json", "")
 	h.cfg.Factory.Fix = config.FactoryFixOff
 	if got, want := h.mergeLineNow(), mergeNobody+"automatic fixes are off for this PR, "+mergeLeft; got != want {
 		t.Errorf("[factory] fix off: %q\nwant %q", got, want)
@@ -467,30 +411,31 @@ func TestTheFactorysRefusalEndsTheWaitInLine(t *testing.T) {
 }
 
 // The factory's silence rewrites no clean line: a silent factory starts no
-// fix, so a line whose verdict was idle at the head, after the review,
-// stays "yes" through four silences, with no edit of the comment. Silence
-// changes only a line that says the fixer waits in line.
+// fix, so a line whose look counted nothing open at the head, after the
+// review, stays "yes" through four silences, with no edit of the comment.
+// Silence changes only a line that says the fixer waits in line: with
+// nothing but optional items open, no loop comes for them and it is "yes".
 func TestAFactorysSilenceLeavesACleanLine(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
 	db := h.mergeFactory(pr)
 	h.cfg.Pipeline.Autofix = config.AutofixOpen
 	h.mergeWork(db, "idle", h.clock.Now(), statusHead, 0, 0, "", "")
-	idle := OpenVerdict{Verdict: OpenIdle, Why: "nothing open at a1b2c3d", Head: statusHead, At: h.clock.Now()}
+	idle := OpenVerdict{Verdict: OpenIdle, Why: "nothing open at a1b2c3d", Head: statusHead, At: h.clock.Now(), Counted: &fixwork.OpenCount{}}
 	h.mergeVerdict(idle)
 	h.advance(7 * time.Minute)
 	h.mergeLooked(h.clock.Now())
 	h.tick()
 	c := h.statusComment(7)
-	if got := mergeLineOf(t, c); got != mergeLineIdle {
-		t.Fatalf("a clean PR the factory looks at: %q\nwant %q", got, mergeLineIdle)
+	if got := mergeLineOf(t, c); got != mergeLineYes {
+		t.Fatalf("a clean PR the factory looks at: %q\nwant %q", got, mergeLineYes)
 	}
 	edits := h.statusEdits()
 	for i := range 4 {
 		h.advance(7 * time.Minute) // the factory's last look is now older than four of its polls
 		h.tick()
-		if got := h.mergeLineNow(); got != mergeLineIdle {
-			t.Fatalf("silence %d: %q\nwant %q", i+1, got, mergeLineIdle)
+		if got := h.mergeLineNow(); got != mergeLineYes {
+			t.Fatalf("silence %d: %q\nwant %q", i+1, got, mergeLineYes)
 		}
 		h.mergeLooked(h.clock.Now())
 		h.advance(3 * time.Minute)
@@ -508,8 +453,8 @@ func TestAFactorysSilenceLeavesACleanLine(t *testing.T) {
 		t.Errorf("a loop the look starts: %q\nwant %q", got, mergeInLine)
 	}
 	h.mergeLooked(h.clock.Now().Add(-time.Hour))
-	if got := h.mergeLineNow(); got != mergeNotLooked {
-		t.Errorf("a loop the look starts, under silence: %q\nwant %q", got, mergeNotLooked)
+	if got := h.mergeLineNow(); got != mergeLineYes {
+		t.Errorf("a loop the look starts, under silence: %q\nwant %q", got, mergeLineYes)
 	}
 }
 
@@ -528,8 +473,8 @@ func TestAnUnreadFileListIsNoStagingAnswer(t *testing.T) {
 	h.stagingTick()
 	h.e.stagingWG.Wait() // the next tick writes the record only once this Refresh returned
 	h.stagingTick()
-	if got := h.mergeLineNow(); got != mergeLineYes {
-		t.Fatalf("a whole list of the head with no migration: %q\nwant %q", got, mergeLineYes)
+	if got := h.mergeLineNow(); got != mergeLineYours {
+		t.Fatalf("a whole list of the head with no migration: %q\nwant %q", got, mergeLineYours)
 	}
 	exec := func(q string, args ...any) {
 		t.Helper()

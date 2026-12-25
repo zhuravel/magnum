@@ -232,7 +232,7 @@ func TestStatusOfAPRShowsTheMergeLine(t *testing.T) {
 		{701, "the reviewer at work", "not yet · magnum reviews a1b2c3d now"},
 		{702, "the fixer at work", "not yet · the fixer works on it now (cycle 2 of 5) · 3 problems to fix · 4 optional left"},
 		{703, "the re-review of the fixer's push", "not yet · the fixer pushed b2c3d4e and magnum reviews it now (cycle 2 of 5)"},
-		{704, "clean", "yes · nobody works on it · no open problems of magnum's review, CI passed, approved · 2 optional left"},
+		{704, "nothing of magnum's left, with no look", "your call · magnum's review has no open problem, CI passed, approved · threads of other reviewers were not checked · 2 optional left"},
 		{705, "held for your decision",
 			`not yet · waits for you: decide "Keep the old rate limit, or use the new one?" · then a reviewer's change request · 5 optional left`},
 		{706, "the cap reached", "not yet · waits for you: the fix loop stopped at its limit of 5 cycles · then 2 problems to fix · 1 optional left"},
@@ -294,7 +294,7 @@ func TestStatusOfAPRSaysWhyTheLookWaits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const merge = "  merge:     yes · nobody works on it · no open problems of magnum's review, CI passed, approved · 2 optional left\n"
+	const merge = "  merge:     your call · magnum's review has no open problem, CI passed, approved · threads of other reviewers were not checked · 2 optional left\n"
 	for _, c := range []struct {
 		verdict, why, want string
 	}{

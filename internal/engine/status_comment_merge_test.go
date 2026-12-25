@@ -93,15 +93,16 @@ func (h *harness) statusEdits() int { return h.gh.count("edit_issue_comment:talk
 
 const (
 	mergeResultOptional = `{"event":"COMMENT","verdict":"non_blocking","findings":{"P3":2}}`
-	mergeLineYes        = "**Merge:** yes. Nobody works on it: no open problems of Magnum's review, CI passed, approved. 2 optional left."
-	mergeLineIdle       = "**Merge:** yes. Nobody works on it: no open problems, CI passed, approved. 2 optional left." // the look decided
+	mergeLineYours      = "**Merge:** your call. Magnum's review has no open problem, CI passed, approved. Threads of other reviewers were not checked. 2 optional left."
+	mergeLineYes        = "**Merge:** yes. Nobody works on it: no open problems, CI passed, approved. 2 optional left." // the look counted
 )
 
 // The status comment of the operator's own PR leads with the merge line:
 // right after the marker line, a blank line, then magnum's lines as they
 // were. While the review waits the line says so and names no block; once
 // the review of the head is posted, with the checks passed, the PR approved
-// and GitHub letting it merge, it says yes with the optional items left.
+// and GitHub letting it merge, it is the author's call where no look checks
+// the other reviewers' threads, with the optional items left.
 func TestTheStatusCommentLeadsWithTheMergeLine(t *testing.T) {
 	h := mergeLineHarness(t)
 	start := h.clock.Now()
@@ -137,7 +138,7 @@ func TestTheStatusCommentLeadsWithTheMergeLine(t *testing.T) {
 	}
 	h.advance(2 * time.Minute)
 	h.tick()
-	want = statusMarker + "\n" + mergeLineYes + "\n\n" + strings.TrimPrefix(statusHeader(h.clock.Now()), statusMarker+"\n") +
+	want = statusMarker + "\n" + mergeLineYours + "\n\n" + strings.TrimPrefix(statusHeader(h.clock.Now()), statusMarker+"\n") +
 		"Review of `a1b2c3d` posted " + utcClock(*pr.ReviewedAt) + ": No blocking problems, 2 optional. " + reviewURL(7, *pr.LastReviewID)
 	if c := h.statusComment(7); c.body != want {
 		t.Fatalf("posted:\n%s\nwant:\n%s", c.body, want)
@@ -147,16 +148,16 @@ func TestTheStatusCommentLeadsWithTheMergeLine(t *testing.T) {
 // A merge line that says the same edits nothing, however many ticks pass:
 // no form of it holds a clock. A fact that changes it edits the comment
 // once, the line alone, and no sooner than two minutes after the comment's
-// last write; the line's sum is kept beside the body's.
+// last write; the line is kept beside the body's sum.
 func TestAnUnchangedMergeLineWritesNothing(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
 	c := h.statusComment(7)
-	if got := mergeLineOf(t, c); got != mergeLineYes {
-		t.Fatalf("merge line: %q, want %q", got, mergeLineYes)
+	if got := mergeLineOf(t, c); got != mergeLineYours {
+		t.Fatalf("merge line: %q, want %q", got, mergeLineYours)
 	}
-	if sum, _ := h.e.getKV(h.ctx, kvPRMergeLine(pr.ID)); sum != statusSum(mergeLineYes) {
-		t.Fatalf("the line's recorded sum: %q, want that of the line shown", sum)
+	if shown, _ := h.e.getKV(h.ctx, kvPRMergeLine(pr.ID)); shown != mergeLineYours {
+		t.Fatalf("the recorded line: %q, want the line shown", shown)
 	}
 	edits := h.statusEdits()
 	for range 5 {
@@ -180,7 +181,7 @@ func TestAnUnchangedMergeLineWritesNothing(t *testing.T) {
 	if got := mergeLineOf(t, after); got != failed || h.statusEdits() != edits+1 {
 		t.Fatalf("after CI failed: line %q with %d edits, want %q with one", got, h.statusEdits()-edits, failed)
 	}
-	if rest := strings.Replace(after.body, failed, mergeLineYes, 1); rest != c.body {
+	if rest := strings.Replace(after.body, failed, mergeLineYours, 1); rest != c.body {
 		t.Fatalf("the edit changed more than the line:\n%s\nwas:\n%s", after.body, c.body)
 	}
 
@@ -192,8 +193,8 @@ func TestAnUnchangedMergeLineWritesNothing(t *testing.T) {
 	}
 	h.advance(time.Minute)
 	h.tick()
-	if got := mergeLineOf(t, h.statusComment(7)); got != mergeLineYes || h.statusEdits() != edits+2 {
-		t.Fatalf("two minutes after the last write: line %q with %d edits, want %q with two", got, h.statusEdits()-edits, mergeLineYes)
+	if got := mergeLineOf(t, h.statusComment(7)); got != mergeLineYours || h.statusEdits() != edits+2 {
+		t.Fatalf("two minutes after the last write: line %q with %d edits, want %q with two", got, h.statusEdits()-edits, mergeLineYours)
 	}
 }
 
@@ -204,8 +205,8 @@ func TestAFailedReadLeavesTheMergeLine(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
 	c := h.statusComment(7)
-	if got := mergeLineOf(t, c); got != mergeLineYes {
-		t.Fatalf("merge line: %q, want %q", got, mergeLineYes)
+	if got := mergeLineOf(t, c); got != mergeLineYours {
+		t.Fatalf("merge line: %q, want %q", got, mergeLineYours)
 	}
 	edits := h.statusEdits()
 	failKVRead(h, fixwork.KVPRFixOwner(pr.ID))
@@ -290,18 +291,18 @@ func TestAColleaguesPRGetsNoMergeLine(t *testing.T) {
 		t.Fatalf("a colleague's PR carries the merge line %q", got)
 	}
 	h.wantStatus(c, "Review of `a1b2c3d` posted "+utcClock(*pr.ReviewedAt)+": No blocking problems, 2 optional. "+reviewURL(7, *pr.LastReviewID))
-	if sum, ok := kvValue(h, kvPRMergeLine(pr.ID)); ok {
-		t.Fatalf("a line's sum %q is recorded for a colleague's PR", sum)
+	if line, ok := kvValue(h, kvPRMergeLine(pr.ID)); ok {
+		t.Fatalf("the line %q is recorded for a colleague's PR", line)
 	}
 }
 
 // The comment's last edit drops the merge line: it answers nothing on a PR
-// that is over, and its sum goes with it.
+// that is over, and its record goes with it.
 func TestTheLastEditDropsTheMergeLine(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
-	if got := mergeLineOf(t, h.statusComment(7)); got != mergeLineYes {
-		t.Fatalf("merge line: %q, want %q", got, mergeLineYes)
+	if got := mergeLineOf(t, h.statusComment(7)); got != mergeLineYours {
+		t.Fatalf("merge line: %q, want %q", got, mergeLineYours)
 	}
 	edits := h.statusEdits()
 	h.advance(time.Minute)
@@ -313,7 +314,7 @@ func TestTheLastEditDropsTheMergeLine(t *testing.T) {
 	if got := mergeLineOf(t, c); got != "" {
 		t.Fatalf("the ended comment still carries the merge line %q:\n%s", got, c.body)
 	}
-	if sum, ok := kvValue(h, kvPRMergeLine(pr.ID)); ok {
-		t.Fatalf("the line's sum %q outlives the line", sum)
+	if line, ok := kvValue(h, kvPRMergeLine(pr.ID)); ok {
+		t.Fatalf("the recorded line %q outlives the line", line)
 	}
 }

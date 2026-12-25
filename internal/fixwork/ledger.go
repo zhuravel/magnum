@@ -101,6 +101,9 @@ type OpenVerdict struct {
 	// you move (Ledger.WaitNoFixer): the wait's end (Until) is only when the
 	// look asks again, and no loop comes after it by itself.
 	NoFixer bool `json:"no_fixer,omitempty"`
+	// Counted is what the look counted open on the PR (countOpen); nil when
+	// it could not count, and in a verdict of a build before it.
+	Counted *OpenCount `json:"counted,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required
@@ -123,6 +126,22 @@ type OpenVerdict struct {
 	// (Facts.NoResult), and the look asks magnum's forced re-review of the
 	// head (the factory's lookNoResult). Not stored.
 	ReReview bool `json:"-"`
+}
+
+// OpenCount is what a look that read the whole PR counted open on it,
+// whatever its verdict is and why: the one proof behind the merge line's
+// "yes" (engine.MergeLineFacts). Others are the open items of other
+// reviewers, people and bots (URL: the first one's link), Magnum the open
+// items of magnum's review that are not optional (its open P0 to P2, and
+// each of its threads whose reply waits for an answer), and Conflict a
+// conflict of the head with its base. What a loop was handed and nobody
+// answered counts, as a verdict's needs do; what waits for no one
+// (SortOpen) does not.
+type OpenCount struct {
+	Others   int    `json:"others"`
+	Magnum   int    `json:"magnum"`
+	URL      string `json:"url,omitempty"`
+	Conflict bool   `json:"conflict,omitempty"`
 }
 
 // NoResultAsk is the look's ask for magnum's forced re-review of Head,

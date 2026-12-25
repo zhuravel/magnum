@@ -14,159 +14,180 @@ import (
 	"github.com/zhuravel/magnum/internal/waits"
 )
 
-// The facts a merge line is decided from, over the whole product of what
-// the registries can say: the autofix, who fixes the PR, what holds its
-// starts, the PR's state, its loop's state, the look's verdict, the record
-// of autofix = "own", an attention and a reply. The answer is "yes" exactly
-// for the combinations mergeMayBeYes lists; a word of a later build in any
-// of them is never one.
-func TestTheDecisionIsYesOnlyForTheListedFacts(t *testing.T) {
+// mergeCase is one combination of what the registries can say of a PR of
+// yours whose checks passed and that is approved: the autofix of its watch,
+// who fixes it and whether that daemon looks or holds its starts, the PR's
+// state, its attention and a reply to magnum's review, its loop, and the
+// look's verdict: what it says, how old it is (age) and whose work it
+// counted open (open).
+type mergeCase struct {
+	autofix, state, attention, verdict string
+	age                                string // "none", "another head", "before the activity", "current"
+	open                               string // "not counted", "nothing", "others", "magnum", "conflict"
+	loop, hold                         waits.MergeFixState
+	factory, looks, reply              bool
+}
+
+const mergeLater = "a_later_builds"
+
+// The answer follows one rule over the whole product: "yes" is the look's
+// count of nothing open, not older than the PR's last activity, on a PR
+// nobody works on (yes); counted work of anyone is "not yet"; and where
+// nothing blocks and no count proves it, "not known yet" is only what a
+// running daemon clears by itself, else it is your call.
+func TestTheAnswerFollowsTheOneRule(t *testing.T) {
 	t.Parallel()
-	const later = "a_later_builds"
-	at := time.Date(2026, 10, 5, 7, 10, 0, 0, time.UTC)
-	head := statusHead
-	review := &store.ReviewSummary{RunID: "r-1", ReviewID: 1, SHA: head, Event: "COMMENT", At: at, Counts: [4]int{0, 0, 0, 2},
-		Verdict: store.VerdictNonBlocking}
-	verdict := func(v OpenVerdict) OpenVerdict {
-		v.Head, v.At = head, at.Add(2*time.Minute)
-		return v
-	}
-	verdicts := map[string]OpenVerdict{
-		"none": {}, "idle": verdict(OpenVerdict{Verdict: OpenIdle}), "off": verdict(OpenVerdict{Verdict: OpenOff}),
-		"fixing": verdict(OpenVerdict{Verdict: OpenFixing, Open: 1}), "work": verdict(OpenVerdict{Verdict: OpenWaits, Open: 1}),
-		"stop":     verdict(OpenVerdict{Verdict: OpenWaits, Open: 1, Why: (&fixwork.StopHold{Head: head}).Words()}),
-		"no fixer": verdict(OpenVerdict{Verdict: OpenWaits, Open: 1, NoFixer: true}), "waits": verdict(OpenVerdict{Verdict: OpenWaits}),
-		"end": verdict(OpenVerdict{Verdict: OpenNeedsYou, Why: fixwork.AttentionWhy(attention.KindFix)}),
-		"cap": verdict(OpenVerdict{Verdict: OpenNeedsYou, Needs: []OpenNeed{{Kind: "loop", Reason: fixwork.ReasonLoopsUsed}}}),
-		"you": verdict(OpenVerdict{Verdict: OpenNeedsYou, Needs: []OpenNeed{{Kind: "thread"}}}), "unknown": verdict(OpenVerdict{Verdict: OpenUnknown}),
-		later: verdict(OpenVerdict{Verdict: later}),
-	}
-	records := map[string]factoryread.Autofix{"none": {}, "queued": {Review: "r-1", At: at}, "refused": {Refused: "r-1", Why: factoryread.AutofixNoFixer}}
-	states := []string{store.PRBaseline, store.PRIneligible, store.PRQueued, store.PRClaiming, store.PRReviewing, store.PRVerifying, store.PRReviewed,
-		store.PRRereviewPending, store.PRPaused, store.PRNeedsAttention, store.PRClosed, store.PRReleasing, store.PRReleased, later}
-	loops := []waits.MergeFixState{waits.MergeFixNone, waits.MergeFixWorks, waits.MergeFixPushed, waits.MergeFixQueued, waits.MergeFixHeld,
-		waits.MergeFixCapped, waits.MergeFixStopped, waits.MergeFixFailed, waits.MergeFixOff, waits.MergeFixRestart, waits.MergeFixUnread,
-		waits.MergeFixStale, later}
-	seen := map[bool]int{}
-	check := func(c mergeCase) {
-		pr := store.PR{ID: 7, Number: 7, State: c.state, HeadSHA: head, ReviewedSHA: &head, ReviewedAt: &at}
-		if c.reply {
-			pr.Replies = []store.Reply{{At: at.Add(time.Minute), By: "alice"}}
+	seen := map[waits.MergeAnswer]int{}
+	for _, c := range mergeCases() {
+		l := c.line()
+		seen[l.Answer]++
+		atWork := c.atWork()
+		read := c.autofix == config.AutofixOpen && (c.age == "current" || c.age == "before the activity" && c.lookComes())
+		switch {
+		case (l.Answer == waits.MergeYes) != c.yes():
+			t.Fatalf("%+v: %q, want a yes: %v", c, l.Public, c.yes())
+		case l.Answer == waits.MergeYes && !strings.HasPrefix(l.Public, "**Merge:** yes. Nobody works on it: "):
+			t.Fatalf("%+v: %q", c, l.Public)
+		case atWork && l.Answer != waits.MergeNotYet && c.known():
+			t.Fatalf("%+v: %q, want not yet: somebody works on it", c, l.Public)
+		case read && !c.reviewComes() && slices.Contains([]string{"others", "magnum", "conflict"}, c.open) && l.Answer != waits.MergeNotYet:
+			t.Fatalf("%+v: %q, want not yet: %s is open", c, l.Public, c.open)
+		case l.Answer == waits.MergeNotKnown && c.known() && !c.lookComes():
+			t.Fatalf("%+v: %q, and no daemon clears it", c, l.Public)
+		case l.Answer == waits.MergeYourCall && c.lookComes() && c.age != "current":
+			t.Fatalf("%+v: %q, and the look decides on it soon", c, l.Public)
 		}
-		fix := mergeFix{fix: waits.MergeFix{State: c.loop, Cycle: 2, Cap: 5, Optional: c.loop == waits.MergeFixHeld}, read: true, factory: c.factory,
-			looks: c.looks, hold: c.hold, undecided: c.undecided}
-		if c.factory {
-			fix.loop = &factoryread.FixLoop{PhaseAt: at.Add(time.Minute), Autofix: records[c.record]}
-			if c.record == "none" {
-				fix.loop.PhaseAt = at.Add(-time.Hour)
+	}
+	for _, a := range []waits.MergeAnswer{waits.MergeYes, waits.MergeYourCall, waits.MergeNotYet, waits.MergeNotKnown} {
+		if seen[a] == 0 {
+			t.Errorf("no combination answers %q", a)
+		}
+	}
+}
+
+// yes is the rule for a "yes", in its own words.
+func (c mergeCase) yes() bool {
+	proof := c.autofix == config.AutofixOpen && c.age == "current" && c.open == "nothing"
+	return proof && c.known() && !c.atWork() && !c.reply && !c.waitsForYou()
+}
+
+// known reports whether this build knows the states of the PR and its loop.
+func (c mergeCase) known() bool {
+	return c.state != mergeLater && c.state != store.PRReleasing &&
+		!slices.Contains([]waits.MergeFixState{waits.MergeFixUnread, waits.MergeFixStale, mergeLater}, c.loop)
+}
+
+// lookComes reports whether a daemon looks at the PR again by itself.
+func (c mergeCase) lookComes() bool {
+	return c.autofix == config.AutofixOpen && (c.looks || !c.factory)
+}
+
+// reviewComes reports whether magnum reviews the head, or will.
+func (c mergeCase) reviewComes() bool {
+	return slices.Contains([]string{store.PRReviewing, store.PRPaused, store.PRQueued, store.PRRereviewPending}, c.state)
+}
+
+// atWork reports whether a review or a fixer is at work on the PR or comes
+// by itself: the PR's or the loop's record says so, or the look starts a
+// loop (or holds work for one) and nothing holds it back: a hold of the
+// daemon's, its silence, or your opt-out.
+func (c mergeCase) atWork() bool {
+	runs := slices.Contains([]waits.MergeFixState{waits.MergeFixWorks, waits.MergeFixQueued, waits.MergeFixPushed, waits.MergeFixRestart}, c.loop)
+	if c.loop == waits.MergeFixQueued && c.hold == waits.MergeFixOff { // its daemon starts none of it
+		return c.reviewComes()
+	}
+	starts := (c.verdict == "fixing" || c.verdict == "work") && (c.age == "current" || c.age == "before the activity")
+	return c.reviewComes() || runs || starts && c.lookComes() && c.hold == "" && c.loop != waits.MergeFixOff
+}
+
+// waitsForYou reports whether the PR is parked for a reason that is not the
+// end of its fix loop, which stands for nothing by itself.
+func (c mergeCase) waitsForYou() bool {
+	ended := slices.Contains([]waits.MergeFixState{waits.MergeFixHeld, waits.MergeFixCapped, waits.MergeFixFailed}, c.loop)
+	return c.state == store.PRNeedsAttention && !(ended && c.attention == attention.KindFix)
+}
+
+// line is the merge line of c.
+func (c mergeCase) line() waits.MergeLine {
+	reviewed := time.Date(2026, 10, 5, 7, 10, 0, 0, time.UTC)
+	head, activity := statusHead, reviewed.Add(5*time.Minute)
+	pr := store.PR{ID: 7, Number: 7, State: c.state, HeadSHA: head, ReviewedSHA: &head, ReviewedAt: &reviewed, ActivityAt: &activity}
+	if c.reply {
+		pr.Replies = []store.Reply{{At: activity.Add(time.Hour), By: "alice"}}
+	}
+	v := OpenVerdict{Head: head, At: activity}
+	switch c.age {
+	case "another head":
+		v.Head = statusPush
+	case "before the activity":
+		v.At = activity.Add(-time.Minute)
+	}
+	switch v.Verdict = c.verdict; c.verdict {
+	case "work":
+		v.Verdict, v.Open = OpenWaits, 1
+	case "your stop":
+		v.Verdict, v.Open, v.Why = OpenWaits, 1, (&fixwork.StopHold{Head: head}).Words()
+	case "no fixer":
+		v.Verdict, v.Open, v.NoFixer = OpenWaits, 1, true
+	case "the day's cap":
+		v.Verdict, v.Needs = OpenNeedsYou, []OpenNeed{{Kind: "loop", Reason: fixwork.ReasonLoopsUsed}}
+	}
+	v.Counted = map[string]*fixwork.OpenCount{"nothing": {}, "others": {Others: 2}, "magnum": {Magnum: 1}, "conflict": {Conflict: true}}[c.open]
+	fix := mergeFix{fix: waits.MergeFix{State: c.loop, Cycle: 2, Cap: 5, Optional: true}, read: true, factory: c.factory, looks: c.looks, hold: c.hold}
+	if c.factory {
+		fix.loop = &factoryread.FixLoop{PhaseAt: reviewed.Add(-time.Hour)}
+	}
+	fix = fix.held()
+	says := mergeSays{autofix: c.autofix, verdict: v, looked: c.age != "none", attention: c.attention}
+	f := waits.MergeLineFacts{Head: head, Reviewed: true, Optional: 2, CI: waits.MergeCIPassed, Decision: "APPROVED",
+		Verdict: waits.MergeVerdict{Class: waits.MergeYours}, Fresh: true}
+	review := &store.ReviewSummary{RunID: "r-1", ReviewID: 1, SHA: head, Event: "COMMENT", At: reviewed, Counts: [4]int{0, 0, 0, 2},
+		Verdict: store.VerdictNonBlocking}
+	says.decide(&f, pr, &fix, review, reviewed.Add(time.Hour))
+	f.Fix = fix.fix
+	return waits.MergeLineOf(f)
+}
+
+// mergeCases are every combination, with one state of the PR for each of
+// its rounds.
+func mergeCases() []mergeCase {
+	var looked []mergeCase
+	for _, autofix := range []string{config.AutofixNever, config.AutofixOwn, "", mergeLater} {
+		looked = append(looked, mergeCase{autofix: autofix, age: "none", open: "not counted"})
+	}
+	looked = append(looked, mergeCase{autofix: config.AutofixOpen, age: "none", open: "not counted"})
+	for _, verdict := range []string{OpenIdle, OpenOff, OpenFixing, OpenWaits, OpenNeedsYou, OpenUnknown, "work", "your stop", "no fixer",
+		"the day's cap", mergeLater} {
+		for _, age := range []string{"another head", "before the activity", "current"} {
+			for _, open := range []string{"not counted", "nothing", "others", "magnum", "conflict"} {
+				looked = append(looked, mergeCase{autofix: config.AutofixOpen, verdict: verdict, age: age, open: open})
 			}
 		}
-		fix = fix.held()
-		c.loop = fix.fix.State
-		v := verdicts[c.verdict]
-		says := mergeSays{autofix: c.autofix, verdict: v, looked: v.Verdict != "", roundOver: c.over, attention: c.attention}
-		f := waits.MergeLineFacts{Head: head, Reviewed: true, Optional: 2, CI: waits.MergeCIPassed, Decision: "APPROVED",
-			Verdict: waits.MergeVerdict{Class: waits.MergeYours}, Fresh: true}
-		f.Round, f.Look = says.decide(pr, &fix, review)
-		f.Fix = fix.fix
-		l := waits.MergeLineOf(f)
-		got, want := l.Answer == waits.MergeYes, mergeMayBeYes(c)
-		if got != want {
-			t.Fatalf("%+v: %q, want a yes: %v", c, l.Public, want)
-		}
-		if got && !strings.HasPrefix(l.Public, "**Merge:** yes. Nobody works on it: ") {
-			t.Fatalf("%+v: %q", c, l.Public)
-		}
-		seen[got]++
 	}
-	each := func(c mergeCase) { // what every autofix has
-		for _, c.factory = range []bool{false, true} {
-			for _, c.hold = range []waits.MergeFixState{"", waits.MergeFixPaused, waits.MergeFixOff} {
-				for _, c.state = range states {
-					for _, c.attention = range []string{"", attention.KindFix, attention.KindFailed} {
-						for _, c.loop = range loops {
-							for _, c.undecided = range []bool{false, true} {
-								for _, c.reply = range []bool{false, true} {
-									check(c)
-								}
-							}
+	type place struct{ state, attention string }
+	places := []place{{store.PRNeedsAttention, ""}, {store.PRNeedsAttention, attention.KindFix}, {store.PRNeedsAttention, attention.KindFailed}}
+	for _, state := range []string{store.PRReviewed, store.PRIneligible, store.PRQueued, store.PRReviewing, store.PRPaused, store.PRRereviewPending,
+		store.PRReleasing, mergeLater} {
+		places = append(places, place{state: state})
+	}
+	loops := []waits.MergeFixState{waits.MergeFixNone, waits.MergeFixWorks, waits.MergeFixPushed, waits.MergeFixQueued, waits.MergeFixHeld,
+		waits.MergeFixCapped, waits.MergeFixStopped, waits.MergeFixFailed, waits.MergeFixOff, waits.MergeFixRestart, waits.MergeFixUnread,
+		waits.MergeFixStale, mergeLater}
+	var out []mergeCase
+	for _, c := range looked {
+		for _, p := range places {
+			c.state, c.attention = p.state, p.attention
+			for _, c.loop = range loops {
+				for _, c.hold = range []waits.MergeFixState{"", waits.MergeFixPaused, waits.MergeFixOff} {
+					for who := range 3 {
+						c.factory, c.looks = who > 0, who > 1
+						for _, c.reply = range []bool{false, true} {
+							out = append(out, c)
 						}
 					}
 				}
 			}
 		}
 	}
-	for _, autofix := range []string{config.AutofixNever, "", later} {
-		each(mergeCase{autofix: autofix, verdict: "none", record: "none"})
-	}
-	for _, looks := range []bool{false, true} {
-		for name := range verdicts {
-			each(mergeCase{autofix: config.AutofixOpen, verdict: name, record: "none", looks: looks})
-		}
-		for name := range records {
-			for _, over := range []bool{false, true} {
-				each(mergeCase{autofix: config.AutofixOwn, verdict: "none", record: name, looks: looks, over: over})
-			}
-		}
-	}
-	if seen[true] == 0 || seen[false] == 0 {
-		t.Errorf("the product has %d yes and %d others", seen[true], seen[false])
-	}
-}
-
-// mergeCase is one combination of TestTheDecisionIsYesOnlyForTheListedFacts:
-// over says that the end of the review's round is over for magnum's own
-// loop, record what the factory's autofix = "own" recorded of the review.
-type mergeCase struct {
-	autofix, state, attention, verdict, record string
-	loop, hold                                 waits.MergeFixState
-	factory, looks, undecided, reply, over     bool
-}
-
-// mergeMayBeYes lists the facts under which nobody still comes to a PR
-// whose checks, approval and findings are clear.
-func mergeMayBeYes(c mergeCase) bool {
-	ended := c.loop == waits.MergeFixHeld || c.loop == waits.MergeFixCapped || c.loop == waits.MergeFixFailed
-	startable := c.loop == waits.MergeFixNone || c.loop == waits.MergeFixStopped
-	switch {
-	case !ended && !startable && c.loop != waits.MergeFixOff: // a fixer works, waits in line or cannot be told
-		return false
-	case c.undecided: // the review of its push is not taken in yet
-		return false
-	case c.state == store.PRNeedsAttention && (c.attention != attention.KindFix || !ended): // parked for something else than the loop's end
-		return false
-	case c.state != store.PRNeedsAttention && !slices.Contains([]string{store.PRReviewed, store.PRIneligible, store.PRBaseline}, c.state):
-		return false
-	}
-	held := c.hold != "" && (startable || c.loop == c.hold) // a loop that is due does not start
-	switch c.autofix {
-	case config.AutofixNever:
-		return !c.reply
-	case config.AutofixOpen:
-		switch c.verdict {
-		case "idle":
-			return true // it decided with the reply
-		case "off":
-			return !c.reply
-		case "fixing", "work":
-			return !c.reply && held
-		case "stop", "no fixer":
-			return !c.reply && (held || startable)
-		case "end":
-			return !c.reply && ended
-		case "cap":
-			return !c.reply && startable
-		}
-	case config.AutofixOwn:
-		switch {
-		case c.reply:
-			return false
-		case !startable:
-			return true
-		case !c.factory:
-			return c.over
-		}
-		return c.record != "none" || c.hold == waits.MergeFixOff
-	}
-	return false
+	return out
 }

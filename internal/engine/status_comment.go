@@ -933,7 +933,7 @@ func (e *Engine) writeStatus(ctx context.Context, repo store.Repo, pr store.PR, 
 	shown, _ := e.getKV(ctx, kvPRFactoryStatus(pr.ID))
 	part, partSum := e.factoryPart(repo, pr, factoryEnd(pr, v), now)
 	// The merge line of an own PR (status_comment_merge.go) leads the
-	// comment and is kept apart the same way, by a sum of its own.
+	// comment and is kept apart the same way, by its own words.
 	merge := e.statusMergeLine(ctx, repo, pr, v, now)
 	if rec.ID != 0 && sum == rec.Sum && partSum == shown && !merge.changed() {
 		if v.ends { // the comment says it already: it ends as it stands

@@ -16,43 +16,19 @@ const (
 	mergeNobodys = "**Merge:** not known yet. Magnum cannot tell who works on it: Magnum cannot tell whether a review or a fix of `a1b2c3d` still comes. 2 optional left."
 )
 
-// A factory that stopped keeps its last verdict only while nothing happened
-// on the PR since: a comment or a review after it was looked at by nobody,
-// so the line is not known. Without one, the silence rewrites nothing.
-func TestAStoppedFactoryDoesNotAnswerForANewerActivity(t *testing.T) {
-	h := mergeLineHarness(t)
-	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
-	db := h.mergeFactory(pr)
-	h.cfg.Pipeline.Autofix = config.AutofixOpen
-	h.mergeWork(db, "idle", h.clock.Now(), statusHead, 0, 0, "", "")
-	h.mergeVerdict(OpenVerdict{Verdict: OpenIdle, Why: "nothing open at a1b2c3d", Head: statusHead, At: h.clock.Now()})
-	decided := h.clock.Now()
-	h.advance(time.Hour) // the factory looked last before that
-	quiet, commented := h.pr(7), h.pr(7)
-	quiet.ActivityAt, commented.ActivityAt = new(decided.Add(-time.Minute)), new(decided.Add(time.Minute))
-	if got := h.mergeLineOfPR(quiet); got != mergeLineIdle {
-		t.Errorf("no activity since the verdict: %q\nwant %q", got, mergeLineIdle)
-	}
-	if got := h.mergeLineOfPR(commented); got != mergeNotLooked {
-		t.Errorf("a comment after the verdict of a factory that stopped: %q\nwant %q", got, mergeNotLooked)
-	}
-	h.mergeLooked(h.clock.Now())
-	if got := h.mergeLineOfPR(commented); got != mergeLineIdle {
-		t.Errorf("the same comment, with a factory that looks: %q\nwant %q", got, mergeLineIdle)
-	}
-}
-
 // Where no look reads the PR (autofix never or own), what magnum's own rows
 // still hold for the author is no "yes": an attention of another kind than
 // the fix loop's end, and a reply to magnum's review that no round
-// re-decides. Under a look, a reply newer than its verdict is not known.
+// re-decides. Under a look, a reply newer than its verdict is not known, and
+// one it counted with is taken in.
 func TestAnAttentionOrAReplyIsNeverYes(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
+	h.advance(mergeOwnStart) // no loop of autofix = "own" comes of the review any more
 	for _, autofix := range []string{config.AutofixNever, config.AutofixOwn} {
 		h.cfg.Pipeline.Autofix = autofix
-		if got := h.mergeLineNow(); got != mergeLineYes {
-			t.Fatalf("%s, nothing held: %q\nwant %q", autofix, got, mergeLineYes)
+		if got := h.mergeLineNow(); got != mergeLineYours {
+			t.Fatalf("%s, nothing held: %q\nwant %q", autofix, got, mergeLineYours)
 		}
 		parked := h.pr(7)
 		parked.State = store.PRNeedsAttention
@@ -74,8 +50,8 @@ func TestAnAttentionOrAReplyIsNeverYes(t *testing.T) {
 		name string
 		at   time.Time
 		want string
-	}{{"decided before the reply", *pr.ReviewedAt, mergeNotLooked}, {"decided after the reply", pr.ReviewedAt.Add(2 * time.Minute), mergeLineIdle}} {
-		b, err := json.Marshal(OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: c.at})
+	}{{"decided before the reply", *pr.ReviewedAt, mergeNotLooked}, {"decided after the reply", pr.ReviewedAt.Add(2 * time.Minute), mergeLineYes}} {
+		b, err := json.Marshal(OpenVerdict{Verdict: OpenIdle, Head: statusHead, At: c.at, Counted: &fixwork.OpenCount{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,9 +65,8 @@ func TestAnAttentionOrAReplyIsNeverYes(t *testing.T) {
 }
 
 // A state this build does not know is not known, never "nobody works on it":
-// a state of the PR, a phase of the factory's loop, an autofix. So is a loop
-// whose push magnum reviewed with nothing left, until the factory's next
-// tick decides on that review.
+// a state of the PR, a phase of the factory's loop. An autofix it does not
+// know looks at nothing: your call.
 func TestAStateNobodyListedIsNeverYes(t *testing.T) {
 	h := mergeLineHarness(t)
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
@@ -103,8 +78,8 @@ func TestAStateNobodyListedIsNeverYes(t *testing.T) {
 		}
 	}
 	h.cfg.Pipeline.Autofix = "a_later_builds"
-	if got := h.mergeLineNow(); got != mergeNotLooked {
-		t.Errorf("an autofix nobody knows: %q\nwant %q", got, mergeNotLooked)
+	if got := h.mergeLineNow(); got != mergeLineYours {
+		t.Errorf("an autofix nobody knows: %q\nwant %q", got, mergeLineYours)
 	}
 	h.cfg.Pipeline.Autofix = config.AutofixNever
 	db := h.mergeFactory(pr)
@@ -119,10 +94,6 @@ func TestAStateNobodyListedIsNeverYes(t *testing.T) {
 	if got := h.mergeLineNow(); got != unread {
 		t.Errorf("a phase nobody knows: %q\nwant %q", got, unread)
 	}
-	h.mergeWork(db, "reviewing", h.clock.Now(), statusHead, 5, 5, "", "")
-	if got := h.mergeLineNow(); got != mergeNotLooked {
-		t.Errorf("a loop that has not decided on the review of its push: %q\nwant %q", got, mergeNotLooked)
-	}
 }
 
 // The line does not flip: over the same facts it says the same at two ticks
@@ -133,33 +104,25 @@ func TestTheLineIsTheSameFiveMinutesLater(t *testing.T) {
 	pr := h.mergeReviewed(mergeOwn(statusHead), mergeResultProblem)
 	db := h.mergeFactory(pr)
 	at := h.clock.Now()
-	sums, err := h.st.LastReviewSummaries(h.ctx, []int64{pr.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := sums[pr.ID].RunID
 	open := func(why, more string) string {
 		return `{"verdict":"waits","why":"` + why + `","open":1,"head":"` + statusHead + `","at":"` + store.FormatTime(at) + `"` + more + `}`
 	}
 	until := `,"until":"` + store.FormatTime(at.Add(3*time.Minute)) + `"`
 	const inLine, nobody = "**Merge:** not yet. The fixer waits in line: " + mergeLeft, mergeNobody
 	for _, c := range []struct {
-		name, autofix, phase, loop, verdict, record string
-		paused                                      bool
-		want                                        string
+		name, autofix, phase, loop, verdict string
+		paused                              bool
+		want                                string
 	}{
-		{"a wait that ends between the ticks", "open", "idle", "", open("settling", until), "", false, inLine},
-		{"a start only you free", "open", "idle", "", open("no fixer role", until+`,"no_fixer":true`), "", false,
+		{"a wait that ends between the ticks", "open", "idle", "", open("settling", until), false, inLine},
+		{"a start only you free", "open", "idle", "", open("no fixer role", until+`,"no_fixer":true`), false,
 			nobody + "no fixer can work on this PR, " + mergeLeft},
-		{"a wait that names no end, after a stop that ended", "open", "idle", `{"ended":"stopped"}`, open("the PR changed during the look", ""), "", false, inLine},
-		{"your stop", "open", "idle", `{"ended":"stopped"}`, open((&fixwork.StopHold{Head: statusHead}).Words(), ""), "", false,
+		{"a wait that names no end, after a stop that ended", "open", "idle", `{"ended":"stopped"}`, open("the PR changed during the look", ""), false, inLine},
+		{"your stop", "open", "idle", `{"ended":"stopped"}`, open((&fixwork.StopHold{Head: statusHead}).Words(), ""), false,
 			nobody + "the author stopped the fix loop, " + mergeLeft},
-		{"a loop a pause holds back", "open", "idle", "", open("paused by you", ""), "", true, nobody + "automatic fixes are paused, " + mergeLeft},
-		{"a fix queued before the pause", "open", "queued", "", open("queued", ""), "", true, inLine},
-		{"own, before the factory queues it, under a pause", "own", "idle", "", "", "", true, inLine},
-		{"own, once the factory queued it, under the pause", "own", "queued", "", "", `{"review":"` + run + `","at":"` + store.FormatTime(at) + `"}`, true, inLine},
-		{"own, refused for good", "own", "idle", "", "", `{"refused":"` + run + `","why":"no_fixer","at":"` + store.FormatTime(at) + `"}`, false,
-			nobody + "no fixer can work on this PR, " + mergeLeft},
+		{"a loop a pause holds back", "open", "idle", "", open("paused by you", ""), true, nobody + "automatic fixes are paused, " + mergeLeft},
+		{"a fix queued before the pause", "open", "queued", "", open("queued", ""), true, inLine},
+		{"own, once the factory queued it, under the pause", "own", "queued", "", "", true, inLine},
 	} {
 		h.cfg.Pipeline.Autofix = c.autofix
 		phased := pr.ReviewedAt.Add(-time.Hour)
@@ -168,7 +131,6 @@ func TestTheLineIsTheSameFiveMinutesLater(t *testing.T) {
 		}
 		h.mergeWork(db, c.phase, phased, statusHead, 1, 5, "", c.loop)
 		h.mergeFile("open.json", c.verdict)
-		h.mergeFile("autofix.json", c.record)
 		h.mergePause(c.paused)
 		for tick := range 2 {
 			h.mergeLooked(h.clock.Now())

@@ -13401,23 +13401,26 @@ func MergeLineFacts(ctx context.Context, st *store.Store, cfg *config.Config, lo
     the merge facts the poll recorded there and loops, the caller's read of the
     factory; it calls GitHub for none of them. The round is the PR's state (a
     round under way, or one that waits: queued, a re-review pending, claimed).
-    The counts are those of magnum's last review when it is of the head and its
-    result reads (store.LastReviewSummaries; a review of the head without one is
-    ReviewUnread): the open P0 to P2, new and still open, without the calls that
+    The counts are those of magnum's last review when it is of the head and
+    its result reads (store.LastReviewSummaries; a review of the head without
+    one is ReviewUnread; one that `magnum approve` or `magnum request-changes`
+    posted has none of its own, and the last run's of the same head goes on:
+    mergeReview): the open P0 to P2, new and still open, without the calls that
     are among them, the optional items the status comment's posted line counts,
     and whether its verdict is blocking. The fix loop is the factory's of a PR
     it fixes (its owner row, fixwork.FactoryFixes), else magnum's own rows,
-    and the look what the watch's automatic fix says of the head (readMergeSays,
-    mergeSays.decide), which also reads what keeps a loop from starting into
-    the loop's state. The calls are those on problems: a call on an optional
-    item is among the optional items, never both. The checks are the head's as
-    the merge judge reads the required ones, then its rollup (mergeLineCI);
-    the review gate is unread while the registry holds none; the verdict is
-    the judge's (waits.JudgeMerge over ReadMergeFacts), and the staging deploy
-    what the registry's staging record and the head's file list say comes
-    before the merge (mergeLineStaging). Fresh is false when a read failed,
-    the factory's registry included; a record that does not parse is a fact of
-    its own (waits.MergeFixUnread, waits.MergeLookUnknown), never that.
+    and what its look counted open, with whether that proves the count,
+    comes from the look's verdict (readMergeSays, mergeSays.decide), which also
+    reads what keeps a loop from starting into the loop's state. The calls are
+    those on problems: a call on an optional item is among the optional items,
+    never both. The checks are the head's as the merge judge reads the required
+    ones, then its rollup (mergeLineCI); the review gate is unread while the
+    registry holds none; the verdict is the judge's (waits.JudgeMerge over
+    ReadMergeFacts), and the staging deploy what the registry's staging record
+    and the head's file list say comes before the merge (mergeLineStaging).
+    Fresh is false when a read failed, the factory's registry included; a record
+    that does not parse is a fact of its own (waits.MergeFixUnread), or none,
+    never that.
 
 func NotesDir(l paths.Layout, owner, repo string) string
     NotesDir is the harness directory next to the notes file: the notes path
@@ -15799,14 +15802,12 @@ type MergeFactory struct {
 	Paused bool
 }
     MergeFactory is one read of the factory for the merge lines: its fix
-    loops (factoryread.ReadFixLoops, ReadEveryFixLoop) and whether its
-    daemon still looks at the PRs it fixes (Looks: its last look, look.json,
-    within fixwork.OpenStalePolls of its polls). Records of a factory that no
-    longer looks say what was, not what is: a loop they show at work, in line
-    or under review is not known then, and so is a loop its look would start;
-    a loop they show stopped still is, and so is a verdict that nothing is open:
-    a factory that does not look starts no fix. Paused is whether a pause is
-    asked of it (FactoryPaused): it starts no loop until that ends.
+    loops (factoryread.ReadFixLoops, ReadEveryFixLoop) and whether its daemon
+    still looks at the PRs it fixes (Looks: its last look, look.json, within
+    fixwork.OpenStalePolls of its polls). Records of a factory that no longer
+    looks say what was, not what is: a loop they show at work, in line or under
+    review is not known then, and it starts no loop. Paused is whether a pause
+    is asked of it (FactoryPaused): it starts no loop until that ends.
 
 type MergeLoops func() (MergeFactory, error)
     MergeLoops gives the factory's read (MergeFactory) to MergeLineFacts, which
@@ -26924,20 +26925,6 @@ const (
 )
     The kinds of a task's files the retro's classifier reads (TaskFile.Kind).
 
-const (
-	AutofixOwnPush = "own_push" // a review of a head the loop itself pushed, or one a cycle of it fixed: the loop's own, and it ended
-	AutofixNoFixer = "no_fixer" // no fixer can start on the PR: no fixer role its watch resolves, or its kind is off the PR
-)
-    Why autofix = "own" refuses a review for good (Autofix.Why).
-
-const (
-	AutofixFile = "autofix.json"
-)
-    The files of a PR work's folder ReadFixLoops reads: the loop's record,
-    its turn's, its verdict, the held merge's and autofix = "own"'s (the
-    factory's fix_loop.go, fix_session.go, fix_open.go, fix_held_merge.go and
-    fix_autofix.go).
-
 const CIPushedFile = "pushed.json"
     CIPushedFile is the factory's record of its last push in a PR work's folder
     (the factory's fix_ci_push.go), kept until its CI start decided on the push.
@@ -27027,21 +27014,6 @@ func WorkNodes(ctx context.Context, l paths.Layout, repo string, number int) ([]
 
 
 TYPES
-
-type Autofix struct {
-	Review  string    `json:"review"`
-	At      time.Time `json:"at"`
-	Refused string    `json:"refused"`
-	Why     string    `json:"why"`
-}
-    Autofix is what the factory's autofix = "own" last decided on a review
-    of magnum's of one PR (autofix.json in the PR work's folder, which the
-    factory's fix_autofix.go writes): the run of the review it queued a loop on
-    (Review), recorded at At, right before the queue, and the run of the one
-    it refuses to queue a loop on for a reason that does not clear by itself
-    (Refused), with that reason (Why: AutofixOwnPush, AutofixNoFixer; another
-    word is a later build's). The review side's merge line reads the refusal:
-    no fixer comes for that review.
 
 type CIRecords struct {
 	Start fixwork.CIStart
@@ -27174,7 +27146,6 @@ type FixLoop struct {
 	// registry older than the column), kept until magnum's flag of the PR
 	// reads back: the factory screen names it as the PR's flag.
 	CodexMark *fixwork.CodexMark
-	Autofix   Autofix
 }
     FixLoop is the factory's fix work on one of your PRs, as a reader of the
     PR's fix data shows it: the PR, its PR work row (Work, its id), where the
@@ -27214,9 +27185,7 @@ type FixLoop struct {
     whose safer option the PR's fixers took by default: information, no call,
     whose threads `magnum fix --decide` takes once the loop ended. LocalDefaults
     are the defaults the fixers took on the local review's findings, information
-    as well, which no thread carries. Autofix is what autofix = "own" last
-    decided on a review of magnum's (autofix.json; zero for none, or one that
-    does not read).
+    as well, which no thread carries.
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -30998,6 +30967,21 @@ func OpenCIOf(pr store.PR, required store.RequiredChecks, strict bool, enforced 
     check has run) waiting for it. An enforced check is missing either way,
     and goes before the rollup's failure, which may be a check nobody requires.
 
+type OpenCount struct {
+	Others   int    `json:"others"`
+	Magnum   int    `json:"magnum"`
+	URL      string `json:"url,omitempty"`
+	Conflict bool   `json:"conflict,omitempty"`
+}
+    OpenCount is what a look that read the whole PR counted open on it,
+    whatever its verdict is and why: the one proof behind the merge line's
+    "yes" (engine.MergeLineFacts). Others are the open items of other reviewers,
+    people and bots (URL: the first one's link), Magnum the open items of
+    magnum's review that are not optional (its open P0 to P2, and each of its
+    threads whose reply waits for an answer), and Conflict a conflict of the
+    head with its base. What a loop was handed and nobody answered counts,
+    as a verdict's needs do; what waits for no one (SortOpen) does not.
+
 type OpenNeed struct {
 	Kind   string     `json:"kind"`
 	Reason NeedReason `json:"reason,omitempty"`
@@ -31037,6 +31021,9 @@ type OpenVerdict struct {
 	// you move (Ledger.WaitNoFixer): the wait's end (Until) is only when the
 	// look asks again, and no loop comes after it by itself.
 	NoFixer bool `json:"no_fixer,omitempty"`
+	// Counted is what the look counted open on the PR (countOpen); nil when
+	// it could not count, and in a verdict of a build before it.
+	Counted *OpenCount `json:"counted,omitempty"`
 	// Leftovers: the verdict needs you for what loops left (rule 8), which
 	// the look raises to needs_attention; Late: for magnum's late review
 	// (rule 5), which it toasts once per head; Dispatch: for a required
@@ -54714,7 +54701,7 @@ type PROpen struct {
 	// local form ("merge: not yet · waits for you: decide \"...\" · 5 optional
 	// left"), which the card shows, and Short the board's word ("yes",
 	// "review", "fixing 2/5", "your call", "cap 5/5", "blocking", "CI red",
-	// "approval", "waits", "looking"; waits.MergeLine.Short, at most
+	// "approval", "2 threads", "looking"; waits.MergeLine.Short, at most
 	// waits.MergeShortMax cells), which the row's tag says. "" from a
 	// source that reads none: the tag then says "looking". The card says
 	// Verdict and Why under the line where the look waits, fixes, is off
@@ -56318,6 +56305,10 @@ func MergeOnset(f MergeFacts, review time.Time) (time.Time, string)
     that fact was ("rev-ann approved", "CI passed at a1b2c3d", "magnum's review
     at a1b2c3d"). Zero and "" when f and review know none of them.
 
+func MergePromises(line string) bool
+    MergePromises reports whether line, a merge line in GitHub's form, tells the
+    author that the merge is theirs: "yes" or "your call".
+
 func NewApprovalOnset(f MergeFacts, login string, pushes []Push) (time.Time, string)
     NewApprovalOnset is since when a merge waits on a new approval of login,
     whose newest approval in f is of an older commit than f's head:
@@ -56712,6 +56703,7 @@ type MergeAnswer string
 
 const (
 	MergeYes      MergeAnswer = "yes"
+	MergeYourCall MergeAnswer = "your call"
 	MergeNotYet   MergeAnswer = "not yet"
 	MergeNotKnown MergeAnswer = "not known yet"
 )
@@ -56819,7 +56811,6 @@ const (
 	MergeFixFailed   MergeFixState = "failed"
 	MergeFixOff      MergeFixState = "off"
 	MergeFixPaused   MergeFixState = "paused"
-	MergeFixEnded    MergeFixState = "ended"
 	MergeFixNoFixer  MergeFixState = "no_fixer"
 	MergeFixDailyCap MergeFixState = "daily_cap"
 	MergeFixRestart  MergeFixState = "restart"
@@ -56837,10 +56828,8 @@ const (
     author's opt-out, or the fixes of the daemon that fixes it switched off).
     MergeFixPaused: the daemon that fixes the PR is paused, so a loop that would
     be due starts none until the pause ends; a loop that is asked or queued
-    already is MergeFixQueued under a pause too. MergeFixEnded: the loop ended,
-    and the daemon that fixes the PR starts no other on the head's review
-    (a review of the loop's own push). MergeFixNoFixer: no fixer can work
-    on the PR (none set up for its repository, or its kind is off the PR).
+    already is MergeFixQueued under a pause too. MergeFixNoFixer: no fixer can
+    work on the PR (none set up for its repository, or its kind is off the PR).
     MergeFixDailyCap: the loops the daemon that fixes the PR may start on it
     in a day are used up, so it starts no other until one of them is a day old.
     MergeFixRestart: its next cycle waits for magnum's restart (a drain held
@@ -56853,34 +56842,29 @@ type MergeLine struct {
 	Public string
 	Local  string
 	Short  string
+	Keeps  bool
 }
     MergeLine is the merge line in its forms: the answer, GitHub's form (Public,
     markdown, in the third person), the long local form (Local, in the second
     person, for the board's card and `magnum status`), the board's word (Short:
-    "yes", "review", "fixing 2/5", "fixing", "your call", "needs you", "cap
-    5/5", "cap", "stopped", "off", "paused", "ended", "no fixer", "daily cap",
-    "2 to fix", "to fix", "blocking", "CI red", "CI runs", "no CI", "approval",
-    "changes", "conflicts", "draft", "behind", "deploy", "deploying",
-    "retrying", "waits", "looking"), never longer than MergeShortMax.
+    "yes", "your call", "review", "fixing 2/5", "fixing", "needs you",
+    "cap 5/5", "cap", "stopped", "off", "paused", "no fixer", "daily cap", "2
+    to fix", "to fix", "blocking", "2 threads", "threads", "CI red", "CI runs",
+    "no CI", "approval", "changes", "conflicts", "draft", "behind", "deploy",
+    "deploying", "retrying", "looking"), never longer than MergeShortMax. Keeps
+    says that the line waits for nothing but a look at the PR's last activity
+    (MergeLineFacts.Moved): a posted line that promised nothing (MergePromises)
+    stands until then.
 
 func MergeLineOf(f MergeLineFacts) MergeLine
-    MergeLineOf is the merge line of f. "yes" needs all of these read and clear:
-    the head reviewed with a verdict that is not blocking, no round in flight
-    or due, no loop at work, in line or due, a loop record that reads and
-    is current, a look that decided on the head with nothing open (where an
-    automatic fix covers the PR), no call open, no P0 to P2 open, the checks
-    passed (or none to pass), the review gate read, the merge the author's by
-    the merge judge, no staging deploy first, and fresh facts. That no review
-    and no fixer can still start is one positive proof (mergeAtRest): a state
-    it does not list is never "yes". While magnum reviews the head, or waits to,
-    the line names no block and no optional count: that review says them.
-    A loop that stopped (for the author's decision on optional items alone,
-    at its cap, by the author's stop, on an error, with fixes off or paused,
-    at its own end, for want of a fixer, at the day's cap of loops) is named
-    only while a problem or a call is left for it and nobody works on the PR:
-    with only optional items left the answer is "yes". Facts that are not fresh
-    say nothing of the PR: the line is not known yet, and names neither who
-    works on it nor a block, which may be over.
+    MergeLineOf is the merge line of f. "not yet" names who works on the PR and
+    what blocks its merge; while magnum reviews the head, or waits to, the line
+    names no block and no optional count: that review says them. Without either,
+    "not known yet" says what magnum has not read (mergeUnknown), "yes" needs
+    the one proof (mergeProven), and what is left is the author's call. A loop
+    that stopped is named only while something is left for it and nobody works
+    on the PR. Facts that are not fresh say nothing of the PR: the line is not
+    known yet, and names neither who works on it nor a block, which may be over.
 
 type MergeLineFacts struct {
 	Head         string
@@ -56889,7 +56873,11 @@ type MergeLineFacts struct {
 	Blocking     bool
 	Round        MergeRound
 	Fix          MergeFix
-	Look         MergeLook
+	Due          bool
+	Proof        MergeProof
+	Open         MergeOpen
+	Moved        bool
+	Author       bool
 	Problems     int
 	Optional     int
 	Calls        []MergeCall
@@ -56900,45 +56888,36 @@ type MergeLineFacts struct {
 	Staging      MergeStaging
 	Fresh        bool
 }
-    MergeLineFacts are what MergeLineOf decides from: the PR's head; whether
-    magnum's last review is of it, with a result that reads (Reviewed; a review
-    of the head whose result does not read is ReviewUnread) and a blocking
-    verdict (Blocking); the review round of the head (Round); the fix loop (Fix)
-    and what the automatic fix says of the head (Look); the open P0 to P2 the
-    last review recorded beyond the calls (Problems) and its optional items
-    (Optional: the P3s, new or still open, and the simplifications, the number
-    the status comment's posted line says); the calls the loop left the author
-    (Calls); the checks at the head (CI); GitHub's review decision (Decision:
-    APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED, "" when the base requires
-    no review; GateUnread while magnum has not read it) and the merge judge's
-    verdict over the same facts (Verdict); the staging deploy before the merge
-    (Staging); and whether the reads worked (Fresh: false when the registry or
-    the factory's registry failed, which a later read mends; a record that does
-    not parse is a fact of its own, never this).
+    MergeLineFacts are what MergeLineOf decides from: the PR's head;
+    whether magnum's last review is of it, with a result that reads (Reviewed;
+    a review of the head whose result does not read is ReviewUnread) and a
+    blocking verdict (Blocking); the review round of the head (Round); the
+    fix loop (Fix) and whether one that has not begun is due by itself (Due);
+    what the look counted open (Open) and whether that proves the count (Proof),
+    and whether a look that decided on this head has only the PR's last activity
+    to take in (Moved); whether the PR waits for its author for a reason of
+    its own (Author: an attention that is no end of its fix loop, a reply to
+    magnum's review that nobody re-decides); the open P0 to P2 the last review
+    recorded beyond the calls (Problems) and its optional items (Optional:
+    the P3s, new or still open, and the simplifications, the number the status
+    comment's posted line says); the calls the loop left the author (Calls);
+    the checks at the head (CI); GitHub's review decision (Decision: APPROVED,
+    REVIEW_REQUIRED, CHANGES_REQUESTED, "" when the base requires no review;
+    GateUnread while magnum has not read it) and the merge judge's verdict over
+    the same facts (Verdict); the staging deploy before the merge (Staging); and
+    whether the reads worked (Fresh: false when the registry or the factory's
+    registry failed, which a later read mends; a record that does not parse is a
+    fact of its own, never this).
 
-type MergeLook string
-    MergeLook is what the PR's automatic fix says of the head: the look of
-    autofix = "open" (its verdict), or autofix = "own"'s start of a loop on
-    magnum's review.
-
-const (
-	MergeLookNone     MergeLook = ""
-	MergeLookIdle     MergeLook = "idle"
-	MergeLookDue      MergeLook = "due"
-	MergeLookWaits    MergeLook = "waits"
-	MergeLookNeedsYou MergeLook = "needs_you"
-	MergeLookUnknown  MergeLook = "unknown"
-)
-    The looks. MergeLookNone: no loop comes by itself: no automatic fix covers
-    the PR, or what it says is the loop's own stop, which the loop's state
-    says (the author's stop, a pause, fixes off, a loop held for the author).
-    MergeLookIdle: it decided on the head, after magnum's review of it, and
-    nothing is open. MergeLookDue: a loop is due by itself (it starts one, or
-    work waits for a start that comes with no move of the author's: the settle,
-    quiet hours, a start's backoff). MergeLookWaits: it waits for something
-    that moves by itself, with no work for the fixer yet. MergeLookNeedsYou:
-    only the author can move the PR. MergeLookUnknown: it has not decided on
-    this head since magnum's review, or magnum cannot tell what it decided.
+type MergeOpen struct {
+	Others, Magnum int
+	URL            string
+	Conflict       bool
+}
+    MergeOpen is what the last look that counted found open on the PR's head
+    (fixwork.OpenCount), without the items the calls name: the items of other
+    reviewers (URL: the first one's link, "" when not known), those of magnum's
+    review that are not optional, and a conflict with the base.
 
 type MergePastFacts struct {
 	Head    string
@@ -56952,6 +56931,22 @@ type MergePastFacts struct {
     when (At; zero when no read of the head worked), when a read was last tried
     (TriedAt) and why that try failed (Err, "" when it worked). A failed try
     keeps the answer before it: it says nothing itself.
+
+type MergeProof string
+    MergeProof is whether a look of the PR's automatic fix counted what is open
+    on it (MergeOpen) since the PR's last activity.
+
+const (
+	MergeProofNone    MergeProof = ""
+	MergeProofSoon    MergeProof = "soon"
+	MergeProofCounted MergeProof = "counted"
+)
+    The proofs. MergeProofNone: no look did, and none comes by itself:
+    no automatic fix looks at the PR, the look leaves it alone or cannot count,
+    or its daemon stopped before the last activity. MergeProofSoon: none did
+    yet, and a daemon that looks will by itself. MergeProofCounted: one did;
+    MergeLineFacts.Open is all there is. A word this build does not know is
+    none.
 
 type MergeRound string
     MergeRound is the review round of the PR's head: none, one that waits to
