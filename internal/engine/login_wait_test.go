@@ -267,6 +267,19 @@ func TestTheStatusCommentNamesALoginWait(t *testing.T) {
 	}
 }
 
+// The merge line leads the same comment of an own PR: it does not say that
+// magnum reviews now while the lines under it say that the review waits for
+// a login.
+func TestTheMergeLineOfARoundPausedForItsLoginSaysThatItWaits(t *testing.T) {
+	h := mergeLineHarness(t)
+	h.mergeReviewed(mergeOwn(statusHead), mergeResultOptional)
+	pr := h.pr(7)
+	pr.State, pr.LastError = store.PRPaused, new(pipeline.OutcomeLoginRequired+": judge waits for the login of "+agents.KindCodex)
+	if got := h.mergeLineOfPR(pr); !strings.Contains(got, "waits in line") || strings.Contains(got, "Magnum reviews") {
+		t.Fatalf("the merge line reads %q, want a review that waits", got)
+	}
+}
+
 // PRs older builds parked because a login was gone go back in line once it
 // is back, at a running daemon and at its start; one parked on a real
 // dialog, or on a blocker its judge wrote, stays, and so does each while

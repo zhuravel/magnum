@@ -415,12 +415,16 @@ func mergeLoopsUsed(needs []OpenNeed) bool {
 // mergeRound is the review round of pr's head, by its state: one under
 // way (reviewing, verifying, paused), one that waits to start (queued, a
 // re-review pending, which a reply its judge has not re-decided is too,
-// or claimed), or none, for the states listed as such and for a paused round
+// or claimed; a round paused for a lost login waits too, as the comment's
+// own lines say: login_wait.go), or none, for the states listed as such and for a paused round
 // of a muted PR, which goes on for nobody; a state it does not list is
 // unknown.
 func mergeRound(pr store.PR) waits.MergeRound {
 	if pr.State == store.PRPaused && pr.Muted {
 		return waits.MergeRoundNone
+	}
+	if pausedForLogin(pr) {
+		return waits.MergeRoundDue
 	}
 	switch pr.State {
 	case store.PRReviewing, store.PRVerifying, store.PRPaused:

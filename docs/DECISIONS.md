@@ -9832,6 +9832,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     said that the review failed), and `magnum status` names what the last dispatch said holds a paused round
     instead of "waiting for the tool pause to end". A round paused behind a pinned or held slot is "held on Magnum's
     side" there, not in progress.
+    The merge line above it, on your own PR, says that the review waits in line, not that magnum reviews now.
   - The events, fixed shape: `login.incident`, `login.repair_begin`, `login.repair_none`, `login.repair_failed`,
     `login.repaired`, `login.needs_person`, each with `incident`, `session`, `role`, `kind`, `run`, `cause`,
     `failed_at` and `at`. Events and kv do for the query; a table of its own would hold the same.
