@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -258,15 +259,7 @@ func TestTheDaemonTellsOfAllStuckPRsInOneMessage(t *testing.T) {
 	h := newHarness(t)
 	h.e.cfg.Nudge.QuietHours = ""
 	first := h.blockedPR2()
-	stick := func(n int) {
-		t.Helper()
-		up, err := h.st.UpsertPRFromGitHub(h.ctx, store.GitHubPR{RepoID: first.RepoID, NodeID: fmt.Sprintf("PR_%d", n), Number: n, HeadSHA: "c1",
-			URL: fmt.Sprintf("https://github.com/talkable/talkable/pull/%d", n), GHState: store.GHOpen, InitialState: store.PRNeedsAttention, Identity: first.Identity})
-		if err != nil {
-			t.Fatal(err)
-		}
-		h.e.setKV(h.ctx, KVPRAttention(up.PR.ID), attention.KindAgentBusy)
-	}
+	stick := func(n int) { h.stickPR(first, n) }
 	stick(3)
 	pushed := h.phone()
 	h.phoneErr = &execx.ExitError{Code: 1}
@@ -310,4 +303,99 @@ func TestARaiseAfterAnOwedAlertGoesAtOnce(t *testing.T) {
 	h.clock.Add(2 * time.Hour)
 	pause()
 	h.wantPushes(pushed, "raised again", 2)
+}
+
+// Also from the daemon in the job's place: the day's wait comes only after a
+// reminder the phone got since the last news of the PR. Its return and the
+// end of a fixer's hold are news, a refused reminder is none, and the first
+// message about a PR stuck for days is not its reminder.
+func TestTheDaemonWaitsADayOnlyAfterAStuckPRsReminder(t *testing.T) {
+	storetest.Parallel(t)
+	for name, c := range map[string]struct {
+		age  time.Duration
+		at   map[int]func(h *harness, pr store.PR, f *fakeLease) // by minute
+		want []int                                               // the accepted messages, in minutes
+	}{
+		"it comes back": {0, map[int]func(*harness, store.PR, *fakeLease){
+			65: func(h *harness, pr store.PR, _ *fakeLease) { h.setState(pr, store.PRReviewed) },
+			90: func(h *harness, pr store.PR, _ *fakeLease) { h.setState(pr, store.PRNeedsAttention) },
+		}, []int{1, 61, 121, 181, 1621}},
+		"a fixer had it": {0, map[int]func(*harness, store.PR, *fakeLease){
+			65:  func(_ *harness, _ store.PR, f *fakeLease) { f.set(FixLease{Fixing: true, Phase: FixPhaseFixing}, nil) },
+			245: func(_ *harness, _ store.PR, f *fakeLease) { f.set(FixLease{}, nil) },
+		}, []int{1, 61, 245, 305, 1745}},
+		"its reminder is refused": {0, map[int]func(*harness, store.PR, *fakeLease){
+			50: func(h *harness, _ store.PR, _ *fakeLease) { h.phoneErr = &execx.ExitError{Code: 1} },
+			70: func(h *harness, _ store.PR, _ *fakeLease) { h.phoneErr = nil },
+		}, []int{1, 125, 1565}},
+		"stuck for days": {72 * time.Hour, nil, []int{1, 61, 1501}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeLease{}
+			h := newHarness(t, func(h *harness) { h.d.FixLeaseOf = f.reader(h.clock.Now) })
+			h.e.cfg.Nudge.QuietHours = ""
+			pr := h.blockedPR2()
+			factoryOwns(h)
+			h.settle()
+			h.clock.Add(c.age)
+			pushed := h.phone()
+			var got []int
+			n := 0
+			for minute := range 1751 {
+				if do := c.at[minute]; do != nil {
+					do(h, pr, f)
+				}
+				h.e.sendPhone(h.ctx)
+				if all := pushed(); len(all) > n {
+					n = len(all)
+					if h.phoneErr == nil {
+						got = append(got, minute)
+					}
+				}
+				h.clock.Add(time.Minute)
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("messages at the minutes %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// setState moves pr to state, as a round of its own does.
+func (h *harness) setState(pr store.PR, state string) {
+	h.t.Helper()
+	if _, err := h.st.DB().ExecContext(h.ctx, "UPDATE prs SET state = ? WHERE id = ?", state, pr.ID); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// stickPR adds PR n, stuck, to the repository of first.
+func (h *harness) stickPR(first store.PR, n int) {
+	h.t.Helper()
+	up, err := h.st.UpsertPRFromGitHub(h.ctx, store.GitHubPR{RepoID: first.RepoID, NodeID: fmt.Sprintf("PR_%d", n), Number: n, HeadSHA: "c1",
+		URL: fmt.Sprintf("https://github.com/talkable/talkable/pull/%d", n), GHState: store.GHOpen, InitialState: store.PRNeedsAttention, Identity: first.Identity})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.e.setKV(h.ctx, KVPRAttention(up.PR.ID), attention.KindAgentBusy)
+}
+
+// The daemon's next message names the stuck PRs its last one left out.
+func TestTheDaemonNamesEveryStuckPRInTurn(t *testing.T) {
+	h := newHarness(t)
+	h.e.cfg.Nudge.QuietHours = ""
+	first := h.blockedPR2()
+	for n := 3; n <= 7; n++ {
+		h.stickPR(first, n)
+	}
+	pushed := h.phone()
+	h.phoneAt(pushed, time.Second, 0)
+	h.phoneAt(pushed, time.Minute, 1)
+	h.phoneAt(pushed, time.Hour, 2)
+	got := strings.Join(pushed(), "\n")
+	for n := 2; n <= 7; n++ {
+		if c := strings.Count(got, fmt.Sprintf("talkable#%d ", n)); c != 1 {
+			t.Errorf("#%d is named %d times, want once in:\n%s", n, c, got)
+		}
+	}
 }

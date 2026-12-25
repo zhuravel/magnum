@@ -10764,9 +10764,11 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   What stops the work (a pause, a daemon that stopped or stands still) goes again at the reminders' steps (15, 30 and
   60 minutes after it was first seen, then every hour) until it ends. A PR in needs_attention goes more seldom: one
   message when a new one appears, one reminder an hour after the last message if no new one came, then one a day. Each
-  covers every such PR. A message names three: `magnum: 2 need you`, `log in to claude: its login expired at 20:29;
-  shop#7 needs you: its review kept failing; the oldest for 1 hour`. New ones come first in it, and
-  new ones beyond the three are said by their kind (`2 more need you: its judge is blocked`). It holds fixed words,
+  covers every such PR. One that comes back within an hour, or that a fixer gave back, goes an hour after the last
+  message about it and gets its reminder again. A message names three: `magnum: 2 need you`, `log in to claude: its
+  login expired at 20:29; shop#7 needs you: its review kept failing; the oldest for 1 hour`. New ones come first in it,
+  then those the messages before left out, and new ones beyond the three are said by their kind
+  (`2 more need you: its judge is blocked`). It holds fixed words,
   the repository's name and the PR's number, never a title, a review's text or a line of a screen. A locked screen, a
   call and audio do not hold it. The quiet hours hold the repeats of what the phone got, and so does `magnum nudge
   snooze`: use it to say "I know". When the hold ends, one message goes out.

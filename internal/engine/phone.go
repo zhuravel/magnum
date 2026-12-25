@@ -78,6 +78,13 @@ func (row phoneRow) seen(now time.Time) phoneRow {
 	return row
 }
 
+// back is row once the fixer gave its PR back at now: it is on the list
+// again, as news, and the nudge job has its minute again.
+func (row phoneRow) back(now time.Time) phoneRow {
+	row.Entry, row.Left, row.Held = row.Entry.Back(), now, false
+	return row
+}
+
 // mustAct is urgent for alert a: the banner says title and body, which can
 // hold an error's or a screen's line, and the phone a's words, checked,
 // recorded and sent again until the server took them.
@@ -286,7 +293,7 @@ func (e *Engine) sendPhoneRow(ctx context.Context, row phoneRow, heard map[strin
 	row.Entry = row.Entry.With(heard[row.Key], now)
 	held := e.fixerHas(ctx, row)
 	if row.Held && !held {
-		row.Left = now // the PR is back on the list: the job's minute again
+		row = row.back(now)
 	}
 	row.Held = held
 	e.savePhoneRow(ctx, row)
@@ -309,10 +316,10 @@ func (e *Engine) sendPhoneRow(ctx context.Context, row phoneRow, heard map[strin
 	if row.Entry.LastToday() {
 		words += nudge.LastToday
 	}
-	title, rows := row.Title, []phoneRow{row}
+	title, rows, named := row.Title, []phoneRow{row}, map[string]bool{row.Key: true}
 	if row.PR != 0 {
 		if rows = append(rows, e.phoneOthers(ctx, row, heard)...); len(rows) > 1 {
-			title, words = e.phoneText(rows)
+			title, words, named = e.phoneText(rows)
 		}
 	}
 	if e.phoneBusy == nil {
@@ -321,7 +328,7 @@ func (e *Engine) sendPhoneRow(ctx context.Context, row phoneRow, heard map[strin
 	told := make([]phoneTold, len(rows))
 	for i, r := range rows {
 		e.phoneBusy[r.Key] = true
-		told[i] = phoneTold{r.phoneAlert, r.Entry.Tries + 1, i == 0 || e.cfg.Nudge.Settings().PushDue(r.Entry, now, time.Time{})}
+		told[i] = phoneTold{r.phoneAlert, r.Entry.Tries + 1, i == 0 || e.cfg.Nudge.Settings().PushDue(r.Entry, now, time.Time{}), named[r.Key]}
 	}
 	if !e.toastAside("phone:"+row.Key, title, words, func(ctx context.Context) error {
 		r := e.d.Notifier.Alert(ctx, title, words)
@@ -350,7 +357,9 @@ func (e *Engine) phoneOthers(ctx context.Context, row phoneRow, heard map[string
 		if r.PR == 0 || r.Key == row.Key || e.phoneBusy[r.Key] || !e.phoneStands(ctx, r) || e.fixerHas(ctx, r) {
 			continue
 		}
-		r = r.seen(now)
+		if r = r.seen(now); r.Held {
+			r = r.back(now)
+		}
 		if r.Entry = r.Entry.With(heard[r.Key], now); len(r.Entry.Heard) >= nudge.PushLimit {
 			continue
 		}
@@ -360,8 +369,9 @@ func (e *Engine) phoneOthers(ctx context.Context, row phoneRow, heard map[string
 	return out
 }
 
-// phoneText is one message about the PRs of rows, in the nudge job's words.
-func (e *Engine) phoneText(rows []phoneRow) (title, words string) {
+// phoneText is one message about the PRs of rows, in the nudge job's words,
+// and the keys of those it names.
+func (e *Engine) phoneText(rows []phoneRow) (title, words string, named map[string]bool) {
 	items, entries := make([]needyou.Item, len(rows)), map[string]nudge.PushEntry{}
 	for i, r := range rows {
 		repo, number, _ := strings.Cut(r.Key, "#")
@@ -369,7 +379,12 @@ func (e *Engine) phoneText(rows []phoneRow) (title, words string) {
 		items[i] = needyou.Item{Key: r.Key, Kind: needyou.KindPR, Repo: repo, PR: n, Since: r.Entry.First, Cause: r.Cause}
 		entries[r.Key] = r.Entry
 	}
-	return e.cfg.Nudge.Settings().PushText(items, entries, e.now())
+	u := e.cfg.Nudge.Settings().PushOf(items, entries, e.now())
+	named = map[string]bool{}
+	for _, a := range u.Alerts {
+		named[a.Key] = a.Named
+	}
+	return u.Title, u.Message, named
 }
 
 // phoneLater looks at key's row again after d, unless such a look is
@@ -424,11 +439,13 @@ func (e *Engine) stopPhone() {
 }
 
 // phoneTold is an alert a message covers, which try of its step it was, and
-// whether that step was due, not only covered with another's.
+// whether that step was due, not only covered with another's, and whether
+// the message names it.
 type phoneTold struct {
 	phoneAlert
-	try int
-	due bool
+	try   int
+	due   bool
+	named bool
 }
 
 // phoneTried counts a try of a message in the row of each alert it covers
@@ -455,6 +472,9 @@ func (e *Engine) phoneTried(ctx context.Context, told []phoneTold, r notify.Phon
 		}
 		var over bool
 		row.Entry, over = row.Entry.Sent(e.now(), r == notify.PhoneAccepted)
+		if a.named && r == notify.PhoneAccepted {
+			row.Entry.Named = e.now()
+		}
 		e.savePhoneRow(ctx, row)
 		gaveUp = gaveUp || over
 	}

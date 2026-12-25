@@ -39597,34 +39597,43 @@ func PlanPush(s Settings, st *State, p Pass) []Push
     the daemon's too. The phone channel's own failure is no push.
 
 type PushAlert struct {
-	Kind string
-	Key  string
-	Try  int
+	Kind  string
+	Key   string
+	Try   int
+	Named bool
 
 	// Has unexported fields.
 }
     PushAlert is one alert a push covers: what it is about (needyou.AlertOf),
-    its key and which try of its step the push is.
+    its key, which try of its step the push is, and whether the push names it,
+    not only counts it.
 
 type PushEntry struct {
 	First  time.Time   `json:"first"`
 	Last   time.Time   `json:"last,omitzero"`
 	Heard  []time.Time `json:"heard,omitempty"`
 	Told   time.Time   `json:"told,omitzero"`
+	News   time.Time   `json:"news,omitzero"`
+	Named  time.Time   `json:"named,omitzero"`
 	Tries  int         `json:"tries,omitempty"`
 	Retry  time.Time   `json:"retry,omitzero"`
 	Ended  time.Time   `json:"ended,omitzero"`
 	Daemon string      `json:"daemon,omitempty"`
 	Calm   bool        `json:"calm,omitempty"`
 }
-    PushEntry is what a sender (the planner here, the review daemon) keeps of a
-    cause it tells the phone of: since when it stands, when its last step ended
-    (zero for never: taken, or its tries all failed), when the server took its
-    messages in the last PushDay and the last one since it stands (Told, zero
-    for none), the failed tries of the step under way and when the next may go,
-    since when the cause is over (zero while it stands), the daemon whose list
-    names it, and whether it is calm: a PR in needs_attention, which stops no
-    other work.
+    PushEntry is what a sender (the planner here, the review daemon) keeps of
+    a cause it tells the phone of: since when it stands, when its last step
+    ended (zero for never: taken, or its tries all failed), when the server took
+    its messages in the last PushDay and the last one since it stands (Told,
+    zero for none), the first of those since it last was news (News: it is new,
+    came back, or a fixer gave its PR back), when a message last named it,
+    the failed tries of the step under way and when the next may go, since when
+    the cause is over (zero while it stands), the daemon whose list names it,
+    and whether it is calm: a PR in needs_attention, which stops no other work.
+
+func (e PushEntry) Back() PushEntry
+    Back is e of a cause that is news again: a calm one gets its reminder again
+    (nextCalm).
 
 func (e PushEntry) Got() bool
     Got reports whether the phone got a message since the cause stands.
@@ -39708,10 +39717,9 @@ func (s Settings) PushDue(e PushEntry, now, snoozed time.Time) bool
     (your "I know") hold the repeats of a cause the phone got, never its first
     message.
 
-func (s Settings) PushText(items []needyou.Item, entries map[string]PushEntry, now time.Time) (title, message string)
-    PushText is the title and the text of one message about items, whose entries
-    by PR or key are entries: PlanPush's words, for the daemon that sends in the
-    nudge job's place.
+func (s Settings) PushOf(items []needyou.Item, entries map[string]PushEntry, now time.Time) Push
+    PushOf is one message about items, whose entries by PR or key are entries:
+    PlanPush's words, for the daemon that sends in the nudge job's place.
 
 func (s Settings) VoiceHold(p Pass) string
     VoiceHold is why pass p must say nothing aloud while it still posts the

@@ -1,6 +1,7 @@
 package nudge
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -55,7 +56,9 @@ const LastToday = "; the last message about it today"
 // a cause it tells the phone of: since when it stands, when its last step
 // ended (zero for never: taken, or its tries all failed), when the server
 // took its messages in the last PushDay and the last one since it stands
-// (Told, zero for none), the failed tries of the step under way and when the
+// (Told, zero for none), the first of those since it last was news (News:
+// it is new, came back, or a fixer gave its PR back), when a message last
+// named it, the failed tries of the step under way and when the
 // next may go, since when the cause is over (zero while it stands), the
 // daemon whose list names it, and whether it is calm: a PR in
 // needs_attention, which stops no other work.
@@ -64,6 +67,8 @@ type PushEntry struct {
 	Last   time.Time   `json:"last,omitzero"`
 	Heard  []time.Time `json:"heard,omitempty"`
 	Told   time.Time   `json:"told,omitzero"`
+	News   time.Time   `json:"news,omitzero"`
+	Named  time.Time   `json:"named,omitzero"`
 	Tries  int         `json:"tries,omitempty"`
 	Retry  time.Time   `json:"retry,omitzero"`
 	Ended  time.Time   `json:"ended,omitzero"`
@@ -72,11 +77,13 @@ type PushEntry struct {
 }
 
 // PushAlert is one alert a push covers: what it is about
-// (needyou.AlertOf), its key and which try of its step the push is.
+// (needyou.AlertOf), its key, which try of its step the push is, and whether
+// the push names it, not only counts it.
 type PushAlert struct {
-	Kind string
-	Key  string
-	Try  int
+	Kind  string
+	Key   string
+	Try   int
+	Named bool
 
 	due bool // its step, not only counted in with another's
 }
@@ -97,9 +104,19 @@ func (e PushEntry) Seen(now time.Time) PushEntry {
 	if e.First.IsZero() || !e.Ended.IsZero() && now.Sub(e.Ended) >= PushStable {
 		e = PushEntry{First: now, Heard: e.Heard, Daemon: e.Daemon, Calm: e.Calm}
 	}
+	if !e.Ended.IsZero() {
+		e = e.Back()
+	}
 	e.Ended = time.Time{}
 	e.First, e.Last, e.Told = notAfter(e.First, now), notAfter(e.Last, now), notAfter(e.Told, now)
 	e.Heard = heardLately(e.Heard, now)
+	return e
+}
+
+// Back is e of a cause that is news again: a calm one gets its reminder
+// again (nextCalm).
+func (e PushEntry) Back() PushEntry {
+	e.News = time.Time{}
 	return e
 }
 
@@ -122,7 +139,7 @@ func (e PushEntry) With(heard []time.Time, now time.Time) PushEntry {
 		}
 		e.Heard = append(slices.Clone(e.Heard), t)
 		if e.since(t) && t.After(e.Told) {
-			e.Told = t
+			e = e.told(t)
 		}
 		if e.since(t) && t.After(e.Last) {
 			e.Last, e.Tries, e.Retry = t, 0, time.Time{}
@@ -130,6 +147,15 @@ func (e PushEntry) With(heard []time.Time, now time.Time) PushEntry {
 	}
 	slices.SortFunc(e.Heard, time.Time.Compare)
 	e.Heard = heardLately(e.Heard, now)
+	return e
+}
+
+// told is e once the server took a message about it at t.
+func (e PushEntry) told(t time.Time) PushEntry {
+	e.Told = t
+	if e.News.IsZero() {
+		e.News = t
+	}
 	return e
 }
 
@@ -171,12 +197,13 @@ func (s Settings) PushDue(e PushEntry, now, snoozed time.Time) bool {
 }
 
 // nextCalm is when calm cause e goes again: calmRemind after its last
-// message, until one went that long after it was first seen (its one
-// reminder) or while the phone got none, then calmEvery after the last. A
-// message about another calm cause covers it and puts its own off, so there
-// is one reminder after the last change and not one for each cause.
+// message, until the phone got one that long after the first since the cause
+// was news (its one reminder), then calmEvery after the last; calmRemind too
+// after a step whose tries all failed. A message about another calm cause
+// covers it and puts its own off, so there is one reminder after the last
+// change and not one for each cause.
 func (e PushEntry) nextCalm() time.Time {
-	if !e.Got() || e.Last.Sub(e.First) < calmRemind-pushSlack {
+	if e.News.IsZero() || e.Last.After(e.Told) || e.Told.Sub(e.News) < calmRemind-pushSlack {
 		return e.Last.Add(calmRemind)
 	}
 	return e.Last.Add(calmEvery)
@@ -194,7 +221,8 @@ func (e PushEntry) Sent(now time.Time, accepted bool) (after PushEntry, gaveUp b
 		}
 		gaveUp = true
 	} else {
-		e.Heard, e.Told = append(slices.Clone(e.Heard), now), now
+		e = e.told(now)
+		e.Heard = append(slices.Clone(e.Heard), now)
 	}
 	e.Last, e.Tries, e.Retry = now, 0, time.Time{}
 	return e, gaveUp
@@ -289,6 +317,9 @@ func Pushed(st *State, u Push, now time.Time, accepted bool) (gaveUp bool) {
 			continue
 		}
 		e, over := st.Pushes[a.Key].Sent(now, accepted)
+		if accepted && a.Named {
+			e.Named = now
+		}
 		st.Pushes[a.Key] = e
 		gaveUp = gaveUp || over
 	}
@@ -298,17 +329,15 @@ func Pushed(st *State, u Push, now time.Time, accepted bool) (gaveUp bool) {
 // calm reports whether item it is a PR in needs_attention (PushEntry.Calm).
 func calm(it needyou.Item) bool { return it.Kind != needyou.KindPause }
 
-// PushText is the title and the text of one message about items, whose
-// entries by PR or key are entries: PlanPush's words, for the daemon that
-// sends in the nudge job's place.
-func (s Settings) PushText(items []needyou.Item, entries map[string]PushEntry, now time.Time) (title, message string) {
+// PushOf is one message about items, whose entries by PR or key are entries:
+// PlanPush's words, for the daemon that sends in the nudge job's place.
+func (s Settings) PushOf(items []needyou.Item, entries map[string]PushEntry, now time.Time) Push {
 	due := map[string]bool{}
 	for _, it := range items {
 		k := pushKey(it)
 		due[k] = s.PushDue(entries[k], now, time.Time{})
 	}
-	u := s.pushOf(&State{Pushes: entries}, items, due, now)
-	return u.Title, u.Message
+	return s.pushOf(&State{Pushes: entries}, items, due, now)
 }
 
 // pushKey is what a pushed item is known by.
@@ -321,8 +350,8 @@ func pushKey(it needyou.Item) string {
 
 // pushOf is the message of items, of which due are due. The ones the phone
 // has not heard of come first, then those whose last message of the day it
-// is, then the other due ones; it names pushNames of them, and says the
-// kinds of the new ones beyond those.
+// is, then the others, those not named for the longest time first; it names
+// pushNames of them, and says the kinds of the new ones beyond those.
 func (s Settings) pushOf(st *State, items []needyou.Item, due map[string]bool, now time.Time) Push {
 	rank := func(it needyou.Item) int {
 		switch e := st.Pushes[pushKey(it)]; {
@@ -330,13 +359,13 @@ func (s Settings) pushOf(st *State, items []needyou.Item, due map[string]bool, n
 			return 0
 		case due[pushKey(it)] && e.LastToday():
 			return 1
-		case due[pushKey(it)]:
-			return 2
 		}
-		return 3
+		return 2
 	}
 	items = slices.Clone(items)
-	slices.SortStableFunc(items, func(a, b needyou.Item) int { return rank(a) - rank(b) })
+	slices.SortStableFunc(items, func(a, b needyou.Item) int {
+		return cmp.Or(rank(a)-rank(b), st.Pushes[pushKey(a)].Named.Compare(st.Pushes[pushKey(b)].Named))
+	})
 	var words, kinds []string
 	var push Push
 	more, count := 0, map[string]int{}
@@ -372,7 +401,7 @@ func (s Settings) pushOf(st *State, items []needyou.Item, due map[string]bool, n
 			}
 		}
 		if len(e.Heard) < PushLimit {
-			push.Alerts = append(push.Alerts, PushAlert{Kind: needyou.AlertOf(it), Key: k, Try: e.Tries + 1, due: due[k]})
+			push.Alerts = append(push.Alerts, PushAlert{Kind: needyou.AlertOf(it), Key: k, Try: e.Tries + 1, Named: i < pushNames, due: due[k]})
 		}
 	}
 	for _, kind := range kinds {

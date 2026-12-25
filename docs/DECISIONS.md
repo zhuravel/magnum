@@ -11527,6 +11527,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     nothing else, and four old ones would have been 8 messages every day: a phone that rings for old news teaches you to
     ignore it. So a new one is one message, then comes one reminder an hour after the last message, then one a day, and
     each covers all such PRs. The daemon in the job's place does the same, so it puts them into one message too.
+  - The day's wait starts only after a reminder the phone got since the PR was last news (`PushEntry.News`: it is new,
+    came back, or a fixer gave it back). Counted from when the PR was first seen, a PR that failed again half an hour
+    after its reminder was silent until the next day, and so was one whose reminder the server refused.
   - A row the daemon made itself waits the job's minute even when no job claims the phone. Else the first start of a build
     sends its own message for each old cause, right before the restarted job says that it is there.
   - The limit is 8 messages of one cause in 24 hours, not of one episode: a login pause that is lifted and set again

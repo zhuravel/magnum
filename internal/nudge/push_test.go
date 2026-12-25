@@ -417,3 +417,61 @@ func TestAStuckPRThePhoneNeverGotIsTriedEachHour(t *testing.T) {
 		t.Errorf("tried in the hours %v, want all six", slices.Sorted(maps.Keys(tried)))
 	}
 }
+
+// The day's wait comes only after a reminder the phone got since the last
+// news of the PR: one that comes back is news, and a refused reminder is
+// none.
+func TestAStuckPRWaitsADayOnlyAfterItsReminder(t *testing.T) {
+	const m, h = time.Minute, time.Hour
+	always := func(time.Duration) bool { return true }
+	for name, c := range map[string]struct {
+		stands, taken func(d time.Duration) bool
+		want          []time.Duration // the accepted messages
+	}{
+		"back within the stable hour": {func(d time.Duration) bool { return d < 65*m || d >= 90*m }, always, []time.Duration{0, h, 2 * h, 3 * h, 27 * h}},
+		"back after it":               {func(d time.Duration) bool { return d < 65*m || d >= 126*m }, always, []time.Duration{0, h, 126 * m, 186 * m, 24*h + 186*m}},
+		"its reminder refused":        {always, func(d time.Duration) bool { return d < 50*m || d > 70*m }, []time.Duration{0, 124 * m, 24*h + 124*m}},
+		"a day's message refused":     {always, func(d time.Duration) bool { return d < 24*h || d > 25*h+10*m }, []time.Duration{0, h, 26*h + 4*m}},
+	} {
+		s, st := testSettings(t), &State{}
+		s.Quiet = Quiet{}
+		var at []time.Duration
+		for d := time.Duration(0); d <= 28*h; d += 30 * time.Second {
+			p := Pass{Now: base.Add(d)}
+			if c.stands(d) {
+				p.Items = []needyou.Item{attn(1, "failed", base)}
+			}
+			if try(s, st, p, c.taken(d)) != "" && c.taken(d) {
+				at = append(at, d)
+			}
+		}
+		if !slices.Equal(at, c.want) {
+			t.Errorf("%s: messages at %v, want %v", name, at, c.want)
+		}
+	}
+}
+
+// A message names three, so the next one names those it left out.
+func TestEveryStuckPRIsNamedInTurn(t *testing.T) {
+	s, st := testSettings(t), &State{}
+	s.Quiet = Quiet{}
+	var items []needyou.Item
+	for n := 1; n <= 7; n++ {
+		items = append(items, attn(n, "failed", base))
+	}
+	named := map[int]int{}
+	for i, d := range []time.Duration{0, time.Hour, 25 * time.Hour} {
+		got := push(s, st, Pass{Now: base.Add(d), Items: items})
+		for n := 1; n <= 7; n++ {
+			if strings.Contains(got, fmt.Sprintf("shop#%d ", n)) {
+				named[n]++
+			}
+		}
+		if i == 1 && !strings.Contains(got, "shop#4 needs you: its review kept failing; shop#5 needs you: its review kept failing; shop#6 ") {
+			t.Errorf("the second: %q", got)
+		}
+	}
+	if len(named) != 7 {
+		t.Errorf("named %v of seven in three messages", named)
+	}
+}
