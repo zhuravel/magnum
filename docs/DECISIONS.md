@@ -49747,6 +49747,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAKeptCommitMovesOnlyFromAGoneCloneToOneThatHasItsRef`, `TestTheKeptPassLeavesAPRAloneWhileItsClaimRuns`,
     `TestTheKeptPassLeavesAPRAloneWhileAMoveRuns`. No migration, no new dependency.
 
+- **The factory parks a fixer that reloads the project config before its checkout moves** (2026-12-25, the review
+  of spec 16 of the 2026-12-24 run). Claude Code reloads `.claude/`, `.mcp.json` and the instruction files while it
+  runs. The review engine quits such a session before a checkout moves to another head (`parkReloading`), the factory
+  did not: a push to the PR's branch that changed `.claude/settings.json` came into the held commits by a carry, and
+  the checkout moved under the live fixer, which took the push's hooks.
+  - `MoveFix`, the one move of a fix checkout under a live session (a carry's merge, the daemon's merge of the
+    parent), parks the live sessions that loaded the config (`agents.Manager.ReloadsProject`) as the last step before
+    HEAD moves, whatever the new head changes: a comparison could miss a link, and a move is rare. The cycle's next
+    turn resumes the parked conversation (`runtime.ContinueFixer`, fixer_move.go), whose start decides on the new
+    head whether the config loads. Only a session parked so is resumed; one that ended otherwise is gone, as before,
+    and a resume that fails ends the loop with its commits kept, never a fresh fixer in the middle of a cycle.
+  - A session that cannot be parked now holds the move, a wait that costs the carry no try. The move after the
+    daemon's merge of the parent went out waits too, and the loop claims its checkout again at that merge
+    (`mergeMoveWaits`); before, any hold there failed the fix.
+  - A push that conflicts with the held commits is the fixer's to merge in its own session. When it changes project
+    config that session reloads, nobody merges it: the cycle ends needing you, the held commits kept
+    (`carryBringsConfig`).
+  - No other step moves a checkout under a live session: a claim refuses one of the PR's own, a release refuses any,
+    and the push of a held or handed merge moves nothing.
+  - Limits. The fixer's own git moves its checkout too: the merge of the base it makes at a conflict, and `magnum
+    fix-sync`, which replays over merges of the base alone. Both bring the PR's base, which on a stacked PR is another
+    PR's branch. The check of a conflicting push does not read links below the checkout's root.
+  - Tests, failing first: `TestAMoveOfAFixCheckoutParksTheFixerThatReloadsItsConfigFirst` (real git),
+    `TestAConflictingPushOfProjectConfigIsNotMergedInALiveFixer`, `TestAHeldMoveToTheParentsMergeWaitsAndClaimsAgain`,
+    `TestAFixerParkedForItsCheckoutsMoveGoesOnInItsConversation`; `TestOnlyAFixerParkedForAMoveIsResumedForItsNextTurn`
+    pins the rest. No migration, no new key, no new dependency.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

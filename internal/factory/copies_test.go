@@ -83,7 +83,10 @@ type copiesRig struct {
 	atWorkYou  bool
 	fixRole    string
 	fixYou     bool
-	failRedis  int // FLUSHDB failures left
+	// parkReloading is the runtime's ParkReloading (nil: no session reloads
+	// the project config).
+	parkReloading func() ([]string, error)
+	failRedis     int // FLUSHDB failures left
 	// redisLook is exec's error for the lookup of redis-cli on the PATH,
 	// which exec.Command keeps and its Start returns; execx.Real returns it
 	// in a RunError: exec.ErrNotFound for a program it finds nowhere,
@@ -288,6 +291,13 @@ func (a rigAtWork) FixAtWork(context.Context, int64) (string, bool, error) {
 	a.r.mu.Lock()
 	defer a.r.mu.Unlock()
 	return a.r.fixRole, a.r.fixYou, nil
+}
+
+func (a rigAtWork) ParkReloading(context.Context, int64) ([]string, error) {
+	if a.r.parkReloading == nil {
+		return nil, nil
+	}
+	return a.r.parkReloading()
 }
 
 // setAtWork makes the runtime's AtWork answer role and you.

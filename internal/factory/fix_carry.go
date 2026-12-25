@@ -43,9 +43,12 @@ package factory
 //     to the merge as that merge moves it (Copies.MoveFix: a fix copy loads
 //     a merged schema), its fixer waiting between turns; a move waits while
 //     a run of the fixer's is in flight or you are in its pane (FixAtWork),
+//     or while a fixer that reloads the checkout's project config cannot be
+//     parked before it (fix_project_move.go; the next turn resumes it),
 //     and one that fails is tried again a poll later, carryMoveTries times
 //     in all, then the cycle ends. A conflict, or a fixer that is no fixer
-//     App, gets one more held turn in the same conversation (carryText): the
+//     App, gets one more held turn in the same conversation (carryText;
+//     never for a push of project config its session reloads): the
 //     fixer merges the new head as the skill's base merge merges the base,
 //     and the factory reads the result from git: one merge of the held head
 //     and the new head, else the cycle ends without a push.
@@ -513,6 +516,11 @@ func (e *Engine) carryJob(ctx context.Context, git MergeGit, in carryIn, job *pa
 	case err != nil:
 		return carryWaits("look", "the PR's new head "+textx.ShortSHA(to)+" cannot be merged into the fixer's held commits yet ("+
 			textx.Clip(textx.FirstLine(err.Error()), 200)+"): the next tick tries again"), nil
+	case kind == carryConflict:
+		if why := e.carryBringsConfig(ctx, git, in, c); why != "" { // fix_project_move.go: never merged under a session that reloads it
+			return carryResult{kind: carryEnd, to: to, words: why}, nil
+		}
+		return carryResult{kind: kind, to: to, paths: paths}, nil
 	case kind != carryMerged:
 		return carryResult{kind: kind, to: to, paths: paths}, nil
 	}

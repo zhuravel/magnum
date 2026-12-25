@@ -134,9 +134,13 @@ var _ Copies = (*copySet)(nil)
 // checkout (the runtime has it; NewCopies' atWork): in task t's copy
 // (AtWork) and in PR work work's fix checkout (FixAtWork), the role whose
 // run is in flight, or, you true, the role whose pane you are in.
+// ParkReloading parks, before that checkout moves, the work's live sessions
+// that reload the project config they loaded from it (their roles;
+// agents.ErrBusy while one cannot be parked).
 type CopiesAtWork interface {
 	AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
 	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
+	ParkReloading(ctx context.Context, work int64) (roles []string, err error)
 }
 
 // The runtime the daemon wires says who is at work for the copies.

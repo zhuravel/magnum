@@ -232,6 +232,8 @@ type fakeRuntime struct {
 	now      func() time.Time
 	// fixer is the fixers' side (fix_lane_test.go).
 	fixer fakeFixer
+	// fixReloads are the kinds FixReloads answers.
+	fixReloads []string
 }
 
 // Paused is the pause in force of agent kind, nil for none.
@@ -368,6 +370,13 @@ func (f *fakeRuntime) FixAtWork(context.Context, int64) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.fixAtRole, f.fixAtYou, f.fixAtErr
+}
+
+// FixReloads answers fixReloads for every work.
+func (f *fakeRuntime) FixReloads(context.Context, int64) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.fixReloads), nil
 }
 
 // setFixAtWork makes FixAtWork answer role and you.

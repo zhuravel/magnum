@@ -605,21 +605,23 @@ var ErrFixerGone = errors.New("its session is gone")
 
 // FixerContinue is a fixer's turn that goes on in its live session after
 // its run paused on its kind's pause (ContinueFixer): the PR's fix work and
-// its PR (Work, Key), the fixer role as the PR's watch resolves it now, the
+// its PR (Work, Key), its checkout (Checkout, which a fixer parked for a move
+// of it is resumed in), the fixer role as the PR's watch resolves it now, the
 // pane env its identity is read from (Env, as FixerStart's), the loop's
 // cycle, the run the pause ended (Paused, the turn's run: marked
 // FixerContinued before the new run is made), the prompt as the new run's
 // (Text: its report and marker are the new run's) and Record, the lane's
 // record of the new run before its prompt goes out.
 type FixerContinue struct {
-	Work   int64
-	Key    string
-	Role   config.Role
-	Env    map[string]string
-	Cycle  int
-	Paused string
-	Text   func(run store.Run) string
-	Record func(ctx context.Context, run store.Run) error
+	Work     int64
+	Key      string
+	Checkout string
+	Role     config.Role
+	Env      map[string]string
+	Cycle    int
+	Paused   string
+	Text     func(run store.Run) string
+	Record   func(ctx context.Context, run store.Run) error
 }
 
 // FixerContinued is the outcome of a fixer's run that its kind's pause
@@ -640,8 +642,9 @@ const FixerContinued = "continued"
 // conversation (the reviewer's P2-3 on T4a.2): a new run of kind fix in it,
 // recorded by the lane (f.Record) before its prompt (f.Text) goes out.
 // Under the holds of a start (a pause still in force, the drain: a
-// *WaitError); a session that is no longer live is ErrFixerGone, and one
-// whose pane acts as another identity than f.Role's now (fixRenewKeys: the
+// *WaitError); a session that is no longer live is ErrFixerGone, but for one
+// ParkReloading parked for a move of the checkout, which is resumed first
+// (fixer_move.go), and one whose pane acts as another identity than f.Role's now (fixRenewKeys: the
 // fix identity or the App's user_id changed during the pause, the
 // reviewer's B5 on T4a.2b) is ErrFixerIdentity, with nothing sent: the turn
 // must not go on as the old identity. Past those, the run the pause ended
@@ -663,6 +666,9 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
 		return FixerTurn{}, err
 	}
 	s, err := r.liveFixer(ctx, pr, f.Key, f.Role.Name)
+	if errors.Is(err, ErrFixerGone) {
+		s, err = r.backAfterMove(ctx, pr, f, err) // fixer_move.go
+	}
 	if err != nil {
 		return FixerTurn{}, err
 	}

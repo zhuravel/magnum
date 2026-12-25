@@ -111,6 +111,7 @@ type fakeMergeGit struct {
 	fetchedPRs []string
 	prFetch    func() (string, error)
 	trees      []string
+	changed    []string // every file a push brings (ChangedNames)
 	// writing counts the IsolatedWrite calls under way; commitsWrote says,
 	// commit by commit, whether CommitTree ran inside one (its commit lands
 	// in the clone's objects) or not (a repository of its own's, gone when
@@ -311,6 +312,12 @@ func (g *fakeMergeGit) FetchPRInto(_ context.Context, clone string, _ int, ref s
 	g.gh.mu.Lock()
 	defer g.gh.mu.Unlock()
 	return g.gh.head, nil
+}
+
+func (g *fakeMergeGit) ChangedNames(context.Context, string, string, string) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.changed), nil
 }
 
 func (g *fakeMergeGit) ChangePatchID(_ context.Context, _, base, head string) (string, error) {

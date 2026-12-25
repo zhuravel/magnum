@@ -1169,7 +1169,8 @@ func localItems(res evalrun.LocalResult, why string) []ReviewItem {
 // still held, or the push (push). It is a new run in the same session
 // that marks the run before it continued (Runtime.ContinueFixer), recorded
 // in the turn before its prompt goes out, with magnum's review and the
-// other reviewers' file beside its report, as at any turn's start; the
+// other reviewers' file beside its report, as at any turn's start (a fixer
+// parked for its checkout's move is resumed first, fix_project_move.go); the
 // loop's record counts no extra turn (Q2). A prompt that waits (a pause,
 // the drain) is tried at the next tick, and one the drain holds back names
 // the loop in the work record as one that waits on the drain (DrainWait,
@@ -1196,7 +1197,7 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 	if !e.drainsHeld() { // restart.go: it goes on, and the record names it no longer
 		e.noteDrainWait(w, "", "")
 	}
-	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
+	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Role: run.role, Cycle: w.Cycle,
 		Env: e.fixerEnv(run, fc), Paused: t.Run,
 		Text: func(r store.Run) string { return text(store.Deref(r.ReportPath), agents.ReportMarker(r.ID)) },
 		Record: func(_ context.Context, r store.Run) error {

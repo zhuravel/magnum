@@ -91,6 +91,7 @@ type MergeGit interface {
 	MergeTree(ctx context.Context, dir, head, base string) (tree string, conflicts []string, err error)
 	CommitTree(ctx context.Context, dir, tree string, parents []string, message string, who gitx.Signature) (string, error)
 	ChangedPaths(ctx context.Context, dir, base, head string, pathspecs ...string) ([]string, error)
+	ChangedNames(ctx context.Context, dir, base, head string) ([]string, error)
 	DifferingPaths(ctx context.Context, dir, a, b string, paths ...string) ([]string, error)
 	FirstParentIdentities(ctx context.Context, dir, from, to string) ([]gitx.CommitIdentity, error)
 	PushLeaseGitHubAs(ctx context.Context, dir, owner, repo, sha, branch, expect string, env map[string]string) error
@@ -420,6 +421,8 @@ func (e *Engine) parentStep(ctx context.Context, w registry.PRWork, run *fixRun,
 		e.forgetParentJob(w.ID, job)
 		switch {
 		case e.bgCtx.Err() != nil: // a drain cut it: the next daemon goes on from the record
+			return true
+		case e.mergeMoveWaits(ctx, w, job.err): // fix_project_move.go: the merge is out, and its checkout is claimed again
 			return true
 		case job.err != nil:
 			e.failFix(ctx, w, "fix merge failed: "+job.err.Error(), true)

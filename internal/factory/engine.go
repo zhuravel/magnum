@@ -172,6 +172,9 @@ type Runtime interface {
 	AskWalk(ctx context.Context, w registry.PRWork, head string, role config.Role, prompt, dir string, env map[string]string) (pane string, err error)
 	AskFixAgain(ctx context.Context, w registry.PRWork, role config.Role, text string) error
 	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
+	// FixReloads are the agent kinds of the work's live sessions that reload
+	// the checkout's project config while they run (fix_project_move.go).
+	FixReloads(ctx context.Context, work int64) (kinds []string, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)

@@ -395,7 +395,9 @@ func (c *copySet) FixClone(ctx context.Context, w registry.PRWork) (string, erro
 // brings (mergedSchema: the base's migrations, newer than the development
 // database's newest) runs reset_db first, which loads the merged schema,
 // so the fixer's specs run on it; a per-PR checkout has no databases and
-// loads nothing.
+// loads nothing. A live fixer that reloads the checkout's project config is
+// parked before the switch (parkReloading), and the cycle's next turn
+// resumes it.
 func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error) {
 	place, err := c.fixPlaceOf(ctx, w)
 	if err != nil {
@@ -798,8 +800,10 @@ func (c *copySet) keepUnpushed(ctx context.Context, w registry.PRWork, sl store.
 // them atWork names), its HEAD is made the checkout's own, its commits on
 // no remote kept (fixOwnHead, with head the PR's remote head), and magnum's
 // slot guard lets it go (a person's agent or process in it, their changes).
-// It returns the commits it kept (fixOwnHead), also when the slot's guard
-// then holds the checkout.
+// At a move, the live fixer that reloads the checkout's project config is
+// parked last (parkReloading): the switch comes right after. It returns the
+// commits it kept (fixOwnHead), also when the slot's guard or that park then
+// holds the checkout.
 func (c *copySet) fixGuard(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string, atWork ownAtWork) ([]fixwork.KeptCommit, error) {
 	if err := c.paneInPath(ctx, sl.Path, owner, atWork, workKey(w)); err != nil {
 		return nil, err
@@ -808,7 +812,10 @@ func (c *copySet) fixGuard(ctx context.Context, w registry.PRWork, owner store.P
 	if err != nil {
 		return kept, err
 	}
-	return kept, c.slots.Guard(ctx, sl)
+	if err := c.slots.Guard(ctx, sl); err != nil || atWork == nil { // at a claim no session of the PR's lives (paneInPath)
+		return kept, err
+	}
+	return kept, c.parkReloading(ctx, w, sl, head)
 }
 
 // fixDataGuard is what each step of PR work w's claim that moves no HEAD
