@@ -111,20 +111,22 @@ func globLiteral(s string) string {
 	return strings.NewReplacer("*", "[*]", "?", "[?]", "[", "[[]").Replace(s)
 }
 
-// StepDone reports whether a step event with phase ok exists for (subject,
-// step) after the subject's latest KindStepReset row (its current step
-// generation). See package steps.
+// StepDone reports whether the latest step event of (subject, step) after the
+// subject's latest KindStepReset row (its current step generation) has phase
+// ok: a step that ran again (steps.Again) and failed is not done. See package
+// steps.
 func (s *Store) StepDone(ctx context.Context, subject, step string) (bool, error) {
-	var n int
+	var phase sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-SELECT COUNT(*) FROM events
-WHERE subject = ? AND kind = ? AND step = ? AND phase = ?
-  AND id > COALESCE((SELECT MAX(id) FROM events WHERE subject = ? AND kind = ?), 0)`,
-		subject, KindStep, step, PhaseOK, subject, KindStepReset).Scan(&n)
-	if err != nil {
+SELECT phase FROM events
+WHERE subject = ? AND kind = ? AND step = ?
+  AND id > COALESCE((SELECT MAX(id) FROM events WHERE subject = ? AND kind = ?), 0)
+ORDER BY id DESC LIMIT 1`,
+		subject, KindStep, step, subject, KindStepReset).Scan(&phase)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("step %s/%s: %w", subject, step, err)
 	}
-	return n > 0, nil
+	return phase.String == PhaseOK, nil
 }
 
 // AppendEventOnce is AppendEvent unless an event of e's subject, kind, step

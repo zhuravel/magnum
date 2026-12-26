@@ -694,6 +694,54 @@ func TestAResumedReleaseRendersTheMiseFileAgain(t *testing.T) {
 	}
 }
 
+// A step that a resumed release runs again has rows of its own: the last one
+// says how it ended, and the step counts as done only when that was ok.
+func TestAStepThatAResumedReleaseRunsAgainIsRecorded(t *testing.T) {
+	h := rubyPool(t)
+	h.pool.ResetDBOnSchemaChange = new(false)
+	sl, _ := h.claimedCheckout(7, h.shaPR7)
+	h.m = h.newManager(Deps{ServiceDown: func(context.Context, config.Pool) string { return "MySQL refuses" }}) // no break
+	const subject = "slot:review1:release"
+	deps := func() (phases []string, done bool) {
+		t.Helper()
+		evs, err := h.st.EventsBySubject(h.ctx, subject, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range evs {
+			if e.Kind == store.KindStep && store.Deref(e.Step) == "deps" {
+				phases = append(phases, store.Deref(e.Phase))
+			}
+		}
+		if done, err = h.st.StepDone(h.ctx, subject, "deps"); err != nil {
+			t.Fatal(err)
+		}
+		return phases, done
+	}
+	h.failsOn("4.0.10", schemaLoad, "boom")
+	if err := h.m.Release(h.ctx, sl, h.pool, "released"); err == nil {
+		t.Fatal("the release passed")
+	}
+	if got, done := deps(); !slices.Equal(got, []string{"begin", "ok"}) || !done {
+		t.Fatalf("deps rows %q, done %v", got, done)
+	}
+	h.pool.MiseTools["ruby"] = "4.1.0" // another version: deps has work again, and fails
+	h.failsOn("4.1.0", bundle, "boom")
+	if err := h.m.Release(h.ctx, h.slot(sl.Name), h.pool, "released"); err == nil {
+		t.Fatal("the resumed release passed")
+	}
+	if got, done := deps(); !slices.Equal(got, []string{"begin", "ok", "begin", "fail"}) || done {
+		t.Fatalf("after a second run that failed: deps rows %q, done %v", got, done)
+	}
+	h.fails = nil
+	if err := h.m.Release(h.ctx, h.slot(sl.Name), h.pool, "released"); err != nil {
+		t.Fatal(err)
+	}
+	if got, done := deps(); !slices.Equal(got, []string{"begin", "ok", "begin", "fail", "begin", "ok"}) || !done {
+		t.Fatalf("after a run that passed: deps rows %q, done %v", got, done)
+	}
+}
+
 // An adopted version that is gone stays adopted, said once.
 func TestAnAdoptedVersionThatIsNoLongerInstalledStays(t *testing.T) {
 	h := rubyPool(t)

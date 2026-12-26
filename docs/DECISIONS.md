@@ -30092,6 +30092,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAResumedReleaseOnANewBaseLosesNoWork, TestAStopWhileAReleaseMovesToANewBaseLosesNothing,
   TestAResumedReleaseGoesOnWithoutTheFetch, TestARepairRunsOnTheCurrentBase, TestARepairOnANewBaseLosesNoWork,
   TestARepairOnTheSameBaseLeavesTheCheckoutAsItIs.
+- **A step that runs again has rows of its own** (2026-12-26). A resumed release runs `render_mise` and `deps` again
+  whatever its steps say, and one done before left no rows: a second run that failed stood as `ok`. Each run now writes
+  its begin and its ok or fail (`steps.Again`), and `StepDone` reads the step's latest row in the generation instead of
+  any `ok`, so a failed or cut second run is not done. Other steps never run after their `ok`, so nothing changes for
+  them. The reconcile's look at the newest row (`releaseStepRunning`) now sees such a run too. Test:
+  TestAStepThatAResumedReleaseRunsAgainIsRecorded.
 
 ## The factory (2026-11-03)
 

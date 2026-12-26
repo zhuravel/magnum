@@ -47992,9 +47992,10 @@ generation are skipped, so the sequence picks up where it stopped. ResetSubject
 starts a new generation (for example, a new review round on a new head) so every
 step runs again; old rows stay as audit history.
 
-Guarantee: a step whose ok row was written never runs again in that generation.
-A crash after fn returned but before the ok row was written re-runs fn, so every
-fn must be idempotent or prechecked (at-least-once).
+Guarantee: a step whose ok row was written never runs again in that generation,
+but one its caller runs each time (Again). A crash after fn returned but before
+the ok row was written re-runs fn, so every fn must be idempotent or prechecked
+(at-least-once).
 
 Subjects are free-form strings such as "pr:123" or "slot:review3"; they are also
 the events.subject that `magnum logs` filters on.
@@ -48009,6 +48010,11 @@ var ErrStopped = errors.New("stopped")
 
 
 FUNCTIONS
+
+func Again(ctx context.Context, st *store.Store, subject, name string, fn func(ctx context.Context) error) error
+    Again is Step for a step that runs each time its sequence is resumed:
+    a done one is not skipped, and each run has its own rows, the last of which
+    says whether the step is done.
 
 func Done(ctx context.Context, st *store.Store, subject, name string) (bool, error)
     Done reports whether (subject, name) completed in the current generation.
@@ -51835,9 +51841,10 @@ func (s *Store) StartCritique(ctx context.Context, in CritiqueStart) (int64, err
     StartCritique records a critique that starts and returns its id.
 
 func (s *Store) StepDone(ctx context.Context, subject, step string) (bool, error)
-    StepDone reports whether a step event with phase ok exists for (subject,
-    step) after the subject's latest KindStepReset row (its current step
-    generation). See package steps.
+    StepDone reports whether the latest step event of (subject, step) after the
+    subject's latest KindStepReset row (its current step generation) has phase
+    ok: a step that ran again (steps.Again) and failed is not done. See package
+    steps.
 
 func (s *Store) StopOpenCritiques(ctx context.Context, detail string, at time.Time) (int64, error)
     StopOpenCritiques ends every critique still running (a daemon that stopped

@@ -8,8 +8,9 @@
 // new head) so every step runs again; old rows stay as audit history.
 //
 // Guarantee: a step whose ok row was written never runs again in that
-// generation. A crash after fn returned but before the ok row was written
-// re-runs fn, so every fn must be idempotent or prechecked (at-least-once).
+// generation, but one its caller runs each time (Again). A crash after fn
+// returned but before the ok row was written re-runs fn, so every fn must be
+// idempotent or prechecked (at-least-once).
 //
 // Subjects are free-form strings such as "pr:123" or "slot:review3"; they are
 // also the events.subject that `magnum logs` filters on.
@@ -75,6 +76,13 @@ func Step(ctx context.Context, st *store.Store, subject, name string, fn func(ct
 	if done {
 		return nil
 	}
+	return Again(ctx, st, subject, name, fn)
+}
+
+// Again is Step for a step that runs each time its sequence is resumed: a
+// done one is not skipped, and each run has its own rows, the last of which
+// says whether the step is done.
+func Again(ctx context.Context, st *store.Store, subject, name string, fn func(ctx context.Context) error) error {
 	if err := record(ctx, st, subject, name, store.PhaseBegin, "info", "begin "+name); err != nil {
 		return err
 	}
