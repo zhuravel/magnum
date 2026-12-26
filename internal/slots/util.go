@@ -95,10 +95,10 @@ func lockHash(dir string, postCheckout []string, files ...string) (string, error
 // postCheckoutLock is lockHash of the checkout at dir for pool: its
 // lockfiles, the pool's post_checkout commands and the files its
 // post_checkout_paths match at HEAD (gitx.TreeFiles: mode, blob id and path
-// of each), which git reads only when the pool names some, and the versions
-// of its mise_tools in the checkout's local mise file (renderedTools), so a
-// slot that moves to another version installs its dependencies there.
-func (m *Manager) postCheckoutLock(ctx context.Context, dir string, pool config.Pool) (string, error) {
+// of each), which git reads only when the pool names some, and tools, the
+// versions of its mise_tools that were rendered into the checkout, so a slot
+// that moves to another version installs its dependencies there.
+func (m *Manager) postCheckoutLock(ctx context.Context, dir string, pool config.Pool, tools map[string]string) (string, error) {
 	var files []string
 	if len(pool.PostCheckoutPaths) > 0 {
 		var err error
@@ -107,10 +107,14 @@ func (m *Manager) postCheckoutLock(ctx context.Context, dir string, pool config.
 		}
 	}
 	lock, err := lockHash(dir, pool.PostCheckout, files...)
-	if tools := renderedTools(dir, pool); err == nil && len(tools) > 0 {
-		lock = hashLines(append([]string{lock}, tools...))
+	if err != nil || len(tools) == 0 {
+		return lock, err
 	}
-	return lock, err
+	lines := []string{lock}
+	for _, tool := range sortedKeys(tools) {
+		lines = append(lines, tool+"="+tools[tool])
+	}
+	return hashLines(lines), nil
 }
 
 // hashLines is the hash of lines, each with its length.

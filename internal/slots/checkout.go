@@ -199,6 +199,7 @@ func (m *Manager) checkout(ctx context.Context, slot store.Slot, pr store.PR, po
 func (m *Manager) checkoutSteps(ctx context.Context, subject string, sl store.Slot, pr store.PR, pool config.Pool, target, fetched string) error {
 	isPool := sl.Kind == store.SlotKindPool
 	sha := ""
+	var tools map[string]string // the versions render_mise rendered
 	if err := m.step(ctx, subject, "fetch", func(ctx context.Context) error {
 		var err error
 		if fetched == "" {
@@ -236,13 +237,14 @@ func (m *Manager) checkoutSteps(ctx context.Context, subject string, sl store.Sl
 		return err
 	}
 	if isPool {
-		if err := m.step(ctx, subject, "render_mise", func(ctx context.Context) error {
-			return m.renderMise(ctx, sl, pool)
+		if err := m.step(ctx, subject, "render_mise", func(ctx context.Context) (err error) {
+			tools, err = m.renderMise(ctx, sl, pool)
+			return err
 		}); err != nil {
 			return err
 		}
 		if err := m.step(ctx, subject, "deps", func(ctx context.Context) error {
-			return m.deps(ctx, sl, pool)
+			return m.deps(ctx, sl, pool, tools)
 		}); err != nil {
 			return err
 		}
@@ -443,13 +445,14 @@ func isCommitID(s string) bool {
 }
 
 // deps reruns pool.post_checkout when the hash of the checkout's LockFiles
-// and the commands (lockHash) differs from lock_sha.
-func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool) error {
+// and the commands, and of tools, the versions its render_mise rendered
+// (postCheckoutLock), differs from lock_sha.
+func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool, tools map[string]string) error {
 	sl, err := m.reload(ctx, slot)
 	if err != nil {
 		return err
 	}
-	lock, err := m.postCheckoutLock(ctx, sl.Path, pool)
+	lock, err := m.postCheckoutLock(ctx, sl.Path, pool, tools)
 	if err != nil {
 		return err
 	}
@@ -611,13 +614,15 @@ func (m *Manager) releaseSteps(ctx context.Context, subject string, sl store.Slo
 	// Both run again in a resumed release, whatever its steps say: the pool's
 	// config or versions may have changed since, which is what stops a
 	// release that fails on them. deps then runs only what that changed.
-	if err := m.stepAgain(ctx, subject, "render_mise", func(ctx context.Context) error {
-		return m.renderMise(ctx, sl, pool)
+	var tools map[string]string
+	if err := m.stepAgain(ctx, subject, "render_mise", func(ctx context.Context) (err error) {
+		tools, err = m.renderMise(ctx, sl, pool)
+		return err
 	}); err != nil {
 		return err
 	}
 	if err := m.stepAgain(ctx, subject, "deps", func(ctx context.Context) error {
-		return m.deps(ctx, sl, pool)
+		return m.deps(ctx, sl, pool, tools)
 	}); err != nil {
 		return err
 	}

@@ -619,7 +619,7 @@ func TestRemoveGuardSkipsTheRenderedMiseFile(t *testing.T) {
 	if err := os.Rename(filepath.Join(h.main, MiseLocalDotted), filepath.Join(h.main, MiseLocal)); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.m.renderMise(h.ctx, sl, h.pool); err != nil {
+	if _, err := h.m.renderMise(h.ctx, sl, h.pool); err != nil {
 		t.Fatal(err)
 	}
 	if ch, err := h.m.worktreeChanges(h.ctx, sl.Path); err != nil || !slices.Equal(ch.untracked, []string{MiseLocal}) {

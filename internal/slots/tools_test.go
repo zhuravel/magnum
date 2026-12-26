@@ -611,3 +611,37 @@ func TestATrialsCauseLine(t *testing.T) {
 		t.Errorf("a timeout = %q", got)
 	}
 }
+
+// The render right before post_checkout puts back the mise file alone: a
+// copied file that the setup made the slot's own stays as the setup left it.
+func TestTheRenderBeforePostCheckoutKeepsWhatTheSetupWrote(t *testing.T) {
+	h := rubyPool(t)
+	h.pool.CopyFiles = append(h.pool.CopyFiles, "slot.yml")
+	writeFile(t, filepath.Join(h.main, "slot.yml"), "db: main\n")
+	h.onScript = func(script, dir string) {
+		if script == "bin/worktree-setup" {
+			writeFile(t, filepath.Join(dir, "slot.yml"), "db: review1\n")
+		}
+	}
+	if got := readFile(t, filepath.Join(h.provisioned(1).Path, "slot.yml")); got != "db: review1\n" {
+		t.Fatalf("the slot's file = %q", got)
+	}
+}
+
+// Another version runs post_checkout again whatever the rendered file looks
+// like: the hash is that of the versions rendered, not of the file read back.
+func TestAnotherVersionRunsPostCheckoutAgainWithALargeMiseFile(t *testing.T) {
+	h := rubyPool(t)
+	writeFile(t, filepath.Join(h.main, MiseLocalDotted), "[env]\nBIG = \""+strings.Repeat("x", 2<<20)+"\"\n")
+	sl, pr := h.claimedCheckout(7, h.shaPR7)
+	h.clearScripts()
+	for i, sel := range []string{"4", "4.0.9", "4.0.9"} {
+		h.pool.MiseTools["ruby"] = sel
+		if err := h.m.Checkout(h.ctx, sl, pr, h.pool, h.shaPR7); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := len(h.scriptCalls(bundle)), min(i, 1); got != want {
+			t.Fatalf("checkout %d on %s: post_checkout ran %d times, want %d", i, sel, got, want)
+		}
+	}
+}

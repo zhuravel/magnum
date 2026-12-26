@@ -127,7 +127,7 @@ func (m *Manager) trialSteps(ctx context.Context, sl store.Slot, pool config.Poo
 	}); err != nil {
 		return err
 	}
-	if _, err := m.setUpSlot(ctx, sl, pool, run, func(ctx context.Context) error { return m.renderMiseTools(ctx, sl, pool, tools) }); err != nil {
+	if _, err := m.setUpSlot(ctx, sl, pool, run, func(context.Context) (map[string]string, error) { return tools, nil }); err != nil {
 		return err
 	}
 	if err := run(ctx, "reset_db", func(ctx context.Context) error {

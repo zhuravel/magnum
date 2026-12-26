@@ -459,7 +459,7 @@ func TestRenderMiseConfinedToCheckout(t *testing.T) {
 	symlink(t, victim, filepath.Join(sl.Path, MiseLocalDotted))
 	symlink(t, outside, filepath.Join(sl.Path, "config", "initializers"))
 
-	if err := h.m.renderMise(h.ctx, sl, h.pool); err == nil {
+	if _, err := h.m.renderMise(h.ctx, sl, h.pool); err == nil {
 		t.Fatal("copy through a symlink out of the checkout succeeded")
 	}
 	if fi, err := os.Lstat(filepath.Join(sl.Path, MiseLocalDotted)); err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
@@ -570,7 +570,7 @@ func TestRenderMiseRemovesTheOtherSpellingOnlyWhenMagnumRenderedIt(t *testing.T)
 	if err := os.Rename(filepath.Join(h.main, MiseLocalDotted), filepath.Join(h.main, MiseLocal)); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.m.renderMise(h.ctx, sl, h.pool); err != nil {
+	if _, err := h.m.renderMise(h.ctx, sl, h.pool); err != nil {
 		t.Fatalf("renderMise: %v", err)
 	}
 	if fsx.Exists(stale) {
@@ -600,7 +600,7 @@ func TestRenderMiseRemovesTheOtherSpellingOnlyWhenMagnumRenderedIt(t *testing.T)
 		} else {
 			writeFile(t, stale, tc.content)
 		}
-		if err := h.m.renderMise(h.ctx, sl, h.pool); err != nil {
+		if _, err := h.m.renderMise(h.ctx, sl, h.pool); err != nil {
 			t.Fatalf("%s: renderMise: %v", tc.name, err)
 		}
 		fi, err := os.Lstat(stale)

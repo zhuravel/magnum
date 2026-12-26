@@ -189,7 +189,7 @@ func TestDepsRunsNothingForALockfileItRefuses(t *testing.T) {
 	plantRefused(t, "symlink to /dev/zero", lock, "", 0)
 	h.clearScripts()
 	var err error
-	soon(t, "deps", func() { err = h.m.deps(h.ctx, sl, h.pool) })
+	soon(t, "deps", func() { err = h.m.deps(h.ctx, sl, h.pool, nil) })
 	if !errors.Is(err, fsx.ErrNotRegular) {
 		t.Fatalf("deps = %v, want fsx.ErrNotRegular", err)
 	}

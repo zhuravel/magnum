@@ -16,7 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,7 +26,6 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
-	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -334,29 +332,6 @@ func miseToolVersions(b []byte) map[string]string {
 		if s, ok := v.(string); ok {
 			out[tool] = s
 		}
-	}
-	return out
-}
-
-// miseFileMax bounds the read of a checkout's local mise file.
-const miseFileMax = 1 << 20
-
-// renderedTools are the versions of pool's mise_tools in the local mise file
-// of the checkout at dir, as sorted lines "tool=version": what its commands
-// run on now. post_checkout runs again when they change (postCheckoutLock),
-// since an install of another version is not theirs.
-func renderedTools(dir string, pool config.Pool) []string {
-	if len(pool.MiseTools) == 0 {
-		return nil
-	}
-	b, err := fsx.ReadRegular(filepath.Join(dir, MiseLocalName(pool.MainClone)), miseFileMax)
-	if err != nil {
-		return nil
-	}
-	have := miseToolVersions(b)
-	var out []string
-	for _, tool := range slices.Sorted(maps.Keys(pool.MiseTools)) {
-		out = append(out, tool+"="+have[tool])
 	}
 	return out
 }

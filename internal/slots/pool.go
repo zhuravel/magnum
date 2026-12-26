@@ -221,7 +221,7 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 	step := func(ctx context.Context, name string, fn func(ctx context.Context) error) error {
 		return m.step(ctx, subject, name, fn)
 	}
-	dbs, err := m.setUpSlot(ctx, sl, pool, step, func(ctx context.Context) error { return m.renderMise(ctx, sl, pool) })
+	dbs, err := m.setUpSlot(ctx, sl, pool, step, func(ctx context.Context) (map[string]string, error) { return m.tools().Versions(ctx, pool) })
 	if err != nil {
 		return err
 	}
@@ -229,14 +229,27 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 }
 
 // setUpSlot is the provisioning of slot sl from its worktree on, but for its
-// end: render (the local mise file), setup, the checks and post_checkout,
-// each run by step. It returns the databases it found (nil when that step
-// was done before). With mise_tools the file is rendered again right before
+// end: the render of the local mise file with the versions tools gives, the
+// copies, setup, the checks and post_checkout, each run by step. It returns
+// the databases it found (nil when that step was done before). With
+// mise_tools the mise file, and it alone, is rendered again right before
 // post_checkout: a setup may write the main clone's over it, and a resumed
 // provisioning may hold one of before the pool's version changed.
 func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool,
-	step func(ctx context.Context, name string, fn func(ctx context.Context) error) error, render func(ctx context.Context) error) ([]mysqlx.Database, error) {
-	if err := step(ctx, "render_mise", render); err != nil {
+	step func(ctx context.Context, name string, fn func(ctx context.Context) error) error, tools func(ctx context.Context) (map[string]string, error)) ([]mysqlx.Database, error) {
+	var rendered map[string]string
+	render := func(ctx context.Context) (err error) {
+		if rendered, err = tools(ctx); err != nil {
+			return err
+		}
+		return m.renderMiseFile(ctx, sl, pool, rendered)
+	}
+	if err := step(ctx, "render_mise", func(ctx context.Context) error {
+		if err := render(ctx); err != nil {
+			return err
+		}
+		return m.copyOwnFiles(ctx, sl, pool)
+	}); err != nil {
 		return nil, err
 	}
 	if err := step(ctx, "setup", func(ctx context.Context) error {
@@ -269,7 +282,7 @@ func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool
 				return err
 			}
 		}
-		lock, err := m.postCheckoutLock(ctx, sl.Path, pool)
+		lock, err := m.postCheckoutLock(ctx, sl.Path, pool, rendered)
 		if err != nil {
 			return err
 		}
@@ -491,7 +504,7 @@ func (m *Manager) Adopt(ctx context.Context, pool config.Pool, path string) (sto
 	if err != nil {
 		return store.Slot{}, err
 	}
-	lock, err := m.postCheckoutLock(ctx, path, pool)
+	lock, err := m.postCheckoutLock(ctx, path, pool, nil) // its versions are not magnum's: the first checkout installs on them
 	if err != nil {
 		return store.Slot{}, err
 	}
