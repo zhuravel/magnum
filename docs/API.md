@@ -2818,9 +2818,11 @@ func (m *Manager) EnsureTrust(ctx context.Context, kind, dir string) error
         trust_level is left alone. The file is otherwise untouched.
       - claude: projects["<dir>"].hasTrustDialogAccepted = true in the Claude
         config (Deps.ClaudeConfig, else $CLAUDE_CONFIG_DIR/.claude.json,
-        else ~/.claude.json), merged into an existing project object or created
-        as {"allowedTools":[],"hasTrustDialogAccepted":true}. Every other key
-        and the key order are kept; the file stays indented (two spaces) when it
+        else ~/.claude.json) for the same two folders: Claude Code (seen with
+        2.1.358) asks about the main clone behind a trusted worktree too.
+        It is merged into an existing project object or created as
+        {"allowedTools":[],"hasTrustDialogAccepted":true}. Every other key and
+        the key order are kept; the file stays indented (two spaces) when it
         was, compact otherwise. A missing file is left missing (Claude has not
         been set up there).
 
@@ -2831,11 +2833,12 @@ func (m *Manager) EnsureTrust(ctx context.Context, kind, dir string) error
     are never used: without Deps.CodexConfig / Deps.ClaudeConfig EnsureTrust
     does nothing.
 
-    Trusting magnum's own checkouts (and, for codex, the repository root, i.e.
-    the user's main clone) is deliberate, and the entries are never removed:
-    the agents work there like the user's own sessions do, project settings
-    included, and a round runs the PR's code anyway (setup hooks, the judge's
-    specs); watches skip cross-repository PRs by default.
+    Trusting magnum's own checkouts (and the repository root, i.e. the user's
+    main clone) is deliberate, and the entries are never removed: the agents
+    work there like the user's own sessions do, project settings included,
+    and a round runs the PR's code anyway (setup hooks, the judge's specs);
+    watches skip cross-repository PRs by default. A PR that changes the project
+    config changes nothing here: the start's arguments keep that config out.
 
     Every other kind (shell, droid, omp, any user-declared kind) is a no-op that
     returns nil: how droid and omp record trusted folders, and whether they ask

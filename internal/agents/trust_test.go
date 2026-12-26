@@ -210,9 +210,6 @@ func TestEnsureTrustClaudeMergesIndented(t *testing.T) {
 	if got := readFile(t, e.claudeConfig); got != want {
 		t.Fatalf("config =\n%s\nwant\n%s", got, want)
 	}
-	if n := len(e.run.Calls); n != 0 {
-		t.Fatalf("claude trust ran commands: %v", e.run.Calls)
-	}
 	if logs := e.logs.all(); len(logs) != 1 || !strings.Contains(logs[0], "claude") {
 		t.Fatalf("logs = %q", logs)
 	}
@@ -248,6 +245,27 @@ func TestEnsureTrustClaudeCompactAddsProject(t *testing.T) {
 	want = `{"theme":"dark","projects":{"` + trustSlot + `":{"allowedTools":[],"hasTrustDialogAccepted":true}}}`
 	if got := readFile(t, e.claudeConfig); got != want {
 		t.Fatalf("config =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Claude Code asks "Trust this repository?" for the main clone behind a
+// linked worktree, also when the worktree itself is trusted.
+func TestEnsureTrustClaudeTrustsTheMainCloneToo(t *testing.T) {
+	e := newEnv(t)
+	gitCommonDir(e, trustSlot, trustRoot)
+	yes := `{"allowedTools":[],"hasTrustDialogAccepted":true}`
+	writeFile(t, e.claudeConfig, `{"projects":{"`+trustSlot+`":`+yes+`}}`, 0o600)
+	want := `{"projects":{"` + trustSlot + `":` + yes + `,"` + trustRoot + `":` + yes + `}}`
+	for range 2 { // the second call adds nothing
+		if err := e.m.EnsureTrust(e.ctx, KindClaude, trustSlot); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, e.claudeConfig); got != want {
+			t.Fatalf("config =\n%s\nwant\n%s", got, want)
+		}
+	}
+	if logs := e.logs.all(); len(logs) != 1 || !strings.Contains(logs[0], trustRoot) {
+		t.Fatalf("logs = %q, want one line naming the main clone", logs)
 	}
 }
 
@@ -314,7 +332,7 @@ func TestStartAgentTrustsCwdBeforeStarting(t *testing.T) {
 	if got := readFile(t, e.claudeConfig); got != want {
 		t.Fatalf("claude config =\n%s\nwant\n%s", got, want)
 	}
-	if len(e.run.CallsWithPrefix("git", "-C", cwd)) != 1 {
+	if len(e.run.CallsWithPrefix("git", "-C", cwd)) != 2 { // the codex agent's start and the claude one's
 		t.Fatalf("git root probe calls = %v", e.run.Calls)
 	}
 

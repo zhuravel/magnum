@@ -9846,6 +9846,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     process that ends, and the person's screen goes with it); a second try; a try on a login pause's end by time.
   - Tests: `login_repair_test.go` (agents and engine); TestALoginLostInARoundEndsInOneReviewOfTheLatestHead replays
     the evening, and TestAnAgentThatOnlyASignalEndsIsReplacedByTheWholeDaemon runs it with the real agents.Manager.
+- **Claude Code's trust is recorded for the main clone too, as Codex's is** (2026-12-26). Claude Code 2.1.358 asks
+  "Trust this repository?" for the main clone behind a linked worktree, also when the worktree itself is trusted. On a
+  machine where nobody ever opened Claude in that clone, every round's start stopped at the question and was retried
+  without end. `EnsureTrust` marks both folders for both CLIs.
+  - Rejected: leaving the main clone out when a PR changes the project config. The entry is for the user's own clone and
+    outlives the round, such a start loads no project config anyway (`--setting-sources user`), and without the entry
+    it would stop at the same question.
+  - Tests: TestEnsureTrustClaudeTrustsTheMainCloneToo.
 
 ## Screens and commands
 
