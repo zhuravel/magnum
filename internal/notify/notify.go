@@ -96,7 +96,7 @@ type DedupeStore interface {
 }
 
 // errNoSurface is a delivery's answer where nothing can show a banner: no
-// herdr session and no osascript. No caller of Toast sees it (settle).
+// osascript, and no herdr session or no client that watches it. No caller of Toast sees it (settle).
 var errNoSurface = errors.New("notify: nothing here shows a banner")
 
 // errNoPush is a push that did not run, since the toast has none.
@@ -260,16 +260,15 @@ func (n *Notifier) toast(ctx context.Context, p priority, key, title, body strin
 }
 
 // settle notes a toast that nothing here can show as a banner, which is no
-// failure (its push is then the only way it could reach you). With no herdr
-// at all it says once that no banner shows; sessionGone says it for a session
-// with no socket.
+// failure (its push is then the only way it could reach you). It says once
+// that no banner shows; sessionGone says it for a session with no socket.
 func (n *Notifier) settle() {
 	noSocketMu.Lock()
-	first := n.Herdr == nil && !n.noBanner
+	first := !n.noSocket && !n.noBanner
 	n.noBanner = n.noBanner || first
 	noSocketMu.Unlock()
 	if first {
-		n.logf("notify: no banner shows here (no herdr and no osascript): an urgent toast goes to [herdr] urgent_push alone, any other to nobody")
+		n.logf("notify: no banner shows here (no herdr that a client watches, and no osascript): an urgent toast goes to [herdr] urgent_push alone, any other to nobody")
 	}
 }
 
@@ -312,10 +311,9 @@ func (n *Notifier) deliver(ctx context.Context, title, body string) (bool, error
 		switch {
 		case herdrErr != nil:
 			return false, fmt.Errorf("toast not delivered, no osascript fallback: %w", herdrErr)
-		case !session:
+		default: // no session, or nobody watches it
 			return false, errNoSurface
 		}
-		return false, nil // herdr is up but nobody is watching, and there is no fallback
 	}
 	if reason != "" {
 		level := slog.LevelInfo // herdr is up with no client watching: osascript is the way
@@ -365,6 +363,8 @@ func (n *Notifier) deliverUrgent(ctx context.Context, title, body string) (bool,
 				continue
 			}
 			switch {
+			case err == nil && res.Reason == reasonNoClient && !n.osascriptFallback():
+				return false, errNoSurface // nobody watches herdr
 			case err != nil:
 				herdrErr = fmt.Errorf("herdr notification: %w", err)
 			case res.Reason == reasonRateLimit || res.Reason == reasonBusy:

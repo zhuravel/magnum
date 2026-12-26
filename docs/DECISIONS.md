@@ -30003,7 +30003,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     copy the main clone's file over the rendered one, and the slot would then run another version.
   - A slot in use since before this change still names the selector, and a continued round runs no checkout. The
     reconcile starts with those slots and gives their files the adopted version (`PinTools`), unless a person holds the
-    slot: the file is rendered anew from the main clone's and the pool's config, as at a checkout. An older exact version stays there until the next checkout, whose post_checkout installs for the new one.
+    slot: the file is rendered anew from the main clone's and the pool's config, as at a checkout, and written only when
+    the open selectors are all that changes, since a round may be at work there. Any other difference, an older exact
+    version too, stays until the next checkout, whose post_checkout installs for it.
   - A resumed release renders the file and looks at its dependencies again, whatever its steps say. On 2026-12-25 the
     corrected config reached none of the slots stuck at `deps`, whose render_mise was done; one stuck at the schema
     reload has done `deps` too, on the version that fails.
@@ -30096,8 +30098,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - An urgent toast's push still runs. When it fails there, nothing reached you, so its error is the toast's and the
     alert is tried again. With a banner, a failed push is only logged, as before.
   - A toast with no banner and no push gives its dedupe key back: it reached nobody, so the next one may show.
-  - A herdr whose socket answers badly stays a failure: it may show the next one.
-  - Tests: TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits.
+    The items of a batch keep their own keys: a machine with no banner would offer each of them again at every tick.
+  - A herdr that no client watches is the same: no banner. One whose socket answers badly stays a failure: it may show
+    the next one.
+  - Tests: TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits, TestAToastThatReachedNoOneDoesNotSilenceTheNext.
 - **A command's text names the variables it sets and shows no value** (2026-12-26). A pool script runs as `mise exec --
   env KEY=value … /bin/sh -c …`, and the error of a failed one held that whole line: it went into step events, a slot's
   last error, its log and the cause of a tool trial. `execx.Redact` knows the shapes of tokens, not the values of a

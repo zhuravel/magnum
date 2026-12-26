@@ -298,11 +298,14 @@ func TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits(t *testing.T) {
 	prog := pushProgram(t, t.TempDir())
 	gone := newFakeHerdr()
 	gone.showErr = fmt.Errorf("dial: %w: %w", herdr.ErrUnavailable, syscall.ENOENT)
+	away := newFakeHerdr()
+	away.showRes = herdr.NotificationResult{Reason: reasonNoClient}
 	for name, c := range map[string]struct {
 		herdr   HerdrClient
 		pushErr error
 	}{
 		"no herdr":                     {nil, nil},
+		"no client":                    {away, nil},
 		"no socket":                    {gone, nil},
 		"no herdr, and a push refused": {nil, &execx.ExitError{Code: 1}},
 	} {
@@ -343,19 +346,32 @@ func TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits(t *testing.T) {
 	}
 }
 
-// A toast that reached you by no way, with no banner here and no push set,
-// holds its key back from nothing: the next one shows once herdr is there.
+// A toast that reached you by no way, with no banner here and no push of its
+// own, holds its key back from nothing: the next one shows once a client is
+// there. Herdr with no client in front shows no banner either.
 func TestAToastThatReachedNoOneDoesNotSilenceTheNext(t *testing.T) {
 	storetest.Serial(t) // swaps the host's system
 	t.Cleanup(execx.SetHostOS("linux"))
-	h := newFakeHerdr()
-	h.showErr = fmt.Errorf("dial: %w: %w", herdr.ErrUnavailable, syscall.ENOENT)
-	n := &Notifier{Herdr: h, Store: realStore(t, newClock()), Enabled: true}
-	for _, want := range []bool{false, true} {
-		if sent, err := n.ToastUrgent(t.Context(), "k", "T", "B", time.Hour); sent != want || err != nil {
-			t.Fatalf("toast = %v, %v; want shown %v", sent, err, want)
+	for way, away := range map[string]func(h *fakeHerdr){
+		"no socket": func(h *fakeHerdr) { h.showErr = fmt.Errorf("dial: %w: %w", herdr.ErrUnavailable, syscall.ENOENT) },
+		"no client": func(h *fakeHerdr) { h.showRes = herdr.NotificationResult{Reason: reasonNoClient} },
+	} {
+		for name, toast := range map[string]func(*Notifier, context.Context, string, string, string, time.Duration) (bool, error){
+			"plain": (*Notifier).Toast, "urgent": (*Notifier).ToastUrgent, "must act": (*Notifier).ToastMustAct,
+		} {
+			t.Run(way+", "+name, func(t *testing.T) {
+				h := newFakeHerdr()
+				shown := h.showRes
+				away(h)
+				n := &Notifier{Herdr: h, Store: realStore(t, newClock()), Enabled: true}
+				for _, want := range []bool{false, true} {
+					if sent, err := toast(n, t.Context(), "k", "T", "B", time.Hour); sent != want || err != nil {
+						t.Fatalf("toast = %v, %v; want shown %v", sent, err, want)
+					}
+					h.showErr, h.showRes = nil, shown
+				}
+			})
 		}
-		h.showErr = nil
 	}
 }
 
