@@ -24,6 +24,7 @@ import (
 // failure pauses dispatch (pauseInfra) and the PR, not charged, waits for
 // the probe.
 func (e *Engine) setupFailed(ctx context.Context, job *roundJob, se *setupError) {
+	se = e.sharedSetupChecked(ctx, job, se) // shared_setup.go
 	if se.pause != nil {
 		e.pauseTool(ctx, *se.pause)
 	}
@@ -187,7 +188,7 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		e.log.Warn("round finished and PR is gone", "pr", job.pr.ID, "err", err)
 		return
 	}
-	outcome := res.Outcome
+	outcome, shared := res.Outcome, false // shared: it failed on its pool's shared setup failure
 	if outcome == "" {
 		outcome = pipeline.OutcomeError
 	}
@@ -354,10 +355,15 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		if e.sharedLaunchFailed(ctx, job, pr, from, res.Round, outcome, msg) { // shared_failure.go: other PRs' launches end the same way, no attempt charged
 			break
 		}
+		if shared = e.sharedSetupFailed(ctx, job, pr, from, res.Round, outcome, msg); shared { // shared_setup.go: a restart's checkout, for the setup
+			break
+		}
 		e.keptApprovalFailed(ctx, job.repo, pr, "its round ended "+outcome)
 		e.retryOrAttention(ctx, job, pr, from, claimableState(pr), outcome+": "+msg, true, time.Time{})
 	}
-	e.requestedRoundFailed(ctx, job, pr, outcome, msg, runErr) // operator.go
+	if !shared { // its one alert says it
+		e.requestedRoundFailed(ctx, job, pr, outcome, msg, runErr) // operator.go
+	}
 	token := outcome
 	if res.Event != "" {
 		token = res.Event

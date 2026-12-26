@@ -14,8 +14,9 @@ import (
 
 // KindPause is an Item's kind for a pause of the review daemon only you can
 // end: an agent kind that needs a login or its hooks trusted, a watch
-// paused since a review went out under the wrong login. Its key is
-// "pause:<kind>" or "pause:watch:<owner>".
+// paused since a review went out under the wrong login, one setup failure
+// that stops several slots of a pool. Its key is "pause:<kind>",
+// "pause:watch:<owner>" or "pause:setup:<repo>:<cause>".
 const KindPause = "pause"
 
 // The causes of a pause (Item.Cause), as the review daemon records why it
@@ -24,6 +25,8 @@ const (
 	CauseLogin = "login_required"
 	CauseHooks = "hooks_review"
 	CauseLeak  = "identity_leak"
+	// CauseSetup is one setup failure that several slots of a pool share.
+	CauseSetup = "shared_setup"
 	// CausePhone is the phone channel itself: an alert's tries all failed.
 	CausePhone = "phone_failed"
 )
@@ -34,6 +37,7 @@ const (
 	AlertLogin          = "login"
 	AlertHooks          = "hooks"
 	AlertLeak           = "leak"
+	AlertSetup          = "shared_setup"
 	AlertAttention      = "attention"
 	AlertReviewStopped  = "review_stopped"
 	AlertFactoryStopped = "factory_stopped"
@@ -47,7 +51,7 @@ func AlertOf(it Item) string {
 	if it.Kind != KindPause {
 		return AlertAttention
 	}
-	return map[string]string{CauseLogin: AlertLogin, CauseHooks: AlertHooks, CauseLeak: AlertLeak}[it.Cause]
+	return map[string]string{CauseLogin: AlertLogin, CauseHooks: AlertHooks, CauseLeak: AlertLeak, CauseSetup: AlertSetup}[it.Cause]
 }
 
 // CauseFix is the attention kind of a fixer's calls, which the factory's
@@ -57,6 +61,7 @@ const CauseFix = "fix"
 const (
 	pauseKey      = "pause:"
 	pauseWatchKey = pauseKey + "watch:"
+	pauseSetupKey = pauseKey + "setup:"
 )
 
 // attentionWords are what a PR in needs_attention needs you for, by the
@@ -104,6 +109,36 @@ func PauseWatch(owner string, since, now time.Time) Item {
 		attentionWords[CauseLeak]+atClock(since, now), since)
 }
 
+// SharedSetup is the setup failure that several slots of repo's pool share
+// since since: id tells its cause from another one of the pool, size is "3 slots (…) and 2 PRs", cause its cause line.
+func SharedSetup(repo, id, size, cause string, since, now time.Time) Item {
+	it := pauseItem(PauseSetupKey(repo, id), CauseSetup, "fix one cause for "+repo+", its tools, config or base branch: "+size+
+		" fail their setup since "+Clock(since, now)+": "+cause+"; magnum tries one slot at a time and goes on by itself once one passes", since)
+	it.Words = SetupWords(repo) // what is said aloud and sent holds no command's output
+	return it
+}
+
+// SetupWords are the fixed words of a shared setup failure, without its
+// cause, which is a command's output.
+func SetupWords(repo string) string {
+	return "one setup failure stops several slots of " + repo + ": `magnum status` names the cause"
+}
+
+// PauseSetupKey is the key of the shared setup failure id of repo's pool:
+// another cause has another key, so what was said of one says nothing of it.
+func PauseSetupKey(repo, id string) string { return pauseSetupKey + strings.ToLower(repo) + ":" + id }
+
+// SetupPool is the pool a shared setup failure's key names, "" for any
+// other key.
+func SetupPool(key string) string {
+	rest, ok := strings.CutPrefix(key, pauseSetupKey)
+	if !ok {
+		return ""
+	}
+	repo, _, _ := strings.Cut(rest, ":")
+	return repo
+}
+
 // PhonePause is the phone channel that fails since since: what only you can
 // end no longer reaches the phone. result is its last try's.
 func PhonePause(result string, since, now time.Time) Item {
@@ -130,11 +165,11 @@ func PauseWatchKey(owner string) string { return pauseWatchKey + strings.ToLower
 // PauseKey is the key of agent kind name's pause.
 func PauseKey(name string) string { return pauseKey + name }
 
-// PauseName is the agent kind a pause's key names; "" for a watch's pause
-// and for any other key.
+// PauseName is the agent kind a pause's key names; "" for a watch's pause, a
+// shared setup failure and any other key.
 func PauseName(key string) string {
 	name, ok := strings.CutPrefix(key, pauseKey)
-	if !ok || strings.HasPrefix(key, pauseWatchKey) {
+	if !ok || strings.HasPrefix(key, pauseWatchKey) || strings.HasPrefix(key, pauseSetupKey) {
 		return ""
 	}
 	return name

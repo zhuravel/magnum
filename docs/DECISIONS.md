@@ -29985,6 +29985,72 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestATrialFailsOnALoginShellThatRunsAnotherRuby, TestASlotInUseWithASelectorInItsFileGetsTheAdoptedVersion,
   TestAPooledCaseWorktreeRunsTheVersionThePoolAdopted and TestStatusAndDoctorNameAToolVersionThatDoesNotWorkYet. No new
   dependencies.
+- **The same setup failure in several slots is one alert that names the cause, and it ends by itself (2026-12-26).** One
+  new version of a tool on the machine made the dependency step fail in every slot of a pool for 13 hours. The operator
+  got an alert per slot and per PR; most quoted a line of a Ruby backtrace, none the missing C header. PRs lost all
+  their attempts, and three releases were given up. `shared_failure.go` groups agent launches alone.
+  - The cause line. `attention` reads a backtrace frame as no cause, and of a native build the compiler's `fatal error:`
+    first, else `An error occurred while installing X (v)`. The schema reset's reason uses the same functions.
+  - The record. `setupWatch` (`internal/engine/shared_setup.go`) wraps the engine's slot manager, and the one of the
+    cleanup's planner, so each path that sets up a pool slot (round, open, request, eviction, cleanup, repair,
+    provisioning) records its failure the same way: `slot.setup_step_failed` with a signature, the whole cause line
+    without what differs between two slots. A path keeps its base name, so two missing headers are two causes. Guards,
+    races, the disk, the network and a service that is down are no setup failure.
+  - The line comes from the command's stderr alone, never from the rendered command, which holds the pool's env values.
+    With no output it is the step and the exit code, "timed out" or "ended by a signal". Such a line, one like
+    `Permission denied`, or a last line with no word of an error or a failure is shown, but it names no cause: it has no
+    signature and never opens or joins a shared failure.
+  - A failed trial of a newer tool version is the version's and is not recorded. When its way back fails too, the slot
+    is broken on the pool's own version, and that is a failure as a provisioning's is. No trial starts while the pool's
+    slots share one. A trial's cause line is read by the same function (`attention.OutputCause`).
+  - Opened by two slots within 6 hours that did not all fail for one PR. One PR that fails wherever it goes is its own
+    trouble. One per pool, in the registry (`daemon.shared_setup`), so a restart keeps it.
+  - A slot's latest failure decides whether it is one of it. An older one proves that the cause is shared, and no more:
+    the slot's own alert and repair go on. An alert is held back by the signature of its error, not by the slot.
+  - Attempts come back in one idempotent step, at each look while it is open: a PR with no round, whose latest setup
+    failure and last error are of it, gets the attempts of its head back (compare-and-set on the head, the state and the
+    count) and goes back in line if it was parked on it, or to reviewed when its head is. So a late settle, a push, a
+    `magnum open` and a restart need no accounting of their own. The settle asks for a shared failure too, before it
+    parks or announces the PR. The step runs at the end too, and at each tick after it until no round has a PR of it. Rejected: a count of what each PR paid and is owed, which each of those got wrong.
+  - It comes before the daemon-wide pause for a dependency step that fails for two PRs, which held every repository: a
+    shared failure holds back one pool's slots. That pause stays for two PRs that fail in one slot.
+  - Tries go on one slot, 30 minutes after the last and doubling up to `slot_auto_repair_every`, at once after a new
+    build or config. The worker checks the slot and the failure again before it starts one. It ends when the script that
+    failed ran and passed (`slots.WatchScripts`): a checkout, a release or a repair that skipped it proves nothing. A
+    repair alone never runs `reset_db`, so before a try of a slot that failed there `slots.ProveSchema` sets the mark of a
+    tool trial's slot: its repair proves it as that way back does, with `reset_db`, and frees it only then, also after a
+    restart. A slot that a person pinned or holds meanwhile gets no further step of a proof. Then the broken slots are
+    due and the given-up releases resume, one after the other. Rejected: a load in the freed slot, which a stop left out
+    of the pool for good and which could start after a pin.
+  - A failed look at what a slot's databases carry is a step of its own (`schema_check`): a load that passes says nothing
+    of it. A release that fails before the slot's own steps began, at the park say, counts toward its give-up as ever.
+  - It ends as "nothing" when no slot of it can be tried and no two slots failed on it within 6 hours, not all for one
+    PR: one PR's uncharged retries never keep it open. Nothing passed then, so no repair is made due and no release
+    resumes, and a given-up one stays so. A pinned or held slot is the operator's and does not either; it
+    keeps its own line then.
+  - Again within 24 hours, counted for each cause: a failure on the base (repair, release, provisioning) opens it at once
+    and silently. A round's failure needs the two slots again. The phone's key holds the pool and the cause, so another
+    cause is a message of its own and a quiet return is not.
+  - The record is saved before the event and the toast, and both are written once: a stop between them loses neither.
+  - The incidents count it once, as repaired by code only when no command, build or config change came between. `magnum
+    stats --incidents` names such causes on a line of their own and moves their raises out of "left out, the cause is in
+    the repository". A raise belongs to one by the pool and the signature that its slot or PR recorded last; only raises
+    from before the first `slot.setup_step_failed` are gathered by time (different subjects within 24 hours). A failed
+    try is an automatic repair's event with `try_of`, which the rule on failed repairs leaves out. The four lists of the
+    operator question keep their meaning.
+  - Known: a PR in line keeps the rest of its wait, 30 minutes at most, after the end.
+  Rejected: a config key for the numbers (nothing would set them), a hold of every round of the pool (a PR without the
+  broken gem still passes), an agent that repairs the cause (not here). Tests: TestOneCauseInEverySlotIsOneAlertAndHealsByItself,
+  TestWhatOpensASharedSetupFailure, TestWhatEndsASharedSetupFailure, TestAFailureThatIsNotTheSetupsIsNotRecorded,
+  TestARestartKeepsASharedSetupFailureAndANewConfigTriesAtOnce, TestASlotThatFailsOnSomethingElseLeavesTheSharedFailure,
+  TestThePhoneGetsOneMessageForASharedSetupFailureAndOneForAPRThatLeavesIt, TestStatusSaysASharedSetupFailureOnce,
+  TestAPROfASharedFailureGetsItsAttemptsBack, TestASlotWhoseLatestFailureIsAnotherIsNoMember,
+  TestATryOfAFailedSchemaLoadRunsTheLoad, TestOnePRsRetriesDoNotKeepASharedFailureOpen,
+  TestAStopAroundASharedFailuresEventLosesAndRepeatsNothing, TestAFailureThatNamesNoCauseIsNeverShared,
+  TestQueuedSlotWorkLooksAgainBeforeItStarts, TestEachCauseOfASharedFailureHasItsOwnQuietDay,
+  TestALateSettleSeesTheSharedFailure, TestAToolTrialIsNoSetupFailureUnlessItsWayBackFails, TestARepairThatProvesTheSchemaRunsTheLoad,
+  TestASlotPinnedWhileItIsProvedGetsNoFurtherStep, TestAnEndWithNothingResumesNothing,
+  TestARoundThatSettlesAfterTheEndGetsItsAttemptsBack, TestASharedFailureSaysOnlyWhatIsOnRecord and the tests of `internal/incidents/shared_test.go`. No new dependencies.
 
 ## The factory (2026-11-03)
 

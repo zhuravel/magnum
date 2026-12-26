@@ -126,7 +126,8 @@ func (e *Engine) autoRepairSlots(ctx context.Context) {
 // fail on a service that is down), the slot broken longest (its updated_at,
 // which its break set), not pinned and without a hold reason (a person's
 // hold: the repair refuses it), whose last automatic repair began every or
-// longer ago. A failed read of the registry picks none.
+// longer ago. A slot of the pool's open shared setup failure is left to its
+// tries (shared_setup.go). A failed read of the registry picks none.
 func (e *Engine) autoRepairPick(ctx context.Context, every time.Duration) (store.Slot, bool) {
 	now := e.now()
 	var pick store.Slot
@@ -141,7 +142,7 @@ func (e *Engine) autoRepairPick(ctx context.Context, every time.Duration) (store
 			continue
 		}
 		for _, s := range sls {
-			if s.Pinned || s.HoldReason != nil || (found && !s.UpdatedAt.Before(pick.UpdatedAt)) {
+			if s.Pinned || s.HoldReason != nil || e.setups.has(ctx, s) || (found && !s.UpdatedAt.Before(pick.UpdatedAt)) {
 				continue
 			}
 			r, ok, err := ReadSlotAutoRepair(ctx, e.st, s.ID)
@@ -176,18 +177,34 @@ func (e *Engine) autoRepairJob(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if sl.State != store.SlotBroken || sl.Pinned || sl.HoldReason != nil {
+	if sl.State != store.SlotBroken || sl.Pinned || sl.HoldReason != nil || e.setups.has(ctx, sl) {
 		return nil
 	}
-	rec := SlotAutoRepair{Started: e.now()}
+	return e.runAutoRepair(ctx, sl, false, func() error {
+		_, err := e.repairSlot(ctx, sl.Name, true)
+		return err
+	})
+}
+
+// runAutoRepair runs repair, an automatic repair of broken slot sl, between
+// its records and events. shared says that it is a try of a setup failure
+// that several slots share (shared_setup.go), which has its own waits; the
+// events say so, since such failures are not the slot's.
+func (e *Engine) runAutoRepair(ctx context.Context, sl store.Slot, shared bool, repair func() error) error {
+	id, rec := sl.ID, SlotAutoRepair{Started: e.now()}
+	data := map[string]any{"slot": sl.Name}
+	if shared {
+		data["try_of"] = "shared_setup" // incidents' rule on failed repairs leaves it out
+	}
 	e.saveAutoRepair(ctx, id, rec)
 	brokenFor := humanDuration(rec.Started.Sub(sl.UpdatedAt).Round(time.Minute))
 	msg := "repairing " + sl.Name + " by itself, broken for " + brokenFor
-	if cause := deref(sl.LastError); cause != "" {
+	if cause := deref(sl.LastError); cause != "" && !shared { // the shared failure's line says it
 		msg += ": " + cause
 	}
-	e.event(ctx, "info", "slot:"+sl.Name, "slot.auto_repair", msg, map[string]any{"slot": sl.Name, "broken_for": brokenFor})
-	_, err = e.repairSlot(ctx, sl.Name, true)
+	data["broken_for"] = brokenFor
+	e.event(ctx, "info", "slot:"+sl.Name, "slot.auto_repair", msg, data)
+	err := repair()
 	if ctx.Err() != nil {
 		return err
 	}
@@ -195,17 +212,24 @@ func (e *Engine) autoRepairJob(ctx context.Context, id int64) error {
 	if err == nil {
 		e.saveAutoRepair(ctx, id, rec)
 		e.event(ctx, "info", "slot:"+sl.Name, "slot.auto_repaired",
-			sl.Name+" repaired by itself (free) after "+brokenFor+" broken", map[string]any{"slot": sl.Name, "broken_for": brokenFor})
+			sl.Name+" repaired by itself (free) after "+brokenFor+" broken", data)
 		return nil
 	}
 	rec.Failed = execx.Redact(err.Error())
 	e.saveAutoRepair(ctx, id, rec)
 	e.breakAgain(ctx, id, rec.Failed)
+	delete(data, "broken_for")
+	if shared {
+		e.event(ctx, "warn", "slot:"+sl.Name, "slot.auto_repair_failed",
+			fmt.Sprintf("the automatic repair of %s, a try of the setup failure it shares, failed: %s; it stays broken", sl.Name, clipCause(setupCause(err, stepRepair))), data)
+		return err
+	}
 	next := rec.Started.Add(e.cfg.Daemon.SlotAutoRepairEvery.Duration)
+	data["next"] = store.FormatTime(next)
 	e.event(ctx, "warn", "slot:"+sl.Name, "slot.auto_repair_failed",
 		fmt.Sprintf("the automatic repair of %s failed: %v; it stays broken, and magnum repairs it by itself again at %s (`magnum slots repair %s` tries now)",
 			sl.Name, err, textx.Clock(next, rec.Ended), sl.Name),
-		map[string]any{"slot": sl.Name, "next": store.FormatTime(next)})
+		data)
 	return err
 }
 

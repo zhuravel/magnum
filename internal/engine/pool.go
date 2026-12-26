@@ -65,7 +65,7 @@ func (e *Engine) needSlot(ctx context.Context, pool config.Pool, subject string)
 		return ""
 	}
 	c := e.census(sls)
-	if len(c.resumable) > 0 || (len(c.backoff) == 0 && c.count < pool.Max) {
+	if !e.setups.holdsProvisioning(ctx, pool.Repo) && (len(c.resumable) > 0 || (len(c.backoff) == 0 && c.count < pool.Max)) {
 		if e.d.DryRun {
 			e.rec.Record(ctx, "pool:"+pool.Repo, "provision", fmt.Sprintf("a slot for %s (%d of max %d)", subject, c.count, pool.Max))
 			return ""
@@ -114,7 +114,7 @@ func (e *Engine) stalledRelease(ctx context.Context, sls []store.Slot) (store.Sl
 func (e *Engine) stalledReleases(ctx context.Context, sls []store.Slot) []store.Slot {
 	var out []store.Slot
 	for _, s := range sls {
-		if s.State != store.SlotReleasing && s.State != store.SlotDirtySchema {
+		if !stalled(s) || e.setups.has(ctx, s) { // shared_setup.go tries its slots itself
 			continue
 		}
 		if s.PRID != nil {
@@ -294,6 +294,10 @@ func (e *Engine) noteResumedRelease(ctx context.Context, id int64, err error) {
 		return
 	}
 	if err == nil {
+		return
+	}
+	if e.setups.has(ctx, sl) && e.setups.holdsError(ctx, sl, err) { // shared_setup.go: its one alert says it, and its tries go on
+		e.delKV(ctx, kvSlotReleaseResumes(id))
 		return
 	}
 	rec, _ := e.readReleaseRecord(ctx, id) // as the try began: the slot differs from its snapshot by the try itself

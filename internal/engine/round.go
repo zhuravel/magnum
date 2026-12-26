@@ -130,6 +130,9 @@ type setupError struct {
 	probeDir string
 	// shellHold is the shell hold that failed the setup (clearShells).
 	shellHold *shellHoldError
+	// checkout says that the slot's checkout failed: the settle asks whether
+	// the pool's other slots fail the same way (sharedSetupChecked).
+	checkout bool
 }
 
 func (s *setupError) Error() string { return s.err.Error() }
@@ -1247,7 +1250,9 @@ func (e *Engine) resetFailed(ctx context.Context, slot store.Slot, pool config.P
 				services.Down(s, st.Cause), pr), map[string]any{"pr": pr, "service": s.String()})
 		return
 	}
-	n, err := e.d.Slots.ResetFailed(ctx, slot, cause)
+	whole := cause // what two slots' failures are compared by
+	cause = clipCause(cause)
+	n, err := e.d.Slots.ResetFailed(ctx, slot, whole)
 	if err != nil {
 		e.log.Warn("count the slot's failed schema reset", "slot", slot.Name, "err", err)
 		return
@@ -1262,7 +1267,7 @@ func (e *Engine) resetFailed(ctx context.Context, slot store.Slot, pool config.P
 	e.event(ctx, level, "slot:"+slot.Name, "slot.schema_reset_failed",
 		fmt.Sprintf("the schema reset failed in %s in a row (%s): %s", textx.Count(n, "round", "rounds"), pr, cause),
 		map[string]any{"rounds": n, "pr": pr})
-	if n == slots.BreakAfterResetFailures {
+	if n == slots.BreakAfterResetFailures && !e.setups.holdsLine(ctx, slot, whole) { // shared_setup.go: its one alert says it
 		e.urgent("schema_reset:"+slot.Name, "magnum: schema reset failing in "+slot.Name,
 			fmt.Sprintf("slot %s: the schema reset failed in two rounds (%s); it breaks at its release, then `magnum slots repair %s`",
 				slot.Name, cause, slot.Name), attentionWindow)
@@ -1326,16 +1331,20 @@ func classifySetup(err error, pr store.PR, cfg *config.Config, now time.Time) *s
 
 // checkoutFailed classifies a failed checkout: an infrastructure failure
 // (checkoutInfra) is not the PR's, everything else goes through
-// classifySetup.
+// classifySetup. One that several slots of its pool share is settled before
+// either (sharedSetupChecked): it holds the pool, not every repository's
+// rounds.
 func (e *Engine) checkoutFailed(err error, job *roundJob) *setupError {
 	if cause := e.checkoutInfra(err, job.pr.ID, job.slot.Name, job.slot.Path); cause != "" {
 		dir := cmp.Or(job.slot.MainClone, deref(job.repo.ClonePath))
 		if dir == "" && job.pool != nil {
 			dir = job.pool.MainClone
 		}
-		return &setupError{err: fmt.Errorf("infrastructure (%s): %w", cause, err), noCharge: true, infra: cause, probeDir: dir}
+		return &setupError{err: fmt.Errorf("infrastructure (%s): %w", cause, err), noCharge: true, infra: cause, probeDir: dir, checkout: true}
 	}
-	return classifySetup(err, job.pr, e.cfg, e.now())
+	se := classifySetup(err, job.pr, e.cfg, e.now())
+	se.checkout = true
+	return se
 }
 
 // dryRunRound reports whether the PR's next round is a `magnum review

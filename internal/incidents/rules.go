@@ -27,6 +27,7 @@ type Rule struct {
 	// Kinds counts the events of these kinds per subject, Levels every kind
 	// of event of these levels per kind, whatever its subjects.
 	Kinds, Levels []string
+	Not           Field // but no event with this field
 	// Limit events within Window trip the rule. With Until instead, one of
 	// Kinds trips it when no event of that kind follows for the subject
 	// within Window.
@@ -44,7 +45,7 @@ type Rule struct {
 
 // Rules is the rule table.
 var Rules = []Rule{
-	{Name: "slot repair keeps failing", Kinds: []string{"slot.auto_repair_failed"}, Window: 24 * time.Hour, Limit: 3,
+	{Name: "slot repair keeps failing", Kinds: []string{"slot.auto_repair_failed"}, Not: Field{"try_of", sharedCause}, Window: 24 * time.Hour, Limit: 3,
 		Class: NeedsPerson, Cause: "slot", Words: "a broken slot",
 		Why: "the daemon tries every 6 hours by default: three failures are most of a day without the slot"},
 	{Name: "agent CLI held for long", Kinds: []string{"kind.held"}, Until: "kind.hold_lifted", Window: 6 * time.Hour,
@@ -72,7 +73,7 @@ func (r Rule) counts(e Event) (group string, ok bool) {
 	if len(r.Levels) > 0 {
 		return e.Kind, slices.Contains(r.Levels, e.Level)
 	}
-	return e.Subject, slices.Contains(r.Kinds, e.Kind)
+	return e.Subject, slices.Contains(r.Kinds, e.Kind) && (r.Not == Field{} || dataString(e.Data, r.Not.Name) != r.Not.Value)
 }
 
 // trip is one time a rule tripped: when, by which event, and the events in

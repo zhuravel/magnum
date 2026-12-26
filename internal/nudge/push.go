@@ -435,6 +435,13 @@ func (s Settings) pushWords(it needyou.Item, now time.Time) string {
 		if it.Cause == needyou.CauseLeak {
 			return "a watch is paused: a review went out under the wrong login"
 		}
+		if it.Cause == needyou.CauseSetup {
+			name := repoName(needyou.SetupPool(it.Key), s.Names)
+			if !plainName.MatchString(name) {
+				name = "a repository"
+			}
+			return needyou.SetupWords(name)
+		}
 		name := needyou.PauseName(it.Key)
 		if !plainName.MatchString(name) {
 			name = "an agent kind"

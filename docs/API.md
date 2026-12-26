@@ -4110,6 +4110,9 @@ type ReadinessCheck struct {
 	// into a prompt.
 	LastLine string `json:"last_line,omitempty"`
 	Duration string `json:"duration"` // e.g. "4.2s"
+	// Cause is a failed command's LastLine before the cut, for the engine's
+	// comparison of two slots' failures; it goes into no file or prompt.
+	Cause string `json:"-"`
 }
     ReadinessCheck is one command of the readiness step.
 
@@ -5936,6 +5939,10 @@ const TailLines = 8
 
 FUNCTIONS
 
+func BacktraceFrame(line string) bool
+    BacktraceFrame reports a line of a Ruby backtrace: it says where an error
+    was raised, never what failed.
+
 func CLIChange(kind string, at, now time.Time) string
     CLIChange is the note the engine ends a launch failure's stored error with
     when the agent CLI of the role that did not start (kind) changed shortly
@@ -6056,6 +6063,11 @@ func MergeReadyText(what string) string
     and resolved 5 conflicts. …". Its next step is the held push's question
     (MergeReadyNext), never `magnum fix --done`.
 
+func NativeBuildCause(lines []string) string
+    NativeBuildCause names the cause of a failed build of a gem's C code in a
+    command's output: the compiler's "fatal error: …", else "An error occurred
+    while installing X (v)"; "" when lines hold no such build, or neither.
+
 func OnMagnumsSide(kind string) bool
     OnMagnumsSide reports whether kind (a Reason's Kind) is a failure on
     magnum's side rather than in the PR: a setup or round that failed,
@@ -6063,6 +6075,19 @@ func OnMagnumsSide(kind string) bool
     or magnum's own identity. The PR status comment tells its author so.
     The fix job's attention (KindFix) asks the author for a call on the findings
     its fixer left, on the operator's own PR, and is not one.
+
+func OutputCause(output string) string
+    OutputCause is the line of a failed command's output that names the failure,
+    whole: what Explain's cause of such an output is made of. "" for an output
+    with no line but noise.
+
+func PlainOutput(output string) string
+    PlainOutput is a command's output without colors, a carriage return as the
+    end of a line.
+
+func UncaughtError(line string) string
+    UncaughtError is a line without the place Ruby puts before an uncaught
+    error's message ("app.rb:3:in 'load': no such table (LoadError)").
 
 
 TYPES
@@ -12910,6 +12935,10 @@ const KVServices = "daemon.services_down"
     daemon tracks (a JSON list of ServiceRecord): `magnum status` and the titles
     show those whose line stands.
 
+const KVSharedSetup = "daemon.shared_setup"
+    KVSharedSetup holds the pools' shared setup failures (JSON: SharedSetup by
+    the pool's repository), an ended one for sharedSetupQuiet.
+
 const KVStagingDeploys = "staging.deploy.*"
     KVStagingDeploys matches every staging deploy's record (KVStagingDeploy) in
     one KVValues read.
@@ -16654,6 +16683,97 @@ func (r ServiceRecord) Line(now time.Time) string
     since 15:35: start it in your database app; reviews of example/shop wait for
     it".
 
+type SetupFault struct {
+	Signature string `json:"signature"`
+	Cause     string `json:"cause"`
+	Again     bool   `json:"again,omitempty"`
+	Told      bool   `json:"told,omitempty"`
+}
+    SetupFault is one cause of a shared setup failure. Again says that it is
+    back within sharedSetupQuiet of its end, which is no news, and Told that its
+    event and toast are out (tell).
+
+type SetupPR struct {
+	Fails int `json:"fails,omitempty"`
+}
+    SetupPR is a PR whose latest setup failure is a shared one: how many of its
+    rounds ended on it while it was open.
+
+type SetupSlot struct {
+	Step  string    `json:"step"`
+	Base  bool      `json:"base,omitempty"`
+	PR    string    `json:"pr,omitempty"`
+	At    time.Time `json:"at"`
+	Tried time.Time `json:"tried,omitzero"`
+	Left  bool      `json:"left,omitempty"`
+}
+    SetupSlot is a slot that failed on it: the step, whether that was on
+    the pool's base (a repair, a provisioning, a release) rather than on a
+    PR's checkout, for which PR, when last, and when magnum last tried it.
+    Left says that its latest failure is another one: the slot is evidence only,
+    and its own alerts and repairs go on.
+
+type SharedSetup struct {
+	Pool   string               `json:"pool"`
+	Faults []SetupFault         `json:"faults"` // in the order they joined
+	Slots  map[string]SetupSlot `json:"slots"`
+	PRs    map[string]SetupPR   `json:"prs,omitempty"` // by owner/name#N
+	Since  time.Time            `json:"since"`
+	Ended  time.Time            `json:"ended,omitzero"`
+	How    string               `json:"how,omitempty"`
+	By     string               `json:"by,omitempty"` // the slot that passed
+	// EndTold says that the end's event is written (tell).
+	EndTold bool `json:"end_told,omitempty"`
+	// Run is the daemon's build and config when it was last looked at;
+	// Changed names the parts that changed while it was open, and Commanded
+	// that a repair or a release was asked for meanwhile.
+	Run       runFingerprint `json:"run"`
+	Changed   []string       `json:"changed,omitempty"`
+	Commanded bool           `json:"commanded,omitempty"`
+	// Tries counts the failed tries in a row; LastTry is when the last one
+	// began, at first the opening. NextTry is zero when no slot can be tried.
+	Tries   int       `json:"tries,omitempty"`
+	LastTry time.Time `json:"last_try,omitzero"`
+	NextTry time.Time `json:"next_try,omitzero"`
+	// Quiet is when each signature of the pool's earlier shared failures
+	// ended, for sharedSetupQuiet: failures from before it count no more.
+	Quiet map[string]time.Time `json:"quiet,omitempty"`
+	// Settling says that a PR of it may still settle a round that failed on
+	// it before the end (giveBack).
+	Settling bool `json:"settling,omitempty"`
+	// Heal are the slots whose release resumes once it ended.
+	Heal []string `json:"heal,omitempty"`
+}
+    SharedSetup is one setup failure that several slots of a pool share.
+
+func ParseSharedSetups(v string) []*SharedSetup
+    ParseSharedSetups reads KVSharedSetup's value, by pool (nil for "" or a
+    value that cannot be read).
+
+func (r *SharedSetup) Causes() string
+    Causes are its cause lines.
+
+func (r *SharedSetup) Has(name string) bool
+    Has reports whether slot name is one of it now: it is open, and the slot's
+    latest setup failure is its.
+
+func (r *SharedSetup) ID() string
+    ID tells its first cause from the pool's other ones: a failure that comes
+    back has the ID it had.
+
+func (r *SharedSetup) Line(now time.Time) string
+    Line is what `magnum status` says of it at now: the slots, the cause and the
+    next try.
+
+func (r *SharedSetup) Open() bool
+    Open reports whether it still stands.
+
+func (r *SharedSetup) Size() string
+    Size is "3 slots (review1, review2, review3) and 2 PRs".
+
+func (r *SharedSetup) SlotNames() []string
+    SlotNames are the slots that failed on it, by name.
+
 type ShellPATH struct {
 	// Shell is the login shell's base name ("zsh").
 	Shell string `json:"shell"`
@@ -16751,6 +16871,9 @@ type Slots interface {
 	RecordSchema(ctx context.Context, slot store.Slot, c slots.SchemaCheck) error
 	ResetFailed(ctx context.Context, slot store.Slot, cause string) (int, error)
 	EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
+	// ProveSchema has the slot's next repair run reset_db too, before it
+	// frees the slot: the try of one whose reset_db failed (shared_setup.go).
+	ProveSchema(ctx context.Context, slot store.Slot) error
 	// RecreateDatabases empties the slot's databases when MySQL refused the
 	// round's reload with 3730 (the readiness plan's Recreate);
 	// EmptyDatabases empties them the same way before a load magnum does
@@ -36024,6 +36147,22 @@ const (
     Who asked for what an event records: the value of its data's field `by`.
     An event of a build before the field does not say.
 
+const (
+	SetupStepFailed   = "slot.setup_step_failed" // one failed step: its data names the slot, the PR, the pool and the signature
+	SharedSetupJoined = "slot.shared_failure_joined"
+	SharedSetupOpened = "slot.shared_failure"
+	SharedSetupEnded  = "slot.shared_failure_ended"
+
+	SharedByCode    = "code"    // a try, a round or a release of the daemon's, with no command, build or config between
+	SharedByCommand = "command" // a repair or a release somebody asked for, now or meanwhile
+	SharedByBuild   = "build"   // another build or config meanwhile
+	SharedByNothing = "nothing" // nothing of it was left to try
+)
+    The events of a setup failure that several slots of a pool share (the review
+    daemon's shared_setup.go), their subject "pool:<repo>": the raise and the
+    end, whose data names the slots and PRs it had, and in ended_by what ended
+    it.
+
 const Lookback = 24 * time.Hour
     Lookback is how long before a period's first day Days needs its events:
     the longest window of a rule.
@@ -36048,6 +36187,9 @@ var NotCounted = []Skip{
 	{Kind: "pr.codex_flagged", Why: "a stop for safety, for good"},
 	{Kind: "slot.auto_repair", Why: "a repair's start: its result has an event of its own"},
 	{Kind: "slot.repair_failed", Why: "a repair you asked for"},
+	{Kind: "slot.setup_step_failed", Why: "one step's failure: the round's, the repair's or the release's result has an event of its own"},
+	{Kind: "slot.shared_failure_joined", Why: "a second cause of the shared failure that slot.shared_failure counts"},
+	{Kind: "slot.shared_failure_try", Why: "a try's start: slot.shared_failure_ended says when one passed"},
 	{Kind: "agent.restarted", Why: "a repair's start: no event says whether the next prompt worked"},
 	{Kind: "agents.prompt_retried", Why: "a repair's start: no event says whether the second prompt worked"},
 	{Kind: "round.judge_restarted", Why: "a repair's start: a round that still fails is raised as failed"},
@@ -36112,6 +36254,7 @@ var Origins = []OriginRow{
 	{Cause: "release", Says: ": slots: deps ", Is: OriginRepository, Why: "the checkout's own dependency or build command failed"},
 	{Cause: "release", Says: ` hook "`, Is: OriginRepository, Why: "a hook of the checkout failed"},
 	{Cause: "release", Is: OriginNotKnown, Why: "git, MySQL and the checkout's own schema reload fail there alike"},
+	{Cause: sharedCause, Is: OriginNotKnown, Why: "the machine's tools, the config and the checkout's own setup fail there alike"},
 	{Cause: "slot", Is: OriginNotKnown, Why: "a repair runs the checkout's own setup, and its event does not say which step failed"},
 }
     Origins is the table of causes; the first row that matches a raise counts,
@@ -36141,6 +36284,9 @@ var Rows = []Row{
 		Why: "the sweep ended processes a finished round left"},
 	{Kind: "round.late_result", TakesBack: true, Class: Repaired, Cause: "needs_attention", Words: "a judge that left no review",
 		Why: "the judge's review landed after the round gave up, and the PR went back in line by itself"},
+
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCode}, TakesBack: true, Class: Repaired, Cause: sharedCause, Words: "one setup failure in several slots",
+		Why: "a slot of it passed the step it had failed, with no command, build or config change between"},
 
 	{Kind: "slot.auto_repair_failed", Class: FailedTry, Cause: "slot", Words: "a broken slot",
 		Why: "the daemon repairs the slot again after slot_auto_repair_every"},
@@ -36174,6 +36320,8 @@ var Rows = []Row{
 		Why: "the rounds that should add the missing reviewer are spent, and the approval stays refused"},
 	{Kind: "slot.release_given_up", Class: NeedsPerson, Cause: "release", Words: "a slot that does not release",
 		Why: "the resumed release failed as often as it may, and magnum stops resuming it"},
+	{Kind: SharedSetupOpened, Class: NeedsPerson, Cause: sharedCause, Words: "one setup failure in several slots",
+		Why: "every slot fails the same way, so a repair of one fails too: the cause is outside the slots"},
 }
     Rows is the table: which event says what of an incident. The first row
     that matches an event counts it; an event no row matches counts nowhere.
@@ -36187,7 +36335,7 @@ var Rows = []Row{
     needed a person when that step, or its retries, had failed first.
 
 var Rules = []Rule{
-	{Name: "slot repair keeps failing", Kinds: []string{"slot.auto_repair_failed"}, Window: 24 * time.Hour, Limit: 3,
+	{Name: "slot repair keeps failing", Kinds: []string{"slot.auto_repair_failed"}, Not: Field{"try_of", sharedCause}, Window: 24 * time.Hour, Limit: 3,
 		Class: NeedsPerson, Cause: "slot", Words: "a broken slot",
 		Why: "the daemon tries every 6 hours by default: three failures are most of a day without the slot"},
 	{Name: "agent CLI held for long", Kinds: []string{"kind.held"}, Until: "kind.hold_lifted", Window: 6 * time.Hour,
@@ -36271,6 +36419,10 @@ var Steps = []Step{
 	{Kind: "pr.busy_stale_ended", Ends: []string{"agent_busy"}, Why: "the agent is idle, or no longer magnum's to stop"},
 	{Kind: "pr.shell_hold_ended", Ends: []string{"shell_hold"}, Why: "the shell panes are clear"},
 	{Kind: "slot.evicted", Ends: []string{"release"}, Why: "the daemon ended the release for another PR"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCommand}, By: EndCommand, Ends: []string{sharedCause}, Command: "repair_slot", Words: "slot repaired or released",
+		Why: "a repair or a release somebody asked for, while it was open"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByBuild}, By: EndBuild, Ends: []string{sharedCause}, Why: "a slot of it passed after another build or config"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByNothing}, Gone: true, Ends: []string{sharedCause}, Why: "no slot of it was left to try, so nothing shows what helped"},
 	{Kind: "slot.schema_unchanged", Ends: []string{"release"}, Why: "a round uses the slot"},
 }
     Steps is the table of steps; the first row that matches an event counts.
@@ -36360,7 +36512,7 @@ type Ends struct {
 type Event struct {
 	At      time.Time
 	Level   string
-	Subject string // "pr:owner/name#N", "slot:<name>", "tool:<kind>", or ""
+	Subject string // "pr:owner/name#N", "slot:<name>", "pool:<repo>", "tool:<kind>", or ""
 	Kind    string
 	Message string
 	Data    json.RawMessage
@@ -36415,6 +36567,10 @@ type OperatorQuestion struct {
 	// GitHub, which can be a person's step, is here; so is what is still open
 	// with no command.
 	NoCommand []Judged `json:"no_command"`
+	// Shared are the causes that several slots or PRs had, apart from the
+	// lists above: the raises of LeftOut.Repository that belong to one are
+	// there and not in that list. One of NoCommand stays there too.
+	Shared []SharedCause `json:"one_cause"`
 }
     OperatorQuestion answers whether an operator agent would have helped:
     every incident of a period that needed a person is in exactly one list.
@@ -36455,6 +36611,11 @@ type Period struct {
 	// NeedsPerson are the period's incidents that needed a person, each once:
 	// raised or ended in it, or open with a person's step in it.
 	NeedsPerson []Incident
+	// Shared are the setup failures several slots of a pool shared
+	// (SharedSetupOpened), those that code repaired too.
+	Shared []Incident
+
+	// Has unexported fields.
 }
     Period is what broke in a period.
 
@@ -36489,6 +36650,7 @@ type Rule struct {
 	// Kinds counts the events of these kinds per subject, Levels every kind
 	// of event of these levels per kind, whatever its subjects.
 	Kinds, Levels []string
+	Not           Field // but no event with this field
 	// Limit events within Window trip the rule. With Until instead, one of
 	// Kinds trips it when no event of that kind follows for the subject
 	// within Window.
@@ -36506,6 +36668,17 @@ type Rule struct {
     Rule turns events that repeat, or a hold that lasts, into an incident of
     Class or a mention in the daily line. Days evaluates the rules when the line
     is read; nothing runs in the daemon.
+
+type SharedCause struct {
+	Subject string    `json:"subject"` // "pool example/app"; "" when only the raises tell of it
+	Raised  time.Time `json:"raised"`
+	Ended   string    `json:"ended,omitempty"` // how the shared failure ended, "" while it is open or without one
+	End     End       `json:"end,omitempty"`
+	// Raises are the incidents that belong to it.
+	Raises []Judged `json:"raises,omitempty"`
+}
+    SharedCause is one cause that several slots or PRs had: a shared setup
+    failure, or raises whose cause is in the repository and that came together.
 
 type Skip struct{ Kind, Lead, Why string }
     Skip is an event that is no incident, and why.
@@ -38823,6 +38996,8 @@ const (
 	CauseLogin = "login_required"
 	CauseHooks = "hooks_review"
 	CauseLeak  = "identity_leak"
+	// CauseSetup is one setup failure that several slots of a pool share.
+	CauseSetup = "shared_setup"
 	// CausePhone is the phone channel itself: an alert's tries all failed.
 	CausePhone = "phone_failed"
 )
@@ -38833,6 +39008,7 @@ const (
 	AlertLogin          = "login"
 	AlertHooks          = "hooks"
 	AlertLeak           = "leak"
+	AlertSetup          = "shared_setup"
 	AlertAttention      = "attention"
 	AlertReviewStopped  = "review_stopped"
 	AlertFactoryStopped = "factory_stopped"
@@ -38864,8 +39040,9 @@ const CauseFix = "fix"
 const KindPause = "pause"
     KindPause is an Item's kind for a pause of the review daemon only you can
     end: an agent kind that needs a login or its hooks trusted, a watch paused
-    since a review went out under the wrong login. Its key is "pause:<kind>" or
-    "pause:watch:<owner>".
+    since a review went out under the wrong login, one setup failure that stops
+    several slots of a pool. Its key is "pause:<kind>", "pause:watch:<owner>" or
+    "pause:setup:<repo>:<cause>".
 
 const NeedsAttention = "needs attention"
     NeedsAttention starts the short wait the factory screen's home gives your
@@ -38904,8 +39081,12 @@ func PauseKey(name string) string
     PauseKey is the key of agent kind name's pause.
 
 func PauseName(key string) string
-    PauseName is the agent kind a pause's key names; "" for a watch's pause and
-    for any other key.
+    PauseName is the agent kind a pause's key names; "" for a watch's pause,
+    a shared setup failure and any other key.
+
+func PauseSetupKey(repo, id string) string
+    PauseSetupKey is the key of the shared setup failure id of repo's pool:
+    another cause has another key, so what was said of one says nothing of it.
 
 func PauseWatchKey(owner string) string
     PauseWatchKey is the key of the pause of the watch of owner.
@@ -38913,6 +39094,14 @@ func PauseWatchKey(owner string) string
 func PauseWords(name, cause string, since, now time.Time) string
     PauseWords are what you do about a pause of agent kind name, and since when
     it stands: "log in to claude: its login expired at 20:29".
+
+func SetupPool(key string) string
+    SetupPool is the pool a shared setup failure's key names, "" for any other
+    key.
+
+func SetupWords(repo string) string
+    SetupWords are the fixed words of a shared setup failure, without its cause,
+    which is a command's output.
 
 func Sort(items []Item)
     Sort orders items: the pauses only you can end first, then the PRs in
@@ -39000,6 +39189,11 @@ func PauseWatch(owner string, since, now time.Time) Item
 func PhonePause(result string, since, now time.Time) Item
     PhonePause is the phone channel that fails since since: what only you can
     end no longer reaches the phone. result is its last try's.
+
+func SharedSetup(repo, id, size, cause string, since, now time.Time) Item
+    SharedSetup is the setup failure that several slots of repo's pool share
+    since since: id tells its cause from another one of the pool, size is "3
+    slots (…) and 2 PRs", cause its cause line.
 
 func (it Item) Lane() string
     Lane names where the item's wait comes from, for a line that names it beside
@@ -45550,6 +45744,9 @@ func MiseLocalName(mainClone string) string
     `mise.local.toml`", https://mise.jdx.dev/configuration.html), MiseLocal when
     neither does.
 
+func NoteScripts(ctx context.Context, step string, err error)
+    NoteScripts notes a run of step's scripts for the watcher of ctx, if any.
+
 func PRSlotName(repo string, number int) string
     PRSlotName is the slot name of a per-PR worktree: "owner/name#N".
 
@@ -46030,6 +46227,12 @@ func (m *Manager) PreparePerPR(ctx context.Context, sl store.Slot, p PerPRPlan) 
     rendered from nothing, as a pool slot's is, so the tools reach the worktree
     all the same.
 
+func (m *Manager) ProveSchema(ctx context.Context, sl store.Slot) error
+    ProveSchema has the next provisioning of sl, its repair too, prove the slot
+    as the way back of a tool trial does: with reset_db, which a provisioning
+    alone does not run, and free only once all of it passed. It is for a slot
+    whose reset_db failed. The mark outlives a restart.
+
 func (m *Manager) ProvisionPool(ctx context.Context, pool config.Pool, n int) error
     ProvisionPool provisions pool slot number n (name pool.Slot(n),
     path pool.Path(n)). The slot row (state provisioning, kind pool,
@@ -46391,6 +46594,29 @@ type SchemaCheck struct {
 }
     SchemaCheck is CheckSchema's answer for a pool slot.
 
+type ScriptRun struct {
+	Step string // "setup", "deps" (post_checkout, by a provisioning too) or "reset_db"
+	Err  error
+}
+    ScriptRun is one run of a script list and its error.
+
+type ScriptRuns struct {
+	// Has unexported fields.
+}
+    ScriptRuns are the script lists of a pool (setup, post_checkout,
+    reset_db) that really ran in one call of the Manager, in order: a step that
+    found nothing to do, or that an earlier call completed, is not among them.
+    The engine reads them to tell a step that passed from one that was skipped.
+
+func WatchScripts(ctx context.Context) (context.Context, *ScriptRuns)
+    WatchScripts is ctx for one call of the Manager whose script runs are noted.
+
+func (r *ScriptRuns) Failed() string
+    Failed is the step whose run ended the call, "" when none failed last.
+
+func (r *ScriptRuns) Last() map[string]error
+    Last is each step's last run.
+
 type ToolCandidate struct{ Tool, Version, From string }
     ToolCandidate is an installed version of a pool's tool that a trial may
     adopt (TryTool): newer than From, the adopted one.
@@ -46447,6 +46673,18 @@ func ParseWTHooks(data []byte) (WTHooks, error)
     of a worktrunk project config (`post-start = "cmd"` is accepted as a
     one-command table named after the hook). Commands keep their {{ templates
     }}; every other key is ignored. A non-string command is an error.
+
+type WayBackError struct {
+	Script string
+	Err    error
+}
+    WayBackError is the failure of a slot on its pool's adopted versions, which
+    left it broken: Script is the script list that failed ("" for another part),
+    as ScriptRun names it.
+
+func (e *WayBackError) Error() string
+
+func (e *WayBackError) Unwrap() error
 
 ```
 

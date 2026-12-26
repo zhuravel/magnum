@@ -29,7 +29,7 @@ const (
 type Event struct {
 	At      time.Time
 	Level   string
-	Subject string // "pr:owner/name#N", "slot:<name>", "tool:<kind>", or ""
+	Subject string // "pr:owner/name#N", "slot:<name>", "pool:<repo>", "tool:<kind>", or ""
 	Kind    string
 	Message string
 	Data    json.RawMessage
@@ -75,6 +75,7 @@ func Kinds() []string {
 	for _, s := range Steps {
 		out = append(out, s.Kind)
 	}
+	out = append(out, SetupStepFailed)
 	slices.Sort(out)
 	return slices.Compact(out)
 }
@@ -204,6 +205,12 @@ type Period struct {
 	// NeedsPerson are the period's incidents that needed a person, each once:
 	// raised or ended in it, or open with a person's step in it.
 	NeedsPerson []Incident
+	// Shared are the setup failures several slots of a pool shared
+	// (SharedSetupOpened), those that code repaired too.
+	Shared []Incident
+
+	spans []*sharedSpan
+	steps setupSteps
 }
 
 // Fold folds events, oldest first, into one Day for each local day from
@@ -231,11 +238,14 @@ func Fold(events []Event, from, to time.Time) Period {
 	}
 	w.raiseBefore(to.Add(1))
 	mention(byDate, events, to)
-	p := Period{Days: make([]Day, len(folds)), Before: []Incident{}, NeedsPerson: []Incident{}}
+	p := Period{Days: make([]Day, len(folds)), Before: []Incident{}, NeedsPerson: []Incident{}, spans: sharedSpans(events), steps: setupStepsOf(events)}
 	for i, f := range folds {
 		p.Days[i] = f.day()
 	}
 	for _, t := range w.all {
+		if t.cause == sharedCause && (t.end == "" || !t.ended.Before(start)) {
+			p.Shared = append(p.Shared, t.sharedIncident())
+		}
 		raises := t.standing()
 		if len(raises) == 0 {
 			continue
@@ -325,8 +335,8 @@ func label(subject string) string {
 	switch {
 	case subject == "":
 		return "magnum"
-	case ok && kind == "slot":
-		return "slot " + name
+	case ok && (kind == "slot" || kind == "pool"):
+		return kind + " " + name
 	case ok && (kind == "pr" || kind == "tool" || kind == "log"):
 		return name
 	}

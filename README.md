@@ -934,12 +934,25 @@ person ended, or may have ended, once each however many days it lasted, in one o
   that *failed on every try* above covers these too.
 - *left out, a step only a person may take*: for example the end of a pause, or reviews switched off.
 
+One more line, *one cause in several slots or PRs*, names each cause that broke more than one thing, and how it ended:
+
+```text
+one cause in several slots or PRs: 1: pool example/app 2026-12-25 03:12 (ended by code; 2 raises of it)
+```
+
+It counts the setup failures that several slots of a pool shared ([below](#one-setup-failure-in-several-slots)). Such
+an incident is *repaired by code* when a slot passed with no command, build or config change between. The line also
+counts raises whose cause is in the repository, on different PRs or slots, each within 24 hours of the first of them:
+that is only for raises from before magnum recorded each failed setup step. A raise that belongs to a cause named here
+is no longer under *left out, the cause is in the repository*, and the last line says how many moved. The line stands
+apart from the four lists, whose meaning and counts stay as they were.
+
 Incidents of one cause raised within 10 minutes are one *moment*, since a shared outage breaks several PRs at once. A
 limit such as "at least three" is read on the moments of the first list; the moments of two lists do not add up, since
 one moment can be in both. The last line gives the size of each list and how many incidents no magnum command of yours
 ended; these add up to all. That last group can hold a step of a person's all the same, such as a push or a review
 request on GitHub. `--json` has the raise, the end and the cause's origin per incident, `before`, `total.ends`, and
-`operator_question` with `clear`, `judge_by_hand`, `left_out` and `no_command`. The steps and the causes are in
+`operator_question` with `clear`, `judge_by_hand`, `left_out`, `no_command` and `one_cause`. The steps and the causes are in
 `internal/incidents/ends.go`. An event from a build that did not record yet who asked (`by` in its data) goes to the
 second list when its words do not say it.
 
@@ -3437,6 +3450,39 @@ allows `$`, `|`, `&` and parentheses in a branch name that anyone who can push m
 such a PR ineligible ("base branch name has characters magnum does not pass to a shell"), and a round
 forced on it fails at its prompts, which refuse such a base. See the comments in `config.defaults.toml` for
 every key.
+
+#### One setup failure in several slots
+
+When the machine's tools, the pool's config or its base branch break the setup, every slot of the pool fails the same
+way. Magnum then tells you once, and names the cause, instead of an alert for each slot and each PR.
+
+Each failed setup step of a pool slot (a checkout, its dependency step, the schema reset, a release, a repair) writes a
+`slot.setup_step_failed` event with the slot, the PR, the step and the one line that names the cause. A compiler's
+`fatal error: …` is that line before Bundler's `An error occurred while installing …`, and a line of a backtrace never
+is. A command with no error output gives its step and its exit code, or that it timed out. Two slots of a pool that fail with the same line
+within 6 hours, not all of them for one PR, are one *shared setup failure*. Slot names, the folders of paths, temporary
+names, hashes, times and process numbers do not count in the comparison. A pool has one at a time: another cause that
+reaches two slots joins it. A service that does not answer, the network, a full disk and a guard's refusal are never
+one, and neither is a line that names no cause (`Permission denied`, `command failed`, a line of progress).
+
+While it is open:
+
+- You get one toast, one phone message and one item in `magnum needs`. `magnum status` has one line for it with the
+  slots, the PRs, the cause and the next try, and leaves out the error of each of its broken slots.
+- A round that fails on it charges its PR no attempt and waits longer each time, 30 minutes at most. A PR
+  whose last error is this one gets the attempts of its head back, and goes back in line if it was parked for it. One
+  whose head is reviewed already goes back to reviewed, with no new review.
+- Magnum repairs one of its slots (with the schema reset, if that failed) or resumes its release, 30 minutes after the
+  first failure. The wait doubles after each failed try, up to `[daemon] slot_auto_repair_every` (`"0"` turns the
+  tries off). A new build or a changed config makes the next try due at once. No other automatic repair or resumed
+  release touches its slots, and no slot is added to the pool while a slot failed on the base branch.
+- Only a slot's or a PR's latest failure counts. One that fails on something else gets its own alert and repair.
+
+So fix the cause once: do not repair slot by slot. The first slot in which the failed step really runs and passes ends
+the failure (`slot.shared_failure_ended`, with how long it lasted). A checkout or a release that skipped that step does
+not. The other broken slots are then repaired one after the other, and stalled releases resume. It ends too when none of
+its slots can be tried and no two of them failed in the last 6 hours: the retries of one PR do not keep it open. The
+same cause within 24 hours of its end opens again without a second toast.
 
 #### Approving as you
 
@@ -10731,7 +10777,9 @@ What only you can end leads the list, whatever else waited longer:
    hooks of codex: its new sessions wait since 20:29`), and a watch paused since a review went out under the wrong
    login (check that review, then `magnum resume --watch example`). The phone channel is among them while its
    messages fail (`the phone channel failed at 09:12: its server took none of the last tries`), and `magnum status`
-   has a `phone` line that says the same. A pause by a usage limit, an overload, the
+   has a `phone` line that says the same. One setup failure that several slots of a pool share is one such item, with
+   its cause, its slots and its number of PRs, until a slot passes
+   ([One setup failure in several slots](#one-setup-failure-in-several-slots)). A pause by a usage limit, an overload, the
    budget, the network or memory ends by itself, and `magnum pause` is your own choice, so they are not in the
    list. A pause has no row on a screen: its line says what to do.
 2. Every open PR in needs_attention, a colleague's too, in the fixed words of the attention's kind (`example/shop#7
@@ -10895,7 +10943,9 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   login expired at 20:29; shop#7 needs you: its review kept failing; the oldest for 1 hour`. New ones come first in it,
   then those the messages before left out, and new ones beyond the three are said by their kind
   (`2 more need you: its judge is blocked`). It holds fixed words,
-  the repository's name and the PR's number, never a title, a review's text or a line of a screen. A locked screen, a
+  the repository's name and the PR's number, never a title, a review's text or a line of a screen. A setup failure that
+  several slots share is one message for all its slots and PRs, without its cause (`one setup failure stops several slots
+  of shop: ...`), and another cause is another message. A PR that fails on something else gets its own. A locked screen, a
   call and audio do not hold it. The quiet hours hold the repeats of what the phone got, and so does `magnum nudge
   snooze`: use it to say "I know". When the hold ends, one message goes out.
 - The phone takes at most 8 messages about one cause in 24 hours, which is about 5 hours of a pause's repeats. The last one says

@@ -68,7 +68,7 @@ func (e *Engine) tryTools(ctx context.Context) {
 // minFreeForTrial or more free. ok is false while the memory hold, a drain,
 // a stop, a pause (yours or the infrastructure's) is on, or a service of the
 // machine that the pool needs is down, and while a slot of the pool is
-// broken: where slots do not work on the version they have, a trial answers
+// broken or its slots share a setup failure (shared_setup.go): where slots do not work on the version they have, a trial answers
 // nothing and could break one more each day.
 func (e *Engine) toolTrialSlot(ctx context.Context, pool config.Pool) (store.Slot, bool) {
 	if _, held := e.memoryWait(); held || e.holdReason(ctx) != "" || e.userPause(ctx) != "" || e.poolWaits(ctx, pool) != "" {
@@ -84,7 +84,7 @@ func (e *Engine) toolTrialSlot(ctx context.Context, pool config.Pool) (store.Slo
 		e.warnUnlessStopped(ctx, err, "free slots", "pool", pool.Repo)
 		return store.Slot{}, false
 	}
-	if len(broken) > 0 || len(free) < minFreeForTrial {
+	if len(broken) > 0 || len(free) < minFreeForTrial || e.setups.openIn(ctx, pool.Repo) != nil {
 		return store.Slot{}, false
 	}
 	for _, sl := range slices.Backward(free) {

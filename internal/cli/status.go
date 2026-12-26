@@ -226,6 +226,8 @@ type statusOptions struct {
 
 // statusReport is everything `magnum status` shows (and prints with --json).
 type statusReport struct {
+	sharedSetups []*engine.SharedSetup // the open ones: their slots get no line of their own
+
 	GeneratedAt time.Time         `json:"generated_at"`
 	Daemon      statusDaemon      `json:"daemon"`
 	GitHub      statusGitHub      `json:"github"`
@@ -608,7 +610,7 @@ type statusKindCount struct {
 
 // statusPause is one reason automation (or part of it) is held back.
 type statusPause struct {
-	Scope  string     `json:"scope"` // daemon, herdr, infra, needs you (a down service of the machine past its grace, the memory hold), held (one within its grace), codex, claude, watch:<owner>, identity:<name>, github, github:<identity>
+	Scope  string     `json:"scope"` // daemon, herdr, infra, needs you (a down service of the machine past its grace, the memory hold, a setup failure several slots share), held (one within its grace), codex, claude, watch:<owner>, identity:<name>, github, github:<identity>
 	Reason string     `json:"reason"`
 	Detail string     `json:"detail,omitempty"`
 	Until  *time.Time `json:"until,omitempty"`

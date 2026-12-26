@@ -121,6 +121,7 @@ func (e *Engine) applyCleanup(ctx context.Context, opts cleanup.Options, what st
 	if err != nil {
 		return fmt.Errorf("cleanup plan (%s): %w", what, err)
 	}
+	e.setups.keepStalled(ctx, &plan) // shared_setup.go: its tries take them
 	if len(plan.Actions) == 0 {
 		return nil
 	}
@@ -339,7 +340,7 @@ func (e *Engine) maintainPool(ctx context.Context, repo string, inv *inventory.I
 		return err
 	}
 	provisioning := slices.ContainsFunc(sls, func(s store.Slot) bool { return s.State == store.SlotProvisioning })
-	if active := activeSlotCount(sls); provisioning || active < pool.Min {
+	if active := activeSlotCount(sls); (provisioning || active < pool.Min) && !e.setups.holdsProvisioning(ctx, pool.Repo) {
 		if e.d.DryRun {
 			e.rec.Record(ctx, "pool:"+pool.Repo, "provision", fmt.Sprintf("%d of min %d slots", active, pool.Min))
 		} else if err := e.provisionJob(*pool)(ctx); err != nil {

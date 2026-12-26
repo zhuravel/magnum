@@ -294,6 +294,9 @@ type Slots interface {
 	RecordSchema(ctx context.Context, slot store.Slot, c slots.SchemaCheck) error
 	ResetFailed(ctx context.Context, slot store.Slot, cause string) (int, error)
 	EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
+	// ProveSchema has the slot's next repair run reset_db too, before it
+	// frees the slot: the try of one whose reset_db failed (shared_setup.go).
+	ProveSchema(ctx context.Context, slot store.Slot) error
 	// RecreateDatabases empties the slot's databases when MySQL refused the
 	// round's reload with 3730 (the readiness plan's Recreate);
 	// EmptyDatabases empties them the same way before a load magnum does
@@ -719,6 +722,8 @@ type Engine struct {
 	st  *store.Store
 	log *slog.Logger
 	rec *Recorder
+
+	setups *setupWatch // shared_setup.go: around d.Slots
 
 	mu       sync.Mutex
 	rounds   map[int64]*roundHandle // PRs reserved by a round or an open (reserve)
@@ -1267,6 +1272,7 @@ func New(d Deps) *Engine {
 		mergeBusy:         map[string]bool{},
 		mergeLogged:       map[string]string{},
 	}
+	e.watchSetups() // shared_setup.go: every step of a slot's setup is seen
 	if e.agentHooks == nil {
 		e.agentHooks = &hookRouter{}
 	}
@@ -1822,6 +1828,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.flagTick(ctx, ts)      // codex_flag.go
 	e.maybeReconcile(ctx)
 	e.autoRepairSlots(ctx) // slot_auto_repair.go: one broken pool slot at a time, once the heavy worker is idle
+	e.trySharedSetups(ctx) // shared_setup.go: one slot of a setup failure several slots share, and its end
 	// pane_leftovers.go: the learn jobs' agents no job owns, before a job starts its own.
 	e.sweepLearnPanes(ctx, ts)
 	e.maybeRetro(ctx)

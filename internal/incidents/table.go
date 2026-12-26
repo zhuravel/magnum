@@ -33,6 +33,9 @@ var Rows = []Row{
 	{Kind: "round.late_result", TakesBack: true, Class: Repaired, Cause: "needs_attention", Words: "a judge that left no review",
 		Why: "the judge's review landed after the round gave up, and the PR went back in line by itself"},
 
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCode}, TakesBack: true, Class: Repaired, Cause: sharedCause, Words: "one setup failure in several slots",
+		Why: "a slot of it passed the step it had failed, with no command, build or config change between"},
+
 	// One try failed, more follow.
 	{Kind: "slot.auto_repair_failed", Class: FailedTry, Cause: "slot", Words: "a broken slot",
 		Why: "the daemon repairs the slot again after slot_auto_repair_every"},
@@ -69,6 +72,8 @@ var Rows = []Row{
 		Why: "the rounds that should add the missing reviewer are spent, and the approval stays refused"},
 	{Kind: "slot.release_given_up", Class: NeedsPerson, Cause: "release", Words: "a slot that does not release",
 		Why: "the resumed release failed as often as it may, and magnum stops resuming it"},
+	{Kind: SharedSetupOpened, Class: NeedsPerson, Cause: sharedCause, Words: "one setup failure in several slots",
+		Why: "every slot fails the same way, so a repair of one fails too: the cause is outside the slots"},
 }
 
 // NotCounted are the events a reader may miss in Rows, each with why it is
@@ -85,6 +90,9 @@ var NotCounted = []Skip{
 	{Kind: "pr.codex_flagged", Why: "a stop for safety, for good"},
 	{Kind: "slot.auto_repair", Why: "a repair's start: its result has an event of its own"},
 	{Kind: "slot.repair_failed", Why: "a repair you asked for"},
+	{Kind: "slot.setup_step_failed", Why: "one step's failure: the round's, the repair's or the release's result has an event of its own"},
+	{Kind: "slot.shared_failure_joined", Why: "a second cause of the shared failure that slot.shared_failure counts"},
+	{Kind: "slot.shared_failure_try", Why: "a try's start: slot.shared_failure_ended says when one passed"},
 	{Kind: "agent.restarted", Why: "a repair's start: no event says whether the next prompt worked"},
 	{Kind: "agents.prompt_retried", Why: "a repair's start: no event says whether the second prompt worked"},
 	{Kind: "round.judge_restarted", Why: "a repair's start: a round that still fails is raised as failed"},

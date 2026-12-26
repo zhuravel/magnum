@@ -350,7 +350,11 @@ func TestAPushHoldsNoTextOfAPROrAScreen(t *testing.T) {
 	pause.Line, pause.Wait, pause.Words = screen, screen, screen
 	strange := login(screen, base, base)
 	watch := needyou.PauseWatch("alice", base, base)
-	for _, items := range [][]needyou.Item{{bad}, {odd}, {pause}, {strange}, {watch}, {bad, odd, pause}} {
+	setup := needyou.SharedSetup("example/shop", "0a1b2c3d", "2 slots", screen, base, base)
+	if got, want := push(testSettings(t), &State{}, Pass{Now: base, Items: []needyou.Item{setup}}), "one setup failure stops several slots of shop"; !strings.Contains(got, want) {
+		t.Errorf("a shared setup failure says %q, want %q", got, want)
+	}
+	for _, items := range [][]needyou.Item{{bad}, {odd}, {pause}, {strange}, {watch}, {setup}, {bad, odd, pause, setup}} {
 		got := push(testSettings(t), &State{}, Pass{Now: base, Items: items})
 		if got == "" {
 			t.Fatalf("no push for %+v", items)

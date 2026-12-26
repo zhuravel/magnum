@@ -195,6 +195,10 @@ type OperatorQuestion struct {
 	// GitHub, which can be a person's step, is here; so is what is still open
 	// with no command.
 	NoCommand []Judged `json:"no_command"`
+	// Shared are the causes that several slots or PRs had, apart from the
+	// lists above: the raises of LeftOut.Repository that belong to one are
+	// there and not in that list. One of NoCommand stays there too.
+	Shared []SharedCause `json:"one_cause"`
 }
 
 // Answer is a list of incidents. Those of one cause raised within
@@ -224,6 +228,7 @@ func Operator(p Period) OperatorQuestion {
 	sure, judge, repo, alone, none := []Judged{}, []Judged{}, []Judged{}, []Judged{}, []Judged{}
 	for _, i := range p.NeedsPerson {
 		switch why := i.doubts(); {
+		case i.Cause == sharedCause: // apart, in Shared
 		case i.Command == "" && i.End != EndNotKnown:
 			none = append(none, Judged{i, ""})
 		case i.Origin == OriginRepository:
@@ -236,7 +241,21 @@ func Operator(p Period) OperatorQuestion {
 			sure = append(sure, Judged{i, ""})
 		}
 	}
-	return OperatorQuestion{Clear: answer(sure), Judge: answer(judge), LeftOut: LeftOut{Repository: repo, PersonOnly: alone}, NoCommand: none}
+	shared, repo := shareCauses(p, repo, none)
+	return OperatorQuestion{Clear: answer(sure), Judge: answer(judge), LeftOut: LeftOut{Repository: repo, PersonOnly: alone}, NoCommand: none, Shared: shared}
+}
+
+// moved is how many raises the shared causes took from the ones left out.
+func (q OperatorQuestion) moved() int {
+	n := 0
+	for _, c := range q.Shared {
+		for _, r := range c.Raises {
+			if r.Command != "" || r.End == EndNotKnown { // else it is in NoCommand (Operator)
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // doubts are what a person has to find out about i, "" when it is clear.
@@ -288,14 +307,25 @@ func (q OperatorQuestion) Lines() []string {
 			out = append(out, l.head+": "+named(l.is))
 		}
 	}
+	if len(q.Shared) > 0 {
+		out = append(out, q.sharedWords())
+	}
 	last := "for the operator question: " + q.Clear.words() + " that a person ended with a step an agent could take; " +
 		q.Judge.words() + " to judge by hand"
 	if q.Judge.Count > 0 {
 		last += " (look at each before you count)"
 	}
 	left := len(q.LeftOut.Repository) + len(q.LeftOut.PersonOnly)
-	return append(out, last+fmt.Sprintf("; %d left out; %d that no magnum command of yours ended; %d in all, each counted once",
-		left, len(q.NoCommand), q.Clear.Count+q.Judge.Count+left+len(q.NoCommand)))
+	apart, moved := "", q.moved()
+	if moved > 0 {
+		apart = fmt.Sprintf(" (%d more moved to the line of one cause)", moved)
+	}
+	last += fmt.Sprintf("; %d left out%s; %d that no magnum command of yours ended; %d in all, each counted once",
+		left, apart, len(q.NoCommand), q.Clear.Count+q.Judge.Count+left+moved+len(q.NoCommand))
+	if len(q.Shared) > 0 {
+		last += "; the line of one cause stands apart from these"
+	}
+	return append(out, last)
 }
 
 func (a Answer) words() string {

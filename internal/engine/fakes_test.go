@@ -2382,6 +2382,11 @@ type fakeSlots struct {
 	tryCause  string
 	tryErr    error
 	onTry     func(slot store.Slot)
+	// setup, when set, decides how a step of a slot's setup ends (checkout,
+	// release, repair, and prove, a repair after ProveSchema): with its error, and
+	// the script list that ran, "deps" or "reset_db" ("" when none did).
+	setup func(step string, slot store.Slot) (ran string, err error)
+	prove []string // the slots ProveSchema marked, until a repair passed
 }
 
 func (f *fakeSlots) PinTools(_ context.Context, pool config.Pool) error {
@@ -2402,6 +2407,21 @@ func (f *fakeSlots) TryTool(_ context.Context, slot store.Slot, _ config.Pool, c
 		f.onTry(slot)
 	}
 	return f.tryCause, f.tryErr
+}
+
+// setUp runs setup for step of slot.
+func (f *fakeSlots) setUp(ctx context.Context, step string, slot store.Slot) error {
+	f.mu.Lock()
+	setup := f.setup
+	f.mu.Unlock()
+	if setup == nil {
+		return nil
+	}
+	ran, err := setup(step, slot)
+	if ran != "" {
+		slots.NoteScripts(ctx, ran, err)
+	}
+	return err
 }
 
 func (f *fakeSlots) record(s string) {
@@ -2478,6 +2498,9 @@ func (f *fakeSlots) checkout(ctx context.Context, slot store.Slot, pr store.PR, 
 	if f.holdErr != nil {
 		return f.holdErr
 	}
+	if err := f.setUp(ctx, "checkout", slot); err != nil {
+		return err
+	}
 	sha := cmp.Or(fetched, f.moveHead, target)
 	f.mu.Lock()
 	schema := f.schemaChange
@@ -2532,6 +2555,14 @@ func (f *fakeSlots) Release(ctx context.Context, slot store.Slot, _ config.Pool,
 	if err != nil {
 		if touches {
 			_ = f.st.UpdateSlotFields(ctx, slot.ID, func(u *store.SlotUpdate) { u.Set("last_error", err.Error()) })
+		}
+		return err
+	}
+	if err := f.setUp(ctx, "release", slot); err != nil { // the slot stalls in releasing, as a failed step leaves it
+		if terr := f.st.TransitionSlot(ctx, slot.ID, []string{store.SlotClaimed, store.SlotHeld, store.SlotReleasing}, store.SlotReleasing, func(u *store.SlotUpdate) {
+			u.Set("last_error", err.Error())
+		}); terr != nil {
+			return terr
 		}
 		return err
 	}
@@ -2694,9 +2725,20 @@ func (f *fakeSlots) EnsureSchema(ctx context.Context, slot store.Slot, _ config.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.ensureErr != nil {
+		slots.NoteScripts(ctx, "reset_db", f.ensureErr)
 		return "", f.ensureErr
 	}
+	if strings.HasPrefix(f.ensureNote, "loaded") {
+		slots.NoteScripts(ctx, "reset_db", nil)
+	}
 	return f.ensureNote, nil
+}
+
+func (f *fakeSlots) ProveSchema(_ context.Context, slot store.Slot) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prove = append(f.prove, slot.Name)
+	return nil
 }
 
 func (f *fakeSlots) HumanEvidence(context.Context, store.Slot) (string, error) { return "", nil }
@@ -2758,13 +2800,17 @@ func (f *fakeSlots) Repair(ctx context.Context, slot store.Slot, _ config.Pool) 
 		f.onRepair(slot)
 	}
 	from := []string{store.SlotFree, store.SlotBroken, store.SlotProvisioning, store.SlotLost}
-	if f.repairErr != nil {
+	step := "repair"
+	if slices.Contains(f.prove, slot.Name) {
+		step = "prove"
+	}
+	if rerr := cmp.Or(f.repairErr, f.setUp(ctx, step, slot)); rerr != nil {
 		if err := f.st.TransitionSlot(ctx, slot.ID, from, store.SlotProvisioning, func(u *store.SlotUpdate) {
-			u.Set("last_error", f.repairErr.Error())
+			u.Set("last_error", rerr.Error())
 		}); err != nil {
 			return err
 		}
-		return f.repairErr
+		return rerr
 	}
 	return f.st.TransitionSlot(ctx, slot.ID, from, store.SlotFree, func(u *store.SlotUpdate) { u.Set("last_error", nil) })
 }

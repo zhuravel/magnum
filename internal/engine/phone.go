@@ -213,6 +213,12 @@ func (e *Engine) standing(ctx context.Context) (out []standingAlert) {
 			add(phoneLeak(w.Owner), at(r.At))
 		}
 	}
+	raw, _ := e.getKV(ctx, KVSharedSetup)
+	for _, r := range ParseSharedSetups(raw) {
+		if r.Open() {
+			add(phoneSetup(r), at(r.Since))
+		}
+	}
 	prs, err := e.st.ListPRs(ctx, store.PRFilter{States: []string{store.PRNeedsAttention}, GHOpen: true})
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "read the stuck PRs for the phone")
@@ -249,6 +255,9 @@ func (e *Engine) phoneStands(ctx context.Context, row phoneRow) bool {
 	case needyou.AlertLeak:
 		_, ok := e.getKV(ctx, store.KVWatchPaused(row.Owner))
 		return ok
+	case needyou.AlertSetup:
+		r := e.setups.openIn(ctx, row.Owner)
+		return r != nil && phoneSetup(r).Key == row.Key
 	}
 	pr, err := e.st.PRByID(ctx, row.PR)
 	switch {
@@ -557,6 +566,17 @@ func phoneHooks(tool string) phoneAlert {
 func phoneLeak(owner string) phoneAlert {
 	words, _ := needyou.AttentionWords(attention.KindIdentityLeak)
 	return phoneAlert{Alert: needyou.AlertLeak, Key: needyou.PauseWatchKey(owner), Owner: owner, Words: words + "; its watch is paused"}
+}
+
+// repoShort is the name of repo, "owner/name", without its owner, which no
+// message names.
+func repoShort(repo string) string { return repo[strings.LastIndexByte(repo, '/')+1:] }
+
+// phoneSetup is the alert of the setup failure several slots of a pool
+// share. Its key names the cause too: another one is a message of its own,
+// and one that is back goes on with its schedule.
+func phoneSetup(r *SharedSetup) phoneAlert {
+	return phoneAlert{Alert: needyou.AlertSetup, Key: needyou.PauseSetupKey(r.Pool, r.ID()), Owner: r.Pool, Words: needyou.SetupWords(repoShort(r.Pool))}
 }
 
 // phonePR is the alert of a PR in needs_attention for cause.

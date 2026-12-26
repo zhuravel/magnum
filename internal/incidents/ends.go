@@ -167,6 +167,10 @@ var Steps = []Step{
 	{Kind: "pr.busy_stale_ended", Ends: []string{"agent_busy"}, Why: "the agent is idle, or no longer magnum's to stop"},
 	{Kind: "pr.shell_hold_ended", Ends: []string{"shell_hold"}, Why: "the shell panes are clear"},
 	{Kind: "slot.evicted", Ends: []string{"release"}, Why: "the daemon ended the release for another PR"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCommand}, By: EndCommand, Ends: []string{sharedCause}, Command: "repair_slot", Words: "slot repaired or released",
+		Why: "a repair or a release somebody asked for, while it was open"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByBuild}, By: EndBuild, Ends: []string{sharedCause}, Why: "a slot of it passed after another build or config"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByNothing}, Gone: true, Ends: []string{sharedCause}, Why: "no slot of it was left to try, so nothing shows what helped"},
 	{Kind: "slot.schema_unchanged", Ends: []string{"release"}, Why: "a round uses the slot"},
 }
 
@@ -225,6 +229,7 @@ var Origins = []OriginRow{
 	{Cause: "release", Says: ": slots: deps ", Is: OriginRepository, Why: "the checkout's own dependency or build command failed"},
 	{Cause: "release", Says: ` hook "`, Is: OriginRepository, Why: "a hook of the checkout failed"},
 	{Cause: "release", Is: OriginNotKnown, Why: "git, MySQL and the checkout's own schema reload fail there alike"},
+	{Cause: sharedCause, Is: OriginNotKnown, Why: "the machine's tools, the config and the checkout's own setup fail there alike"},
 	{Cause: "slot", Is: OriginNotKnown, Why: "a repair runs the checkout's own setup, and its event does not say which step failed"},
 }
 
@@ -353,7 +358,9 @@ func (t *trouble) incident() Incident {
 		if t.lost() {
 			i.Doubt = "an agent of the PR went away outside magnum, so the review may not be what helped"
 		}
-		if by == nil { // no step, so an agent that went away (close)
+		if by == nil && t.cause == sharedCause {
+			i.Doubt = "what helped: nothing of it was left to try"
+		} else if by == nil { // no step, so an agent that went away (close)
 			i.Doubt = "whether you closed the agent's pane or it ended by itself"
 		}
 	case EndClosed:

@@ -667,6 +667,15 @@ func statusGatherPauses(d statusDeps, kv statusKV, r *statusReport) {
 			}
 		}
 	}
+	if raw, ok := kv.get(engine.KVSharedSetup); ok { // engine/shared_setup.go: one line for all its slots
+		for _, rec := range engine.ParseSharedSetups(raw) {
+			if rec.Open() {
+				r.sharedSetups = append(r.sharedSetups, rec)
+				r.Pauses = append(r.Pauses, statusPause{Scope: "needs you", Reason: rec.Line(r.GeneratedAt),
+					Fix: "fix it once for the pool (its tools, config or base branch), not slot by slot; magnum goes on by itself once one slot passes"})
+			}
+		}
+	}
 	if until := kv.getTime(engine.KVInfraPausedUntil); until != nil {
 		reason, _ := kv.get(engine.KVInfraPausedReason)
 		detail, _ := kv.get(engine.KVInfraPausedDetail)
@@ -1080,6 +1089,7 @@ func statusGatherInventory(ctx context.Context, d statusDeps, o statusOptions, r
 		case sv.Slot.HoldReason != nil:
 			r.Attention = append(r.Attention, statusAttention{Subject: "slot " + sv.Slot.Name,
 				Message: "held: " + *sv.Slot.HoldReason, Fix: "check the folder, then `magnum unpin " + strconv.Quote(sv.Slot.Name) + "`"})
+		case sv.Slot.State == store.SlotBroken && r.setupShared(sv.Slot): // the shared failure's line says it
 		case sv.Slot.State == store.SlotBroken:
 			msg := "broken"
 			if e := store.Deref(sv.Slot.LastError); e != "" {
@@ -1099,6 +1109,13 @@ func statusGatherInventory(ctx context.Context, d statusDeps, o statusOptions, r
 		r.Attention = append(r.Attention, statusAttention{Subject: f.Subject, Message: f.Kind + ": " + f.Message})
 	}
 	return nil
+}
+
+// setupShared reports a slot whose latest failure is an open shared one.
+func (r *statusReport) setupShared(sl store.Slot) bool {
+	return slices.ContainsFunc(r.sharedSetups, func(s *engine.SharedSetup) bool {
+		return s.Pool == sl.RepoFullName && s.Has(sl.Name)
+	})
 }
 
 // statusAutoRepairNote is what broken slot sl's line says of the daemon's
