@@ -57,17 +57,19 @@ type ToolTrial struct {
 	// Cause is the failure's one line, with the step that failed first.
 	Cause string `json:"cause"`
 	// Fingerprint is that of the base's files a version depends on
-	// (toolFingerprint) at the trial: the version is tried again only once
-	// it changed.
-	Fingerprint string    `json:"fingerprint"`
-	At          time.Time `json:"at"`
+	// (toolFingerprint) at the commit tried: the version is tried again only
+	// once it changed.
+	Fingerprint string `json:"fingerprint"`
+	// At is the trial, or the last look that found the base unchanged.
+	At time.Time `json:"at"`
 	// Unproven: the failure says nothing about the version (the slot's setup
 	// then failed on the adopted one too, or nothing ran on it), which is tried again after
 	// toolRetryAfter whatever the fingerprint.
 	Unproven bool `json:"unproven,omitempty"`
 }
 
-// toolRetryAfter spaces out the trials of one version in one pool.
+// toolRetryAfter spaces out the trials of one version in one pool, and the
+// looks whether its base changed.
 const toolRetryAfter = 24 * time.Hour
 
 // toolListTimeout bounds one `mise ls`, which only reads.
@@ -334,10 +336,11 @@ func miseToolVersions(b []byte) map[string]string {
 	return out
 }
 
-// toolFingerprint is the hash of the files at the pool's base that decide
-// whether a tool version works there: the lockfiles and the version pins.
-func (s ToolSource) toolFingerprint(ctx context.Context, pool config.Pool) (string, error) {
-	files, err := s.Git.TreeFiles(ctx, pool.MainClone, "origin/"+pool.Base, slices.Concat(LockFiles, toolPinFiles)...)
+// toolFingerprint is the hash of the files at rev of the checkout dir that
+// decide whether a tool version works there: the lockfiles and the version
+// pins.
+func (m *Manager) toolFingerprint(ctx context.Context, dir, rev string) (string, error) {
+	files, err := m.git.TreeFiles(ctx, dir, rev, slices.Concat(LockFiles, toolPinFiles)...)
 	if err != nil {
 		return "", err
 	}
@@ -350,8 +353,8 @@ type ToolCandidate struct{ Tool, Version, From string }
 
 // ToolCandidate finds the next version of one of pool's mise_tools to try:
 // the newest installed match of its selector, when it is newer than the
-// adopted one and no failed trial of it stands (at most one a day, and only
-// once the base's lockfiles or pins changed). ok is false when there is
+// adopted one and no trial of it failed within toolRetryAfter (TryTool then
+// looks whether the base changed since). ok is false when there is
 // none. On the way it adopts a version for a tool that has none, and says
 // once (pool.tool_missing) when an adopted version is no longer installed:
 // that one stays, since the base works on it, and mise installs it again.
@@ -380,11 +383,11 @@ func (m *Manager) ToolCandidate(ctx context.Context, pool config.Pool) (c ToolCa
 		if v == "" || compareVersions(v, from) <= 0 {
 			continue
 		}
-		stands, err := m.toolTrialStands(ctx, pool, tool, v)
+		t, err := m.failedTrial(ctx, pool, tool, v)
 		if err != nil {
 			return ToolCandidate{}, false, err
 		}
-		if !stands {
+		if t == nil || !m.now().Before(t.At.Add(toolRetryAfter)) {
 			return ToolCandidate{Tool: tool, Version: v, From: from}, true, nil
 		}
 	}
@@ -413,20 +416,13 @@ func (m *Manager) noteMissingTool(ctx context.Context, pool config.Pool, tool st
 	return nil
 }
 
-// toolTrialStands reports whether a failed trial of version still counts.
-func (m *Manager) toolTrialStands(ctx context.Context, pool config.Pool, tool, version string) (bool, error) {
+// failedTrial is the recorded failure of version; nil for none.
+func (m *Manager) failedTrial(ctx context.Context, pool config.Pool, tool, version string) (*ToolTrial, error) {
 	var t ToolTrial
 	if _, err := readToolKV(ctx, m.d.Store.GetKV, KVPoolToolTrial(pool.Repo, tool), &t); err != nil || t.Version != version {
-		return false, err
+		return nil, err
 	}
-	if m.now().Before(t.At.Add(toolRetryAfter)) {
-		return true, nil
-	}
-	if t.Unproven {
-		return false, nil
-	}
-	fp, err := m.tools().toolFingerprint(ctx, pool)
-	return fp == t.Fingerprint, err
+	return &t, nil
 }
 
 // adoptTool makes version the one pool's checkouts run, from their next

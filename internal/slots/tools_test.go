@@ -102,6 +102,13 @@ func (h *harness) kinds(kind string) []store.Event {
 // own: the fixture's is shared.
 func (h *harness) pushBase(file, content string) {
 	h.t.Helper()
+	h.pushRemote(file, content)
+	gitT(h.t, h.main, "fetch", "origin", "master")
+}
+
+// pushRemote is pushBase that the main clone does not know of yet.
+func (h *harness) pushRemote(file, content string) {
+	h.t.Helper()
 	origin := filepath.Join(h.root, "origin.git")
 	if missing(origin) {
 		gitT(h.t, h.root, "clone", "--bare", h.origin, origin)
@@ -113,7 +120,6 @@ func (h *harness) pushBase(file, content string) {
 	gitT(h.t, work, "add", "-A")
 	gitT(h.t, work, "commit", "-m", "base")
 	gitT(h.t, work, "push", "origin", "master")
-	gitT(h.t, h.main, "fetch", "origin", "master")
 }
 
 func (h *harness) try(slot string, c ToolCandidate) (string, error) {
@@ -403,15 +409,25 @@ func TestAFailedVersionIsTriedAgainOnceTheBaseChanged(t *testing.T) {
 	if _, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil {
 		t.Fatal(err)
 	}
-	h.now = h.now.Add(48 * time.Hour)
-	h.pushBase("README.md", "other\n")
-	if c, ok := h.candidate(); ok {
-		t.Fatalf("candidate %+v with the same lockfiles", c)
-	}
-	h.now = h.now.Add(-47 * time.Hour)
-	h.pushBase("Gemfile.lock", "GEM fixed\n")
+	h.now = h.now.Add(time.Hour)
 	if c, ok := h.candidate(); ok {
 		t.Fatalf("candidate %+v an hour after its last trial", c)
+	}
+	// A day later the job fetches the base, and leaves the slot alone when
+	// its lockfiles and pins are the same.
+	h.now = h.now.Add(47 * time.Hour)
+	h.pushRemote("README.md", "other\n")
+	h.clearScripts()
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil || cause != "" || len(h.scriptCalls("")) != 0 || h.slot("review1").LockSHA == nil {
+		t.Fatalf("a trial at the same lockfiles: %q, %v, %d scripts", cause, err, len(h.scriptCalls("")))
+	}
+	if notes, err := ToolNotes(h.ctx, h.st, h.pool); err != nil || len(notes) != 1 {
+		t.Fatalf("notes = %q %v", notes, err)
+	}
+	h.now = h.now.Add(time.Hour)
+	h.pushRemote("Gemfile.lock", "GEM fixed\n")
+	if c, ok := h.candidate(); ok {
+		t.Fatalf("candidate %+v an hour after its last look", c)
 	}
 	h.now = h.now.Add(23 * time.Hour)
 	h.fails = nil
@@ -910,4 +926,31 @@ func TestACandidateThatIsUninstalledIsNotTried(t *testing.T) {
 	}
 	h.installed["ruby"] = append(slices.Clone(gone), "4.1.0")
 	h.wantCandidate("4.1.0")
+}
+
+// A failure counts for the commit it was tried at: a fix that reaches the
+// clone while the trial runs is a changed base.
+func TestAFixThatLandsDuringATrialIsTried(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.failsOn("4.1.0", bundle, headerError)
+	fixed := false
+	h.onScript = func(script, _ string) {
+		if script == "bin/worktree-setup" && !fixed {
+			fixed = true
+			h.pushBase("Gemfile.lock", "GEM fixed\n")
+		}
+	}
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil || cause == "" {
+		t.Fatalf("TryTool = %q, %v", cause, err)
+	}
+	h.fails = nil
+	h.now = h.now.Add(24 * time.Hour)
+	if _, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil {
+		t.Fatal(err)
+	}
+	if got := rubyAt(t, h.slot("review1").Path); got != "4.1.0" {
+		t.Fatalf("the slot runs %s: the fixed base was not tried", got)
+	}
 }

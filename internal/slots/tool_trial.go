@@ -35,7 +35,9 @@ func (m *Manager) tried(ctx context.Context, sl store.Slot) (bool, error) {
 	return ok, nil
 }
 
-// TryTool tries c's version in slot of pool, and adopts it when it works.
+// TryTool tries c's version in slot of pool, and adopts it when it works. A
+// version that failed before is tried again only when the base, fetched
+// first, changed since (sameBase); else nothing happens.
 // The slot is taken in one transaction that needs it free, unpinned, not
 // held and not the pool's last free one (store.TakeSpareSlot), after the
 // fetch of the base, and is then proved on the version (prove). When it
@@ -71,6 +73,15 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 	} else if !there {
 		return "", fmt.Errorf("slots: try %s %s: it is no longer installed: %w", c.Tool, c.Version, store.ErrConflict)
 	}
+	if err := m.checkDisk(slot.Path, pool.MinFreeDiskGB); err != nil {
+		return "", err
+	}
+	if err := m.git.FetchBranch(ctx, slot.MainClone, pool.Base); err != nil {
+		return "", err
+	}
+	if same, err := m.sameBase(ctx, pool, c); err != nil || same {
+		return "", err
+	}
 	sl, err := m.takeForTrial(ctx, slot, pool, c)
 	if err != nil {
 		return "", err
@@ -93,7 +104,7 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s failed, and it is not installed now: %w", c.Tool, c.Version, sl.Name, errors.Join(err, lerr)),
 			m.wayBack(ctx, sl, pool))
 	}
-	fingerprint, ferr := m.tools().toolFingerprint(ctx, pool)
+	fingerprint, ferr := m.toolFingerprint(ctx, sl.Path, "HEAD") // the commit tried: the base may have moved since
 	// What fails before the version runs anything says nothing about it.
 	t := ToolTrial{Version: c.Version, Cause: step + ": " + trialCause(err), Fingerprint: fingerprint, At: m.now(),
 		Unproven: ferr != nil || step == "reset" || step == "render_mise"}
@@ -138,14 +149,24 @@ func trialEnv(c ToolCandidate) map[string]string {
 	return env
 }
 
-// takeForTrial fetches the pool's base, then takes slot for a trial of c.
+// sameBase reports whether c failed before at the lockfiles and pins that
+// the pool's base, fetched just now, still has: another trial would fail as
+// that one did. The next look is toolRetryAfter from now.
+func (m *Manager) sameBase(ctx context.Context, pool config.Pool, c ToolCandidate) (bool, error) {
+	t, err := m.failedTrial(ctx, pool, c.Tool, c.Version)
+	if err != nil || t == nil || t.Unproven {
+		return false, err
+	}
+	fp, err := m.toolFingerprint(ctx, pool.MainClone, "origin/"+pool.Base)
+	if err != nil || fp != t.Fingerprint {
+		return false, err
+	}
+	t.At = m.now()
+	return true, m.saveTrial(ctx, pool, c.Tool, *t)
+}
+
+// takeForTrial takes slot for a trial of c.
 func (m *Manager) takeForTrial(ctx context.Context, slot store.Slot, pool config.Pool, c ToolCandidate) (store.Slot, error) {
-	if err := m.checkDisk(slot.Path, pool.MinFreeDiskGB); err != nil {
-		return slot, err
-	}
-	if err := m.git.FetchBranch(ctx, slot.MainClone, pool.Base); err != nil {
-		return slot, err
-	}
 	if err := m.d.Store.TakeSpareSlot(ctx, slot.ID, store.SlotProvisioning, triedKey(slot.ID), c.Tool+" "+c.Version); err != nil {
 		return slot, fmt.Errorf("slots: try %s in %s: %w", c.Tool, slot.Name, err)
 	}
