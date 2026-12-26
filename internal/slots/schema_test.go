@@ -1,6 +1,7 @@
 package slots
 
 import (
+	"cmp"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -223,6 +224,138 @@ func TestEnsureSchemaLoadsTheCheckoutsSchemaForAPerson(t *testing.T) {
 	}
 	if note, err := h.m.EnsureSchema(h.ctx, store.Slot{ID: sl.ID, Name: sl.Name, Kind: store.SlotKindPerPR}, h.pool); err != nil || note != "" {
 		t.Fatalf("per-PR worktree: %q, %v", note, err)
+	}
+}
+
+// A slot that ProveSchema marked is free after its repair only once reset_db
+// passed too. A failed load leaves it broken and marked, and a later repair
+// is an ordinary one again.
+func TestARepairThatProvesTheSchemaRunsTheLoad(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	repair := func(fails string) (*ScriptRuns, error) {
+		h.clearScripts()
+		h.fails = func(script, _ string) string {
+			if script == schemaLoad {
+				return fails
+			}
+			return ""
+		}
+		ctx, runs := WatchScripts(h.ctx)
+		return runs, h.m.Repair(ctx, h.slot("review1"), h.pool)
+	}
+	if err := h.m.ProveSchema(h.ctx, h.slot("review1")); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := repair("no such table")
+	back, ok := errors.AsType[*WayBackError](err)
+	if !ok || back.Script != "reset_db" || runs.Failed() != "reset_db" || h.slot("review1").State != store.SlotBroken {
+		t.Fatalf("%v, failed at %q, slot %s; want it broken by its load", err, runs.Failed(), h.slot("review1").State)
+	}
+	if runs, err = repair(""); err != nil || h.slot("review1").State != store.SlotFree || len(h.scriptCalls(schemaLoad)) != 1 {
+		t.Fatalf("%v, slot %s, %d loads", err, h.slot("review1").State, len(h.scriptCalls(schemaLoad)))
+	}
+	if err, ran := runs.Last()["reset_db"]; !ran || err != nil {
+		t.Errorf("runs %v, want the load among them", runs.Last())
+	}
+	if _, err = repair(""); err != nil || len(h.scriptCalls(schemaLoad)) != 0 {
+		t.Errorf("a later repair: %v, %d loads", err, len(h.scriptCalls(schemaLoad)))
+	}
+}
+
+// A slot that a person pins while it is proved gets no further step: its
+// databases stay, and it waits as provisioning.
+func TestASlotPinnedWhileItIsProvedGetsNoFurtherStep(t *testing.T) {
+	pinAt := func(h *harness, script string) {
+		h.clearScripts()
+		h.fails = func(s, _ string) string {
+			if s == script {
+				if err := h.st.UpdateSlotFields(h.ctx, h.slot("review1").ID, func(u *store.SlotUpdate) { u.Set("pinned", true) }); err != nil {
+					t.Error(err)
+				}
+			}
+			return ""
+		}
+	}
+	check := func(t *testing.T, h *harness, err error) {
+		t.Helper()
+		wantHold(t, err, HoldPinned)
+		if sl := h.slot("review1"); sl.State != store.SlotProvisioning || !sl.Pinned || len(h.scriptCalls(schemaLoad)) != 0 {
+			t.Fatalf("slot %s, pinned %v, %d loads; want it to wait untouched", sl.State, sl.Pinned, len(h.scriptCalls(schemaLoad)))
+		}
+	}
+	t.Run("in a repair", func(t *testing.T) {
+		h := rubyPool(t)
+		h.provisioned(1)
+		if err := h.m.ProveSchema(h.ctx, h.slot("review1")); err != nil {
+			t.Fatal(err)
+		}
+		pinAt(h, bundle)
+		check(t, h, h.m.Repair(h.ctx, h.slot("review1"), h.pool))
+	})
+	t.Run("in a tool trial", func(t *testing.T) {
+		h := rubyPool(t)
+		h.provisioned(1)
+		h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+		c := h.wantCandidate("4.1.0")
+		pinAt(h, bundle)
+		_, err := h.try("review1", c)
+		check(t, h, err)
+		h.fails = nil
+		if err := h.st.UpdateSlotFields(h.ctx, h.slot("review1").ID, func(u *store.SlotUpdate) { u.Set("pinned", false) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.m.ProvisionPool(h.ctx, h.pool, 1); err != nil || h.slot("review1").State != store.SlotFree {
+			t.Fatalf("unpinned: %v, slot %s", err, h.slot("review1").State)
+		}
+		if notes, _ := ToolNotes(h.ctx, h.st, h.pool); len(notes) != 0 || len(h.kinds("pool.tool_trial_failed")) != 0 {
+			t.Errorf("the version is blamed: %q", notes)
+		}
+	})
+}
+
+// The way back's error names its own script, and not the trial's.
+func TestAWayBackNamesItsOwnFailedScript(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	c := h.wantCandidate("4.1.0")
+	h.fails = func(script, dir string) string {
+		if script == bundle && cmp.Or(h.miseRuby, rubyAt(t, dir)) == "4.1.0" || script == readyProbe {
+			return "boom"
+		}
+		return ""
+	}
+	_, err := h.try("review1", c)
+	if back, ok := errors.AsType[*WayBackError](err); !ok || back.Script != "" || !strings.Contains(back.Error(), "ready") {
+		t.Fatalf("%v, %+v; want the way back's ready command, no script list", err, back)
+	}
+}
+
+// The runs a watcher sees are the scripts that really ran: a release that
+// keeps the databases and the installed dependencies runs none, a repair its
+// dependency step.
+func TestWatchedScriptsAreTheOnesThatRan(t *testing.T) {
+	h := newHarness(t)
+	sl, _ := h.claimedCheckout(8, h.shaPR8)
+	ctx, runs := WatchScripts(h.ctx)
+	if err := h.m.Release(ctx, sl, h.pool, "pr_closed"); err != nil {
+		t.Fatal(err)
+	}
+	if last := runs.Last(); len(last) != 0 || runs.Failed() != "" {
+		t.Errorf("runs %v, want none", last)
+	}
+	ctx, runs = WatchScripts(h.ctx)
+	if err := h.m.Repair(ctx, h.slot(sl.Name), h.pool); err != nil {
+		t.Fatal(err)
+	}
+	if err, ran := runs.Last()["deps"]; !ran || err != nil {
+		t.Errorf("runs of a repair %v, want deps passed", runs.Last())
+	}
+	h.failScript[h.pool.PostCheckout[0]] = 1
+	ctx, runs = WatchScripts(h.ctx)
+	if err := h.m.Repair(ctx, h.slot(sl.Name), h.pool); err == nil || runs.Failed() != "deps" {
+		t.Errorf("a repair whose deps fail: %v, failed at %q", err, runs.Failed())
 	}
 }
 

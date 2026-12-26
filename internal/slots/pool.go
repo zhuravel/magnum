@@ -183,7 +183,8 @@ func resetSlotFields(u *store.SlotUpdate) {
 }
 
 // provision runs the provisioning steps for a slot in state provisioning.
-// One that a tool trial left there is proved instead (wayBack).
+// One that a tool trial left there, or whose schema load failed (ProveSchema),
+// is proved instead (wayBack).
 func (m *Manager) provision(ctx context.Context, sl store.Slot, pool config.Pool, fresh bool) error {
 	if tried, err := m.tried(ctx, sl); err != nil {
 		return err

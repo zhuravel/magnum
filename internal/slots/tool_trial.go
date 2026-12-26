@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/mysqlx"
@@ -24,8 +25,30 @@ import (
 // the version it tries: the slot is free again only once it is proved
 // (prove), on the version that passed or on the adopted one (wayBack). A
 // value of "<tool> <version> failed" also has a way back that passes confirm
-// that failure (confirmTrial).
+// that failure (confirmTrial). ProveSchema marks a slot the same way.
 func triedKey(id int64) string { return fmt.Sprintf("slot.%d.tool_trial", id) }
+
+// ProveSchema has the next provisioning of sl, its repair too, prove the slot
+// as the way back of a tool trial does: with reset_db, which a provisioning
+// alone does not run, and free only once all of it passed. It is for a slot
+// whose reset_db failed. The mark outlives a restart.
+func (m *Manager) ProveSchema(ctx context.Context, sl store.Slot) error {
+	if m.d.DryRun {
+		return nil
+	}
+	return m.d.Store.SetKV(ctx, triedKey(sl.ID), "its schema load failed before")
+}
+
+// WayBackError is the failure of a slot on its pool's adopted versions, which
+// left it broken: Script is the script list that failed ("" for another
+// part), as ScriptRun names it.
+type WayBackError struct {
+	Script string
+	Err    error
+}
+
+func (e *WayBackError) Error() string { return e.Err.Error() }
+func (e *WayBackError) Unwrap() error { return e.Err }
 
 // tried reports whether a tool trial took sl and nothing proved it since.
 func (m *Manager) tried(ctx context.Context, sl store.Slot) (bool, error) {
@@ -96,6 +119,8 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 		return "", ctx.Err() // the slot stays provisioning
 	case err != nil && step == stepGuard:
 		return "", errors.Join(err, m.freeTried(ctx, sl, nil)) // nothing changed
+	case held(err): // pinned meanwhile: the way back waits for the person too
+		return "", errors.Join(err, m.wayBack(ctx, sl, pool))
 	case err != nil:
 		if down := m.ServiceDown(ctx, pool); down != "" {
 			return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s failed while %s: %w", c.Tool, c.Version, sl.Name, down, err),
@@ -215,11 +240,17 @@ const stepGuard = "guard"
 // a round's prepare and ready commands (runReady). step names the part that
 // runs. They are no recorded steps, so a proof always starts from the reset.
 // Each command runs on tools; mise never installs the tool noInstall, the
-// one a trial tries ("" on the way back: proofEnv).
+// one a trial tries ("" on the way back: proofEnv). A slot that a person
+// pinned or holds since the guard gets no further step (ErrHold).
 func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string, noInstall string, step *string) error {
 	mise := proofEnv(tools, noInstall)
 	run := func(ctx context.Context, name string, fn func(ctx context.Context) error) error {
 		*step = name
+		if name != stepGuard {
+			if err := m.stillOurs(ctx, sl); err != nil {
+				return err
+			}
+		}
 		return fn(ctx)
 	}
 	if err := run(ctx, stepGuard, func(ctx context.Context) error { return m.Guard(ctx, sl) }); err != nil {
@@ -260,11 +291,30 @@ func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, to
 	})
 }
 
+func held(err error) bool { _, ok := AsHold(err); return ok }
+
+// stillOurs refuses a slot that was pinned or held since its proof began.
+func (m *Manager) stillOurs(ctx context.Context, sl store.Slot) error {
+	cur, err := m.reload(ctx, sl)
+	switch {
+	case err != nil:
+		return err
+	case cur.Pinned:
+		return ErrHold{Reason: HoldPinned, Detail: sl.Name + " was pinned while it was set up"}
+	case cur.HoldReason != nil:
+		return ErrHold{Reason: *cur.HoldReason, Detail: sl.Name + " was held while it was set up"}
+	}
+	return nil
+}
+
 // wayBack proves sl, which a trial took, on the pool's adopted versions
 // before it is free again. A slot that fails there is broken, unless the
-// guard refused it, a service of the machine is down or ctx ended: it then
-// stays provisioning, and its next provisioning is the way back again.
+// guard refused it, a person took it meanwhile, a service of the machine is
+// down or ctx ended: it then
+// stays provisioning, and its next provisioning is the way back again. The
+// error of a broken one is a *WayBackError.
 func (m *Manager) wayBack(ctx context.Context, sl store.Slot, pool config.Pool) error {
+	ctx, scripts := WatchScripts(ctx)
 	step := ""
 	var tools map[string]string
 	err := m.ensurePoolWorktree(ctx, sl, pool)
@@ -283,13 +333,13 @@ func (m *Manager) wayBack(ctx context.Context, sl store.Slot, pool config.Pool) 
 		return ctx.Err()
 	}
 	err = fmt.Errorf("slots: %s after a tool trial: %s: %w", sl.Name, cmp.Or(step, "worktree_add"), err)
-	if step == "" || step == stepGuard || m.ServiceDown(ctx, pool) != "" {
+	if step == "" || step == stepGuard || held(err) || m.ServiceDown(ctx, pool) != "" {
 		m.setLastError(ctx, sl.ID, err)
 		return err
 	}
 	// It fails on both versions: its repair, which passes once the machine is
 	// put right, must not confirm the trial's failure.
-	return errors.Join(err, m.d.Store.SetKV(ctx, triedKey(sl.ID), "failed on the adopted versions too"), m.d.Store.TransitionSlot(ctx, sl.ID, []string{store.SlotProvisioning}, store.SlotBroken,
+	return errors.Join(&WayBackError{Script: scripts.Failed(), Err: err}, m.d.Store.SetKV(ctx, triedKey(sl.ID), "failed on the adopted versions too"), m.d.Store.TransitionSlot(ctx, sl.ID, []string{store.SlotProvisioning}, store.SlotBroken,
 		func(u *store.SlotUpdate) { u.Set("last_error", redactErr(err)) }))
 }
 
@@ -398,9 +448,8 @@ func (m *Manager) markProvisioned(ctx context.Context, sl store.Slot, pool confi
 const trialCauseMax = 200
 
 // trialCause is the line of a failed command's error output that names its
-// cause: the compiler's "fatal error: …" of a native build, else bundler's
-// "An error occurred while installing …", else the last line that is neither
-// a backtrace's frame nor blank; its exit status when it printed none.
+// cause (attention.OutputCause, as the engine's setup failures read it); its
+// exit status when it printed none.
 func trialCause(err error) string {
 	ee, ok := errors.AsType[*execx.ExitError](err)
 	if !ok {
@@ -409,25 +458,8 @@ func trialCause(err error) string {
 		}
 		return textx.Clip(textx.FirstLine(execx.Redact(err.Error())), trialCauseMax)
 	}
-	last := ""
-	installing := ""
-	for line := range strings.Lines(execx.Redact(ee.Stderr)) {
-		line = strings.TrimSpace(line)
-		if i := strings.Index(line, "fatal error: "); i >= 0 {
-			return textx.Clip(line[i:], trialCauseMax)
-		}
-		switch {
-		case strings.HasPrefix(line, "An error occurred while installing "):
-			installing = line
-		case line == "" || strings.HasPrefix(line, "from ") || strings.HasPrefix(line, "Tasks: TOP =>") || strings.HasPrefix(line, "(See full trace"):
-		default:
-			last = line
-		}
-	}
-	for _, s := range []string{installing, last} {
-		if s != "" {
-			return textx.Clip(s, trialCauseMax)
-		}
+	if line := attention.OutputCause(execx.Redact(ee.Stderr)); line != "" {
+		return textx.Clip(line, trialCauseMax)
 	}
 	return fmt.Sprintf("exit %d", ee.Code)
 }

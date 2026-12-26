@@ -519,18 +519,23 @@ func (m *Manager) appendLog(logName, text string, reserve int) {
 	}
 }
 
-// runScripts runs scripts in order through RunHeavy, stopping at the first failure.
+// runScripts runs scripts in order through RunHeavy, stopping at the first
+// failure.
 func (m *Manager) runScripts(ctx context.Context, sl store.Slot, env map[string]string, scripts []string, what, logName string, timeout time.Duration) error {
 	return m.runScriptsOn(ctx, sl, nil, env, scripts, what, logName, timeout)
 }
 
 // runScriptsOn is runScripts with mise, the environment of mise itself: env
-// reaches only what mise runs (MiseExecArgs).
+// reaches only what mise runs (MiseExecArgs). It notes the run (WatchScripts).
 func (m *Manager) runScriptsOn(ctx context.Context, sl store.Slot, mise, env map[string]string, scripts []string, what, logName string, timeout time.Duration) error {
 	for _, s := range scripts {
 		if err := m.runHeavyOn(ctx, sl.Path, mise, env, s, fmt.Sprintf("%s %s: %s", what, sl.Name, s), logName, timeout); err != nil {
+			NoteScripts(ctx, what, err)
 			return err
 		}
+	}
+	if len(scripts) > 0 {
+		NoteScripts(ctx, what, nil)
 	}
 	return nil
 }

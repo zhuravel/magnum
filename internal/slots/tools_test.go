@@ -365,7 +365,7 @@ func TestAFailedTrialLeavesThePoolOnItsVersion(t *testing.T) {
 		{"bin/worktree-setup", "boom", "setup: boom"},
 		{bundle, headerError, "post_checkout: fatal error: 'jemalloc/jemalloc.h' file not found"},
 		{schemaLoad, "bin/rails:3:in '<main>': cannot load such file -- example (LoadError)\n\tfrom bin/rails:3:in '<main>'",
-			"reset_db: bin/rails:3:in '<main>': cannot load such file -- example (LoadError)"},
+			"reset_db: cannot load such file -- example (LoadError)"},
 		{readyProbe, "\n", "ready: exit 1"},
 	} {
 		t.Run(tc.cause, func(t *testing.T) {
@@ -725,7 +725,7 @@ func TestAnAdoptedVersionThatIsNoLongerInstalledStays(t *testing.T) {
 func TestATrialsCauseLine(t *testing.T) {
 	for out, want := range map[string]string{
 		headerError: "fatal error: 'jemalloc/jemalloc.h' file not found",
-		"Gem::Ext::BuildError: ERROR: Failed to build gem native extension.\nAn error occurred while installing example_gem (1.2.3), and Bundler cannot continue.\nIn Gemfile:\n  example_gem": "An error occurred while installing example_gem (1.2.3), and Bundler cannot continue.",
+		"Gem::Ext::BuildError: ERROR: Failed to build gem native extension.\nAn error occurred while installing example_gem (1.2.3), and Bundler cannot continue.\nIn Gemfile:\n  example_gem": "An error occurred while installing example_gem (1.2.3)",
 		"rails aborted!\nMissing table\n\nTasks: TOP => db:seed\n(See full trace by running task with --trace)":                                                                                "Missing table",
 		"": "exit 1",
 	} {
