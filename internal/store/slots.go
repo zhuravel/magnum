@@ -169,6 +169,36 @@ SELECT p.id, s.id, s.path, s.db_slug, ?, p.head_sha, ? FROM prs p, slots s WHERE
 	return a, nil
 }
 
+// TakeSpareSlot atomically moves pool slot slotID from free (unpinned, no
+// hold_reason) to state to and sets the kv key to value, only while another
+// such slot of its repository stays free. Else it is ErrConflict and nothing
+// changed.
+func (s *Store) TakeSpareSlot(ctx context.Context, slotID int64, to, key, value string) error {
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		u := &SlotUpdate{Update{table: slotTable}}
+		u.Where("kind", SlotKindPool)
+		u.Where("pinned", false)
+		u.Where("hold_reason", nil)
+		if err := s.apply(ctx, tx, slotTable, slotID, []string{SlotFree}, to, &u.Update); err != nil {
+			return err
+		}
+		var others int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM slots s JOIN slots t ON t.id = ? AND s.id <> t.id
+WHERE s.state = ? AND s.kind = ? AND s.pinned = 0 AND s.hold_reason IS NULL AND s.repo_full_name = t.repo_full_name COLLATE NOCASE`,
+			slotID, SlotFree, SlotKindPool).Scan(&others); err != nil {
+			return err
+		}
+		if others == 0 {
+			return fmt.Errorf("%w: it is the last free slot", ErrConflict)
+		}
+		return s.setKV(ctx, tx, key, value)
+	})
+	if err != nil {
+		return fmt.Errorf("take slot %d for %s: %w", slotID, to, err)
+	}
+	return nil
+}
+
 // ReleaseSlot atomically moves slot slotID from one of from to state to,
 // clears its pr_id and closes its open assignment (if any) with reason.
 func (s *Store) ReleaseSlot(ctx context.Context, slotID int64, from []string, to, reason string) error {

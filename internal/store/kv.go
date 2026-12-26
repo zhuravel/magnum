@@ -326,7 +326,11 @@ func (s *Store) GetKV(ctx context.Context, key string) (string, bool, error) {
 // as daemon.last_tick carries its time in the value, so it is written every
 // time). Never store secrets here.
 func (s *Store) SetKV(ctx context.Context, key, value string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
+	return s.setKV(ctx, s.db, key, value)
+}
+
+func (s *Store) setKV(ctx context.Context, q querier, key, value string) error {
+	_, err := q.ExecContext(ctx, `INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
 WHERE kv.value IS NOT excluded.value`, key, value, FormatTime(s.now()))
 	if err != nil {

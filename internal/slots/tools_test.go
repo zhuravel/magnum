@@ -30,6 +30,7 @@ func rubyPool(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	h.pool.MiseTools = map[string]string{"ruby": "4"}
+	h.ready = config.Readiness{Ready: []string{readyProbe}, Timeout: time.Minute}
 	h.installed = map[string][]string{"ruby": {"4.0.9", "4.0.10"}}
 	h.fake.Rules = append(h.fake.Rules, execx.Rule{Prefix: []string{execx.LoginShell()}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		if s := h.fails; s != nil {
@@ -114,11 +115,51 @@ func (h *harness) pushBase(file, content string) {
 	gitT(h.t, h.main, "fetch", "origin", "master")
 }
 
-var readiness = config.Readiness{Ready: []string{readyProbe}, Timeout: time.Minute}
-
 func (h *harness) try(slot string, c ToolCandidate) (string, error) {
 	h.t.Helper()
-	return h.m.TryTool(h.ctx, h.slot(slot), h.pool, c, readiness)
+	return h.tryCtx(h.ctx, slot, c)
+}
+
+// tryCtx tries c in slot, with another free slot in the pool (spare).
+func (h *harness) tryCtx(ctx context.Context, slot string, c ToolCandidate) (string, error) {
+	h.t.Helper()
+	h.spare()
+	return h.m.TryTool(ctx, h.slot(slot), h.pool, c)
+}
+
+// spare is a free slot of the pool that no test works in.
+func (h *harness) spare() store.Slot {
+	h.t.Helper()
+	sl, err := h.st.CreateSlot(h.ctx, store.Slot{Name: "review9", RepoFullName: h.pool.Repo, Kind: store.SlotKindPool,
+		Path: h.pool.Path(9), MainClone: h.main, State: store.SlotFree})
+	if errors.Is(err, store.ErrConflict) {
+		return h.slot("review9")
+	}
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return sl
+}
+
+// atFetch runs do once, as git fetches the base for the trial.
+func (h *harness) atFetch(do func()) {
+	h.run.fakeGit = func(c execx.Cmd) bool {
+		if slices.Contains(c.Args, "fetch") && do != nil {
+			run := do
+			do = nil
+			run()
+		}
+		return false
+	}
+}
+
+// commitIn commits a person's file in the checkout at dir, on its branch.
+func commitIn(t *testing.T, dir string) string {
+	t.Helper()
+	writeFile(t, filepath.Join(dir, "mine.txt"), "mine\n")
+	gitT(t, dir, "add", "mine.txt")
+	gitT(t, dir, "commit", "-m", "mine")
+	return strings.TrimSpace(gitT(t, dir, "rev-parse", "HEAD"))
 }
 
 func TestASelectorSelectsWholeVersionParts(t *testing.T) {
@@ -318,18 +359,13 @@ func TestAFailedTrialLeavesThePoolOnItsVersion(t *testing.T) {
 		{bundle, headerError, "post_checkout: fatal error: 'jemalloc/jemalloc.h' file not found"},
 		{schemaLoad, "bin/rails:3:in '<main>': cannot load such file -- example (LoadError)\n\tfrom bin/rails:3:in '<main>'",
 			"reset_db: bin/rails:3:in '<main>': cannot load such file -- example (LoadError)"},
-		{readyProbe, "", "ready: exit 1"},
+		{readyProbe, "\n", "ready: exit 1"},
 	} {
 		t.Run(tc.cause, func(t *testing.T) {
 			h := rubyPool(t)
 			h.provisioned(1)
 			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
 			h.failsOn("4.1.0", tc.script, tc.out)
-			if tc.script == readyProbe {
-				h.fake.Rules[1].Fn = func(c execx.Cmd) (execx.Result, error) {
-					return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1}
-				}
-			}
 			cause, err := h.try("review1", h.wantCandidate("4.1.0"))
 			if err != nil || cause != tc.cause {
 				t.Fatalf("TryTool = %q, %v; want %q", cause, err, tc.cause)
@@ -393,14 +429,21 @@ func TestAFailedVersionIsTriedAgainOnceTheBaseChanged(t *testing.T) {
 	h.wantCandidate("4.1.2")
 }
 
-// A slot that fails on the adopted version too is broken as any slot, and
-// the trial proves nothing: the version is tried again a day later.
+// A slot that fails on the adopted version too, at its installs, its
+// databases or the ready probes, is broken as any slot, and the trial proves
+// nothing: the version is tried again a day later.
 func TestATrialWhoseSlotFailsOnTheOldVersionTooProvesNothing(t *testing.T) {
+	for _, failing := range []string{bundle, schemaLoad, readyProbe} {
+		t.Run(failing, func(t *testing.T) { failsOnBothVersions(t, failing) })
+	}
+}
+
+func failsOnBothVersions(t *testing.T, failing string) {
 	h := rubyPool(t)
 	h.provisioned(1)
 	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
 	h.fails = func(script, _ string) string {
-		if script == bundle {
+		if script == failing {
 			return "no space left on device"
 		}
 		return ""
@@ -456,17 +499,37 @@ func TestAStopInTheMiddleOfATrialIsPutRightByTheNextProvisioning(t *testing.T) {
 				}
 				return ""
 			}
-			if _, err := h.m.TryTool(ctx, h.slot("review1"), h.pool, c, readiness); !errors.Is(err, context.Canceled) {
+			if _, err := h.tryCtx(ctx, "review1", c); !errors.Is(err, context.Canceled) {
 				t.Fatalf("err = %v, want the stop's", err)
 			}
 			if sl := h.slot("review1"); sl.State != store.SlotProvisioning || rubyAt(t, sl.Path) != "4.1.0" {
 				t.Fatalf("slot after the stop: %s on %s", sl.State, rubyAt(t, sl.Path))
 			}
+			// Its databases and probes failed there too: broken, never free.
+			h.clearScripts()
+			h.failsOn("4.0.10", readyProbe, "boom")
+			if err := h.m.ProvisionPool(h.ctx, h.pool, 1); err == nil || h.slot("review1").State != store.SlotBroken {
+				t.Fatalf("a slot that is not ready on its version: %v, %s", err, h.slot("review1").State)
+			}
+			for _, script := range []string{"bin/worktree-setup", bundle, schemaLoad} {
+				if n := len(h.scriptCalls(script)); n != 1 {
+					t.Fatalf("%s ran %d times", script, n)
+				}
+			}
+			// Its repair proves it as well, and only then it is free.
 			h.fails = nil
 			h.clearScripts()
-			sl := h.provisioned(1)
-			if sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" || len(h.scriptCalls("bin/worktree-setup")) != 1 || len(h.scriptCalls(bundle)) != 1 {
-				t.Fatalf("slot after the next start: %+v on %s, scripts %d", sl, rubyAt(t, sl.Path), len(h.scriptCalls("")))
+			if err := h.m.Repair(h.ctx, h.slot("review1"), h.pool); err != nil {
+				t.Fatal(err)
+			}
+			sl := h.slot("review1")
+			if sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" || len(h.scriptCalls(schemaLoad)) != 1 {
+				t.Fatalf("slot after its repair: %+v on %s, scripts %d", sl, rubyAt(t, sl.Path), len(h.scriptCalls("")))
+			}
+			// The next repair is an ordinary one again.
+			h.clearScripts()
+			if err := h.m.Repair(h.ctx, sl, h.pool); err != nil || len(h.scriptCalls(schemaLoad)) != 0 {
+				t.Fatalf("a later repair: %v, reset_db ran %d times", err, len(h.scriptCalls(schemaLoad)))
 			}
 			h.wantCandidate("4.1.0") // no answer was recorded
 		})
@@ -488,7 +551,7 @@ func TestAStopAfterAFailedTrialKeepsTheOldVersion(t *testing.T) {
 		}
 		return "boom"
 	}
-	if _, err := h.m.TryTool(ctx, h.slot("review1"), h.pool, h.wantCandidate("4.1.0"), readiness); err == nil {
+	if _, err := h.tryCtx(ctx, "review1", h.wantCandidate("4.1.0")); err == nil {
 		t.Fatal("no error")
 	}
 	h.fails = nil
@@ -663,5 +726,103 @@ func TestATrialFailsOnALoginShellThatRunsAnotherRuby(t *testing.T) {
 	}
 	if got := rubyAt(t, h.slot("review1").Path); got != "4.0.10" {
 		t.Fatalf("the pool moved to %s", got)
+	}
+}
+
+// A round or an operator that comes while the trial fetches the base wins:
+// the trial takes no pool's last free slot, and no pinned one.
+func TestATrialYieldsToWhatCameDuringItsFetch(t *testing.T) {
+	for name, meanwhile := range map[string]func(h *harness){
+		"a round took the other slot": func(h *harness) {
+			pr := h.pr(h.repo().ID, 7, h.shaPR7, store.PRQueued)
+			if _, err := h.st.ClaimSlot(h.ctx, pr.ID, h.slot("review9").ID); err != nil {
+				h.t.Error(err)
+			}
+		},
+		"the slot was pinned": func(h *harness) {
+			if err := h.m.Pin(h.ctx, h.slot("review1")); err != nil {
+				h.t.Error(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			h.provisioned(1)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+			c := h.wantCandidate("4.1.0")
+			var before store.Slot
+			h.atFetch(func() { meanwhile(h); before = h.slot("review1") })
+			h.clearScripts()
+			if _, err := h.try("review1", c); !errors.Is(err, store.ErrConflict) {
+				t.Fatalf("TryTool = %v, want a conflict", err)
+			}
+			got := h.slot("review1")
+			if got.State != store.SlotFree || got.Pinned != before.Pinned || store.Deref(got.LockSHA) != store.Deref(before.LockSHA) || len(h.scriptCalls("")) != 0 {
+				t.Fatalf("slot = %+v, want it as it was", got)
+			}
+		})
+	}
+}
+
+// A person's commit made while the trial fetches the base, or in the slot of
+// a trial a stop cut, stays: the guard runs right before each reset.
+func TestATrialNeverResetsAPersonsCommit(t *testing.T) {
+	t.Run("during the fetch", func(t *testing.T) {
+		h := rubyPool(t)
+		sl := h.provisioned(1)
+		h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+		mine := ""
+		h.atFetch(func() { mine = commitIn(t, sl.Path) })
+		_, err := h.try("review1", h.wantCandidate("4.1.0"))
+		wantHold(t, err, HoldUnpushed)
+		got := h.slot("review1")
+		if head := strings.TrimSpace(gitT(t, sl.Path, "rev-parse", "HEAD")); head != mine || got.State != store.SlotFree || got.LockSHA == nil {
+			t.Fatalf("HEAD %s, want %s; slot %+v", head, mine, got)
+		}
+	})
+	t.Run("after a stop", func(t *testing.T) {
+		h := rubyPool(t)
+		sl := h.provisioned(1)
+		h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+		c := h.wantCandidate("4.1.0")
+		ctx, stop := context.WithCancel(h.ctx)
+		h.fails = func(string, string) string { stop(); return "killed" }
+		if _, err := h.tryCtx(ctx, "review1", c); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+		h.fails = nil
+		mine := commitIn(t, sl.Path)
+		h.clearScripts()
+		wantHold(t, h.m.ProvisionPool(h.ctx, h.pool, 1), HoldUnpushed)
+		if head := strings.TrimSpace(gitT(t, sl.Path, "rev-parse", "HEAD")); head != mine || len(h.scriptCalls("")) != 0 {
+			t.Fatalf("HEAD %s, want %s; %d scripts ran", head, mine, len(h.scriptCalls("")))
+		}
+		if got := h.slot("review1"); got.State != store.SlotProvisioning {
+			t.Fatalf("slot %s, want it to wait", got.State)
+		}
+	})
+}
+
+// A way back that a service's outage cut waits for the service: the next
+// provisioning proves the slot.
+func TestAWayBackDuringAnOutageWaits(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	down := "MySQL refuses"
+	h.m = h.newManager(Deps{ServiceDown: func(context.Context, config.Pool) string { return down }})
+	h.fails = func(script, _ string) string {
+		if script == schemaLoad && down != "" {
+			return "Can't connect"
+		}
+		return ""
+	}
+	if _, err := h.try("review1", h.wantCandidate("4.1.0")); err == nil || h.slot("review1").State != store.SlotProvisioning {
+		t.Fatalf("TryTool = %v, slot %s", err, h.slot("review1").State)
+	}
+	down = ""
+	h.clearScripts()
+	if sl := h.provisioned(1); sl.State != store.SlotFree || len(h.scriptCalls(schemaLoad)) != 1 || rubyAt(t, sl.Path) != "4.0.10" {
+		t.Fatalf("slot = %+v", sl)
 	}
 }

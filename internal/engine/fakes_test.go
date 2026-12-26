@@ -2391,8 +2391,8 @@ func (f *fakeSlots) ToolCandidate(_ context.Context, pool config.Pool) (slots.To
 	return *f.candidate, true, nil
 }
 
-func (f *fakeSlots) TryTool(_ context.Context, slot store.Slot, _ config.Pool, c slots.ToolCandidate, ready config.Readiness) (string, error) {
-	f.record(fmt.Sprintf("try:%s:%s:%s:%s", slot.Name, c.Tool, c.Version, strings.Join(ready.Ready, ",")))
+func (f *fakeSlots) TryTool(_ context.Context, slot store.Slot, _ config.Pool, c slots.ToolCandidate) (string, error) {
+	f.record(fmt.Sprintf("try:%s:%s:%s", slot.Name, c.Tool, c.Version))
 	if f.onTry != nil {
 		f.onTry(slot)
 	}

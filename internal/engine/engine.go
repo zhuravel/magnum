@@ -304,7 +304,7 @@ type Slots interface {
 	// ToolCandidate and TryTool move a pool to a newer tool version once it
 	// passed a trial in one free slot (tool_trials.go).
 	ToolCandidate(ctx context.Context, pool config.Pool) (slots.ToolCandidate, bool, error)
-	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate, ready config.Readiness) (cause string, err error)
+	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate) (cause string, err error)
 }
 
 // Git is the part of *gitx.Client the engine reads (round context, clone

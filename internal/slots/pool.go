@@ -174,16 +174,28 @@ func (m *Manager) reviveSlot(ctx context.Context, sl store.Slot, subject, to, re
 // pr_id is cleared by store.ReleaseSlot with the assignment (reviveSlot).
 func resetSlotFields(u *store.SlotUpdate) {
 	u.Set("pinned", false)
+	u.Set("hold_reason", nil)
+	resetCheckout(u)
+}
+
+// resetCheckout clears what is recorded of a slot's checkout, its installs
+// and its databases.
+func resetCheckout(u *store.SlotUpdate) {
 	u.Set("dirty_schema", false)
 	u.Set("checked_out_sha", nil)
-	u.Set("hold_reason", nil)
 	u.Set("lock_sha", nil)
 	u.Set("last_error", nil)
 	setSchema(u, SchemaCheck{})
 }
 
 // provision runs the provisioning steps for a slot in state provisioning.
+// One that a tool trial left there is proved instead (wayBack).
 func (m *Manager) provision(ctx context.Context, sl store.Slot, pool config.Pool, fresh bool) error {
+	if tried, err := m.tried(ctx, sl); err != nil {
+		return err
+	} else if tried {
+		return m.wayBack(ctx, sl, pool)
+	}
 	subject := "slot:" + sl.Name
 	if fresh {
 		if err := steps.ResetSubject(ctx, m.d.Store, subject); err != nil {
@@ -672,7 +684,7 @@ func (m *Manager) removeSteps(ctx context.Context, subject string, sl store.Slot
 // the worktree already gone and nothing to save (removeWorktree's early
 // returns).
 func (m *Manager) markRemoved(ctx context.Context, sl store.Slot, reason string) error {
-	for _, key := range []string{switchingKey(sl.ID), saveFailedKey(sl.ID)} {
+	for _, key := range []string{switchingKey(sl.ID), saveFailedKey(sl.ID), triedKey(sl.ID)} {
 		if err := m.d.Store.DeleteKV(ctx, key); err != nil {
 			return err
 		}

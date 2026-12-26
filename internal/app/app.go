@@ -518,6 +518,7 @@ func (a *App) wire() {
 		Snapshot: a.Guard.Snapshot, ProcessInfo: a.Guard.ProcessInfo,
 		Layout: a.Layout, Log: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "slots"},
 		Repos: cfg.Repos, DryRun: a.DryRun, Mise: a.Mise, SecretEnv: keyEnvs(cfg.Identities), ServiceDown: serviceDown,
+		Readiness: cfg.ReadinessFor,
 	})
 	var invGH inventory.GitHub
 	if c := a.pollClient(); c != nil {

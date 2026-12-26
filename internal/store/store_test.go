@@ -687,6 +687,66 @@ func TestTransitionGuardedByWhere(t *testing.T) {
 	}
 }
 
+// A tool trial takes a slot only while it is free, unpinned and unheld, and
+// another such slot of its repository stays for a round.
+func TestTakeSpareSlotLeavesAFreeSlot(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		set func(st *Store, s1, s2 Slot) error
+		ok  bool
+	}{
+		"both free": {func(*Store, Slot, Slot) error { return nil }, true},
+		"the slot is taken": {func(st *Store, s1, _ Slot) error {
+			return st.TransitionSlot(ctx, s1.ID, []string{SlotFree}, SlotHeld, nil)
+		}, false},
+		"the slot is pinned": {func(st *Store, s1, _ Slot) error {
+			return st.UpdateSlotFields(ctx, s1.ID, func(u *SlotUpdate) { u.Set("pinned", true) })
+		}, false},
+		"the slot is held": {func(st *Store, s1, _ Slot) error {
+			return st.UpdateSlotFields(ctx, s1.ID, func(u *SlotUpdate) { u.Set("hold_reason", "x") })
+		}, false},
+		"the other is taken": {func(st *Store, _, s2 Slot) error {
+			return st.TransitionSlot(ctx, s2.ID, []string{SlotFree}, SlotClaimed, nil)
+		}, false},
+		"the other is pinned": {func(st *Store, _, s2 Slot) error {
+			return st.UpdateSlotFields(ctx, s2.ID, func(u *SlotUpdate) { u.Set("pinned", true) })
+		}, false},
+		"the other is held": {func(st *Store, _, s2 Slot) error {
+			return st.UpdateSlotFields(ctx, s2.ID, func(u *SlotUpdate) { u.Set("hold_reason", "x") })
+		}, false},
+		"the other is another repository's": {func(st *Store, _, s2 Slot) error {
+			return st.UpdateSlotFields(ctx, s2.ID, func(u *SlotUpdate) { u.Set("repo_full_name", "example/other") })
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, _ := newStore(t)
+			s1, s2 := mustSlot(t, st, "review1", SlotFree), mustSlot(t, st, "review2", SlotFree)
+			if err := tc.set(st, s1, s2); err != nil {
+				t.Fatal(err)
+			}
+			before, err := st.SlotByID(ctx, s1.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = st.TakeSpareSlot(ctx, s1.ID, SlotProvisioning, "mark", "x")
+			after, gerr := st.SlotByID(ctx, s1.ID)
+			if gerr != nil {
+				t.Fatal(gerr)
+			}
+			_, marked, _ := st.GetKV(ctx, "mark")
+			if tc.ok {
+				if err != nil || after.State != SlotProvisioning || !marked {
+					t.Fatalf("TakeSpareSlot = %v, slot %s, marked %v", err, after.State, marked)
+				}
+				return
+			}
+			if !errors.Is(err, ErrConflict) || after.State != before.State || after.Pinned != before.Pinned || marked {
+				t.Fatalf("TakeSpareSlot = %v, slot %s, marked %v; want a conflict and nothing changed", err, after.State, marked)
+			}
+		})
+	}
+}
+
 func TestClaimSlotIsExclusive(t *testing.T) {
 	st, _ := newStore(t)
 	ctx := context.Background()

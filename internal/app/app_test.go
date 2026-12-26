@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -123,6 +124,11 @@ func TestNewWiresEverything(t *testing.T) {
 	if a.Store == nil || a.Herdr == nil || a.Git == nil || a.Slots == nil || a.Inventory == nil ||
 		a.Agents == nil || a.Cleanup == nil || a.Notify == nil || a.MySQL == nil {
 		t.Fatalf("missing component: %+v", a)
+	}
+	// A tool trial needs the config's ready probes; the runner's fake then stops it at its fetch.
+	if _, err := a.Slots.TryTool(context.Background(), store.Slot{Name: "review1", MainClone: "/nonexistent/clone"},
+		config.Pool{Base: "main", MiseTools: map[string]string{"ruby": "4.0.10"}}, slots.ToolCandidate{Tool: "ruby"}); err == nil || strings.Contains(err.Error(), "ready probes") {
+		t.Fatalf("TryTool = %v, want its fetch's error", err)
 	}
 	if a.storePath != layout.DB() {
 		t.Fatalf("store path = %s, want %s", a.storePath, layout.DB())

@@ -165,6 +165,10 @@ type Deps struct {
 	// (resetSchema): a reload that failed while a service was down breaks
 	// nothing. nil asks nothing.
 	ServiceDown func(ctx context.Context, pool config.Pool) string
+	// Readiness is a repository's prepare and ready commands
+	// (config.Config.ReadinessFor), which prove a slot in a tool trial
+	// (TryTool); nil tries none.
+	Readiness func(repo string) config.Readiness
 	// FreeDiskBytes returns the free bytes of the filesystem holding path;
 	// nil uses statfs.
 	FreeDiskBytes func(path string) (uint64, error)

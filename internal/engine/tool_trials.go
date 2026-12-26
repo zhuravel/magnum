@@ -73,7 +73,7 @@ func (e *Engine) toolTrialJob(ctx context.Context, pool config.Pool, c slots.Too
 	if !ok {
 		return nil
 	}
-	_, err := e.d.Slots.TryTool(ctx, sl, pool, c, e.cfg.ReadinessFor(pool.Repo))
+	_, err := e.d.Slots.TryTool(ctx, sl, pool, c)
 	if err == nil || ctx.Err() != nil {
 		return err
 	}

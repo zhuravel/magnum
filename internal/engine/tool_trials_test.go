@@ -35,13 +35,12 @@ func lookForTools(h *harness) {
 }
 
 // The start's reconcile tries a newer installed version in one free slot,
-// the one a claim takes last, with the repository's ready probes.
+// the one a claim takes last.
 func TestTheReconcileTriesANewerToolVersionInOneFreeSlot(t *testing.T) {
 	h := trialHarness(t)
-	h.e.cfg.Pools[0].Ready = []string{"bin/rails runner 1"}
 	h.startup()
 	h.tick()
-	if got := triesOf(h); !slices.Equal(got, []string{"try:review2:ruby:4.1.0:bin/rails runner 1"}) {
+	if got := triesOf(h); !slices.Equal(got, []string{"try:review2:ruby:4.1.0"}) {
 		t.Fatalf("trials = %v", got)
 	}
 }

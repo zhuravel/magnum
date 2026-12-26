@@ -240,6 +240,7 @@ type harness struct {
 	// runs), so a script can fail on the version its checkout runs.
 	installed map[string][]string
 	fails     func(script, dir string) string
+	ready     config.Readiness // the repository's prepare and ready commands
 	// shellRuby is the Ruby a login shell runs, "" that of its checkout.
 	shellRuby string
 
@@ -363,6 +364,9 @@ func (h *harness) newManager(d Deps) *Manager {
 	}
 	if d.LookPath == nil { // hermetic: mise is "installed" whatever the host has
 		d.LookPath = func(file string) (string, error) { return "/fake/bin/" + file, nil }
+	}
+	if d.Readiness == nil {
+		d.Readiness = func(string) config.Readiness { return h.ready }
 	}
 	return New(d)
 }
