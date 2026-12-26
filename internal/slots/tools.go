@@ -10,6 +10,7 @@ package slots
 // until a trial in one free slot passed on it (TryTool, tool_trial.go).
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -385,31 +386,35 @@ func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error {
 	return errors.Join(errs...)
 }
 
-// pinTools renders sl's file anew (renderMiseFile) when it still has one of
-// tools at an open selector: from the main clone's file and the pool's config,
-// as a checkout does, never from what the slot's own file holds now. Another
-// tool's exact version there is kept, since sl's installs are for it.
+// pinTools writes sl's file as a checkout renders it (slotMiseFile) when one
+// of tools is still at an open selector there and nothing else would change: a
+// round may be at work in the slot, whose installs are for the rest of its
+// file. Any other difference waits for the next checkout.
 func (m *Manager) pinTools(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string) error {
 	b, err := readRendered(sl.Path, MiseLocalName(sl.MainClone))
 	if err != nil {
 		return err
 	}
-	have, want, open := miseToolVersions(b), maps.Clone(tools), false
+	have, open := miseToolVersions(b), map[string]string{}
 	for tool, version := range tools {
-		switch v := have[tool]; {
-		case openSelectorRe.MatchString(v):
-			open = open || v != version
-		case exactVersionRe.MatchString(v):
-			want[tool] = v
+		if v := have[tool]; openSelectorRe.MatchString(v) && v != version {
+			open[tool] = version
 		}
 	}
-	if !open {
+	if len(open) == 0 {
 		return nil
+	}
+	pinned, err := RenderMiseLocal(b, nil, nil, open)
+	if err != nil {
+		return err
+	}
+	if out, err := slotMiseFile(sl, pool, tools); err != nil || !bytes.Equal(out, pinned) {
+		return err
 	}
 	if err := m.GuardLive(ctx, sl); err != nil {
 		return err
 	}
-	return m.renderMiseFile(ctx, sl, pool, want)
+	return m.renderMiseFile(ctx, sl, pool, tools)
 }
 
 // readRendered reads the mise file name of checkout; nil when there is none

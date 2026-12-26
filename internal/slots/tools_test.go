@@ -1051,7 +1051,7 @@ func TestAFixThatLandsDuringATrialIsTried(t *testing.T) {
 // exact older version, whose installs are the slot's, stay.
 func TestASlotInUseWithASelectorInItsFileGetsTheAdoptedVersion(t *testing.T) {
 	floating := func(h *harness, dir string) {
-		out, err := RenderMiseLocal(nil, nil, nil, map[string]string{"ruby": "4"})
+		out, err := RenderMiseLocal([]byte(readFile(h.t, filepath.Join(dir, MiseLocalDotted))), nil, nil, map[string]string{"ruby": "4"})
 		if err != nil {
 			h.t.Fatal(err)
 		}
@@ -1219,44 +1219,52 @@ func TestATrialThatPassedWithoutItsVersionAdoptsNothing(t *testing.T) {
 	h.wantCandidate("4.1.0")
 }
 
-// PinTools renders the slot's file anew, as a checkout does: from the main
-// clone's file and the pool's config, with nothing of what the slot's file
-// holds but the exact version of another of the pool's tools, whose installs
-// are the slot's. A file too large to read is an error and stays as it is.
-func TestPinToolsRendersTheFileAnewAndKeepsExactVersions(t *testing.T) {
+// PinTools writes what a checkout would render, and only where that changes
+// nothing but the open selectors: a round may be at work in the slot, whose
+// installs are for the rest of its file. Any other difference waits for the
+// next checkout, and a file too large to read is an error.
+func TestPinToolsChangesNothingButTheOpenSelectors(t *testing.T) {
 	h := rubyPool(t)
 	sl, _ := h.claimedCheckout(7, h.shaPR7)
 	h.pool.MiseTools["node"] = "22"
-	h.pool.MiseTools["go"] = "1"
 	h.installed["node"] = []string{"22.2.0"}
-	h.installed["go"] = []string{"1.25.0"}
-	file := filepath.Join(sl.Path, MiseLocalDotted)
-	render := func(tools map[string]string, extra string) string {
-		out, err := RenderMiseLocal([]byte(readFile(t, filepath.Join(sl.MainClone, MiseLocalDotted))), StripKeys(h.pool.StripEnv), h.pool.SlotEnv(sl.Name), tools)
+	file, main := filepath.Join(sl.Path, MiseLocalDotted), filepath.Join(sl.MainClone, MiseLocalDotted)
+	src := readFile(t, main)
+	render := func(ruby, node, extra string) string {
+		out, err := RenderMiseLocal([]byte(src), StripKeys(h.pool.StripEnv), h.pool.SlotEnv(sl.Name), map[string]string{"ruby": ruby, "node": node})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(out) + extra
 	}
-	want := render(map[string]string{"ruby": "4.0.10", "node": "22.1.0", "go": "1.25.0"}, "")
-	for _, extra := range []string{"", "\n[tasks.later]\nrun = \"true\"\n"} {
-		writeFile(t, file, render(map[string]string{"ruby": "4", "node": "22.1.0"}, extra))
-		if err := h.m.PinTools(h.ctx, h.pool); err != nil {
-			t.Fatal(err)
-		}
-		if got := readFile(t, file); got != want {
-			t.Fatalf("file = %q, want %q", got, want)
-		}
+	pinned := render("4.0.10", "22.2.0", "")
+	for name, tc := range map[string]struct {
+		file, main string
+		pins       bool
+	}{
+		"an open selector":                         {file: render("4", "22.2.0", ""), main: src, pins: true},
+		"two open selectors":                       {file: render("4", "22", ""), main: src, pins: true},
+		"another exact version of a sibling":       {file: render("4", "22.1.0", ""), main: src},
+		"a sibling that names no version":          {file: render("4", "path:/elsewhere", ""), main: src},
+		"a task of its own":                        {file: render("4", "22.2.0", "\n[tasks.later]\nrun = \"true\"\n"), main: src},
+		"the main clone's file changed since then": {file: render("4", "22.2.0", ""), main: src + "\n[settings]\njobs = 3\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeFile(t, file, tc.file)
+			writeFile(t, main, tc.main)
+			if err := h.m.PinTools(h.ctx, h.pool); err != nil {
+				t.Fatal(err)
+			}
+			want := tc.file
+			if tc.pins {
+				want = pinned
+			}
+			if got := readFile(t, file); got != want {
+				t.Fatalf("file = %q, want %q", got, want)
+			}
+		})
 	}
-	// An entry that names no plain version is the adopted one's too.
-	writeFile(t, file, render(map[string]string{"ruby": "4", "node": "path:/elsewhere"}, ""))
-	if err := h.m.PinTools(h.ctx, h.pool); err != nil {
-		t.Fatal(err)
-	}
-	if got := miseToolVersions([]byte(readFile(t, file)))["node"]; got != "22.2.0" {
-		t.Fatalf("node = %q, want the adopted 22.2.0", got)
-	}
-	large := render(map[string]string{"ruby": "4"}, "\n# "+strings.Repeat("x", pinFileMax))
+	large := render("4", "22.2.0", "\n# "+strings.Repeat("x", pinFileMax))
 	writeFile(t, file, large)
 	if err := h.m.PinTools(h.ctx, h.pool); err == nil || readFile(t, file) != large {
 		t.Fatalf("PinTools on a large file = %v", err)

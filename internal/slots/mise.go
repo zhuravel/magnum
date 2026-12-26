@@ -247,16 +247,21 @@ func (m *Manager) copyOwnFiles(ctx context.Context, sl store.Slot, pool config.P
 // under its name (MiseLocalName; DefaultStripEnv and the pool's strip_env
 // removed, slot env set, tools set in [tools]), and trusts it with mise.
 func (m *Manager) renderMiseFile(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string) error {
-	name := MiseLocalName(sl.MainClone)
-	src, err := os.ReadFile(filepath.Join(sl.MainClone, name))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("slots: read main %s: %w", name, err)
-	}
-	out, err := RenderMiseLocal(src, StripKeys(pool.StripEnv), pool.SlotEnv(sl.Name), tools)
+	out, err := slotMiseFile(sl, pool, tools)
 	if err != nil {
 		return err
 	}
-	return m.writeTrusted(ctx, sl, name, out)
+	return m.writeTrusted(ctx, sl, MiseLocalName(sl.MainClone), out)
+}
+
+// slotMiseFile is the local mise file of sl as renderMiseFile writes it.
+func slotMiseFile(sl store.Slot, pool config.Pool, tools map[string]string) ([]byte, error) {
+	name := MiseLocalName(sl.MainClone)
+	src, err := os.ReadFile(filepath.Join(sl.MainClone, name))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("slots: read main %s: %w", name, err)
+	}
+	return RenderMiseLocal(src, StripKeys(pool.StripEnv), pool.SlotEnv(sl.Name), tools)
 }
 
 // writeTrusted writes out as the slot's local mise file name (writeMiseLocal)
