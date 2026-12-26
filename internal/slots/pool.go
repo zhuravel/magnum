@@ -174,15 +174,9 @@ func (m *Manager) reviveSlot(ctx context.Context, sl store.Slot, subject, to, re
 // pr_id is cleared by store.ReleaseSlot with the assignment (reviveSlot).
 func resetSlotFields(u *store.SlotUpdate) {
 	u.Set("pinned", false)
-	u.Set("hold_reason", nil)
-	resetCheckout(u)
-}
-
-// resetCheckout clears what is recorded of a slot's checkout, its installs
-// and its databases.
-func resetCheckout(u *store.SlotUpdate) {
 	u.Set("dirty_schema", false)
 	u.Set("checked_out_sha", nil)
+	u.Set("hold_reason", nil)
 	u.Set("lock_sha", nil)
 	u.Set("last_error", nil)
 	setSchema(u, SchemaCheck{})

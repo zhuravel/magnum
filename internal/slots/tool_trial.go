@@ -194,9 +194,6 @@ func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, to
 		return err
 	}
 	if err := run(ctx, "reset", func(ctx context.Context) error {
-		if err := m.d.Store.UpdateSlotFields(ctx, sl.ID, resetCheckout); err != nil {
-			return err
-		}
 		if err := m.discarding(ctx, sl, "the reset to origin/"+pool.Base+" for a tool trial"); err != nil {
 			return err
 		}

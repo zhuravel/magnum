@@ -456,6 +456,7 @@ func TestATrialWhoseSlotFailsOnTheOldVersionTooProvesNothing(t *testing.T) {
 }
 
 func failsOnBothVersions(t *testing.T, failing string) {
+	t.Helper()
 	h := rubyPool(t)
 	h.provisioned(1)
 	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
