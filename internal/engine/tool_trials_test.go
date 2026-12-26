@@ -133,3 +133,13 @@ func TestATrialThatBrokeItsSlotIsAProvisioningFailure(t *testing.T) {
 		t.Fatalf("events = %+v", evs)
 	}
 }
+
+// The start's reconcile first pins the files that still name a selector.
+func TestTheReconcilePinsTheToolsOfSlotsInUse(t *testing.T) {
+	h := trialHarness(t)
+	h.startup()
+	h.tick()
+	if calls := h.sl.all(); !slices.Contains(calls, "pin_tools:"+h.e.cfg.Pools[0].Repo) {
+		t.Fatalf("calls = %v", calls)
+	}
+}

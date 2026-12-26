@@ -2384,6 +2384,11 @@ type fakeSlots struct {
 	onTry     func(slot store.Slot)
 }
 
+func (f *fakeSlots) PinTools(_ context.Context, pool config.Pool) error {
+	f.record("pin_tools:" + pool.Repo)
+	return nil
+}
+
 func (f *fakeSlots) ToolCandidate(_ context.Context, pool config.Pool) (slots.ToolCandidate, bool, error) {
 	if f.candidate == nil || len(pool.MiseTools) == 0 {
 		return slots.ToolCandidate{}, false, nil

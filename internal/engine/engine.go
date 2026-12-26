@@ -301,8 +301,10 @@ type Slots interface {
 	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
 	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
-	// ToolCandidate and TryTool move a pool to a newer tool version once it
+	// PinTools gives the slots in use that still name a selector the versions
+	// their pool adopted; ToolCandidate and TryTool move a pool to a newer tool version once it
 	// passed a trial in one free slot (tool_trials.go).
+	PinTools(ctx context.Context, pool config.Pool) error
 	ToolCandidate(ctx context.Context, pool config.Pool) (slots.ToolCandidate, bool, error)
 	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate) (cause string, err error)
 }

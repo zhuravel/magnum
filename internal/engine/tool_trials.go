@@ -18,6 +18,23 @@ import (
 // take one: a PR that comes meanwhile still finds one.
 const minFreeForTrial = 2
 
+// pinTools gives the slots in use whose mise file still names a selector
+// the version their pool adopted (slots.Manager.PinTools): their next
+// continued round runs no checkout, which would.
+func (e *Engine) pinTools(ctx context.Context) {
+	if e.d.Slots == nil || e.d.DryRun {
+		return
+	}
+	for _, p := range e.cfg.Pools {
+		if len(p.MiseTools) == 0 {
+			continue
+		}
+		if err := e.d.Slots.PinTools(ctx, p); err != nil {
+			e.warnUnlessStopped(ctx, err, "pin the tool versions", "pool", p.Repo)
+		}
+	}
+}
+
 // tryTools looks, at a reconcile, for a newer installed version of a pool's
 // mise_tools (which runs mise, so never on the tick) and queues its trial:
 // one across the pools, and only when toolTrialSlot finds room for it. The

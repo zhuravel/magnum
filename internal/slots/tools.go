@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -345,6 +346,70 @@ func (m *Manager) toolFingerprint(ctx context.Context, dir, rev string) (string,
 		return "", err
 	}
 	return hashLines(files), nil
+}
+
+// PinTools renders the local mise file of each slot of pool in use that
+// still names a selector for one of its mise_tools, as slots checked out
+// before their pool's versions were exact do: a continued round runs no
+// checkout, so it would run whatever is installed next. A slot that is
+// pinned, held or a person's (GuardLive) waits for the next call, and a file
+// magnum did not render is left alone.
+func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error {
+	list, err := m.d.Store.ListSlots(ctx, store.SlotFilter{RepoFullName: pool.Repo, Kind: store.SlotKindPool})
+	if err != nil {
+		return err
+	}
+	tools, err := m.tools().Versions(ctx, pool)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, sl := range list {
+		if !slices.Contains([]string{store.SlotClaimed, store.SlotBusy, store.SlotHeld}, sl.State) {
+			continue
+		}
+		if err := m.pinTools(ctx, sl, pool, tools); err != nil {
+			if _, held := AsHold(err); !held {
+				errs = append(errs, fmt.Errorf("slots: the tool versions of %s: %w", sl.Name, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) pinTools(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string) error {
+	floats, err := namesSelector(sl.Path, MiseLocalName(sl.MainClone), tools)
+	if err != nil || !floats {
+		return err
+	}
+	if err := m.GuardLive(ctx, sl); err != nil {
+		return err
+	}
+	return m.renderMiseFile(ctx, sl, pool, tools)
+}
+
+// namesSelector reports whether the mise file name of checkout, rendered by
+// magnum, has one of tools at an open selector instead of its version.
+func namesSelector(checkout, name string, tools map[string]string) (bool, error) {
+	root, err := os.OpenRoot(checkout)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	if ok, err := renderedByMagnum(root, name); err != nil || !ok {
+		return false, err
+	}
+	b, err := root.ReadFile(name)
+	if err != nil {
+		return false, err
+	}
+	have := miseToolVersions(b)
+	for tool, version := range tools {
+		if openSelectorRe.MatchString(have[tool]) && have[tool] != version {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ToolCandidate is an installed version of a pool's tool that a trial may

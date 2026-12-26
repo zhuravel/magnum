@@ -954,3 +954,61 @@ func TestAFixThatLandsDuringATrialIsTried(t *testing.T) {
 		t.Fatalf("the slot runs %s: the fixed base was not tried", got)
 	}
 }
+
+// A slot in use since before the pool's versions were exact still names the
+// selector in its mise file, and a continued round runs no checkout: its
+// file gets the adopted version. A person's file, a slot of theirs and an
+// exact older version, whose installs are the slot's, stay.
+func TestASlotInUseWithASelectorInItsFileGetsTheAdoptedVersion(t *testing.T) {
+	floating := func(h *harness, dir string) {
+		out, err := RenderMiseLocal(nil, nil, nil, map[string]string{"ruby": "4"})
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		writeFile(h.t, filepath.Join(dir, MiseLocalDotted), string(out))
+	}
+	for name, tc := range map[string]struct {
+		set  func(h *harness, sl store.Slot)
+		want string
+	}{
+		"held": {func(h *harness, sl store.Slot) { floating(h, sl.Path) }, "4.0.10"},
+		"busy": {func(h *harness, sl store.Slot) {
+			floating(h, sl.Path)
+			if err := h.st.TransitionSlot(h.ctx, sl.ID, []string{sl.State}, store.SlotBusy, nil); err != nil {
+				h.t.Fatal(err)
+			}
+		}, "4.0.10"},
+		"pinned": {func(h *harness, sl store.Slot) {
+			floating(h, sl.Path)
+			if err := h.m.Pin(h.ctx, sl); err != nil {
+				h.t.Fatal(err)
+			}
+		}, "4"},
+		"a person's agent": {func(h *harness, sl store.Slot) {
+			floating(h, sl.Path)
+			h.snap = herdr.Snapshot{Agents: []herdr.AgentInfo{{PaneID: "p1", Name: "mine", Agent: "claude", Cwd: sl.Path}}}
+		}, "4"},
+		"a person's file": {func(h *harness, sl store.Slot) {
+			writeFile(h.t, filepath.Join(sl.Path, MiseLocalDotted), "[tools]\nruby = \"4\"\n")
+		}, "4"},
+		"an exact version": {func(h *harness, _ store.Slot) {
+			if err := h.st.SetKV(h.ctx, KVPoolTool(h.pool.Repo, "ruby"), `{"version":"4.1.0"}`); err != nil {
+				h.t.Fatal(err)
+			}
+		}, "4.0.10"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			sl, _ := h.claimedCheckout(7, h.shaPR7)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+			tc.set(h, sl)
+			h.clearScripts()
+			if err := h.m.PinTools(h.ctx, h.pool); err != nil {
+				t.Fatal(err)
+			}
+			if got := rubyAt(t, sl.Path); got != tc.want || len(h.scriptCalls("")) != 0 {
+				t.Fatalf("the slot's file names %s, %d scripts ran; want %s and none", got, len(h.scriptCalls("")), tc.want)
+			}
+		})
+	}
+}
