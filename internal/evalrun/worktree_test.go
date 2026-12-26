@@ -44,13 +44,14 @@ const (
 // setupErr. steps is the order of the worktree's life ("worktree add", "<kind> <command>", "round",
 // "worktree remove").
 type hooksFake struct {
-	mu       sync.Mutex
-	steps    []string
-	hooks    []execx.Cmd
-	setupErr error
-	kinds    map[string]string
-	onSetup  func(c execx.Cmd)
-	onAdd    func(wt string)
+	mu        sync.Mutex
+	steps     []string
+	hooks     []execx.Cmd
+	setupErr  error
+	kinds     map[string]string
+	onSetup   func(c execx.Cmd)
+	onAdd     func(wt string)
+	installed string // what `mise ls --json` prints ("": none installed)
 }
 
 func (h *hooksFake) step(s string) {
@@ -108,6 +109,9 @@ func (h *hooksFake) rules(clone string) []execx.Rule {
 			return execx.Result{}, os.RemoveAll(c.Args[len(c.Args)-1])
 		}},
 		{Prefix: []string{"/bin/sh", "-c"}, Fn: func(c execx.Cmd) (execx.Result, error) { return hook(c.Args[1], c) }},
+		{Prefix: []string{"mise", "-C", "/", "ls"}, Fn: func(execx.Cmd) (execx.Result, error) {
+			return execx.Result{Stdout: []byte(cmpOr(h.installed, "[]"))}, nil
+		}},
 		{Prefix: []string{"mise"}, Fn: func(c execx.Cmd) (execx.Result, error) { return hook(c.Args[len(c.Args)-1], c) }},
 	}
 }
@@ -585,6 +589,41 @@ func TestAKeptCaseWorktreeKeepsItsDatabasesUntilTheNextReplayReplacesIt(t *testi
 		if c.Env["WT_BRANCH"] != hooks[0].Env["WT_BRANCH"] {
 			t.Fatalf("hook %s as %s, want every hook of the case's worktree as %s", c.String(), c.Env["WT_BRANCH"], hooks[0].Env["WT_BRANCH"])
 		}
+	}
+}
+
+// A pooled repository's case runs the version the pool's slots run, not a newer installed one that
+// no trial passed on, and adopts none itself.
+func TestAPooledCaseWorktreeRunsTheVersionThePoolAdopted(t *testing.T) {
+	const record = `{"version":"4.0.10"}`
+	for name, tc := range map[string]struct{ record, want string }{
+		"adopted":  {record, `ruby = "4.0.10"`},
+		"none yet": {"", `ruby = "4.1.0"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newPrepFixture(t)
+			f.h.installed = `[{"version":"4.0.10","installed":true},{"version":"4.1.0","installed":true}]`
+			f.d.Store = storetest.Open(t, filepath.Join(t.TempDir(), "magnum.db"))
+			key := slots.KVPoolTool("example/example", "ruby")
+			if tc.record != "" {
+				if err := f.d.Store.SetKV(ctx, key, tc.record); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.d.Config.Repos = nil
+			f.d.Config.Pools = []config.Pool{{Repo: "example/example", MainClone: t.TempDir(), SlotName: "review{n}", Base: "main",
+				MiseTools: map[string]string{"ruby": "4"}}}
+			if cr := RunCase(ctx, f.d, localEvalCase(t), f.options()); cr.Score == nil {
+				t.Fatalf("case run %+v", cr)
+			}
+			if got := f.atRound["mise.local.toml"]; !strings.Contains(got, tc.want) {
+				t.Errorf("the round's mise.local.toml %q lacks %s", got, tc.want)
+			}
+			if got, _, err := f.d.Store.GetKV(ctx, key); err != nil || got != tc.record {
+				t.Errorf("record = %q (%v), want %q as it was", got, err, tc.record)
+			}
+		})
 	}
 }
 

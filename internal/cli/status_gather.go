@@ -31,6 +31,7 @@ import (
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/systemd"
 	"github.com/zhuravel/magnum/internal/terminal"
@@ -84,6 +85,7 @@ func statusGather(ctx context.Context, d statusDeps, o statusOptions) (statusRep
 	}
 	statusGatherAgents(ctx, d, &r)
 	statusGatherCLIs(d, kv, &r)
+	statusGatherToolNotes(ctx, d, &r)
 	if err := statusGatherInventory(ctx, d, o, &r); err != nil {
 		return r, err
 	}
@@ -1040,6 +1042,19 @@ func statusGatherCLIs(d statusDeps, kv statusKV, r *statusReport) {
 			continue
 		}
 		r.CLIs = append(r.CLIs, statusCLI{Kind: kind, KindVersion: v})
+	}
+}
+
+// statusGatherToolNotes reads what each pool's failed tool trials say
+// (slots.ToolNotes); a pool whose records cannot be read is left out.
+func statusGatherToolNotes(ctx context.Context, d statusDeps, r *statusReport) {
+	if d.Config == nil {
+		return
+	}
+	for _, p := range d.Config.Pools {
+		if notes, err := slots.ToolNotes(ctx, d.Store, p); err == nil {
+			r.ToolNotes = append(r.ToolNotes, notes...)
+		}
 	}
 }
 

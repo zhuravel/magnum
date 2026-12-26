@@ -75,7 +75,7 @@ func caseSlug(number int, wt string) string {
 // .config/wt.toml hooks), or, for a repository with a [[pool]], the pool's
 // copy_files, strip_env, setup and teardown with the pool's env under that
 // name ({slot} as it, WT_BRANCH and the workspace-name variables a per-PR
-// worktree's) and its mise_tools, and post its post_checkout (pool: its
+// worktree's) and its mise_tools at the versions its slots run, and post its post_checkout (pool: its
 // scripts run through mise exec, as the pool's slots run them). plan.Env is
 // also the round's panes' env. source is the clone the copy_files and the
 // local mise file come from: the pool's main clone, else clone. m runs the
@@ -92,7 +92,7 @@ type casePrep struct {
 // checkout of repo (owner/name) for PR number based on base, its commands
 // run through run. A wt.toml that cannot be read, parsed or templated is
 // slots.ErrHook.
-func (d Deps) planCasePrep(cfg *config.Config, run execx.Runner, name, repo string, number int, wt, clone, base string) (casePrep, error) {
+func (d Deps) planCasePrep(ctx context.Context, cfg *config.Config, run execx.Runner, name, repo string, number int, wt, clone, base string) (casePrep, error) {
 	p := casePrep{name: name, wt: wt, clone: clone, source: clone,
 		m: slots.New(slots.Deps{Run: run, Layout: d.Layout, Repos: cfg.Repos, SecretEnv: keyEnvs(cfg), LookPath: d.lookPath})}
 	slug := caseSlug(number, wt)
@@ -107,10 +107,16 @@ func (d Deps) planCasePrep(cfg *config.Config, run execx.Runner, name, repo stri
 	// worktree's name: FAKE_AWS and the like stay), with the per-PR names
 	// over it, so nothing picks a slot's databases.
 	env := pool.SlotEnv(slug)
+	// The versions its slots run (slots.ToolSource.Versions), read only: a
+	// replay adopts none.
+	tools, err := slots.ToolSource{Store: d.Store, Run: run, Git: gitx.New(run), ReadOnly: true}.Versions(ctx, *pool)
+	if err != nil {
+		return p, err
+	}
 	maps.Copy(env, slots.WorktreeEnv(rc, slug, wt, clone))
 	p.pool, p.source = true, pool.MainClone
 	p.plan = slots.PerPRPlan{Source: "[[pool]] " + pool.Repo, Slug: slug, Env: env,
-		Copy: slices.Clone(pool.CopyFiles), Strip: slots.StripKeys(pool.StripEnv), Tools: maps.Clone(pool.MiseTools)}
+		Copy: slices.Clone(pool.CopyFiles), Strip: slots.StripKeys(pool.StripEnv), Tools: tools}
 	for i, c := range pool.Setup {
 		p.plan.Setup = append(p.plan.Setup, slots.Hook{Type: slots.HookSetup, Name: strconv.Itoa(i + 1), Command: c})
 	}
@@ -348,7 +354,7 @@ func (d Deps) addCaseWorktree(ctx context.Context, cfg *config.Config, git *gitx
 	name, repo string, number int, clone, head, base string) (p casePrep, done func(), outcome string, err error) {
 	done = func() {}
 	wt := caseWorktree(d, o, name)
-	p, planErr := d.planCasePrep(cfg, run, name, repo, number, wt, clone, base)
+	p, planErr := d.planCasePrep(ctx, cfg, run, name, repo, number, wt, clone, base)
 	if planErr != nil {
 		return p, done, eval.OutcomeEnvironment, fmt.Errorf("prepare the worktree as a review checkout of %s: %w", repo, planErr)
 	}

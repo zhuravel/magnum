@@ -1,0 +1,492 @@
+package slots
+
+// The exact tool versions a pool's checkouts run. A pool's mise_tools is a
+// selector ("4", "4.0", "latest"), which mise resolves at every run to the
+// newest installed match: on 2026-12-25 a round of another repository
+// installed Ruby 4.1.0, and from that second every slot of every pool that
+// asks for "4" ran it, though one pool's gems did not build on it. So magnum
+// keeps, per pool and tool, the version it adopted (KVPoolTool) and renders
+// that one. A newer installed match is only a candidate (ToolCandidate)
+// until a trial in one free slot passed on it (TryTool, tool_trial.go).
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// KVPoolTool holds the version of tool that pool repo's checkouts run
+// (PoolTool as JSON).
+func KVPoolTool(repo, tool string) string {
+	return "pool." + strings.ToLower(repo) + ".tool." + tool
+}
+
+// KVPoolToolTrial holds the last failed trial of a newer version of tool in
+// pool repo (ToolTrial as JSON).
+func KVPoolToolTrial(repo, tool string) string {
+	return "pool." + strings.ToLower(repo) + ".tool_trial." + tool
+}
+
+// PoolTool is the version of a tool a pool adopted (KVPoolTool).
+type PoolTool struct {
+	Version string    `json:"version"`
+	Since   time.Time `json:"since,omitzero"`
+	// Missing: the version is no longer installed, and the pool.tool_missing
+	// event said so.
+	Missing bool `json:"missing,omitempty"`
+}
+
+// ToolTrial is a failed trial of a tool version in a pool (KVPoolToolTrial).
+type ToolTrial struct {
+	Version string `json:"version"`
+	// Cause is the failure's one line, with the step that failed first.
+	Cause string `json:"cause"`
+	// Fingerprint is that of the base's files a version depends on
+	// (toolFingerprint) at the trial: the version is tried again only once
+	// it changed.
+	Fingerprint string    `json:"fingerprint"`
+	At          time.Time `json:"at"`
+	// Unproven: the failure says nothing about the version (the slot's setup
+	// then failed on the adopted one too, or nothing ran on it), which is tried again after
+	// toolRetryAfter whatever the fingerprint.
+	Unproven bool `json:"unproven,omitempty"`
+}
+
+// toolRetryAfter spaces out the trials of one version in one pool.
+const toolRetryAfter = 24 * time.Hour
+
+// toolListTimeout bounds one `mise ls`, which only reads.
+const toolListTimeout = 30 * time.Second
+
+// ToolSource resolves a pool's mise_tools to the versions its checkouts run.
+type ToolSource struct {
+	Store *store.Store // nil: no version is recorded
+	Run   execx.Runner
+	Git   *gitx.Client
+	Mise  string // "" = "mise"
+	// ReadOnly records nothing: a dry run, an eval replay.
+	ReadOnly bool
+	Now      func() time.Time
+	Log      func(format string, args ...any)
+}
+
+// tools is the manager's ToolSource.
+func (m *Manager) tools() ToolSource {
+	return ToolSource{Store: m.d.Store, Run: m.d.Run, Git: m.git, Mise: m.mise, ReadOnly: m.d.DryRun, Now: m.now, Log: m.logf}
+}
+
+func (s ToolSource) logf(format string, args ...any) {
+	if s.Log != nil {
+		s.Log(format, args...)
+	}
+}
+
+// openSelectorRe matches the selectors of more than one version that magnum
+// resolves itself; any other ("4.0.10", "temurin-21", "ref:main") is
+// rendered as the config has it. exactVersionRe matches the installed
+// versions they select: a preview or another build is never one.
+var (
+	openSelectorRe = regexp.MustCompile(`^(?:latest|\d+(?:\.\d+)?)$`)
+	exactVersionRe = regexp.MustCompile(`^\d+(?:\.\d+)*$`)
+)
+
+// selects reports whether version is a match of selector sel: any for
+// "latest", else sel itself or a version below it ("4" selects 4.1.0 and
+// not 40.0.1, "4.0" not 4.01.0).
+func selects(sel, version string) bool {
+	return exactVersionRe.MatchString(version) &&
+		(sel == "latest" || version == sel || strings.HasPrefix(version, sel+"."))
+}
+
+// compareVersions orders two dotted versions by their numbers.
+func compareVersions(a, b string) int {
+	return slices.CompareFunc(strings.Split(a, "."), strings.Split(b, "."), func(x, y string) int {
+		n, _ := strconv.Atoi(x)
+		k, _ := strconv.Atoi(y)
+		return cmp.Compare(n, k)
+	})
+}
+
+// newestMatch is the newest of installed that sel selects, "" for none; a
+// version spelled as sel is the one mise takes, whatever else is newer.
+func newestMatch(sel string, installed []string) string {
+	if slices.Contains(installed, sel) {
+		return sel
+	}
+	best := ""
+	for _, v := range installed {
+		if selects(sel, v) && (best == "" || compareVersions(v, best) > 0) {
+			best = v
+		}
+	}
+	return best
+}
+
+// Versions is pool's mise_tools as its checkouts' local mise files get them:
+// an open selector as the version the pool adopted, any other as it is. A
+// tool with no adopted version, or one the selector no longer selects (the
+// config changed), adopts the version the pool's base pins when it is
+// installed and selected, else the newest installed match; with none
+// installed, or when mise cannot list them, the selector stays and nothing
+// is recorded.
+func (s ToolSource) Versions(ctx context.Context, pool config.Pool) (map[string]string, error) {
+	if len(pool.MiseTools) == 0 {
+		return nil, nil
+	}
+	out := maps.Clone(pool.MiseTools)
+	for tool, sel := range pool.MiseTools {
+		v, err := s.version(ctx, pool, tool, strings.TrimSpace(sel))
+		if err != nil {
+			return nil, err
+		}
+		if v != "" {
+			out[tool] = v
+		}
+	}
+	return out, nil
+}
+
+// version is the adopted version of tool that sel selects, "" when sel is
+// rendered as it is.
+func (s ToolSource) version(ctx context.Context, pool config.Pool, tool, sel string) (string, error) {
+	key := KVPoolTool(pool.Repo, tool)
+	open := openSelectorRe.MatchString(sel)
+	rec, raw, err := s.adopted(ctx, pool.Repo, tool)
+	if err != nil {
+		return "", err
+	}
+	if open && selects(sel, rec.Version) {
+		return rec.Version, nil
+	}
+	v := ""
+	if open {
+		installed, err := s.installed(ctx, tool)
+		switch {
+		case ctx.Err() != nil:
+			return "", ctx.Err()
+		case err != nil: // mise exec says what is wrong with it
+			s.logf("slots: %s: installed versions of %s: %v; its checkouts get %q as it is", pool.Repo, tool, err, sel)
+			return "", nil
+		}
+		if pin := s.basePin(ctx, pool, tool); openSelectorRe.MatchString(pin) || exactVersionRe.MatchString(pin) {
+			if p := newestMatch(pin, installed); selects(sel, p) {
+				v = p
+			}
+		}
+		v = cmp.Or(v, newestMatch(sel, installed))
+	}
+	if s.Store == nil || s.ReadOnly {
+		return v, nil
+	}
+	if v == "" {
+		if raw != "" {
+			_, err = s.Store.DeleteKVIf(ctx, key, raw)
+		}
+		return "", err
+	}
+	b, err := json.Marshal(PoolTool{Version: v, Since: s.now()})
+	if err != nil {
+		return "", err
+	}
+	var won bool
+	if raw == "" {
+		won, err = s.Store.AddKV(ctx, key, string(b))
+	} else {
+		won, err = s.Store.SetKVIf(ctx, key, raw, string(b))
+	}
+	if err != nil || won {
+		return v, err
+	}
+	// Another render or a trial recorded one meanwhile: that one counts.
+	if rec, _, err = s.adopted(ctx, pool.Repo, tool); err == nil && selects(sel, rec.Version) {
+		v = rec.Version
+	}
+	return v, err
+}
+
+func (s ToolSource) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// adopted is the recorded version of tool in pool repo, and its raw record;
+// zero for none, or one that cannot be read.
+func (s ToolSource) adopted(ctx context.Context, repo, tool string) (PoolTool, string, error) {
+	var rec PoolTool
+	raw, err := readToolKV(ctx, s.Store, KVPoolTool(repo, tool), &rec)
+	return rec, raw, err
+}
+
+// readToolKV reads key's JSON into v and returns it raw; "" for none.
+func readToolKV(ctx context.Context, st *store.Store, key string, v any) (string, error) {
+	if st == nil {
+		return "", nil
+	}
+	raw, _, err := st.GetKV(ctx, key)
+	if err != nil {
+		return "", fmt.Errorf("slots: %s: %w", key, err)
+	}
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), v) // a broken record is as none, and is written over
+	}
+	return raw, nil
+}
+
+// installed lists the installed versions of tool with mise's own listing.
+// It runs outside any checkout and offline, so it reads no project's config
+// and nothing from the network, and installs nothing.
+func (s ToolSource) installed(ctx context.Context, tool string) ([]string, error) {
+	res, err := s.Run.Run(ctx, execx.Cmd{
+		Name: cmp.Or(s.Mise, "mise"), Args: []string{"-C", "/", "ls", "--installed", "--json", tool}, Dir: "/",
+		Env: map[string]string{"MISE_OFFLINE": "1"}, Timeout: toolListTimeout, NoTTY: true, Label: "mise ls " + tool,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var list []struct {
+		Version   string `json:"version"`
+		Installed bool   `json:"installed"`
+	}
+	if err := json.Unmarshal(res.Stdout, &list); err != nil {
+		return nil, fmt.Errorf("mise ls --json: %w", err)
+	}
+	var out []string
+	for _, v := range list {
+		if v.Installed {
+			out = append(out, v.Version)
+		}
+	}
+	return out, nil
+}
+
+// toolPinFiles are the files at the base's root that pin a tool's version,
+// in the order they win.
+var toolPinFiles = []string{".mise.toml", "mise.toml", ".ruby-version"}
+
+// basePin is the version of tool that the pool's base pins ("" for none, or
+// a base that cannot be read).
+func (s ToolSource) basePin(ctx context.Context, pool config.Pool, tool string) string {
+	rev := "origin/" + pool.Base
+	for _, name := range toolPinFiles {
+		if name == ".ruby-version" && tool != "ruby" {
+			continue
+		}
+		if ok, err := s.Git.HasFile(ctx, pool.MainClone, rev, name); err != nil || !ok {
+			continue
+		}
+		text, err := s.Git.FileAt(ctx, pool.MainClone, rev, name)
+		if err != nil {
+			continue
+		}
+		pin := strings.TrimPrefix(strings.TrimSpace(text), "ruby-")
+		if name != ".ruby-version" {
+			pin = miseToolVersions([]byte(text))[tool]
+		}
+		if pin != "" {
+			return pin
+		}
+	}
+	return ""
+}
+
+// miseToolVersions reads the [tools] of a mise file: a tool's version as a
+// string, the first of a list, or a table's version. A tool in another
+// shape, and a file that does not parse, give none.
+func miseToolVersions(b []byte) map[string]string {
+	var doc struct {
+		Tools map[string]any `toml:"tools"`
+	}
+	if _, err := toml.Decode(string(b), &doc); err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for tool, v := range doc.Tools {
+		if list, ok := v.([]any); ok && len(list) > 0 {
+			v = list[0]
+		}
+		if t, ok := v.(map[string]any); ok {
+			v = t["version"]
+		}
+		if s, ok := v.(string); ok {
+			out[tool] = s
+		}
+	}
+	return out
+}
+
+// miseFileMax bounds the read of a checkout's local mise file.
+const miseFileMax = 1 << 20
+
+// renderedTools are the versions of pool's mise_tools in the local mise file
+// of the checkout at dir, as sorted lines "tool=version": what its commands
+// run on now. post_checkout runs again when they change (postCheckoutLock),
+// since an install of another version is not theirs.
+func renderedTools(dir string, pool config.Pool) []string {
+	if len(pool.MiseTools) == 0 {
+		return nil
+	}
+	b, err := fsx.ReadRegular(filepath.Join(dir, MiseLocalName(pool.MainClone)), miseFileMax)
+	if err != nil {
+		return nil
+	}
+	have := miseToolVersions(b)
+	var out []string
+	for _, tool := range slices.Sorted(maps.Keys(pool.MiseTools)) {
+		out = append(out, tool+"="+have[tool])
+	}
+	return out
+}
+
+// toolFingerprint is the hash of the files at the pool's base that decide
+// whether a tool version works there: the lockfiles and the version pins.
+func (s ToolSource) toolFingerprint(ctx context.Context, pool config.Pool) (string, error) {
+	files, err := s.Git.TreeFiles(ctx, pool.MainClone, "origin/"+pool.Base, slices.Concat(LockFiles, toolPinFiles)...)
+	if err != nil {
+		return "", err
+	}
+	return hashLines(files), nil
+}
+
+// ToolCandidate is an installed version of a pool's tool that a trial may
+// adopt (TryTool): newer than From, the adopted one.
+type ToolCandidate struct{ Tool, Version, From string }
+
+// ToolCandidate finds the next version of one of pool's mise_tools to try:
+// the newest installed match of its selector, when it is newer than the
+// adopted one and no failed trial of it stands (at most one a day, and only
+// once the base's lockfiles or pins changed). ok is false when there is
+// none. On the way it adopts a version for a tool that has none, and says
+// once (pool.tool_missing) when an adopted version is no longer installed:
+// that one stays, since the base works on it, and mise installs it again.
+func (m *Manager) ToolCandidate(ctx context.Context, pool config.Pool) (c ToolCandidate, ok bool, err error) {
+	s := m.tools()
+	for _, tool := range slices.Sorted(maps.Keys(pool.MiseTools)) {
+		sel := strings.TrimSpace(pool.MiseTools[tool])
+		if !openSelectorRe.MatchString(sel) {
+			continue
+		}
+		from, err := s.version(ctx, pool, tool, sel)
+		if err != nil {
+			return ToolCandidate{}, false, err
+		}
+		if from == "" {
+			continue
+		}
+		installed, err := s.installed(ctx, tool)
+		if err != nil {
+			return ToolCandidate{}, false, fmt.Errorf("slots: installed versions of %s: %w", tool, err)
+		}
+		if err := m.noteMissingTool(ctx, pool, tool, slices.Contains(installed, from)); err != nil {
+			return ToolCandidate{}, false, err
+		}
+		v := newestMatch(sel, installed)
+		if v == "" || compareVersions(v, from) <= 0 {
+			continue
+		}
+		stands, err := m.toolTrialStands(ctx, pool, tool, v)
+		if err != nil {
+			return ToolCandidate{}, false, err
+		}
+		if !stands {
+			return ToolCandidate{Tool: tool, Version: v, From: from}, true, nil
+		}
+	}
+	return ToolCandidate{}, false, nil
+}
+
+// noteMissingTool records whether the adopted version of tool is installed,
+// with one event when it no longer is.
+func (m *Manager) noteMissingTool(ctx context.Context, pool config.Pool, tool string, installed bool) error {
+	rec, raw, err := m.tools().adopted(ctx, pool.Repo, tool)
+	if err != nil || raw == "" || rec.Missing == !installed {
+		return err
+	}
+	rec.Missing = !installed
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	won, err := m.d.Store.SetKVIf(ctx, KVPoolTool(pool.Repo, tool), raw, string(b))
+	if err != nil || !won || installed {
+		return err
+	}
+	m.event(ctx, "pool:"+pool.Repo, "warn", "pool.tool_missing", fmt.Sprintf(
+		"%s %s, which the slots of %s run, is no longer installed: they stay on it, and mise installs it again at its next use",
+		tool, rec.Version, pool.Repo))
+	return nil
+}
+
+// toolTrialStands reports whether a failed trial of version still counts.
+func (m *Manager) toolTrialStands(ctx context.Context, pool config.Pool, tool, version string) (bool, error) {
+	var t ToolTrial
+	if _, err := readToolKV(ctx, m.d.Store, KVPoolToolTrial(pool.Repo, tool), &t); err != nil || t.Version != version {
+		return false, err
+	}
+	if m.now().Before(t.At.Add(toolRetryAfter)) {
+		return true, nil
+	}
+	if t.Unproven {
+		return false, nil
+	}
+	fp, err := m.tools().toolFingerprint(ctx, pool)
+	return fp == t.Fingerprint, err
+}
+
+// adoptTool makes version the one pool's checkouts run, from their next
+// render on.
+func (m *Manager) adoptTool(ctx context.Context, pool config.Pool, tool, version string) error {
+	b, err := json.Marshal(PoolTool{Version: version, Since: m.now()})
+	if err != nil {
+		return err
+	}
+	return errors.Join(m.d.Store.SetKV(ctx, KVPoolTool(pool.Repo, tool), string(b)),
+		m.d.Store.DeleteKV(ctx, KVPoolToolTrial(pool.Repo, tool)))
+}
+
+// ToolNote is what `magnum status` and doctor say of a version that does not
+// work in a pool.
+func ToolNote(repo, tool, version, cause, stay string) string {
+	return fmt.Sprintf("%s %s does not work for %s yet (%s): slots stay on %s", tool, version, repo, cause, stay)
+}
+
+// ToolNotes are the notes of pool's failed trials that still hold a newer
+// version back (ToolNote), in the tools' order.
+func ToolNotes(ctx context.Context, st *store.Store, pool config.Pool) ([]string, error) {
+	var out []string
+	for _, tool := range slices.Sorted(maps.Keys(pool.MiseTools)) {
+		sel := strings.TrimSpace(pool.MiseTools[tool])
+		var rec PoolTool
+		var t ToolTrial
+		if _, err := readToolKV(ctx, st, KVPoolTool(pool.Repo, tool), &rec); err != nil {
+			return nil, err
+		}
+		if _, err := readToolKV(ctx, st, KVPoolToolTrial(pool.Repo, tool), &t); err != nil {
+			return nil, err
+		}
+		if !openSelectorRe.MatchString(sel) || t.Unproven || !selects(sel, t.Version) || !selects(sel, rec.Version) ||
+			compareVersions(t.Version, rec.Version) <= 0 {
+			continue
+		}
+		out = append(out, ToolNote(pool.Repo, tool, t.Version, t.Cause, rec.Version))
+	}
+	return out, nil
+}

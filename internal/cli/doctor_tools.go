@@ -27,6 +27,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -310,6 +311,32 @@ type miseTool struct {
 	Source    struct {
 		Path string `json:"path"`
 	} `json:"source"`
+}
+
+// doctorMiseTools says, for each pool with mise_tools, which newer installed
+// version does not work there yet and which one its slots stay on
+// (slots.ToolNotes). It is no warning: the slots work.
+func doctorMiseTools(ctx context.Context, d doctorDeps) []doctorCheck {
+	if d.Config == nil || d.Store == nil {
+		return nil
+	}
+	var out []doctorCheck
+	for _, p := range d.Config.Pools {
+		if len(p.MiseTools) == 0 {
+			continue
+		}
+		name := "mise_tools " + p.Repo
+		notes, err := slots.ToolNotes(ctx, d.Store, p)
+		switch {
+		case err != nil:
+			out = append(out, doctorWarned(name, fmt.Sprintf("cannot read the tool versions of %s: %v", p.Repo, err), ""))
+		case len(notes) > 0:
+			out = append(out, doctorOK(name, strings.Join(notes, "; ")))
+		default:
+			out = append(out, doctorOK(name, "no newer installed version failed its trial in "+p.Repo))
+		}
+	}
+	return out
 }
 
 // doctorToolchain reads the toolchain p's mise files pin, as mise reads them

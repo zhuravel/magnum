@@ -177,18 +177,28 @@ func keepLocalTimes(v any) any {
 
 // renderMise writes the slot's local mise file from the main clone's, under
 // its name (MiseLocalName; DefaultStripEnv and the pool's strip_env removed,
-// slot env set, the pool's mise_tools set in [tools]), copies the pool's
+// slot env set, the pool's mise_tools set in [tools] at the versions the
+// pool adopted: ToolSource.Versions), copies the pool's
 // other copy_files verbatim, adds them to the slot's record of the files
 // magnum wrote, which a removal never saves (recordOwnFiles), and trusts the
 // rendered file with mise. Every write stays inside the checkout
 // (WriteCheckoutFile).
 func (m *Manager) renderMise(ctx context.Context, sl store.Slot, pool config.Pool) error {
+	tools, err := m.tools().Versions(ctx, pool)
+	if err != nil {
+		return err
+	}
+	return m.renderMiseTools(ctx, sl, pool, tools)
+}
+
+// renderMiseTools is renderMise with tools in [tools].
+func (m *Manager) renderMiseTools(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string) error {
 	name := MiseLocalName(sl.MainClone)
 	src, err := os.ReadFile(filepath.Join(sl.MainClone, name))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("slots: read main %s: %w", name, err)
 	}
-	out, err := RenderMiseLocal(src, StripKeys(pool.StripEnv), pool.SlotEnv(sl.Name), pool.MiseTools)
+	out, err := RenderMiseLocal(src, StripKeys(pool.StripEnv), pool.SlotEnv(sl.Name), tools)
 	if err != nil {
 		return err
 	}

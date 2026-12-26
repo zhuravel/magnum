@@ -10588,7 +10588,7 @@ type Pool struct {
 	MinFreeDiskGB   int               `toml:"min_free_disk_gb"`
 	CopyFiles       []string          `toml:"copy_files"`
 	StripEnv        []string          `toml:"strip_env"`
-	MiseTools       map[string]string `toml:"mise_tools"` // set in [tools] of each checkout's rendered local mise file (slots.RenderMiseLocal)
+	MiseTools       map[string]string `toml:"mise_tools"` // selectors; the version each selects is set in [tools] of each checkout's rendered local mise file (slots.ToolSource)
 	Setup           []string          `toml:"setup"`
 	Teardown        []string          `toml:"teardown"`
 	SchemaPaths     []string          `toml:"schema_paths"`
@@ -16758,6 +16758,10 @@ type Slots interface {
 	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
 	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
+	// ToolCandidate and TryTool move a pool to a newer tool version once it
+	// passed a trial in one free slot (tool_trials.go).
+	ToolCandidate(ctx context.Context, pool config.Pool) (slots.ToolCandidate, bool, error)
+	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate, ready config.Readiness) (cause string, err error)
 }
     Slots is the part of *slots.Manager the engine drives.
 
@@ -45507,6 +45511,14 @@ func IsPRWorktree(dir string) bool
     names one: a pr-<N> directory in the <clone>__worktrees directory of a clone
     (a directory below one is not).
 
+func KVPoolTool(repo, tool string) string
+    KVPoolTool holds the version of tool that pool repo's checkouts run
+    (PoolTool as JSON).
+
+func KVPoolToolTrial(repo, tool string) string
+    KVPoolToolTrial holds the last failed trial of a newer version of tool in
+    pool repo (ToolTrial as JSON).
+
 func LazySchema(pool config.Pool) bool
     LazySchema reports whether pool's slots reload their databases only when a
     round's checkout needs another schema (CheckSchema, before the reviewers)
@@ -45628,6 +45640,14 @@ func TemplateRegexp(tmpl string) *regexp.Regexp
     TemplateRegexp matches what a slot template renders to (slot_name review{n},
     an expanded slot_path): the template anchored, its text quoted, every {n} as
     [0-9]+ (^review[0-9]+$).
+
+func ToolNote(repo, tool, version, cause, stay string) string
+    ToolNote is what `magnum status` and doctor say of a version that does not
+    work in a pool.
+
+func ToolNotes(ctx context.Context, st *store.Store, pool config.Pool) ([]string, error)
+    ToolNotes are the notes of pool's failed trials that still hold a newer
+    version back (ToolNote), in the tools' order.
 
 func WorktreeEnv(rc *config.Repo, slug, path, clone string) map[string]string
     WorktreeEnv is the per-PR environment of a worktree (path, main clone clone)
@@ -46057,16 +46077,17 @@ func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool
     schema_check (resetSchema: a LazySchema pool keeps the databases unless
     MAX(schema_migrations.version) of the development database differs from
     the version of the schema recorded for them; otherwise when dirty_schema
-    is set or that version differs from db/schema.rb at HEAD: the slot
-    moves to dirty_schema and pool.reset_db runs through mise exec, 30m;
-    a second failure in a row moves the slot to broken, with its PR released
-    unless it is pinned, and returns ErrBroken, as does a slot whose readiness
-    reset_db failed in BreakAfterResetFailures rounds in a row) and mark_free
-    (store.ReleaseSlot: free, pr_id cleared, assignment closed with reason).
-    A releasing or dirty_schema slot resumes after its last completed step,
-    after Guard ran again: whatever a human did since the last attempt refuses
-    the release before its next destructive step. Per-PR slots are removed
-    instead (RemovePRWorktree semantics).
+    is set or that version differs from db/schema.rb at HEAD: the slot moves to
+    dirty_schema and pool.reset_db runs through mise exec, 30m; a second failure
+    in a row moves the slot to broken, with its PR released unless it is pinned,
+    and returns ErrBroken, as does a slot whose readiness reset_db failed in
+    BreakAfterResetFailures rounds in a row) and mark_free (store.ReleaseSlot:
+    free, pr_id cleared, assignment closed with reason). A releasing or
+    dirty_schema slot resumes after its last completed step (render_mise
+    and deps run again whatever they did: stepAgain), after Guard ran again:
+    whatever a human did since the last attempt refuses the release before its
+    next destructive step. Per-PR slots are removed instead (RemovePRWorktree
+    semantics).
 
 func (m *Manager) Remove(ctx context.Context, slot store.Slot, pool config.Pool, force bool) error
     Remove tears a pool slot down: steps of subject "slot:<name>:remove" are
@@ -46190,6 +46211,15 @@ func (m *Manager) ShellCmd(dir string, env map[string]string, script, label stri
     (as pool scripts do), else /bin/sh -c script with env overlaid (blank values
     exported blank).
 
+func (m *Manager) ToolCandidate(ctx context.Context, pool config.Pool) (c ToolCandidate, ok bool, err error)
+    ToolCandidate finds the next version of one of pool's mise_tools to try:
+    the newest installed match of its selector, when it is newer than the
+    adopted one and no failed trial of it stands (at most one a day, and only
+    once the base's lockfiles or pins changed). ok is false when there is none.
+    On the way it adopts a version for a tool that has none, and says once
+    (pool.tool_missing) when an adopted version is no longer installed: that one
+    stays, since the base works on it, and mise installs it again.
+
 func (m *Manager) TryClone(ctx context.Context, watch config.Watch, repo, mainClone string) error
     TryClone is the clone step of repo's main clone at mainClone (where
     MainClonePath says it goes) under the watch's clone_root, as a per-PR
@@ -46201,6 +46231,25 @@ func (m *Manager) TryClone(ctx context.Context, watch config.Watch, repo, mainCl
     another clone of the owner next to it uses SSH. The lock of the path held by
     another clone step is *CloneBusy at once; a clone that fails leaves nothing
     at mainClone.
+
+func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c ToolCandidate, ready config.Readiness) (cause string, err error)
+    TryTool tries c's version in free slot of pool, and adopts it when it
+    works. The slot is taken as a repair takes one (free to provisioning,
+    so no round can claim it), reset to the pool's base as it is now, and set
+    up there on the version: the pool's setup, its checks, post_checkout,
+    reset_db, then the prepare and ready commands of a round (ready). When
+    all pass, the version is the pool's from every checkout's next render on,
+    and the slot is free with it. A failure is recorded with its cause (cause,
+    for the pool.tool_trial_failed event and ToolNotes), writes nothing as the
+    slot's own failure, and the slot is set up again on the adopted version.
+
+    err is a trial without an answer: the slot was not to be had (ErrHold,
+    store.ErrConflict, ErrLowDisk: nothing changed), a service of the machine
+    was down, its checkout could not be readied, ctx ended, or the slot's setup
+    failed on the adopted version too, which leaves it broken as any slot.
+    A trial that a stop cut leaves the slot provisioning with no step done
+    (trialSteps records none), so the provisioning that the daemon's next
+    reconcile resumes runs all of them, on the adopted version.
 
 func (m *Manager) Unpin(ctx context.Context, slot store.Slot) error
     Unpin hands the slot back to automation: pinned and hold_reason are cleared,
@@ -46243,6 +46292,15 @@ func PlanPerPR(rc *config.Repo, repo, slug, path, clone, base string) (PerPRPlan
     (PRSlug of the number for a PR's own worktree; the env is WorktreeEnv's,
     and wt.toml's {{ branch }} is slug) for a PR based on base. A wt.toml that
     cannot be read, parsed or templated is ErrHook.
+
+type PoolTool struct {
+	Version string    `json:"version"`
+	Since   time.Time `json:"since,omitzero"`
+	// Missing: the version is no longer installed, and the pool.tool_missing
+	// event said so.
+	Missing bool `json:"missing,omitempty"`
+}
+    PoolTool is the version of a tool a pool adopted (KVPoolTool).
 
 type RecreateRefusal struct{ Slot, Why string }
     RecreateRefusal is a recreation of slot Slot's databases refused before
@@ -46290,6 +46348,46 @@ type SchemaCheck struct {
 	FP, SHA, Version string
 }
     SchemaCheck is CheckSchema's answer for a pool slot.
+
+type ToolCandidate struct{ Tool, Version, From string }
+    ToolCandidate is an installed version of a pool's tool that a trial may
+    adopt (TryTool): newer than From, the adopted one.
+
+type ToolSource struct {
+	Store *store.Store // nil: no version is recorded
+	Run   execx.Runner
+	Git   *gitx.Client
+	Mise  string // "" = "mise"
+	// ReadOnly records nothing: a dry run, an eval replay.
+	ReadOnly bool
+	Now      func() time.Time
+	Log      func(format string, args ...any)
+}
+    ToolSource resolves a pool's mise_tools to the versions its checkouts run.
+
+func (s ToolSource) Versions(ctx context.Context, pool config.Pool) (map[string]string, error)
+    Versions is pool's mise_tools as its checkouts' local mise files get them:
+    an open selector as the version the pool adopted, any other as it is. A tool
+    with no adopted version, or one the selector no longer selects (the config
+    changed), adopts the version the pool's base pins when it is installed and
+    selected, else the newest installed match; with none installed, or when mise
+    cannot list them, the selector stays and nothing is recorded.
+
+type ToolTrial struct {
+	Version string `json:"version"`
+	// Cause is the failure's one line, with the step that failed first.
+	Cause string `json:"cause"`
+	// Fingerprint is that of the base's files a version depends on
+	// (toolFingerprint) at the trial: the version is tried again only once
+	// it changed.
+	Fingerprint string    `json:"fingerprint"`
+	At          time.Time `json:"at"`
+	// Unproven: the failure says nothing about the version (the slot's setup
+	// then failed on the adopted one too, or nothing ran on it), which is tried again after
+	// toolRetryAfter whatever the fingerprint.
+	Unproven bool `json:"unproven,omitempty"`
+}
+    ToolTrial is a failed trial of a tool version in a pool (KVPoolToolTrial).
 
 type WTHooks struct {
 	PostCreate []Hook

@@ -2375,6 +2375,28 @@ type fakeSlots struct {
 	// under way).
 	repairErr error
 	onRepair  func(slot store.Slot)
+	// candidate is what ToolCandidate finds (nil: none); tryCause and
+	// tryErr are what TryTool answers, after recording the call and running
+	// onTry.
+	candidate *slots.ToolCandidate
+	tryCause  string
+	tryErr    error
+	onTry     func(slot store.Slot)
+}
+
+func (f *fakeSlots) ToolCandidate(_ context.Context, pool config.Pool) (slots.ToolCandidate, bool, error) {
+	if f.candidate == nil || len(pool.MiseTools) == 0 {
+		return slots.ToolCandidate{}, false, nil
+	}
+	return *f.candidate, true, nil
+}
+
+func (f *fakeSlots) TryTool(_ context.Context, slot store.Slot, _ config.Pool, c slots.ToolCandidate, ready config.Readiness) (string, error) {
+	f.record(fmt.Sprintf("try:%s:%s:%s:%s", slot.Name, c.Tool, c.Version, strings.Join(ready.Ready, ",")))
+	if f.onTry != nil {
+		f.onTry(slot)
+	}
+	return f.tryCause, f.tryErr
 }
 
 func (f *fakeSlots) record(s string) {

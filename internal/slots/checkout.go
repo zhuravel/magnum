@@ -514,7 +514,7 @@ func (m *Manager) markSchema(ctx context.Context, sl store.Slot, pool config.Poo
 // reset_db failed in BreakAfterResetFailures rounds in a row) and
 // mark_free (store.ReleaseSlot: free, pr_id cleared, assignment closed with
 // reason). A releasing or dirty_schema slot resumes after its last completed
-// step, after Guard ran again: whatever a human did since the last attempt
+// step (render_mise and deps run again whatever they did: stepAgain), after Guard ran again: whatever a human did since the last attempt
 // refuses the release before its next destructive step. Per-PR slots are
 // removed instead (RemovePRWorktree semantics).
 func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error {
@@ -608,12 +608,15 @@ func (m *Manager) releaseSteps(ctx context.Context, subject string, sl store.Slo
 	}); err != nil {
 		return err
 	}
-	if err := m.step(ctx, subject, "render_mise", func(ctx context.Context) error {
+	// Both run again in a resumed release, whatever its steps say: the pool's
+	// config or versions may have changed since, which is what stops a
+	// release that fails on them. deps then runs only what that changed.
+	if err := m.stepAgain(ctx, subject, "render_mise", func(ctx context.Context) error {
 		return m.renderMise(ctx, sl, pool)
 	}); err != nil {
 		return err
 	}
-	if err := m.step(ctx, subject, "deps", func(ctx context.Context) error {
+	if err := m.stepAgain(ctx, subject, "deps", func(ctx context.Context) error {
 		return m.deps(ctx, sl, pool)
 	}); err != nil {
 		return err

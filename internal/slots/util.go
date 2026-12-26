@@ -95,7 +95,9 @@ func lockHash(dir string, postCheckout []string, files ...string) (string, error
 // postCheckoutLock is lockHash of the checkout at dir for pool: its
 // lockfiles, the pool's post_checkout commands and the files its
 // post_checkout_paths match at HEAD (gitx.TreeFiles: mode, blob id and path
-// of each), which git reads only when the pool names some.
+// of each), which git reads only when the pool names some, and the versions
+// of its mise_tools in the checkout's local mise file (renderedTools), so a
+// slot that moves to another version installs its dependencies there.
 func (m *Manager) postCheckoutLock(ctx context.Context, dir string, pool config.Pool) (string, error) {
 	var files []string
 	if len(pool.PostCheckoutPaths) > 0 {
@@ -104,7 +106,20 @@ func (m *Manager) postCheckoutLock(ctx context.Context, dir string, pool config.
 			return "", fmt.Errorf("slots: files of post_checkout_paths: %w", err)
 		}
 	}
-	return lockHash(dir, pool.PostCheckout, files...)
+	lock, err := lockHash(dir, pool.PostCheckout, files...)
+	if tools := renderedTools(dir, pool); err == nil && len(tools) > 0 {
+		lock = hashLines(append([]string{lock}, tools...))
+	}
+	return lock, err
+}
+
+// hashLines is the hash of lines, each with its length.
+func hashLines(lines []string) string {
+	h := sha256.New()
+	for _, l := range lines {
+		fmt.Fprintf(h, "%d\x00%s", len(l), l)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // under reports whether p is root or inside it (both canonical).

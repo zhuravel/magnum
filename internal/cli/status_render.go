@@ -136,6 +136,9 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 	if len(r.CLIs) > 0 {
 		fmt.Fprintf(w, "clis:     %s\n", statusCLIsText(r.CLIs, now))
 	}
+	for _, n := range r.ToolNotes {
+		fmt.Fprintf(w, "tools:    %s\n", statusSafe(n, 0))
+	}
 	fmt.Fprintf(w, "disk:     %s\n", statusDiskText(r.Disk))
 	if r.Memory != nil {
 		fmt.Fprintf(w, "memory:   %s\n", statusMemoryText(*r.Memory, now))

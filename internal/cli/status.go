@@ -249,10 +249,13 @@ type statusReport struct {
 	Rounds       statusRounds        `json:"rounds"`
 	Agents       *statusAgents       `json:"agents,omitempty"`
 	CLIs         []statusCLI         `json:"clis,omitempty"`
-	Pauses       []statusPause       `json:"pauses"`
-	Pins         []statusPin         `json:"pins,omitempty"`
-	Disk         statusDisk          `json:"disk"`
-	Memory       *statusMemory       `json:"memory,omitempty"`
+	// ToolNotes name the newer tool versions a trial found not to work in a
+	// pool, and the ones its slots stay on (slots.ToolNotes).
+	ToolNotes []string      `json:"tool_notes,omitempty"`
+	Pauses    []statusPause `json:"pauses"`
+	Pins      []statusPin   `json:"pins,omitempty"`
+	Disk      statusDisk    `json:"disk"`
+	Memory    *statusMemory `json:"memory,omitempty"`
 	// PhoneFailed is since when the messages to the phone fail; nil while
 	// they are taken (store.KVPhoneFailed).
 	PhoneFailed  *store.PhoneFailure      `json:"phone_failed,omitempty"`

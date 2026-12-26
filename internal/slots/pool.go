@@ -218,36 +218,57 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 	}); err != nil {
 		return err
 	}
-	if err := m.step(ctx, subject, "render_mise", func(ctx context.Context) error {
-		return m.renderMise(ctx, sl, pool)
-	}); err != nil {
+	step := func(ctx context.Context, name string, fn func(ctx context.Context) error) error {
+		return m.step(ctx, subject, name, fn)
+	}
+	dbs, err := m.setUpSlot(ctx, sl, pool, step, func(ctx context.Context) error { return m.renderMise(ctx, sl, pool) })
+	if err != nil {
 		return err
 	}
-	if err := m.step(ctx, subject, "setup", func(ctx context.Context) error {
+	return step(ctx, "mark_free", func(ctx context.Context) error { return m.markProvisioned(ctx, sl, pool, dbs) })
+}
+
+// setUpSlot is the provisioning of slot sl from its worktree on, but for its
+// end: render (the local mise file), setup, the checks and post_checkout,
+// each run by step. It returns the databases it found (nil when that step
+// was done before). With mise_tools the file is rendered again right before
+// post_checkout: a setup may write the main clone's over it, and a resumed
+// provisioning may hold one of before the pool's version changed.
+func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool,
+	step func(ctx context.Context, name string, fn func(ctx context.Context) error) error, render func(ctx context.Context) error) ([]mysqlx.Database, error) {
+	if err := step(ctx, "render_mise", render); err != nil {
+		return nil, err
+	}
+	if err := step(ctx, "setup", func(ctx context.Context) error {
 		return m.recordingSetup(ctx, sl, copiedFiles(sl.MainClone, pool.CopyFiles), func() error { // a removal saves none of them
 			return m.runScripts(ctx, sl, pool.SlotEnv(sl.Name), pool.Setup, "setup", ProvisionLog(sl.Name), SetupTimeout)
 		})
 	}); err != nil {
-		return err
+		return nil, err
 	}
-	if err := m.step(ctx, subject, "verify_marker", func(ctx context.Context) error {
+	if err := step(ctx, "verify_marker", func(context.Context) error {
 		return verifyMarker(sl.Path, SlotDBSlug(sl))
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	var dbs []mysqlx.Database
-	if err := m.step(ctx, subject, "verify_dbs", func(ctx context.Context) error {
+	if err := step(ctx, "verify_dbs", func(ctx context.Context) error {
 		var err error
 		dbs, err = m.verifyDatabases(ctx, pool, SlotDBSlug(sl))
 		return err
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	// After the checks, so a broken setup spends no install time. The step
 	// records lock_sha, hashed before the commands run as deps hashes it, so
 	// the hash is that of the commands this run ran: a command added before a
 	// failed mark_free resumes is not in it, and the first checkout runs it.
-	if err := m.step(ctx, subject, "post_checkout", func(ctx context.Context) error {
+	err := step(ctx, "post_checkout", func(ctx context.Context) error {
+		if len(pool.MiseTools) > 0 {
+			if err := render(ctx); err != nil {
+				return err
+			}
+		}
 		lock, err := m.postCheckoutLock(ctx, sl.Path, pool)
 		if err != nil {
 			return err
@@ -256,27 +277,8 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 			return err
 		}
 		return m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("lock_sha", lock) })
-	}); err != nil {
-		return err
-	}
-	return m.step(ctx, subject, "mark_free", func(ctx context.Context) error {
-		// Databases first: once the slot is free, ProvisionPool no longer resumes it.
-		if err := m.recordDatabases(ctx, sl, pool, dbs); err != nil {
-			return err
-		}
-		// The setup loaded the checkout's schema, as the release trusted
-		// before: a first round of a PR with the same schema does not reload.
-		// lock_sha stays as post_checkout recorded it.
-		loaded := m.loadedSchema(ctx, sl, pool)
-		err := m.d.Store.TransitionSlot(ctx, sl.ID, []string{store.SlotProvisioning}, store.SlotFree, func(u *store.SlotUpdate) {
-			u.Set("last_error", nil)
-			setSchema(u, loaded)
-		})
-		if err != nil {
-			return fmt.Errorf("slots: mark %s free: %w", sl.Name, err)
-		}
-		return nil
 	})
+	return dbs, err
 }
 
 // ensurePoolWorktree adds the slot's worktree on its placeholder branch at

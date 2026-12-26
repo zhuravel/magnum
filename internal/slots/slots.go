@@ -246,6 +246,17 @@ func (m *Manager) step(ctx context.Context, subject, name string, fn func(ctx co
 	return steps.Step(ctx, m.d.Store, subject, name, fn)
 }
 
+// stepAgain is step, but one that is done in this generation runs again,
+// without rows of its own.
+func (m *Manager) stepAgain(ctx context.Context, subject, name string, fn func(ctx context.Context) error) error {
+	if done, err := steps.Done(ctx, m.d.Store, subject, name); err != nil {
+		return err
+	} else if done {
+		return fn(ctx)
+	}
+	return m.step(ctx, subject, name, fn)
+}
+
 // event appends an audit row (message redacted). A warn or error event is
 // mirrored to the log at its level (execx.LogEvent); the others stay in the
 // registry only, as before (`magnum logs <slot>` shows them).

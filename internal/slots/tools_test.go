@@ -1,0 +1,567 @@
+package slots
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+const (
+	bundle      = "bundle check >/dev/null || bundle install --jobs 4"
+	schemaLoad  = "SKIP_TEST_DATABASE=1 bin/rails db:schema:load"
+	readyProbe  = "bin/rails runner 1"
+	headerError = "compiling stats.c\nstats.c:3:10: fatal error: 'jemalloc/jemalloc.h' file not found\n1 error generated.\n" +
+		"An error occurred while installing example_gem (1.2.3), and Bundler cannot continue."
+)
+
+// rubyPool is the harness on mise_tools ruby = "4" with 4.0.9 and 4.0.10
+// installed, and a login shell that runs every ready probe.
+func rubyPool(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t)
+	h.pool.MiseTools = map[string]string{"ruby": "4"}
+	h.installed = map[string][]string{"ruby": {"4.0.9", "4.0.10"}}
+	h.fake.Rules = append(h.fake.Rules, execx.Rule{Prefix: []string{execx.LoginShell()}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		if s := h.fails; s != nil {
+			if out := s(c.Args[1], c.Dir); out != "" {
+				return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1, Stderr: out}
+			}
+		}
+		return execx.Result{}, nil
+	}})
+	return h
+}
+
+// rubyAt is the ruby the checkout at dir runs, by its local mise file.
+func rubyAt(t *testing.T, dir string) string {
+	t.Helper()
+	return miseToolVersions([]byte(readFile(t, filepath.Join(dir, MiseLocalDotted))))["ruby"]
+}
+
+// failsOn makes script fail with out in a checkout on ruby version.
+func (h *harness) failsOn(version, script, out string) {
+	h.fails = func(s, dir string) string {
+		if s == script && rubyAt(h.t, dir) == version {
+			return out
+		}
+		return ""
+	}
+}
+
+func (h *harness) candidate() (ToolCandidate, bool) {
+	h.t.Helper()
+	c, ok, err := h.m.ToolCandidate(h.ctx, h.pool)
+	if err != nil {
+		h.t.Fatalf("ToolCandidate: %v", err)
+	}
+	return c, ok
+}
+
+func (h *harness) wantCandidate(version string) ToolCandidate {
+	h.t.Helper()
+	c, ok := h.candidate()
+	if !ok || c.Version != version || c.Tool != "ruby" {
+		h.t.Fatalf("candidate = %+v %v, want ruby %s", c, ok, version)
+	}
+	return c
+}
+
+func (h *harness) kinds(kind string) []store.Event {
+	h.t.Helper()
+	var out []store.Event
+	for _, subject := range []string{"pool:" + h.pool.Repo, "slot:review1", "slot:review2"} {
+		evs, err := h.st.EventsBySubject(h.ctx, subject, 0)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		for _, e := range evs {
+			if e.Kind == kind {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// pushBase commits file to master and pushes it to an origin of the test's
+// own: the fixture's is shared.
+func (h *harness) pushBase(file, content string) {
+	h.t.Helper()
+	origin := filepath.Join(h.root, "origin.git")
+	if missing(origin) {
+		gitT(h.t, h.root, "clone", "--bare", h.origin, origin)
+		gitT(h.t, h.main, "remote", "set-url", "origin", origin)
+	}
+	work := filepath.Join(h.t.TempDir(), "work")
+	gitT(h.t, h.root, "clone", "-b", "master", origin, work)
+	writeFile(h.t, filepath.Join(work, file), content)
+	gitT(h.t, work, "add", "-A")
+	gitT(h.t, work, "commit", "-m", "base")
+	gitT(h.t, work, "push", "origin", "master")
+	gitT(h.t, h.main, "fetch", "origin", "master")
+}
+
+var readiness = config.Readiness{Ready: []string{readyProbe}, Timeout: time.Minute}
+
+func (h *harness) try(slot string, c ToolCandidate) (string, error) {
+	h.t.Helper()
+	return h.m.TryTool(h.ctx, h.slot(slot), h.pool, c, readiness)
+}
+
+func TestASelectorSelectsWholeVersionParts(t *testing.T) {
+	for _, tc := range []struct {
+		sel, version string
+		want         bool
+	}{
+		{"4", "4.1.0", true}, {"4", "40.0.1", false}, {"4", "3.4.0", false}, {"4", "4.1.0-preview1", false},
+		{"4.0", "4.0.10", true}, {"4.0", "4.01.0", false}, {"4.0", "4.1.0", false}, {"17.2", "17.2", true},
+		{"latest", "4.1.0", true}, {"latest", "4.2.0-rc1", false}, {"latest", "", false}, {"4", "", false},
+	} {
+		if got := selects(tc.sel, tc.version); got != tc.want {
+			t.Errorf("selects(%q, %q) = %v", tc.sel, tc.version, got)
+		}
+	}
+	for sel, want := range map[string]string{"4": "4.0.10", "4.0.9": "4.0.9", "latest": "40.0.1", "3": ""} {
+		if got := newestMatch(sel, []string{"4.0.10", "4.0.9", "40.0.1", "5.0.0-rc1"}); got != want {
+			t.Errorf("newestMatch(%q) = %q, want %q", sel, got, want)
+		}
+	}
+}
+
+// A pool with no version yet adopts the one its base pins when it is
+// installed and selected, else the newest installed match; with none
+// installed, or an exact selector, the file gets the selector.
+func TestThePoolsFirstVersion(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pin, sel  string
+		installed []string
+		want      string
+		recorded  bool
+	}{
+		"the newest installed":       {"", "4", []string{"4.0.9", "4.0.10", "40.0.0", "4.1.0-rc1"}, "4.0.10", true},
+		"the base's pin":             {`"4.0.10"`, "4", []string{"4.0.9", "4.0.10", "4.1.0"}, "4.0.10", true},
+		"a base's pin in part":       {`{ version = "4.0" }`, "latest", []string{"4.0.9", "4.0.10", "4.1.0"}, "4.0.10", true},
+		"a pin that is not there":    {`"4.0.7"`, "4", []string{"4.0.9", "4.1.0"}, "4.1.0", true},
+		"a pin the selector refuses": {`"3.4.1"`, "4", []string{"3.4.1", "4.1.0"}, "4.1.0", true},
+		"none installed":             {"", "4", []string{"3.4.1"}, "4", false},
+		"mise fails":                 {"", "4", nil, "4", false},
+		"an exact selector":          {"", "4.0.8", []string{"4.0.9"}, "4.0.8", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			if tc.pin != "" {
+				h.pushBase("mise.toml", "[tools]\nruby = "+tc.pin+"\n")
+			}
+			h.pool.MiseTools["ruby"] = tc.sel
+			h.installed = nil
+			if tc.installed != nil {
+				h.installed = map[string][]string{"ruby": tc.installed}
+			}
+			sl := h.provisioned(1)
+			if got := rubyAt(t, sl.Path); got != tc.want {
+				t.Errorf("rendered ruby = %q, want %q", got, tc.want)
+			}
+			if _, ok, err := h.st.GetKV(h.ctx, KVPoolTool(h.pool.Repo, "ruby")); err != nil || ok != tc.recorded {
+				t.Errorf("recorded = %v (%v), want %v", ok, err, tc.recorded)
+			}
+		})
+	}
+}
+
+// A changed selector drops the version it no longer selects, an exact one
+// always.
+func TestAChangedSelectorDropsTheAdoptedVersion(t *testing.T) {
+	h := rubyPool(t)
+	version := func(sel string) string {
+		t.Helper()
+		h.pool.MiseTools["ruby"] = sel
+		v, err := h.m.tools().Versions(h.ctx, h.pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v["ruby"]
+	}
+	if got := version("4"); got != "4.0.10" {
+		t.Fatalf("4 = %q", got)
+	}
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0", "3.4.1")
+	if got := version("4.0"); got != "4.0.10" {
+		t.Fatalf("4.0 = %q, want the version kept", got)
+	}
+	if got := version("3"); got != "3.4.1" {
+		t.Fatalf("3 = %q", got)
+	}
+	if got := version("3.4.0"); got != "3.4.0" {
+		t.Fatalf("3.4.0 = %q", got)
+	}
+	if _, ok, _ := h.st.GetKV(h.ctx, KVPoolTool(h.pool.Repo, "ruby")); ok {
+		t.Fatal("an exact selector left the record")
+	}
+}
+
+// The incident of 2026-12-25: a round of another repository installed a
+// newer Ruby while one slot was held and the others free. No slot runs it
+// before a trial passed, whatever renders; the trial moves its own slot, and
+// the others at their next checkout, which installs their dependencies again.
+func TestANewerInstalledVersionReachesNoSlotBeforeItsTrialPassed(t *testing.T) {
+	h := rubyPool(t)
+	held, pr := h.claimedCheckout(7, h.shaPR7)
+	other := h.provisioned(2)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.clearScripts()
+	if err := h.m.Checkout(h.ctx, held, pr, h.pool, h.shaPR7); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := rubyAt(t, held.Path), rubyAt(t, other.Path); a != "4.0.10" || b != "4.0.10" {
+		t.Fatalf("slots run %s and %s before any trial", a, b)
+	}
+	if n := len(h.scriptCalls(bundle)); n != 0 {
+		t.Fatalf("post_checkout ran %d times with nothing changed", n)
+	}
+
+	var seen []string
+	h.onScript = func(script, dir string) { seen = append(seen, script+" on "+rubyAt(t, dir)) }
+	if cause, err := h.try("review2", h.wantCandidate("4.1.0")); err != nil || cause != "" {
+		t.Fatalf("TryTool = %q, %v", cause, err)
+	}
+	want := []string{"bin/worktree-setup on 4.1.0", bundle + " on 4.1.0", schemaLoad + " on 4.1.0", "bin/rails db:seed on 4.1.0"}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("the trial ran %q, want %q", seen, want)
+	}
+	if sl := h.slot("review2"); sl.State != store.SlotFree || sl.SchemaFP == nil || sl.LockSHA == nil || rubyAt(t, sl.Path) != "4.1.0" {
+		t.Fatalf("slot after its trial: %+v on %s", sl, rubyAt(t, sl.Path))
+	}
+	if evs := h.kinds("pool.tool_adopted"); len(evs) != 1 || evs[0].Level != "info" {
+		t.Fatalf("pool.tool_adopted events = %+v", evs)
+	}
+	if got := rubyAt(t, held.Path); got != "4.0.10" {
+		t.Fatalf("the held slot moved to %s before its next checkout", got)
+	}
+	h.clearScripts()
+	if err := h.m.Checkout(h.ctx, h.slot("review1"), pr, h.pool, h.shaPR7); err != nil {
+		t.Fatal(err)
+	}
+	if got := rubyAt(t, held.Path); got != "4.1.0" || len(h.scriptCalls(bundle)) != 1 {
+		t.Fatalf("the held slot runs %s, its dependencies installed %d times; want 4.1.0 and once", got, len(h.scriptCalls(bundle)))
+	}
+	if c, ok := h.candidate(); ok {
+		t.Fatalf("candidate %+v after the adoption", c)
+	}
+}
+
+// A trial that fails at any of its parts leaves the pool on the old version
+// with the slot free on it, one info event, and no failure of the slot; it
+// is not repeated until the base's lockfiles or pins changed, a day later at
+// the soonest.
+func TestAFailedTrialLeavesThePoolOnItsVersion(t *testing.T) {
+	for _, tc := range []struct{ script, out, cause string }{
+		{"bin/worktree-setup", "boom", "setup: boom"},
+		{bundle, headerError, "post_checkout: fatal error: 'jemalloc/jemalloc.h' file not found"},
+		{schemaLoad, "bin/rails:3:in '<main>': cannot load such file -- example (LoadError)\n\tfrom bin/rails:3:in '<main>'",
+			"reset_db: bin/rails:3:in '<main>': cannot load such file -- example (LoadError)"},
+		{readyProbe, "", "ready: exit 1"},
+	} {
+		t.Run(tc.cause, func(t *testing.T) {
+			h := rubyPool(t)
+			h.provisioned(1)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+			h.failsOn("4.1.0", tc.script, tc.out)
+			if tc.script == readyProbe {
+				h.fake.Rules[1].Fn = func(c execx.Cmd) (execx.Result, error) {
+					return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1}
+				}
+			}
+			cause, err := h.try("review1", h.wantCandidate("4.1.0"))
+			if err != nil || cause != tc.cause {
+				t.Fatalf("TryTool = %q, %v; want %q", cause, err, tc.cause)
+			}
+			sl := h.slot("review1")
+			if sl.State != store.SlotFree || sl.LastError != nil || rubyAt(t, sl.Path) != "4.0.10" || sl.LockSHA == nil {
+				t.Fatalf("slot after a failed trial: %+v on %s", sl, rubyAt(t, sl.Path))
+			}
+			want := "ruby 4.1.0 does not work for talkable/talkable yet (" + tc.cause + "): slots stay on 4.0.10"
+			if evs := h.kinds("pool.tool_trial_failed"); len(evs) != 1 || evs[0].Level != "info" || evs[0].Message != want {
+				t.Fatalf("pool.tool_trial_failed events = %+v, want %q", evs, want)
+			}
+			if notes, err := ToolNotes(h.ctx, h.st, h.pool); err != nil || !slices.Equal(notes, []string{want}) {
+				t.Fatalf("notes = %q %v", notes, err)
+			}
+			evs, err := h.st.EventsBySubject(h.ctx, "slot:review1", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range evs {
+				if e.Level == "warn" || e.Level == "error" {
+					t.Errorf("the trial's failure reads as the slot's: %+v", e)
+				}
+			}
+		})
+	}
+}
+
+func TestAFailedVersionIsTriedAgainOnceTheBaseChanged(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.failsOn("4.1.0", bundle, headerError)
+	if _, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil {
+		t.Fatal(err)
+	}
+	h.now = h.now.Add(48 * time.Hour)
+	h.pushBase("README.md", "other\n")
+	if c, ok := h.candidate(); ok {
+		t.Fatalf("candidate %+v with the same lockfiles", c)
+	}
+	h.now = h.now.Add(-47 * time.Hour)
+	h.pushBase("Gemfile.lock", "GEM fixed\n")
+	if c, ok := h.candidate(); ok {
+		t.Fatalf("candidate %+v an hour after its last trial", c)
+	}
+	h.now = h.now.Add(23 * time.Hour)
+	h.fails = nil
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil || cause != "" {
+		t.Fatalf("second trial = %q, %v", cause, err)
+	}
+	if got := readFile(t, filepath.Join(h.slot("review1").Path, "Gemfile.lock")); got != "GEM fixed\n" {
+		t.Fatalf("the trial ran at an old base: %q", got)
+	}
+	if notes, err := ToolNotes(h.ctx, h.st, h.pool); err != nil || len(notes) != 0 {
+		t.Fatalf("notes after the adoption = %q %v", notes, err)
+	}
+	// Another newer version needs no changed base.
+	h.failsOn("4.1.1", bundle, headerError)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.1", "4.1.2")
+	h.wantCandidate("4.1.2")
+}
+
+// A slot that fails on the adopted version too is broken as any slot, and
+// the trial proves nothing: the version is tried again a day later.
+func TestATrialWhoseSlotFailsOnTheOldVersionTooProvesNothing(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.fails = func(script, _ string) string {
+		if script == bundle {
+			return "no space left on device"
+		}
+		return ""
+	}
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err == nil || cause != "" {
+		t.Fatalf("TryTool = %q, %v; want an error and no cause", cause, err)
+	}
+	sl := h.slot("review1")
+	if sl.State != store.SlotBroken || !strings.Contains(store.Deref(sl.LastError), "no space left") {
+		t.Fatalf("slot = %+v", sl)
+	}
+	if notes, _ := ToolNotes(h.ctx, h.st, h.pool); len(notes) != 0 || len(h.kinds("pool.tool_trial_failed")) != 0 {
+		t.Fatalf("the version is blamed: %q", notes)
+	}
+	if _, ok := h.candidate(); ok {
+		t.Fatal("tried again at once")
+	}
+	h.now = h.now.Add(24 * time.Hour)
+	h.wantCandidate("4.1.0")
+}
+
+// A trial that fails while a service of the machine is down is no answer.
+func TestATrialDuringAnOutageIsNoAnswer(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.failsOn("4.1.0", schemaLoad, "Can't connect")
+	h.m = h.newManager(Deps{ServiceDown: func(context.Context, config.Pool) string { return "MySQL refuses" }})
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err == nil || cause != "" {
+		t.Fatalf("TryTool = %q, %v", cause, err)
+	}
+	if sl := h.slot("review1"); sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" {
+		t.Fatalf("slot = %+v", sl)
+	}
+	h.wantCandidate("4.1.0")
+}
+
+// A stop in the middle of a trial, wherever it cuts, leaves a slot no round
+// can claim, and the provisioning the next start resumes sets it up again on
+// the pool's version, from the start.
+func TestAStopInTheMiddleOfATrialIsPutRightByTheNextProvisioning(t *testing.T) {
+	for _, cut := range []string{"bin/worktree-setup", bundle, schemaLoad} {
+		t.Run(cut, func(t *testing.T) {
+			h := rubyPool(t)
+			h.provisioned(1)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+			c := h.wantCandidate("4.1.0")
+			ctx, stop := context.WithCancel(h.ctx)
+			h.fails = func(script, _ string) string {
+				if script == cut {
+					stop()
+					return "killed"
+				}
+				return ""
+			}
+			if _, err := h.m.TryTool(ctx, h.slot("review1"), h.pool, c, readiness); !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want the stop's", err)
+			}
+			if sl := h.slot("review1"); sl.State != store.SlotProvisioning || rubyAt(t, sl.Path) != "4.1.0" {
+				t.Fatalf("slot after the stop: %s on %s", sl.State, rubyAt(t, sl.Path))
+			}
+			h.fails = nil
+			h.clearScripts()
+			sl := h.provisioned(1)
+			if sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" || len(h.scriptCalls("bin/worktree-setup")) != 1 || len(h.scriptCalls(bundle)) != 1 {
+				t.Fatalf("slot after the next start: %+v on %s, scripts %d", sl, rubyAt(t, sl.Path), len(h.scriptCalls("")))
+			}
+			h.wantCandidate("4.1.0") // no answer was recorded
+		})
+	}
+}
+
+// A stop that cuts the slot's return to the adopted version resumes on it.
+func TestAStopAfterAFailedTrialKeepsTheOldVersion(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	ctx, stop := context.WithCancel(h.ctx)
+	h.fails = func(script, dir string) string {
+		if script != bundle {
+			return ""
+		}
+		if rubyAt(t, dir) == "4.0.10" {
+			stop()
+		}
+		return "boom"
+	}
+	if _, err := h.m.TryTool(ctx, h.slot("review1"), h.pool, h.wantCandidate("4.1.0"), readiness); err == nil {
+		t.Fatal("no error")
+	}
+	h.fails = nil
+	if sl := h.provisioned(1); sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" {
+		t.Fatalf("slot = %+v on %s", sl, rubyAt(t, sl.Path))
+	}
+	if _, ok := h.candidate(); ok {
+		t.Fatal("the failed trial was forgotten")
+	}
+}
+
+// A setup that writes the main clone's local mise file over the rendered one
+// must not make the trial pass on another version.
+func TestATrialStaysOnItsVersionAfterASetupThatWritesTheMiseFile(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.onScript = func(script, dir string) {
+		if script == "bin/worktree-setup" {
+			writeFile(t, filepath.Join(dir, MiseLocalDotted), "[tools]\nruby = \"4.0.9\"\n")
+		}
+	}
+	h.failsOn("4.1.0", bundle, headerError)
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil || cause == "" {
+		t.Fatalf("TryTool = %q, %v: post_checkout did not run on 4.1.0", cause, err)
+	}
+	if got := rubyAt(t, h.slot("review1").Path); got != "4.0.10" {
+		t.Fatalf("the slot's file after its setup = %q", got)
+	}
+}
+
+// A trial takes only a free slot nobody is in, and changes nothing else.
+func TestATrialTakesOnlyAFreeSlot(t *testing.T) {
+	h := rubyPool(t)
+	held, _ := h.claimedCheckout(7, h.shaPR7)
+	free := h.provisioned(2)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	c := h.wantCandidate("4.1.0")
+	if _, err := h.try(held.Name, c); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("a held slot: %v", err)
+	}
+	h.snap = herdr.Snapshot{Agents: []herdr.AgentInfo{{PaneID: "p1", Name: "mine", Agent: "claude", Cwd: free.Path}}}
+	if _, err := h.try(free.Name, c); err == nil {
+		t.Fatal("a slot with a person's agent was taken")
+	} else {
+		wantHold(t, err, HoldForeignAgent)
+	}
+	h.snap = herdr.Snapshot{}
+	h.freeDisk = 1 << 30
+	if _, err := h.try(free.Name, c); !errors.Is(err, ErrLowDisk) {
+		t.Fatalf("low disk: %v", err)
+	}
+	if h.slot(free.Name).State != store.SlotFree || rubyAt(t, free.Path) != "4.0.10" || rubyAt(t, held.Path) != "4.0.10" {
+		t.Fatal("a refused trial changed a slot")
+	}
+}
+
+// A release that stopped at deps, or after it, renders the file again when
+// it resumes: a corrected config reached none of the stuck slots before.
+func TestAResumedReleaseRendersTheMiseFileAgain(t *testing.T) {
+	for name, script := range map[string]string{"at deps": bundle, "at the schema": schemaLoad} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			h.pool.MiseTools["ruby"] = "4.1.0"
+			h.pool.ResetDBOnSchemaChange = new(false)
+			sl, _ := h.claimedCheckout(7, h.shaPR7)
+			h.m = h.newManager(Deps{ServiceDown: func(context.Context, config.Pool) string { return "MySQL refuses" }}) // no break
+			h.failsOn("4.1.0", script, "boom")
+			if err := h.m.Release(h.ctx, sl, h.pool, "released"); err == nil {
+				t.Fatal("the release passed")
+			}
+			h.pool.MiseTools["ruby"] = "4.0"
+			h.clearScripts()
+			if err := h.m.Release(h.ctx, h.slot(sl.Name), h.pool, "released"); err != nil {
+				t.Fatalf("resumed: %v", err)
+			}
+			if got := rubyAt(t, sl.Path); got != "4.0.10" || h.slot(sl.Name).State != store.SlotFree || len(h.scriptCalls(bundle)) != 1 {
+				t.Fatalf("resumed on %s, slot %s, deps ran %d times", got, h.slot(sl.Name).State, len(h.scriptCalls(bundle)))
+			}
+		})
+	}
+}
+
+// An adopted version that is gone stays adopted, said once.
+func TestAnAdoptedVersionThatIsNoLongerInstalledStays(t *testing.T) {
+	h := rubyPool(t)
+	sl, pr := h.claimedCheckout(7, h.shaPR7)
+	h.installed["ruby"] = []string{"4.0.9"}
+	for range 3 {
+		if c, ok := h.candidate(); ok {
+			t.Fatalf("candidate %+v older than the adopted version", c)
+		}
+	}
+	if evs := h.kinds("pool.tool_missing"); len(evs) != 1 || evs[0].Level != "warn" || !strings.Contains(evs[0].Message, "4.0.10") {
+		t.Fatalf("pool.tool_missing events = %+v", evs)
+	}
+	if err := h.m.Checkout(h.ctx, sl, pr, h.pool, h.shaPR7); err != nil {
+		t.Fatal(err)
+	}
+	if got := rubyAt(t, sl.Path); got != "4.0.10" {
+		t.Fatalf("the slot moved to %s", got)
+	}
+	h.installed["ruby"] = []string{"4.0.9", "4.0.10"}
+	h.candidate()
+	h.installed["ruby"] = []string{"4.0.9"}
+	h.candidate()
+	if evs := h.kinds("pool.tool_missing"); len(evs) != 2 {
+		t.Fatalf("a second loss: %d events", len(evs))
+	}
+}
+
+func TestATrialsCauseLine(t *testing.T) {
+	for out, want := range map[string]string{
+		headerError: "fatal error: 'jemalloc/jemalloc.h' file not found",
+		"Gem::Ext::BuildError: ERROR: Failed to build gem native extension.\nAn error occurred while installing example_gem (1.2.3), and Bundler cannot continue.\nIn Gemfile:\n  example_gem": "An error occurred while installing example_gem (1.2.3), and Bundler cannot continue.",
+		"rails aborted!\nMissing table\n\nTasks: TOP => db:seed\n(See full trace by running task with --trace)":                                                                                "Missing table",
+		"": "exit 1",
+	} {
+		if got := trialCause(&execx.ExitError{Code: 1, Stderr: out}); got != want {
+			t.Errorf("trialCause(%q) = %q, want %q", out, got, want)
+		}
+	}
+	if got := trialCause(context.DeadlineExceeded); got != "timed out" {
+		t.Errorf("a timeout = %q", got)
+	}
+}

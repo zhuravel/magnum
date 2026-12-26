@@ -3,6 +3,7 @@ package slots
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -234,6 +235,11 @@ type harness struct {
 	// a person at work there meanwhile.
 	onScript func(script, dir string)
 	freeDisk uint64
+	// installed are the versions `mise ls` lists by tool; nil makes it fail.
+	// fails, when set, is what script prints as it fails in dir ("": it
+	// runs), so a script can fail on the version its checkout runs.
+	installed map[string][]string
+	fails     func(script, dir string) string
 
 	shaMaster string
 	shaPR7    string // touches db/schema.rb and Gemfile.lock
@@ -366,6 +372,9 @@ func (h *harness) mise(c execx.Cmd) (execx.Result, error) {
 	if len(c.Args) >= 3 && c.Args[0] == "-C" && c.Args[2] == "trust" {
 		return execx.Result{}, nil
 	}
+	if len(c.Args) == 6 && slices.Equal(c.Args[:5], []string{"-C", "/", "ls", "--installed", "--json"}) && h.installed != nil {
+		return h.miseList(c.Args[5]), nil
+	}
 	mc, ok := parseMiseExec(c)
 	if !ok {
 		return execx.Result{}, fmt.Errorf("unexpected mise call %v", c.Args)
@@ -378,6 +387,11 @@ func (h *harness) mise(c execx.Cmd) (execx.Result, error) {
 	}
 	slugFn, stderr, during := h.setupSlug, cmp.Or(h.failStderr, "boom"), h.onScript
 	h.mu.Unlock()
+	if h.fails != nil {
+		if s := h.fails(mc.Script, mc.Dir); s != "" {
+			return execx.Result{Code: 1, Stderr: []byte(s)}, &execx.ExitError{Cmd: c, Code: 1, Stderr: s}
+		}
+	}
 	if fail != 0 {
 		return execx.Result{Code: 1, Stderr: []byte(stderr + " ghp_abcdefghijklmnopqrstuvwxyz0123456789")},
 			&execx.ExitError{Cmd: c, Code: 1, Stderr: stderr}
@@ -408,6 +422,19 @@ func (h *harness) mise(c execx.Cmd) (execx.Result, error) {
 		return execx.Result{}, nil
 	}
 	return execx.Result{}, nil
+}
+
+// miseList is `mise ls --installed --json tool` of h.installed.
+func (h *harness) miseList(tool string) execx.Result {
+	list := []map[string]any{}
+	for _, v := range h.installed[tool] {
+		list = append(list, map[string]any{"version": v, "installed": true})
+	}
+	b, err := json.Marshal(list)
+	if err != nil {
+		h.t.Error(err)
+	}
+	return execx.Result{Stdout: b}
 }
 
 func (h *harness) schemaVersionAt(dir string) string {

@@ -1932,11 +1932,16 @@ stages = [
 #                                         # replays' worktrees), over an entry of the same name the main clone's
 #                                         # file has; the main clone's own file never changes. mise lets a local
 #                                         # file's [tools] override the checkout's mise.toml, so this runs every
-#                                         # checkout on the newest installed Ruby 4.x instead of installing the
-#                                         # version an old commit pins. The trade-off: a pull request that pins a
-#                                         # newer version than any installed runs on the installed one until
-#                                         # someone installs it. Each render (provision, checkout, release) writes
-#                                         # the current list; unset or {} renders the file as before
+#                                         # checkout on one installed Ruby 4.x instead of installing the version
+#                                         # an old commit pins. "4", "4.0" and "latest" select: the pool adopts
+#                                         # one exact version (the base's pin when installed, else the newest
+#                                         # installed match), and a newer one installed later is first tried in
+#                                         # one free slot (setup, post_checkout, reset_db, prepare, ready). It
+#                                         # becomes the pool's when that passes; else the slots stay where they
+#                                         # are, and `magnum status` says why. An exact "4.0.10" is written as it
+#                                         # is. The trade-off: a pull request that pins a newer version runs on
+#                                         # the pool's. Each render (provision, checkout, release) writes the
+#                                         # current list; unset or {} renders the file as before
 # setup = ["bin/worktree-setup"]           # runs once per slot with the [pool.env] below
 # teardown = ["bin/worktree-archive"]
 # schema_paths = ["db/"]                 # a PR that changes these changes the databases' schema

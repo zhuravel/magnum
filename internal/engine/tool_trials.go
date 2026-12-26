@@ -1,0 +1,89 @@
+package engine
+
+// The trials of newer tool versions. A pool's slots run the exact versions
+// it adopted of its mise_tools (slots/tools.go); a newer installed one gets
+// one free slot to prove itself in (slots.Manager.TryTool), on the heavy
+// worker and only while nothing else needs it.
+
+import (
+	"context"
+	"errors"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// minFreeForTrial is how many slots of a pool must be free for a trial to
+// take one: a PR that comes meanwhile still finds one.
+const minFreeForTrial = 2
+
+// tryTools looks, at a reconcile, for a newer installed version of a pool's
+// mise_tools (which runs mise, so never on the tick) and queues its trial:
+// one across the pools, and only when toolTrialSlot finds room for it. The
+// look runs whether or not a trial may start, since it also records the
+// versions of a pool that has none yet and says when one is gone.
+func (e *Engine) tryTools(ctx context.Context) {
+	if e.d.Slots == nil || e.d.DryRun {
+		return
+	}
+	for _, p := range e.cfg.Pools {
+		if len(p.MiseTools) == 0 {
+			continue
+		}
+		c, ok, err := e.d.Slots.ToolCandidate(ctx, p)
+		if err != nil {
+			e.warnUnlessStopped(ctx, err, "newer tool versions", "pool", p.Repo)
+			continue
+		}
+		if !ok || !e.heavyIdle() {
+			continue
+		}
+		if _, ok := e.toolTrialSlot(ctx, p); ok {
+			e.enqueueHeavy("tool_trial:"+p.Repo, func(ctx context.Context) error { return e.toolTrialJob(ctx, p, c) })
+		}
+	}
+}
+
+// toolTrialSlot is the free slot of pool a trial may take now: the one the
+// next claim takes last, of minFreeForTrial or more. ok is false while the
+// memory hold, a drain, a stop or an infrastructure pause is on, or a
+// service of the machine that the pool needs is down.
+func (e *Engine) toolTrialSlot(ctx context.Context, pool config.Pool) (store.Slot, bool) {
+	if _, held := e.memoryWait(); held || e.holdReason(ctx) != "" || e.poolWaits(ctx, pool) != "" {
+		return store.Slot{}, false
+	}
+	free, err := e.st.FreeSlots(ctx, pool.Repo, 0)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "free slots", "pool", pool.Repo)
+		return store.Slot{}, false
+	}
+	if len(free) < minFreeForTrial {
+		return store.Slot{}, false
+	}
+	return free[len(free)-1], true
+}
+
+// toolTrialJob tries c in a free slot of pool, picked again now: rounds may
+// have taken slots since the job was queued. The slot manager records and
+// says how the trial ended. A slot it could not have, or no room on the
+// disk, waits for the next reconcile.
+func (e *Engine) toolTrialJob(ctx context.Context, pool config.Pool, c slots.ToolCandidate) error {
+	sl, ok := e.toolTrialSlot(ctx, pool)
+	if !ok {
+		return nil
+	}
+	_, err := e.d.Slots.TryTool(ctx, sl, pool, c, e.cfg.ReadinessFor(pool.Repo))
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	if _, held := slots.AsHold(err); held || errors.Is(err, store.ErrConflict) || errors.Is(err, slots.ErrLowDisk) {
+		e.log.Info("a newer tool version waits for its trial", "pool", pool.Repo, "tool", c.Tool, "version", c.Version, "slot", sl.Name, "why", err)
+		return nil
+	}
+	if cur, rerr := e.st.SlotByID(ctx, sl.ID); rerr == nil && cur.State == store.SlotBroken {
+		// It failed on the version its pool runs, as any provisioning does.
+		e.event(ctx, "warn", "slot:"+sl.Name, "pool.provision_failed", err.Error(), nil)
+	}
+	return err
+}

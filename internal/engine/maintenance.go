@@ -195,6 +195,7 @@ func (e *Engine) reconcile(ctx context.Context) error {
 		}
 	}
 	e.resumeStalledReleases(ctx) // pool.go: one release that stalled over half an hour ago
+	e.tryTools(ctx)              // tool_trials.go: a newer tool version in one free slot, once nothing else runs
 	e.closeLeftoverPanes(ctx)    // retired_panes.go
 	e.sweepScratch(ctx)          // scratch.go: after the live panes were read, at the start and daily
 	e.recheckShellHolds(ctx)     // shell_hold.go
