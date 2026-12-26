@@ -94,9 +94,11 @@ func TestNoToolTrialWithoutRoom(t *testing.T) {
 // provisioning that cannot name it.
 func TestAToolTrialTakesASlotOfThePoolsLayout(t *testing.T) {
 	h := trialHarness(t)
-	if _, err := h.st.CreateSlot(h.ctx, store.Slot{Name: "old3", RepoFullName: h.cfg.Pools[0].Repo, Kind: store.SlotKindPool,
-		Path: "/x/old3", MainClone: h.cfg.Pools[0].MainClone, State: store.SlotFree}); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"old3", "review03"} {
+		if _, err := h.st.CreateSlot(h.ctx, store.Slot{Name: name, RepoFullName: h.cfg.Pools[0].Repo, Kind: store.SlotKindPool,
+			Path: "/x/" + name, MainClone: h.cfg.Pools[0].MainClone, State: store.SlotFree}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	lookForTools(h)
 	if got := triesOf(h); !slices.Equal(got, []string{"try:review2:ruby:4.1.0"}) {

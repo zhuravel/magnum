@@ -88,7 +88,7 @@ func (e *Engine) toolTrialSlot(ctx context.Context, pool config.Pool) (store.Slo
 		return store.Slot{}, false
 	}
 	for _, sl := range slices.Backward(free) {
-		if _, ok := slotNumber(pool, sl.Name); ok {
+		if n, ok := slotNumber(pool, sl.Name); ok && pool.Slot(n) == sl.Name { // "review03" is not slot 3
 			return sl, true
 		}
 	}
