@@ -30065,6 +30065,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Now the notifier says once at Info that no banner shows, and the toast counts as handled.
   - An urgent toast's push still runs. When it fails there, nothing reached you, so its error is the toast's and the
     alert is tried again. With a banner, a failed push is only logged, as before.
+  - A toast with no banner and no push gives its dedupe key back: it reached nobody, so the next one may show.
   - A herdr whose socket answers badly stays a failure: it may show the next one.
   - Tests: TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits.
 

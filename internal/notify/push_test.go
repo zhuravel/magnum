@@ -343,6 +343,22 @@ func TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits(t *testing.T) {
 	}
 }
 
+// A toast that reached you by no way, with no banner here and no push set,
+// holds its key back from nothing: the next one shows once herdr is there.
+func TestAToastThatReachedNoOneDoesNotSilenceTheNext(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
+	h := newFakeHerdr()
+	h.showErr = fmt.Errorf("dial: %w: %w", herdr.ErrUnavailable, syscall.ENOENT)
+	n := &Notifier{Herdr: h, Store: realStore(t, newClock()), Enabled: true}
+	for _, want := range []bool{false, true} {
+		if sent, err := n.ToastUrgent(t.Context(), "k", "T", "B", time.Hour); sent != want || err != nil {
+			t.Fatalf("toast = %v, %v; want shown %v", sent, err, want)
+		}
+		h.showErr = nil
+	}
+}
+
 // A must-act alert is marked and checked: its banner says the body, the
 // phone fixed words. Each try has a result; a refused one is tried again, at
 // most three times; the shutdown's cut is none.

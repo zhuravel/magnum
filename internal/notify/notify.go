@@ -99,6 +99,9 @@ type DedupeStore interface {
 // herdr session and no osascript. No caller of Toast sees it (settle).
 var errNoSurface = errors.New("notify: nothing here shows a banner")
 
+// errNoPush is a push that did not run, since the toast has none.
+var errNoPush = errors.New("notify: no push")
+
 // noSocketMu guards every Notifier's noSocket. A lock in the struct would
 // make a copy of a Notifier copy a lock, and the factory's alerts toast
 // through a copy of its notifier.
@@ -207,7 +210,7 @@ func (n *Notifier) Toast(ctx context.Context, key, title, body string, window ti
 func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, window time.Duration) (bool, error) {
 	return n.toast(ctx, urgent, key, title, body, window, func() error {
 		if n.UrgentPush == "" || n.Runner == nil {
-			return nil
+			return errNoPush
 		}
 		return n.push(ctx, cmp.Or(cleanText(title, false, MaxTitleRunes), defaultTitle), cleanText(body, true, MaxBodyRunes))
 	})
@@ -237,33 +240,37 @@ func (n *Notifier) toast(ctx context.Context, p priority, key, title, body strin
 		}
 		reserved = true
 	}
-	deliver, pushed := n.deliver, func() error { return nil }
+	deliver, pushed := n.deliver, func() error { return errNoPush }
 	if p == urgent {
 		deliver, pushed = n.deliverUrgent, startPush(push)
 	}
 	sent, err := deliver(ctx, title, body)
-	if perr := pushed(); errors.Is(err, errNoSurface) {
-		err = n.settle(perr)
+	perr, unheard := pushed(), false
+	if errors.Is(err, errNoSurface) {
+		unheard = errors.Is(perr, errNoPush) // no banner and no push: the next one with this key may show
+		n.settle()
+		if err = nil; !unheard {
+			err = perr
+		}
 	}
-	if err != nil && reserved {
+	if (err != nil || unheard) && reserved {
 		n.release(ctx, key)
 	}
 	return sent, err
 }
 
-// settle is the result of a toast that nothing here can show as a banner:
-// none, so nobody tries it again, or its push's error, since the phone was
-// then the only way it could reach you. With no herdr at all it says once
-// that no banner shows; sessionGone says it for a session with no socket.
-func (n *Notifier) settle(pushErr error) error {
+// settle notes a toast that nothing here can show as a banner, which is no
+// failure (its push is then the only way it could reach you). With no herdr
+// at all it says once that no banner shows; sessionGone says it for a session
+// with no socket.
+func (n *Notifier) settle() {
 	noSocketMu.Lock()
 	first := n.Herdr == nil && !n.noBanner
 	n.noBanner = n.noBanner || first
 	noSocketMu.Unlock()
 	if first {
-		n.logf("notify: no banner shows here (no herdr and no osascript): an urgent toast goes to [herdr] urgent_push alone, any other to the log")
+		n.logf("notify: no banner shows here (no herdr and no osascript): an urgent toast goes to [herdr] urgent_push alone, any other to nobody")
 	}
-	return pushErr
 }
 
 // release gives back the dedupe reservation of a toast that was not delivered.
