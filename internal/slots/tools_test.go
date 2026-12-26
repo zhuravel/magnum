@@ -1171,10 +1171,11 @@ func TestATrialThatPassedWithoutItsVersionAdoptsNothing(t *testing.T) {
 	h.wantCandidate("4.1.0")
 }
 
-// PinTools changes the entries at a selector alone: another tool's exact
-// version, whose installs are the slot's, and the rest of the file stay. A
-// file too large to read is an error and stays as it is.
-func TestPinToolsChangesOnlyTheEntriesAtASelector(t *testing.T) {
+// PinTools renders the slot's file anew, as a checkout does: from the main
+// clone's file and the pool's config, with nothing of what the slot's file
+// holds but the exact version of another of the pool's tools, whose installs
+// are the slot's. A file too large to read is an error and stays as it is.
+func TestPinToolsRendersTheFileAnewAndKeepsExactVersions(t *testing.T) {
 	h := rubyPool(t)
 	sl, _ := h.claimedCheckout(7, h.shaPR7)
 	h.pool.MiseTools["node"] = "22"
@@ -1182,21 +1183,32 @@ func TestPinToolsChangesOnlyTheEntriesAtASelector(t *testing.T) {
 	h.installed["node"] = []string{"22.2.0"}
 	h.installed["go"] = []string{"1.25.0"}
 	file := filepath.Join(sl.Path, MiseLocalDotted)
-	render := func(env, ruby string) string {
-		out, err := RenderMiseLocal(nil, nil, map[string]string{"MINE": env}, map[string]string{"ruby": ruby, "node": "22.1.0"})
+	render := func(tools map[string]string, extra string) string {
+		out, err := RenderMiseLocal([]byte(readFile(t, filepath.Join(sl.MainClone, MiseLocalDotted))), StripKeys(h.pool.StripEnv), h.pool.SlotEnv(sl.Name), tools)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(out)
+		return string(out) + extra
 	}
-	writeFile(t, file, render("1", "4"))
+	want := render(map[string]string{"ruby": "4.0.10", "node": "22.1.0", "go": "1.25.0"}, "")
+	for _, extra := range []string{"", "\n[tasks.later]\nrun = \"true\"\n"} {
+		writeFile(t, file, render(map[string]string{"ruby": "4", "node": "22.1.0"}, extra))
+		if err := h.m.PinTools(h.ctx, h.pool); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, file); got != want {
+			t.Fatalf("file = %q, want %q", got, want)
+		}
+	}
+	// An entry that names no plain version is the adopted one's too.
+	writeFile(t, file, render(map[string]string{"ruby": "4", "node": "path:/elsewhere"}, ""))
 	if err := h.m.PinTools(h.ctx, h.pool); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := readFile(t, file), render("1", "4.0.10"); got != want {
-		t.Fatalf("file = %q, want %q", got, want)
+	if got := miseToolVersions([]byte(readFile(t, file)))["node"]; got != "22.2.0" {
+		t.Fatalf("node = %q, want the adopted 22.2.0", got)
 	}
-	large := render(strings.Repeat("x", pinFileMax), "4")
+	large := render(map[string]string{"ruby": "4"}, "\n# "+strings.Repeat("x", pinFileMax))
 	writeFile(t, file, large)
 	if err := h.m.PinTools(h.ctx, h.pool); err == nil || readFile(t, file) != large {
 		t.Fatalf("PinTools on a large file = %v", err)

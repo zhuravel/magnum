@@ -369,7 +369,7 @@ func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error {
 		if !slices.Contains([]string{store.SlotClaimed, store.SlotBusy, store.SlotHeld}, sl.State) {
 			continue
 		}
-		if err := m.pinTools(ctx, sl, tools); err != nil {
+		if err := m.pinTools(ctx, sl, pool, tools); err != nil {
 			if _, held := AsHold(err); !held {
 				errs = append(errs, fmt.Errorf("slots: the tool versions of %s: %w", sl.Name, err))
 			}
@@ -378,31 +378,31 @@ func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error {
 	return errors.Join(errs...)
 }
 
-// pinTools changes the entries of sl's file at an open selector and nothing
-// else: another tool's exact version is the one sl's installs are for.
-func (m *Manager) pinTools(ctx context.Context, sl store.Slot, tools map[string]string) error {
-	name := MiseLocalName(sl.MainClone)
-	b, err := readRendered(sl.Path, name)
+// pinTools renders sl's file anew (renderMiseFile) when it still has one of
+// tools at an open selector: from the main clone's file and the pool's config,
+// as a checkout does, never from what the slot's own file holds now. Another
+// tool's exact version there is kept, since sl's installs are for it.
+func (m *Manager) pinTools(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string) error {
+	b, err := readRendered(sl.Path, MiseLocalName(sl.MainClone))
 	if err != nil {
 		return err
 	}
-	have, pin := miseToolVersions(b), map[string]string{}
+	have, want, open := miseToolVersions(b), maps.Clone(tools), false
 	for tool, version := range tools {
-		if openSelectorRe.MatchString(have[tool]) && have[tool] != version {
-			pin[tool] = version
+		switch v := have[tool]; {
+		case openSelectorRe.MatchString(v):
+			open = open || v != version
+		case exactVersionRe.MatchString(v):
+			want[tool] = v
 		}
 	}
-	if len(pin) == 0 {
+	if !open {
 		return nil
 	}
 	if err := m.GuardLive(ctx, sl); err != nil {
 		return err
 	}
-	out, err := RenderMiseLocal(b, nil, nil, pin)
-	if err != nil {
-		return err
-	}
-	return m.writeTrusted(ctx, sl, name, out)
+	return m.renderMiseFile(ctx, sl, pool, want)
 }
 
 // readRendered reads the mise file name of checkout; nil when there is none

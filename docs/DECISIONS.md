@@ -29973,7 +29973,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     copy the main clone's file over the rendered one, and the slot would then run another version.
   - A slot in use since before this change still names the selector, and a continued round runs no checkout. The
     reconcile starts with those slots and gives their files the adopted version (`PinTools`), unless a person holds the
-    slot, and changes no other entry. An older exact version stays there until the next checkout, whose post_checkout installs for the new one.
+    slot: the file is rendered anew from the main clone's and the pool's config, as at a checkout. An older exact version stays there until the next checkout, whose post_checkout installs for the new one.
   - A resumed release renders the file and looks at its dependencies again, whatever its steps say. On 2026-12-25 the
     corrected config reached none of the slots stuck at `deps`, whose render_mise was done; one stuck at the schema
     reload has done `deps` too, on the version that fails.
