@@ -583,7 +583,7 @@ func TestLastLine(t *testing.T) {
 		{"token redacted", execx.Result{Stdout: []byte("token ghp_" + strings.Repeat("a", 36) + "\n")}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := lastLine(tc.res, tc.failed)
+			got := oneLine(lastLine(tc.res, tc.failed))
 			if tc.name == "token redacted" {
 				if strings.Contains(got, strings.Repeat("a", 36)) {
 					t.Errorf("lastLine kept a token: %q", got)
@@ -625,12 +625,25 @@ func TestAFailedRakeCommandsReasonIsTheLineAfterAborted(t *testing.T) {
 		{"the trailer alone: stdout's last line", execx.Result{Stdout: []byte("-- create_table(\"offers\")\nboom\n"), Stderr: []byte(trailer)}, true,
 			"boom"},
 		{"aborted! as the last line", execx.Result{Stderr: []byte("warning: x\nrake aborted!\n")}, true, "rake aborted!"},
+		{"a boot that fails before rake: the error above the backtrace", execx.Result{Stderr: []byte(
+			"/opt/ruby/bundler/definition.rb:691:in 'materialize': Gems are absent: json-2.9.1 (Bundler::GemNotFound)\n" +
+				"\tfrom /opt/ruby/bundler/setup.rb:32:in '<top (required)>'\n\tfrom bin/rails:3:in '<main>'\n")}, true,
+			"Gems are absent: json-2.9.1 (Bundler::GemNotFound)"},
+		{"a backtrace alone: stdout's last line", execx.Result{Stdout: []byte("loading\n"), Stderr: []byte("\tfrom bin/rails:3:in '<main>'\n")}, true, "loading"},
+		{"a native build: the compiler's error", execx.Result{Stderr: []byte("Gem::Ext::BuildError: ERROR: Failed to build gem native extension.\n" +
+			"./stats.h:9:10: fatal error: 'jemalloc/jemalloc.h' file not found\n1 error generated.\n\nIn Gemfile:\n  ruby-jemalloc\n")}, true,
+			"fatal error: 'jemalloc/jemalloc.h' file not found"},
+		{"a native build under aborted!: the compiler's error, as a checkout reads it", execx.Result{Stderr: []byte("rake aborted!\n" +
+			"ERROR: Failed to build gem native extension.\n./stats.h:9:10: fatal error: 'jemalloc/jemalloc.h' file not found\n" + trailer)}, true,
+			"fatal error: 'jemalloc/jemalloc.h' file not found"},
+		{"a frame right after aborted!", execx.Result{Stderr: []byte("rake aborted!\n/app/db/schema.rb:3:in 'load'\nMysql2::Error: gone\n" + trailer)}, true,
+			"Mysql2::Error: gone"},
 		{"a passing command keeps its last line", execx.Result{Stdout: []byte("rake aborted!\nnext\nlast\n")}, false, "last"},
 		{"redacted", execx.Result{Stderr: []byte("rake aborted!\nMysql2::Error: Access denied for " + token + trailer)}, true,
 			"Mysql2::Error: Access denied for"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := lastLine(tc.res, tc.failed)
+			got := oneLine(lastLine(tc.res, tc.failed))
 			if tc.name == "redacted" {
 				if strings.Contains(got, strings.Repeat("a", 36)) || !strings.HasPrefix(got, tc.want) {
 					t.Errorf("lastLine = %q, want %q and no token", got, tc.want)

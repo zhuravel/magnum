@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -436,22 +437,23 @@ func cause(r Reason, chain, output string, lines []string, ref string) (string, 
 	return lastSegment(chain), generic
 }
 
-// salient is the line of a command's output that names the failure: the first
+// salient is the line of a command's output that names the failure: a failed
+// native build's own cause (NativeBuildCause), else the first
 // "error:"/"fatal:" line, else the first line naming a failure, else the last
-// line; noise (progress, hints, version banners) never counts.
+// line; noise (progress, hints, version banners) and the frames of a
+// backtrace never count.
 func salient(lines []string) string {
-	for _, l := range lines {
-		if errorLineRe.MatchString(l) {
-			return l
-		}
+	if c := NativeBuildCause(lines); c != "" {
+		return c
 	}
-	for _, l := range lines {
-		if failLineRe.MatchString(l) {
-			return l
+	lines = slices.DeleteFunc(slices.Clone(lines), BacktraceFrame)
+	for _, re := range []*regexp.Regexp{errorLineRe, failLineRe} {
+		if i := slices.IndexFunc(lines, re.MatchString); i >= 0 {
+			return UncaughtError(lines[i])
 		}
 	}
 	if len(lines) > 0 {
-		return lines[len(lines)-1]
+		return UncaughtError(lines[len(lines)-1])
 	}
 	return ""
 }

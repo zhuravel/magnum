@@ -30,6 +30,7 @@ import (
 	"unicode"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -270,7 +271,11 @@ func (rd *round) runReadiness(ctx context.Context, c readinessCmd, env map[strin
 	}
 	res, err := rd.r.Exec.Run(ctx, cmd)
 	check.Duration = res.Duration.Round(100 * time.Millisecond).String()
-	check.LastLine = lastLine(res, err != nil)
+	line := lastLine(res, err != nil)
+	check.LastLine = oneLine(line)
+	if err != nil {
+		check.Cause = line
+	}
 	var exit *execx.ExitError
 	switch {
 	case err == nil:
@@ -412,7 +417,7 @@ func resetFailure(checks []agents.ReadinessCheck) (string, bool) {
 		switch {
 		case c.Kind != agents.ReadinessResetDB:
 		case c.Status == agents.ReadinessFailed:
-			return cmp.Or(c.LastLine, c.Detail), true
+			return cmp.Or(c.Cause, c.LastLine, c.Detail), true
 		case c.Status == agents.ReadinessTimeout:
 			return c.Detail, true
 		}
@@ -475,8 +480,12 @@ func (rd *round) readinessData() agents.Readiness {
 // rake task ends with a trailer ("Tasks: TOP => db:schema:load", "(See full
 // trace by running task with --trace)") and puts its cause on the line
 // after "<task> aborted!": for a failed command the first non-empty line
-// after the last "aborted!" is the line, else the last one that is not the
-// trailer.
+// after the last "aborted!" is the line, else the last one that is neither
+// the trailer nor a frame of a backtrace: a boot that fails before rake runs
+// ends in "from bin/rails:3:in '<main>'", under the error itself. What names a
+// failed native build comes first (attention.NativeBuildCause), as in the
+// slot manager's errors, so one fault reads the same from both. The line is
+// whole: the check shows it cut (oneLine).
 func lastLine(res execx.Result, failed bool) string {
 	streams := [][]byte{res.Stdout, res.Stderr}
 	if failed {
@@ -486,15 +495,18 @@ func lastLine(res execx.Result, failed bool) string {
 		s = bytes.TrimSuffix(s, []byte(execx.TruncationMarker))
 		lines := strings.Split(strings.TrimSpace(string(s)), "\n")
 		if failed {
-			if l := afterAborted(lines); l != "" {
+			if l := cmp.Or(cleanLine(attention.NativeBuildCause(lines)), afterAborted(lines)); l != "" {
 				return l
 			}
 		}
 		for _, line := range slices.Backward(lines) {
-			if failed && rakeTrailer(line) {
-				continue
+			if failed {
+				if rakeTrailer(line) || attention.BacktraceFrame(line) {
+					continue
+				}
+				line = attention.UncaughtError(line)
 			}
-			if l := oneLine(execx.Redact(line)); l != "" {
+			if l := cleanLine(line); l != "" {
 				return l
 			}
 		}
@@ -516,10 +528,10 @@ func afterAborted(lines []string) string {
 		return ""
 	}
 	for _, line := range lines[at+1:] {
-		if rakeTrailer(line) {
+		if rakeTrailer(line) || attention.BacktraceFrame(line) {
 			continue
 		}
-		if l := oneLine(execx.Redact(line)); l != "" {
+		if l := cleanLine(attention.UncaughtError(line)); l != "" {
 			return l
 		}
 	}
@@ -535,15 +547,19 @@ func rakeTrailer(line string) bool {
 
 // oneLine drops control characters and invalid UTF-8 from s, trims it and
 // cuts it to readinessLineMax runes.
-func oneLine(s string) string {
-	s = strings.ToValidUTF8(s, "")
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+func oneLine(s string) string { return textx.Clip(plainLine(s), readinessLineMax) }
+
+// cleanLine is a line of a command's output, redacted, without control
+// characters, and whole.
+func cleanLine(s string) string { return plainLine(execx.Redact(s)) }
+
+func plainLine(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
 		}
 		return r
-	}, s))
-	return textx.Clip(s, readinessLineMax)
+	}, strings.ToValidUTF8(s, "")))
 }
 
 // rubyVerdict judges a `ruby -v` that ran (slots.RubyPinned.Verdict).

@@ -47,6 +47,9 @@ type ReadinessCheck struct {
 	// into a prompt.
 	LastLine string `json:"last_line,omitempty"`
 	Duration string `json:"duration"` // e.g. "4.2s"
+	// Cause is a failed command's LastLine before the cut, for the engine's
+	// comparison of two slots' failures; it goes into no file or prompt.
+	Cause string `json:"-"`
 }
 
 // Readiness is the readiness step's outcome as a judge prompt shows it. The

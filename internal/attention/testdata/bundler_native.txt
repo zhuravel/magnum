@@ -1,0 +1,32 @@
+Fetching gem metadata from https://rubygems.org/.........
+Installing json 2.9.1 with native extensions
+Installing ruby-jemalloc 0.4.2 with native extensions
+Gem::Ext::BuildError: ERROR: Failed to build gem native extension.
+
+    current directory: /pool/example/.bundle/ruby/4.1.0/gems/ruby-jemalloc-0.4.2/ext/jemalloc
+/opt/ruby/4.1.0/bin/ruby -I/opt/ruby/4.1.0/lib/ruby/4.1.0 extconf.rb
+creating Makefile
+
+    current directory: /pool/example/.bundle/ruby/4.1.0/gems/ruby-jemalloc-0.4.2/ext/jemalloc
+make DESTDIR\= sitearchdir\=./.gem.20261225-48213-x7k2pq sitelibdir\=./.gem.20261225-48213-x7k2pq
+compiling jemalloc_stats.c
+In file included from jemalloc_stats.c:4:
+./stats.h:9:10: fatal error: 'jemalloc/jemalloc.h' file not found
+    9 | #include <jemalloc/jemalloc.h>
+      |          ^~~~~~~~~~~~~~~~~~~~~
+1 error generated.
+make: *** [jemalloc_stats.o] Error 1
+
+make failed, exit code 2
+
+Gem files will remain installed in /pool/example/.bundle/ruby/4.1.0/gems/ruby-jemalloc-0.4.2 for inspection.
+Results logged to /pool/example/.bundle/ruby/4.1.0/extensions/arm64-darwin-27/4.1.0/ruby-jemalloc-0.4.2/gem_make.out
+
+  /opt/ruby/4.1.0/lib/ruby/4.1.0/rubygems/ext/builder.rb:125:in 'Gem::Ext::Builder.run'
+  /opt/ruby/4.1.0/lib/ruby/4.1.0/bundler/installer/parallel_installer.rb:133:in 'Bundler::ParallelInstaller#do_install'
+
+An error occurred while installing ruby-jemalloc (0.4.2), and Bundler cannot
+continue.
+
+In Gemfile:
+  ruby-jemalloc
