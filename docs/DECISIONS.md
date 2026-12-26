@@ -29933,30 +29933,42 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The adopted version. The registry keeps one exact version per pool and tool (kv `pool.<repo>.tool.<tool>`), and
     every render of the pool's slots and of its eval cases writes that one (`slots.ToolSource`). A pool with none takes
     the version its base pins when that is installed and selected, else the newest installed match. A record that the
-    selector no longer matches goes the same way. An exact selector, and one with no installed match, is rendered as
+    selector no longer matches goes the same way. A `mise ls` or a read of the base that fails is an error, and the
+    render is tried again: the selector in its place would run whatever is installed next. An exact selector, and one with no installed match, is rendered as
     before, so no render makes mise install what it did not install before. The one exception is an adopted version that
     was uninstalled: it stays, with one `pool.tool_missing` warning, since an untried version must not come in that way.
   - The trial (`slots.Manager.TryTool`, queued by the reconcile: `tool_trials.go`). The candidate is the newest installed
-    match above the adopted version. It gets one free slot, on the heavy worker when it is idle, with no memory hold,
-    drain, pause or service down, and two free slots or more. The slot goes from free to provisioning as in a repair, so
-    no round claims it and no new state is needed. It is reset to the base as fetched then, and runs setup,
-    post_checkout, reset_db and a round's prepare and ready commands. The trial writes no step rows and no last error:
-    its failure is the version's, never the slot's, and a trial that a stop cut has no step to resume after, so the
-    provisioning that the next start resumes runs all of them on the adopted version.
+    match above the adopted version. It gets one free slot of the pool's layout, on the heavy worker when it is idle,
+    with no memory hold, drain, pause (yours too), service down or broken slot in the pool. After the fetch of the base,
+    one transaction takes the slot (`store.TakeSpareSlot`): it must be free, unpinned and unheld, and another such slot
+    must stay for a round. It goes to provisioning, so no new state is needed. The guard runs right before the reset, so
+    a person's commit made meanwhile stays. The slot then runs setup, post_checkout, reset_db, a round's prepare and
+    ready commands and its `ruby -v` check. The candidate must still be installed, mise installs none by itself
+    (`MISE_AUTO_INSTALL_DISABLE_TOOLS`), and `MISE_<TOOL>_VERSION` in the environment of mise itself keeps each setup
+    command on it, also after one that wrote the mise file.
+  - The way back. A slot that a trial took is marked by its id (kv `slot.<id>.tool_trial`) until all of that passed on
+    the version it ends on. After a failure the same proof runs on the adopted version, and so it does when a start or a
+    repair finds the mark, since a reset_db cut short leaves half a database. A slot that fails there is broken. One
+    whose guard refuses, or whose service is down, waits as provisioning.
   - A failure is one info event and a line in `magnum status` and doctor. It holds until the fingerprint of the base's
-    lockfiles and pins changes, and a day at least. A failure that says nothing about the version is tried again after a
+    lockfiles and pins changes, and a day at least: once a day the heavy worker fetches the base and compares it with the
+    commit that was tried. A failure that says nothing about the version is tried again after a
     day whatever the fingerprint: the slot then failed on the adopted version too (it is broken as any slot), or nothing
     ran on the version yet. One while a service of the machine is down records nothing.
-  - post_checkout runs again in a slot whose rendered version changed: lock_sha now covers the versions in the
-    checkout's local mise file. Without it a slot at an unchanged lockfile would run the new version with none of the
+  - post_checkout runs again in a slot whose rendered version changed: lock_sha now covers the versions that were
+    rendered into the checkout. Without it a slot at an unchanged lockfile would run the new version with none of the
     gems of its PR. The first checkout or release of each slot of a pool with mise_tools after this change runs it once.
-  - The file is rendered again before the provisioning's post_checkout. A setup may copy the main clone's file over the
-    rendered one, and a trial would then have passed on another version.
+  - The mise file, and no other copied file, is rendered again before the provisioning's post_checkout. A setup may
+    copy the main clone's file over the rendered one, and the slot would then run another version.
+  - A slot in use since before this change still names the selector, and a continued round runs no checkout. The
+    reconcile starts with those slots and gives their files the adopted version (`PinTools`), unless a person holds the
+    slot. An older exact version stays there until the next checkout, whose post_checkout installs for the new one.
   - A resumed release renders the file and looks at its dependencies again, whatever its steps say. On 2026-12-25 the
     corrected config reached none of the slots stuck at `deps`, whose render_mise was done; one stuck at the schema
     reload has done `deps` too, on the version that fails.
   Rejected: a config key for the trials (the selector says it); installing a newer version to try it (magnum would
-  choose what the machine holds); trying an older candidate while the newest one's failure stands (an exact selector or
+  choose what the machine holds); a failure record per version, and clearing the records of a removed tool or pool (each
+  costs one more trial at most); trying an older candidate while the newest one's failure stands (an exact selector or
   a narrower one, `"4.0"`, does that). Tests: TestANewerInstalledVersionReachesNoSlotBeforeItsTrialPassed (the incident),
   TestAFailedTrialLeavesThePoolOnItsVersion, TestAFailedVersionIsTriedAgainOnceTheBaseChanged,
   TestATrialWhoseSlotFailsOnTheOldVersionTooProvesNothing, TestATrialDuringAnOutageIsNoAnswer,
@@ -29964,6 +29976,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestATrialStaysOnItsVersionAfterASetupThatWritesTheMiseFile, TestATrialTakesOnlyAFreeSlot,
   TestAResumedReleaseRendersTheMiseFileAgain, TestAnAdoptedVersionThatIsNoLongerInstalledStays, TestThePoolsFirstVersion,
   TestAChangedSelectorDropsTheAdoptedVersion, TestASelectorSelectsWholeVersionParts, TestNoToolTrialWithoutRoom,
+  TestAVersionThatCannotBeLookedUpStopsTheRender, TestATrialYieldsToWhatCameDuringItsFetch,
+  TestATrialNeverResetsAPersonsCommit, TestAWayBackDuringAnOutageWaits, TestEverySetupCommandOfATrialRunsOnTheCandidate,
+  TestATrialInstallsNoVersion, TestACandidateThatIsUninstalledIsNotTried, TestAFixThatLandsDuringATrialIsTried,
+  TestATrialFailsOnALoginShellThatRunsAnotherRuby, TestASlotInUseWithASelectorInItsFileGetsTheAdoptedVersion,
   TestAPooledCaseWorktreeRunsTheVersionThePoolAdopted and TestStatusAndDoctorNameAToolVersionThatDoesNotWorkYet. No new
   dependencies.
 

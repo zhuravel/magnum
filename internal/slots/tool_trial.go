@@ -38,6 +38,7 @@ func (m *Manager) tried(ctx context.Context, sl store.Slot) (bool, error) {
 // TryTool tries c's version in slot of pool, and adopts it when it works. A
 // version that failed before is tried again only when the base, fetched
 // first, changed since (sameBase); else nothing happens.
+//
 // The slot is taken in one transaction that needs it free, unpinned, not
 // held and not the pool's last free one (store.TakeSpareSlot), after the
 // fetch of the base, and is then proved on the version (prove). When it
@@ -138,9 +139,9 @@ var envToolRe = regexp.MustCompile(`^[a-z0-9]+$`)
 
 // trialEnv is the environment of mise itself in the trial of c: it installs
 // no version of the tool, and runs c's whatever a setup command wrote into
-// the checkout's mise file (both seen with mise 2026.12.16). A tool with another kind of name
-// ("npm:…") has only the file, rendered before setup and before
-// post_checkout.
+// the checkout's mise file (both seen with mise 2026.12.16). A tool with
+// another kind of name ("npm:…") has only the file, rendered before setup
+// and before post_checkout.
 func trialEnv(c ToolCandidate) map[string]string {
 	env := map[string]string{noInstallKey: c.Tool}
 	if envToolRe.MatchString(c.Tool) {

@@ -16758,10 +16758,12 @@ type Slots interface {
 	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
 	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
-	// ToolCandidate and TryTool move a pool to a newer tool version once it
+	// PinTools gives the slots in use that still name a selector the versions
+	// their pool adopted; ToolCandidate and TryTool move a pool to a newer tool version once it
 	// passed a trial in one free slot (tool_trials.go).
+	PinTools(ctx context.Context, pool config.Pool) error
 	ToolCandidate(ctx context.Context, pool config.Pool) (slots.ToolCandidate, bool, error)
-	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate, ready config.Readiness) (cause string, err error)
+	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate) (cause string, err error)
 }
     Slots is the part of *slots.Manager the engine drives.
 
@@ -41119,8 +41121,6 @@ const (
 	// ReadinessFile is the JSON file the readiness step writes into the
 	// round's report directory, next to the judge's result file.
 	ReadinessFile = "readiness.json"
-	// RubyCheckCommand is the built-in Ruby check's command.
-	RubyCheckCommand = "ruby -v"
 )
 const (
 	ReplyFixed   = "fixed"
@@ -45330,6 +45330,9 @@ const Refused3730 = "MySQL error 3730 (a table the schema does not know refers t
     Refused3730 names MySQL's refusal in the errors and events of a reset that
     hit it.
 
+const RubyCheckCommand = "ruby -v"
+    RubyCheckCommand is the Ruby check's command.
+
 const SaveCap = 50 << 20
     SaveCap bounds what one save keeps, the patch and the untracked files
     together: past it, a path's patch or a file is left out and named.
@@ -45745,6 +45748,10 @@ type Deps struct {
 	// (resetSchema): a reload that failed while a service was down breaks
 	// nothing. nil asks nothing.
 	ServiceDown func(ctx context.Context, pool config.Pool) string
+	// Readiness is a repository's prepare and ready commands
+	// (config.Config.ReadinessFor), which prove a slot in a tool trial
+	// (TryTool); nil tries none.
+	Readiness func(repo string) config.Readiness
 	// FreeDiskBytes returns the free bytes of the filesystem holding path;
 	// nil uses statfs.
 	FreeDiskBytes func(path string) (uint64, error)
@@ -46002,6 +46009,14 @@ func (m *Manager) Pin(ctx context.Context, slot store.Slot) error
     Pin marks the slot pinned: no automatic claim, checkout, release or removal
     until Unpin.
 
+func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error
+    PinTools renders the local mise file of each slot of pool in use that still
+    names a selector for one of its mise_tools, as slots checked out before
+    their pool's versions were exact do: a continued round runs no checkout,
+    so it would run whatever is installed next. A slot that is pinned, held or
+    a person's (GuardLive) waits for the next call, and a file magnum did not
+    render is left alone.
+
 func (m *Manager) PreparePerPR(ctx context.Context, sl store.Slot, p PerPRPlan) error
     PreparePerPR renders the main clone's local mise file into the worktree
     under its name (MiseLocalName; strip list removed, the per-PR env set,
@@ -46214,8 +46229,8 @@ func (m *Manager) ShellCmd(dir string, env map[string]string, script, label stri
 func (m *Manager) ToolCandidate(ctx context.Context, pool config.Pool) (c ToolCandidate, ok bool, err error)
     ToolCandidate finds the next version of one of pool's mise_tools to try:
     the newest installed match of its selector, when it is newer than the
-    adopted one and no failed trial of it stands (at most one a day, and only
-    once the base's lockfiles or pins changed). ok is false when there is none.
+    adopted one and no trial of it failed within toolRetryAfter (TryTool then
+    looks whether the base changed since). ok is false when there is none.
     On the way it adopts a version for a tool that has none, and says once
     (pool.tool_missing) when an adopted version is no longer installed: that one
     stays, since the base works on it, and mise installs it again.
@@ -46232,24 +46247,25 @@ func (m *Manager) TryClone(ctx context.Context, watch config.Watch, repo, mainCl
     another clone step is *CloneBusy at once; a clone that fails leaves nothing
     at mainClone.
 
-func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c ToolCandidate, ready config.Readiness) (cause string, err error)
-    TryTool tries c's version in free slot of pool, and adopts it when it
-    works. The slot is taken as a repair takes one (free to provisioning,
-    so no round can claim it), reset to the pool's base as it is now, and set
-    up there on the version: the pool's setup, its checks, post_checkout,
-    reset_db, then the prepare and ready commands of a round (ready). When
-    all pass, the version is the pool's from every checkout's next render on,
-    and the slot is free with it. A failure is recorded with its cause (cause,
-    for the pool.tool_trial_failed event and ToolNotes), writes nothing as the
-    slot's own failure, and the slot is set up again on the adopted version.
+func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c ToolCandidate) (cause string, err error)
+    TryTool tries c's version in slot of pool, and adopts it when it works. A
+    version that failed before is tried again only when the base, fetched first,
+    changed since (sameBase); else nothing happens.
+
+    The slot is taken in one transaction that needs it free, unpinned, not held
+    and not the pool's last free one (store.TakeSpareSlot), after the fetch
+    of the base, and is then proved on the version (prove). When it passes,
+    the version is the pool's from every checkout's next render on, and the
+    slot is free with it. A failure is recorded with its cause (cause, for the
+    pool.tool_trial_failed event and ToolNotes), writes nothing as the slot's
+    own failure, and the slot is proved again on the adopted version (wayBack).
 
     err is a trial without an answer: the slot was not to be had (ErrHold,
     store.ErrConflict, ErrLowDisk: nothing changed), a service of the machine
-    was down, its checkout could not be readied, ctx ended, or the slot's setup
-    failed on the adopted version too, which leaves it broken as any slot.
-    A trial that a stop cut leaves the slot provisioning with no step done
-    (trialSteps records none), so the provisioning that the daemon's next
-    reconcile resumes runs all of them, on the adopted version.
+    was down, its checkout could not be readied, ctx ended, or the slot failed
+    on the adopted version too, which leaves it broken as any slot. A trial or a
+    way back that a stop cut leaves the slot provisioning and marked (triedKey):
+    the provisioning that the daemon's next reconcile resumes is its way back.
 
 func (m *Manager) Unpin(ctx context.Context, slot store.Slot) error
     Unpin hands the slot back to automation: pinned and hold_reason are cleared,
@@ -46311,6 +46327,30 @@ type RecreateRefusal struct{ Slot, Why string }
 
 func (r RecreateRefusal) Error() string
 
+type RubyPinned struct {
+	Source  string // the file: .mise.local.toml, mise.local.toml, .mise.toml, mise.toml or .ruby-version
+	Version string // digits and dots ("3.3.4", "3.3"); "" when the pin names no version this check can compare ("latest", a path)
+}
+    RubyPinned is the Ruby version a checkout pins.
+
+func RubyPin(checkout string) (RubyPinned, bool)
+    RubyPin reads the Ruby version the checkout pins: the [tools] ruby of the
+    first of .mise.local.toml, mise.local.toml, .mise.toml and mise.toml that
+    has one, else .ruby-version. That is mise's own order ("Every local file
+    overrides every shared file in the same directory", and each dotted file
+    its undotted one: https://mise.jdx.dev/configuration.html), so a ruby
+    that the rendered local mise file sets (a pool's mise_tools) is the pin
+    over the one an old commit's mise.toml has. These files belong to the PR,
+    so they are read through an os.Root confined to the checkout, size-limited,
+    and only a dotted version ever leaves this function.
+
+func (p RubyPinned) Label() string
+    Label names the version in a message.
+
+func (p RubyPinned) Verdict(line string) (detail string, ok bool)
+    Verdict judges a `ruby -v` that ran and whose last line is line: the version
+    it printed must match the pin (a pin of "3.3" accepts any 3.3.x).
+
 type SaveFailure struct {
 	Slot  string    `json:"slot"`
 	Kind  string    `json:"kind"`
@@ -46354,14 +46394,15 @@ type ToolCandidate struct{ Tool, Version, From string }
     adopt (TryTool): newer than From, the adopted one.
 
 type ToolSource struct {
-	Store *store.Store // nil: no version is recorded
+	// Get reads a record of the registry (store.Store.GetKV).
+	Get func(ctx context.Context, key string) (string, bool, error)
+	// Store records what a pool adopts; nil records nothing: a dry run, an
+	// eval replay.
+	Store *store.Store
 	Run   execx.Runner
 	Git   *gitx.Client
 	Mise  string // "" = "mise"
-	// ReadOnly records nothing: a dry run, an eval replay.
-	ReadOnly bool
-	Now      func() time.Time
-	Log      func(format string, args ...any)
+	Now   func() time.Time
 }
     ToolSource resolves a pool's mise_tools to the versions its checkouts run.
 
@@ -46369,19 +46410,22 @@ func (s ToolSource) Versions(ctx context.Context, pool config.Pool) (map[string]
     Versions is pool's mise_tools as its checkouts' local mise files get them:
     an open selector as the version the pool adopted, any other as it is. A tool
     with no adopted version, or one the selector no longer selects (the config
-    changed), adopts the version the pool's base pins when it is installed and
-    selected, else the newest installed match; with none installed, or when mise
-    cannot list them, the selector stays and nothing is recorded.
+    changed), adopts the version the pool's base pins when it is installed
+    and selected, else the one mise takes of those installed (miseMatch);
+    with none installed the selector stays and nothing is recorded. A listing or
+    a read of the base that fails is an error: the selector in its place would
+    run whatever is installed next.
 
 type ToolTrial struct {
 	Version string `json:"version"`
 	// Cause is the failure's one line, with the step that failed first.
 	Cause string `json:"cause"`
 	// Fingerprint is that of the base's files a version depends on
-	// (toolFingerprint) at the trial: the version is tried again only once
-	// it changed.
-	Fingerprint string    `json:"fingerprint"`
-	At          time.Time `json:"at"`
+	// (toolFingerprint) at the commit tried: the version is tried again only
+	// once it changed.
+	Fingerprint string `json:"fingerprint"`
+	// At is the trial, or the last look that found the base unchanged.
+	At time.Time `json:"at"`
 	// Unproven: the failure says nothing about the version (the slot's setup
 	// then failed on the adopted one too, or nothing ran on it), which is tried again after
 	// toolRetryAfter whatever the fingerprint.
@@ -51541,6 +51585,12 @@ func (s *Store) StopOpenCritiques(ctx context.Context, detail string, at time.Ti
     StopOpenCritiques ends every critique still running (a daemon that stopped
     mid-critique: no critique survives a restart) as stopped, with detail,
     and reports how many.
+
+func (s *Store) TakeSpareSlot(ctx context.Context, slotID int64, to, key, value string) error
+    TakeSpareSlot atomically moves pool slot slotID from free (unpinned,
+    no hold_reason) to state to and sets the kv key to value, only while another
+    such slot of its repository stays free. Else it is ErrConflict and nothing
+    changed.
 
 func (s *Store) TransitionAutoApproval(ctx context.Context, id int64, from []string, to string, set func(*AutoApprovalUpdate)) error
     TransitionAutoApproval moves approval id to state to only if its state is
