@@ -629,8 +629,8 @@ func TestReleaseResumesAfterCrash(t *testing.T) {
 	if n := len(h.run.gitCalls("switch")); n != 0 {
 		t.Fatalf("resume repeated the placeholder reset (%d)", n)
 	}
-	if n := len(h.run.gitCalls("fetch")); n != 0 {
-		t.Fatalf("resume repeated fetch_base (%d)", n)
+	if n := len(h.run.gitCalls("fetch")); n != 1 {
+		t.Fatalf("resume fetched %d times, want once: its look whether the base moved", n)
 	}
 	if got := h.slot(sl.Name); got.State != store.SlotFree {
 		t.Fatalf("state = %s", got.State)

@@ -1141,7 +1141,8 @@ func (w *setupWatch) tryable(ctx context.Context, r *SharedSetup) (pick store.Sl
 
 // trySlot is one try, on the heavy worker, of the failure that opened at
 // since: the automatic repair of a broken slot, with the schema load when
-// that is what failed there (ProveSchema), or the resumed release. The watch
+// that is what failed there (ProveSchema), or the resumed release, both on the
+// base as it is now (slots.Repair, slots.Release). The watch
 // notes its end (step). A failed one counts, and the next waits longer. A
 // slot whose failure the watch recorded as another one, or whose release
 // failed before the slot's own steps began (a park, say), leaves the failure

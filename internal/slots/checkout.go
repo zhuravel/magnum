@@ -517,9 +517,12 @@ func (m *Manager) markSchema(ctx context.Context, sl store.Slot, pool config.Poo
 // reset_db failed in BreakAfterResetFailures rounds in a row) and
 // mark_free (store.ReleaseSlot: free, pr_id cleared, assignment closed with
 // reason). A releasing or dirty_schema slot resumes after its last completed
-// step (render_mise and deps run again whatever they did: stepAgain), after Guard ran again: whatever a human did since the last attempt
-// refuses the release before its next destructive step. Per-PR slots are
-// removed instead (RemovePRWorktree semantics).
+// step (render_mise and deps run again whatever they did: stepAgain), after
+// Guard ran again: whatever a human did since the last attempt refuses the
+// release before its next destructive step. One past its reset starts again
+// at the fetch when origin/<base> moved since (releaseOnNewBase): what failed
+// may be fixed there. Per-PR slots are removed instead (RemovePRWorktree
+// semantics).
 func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error {
 	if m.d.DryRun {
 		m.dryRun("release %s (%s)", slot.Name, reason)
@@ -550,6 +553,9 @@ func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool
 		if err := m.Guard(ctx, sl); err != nil {
 			return err
 		}
+		if err := m.releaseOnNewBase(ctx, subject, sl, pool); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("slots: release %s in state %s: %w", sl.Name, sl.State, store.ErrConflict)
 	}
@@ -576,26 +582,7 @@ func (m *Manager) releaseSteps(ctx context.Context, subject string, sl store.Slo
 		return err
 	}
 	if err := m.step(ctx, subject, "reset", func(ctx context.Context) error {
-		// As switchTo: the commit the reset moves HEAD to is written first, so
-		// the guard of a resumed release takes HEAD there as magnum's own
-		// reset when something fails before checked_out_sha is cleared.
-		base, err := m.git.RevParse(ctx, sl.MainClone, "origin/"+pool.Base)
-		if err != nil {
-			return err
-		}
-		if err := m.d.Store.SetKV(ctx, switchingKey(sl.ID), base); err != nil {
-			return err
-		}
-		if err := m.discarding(ctx, sl, "the release's reset to origin/"+pool.Base); err != nil {
-			return err
-		}
-		if err := m.git.ResetPlaceholder(ctx, sl.Path, placeholder(sl), pool.Base); err != nil {
-			return err
-		}
-		if err := m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("checked_out_sha", nil) }); err != nil {
-			return err
-		}
-		return m.d.Store.DeleteKV(ctx, switchingKey(sl.ID))
+		return m.resetToBase(ctx, sl, pool, "the release's reset to origin/"+pool.Base)
 	}); err != nil {
 		return err
 	}

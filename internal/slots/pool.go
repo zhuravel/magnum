@@ -25,7 +25,8 @@ import (
 // placeholder_branch = name) is written first, then the steps of subject
 // "slot:<name>" run: worktree_add (fetch origin/<base>, `git worktree add
 // --no-track -b <name> <path> origin/<base>`, skipped when the path is
-// already a worktree), render_mise, setup (each pool.setup command through
+// already a worktree, which is moved to origin/<base>: moveToBase),
+// render_mise, setup (each pool.setup command through
 // mise exec, 45m, logged to logs/provision-<name>.log), verify_marker
 // (tmp/.worktree-db-slug == name), verify_dbs (every pool database exists),
 // post_checkout (each pool.post_checkout command through mise exec, 30m,
@@ -221,7 +222,10 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 		}
 	}
 	if err := m.step(ctx, subject, "worktree_add", func(ctx context.Context) error {
-		return m.ensurePoolWorktree(ctx, sl, pool)
+		if err := m.ensurePoolWorktree(ctx, sl, pool); err != nil {
+			return err
+		}
+		return m.moveToBase(ctx, sl, pool)
 	}); err != nil {
 		return err
 	}
@@ -448,8 +452,11 @@ func (m *Manager) NextSlotNumber(ctx context.Context, pool config.Pool) (int, er
 
 // Repair re-runs provisioning (render, setup, verification, post_checkout)
 // for a free, broken, provisioning or lost slot; a missing worktree is added
-// again. The slot ends free, its PR and open assignment released (reason
-// "repaired"). A pinned or held slot is refused (ErrHold): Unpin it first.
+// again, and one that origin/<base>, fetched first, moved past is reset to it
+// (moveToBase). The slot ends free, its PR and open assignment released
+// (reason "repaired"). A pinned or held slot is refused (ErrHold): Unpin it
+// first. So is one whose checkout would move under a person or off their work
+// (Guard).
 func (m *Manager) Repair(ctx context.Context, slot store.Slot, pool config.Pool) error {
 	if m.d.DryRun {
 		m.dryRun("repair %s (%s)", slot.Name, strings.Join(provisionScripts(pool), ", "))
@@ -470,6 +477,9 @@ func (m *Manager) Repair(ctx context.Context, slot store.Slot, pool config.Pool)
 	}
 	if r := store.Deref(sl.HoldReason); r != "" {
 		return ErrHold{Reason: r, Detail: sl.Name + " is held; unpin it before a repair"}
+	}
+	if err := m.guardRepair(ctx, sl, pool); err != nil {
+		return fmt.Errorf("slots: repair %s: %w", sl.Name, err)
 	}
 	if err := m.reviveSlot(ctx, sl, "slot:"+sl.Name, store.SlotProvisioning, "repaired", nil); err != nil {
 		return fmt.Errorf("slots: repair %s: %w", sl.Name, err)

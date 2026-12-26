@@ -3388,7 +3388,9 @@ So add the line after `make build`, check it with `bin/magnum config`, then run 
 `magnum factory install --drain`, magnum first; the daemons read the config at their start, so a line added
 later needs both restarted again. Before going back to an older build, remove the lines.
 
-`magnum slots repair <slot>` provisions the slot again and puts it back in the pool. The daemon runs
+`magnum slots repair <slot>` provisions the slot again and puts it back in the pool. It fetches the base
+branch first. When the base moved, the checkout moves to it, and what tracked files held is saved. The
+repair is refused when a person works in the slot then, or has commits there on no remote. The daemon runs
 that repair by itself on a broken pool slot: at a tick when its heavy worker has nothing else to do (no
 provisioning, release or slot request queued or running), on one slot at a time, the one broken longest
 first, and on the same slot again no sooner than `[daemon] slot_auto_repair_every` (default `6h`; `"0"`
@@ -3409,7 +3411,7 @@ else to do and no step of its release runs (the newest `slot:<name>:release` ste
 this daemon wrote less than 2 hours ago), with a `slot.release_resumed` event. It is the eviction's job:
 the PR is reserved, its sessions parked, and the release goes on after its last completed step once its
 guard allows it (a pin, a person's work or a drifted HEAD refuse it, and it is tried again half an hour
-later); the slot of a closing PR is cleanup's. After 3 resumed releases of one slot in a row that failed,
+later), or from the fetch on when the base branch moved since; the slot of a closing PR is cleanup's. After 3 resumed releases of one slot in a row that failed,
 the reconcile stops resuming it: a `slot.release_given_up` warning and one toast ("slot review4 (releasing):
 its release failed 3 times in a row, so magnum stops resuming it. Fix the cause, then `magnum release
 review4` (`magnum slots repair review4` once it is broken).") say so, and the slot is resumed again only
@@ -3473,7 +3475,7 @@ While it is open:
   whose last error is this one gets the attempts of its head back, and goes back in line if it was parked for it. One
   whose head is reviewed already goes back to reviewed, with no new review.
 - Magnum repairs one of its slots (with the schema reset, if that failed) or resumes its release, 30 minutes after the
-  first failure. The wait doubles after each failed try, up to `[daemon] slot_auto_repair_every` (`"0"` turns the
+  first failure, on the base branch as it is then. The wait doubles after each failed try, up to `[daemon] slot_auto_repair_every` (`"0"` turns the
   tries off). A new build or a changed config makes the next try due at once. No other automatic repair or resumed
   release touches its slots, and no slot is added to the pool while a slot failed on the base branch.
 - Only a slot's or a PR's latest failure counts. One that fails on something else gets its own alert and repair.

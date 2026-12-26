@@ -30077,6 +30077,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   reader misses. Events and logs from before stay as they are. Tests:
   TestACommandsTextNamesItsVariablesWithoutTheirValues, TestAFailedPoolScriptShowsNoValueOfItsEnv,
   TestAResetLoadLineCarriesTheValuesOfTheSlotsEnv.
+- **A slot is tried again on the base as it is now** (2026-12-26). A release that stopped at its dependencies had its
+  fetch and its reset done, so each resumption, also a try of a shared setup failure, ran on the checkout of the first
+  one, and a repair kept the worktree it found. A lockfile broken on the base thus kept every slot of the pool out after
+  its fix had landed.
+  - A resumed release past its reset fetches the base. When its checkout is not at it, the release starts a new step
+    generation (`slot.base_moved`) and runs from the fetch on. A stop in it resumes as in any release.
+  - A repair fetches too, and its `worktree_add` moves a worktree it found in place. The guard runs before the repair
+    takes the slot's PR away and again before the reset. When it refuses, the slot stays broken.
+  - Both save what the reset discards, as a release's first reset does. When the base did not move, or cannot be
+    fetched, the try goes on in the checkout as it is: the cause may have been the machine's.
+  Rejected: a fetch for the tries of a shared failure alone (one slot that fails on a broken base is as stuck), and a
+  failed fetch that stops the try. Tests: TestAResumedReleaseRunsOnTheCurrentBase,
+  TestAResumedReleaseOnANewBaseLosesNoWork, TestAStopWhileAReleaseMovesToANewBaseLosesNothing,
+  TestAResumedReleaseGoesOnWithoutTheFetch, TestARepairRunsOnTheCurrentBase, TestARepairOnANewBaseLosesNoWork,
+  TestARepairOnTheSameBaseLeavesTheCheckoutAsItIs.
 
 ## The factory (2026-11-03)
 

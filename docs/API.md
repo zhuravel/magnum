@@ -46249,16 +46249,17 @@ func (m *Manager) ProveSchema(ctx context.Context, sl store.Slot) error
 func (m *Manager) ProvisionPool(ctx context.Context, pool config.Pool, n int) error
     ProvisionPool provisions pool slot number n (name pool.Slot(n),
     path pool.Path(n)). The slot row (state provisioning, kind pool,
-    db_slug and placeholder_branch = name) is written first, then the
-    steps of subject "slot:<name>" run: worktree_add (fetch origin/<base>,
-    `git worktree add --no-track -b <name> <path> origin/<base>`, skipped when
-    the path is already a worktree), render_mise, setup (each pool.setup command
-    through mise exec, 45m, logged to logs/provision-<name>.log), verify_marker
-    (tmp/.worktree-db-slug == name), verify_dbs (every pool database exists),
-    post_checkout (each pool.post_checkout command through mise exec, 30m,
-    logged there too, then lock_sha, the hash of the lockfiles and of the
-    commands it ran: that of a run, not of a setup that may install less) and
-    mark_free (provisioning → free, slot_databases).
+    db_slug and placeholder_branch = name) is written first, then the steps
+    of subject "slot:<name>" run: worktree_add (fetch origin/<base>, `git
+    worktree add --no-track -b <name> <path> origin/<base>`, skipped when the
+    path is already a worktree, which is moved to origin/<base>: moveToBase),
+    render_mise, setup (each pool.setup command through mise exec, 45m,
+    logged to logs/provision-<name>.log), verify_marker (tmp/.worktree-db-slug
+    == name), verify_dbs (every pool database exists), post_checkout (each
+    pool.post_checkout command through mise exec, 30m, logged there too,
+    then lock_sha, the hash of the lockfiles and of the commands it ran: that of
+    a run, not of a setup that may install less) and mark_free (provisioning →
+    free, slot_databases).
 
     A slot that is already provisioned is left alone (nil). A provisioning
     slot resumes at the first step without an ok row; a removed or broken one
@@ -46317,8 +46318,9 @@ func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool
     dirty_schema slot resumes after its last completed step (render_mise
     and deps run again whatever they did: stepAgain), after Guard ran again:
     whatever a human did since the last attempt refuses the release before its
-    next destructive step. Per-PR slots are removed instead (RemovePRWorktree
-    semantics).
+    next destructive step. One past its reset starts again at the fetch when
+    origin/<base> moved since (releaseOnNewBase): what failed may be fixed
+    there. Per-PR slots are removed instead (RemovePRWorktree semantics).
 
 func (m *Manager) Remove(ctx context.Context, slot store.Slot, pool config.Pool, force bool) error
     Remove tears a pool slot down: steps of subject "slot:<name>:remove" are
@@ -46347,8 +46349,11 @@ func (m *Manager) RemovePRWorktree(ctx context.Context, slot store.Slot, force b
 func (m *Manager) Repair(ctx context.Context, slot store.Slot, pool config.Pool) error
     Repair re-runs provisioning (render, setup, verification, post_checkout)
     for a free, broken, provisioning or lost slot; a missing worktree is added
-    again. The slot ends free, its PR and open assignment released (reason
-    "repaired"). A pinned or held slot is refused (ErrHold): Unpin it first.
+    again, and one that origin/<base>, fetched first, moved past is reset to
+    it (moveToBase). The slot ends free, its PR and open assignment released
+    (reason "repaired"). A pinned or held slot is refused (ErrHold): Unpin it
+    first. So is one whose checkout would move under a person or off their work
+    (Guard).
 
 func (m *Manager) Reserve(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)
     Reserve hands a free pool slot to pr without touching the PR's state,
