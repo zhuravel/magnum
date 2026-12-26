@@ -63,6 +63,11 @@ func TestNoToolTrialWithoutRoom(t *testing.T) {
 				h.t.Fatal("no pause")
 			}
 		},
+		"the operator's pause": func(h *harness) { h.e.setKV(h.ctx, store.KVDaemonPaused, "1") },
+		"a broken slot": func(h *harness) {
+			addPoolSlot(h, 3)
+			breakSlot(h, "review3", "x")
+		},
 		"a dry run":        func(h *harness) { h.e.d.DryRun = true },
 		"no newer version": func(h *harness) { h.sl.candidate = nil },
 	} {
@@ -83,6 +88,20 @@ func TestNoToolTrialWithoutRoom(t *testing.T) {
 			t.Fatalf("trials = %v", got)
 		}
 	})
+}
+
+// A slot of an older slot_name is no trial's: a stop would leave it to a
+// provisioning that cannot name it.
+func TestAToolTrialTakesASlotOfThePoolsLayout(t *testing.T) {
+	h := trialHarness(t)
+	if _, err := h.st.CreateSlot(h.ctx, store.Slot{Name: "old3", RepoFullName: h.cfg.Pools[0].Repo, Kind: store.SlotKindPool,
+		Path: "/x/old3", MainClone: h.cfg.Pools[0].MainClone, State: store.SlotFree}); err != nil {
+		t.Fatal(err)
+	}
+	lookForTools(h)
+	if got := triesOf(h); !slices.Equal(got, []string{"try:review2:ruby:4.1.0"}) {
+		t.Fatalf("trials = %v", got)
+	}
 }
 
 // A round that took a slot between the look and the job leaves one free: the

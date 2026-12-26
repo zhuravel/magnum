@@ -8,6 +8,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/slots"
@@ -63,11 +64,19 @@ func (e *Engine) tryTools(ctx context.Context) {
 }
 
 // toolTrialSlot is the free slot of pool a trial may take now: the one the
-// next claim takes last, of minFreeForTrial or more. ok is false while the
-// memory hold, a drain, a stop or an infrastructure pause is on, or a
-// service of the machine that the pool needs is down.
+// next claim takes last of those the pool's slot_name names, with
+// minFreeForTrial or more free. ok is false while the memory hold, a drain,
+// a stop, a pause (yours or the infrastructure's) is on, or a service of the
+// machine that the pool needs is down, and while a slot of the pool is
+// broken: where slots do not work on the version they have, a trial answers
+// nothing and could break one more each day.
 func (e *Engine) toolTrialSlot(ctx context.Context, pool config.Pool) (store.Slot, bool) {
-	if _, held := e.memoryWait(); held || e.holdReason(ctx) != "" || e.poolWaits(ctx, pool) != "" {
+	if _, held := e.memoryWait(); held || e.holdReason(ctx) != "" || e.userPause(ctx) != "" || e.poolWaits(ctx, pool) != "" {
+		return store.Slot{}, false
+	}
+	broken, err := e.st.ListSlots(ctx, store.SlotFilter{RepoFullName: pool.Repo, Kind: store.SlotKindPool, States: []string{store.SlotBroken}})
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "broken slots", "pool", pool.Repo)
 		return store.Slot{}, false
 	}
 	free, err := e.st.FreeSlots(ctx, pool.Repo, 0)
@@ -75,10 +84,15 @@ func (e *Engine) toolTrialSlot(ctx context.Context, pool config.Pool) (store.Slo
 		e.warnUnlessStopped(ctx, err, "free slots", "pool", pool.Repo)
 		return store.Slot{}, false
 	}
-	if len(free) < minFreeForTrial {
+	if len(broken) > 0 || len(free) < minFreeForTrial {
 		return store.Slot{}, false
 	}
-	return free[len(free)-1], true
+	for _, sl := range slices.Backward(free) {
+		if _, ok := slotNumber(pool, sl.Name); ok {
+			return sl, true
+		}
+	}
+	return store.Slot{}, false
 }
 
 // toolTrialJob tries c in a free slot of pool, picked again now: rounds may
