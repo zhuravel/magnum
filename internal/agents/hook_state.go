@@ -94,6 +94,7 @@ type hookShadow struct {
 	workAt time.Time
 	diff   *hookDiff
 	told   map[hookPair]bool
+	ended  int // the pid of an agent its start ended, whose late hooks are dropped (dropHooksOf)
 }
 
 // The pairs of sources a hint backend's tally compares (HookAgreement.Pair;
@@ -201,15 +202,33 @@ func hookStateAfter(cur HookState, ev agenthooks.Event) (HookState, bool) {
 	return cur, false
 }
 
-// noteHookEvent moves session s's hooks' state by its hook event ev (Wake).
-func (m *Manager) noteHookEvent(s store.Session, ev agenthooks.Event) {
+// hooksOf is session id's hooks' state, made when it has none (under mu).
+func (m *Manager) hooksOf(id int64) *hookShadow {
+	h := m.hookStates[id]
+	if h == nil {
+		h = &hookShadow{told: map[hookPair]bool{}}
+		m.hookStates[id] = h
+	}
+	return h
+}
+
+// dropHooksOf has the hook events that process pid sends for session id
+// dropped from now on (0: none).
+func (m *Manager) dropHooksOf(id int64, pid int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hooksOf(id).ended = pid
+}
+
+// noteHookEvent moves session s's hooks' state by its hook event ev (Wake);
+// false for an event of a process whose hooks are dropped (dropHooksOf).
+func (m *Manager) noteHookEvent(s store.Session, ev agenthooks.Event) bool {
 	kind, at := m.sessionKind(s), m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	h := m.hookStates[s.ID]
-	if h == nil {
-		h = &hookShadow{told: map[hookPair]bool{}}
-		m.hookStates[s.ID] = h
+	h := m.hooksOf(s.ID)
+	if h.ended != 0 && slices.Contains(ev.Ancestors, h.ended) {
+		return false
 	}
 	h.kind = kind
 	if state, ok := hookStateAfter(h.state, ev); ok {
@@ -218,6 +237,7 @@ func (m *Manager) noteHookEvent(s store.Session, ev agenthooks.Event) {
 			h.workAt = at
 		}
 	}
+	return true
 }
 
 // hooksWorkedSince reports whether session id's hooks say its agent works,

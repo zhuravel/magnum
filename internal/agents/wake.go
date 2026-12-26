@@ -217,7 +217,9 @@ func (m *Manager) Wake(ctx context.Context, ev agenthooks.Event) {
 	if !ok {
 		return
 	}
-	m.noteHookEvent(s, ev)
+	if !m.noteHookEvent(s, ev) {
+		return // of a process its start ended (silent.go)
+	}
 	m.noteConversation(ctx, s, ev) // off herdr, the proof a park's and a quit's keys need
 	switch ev.Name {
 	case agenthooks.NameStop, agenthooks.NameInterrupt, agenthooks.NamePermissionRequest:

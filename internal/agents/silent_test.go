@@ -34,6 +34,7 @@ type silentClaudes struct {
 	launches []time.Time
 	onLaunch func(n int) // before the n-th launch's process is there
 	onPoll   func()      // at each sleep of the manager once a claude runs
+	losses   int         // the review's losses the passes returned
 }
 
 func newSilentClaudes(t *testing.T, statuses ...terminal.Status) *silentClaudes {
@@ -121,6 +122,16 @@ func (c *silentClaudes) start(resume string) error {
 // pressed no key.
 func (c *silentClaudes) ended(pids ...int) {
 	c.e.t.Helper()
+	c.signalled(pids...)
+	if keys := keysPressed(c.b, c.pane); len(keys) != 0 {
+		c.e.t.Fatalf("keys %q, want none", keys)
+	}
+}
+
+// signalled checks that the start sent one SIGTERM to each of pids, in order,
+// and nothing else.
+func (c *silentClaudes) signalled(pids ...int) {
+	c.e.t.Helper()
 	var got []int
 	for _, s := range c.e.sigs.all() {
 		if s.sig != syscall.SIGTERM {
@@ -128,8 +139,55 @@ func (c *silentClaudes) ended(pids ...int) {
 		}
 		got = append(got, s.pid)
 	}
-	if keys := keysPressed(c.b, c.pane); !slices.Equal(got, pids) || slices.Contains(keys, "ctrl+c") || slices.Contains(keys, "/") {
-		c.e.t.Fatalf("signals to %v, keys %q; want SIGTERM to %v and no quit's key", got, keys, pids)
+	if !slices.Equal(got, pids) {
+		c.e.t.Fatalf("signals to %v, want SIGTERM to %v", got, pids)
+	}
+}
+
+// hook is hook event name of conversation id from the review's pane, sent by
+// the claude that runs as pid (0: its hook ran after it ended, and names no
+// ancestor).
+func (c *silentClaudes) hook(name, id string, pid int) {
+	c.e.t.Helper()
+	ev := agenthooks.Event{V: agenthooks.Version, Agent: agenthooks.AgentClaude, Name: name, SessionID: id,
+		PaneKey: store.Deref(c.e.session(RoleClaude).AgentName)}
+	if name == agenthooks.NameSessionStart {
+		ev.Source = "startup"
+	}
+	if pid != 0 {
+		ev.Ancestors = []int{pid + 1000, pid, paneShell(c.e.t, c.b, c.pane)}
+	}
+	c.e.m.Wake(c.e.ctx, ev)
+}
+
+// at has do run once, at the first sleep of the manager d or more after the
+// first launch, after what onPoll does already.
+func (c *silentClaudes) at(d time.Duration, do func()) {
+	was, done := c.onPoll, false
+	c.onPoll = func() {
+		if was != nil {
+			was()
+		}
+		if !done && len(c.launches) == 1 && c.e.clock.Now().Sub(c.launches[0]) >= d {
+			done = true
+			do()
+		}
+	}
+}
+
+// ps has fn answer each read of the process table, given its number (the
+// first is 1) and the table.
+func (c *silentClaudes) ps(fn func(read int, out string) (string, error)) {
+	for i := range c.e.run.Rules {
+		if r := &c.e.run.Rules[i]; r.Prefix[0] == "ps" {
+			was, reads := r.Fn, 0
+			r.Fn = func(cmd execx.Cmd) (execx.Result, error) {
+				res, _ := was(cmd)
+				reads++
+				out, err := fn(reads, string(res.Stdout))
+				return execx.Result{Stdout: []byte(out)}, err
+			}
+		}
 	}
 }
 
@@ -147,8 +205,14 @@ func (c *silentClaudes) rows() []string {
 
 func (c *silentClaudes) observe() {
 	c.e.t.Helper()
-	if _, err := c.e.m.Observe(c.e.ctx); err != nil {
+	obs, err := c.e.m.Observe(c.e.ctx)
+	if err != nil {
 		c.e.t.Error(err)
+	}
+	for _, o := range obs {
+		if o.Kind == ObsLost && o.Role == RoleClaude {
+			c.losses++
+		}
 	}
 }
 
@@ -299,25 +363,18 @@ func TestASilentStartWithoutItsProofsGetsNoSignal(t *testing.T) {
 	const loginMenu = " Select login method:\n\n ❯ 1. Claude account with subscription\n   2. Anthropic Console account\n"
 	late := func(c *silentClaudes, do func()) {
 		c.observedOnce()
-		seen := c.onPoll
-		c.onPoll = func() {
-			seen()
-			if c.e.clock.Now().Sub(c.launches[0]) >= 10*time.Second {
+		c.at(10*time.Second, do)
+	}
+	// slowly has do happen while the last look reads the process table.
+	slowly := func(c *silentClaudes, do func()) {
+		c.ps(func(read int, out string) (string, error) {
+			if read == 2 {
 				do()
 			}
-		}
+			return out, nil
+		})
 	}
-	ps := func(c *silentClaudes, fn func(out string) (execx.Result, error)) {
-		for i := range c.e.run.Rules {
-			if r := &c.e.run.Rules[i]; r.Prefix[0] == "ps" {
-				was := r.Fn
-				r.Fn = func(cmd execx.Cmd) (execx.Result, error) {
-					res, _ := was(cmd)
-					return fn(string(res.Stdout))
-				}
-			}
-		}
-	}
+	reports := []string{"a report at the last look", "a report during the process table"} // and the start uses it
 	for name, set := range map[string]func(c *silentClaudes){
 		"a trust dialog":  func(c *silentClaudes) { c.screen = claudeTrustScreen },
 		"another dialog":  func(c *silentClaudes) { late(c, func() { show(c.b, c.pane, codexHooksScreen) }) },
@@ -331,17 +388,31 @@ func TestASilentStartWithoutItsProofsGetsNoSignal(t *testing.T) {
 				}
 			}
 		},
+		"a report during the process table": func(c *silentClaudes) {
+			slowly(c, func() { c.b.SetStatus(c.pane, KindClaude, terminal.StatusIdle) })
+		},
+		"a dialog during the process table": func(c *silentClaudes) { slowly(c, func() { show(c.b, c.pane, codexHooksScreen) }) },
+		"a turn during the process table":   func(c *silentClaudes) { slowly(c, func() { show(c.b, c.pane, rawComposerScreen(t)) }) },
+		"a turn on its screen":              func(c *silentClaudes) { late(c, func() { show(c.b, c.pane, rawComposerScreen(t)) }) },
+		"a prompt its hooks named": func(c *silentClaudes) {
+			late(c, func() { c.hook(agenthooks.NameUserPromptSubmit, claudeSID, firstClaude) })
+		},
+		"a turn its hooks saw end": func(c *silentClaudes) {
+			late(c, func() {
+				c.hook(agenthooks.NameUserPromptSubmit, claudeSID, firstClaude)
+				c.hook(agenthooks.NameStop, claudeSID, firstClaude)
+			})
+		},
 		"a reused pid": func(c *silentClaudes) {
-			reads := 0
-			ps(c, func(out string) (execx.Result, error) {
-				if reads++; reads > 1 {
+			c.ps(func(read int, out string) (string, error) {
+				if read > 1 {
 					out = strings.Replace(out, "12:00:01", "12:00:20", 1)
 				}
-				return execx.Result{Stdout: []byte(out)}, nil
+				return out, nil
 			})
 		},
 		"no process table": func(c *silentClaudes) {
-			ps(c, func(string) (execx.Result, error) { return execx.Result{}, errors.New("no ps") })
+			c.ps(func(int, string) (string, error) { return "", errors.New("no ps") })
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -350,9 +421,14 @@ func TestASilentStartWithoutItsProofsGetsNoSignal(t *testing.T) {
 			if err := c.start(""); err != nil {
 				t.Fatal(err)
 			}
-			c.ended()
+			if c.signalled(); name != "a trust dialog" { // whose answer types keys
+				c.ended()
+			}
 			if len(c.launches) != 1 || !slices.Equal(c.rows(), []string{store.SessionLive}) {
 				t.Fatalf("%d launches, rows %v; want the one start, live", len(c.launches), c.rows())
+			}
+			if st := store.Deref(c.e.session(RoleClaude).AgentStatus); slices.Contains(reports, name) && st != "idle" {
+				t.Fatalf("status %q, want the report's", st)
 			}
 		})
 	}
@@ -414,52 +490,62 @@ func TestOnlyASilentClaudeOnHerdrCoreIsWaitedFor(t *testing.T) {
 	}
 }
 
-// Whatever looks at the row between the two launches, the second start works:
-// a row the silent process made live goes back to starting once its shell is
-// back, so no look over the empty pane loses it; a row a look lost before that
-// stays lost, and the second start makes a new one.
+// Whatever looks at the row between the signal and the second launch, the
+// second start works on the same row, which keeps its pane's environment, and
+// no look says that the session is lost: a caller would recover the role and
+// quit the second process.
 func TestALookBetweenTheTwoStartsDoesNotFailTheSecond(t *testing.T) {
+	ended := func(c *silentClaudes) { c.hook(agenthooks.NameSessionEnd, claudeSID, 0) }
 	for _, tc := range []struct {
-		name string
-		seen bool // a pass saw the silent process: its row is live
-		look func(c *silentClaudes)
-		lost bool // the look comes before the row went back
-		rows []string
+		name                 string
+		seen                 bool // a pass saw the silent process: its row is live
+		dying, ended, launch func(c *silentClaudes)
 	}{
-		{"a starting row, a pass during the second launch", false, (*silentClaudes).observe, false, []string{store.SessionLive}},
-		{"a live row, a pass before the second start", true, (*silentClaudes).observe, true, []string{store.SessionLost, store.SessionLive}},
-		{"a live row, a pass during the second launch", true, (*silentClaudes).observe, false, []string{store.SessionLive}},
-		{"a live row, the SessionEnd hook during the second launch", true, func(c *silentClaudes) {
-			c.e.m.Wake(c.e.ctx, agenthooks.Event{V: agenthooks.Version, Agent: agenthooks.AgentClaude, Name: agenthooks.NameSessionEnd,
-				SessionID: claudeSID, PaneKey: store.Deref(c.e.session(RoleClaude).AgentName)})
-		}, false, []string{store.SessionLive}},
+		{name: "a starting row, a pass during the second launch", launch: (*silentClaudes).observe},
+		{name: "a live row, a pass over the shell", seen: true, ended: (*silentClaudes).observe},
+		{name: "a live row, the SessionEnd hook over the shell", seen: true, ended: ended},
+		{name: "a live row, a pass during the second launch", seen: true, launch: (*silentClaudes).observe},
+		{name: "a live row, the SessionEnd hook during the second launch", seen: true, launch: ended},
+		{name: "a pass that sees the dying process, one over the shell", seen: true, dying: (*silentClaudes).observe, ended: (*silentClaudes).observe},
+		{name: "a pass that sees the dying process, the SessionEnd hook over the shell", dying: (*silentClaudes).observe, ended: ended},
+		{name: "a pass that sees the dying process, a late one during the second launch", dying: (*silentClaudes).observe, launch: func(c *silentClaudes) {
+			c.e.clock.Add(LostGrace + time.Second)
+			c.observe()
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newSilentClaudes(t, "", terminal.StatusIdle)
 			if tc.seen {
 				c.observedOnce()
 			}
-			looked := false
-			look := func() { looked = true; tc.look(c) }
-			if tc.lost {
-				end := c.e.sigs.on
-				c.e.sigs.on = func(pid int, sig syscall.Signal) error {
-					err := end(pid, sig)
-					look()
-					return err
+			row, looks := c.e.session(RoleClaude).ID, 0
+			look := func(do func(*silentClaudes)) {
+				if do != nil {
+					looks++
+					do(c)
 				}
-			} else {
-				c.onLaunch = func(n int) {
-					if n == 1 {
-						look()
-					}
+			}
+			end := c.e.sigs.on
+			c.e.sigs.on = func(pid int, sig syscall.Signal) error {
+				look(tc.dying)
+				err := end(pid, sig)
+				look(tc.ended)
+				return err
+			}
+			c.onLaunch = func(n int) {
+				if n == 1 {
+					look(tc.launch)
 				}
 			}
 			if err := c.start(""); err != nil {
 				t.Fatal(err)
 			}
-			if !looked || !slices.Equal(c.rows(), tc.rows) || c.leader() != firstClaude+1 {
-				t.Fatalf("looked %t, rows %v, pid %d leads; want %v and the second process", looked, c.rows(), c.leader(), tc.rows)
+			c.observe() // it returns what the hooks' looks saw
+			if s := c.e.session(RoleClaude); looks == 0 || !slices.Equal(c.rows(), []string{store.SessionLive}) || s.ID != row || c.leader() != firstClaude+1 {
+				t.Fatalf("%d looks, rows %v, session %d, pid %d leads; want session %d alone, live, and the second process", looks, c.rows(), s.ID, c.leader(), row)
+			}
+			if c.losses != 0 {
+				t.Fatalf("%d losses, want none", c.losses)
 			}
 		})
 	}
@@ -508,25 +594,195 @@ func TestTheSecondProcessesConversationIsRecorded(t *testing.T) {
 	const firstID, secondID = "0a1b2c3d-0000-4000-8000-0000000000a1", "0a1b2c3d-0000-4000-8000-0000000000a2"
 	c := newSilentClaudes(t, "", terminal.StatusIdle)
 	c.e.claudeTranscript()
-	hook := func(name, id string) {
-		c.e.m.Wake(c.e.ctx, agenthooks.Event{V: agenthooks.Version, Agent: agenthooks.AgentClaude, Name: name, SessionID: id,
-			PaneKey: store.Deref(c.e.session(RoleClaude).AgentName), Source: "startup"})
-	}
 	pending := false
 	c.onPoll = func() {
 		if !pending && len(c.launches) == 1 {
-			hook(agenthooks.NameSessionStart, firstID)
+			c.hook(agenthooks.NameSessionStart, firstID, firstClaude)
 			_, pending = c.e.m.hookIDs[c.e.session(RoleClaude).ID]
 		}
 	}
 	if err := c.start(""); err != nil {
 		t.Fatal(err)
 	}
-	hook(agenthooks.NameSessionStart, secondID)
+	c.hook(agenthooks.NameSessionStart, firstID, firstClaude) // late: its process is gone
+	c.hook(agenthooks.NameSessionStart, secondID, firstClaude+1)
 	c.e.sessionFile(claudeProject, secondID, secondID, slotCwd)
 	c.e.clock.Add(time.Second)
-	hook(agenthooks.NameStop, secondID)
+	c.hook(agenthooks.NameStop, secondID, firstClaude+1)
 	if got := store.Deref(c.e.session(RoleClaude).SessionID); !pending || got != secondID {
 		t.Fatalf("the first id waited: %t; session_id %q, want the second process's", pending, got)
+	}
+}
+
+// Both processes of a resumed session run the same conversation: a late
+// SessionEnd of the ended one leaves the second one's proof, which its park
+// needs.
+func TestALateHookOfTheEndedProcessLeavesTheSecondsProof(t *testing.T) {
+	c := newSilentClaudes(t, "", terminal.StatusIdle)
+	if err := c.start(claudeSID); err != nil {
+		t.Fatal(err)
+	}
+	c.hook(agenthooks.NameSessionStart, claudeSID, firstClaude+1)
+	proof := func() paneConversation {
+		p, ok := c.e.m.paneConversation(c.e.ctx, c.e.session(RoleClaude).ID)
+		if !ok {
+			t.Fatal("the second process has no proof")
+		}
+		return p
+	}
+	want := proof()
+	c.hook(agenthooks.NameSessionEnd, claudeSID, firstClaude)
+	if got := proof(); want.Void || want.Group != firstClaude+1 || got != want {
+		t.Fatalf("proof %+v after the late hook, want %+v", got, want)
+	}
+}
+
+// An agent the signal did not end is still the session's: its hooks count.
+func TestTheHooksOfAProcessThatStaysCount(t *testing.T) {
+	for name, set := range map[string]func(c *silentClaudes){
+		"it ignores the signal": func(c *silentClaudes) { c.deaf = true },
+		"the signal fails":      func(c *silentClaudes) { c.e.sigs.on = func(int, syscall.Signal) error { return syscall.EPERM } },
+	} {
+		c := newSilentClaudes(t)
+		set(c)
+		if err := c.start(""); err == nil || errors.Is(err, ErrNeverReported) {
+			t.Fatalf("%s: StartAgent = %v, want a failure of its own", name, err)
+		}
+		c.hook(agenthooks.NameUserPromptSubmit, claudeSID, firstClaude)
+		if st := c.e.m.hookStateOf(c.e.session(RoleClaude).ID); st != HookWorking || len(c.launches) != 1 {
+			t.Fatalf("%s: the hooks' state %q after %d launches, want working after one", name, st, len(c.launches))
+		}
+	}
+}
+
+// The 30 s count from the first look that shows the composer, 60 s at most in
+// all: a resume that loads for long has its time to report, and one whose
+// composer comes too late for that is left as it is.
+func TestTheWaitForAReportCountsFromTheComposer(t *testing.T) {
+	for _, tc := range []struct {
+		composer time.Duration // after the launch; the composer gate waits 30 s first
+		ended    bool
+	}{{40 * time.Second, true}, {55 * time.Second, true}, {75 * time.Second, false}, {time.Hour, false}} {
+		c := newSilentClaudes(t, "", terminal.StatusIdle)
+		c.screen = "  Resuming the conversation\n"
+		var shown, signalled time.Time
+		c.at(tc.composer, func() {
+			c.screen, shown = claudeAtPrompt, c.e.clock.Now()
+			show(c.b, c.pane, c.screen)
+		})
+		end := c.e.sigs.on
+		c.e.sigs.on = func(pid int, sig syscall.Signal) error {
+			signalled = c.e.clock.Now()
+			return end(pid, sig)
+		}
+		if err := c.start(""); err != nil {
+			t.Fatal(err)
+		}
+		if !tc.ended {
+			c.ended()
+			if took := c.e.clock.Now().Sub(c.launches[0]); took > CodexReadyTimeout+reportLimit+10*time.Second {
+				t.Fatalf("composer at %s: the start took %s, want the wait bounded", tc.composer, took)
+			}
+			continue
+		}
+		c.ended(firstClaude)
+		if after := signalled.Sub(shown); after < reportWait || after > reportWait+5*time.Second {
+			t.Fatalf("composer at %s: the signal came %s after it, want %s", tc.composer, after, reportWait)
+		}
+	}
+}
+
+// A process that ends in the wait is a failed start, its row still there for
+// the next one and not lost, never a live session over a shell.
+func TestAClaudeThatEndsInTheWaitFailsItsStart(t *testing.T) {
+	c := newSilentClaudes(t)
+	c.observedOnce()
+	c.at(20*time.Second, func() { c.b.SetForeground(c.pane) })
+	err := c.start("")
+	if !herdr.IsCode(err, herdr.CodeAgentNotFound) || errors.Is(err, ErrNeverReported) {
+		t.Fatalf("StartAgent = %v, want agent_not_found: it ended in its startup", err)
+	}
+	c.ended()
+	c.e.clock.Add(time.Minute)
+	c.observe()
+	if len(c.launches) != 1 || !slices.Equal(c.rows(), []string{store.SessionStarting}) || c.losses != 0 {
+		t.Fatalf("%d launches, rows %v, %d losses; want one, starting, none", len(c.launches), c.rows(), c.losses)
+	}
+}
+
+// Without Deps.Signal nothing could end the agent, so it is not waited for.
+func TestAManagerWithNoSignalDoesNotWait(t *testing.T) {
+	c := newSilentClaudes(t)
+	c.e.m.d.Signal = nil
+	began := c.e.clock.Now()
+	if err := c.start(""); err != nil {
+		t.Fatal(err)
+	}
+	if took := c.e.clock.Now().Sub(began); took > 10*time.Second {
+		t.Fatalf("the start took %s, want no wait", took)
+	}
+}
+
+// boundReads is a shim that notes the reads whose context has no deadline
+// within the wait's bound, from watch on.
+type boundReads struct {
+	*herdrshim.Shim
+	watch   bool
+	reads   int
+	unbound []string
+}
+
+func (b *boundReads) note(ctx context.Context, method string) {
+	if !b.watch {
+		return
+	}
+	b.reads++
+	if at, ok := ctx.Deadline(); !ok || time.Until(at) > reportLimit {
+		b.unbound = append(b.unbound, method)
+	}
+}
+
+func (b *boundReads) PaneGet(ctx context.Context, pane string) (herdr.Pane, error) {
+	b.note(ctx, "PaneGet")
+	return b.Shim.PaneGet(ctx, pane)
+}
+
+func (b *boundReads) PaneProcessInfo(ctx context.Context, pane string) (herdr.ProcessInfo, error) {
+	b.note(ctx, "PaneProcessInfo")
+	return b.Shim.PaneProcessInfo(ctx, pane)
+}
+
+func (b *boundReads) AgentRead(ctx context.Context, name string, o herdr.ReadOptions) (herdr.ReadResult, error) {
+	b.note(ctx, "AgentRead")
+	return b.Shim.AgentRead(ctx, name, o)
+}
+
+// One deadline bounds the polls and the last looks, however slowly the core
+// answers each, and a screen that shows no composer ends the looks: the
+// process table is not read again.
+func TestTheWaitsReadsShareOneDeadline(t *testing.T) {
+	for _, dialog := range []bool{false, true} {
+		c := newSilentClaudes(t, "", terminal.StatusIdle)
+		b := &boundReads{Shim: c.e.m.d.Herdr.(*herdrshim.Shim)}
+		c.e.m.d.Herdr = b
+		c.at(time.Second, func() { b.watch = true })
+		c.at(10*time.Second, func() {
+			if dialog {
+				show(c.b, c.pane, codexHooksScreen)
+			}
+		})
+		tables := 0
+		c.ps(func(read int, out string) (string, error) { tables = read; return out, nil })
+		end := c.e.sigs.on
+		c.e.sigs.on = func(pid int, sig syscall.Signal) error { b.watch = false; return end(pid, sig) }
+		if err := c.start(""); err != nil {
+			t.Fatal(err)
+		}
+		if b.reads < 20 || !dialog && len(b.unbound) != 0 {
+			t.Fatalf("%d reads, without the bound: %v", b.reads, b.unbound)
+		}
+		if dialog && tables != 1 {
+			t.Fatalf("%d process tables, want the launch's alone", tables)
+		}
 	}
 }

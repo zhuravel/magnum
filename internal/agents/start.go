@@ -268,13 +268,12 @@ func (m *Manager) startAgent(ctx context.Context, pr store.PR, role config.Role,
 	m.recordProject(ctx, pr.ID, role, dir, project)
 	m.noteSessionProject(ctx, sess.ID, kindName, project)
 	opts := herdr.AgentStartOptions{Name: name, Kind: kindName, PaneID: paneID, Timeout: AgentStartTimeout, Args: args}
-	l := launch{sess: sess, role: r, kind: kindName, ref: ref, dir: dir, checkout: checkout, opts: opts, noDaemon: noDaemon}
-	launched := m.now()
-	a, err = m.launchAgent(ctx, l, trustGate{since: launched}) // a fresh agent was never prompted
+	l := launch{sess: sess, role: r, kind: kindName, ref: ref, dir: dir, checkout: checkout, opts: opts, noDaemon: noDaemon, at: m.now()}
+	a, err = m.launchAgent(ctx, l, trustGate{since: l.at}) // a fresh agent was never prompted
 	if err != nil {
 		return err
 	}
-	if err := m.markStarted(ctx, sess, a, name, kindName, resume, launched); err != nil {
+	if err := m.markStarted(ctx, sess, a, name, kindName, resume, l.at); err != nil {
 		return err
 	}
 	if onFallback {
@@ -305,7 +304,7 @@ func (m *Manager) launchShell(ctx context.Context, kind, name, paneID, checkout 
 
 // launch is what a start launches: the agent of its session, role and kind
 // at ref, in the folder dir of the PR's checkout, with opts, whose args keep
-// the kind's daemon off when noDaemon.
+// the kind's daemon off when noDaemon, launched at at.
 type launch struct {
 	sess          store.Session
 	role          Role
@@ -314,6 +313,7 @@ type launch struct {
 	dir, checkout string
 	opts          herdr.AgentStartOptions
 	noDaemon      bool
+	at            time.Time
 }
 
 // launchAgent starts l's agent, takes it through its startup dialogs (gate)

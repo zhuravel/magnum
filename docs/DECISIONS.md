@@ -9858,18 +9858,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
   once, as it starts, whether it takes a status, and reports one only after a reply. When that reply does not come in
   time (a loaded machine), it reports nothing as long as it runs. herdr-core types only into an agent that reports
   itself at rest, so such an agent took no prompt, and no park, quit or restart could end it either.
-  - After the trust dialog and the composer gate, the start waits up to 30 s (`reportWait`) for the first report: Claude
-    Code alone, and only where the backend needs a status (`herdr.Pane.NoStatus`).
-  - One still silent then gets one SIGTERM, on three proofs: its screen shows a composer and no dialog, a program of its
-    kind leads the pane, and that is the process, by pid and start, seen right after the launch. Without one of them the
-    start goes on as before, with a log line. No key is typed: the screen cannot tell a draft from a placeholder.
+  - After the trust dialog and the composer gate, the start waits for the first report: 30 s (`reportWait`) from the
+    first look that shows the composer, 60 s (`reportLimit`) at most with the last looks. Claude Code alone, only where
+    the backend needs a status (`herdr.Pane.NoStatus`), and only for a Manager that can signal (`Deps.Signal`; the pane
+    agents' have the App's). One whose process ends in the wait is a failed start.
+  - One still silent then gets one SIGTERM, on these proofs: its screen shows a composer, no dialog and no turn, a
+    program of its kind leads the pane, and that is the process, by pid and start, seen right after the launch. Status
+    and screen are read once more after the process table, and its hooks must have named no prompt since the launch.
+    Without one of them the start goes on as before, with a log line. No key is typed: the screen cannot tell a draft
+    from a placeholder.
   - The start then fails (`ErrNeverReported`), and StartAgent runs it once more, whole, with the same arguments
     (`agents.silent_restarted`). Silent twice, the caller gets the failure, and the pane is a shell.
-  - Between the two, once the shell is back, the row goes from live back to starting, compare-and-set. An observe pass
-    that saw the silent process had made it live, and the next look over the empty pane (a pass, or the ended process's
-    own SessionEnd hook) would lose it under the second start. The first process's waiting session id goes too, and an
-    older snapshot no longer counts for the row. A row already lost stays lost, and the second start makes a new one.
+  - The row goes from live back to starting, compare-and-set, before the signal and again once the shell is back. An
+    observe pass that saw the silent process had made it live, and the next look over the empty pane (a pass, or the
+    ended process's own SessionEnd hook) would lose it: the second start would get a new row without the pane's
+    environment, and a caller that reads the loss later could quit the second process. The first process's waiting
+    session id goes too, an older snapshot no longer counts for the row, and hooks that the ended process sent
+    (its pid among their ancestors) are dropped.
   - Accepted: a draft typed in the first 30 s goes with the process, and one that ignores SIGTERM fails the start.
+  - Accepted: a silent Claude that a person starts in the moment between the launch and the first look at its process
+    is taken for the launched one.
+  - Accepted: a park between the two starts can be undone by the second: a park needs the PR's reservation.
+  - Accepted: a daemon that is told to stop during the wait finishes it, the second start too.
+  - Accepted: when a model's limit ends between the two starts, the factory's launch record can name the other model.
   - Rejected: quitting with keys (an enter could submit a draft), and quitting a silent agent found later (built first,
     dropped: nothing proves which process that is, nor that it rests).
   - Tests: `silent_test.go` (agents and herdrshim).
