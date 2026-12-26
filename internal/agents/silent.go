@@ -229,6 +229,7 @@ func (m *Manager) endSilent(ctx context.Context, l launch, first execx.Process, 
 // startOver is backToStarting for a start whose process ended: its waiting
 // session id goes with it (hookIDs).
 func (m *Manager) startOver(ctx context.Context, sess store.Session) {
+	m.markedLive(sess.ID, m.now()) // before the wait for the lock: a pass that holds it must not lose the row
 	m.obsMu.Lock()
 	delete(m.hookIDs, sess.ID)
 	m.obsMu.Unlock()
