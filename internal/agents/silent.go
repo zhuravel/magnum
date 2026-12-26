@@ -101,7 +101,7 @@ func leaderRuns(pi herdr.ProcessInfo, kind string) bool {
 //
 // The signal needs a screen with a composer, no dialog and no turn, and the
 // proof of stillSilent, the screen looked at again after it; then the row goes
-// back to starting (startOver), and stillSilent must hold once more, right
+// back to starting (backToStarting), and both must hold once more, right
 // before the signal. Without one of them, or with no composer in time
 // (reportLimit), the start goes on as if the agent had reported, and marks the
 // row live as any start does. No key is typed, no group signalled, no SIGKILL
@@ -135,8 +135,11 @@ func (m *Manager) awaitReport(ctx context.Context, l launch, first execx.Process
 		var err error
 		b, seen, err = m.stillSilent(looks, l, first, a)
 		if seen == seenSilent && atComposer(m.readVisible(looks, l.ref)) {
-			m.startOver(ctx, l.sess) // it can wait for a pass, so the look after it is the last before the signal
+			m.backToStarting(ctx, l.sess) // it can wait for a pass, so the look after it is the last before the signal
 			b, seen, err = m.stillSilent(looks, l, first, a)
+			if seen == seenSilent && !atComposer(m.readVisible(looks, l.ref)) {
+				seen = seenNothing
+			}
 		} else if seen == seenSilent {
 			seen = seenNothing
 		}
@@ -204,7 +207,7 @@ func atComposer(text string, err error) bool {
 }
 
 // endSilent ends first, l's silent agent, with one SIGTERM and returns the
-// start's error. The caller put the row back to starting (startOver) and proved
+// start's error. The caller put the row back to starting (backToStarting) and proved
 // the agent right before; the row goes back once more after the signal, for a
 // pass may see the process as it ends.
 func (m *Manager) endSilent(ctx context.Context, l launch, first execx.Process, began time.Time) error {
@@ -223,19 +226,26 @@ func (m *Manager) endSilent(ctx context.Context, l launch, first execx.Process, 
 	return &silentStart{session: l.sess.ID, pane: pane, waited: m.now().Sub(began).Round(time.Second)}
 }
 
-// startOver puts the row of a start whose agent ends, or ended, back to
+// startOver is backToStarting for a start whose process ended: its waiting
+// session id goes with it (hookIDs).
+func (m *Manager) startOver(ctx context.Context, sess store.Session) {
+	m.obsMu.Lock()
+	delete(m.hookIDs, sess.ID)
+	m.obsMu.Unlock()
+	m.backToStarting(ctx, sess)
+}
+
+// backToStarting puts the row of a start whose agent ends, or ended, back to
 // starting, for the next start to take: an observe pass that saw the agent made
 // it live, and a live row over a shell is lost, which a caller answers by
-// recovering the role, whatever runs there by then. The process's waiting
-// session id goes with it (hookIDs), a snapshot taken before now no longer
-// counts for the row (staleFor), and a pass that sees the process still ending
-// makes a live row that no look loses within LostGrace (markedLive). A row no
-// longer live is left as it is.
-func (m *Manager) startOver(ctx context.Context, sess store.Session) {
+// recovering the role, whatever runs there by then. A snapshot taken before now
+// no longer counts for the row (staleFor), and a pass that sees the process
+// still ending makes a live row that no look loses within LostGrace
+// (markedLive). A row no longer live is left as it is.
+func (m *Manager) backToStarting(ctx context.Context, sess store.Session) {
 	m.markedLive(sess.ID, m.now())
 	m.obsMu.Lock()
 	defer m.obsMu.Unlock()
-	delete(m.hookIDs, sess.ID)
 	m.lookedAt[sess.ID] = m.now()
 	err := m.d.Store.TransitionSession(ctx, sess.ID, []string{store.SessionLive}, store.SessionStarting, nil)
 	if err != nil && !errors.Is(err, store.ErrConflict) {

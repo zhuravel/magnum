@@ -9878,6 +9878,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     environment, and a caller that reads the loss later could quit the second process. The first process's waiting
     session id goes too, an older snapshot no longer counts for the row, and hooks that the ended process sent
     (its pid among their ancestors) are dropped.
+  - The screen is read once more after that last look, and an agent that reports there after all keeps its waiting
+    session id: the id goes only with a process that ended.
   - Accepted: a draft typed in the first 30 s goes with the process, and one that ignores SIGTERM fails the start.
   - Accepted: a silent Claude that a person starts in the moment between the launch and the first look at its process
     is taken for the launched one.
@@ -30099,6 +30101,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestALateSettleSeesTheSharedFailure, TestAToolTrialIsNoSetupFailureUnlessItsWayBackFails, TestARepairThatProvesTheSchemaRunsTheLoad,
   TestASlotPinnedWhileItIsProvedGetsNoFurtherStep, TestAnEndWithNothingResumesNothing,
   TestARoundThatSettlesAfterTheEndGetsItsAttemptsBack, TestASharedFailureSaysOnlyWhatIsOnRecord and the tests of `internal/incidents/shared_test.go`. No new dependencies.
+  - The end of a shared failure sets no release of a slot going that a person pinned or holds: the release would park the
+    sessions of the PR before its guard looks. A nudge says the failure in its fixed words, never the cause line aloud.
+    Tests: TestTheEndOfASharedFailureLeavesAPinnedSlotAlone, TestASharedSetupFailureIsSaidInFixedWords.
 - **Where nothing shows a banner, a toast is done, not failed** (2026-12-26, the server's trial). A Linux machine with no
   herdr session has no banner, and that is a normal setup. Each toast there was an error: a WARN every 40 s while a batch
   waited, and, worse, an alert's dedupe key was released and its batch tried again, with the phone push each time.

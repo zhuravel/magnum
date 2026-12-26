@@ -626,6 +626,8 @@ func TestTheOperatorAgentsAnswerIsStrictJSON(t *testing.T) {
 		"no end":              strings.TrimSuffix(opAnswer("repair review1"), "}"),
 		"no cause":            `{"cause":" ","evidence":[],"steps":["repair review1"],"proposal":"","done":true}`,
 		"six evidence lines":  `{"cause":"x","evidence":["1","2","3","4","5","6"],"steps":[],"proposal":"","done":true}`,
+		"a step that is null": `{"cause":"x","evidence":[],"steps":["repair review1",null],"proposal":"","done":true}`,
+		"evidence of null":    `{"cause":"x","evidence":[null],"steps":["repair review1"],"proposal":"","done":true}`,
 		"too long":            `{"cause":"` + strings.Repeat("x", operatorAnswerMax) + `"}`,
 	} {
 		if a, err := parseOperatorAnswer([]byte(text)); err == nil || a.Cause != "" || len(a.Steps) != 0 {

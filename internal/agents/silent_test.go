@@ -414,6 +414,9 @@ func TestASilentStartWithoutItsProofsGetsNoSignal(t *testing.T) {
 		"a prompt right before the signal": func(c *silentClaudes) {
 			atLastLook(c, func() { c.hook(agenthooks.NameUserPromptSubmit, claudeSID, firstClaude) })
 		},
+		"a turn right before the signal": func(c *silentClaudes) {
+			atLastLook(c, func() { show(c.b, c.pane, rawComposerScreen(t)) })
+		},
 		"another process right before the signal": func(c *silentClaudes) {
 			c.ps(func(read int, out string) (string, error) {
 				if read > 2 {
@@ -675,6 +678,37 @@ func TestTheSecondProcessesConversationIsRecorded(t *testing.T) {
 	c.hook(agenthooks.NameStop, secondID, firstClaude+1)
 	if got := store.Deref(c.e.session(RoleClaude).SessionID); !pending || got != secondID {
 		t.Fatalf("the first id waited: %t; session_id %q, want the second process's", pending, got)
+	}
+}
+
+// The id of a process that reports right before the signal is kept: it stays,
+// and its transcript comes with its first turn.
+func TestAReportRightBeforeTheSignalKeepsTheConversation(t *testing.T) {
+	const id = "0a1b2c3d-0000-4000-8000-0000000000a1"
+	c := newSilentClaudes(t)
+	c.e.claudeTranscript()
+	named := false
+	c.onPoll = func() {
+		if !named && len(c.launches) == 1 {
+			c.hook(agenthooks.NameSessionStart, id, firstClaude)
+			named = true
+		}
+	}
+	c.ps(func(read int, out string) (string, error) {
+		if read == 3 {
+			c.b.SetStatus(c.pane, KindClaude, terminal.StatusIdle)
+		}
+		return out, nil
+	})
+	if err := c.start(""); err != nil {
+		t.Fatal(err)
+	}
+	c.e.sessionFile(claudeProject, id, id, slotCwd)
+	c.e.clock.Add(time.Second)
+	c.hook(agenthooks.NameStop, id, firstClaude)
+	_, waits := c.e.m.hookIDs[c.e.session(RoleClaude).ID]
+	if got := store.Deref(c.e.session(RoleClaude).SessionID); !named || got != id || waits || len(c.launches) != 1 {
+		t.Fatalf("session_id %q after %d launches (named %t, waits %t), want the live process's", got, len(c.launches), named, waits)
 	}
 }
 

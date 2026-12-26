@@ -928,8 +928,12 @@ func since(it needyou.Item, e Entry) time.Time {
 	return e.First
 }
 
-// words is what an item waits on, said aloud: its short wait.
+// words is what an item waits on, said aloud: its short wait, or the fixed
+// words of a shared setup failure, whose wait names a command's output.
 func words(it needyou.Item) string {
+	if needyou.SetupPool(it.Key) != "" {
+		return cmp.Or(clean(it.Words), "waits on you")
+	}
 	return cmp.Or(clean(it.Wait), "waits on you")
 }
 

@@ -213,7 +213,7 @@ func (c Cmd) render(masked map[int]bool) string {
 // envOperand is an option of env whose operand is the next word, and
 // envSplit one of env's split-string options with its string attached.
 var (
-	envOperand = regexp.MustCompile(`^(-[^-]*[uCPS]|--(unset|chdir|split-string))$`)
+	envOperand = regexp.MustCompile(`^(-[^-]*[auCPS]|--(argv0|unset|chdir|split-string))$`)
 	envSplit   = regexp.MustCompile(`^(-[^-]*S|--split-string=).*=`)
 )
 

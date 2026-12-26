@@ -1398,6 +1398,44 @@ func TestASharedSetupFailureIsOnePoolsOwn(t *testing.T) {
 	}
 }
 
+// A slot that a person pinned stays out of what the end sets going: its
+// release would park the sessions of the person's PR before its guard looks.
+// One pinned while it waits for its turn stays out too.
+func TestTheEndOfASharedFailureLeavesAPinnedSlotAlone(t *testing.T) {
+	h := pooled(t, 3)
+	tools := breakTools(t, h, "repair", "release")
+	pin := func(n string) {
+		if err := h.st.UpdateSlotFields(h.ctx, h.slot(n).ID, func(u *store.SlotUpdate) { u.Set("pinned", true) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"review1", "review2", "review3"} {
+		if n == "review1" {
+			breakSlot(h, n, "checks failed")
+		} else {
+			stallRelease(h, n)
+			h.e.setKV(h.ctx, kvSlotReleaseResumes(h.slot(n).ID), "given up")
+		}
+		h.failSetup(n, stepRepair, depsFails(t, h.slot(n)).Error(), nil)
+	}
+	pin("review2")
+	tools.fix()
+	if _, err := h.e.repairSlot(h.ctx, "review1", false); err != nil {
+		t.Fatal(err)
+	}
+	_, givenUp := h.kvOf(kvSlotReleaseResumes(h.slot("review2").ID))
+	if r := h.setupOf(); r.Open() || !slices.Equal(r.Heal, []string{"review3"}) || !givenUp {
+		t.Fatalf("%+v, want it ended and the pinned slot as it was (given up %t)", r, givenUp)
+	}
+	pin("review3")
+	done := len(tools.all())
+	h.e.trySharedSetups(h.ctx)
+	h.settle()
+	if got := tools.all()[done:]; len(got) != 0 {
+		t.Errorf("%q, want no release of a pinned slot", got)
+	}
+}
+
 // After its end the other slots go on at once, one after the other: a broken
 // one whose last repair was a moment ago, and the releases magnum had given
 // up.

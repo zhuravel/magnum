@@ -68,6 +68,15 @@ func TestANewItemIsSaidAtOnceWithItsTopic(t *testing.T) {
 	}
 }
 
+// What a failed command printed is not read aloud: the fixed words are.
+func TestASharedSetupFailureIsSaidInFixedWords(t *testing.T) {
+	it := needyou.SharedSetup("example/shop", "0a1b2c3d", "2 slots", "/home/alice/lib.so: no such file", base, base)
+	got := say(testSettings(t), &State{}, Pass{Now: base, Items: []needyou.Item{it}})
+	if strings.Contains(got, "alice") || !strings.Contains(got, "one setup failure stops several slots") {
+		t.Errorf("said %q", got)
+	}
+}
+
 // After an item is first said, it is said again 15, 30 and 60 minutes after
 // it was first heard, then every hour, and never in between.
 func TestRemindersComeAt15And30And60MinutesThenHourly(t *testing.T) {

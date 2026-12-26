@@ -210,6 +210,8 @@ func parseOperatorAnswer(b []byte) (operatorAnswer, error) {
 	switch {
 	case strings.TrimSpace(a.Cause) == "":
 		return operatorAnswer{}, errors.New("cause is empty")
+	case slices.Contains(a.Steps, "") || slices.Contains(a.Evidence, ""): // a null reads as one
+		return operatorAnswer{}, errors.New("a step or an evidence line is empty")
 	case len(a.Evidence) > operatorEvidence:
 		return operatorAnswer{}, fmt.Errorf("evidence has more than %d lines", operatorEvidence)
 	}

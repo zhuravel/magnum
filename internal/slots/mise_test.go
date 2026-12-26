@@ -658,6 +658,7 @@ func TestLocalEnvReadsWhatTheMiseFilesSet(t *testing.T) {
 		"a rendered one does not":    {slot: miseMarker + "\n[env]\nA = hunter2\n", fails: true},
 		"no table":                   {main: "env = \"hunter2\"\n", fails: true},
 		"an env file":                {main: "[env]\nA = \"a\"\n_.file = \".env\"\n", want: []string{"A=a"}, fails: true},
+		"an env file at the top":     {main: "env_file = \".env\"\n[env]\nA = \"a\"\n", want: []string{"A=a"}, fails: true},
 		"a script":                   {main: "[env]\n_.source = \"env.sh\"\n", fails: true},
 		"a template":                 {main: "[env]\nA = \"x{{ exec(command='y') }}\"\n", fails: true},
 		"an encrypted value":         {main: "[env]\nA = { age = \"hunter2\" }\n", fails: true},

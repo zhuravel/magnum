@@ -165,6 +165,8 @@ func TestACommandsTextNamesItsVariablesWithoutTheirValues(t *testing.T) {
 		"--unset NAME K=x true":                 "--unset NAME K=<redacted> true",
 		"--chdir /d K=x true":                   "--chdir /d K=<redacted> true",
 		"--unset=NAME --chdir=/d K=x true":      "--unset=NAME --chdir=/d K=<redacted> true",
+		"-a NAME K=x true":                      "-a NAME K=<redacted> true",
+		"--argv0 NAME K=x true":                 "--argv0 NAME K=<redacted> true",
 		"--split-string true K=x":               "--split-string true K=<redacted>",
 		"--split-string K=x true":               "--split-string K=<redacted> true",
 		"-S K=x true":                           "-S K=<redacted> true",

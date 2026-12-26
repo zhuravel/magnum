@@ -141,7 +141,7 @@ func LocalEnv(mainClone string, checkouts []string) (vals [][2]string, err error
 		tree := map[string]any{}
 		_, terr := toml.Decode(string(b), &tree)
 		env, eerr := subTable(tree, "env")
-		unread = unread || terr != nil || eerr != nil
+		unread = unread || terr != nil || eerr != nil || tree["env_file"] != nil || tree["dotenv"] != nil // values of another file
 		for k, v := range env {
 			t, table := v.(map[string]any)
 			if table {

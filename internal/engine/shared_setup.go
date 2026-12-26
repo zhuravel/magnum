@@ -451,6 +451,9 @@ func stalled(sl store.Slot) bool {
 	return sl.State == store.SlotReleasing || sl.State == store.SlotDirtySchema
 }
 
+// kept reports a slot that a person pinned or holds.
+func kept(sl store.Slot) bool { return sl.Pinned || sl.HoldReason != nil }
+
 // load reads the shared setup failures; the caller holds mu.
 func (w *setupWatch) load(ctx context.Context) (map[string]*SharedSetup, error) {
 	all, _, err := readKVJSON[map[string]*SharedSetup](ctx, w.e, KVSharedSetup, "the shared setup failures")
@@ -798,7 +801,7 @@ func (w *setupWatch) end(ctx context.Context, r *SharedSetup, how, name string) 
 		switch {
 		case sl.State == store.SlotBroken:
 			e.delKV(ctx, KVSlotAutoRepair(sl.ID))
-		case stalled(sl):
+		case stalled(sl) && !kept(sl): // its release would park the sessions of the person's PR
 			r.Heal = append(r.Heal, n)
 			e.delKV(ctx, kvSlotReleaseResumes(sl.ID))
 		}
@@ -1274,7 +1277,7 @@ func (w *setupWatch) heal(ctx context.Context, r *SharedSetup, pool config.Pool)
 	}
 	name := r.Heal[0]
 	r.Heal = r.Heal[1:]
-	if sl, err := e.st.SlotByName(ctx, name); err == nil && stalled(sl) {
+	if sl, err := e.st.SlotByName(ctx, name); err == nil && stalled(sl) && !kept(sl) {
 		e.resumeRelease(ctx, pool, sl, "the pool, whose setup works again")
 	}
 }
