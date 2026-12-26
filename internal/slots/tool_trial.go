@@ -142,7 +142,7 @@ func (m *Manager) trialSteps(ctx context.Context, sl store.Slot, pool config.Poo
 
 // runReady runs a round's prepare and ready commands in sl as the round's
 // readiness step does: in the login shell the agents' tools use, all within
-// ready.Timeout.
+// ready.Timeout. The round's Ruby check comes last (RubyPin).
 func (m *Manager) runReady(ctx context.Context, sl store.Slot, pool config.Pool, ready config.Readiness) error {
 	budget := ready.Timeout
 	if budget <= 0 {
@@ -160,6 +160,19 @@ func (m *Manager) runReady(ctx context.Context, sl store.Slot, pool config.Pool,
 		}, ProvisionLog(sl.Name)); err != nil {
 			return err
 		}
+	}
+	pin, ok := RubyPin(sl.Path)
+	if !ok {
+		return nil
+	}
+	res, err := m.d.Run.Run(ctx, execx.Cmd{Name: execx.LoginShell(), Args: []string{"-lc", RubyCheckCommand}, Dir: sl.Path,
+		Env: maps.Clone(pool.SlotEnv(sl.Name)), Unset: m.heavyUnset(), Timeout: budget, Label: "ready " + sl.Name + ": " + RubyCheckCommand})
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(strings.TrimSpace(string(res.Stdout)), "\n")
+	if detail, ok := pin.Verdict(strings.TrimSpace(lines[len(lines)-1])); !ok {
+		return errors.New(detail)
 	}
 	return nil
 }

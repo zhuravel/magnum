@@ -240,6 +240,8 @@ type harness struct {
 	// runs), so a script can fail on the version its checkout runs.
 	installed map[string][]string
 	fails     func(script, dir string) string
+	// shellRuby is the Ruby a login shell runs, "" that of its checkout.
+	shellRuby string
 
 	shaMaster string
 	shaPR7    string // touches db/schema.rb and Gemfile.lock

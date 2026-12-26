@@ -312,8 +312,8 @@ func (s ToolSource) basePin(ctx context.Context, pool config.Pool, tool string) 
 }
 
 // miseToolVersions reads the [tools] of a mise file: a tool's version as a
-// string, the first of a list, or a table's version. A tool in another
-// shape, and a file that does not parse, give none.
+// string, the first of a list, or a table's version; "" for a tool in
+// another shape. A file that does not parse gives none.
 func miseToolVersions(b []byte) map[string]string {
 	var doc struct {
 		Tools map[string]any `toml:"tools"`
@@ -329,9 +329,7 @@ func miseToolVersions(b []byte) map[string]string {
 		if t, ok := v.(map[string]any); ok {
 			v = t["version"]
 		}
-		if s, ok := v.(string); ok {
-			out[tool] = s
-		}
+		out[tool], _ = v.(string)
 	}
 	return out
 }

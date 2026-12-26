@@ -92,7 +92,7 @@ func TestReadinessRunsBeforeTheReviewersAndFailuresDoNotStopTheRound(t *testing.
 		zshRule("bin/rails db:test:prepare", execx.Result{Code: 1, Duration: 4200 * time.Millisecond,
 			Stderr: []byte("rails aborted!\nActiveRecord::NoDatabaseError: Unknown database 'talkable_test__review1'\n")}, nil),
 		zshRule("bin/rails runner 'exit 0'", execx.Result{Stdout: []byte("ok\n")}, nil),
-		zshRule(RubyCheckCommand, execx.Result{Stdout: []byte("ruby 3.2.2 (2023-03-30 revision e51014f9c0) [arm64-darwin23]\n")}, nil),
+		zshRule(slots.RubyCheckCommand, execx.Result{Stdout: []byte("ruby 3.2.2 (2023-03-30 revision e51014f9c0) [arm64-darwin23]\n")}, nil),
 	}
 	ready := func() int { return len(e.exec.CallsWithPrefix(execx.LoginShell())) }
 	e.ag.behaviors[agents.RoleClaude] = []behavior{func(f *fakeAgents, run store.Run, text string) error {
@@ -123,7 +123,7 @@ func TestReadinessRunsBeforeTheReviewersAndFailuresDoNotStopTheRound(t *testing.
 			t.Errorf("%s: mutates %v probe %v", c.Args[1], c.Mutates, c.Probe)
 		}
 	}
-	if want := []string{"bin/rails db:test:prepare", "bin/rails runner 'exit 0'", RubyCheckCommand}; !slices.Equal(scripts, want) {
+	if want := []string{"bin/rails db:test:prepare", "bin/rails runner 'exit 0'", slots.RubyCheckCommand}; !slices.Equal(scripts, want) {
 		t.Fatalf("readiness commands = %q, want %q", scripts, want)
 	}
 
@@ -345,7 +345,7 @@ func TestReadinessRunsResetDBThroughMiseExecAndTheRestThroughTheLoginShell(t *te
 				{Prefix: []string{tc.wantMise}},
 				zshRule("bin/rails db:test:prepare", execx.Result{}, nil),
 				zshRule("bin/ready", execx.Result{}, nil),
-				zshRule(RubyCheckCommand, execx.Result{Stdout: []byte("ruby 3.3.4 (2024-07-09 revision be1089c8ec) [arm64-darwin23]\n")}, nil),
+				zshRule(slots.RubyCheckCommand, execx.Result{Stdout: []byte("ruby 3.3.4 (2024-07-09 revision be1089c8ec) [arm64-darwin23]\n")}, nil),
 			}
 			rd := readinessRound(t, e, KindInitial, checkout, ReadinessPlan{
 				ResetDB: []string{"bin/rails db:seed"}, Prepare: []string{"bin/rails db:test:prepare"}, Ready: []string{"bin/ready"},
@@ -370,7 +370,7 @@ func TestReadinessRunsResetDBThroughMiseExecAndTheRestThroughTheLoginShell(t *te
 				!reset.Mutates || reset.Probe || reset.Timeout != slots.ResetDBTimeout || !slices.Equal(reset.Unset, gitx.ScrubbedEnv()) {
 				t.Errorf("reset_db command = %+v", reset)
 			}
-			for i, script := range []string{"bin/rails db:test:prepare", "bin/ready", RubyCheckCommand} {
+			for i, script := range []string{"bin/rails db:test:prepare", "bin/ready", slots.RubyCheckCommand} {
 				c := calls[i+1]
 				if c.Name != execx.LoginShell() || !slices.Equal(c.Args, []string{"-lc", script}) {
 					t.Errorf("%q ran %s %q, want zsh -lc", script, c.Name, c.Args)
@@ -518,80 +518,24 @@ func TestReadinessCancelledRoundStops(t *testing.T) {
 	}
 }
 
-func TestRubyPin(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		files  map[string]string
-		want   rubyPinned
-		pinned bool
-	}{
-		{"none", nil, rubyPinned{}, false},
-		{"ruby-version", map[string]string{".ruby-version": "3.3.4\n"}, rubyPinned{".ruby-version", "3.3.4"}, true},
-		{"ruby-version prefixed", map[string]string{".ruby-version": "ruby-3.3.4\n"}, rubyPinned{".ruby-version", "3.3.4"}, true},
-		{"ruby-version minor", map[string]string{".ruby-version": "3.3"}, rubyPinned{".ruby-version", "3.3"}, true},
-		{"ruby-version garbage", map[string]string{".ruby-version": "$(curl evil)\n"}, rubyPinned{".ruby-version", ""}, true},
-		{"mise string", map[string]string{".mise.toml": "[tools]\nruby = \"3.3.5\"\nnode = \"22\"\n"}, rubyPinned{".mise.toml", "3.3.5"}, true},
-		{"mise list", map[string]string{".mise.toml": "[tools]\nruby = [\"3.4.1\", \"3.3\"]\n"}, rubyPinned{".mise.toml", "3.4.1"}, true},
-		{"mise table", map[string]string{".mise.toml": "[tools]\nruby = { version = \"3.3.6\" }\n"}, rubyPinned{".mise.toml", "3.3.6"}, true},
-		{"mise latest", map[string]string{".mise.toml": "[tools]\nruby = \"latest\"\n"}, rubyPinned{".mise.toml", ""}, true},
-		{"mise wins over ruby-version", map[string]string{".mise.toml": "[tools]\nruby = \"3.4.1\"\n", ".ruby-version": "3.3.4"}, rubyPinned{".mise.toml", "3.4.1"}, true},
-		{"mise without ruby", map[string]string{".mise.toml": "[tools]\nnode = \"22\"\n", ".ruby-version": "3.3.4"}, rubyPinned{".ruby-version", "3.3.4"}, true},
-		{"mise broken", map[string]string{".mise.toml": "[tools\n", ".ruby-version": "3.3.4"}, rubyPinned{".ruby-version", "3.3.4"}, true},
-		{"undotted mise", map[string]string{"mise.toml": "[tools]\nruby = \"3.4.2\"\n"}, rubyPinned{"mise.toml", "3.4.2"}, true},
-		{"undotted mise wins over ruby-version", map[string]string{"mise.toml": "[tools]\nruby = \"3.4.2\"\n", ".ruby-version": "3.3.4"}, rubyPinned{"mise.toml", "3.4.2"}, true},
-		{"undotted mise without ruby", map[string]string{"mise.toml": "[tools]\nnode = \"22\"\n", ".ruby-version": "3.3.4"}, rubyPinned{".ruby-version", "3.3.4"}, true},
-		{"dotted mise wins over undotted", map[string]string{".mise.toml": "[tools]\nruby = \"3.4.1\"\n", "mise.toml": "[tools]\nruby = \"3.3.6\"\n"}, rubyPinned{".mise.toml", "3.4.1"}, true},
-		{"dotted mise without ruby", map[string]string{".mise.toml": "[tools]\nnode = \"22\"\n", "mise.toml": "[tools]\nruby = \"3.3.6\"\n", ".ruby-version": "3.3.4"}, rubyPinned{"mise.toml", "3.3.6"}, true},
-		// A local file overrides every shared one (a pool's mise_tools over an old commit's pin), and its dotted
-		// spelling its undotted one.
-		{"local mise wins over mise.toml", map[string]string{"mise.local.toml": "[tools]\nruby = \"4\"\n", "mise.toml": "[tools]\nruby = \"4.0.7\"\n"}, rubyPinned{"mise.local.toml", "4"}, true},
-		{"local mise wins over dotted mise", map[string]string{"mise.local.toml": "[tools]\nruby = \"4\"\n", ".mise.toml": "[tools]\nruby = \"4.0.7\"\n"}, rubyPinned{"mise.local.toml", "4"}, true},
-		{"dotted local mise wins over undotted", map[string]string{".mise.local.toml": "[tools]\nruby = \"4.1\"\n", "mise.local.toml": "[tools]\nruby = \"4\"\n"}, rubyPinned{".mise.local.toml", "4.1"}, true},
-		{"local mise without ruby", map[string]string{"mise.local.toml": "[env]\nFAKE_AWS = \"1\"\n[tools]\nnode = \"22\"\n", "mise.toml": "[tools]\nruby = \"4.0.7\"\n"}, rubyPinned{"mise.toml", "4.0.7"}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := rubyPin(readinessCheckout(t, tc.files))
-			if ok != tc.pinned || got != tc.want {
-				t.Errorf("rubyPin = %+v, %v; want %+v, %v", got, ok, tc.want, tc.pinned)
-			}
-		})
-	}
-}
-
-// The pin files belong to the PR: a symlink pointing out of the checkout
-// is not followed.
-func TestRubyPinDoesNotFollowSymlinksOutOfTheCheckout(t *testing.T) {
-	outside := filepath.Join(t.TempDir(), "secret")
-	if err := os.WriteFile(outside, []byte("3.3.4\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	checkout := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(checkout, ".ruby-version")); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := rubyPin(checkout); ok {
-		t.Errorf("rubyPin followed a symlink out of the checkout: %+v", got)
-	}
-}
-
 func TestRubyVerdict(t *testing.T) {
 	ran := func(out string) agents.ReadinessCheck {
-		return agents.ReadinessCheck{Kind: agents.ReadinessRuby, Command: RubyCheckCommand, Status: agents.ReadinessOK, LastLine: out}
+		return agents.ReadinessCheck{Kind: agents.ReadinessRuby, Command: slots.RubyCheckCommand, Status: agents.ReadinessOK, LastLine: out}
 	}
 	const v334 = "ruby 3.3.4 (2024-07-09 revision be1089c8ec) [arm64-darwin23]"
 	for _, tc := range []struct {
 		name, out  string
-		pin        rubyPinned
+		pin        slots.RubyPinned
 		status     string
 		detailPart string
 	}{
-		{"exact", v334, rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
-		{"minor pin", v334, rubyPinned{".mise.toml", "3.3"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
-		{"major pin (mise_tools)", v334, rubyPinned{"mise.local.toml", "3"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
-		{"patch is not a prefix", "ruby 3.3.40 (x)", rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessFailed, "runs 3.3.40"},
-		{"mismatch", "ruby 3.2.2 (x)", rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessFailed, "pins Ruby 3.3.4 (.ruby-version)"},
-		{"no version printed", "zsh: command not found: ruby", rubyPinned{".ruby-version", "3.3.4"}, agents.ReadinessFailed, "printed no Ruby version"},
-		{"uncomparable pin", v334, rubyPinned{".mise.toml", ""}, agents.ReadinessOK, "not a version this check compares"},
+		{"exact", v334, slots.RubyPinned{Source: ".ruby-version", Version: "3.3.4"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
+		{"minor pin", v334, slots.RubyPinned{Source: ".mise.toml", Version: "3.3"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
+		{"major pin (mise_tools)", v334, slots.RubyPinned{Source: "mise.local.toml", Version: "3"}, agents.ReadinessOK, "runs Ruby 3.3.4"},
+		{"patch is not a prefix", "ruby 3.3.40 (x)", slots.RubyPinned{Source: ".ruby-version", Version: "3.3.4"}, agents.ReadinessFailed, "runs 3.3.40"},
+		{"mismatch", "ruby 3.2.2 (x)", slots.RubyPinned{Source: ".ruby-version", Version: "3.3.4"}, agents.ReadinessFailed, "pins Ruby 3.3.4 (.ruby-version)"},
+		{"no version printed", "zsh: command not found: ruby", slots.RubyPinned{Source: ".ruby-version", Version: "3.3.4"}, agents.ReadinessFailed, "printed no Ruby version"},
+		{"uncomparable pin", v334, slots.RubyPinned{Source: ".mise.toml", Version: ""}, agents.ReadinessOK, "not a version this check compares"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := rubyVerdict(ran(tc.out), tc.pin)
@@ -609,7 +553,7 @@ func TestRubyVerdict(t *testing.T) {
 // judge is told which version the checkout wants.
 func TestRubyCheckThatFailsNamesThePin(t *testing.T) {
 	e := newEnv(t)
-	e.exec.Rules = []execx.Rule{zshRule(RubyCheckCommand, execx.Result{Code: 127,
+	e.exec.Rules = []execx.Rule{zshRule(slots.RubyCheckCommand, execx.Result{Code: 127,
 		Stderr: []byte("mise ERROR ruby@3.3.4 is not installed\n")}, nil)}
 	rd := readinessRound(t, e, KindInitial, readinessCheckout(t, map[string]string{".ruby-version": "3.3.4"}), ReadinessPlan{})
 	if err := rd.readiness(e.ctx); err != nil {
@@ -860,7 +804,7 @@ func TestJudgeInitialPromptListsReadiness(t *testing.T) {
 	out := render(agents.Readiness{Failed: 1, File: "/r/readiness.json", Checks: []agents.ReadinessCheck{
 		{Kind: agents.ReadinessPrepare, Command: "bin/rails db:test:prepare", Status: agents.ReadinessFailed, Detail: "exit 1", Duration: "4.2s",
 			LastLine: "ActiveRecord::NoDatabaseError"},
-		{Kind: agents.ReadinessRuby, Command: RubyCheckCommand, OK: true, Status: agents.ReadinessOK, Detail: "runs Ruby 3.3.4", Duration: "0.3s"},
+		{Kind: agents.ReadinessRuby, Command: slots.RubyCheckCommand, OK: true, Status: agents.ReadinessOK, Detail: "runs Ruby 3.3.4", Duration: "0.3s"},
 	}})
 	// The facts are <magnum> fields; what to do about them is the skill's.
 	mustContain(t, "judge prompt", out,
@@ -925,7 +869,7 @@ func TestOnLinuxReadinessRunsInTheUsersLoginShell(t *testing.T) {
 	for _, c := range readinessCalls(e) {
 		ran = append(ran, c.Name+" "+strings.Join(c.Args, " "))
 	}
-	want := []string{"/bin/bash -lc bin/rails db:test:prepare", "/bin/bash -lc bin/ready", "/bin/bash -lc " + RubyCheckCommand}
+	want := []string{"/bin/bash -lc bin/rails db:test:prepare", "/bin/bash -lc bin/ready", "/bin/bash -lc " + slots.RubyCheckCommand}
 	if !slices.Equal(ran, want) {
 		t.Fatalf("readiness ran %q, want %q", ran, want)
 	}

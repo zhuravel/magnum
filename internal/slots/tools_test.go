@@ -1,6 +1,7 @@
 package slots
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -35,6 +36,9 @@ func rubyPool(t *testing.T) *harness {
 			if out := s(c.Args[1], c.Dir); out != "" {
 				return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1, Stderr: out}
 			}
+		}
+		if c.Args[1] == RubyCheckCommand {
+			return execx.Result{Stdout: []byte("ruby " + cmp.Or(h.shellRuby, rubyAt(t, c.Dir)) + " (2026-12-25) [arm64]\n")}, nil
 		}
 		return execx.Result{}, nil
 	}})
@@ -643,5 +647,21 @@ func TestAnotherVersionRunsPostCheckoutAgainWithALargeMiseFile(t *testing.T) {
 		if got, want := len(h.scriptCalls(bundle)), min(i, 1); got != want {
 			t.Fatalf("checkout %d on %s: post_checkout ran %d times, want %d", i, sel, got, want)
 		}
+	}
+}
+
+// The trial ends with a round's own Ruby check: a login shell that runs
+// another version than the checkout's fails it, though every command passed.
+func TestATrialFailsOnALoginShellThatRunsAnotherRuby(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.shellRuby = "4.0.10"
+	cause, err := h.try("review1", h.wantCandidate("4.1.0"))
+	if err != nil || !strings.HasPrefix(cause, "ready: the checkout pins Ruby 4.1.0") || !strings.HasSuffix(cause, "runs 4.0.10") {
+		t.Fatalf("TryTool = %q, %v", cause, err)
+	}
+	if got := rubyAt(t, h.slot("review1").Path); got != "4.0.10" {
+		t.Fatalf("the pool moved to %s", got)
 	}
 }

@@ -22,17 +22,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/BurntSushi/toml"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -103,11 +98,8 @@ const (
 	// ReadinessFile is the JSON file the readiness step writes into the
 	// round's report directory, next to the judge's result file.
 	ReadinessFile = "readiness.json"
-	// RubyCheckCommand is the built-in Ruby check's command.
-	RubyCheckCommand = "ruby -v"
 
-	readinessLineMax = 200      // runes kept of a command's last output line
-	pinFileMax       = 64 << 10 // bytes read of .ruby-version or a mise config file
+	readinessLineMax = 200 // runes kept of a command's last output line
 )
 
 // readinessFile is the JSON the step writes (ReadinessFile).
@@ -152,9 +144,9 @@ func (rd *round) readiness(ctx context.Context) error {
 	for _, s := range plan.Ready {
 		cmds = append(cmds, readinessCmd{agents.ReadinessReady, s})
 	}
-	pin, pinned := rubyPin(rd.in.SlotPath)
+	pin, pinned := slots.RubyPin(rd.in.SlotPath)
 	if pinned {
-		cmds = append(cmds, readinessCmd{agents.ReadinessRuby, RubyCheckCommand})
+		cmds = append(cmds, readinessCmd{agents.ReadinessRuby, slots.RubyCheckCommand})
 	}
 	if len(resets)+len(cmds) == 0 {
 		return nil
@@ -224,7 +216,7 @@ func (rd *round) readiness(ctx context.Context) error {
 // it are skipped, as are the reset_db commands after one that lost its
 // connection (slots.ConnectionLost): they need the same service. The Ruby
 // check's outcome is read against pin.
-func (rd *round) runPhase(ctx context.Context, cmds []readinessCmd, env map[string]string, budget readinessBudget, pin rubyPinned) []agents.ReadinessCheck {
+func (rd *round) runPhase(ctx context.Context, cmds []readinessCmd, env map[string]string, budget readinessBudget, pin slots.RubyPinned) []agents.ReadinessCheck {
 	deadline := rd.r.now().Add(budget.d)
 	checks := make([]agents.ReadinessCheck, 0, len(cmds))
 	lost := false
@@ -243,7 +235,7 @@ func (rd *round) runPhase(ctx context.Context, cmds []readinessCmd, env map[stri
 			if c.kind == agents.ReadinessRuby && check.Status == agents.ReadinessOK {
 				check = rubyVerdict(check, pin)
 			} else if c.kind == agents.ReadinessRuby && check.Status == agents.ReadinessFailed {
-				check.Detail = fmt.Sprintf("the checkout pins Ruby %s (%s) but `%s` failed (%s)", pin.label(), pin.source, RubyCheckCommand, check.Detail)
+				check.Detail = fmt.Sprintf("the checkout pins Ruby %s (%s) but `%s` failed (%s)", pin.Label(), pin.Source, slots.RubyCheckCommand, check.Detail)
 			}
 		}
 		check.OK = check.Status == agents.ReadinessOK
@@ -318,7 +310,7 @@ func lostConnection(check agents.ReadinessCheck) bool {
 // last run's checks stand for the reset. note says what was done and what
 // came of it, for the schema line and, before the cause, for ResetFailed; ""
 // when nothing was, or when the round's cancel stopped it.
-func (rd *round) runResets(ctx context.Context, plan ReadinessPlan, resets []readinessCmd, budget readinessBudget, pin rubyPinned) (_ []agents.ReadinessCheck, note string) {
+func (rd *round) runResets(ctx context.Context, plan ReadinessPlan, resets []readinessCmd, budget readinessBudget, pin slots.RubyPinned) (_ []agents.ReadinessCheck, note string) {
 	var last string // the trouble healed last
 	healed := map[string]bool{}
 	for {
@@ -554,122 +546,11 @@ func oneLine(s string) string {
 	return textx.Clip(s, readinessLineMax)
 }
 
-// rubyPinned is the Ruby version a checkout pins.
-type rubyPinned struct {
-	source  string // the file: .mise.local.toml, mise.local.toml, .mise.toml, mise.toml or .ruby-version
-	version string // digits and dots ("3.3.4", "3.3"); "" when the pin names no version this check can compare ("latest", a path)
-}
-
-func (p rubyPinned) label() string {
-	if p.version == "" {
-		return "(a version this check cannot compare)"
-	}
-	return p.version
-}
-
-var (
-	// rubyPinRe accepts what version files put first: an optional
-	// "ruby-" prefix and a dotted version, possibly followed by a suffix.
-	rubyPinRe = regexp.MustCompile(`^(?:ruby-)?(\d+(?:\.\d+){0,2})(?:[-.+][0-9A-Za-z.]*)?$`)
-	// rubyVersionRe finds the version in `ruby -v` output ("ruby 3.3.4p94 (...)").
-	rubyVersionRe = regexp.MustCompile(`^ruby (\d+\.\d+\.\d+)`)
-)
-
-// rubyPin reads the Ruby version the checkout pins: the [tools] ruby of the
-// first of .mise.local.toml, mise.local.toml, .mise.toml and mise.toml that
-// has one, else .ruby-version. That is mise's own order ("Every local file
-// overrides every shared file in the same directory", and each dotted file
-// its undotted one: https://mise.jdx.dev/configuration.html), so a ruby that
-// the rendered local mise file sets (a pool's mise_tools) is the pin over the
-// one an old commit's mise.toml has. These files belong to the PR, so they
-// are read through an os.Root confined to the checkout, size-limited, and
-// only a dotted version ever leaves this function.
-func rubyPin(checkout string) (rubyPinned, bool) {
-	root, err := os.OpenRoot(checkout)
-	if err != nil {
-		return rubyPinned{}, false
-	}
-	defer root.Close()
-	read := func(name string) ([]byte, bool) {
-		f, err := root.Open(name)
-		if err != nil {
-			return nil, false
-		}
-		defer f.Close()
-		if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-			return nil, false
-		}
-		b, err := io.ReadAll(io.LimitReader(f, pinFileMax))
-		return b, err == nil
-	}
-	for _, name := range []string{".mise.local.toml", "mise.local.toml", ".mise.toml", "mise.toml"} {
-		if b, ok := read(name); ok {
-			if v, ok := miseRuby(b); ok {
-				return rubyPinned{source: name, version: pinVersion(v)}, true
-			}
-		}
-	}
-	if b, ok := read(".ruby-version"); ok {
-		line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
-		return rubyPinned{source: ".ruby-version", version: pinVersion(strings.TrimSpace(line))}, true
-	}
-	return rubyPinned{}, false
-}
-
-// miseRuby is the ruby entry of a mise config file's [tools]: a string, the first
-// of a list, or a table's version.
-func miseRuby(b []byte) (string, bool) {
-	var doc struct {
-		Tools map[string]any `toml:"tools"`
-	}
-	if _, err := toml.Decode(string(b), &doc); err != nil {
-		return "", false
-	}
-	v, ok := doc.Tools["ruby"]
-	if !ok {
-		return "", false
-	}
-	switch t := v.(type) {
-	case string:
-		return t, true
-	case []any:
-		if len(t) > 0 {
-			if s, ok := t[0].(string); ok {
-				return s, true
-			}
-		}
-	case map[string]any:
-		if s, ok := t["version"].(string); ok {
-			return s, true
-		}
-	}
-	return "", true // pinned, in a shape this check does not compare
-}
-
-// pinVersion is the dotted version of a pin ("ruby-3.3.4" → "3.3.4"); ""
-// when it names none.
-func pinVersion(s string) string {
-	if m := rubyPinRe.FindStringSubmatch(strings.TrimSpace(s)); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-// rubyVerdict judges a `ruby -v` that ran: the version it printed must
-// match the pin (a pin of "3.3" accepts any 3.3.x).
-func rubyVerdict(check agents.ReadinessCheck, pin rubyPinned) agents.ReadinessCheck {
-	m := rubyVersionRe.FindStringSubmatch(check.LastLine)
-	switch {
-	case m == nil:
+// rubyVerdict judges a `ruby -v` that ran (slots.RubyPinned.Verdict).
+func rubyVerdict(check agents.ReadinessCheck, pin slots.RubyPinned) agents.ReadinessCheck {
+	detail, ok := pin.Verdict(check.LastLine)
+	if check.Detail = detail; !ok {
 		check.Status = agents.ReadinessFailed
-		check.Detail = fmt.Sprintf("the checkout pins Ruby %s (%s) but `%s` printed no Ruby version", pin.label(), pin.source, RubyCheckCommand)
-	case pin.version == "":
-		check.Detail = fmt.Sprintf("runs Ruby %s; the pin in %s is not a version this check compares", m[1], pin.source)
-	case m[1] == pin.version || strings.HasPrefix(m[1], pin.version+"."):
-		check.Detail = "runs Ruby " + m[1]
-	default:
-		check.Status = agents.ReadinessFailed
-		check.Detail = fmt.Sprintf("the checkout pins Ruby %s (%s) but `%s -lc '%s'` in it runs %s", pin.version, pin.source, execx.LoginShell(), RubyCheckCommand, m[1])
 	}
 	return check
 }
