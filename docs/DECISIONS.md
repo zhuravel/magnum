@@ -30176,8 +30176,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     says, before the registry, an event, a notification or a prompt gets it. A value under 6 characters
     stays unless its name says password, secret, token, key or credential (0, 1, true and false stay all the same), and
     so does one that is a slot's own name or the repository's, which the steps need. A mise file that does not hold a
-    value itself (an env file, a template, an encrypted one) leaves the raw output out: `output_left_out` in
-    `failure.json` says so.
+    value itself (an env file, a template, an encrypted one) keeps a run from starting, and ends one under way: the
+    failure's causes and events could hold that value too. A start kept back counts as none. Secrets are taken out before
+    the values and after them, since a short value inside a label would hide the secret after it.
   - It cannot write, so the Stop hook keeps its last message as the answer. The answer is one JSON object with
     its five fields, each once and in exact case, or it is refused whole: nothing of a text that is half right runs.
   - The daemon checks a step on the heavy worker right before it runs, with the look a try has (`beginTry`), and against
@@ -30194,6 +30195,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Accepted, not built: the version of Claude Code is the health check's, not looked at again at the start, since the CLI only
     moves up; a repair refused for a new pin has already reset the slot's repair bookkeeping; the pane's id is not kept in
     the registry, so the sweep finds a leftover by its workspace's name alone.
+  - Accepted: a failed step of any repair wrote its rendered command into an event before this agent; the fix of that lands
+    with it, apart.
+  - Accepted: an `on` between the two writes of an `off` leaves a run alive.
+  - Accepted: an off or a hold in the instant between a retry's last look and its update comes too late for that retry.
+  - Accepted: a pin written between the PR's and the slot's column during a release is not seen.
+  - Accepted: a first sweep that could not end an old agent still counts as the first sweep.
   - `ended_by` "operator" is a class of its own in the incidents, `repaired_by_agent`; the four lists of the operator
     question keep their meaning. An end by the next try after a run is code's. The `slot.auto_repaired` of its step counts
     as no repair by code (`by` operator_agent): the shared failure's end counts it, once.

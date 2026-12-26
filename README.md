@@ -3537,8 +3537,8 @@ steps say `by operator agent`, and `magnum stats --incidents` counts a failure i
 - **What it can read.** It has Read, Glob and Grep and no shell. It works in an empty folder, with no settings, hooks, MCP
   servers, skills, auto memory or git status of yours or of a checkout. A guard checks each read and lets through the evidence folder
   alone, also not through a symlink: it reads no slot. Magnum takes secrets and the values of the pool's environment and
-  of the local mise files (the main clone's and the slots') out of the evidence, and out of what the agent says. When a
-  value cannot be read there (an env file, a template), what the failed steps printed is left out. The agent gets no text before its session proved that the guard runs.
+  of the local mise files (the main clone's and the slots') out of the evidence, and out of what the agent says. While a
+  value cannot be read there (an env file, a template), no run starts for that pool, and `magnum operator` says so. The agent gets no text before its session proved that the guard runs.
 - **Limits.** One run at a time, one a day for one cause, `per_day` in 24 hours (4 at most), `timeout` for a whole run (45
   minutes at most), three answers and six steps. A run counts when it starts, also when it fails, and a restart keeps the
   count. None starts during a memory hold, a drain, a pause or another job of the learning loop, or before a new daemon

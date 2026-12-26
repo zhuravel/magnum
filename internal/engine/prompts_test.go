@@ -632,3 +632,21 @@ func TestRoundCarriesThePerPRWorktreeEnvForReadiness(t *testing.T) {
 		t.Fatalf("readiness env = %v, want the per-PR worktree env (WT_BRANCH=magnum-pr-2 and the [[repo]] env rendered)", rd.Env)
 	}
 }
+
+// With [operator] off its prompt is no part of the snapshot: a missing file
+// stops no daemon and a changed one is no news. On, it is loaded.
+func TestTheOperatorPromptIsLoadedOnlyWhenItIsOn(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Operator.Prompt = "gone.md"
+	if err := h.e.loadPrompts(h.ctx); err != nil {
+		t.Fatalf("off, without its file: %v", err)
+	}
+	h.e.notePromptChanges(h.ctx)
+	if v, ok := h.kvOf(KVPromptsChangedFiles); ok && v != "" {
+		t.Errorf("off, changed files %q", v)
+	}
+	h.cfg.Operator.Enabled = true
+	if err := h.e.loadPrompts(h.ctx); err == nil {
+		t.Error("on, a missing prompt passed")
+	}
+}

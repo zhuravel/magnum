@@ -644,13 +644,15 @@ func TestCopyIntoCheckoutSkipsBothMiseSpellings(t *testing.T) {
 // in its words.
 func TestLocalEnvReadsWhatTheMiseFilesSet(t *testing.T) {
 	for name, tc := range map[string]struct {
-		main, slot string // "" = no file
-		want       []string
-		fails      bool
+		main, slot, mainDot, slotDot string // "" = no file
+		want                         []string
+		fails                        bool
 	}{
 		"no file": {},
 		"every shape": {main: "[env]\nA = \"a\"\nN = 5\nB = true\nT = { value = \"t\", redact = true }\n_.path = [\"bin\"]\n",
 			slot: miseMarker + "\n[tools]\nruby = \"4\"\n[env.D]\nvalue = \"d\"\n", want: []string{"A=a", "B=true", "D=d", "N=5", "T=t"}},
+		"both spellings": {main: "[env]\nA = \"a\"\n", slot: miseMarker + "\n[env]\nB = \"b\"\n", mainDot: "[env]\nC = \"c\"\n",
+			slotDot: miseMarker + "\n[env]\nD = \"d\"\n", want: []string{"A=a", "B=b", "C=c", "D=d"}},
 		"another's file in the slot": {slot: "[env]\nA = \"a\"\n"},
 		"it does not parse":          {main: "[env]\nA = hunter2\n", fails: true},
 		"a rendered one does not":    {slot: miseMarker + "\n[env]\nA = hunter2\n", fails: true},
@@ -661,9 +663,10 @@ func TestLocalEnvReadsWhatTheMiseFilesSet(t *testing.T) {
 		"an encrypted value":         {main: "[env]\nA = { age = \"hunter2\" }\n", fails: true},
 	} {
 		main, slot := t.TempDir(), t.TempDir()
-		for dir, text := range map[string]string{main: tc.main, slot: tc.slot} {
+		for path, text := range map[string]string{filepath.Join(main, MiseLocal): tc.main, filepath.Join(slot, MiseLocal): tc.slot,
+			filepath.Join(main, MiseLocalDotted): tc.mainDot, filepath.Join(slot, MiseLocalDotted): tc.slotDot} {
 			if text != "" {
-				if err := os.WriteFile(filepath.Join(dir, MiseLocal), []byte(text), 0o600); err != nil {
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -121,17 +121,20 @@ func RenderMiseLocal(src []byte, strip []string, set, tools map[string]string) (
 // errLocalEnv quotes nothing of the files.
 var errLocalEnv = errors.New("slots: a local mise file cannot be read, or sets a value that it does not hold")
 
-// LocalEnv is every value that the local mise file of mainClone, and the
+// LocalEnv is every value that the local mise files of mainClone, and the
 // ones magnum rendered from it into checkouts, put into the environment. It
 // is an error when a value cannot be told from them: a file that does not
 // parse, a template, an env file, an encrypted value.
 func LocalEnv(mainClone string, checkouts []string) (vals [][2]string, err error) {
-	name := MiseLocalName(mainClone)
-	src, err := os.ReadFile(filepath.Join(mainClone, name))
-	files, errs := [][]byte{src}, []error{err}
-	for _, dir := range checkouts {
-		b, err := readRendered(dir, name)
+	var files [][]byte
+	var errs []error
+	for _, name := range []string{MiseLocal, MiseLocalDotted} { // mise reads both, and a rename leaves an old rendered one
+		b, err := os.ReadFile(filepath.Join(mainClone, name))
 		files, errs = append(files, b), append(errs, err)
+		for _, dir := range checkouts {
+			b, err := readRendered(dir, name)
+			files, errs = append(files, b), append(errs, err)
+		}
 	}
 	unread := slices.ContainsFunc(errs, func(err error) bool { return err != nil && !errors.Is(err, fs.ErrNotExist) })
 	for _, b := range files {

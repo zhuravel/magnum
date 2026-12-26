@@ -2,7 +2,7 @@ The setup of the review slots of {{.Pool}} fails the same way in several slots, 
 
 Read the evidence first, all of it. It is in `{{.Evidence}}`:
 - `failure.json`: the failure, its causes, its slots and pull requests, and the tries so far.
-- `output-<slot>.txt`, `output-pr-<number>.txt`: what the failing step printed in that slot, or in a review of that pull request, with secrets taken out. Not there when `failure.json` has `output_left_out`, which says why.
+- `output-<slot>.txt`, `output-pr-<number>.txt`: what the failing step printed in that slot, or in a review of that pull request, with secrets taken out.
 - `events.json`: what happened to the slots, the pull requests and the pool, from a day before the failure.
 - `tools.json`: the tool versions the pool asks for, the versions each slot has, and the versions installed on the machine with their install times.
 - `pool.json`: the pool's configuration. Environment variables are names only.

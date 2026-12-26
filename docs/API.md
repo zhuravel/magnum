@@ -13847,6 +13847,11 @@ func OperatorCLIHold(raw string) string
     Code whose version raw records (KVKindVersion's value, "" for none):
     older than operatorCLIMin, or not known. "" = it may.
 
+func OperatorEnvHold(pool config.Pool, sls []store.Slot) string
+    OperatorEnvHold says why no run starts on a failure of pool, whose slots are
+    sls: the evidence could hold a value that magnum cannot tell from the files
+    that set it. "" = it may.
+
 func OperatorStarts(runs []OperatorRun, now time.Time) int
     OperatorStarts are the runs that began within a day before now.
 
@@ -45931,7 +45936,7 @@ func ListPoolDatabases(ctx context.Context, c DBLister, pools ...config.Pool) (d
     to report. No pool template at all lists nothing (and is not an error).
 
 func LocalEnv(mainClone string, checkouts []string) (vals [][2]string, err error)
-    LocalEnv is every value that the local mise file of mainClone, and the ones
+    LocalEnv is every value that the local mise files of mainClone, and the ones
     magnum rendered from it into checkouts, put into the environment. It is an
     error when a value cannot be told from them: a file that does not parse,
     a template, an env file, an encrypted value.

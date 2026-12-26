@@ -49,6 +49,16 @@ func TestTheOperatorCommandShowsAndSwitchesTheAgent(t *testing.T) {
 	if got := run(); strings.Contains(got, "does not start") {
 		t.Errorf("with a new enough Claude Code: %s", got)
 	}
+	pool := &h.d.Cfg.Pools[0]
+	pool.MainClone = t.TempDir()
+	file := filepath.Join(pool.MainClone, "mise.local.toml")
+	if err := os.WriteFile(file, []byte("[env]\n_.file = \".env\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	actContains(t, run(), "it does not start for "+pool.Repo, "cannot read every value of the pool's environment")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
 	h.d.Cfg.Operator.PerDay = 3
 	raw, err := json.Marshal([]engine.OperatorRun{
 		{ID: "1", Pool: "talkable/talkable", At: h.now.Add(-30 * time.Hour), Outcome: "it answered", Cause: "an old cause"},

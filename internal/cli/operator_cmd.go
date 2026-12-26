@@ -91,7 +91,7 @@ func operatorMain(ctx context.Context, c *Context, d *actDeps, pos []string) int
 		err = d.Store.DeleteKV(ctx, engine.KVOperatorOff)
 	}
 	if err == nil {
-		err = operatorShow(ctx, c.Stdout, d.Store, d.Cfg.Operator, d.now(), !on)
+		err = operatorShow(ctx, c.Stdout, d.Store, d.Cfg, d.now(), !on)
 	}
 	if err != nil {
 		return cmdFail(c, "operator", err)
@@ -101,7 +101,8 @@ func operatorMain(ctx context.Context, c *Context, d *actDeps, pos []string) int
 
 // operatorShow prints the agent's state and, when runs is set, its starts
 // and its last runs, the latest first.
-func operatorShow(ctx context.Context, w io.Writer, st *store.Store, cfg config.Operator, now time.Time, runs bool) error {
+func operatorShow(ctx context.Context, w io.Writer, st *store.Store, whole *config.Config, now time.Time, runs bool) error {
+	cfg := whole.Operator
 	at, off, err := st.GetKV(ctx, engine.KVOperatorOff)
 	if err != nil {
 		return err
@@ -123,6 +124,15 @@ func operatorShow(ctx context.Context, w io.Writer, st *store.Store, cfg config.
 	}
 	if why := engine.OperatorCLIHold(version); cfg.Enabled && why != "" {
 		fmt.Fprintf(w, "it does not start: %s\n", why)
+	}
+	for _, p := range whole.Pools {
+		sls, err := st.ListSlots(ctx, store.SlotFilter{RepoFullName: p.Repo, Kind: store.SlotKindPool})
+		if err != nil {
+			return err
+		}
+		if why := engine.OperatorEnvHold(p, sls); cfg.Enabled && why != "" {
+			fmt.Fprintf(w, "it does not start for %s: %s\n", p.Repo, why)
+		}
 	}
 	if !runs {
 		return nil

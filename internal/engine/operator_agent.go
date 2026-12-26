@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
@@ -79,6 +80,7 @@ var (
 	errOperatorOff  = errors.New("it was switched off (magnum operator off)")
 	errOperatorTime = errors.New("its time ran out")
 	errOperatorStop = errors.New("the daemon stops")
+	errOperatorEnv  = errors.New("magnum cannot read every value of the pool's environment, so a secret could reach the agent")
 	errOperatorOver = errors.New("the failure is over")
 	errOperatorTry  = errors.New("the daemon tries the failure again itself first")
 )
@@ -346,6 +348,10 @@ func (e *Engine) startOperator(ctx context.Context, r *SharedSetup, pool config.
 	if operatorCapped(runs, run.Pool, run.Fault, e.cfg.Operator.PerDay, now) != "" {
 		return false
 	}
+	sls, err := e.st.ListSlots(ctx, store.SlotFilter{RepoFullName: pool.Repo, Kind: store.SlotKindPool})
+	if err != nil || OperatorEnvHold(pool, sls) != "" { // before the record: it counts as no start
+		return false
+	}
 	runs = append(runs, run)
 	if err := e.saveOperatorRuns(ctx, runs[max(0, len(runs)-operatorRunsKept):]); err != nil {
 		e.warnUnlessStopped(ctx, err, "record the operator agent's start")
@@ -439,10 +445,25 @@ type operatorLook struct {
 	pool     config.Pool
 	since    time.Time // when its failure opened
 	deadline time.Time
-	clean    operatorCleaner // of all it reads and says, once prepare listed the slots
-	queued   int             // steps handed to the heavy worker
-	ran      map[string]bool // the steps that ran, by their text
+	clean    atomic.Pointer[operatorCleaner] // of all it reads and says (refresh)
+	queued   int                             // steps handed to the heavy worker
+	ran      map[string]bool                 // the steps that ran, by their text
 }
+
+// refresh reads again what the cleaner takes out, before anything is written:
+// a repair renders the mise files anew. It reports whether every value is
+// known; when not, the cleaner leaves out every text and the run ends.
+func (o *operatorLook) refresh(ctx context.Context) bool {
+	c := operatorCleaner{blind: true}
+	sls, err := o.e.st.ListSlots(context.WithoutCancel(ctx), store.SlotFilter{RepoFullName: o.pool.Repo, Kind: store.SlotKindPool})
+	if err == nil {
+		c = operatorCleanerOf(o.pool, sls)
+	}
+	o.clean.Store(&c)
+	return !c.blind
+}
+
+func (o *operatorLook) cleaner() operatorCleaner { return deref(o.clean.Load()) }
 
 // look is the whole run: the evidence, the agent's answers and the steps
 // they ask for, and its end.
@@ -452,16 +473,16 @@ func (o *operatorLook) look(ctx context.Context) {
 		map[string]any{"run": o.run.ID, "fault": o.run.Fault})
 	job, prompt, err := o.prepare(ctx)
 	switch {
-	case errors.Is(err, errOperatorOver) || errors.Is(err, errOperatorTry):
+	case errors.Is(err, errOperatorOver) || errors.Is(err, errOperatorTry) || errors.Is(err, errOperatorEnv):
 		o.end(octx, err.Error())
 		return
 	case err != nil:
-		o.end(octx, "its evidence was not written: "+o.clean.words(err.Error(), retroWhyRunes))
+		o.end(octx, "its evidence was not written: "+o.cleaner().words(err.Error(), retroWhyRunes))
 		return
 	}
 	ag, err := e.d.operatorAgents(job)
 	if err != nil {
-		o.end(octx, "its agent cannot start: "+o.clean.words(err.Error(), retroWhyRunes))
+		o.end(octx, "its agent cannot start: "+o.cleaner().words(err.Error(), retroWhyRunes))
 		return
 	}
 	outcome := func() string {
@@ -497,8 +518,11 @@ func (o *operatorLook) turns(ctx context.Context, ag operatorAnswerer, evidence,
 		if e.endOperator(ctx); ctx.Err() != nil {
 			return context.Cause(ctx).Error()
 		}
+		if !o.refresh(ctx) {
+			return errOperatorEnv.Error()
+		}
 		if err != nil {
-			return o.clean.words(err.Error(), retroWhyRunes)
+			return o.cleaner().words(err.Error(), retroWhyRunes)
 		}
 		a, err := parseOperatorAnswer(raw)
 		if err != nil {
@@ -511,6 +535,8 @@ func (o *operatorLook) turns(ctx context.Context, ag operatorAnswerer, evidence,
 		switch {
 		case ctx.Err() != nil:
 			return context.Cause(ctx).Error()
+		case o.cleaner().blind:
+			return errOperatorEnv.Error()
 		case !o.open(ctx):
 			return errOperatorOver.Error()
 		case a.Done || len(a.Steps) == 0:
@@ -518,7 +544,7 @@ func (o *operatorLook) turns(ctx context.Context, ag operatorAnswerer, evidence,
 		}
 		file := filepath.Join(evidence, fmt.Sprintf("results-%d.json", n+1))
 		if err := putEvidence(file, results); err != nil {
-			return "the results of its steps were not written: " + o.clean.words(err.Error(), retroWhyRunes)
+			return "the results of its steps were not written: " + o.cleaner().words(err.Error(), retroWhyRunes)
 		}
 		text = "The results of your steps are in `" + file + "`. The failure is still open. " + operatorAgain
 	}
@@ -533,9 +559,9 @@ const operatorAgain = "Answer again with one JSON object as your whole message, 
 
 // take keeps what people read of the answer a.
 func (o *operatorLook) take(a operatorAnswer) {
-	o.run.Cause, o.run.Proposal, o.run.Evidence = o.clean.words(a.Cause, operatorCauseRunes), o.clean.words(a.Proposal, operatorPlanRunes), nil
+	o.run.Cause, o.run.Proposal, o.run.Evidence = o.cleaner().words(a.Cause, operatorCauseRunes), o.cleaner().words(a.Proposal, operatorPlanRunes), nil
 	for _, l := range a.Evidence {
-		o.run.Evidence = append(o.run.Evidence, o.clean.words(l, operatorCauseRunes))
+		o.run.Evidence = append(o.run.Evidence, o.cleaner().words(l, operatorCauseRunes))
 	}
 }
 
@@ -544,7 +570,7 @@ func (o *operatorLook) take(a operatorAnswer) {
 func (o *operatorLook) steps(ctx context.Context, steps []string) []OperatorStepResult {
 	var out []OperatorStepResult
 	for _, raw := range steps {
-		if o.e.endOperator(ctx); ctx.Err() != nil {
+		if o.e.endOperator(ctx); ctx.Err() != nil || o.cleaner().blind {
 			return out
 		}
 		if len(o.run.Steps) >= OperatorMaxSteps {
@@ -653,7 +679,9 @@ func (o *operatorLook) prepare(ctx context.Context) (operatorJob, string, error)
 	if err != nil {
 		return job, "", err
 	}
-	o.clean = operatorCleanerOf(o.pool, sls)
+	if !o.refresh(ctx) {
+		return job, "", errOperatorEnv
+	}
 	r := e.setups.openIn(ctx, o.run.Pool)
 	switch {
 	case r == nil || !r.Since.Equal(o.since):
@@ -661,7 +689,7 @@ func (o *operatorLook) prepare(ctx context.Context) (operatorJob, string, error)
 	case r.Tries == 0: // another config or build began them again
 		return job, "", errOperatorTry
 	}
-	if err := e.writeOperatorEvidence(ctx, job.Evidence, r, o.pool, sls, o.clean); err != nil {
+	if err := e.writeOperatorEvidence(ctx, job.Evidence, r, o.pool, sls, o.cleaner()); err != nil {
 		return job, "", err
 	}
 	data := operatorData{Pool: o.run.Pool, Evidence: job.Evidence, MaxEvidence: operatorEvidence, MaxSteps: OperatorMaxSteps, MaxTurns: OperatorMaxTurns}

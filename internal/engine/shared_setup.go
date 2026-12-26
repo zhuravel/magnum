@@ -1186,8 +1186,11 @@ func (w *setupWatch) try(ctx context.Context, pool config.Pool, id int64, since 
 	e.event(ctx, "info", "pool:"+pool.Repo, eventSharedSetupTry, "trying "+sl.Name+" ("+sl.State+") for the setup failure of "+pool.Repo+by, data)
 	release := stalled(sl)
 	if release {
-		err = e.evictIf(pool, id, func(now store.Slot) bool { why = st.kept(sl, now); return why == "" })(ctx)
-		if why != "" {
+		evict := e.evictJob(pool, id)
+		if verb != "" {
+			evict = e.evictIf(pool, id, func(now store.Slot) bool { why = st.kept(sl, now); return why == "" })
+		}
+		if err = evict(ctx); why != "" {
 			return why, nil
 		}
 	} else {

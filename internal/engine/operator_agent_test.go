@@ -1287,64 +1287,159 @@ func TestARunBeganBeforeTheFlagItRead(t *testing.T) {
 	}
 }
 
+// miseFile writes the local mise file of the checkout or clone dir.
+func miseFile(t *testing.T, dir, text string) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(dir, 0o755), os.WriteFile(filepath.Join(dir, slots.MiseLocal), []byte(text), 0o600)); err != nil {
+		t.Error(err)
+	}
+}
+
+// madeAtRunTime is a mise file with a value that it does not hold itself.
+const madeAtRunTime = "[env]\nX = \"{{ exec(command='x') }}\"\n"
+
 // The environment that the local mise files give the scripts is taken out
-// too, a short value when its name says that it is a secret, and what a
-// command printed stays out when such a file cannot be read.
+// too, and a short value when its name says that it is a secret.
 func TestTheLocalMiseFilesValuesLeaveTheEvidence(t *testing.T) {
-	storetest.Parallel(t)
-	put := func(t *testing.T, path, text string) {
-		t.Helper()
-		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(text), 0o600)); err != nil {
-			t.Fatal(err)
+	ag := &fakeOperator{replies: []string{opAnswer()}}
+	h, _ := operatorSetup(t, ag, func(h *harness) {
+		h.cfg.Pools[0].MainClone = t.TempDir()
+		h.cfg.Pools[0].Env = map[string]string{"KEY": "k3y", "SHORT": "dev"}
+		miseFile(t, h.cfg.Pools[0].MainClone, "[env]\nSTRIPPED = \"mainvalue\"\n")
+	})
+	sl, dir := h.slot("review1"), t.TempDir()
+	miseFile(t, dir, "# magnum: rendered from the main clone's local mise file (secret keys stripped, slot env set); rewritten on every render\n"+
+		"[env]\nDB_PASSWORD = \"pw1\"\nMODE = \"dev\"\nFLAG_TOKEN = true\nPORT_TOKEN = 98765\n[env.API]\nvalue = \"slotvalue\"\nredact = true\n")
+	if err := h.st.UpdateSlotFields(h.ctx, sl.ID, func(u *store.SlotUpdate) {
+		u.Set("path", dir)
+		u.Set("last_error", depsFails(t, sl).Error()+"\npw1\nslotvalue\nmainvalue\n98765\nk3y\ndev true\n")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	look(h)
+	b, err := os.ReadFile(filepath.Join(ag.jobs[0].Evidence, "output-review1.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, not := range []string{"pw1", "slotvalue", "mainvalue", "98765", "k3y"} {
+		if strings.Contains(string(b), not) {
+			t.Errorf("the output holds %q", not)
 		}
 	}
-	for name, tc := range map[string]struct {
-		slot, main string
-		out        bool
-	}{
-		"readable": {slot: "[env]\nDB_PASSWORD = \"pw1\"\nMODE = \"dev\"\nFLAG_TOKEN = true\nPORT_TOKEN = 98765\n[env.API]\nvalue = \"slotvalue\"\nredact = true\n",
-			main: "[env]\nSTRIPPED = \"mainvalue\"\n", out: true},
-		"a slot's file that does not parse": {slot: "[env\n"},
-		"a main clone's file that does not": {main: "[env\n"},
-		"an env file it names":              {slot: "[env]\n_.file = \".env\"\n"},
-		"a value made at run time":          {slot: "[env]\nX = \"{{ exec(command='x') }}\"\n"},
-	} {
+	if !strings.Contains(string(b), "dev true") {
+		t.Error("a short value of no secret name, or a flag, was taken out")
+	}
+}
+
+// While magnum cannot tell every value of the environment no run starts, and
+// none counts; one that is under way ends with nothing more written.
+func TestARunNeedsEveryValueOfTheEnvironment(t *testing.T) {
+	storetest.Parallel(t)
+	setup := func(t *testing.T, ag *fakeOperator) (*harness, *machineTools, string) {
+		t.Helper()
+		main := t.TempDir()
+		h, tools := operatorSetup(t, ag, func(h *harness) { h.cfg.Pools[0].MainClone = main })
+		return h, tools, main
+	}
+	t.Run("before", func(t *testing.T) {
+		ag := &fakeOperator{replies: []string{opAnswer()}}
+		h, _, main := setup(t, ag)
+		miseFile(t, main, madeAtRunTime)
+		look(h)
+		if ag.runs() != 0 || len(operatorRunsOf(h)) != 0 {
+			t.Fatalf("%d agents, runs %+v; want none", ag.runs(), operatorRunsOf(h))
+		}
+		miseFile(t, main, "")
+		look(h)
+		if ag.runs() != 1 {
+			t.Error("none started once every value could be read")
+		}
+	})
+	for name, step := range map[string]bool{"in an answer": false, "in a step": true} {
 		t.Run(name, func(t *testing.T) {
-			ag := &fakeOperator{replies: []string{opAnswer()}}
-			h, _ := operatorSetup(t, ag, func(h *harness) {
-				root := t.TempDir()
-				h.cfg.Pools[0].MainClone = filepath.Join(root, "main")
-				h.cfg.Pools[0].Env = map[string]string{"KEY": "k3y", "SHORT": "dev"}
-				put(t, filepath.Join(root, "main", slots.MiseLocal), tc.main)
-			})
-			sl := h.slot("review1")
-			dir := t.TempDir()
-			put(t, filepath.Join(dir, slots.MiseLocal), "# magnum: rendered from the main clone's local mise file (secret keys stripped, slot env set); rewritten on every render\n"+tc.slot)
-			if err := h.st.UpdateSlotFields(h.ctx, sl.ID, func(u *store.SlotUpdate) {
-				u.Set("path", dir)
-				u.Set("last_error", depsFails(t, sl).Error()+"\npw1\nslotvalue\nmainvalue\n98765\nk3y\ndev true\n")
-			}); err != nil {
-				t.Fatal(err)
+			ag := &fakeOperator{replies: []string{opAnswer("repair review1", "repair review2"), opAnswer()}}
+			h, tools, main := setup(t, ag)
+			if step {
+				h.sl.mu.Lock()
+				run := h.sl.setup
+				h.sl.setup = func(step string, sl store.Slot) (string, error) {
+					miseFile(t, main, madeAtRunTime)
+					return run(step, sl)
+				}
+				h.sl.mu.Unlock()
+			} else {
+				ag.onAsk = func(int) { miseFile(t, main, madeAtRunTime) }
 			}
+			n := len(tools.all())
 			look(h)
-			at := ag.jobs[0].Evidence
-			b, err := os.ReadFile(filepath.Join(at, "output-review1.txt"))
-			failure, _ := os.ReadFile(filepath.Join(at, "failure.json"))
-			if (err == nil) != tc.out || strings.Contains(string(failure), "output_left_out") == tc.out {
-				t.Fatalf("the output: %v; the failure: %s", err, failure)
+			runs := operatorRunsOf(h)
+			if len(runs) != 1 || !strings.Contains(runs[0].Outcome, "cannot read every value") || len(ag.texts) != 1 || ag.closed != 1 {
+				t.Fatalf("runs %+v, %d texts, %d closed", runs, len(ag.texts), ag.closed)
 			}
-			if !tc.out {
-				return
+			want := 0
+			if step {
+				want = 1
 			}
-			for _, not := range []string{"pw1", "slotvalue", "mainvalue", "98765", "k3y"} {
-				if strings.Contains(string(b), not) {
-					t.Errorf("the output holds %q", not)
+			if got := tools.all()[n:]; len(got) != want {
+				t.Errorf("ran %q, want %d", got, want)
+			}
+			for _, s := range runs[0].Steps {
+				if strings.Contains(s.Result, "jemalloc") {
+					t.Errorf("the result %q was kept", s.Result)
 				}
 			}
-			if !strings.Contains(string(b), "dev true") {
-				t.Error("a short value of no secret name, or a flag, was taken out")
+			if _, err := os.Stat(filepath.Join(ag.jobs[0].Evidence, "results-1.json")); err == nil {
+				t.Error("the results were written")
 			}
 		})
+	}
+}
+
+// A short value inside a label does not hide the labelled secret.
+func TestAShortValueHidesNoLabelledSecret(t *testing.T) {
+	c := operatorCleanerOf(config.Pool{Repo: "talkable/talkable", Env: map[string]string{"DB_PASSWORD": "word"}}, nil)
+	if got := c.text("password=hunter2hunter2 and word"); strings.Contains(got, "hunter2") || strings.HasSuffix(got, "and word") {
+		t.Errorf("%q", got)
+	}
+}
+
+// Whether a step ran is read before its result is cleaned: a value of the
+// environment may be a word of the result's own.
+func TestAStepRefusedInAWordOfTheEnvironmentMayBeAskedAgain(t *testing.T) {
+	ag := &fakeOperator{replies: []string{opAnswer("repair review1"), opAnswer("repair review1"), opAnswer()}}
+	h, tools := operatorSetup(t, ag, func(h *harness) { h.cfg.Pools[0].Env = map[string]string{"X": "refused"} })
+	ag.onAsk = func(n int) {
+		if n == 1 {
+			h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
+		} else {
+			h.e.delKV(h.ctx, store.KVDaemonPaused)
+		}
+	}
+	n := len(tools.all())
+	look(h)
+	if got := tools.all()[n:]; len(got) != 1 {
+		t.Errorf("ran %q, steps %q; want the second to run", got, stepsOf(h))
+	}
+}
+
+// A try of the code's own asks nothing more of the slot than it did before
+// the operator agent.
+func TestATryOfTheCodesOwnLetsGoASlotPinnedMeanwhile(t *testing.T) {
+	h, tools := operatorSetup(t, &fakeOperator{})
+	stallRelease(h, "review1")
+	h.advance(time.Hour)
+	sl, n := h.slot("review1"), len(tools.all())
+	pin := operatorStep{over: func() bool { // called by the look under the lock
+		if err := h.st.UpdateSlotFields(h.ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("pinned", true) }); err != nil {
+			t.Error(err)
+		}
+		return false
+	}}
+	if why, _ := h.e.setups.try(h.ctx, h.cfg.Pools[0], sl.ID, h.setupOf().Since, pin); why != "" {
+		t.Errorf("refused: %s", why)
+	}
+	if got := tools.all()[n:]; !slices.Equal(got, []string{"release:review1"}) {
+		t.Errorf("ran %q, want the release", got)
 	}
 }
 

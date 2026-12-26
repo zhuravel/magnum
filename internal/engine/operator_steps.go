@@ -128,12 +128,15 @@ func (o *operatorLook) step(ctx context.Context, raw string) OperatorStepResult 
 		return o.tell(ctx, raw, stepRefused+stepRanAlready)
 	}
 	o.queued++
-	done := make(chan OperatorStepResult, 1)
+	done, began := make(chan OperatorStepResult, 1), false // began is read once done has the result
 	// A key of its own: the last step's is taken until its job is put away,
 	// which is after its result came.
 	queued := e.enqueueHeavy(fmt.Sprintf("%s:%s:%d", operatorStepKey, o.run.ID, o.queued), func(hctx context.Context) error {
 		res := stepFailed + "it did not end"
-		defer func() { done <- o.tell(hctx, raw, res) }()
+		defer func() {
+			began = !strings.HasPrefix(res, stepRefused) // before the cleaner may change the word
+			done <- o.tell(hctx, raw, res)
+		}()
 		st.over = func() bool { e.endOperator(hctx); return ctx.Err() != nil }
 		if st.gone() {
 			res = stepRefused + runIsOver
@@ -147,7 +150,7 @@ func (o *operatorLook) step(ctx context.Context, raw string) OperatorStepResult 
 	}
 	select {
 	case res := <-done:
-		if !strings.HasPrefix(res.Result, stepRefused) { // a refused one never ran
+		if began {
 			if o.ran == nil {
 				o.ran = map[string]bool{}
 			}
@@ -161,11 +164,13 @@ func (o *operatorLook) step(ctx context.Context, raw string) OperatorStepResult 
 
 // result is the step raw and what became of it, cleaned.
 func (o *operatorLook) result(raw, res string) OperatorStepResult {
-	return OperatorStepResult{Step: o.clean.words(raw, operatorStepRunes), Result: o.clean.words(res, operatorResultRunes)}
+	c := o.cleaner()
+	return OperatorStepResult{Step: c.words(raw, operatorStepRunes), Result: c.words(res, operatorResultRunes)}
 }
 
 // tell records the step raw and what became of it, and returns both.
 func (o *operatorLook) tell(ctx context.Context, raw, res string) OperatorStepResult {
+	o.refresh(ctx)
 	r, level := o.result(raw, res), "info"
 	if !strings.HasPrefix(res, stepDone) {
 		level = "warn"

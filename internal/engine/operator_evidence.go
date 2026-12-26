@@ -54,7 +54,7 @@ var operatorToldKinds = []string{
 // person, the registry or a prompt gets it.
 type operatorCleaner struct {
 	values []string // the env values, the longest first
-	blind  bool     // some value may be missing: raw output is left out then
+	blind  bool     // some value is not known: every text is left out then
 }
 
 // operatorCleanerOf takes out the values of pool's environment as written
@@ -71,6 +71,9 @@ func operatorCleanerOf(pool config.Pool, sls []store.Slot) operatorCleaner {
 	take := func(name, v string) {
 		if v = plainText(v); hides(name, v) && !slices.Contains(names, v) && !slices.Contains(c.values, v) {
 			c.values = append(c.values, v)
+			if s := scrub.Secrets(v); s != v { // as text leaves it, which scrubs first
+				c.values = append(c.values, s)
+			}
 		}
 	}
 	envs := []map[string]string{pool.Env}
@@ -107,6 +110,16 @@ func hides(name, v string) bool {
 	return len(v) >= operatorValueMin || v != "" && operatorSecretName.MatchString(name) && !slices.Contains([]string{"0", "1", "true", "false"}, v)
 }
 
+// OperatorEnvHold says why no run starts on a failure of pool, whose slots
+// are sls: the evidence could hold a value that magnum cannot tell from the
+// files that set it. "" = it may.
+func OperatorEnvHold(pool config.Pool, sls []store.Slot) string {
+	if operatorCleanerOf(pool, sls).blind {
+		return errOperatorEnv.Error()
+	}
+	return ""
+}
+
 // plainText is s with nothing that acts on a terminal or hides text.
 func plainText(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -118,7 +131,11 @@ func plainText(s string) string {
 }
 
 func (c operatorCleaner) text(s string) string {
-	s = plainText(s) // first: a value with a mark in it would not be found
+	if c.blind {
+		return "(left out)"
+	}
+	s = plainText(s)     // first: a value with a mark in it would not be found
+	s = scrub.Secrets(s) // a short value taken out of a label would hide the secret after it
 	for _, v := range c.values {
 		s = strings.ReplaceAll(s, v, "<env value>")
 	}
@@ -210,7 +227,7 @@ func (e *Engine) writeOperatorEvidence(ctx context.Context, dir string, r *Share
 		tools = e.d.toolReport(ctx, pool, sls)
 	}
 	return errors.Join(
-		put("failure.json", operatorFailure(r, sls, c)),
+		put("failure.json", operatorFailure(r, sls)),
 		put("events.json", e.operatorEvents(ctx, r)),
 		put("tools.json", tools),
 		put("pool.json", operatorPool(pool)),
@@ -220,7 +237,7 @@ func (e *Engine) writeOperatorEvidence(ctx context.Context, dir string, r *Share
 }
 
 // operatorFailure is the failure's record as the agent reads it.
-func operatorFailure(r *SharedSetup, sls []store.Slot, c operatorCleaner) any {
+func operatorFailure(r *SharedSetup, sls []store.Slot) any {
 	type slot struct {
 		SetupSlot
 		State string `json:"state"`
@@ -231,21 +248,13 @@ func operatorFailure(r *SharedSetup, sls []store.Slot, c operatorCleaner) any {
 			in[sl.Name] = slot{m, sl.State}
 		}
 	}
-	out := map[string]any{"pool": r.Pool, "causes": r.Causes(), "since": r.Since, "slots": in, "prs": slices.Sorted(maps.Keys(r.PRs)),
+	return map[string]any{"pool": r.Pool, "causes": r.Causes(), "since": r.Since, "slots": in, "prs": slices.Sorted(maps.Keys(r.PRs)),
 		"failed_tries_by_code": r.Tries, "last_try": r.LastTry, "config_or_build_changed_meanwhile": r.Changed, "a_person_repaired_meanwhile": r.Commanded}
-	if c.blind {
-		out["output_left_out"] = "what the failing steps printed is left out: magnum could not read every value of their environment, so a secret might be in it"
-	}
-	return out
 }
 
 // writeOperatorOutputs writes what the failing step printed, for each slot
-// and PR of the failure that still has its error, and nothing when c does not
-// know every value to take out.
+// and PR of the failure that still has its error.
 func (e *Engine) writeOperatorOutputs(ctx context.Context, dir string, r *SharedSetup, sls []store.Slot, c operatorCleaner) error {
-	if c.blind {
-		return nil
-	}
 	var errs []error
 	put := func(name, text string) {
 		if text != "" {
