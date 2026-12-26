@@ -197,6 +197,7 @@ func TestNewKeepsTheAppKeysFromPoolScripts(t *testing.T) {
 		{Prefix: []string{"git", "-C", main, "worktree", "list"}, Result: execx.Result{
 			Stdout: []byte("worktree " + main + "\nHEAD 1111111111111111111111111111111111111111\nbranch refs/heads/master\n\n" +
 				"worktree " + path + "\nHEAD 1111111111111111111111111111111111111111\nbranch refs/heads/review1\n\n")}},
+		{Prefix: []string{"git", "-C", main, "rev-parse"}, Result: execx.Result{Stdout: []byte("1111111111111111111111111111111111111111\n")}}, // the slot is at its base
 		{Prefix: []string{"mise"}},
 	}}
 	a, _ := testApp(t, Options{Runner: run})
