@@ -19,6 +19,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -180,16 +181,59 @@ type RunError struct {
 func (e *RunError) Error() string { return Redact(e.Cmd.String()) + ": " + e.Err.Error() }
 func (e *RunError) Unwrap() error { return e.Err }
 
-// String renders the command the way a shell would show it: every argument
-// that is not plainly shell-safe is single-quoted (see ShellQuote). The result
-// is not redacted; pass it through Redact before logging.
-func (c Cmd) String() string {
+// String is the command as every event, log line and error shows it: the
+// way a shell would, each argument that is not plainly shell-safe
+// single-quoted (see ShellQuote), but for the variables an env command sets
+// (envWords), which are named without their values (KEY=<redacted>): a
+// pool's or a role's env can hold a key that no pattern of Redact knows.
+// The rest is not redacted; pass it through Redact before logging. ShellLine
+// is the line a shell can run.
+func (c Cmd) String() string { return c.render(envWords(c)) }
+
+// ShellLine is the command as a line for a shell to run, with the values of
+// the variables it sets: for a line that is run, never for a text about it.
+func (c Cmd) ShellLine() string { return c.render(nil) }
+
+// render joins the command's words, each of masked (by its index in Args)
+// without its value.
+func (c Cmd) render(masked map[int]bool) string {
 	parts := make([]string, 0, len(c.Args)+1)
 	parts = append(parts, ShellQuote(c.Name))
-	for _, a := range c.Args {
+	for i, a := range c.Args {
+		if masked[i] {
+			name, _, _ := strings.Cut(a, "=")
+			parts = append(parts, name+"=<redacted>")
+			continue
+		}
 		parts = append(parts, ShellQuote(a))
 	}
 	return strings.Join(parts, " ")
+}
+
+// envAssignment is a KEY=value word.
+var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+// envWords are the indexes of c's KEY=value arguments that an env command,
+// c itself or one among its arguments (slots.MiseExecArgs), sets: those
+// after its options, up to the command it runs.
+func envWords(c Cmd) map[int]bool {
+	var out map[int]bool
+	in := path.Base(c.Name) == "env"
+	for i := 0; i < len(c.Args); i++ {
+		switch a := c.Args[i]; {
+		case in && envAssignment.MatchString(a):
+			if out == nil {
+				out = map[int]bool{}
+			}
+			out[i] = true
+		case in && slices.Contains([]string{"-u", "-C", "-P"}, a):
+			i++ // its operand
+		case in && strings.HasPrefix(a, "-"):
+		default:
+			in = path.Base(a) == "env"
+		}
+	}
+	return out
 }
 
 // ShellQuote single-quotes s unless it consists only of characters a POSIX

@@ -30068,6 +30068,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - A toast with no banner and no push gives its dedupe key back: it reached nobody, so the next one may show.
   - A herdr whose socket answers badly stays a failure: it may show the next one.
   - Tests: TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits.
+- **A command's text names the variables it sets and shows no value** (2026-12-26). A pool script runs as `mise exec --
+  env KEY=value … /bin/sh -c …`, and the error of a failed one held that whole line: it went into step events, a slot's
+  last error, its log and the cause of a tool trial. `execx.Redact` knows the shapes of tokens, not the values of a
+  pool's env. `Cmd.String`, the one place where a command becomes text, now writes `KEY=<redacted>` for each variable
+  an `env` command sets, as the herdr client's logged line does. `Cmd.ShellLine` keeps the values, for a line that is
+  run: the resolver's `reset_db` lines. Rejected: a rule at each reader (the trial's cause, the events), which the next
+  reader misses. Events and logs from before stay as they are. Tests:
+  TestACommandsTextNamesItsVariablesWithoutTheirValues, TestAFailedPoolScriptShowsNoValueOfItsEnv,
+  TestAResetLoadLineCarriesTheValuesOfTheSlotsEnv.
 
 ## The factory (2026-11-03)
 

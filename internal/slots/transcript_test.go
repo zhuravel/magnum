@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // A slot, provision or per-PR log never grows past SlotLogMax: the write
@@ -95,6 +96,42 @@ func TestRunLoggedKeepsTheTailOfALargeOutput(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(h.layout.Logs(), "small.log")); strings.Contains(string(b), "bytes cut") {
 		t.Fatalf("small log = %q", b)
+	}
+}
+
+// A pool script that fails leaves no value of its slot's env in the slot's
+// error, an event, the log or a trial's cause: they name the variables.
+func TestAFailedPoolScriptShowsNoValueOfItsEnv(t *testing.T) {
+	h := newHarness(t)
+	sl, _ := h.claimedCheckout(7, h.shaPR7)
+	h.pool.Env["SERVICE_KEY"] = "hunter2"
+	h.failScript[h.pool.PostCheckout[0]] = 1
+	err := h.m.Release(h.ctx, sl, h.pool, "pr_closed")
+	if err == nil {
+		t.Fatal("Release passed with a failing script")
+	}
+	evs, eerr := h.st.EventsBySubject(h.ctx, "slot:review1:release", 0)
+	if eerr != nil {
+		t.Fatal(eerr)
+	}
+	log, rerr := os.ReadFile(filepath.Join(h.layout.Logs(), SlotLog("review1")))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	texts := map[string]string{"error": err.Error(), "last_error": store.Deref(h.slot("review1").LastError), "log": string(log)}
+	for _, ev := range evs {
+		if store.Deref(ev.Phase) == store.PhaseFail {
+			texts["event"] = ev.Message
+		}
+	}
+	texts["trial"] = trialCause(&execx.RunError{Cmd: execx.Cmd{Name: "mise", Args: MiseExecArgs("/s", map[string]string{"SERVICE_KEY": "hunter2"}, "x")}, Err: os.ErrNotExist})
+	for where, text := range texts {
+		if strings.Contains(text, "hunter2") || !strings.Contains(text, "SERVICE_KEY=<redacted>") {
+			t.Errorf("%s = %q", where, text)
+		}
+	}
+	if len(texts) != 5 {
+		t.Errorf("no fail event of the step: %v", texts)
 	}
 }
 

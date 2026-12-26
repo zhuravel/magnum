@@ -294,7 +294,7 @@ func (e *Engine) resolveLoadLines(lock, repo string, slot store.Slot) []string {
 	out := make([]string, 0, len(commands))
 	for _, c := range commands {
 		if reset && pool != nil {
-			out = append(out, lock+" "+execx.Cmd{Name: resolveMise, Args: slots.MiseExecArgs(slot.Path, pool.SlotEnv(slot.Name), c)}.String())
+			out = append(out, lock+" "+execx.Cmd{Name: resolveMise, Args: slots.MiseExecArgs(slot.Path, pool.SlotEnv(slot.Name), c)}.ShellLine())
 			continue
 		}
 		out = append(out, lock+" "+execx.LoginShell()+" -lc '"+strings.ReplaceAll(c, "'", `'\''`)+"'")

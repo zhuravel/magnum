@@ -575,3 +575,17 @@ func TestOnLinuxTheResolversLoadLinesRunInTheUsersLoginShell(t *testing.T) {
 		t.Fatalf("load lines %q, want %q", lines, want)
 	}
 }
+
+// A reset_db load line is one the agent's shell runs: it carries the values
+// of the slot's env, which no other text of the command shows.
+func TestAResetLoadLineCarriesTheValuesOfTheSlotsEnv(t *testing.T) {
+	h := newHarness(t, lazyPool, func(h *harness) {
+		h.cfg.Pools[0].Prepare = nil
+		h.cfg.Pools[0].ResetDB = []string{"bin/rails db:seed"}
+		h.cfg.Pools[0].Env = map[string]string{"FAKE_AWS": "1", "NAME": "a b"}
+	})
+	lines := h.e.resolveLoadLines("LOCK", "talkable/talkable", h.slot("review1"))
+	if len(lines) != 1 || !strings.Contains(lines[0], " env FAKE_AWS=1 'NAME=a b' /bin/sh -c 'bin/rails db:seed'") {
+		t.Fatalf("load lines %q", lines)
+	}
+}

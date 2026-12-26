@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -137,6 +138,38 @@ func TestShellQuote(t *testing.T) {
 	}
 	if got := (Cmd{Name: "git", Args: []string{"log", "a b", ""}}).String(); got != "git log 'a b' ''" {
 		t.Fatalf("Cmd.String() = %s", got)
+	}
+}
+
+// The values an `env K=V …` argument carries are nobody's to read: a pool's
+// env can hold a key no pattern knows. Every text of the command names the
+// variables alone; ShellLine, which a shell runs, keeps the values.
+func TestACommandsTextNamesItsVariablesWithoutTheirValues(t *testing.T) {
+	c := Cmd{Name: "mise", Args: []string{"-C", "/s", "exec", "--", "env", "API_KEY=hunter two", "EMPTY=", "PORT=3001", "/bin/sh", "-c", "A=1 bin/x"}}
+	const want = "mise -C /s exec -- env API_KEY=<redacted> EMPTY=<redacted> PORT=<redacted> /bin/sh -c 'A=1 bin/x'"
+	for name, got := range map[string]string{
+		"String":    c.String(),
+		"ExitError": (&ExitError{Cmd: c, Code: 1}).Error(),
+		"RunError":  (&RunError{Cmd: c, Err: exec.ErrNotFound}).Error(),
+	} {
+		if !strings.HasPrefix(got, want) {
+			t.Errorf("%s = %s, want %s", name, got, want)
+		}
+	}
+	if got := c.ShellLine(); got != "mise -C /s exec -- env 'API_KEY=hunter two' EMPTY= PORT=3001 /bin/sh -c 'A=1 bin/x'" {
+		t.Errorf("ShellLine = %s", got)
+	}
+
+	log := &logBuf{}
+	r := &Real{Log: log}
+	_, _ = r.Run(context.Background(), Cmd{Name: "/usr/bin/env", Args: []string{"-i", "-u", "X", "API_KEY=hunter2", "/usr/bin/false"}})
+	_, _ = r.Run(context.Background(), Cmd{Name: "env", Args: []string{"API_KEY=hunter2", "true"}, Dir: "/nonexistent-dir"})
+	if got := log.String(); strings.Contains(got, "hunter2") || strings.Count(got, "API_KEY=<redacted>") != 2 {
+		t.Errorf("log = %s", got)
+	}
+	// A word that only looks like a variable is an argument elsewhere.
+	if got := (Cmd{Name: "gh", Args: []string{"api", "-f", "state=open"}}).String(); got != "gh api -f state=open" {
+		t.Errorf("no env: %s", got)
 	}
 }
 

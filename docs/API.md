@@ -19079,10 +19079,17 @@ type Cmd struct {
 }
     Cmd describes one subprocess.
 
+func (c Cmd) ShellLine() string
+    ShellLine is the command as a line for a shell to run, with the values of
+    the variables it sets: for a line that is run, never for a text about it.
+
 func (c Cmd) String() string
-    String renders the command the way a shell would show it: every argument
-    that is not plainly shell-safe is single-quoted (see ShellQuote). The result
-    is not redacted; pass it through Redact before logging.
+    String is the command as every event, log line and error shows it: the way a
+    shell would, each argument that is not plainly shell-safe single-quoted (see
+    ShellQuote), but for the variables an env command sets (envWords), which are
+    named without their values (KEY=<redacted>): a pool's or a role's env can
+    hold a key that no pattern of Redact knows. The rest is not redacted; pass
+    it through Redact before logging. ShellLine is the line a shell can run.
 
 type DryRun struct {
 	Inner Runner
