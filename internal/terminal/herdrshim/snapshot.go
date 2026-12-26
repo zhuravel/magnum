@@ -67,7 +67,8 @@ func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 
 // PaneGet is the pane (Get) and the agent it runs, from its foreground (the
 // Get's where the backend reads it there, else its Process): an agent's kind
-// and status, or none.
+// and status, or none. It alone says that an agent reports no status where
+// Send needs one (herdr.Pane.NoStatus).
 func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error) {
 	p, err := s.b.Get(ctx, paneID)
 	if err != nil {
@@ -86,7 +87,9 @@ func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error) {
 		return herdr.Pane{}, err
 	}
 	a, runs := s.agentIn(p, fg, names)
-	return herdrPane(p, a, runs), nil
+	hp := herdrPane(p, a, runs)
+	hp.NoStatus = runs && p.Status == "" && s.b.Traits().SendsOnlyAtRest
+	return hp, nil
 }
 
 // foreground is what the shim knows of a pane's foreground: whether the

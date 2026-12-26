@@ -89,6 +89,11 @@ type Pane struct {
 	Tokens                map[string]string `json:"tokens,omitempty"`
 	// BlockKind is AgentInfo.BlockKind of the pane's agent.
 	BlockKind string `json:"-"`
+	// NoStatus says that the pane's agent runs and reports no status at all,
+	// on a backend that types only into an agent that reports itself at rest
+	// (the terminal shim's pane.get alone says it): no prompt goes to it. An
+	// agent that reports the word unknown reports.
+	NoStatus bool `json:"-"`
 }
 
 // BlockAuth is the BlockKind of an agent whose CLI lost its login: it waits
