@@ -1015,7 +1015,7 @@ func TestAQuietToastHerdrDeclinesIsNotTriedAgainAndHoldsNoLaterAlert(t *testing.
 		t.Fatalf("osascript ran %v for news herdr declined", calls)
 	}
 	if got := r.texts(0, alertToast); !slices.Equal(got, []string{
-		"no toast, herdr declined it: factory: nothing needs you · PR-12507 went on by itself at the cap"}) {
+		"no toast shown (herdr declined it, or no banner shows here): factory: nothing needs you · PR-12507 went on by itself at the cap"}) {
 		t.Fatalf("toast events %q", got)
 	}
 	r.after(10 * time.Minute)

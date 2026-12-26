@@ -6918,7 +6918,8 @@ owners = ["talkable"]                # the watch owners the App is installed on;
 ### The alert spool: what needs you, for a watcher of the machine
 
 On a machine where magnum's toasts reach no one (a Linux server: no herdr sidebar, no `osascript`), both
-daemons can write each change of state that needs you as a small JSON file into a directory, and a watcher of
+daemons log once that no banner shows, drop their toasts, and still run `[herdr] urgent_push` for an urgent one, once.
+There they can also write each change of state that needs you as a small JSON file into a directory, and a watcher of
 the machine posts them (to Slack, say). magnum never posts them itself and holds no webhook. Off by default:
 
 ```toml

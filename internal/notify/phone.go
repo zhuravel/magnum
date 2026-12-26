@@ -140,7 +140,7 @@ func (n *Notifier) StallAlert(ctx context.Context, title, words string, told fun
 // body can hold an error's or a screen's line. The caller sends the phone's
 // message, in fixed words (Alert).
 func (n *Notifier) ToastMustAct(ctx context.Context, key, title, body string, window time.Duration) (bool, error) {
-	return n.toast(ctx, urgent, key, title, body, window, func() {})
+	return n.toast(ctx, urgent, key, title, body, window, func() error { return nil })
 }
 
 // nudgeClaim is what nudge.json says the nudge job does: its last pass, and

@@ -12,7 +12,9 @@
 //     banner with a sound. With UrgentPush set it also runs that program
 //     (`<prog> notify ...`, a phone push), beside the banner.
 //   - Off macOS there is no osascript: a toast herdr cannot show is not
-//     shown, and an urgent one reaches you by its push alone.
+//     shown, and an urgent one reaches you by its push alone. With no herdr
+//     session either (a server) that is a normal setup, no failure: said once
+//     at Info, and the toast counts as done, unless its push failed.
 //   - Batcher coalesces informational toasts (reviews posted, new
 //     repositories) into one summary per minute; an urgent one (the
 //     factory's alerts) flushes through ToastUrgent, unless it sends news
@@ -93,8 +95,9 @@ type DedupeStore interface {
 	ForgetSend(ctx context.Context, key string) error
 }
 
-// errNoSurface is returned when a toast has neither herdr nor a runner.
-var errNoSurface = errors.New("notify: no notification surface configured")
+// errNoSurface is a delivery's answer where nothing can show a banner: no
+// herdr session and no osascript. No caller of Toast sees it (settle).
+var errNoSurface = errors.New("notify: nothing here shows a banner")
 
 // noSocketMu guards every Notifier's noSocket. A lock in the struct would
 // make a copy of a Notifier copy a lock, and the factory's alerts toast
@@ -142,6 +145,9 @@ type Notifier struct {
 	// noSocket: the last toast found no socket file of Herdr's session
 	// (sessionGone). Guarded by noSocketMu.
 	noSocket bool
+	// noBanner: said once that nothing here shows a banner (settle). Guarded
+	// by noSocketMu.
+	noBanner bool
 }
 
 // priority selects how hard a toast tries to reach the user.
@@ -188,7 +194,8 @@ func (n *Notifier) Toast(ctx context.Context, key, title, body string, window ti
 // With UrgentPush set, a toast the dedupe lets through also runs that
 // program, on a goroutine of its own beside the delivery (push): neither
 // waits for the other, and ToastUrgent returns once both ended. Whatever
-// the push does, the result is the banner's.
+// the push does, the result is the banner's, except where nothing can show a
+// banner (settle): there a push that failed is the toast's failure.
 //
 // ToastUrgent can block for up to that budget plus the osascript timeout
 // (or the push's 45 s, if longer); a caller on a latency-sensitive loop runs
@@ -198,16 +205,17 @@ func (n *Notifier) Toast(ctx context.Context, key, title, body string, window ti
 // cancelled ctx stops the waiting and the push, releases the key and
 // returns ctx's error.
 func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, window time.Duration) (bool, error) {
-	return n.toast(ctx, urgent, key, title, body, window, func() {
-		if n.UrgentPush != "" && n.Runner != nil {
-			n.push(ctx, cmp.Or(cleanText(title, false, MaxTitleRunes), defaultTitle), cleanText(body, true, MaxBodyRunes))
+	return n.toast(ctx, urgent, key, title, body, window, func() error {
+		if n.UrgentPush == "" || n.Runner == nil {
+			return nil
 		}
+		return n.push(ctx, cmp.Or(cleanText(title, false, MaxTitleRunes), defaultTitle), cleanText(body, true, MaxBodyRunes))
 	})
 }
 
 // toast is Toast, ToastUrgent and ToastMustAct: push sends an urgent one to
 // the phone, beside the banner.
-func (n *Notifier) toast(ctx context.Context, p priority, key, title, body string, window time.Duration, push func()) (bool, error) {
+func (n *Notifier) toast(ctx context.Context, p priority, key, title, body string, window time.Duration, push func() error) (bool, error) {
 	if !n.Enabled {
 		return false, nil
 	}
@@ -229,16 +237,33 @@ func (n *Notifier) toast(ctx context.Context, p priority, key, title, body strin
 		}
 		reserved = true
 	}
-	deliver, pushed := n.deliver, func() {}
+	deliver, pushed := n.deliver, func() error { return nil }
 	if p == urgent {
 		deliver, pushed = n.deliverUrgent, startPush(push)
 	}
 	sent, err := deliver(ctx, title, body)
-	pushed()
+	if perr := pushed(); errors.Is(err, errNoSurface) {
+		err = n.settle(perr)
+	}
 	if err != nil && reserved {
 		n.release(ctx, key)
 	}
 	return sent, err
+}
+
+// settle is the result of a toast that nothing here can show as a banner:
+// none, so nobody tries it again, or its push's error, since the phone was
+// then the only way it could reach you. With no herdr at all it says once
+// that no banner shows; sessionGone says it for a session with no socket.
+func (n *Notifier) settle(pushErr error) error {
+	noSocketMu.Lock()
+	first := n.Herdr == nil && !n.noBanner
+	n.noBanner = n.noBanner || first
+	noSocketMu.Unlock()
+	if first {
+		n.logf("notify: no banner shows here (no herdr and no osascript): an urgent toast goes to [herdr] urgent_push alone, any other to the log")
+	}
+	return pushErr
 }
 
 // release gives back the dedupe reservation of a toast that was not delivered.
@@ -398,32 +423,36 @@ func (n *Notifier) sessionGone(err error) bool {
 	noSocketMu.Unlock()
 	switch {
 	case first:
-		n.logf("notify: the herdr session of the toasts has no socket (%v): they show with osascript until it has one", err)
+		how := "they show with osascript until it has one"
+		if !n.osascriptFallback() {
+			how = "no banner shows until it has one"
+		}
+		n.logf("notify: the herdr session of the toasts has no socket (%v): %s", err, how)
 	case gone:
-		n.logAt(slog.LevelDebug, "notify: the herdr session of the toasts still has no socket; osascript shows the toast")
+		n.logAt(slog.LevelDebug, "notify: the herdr session of the toasts still has no socket")
 	}
 	return gone
 }
 
 // startPush runs an urgent toast's push on a goroutine of its own, beside
 // the delivery: the banner never waits for the push, nor the push for
-// herdr's retries. The func it returns waits for the push to end.
-func startPush(push func()) (wait func()) {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		push()
-	}()
-	return func() { <-done }
+// herdr's retries. The func it returns waits for the push to end and returns
+// its error.
+func startPush(push func() error) (wait func() error) {
+	done := make(chan error, 1)
+	go func() { done <- push() }()
+	return func() error { return <-done }
 }
 
-// push sends an urgent toast through UrgentPush's program (runPush). Best
-// effort: a program that is not there or fails is logged, never the toast's
-// error.
-func (n *Notifier) push(ctx context.Context, title, body string) {
-	if err := n.runPush(ctx, title, body); err != nil {
+// push sends an urgent toast through UrgentPush's program (runPush). A
+// program that is not there or fails is logged; what its error does to the
+// toast is toast's to say.
+func (n *Notifier) push(ctx context.Context, title, body string) error {
+	err := n.runPush(ctx, title, body)
+	if err != nil {
 		n.logErr(ctx, err, "notify: urgent %q: %v", title, err)
 	}
+	return err
 }
 
 // runPush runs UrgentPush's program (a phone push): it is found on PATH

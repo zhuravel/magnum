@@ -518,7 +518,7 @@ func (e *Engine) flushAlerts(ctx context.Context, now time.Time, tasks []registr
 	case res.Sent:
 		e.event(ctx, 0, alertToast, registry.PhaseOK, "toast: "+res.Title+" · "+res.Body)
 	default:
-		e.event(ctx, 0, alertToast, registry.PhaseInfo, "no toast, herdr declined it: "+res.Title+" · "+res.Body)
+		e.event(ctx, 0, alertToast, registry.PhaseInfo, "no toast shown (herdr declined it, or no banner shows here): "+res.Title+" · "+res.Body)
 	}
 }
 

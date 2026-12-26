@@ -39916,7 +39916,9 @@ tokens. The tab-bar file is the engine's (engine.WriteTabBarFile).
     sound. With UrgentPush set it also runs that program (`<prog> notify ...`,
     a phone push), beside the banner.
   - Off macOS there is no osascript: a toast herdr cannot show is not shown,
-    and an urgent one reaches you by its push alone.
+    and an urgent one reaches you by its push alone. With no herdr session
+    either (a server) that is a normal setup, no failure: said once at Info,
+    and the toast counts as done, unless its push failed.
   - Batcher coalesces informational toasts (reviews posted, new repositories)
     into one summary per minute; an urgent one (the factory's alerts) flushes
     through ToastUrgent, unless it sends news alone (Item.News), which goes
@@ -40217,7 +40219,8 @@ func (n *Notifier) ToastUrgent(ctx context.Context, key, title, body string, win
     With UrgentPush set, a toast the dedupe lets through also runs that program,
     on a goroutine of its own beside the delivery (push): neither waits for the
     other, and ToastUrgent returns once both ended. Whatever the push does,
-    the result is the banner's.
+    the result is the banner's, except where nothing can show a banner (settle):
+    there a push that failed is the toast's failure.
 
     ToastUrgent can block for up to that budget plus the osascript timeout (or
     the push's 45 s, if longer); a caller on a latency-sensitive loop runs it

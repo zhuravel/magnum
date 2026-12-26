@@ -111,15 +111,15 @@ func TestASocketThatExistsButDoesNotAnswerStillWarns(t *testing.T) {
 	}
 }
 
-// With no osascript runner, a missing socket is as no herdr at all: the
-// toast reports that no surface could show it.
-func TestAMissingSocketWithNoRunnerIsNoSurface(t *testing.T) {
+// With no osascript runner, a missing socket is as no herdr at all: nothing
+// shows the toast, which is no failure.
+func TestAMissingSocketWithNoRunnerShowsNoBanner(t *testing.T) {
 	n := &Notifier{Herdr: missingSocket(), Enabled: true}
 	for name, send := range map[string]func(context.Context, string, string, string, time.Duration) (bool, error){
 		"plain": n.Toast, "urgent": n.ToastUrgent,
 	} {
-		if sent, err := send(context.Background(), "", "T", "B", 0); sent || err == nil {
-			t.Errorf("%s toast = %v, %v; want no surface", name, sent, err)
+		if sent, err := send(context.Background(), "", "T", "B", 0); sent || err != nil {
+			t.Errorf("%s toast = %v, %v; want it not shown", name, sent, err)
 		}
 	}
 }

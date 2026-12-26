@@ -214,8 +214,8 @@ func TestToastUrgentHonoursEnabledAndDedupe(t *testing.T) {
 
 func TestToastUrgentWithoutAnySurface(t *testing.T) {
 	n := &Notifier{Enabled: true}
-	if _, err := n.ToastUrgent(context.Background(), "", "T", "B", 0); !errors.Is(err, errNoSurface) {
-		t.Fatalf("err = %v, want errNoSurface", err)
+	if sent, err := n.ToastUrgent(context.Background(), "", "T", "B", 0); sent || err != nil {
+		t.Fatalf("ToastUrgent = %v, %v; want it not shown, which is no failure", sent, err)
 	}
 }
 

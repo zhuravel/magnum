@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -269,11 +270,11 @@ func TestOffMacOSNoToastFallsBackToOsascript(t *testing.T) {
 	r := pushFake(prog, nil)
 	r.Rules = append(r.Rules, execx.Rule{Prefix: []string{osascript}})
 	n := &Notifier{Runner: r, Enabled: true, UrgentPush: prog}
-	if sent, err := n.Toast(context.Background(), "", "T", "B", 0); sent || !errors.Is(err, errNoSurface) {
-		t.Errorf("a toast with no herdr = %v, %v; want no surface", sent, err)
+	if sent, err := n.Toast(context.Background(), "", "T", "B", 0); sent || err != nil {
+		t.Errorf("a toast with no herdr = %v, %v; want it not shown", sent, err)
 	}
-	if sent, err := n.ToastUrgent(context.Background(), "", "T", "B", 0); sent || !errors.Is(err, errNoSurface) {
-		t.Errorf("an urgent toast with no herdr = %v, %v; want no surface", sent, err)
+	if sent, err := n.ToastUrgent(context.Background(), "", "T", "B", 0); sent || err != nil {
+		t.Errorf("an urgent toast with no herdr = %v, %v; want it not shown", sent, err)
 	}
 	h := newFakeHerdr()
 	h.showErr = unavailable()
@@ -285,6 +286,61 @@ func TestOffMacOSNoToastFallsBackToOsascript(t *testing.T) {
 		t.Fatalf("osascript ran off macOS: %v", calls)
 	}
 	assertPush(t, r, prog, "T", "B")
+}
+
+// A machine with nowhere to show a banner (a Linux server, with no herdr or
+// no socket of it) is no failure: a batch goes once, its alert reaches the
+// phone once, and one line says that no banner shows. A push that fails there
+// reached no one, so the batch waits for the next try.
+func TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits(t *testing.T) {
+	storetest.Serial(t) // swaps the host's system
+	t.Cleanup(execx.SetHostOS("linux"))
+	prog := pushProgram(t, t.TempDir())
+	gone := newFakeHerdr()
+	gone.showErr = fmt.Errorf("dial: %w: %w", herdr.ErrUnavailable, syscall.ENOENT)
+	for name, c := range map[string]struct {
+		herdr   HerdrClient
+		pushErr error
+	}{
+		"no herdr":                     {nil, nil},
+		"no socket":                    {gone, nil},
+		"no herdr, and a push refused": {nil, &execx.ExitError{Code: 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, clock, l := context.Background(), newClock(), &logBuf{}
+			r := pushFake(prog, c.pushErr)
+			n := &Notifier{Herdr: c.herdr, Store: realStore(t, clock), Runner: r, Enabled: true, UrgentPush: prog, Log: l}
+			for _, urgent := range []bool{false, true} {
+				b := &Batcher{Notifier: n, Urgent: urgent, Now: clock.Now}
+				b.Add(Item{Key: fmt.Sprintf("k-%v", urgent), Title: "T", Body: "B", Window: time.Hour})
+				failed := urgent && c.pushErr != nil
+				for range 3 {
+					if sent, err := b.Flush(ctx); sent || (err != nil) != failed {
+						t.Fatalf("urgent %v: flush = %v, %v; want it not shown, failed %v", urgent, sent, err, failed)
+					}
+				}
+			}
+			want := 1
+			if c.pushErr != nil {
+				want = 3
+			}
+			if calls := r.CallsWithPrefix(prog); len(calls) != want {
+				t.Errorf("%d pushes, want %d: %v", len(calls), want, calls)
+			}
+			said := 0
+			for i, line := range l.lines {
+				if l.levels[i] == slog.LevelInfo && strings.Contains(line, "no banner") {
+					said++
+				}
+				if c.pushErr == nil && l.levels[i] >= slog.LevelWarn {
+					t.Errorf("a warning for a normal setup: %s", line)
+				}
+			}
+			if said != 1 {
+				t.Errorf("%d lines say that no banner shows, want 1: %q", said, l.lines)
+			}
+		})
+	}
 }
 
 // A must-act alert is marked and checked: its banner says the body, the

@@ -30059,6 +30059,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestALateSettleSeesTheSharedFailure, TestAToolTrialIsNoSetupFailureUnlessItsWayBackFails, TestARepairThatProvesTheSchemaRunsTheLoad,
   TestASlotPinnedWhileItIsProvedGetsNoFurtherStep, TestAnEndWithNothingResumesNothing,
   TestARoundThatSettlesAfterTheEndGetsItsAttemptsBack, TestASharedFailureSaysOnlyWhatIsOnRecord and the tests of `internal/incidents/shared_test.go`. No new dependencies.
+- **Where nothing shows a banner, a toast is done, not failed** (2026-12-26, the server's trial). A Linux machine with no
+  herdr session has no banner, and that is a normal setup. Each toast there was an error: a WARN every 40 s while a batch
+  waited, and, worse, an alert's dedupe key was released and its batch tried again, with the phone push each time.
+  Now the notifier says once at Info that no banner shows, and the toast counts as handled.
+  - An urgent toast's push still runs. When it fails there, nothing reached you, so its error is the toast's and the
+    alert is tried again. With a banner, a failed push is only logged, as before.
+  - A herdr whose socket answers badly stays a failure: it may show the next one.
+  - Tests: TestWithNoBannerAnAlertIsPushedOnceAndNothingWaits.
 
 ## The factory (2026-11-03)
 
