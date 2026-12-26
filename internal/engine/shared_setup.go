@@ -78,11 +78,12 @@ const (
 
 // How a shared setup failure ended (SharedSetup.How).
 const (
-	setupEndTry     = "try"     // magnum's own try of a slot
-	setupEndRound   = "round"   // a round's checkout or schema load
-	setupEndRelease = "release" // an eviction's or a cleanup's release
-	setupEndCommand = "command" // a repair or release somebody asked for
-	setupEndNothing = "nothing" // nothing of it was left to try
+	setupEndTry     = "try"      // magnum's own try of a slot
+	setupEndRound   = "round"    // a round's checkout or schema load
+	setupEndRelease = "release"  // an eviction's or a cleanup's release
+	setupEndAgent   = "operator" // a step the operator agent asked for (operator_steps.go)
+	setupEndCommand = "command"  // a repair or release somebody asked for
+	setupEndNothing = "nothing"  // nothing of it was left to try
 )
 
 // KVSharedSetup holds the pools' shared setup failures (JSON: SharedSetup by
@@ -120,6 +121,9 @@ type SharedSetup struct {
 	Settling bool `json:"settling,omitempty"`
 	// Heal are the slots whose release resumes once it ended.
 	Heal []string `json:"heal,omitempty"`
+	// Operator is what the operator agent found, while it is open
+	// (operator_agent.go).
+	Operator *OperatorNote `json:"operator,omitempty"`
 }
 
 // SetupFault is one cause of a shared setup failure. Again says that it is
@@ -315,8 +319,9 @@ type setupWatch struct {
 	Slots
 	e *Engine
 
-	mu       sync.Mutex // guards KVSharedSetup's read and write, trying and recorded
+	mu       sync.Mutex // guards KVSharedSetup's read and write, trying, agent and recorded
 	trying   string     // the slot of the try that runs
+	agent    bool       // the try is a step of the operator agent's
 	recorded bool       // the try's failure is on record (failed)
 }
 
@@ -562,6 +567,8 @@ func (w *setupWatch) passed(ctx context.Context, sl store.Slot, op string, ran m
 	}
 	how := setupEndRound
 	switch {
+	case w.trying == sl.Name && w.agent:
+		how = setupEndAgent
 	case w.trying == sl.Name:
 		how = setupEndTry
 	case op == stepRepair, op == stepRelease && stalled(sl):
@@ -796,7 +803,7 @@ func (w *setupWatch) end(ctx context.Context, r *SharedSetup, how, name string) 
 			e.delKV(ctx, kvSlotReleaseResumes(sl.ID))
 		}
 	}
-	r.Ended, r.How, r.By, r.NextTry = now, how, name, time.Time{}
+	r.Ended, r.How, r.By, r.NextTry, r.Operator = now, how, name, time.Time{}, nil
 	if r.Quiet == nil {
 		r.Quiet = map[string]time.Time{}
 	}
@@ -814,6 +821,8 @@ func (r *SharedSetup) ended() (msg string, data map[string]any) {
 		msg += "nothing of it is left to try"
 	case setupEndTry:
 		msg += r.By + " passed in magnum's own try"
+	case setupEndAgent:
+		msg += r.By + " passed in a step by operator agent"
 	case setupEndCommand:
 		msg += r.By + " passed in a repair or release you asked for"
 	default:
@@ -831,6 +840,8 @@ func (r *SharedSetup) ended() (msg string, data map[string]any) {
 		data["ended_by"] = incidents.SharedByCommand
 	case len(r.Changed) > 0:
 		data["ended_by"] = incidents.SharedByBuild
+	case r.How == setupEndAgent:
+		data["ended_by"] = incidents.SharedByOperator
 	default:
 		data["ended_by"] = incidents.SharedByCode
 	}
@@ -907,6 +918,7 @@ func (w *setupWatch) refund(ctx context.Context, r *SharedSetup, pr store.PR, re
 	err := e.st.TransitionPR(ctx, pr.ID, []string{pr.State}, to, func(u *store.PRUpdate) {
 		u.Where("head_sha", pr.HeadSHA)
 		u.Where("attempts", pr.Attempts)
+		u.Where("pinned", pr.Pinned)
 		u.Set("attempts", 0)
 		switch {
 		case !parked:
@@ -1148,23 +1160,38 @@ func (w *setupWatch) tryable(ctx context.Context, r *SharedSetup) (pick store.Sl
 // failed before the slot's own steps began (a park, say), leaves the failure
 // to its own repairs, resumptions and alerts.
 func (w *setupWatch) trySlot(ctx context.Context, pool config.Pool, id int64, since time.Time) error {
-	e := w.e
+	_, err := w.try(ctx, pool, id, since, operatorStep{})
+	return err
+}
+
+// try is trySlot, and also what a step st of the operator agent's runs (its
+// zero value for a try of the code's own): such a step is not
+// spaced as the tries are, counts as none of them, and reads "by operator
+// agent". why says what kept it from starting.
+func (w *setupWatch) try(ctx context.Context, pool config.Pool, id int64, since time.Time, st operatorStep) (why string, err error) {
+	e, verb := w.e, st.verb
 	sl, err := e.st.SlotByID(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
-	m, ok := w.beginTry(ctx, sl, since)
-	if !ok {
-		return nil
+	m, why := w.beginTry(ctx, sl, since, st)
+	if why != "" {
+		return why, nil
 	}
 	defer w.endTry()
-	e.event(ctx, "info", "pool:"+pool.Repo, eventSharedSetupTry, "trying "+sl.Name+" ("+sl.State+") for the setup failure of "+pool.Repo,
-		map[string]any{"slot": sl.Name, "state": sl.State})
+	by, data := "", map[string]any{"slot": sl.Name, "state": sl.State}
+	if verb != "" {
+		by, data["by"] = byOperatorAgent, incidents.ByOperatorAgent
+	}
+	e.event(ctx, "info", "pool:"+pool.Repo, eventSharedSetupTry, "trying "+sl.Name+" ("+sl.State+") for the setup failure of "+pool.Repo+by, data)
 	release := stalled(sl)
 	if release {
-		err = e.evictJob(pool, id)(ctx)
+		err = e.evictIf(pool, id, func(now store.Slot) bool { why = st.kept(sl, now); return why == "" })(ctx)
+		if why != "" {
+			return why, nil
+		}
 	} else {
-		err = e.runAutoRepair(ctx, sl, true, func() error {
+		err = e.runAutoRepair(ctx, sl, true, by, func() error {
 			if m.Step == stepResetDB {
 				if err := e.d.Slots.ProveSchema(ctx, sl); err != nil {
 					return err
@@ -1175,14 +1202,17 @@ func (w *setupWatch) trySlot(ctx context.Context, pool config.Pool, id int64, si
 		})
 	}
 	if err == nil || ctx.Err() != nil {
-		return err
+		return "", err
 	}
 	w.mu.Lock()
 	held := !w.recorded && !release && infraCause(err) != "" // the network says nothing of the slot
 	if all, lerr := w.load(ctx); lerr == nil && all[pool.Repo].Open() {
 		r := all[pool.Repo]
 		held = held || (w.recorded && r.Has(sl.Name))
-		if r.Tries++; !held {
+		if verb == "" {
+			r.Tries++
+		}
+		if !held {
 			r.drop(sl.Name, "")
 		}
 		w.save(ctx, all)
@@ -1191,34 +1221,45 @@ func (w *setupWatch) trySlot(ctx context.Context, pool config.Pool, id int64, si
 	if release && !held {
 		e.noteResumedRelease(ctx, id, err)
 	}
-	return err
+	return "", err
 }
 
 // beginTry notes that a try of sl begins. It looks again, since the try was
-// queued at a tick: false when that failure ended, let the slot go or was
-// tried meanwhile, or when the slot is no longer one to try.
-func (w *setupWatch) beginTry(ctx context.Context, sl store.Slot, since time.Time) (SetupSlot, bool) {
+// queued at a tick: why says that the failure ended, let the slot go or was
+// tried meanwhile, that the slot is no longer one to try, or that verb, the
+// operator agent's step, does not fit its state.
+func (w *setupWatch) beginTry(ctx context.Context, sl store.Slot, since time.Time, st operatorStep) (m SetupSlot, why string) {
+	verb := st.verb
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	all, err := w.load(ctx)
 	if err != nil {
-		return SetupSlot{}, false
+		return SetupSlot{}, "the failure's record cannot be read"
 	}
 	r, now := all[sl.RepoFullName], w.e.now()
 	m, member := r.member(sl.Name)
-	if !member || !r.Since.Equal(since) || !triable(sl) || now.Before(r.due(now, w.e.cfg.Daemon.SlotAutoRepairEvery.Duration)) {
-		return SetupSlot{}, false
+	switch {
+	case !member || !r.Since.Equal(since):
+		return m, "it is no slot of this failure now"
+	case sl.Pinned || sl.HoldReason != nil:
+		return m, "a person pinned or holds it"
+	case !triable(sl) || !stepFits(verb, sl):
+		return m, "it is " + sl.State
+	case verb == "" && now.Before(r.due(now, w.e.cfg.Daemon.SlotAutoRepairEvery.Duration)):
+		return m, "its next try is not due"
+	case st.gone(): // it may have waited for the lock
+		return m, runIsOver
 	}
-	w.trying, w.recorded, r.LastTry, m.Tried = sl.Name, false, now, now
+	w.trying, w.agent, w.recorded, r.LastTry, m.Tried = sl.Name, verb != "", false, now, now
 	r.Slots[sl.Name] = m
 	w.save(ctx, all)
-	return m, true
+	return m, ""
 }
 
 func (w *setupWatch) endTry() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.trying = ""
+	w.trying, w.agent = "", false
 }
 
 // heal queues the next stalled release of the ended failure r. One that

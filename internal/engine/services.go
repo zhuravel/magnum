@@ -194,7 +194,7 @@ func (e *Engine) poolServiceHold(ctx context.Context, pool config.Pool) (service
 	var h serviceHold
 	held := false
 	for _, s := range svcs { // every unknown one's probe starts now: the next tick reads all their answers
-		if st := c.State(s); !st.Trusted(now, e.servicesSince) && e.probes(s) {
+		if st := c.State(s); !st.Trusted(now, e.answersSince()) && e.probes(s) {
 			c.Check(ctx, s)
 			if !held {
 				h, held = serviceHold{svc: s, words: services.Unchecked(s, st), unchecked: true}, true
@@ -203,6 +203,17 @@ func (e *Engine) poolServiceHold(ctx context.Context, pool config.Pool) (service
 	}
 	return h, held
 }
+
+// beginAnswers moves servicesSince to the start of the last tick, as one
+// begins at now.
+func (e *Engine) beginAnswers(now time.Time) {
+	since := e.tickStart
+	e.servicesSince.Store(&since)
+	e.tickStart = now
+}
+
+// answersSince is servicesSince, from any goroutine.
+func (e *Engine) answersSince() time.Time { return deref(e.servicesSince.Load()) }
 
 // probes reports whether this daemon probes service s: a watched pool needs
 // it (checkServices).

@@ -158,6 +158,9 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 	fmt.Fprintf(w, "pauses:\n")
 	for _, p := range r.Pauses {
 		fmt.Fprintln(w, "  "+statusSafe(p.Scope, 0)+": "+statusPauseText(p, now))
+		for _, n := range p.Notes {
+			fmt.Fprintf(w, "    %s\n", statusSafe(n, 0))
+		}
 		if p.Fix != "" {
 			fmt.Fprintf(w, "    fix: %s\n", statusSafe(p.Fix, 0))
 		}

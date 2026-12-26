@@ -2603,6 +2603,7 @@ var envRuleElsewhere = map[string]string{
 	"factory-shared.md": "the factory prompts' blocks, the rules block among them: no prompt of its own",
 	"judge-nudge.md":    "typed into a judge's session after its prompt, which carries the rule",
 	"model-fallback.md": "typed into a session after its role's prompt, which carries the rule",
+	"operator.md":       "the operator agent has no shell: Read, Glob and Grep alone, behind a guard",
 }
 
 // On 2026-12-24 a fixer listed its environment through a filter of its own

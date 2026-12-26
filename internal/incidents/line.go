@@ -19,6 +19,9 @@ func (d Day) Line(label string) string {
 	if n := d.Count(Repaired); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d repaired by code", n))
 	}
+	if n := d.Count(RepairedByAgent); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d ended by the operator agent", n))
+	}
 	seen := map[key]bool{}
 	for _, i := range d.Incidents {
 		if k := (key{i.Subject, i.Cause}); i.Class == NeedsPerson && !seen[k] {
@@ -71,6 +74,8 @@ func (i Incident) endWords() string {
 		return "by a new push"
 	case EndCode:
 		return "by code"
+	case EndOperator:
+		return "by the operator agent"
 	case EndBuild:
 		return "by a new build or config"
 	case EndGitHub:
@@ -94,6 +99,7 @@ type Total struct {
 	Things      int  `json:"things"`
 	Ends        Ends `json:"ends"` // how those of NeedsPerson ended
 	Repaired    int  `json:"repaired"`
+	ByOperator  int  `json:"by_operator"` // ended by the operator agent, in none of the others
 	FailedTries int  `json:"failed_tries"`
 }
 
@@ -136,6 +142,7 @@ func Sum(p Period) Total {
 	things := map[key]bool{}
 	for _, d := range append(slices.Clone(p.Days), Day{Incidents: p.Before}) {
 		t.Repaired += d.Count(Repaired)
+		t.ByOperator += d.Count(RepairedByAgent)
 		t.FailedTries += d.Count(FailedTry)
 		for _, i := range d.Incidents {
 			if i.Class == NeedsPerson {
@@ -178,7 +185,11 @@ func (t Total) Line() string {
 		}
 		out += fmt.Sprintf(" (%s): %s", count(t.Things, "thing", "different things"), strings.Join(ends, ", "))
 	}
-	return out + fmt.Sprintf("; %d repaired by code", t.Repaired)
+	out += fmt.Sprintf("; %d repaired by code", t.Repaired)
+	if t.ByOperator > 0 {
+		out += fmt.Sprintf("; %d ended by the operator agent", t.ByOperator)
+	}
+	return out
 }
 
 // OperatorQuestion answers whether an operator agent would have helped:

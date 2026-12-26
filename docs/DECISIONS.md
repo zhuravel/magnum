@@ -30098,6 +30098,75 @@ skill versions); people add theirs to the sections before it, at the end of the 
   any `ok`, so a failed or cut second run is not done. Other steps never run after their `ok`, so nothing changes for
   them. The reconcile's look at the newest row (`releaseStepRunning`) now sees such a run too. Test:
   TestAStepThatAResumedReleaseRunsAgainIsRecorded.
+- 2026-12-26: **A small operator agent looks at a shared setup cause.** On 2026-12-25 one missing header held every slot
+  of a pool for a night. The shared alert says so once and the daemon's own tries end it when the cause goes, but nobody
+  looked for the cause. The operator approved a small, capped agent for exactly this: repair, release and retry, all of
+  them undone easily; a config change only as a proposal; no push, merge or deploy; caps and an off switch.
+  - One trigger: an open shared failure (`shared_setup.go`) with a failed try by code (`Tries` over 0). A new build or
+    config puts `Tries` back to 0, so the agent waits for the next failed try then. No PR and no text starts it.
+  - The caps count the starts in `operator.runs` (KV), written before the agent starts: one a day for one cause
+    (`SharedSetup.ID` in its pool), `per_day` in 24 rolling hours. A record that cannot be read starts none. A cap of the
+    config can only lower: 4 a day and 45 minutes are constants. It is one of the learn jobs, which run one at a time.
+  - It reads no checkout, only the evidence folder. The first version let it read the pool's slots, behind a list of
+    names that may hold a secret (env and key files, dotfiles, copied files). Such a list misses the next name, a
+    checkout is a PR's and changes under the agent, and a search had rules of its own. The daemon now copies the few files
+    that say which versions a slot wants, and the pool's scripts, from the commit at the slot's HEAD: git's objects hold
+    no ignored file, no copied file and no link's target. The guard is then one rule, and `--own` its only argument.
+  - `operator.off` (KV) and not only the config key, since a config change needs a restart. The run looks at it every 2
+    seconds, and the heavy job right before a step, with the run's time and the daemon's stop; a registry that cannot be
+    read counts as off. A step that began runs to its end, since a cut repair leaves a slot half made; none starts after
+    it: a repair, a release and a retry look at the run again under the failures' lock, right before their first change,
+    and a release once more before it parks the slot's sessions, with the slot's pin, hold and PR.
+    `operator.last_off` keeps the time of the last off, so an off with an on right after it ends the run it found. `off`
+    reads that time after it wrote the flag, and a run's start is read before its look at the flag, so no run is later.
+    `off` opens the registry alone: a config that does not load must not keep the switch from working.
+  - What holds it to reads is three layers: `--tools Read,Glob,Grep` with no MCP server; no settings source, so no
+    hook, plugin or instruction file of the user's or a checkout's; and magnum's own hook on each tool call
+    (`callguard.DecideReads`, in `magnum operator-guard`), which allows what it knows and refuses the rest. The
+    SessionStart hook leaves a file, and no text goes to a session without it: a Claude that ignores the settings file
+    would run with no guard. Codex has no such list of tools, so the config refuses every other kind. `[kinds.claude]` may
+    carry the built-in args alone while the agent is on: a list of refused flags misses the next one. A Claude Code before
+    2.1.295 has no `onFailure` "block" and would run a call whose guard crashed, so none starts on one, or on a version
+    the daemon did not read (`kind.claude.version`, what `magnum status` shows).
+  - The texts after the first are fixed words. Claude Code reads a file that a prompt names with `@` with no hook asked,
+    so no word of the agent's or of a command goes into a prompt: a step's results are `results-<n>.json` in the evidence,
+    and a refused answer's reason is one of the daemon's own. Auto memory and the git status snapshot, which no hook sees
+    either, are off (`autoMemoryEnabled`, `includeGitInstructions`).
+  - One cleaner takes secrets and the env values of the pool, as each slot's scripts get them, and of the local mise
+    files out of all the agent reads and
+    says, before the registry, an event, a notification or a prompt gets it. A value under 6 characters
+    stays unless its name says password, secret, token, key or credential (0, 1, true and false stay all the same), and
+    so does one that is a slot's own name or the repository's, which the steps need. A mise file that does not hold a
+    value itself (an env file, a template, an encrypted one) leaves the raw output out: `output_left_out` in
+    `failure.json` says so.
+  - It cannot write, so the Stop hook keeps its last message as the answer. The answer is one JSON object with
+    its five fields, each once and in exact case, or it is refused whole: nothing of a text that is half right runs.
+  - The daemon checks a step on the heavy worker right before it runs, with the look a try has (`beginTry`), and against
+    the failure the run is for (`Since`): a failure that ended and came back is another one. A step of the agent's is no
+    try, so it changes neither their count nor what "a person's command" says of the end.
+  - The daemon's log is not one of its files: a line of it can hold a rendered command, which has the pool's env values.
+    Most events are given by kind, without text, for the same reason.
+  - A step that ran is refused for the rest of the run: the same repair twice shows nothing new. A pinned or held PR gets
+    no retry, as its slot gets no repair.
+  - A daemon starts no run before its first sweep of the learn jobs' leftovers, which looks for an agent the last daemon
+    left. The sweep leaves the operator's workspace alone while the run history cannot be read: it may be someone else's.
+  - While the agent is off, nothing checks `[operator]` or its prompt: a config from before it may have an `operator.md`
+    of its own, and must still start.
+  - Accepted, not built: the version of Claude Code is the health check's, not looked at again at the start, since the CLI only
+    moves up; a repair refused for a new pin has already reset the slot's repair bookkeeping; the pane's id is not kept in
+    the registry, so the sweep finds a leftover by its workspace's name alone.
+  - `ended_by` "operator" is a class of its own in the incidents, `repaired_by_agent`; the four lists of the operator
+    question keep their meaning. An end by the next try after a run is code's. The `slot.auto_repaired` of its step counts
+    as no repair by code (`by` operator_agent): the shared failure's end counts it, once.
+  - A repair writes "no pin, no hold" into its first compare-and-set (`slots.Repair`), for each caller: the reset clears
+    both columns, so a pin written after the row was read was lost.
+  Rejected: reads of the slots (above), an answer tool or a shell with an allow list (a shell can write whatever the list says), the agent's folder in a
+  slot (its `CLAUDE.md` and `.claude/` are a PR's), a run without the ready file, a migration (one KV holds ten runs).
+  Tests: `internal/engine/operator_agent_test.go`, `operator_pane_test.go`, `internal/config/operator_agent_test.go`,
+  `internal/factory/callguard/reads_test.go`, `cmd/magnum/operatorguard_test.go`, `internal/cli/operator_cmd_test.go`,
+  TestAToolReportNamesVersionsAndNoEnvironment, TestAFailureTheOperatorAgentEndedIsCountedApart, TestARepairTheOperatorAgentAskedForIsNotCodes,
+  TestRepairRefusesASlotPinnedOrHeldAfterItsRead, TestTheLastOffIsReadAfterTheFlagIsWritten,
+  TestTheEscOfAPaneAgentIsBounded, TestCheckPromptsReadsTheOperatorPromptOnlyWhenItIsOn. No new dependencies.
 
 ## The factory (2026-11-03)
 

@@ -21,6 +21,7 @@ const (
 	EndCommand  End = "command"   // a person's command acted on the thing, and nothing else came between
 	EndPush     End = "push"      // a new head
 	EndCode     End = "code"      // no command, push or other step is recorded
+	EndOperator End = "operator"  // a step the operator agent asked for
 	EndBuild    End = "build"     // the retry a new build or config made possible
 	EndGitHub   End = "github"    // a review request on GitHub, by anyone
 	EndClosed   End = "closed"    // the PR was closed or merged
@@ -88,6 +89,8 @@ const (
 	ByPerson  = "person"
 	ByDaemon  = "daemon"
 	ByFactory = "factory"
+	// ByOperatorAgent is a step the operator agent asked for and the daemon ran.
+	ByOperatorAgent = "operator_agent"
 )
 
 var (
@@ -169,6 +172,7 @@ var Steps = []Step{
 	{Kind: "slot.evicted", Ends: []string{"release"}, Why: "the daemon ended the release for another PR"},
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCommand}, By: EndCommand, Ends: []string{sharedCause}, Command: "repair_slot", Words: "slot repaired or released",
 		Why: "a repair or a release somebody asked for, while it was open"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByOperator}, By: EndOperator, Ends: []string{sharedCause}, Why: "a slot of it passed in a step the operator agent asked for"},
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByBuild}, By: EndBuild, Ends: []string{sharedCause}, Why: "a slot of it passed after another build or config"},
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByNothing}, Gone: true, Ends: []string{sharedCause}, Why: "no slot of it was left to try, so nothing shows what helped"},
 	{Kind: "slot.schema_unchanged", Ends: []string{"release"}, Why: "a round uses the slot"},
@@ -291,7 +295,7 @@ func (t *trouble) note(s *Step, at time.Time) {
 		t.stopped = t.stopped || s.Command == "abort"
 	case s.By == EndCommand, s.By == EndNotKnown:
 		t.doubt = true
-	case s.By == EndPush, s.By == EndBuild, s.By == EndGitHub:
+	case s.By == EndPush, s.By == EndBuild, s.By == EndGitHub, s.By == EndOperator:
 		t.other = s.By
 	}
 }

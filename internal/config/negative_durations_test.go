@@ -25,6 +25,7 @@ cap = "5m"
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.Operator.Enabled = true // off, its keys are not checked
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("the fixture is invalid: %v", err)
 	}

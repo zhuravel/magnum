@@ -681,6 +681,10 @@ func (l Layout) LearnLocalCorpus() string { return filepath.Join(l.LearnLocalCas
 // worktrees (wt/).
 func (l Layout) Eval() string { return filepath.Join(l.State(), "eval") }
 
+// Operator holds the operator agent's runs, Operator()/<run>/ (the evidence
+// it read and the answer it gave), and desk/, the empty folder it works in.
+func (l Layout) Operator() string { return filepath.Join(l.data(), "operator") }
+
 // LearnSkill holds the skill editor's run directories,
 // LearnSkill()/<run>/: its inputs, the pins and a copy of its answer.
 func (l Layout) LearnSkill() string { return filepath.Join(l.Learn(), "skill") }

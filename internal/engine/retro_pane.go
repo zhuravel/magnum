@@ -80,6 +80,9 @@ const paneBlockedWait = 2 * time.Minute
 // It is agents.StopQuietWait, the factory's stop of a fix loop's bound too.
 const paneQuietWait = agents.StopQuietWait
 
+// paneProofWait is how long a session has to prove its hooks (proof).
+const paneProofWait = 2 * time.Minute
+
 // paneAgents is the part of *agents.Manager the retro's classifier drives.
 type paneAgents interface {
 	Agents
@@ -297,6 +300,10 @@ type paneAgent struct {
 	// nil for none: the curator, the critic and the editor read no PR's
 	// content.
 	work func(ctx context.Context) ([]agents.WorkSession, error)
+	// proof, when set, is the file a hook of the agent's session writes when
+	// it begins (the operator agent's): no text is sent before it is there,
+	// since a session without it runs without the guard's hooks.
+	proof string
 
 	scratch string // the scratch registry's directory
 	cfg     *config.Config
@@ -575,7 +582,34 @@ func (c *paneAgent) ensureAgent(ctx context.Context) (*pipeline.Pause, error) {
 	if pane == "" {
 		return nil, fmt.Errorf("the %q workspace has no pane for the agent", c.spec.workspace)
 	}
-	return nil, c.mgr.StartAgent(ctx, c.pr, c.role, pane, "")
+	if c.proof != "" { // an earlier session's
+		if err := os.Remove(c.proof); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+	}
+	if err := c.mgr.StartAgent(ctx, c.pr, c.role, pane, ""); err != nil {
+		return nil, err
+	}
+	return nil, c.awaitProof(ctx)
+}
+
+// awaitProof waits, up to paneProofWait, for the file the agent's session
+// proves its hooks with (proof).
+func (c *paneAgent) awaitProof(ctx context.Context) error {
+	if c.proof == "" {
+		return nil
+	}
+	for deadline := c.d.Now().Add(paneProofWait); ; {
+		if _, err := os.Stat(c.proof); err == nil {
+			return nil
+		}
+		if !c.d.Now().Before(deadline) {
+			return fmt.Errorf("the %s's hooks did not run within %s, so it gets no text", c.spec.what, paneProofWait)
+		}
+		if err := c.d.Sleep(ctx, c.d.Poll); err != nil {
+			return err
+		}
+	}
 }
 
 // bindNames points the job's snapshots, keys and closes at its manager's
@@ -749,6 +783,10 @@ func (c *paneAgent) interrupt(ctx context.Context, run store.Run) bool {
 	return c.interruptSession(ctx, s, run.ID)
 }
 
+// escTimeout bounds the esc: a pane server that does not answer must not keep
+// the workspace from its close.
+const escTimeout = 10 * time.Second
+
 // interruptSession sends session s's agent the esc, for run (the log's: ""
 // for none). It reports whether the esc was sent.
 func (c *paneAgent) interruptSession(ctx context.Context, s store.Session, run string) bool {
@@ -762,7 +800,9 @@ func (c *paneAgent) interruptSession(ctx context.Context, s store.Session, run s
 	if target == "" {
 		return false
 	}
-	if err := c.d.Keys(context.WithoutCancel(ctx), target, "esc"); err != nil {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), escTimeout)
+	defer cancel()
+	if err := c.d.Keys(ctx, target, "esc"); err != nil {
 		c.d.Logger.Warn(c.spec.what+": interrupt the agent", "run", run, "err", err)
 		return false
 	}

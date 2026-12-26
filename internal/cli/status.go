@@ -623,6 +623,9 @@ type statusPause struct {
 	// (Reason "<model> limited").
 	Using string `json:"using,omitempty"`
 	Fix   string `json:"fix,omitempty"`
+	// Notes are what the operator agent found of a setup failure several
+	// slots share, one line each (engine.OperatorNote).
+	Notes []string `json:"notes,omitempty"`
 }
 
 // statusPin is one pin: a slot, or a PR, that magnum keeps whatever happens

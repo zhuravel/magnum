@@ -474,6 +474,12 @@ func (e *Engine) provisionJob(pool config.Pool) func(ctx context.Context) error 
 // reserved first (reserveEviction), so no round or open starts in the slot
 // meanwhile, and one that holds the PR makes the eviction a no-op.
 func (e *Engine) evictJob(pool config.Pool, slotID int64) func(ctx context.Context) error {
+	return e.evictIf(pool, slotID, func(store.Slot) bool { return true })
+}
+
+// evictIf is evictJob, and does nothing to a slot that may refuses: it is
+// asked right before the first change, under the reservation.
+func (e *Engine) evictIf(pool config.Pool, slotID int64, may func(store.Slot) bool) func(ctx context.Context) error {
 	return func(ctx context.Context) error {
 		sl, err := e.st.SlotByID(ctx, slotID)
 		if err != nil {
@@ -492,7 +498,7 @@ func (e *Engine) evictJob(pool config.Pool, slotID int64) func(ctx context.Conte
 			if sl, err = e.st.SlotByID(ctx, slotID); err != nil {
 				return err
 			}
-			if !evictable(sl) || sl.PRID == nil {
+			if !evictable(sl) || sl.PRID == nil || !may(sl) {
 				return nil
 			}
 			if e.d.Agents != nil {
@@ -506,6 +512,8 @@ func (e *Engine) evictJob(pool config.Pool, slotID int64) func(ctx context.Conte
 				}
 				e.closeRetiredPanes(ctx, pr) // retired_panes.go
 			}
+		} else if !may(sl) {
+			return nil
 		}
 		if err := e.releaseSlot(ctx, sl, pool, "evicted"); err != nil {
 			e.event(ctx, "warn", "slot:"+sl.Name, "slot.evict_failed", err.Error(), nil)

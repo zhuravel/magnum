@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
@@ -128,6 +129,7 @@ func TestTheSweepEndsAnAgentOfALearnWorkspaceNoJobOwns(t *testing.T) {
 		for _, status := range []herdr.Status{herdr.StatusIdle, herdr.StatusDone, herdr.StatusBlocked, herdr.StatusUnknown} {
 			t.Run(spec.what+" "+string(status), func(t *testing.T) {
 				s := newSweepHarness(t)
+				s.e.setKV(s.ctx, KVOperatorRuns, `[{"id":"1"}]`)
 				s.agent(spec.workspace, "w9", "p9", status, false)
 				s.sweep()
 				if !slices.Equal(s.hd.closed, []string{"w9"}) {
@@ -140,6 +142,49 @@ func TestTheSweepEndsAnAgentOfALearnWorkspaceNoJobOwns(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A daemon that never ran the operator agent leaves the workspace of its
+// name alone: it is someone else's.
+func TestTheSweepLeavesTheOperatorWorkspaceOfADaemonThatNeverRanOne(t *testing.T) {
+	s := newSweepHarness(t)
+	s.agent(operatorPane.workspace, "w9", "p9", herdr.StatusIdle, false)
+	s.agent(curatePane.workspace, "w8", "p8", herdr.StatusIdle, false)
+	s.sweep()
+	if !slices.Equal(s.hd.closed, []string{"w8"}) {
+		t.Fatalf("closed %v, want the curation's w8 alone", s.hd.closed)
+	}
+}
+
+// A run history that cannot be read does not say that the workspace is the
+// operator agent's: it stays.
+func TestTheSweepLeavesTheOperatorWorkspaceWhenItsRunsCannotBeRead(t *testing.T) {
+	s := newSweepHarness(t)
+	s.e.setKV(s.ctx, KVOperatorRuns, "{broken")
+	s.agent(operatorPane.workspace, "w9", "p9", herdr.StatusIdle, false)
+	s.agent(curatePane.workspace, "w8", "p8", herdr.StatusIdle, false)
+	s.sweep()
+	if !slices.Equal(s.hd.closed, []string{"w8"}) {
+		t.Fatalf("closed %v, want the curation's w8 alone", s.hd.closed)
+	}
+}
+
+// The esc has a bound of its own, whatever became of the caller's context,
+// so the close of the workspace comes after a pane that does not answer.
+func TestTheEscOfAPaneAgentIsBounded(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	left := time.Duration(-1)
+	c := &paneAgent{d: paneDeps{Keys: func(ctx context.Context, _ string, _ ...string) error {
+		if at, ok := ctx.Deadline(); ok && ctx.Err() == nil {
+			left = time.Until(at)
+		}
+		return context.DeadlineExceeded
+	}}.withDefaults()}
+	name := "a"
+	if c.interruptSession(ctx, store.Session{AgentName: &name}, "") || left <= 0 || left > 10*time.Second {
+		t.Errorf("the esc has %s, want at most 10 s of its own", left)
 	}
 }
 

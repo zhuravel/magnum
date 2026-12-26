@@ -133,21 +133,29 @@ func doctorPlainBinary(d doctorDeps, kind string, k config.Kind) doctorCheck {
 }
 
 // doctorKinds are the agent kinds doctor checks: the configured roles'
-// (rolesKindNames), then the notes critic's when [notes] critic is on.
+// (rolesKindNames), then the notes critic's when [notes] critic is on and
+// the operator agent's when [operator] is.
 func doctorKinds(cfg *config.Config) []string {
 	out := rolesKindNames(cfg)
 	if k := cfg.CriticRole().AgentKind(); cfg.Notes.Critic && k != "" && k != config.KindShell && !slices.Contains(out, k) {
 		out = append(out, k)
 	}
+	if k := cfg.OperatorRole().AgentKind(); cfg.Operator.Enabled && !slices.Contains(out, k) {
+		out = append(out, k)
+	}
 	return out
 }
 
-// doctorKindUsers names what uses kind: the roles (rolesUsers), and the
-// notes critic (config.CriticRoleName) when [notes] critic is on.
+// doctorKindUsers names what uses kind: the roles (rolesUsers), the notes
+// critic (config.CriticRoleName) when [notes] critic is on, and the operator
+// agent (config.OperatorRoleName) when [operator] is.
 func doctorKindUsers(cfg *config.Config, kind string) []string {
 	out := rolesUsers(cfg, kind)
 	if cfg.Notes.Critic && cfg.CriticRole().AgentKind() == kind {
 		out = append(out, config.CriticRoleName)
+	}
+	if cfg.Operator.Enabled && cfg.OperatorRole().AgentKind() == kind {
+		out = append(out, config.OperatorRoleName)
 	}
 	return out
 }

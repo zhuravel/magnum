@@ -671,7 +671,7 @@ func statusGatherPauses(d statusDeps, kv statusKV, r *statusReport) {
 		for _, rec := range engine.ParseSharedSetups(raw) {
 			if rec.Open() {
 				r.sharedSetups = append(r.sharedSetups, rec)
-				r.Pauses = append(r.Pauses, statusPause{Scope: "needs you", Reason: rec.Line(r.GeneratedAt),
+				r.Pauses = append(r.Pauses, statusPause{Scope: "needs you", Reason: rec.Line(r.GeneratedAt), Notes: rec.Operator.Lines(),
 					Fix: "fix it once for the pool (its tools, config or base branch), not slot by slot; magnum goes on by itself once one slot passes"})
 			}
 		}

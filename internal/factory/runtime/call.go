@@ -21,7 +21,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -266,11 +265,9 @@ func (r *Runtime) startCall(ctx context.Context, key string, pr store.PR, role c
 // Claude settings (--settings) that hold its PreToolUse hook.
 const CallGuardFile = ".call-guard.json"
 
-// CallGuardTimeout is how long Claude waits for the guard's answer (the
-// hook's timeout, in seconds), long enough for a slow disk: a check that
-// does not answer within it refuses the tool call (the hook's onFailure
-// "block", Claude Code 2.1.295 or later).
-const CallGuardTimeout = 30
+// CallGuardTimeout is how long Claude waits for the guard's answer, in
+// seconds (callguard.HookTimeout).
+const CallGuardTimeout = callguard.HookTimeout
 
 // CallGuardCommand is the PreToolUse hook command of the call liaison of
 // the PR key names, whose folder is dir: `<magnum> factory call-guard --pr
@@ -307,29 +304,15 @@ func guardCommand(bin, flag, key, dir string) string {
 // keeps that answer. Both block when they fail or time out. It returns the
 // file's path.
 func (r *Runtime) writeCallGuard(dir, key string) (string, error) {
-	type hook struct {
-		Type      string `json:"type"`
-		Command   string `json:"command"`
-		Timeout   int    `json:"timeout"`
-		OnFailure string `json:"onFailure"`
-	}
-	type matcher struct {
-		Matcher string `json:"matcher"`
-		Hooks   []hook `json:"hooks"`
-	}
 	bin := r.binary()
-	settings := map[string]any{"hooks": map[string][]matcher{
-		"PreToolUse": {{Matcher: "*", Hooks: []hook{{Type: "command", Command: CallGuardCommand(bin, key, dir),
-			Timeout: CallGuardTimeout, OnFailure: "block"}}}},
-		"PostToolUse": {{Matcher: "AskUserQuestion", Hooks: []hook{{Type: "command", Command: CallRecordCommand(bin, key, dir),
-			Timeout: CallGuardTimeout, OnFailure: "block"}}}},
-	}}
-	b, err := json.MarshalIndent(settings, "", "  ")
+	b, err := callguard.Settings(nil,
+		callguard.Hook{Event: "PreToolUse", Matcher: "*", Command: CallGuardCommand(bin, key, dir)},
+		callguard.Hook{Event: "PostToolUse", Matcher: "AskUserQuestion", Command: CallRecordCommand(bin, key, dir)})
 	if err != nil {
 		return "", err
 	}
 	path := filepath.Join(dir, CallGuardFile)
-	if err := fsx.WriteFileAtomic(path, append(b, '\n'), 0o600); err != nil {
+	if err := fsx.WriteFileAtomic(path, b, 0o600); err != nil {
 		return "", err
 	}
 	return path, nil

@@ -18,10 +18,11 @@ const (
 	SharedSetupOpened = "slot.shared_failure"
 	SharedSetupEnded  = "slot.shared_failure_ended"
 
-	SharedByCode    = "code"    // a try, a round or a release of the daemon's, with no command, build or config between
-	SharedByCommand = "command" // a repair or a release somebody asked for, now or meanwhile
-	SharedByBuild   = "build"   // another build or config meanwhile
-	SharedByNothing = "nothing" // nothing of it was left to try
+	SharedByCode     = "code"     // a try, a round or a release of the daemon's, with no command, build or config between
+	SharedByOperator = "operator" // a step the operator agent asked for, with no command, build or config between
+	SharedByCommand  = "command"  // a repair or a release somebody asked for, now or meanwhile
+	SharedByBuild    = "build"    // another build or config meanwhile
+	SharedByNothing  = "nothing"  // nothing of it was left to try
 )
 
 // sharedCause is the cause of such an incident.
@@ -145,13 +146,17 @@ func sharedSpans(events []Event) []*sharedSpan {
 	return out
 }
 
-// sharedIncident is the shared failure t, which the code may have taken back.
+// sharedIncident is the shared failure t, which the code or the operator agent may have taken back.
 func (t *trouble) sharedIncident() Incident {
 	if len(t.standing()) > 0 {
 		return t.incident()
 	}
-	return Incident{Subject: label(t.subject), Cause: t.cause, Class: Repaired, Words: t.raises[0].words,
-		Raised: t.raises[0].at, EndedAt: t.ended, End: EndCode, Origin: t.raises[0].origin}
+	first, end := t.raises[0], EndCode
+	if first.class == RepairedByAgent {
+		end = EndOperator
+	}
+	return Incident{Subject: label(t.subject), Cause: t.cause, Class: first.class, Words: first.words,
+		Raised: first.at, EndedAt: t.ended, End: end, Origin: first.origin}
 }
 
 // shareCauses gathers p's shared causes, and takes the raises that belong to

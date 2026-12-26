@@ -272,3 +272,20 @@ func TestDrainStopsNewRoundsAndRestartEndsIt(t *testing.T) {
 	h.tick()
 	h.wantState(2, store.PRReviewed)
 }
+
+// With [operator] off its prompt is not rendered: a role's own operator.md
+// of a config from before the agent must not keep the daemon from starting.
+func TestCheckPromptsReadsTheOperatorPromptOnlyWhenItIsOn(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Pipeline.PromptsDir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(h.cfg.Pipeline.PromptsDir, "operator.md"), []byte("Review {{.URL}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CheckPrompts(h.cfg); err != nil {
+		t.Errorf("off: %v", err)
+	}
+	h.cfg.Operator.Enabled = true
+	if _, err := CheckPrompts(h.cfg); err == nil {
+		t.Error("on, a prompt that does not render passed")
+	}
+}

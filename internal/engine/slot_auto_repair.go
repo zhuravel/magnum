@@ -13,12 +13,14 @@ package engine
 // is repaired.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/incidents"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -180,7 +182,7 @@ func (e *Engine) autoRepairJob(ctx context.Context, id int64) error {
 	if sl.State != store.SlotBroken || sl.Pinned || sl.HoldReason != nil || e.setups.has(ctx, sl) {
 		return nil
 	}
-	return e.runAutoRepair(ctx, sl, false, func() error {
+	return e.runAutoRepair(ctx, sl, false, "", func() error {
 		_, err := e.repairSlot(ctx, sl.Name, true)
 		return err
 	})
@@ -189,16 +191,21 @@ func (e *Engine) autoRepairJob(ctx context.Context, id int64) error {
 // runAutoRepair runs repair, an automatic repair of broken slot sl, between
 // its records and events. shared says that it is a try of a setup failure
 // that several slots share (shared_setup.go), which has its own waits; the
-// events say so, since such failures are not the slot's.
-func (e *Engine) runAutoRepair(ctx context.Context, sl store.Slot, shared bool, repair func() error) error {
+// events say so, since such failures are not the slot's. by is who asked for
+// it, for its events ("" for the daemon itself).
+func (e *Engine) runAutoRepair(ctx context.Context, sl store.Slot, shared bool, by string, repair func() error) error {
 	id, rec := sl.ID, SlotAutoRepair{Started: e.now()}
 	data := map[string]any{"slot": sl.Name}
 	if shared {
 		data["try_of"] = "shared_setup" // incidents' rule on failed repairs leaves it out
 	}
+	if by != "" {
+		data["by"] = incidents.ByOperatorAgent
+	}
+	by = cmp.Or(by, " by itself")
 	e.saveAutoRepair(ctx, id, rec)
 	brokenFor := humanDuration(rec.Started.Sub(sl.UpdatedAt).Round(time.Minute))
-	msg := "repairing " + sl.Name + " by itself, broken for " + brokenFor
+	msg := "repairing " + sl.Name + by + ", broken for " + brokenFor
 	if cause := deref(sl.LastError); cause != "" && !shared { // the shared failure's line says it
 		msg += ": " + cause
 	}
@@ -212,7 +219,7 @@ func (e *Engine) runAutoRepair(ctx context.Context, sl store.Slot, shared bool, 
 	if err == nil {
 		e.saveAutoRepair(ctx, id, rec)
 		e.event(ctx, "info", "slot:"+sl.Name, "slot.auto_repaired",
-			sl.Name+" repaired by itself (free) after "+brokenFor+" broken", data)
+			sl.Name+" repaired"+by+" (free) after "+brokenFor+" broken", data)
 		return nil
 	}
 	rec.Failed = execx.Redact(err.Error())

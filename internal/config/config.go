@@ -76,6 +76,7 @@ type Config struct {
 	Triage     Triage     `toml:"triage"`
 	Learn      Learn      `toml:"learn"`
 	Notes      Notes      `toml:"notes"`
+	Operator   Operator   `toml:"operator"`
 	Board      Board      `toml:"board"`
 	Nudge      Nudge      `toml:"nudge"`
 	Webhooks   Webhooks   `toml:"webhooks"`
@@ -1168,7 +1169,7 @@ func LoadWithOptions(layout paths.Layout, file string, opts LoadOptions) (*Confi
 
 // applyOverlay merges the user config: [[identity]], [[watch]], [[pool]]
 // and [[repo]] entries are appended; keys present under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core],
-// [github], [pipeline], [usage], [triage], [learn], [notes], [board], [nudge], [webhooks], [alerts], [jira], [linear], [staging], [eval] and [factory] override the committed values key by key,
+// [github], [pipeline], [usage], [triage], [learn], [notes], [operator], [board], [nudge], [webhooks], [alerts], [jira], [linear], [staging], [eval] and [factory] override the committed values key by key,
 // and [spend.<level>] tables merge into the base's by level, role and key (mergeSpendLevels).
 // Its [kinds.<name>] keys and [[role]] blocks are returned for buildPipeline:
 // kind keys override key by key, a [[role]] named like an existing role
@@ -1201,6 +1202,7 @@ func (c *Config) applyOverlay(path string, data []byte) (*layer, error) {
 	c.learnModelFollowsKind(md)
 	overlaySection(md, "notes", &c.Notes, &o.Notes)
 	c.notesModelFollowsKind(md)
+	overlaySection(md, "operator", &c.Operator, &o.Operator)
 	overlaySection(md, "board", &c.Board, &o.Board)
 	overlaySection(md, "nudge", &c.Nudge, &o.Nudge)
 	overlaySection(md, "webhooks", &c.Webhooks, &o.Webhooks)
@@ -1328,6 +1330,7 @@ func Defaults() *Config {
 		Triage:    DefaultTriage(),
 		Learn:     DefaultLearn(),
 		Notes:     DefaultNotes(),
+		Operator:  DefaultOperator(),
 		Board:     Board{RecentClosed: Duration{24 * time.Hour}, Shimmer: true, OwnPRs: OwnPRsBoard},
 		Nudge:     DefaultNudge(),
 		Webhooks:  Webhooks{Mode: WebhooksOff, Wait: Duration{25 * time.Second}, StaleAfter: Duration{90 * time.Second}},

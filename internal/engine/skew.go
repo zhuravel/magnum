@@ -119,6 +119,14 @@ func CheckPrompts(cfg *config.Config) (int, error) {
 		}
 		render("notes critic prompt", p, criticData{})
 	}
+	if cfg.Operator.Enabled { // off, the file may be a role's of the user's own
+		if p, err := cfg.ResolvePrompt(cfg.Operator.Prompt); err != nil {
+			errs = append(errs, fmt.Errorf("operator prompt: %w", err))
+		} else {
+			render("operator prompt", p, sampleData[operatorData](true))
+			render("operator prompt", p, operatorData{})
+		}
+	}
 	if p, err := cfg.ResolvePrompt(cfg.Learn.EditorPrompt); err != nil {
 		errs = append(errs, fmt.Errorf("skill editor prompt: %w", err))
 	} else {

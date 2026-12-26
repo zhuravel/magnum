@@ -447,6 +447,11 @@ type Deps struct {
 	// Curator sets up the notes curator for one curation ([notes],
 	// notes_curate.go); nil = no curation runs.
 	Curator func(ctx context.Context, run CurateRun) (Curator, error)
+	// operatorAgents makes the operator agent of one run ([operator],
+	// operator_agent.go); nil = none runs. toolReport reads what is known of a
+	// pool's tools, for its evidence.
+	operatorAgents func(job operatorJob) (operatorAnswerer, error)
+	toolReport     func(ctx context.Context, pool config.Pool, sls []store.Slot) map[string]slots.ToolReport
 	// Critic sets up the notes critic for one critique ([notes] critic,
 	// notes_critic.go); nil = no critique runs.
 	Critic func(ctx context.Context, run CriticRun) (Critic, error)
@@ -904,8 +909,10 @@ type Engine struct {
 	// tickStart is when this tick began, and servicesSince when the one
 	// before it did: the answers of the machine's services that tick asked
 	// for are trusted however old (services.go, services.State.Trusted).
-	// Tick goroutine only.
-	tickStart, servicesSince time.Time
+	// tickStart is the tick goroutine's; a step on the heavy worker reads the
+	// other one too (answersSince).
+	tickStart     time.Time
+	servicesSince atomic.Pointer[time.Time]
 	// machineLast is the newest round.environment event noteMachine read,
 	// and machineToasted the groups it offered to the batcher in this run
 	// and when (environment.go). Tick goroutine only.
@@ -1087,6 +1094,12 @@ type Engine struct {
 	curateTried   map[int64]time.Time // repositories whose last curation stored nothing, and when
 	curateChecked time.Time           // the last scan for a curation due (the tick's goroutine only)
 
+	operatorMu       sync.Mutex // the running look of the operator agent (operator_agent.go)
+	operatorCancel   context.CancelCauseFunc
+	operatorStarted  time.Time
+	operatorDeadline time.Time
+	operatorWG       sync.WaitGroup
+
 	criticMu       sync.Mutex // the running notes critique (notes_critic.go)
 	criticCancel   context.CancelFunc
 	criticStarted  time.Time
@@ -1120,7 +1133,10 @@ type Engine struct {
 	// (sweepLearnPanes), and leftoverSaid what it recorded of those it found
 	// (the tick's goroutine only).
 	leftoverChecked time.Time
-	leftoverSaid    map[leftoverKey]bool
+	// leftoversSwept says that a sweep of this daemon looked at all of them: no
+	// run of the operator agent starts before (operatorWaits).
+	leftoversSwept bool
+	leftoverSaid   map[leftoverKey]bool
 
 	usageMu   sync.Mutex // the Codex budget (budget.go)
 	usageRead time.Time
@@ -1411,6 +1427,10 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		// (learn_edit.go) are the same kind of agent.
 		d.Curator = paneCurators(pd)
 		d.Critic = paneCritics(pd)
+		d.operatorAgents = paneOperators(pd) // operator_pane.go
+		if a.Store != nil && a.Runner != nil {
+			d.toolReport = slots.ToolSource{Get: a.Store.GetKV, Run: a.Runner, Mise: a.Mise}.Report
+		}
 		d.Editor = paneEditors(pd)
 		d.stagingAgents = paneStagingAgents(pd) // staging_resolve_agent.go: the staging resolver's agent
 		// pane_leftovers.go: the agents of the learn jobs no job owns.
@@ -1706,6 +1726,7 @@ func (e *Engine) shutdown() {
 	e.stopRetro()
 	e.stopCurate()
 	e.stopCritic()
+	e.stopOperator()
 	e.stopEdit()
 	e.stopGate()
 	e.stopShellPATHRetry() // shell_path.go
@@ -1715,6 +1736,7 @@ func (e *Engine) shutdown() {
 		e.retroWG.Wait()
 		e.curateWG.Wait()
 		e.criticWG.Wait()
+		e.operatorWG.Wait()
 		e.editWG.Wait()
 		e.gateWG.Wait()
 		e.memWG.Wait()
@@ -1779,7 +1801,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	now := e.now()
 	e.afterSleep = e.sleptBefore(now)
-	e.servicesSince, e.tickStart = e.tickStart, now
+	e.beginAnswers(now)
 	defer func() { e.tickEnded = e.now().Round(0) }()
 	var errs []error
 	e.compares.reset()   // a comparison serves the tick that made it
@@ -1829,6 +1851,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.maybeReconcile(ctx)
 	e.autoRepairSlots(ctx) // slot_auto_repair.go: one broken pool slot at a time, once the heavy worker is idle
 	e.trySharedSetups(ctx) // shared_setup.go: one slot of a setup failure several slots share, and its end
+	e.maybeOperator(ctx)   // operator_agent.go: a look at a shared setup failure code did not repair
 	// pane_leftovers.go: the learn jobs' agents no job owns, before a job starts its own.
 	e.sweepLearnPanes(ctx, ts)
 	e.maybeRetro(ctx)

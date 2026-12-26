@@ -61,7 +61,9 @@ func yourPauses(ctx context.Context, st *store.Store, cfg *config.Config, now ti
 	}
 	for _, r := range engine.ParseSharedSetups(raw) {
 		if r.Open() && cfg.PoolFor(r.Pool) != nil {
-			out = append(out, needyou.SharedSetup(r.Pool, r.ID(), r.Size(), r.Causes(), r.Since, now))
+			it := needyou.SharedSetup(r.Pool, r.ID(), r.Size(), r.Causes(), r.Since, now)
+			it.Line = strings.Join(append([]string{it.Line}, r.Operator.Lines()...), "; ") // its Words stay: they are said aloud
+			out = append(out, it)
 		}
 	}
 	if cfg.Herdr.UrgentPush != "" {

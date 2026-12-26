@@ -228,6 +228,7 @@ func (e *Engine) prune(ctx context.Context) error {
 	e.pruneEdits()
 	e.pruneCurations()
 	e.pruneCritiques()     // notes_critic.go
+	e.pruneOperator()      // operator_agent.go
 	e.pruneSaves()         // slot_saves.go
 	e.sweepMergePasts(ctx) // merge_facts.go: the records of PRs no longer open
 	keepEvents, keepRequests := e.cfg.Daemon.KeepEvents.Duration, e.cfg.Daemon.KeepRequests.Duration

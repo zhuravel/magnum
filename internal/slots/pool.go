@@ -481,7 +481,10 @@ func (m *Manager) Repair(ctx context.Context, slot store.Slot, pool config.Pool)
 	if err := m.guardRepair(ctx, sl, pool); err != nil {
 		return fmt.Errorf("slots: repair %s: %w", sl.Name, err)
 	}
-	if err := m.reviveSlot(ctx, sl, "slot:"+sl.Name, store.SlotProvisioning, "repaired", nil); err != nil {
+	// The revive clears both columns, so a pin or a hold written since the
+	// row was read must refuse it (store.ErrConflict).
+	free := func(u *store.SlotUpdate) { u.Where("pinned", false); u.Where("hold_reason", sl.HoldReason) }
+	if err := m.reviveSlot(ctx, sl, "slot:"+sl.Name, store.SlotProvisioning, "repaired", free); err != nil {
 		return fmt.Errorf("slots: repair %s: %w", sl.Name, err)
 	}
 	if sl, err = m.reload(ctx, sl); err != nil {

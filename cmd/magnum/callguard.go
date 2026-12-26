@@ -30,21 +30,20 @@ func isCallGuard(args []string) bool {
 // runCallGuard is the binary's call guard: it runs before cli.Main and
 // cobra and reads no config and no registry. It exits 0 to let the tool call
 // through (nothing printed) and 2 to refuse it, why on stderr, which Claude
-// shows its agent; a panic refuses too (guardedCallGuard).
+// shows its agent; a panic refuses too (guarded).
 func runCallGuard(args []string) {
-	os.Exit(guardedCallGuard(args, os.Stdin, os.Stderr))
+	os.Exit(guarded(callGuard, args, os.Stdin, os.Stderr))
 }
 
-// guardedCallGuard is callGuard whose panic refuses: exit 2, said on
-// stderr.
-func guardedCallGuard(args []string, stdin io.Reader, stderr io.Writer) (code int) {
+// guarded runs a guard whose panic refuses: exit 2, said on stderr.
+func guarded(guard func(args []string, stdin io.Reader, stderr io.Writer) int, args []string, stdin io.Reader, stderr io.Writer) (code int) {
 	defer func() {
 		if recover() != nil {
-			fmt.Fprintln(stderr, "the call guard failed: refused")
+			fmt.Fprintln(stderr, "the guard failed: refused")
 			code = 2
 		}
 	}()
-	return callGuard(args, stdin, stderr)
+	return guard(args, stdin, stderr)
 }
 
 // callGuard checks the tool call on stdin against the rule args give

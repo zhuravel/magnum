@@ -12,8 +12,8 @@ package incidents
 // incident needed a person when that step, or its retries, had failed first.
 var Rows = []Row{
 	// Repaired by code.
-	{Kind: "slot.auto_repaired", Class: Repaired, Cause: "slot", Words: "a broken slot",
-		Why: "the daemon's own repair of a broken slot ended with the slot free"},
+	{Kind: "slot.auto_repaired", Not: Field{"by", ByOperatorAgent}, Class: Repaired, Cause: "slot", Words: "a broken slot",
+		Why: "the daemon's own repair of a broken slot ended with the slot free; one the operator agent asked for is counted once, as the end of the shared failure"},
 	{Kind: "slot.repaired", Level: "warn", Class: Repaired, Cause: "slot_busy", Words: "a slot left busy without a round",
 		Why: "dispatch put a slot left busy back to held; the info event of the same kind is a repair you asked for"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", "probe"}, Class: Repaired, Cause: "launches", Words: "an agent CLI that did not launch",
@@ -35,6 +35,8 @@ var Rows = []Row{
 
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCode}, TakesBack: true, Class: Repaired, Cause: sharedCause, Words: "one setup failure in several slots",
 		Why: "a slot of it passed the step it had failed, with no command, build or config change between"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByOperator}, TakesBack: true, Class: RepairedByAgent, Cause: sharedCause, Words: "one setup failure in several slots",
+		Why: "a step the operator agent asked for, which the daemon checked and ran, passed what a slot of it had failed"},
 
 	// One try failed, more follow.
 	{Kind: "slot.auto_repair_failed", Class: FailedTry, Cause: "slot", Words: "a broken slot",
@@ -93,6 +95,9 @@ var NotCounted = []Skip{
 	{Kind: "slot.setup_step_failed", Why: "one step's failure: the round's, the repair's or the release's result has an event of its own"},
 	{Kind: "slot.shared_failure_joined", Why: "a second cause of the shared failure that slot.shared_failure counts"},
 	{Kind: "slot.shared_failure_try", Why: "a try's start: slot.shared_failure_ended says when one passed"},
+	{Kind: "operator.started", Why: "the start of a look at a shared failure, which slot.shared_failure counts"},
+	{Kind: "operator.step", Why: "one step the operator agent asked for: slot.shared_failure_ended says when one passed"},
+	{Kind: "operator.ended", Why: "the look's end: whether the failure ended has an event of its own"},
 	{Kind: "agent.restarted", Why: "a repair's start: no event says whether the next prompt worked"},
 	{Kind: "agents.prompt_retried", Why: "a repair's start: no event says whether the second prompt worked"},
 	{Kind: "round.judge_restarted", Why: "a repair's start: a round that still fails is raised as failed"},

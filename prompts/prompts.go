@@ -5,7 +5,8 @@
 // cheap model answers about which reviewers a small diff needs, retro.md,
 // the classification of other reviewers' comments a retro asks for
 // ([learn]), notes-curate.md, the curation of a repository's notes
-// ([notes]), skill-edit.md, the self-improving loop's edit of the judge
+// ([notes]), operator.md, the look at a setup failure several slots share
+// ([operator]), skill-edit.md, the self-improving loop's edit of the judge
 // skill and these prompts ([learn] editor_*), staging-resolve.md, the
 // staging resolver's agent, which resolves a staging deploy's merge
 // conflicts in a review slot, held-edit.md, the edit of a held strict
@@ -39,7 +40,7 @@ const Shared = "judge-shared.md"
 // mode's rules among them). Names leaves it out, Read returns it.
 const FactoryShared = "factory-shared.md"
 
-//go:embed judge-*.md claude-*.md codex-*.sh factory-*.md finding-verdict.md fix.md whiteboard.md model-fallback.md triage.md retro.md notes-curate.md notes-critic.md skill-edit.md staging-resolve.md held-edit.md
+//go:embed judge-*.md claude-*.md codex-*.sh factory-*.md finding-verdict.md fix.md whiteboard.md model-fallback.md triage.md retro.md notes-curate.md notes-critic.md operator.md skill-edit.md staging-resolve.md held-edit.md
 var embedded embed.FS
 
 // Names lists the embedded default prompts, sorted: every embedded file but

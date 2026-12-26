@@ -851,6 +851,26 @@ func TestRepairRefusesPinnedAndHeldSlots(t *testing.T) {
 	nothingRan("held")
 }
 
+// A pin or a hold written while a repair begins refuses it: the revive would
+// clear both and work in a slot a person holds.
+func TestRepairRefusesASlotPinnedOrHeldAfterItsRead(t *testing.T) {
+	for name, set := range map[string]string{"pinned": "pinned = 1", "held": "hold_reason = 'manual'"} {
+		h := newHarness(t)
+		sl := h.provisioned(1)
+		if err := h.st.TransitionSlot(h.ctx, sl.ID, nil, store.SlotBroken, nil); err != nil {
+			t.Fatal(err)
+		}
+		h.sql(t, "CREATE TRIGGER a_person AFTER INSERT ON events WHEN NEW.kind = '"+store.KindStepReset+"' BEGIN UPDATE slots SET "+set+"; END")
+		h.clearScripts()
+		if err := h.m.Repair(h.ctx, h.slot(sl.Name), h.pool); !errors.Is(err, store.ErrConflict) {
+			t.Errorf("%s: %v, want a conflict", name, err)
+		}
+		if got := h.slot(sl.Name); got.State != store.SlotBroken || got.Pinned == (got.HoldReason != nil) || len(h.scriptCalls("")) != 0 {
+			t.Errorf("%s: %s, pinned %v, held %q, scripts %v; want it left as the person has it", name, got.State, got.Pinned, store.Deref(got.HoldReason), h.scriptCalls(""))
+		}
+	}
+}
+
 func TestAdoptRevivesARowWithAnOpenAssignment(t *testing.T) {
 	for _, state := range []string{store.SlotLost, store.SlotBroken} {
 		t.Run(state, func(t *testing.T) {

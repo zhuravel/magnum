@@ -300,6 +300,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, c.validateTriage()...)
 	errs = append(errs, c.validateLearn()...)
 	errs = append(errs, c.validateNotes()...)
+	errs = append(errs, c.validateOperator()...)
 	errs = append(errs, c.validateWebhooks()...)
 	errs = append(errs, c.validateNudge()...)
 	errs = append(errs, c.validateAlerts()...)

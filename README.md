@@ -941,7 +941,8 @@ one cause in several slots or PRs: 1: pool example/app 2026-12-25 03:12 (ended b
 ```
 
 It counts the setup failures that several slots of a pool shared ([below](#one-setup-failure-in-several-slots)). Such
-an incident is *repaired by code* when a slot passed with no command, build or config change between. The line also
+an incident is *repaired by code* when a slot passed with no command, build or config change between, and *repaired by
+the operator agent* when the slot passed in a step [that agent](#the-operator-agent) asked for. The line also
 counts raises whose cause is in the repository, on different PRs or slots, each within 24 hours of the first of them:
 that is only for raises from before magnum recorded each failed setup step. A raise that belongs to a cause named here
 is no longer under *left out, the cause is in the repository*, and the last line says how many moved. The line stands
@@ -3485,6 +3486,69 @@ the failure (`slot.shared_failure_ended`, with how long it lasted). A checkout o
 not. The other broken slots are then repaired one after the other, and stalled releases resume. It ends too when none of
 its slots can be tried and no two of them failed in the last 6 hours: the retries of one PR do not keep it open. The
 same cause within 24 hours of its end opens again without a second toast.
+
+#### The operator agent
+
+`magnum operator off` stops it at once: a run in flight ends within seconds, no new one starts, and no restart is
+needed. It works also when your config does not load. `magnum operator on` lifts that, but a run that began before the
+off still ends. A repair, release or retry that has already begun goes on to its normal end, since a cut one would leave
+the slot half made; no other one starts after it. `magnum operator` alone shows whether the agent may start, the starts
+of the last 24 hours against the cap, and what the last runs found.
+
+It is off by default, since it costs usage. In `~/.config/magnum/config.toml` of the user the daemon runs as, on a Mac
+and on a Linux server alike, one key is needed, and the daemon reads it at its next restart:
+
+```toml
+[operator]
+enabled = true
+# kind = "claude"               # the only one it takes
+# model = "opus"
+# effort = "high"
+# fallback_models = ["sonnet"]  # when the model's own limit is reached
+# timeout = "45m"               # of a whole run, at most 45m
+# per_day = 4                   # runs in 24 hours, at most 4
+# prompt = "operator.md"
+```
+
+On a server, run `magnum operator off` as that user too: under another one it finds no registry and refuses. Where
+toasts reach no one ([Linux](#linux)), read what the agent found with `magnum needs`, `magnum status` or `magnum
+operator`.
+
+When a shared setup failure is open and
+Magnum's own try of a slot failed, one agent then looks at it. It reads the evidence the daemon wrote for it: the
+failure, what the failing step printed, the events of its slots and PRs since a day before, the tool versions of the
+slots and the machine, the pool's configuration with no value of its environment, and, for each slot of the failure, a
+few files of the commit it has checked out (`Gemfile.lock`, `package.json`, `.ruby-version` and the like, and the
+scripts that the pool's `setup`, `reset_db` and `post_checkout` name). It answers with a cause, a
+proposal for you and up to six steps:
+
+| Step | What the daemon does with it |
+|---|---|
+| `repair <slot>` | repairs a broken slot of this failure, as its own try does |
+| `release <slot>` | finishes the stalled release of a slot of this failure, through every guard a release has |
+| `retry <pr>` | puts a PR parked on this failure back in line, with its attempts |
+
+The daemon checks each step and runs it; it refuses any other one, a slot you pinned or hold, a slot or PR of something
+else, a PR that is pinned or whose slot is, a PR an agent refused to review, and a step that ran before in
+the same run. The agent never edits your config: `magnum status` and `magnum needs` show
+its cause and its proposal beside the failure until it ends, and one notification says them. The events of its
+steps say `by operator agent`, and `magnum stats --incidents` counts a failure it ended apart from code and from you.
+
+- **What it can read.** It has Read, Glob and Grep and no shell. It works in an empty folder, with no settings, hooks, MCP
+  servers, skills, auto memory or git status of yours or of a checkout. A guard checks each read and lets through the evidence folder
+  alone, also not through a symlink: it reads no slot. Magnum takes secrets and the values of the pool's environment and
+  of the local mise files (the main clone's and the slots') out of the evidence, and out of what the agent says. When a
+  value cannot be read there (an env file, a template), what the failed steps printed is left out. The agent gets no text before its session proved that the guard runs.
+- **Limits.** One run at a time, one a day for one cause, `per_day` in 24 hours (4 at most), `timeout` for a whole run (45
+  minutes at most), three answers and six steps. A run counts when it starts, also when it fails, and a restart keeps the
+  count. None starts during a memory hold, a drain, a pause or another job of the learning loop, or before a new daemon
+  looked for an agent that the last one left.
+- **Claude only.** `kind` takes `claude` alone, and while the agent is on `magnum config` refuses a `[kinds.claude]` with
+  arguments other than Magnum's built-in ones. It does not start on a Claude Code older than 2.1.295, whose hooks cannot
+  block a call when they fail, or while the daemon has not read the version; `magnum operator` says so.
+
+A run's folder, `~/.local/share/magnum/operator/<run>/`, keeps the evidence, the steps' results and the last answer for
+30 days.
 
 #### Approving as you
 
@@ -11654,8 +11718,8 @@ it is still busy; an agent an earlier retro left running is ended before a new o
 still at work when the job that ran it ends (its answer was read while it ran background tasks) gets one esc
 and is parked, as the other learn jobs' agents (the notes curation's, the critique's, the skill editor's) do.
 One that stays all the same, or that a crash or a stop left, belongs to no job: while no learn job runs, the
-daemon looks at the agents of the four learn workspaces (`learn retro`, `learn notes`, `learn critic`,
-`learn skill`) at its first tick and then every 5 minutes. It sends an agent that works an esc, and ends one that
+daemon looks at the agents of the five learn workspaces (`learn retro`, `learn notes`, `learn critic`,
+`learn skill`, and, once it has run, `learn operator` of [the operator agent](#the-operator-agent)) at its first tick and then every 5 minutes. It sends an agent that works an esc, and ends one that
 does not (idle, done, on a dialog nobody answers) by closing its workspace, or by quitting it with ctrl+c
 twice when you split the workspace. `magnum logs` shows `learn.leftover_begin`, `learn.leftover_ended`,
 `learn.leftover_failed` (once per agent) and `learn.leftover_interrupted`.

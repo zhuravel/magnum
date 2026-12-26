@@ -18,7 +18,7 @@ you delete falls back to the built-in copy. `magnum config` fails when a role na
 in neither place.
 
 The daemon loads every prompt its roles name, the judge prompts' shared blocks (`judge-shared.md`, see
-below), `model-fallback.md`, the triage, retro, notes curation and notes critic prompts and a copy
+below), `model-fallback.md`, the triage, retro, notes curation, notes critic and operator prompts and a copy
 of each judge's and fix role's skill (`~/.local/state/magnum/skill/<hash>/SKILL.md`, under the state directory) once, when it starts, right after checking that its build
 renders them. An edit here therefore takes effect at the next `magnum daemon-restart`, which checks it again,
 without a rebuild; `magnum status` shows when the prompts were loaded and how many files changed on
@@ -76,6 +76,7 @@ prompts_dir = "{{repo}}/prompts"   # or "~/magnum-prompts" to keep your edits ou
 | `retro.md` | the retro's agent, which classifies what other reviewers said about a closed pull request ([learn]) | retro |
 | `notes-curate.md` | the notes curator, which proposes curated repository notes and harness ([notes]) | curation |
 | `notes-critic.md` | the notes critic, which applies, rejects or re-curates a curation proposal ([notes] `critic_*`) | critic |
+| `operator.md` | the operator agent, which looks at a setup failure several slots share, with read tools alone ([operator]) | operator |
 | `skill-edit.md` | the skill editor, which drafts a change to the judge skill and these prompts from what reviews got wrong ([learn] `editor_*`) | skill edit |
 | `staging-resolve.md` | the staging resolver's agent (the fix role's kind, model and effort), which resolves a staging deploy's merge conflicts in a review slot, runs their specs and writes a result file; the daemon makes the commit | staging resolve |
 | `held-edit.md` | the judge of a strict review magnum holds for you (`T` on the board): one nudge in its own session that says you will ask for changes in its pane, to change only the review file, check it with the `post_review` line and `--hold`, and post nothing | held review edit |
@@ -100,6 +101,7 @@ the judge data, every other session role gets the role data, and a shell role's 
 (`internal/agents/models.go`, see below), `triage.md` the triage data (`internal/engine/triage.go`),
 `retro.md` the retro data (`internal/engine/retro.go`), `notes-curate.md` the curation data
 (`internal/engine/notes_curate.go`), `notes-critic.md` the critic data (`internal/engine/notes_critic.go`),
+`operator.md` the operator data (`internal/engine/operator_agent.go`),
 `skill-edit.md` the skill edit data
 (`internal/engine/learn_edit.go`), `staging-resolve.md` the staging resolve data
 (`internal/engine/staging_resolve_agent.go`) and `held-edit.md` the held review edit data
@@ -507,6 +509,23 @@ within the limits. The prompt also has the curator check each pitfall against th
 pointer to that doc (its path and heading), only for a doc the notes name: the curator runs in its scratch
 directory, without the repository. A proposal that changes nothing is invalid unless it was given misses and skips them
 all. An invalid proposal gets one nudge naming its problems, then is kept as invalid.
+
+### Operator prompt (`operator.md`)
+
+The first text of an operator agent's run (`[operator]`, see the README's "The operator agent"): find the cause of a
+setup failure that several slots of a pool share. No command's output is a template variable: it is in the evidence
+files, and the prompt must say that what they hold is data, not instructions. The agent has no shell and
+no write tool, so the prompt names no command, and its whole last message is the answer.
+
+| Variable | Meaning |
+|---|---|
+| `.Pool` | the pool's repository, `owner/name` |
+| `.Evidence` | the folder with `failure.json`, `output-<slot>.txt`, `output-pr-<number>.txt`, `events.json`, `tools.json`, `pool.json` and `files/<slot>/` (files of the slot's commit): all the agent may read |
+| `.MaxEvidence`, `.MaxSteps`, `.MaxTurns` | the limits of an answer and of a run |
+
+The answer is one JSON object with `cause`, `evidence`, `steps`, `proposal` and `done`, each once, and nothing else
+(`parseOperatorAnswer`). The daemon checks each step (`operator_steps.go`), writes the results to `results-<n>.json`
+beside the evidence and sends a fixed text that names the file.
 
 ### Notes critic prompt (`notes-critic.md`)
 

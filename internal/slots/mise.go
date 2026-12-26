@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -115,6 +116,48 @@ func RenderMiseLocal(src []byte, strip []string, set, tools map[string]string) (
 		return nil, fmt.Errorf("%w: encode: %w", ErrMiseLocal, err)
 	}
 	return b.Bytes(), nil
+}
+
+// errLocalEnv quotes nothing of the files.
+var errLocalEnv = errors.New("slots: a local mise file cannot be read, or sets a value that it does not hold")
+
+// LocalEnv is every value that the local mise file of mainClone, and the
+// ones magnum rendered from it into checkouts, put into the environment. It
+// is an error when a value cannot be told from them: a file that does not
+// parse, a template, an env file, an encrypted value.
+func LocalEnv(mainClone string, checkouts []string) (vals [][2]string, err error) {
+	name := MiseLocalName(mainClone)
+	src, err := os.ReadFile(filepath.Join(mainClone, name))
+	files, errs := [][]byte{src}, []error{err}
+	for _, dir := range checkouts {
+		b, err := readRendered(dir, name)
+		files, errs = append(files, b), append(errs, err)
+	}
+	unread := slices.ContainsFunc(errs, func(err error) bool { return err != nil && !errors.Is(err, fs.ErrNotExist) })
+	for _, b := range files {
+		tree := map[string]any{}
+		_, terr := toml.Decode(string(b), &tree)
+		env, eerr := subTable(tree, "env")
+		unread = unread || terr != nil || eerr != nil
+		for k, v := range env {
+			t, table := v.(map[string]any)
+			if table {
+				v = t["value"]
+			}
+			s := fmt.Sprint(v)
+			switch {
+			case k == "_" && t["file"] == nil && t["source"] == nil: // directives with no value
+			case v == nil || strings.Contains(s, "{{"):
+				unread = true
+			default:
+				vals = append(vals, [2]string{k, s})
+			}
+		}
+	}
+	if unread {
+		return vals, errLocalEnv
+	}
+	return vals, nil
 }
 
 // subTable is the table under key in tree, a new empty one put there when

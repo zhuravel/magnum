@@ -65,6 +65,9 @@ func (e *Engine) learnRunning() (string, time.Time) {
 	if critic, at := e.criticRunning(); critic != "" {
 		return critic, at
 	}
+	if on, at := e.operatorRunning(); on {
+		return operatorJobName, at
+	}
 	e.editMu.Lock()
 	edit, editAt, what := e.editCancel != nil, e.editStarted, e.editWhat
 	e.editMu.Unlock()

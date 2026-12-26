@@ -259,6 +259,22 @@ func readToolKV(ctx context.Context, get func(ctx context.Context, key string) (
 // It runs outside any checkout and offline, so it reads no project's config
 // and nothing from the network, and installs nothing.
 func (s ToolSource) installed(ctx context.Context, tool string) ([]string, error) {
+	list, err := s.listInstalled(ctx, tool)
+	var out []string
+	for _, v := range list {
+		out = append(out, v.Version)
+	}
+	return out, err
+}
+
+// installedTool is an installed version of a tool and its folder.
+type installedTool struct {
+	Version   string `json:"version"`
+	Installed bool   `json:"installed"`
+	Path      string `json:"install_path"`
+}
+
+func (s ToolSource) listInstalled(ctx context.Context, tool string) ([]installedTool, error) {
 	res, err := s.Run.Run(ctx, execx.Cmd{
 		Name: cmp.Or(s.Mise, "mise"), Args: []string{"-C", "/", "ls", "--installed", "--json", tool}, Dir: "/",
 		Env: map[string]string{"MISE_OFFLINE": "1"}, Timeout: toolListTimeout, NoTTY: true, Label: "mise ls " + tool,
@@ -266,20 +282,11 @@ func (s ToolSource) installed(ctx context.Context, tool string) ([]string, error
 	if err != nil {
 		return nil, fmt.Errorf("slots: installed versions of %s: %w", tool, err)
 	}
-	var list []struct {
-		Version   string `json:"version"`
-		Installed bool   `json:"installed"`
-	}
+	var list []installedTool
 	if err := json.Unmarshal(res.Stdout, &list); err != nil {
 		return nil, fmt.Errorf("slots: installed versions of %s: mise ls --json: %w", tool, err)
 	}
-	var out []string
-	for _, v := range list {
-		if v.Installed {
-			out = append(out, v.Version)
-		}
-	}
-	return out, nil
+	return slices.DeleteFunc(list, func(v installedTool) bool { return !v.Installed }), nil
 }
 
 // toolPinFiles are the files at the base's root that pin a tool's version,

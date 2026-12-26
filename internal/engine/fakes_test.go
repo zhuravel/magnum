@@ -3306,6 +3306,7 @@ func (h *harness) stop() {
 	e.stopRetro()
 	e.stopCurate()
 	e.stopCritic()
+	e.stopOperator()
 	e.stopEdit()
 	e.stopGate()
 	e.stopShellPATHRetry()
@@ -3315,6 +3316,7 @@ func (h *harness) stop() {
 		e.retroWG.Wait()
 		e.curateWG.Wait()
 		e.criticWG.Wait()
+		e.operatorWG.Wait()
 		e.editWG.Wait()
 		e.gateWG.Wait()
 		h.runs.Wait()
@@ -3429,6 +3431,11 @@ func (h *harness) settleWork() {
 	h.e.criticWG.Wait()
 	h.e.editWG.Wait()
 	h.e.gateWG.Wait()
+	for on, _ := h.e.operatorRunning(); on; on, _ = h.e.operatorRunning() { // its steps wait for the heavy worker
+		h.e.drainHeavy(h.ctx)
+		time.Sleep(time.Millisecond)
+	}
+	h.e.operatorWG.Wait()
 	h.e.drainHeavy(h.ctx)
 	h.e.memWG.Wait()   // a memory sample the health check started
 	h.e.mergeWG.Wait() // the merge facts' reads a poll started

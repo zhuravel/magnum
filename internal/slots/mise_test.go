@@ -638,3 +638,47 @@ func TestCopyIntoCheckoutSkipsBothMiseSpellings(t *testing.T) {
 		t.Fatalf("checkout = %v, want only local.yml", names)
 	}
 }
+
+// LocalEnv reads the values of the main clone's local mise file and of the
+// rendered ones, and says so when it cannot tell one, with nothing of a file
+// in its words.
+func TestLocalEnvReadsWhatTheMiseFilesSet(t *testing.T) {
+	for name, tc := range map[string]struct {
+		main, slot string // "" = no file
+		want       []string
+		fails      bool
+	}{
+		"no file": {},
+		"every shape": {main: "[env]\nA = \"a\"\nN = 5\nB = true\nT = { value = \"t\", redact = true }\n_.path = [\"bin\"]\n",
+			slot: miseMarker + "\n[tools]\nruby = \"4\"\n[env.D]\nvalue = \"d\"\n", want: []string{"A=a", "B=true", "D=d", "N=5", "T=t"}},
+		"another's file in the slot": {slot: "[env]\nA = \"a\"\n"},
+		"it does not parse":          {main: "[env]\nA = hunter2\n", fails: true},
+		"a rendered one does not":    {slot: miseMarker + "\n[env]\nA = hunter2\n", fails: true},
+		"no table":                   {main: "env = \"hunter2\"\n", fails: true},
+		"an env file":                {main: "[env]\nA = \"a\"\n_.file = \".env\"\n", want: []string{"A=a"}, fails: true},
+		"a script":                   {main: "[env]\n_.source = \"env.sh\"\n", fails: true},
+		"a template":                 {main: "[env]\nA = \"x{{ exec(command='y') }}\"\n", fails: true},
+		"an encrypted value":         {main: "[env]\nA = { age = \"hunter2\" }\n", fails: true},
+	} {
+		main, slot := t.TempDir(), t.TempDir()
+		for dir, text := range map[string]string{main: tc.main, slot: tc.slot} {
+			if text != "" {
+				if err := os.WriteFile(filepath.Join(dir, MiseLocal), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		vals, err := LocalEnv(main, []string{slot, filepath.Join(slot, "gone")})
+		var got []string
+		for _, kv := range vals {
+			got = append(got, kv[0]+"="+kv[1])
+		}
+		slices.Sort(got)
+		if (err != nil) != tc.fails || !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: the error quotes the file: %v", name, err)
+		}
+	}
+}

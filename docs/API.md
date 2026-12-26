@@ -6981,6 +6981,13 @@ const (
     Curation triggers ([notes] curate).
 
 const (
+	OperatorMaxPerDay  = 4
+	OperatorMaxTimeout = 45 * time.Minute
+)
+    The operator agent's limits: per_day and timeout may lower them, never raise
+    them.
+
+const (
 	AutofixNever = "never" // a fix loop starts only on request
 	AutofixOwn   = "own"   // and after a review with findings on the operator's own PRs
 	AutofixOpen  = "open"  // and on the operator's own PRs whenever something is open, once the reviewers settled
@@ -7315,6 +7322,9 @@ const DefaultMigrationFolder = "db/migrate"
 const DefaultNotesPrompt = "notes-curate.md"
     DefaultNotesPrompt is the curator's prompt file.
 
+const DefaultOperatorPrompt = "operator.md"
+    DefaultOperatorPrompt is the operator agent's prompt file.
+
 const DefaultPaneSize = "200x50"
     DefaultPaneSize is the size magnum's new panes start at on Rex and
     herdr-core ([rex] size, [herdr_core] size) unless the config says otherwise:
@@ -7452,6 +7462,10 @@ const MinObserveInterval = 2 * time.Second
 
 const NotesRoleName = "notes"
     NotesRoleName is the name of the role the curator runs as (NotesRole).
+
+const OperatorRoleName = "operator"
+    OperatorRoleName is the name of the role the operator agent runs as
+    (OperatorRole).
 
 const PlaceholderNum = "{num}"
     PlaceholderNum is the issue number in a [board] trackers template.
@@ -7883,6 +7897,7 @@ type Config struct {
 	Triage     Triage     `toml:"triage"`
 	Learn      Learn      `toml:"learn"`
 	Notes      Notes      `toml:"notes"`
+	Operator   Operator   `toml:"operator"`
 	Board      Board      `toml:"board"`
 	Nudge      Nudge      `toml:"nudge"`
 	Webhooks   Webhooks   `toml:"webhooks"`
@@ -8279,6 +8294,12 @@ func (c *Config) OperatorLogin(w Watch) string
     identity's, as before: every gh identity is your own account (one token per
     owner on a server), so its login is yours even where its token is another
     owner's and acts for no other. "" when no gh identity is declared.
+
+func (c *Config) OperatorRole() Role
+    OperatorRole is the role the operator agent runs as: OperatorRoleName,
+    the [operator] kind in session mode with its model, effort, prompt, timeout
+    and fallback models, and the args that hold it to reads (operatorArgs),
+    normalized like a configured role.
 
 func (c *Config) OwnPRsOnFactory() bool
     OwnPRsOnFactory reports whether your own open PRs are listed on the factory
@@ -10384,6 +10405,29 @@ func DefaultNudge() Nudge
 func (n Nudge) Settings() nudge.Settings
     Settings are the planner's settings of n (Validate has checked them).
 
+type Operator struct {
+	// Enabled lets the daemon start the agent; `magnum operator off` stops
+	// it at once whatever Enabled says.
+	Enabled bool `toml:"enabled"`
+	// Kind, Model, Effort, Prompt and FallbackModels are its role's
+	// (OperatorRole). Kind must be claude, the one CLI magnum can hold to
+	// read tools. It has no args key: its launch args are what holds it.
+	Kind           string   `toml:"kind"`
+	Model          string   `toml:"model"`
+	Effort         string   `toml:"effort"`
+	Prompt         string   `toml:"prompt"`
+	FallbackModels []string `toml:"fallback_models"`
+	// Timeout bounds a whole run, its turns and steps, at most
+	// OperatorMaxTimeout; PerDay the runs started in 24 hours, at most
+	// OperatorMaxPerDay.
+	Timeout Duration `toml:"timeout"`
+	PerDay  int      `toml:"per_day"`
+}
+    Operator is [operator].
+
+func DefaultOperator() Operator
+    DefaultOperator returns the built-in [operator] values.
+
 type Panes struct {
 	// Backend is the program that runs them: "herdr" ("" too), Rex ("rex",
 	// magnum's own server of [rex]) or herdr-core ("herdr-core", the core of
@@ -12448,6 +12492,24 @@ const (
     pause.
 
 const (
+	OperatorMaxTurns = 3              // answers in a run
+	OperatorMaxSteps = 6              // steps in a run, the refused ones too
+	OperatorPerCause = 24 * time.Hour // one run for one cause in this long
+
+)
+    The limits of the operator agent, which no config raises.
+
+const (
+	// KVOperatorOff is set while `magnum operator off` holds: when it was.
+	KVOperatorOff = "operator.off"
+	// KVOperatorLastOff is when `magnum operator off` last ran; `on` leaves
+	// it, so a run that began before it ends all the same.
+	KVOperatorLastOff = "operator.last_off"
+	// KVOperatorRuns holds the last runs (JSON: []OperatorRun, oldest
+	// first): the caps count their starts.
+	KVOperatorRuns = "operator.runs"
+)
+const (
 	// EventLeftoverBegin (info) is recorded before the sweep ends an agent.
 	EventLeftoverBegin = "learn.leftover_begin"
 	// EventLeftoverEnded (info) says it was ended.
@@ -13762,6 +13824,14 @@ func OperatorApprovalRefusal(pr store.PR, sum *store.ReviewSummary, login string
     not refuse it either: the operator decides by hand, the board shows those.
     sum is magnum's latest posted round of pr (nil: none).
 
+func OperatorCLIHold(raw string) string
+    OperatorCLIHold says why the operator agent does not start on the Claude
+    Code whose version raw records (KVKindVersion's value, "" for none):
+    older than operatorCLIMin, or not known. "" = it may.
+
+func OperatorStarts(runs []OperatorRun, now time.Time) int
+    OperatorStarts are the runs that began within a day before now.
+
 func OptionalCallsWords(links []string) string
     OptionalCallsWords names the optional calls whose links are links
     (fixwork.OptionalCallsWords).
@@ -14754,6 +14824,7 @@ type Deps struct {
 	// Curator sets up the notes curator for one curation ([notes],
 	// notes_curate.go); nil = no curation runs.
 	Curator func(ctx context.Context, run CurateRun) (Curator, error)
+
 	// Critic sets up the notes critic for one critique ([notes] critic,
 	// notes_critic.go); nil = no critique runs.
 	Critic func(ctx context.Context, run CriticRun) (Critic, error)
@@ -16259,6 +16330,43 @@ func ParseOpenVerdict(s string) (OpenVerdict, bool)
     ParseOpenVerdict reads a KVPROpen value; ok is false for one that is not a
     verdict.
 
+type OperatorNote struct {
+	Cause    string    `json:"cause"`
+	Proposal string    `json:"proposal,omitempty"`
+	At       time.Time `json:"at"`
+}
+    OperatorNote is what the agent found of an open failure: for the needs list
+    and `magnum status`.
+
+func (n *OperatorNote) Lines() []string
+    Lines are the note's lines beside the failure's own: the cause and, when it
+    has one, the proposal; none for no note.
+
+type OperatorRun struct {
+	ID    string    `json:"id"`
+	Pool  string    `json:"pool"`
+	Fault string    `json:"fault"` // SharedSetup.ID, what the cap for one cause counts
+	At    time.Time `json:"at"`
+	Ended time.Time `json:"ended,omitzero"` // zero while it runs, or when a stop cut it
+	// Outcome says how it ended, then what it answered and what became of
+	// each step it asked for.
+	Outcome  string               `json:"outcome,omitempty"`
+	Cause    string               `json:"cause,omitempty"`
+	Evidence []string             `json:"evidence,omitempty"`
+	Proposal string               `json:"proposal,omitempty"`
+	Steps    []OperatorStepResult `json:"steps,omitempty"`
+}
+    OperatorRun is one run of the agent (KVOperatorRuns).
+
+func ParseOperatorRuns(v string) ([]OperatorRun, error)
+    ParseOperatorRuns reads KVOperatorRuns's value, oldest first.
+
+type OperatorStepResult struct {
+	Step   string `json:"step"`
+	Result string `json:"result"`
+}
+    OperatorStepResult is a step the agent asked for and what became of it.
+
 type Options struct {
 	// Once runs startup and a single tick, then keeps observing herdr only
 	// until the rounds that tick launched are finished and the heavy jobs
@@ -16746,6 +16854,9 @@ type SharedSetup struct {
 	Settling bool `json:"settling,omitempty"`
 	// Heal are the slots whose release resumes once it ended.
 	Heal []string `json:"heal,omitempty"`
+	// Operator is what the operator agent found, while it is open
+	// (operator_agent.go).
+	Operator *OperatorNote `json:"operator,omitempty"`
 }
     SharedSetup is one setup failure that several slots of a pool share.
 
@@ -23158,12 +23269,29 @@ const (
     the one that posts, and the file of the last answer in the liaison's folder,
     which the guard alone writes (Record) and spends (approved).
 
+const HookTimeout = 30
+    HookTimeout is how long Claude waits for a guard's answer (the hook's
+    timeout, in seconds), long enough for a slow disk: a check that does not
+    answer within it refuses the tool call (the hook's onFailure "block",
+    Claude Code 2.1.295 or later).
+
 
 FUNCTIONS
 
 func Decide(raw []byte, r Rule) error
     Decide reads raw, Claude's PreToolUse hook input, and returns nil when the
     tool call may run under r, else why not, in words the agent reads.
+
+func DecideReads(raw []byte, r Reads) error
+    DecideReads reads raw, Claude's PreToolUse hook input, and returns nil when
+    the tool call may run under r, else why not, in words the agent reads.
+    A path is judged by where it leads, its symlinks followed; what the guard
+    cannot read or find is refused.
+
+func KeepAnswer(raw []byte, path string) error
+    KeepAnswer reads raw, Claude's Stop hook input, and writes the turn's last
+    message to path, an absolute path outside what the agent reads: an agent
+    with no tool that writes answers through it.
 
 func Record(raw []byte, r Rule) error
     Record reads raw, Claude's PostToolUse hook input, and keeps the operator's
@@ -23172,6 +23300,11 @@ func Record(raw []byte, r Rule) error
     answered question, a failed or cancelled one included, keeps nothing and is
     the error, which Claude shows its agent: its post waits for a question the
     operator answers.
+
+func Settings(more map[string]any, hooks ...Hook) ([]byte, error)
+    Settings is a Claude settings file (--settings) that holds hooks, each of
+    which, but a Soft one, blocks when it fails or times out, and besides them
+    the keys of more.
 
 func Words(line string) ([]string, error)
     Words splits line as a POSIX shell (and zsh) splits a simple command,
@@ -23184,6 +23317,20 @@ func Words(line string) ([]string, error)
 
 
 TYPES
+
+type Hook struct {
+	Event, Matcher, Command string
+	Soft                    bool
+}
+    Hook is one command hook of a guard's settings: the event, the tools it
+    matches ("" for an event without tools) and its shell line. Soft: one that
+    only tells magnum something, whose failure blocks nothing.
+
+type Reads struct {
+	Own string // its evidence folder, absolute: all it reads, lists and searches
+}
+    Reads is what an agent that only reads may read (the operator agent,
+    whose PreToolUse hook runs DecideReads).
 
 type Rule struct {
 	// Bin is the magnum binary its shell runs --decide with, an absolute
@@ -25026,11 +25173,9 @@ const CallGuardFile = ".call-guard.json"
     CallGuardFile is the name of the call liaison's guard in its folder:
     the Claude settings (--settings) that hold its PreToolUse hook.
 
-const CallGuardTimeout = 30
-    CallGuardTimeout is how long Claude waits for the guard's answer (the
-    hook's timeout, in seconds), long enough for a slow disk: a check that does
-    not answer within it refuses the tool call (the hook's onFailure "block",
-    Claude Code 2.1.295 or later).
+const CallGuardTimeout = callguard.HookTimeout
+    CallGuardTimeout is how long Claude waits for the guard's answer, in seconds
+    (callguard.HookTimeout).
 
 const CallLiaisonRole = config.FactoryCallLiaisonRole
     CallLiaisonRole is the factory role of a PR's call liaison
@@ -36153,6 +36298,8 @@ const (
 	ByPerson  = "person"
 	ByDaemon  = "daemon"
 	ByFactory = "factory"
+	// ByOperatorAgent is a step the operator agent asked for and the daemon ran.
+	ByOperatorAgent = "operator_agent"
 )
     Who asked for what an event records: the value of its data's field `by`.
     An event of a build before the field does not say.
@@ -36163,10 +36310,11 @@ const (
 	SharedSetupOpened = "slot.shared_failure"
 	SharedSetupEnded  = "slot.shared_failure_ended"
 
-	SharedByCode    = "code"    // a try, a round or a release of the daemon's, with no command, build or config between
-	SharedByCommand = "command" // a repair or a release somebody asked for, now or meanwhile
-	SharedByBuild   = "build"   // another build or config meanwhile
-	SharedByNothing = "nothing" // nothing of it was left to try
+	SharedByCode     = "code"     // a try, a round or a release of the daemon's, with no command, build or config between
+	SharedByOperator = "operator" // a step the operator agent asked for, with no command, build or config between
+	SharedByCommand  = "command"  // a repair or a release somebody asked for, now or meanwhile
+	SharedByBuild    = "build"    // another build or config meanwhile
+	SharedByNothing  = "nothing"  // nothing of it was left to try
 )
     The events of a setup failure that several slots of a pool share (the review
     daemon's shared_setup.go), their subject "pool:<repo>": the raise and the
@@ -36200,6 +36348,9 @@ var NotCounted = []Skip{
 	{Kind: "slot.setup_step_failed", Why: "one step's failure: the round's, the repair's or the release's result has an event of its own"},
 	{Kind: "slot.shared_failure_joined", Why: "a second cause of the shared failure that slot.shared_failure counts"},
 	{Kind: "slot.shared_failure_try", Why: "a try's start: slot.shared_failure_ended says when one passed"},
+	{Kind: "operator.started", Why: "the start of a look at a shared failure, which slot.shared_failure counts"},
+	{Kind: "operator.step", Why: "one step the operator agent asked for: slot.shared_failure_ended says when one passed"},
+	{Kind: "operator.ended", Why: "the look's end: whether the failure ended has an event of its own"},
 	{Kind: "agent.restarted", Why: "a repair's start: no event says whether the next prompt worked"},
 	{Kind: "agents.prompt_retried", Why: "a repair's start: no event says whether the second prompt worked"},
 	{Kind: "round.judge_restarted", Why: "a repair's start: a round that still fails is raised as failed"},
@@ -36274,8 +36425,8 @@ var Origins = []OriginRow{
 
 var Rows = []Row{
 
-	{Kind: "slot.auto_repaired", Class: Repaired, Cause: "slot", Words: "a broken slot",
-		Why: "the daemon's own repair of a broken slot ended with the slot free"},
+	{Kind: "slot.auto_repaired", Not: Field{"by", ByOperatorAgent}, Class: Repaired, Cause: "slot", Words: "a broken slot",
+		Why: "the daemon's own repair of a broken slot ended with the slot free; one the operator agent asked for is counted once, as the end of the shared failure"},
 	{Kind: "slot.repaired", Level: "warn", Class: Repaired, Cause: "slot_busy", Words: "a slot left busy without a round",
 		Why: "dispatch put a slot left busy back to held; the info event of the same kind is a repair you asked for"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", "probe"}, Class: Repaired, Cause: "launches", Words: "an agent CLI that did not launch",
@@ -36297,6 +36448,8 @@ var Rows = []Row{
 
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCode}, TakesBack: true, Class: Repaired, Cause: sharedCause, Words: "one setup failure in several slots",
 		Why: "a slot of it passed the step it had failed, with no command, build or config change between"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByOperator}, TakesBack: true, Class: RepairedByAgent, Cause: sharedCause, Words: "one setup failure in several slots",
+		Why: "a step the operator agent asked for, which the daemon checked and ran, passed what a slot of it had failed"},
 
 	{Kind: "slot.auto_repair_failed", Class: FailedTry, Cause: "slot", Words: "a broken slot",
 		Why: "the daemon repairs the slot again after slot_auto_repair_every"},
@@ -36431,6 +36584,7 @@ var Steps = []Step{
 	{Kind: "slot.evicted", Ends: []string{"release"}, Why: "the daemon ended the release for another PR"},
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByCommand}, By: EndCommand, Ends: []string{sharedCause}, Command: "repair_slot", Words: "slot repaired or released",
 		Why: "a repair or a release somebody asked for, while it was open"},
+	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByOperator}, By: EndOperator, Ends: []string{sharedCause}, Why: "a slot of it passed in a step the operator agent asked for"},
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByBuild}, By: EndBuild, Ends: []string{sharedCause}, Why: "a slot of it passed after another build or config"},
 	{Kind: SharedSetupEnded, Data: Field{"ended_by", SharedByNothing}, Gone: true, Ends: []string{sharedCause}, Why: "no slot of it was left to try, so nothing shows what helped"},
 	{Kind: "slot.schema_unchanged", Ends: []string{"release"}, Why: "a round uses the slot"},
@@ -36467,9 +36621,12 @@ type Class string
     Class is what became of an incident.
 
 const (
-	Repaired    Class = "repaired"     // code repaired it by itself
-	FailedTry   Class = "failed_try"   // one try of its repair failed, more follow
-	NeedsPerson Class = "needs_person" // it stayed broken after its repair and needed a person
+	Repaired Class = "repaired" // code repaired it by itself
+	// RepairedByAgent: a step the operator agent asked for and the daemon ran
+	// ended it, with nothing of a person's between.
+	RepairedByAgent Class = "repaired_by_agent"
+	FailedTry       Class = "failed_try"   // one try of its repair failed, more follow
+	NeedsPerson     Class = "needs_person" // it stayed broken after its repair and needed a person
 )
     The classes.
 
@@ -36499,6 +36656,7 @@ const (
 	EndCommand  End = "command"   // a person's command acted on the thing, and nothing else came between
 	EndPush     End = "push"      // a new head
 	EndCode     End = "code"      // no command, push or other step is recorded
+	EndOperator End = "operator"  // a step the operator agent asked for
 	EndBuild    End = "build"     // the retry a new build or config made possible
 	EndGitHub   End = "github"    // a review request on GitHub, by anyone
 	EndClosed   End = "closed"    // the PR was closed or merged
@@ -36642,6 +36800,7 @@ type Row struct {
 	Lead  string // the message starts with "<Lead>: ": an attention's kind
 	Says  string // the message holds these fixed words of magnum's own
 	Data  Field  // the event's data has this field
+	Not   Field  // the event's data has another value here, or none
 	Class Class
 	// Cause names the incident with its subject: the rows of one cause are
 	// one incident, so a repair ends what its failed tries began.
@@ -36730,6 +36889,7 @@ type Total struct {
 	Things      int  `json:"things"`
 	Ends        Ends `json:"ends"` // how those of NeedsPerson ended
 	Repaired    int  `json:"repaired"`
+	ByOperator  int  `json:"by_operator"` // ended by the operator agent, in none of the others
 	FailedTries int  `json:"failed_tries"`
 }
     Total adds up the days of a period: an incident counts once a day, so one
@@ -41098,6 +41258,10 @@ func (l Layout) NudgeState() string
     NudgeState is what `magnum nudge run` keeps between its passes, under State:
     what it said of each thing that waits on you, and when, so a restart does
     not say it all again.
+
+func (l Layout) Operator() string
+    Operator holds the operator agent's runs, Operator()/<run>/ (the evidence it
+    read and the answer it gave), and desk/, the empty folder it works in.
 
 func (l Layout) OpsLock() string
     OpsLock is the lock a CLI command takes before Lock for in-process work,
@@ -45743,6 +45907,12 @@ func ListPoolDatabases(ctx context.Context, c DBLister, pools ...config.Pool) (d
     Templates without "__{slug}" are skipped and returned in bad for the caller
     to report. No pool template at all lists nothing (and is not an error).
 
+func LocalEnv(mainClone string, checkouts []string) (vals [][2]string, err error)
+    LocalEnv is every value that the local mise file of mainClone, and the ones
+    magnum rendered from it into checkouts, put into the environment. It is an
+    error when a value cannot be told from them: a file that does not parse,
+    a template, an env file, an encrypted value.
+
 func MiseExecArgs(dir string, env map[string]string, script string) []string
     MiseExecArgs builds `-C dir exec -- env K=V… /bin/sh -c script` (keys
     sorted; blank values blank the variable): the arguments of the mise
@@ -45995,6 +46165,13 @@ type Hook struct {
 	Command string
 }
     Hook is one command of a hook table.
+
+type InstalledTool struct {
+	Version string    `json:"version"`
+	At      time.Time `json:"at,omitzero"`
+}
+    InstalledTool is an installed version and when its folder last changed,
+    about when it was installed.
 
 type Manager struct {
 	// Has unexported fields.
@@ -46639,6 +46816,19 @@ type ToolCandidate struct{ Tool, Version, From string }
     ToolCandidate is an installed version of a pool's tool that a trial may
     adopt (TryTool): newer than From, the adopted one.
 
+type ToolReport struct {
+	Selector  string            `json:"selector"`
+	Adopted   *PoolTool         `json:"adopted,omitempty"`
+	Failed    *ToolTrial        `json:"failed_trial,omitempty"`
+	Slots     map[string]string `json:"slots,omitempty"`
+	Installed []InstalledTool   `json:"installed,omitempty"`
+	Unknown   []string          `json:"unknown,omitempty"`
+}
+    ToolReport is what is known of one of a pool's mise_tools: the selector the
+    config has, the version the pool adopted, the last one whose trial failed,
+    the version each slot's local mise file names, and those installed on the
+    machine. Unknown says what could not be read.
+
 type ToolSource struct {
 	// Get reads a record of the registry (store.Store.GetKV).
 	Get func(ctx context.Context, key string) (string, bool, error)
@@ -46651,6 +46841,11 @@ type ToolSource struct {
 	Now   func() time.Time
 }
     ToolSource resolves a pool's mise_tools to the versions its checkouts run.
+
+func (s ToolSource) Report(ctx context.Context, pool config.Pool, sls []store.Slot) map[string]ToolReport
+    Report reads what is known of pool's mise_tools, by tool. It changes
+    nothing, and reads of a slot's file the versions alone, never its
+    environment.
 
 func (s ToolSource) Versions(ctx context.Context, pool config.Pool) (map[string]string, error)
     Versions is pool's mise_tools as its checkouts' local mise files get them:

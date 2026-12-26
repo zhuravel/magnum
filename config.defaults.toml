@@ -2,7 +2,7 @@
 # Your settings do not go here: put them in ~/.config/magnum/config.toml ($XDG_CONFIG_HOME/magnum/config.toml
 # when that is set; `magnum init` writes one). Its [[watch]], [[identity]], [[pool]] and [[repo]] blocks are
 # appended, any key it sets under [daemon], [herdr], [terminal], [panes], [rex], [herdr_core], [board], [nudge], [github], [pipeline], [usage], [triage],
-# [learn], [notes], [webhooks], [alerts], [jira], [linear], [staging], [eval], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
+# [learn], [notes], [operator], [webhooks], [alerts], [jira], [linear], [staging], [eval], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
 # kinds merge by name, see its section), its [[role]] blocks override the role of the same
 # name key by key (other names are appended), and its [spend.<level>] tables merge by level, role and key. App private keys are PEM files ([[identity]] private_key_file, by
 # convention ~/.config/magnum/keys/<identity>.pem); only the older private_key_env reads one from an environment
@@ -655,6 +655,22 @@ critic_fallback_models = ["opus"] # when critic_model hits its own limit, the cr
 critic_declines = 2               # proposals of a repository the critic may reject or re-curate in a row; then they
                                   # wait for you (`magnum notes <repo> --review`) for a week, and the critic comes back
 critic_per_day = 4                # critiques started per local day, over every repository
+
+# The operator agent: when one setup failure holds several slots of a pool and the daemon's own repair of a slot
+# failed, an agent reads the evidence magnum wrote for it (Read, Glob and Grep alone, a guard refusing every other
+# folder) and answers with the cause, a change to propose to you and at most 6 steps:
+# repair <slot>, release <slot> or retry <pr>. The daemon checks each step against the failure and runs it; the
+# proposal is shown (`magnum status`, `magnum needs`) and never applied. `magnum operator off` stops it at once.
+# While it is on, [kinds.claude] may carry the built-in args alone, and Claude Code must be 2.1.295 or later.
+[operator]
+enabled = false                   # off: it costs usage
+kind = "claude"                   # claude only: the one CLI magnum can hold to read tools
+model = "opus"
+effort = "high"                   # passed through the kind's `effort` args ("" = none)
+prompt = "operator.md"            # in prompts_dir; the embedded copy when absent
+timeout = "45m"                   # a whole run, its turns and steps (at most 45m)
+fallback_models = ["sonnet"]      # when model hits its own limit ([] = the kind's fallback_models)
+per_day = 4                       # runs started in 24 hours (at most 4); one a day for one cause
 
 # The review pipeline ("a Procfile of agents"): [kinds.<name>] says how to drive an agent CLI, each
 # [[role]] is one agent (or shell command) of a review round, a [[watch]]'s `roles` picks the roles it

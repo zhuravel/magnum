@@ -56,7 +56,7 @@ func TestEveryRowHasAClassAndAReason(t *testing.T) {
 		if r.Kind == "" || r.Cause == "" || r.Why == "" || r.Words == "" {
 			t.Errorf("row %+v lacks its kind, cause, words or reason", r)
 		}
-		if !slices.Contains([]Class{Repaired, FailedTry, NeedsPerson}, r.Class) {
+		if !slices.Contains([]Class{Repaired, RepairedByAgent, FailedTry, NeedsPerson}, r.Class) {
 			t.Errorf("row %s: class %q", r.Kind, r.Class)
 		}
 	}

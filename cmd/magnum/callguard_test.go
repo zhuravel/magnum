@@ -50,11 +50,11 @@ func TestTheCallGuardFailsClosed(t *testing.T) {
 		}
 	}
 	var stderr bytes.Buffer
-	if code := guardedCallGuard(rule, strings.NewReader(read), &stderr); code != 0 {
+	if code := guarded(callGuard, rule, strings.NewReader(read), &stderr); code != 0 {
 		t.Fatalf("a read of its folder: exit %d (%s), want 0", code, stderr.String())
 	}
 	stderr.Reset()
-	if code := guardedCallGuard(rule, panicReader{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "refused") {
+	if code := guarded(callGuard, rule, panicReader{}, &stderr); code != 2 || !strings.Contains(stderr.String(), "refused") {
 		t.Fatalf("a guard that panics: exit %d, stderr %q; want 2 and why", code, stderr.String())
 	}
 }

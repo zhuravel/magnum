@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +55,7 @@ func TestHowASharedSetupFailureEnds(t *testing.T) {
 	}{
 		{"", NeedsPerson, EndOpen, "still open"},
 		{SharedByCode, Repaired, EndCode, "ended by code"},
+		{SharedByOperator, RepairedByAgent, EndOperator, "ended by the operator agent"},
 		{SharedByCommand, NeedsPerson, EndCommand, "ended by your command: slot repaired or released"},
 		{SharedByBuild, NeedsPerson, EndBuild, "ended by a new build or config"},
 		{SharedByNothing, NeedsPerson, EndNotKnown, "ended in a way not known"},
@@ -204,5 +206,34 @@ func TestASharedFailureBelongsToThePeriodsItStoodIn(t *testing.T) {
 	}
 	if n := len(Fold(events[:1], at(25, 0), at(25, 0).Add(time.Hour)).Shared); n != 1 {
 		t.Errorf("%d while it is open, want 1", n)
+	}
+}
+
+// A shared failure the operator agent's step ended stands apart from what
+// code repaired and from what needed a person, in the day and in the total.
+func TestAFailureTheOperatorAgentEndedIsCountedApart(t *testing.T) {
+	p := Fold([]Event{opened(24, 9), sharedEnd(24, 12, SharedByOperator)}, at(24, 0), at(24, 23))
+	if got, want := p.Days[0].Line("incidents today"), "incidents today: 1 ended by the operator agent"; got != want {
+		t.Errorf("the day %q, want %q", got, want)
+	}
+	sum := Sum(p)
+	if want := (Total{ByOperator: 1}); sum != want {
+		t.Errorf("the total %+v, want %+v", sum, want)
+	}
+	if got, want := sum.Line(), "0 incidents stayed broken after a repair; 0 repaired by code; 1 ended by the operator agent"; got != want {
+		t.Errorf("the total %q, want %q", got, want)
+	}
+}
+
+// A slot the operator agent's step repaired is no repair by code: the shared
+// failure's end counts it, once.
+func TestARepairTheOperatorAgentAskedForIsNotCodes(t *testing.T) {
+	mine, agents := ev(at(24, 9), "slot:review1", "slot.auto_repaired", "x"), ev(at(24, 10), "slot:review2", "slot.auto_repaired", "x")
+	agents.Data = json.RawMessage(`{"by":"operator_agent"}`)
+	if sum := Sum(Fold([]Event{opened(24, 8), agents, sharedEnd(24, 11, SharedByOperator)}, at(24, 0), at(24, 23))); sum != (Total{ByOperator: 1}) {
+		t.Errorf("%+v, want the end alone", sum)
+	}
+	if sum := Sum(Fold([]Event{mine, agents}, at(24, 0), at(24, 23))); sum != (Total{Repaired: 1}) {
+		t.Errorf("%+v, want the daemon's own repair alone", sum)
 	}
 }

@@ -20,10 +20,16 @@ type Class string
 
 // The classes.
 const (
-	Repaired    Class = "repaired"     // code repaired it by itself
-	FailedTry   Class = "failed_try"   // one try of its repair failed, more follow
-	NeedsPerson Class = "needs_person" // it stayed broken after its repair and needed a person
+	Repaired Class = "repaired" // code repaired it by itself
+	// RepairedByAgent: a step the operator agent asked for and the daemon ran
+	// ended it, with nothing of a person's between.
+	RepairedByAgent Class = "repaired_by_agent"
+	FailedTry       Class = "failed_try"   // one try of its repair failed, more follow
+	NeedsPerson     Class = "needs_person" // it stayed broken after its repair and needed a person
 )
+
+// repairs reports a repair with nothing of a person's in it.
+func (c Class) repairs() bool { return c == Repaired || c == RepairedByAgent }
 
 // Event is the part of an audit event the table reads.
 type Event struct {
@@ -47,6 +53,7 @@ type Row struct {
 	Lead  string // the message starts with "<Lead>: ": an attention's kind
 	Says  string // the message holds these fixed words of magnum's own
 	Data  Field  // the event's data has this field
+	Not   Field  // the event's data has another value here, or none
 	Class Class
 	// Cause names the incident with its subject: the rows of one cause are
 	// one incident, so a repair ends what its failed tries began.
@@ -95,7 +102,8 @@ func (r Row) matches(e Event) bool {
 	return r.Kind == e.Kind && (r.Level == "" || r.Level == e.Level) &&
 		(r.Lead == "" || strings.HasPrefix(e.Message, r.Lead+": ")) &&
 		strings.Contains(e.Message, r.Says) &&
-		(r.Data == Field{} || dataString(e.Data, r.Data.Name) == r.Data.Value)
+		(r.Data == Field{} || dataString(e.Data, r.Data.Name) == r.Data.Value) &&
+		(r.Not == Field{} || dataString(e.Data, r.Not.Name) != r.Not.Value)
 }
 
 // dataString is the string field name of an event's data, "" without one.
@@ -317,12 +325,12 @@ func (w *walk) event(e Event) {
 func (w *walk) row(r Row, e Event) {
 	k := key{e.Subject, r.Cause}
 	switch {
-	case r.Class == Repaired && w.commanded(e.Subject):
+	case r.Class.repairs() && w.commanded(e.Subject):
 	case r.TakesBack && w.takeBack(k, r):
 	default:
 		w.add(e.At, k, &hit{class: r.Class, words: r.Words}, e)
 	}
-	if r.Class == Repaired {
+	if r.Class.repairs() {
 		w.end(k, e.At, false)
 	}
 }

@@ -2,8 +2,8 @@ package engine
 
 // The learn jobs' leftover agents (DECISIONS "A learn job's agent never
 // outlives its job"). The retro, a notes curation, a notes critique and a
-// skill edit each run one interactive agent in a workspace of their own
-// ("learn retro", "learn notes", "learn critic", "learn skill") and end it
+// skill edit and the operator agent each run one interactive agent in a workspace of their own
+// ("learn retro", "learn notes", "learn critic", "learn skill", "learn operator") and end it
 // when the job ends (paneAgent.Close). On 2026-12-12 a curation ended
 // "ready" while its agent still ran eight background tasks; Park and Quit
 // refuse an agent at work, Close gave up, and the agent sat in its pane for
@@ -30,6 +30,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -59,7 +60,7 @@ const (
 
 // learnPanes are the pane agents the learn jobs run, each in a workspace
 // of its own label.
-var learnPanes = []paneSpec{retroPane, curatePane, criticPane, editPane}
+var learnPanes = []paneSpec{retroPane, curatePane, criticPane, editPane, operatorPane}
 
 // paneEnds is what ends a pane agent that is not a running job's: the keys
 // to its pane and the close of its workspace (paneDeps' own, which FromApp
@@ -95,11 +96,11 @@ type learnLeftover struct {
 	agent herdr.AgentInfo
 }
 
-// learnLeftovers are the agents snap shows in the learn jobs' workspaces,
+// learnLeftovers are the agents snap shows in the workspaces of specs,
 // except in a place the snapshot could not list.
-func learnLeftovers(snap herdr.Snapshot) []learnLeftover {
+func learnLeftovers(snap herdr.Snapshot, specs []paneSpec) []learnLeftover {
 	var out []learnLeftover
-	for _, spec := range learnPanes {
+	for _, spec := range specs {
 		for _, w := range snap.Workspaces {
 			if w.Label != spec.workspace || snap.Unknown(w.ID) {
 				continue
@@ -143,7 +144,8 @@ func (e *Engine) sweepLearnPanes(ctx context.Context, ts tickState) {
 		e.warnUnlessStopped(ctx, err, "learn leftovers: read the panes")
 		return
 	}
-	found := learnLeftovers(snap)
+	specs, whole := e.sweptPanes(ctx)
+	found := learnLeftovers(snap, specs)
 	e.forgetLeftovers(found)
 	for _, l := range found {
 		if ctx.Err() != nil {
@@ -151,6 +153,19 @@ func (e *Engine) sweepLearnPanes(ctx context.Context, ts tickState) {
 		}
 		e.endLeftover(ctx, snap, l)
 	}
+	e.leftoversSwept = e.leftoversSwept || whole
+}
+
+// sweptPanes are the learnPanes whose workspace the sweep looks at: the
+// operator agent's only once a run of it is on record, so a daemon that
+// never ran one, or cannot read whether it did (whole is false then), ends
+// nothing there.
+func (e *Engine) sweptPanes(ctx context.Context) (specs []paneSpec, whole bool) {
+	runs, err := e.operatorRuns(ctx)
+	if len(runs) > 0 {
+		return learnPanes, true
+	}
+	return slices.DeleteFunc(slices.Clone(learnPanes), func(p paneSpec) bool { return p.workspace == operatorPane.workspace }), err == nil
 }
 
 // leftoverKey is what was recorded of an agent: its pane and the kind of

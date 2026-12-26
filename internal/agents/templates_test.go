@@ -268,6 +268,18 @@ func heldEditFixture() heldEditData {
 			"--run-id 20261212t100000-abcd --login talkable[bot] --review " + review + " --hold"}
 }
 
+// operatorFixture has the shape of the engine's operator agent data
+// (internal/engine operatorData).
+type operatorFixtureData struct {
+	Pool, Evidence                  string
+	MaxEvidence, MaxSteps, MaxTurns int
+}
+
+func operatorFixture() operatorFixtureData {
+	return operatorFixtureData{Pool: "talkable/talkable", Evidence: "/data/operator/20261226T031500-0a1b/evidence",
+		MaxEvidence: 5, MaxSteps: 6, MaxTurns: 3}
+}
+
 // stagingResolveFixture has the shape of the engine's staging resolver
 // data (internal/engine resolveData); the engine checks the shipped prompt
 // against the real type (CheckPrompts).
@@ -895,6 +907,7 @@ func TestRenderGolden(t *testing.T) {
 		{"notes_critic", "notes-critic.md", criticFixtureWith(false, false)},
 		{"notes_critic_conflict", "notes-critic.md", criticFixtureWith(true, false)},
 		{"notes_critic_lossy", "notes-critic.md", criticFixtureWith(false, true)},
+		{"operator", "operator.md", operatorFixture()},
 		{"retro_two_reviews", "retro.md", retroFixtureWith("a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0", "d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3")},
 		{"retro_threads", "retro.md", retroThreads},
 		{"retro_factory", "retro.md", retroFactory},
@@ -1019,7 +1032,7 @@ func checkGolden(t *testing.T, golden, got string) {
 
 func TestEveryDefaultPromptHasAGolden(t *testing.T) {
 	want := []string{"claude-rereview.md", "claude-restart.md", "claude-review-local.md", "claude-review.md", "claude-simplify.md", "codex-review.sh", "fix.md", "held-edit.md", "judge-continue.md",
-		"judge-initial.md", "judge-nudge.md", "judge-own-pass.md", "judge-recovery.md", "judge-rereview.md", "model-fallback.md", "notes-critic.md", "notes-curate.md", "retro.md",
+		"judge-initial.md", "judge-nudge.md", "judge-own-pass.md", "judge-recovery.md", "judge-rereview.md", "model-fallback.md", "notes-critic.md", "notes-curate.md", "operator.md", "retro.md",
 		"skill-edit.md", "staging-resolve.md", "triage.md", "whiteboard.md"}
 	// The factory's prompts (factory-*.md, finding-verdict.md) render with the factory's own data
 	// (internal/factory), not the review pipeline's three shapes, and are
