@@ -10,6 +10,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // trialHarness is a pool with mise_tools, slots review1 and review2 free and
@@ -48,6 +49,7 @@ func TestTheReconcileTriesANewerToolVersionInOneFreeSlot(t *testing.T) {
 // With one free slot, a hold, or other work for the heavy worker no trial
 // starts.
 func TestNoToolTrialWithoutRoom(t *testing.T) {
+	storetest.Parallel(t)
 	for name, set := range map[string]func(h *harness){
 		"one free slot": func(h *harness) { breakSlot(h, "review2", "x") },
 		"one of two pinned": func(h *harness) {
