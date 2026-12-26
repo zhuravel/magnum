@@ -77,25 +77,24 @@ const toolListTimeout = 30 * time.Second
 
 // ToolSource resolves a pool's mise_tools to the versions its checkouts run.
 type ToolSource struct {
-	Store *store.Store // nil: no version is recorded
+	// Get reads a record of the registry (store.Store.GetKV).
+	Get func(ctx context.Context, key string) (string, bool, error)
+	// Store records what a pool adopts; nil records nothing: a dry run, an
+	// eval replay.
+	Store *store.Store
 	Run   execx.Runner
 	Git   *gitx.Client
 	Mise  string // "" = "mise"
-	// ReadOnly records nothing: a dry run, an eval replay.
-	ReadOnly bool
-	Now      func() time.Time
-	Log      func(format string, args ...any)
+	Now   func() time.Time
 }
 
 // tools is the manager's ToolSource.
 func (m *Manager) tools() ToolSource {
-	return ToolSource{Store: m.d.Store, Run: m.d.Run, Git: m.git, Mise: m.mise, ReadOnly: m.d.DryRun, Now: m.now, Log: m.logf}
-}
-
-func (s ToolSource) logf(format string, args ...any) {
-	if s.Log != nil {
-		s.Log(format, args...)
+	s := ToolSource{Get: m.d.Store.GetKV, Store: m.d.Store, Run: m.d.Run, Git: m.git, Mise: m.mise, Now: m.now}
+	if m.d.DryRun {
+		s.Store = nil
 	}
+	return s
 }
 
 // openSelectorRe matches the selectors of more than one version that magnum
@@ -124,12 +123,17 @@ func compareVersions(a, b string) int {
 	})
 }
 
-// newestMatch is the newest of installed that sel selects, "" for none; a
-// version spelled as sel is the one mise takes, whatever else is newer.
-func newestMatch(sel string, installed []string) string {
+// miseMatch is the installed version mise takes for sel, "" for none: the
+// one spelled as sel, whatever else is newer, else the newest match.
+func miseMatch(sel string, installed []string) string {
 	if slices.Contains(installed, sel) {
 		return sel
 	}
+	return newestMatch(sel, installed)
+}
+
+// newestMatch is the newest of installed that sel selects, "" for none.
+func newestMatch(sel string, installed []string) string {
 	best := ""
 	for _, v := range installed {
 		if selects(sel, v) && (best == "" || compareVersions(v, best) > 0) {
@@ -143,9 +147,10 @@ func newestMatch(sel string, installed []string) string {
 // an open selector as the version the pool adopted, any other as it is. A
 // tool with no adopted version, or one the selector no longer selects (the
 // config changed), adopts the version the pool's base pins when it is
-// installed and selected, else the newest installed match; with none
-// installed, or when mise cannot list them, the selector stays and nothing
-// is recorded.
+// installed and selected, else the one mise takes of those installed
+// (miseMatch); with none installed the selector stays and nothing is
+// recorded. A listing or a read of the base that fails is an error: the
+// selector in its place would run whatever is installed next.
 func (s ToolSource) Versions(ctx context.Context, pool config.Pool) (map[string]string, error) {
 	if len(pool.MiseTools) == 0 {
 		return nil, nil
@@ -178,21 +183,21 @@ func (s ToolSource) version(ctx context.Context, pool config.Pool, tool, sel str
 	v := ""
 	if open {
 		installed, err := s.installed(ctx, tool)
-		switch {
-		case ctx.Err() != nil:
-			return "", ctx.Err()
-		case err != nil: // mise exec says what is wrong with it
-			s.logf("slots: %s: installed versions of %s: %v; its checkouts get %q as it is", pool.Repo, tool, err, sel)
-			return "", nil
+		if err != nil {
+			return "", err
 		}
-		if pin := s.basePin(ctx, pool, tool); openSelectorRe.MatchString(pin) || exactVersionRe.MatchString(pin) {
-			if p := newestMatch(pin, installed); selects(sel, p) {
+		pin, err := s.basePin(ctx, pool, tool)
+		if err != nil {
+			return "", err
+		}
+		if openSelectorRe.MatchString(pin) || exactVersionRe.MatchString(pin) {
+			if p := miseMatch(pin, installed); selects(sel, p) {
 				v = p
 			}
 		}
-		v = cmp.Or(v, newestMatch(sel, installed))
+		v = cmp.Or(v, miseMatch(sel, installed))
 	}
-	if s.Store == nil || s.ReadOnly {
+	if s.Store == nil {
 		return v, nil
 	}
 	if v == "" {
@@ -232,16 +237,13 @@ func (s ToolSource) now() time.Time {
 // zero for none, or one that cannot be read.
 func (s ToolSource) adopted(ctx context.Context, repo, tool string) (PoolTool, string, error) {
 	var rec PoolTool
-	raw, err := readToolKV(ctx, s.Store, KVPoolTool(repo, tool), &rec)
+	raw, err := readToolKV(ctx, s.Get, KVPoolTool(repo, tool), &rec)
 	return rec, raw, err
 }
 
 // readToolKV reads key's JSON into v and returns it raw; "" for none.
-func readToolKV(ctx context.Context, st *store.Store, key string, v any) (string, error) {
-	if st == nil {
-		return "", nil
-	}
-	raw, _, err := st.GetKV(ctx, key)
+func readToolKV(ctx context.Context, get func(ctx context.Context, key string) (string, bool, error), key string, v any) (string, error) {
+	raw, _, err := get(ctx, key)
 	if err != nil {
 		return "", fmt.Errorf("slots: %s: %w", key, err)
 	}
@@ -260,14 +262,14 @@ func (s ToolSource) installed(ctx context.Context, tool string) ([]string, error
 		Env: map[string]string{"MISE_OFFLINE": "1"}, Timeout: toolListTimeout, NoTTY: true, Label: "mise ls " + tool,
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("slots: installed versions of %s: %w", tool, err)
 	}
 	var list []struct {
 		Version   string `json:"version"`
 		Installed bool   `json:"installed"`
 	}
 	if err := json.Unmarshal(res.Stdout, &list); err != nil {
-		return nil, fmt.Errorf("mise ls --json: %w", err)
+		return nil, fmt.Errorf("slots: installed versions of %s: mise ls --json: %w", tool, err)
 	}
 	var out []string
 	for _, v := range list {
@@ -282,30 +284,33 @@ func (s ToolSource) installed(ctx context.Context, tool string) ([]string, error
 // in the order they win.
 var toolPinFiles = []string{".mise.toml", "mise.toml", ".ruby-version"}
 
-// basePin is the version of tool that the pool's base pins ("" for none, or
-// a base that cannot be read).
-func (s ToolSource) basePin(ctx context.Context, pool config.Pool, tool string) string {
+// basePin is the version of tool that the pool's base pins ("" for none).
+func (s ToolSource) basePin(ctx context.Context, pool config.Pool, tool string) (string, error) {
 	rev := "origin/" + pool.Base
 	for _, name := range toolPinFiles {
 		if name == ".ruby-version" && tool != "ruby" {
 			continue
 		}
-		if ok, err := s.Git.HasFile(ctx, pool.MainClone, rev, name); err != nil || !ok {
+		ok, err := s.Git.HasFile(ctx, pool.MainClone, rev, name)
+		if err != nil {
+			return "", fmt.Errorf("slots: the %s %s pins: %w", tool, rev, err)
+		}
+		if !ok {
 			continue
 		}
 		text, err := s.Git.FileAt(ctx, pool.MainClone, rev, name)
 		if err != nil {
-			continue
+			return "", fmt.Errorf("slots: the %s %s pins: %w", tool, rev, err)
 		}
 		pin := strings.TrimPrefix(strings.TrimSpace(text), "ruby-")
 		if name != ".ruby-version" {
 			pin = miseToolVersions([]byte(text))[tool]
 		}
 		if pin != "" {
-			return pin
+			return pin, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // miseToolVersions reads the [tools] of a mise file: a tool's version as a
@@ -393,7 +398,7 @@ func (m *Manager) ToolCandidate(ctx context.Context, pool config.Pool) (c ToolCa
 		}
 		installed, err := s.installed(ctx, tool)
 		if err != nil {
-			return ToolCandidate{}, false, fmt.Errorf("slots: installed versions of %s: %w", tool, err)
+			return ToolCandidate{}, false, err
 		}
 		if err := m.noteMissingTool(ctx, pool, tool, slices.Contains(installed, from)); err != nil {
 			return ToolCandidate{}, false, err
@@ -438,7 +443,7 @@ func (m *Manager) noteMissingTool(ctx context.Context, pool config.Pool, tool st
 // toolTrialStands reports whether a failed trial of version still counts.
 func (m *Manager) toolTrialStands(ctx context.Context, pool config.Pool, tool, version string) (bool, error) {
 	var t ToolTrial
-	if _, err := readToolKV(ctx, m.d.Store, KVPoolToolTrial(pool.Repo, tool), &t); err != nil || t.Version != version {
+	if _, err := readToolKV(ctx, m.d.Store.GetKV, KVPoolToolTrial(pool.Repo, tool), &t); err != nil || t.Version != version {
 		return false, err
 	}
 	if m.now().Before(t.At.Add(toolRetryAfter)) {
@@ -476,10 +481,10 @@ func ToolNotes(ctx context.Context, st *store.Store, pool config.Pool) ([]string
 		sel := strings.TrimSpace(pool.MiseTools[tool])
 		var rec PoolTool
 		var t ToolTrial
-		if _, err := readToolKV(ctx, st, KVPoolTool(pool.Repo, tool), &rec); err != nil {
+		if _, err := readToolKV(ctx, st.GetKV, KVPoolTool(pool.Repo, tool), &rec); err != nil {
 			return nil, err
 		}
-		if _, err := readToolKV(ctx, st, KVPoolToolTrial(pool.Repo, tool), &t); err != nil {
+		if _, err := readToolKV(ctx, st.GetKV, KVPoolToolTrial(pool.Repo, tool), &t); err != nil {
 			return nil, err
 		}
 		if !openSelectorRe.MatchString(sel) || t.Unproven || !selects(sel, t.Version) || !selects(sel, rec.Version) ||

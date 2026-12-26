@@ -393,6 +393,7 @@ func TestPoolMiseToolsReachTheSlotAtItsNextRender(t *testing.T) {
 	}
 
 	h.pool.MiseTools = map[string]string{"ruby": "4"}
+	h.installed = map[string][]string{} // none
 	pr := h.pr(h.repo().ID, 7, h.shaPR7, store.PRQueued)
 	claimed, err := h.m.Claim(h.ctx, pr, h.pool)
 	if err != nil {

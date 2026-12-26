@@ -20,6 +20,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
@@ -161,6 +162,12 @@ func newPrepFixture(t *testing.T) *prepFixture {
 		return inner(ctx, cfg, l, tag, lr)
 	}
 	return f
+}
+
+// unpinned makes dir a pool's main clone whose base pins no tool.
+func (f *prepFixture) unpinned(dir string) string {
+	f.git.Rules = append(f.git.Rules, execx.Rule{Prefix: []string{"git", "-C", dir, "ls-tree"}})
+	return dir
 }
 
 func (f *prepFixture) options() Options {
@@ -526,7 +533,7 @@ func TestAPooledCaseWorktreeGetsThePoolsMiseTools(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newPrepFixture(t)
 			f.h.kinds = map[string]string{"bin/worktree-setup": kindSetup, "yarn install": kindPostCheckout, "bin/worktree-archive": kindTeardown}
-			poolClone := t.TempDir()
+			poolClone := f.unpinned(t.TempDir())
 			if tc.mainMise != "" {
 				writeFile(t, filepath.Join(poolClone, "mise.local.toml"), tc.mainMise)
 			}
@@ -596,23 +603,35 @@ func TestAKeptCaseWorktreeKeepsItsDatabasesUntilTheNextReplayReplacesIt(t *testi
 // no trial passed on, and adopts none itself.
 func TestAPooledCaseWorktreeRunsTheVersionThePoolAdopted(t *testing.T) {
 	const record = `{"version":"4.0.10"}`
-	for name, tc := range map[string]struct{ record, want string }{
-		"adopted":  {record, `ruby = "4.0.10"`},
-		"none yet": {"", `ruby = "4.1.0"`},
+	for name, tc := range map[string]struct {
+		record, want string
+		cli          bool // `magnum eval run`: no store, the registry's file alone
+	}{
+		"adopted":              {record, `ruby = "4.0.10"`, false},
+		"none yet":             {"", `ruby = "4.1.0"`, false},
+		"the CLI, adopted":     {record, `ruby = "4.0.10"`, true},
+		"the CLI, no registry": {"", `ruby = "4.1.0"`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			f := newPrepFixture(t)
 			f.h.installed = `[{"version":"4.0.10","installed":true},{"version":"4.1.0","installed":true}]`
-			f.d.Store = storetest.Open(t, filepath.Join(t.TempDir(), "magnum.db"))
+			var st *store.Store
+			switch {
+			case !tc.cli:
+				st = storetest.Open(t, filepath.Join(t.TempDir(), "magnum.db"))
+				f.d.Store = st
+			case tc.record != "":
+				st = storetest.OpenFile(t, f.d.Layout.DB())
+			}
 			key := slots.KVPoolTool("example/example", "ruby")
 			if tc.record != "" {
-				if err := f.d.Store.SetKV(ctx, key, tc.record); err != nil {
+				if err := st.SetKV(ctx, key, tc.record); err != nil {
 					t.Fatal(err)
 				}
 			}
 			f.d.Config.Repos = nil
-			f.d.Config.Pools = []config.Pool{{Repo: "example/example", MainClone: t.TempDir(), SlotName: "review{n}", Base: "main",
+			f.d.Config.Pools = []config.Pool{{Repo: "example/example", MainClone: f.unpinned(t.TempDir()), SlotName: "review{n}", Base: "main",
 				MiseTools: map[string]string{"ruby": "4"}}}
 			if cr := RunCase(ctx, f.d, localEvalCase(t), f.options()); cr.Score == nil {
 				t.Fatalf("case run %+v", cr)
@@ -620,7 +639,11 @@ func TestAPooledCaseWorktreeRunsTheVersionThePoolAdopted(t *testing.T) {
 			if got := f.atRound["mise.local.toml"]; !strings.Contains(got, tc.want) {
 				t.Errorf("the round's mise.local.toml %q lacks %s", got, tc.want)
 			}
-			if got, _, err := f.d.Store.GetKV(ctx, key); err != nil || got != tc.record {
+			if st == nil {
+				if _, err := os.Stat(f.d.Layout.DB()); err == nil {
+					t.Error("the replay made a registry")
+				}
+			} else if got, _, err := st.GetKV(ctx, key); err != nil || got != tc.record {
 				t.Errorf("record = %q (%v), want %q as it was", got, err, tc.record)
 			}
 		})

@@ -153,7 +153,6 @@ func TestThePoolsFirstVersion(t *testing.T) {
 		"a pin that is not there":    {`"4.0.7"`, "4", []string{"4.0.9", "4.1.0"}, "4.1.0", true},
 		"a pin the selector refuses": {`"3.4.1"`, "4", []string{"3.4.1", "4.1.0"}, "4.1.0", true},
 		"none installed":             {"", "4", []string{"3.4.1"}, "4", false},
-		"mise fails":                 {"", "4", nil, "4", false},
 		"an exact selector":          {"", "4.0.8", []string{"4.0.9"}, "4.0.8", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -162,10 +161,7 @@ func TestThePoolsFirstVersion(t *testing.T) {
 				h.pushBase("mise.toml", "[tools]\nruby = "+tc.pin+"\n")
 			}
 			h.pool.MiseTools["ruby"] = tc.sel
-			h.installed = nil
-			if tc.installed != nil {
-				h.installed = map[string][]string{"ruby": tc.installed}
-			}
+			h.installed = map[string][]string{"ruby": tc.installed}
 			sl := h.provisioned(1)
 			if got := rubyAt(t, sl.Path); got != tc.want {
 				t.Errorf("rendered ruby = %q, want %q", got, tc.want)
@@ -175,6 +171,56 @@ func TestThePoolsFirstVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A version that cannot be looked up is an error to try again: a selector in
+// its place would run whatever is installed next, and a base whose pin could
+// not be read would adopt another version for good.
+func TestAVersionThatCannotBeLookedUpStopsTheRender(t *testing.T) {
+	for name, set := range map[string]func(h *harness) func(){
+		"mise cannot list": func(h *harness) func() {
+			was := h.installed
+			h.installed = nil
+			return func() { h.installed = was }
+		},
+		"git cannot read the base": func(h *harness) func() {
+			h.run.fakeGit = func(c execx.Cmd) bool { return slices.Contains(c.Args, "ls-tree") }
+			h.fake.Rules = append(h.fake.Rules, execx.Rule{Prefix: []string{"git"}, Err: errors.New("git: broken pipe")})
+			return func() { h.run.fakeGit = nil }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			h.pushBase("mise.toml", "[tools]\nruby = \"4.0.9\"\n")
+			mend := set(h)
+			if err := h.m.ProvisionPool(h.ctx, h.pool, 1); err == nil {
+				t.Fatal("provisioned with no version to render")
+			}
+			sl := h.slot("review1")
+			if _, ok, err := h.st.GetKV(h.ctx, KVPoolTool(h.pool.Repo, "ruby")); err != nil || ok {
+				t.Fatalf("recorded = %v (%v)", ok, err)
+			}
+			if !missing(filepath.Join(sl.Path, MiseLocalDotted)) || len(h.scriptCalls("")) != 0 {
+				t.Fatal("a mise file was rendered, or a script ran")
+			}
+			mend()
+			if got := rubyAt(t, h.provisioned(1).Path); got != "4.0.9" {
+				t.Fatalf("the next try rendered %q", got)
+			}
+		})
+	}
+}
+
+// A version spelled as the selector is the one mise takes, so the pool
+// starts on it; a newer match is still a candidate.
+func TestAVersionSpelledAsItsSelectorHidesNoNewerOne(t *testing.T) {
+	h := rubyPool(t)
+	h.pool.MiseTools["ruby"] = "1.20"
+	h.installed["ruby"] = []string{"1.20", "1.20.1", "1.20.2"}
+	if got := rubyAt(t, h.provisioned(1).Path); got != "1.20" {
+		t.Fatalf("rendered %q", got)
+	}
+	h.wantCandidate("1.20.2")
 }
 
 // A changed selector drops the version it no longer selects, an exact one

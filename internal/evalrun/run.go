@@ -782,6 +782,30 @@ WHERE lower(r.owner) = lower(?) AND lower(r.name) = lower(?) AND p.number = ?`, 
 	return engine.ParseCodexFlag(v), true, nil
 }
 
+// registryKV reads key of the live registry, read only: Deps.Store's, else
+// the registry file's as prFlag opens it. A registry that is not there holds
+// no key.
+func (d Deps) registryKV(ctx context.Context, key string) (string, bool, error) {
+	if d.Store != nil {
+		return d.Store.GetKV(ctx, key)
+	}
+	path := d.Layout.DB()
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	db, err := sql.Open("sqlite", readOnlyDSN(path))
+	if err != nil {
+		return "", false, err
+	}
+	defer db.Close()
+	var v string
+	err = db.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
 // readOnlyDSN opens the registry at path read-only, never creating it.
 func readOnlyDSN(path string) string {
 	u := url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(1000)&_pragma=temp_store(MEMORY)"}

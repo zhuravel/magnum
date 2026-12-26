@@ -109,7 +109,7 @@ func (d Deps) planCasePrep(ctx context.Context, cfg *config.Config, run execx.Ru
 	env := pool.SlotEnv(slug)
 	// The versions its slots run (slots.ToolSource.Versions), read only: a
 	// replay adopts none.
-	tools, err := slots.ToolSource{Store: d.Store, Run: run, Git: gitx.New(run), ReadOnly: true}.Versions(ctx, *pool)
+	tools, err := slots.ToolSource{Get: d.registryKV, Run: run, Git: gitx.New(run)}.Versions(ctx, *pool)
 	if err != nil {
 		return p, err
 	}
