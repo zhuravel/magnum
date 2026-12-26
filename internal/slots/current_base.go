@@ -38,8 +38,8 @@ func (m *Manager) offBase(ctx context.Context, sl store.Slot, pool config.Pool) 
 
 // releaseOnNewBase has a resumed release (its steps' subject) start again
 // from its fetch when the base moved since the release's reset: a new step
-// generation, so a stop in it resumes as any release does. The caller ran
-// Guard; the steps save what they discard.
+// generation, so a stop in it resumes as any release does. Guard runs again
+// after the fetch; the steps save what they discard.
 func (m *Manager) releaseOnNewBase(ctx context.Context, subject string, sl store.Slot, pool config.Pool) error {
 	if done, err := steps.Done(ctx, m.d.Store, subject, "reset"); err != nil || !done {
 		return err
@@ -48,6 +48,9 @@ func (m *Manager) releaseOnNewBase(ctx context.Context, subject string, sl store
 		return ctx.Err()
 	}
 	if off, err := m.offBase(ctx, sl, pool); err != nil || !off {
+		return err
+	}
+	if err := m.Guard(ctx, sl); err != nil { // what a person did while the fetch ran
 		return err
 	}
 	m.event(ctx, subject, "info", "slot.base_moved", "origin/"+pool.Base+" moved since the release's reset: it runs again on the new base")

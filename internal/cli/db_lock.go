@@ -112,8 +112,10 @@ func runDBLock(c *Context, o dbLockOpts, args []string) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	// The command on one line, as the waiting roles see it.
-	me := dblock.Holder{Role: o.role, Run: o.run, Command: textx.Clip(strings.Join(strings.Fields(strings.Join(args, " ")), " "), 160), PID: os.Getpid()}
+	// The command on one line, as the waiting roles see it: the variables an
+	// env in it sets by name alone (execx.Cmd.String).
+	command := execx.Cmd{Name: args[0], Args: args[1:]}.String()
+	me := dblock.Holder{Role: o.role, Run: o.run, Command: textx.Clip(strings.Join(strings.Fields(command), " "), 160), PID: os.Getpid()}
 	lock, err := dblock.Acquire(ctx, c.Layout.DBLock(checkout), me, o.timeout, func(h dblock.Holder) {
 		since := ""
 		if !h.Start.IsZero() {

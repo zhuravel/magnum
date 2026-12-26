@@ -106,6 +106,35 @@ func TestAResumedReleaseOnANewBaseLosesNoWork(t *testing.T) {
 	})
 }
 
+// A person's commit made while the try fetches the base stays: the guard
+// looks again before the checkout moves.
+func TestACommitDuringATrysFetchIsKept(t *testing.T) {
+	for name, op := range map[string]func(h *harness, sl store.Slot) error{
+		"release": func(h *harness, sl store.Slot) error { return h.m.Release(h.ctx, sl, h.pool, "evicted") },
+		"repair":  func(h *harness, sl store.Slot) error { return h.m.Repair(h.ctx, sl, h.pool) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			var sl store.Slot
+			if name == "release" {
+				sl = h.stalledRelease()
+			} else {
+				sl = h.brokenSlot()
+			}
+			h.fixBase()
+			mine := ""
+			h.atFetch(func() { mine = commitIn(t, sl.Path) })
+			wantHold(t, op(h, sl), HoldUnpushed)
+			if head := gitT(t, sl.Path, "rev-parse", "HEAD"); mine == "" || head != mine {
+				t.Fatalf("HEAD = %s, want the person's %s", head, mine)
+			}
+			if got := h.slot(sl.Name); got.State != sl.State {
+				t.Fatalf("slot %s, want it to stay %s", got.State, sl.State)
+			}
+		})
+	}
+}
+
 // A stop in the middle of the second run resumes it, and the run ends on the
 // new base whichever step it cut.
 func TestAStopWhileAReleaseMovesToANewBaseLosesNothing(t *testing.T) {

@@ -160,6 +160,26 @@ func TestACommandsTextNamesItsVariablesWithoutTheirValues(t *testing.T) {
 		t.Errorf("ShellLine = %s", got)
 	}
 
+	for args, want := range map[string]string{
+		"A-B=x a.b=x true":                      "A-B=<redacted> a.b=<redacted> true",
+		"--unset NAME K=x true":                 "--unset NAME K=<redacted> true",
+		"--chdir /d K=x true":                   "--chdir /d K=<redacted> true",
+		"--unset=NAME --chdir=/d K=x true":      "--unset=NAME --chdir=/d K=<redacted> true",
+		"--split-string true K=x":               "--split-string true K=<redacted>",
+		"--split-string K=x true":               "--split-string K=<redacted> true",
+		"-S K=x true":                           "-S K=<redacted> true",
+		"-SK=x true":                            "-SK=<redacted> true",
+		"--split-string=K=x true":               "--split-string=<redacted> true",
+		"-i -- K=x bin/rspec --format=progress": "-i -- K=<redacted> bin/rspec --format=progress",
+	} {
+		if got := (Cmd{Name: "env", Args: strings.Fields(args)}).String(); got != "env "+want {
+			t.Errorf("env %s = %s, want env %s", args, got, want)
+		}
+	}
+	if got := (Cmd{Name: "env", Args: []string{"-S", "A=1 KEY=x cmd"}}).String(); got != "env -S A=<redacted>" {
+		t.Errorf("a split string = %s", got)
+	}
+
 	log := &logBuf{}
 	r := &Real{Log: log}
 	_, _ = r.Run(context.Background(), Cmd{Name: "/usr/bin/env", Args: []string{"-i", "-u", "X", "API_KEY=hunter2", "/usr/bin/false"}})

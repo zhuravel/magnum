@@ -202,7 +202,7 @@ func (c Cmd) render(masked map[int]bool) string {
 	for i, a := range c.Args {
 		if masked[i] {
 			name, _, _ := strings.Cut(a, "=")
-			parts = append(parts, name+"=<redacted>")
+			parts = append(parts, ShellQuote(name)+"=<redacted>")
 			continue
 		}
 		parts = append(parts, ShellQuote(a))
@@ -210,25 +210,28 @@ func (c Cmd) render(masked map[int]bool) string {
 	return strings.Join(parts, " ")
 }
 
-// envAssignment is a KEY=value word.
-var envAssignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+// envOperand is an option of env whose operand is the next word, and
+// envSplit one of env's split-string options with its string attached.
+var (
+	envOperand = regexp.MustCompile(`^(-[^-]*[uCPS]|--(unset|chdir|split-string))$`)
+	envSplit   = regexp.MustCompile(`^(-[^-]*S|--split-string=).*=`)
+)
 
-// envWords are the indexes of c's KEY=value arguments that an env command,
-// c itself or one among its arguments (slots.MiseExecArgs), sets: those
-// after its options, up to the command it runs.
+// envWords are the indexes of c's arguments that hold the value of a
+// variable an env command, c itself or one among its arguments
+// (slots.MiseExecArgs), sets: each word with a "=" after env up to the
+// command it runs, whatever the name looks like, and a string env splits.
 func envWords(c Cmd) map[int]bool {
-	var out map[int]bool
-	in := path.Base(c.Name) == "env"
-	for i := 0; i < len(c.Args); i++ {
-		switch a := c.Args[i]; {
-		case in && envAssignment.MatchString(a):
-			if out == nil {
-				out = map[int]bool{}
-			}
-			out[i] = true
-		case in && slices.Contains([]string{"-u", "-C", "-P"}, a):
-			i++ // its operand
-		case in && strings.HasPrefix(a, "-"):
+	out := map[int]bool{}
+	in, operand := path.Base(c.Name) == "env", false
+	for i, a := range c.Args {
+		switch option := strings.HasPrefix(a, "-"); {
+		case in && (envSplit.MatchString(a) || (operand || !option) && strings.Contains(a, "=")):
+			out[i], operand = true, false
+		case in && operand:
+			operand = false
+		case in && option:
+			operand = envOperand.MatchString(a)
 		default:
 			in = path.Base(a) == "env"
 		}

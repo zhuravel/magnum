@@ -97,6 +97,33 @@ func TestDBLockRunsTheRolesOneAfterTheOther(t *testing.T) {
 	}
 }
 
+// The holder's command names the variables an env in it sets, without their
+// values: the lock file and a waiting role's stderr show it.
+func TestDBLockShowsNoValueOfItsCommandsEnv(t *testing.T) {
+	c, _, _ := bareContext(t)
+	checkout, done := checkoutDir(t), filepath.Join(t.TempDir(), "done")
+	first := startDBLock(t, c, "--checkout", checkout, "--role", "judge", "--", "env", "SERVICE_KEY=hunter2",
+		"sh", "-c", `[ ${#SERVICE_KEY} = 7 ] || exit 9; i=0; until [ -e "$0" ] || [ $i -ge 200 ]; do sleep 0.05; i=$((i+1)); done`, done)
+	waitForHolder(t, c, checkout, "judge")
+	file := readFile(t, c.Layout.DBLock(checkout))
+	second := startDBLock(t, c, "--checkout", checkout, "--role", "claude-review", "--timeout", "0s", "--", "true")
+	if code := second.wait(t); code != dbLockTimedOut {
+		t.Errorf("the second role: exit %d", code)
+	}
+	if err := os.WriteFile(done, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := first.wait(t); code != 0 {
+		t.Errorf("the command: exit %d: %s", code, first.err)
+	}
+	if strings.Contains(file, "hunter2") || !strings.Contains(file, "SERVICE_KEY=") {
+		t.Errorf("lock file = %q", file)
+	}
+	if got := second.err.String(); strings.Contains(got, "hunter2") || !strings.Contains(got, "env SERVICE_KEY=<redacted> sh") {
+		t.Errorf("the waiting role's stderr = %q", got)
+	}
+}
+
 // Each slot has its own databases: roles on different checkouts never wait
 // for each other.
 func TestDBLockRunsDifferentCheckoutsAtOnce(t *testing.T) {
@@ -367,7 +394,7 @@ func TestDBLockKillsACommandThatTrapsSIGINT(t *testing.T) {
 	if took < dbLockKillAfter || took > 16*time.Second {
 		t.Errorf("db-lock ended %s after the interrupt, want between %s and 16s", took.Round(time.Millisecond), dbLockKillAfter)
 	}
-	if got := run.err.String(); strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, "db-lock: sh -c trap ") ||
+	if got := run.err.String(); strings.Count(got, "\n") != 1 || !strings.HasPrefix(got, "db-lock: sh -c 'trap ") ||
 		!strings.HasSuffix(got, " still runs 10s after SIGINT; sent SIGTERM\n") {
 		t.Errorf("stderr = %q, want the one line that says db-lock sent SIGTERM", got)
 	}

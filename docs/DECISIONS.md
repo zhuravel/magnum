@@ -30107,10 +30107,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   last error, its log and the cause of a tool trial. `execx.Redact` knows the shapes of tokens, not the values of a
   pool's env. `Cmd.String`, the one place where a command becomes text, now writes `KEY=<redacted>` for each variable
   an `env` command sets, as the herdr client's logged line does. `Cmd.ShellLine` keeps the values, for a line that is
-  run: the resolver's `reset_db` lines. Rejected: a rule at each reader (the trial's cause, the events), which the next
+  run: the resolver's `reset_db` lines. `magnum db-lock` writes its holder's command the same way. Rejected: a rule at each reader (the trial's cause, the events), which the next
   reader misses. Events and logs from before stay as they are. Tests:
   TestACommandsTextNamesItsVariablesWithoutTheirValues, TestAFailedPoolScriptShowsNoValueOfItsEnv,
-  TestAResetLoadLineCarriesTheValuesOfTheSlotsEnv.
+  TestAResetLoadLineCarriesTheValuesOfTheSlotsEnv, TestDBLockShowsNoValueOfItsCommandsEnv.
 - **A slot is tried again on the base as it is now** (2026-12-26). A release that stopped at its dependencies had its
   fetch and its reset done, so each resumption, also a try of a shared setup failure, ran on the checkout of the first
   one, and a repair kept the worktree it found. A lockfile broken on the base thus kept every slot of the pool out after
@@ -30121,10 +30121,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     takes the slot's PR away and again before the reset. When it refuses, the slot stays broken.
   - Both save what the reset discards, as a release's first reset does. When the base did not move, or cannot be
     fetched, the try goes on in the checkout as it is: the cause may have been the machine's.
+  - A resumed release runs the guard again after that fetch, so a commit made meanwhile stays.
+  - Accepted: contents that are only staged, and ignored files, are saved no better than by a release's first reset.
+  - Accepted: a repair of a slot whose worktree is gone resets its placeholder branch as before.
+  - Accepted: an offline repair may move to a newer base that another slot fetched.
+  - Accepted: a base whose history was rewritten can put a slot on hold, which is the safe side.
   Rejected: a fetch for the tries of a shared failure alone (one slot that fails on a broken base is as stuck), and a
   failed fetch that stops the try. Tests: TestAResumedReleaseRunsOnTheCurrentBase,
   TestAResumedReleaseOnANewBaseLosesNoWork, TestAStopWhileAReleaseMovesToANewBaseLosesNothing,
-  TestAResumedReleaseGoesOnWithoutTheFetch, TestARepairRunsOnTheCurrentBase, TestARepairOnANewBaseLosesNoWork,
+  TestACommitDuringATrysFetchIsKept, TestAResumedReleaseGoesOnWithoutTheFetch, TestARepairRunsOnTheCurrentBase, TestARepairOnANewBaseLosesNoWork,
   TestARepairOnTheSameBaseLeavesTheCheckoutAsItIs.
 - **A step that runs again has rows of its own** (2026-12-26). A resumed release runs `render_mise` and `deps` again
   whatever its steps say, and one done before left no rows: a second run that failed stood as `ok`. Each run now writes
