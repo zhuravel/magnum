@@ -241,6 +241,9 @@ type harness struct {
 	installed map[string][]string
 	fails     func(script, dir string) string
 	ready     config.Readiness // the repository's prepare and ready commands
+	// miseRuby is the version the environment of the last mise gave it, which
+	// wins over the checkout's file; "" for none.
+	miseRuby string
 	// shellRuby is the Ruby a login shell runs, "" that of its checkout.
 	shellRuby string
 
@@ -393,6 +396,7 @@ func (h *harness) mise(c execx.Cmd) (execx.Result, error) {
 	}
 	slugFn, stderr, during := h.setupSlug, cmp.Or(h.failStderr, "boom"), h.onScript
 	h.mu.Unlock()
+	h.miseRuby = c.Env["MISE_RUBY_VERSION"]
 	if h.fails != nil {
 		if s := h.fails(mc.Script, mc.Dir); s != "" {
 			return execx.Result{Code: 1, Stderr: []byte(s)}, &execx.ExitError{Cmd: c, Code: 1, Stderr: s}

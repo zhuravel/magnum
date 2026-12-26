@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -65,12 +66,17 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 	}
 	tools = maps.Clone(tools)
 	tools[c.Tool] = c.Version
+	if there, err := m.toolInstalled(ctx, c); err != nil {
+		return "", err
+	} else if !there {
+		return "", fmt.Errorf("slots: try %s %s: it is no longer installed: %w", c.Tool, c.Version, store.ErrConflict)
+	}
 	sl, err := m.takeForTrial(ctx, slot, pool, c)
 	if err != nil {
 		return "", err
 	}
 	step := ""
-	err = m.prove(ctx, sl, pool, tools, &step)
+	err = m.prove(ctx, sl, pool, tools, trialEnv(c), &step)
 	switch {
 	case err == nil:
 		return "", m.passTrial(ctx, sl, pool, c)
@@ -81,6 +87,10 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 	}
 	if down := m.ServiceDown(ctx, pool); down != "" {
 		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s failed while %s: %w", c.Tool, c.Version, sl.Name, down, err),
+			m.wayBack(ctx, sl, pool))
+	}
+	if there, lerr := m.toolInstalled(ctx, c); lerr != nil || !there {
+		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s failed, and it is not installed now: %w", c.Tool, c.Version, sl.Name, errors.Join(err, lerr)),
 			m.wayBack(ctx, sl, pool))
 	}
 	fingerprint, ferr := m.tools().toolFingerprint(ctx, pool)
@@ -100,6 +110,32 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 	}
 	m.event(ctx, "pool:"+pool.Repo, "info", "pool.tool_trial_failed", ToolNote(pool.Repo, c.Tool, c.Version, t.Cause, c.From))
 	return t.Cause, nil
+}
+
+// toolInstalled reports whether c's version is installed now.
+func (m *Manager) toolInstalled(ctx context.Context, c ToolCandidate) (bool, error) {
+	installed, err := m.tools().installed(ctx, c.Tool)
+	return slices.Contains(installed, c.Version), err
+}
+
+// noInstallKey names the tools mise never installs by itself: it looks for a
+// version that is gone on PATH instead, which the trial then fails on.
+const noInstallKey = "MISE_AUTO_INSTALL_DISABLE_TOOLS"
+
+// envToolRe matches the tools that mise reads a MISE_<TOOL>_VERSION of.
+var envToolRe = regexp.MustCompile(`^[a-z0-9]+$`)
+
+// trialEnv is the environment of mise itself in the trial of c: it installs
+// no version of the tool, and runs c's whatever a setup command wrote into
+// the checkout's mise file (both seen with mise 2026.12.16). A tool with another kind of name
+// ("npm:…") has only the file, rendered before setup and before
+// post_checkout.
+func trialEnv(c ToolCandidate) map[string]string {
+	env := map[string]string{noInstallKey: c.Tool}
+	if envToolRe.MatchString(c.Tool) {
+		env["MISE_"+strings.ToUpper(c.Tool)+"_VERSION"] = c.Version
+	}
+	return env
 }
 
 // takeForTrial fetches the pool's base, then takes slot for a trial of c.
@@ -126,7 +162,8 @@ const stepGuard = "guard"
 // (saved first), the pool's setup, its checks, post_checkout, reset_db, then
 // a round's prepare and ready commands (runReady). step names the part that
 // runs. They are no recorded steps, so a proof always starts from the reset.
-func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string, step *string) error {
+// mise is the environment of mise itself (trialEnv, nil on the way back).
+func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, tools, mise map[string]string, step *string) error {
 	run := func(ctx context.Context, name string, fn func(ctx context.Context) error) error {
 		*step = name
 		return fn(ctx)
@@ -145,12 +182,12 @@ func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, to
 	}); err != nil {
 		return err
 	}
-	if _, err := m.setUpSlot(ctx, sl, pool, run, func(context.Context) (map[string]string, error) { return tools, nil }); err != nil {
+	if _, err := m.setUpSlot(ctx, sl, pool, run, func(context.Context) (map[string]string, error) { return tools, nil }, mise); err != nil {
 		return err
 	}
 	if err := run(ctx, "reset_db", func(ctx context.Context) error {
 		if err := m.ResetRecovering3730(ctx, sl, pool, func(ctx context.Context) error {
-			return m.runScripts(ctx, sl, pool.SlotEnv(sl.Name), pool.ResetDB, "reset_db", ProvisionLog(sl.Name), ResetDBTimeout)
+			return m.runScriptsOn(ctx, sl, mise, pool.SlotEnv(sl.Name), pool.ResetDB, "reset_db", ProvisionLog(sl.Name), ResetDBTimeout)
 		}); err != nil {
 			return err
 		}
@@ -163,7 +200,12 @@ func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, to
 		if m.d.Readiness != nil {
 			ready = m.d.Readiness(pool.Repo)
 		}
-		return m.runReady(ctx, sl, pool, ready)
+		// The probes read the version from the checkout's file, as a round's do.
+		env := pool.SlotEnv(sl.Name)
+		if tool := mise[noInstallKey]; tool != "" {
+			env[noInstallKey] = tool
+		}
+		return m.runReady(ctx, sl, env, ready)
 	})
 }
 
@@ -177,7 +219,7 @@ func (m *Manager) wayBack(ctx context.Context, sl store.Slot, pool config.Pool) 
 	if err == nil {
 		var tools map[string]string
 		if tools, err = m.tools().Versions(ctx, pool); err == nil {
-			err = m.prove(ctx, sl, pool, tools, &step)
+			err = m.prove(ctx, sl, pool, tools, nil, &step)
 		}
 	}
 	if err == nil {
@@ -212,8 +254,8 @@ func (m *Manager) freeTried(ctx context.Context, sl store.Slot, free func(ctx co
 
 // runReady runs a round's prepare and ready commands in sl as the round's
 // readiness step does: in the login shell the agents' tools use, all within
-// ready.Timeout. The round's Ruby check comes last (RubyPin).
-func (m *Manager) runReady(ctx context.Context, sl store.Slot, pool config.Pool, ready config.Readiness) error {
+// ready.Timeout, with env. The round's Ruby check comes last (RubyPin).
+func (m *Manager) runReady(ctx context.Context, sl store.Slot, env map[string]string, ready config.Readiness) error {
 	budget := ready.Timeout
 	if budget <= 0 {
 		budget = config.DefaultReadyTimeout
@@ -225,7 +267,7 @@ func (m *Manager) runReady(ctx context.Context, sl store.Slot, pool config.Pool,
 			return fmt.Errorf("ready_timeout (%s) was spent before %s ran", budget, script)
 		}
 		if err := m.RunLogged(ctx, execx.Cmd{
-			Name: execx.LoginShell(), Args: []string{"-lc", script}, Dir: sl.Path, Env: maps.Clone(pool.SlotEnv(sl.Name)),
+			Name: execx.LoginShell(), Args: []string{"-lc", script}, Dir: sl.Path, Env: maps.Clone(env),
 			Timeout: left, Mutates: true, Label: "ready " + sl.Name + ": " + script,
 		}, ProvisionLog(sl.Name)); err != nil {
 			return err
@@ -236,7 +278,7 @@ func (m *Manager) runReady(ctx context.Context, sl store.Slot, pool config.Pool,
 		return nil
 	}
 	res, err := m.d.Run.Run(ctx, execx.Cmd{Name: execx.LoginShell(), Args: []string{"-lc", RubyCheckCommand}, Dir: sl.Path,
-		Env: maps.Clone(pool.SlotEnv(sl.Name)), Unset: m.heavyUnset(), Timeout: budget, Label: "ready " + sl.Name + ": " + RubyCheckCommand})
+		Env: maps.Clone(env), Unset: m.heavyUnset(), Timeout: budget, Label: "ready " + sl.Name + ": " + RubyCheckCommand})
 	if err != nil {
 		return err
 	}

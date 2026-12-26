@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -380,8 +381,12 @@ func (m *Manager) ServiceDown(ctx context.Context, pool config.Pool) string {
 // with every other heavy command, with a redacted transcript in
 // layout.Logs()/<logName>.
 func (m *Manager) RunHeavy(ctx context.Context, dir string, env map[string]string, script, label, logName string, timeout time.Duration) error {
+	return m.runHeavyOn(ctx, dir, nil, env, script, label, logName, timeout)
+}
+
+func (m *Manager) runHeavyOn(ctx context.Context, dir string, mise, env map[string]string, script, label, logName string, timeout time.Duration) error {
 	return m.RunLogged(ctx, execx.Cmd{
-		Name: m.mise, Args: MiseExecArgs(dir, env, script), Dir: dir,
+		Name: m.mise, Args: MiseExecArgs(dir, env, script), Dir: dir, Env: maps.Clone(mise),
 		Timeout: timeout, Mutates: true, Label: label,
 	}, logName)
 }
@@ -516,8 +521,14 @@ func (m *Manager) appendLog(logName, text string, reserve int) {
 
 // runScripts runs scripts in order through RunHeavy, stopping at the first failure.
 func (m *Manager) runScripts(ctx context.Context, sl store.Slot, env map[string]string, scripts []string, what, logName string, timeout time.Duration) error {
+	return m.runScriptsOn(ctx, sl, nil, env, scripts, what, logName, timeout)
+}
+
+// runScriptsOn is runScripts with mise, the environment of mise itself: env
+// reaches only what mise runs (MiseExecArgs).
+func (m *Manager) runScriptsOn(ctx context.Context, sl store.Slot, mise, env map[string]string, scripts []string, what, logName string, timeout time.Duration) error {
 	for _, s := range scripts {
-		if err := m.RunHeavy(ctx, sl.Path, env, s, fmt.Sprintf("%s %s: %s", what, sl.Name, s), logName, timeout); err != nil {
+		if err := m.runHeavyOn(ctx, sl.Path, mise, env, s, fmt.Sprintf("%s %s: %s", what, sl.Name, s), logName, timeout); err != nil {
 			return err
 		}
 	}

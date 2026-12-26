@@ -233,7 +233,7 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 	step := func(ctx context.Context, name string, fn func(ctx context.Context) error) error {
 		return m.step(ctx, subject, name, fn)
 	}
-	dbs, err := m.setUpSlot(ctx, sl, pool, step, func(ctx context.Context) (map[string]string, error) { return m.tools().Versions(ctx, pool) })
+	dbs, err := m.setUpSlot(ctx, sl, pool, step, func(ctx context.Context) (map[string]string, error) { return m.tools().Versions(ctx, pool) }, nil)
 	if err != nil {
 		return err
 	}
@@ -246,9 +246,10 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 // the databases it found (nil when that step was done before). With
 // mise_tools the mise file, and it alone, is rendered again right before
 // post_checkout: a setup may write the main clone's over it, and a resumed
-// provisioning may hold one of before the pool's version changed.
+// provisioning may hold one of before the pool's version changed. mise is
+// the environment of mise itself for the commands (runScriptsOn).
 func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool,
-	step func(ctx context.Context, name string, fn func(ctx context.Context) error) error, tools func(ctx context.Context) (map[string]string, error)) ([]mysqlx.Database, error) {
+	step func(ctx context.Context, name string, fn func(ctx context.Context) error) error, tools func(ctx context.Context) (map[string]string, error), mise map[string]string) ([]mysqlx.Database, error) {
 	var rendered map[string]string
 	render := func(ctx context.Context) (err error) {
 		if rendered, err = tools(ctx); err != nil {
@@ -266,7 +267,7 @@ func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool
 	}
 	if err := step(ctx, "setup", func(ctx context.Context) error {
 		return m.recordingSetup(ctx, sl, copiedFiles(sl.MainClone, pool.CopyFiles), func() error { // a removal saves none of them
-			return m.runScripts(ctx, sl, pool.SlotEnv(sl.Name), pool.Setup, "setup", ProvisionLog(sl.Name), SetupTimeout)
+			return m.runScriptsOn(ctx, sl, mise, pool.SlotEnv(sl.Name), pool.Setup, "setup", ProvisionLog(sl.Name), SetupTimeout)
 		})
 	}); err != nil {
 		return nil, err
@@ -298,7 +299,7 @@ func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool
 		if err != nil {
 			return err
 		}
-		if err := m.runScripts(ctx, sl, pool.SlotEnv(sl.Name), pool.PostCheckout, "post_checkout", ProvisionLog(sl.Name), DepsTimeout); err != nil {
+		if err := m.runScriptsOn(ctx, sl, mise, pool.SlotEnv(sl.Name), pool.PostCheckout, "post_checkout", ProvisionLog(sl.Name), DepsTimeout); err != nil {
 			return err
 		}
 		return m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("lock_sha", lock) })

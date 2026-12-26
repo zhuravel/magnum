@@ -33,6 +33,7 @@ func rubyPool(t *testing.T) *harness {
 	h.ready = config.Readiness{Ready: []string{readyProbe}, Timeout: time.Minute}
 	h.installed = map[string][]string{"ruby": {"4.0.9", "4.0.10"}}
 	h.fake.Rules = append(h.fake.Rules, execx.Rule{Prefix: []string{execx.LoginShell()}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		h.miseRuby = c.Env["MISE_RUBY_VERSION"]
 		if s := h.fails; s != nil {
 			if out := s(c.Args[1], c.Dir); out != "" {
 				return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1, Stderr: out}
@@ -52,10 +53,10 @@ func rubyAt(t *testing.T, dir string) string {
 	return miseToolVersions([]byte(readFile(t, filepath.Join(dir, MiseLocalDotted))))["ruby"]
 }
 
-// failsOn makes script fail with out in a checkout on ruby version.
+// failsOn makes script fail with out when it runs on ruby version.
 func (h *harness) failsOn(version, script, out string) {
 	h.fails = func(s, dir string) string {
-		if s == script && rubyAt(h.t, dir) == version {
+		if s == script && cmp.Or(h.miseRuby, rubyAt(h.t, dir)) == version {
 			return out
 		}
 		return ""
@@ -825,4 +826,88 @@ func TestAWayBackDuringAnOutageWaits(t *testing.T) {
 	if sl := h.provisioned(1); sl.State != store.SlotFree || len(h.scriptCalls(schemaLoad)) != 1 || rubyAt(t, sl.Path) != "4.0.10" {
 		t.Fatalf("slot = %+v", sl)
 	}
+}
+
+// Every setup command of a trial runs on the candidate, also after one that
+// wrote another version into the mise file.
+func TestEverySetupCommandOfATrialRunsOnTheCandidate(t *testing.T) {
+	h := rubyPool(t)
+	h.pool.Setup = append(h.pool.Setup, "bin/second")
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.onScript = func(script, dir string) {
+		if script == "bin/worktree-setup" {
+			writeFile(t, filepath.Join(dir, MiseLocalDotted), "[tools]\nruby = \"4.0.10\"\n")
+		}
+	}
+	h.failsOn("4.1.0", "bin/second", "boom")
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil || cause != "setup: boom" {
+		t.Fatalf("TryTool = %q, %v", cause, err)
+	}
+}
+
+// A trial installs nothing: mise's automatic install of the tool is off for all it runs,
+// and only for that.
+func TestATrialInstallsNoVersion(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	c := h.wantCandidate("4.1.0")
+	ran := func(want string) {
+		t.Helper()
+		n := 0
+		for _, call := range h.run.calls {
+			if _, script := parseMiseExec(call); !script && call.Name != execx.LoginShell() {
+				continue
+			}
+			n++
+			if got := call.Env[noInstallKey]; got != want {
+				t.Errorf("%s: %s = %q, want %q", call.Label, noInstallKey, got, want)
+			}
+		}
+		if n == 0 {
+			t.Error("nothing ran")
+		}
+		h.run.reset()
+	}
+	ran("")
+	if cause, err := h.try("review1", c); err != nil || cause != "" {
+		t.Fatalf("TryTool = %q, %v", cause, err)
+	}
+	ran("ruby")
+	if err := h.m.Repair(h.ctx, h.slot("review1"), h.pool); err != nil {
+		t.Fatal(err)
+	}
+	ran("")
+}
+
+// A candidate that is gone, before its trial or in the middle of it, is no
+// answer about the version.
+func TestACandidateThatIsUninstalledIsNotTried(t *testing.T) {
+	h := rubyPool(t)
+	before := h.provisioned(1)
+	gone := h.installed["ruby"]
+	h.installed["ruby"] = append(slices.Clone(gone), "4.1.0")
+	c := h.wantCandidate("4.1.0")
+	h.installed["ruby"] = gone
+	h.clearScripts()
+	if _, err := h.try("review1", c); !errors.Is(err, store.ErrConflict) || len(h.scriptCalls("")) != 0 {
+		t.Fatalf("TryTool = %v, %d scripts ran", err, len(h.scriptCalls("")))
+	}
+	if got := h.slot("review1"); got.State != store.SlotFree || store.Deref(got.LockSHA) != store.Deref(before.LockSHA) {
+		t.Fatalf("slot = %+v", got)
+	}
+	h.installed["ruby"] = append(slices.Clone(gone), "4.1.0")
+	h.fails = func(script, dir string) string {
+		if script == bundle && rubyAt(t, dir) == "4.1.0" {
+			h.installed["ruby"] = gone
+			return "ruby: command not found"
+		}
+		return ""
+	}
+	if cause, err := h.try("review1", c); err == nil || cause != "" || h.slot("review1").State != store.SlotFree {
+		t.Fatalf("TryTool = %q, %v; slot %s", cause, err, h.slot("review1").State)
+	}
+	h.installed["ruby"] = append(slices.Clone(gone), "4.1.0")
+	h.wantCandidate("4.1.0")
 }
