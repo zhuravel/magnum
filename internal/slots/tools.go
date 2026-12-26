@@ -63,9 +63,9 @@ type ToolTrial struct {
 	Fingerprint string `json:"fingerprint"`
 	// At is the trial, or the last look that found the base unchanged.
 	At time.Time `json:"at"`
-	// Unproven: the failure says nothing about the version (the slot's setup
-	// then failed on the adopted one too, or nothing ran on it), which is tried again after
-	// toolRetryAfter whatever the fingerprint.
+	// Unproven: the failure says nothing about the version, or not yet: the
+	// slot has not passed on the adopted one since (confirmTrial). The version
+	// is tried again after toolRetryAfter whatever the fingerprint.
 	Unproven bool `json:"unproven,omitempty"`
 }
 

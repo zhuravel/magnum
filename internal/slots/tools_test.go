@@ -572,12 +572,53 @@ func TestAStopAfterAFailedTrialKeepsTheOldVersion(t *testing.T) {
 	if _, err := h.tryCtx(ctx, "review1", h.wantCandidate("4.1.0")); err == nil {
 		t.Fatal("no error")
 	}
+	if notes, _ := ToolNotes(h.ctx, h.st, h.pool); len(notes) != 0 {
+		t.Fatalf("the version is blamed before the slot passed on the old one: %q", notes)
+	}
 	h.fails = nil
 	if sl := h.provisioned(1); sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" {
 		t.Fatalf("slot = %+v on %s", sl, rubyAt(t, sl.Path))
 	}
 	if _, ok := h.candidate(); ok {
 		t.Fatal("the failed trial was forgotten")
+	}
+	if notes, _ := ToolNotes(h.ctx, h.st, h.pool); len(notes) != 1 || len(h.kinds("pool.tool_trial_failed")) != 1 {
+		t.Fatalf("the resumed way back passed, and the failure is not confirmed: %q", notes)
+	}
+}
+
+// A resumed way back that fails on the adopted version too confirms nothing,
+// also once the machine is put right and the slot is repaired.
+func TestAResumedWayBackThatFailsProvesNothing(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	ctx, stop := context.WithCancel(h.ctx)
+	h.fails = func(script, dir string) string {
+		if script != bundle {
+			return ""
+		}
+		if rubyAt(t, dir) == "4.0.10" {
+			stop()
+		}
+		return "boom"
+	}
+	if _, err := h.tryCtx(ctx, "review1", h.wantCandidate("4.1.0")); err == nil {
+		t.Fatal("no error")
+	}
+	if err := h.m.ProvisionPool(h.ctx, h.pool, 1); err == nil || h.slot("review1").State != store.SlotBroken {
+		t.Fatalf("ProvisionPool = %v, slot %s", err, h.slot("review1").State)
+	}
+	h.fails = nil
+	if err := h.m.Repair(h.ctx, h.slot("review1"), h.pool); err != nil {
+		t.Fatal(err)
+	}
+	if notes, _ := ToolNotes(h.ctx, h.st, h.pool); len(notes) != 0 || len(h.kinds("pool.tool_trial_failed")) != 0 {
+		t.Fatalf("the version is blamed: %q", notes)
+	}
+	h.now = h.now.Add(24 * time.Hour)
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil || cause != "" || rubyAt(t, h.slot("review1").Path) != "4.1.0" {
+		t.Fatalf("the version was not tried again: %q, %v", cause, err)
 	}
 }
 
@@ -1012,4 +1053,117 @@ func TestASlotInUseWithASelectorInItsFileGetsTheAdoptedVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Every setup command runs on the versions the slot is proved on, whatever
+// an earlier one wrote into the mise file: the trial on all of the pool's
+// tools, and the way back, whose slot would else fail on the version that
+// was just refused.
+func TestTheWayBackRunsEveryCommandOnTheAdoptedVersions(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		h := rubyPool(t)
+		h.pool.MiseTools["go"] = "1"
+		h.installed["go"] = []string{"1.25.0"}
+		h.pool.Setup = append(h.pool.Setup, "bin/second")
+		h.provisioned(1)
+		h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+		h.onScript = func(script, dir string) {
+			if script == "bin/worktree-setup" {
+				writeFile(t, filepath.Join(dir, MiseLocalDotted), "[tools]\nruby = \"4.1.0\"\ngo = \"1\"\n")
+			}
+		}
+		c := h.wantCandidate("4.1.0")
+		ctx, stop := context.WithCancel(h.ctx)
+		h.failsOn("4.1.0", "bin/second", "boom")
+		if fails := h.fails; stopped {
+			h.fails = func(script, dir string) string { stop(); return fails(script, dir) }
+		}
+		h.run.reset()
+		cause, err := h.tryCtx(ctx, "review1", c)
+		if stopped {
+			h.failsOn("4.1.0", "bin/second", "boom")
+			h.provisioned(1)
+		} else if err != nil || cause != "setup: boom" {
+			t.Fatalf("TryTool = %q, %v", cause, err)
+		}
+		stop()
+		if sl := h.slot("review1"); sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" {
+			t.Fatalf("stopped %v: slot = %+v on %s", stopped, sl, rubyAt(t, sl.Path))
+		}
+		for _, call := range h.run.calls {
+			if _, script := parseMiseExec(call); script && call.Env["MISE_GO_VERSION"] != "1.25.0" {
+				t.Errorf("%s ran on go %q", call.Label, call.Env["MISE_GO_VERSION"])
+			}
+		}
+	}
+}
+
+// The Ruby check holds the login shell to the version tried, also when a
+// prepare command wrote the old one back into the mise file, and to the time
+// left of the ready budget.
+func TestATrialsRubyCheckIsOfTheVersionTried(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.ready.Prepare = []string{"bin/prepare"}
+	h.fails = func(script, dir string) string {
+		if script == "bin/prepare" {
+			writeFile(t, filepath.Join(dir, MiseLocalDotted), "[tools]\nruby = \"4.0.10\"\n")
+		}
+		return ""
+	}
+	cause, err := h.try("review1", h.wantCandidate("4.1.0"))
+	if err != nil || !strings.HasPrefix(cause, "ready: the checkout pins Ruby 4.1.0") {
+		t.Fatalf("TryTool = %q, %v: the old Ruby passed for the new one", cause, err)
+	}
+}
+
+func TestATrialsRubyCheckHasTheTimeLeft(t *testing.T) {
+	for spent, passes := range map[time.Duration]bool{58 * time.Second: true, time.Minute: false} {
+		h := rubyPool(t)
+		h.provisioned(1)
+		h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+		c := h.wantCandidate("4.1.0")
+		slow := true
+		h.fails = func(script, _ string) string {
+			if script == readyProbe && slow {
+				slow = false
+				h.now = h.now.Add(spent)
+			}
+			return ""
+		}
+		h.run.reset()
+		cause, err := h.try("review1", c)
+		if err != nil || (cause == "") != passes {
+			t.Fatalf("after %s: TryTool = %q, %v", spent, cause, err)
+		}
+		for _, call := range h.run.calls {
+			if passes && call.Name == execx.LoginShell() && call.Args[1] == RubyCheckCommand && call.Timeout != 2*time.Second {
+				t.Errorf("the check had %s, want the 2s left", call.Timeout)
+			}
+		}
+	}
+}
+
+// A candidate that went while its trial passed was not what ran: nothing is
+// adopted, and nothing is held against it.
+func TestATrialThatPassedWithoutItsVersionAdoptsNothing(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	gone := h.installed["ruby"]
+	h.installed["ruby"] = append(slices.Clone(gone), "4.1.0")
+	h.onScript = func(script, _ string) {
+		if script == bundle {
+			h.installed["ruby"] = gone
+		}
+	}
+	if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err == nil || cause != "" || strings.Contains(err.Error(), "%!") {
+		t.Fatalf("TryTool = %q, %v; want an error", cause, err)
+	}
+	if sl := h.slot("review1"); sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" {
+		t.Fatalf("slot = %+v on %s", sl, rubyAt(t, sl.Path))
+	}
+	h.onScript = nil
+	h.installed["ruby"] = append(slices.Clone(gone), "4.1.0")
+	h.wantCandidate("4.1.0")
 }

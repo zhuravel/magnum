@@ -22,7 +22,9 @@ import (
 
 // triedKey is the kv key that marks slot id as taken by a tool trial, with
 // the version it tries: the slot is free again only once it is proved
-// (prove), on the version that passed or on the adopted one (wayBack).
+// (prove), on the version that passed or on the adopted one (wayBack). A
+// value of "<tool> <version> failed" also has a way back that passes confirm
+// that failure (confirmTrial).
 func triedKey(id int64) string { return fmt.Sprintf("slot.%d.tool_trial", id) }
 
 // tried reports whether a tool trial took sl and nothing proved it since.
@@ -43,14 +45,14 @@ func (m *Manager) tried(ctx context.Context, sl store.Slot) (bool, error) {
 // held and not the pool's last free one (store.TakeSpareSlot), after the
 // fetch of the base, and is then proved on the version (prove). When it
 // passes, the version is the pool's from every checkout's next render on,
-// and the slot is free with it. A failure is recorded with its cause
-// (cause, for the pool.tool_trial_failed event and ToolNotes), writes
-// nothing as the slot's own failure, and the slot is proved again on the
-// adopted version (wayBack).
+// and the slot is free with it. A failure is recorded as unproven with its
+// cause, writes nothing as the slot's own failure, and the slot is proved
+// again on the adopted version (wayBack), which confirms the failure: cause,
+// the pool.tool_trial_failed event and ToolNotes.
 //
 // err is a trial without an answer: the slot was not to be had (ErrHold,
 // store.ErrConflict, ErrLowDisk: nothing changed), a service of the machine
-// was down, its checkout could not be readied, ctx ended, or the slot failed
+// was down, the version is no longer installed (what ran may not be it), its checkout could not be readied, ctx ended, or the slot failed
 // on the adopted version too, which leaves it broken as any slot. A trial or
 // a way back that a stop cut leaves the slot provisioning and marked
 // (triedKey): the provisioning that the daemon's next reconcile resumes is
@@ -88,40 +90,62 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 		return "", err
 	}
 	step := ""
-	err = m.prove(ctx, sl, pool, tools, trialEnv(c), &step)
+	err = m.prove(ctx, sl, pool, tools, c.Tool, &step)
 	switch {
-	case err == nil:
-		return "", m.passTrial(ctx, sl, pool, c)
 	case ctx.Err() != nil:
 		return "", ctx.Err() // the slot stays provisioning
-	case step == stepGuard:
+	case err != nil && step == stepGuard:
 		return "", errors.Join(err, m.freeTried(ctx, sl, nil)) // nothing changed
-	}
-	if down := m.ServiceDown(ctx, pool); down != "" {
-		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s failed while %s: %w", c.Tool, c.Version, sl.Name, down, err),
-			m.wayBack(ctx, sl, pool))
+	case err != nil:
+		if down := m.ServiceDown(ctx, pool); down != "" {
+			return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s failed while %s: %w", c.Tool, c.Version, sl.Name, down, err),
+				m.wayBack(ctx, sl, pool))
+		}
 	}
 	if there, lerr := m.toolInstalled(ctx, c); lerr != nil || !there {
-		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s failed, and it is not installed now: %w", c.Tool, c.Version, sl.Name, errors.Join(err, lerr)),
-			m.wayBack(ctx, sl, pool))
+		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s says nothing: it is not installed now", c.Tool, c.Version, sl.Name),
+			err, lerr, m.wayBack(ctx, sl, pool))
 	}
+	if err == nil {
+		return "", m.passTrial(ctx, sl, pool, c)
+	}
+	return m.failTrial(ctx, sl, pool, c, step, err)
+}
+
+// failTrial records that c failed at step with err in sl, and takes sl back.
+func (m *Manager) failTrial(ctx context.Context, sl store.Slot, pool config.Pool, c ToolCandidate, step string, err error) (cause string, _ error) {
 	fingerprint, ferr := m.toolFingerprint(ctx, sl.Path, "HEAD") // the commit tried: the base may have moved since
+	t := ToolTrial{Version: c.Version, Cause: step + ": " + trialCause(err), Fingerprint: fingerprint, At: m.now(), Unproven: true}
+	serr := errors.Join(ferr, m.saveTrial(ctx, pool, c.Tool, t))
 	// What fails before the version runs anything says nothing about it.
-	t := ToolTrial{Version: c.Version, Cause: step + ": " + trialCause(err), Fingerprint: fingerprint, At: m.now(),
-		Unproven: ferr != nil || step == "reset" || step == "render_mise"}
-	if serr := m.saveTrial(ctx, pool, c.Tool, t); serr != nil || t.Unproven {
-		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s: %w", c.Tool, c.Version, sl.Name, errors.Join(err, ferr, serr)),
-			m.wayBack(ctx, sl, pool))
+	answer := serr == nil && step != "reset" && step != "render_mise"
+	if answer {
+		serr = m.d.Store.SetKV(ctx, triedKey(sl.ID), c.Tool+" "+c.Version+" failed")
 	}
-	if err := m.wayBack(ctx, sl, pool); err != nil {
-		if ctx.Err() == nil {
-			t.Unproven = true
-			err = errors.Join(err, m.saveTrial(ctx, pool, c.Tool, t))
-		}
-		return "", err
+	if werr := m.wayBack(ctx, sl, pool); !answer || serr != nil || werr != nil {
+		return "", errors.Join(fmt.Errorf("slots: the trial of %s %s in %s: %w", c.Tool, c.Version, sl.Name, err), serr, werr)
 	}
-	m.event(ctx, "pool:"+pool.Repo, "info", "pool.tool_trial_failed", ToolNote(pool.Repo, c.Tool, c.Version, t.Cause, c.From))
 	return t.Cause, nil
+}
+
+// confirmTrial confirms the failure that sl's mark names, if any, once sl
+// passed on the adopted versions tools: the failure was the version's.
+func (m *Manager) confirmTrial(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string) error {
+	mark, _, err := m.d.Store.GetKV(ctx, triedKey(sl.ID))
+	f := strings.Fields(mark)
+	if err != nil || len(f) != 3 {
+		return err
+	}
+	t, err := m.failedTrial(ctx, pool, f[0], f[1])
+	if err != nil || t == nil || !t.Unproven {
+		return err
+	}
+	t.Unproven = false
+	if err := m.saveTrial(ctx, pool, f[0], *t); err != nil {
+		return err
+	}
+	m.event(ctx, "pool:"+pool.Repo, "info", "pool.tool_trial_failed", ToolNote(pool.Repo, f[0], t.Version, t.Cause, tools[f[0]]))
+	return nil
 }
 
 // toolInstalled reports whether c's version is installed now.
@@ -137,15 +161,21 @@ const noInstallKey = "MISE_AUTO_INSTALL_DISABLE_TOOLS"
 // envToolRe matches the tools that mise reads a MISE_<TOOL>_VERSION of.
 var envToolRe = regexp.MustCompile(`^[a-z0-9]+$`)
 
-// trialEnv is the environment of mise itself in the trial of c: it installs
-// no version of the tool, and runs c's whatever a setup command wrote into
-// the checkout's mise file (both seen with mise 2026.12.16). A tool with
-// another kind of name ("npm:…") has only the file, rendered before setup
-// and before post_checkout.
-func trialEnv(c ToolCandidate) map[string]string {
-	env := map[string]string{noInstallKey: c.Tool}
-	if envToolRe.MatchString(c.Tool) {
-		env["MISE_"+strings.ToUpper(c.Tool)+"_VERSION"] = c.Version
+// proofEnv is the environment of mise itself while a slot is proved on
+// tools: mise runs those versions whatever a setup command wrote into the
+// checkout's mise file, and installs none of the tool noInstall ("" = no
+// such tool; both seen with mise 2026.12.16). A tool with another kind of
+// name ("npm:…") has only the file, rendered before setup and before
+// post_checkout.
+func proofEnv(tools map[string]string, noInstall string) map[string]string {
+	env := map[string]string{}
+	if noInstall != "" {
+		env[noInstallKey] = noInstall
+	}
+	for tool, version := range tools {
+		if envToolRe.MatchString(tool) {
+			env["MISE_"+strings.ToUpper(tool)+"_VERSION"] = version
+		}
 	}
 	return env
 }
@@ -184,8 +214,10 @@ const stepGuard = "guard"
 // (saved first), the pool's setup, its checks, post_checkout, reset_db, then
 // a round's prepare and ready commands (runReady). step names the part that
 // runs. They are no recorded steps, so a proof always starts from the reset.
-// mise is the environment of mise itself (trialEnv, nil on the way back).
-func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, tools, mise map[string]string, step *string) error {
+// Each command runs on tools; mise never installs the tool noInstall, the
+// one a trial tries ("" on the way back: proofEnv).
+func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string, noInstall string, step *string) error {
+	mise := proofEnv(tools, noInstall)
 	run := func(ctx context.Context, name string, fn func(ctx context.Context) error) error {
 		*step = name
 		return fn(ctx)
@@ -221,10 +253,10 @@ func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, to
 		}
 		// The probes read the version from the checkout's file, as a round's do.
 		env := pool.SlotEnv(sl.Name)
-		if tool := mise[noInstallKey]; tool != "" {
-			env[noInstallKey] = tool
+		if noInstall != "" {
+			env[noInstallKey] = noInstall
 		}
-		return m.runReady(ctx, sl, env, ready)
+		return m.runReady(ctx, sl, env, ready, tools["ruby"])
 	})
 }
 
@@ -234,14 +266,17 @@ func (m *Manager) prove(ctx context.Context, sl store.Slot, pool config.Pool, to
 // stays provisioning, and its next provisioning is the way back again.
 func (m *Manager) wayBack(ctx context.Context, sl store.Slot, pool config.Pool) error {
 	step := ""
+	var tools map[string]string
 	err := m.ensurePoolWorktree(ctx, sl, pool)
 	if err == nil {
-		var tools map[string]string
 		if tools, err = m.tools().Versions(ctx, pool); err == nil {
-			err = m.prove(ctx, sl, pool, tools, nil, &step)
+			err = m.prove(ctx, sl, pool, tools, "", &step)
 		}
 	}
 	if err == nil {
+		if err := m.confirmTrial(ctx, sl, pool, tools); err != nil {
+			return err
+		}
 		return m.freeTried(ctx, sl, func(ctx context.Context) error { return m.markProvisioned(ctx, sl, pool, nil) })
 	}
 	if ctx.Err() != nil {
@@ -252,7 +287,9 @@ func (m *Manager) wayBack(ctx context.Context, sl store.Slot, pool config.Pool) 
 		m.setLastError(ctx, sl.ID, err)
 		return err
 	}
-	return errors.Join(err, m.d.Store.TransitionSlot(ctx, sl.ID, []string{store.SlotProvisioning}, store.SlotBroken,
+	// It fails on both versions: its repair, which passes once the machine is
+	// put right, must not confirm the trial's failure.
+	return errors.Join(err, m.d.Store.SetKV(ctx, triedKey(sl.ID), "failed on the adopted versions too"), m.d.Store.TransitionSlot(ctx, sl.ID, []string{store.SlotProvisioning}, store.SlotBroken,
 		func(u *store.SlotUpdate) { u.Set("last_error", redactErr(err)) }))
 }
 
@@ -273,8 +310,14 @@ func (m *Manager) freeTried(ctx context.Context, sl store.Slot, free func(ctx co
 
 // runReady runs a round's prepare and ready commands in sl as the round's
 // readiness step does: in the login shell the agents' tools use, all within
-// ready.Timeout, with env. The round's Ruby check comes last (RubyPin).
-func (m *Manager) runReady(ctx context.Context, sl store.Slot, env map[string]string, ready config.Readiness) error {
+// ready.Timeout, with env. The round's Ruby check comes last: for ruby, the
+// version the slot is proved on, else ("") for the pin the checkout has
+// before a command can change it.
+func (m *Manager) runReady(ctx context.Context, sl store.Slot, env map[string]string, ready config.Readiness, ruby string) error {
+	pin, pinned := RubyPin(sl.Path)
+	if ruby != "" {
+		pin, pinned = RubyPinned{Source: MiseLocalName(sl.MainClone), Version: pinVersion(ruby)}, true
+	}
 	budget := ready.Timeout
 	if budget <= 0 {
 		budget = config.DefaultReadyTimeout
@@ -292,12 +335,15 @@ func (m *Manager) runReady(ctx context.Context, sl store.Slot, env map[string]st
 			return err
 		}
 	}
-	pin, ok := RubyPin(sl.Path)
-	if !ok {
+	if !pinned {
 		return nil
 	}
+	left := deadline.Sub(m.now())
+	if left <= 0 {
+		return fmt.Errorf("ready_timeout (%s) was spent before %s ran", budget, RubyCheckCommand)
+	}
 	res, err := m.d.Run.Run(ctx, execx.Cmd{Name: execx.LoginShell(), Args: []string{"-lc", RubyCheckCommand}, Dir: sl.Path,
-		Env: maps.Clone(env), Unset: m.heavyUnset(), Timeout: budget, Label: "ready " + sl.Name + ": " + RubyCheckCommand})
+		Env: maps.Clone(env), Unset: m.heavyUnset(), Timeout: left, Label: "ready " + sl.Name + ": " + RubyCheckCommand})
 	if err != nil {
 		return err
 	}
