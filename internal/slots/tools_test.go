@@ -1099,25 +1099,28 @@ func TestTheWayBackRunsEveryCommandOnTheAdoptedVersions(t *testing.T) {
 }
 
 // The Ruby check holds the login shell to the version tried, also when a
-// prepare command wrote the old one back into the mise file, and to the time
-// left of the ready budget.
+// later command, of the setup or of the round's own, wrote the old one back
+// into the mise file.
 func TestATrialsRubyCheckIsOfTheVersionTried(t *testing.T) {
-	h := rubyPool(t)
-	h.provisioned(1)
-	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
-	h.ready.Prepare = []string{"bin/prepare"}
-	h.fails = func(script, dir string) string {
-		if script == "bin/prepare" {
-			writeFile(t, filepath.Join(dir, MiseLocalDotted), "[tools]\nruby = \"4.0.10\"\n")
+	for _, writer := range []string{schemaLoad, "bin/prepare"} {
+		h := rubyPool(t)
+		h.provisioned(1)
+		h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+		h.ready.Prepare = []string{"bin/prepare"}
+		h.fails = func(script, dir string) string {
+			if script == writer {
+				writeFile(t, filepath.Join(dir, MiseLocalDotted), "[tools]\nruby = \"4.0.10\"\n")
+			}
+			return ""
 		}
-		return ""
-	}
-	cause, err := h.try("review1", h.wantCandidate("4.1.0"))
-	if err != nil || !strings.HasPrefix(cause, "ready: the checkout pins Ruby 4.1.0") {
-		t.Fatalf("TryTool = %q, %v: the old Ruby passed for the new one", cause, err)
+		cause, err := h.try("review1", h.wantCandidate("4.1.0"))
+		if err != nil || !strings.HasPrefix(cause, "ready: the checkout pins Ruby 4.1.0") {
+			t.Fatalf("%s: TryTool = %q, %v: the old Ruby passed for the new one", writer, cause, err)
+		}
 	}
 }
 
+// The Ruby check has the time the ready commands left of their budget.
 func TestATrialsRubyCheckHasTheTimeLeft(t *testing.T) {
 	for spent, passes := range map[time.Duration]bool{58 * time.Second: true, time.Minute: false} {
 		h := rubyPool(t)
@@ -1197,5 +1200,27 @@ func TestPinToolsChangesOnlyTheEntriesAtASelector(t *testing.T) {
 	writeFile(t, file, large)
 	if err := h.m.PinTools(h.ctx, h.pool); err == nil || readFile(t, file) != large {
 		t.Fatalf("PinTools on a large file = %v", err)
+	}
+}
+
+// A trial that failed before the version ran anything is no answer about it,
+// though the slot then passed on the old one.
+func TestATrialThatRanNothingProvesNothing(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	c := h.wantCandidate("4.1.0")
+	file := filepath.Join(h.main, MiseLocalDotted)
+	good := readFile(t, file)
+	writeFile(t, file, "not toml")
+	h.m = h.newManager(Deps{ServiceDown: func(context.Context, config.Pool) string {
+		writeFile(t, file, good) // put right between the trial and the way back
+		return ""
+	}})
+	if cause, err := h.try("review1", c); err == nil || cause != "" || h.slot("review1").State != store.SlotFree {
+		t.Fatalf("TryTool = %q, %v; slot %s", cause, err, h.slot("review1").State)
+	}
+	if notes, _ := ToolNotes(h.ctx, h.st, h.pool); len(notes) != 0 {
+		t.Fatalf("the version is blamed: %q", notes)
 	}
 }

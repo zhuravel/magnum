@@ -46010,12 +46010,12 @@ func (m *Manager) Pin(ctx context.Context, slot store.Slot) error
     until Unpin.
 
 func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error
-    PinTools renders the local mise file of each slot of pool in use that still
-    names a selector for one of its mise_tools, as slots checked out before
-    their pool's versions were exact do: a continued round runs no checkout,
-    so it would run whatever is installed next. A slot that is pinned, held or
-    a person's (GuardLive) waits for the next call, and a file magnum did not
-    render is left alone.
+    PinTools writes the adopted version into the local mise file of each slot
+    of pool in use that still names a selector for one of its mise_tools,
+    as slots checked out before their pool's versions were exact do: a continued
+    round runs no checkout, so it would run whatever is installed next. A slot
+    that is pinned, held or a person's (GuardLive) waits for the next call,
+    and a file magnum did not render is left alone.
 
 func (m *Manager) PreparePerPR(ctx context.Context, sl store.Slot, p PerPRPlan) error
     PreparePerPR renders the main clone's local mise file into the worktree
@@ -46256,15 +46256,17 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
     and not the pool's last free one (store.TakeSpareSlot), after the fetch
     of the base, and is then proved on the version (prove). When it passes,
     the version is the pool's from every checkout's next render on, and the
-    slot is free with it. A failure is recorded with its cause (cause, for the
-    pool.tool_trial_failed event and ToolNotes), writes nothing as the slot's
-    own failure, and the slot is proved again on the adopted version (wayBack).
+    slot is free with it. A failure is recorded as unproven with its cause,
+    writes nothing as the slot's own failure, and the slot is proved again
+    on the adopted version (wayBack), which confirms the failure: cause,
+    the pool.tool_trial_failed event and ToolNotes.
 
     err is a trial without an answer: the slot was not to be had (ErrHold,
     store.ErrConflict, ErrLowDisk: nothing changed), a service of the machine
-    was down, its checkout could not be readied, ctx ended, or the slot failed
-    on the adopted version too, which leaves it broken as any slot. A trial or a
-    way back that a stop cut leaves the slot provisioning and marked (triedKey):
+    was down, the version is no longer installed (what ran may not be it),
+    its checkout could not be readied, ctx ended, or the slot failed on the
+    adopted version too, which leaves it broken as any slot. A trial or a way
+    back that a stop cut leaves the slot provisioning and marked (triedKey):
     the provisioning that the daemon's next reconcile resumes is its way back.
 
 func (m *Manager) Unpin(ctx context.Context, slot store.Slot) error
@@ -46426,9 +46428,9 @@ type ToolTrial struct {
 	Fingerprint string `json:"fingerprint"`
 	// At is the trial, or the last look that found the base unchanged.
 	At time.Time `json:"at"`
-	// Unproven: the failure says nothing about the version (the slot's setup
-	// then failed on the adopted one too, or nothing ran on it), which is tried again after
-	// toolRetryAfter whatever the fingerprint.
+	// Unproven: the failure says nothing about the version, or not yet: the
+	// slot has not passed on the adopted one since (confirmTrial). The version
+	// is tried again after toolRetryAfter whatever the fingerprint.
 	Unproven bool `json:"unproven,omitempty"`
 }
     ToolTrial is a failed trial of a tool version in a pool (KVPoolToolTrial).
