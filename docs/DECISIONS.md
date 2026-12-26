@@ -9854,6 +9854,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     outlives the round, such a start loads no project config anyway (`--setting-sources user`), and without the entry
     it would stop at the same question.
   - Tests: TestEnsureTrustClaudeTrustsTheMainCloneToo.
+- **A Claude Code that never reports its status does not get past its start** (2026-12-26). Claude Code asks its terminal
+  once, as it starts, whether it takes a status, and reports one only after a reply. When that reply does not come in
+  time (a loaded machine), it reports nothing as long as it runs. herdr-core types only into an agent that reports
+  itself at rest, so such an agent took no prompt, and no park, quit or restart could end it either.
+  - After the trust dialog and the composer gate, the start waits up to 30 s (`reportWait`) for the first report: Claude
+    Code alone, and only where the backend needs a status (`herdr.Pane.NoStatus`).
+  - One still silent then gets one SIGTERM, on three proofs: its screen shows a composer and no dialog, a program of its
+    kind leads the pane, and that is the process, by pid and start, seen right after the launch. Without one of them the
+    start goes on as before, with a log line. No key is typed: the screen cannot tell a draft from a placeholder.
+  - The start then fails (`ErrNeverReported`), and StartAgent runs it once more, whole, with the same arguments
+    (`agents.silent_restarted`). Silent twice, the caller gets the failure, and the pane is a shell.
+  - Between the two, once the shell is back, the row goes from live back to starting, compare-and-set. An observe pass
+    that saw the silent process had made it live, and the next look over the empty pane (a pass, or the ended process's
+    own SessionEnd hook) would lose it under the second start. The first process's waiting session id goes too, and an
+    older snapshot no longer counts for the row. A row already lost stays lost, and the second start makes a new one.
+  - Accepted: a draft typed in the first 30 s goes with the process, and one that ignores SIGTERM fails the start.
+  - Rejected: quitting with keys (an enter could submit a draft), and quitting a silent agent found later (built first,
+    dropped: nothing proves which process that is, nor that it rests).
+  - Tests: `silent_test.go` (agents and herdrshim).
 
 ## Screens and commands
 

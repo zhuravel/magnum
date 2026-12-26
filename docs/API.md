@@ -806,6 +806,11 @@ const EventSessionIDMissing = "agents.session_id_missing"
     and Manager when a session's first turn ends without a session id from herdr
     (see sessionIDMissing).
 
+const EventSilentRestart = "agents.silent_restarted"
+    EventSilentRestart (info) is recorded when StartAgent starts a role once
+    more because its agent never reported a status and was ended: the role,
+    the session, the pane and how many seconds the report was waited for.
+
 const EventTrustDialogAnswered = "agents.trust_dialog_answered"
     EventTrustDialogAnswered is the event kind recorded (subject
     "pr:<owner>/<name>#<N>") each time a trust dialog is answered.
@@ -1003,6 +1008,10 @@ var ErrIdentityUnavailable = errors.New("its GitHub env cannot be made now")
 var ErrLoginChanged = errors.New("the session is not as it was proven")
     ErrLoginChanged is ReplaceLoggedOut's answer when the session is not as
     LoginStuck had proven it: nothing was done.
+
+var ErrNeverReported = errors.New("the agent ran but never reported its status, so it was ended")
+    ErrNeverReported is a start whose agent ran and never reported its status:
+    it was ended, and its pane is a shell again.
 
 var ErrNoIdentity = errors.New("the identity is not declared")
     ErrNoIdentity is Deps.IdentityEnv's error for an identity that is not
@@ -1956,7 +1965,8 @@ type Deps struct {
 	// processes of a command it proved an own run of magnum (ownShell,
 	// captureJob), EndLeftovers what an agent left running, and
 	// ReplaceLoggedOut the one process of an agent it proved stuck on a lost
-	// login. nil = nothing is ever signalled, so a
+	// login, and StartAgent the one it launched that never reported its status.
+	// nil = nothing is ever signalled, so a
 	// Manager built without it (a test's) cannot reach a real process.
 	Signal func(pid int, sig syscall.Signal) error
 	// HeldVolume answers, for the folder dir of a pane on a hint backend
@@ -3489,6 +3499,11 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
     started_at = the launch (an agent launched here) and state live. A fresh
     session's id appears only after the first prompt; Prompt, Observe and
     RecordSessionID record it then. Preflight is the caller's job.
+
+    A Claude Code that never reports its status, on a backend that types only
+    into an agent that does (herdr-core), is ended (awaitReport), and the
+    start runs once more, whole, with the same arguments (EventSilentRestart);
+    silent again, the start fails with ErrNeverReported, its pane a shell.
 
 func (m *Manager) StopShell(ctx context.Context, run store.Run) error
     StopShell stops the command a shell role's run (the cut run) left running
@@ -35508,6 +35523,11 @@ type Pane struct {
 	Tokens                map[string]string `json:"tokens,omitempty"`
 	// BlockKind is AgentInfo.BlockKind of the pane's agent.
 	BlockKind string `json:"-"`
+	// NoStatus says that the pane's agent runs and reports no status at all,
+	// on a backend that types only into an agent that reports itself at rest
+	// (the terminal shim's pane.get alone says it): no prompt goes to it. An
+	// agent that reports the word unknown reports.
+	NoStatus bool `json:"-"`
 }
     Pane is a herdr pane (PaneInfo). Nullable strings decode to "".
 
@@ -53696,7 +53716,8 @@ func (s *Shim) PaneClose(ctx context.Context, paneID string) error
 func (s *Shim) PaneGet(ctx context.Context, paneID string) (herdr.Pane, error)
     PaneGet is the pane (Get) and the agent it runs, from its foreground (the
     Get's where the backend reads it there, else its Process): an agent's kind
-    and status, or none.
+    and status, or none. It alone says that an agent reports no status where
+    Send needs one (herdr.Pane.NoStatus).
 
 func (s *Shim) PaneProcessInfo(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
     PaneProcessInfo is the pane's shell and foreground (Process); a pid the

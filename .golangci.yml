@@ -267,9 +267,6 @@ linters:
       # tree. Split one, delete its name. Each name sits between the backticks golangci-lint prints, so
       # `(*Engine).prepare` does not also cover prepareFix.
       - linters: [gocyclo]
-        path: internal/agents/start\.go
-        text: "`\\(\\*Manager\\)\\.StartAgent`"
-      - linters: [gocyclo]
         path: internal/cli/
         text: "`(fixMain|prsSource)`"
       - linters: [gocyclo]

@@ -90,7 +90,25 @@ import (
 // started_at = the launch (an agent launched here) and state live. A fresh session's id appears only after the first prompt;
 // Prompt, Observe and RecordSessionID record it then. Preflight is the
 // caller's job.
+//
+// A Claude Code that never reports its status, on a backend that types only
+// into an agent that does (herdr-core), is ended (awaitReport), and the start
+// runs once more, whole, with the same arguments (EventSilentRestart); silent
+// again, the start fails with ErrNeverReported, its pane a shell.
 func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role, paneID, resume string) error {
+	err := m.startAgent(ctx, pr, role, paneID, resume)
+	silent, ok := errors.AsType[*silentStart](err)
+	if !ok {
+		return err
+	}
+	m.event(ctx, m.prSubject(ctx, pr.ID), "info", EventSilentRestart,
+		fmt.Sprintf("%s ran for %s and never reported its status, so it could take no prompt: ended, and started once more", role.Name, silent.waited),
+		map[string]any{"role": role.Name, "session": silent.session, "pane": silent.pane, "waited_seconds": int(silent.waited.Seconds())})
+	return m.startAgent(ctx, pr, role, paneID, resume)
+}
+
+// startAgent is one start of StartAgent's.
+func (m *Manager) startAgent(ctx context.Context, pr store.PR, role config.Role, paneID, resume string) error {
 	r := Role(role.Name)
 	if role.IsShell() {
 		return fmt.Errorf("agents: start pr %d %s: %w", pr.Number, r, ErrNotAgent)
@@ -227,24 +245,12 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		}
 	}
 
-	if _, err := m.d.Herdr.WaitIdleShell(ctx, paneID, IdleShellTimeout); err != nil {
-		if herdr.IsTimeout(err) {
-			return fmt.Errorf("agents: start %s: pane %s: %w: %w", name, paneID, ErrBusy, m.volumeHint(ctx, err, paneID, checkout))
-		}
-		return fmt.Errorf("agents: start %s: pane %s: %w", name, paneID, err)
-	}
-	wrapper, err := m.Wrapper(ctx, kindName)
+	wrapper, err := m.launchShell(ctx, kindName, name, paneID, checkout)
 	if err != nil {
 		return err
 	}
-	if err := m.bypassWrapper(ctx, kindName, paneID); err != nil {
-		return fmt.Errorf("agents: start %s: %w", name, m.volumeHint(ctx, err, paneID, checkout))
-	}
 	noDaemon := m.noDaemonFor(ctx, pr, r, kindName, sess, snap)
-	dir := store.Deref(sess.Cwd)
-	if dir == "" {
-		dir = paneIndex(snap)[paneID].Cwd
-	}
+	dir := cmp.Or(store.Deref(sess.Cwd), paneIndex(snap)[paneID].Cwd)
 	if dir != "" {
 		if err := m.EnsureTrust(ctx, kindName, dir); err != nil {
 			m.logErr(ctx, err, "%v (the trust dialog fallback still applies)", err)
@@ -262,17 +268,58 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	m.recordProject(ctx, pr.ID, role, dir, project)
 	m.noteSessionProject(ctx, sess.ID, kindName, project)
 	opts := herdr.AgentStartOptions{Name: name, Kind: kindName, PaneID: paneID, Timeout: AgentStartTimeout, Args: args}
+	l := launch{sess: sess, role: r, kind: kindName, ref: ref, dir: dir, checkout: checkout, opts: opts, noDaemon: noDaemon}
 	launched := m.now()
-	gate := trustGate{since: launched} // a fresh agent was never prompted
-	started := func(a herdr.AgentInfo) error {
-		if err := m.markStarted(ctx, sess, a, name, kindName, resume, launched); err != nil {
-			return err
-		}
-		if onFallback {
-			m.startedOnFallback(ctx, sess, role, model)
-		}
-		return nil
+	a, err = m.launchAgent(ctx, l, trustGate{since: launched}) // a fresh agent was never prompted
+	if err != nil {
+		return err
 	}
+	if err := m.markStarted(ctx, sess, a, name, kindName, resume, launched); err != nil {
+		return err
+	}
+	if onFallback {
+		m.startedOnFallback(ctx, sess, role, model)
+	}
+	return nil
+}
+
+// launchShell waits for the idle shell of paneID, where agent name of kind is
+// about to be launched, and reports whether the kind runs through a shell
+// wrapper there (Wrapper; one under wrapper "bypass" is removed first).
+func (m *Manager) launchShell(ctx context.Context, kind, name, paneID, checkout string) (wrapper bool, err error) {
+	if _, err := m.d.Herdr.WaitIdleShell(ctx, paneID, IdleShellTimeout); err != nil {
+		if herdr.IsTimeout(err) {
+			return false, fmt.Errorf("agents: start %s: pane %s: %w: %w", name, paneID, ErrBusy, m.volumeHint(ctx, err, paneID, checkout))
+		}
+		return false, fmt.Errorf("agents: start %s: pane %s: %w", name, paneID, err)
+	}
+	wrapper, err = m.Wrapper(ctx, kind)
+	if err != nil {
+		return false, err
+	}
+	if err := m.bypassWrapper(ctx, kind, paneID); err != nil {
+		return false, fmt.Errorf("agents: start %s: %w", name, m.volumeHint(ctx, err, paneID, checkout))
+	}
+	return wrapper, nil
+}
+
+// launch is what a start launches: the agent of its session, role and kind
+// at ref, in the folder dir of the PR's checkout, with opts, whose args keep
+// the kind's daemon off when noDaemon.
+type launch struct {
+	sess          store.Session
+	role          Role
+	kind          string
+	ref           paneRef
+	dir, checkout string
+	opts          herdr.AgentStartOptions
+	noDaemon      bool
+}
+
+// launchAgent starts l's agent, takes it through its startup dialogs (gate)
+// and waits for its first report where one is needed (awaitReport).
+func (m *Manager) launchAgent(ctx context.Context, l launch, gate trustGate) (a herdr.AgentInfo, err error) {
+	name, paneID, opts, prID := l.ref.name, l.ref.pane, l.opts, l.sess.PRID
 	res, err := m.agentStart(ctx, opts)
 	// agent_pane_busy or agent_start_input_failed right after the idle-shell
 	// check is a race with the shell's startup (rc files, mise hooks): wait
@@ -293,25 +340,26 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 		}
 		res, err = m.agentStart(ctx, opts)
 	}
+	first := m.silentProcess(ctx, paneID, l.kind)
 	if err != nil {
-		if noDaemon { // the CLI's own error line, never herdr's message, which may echo the launch line
-			m.noDaemonDied(ctx, kindName, m.paneError(ctx, paneID))
+		if l.noDaemon { // the CLI's own error line, never herdr's message, which may echo the launch line
+			m.noDaemonDied(ctx, l.kind, m.paneError(ctx, paneID))
 		}
 		// agent_not_ready: blocked during startup, e.g. at a trust dialog.
 		if ctx.Err() == nil && (herdr.IsCode(err, codeAgentNotReady) || herdr.IsCode(err, herdr.CodeAgentBlocked) || herdr.IsTimeout(err)) {
-			if a, ok := m.startAfterTrustDialog(ctx, pr.ID, r, kindName, ref, dir, gate); ok {
-				return started(m.composerGate(ctx, pr.ID, r, kindName, ref, dir, gate, withPane(a, paneID)))
+			if a, ok := m.startAfterTrustDialog(ctx, prID, l.role, l.kind, l.ref, l.dir, gate); ok {
+				return m.awaitReport(ctx, l, first, m.composerGate(ctx, prID, l.role, l.kind, l.ref, l.dir, gate, withPane(a, paneID)))
 			}
 		}
-		return fmt.Errorf("agents: start %s in %s: %w", name, paneID, m.volumeHint(ctx, mapHerdr(err), paneID, checkout))
+		return a, fmt.Errorf("agents: start %s in %s: %w", name, paneID, m.volumeHint(ctx, mapHerdr(err), paneID, l.checkout))
 	}
 	a = withPane(res.Agent, paneID)
 	if a.AgentStatus == herdr.StatusBlocked {
-		if b, ok := m.startAfterTrustDialog(ctx, pr.ID, r, kindName, ref, dir, gate); ok {
+		if b, ok := m.startAfterTrustDialog(ctx, prID, l.role, l.kind, l.ref, l.dir, gate); ok {
 			a = withPane(b, paneID)
 		}
 	}
-	return started(m.composerGate(ctx, pr.ID, r, kindName, ref, dir, gate, a))
+	return m.awaitReport(ctx, l, first, m.composerGate(ctx, prID, l.role, l.kind, l.ref, l.dir, gate, a))
 }
 
 // agentStart is the backend's AgentStart of opts. A failure after the
