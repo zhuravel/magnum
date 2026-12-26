@@ -418,11 +418,12 @@ func learnAgents(h agents.Herdr, a *app.App) func(st *store.Store, cfg *config.C
 // titles and pane labels by the scratch row's title (scratchOwner), its
 // gate reading the work through refusals (paneAgent.refusals). They
 // share the App's manager's deaths on a no_daemon flag
-// (agents.Deps.NoDaemonDeaths), so a Codex launch that died on
-// --no-daemon in a review pane turns it off for the learn agents too.
+// (agents.Deps.NoDaemonDeaths) and its signaler (App.Signal), so a Codex launch that died on
+// --no-daemon in a review pane turns it off for the learn agents too, and
+// a silent Claude Code of theirs is ended in its start.
 func learnAgentDeps(h agents.Herdr, a *app.App, st *store.Store, cfg *config.Config, layout paths.Layout, refusals agents.WorkReader) agents.Deps {
 	d := agents.Deps{Herdr: h, Store: st, Runner: a.Runner, Config: cfg, Layout: layout, Tag: LearnAgentTag, OwnerName: scratchOwner,
-		Log: app.Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "learn"}, HookSocket: a.HookSocket, Refusals: refusals}
+		Log: app.Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "learn"}, HookSocket: a.HookSocket, Refusals: refusals, Signal: a.Signal}
 	if a.HookFailures != nil {
 		d.HookFailure = a.SendHookFailure
 	}

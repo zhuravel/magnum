@@ -122,7 +122,7 @@ func newTestApp(t *testing.T, layout paths.Layout, opts Options) (*App, error) {
 func TestNewWiresEverything(t *testing.T) {
 	a, layout := testApp(t, Options{})
 	if a.Store == nil || a.Herdr == nil || a.Git == nil || a.Slots == nil || a.Inventory == nil ||
-		a.Agents == nil || a.Cleanup == nil || a.Notify == nil || a.MySQL == nil {
+		a.Agents == nil || a.Cleanup == nil || a.Notify == nil || a.MySQL == nil || a.Signal == nil {
 		t.Fatalf("missing component: %+v", a)
 	}
 	// A tool trial needs the config's ready probes; the runner's fake then stops it at its fetch.

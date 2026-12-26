@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -549,6 +550,23 @@ func TestThePaneAgentsShareTheAppsDeathsOnTheNoDaemonFlag(t *testing.T) {
 	a.Agents = nil // a CLI process: no review manager to share with
 	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}, nil); d.NoDaemonDeaths != nil {
 		t.Fatalf("learn deps' NoDaemonDeaths = %p without an App manager, want nil", d.NoDaemonDeaths)
+	}
+}
+
+// The pane agents' managers signal through the App (App.Signal), so a silent
+// Claude Code of theirs is ended in its start too; an App without one gives
+// them none.
+func TestThePaneAgentsSignalThroughTheApp(t *testing.T) {
+	storetest.Parallel(t)
+	var got []int
+	a := &app.App{Runner: &execx.Fake{}, Signal: func(pid int, _ syscall.Signal) error { got = append(got, pid); return nil }}
+	d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}, nil)
+	if d.Signal == nil || d.Signal(42, syscall.SIGTERM) != nil || !slices.Equal(got, []int{42}) {
+		t.Fatalf("the App's signaler got %v, want 42", got)
+	}
+	a.Signal = nil
+	if d := learnAgentDeps(newEvalHerdr(), a, nil, nil, paths.Layout{}, nil); d.Signal != nil {
+		t.Fatal("deps signal without the App's signaler")
 	}
 }
 

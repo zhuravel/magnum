@@ -5309,6 +5309,9 @@ type App struct {
 	// which handles them on a goroutine of its own; nil without a hook
 	// socket.
 	HookFailures chan HookFailure
+	// Signal is the agents managers' (agents.Deps.Signal): the App's own and
+	// the pane agents' (engine.FromApp). New sets syscall.Kill.
+	Signal func(pid int, sig syscall.Signal) error
 
 	// Panes is the stack of magnum's panes (OpenPanes) on their binding,
 	// where the registry's ids came from (Panes.Binding): its Agents is the

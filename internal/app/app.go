@@ -166,6 +166,9 @@ type App struct {
 	// which handles them on a goroutine of its own; nil without a hook
 	// socket.
 	HookFailures chan HookFailure
+	// Signal is the agents managers' (agents.Deps.Signal): the App's own and
+	// the pane agents' (engine.FromApp). New sets syscall.Kill.
+	Signal func(pid int, sig syscall.Signal) error
 
 	// Panes is the stack of magnum's panes (OpenPanes) on their binding,
 	// where the registry's ids came from (Panes.Binding): its Agents is the
@@ -489,11 +492,12 @@ func (a *App) wire() {
 	// The agents manager first: the others read its agents through the
 	// herdr it binds to its registry (agents.Manager.Herdr; on herdr the
 	// same client).
+	a.Signal = syscall.Kill
 	a.Agents = agents.New(agents.Deps{
 		Herdr: a.Panes.Agents, Store: a.Store, Runner: a.Runner, Config: cfg, Layout: a.Layout, Tag: a.AgentTag,
 		IdentityEnv: a.identityEnv, FixerEnv: identity.FixerEnv(cfg), Log: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "agents"},
 		Toast:        a.toastAsync,
-		Signal:       syscall.Kill, // StopShell's, for a command it proved its own
+		Signal:       a.Signal, // StopShell's, for a command it proved its own
 		SkipGoneDirs: true,
 		HookSocket:   a.HookSocket, // the panes' MAGNUM_HOOK_SOCKET while the daemon listens
 		HookFailure:  a.hookFailure(),
