@@ -29943,13 +29943,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     one transaction takes the slot (`store.TakeSpareSlot`): it must be free, unpinned and unheld, and another such slot
     must stay for a round. It goes to provisioning, so no new state is needed. The guard runs right before the reset, so
     a person's commit made meanwhile stays. The slot then runs setup, post_checkout, reset_db, a round's prepare and
-    ready commands and its `ruby -v` check. The candidate must still be installed, mise installs none by itself
-    (`MISE_AUTO_INSTALL_DISABLE_TOOLS`), and `MISE_<TOOL>_VERSION` in the environment of mise itself keeps each setup
-    command on it, also after one that wrote the mise file.
+    ready commands and its `ruby -v` check, which is of the version tried and not of a pin those commands may have
+    written. The candidate must still be installed, before the trial and before its adoption, and mise installs none by
+    itself (`MISE_AUTO_INSTALL_DISABLE_TOOLS`). `MISE_<TOOL>_VERSION` in the environment of mise itself, for all of the
+    pool's tools, keeps each setup command on its version, also after one that wrote the mise file, and so it does on
+    the way back.
   - The way back. A slot that a trial took is marked by its id (kv `slot.<id>.tool_trial`) until all of that passed on
     the version it ends on. After a failure the same proof runs on the adopted version, and so it does when a start or a
     repair finds the mark, since a reset_db cut short leaves half a database. A slot that fails there is broken. One
-    whose guard refuses, or whose service is down, waits as provisioning.
+    whose guard refuses, or whose service is down, waits as provisioning. The failure is recorded as unproven, and the
+    way back that passes confirms it, also after a restart: the mark carries that there is one to confirm.
   - A failure is one info event and a line in `magnum status` and doctor. It holds until the fingerprint of the base's
     lockfiles and pins changes, and a day at least: once a day the heavy worker fetches the base and compares it with the
     commit that was tried. A failure that says nothing about the version is tried again after a
@@ -29962,7 +29965,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     copy the main clone's file over the rendered one, and the slot would then run another version.
   - A slot in use since before this change still names the selector, and a continued round runs no checkout. The
     reconcile starts with those slots and gives their files the adopted version (`PinTools`), unless a person holds the
-    slot. An older exact version stays there until the next checkout, whose post_checkout installs for the new one.
+    slot, and changes no other entry. An older exact version stays there until the next checkout, whose post_checkout installs for the new one.
   - A resumed release renders the file and looks at its dependencies again, whatever its steps say. On 2026-12-25 the
     corrected config reached none of the slots stuck at `deps`, whose render_mise was done; one stuck at the schema
     reload has done `deps` too, on the version that fails.

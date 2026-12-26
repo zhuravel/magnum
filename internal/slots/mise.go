@@ -213,10 +213,16 @@ func (m *Manager) renderMiseFile(ctx context.Context, sl store.Slot, pool config
 	if err != nil {
 		return err
 	}
+	return m.writeTrusted(ctx, sl, name, out)
+}
+
+// writeTrusted writes out as the slot's local mise file name (writeMiseLocal)
+// and trusts it with mise.
+func (m *Manager) writeTrusted(ctx context.Context, sl store.Slot, name string, out []byte) error {
 	if err := writeMiseLocal(sl.Path, name, out); err != nil {
 		return err
 	}
-	_, err = m.d.Run.Run(ctx, execx.Cmd{
+	_, err := m.d.Run.Run(ctx, execx.Cmd{
 		Name: m.mise, Args: []string{"-C", sl.Path, "trust", filepath.Join(sl.Path, name)}, Dir: sl.Path,
 		Mutates: true, Label: "mise trust " + sl.Name,
 	})

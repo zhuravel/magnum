@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"regexp"
@@ -348,8 +349,8 @@ func (m *Manager) toolFingerprint(ctx context.Context, dir, rev string) (string,
 	return hashLines(files), nil
 }
 
-// PinTools renders the local mise file of each slot of pool in use that
-// still names a selector for one of its mise_tools, as slots checked out
+// PinTools writes the adopted version into the local mise file of each slot
+// of pool in use that still names a selector for one of its mise_tools, as slots checked out
 // before their pool's versions were exact do: a continued round runs no
 // checkout, so it would run whatever is installed next. A slot that is
 // pinned, held or a person's (GuardLive) waits for the next call, and a file
@@ -368,7 +369,7 @@ func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error {
 		if !slices.Contains([]string{store.SlotClaimed, store.SlotBusy, store.SlotHeld}, sl.State) {
 			continue
 		}
-		if err := m.pinTools(ctx, sl, pool, tools); err != nil {
+		if err := m.pinTools(ctx, sl, tools); err != nil {
 			if _, held := AsHold(err); !held {
 				errs = append(errs, fmt.Errorf("slots: the tool versions of %s: %w", sl.Name, err))
 			}
@@ -377,39 +378,54 @@ func (m *Manager) PinTools(ctx context.Context, pool config.Pool) error {
 	return errors.Join(errs...)
 }
 
-func (m *Manager) pinTools(ctx context.Context, sl store.Slot, pool config.Pool, tools map[string]string) error {
-	floats, err := namesSelector(sl.Path, MiseLocalName(sl.MainClone), tools)
-	if err != nil || !floats {
+// pinTools changes the entries of sl's file at an open selector and nothing
+// else: another tool's exact version is the one sl's installs are for.
+func (m *Manager) pinTools(ctx context.Context, sl store.Slot, tools map[string]string) error {
+	name := MiseLocalName(sl.MainClone)
+	b, err := readRendered(sl.Path, name)
+	if err != nil {
 		return err
+	}
+	have, pin := miseToolVersions(b), map[string]string{}
+	for tool, version := range tools {
+		if openSelectorRe.MatchString(have[tool]) && have[tool] != version {
+			pin[tool] = version
+		}
+	}
+	if len(pin) == 0 {
+		return nil
 	}
 	if err := m.GuardLive(ctx, sl); err != nil {
 		return err
 	}
-	return m.renderMiseFile(ctx, sl, pool, tools)
+	out, err := RenderMiseLocal(b, nil, nil, pin)
+	if err != nil {
+		return err
+	}
+	return m.writeTrusted(ctx, sl, name, out)
 }
 
-// namesSelector reports whether the mise file name of checkout, rendered by
-// magnum, has one of tools at an open selector instead of its version.
-func namesSelector(checkout, name string, tools map[string]string) (bool, error) {
+// readRendered reads the mise file name of checkout; nil when there is none
+// or magnum did not render it. One over pinFileMax is an error.
+func readRendered(checkout, name string) ([]byte, error) {
 	root, err := os.OpenRoot(checkout)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer root.Close()
 	if ok, err := renderedByMagnum(root, name); err != nil || !ok {
-		return false, err
+		return nil, err
 	}
-	b, err := root.ReadFile(name)
+	f, err := root.Open(name)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	have := miseToolVersions(b)
-	for tool, version := range tools {
-		if openSelectorRe.MatchString(have[tool]) && have[tool] != version {
-			return true, nil
-		}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, pinFileMax+1))
+	if err == nil && len(b) > pinFileMax {
+		err = fmt.Errorf("%s is larger than %d bytes", name, pinFileMax)
 	}
-	return false, nil
+	return b, err
 }
 
 // ToolCandidate is an installed version of a pool's tool that a trial may

@@ -1167,3 +1167,35 @@ func TestATrialThatPassedWithoutItsVersionAdoptsNothing(t *testing.T) {
 	h.installed["ruby"] = append(slices.Clone(gone), "4.1.0")
 	h.wantCandidate("4.1.0")
 }
+
+// PinTools changes the entries at a selector alone: another tool's exact
+// version, whose installs are the slot's, and the rest of the file stay. A
+// file too large to read is an error and stays as it is.
+func TestPinToolsChangesOnlyTheEntriesAtASelector(t *testing.T) {
+	h := rubyPool(t)
+	sl, _ := h.claimedCheckout(7, h.shaPR7)
+	h.pool.MiseTools["node"] = "22"
+	h.pool.MiseTools["go"] = "1"
+	h.installed["node"] = []string{"22.2.0"}
+	h.installed["go"] = []string{"1.25.0"}
+	file := filepath.Join(sl.Path, MiseLocalDotted)
+	render := func(env, ruby string) string {
+		out, err := RenderMiseLocal(nil, nil, map[string]string{"MINE": env}, map[string]string{"ruby": ruby, "node": "22.1.0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	writeFile(t, file, render("1", "4"))
+	if err := h.m.PinTools(h.ctx, h.pool); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFile(t, file), render("1", "4.0.10"); got != want {
+		t.Fatalf("file = %q, want %q", got, want)
+	}
+	large := render(strings.Repeat("x", pinFileMax), "4")
+	writeFile(t, file, large)
+	if err := h.m.PinTools(h.ctx, h.pool); err == nil || readFile(t, file) != large {
+		t.Fatalf("PinTools on a large file = %v", err)
+	}
+}
