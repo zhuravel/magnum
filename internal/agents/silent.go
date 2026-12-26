@@ -100,11 +100,12 @@ func leaderRuns(pi herdr.ProcessInfo, kind string) bool {
 // the start too (reported).
 //
 // The signal needs a screen with a composer, no dialog and no turn, and the
-// same process, by pid and start, leading the pane; then, since the process
-// table can be slow to read, still no report, the same screen, and hooks that
-// named no prompt since the launch. Without one of them, or with no composer
-// in time (reportLimit), the start goes on as if the agent had reported. No key
-// is typed, no group signalled, no SIGKILL sent.
+// proof of stillSilent, the screen looked at again after it; then the row goes
+// back to starting (startOver), and stillSilent must hold once more, right
+// before the signal. Without one of them, or with no composer in time
+// (reportLimit), the start goes on as if the agent had reported, and marks the
+// row live as any start does. No key is typed, no group signalled, no SIGKILL
+// sent.
 func (m *Manager) awaitReport(ctx context.Context, l launch, first execx.Process, a herdr.AgentInfo) (herdr.AgentInfo, error) {
 	if first.PID == 0 {
 		return a, nil
@@ -115,7 +116,7 @@ func (m *Manager) awaitReport(ctx context.Context, l launch, first execx.Process
 	var shown time.Time // when the composer first showed
 	waited := func() bool { return !shown.IsZero() && m.now().Sub(shown) >= reportWait }
 	for range int(reportLimit / reportPoll) {
-		if b, done, err := m.reported(looks, l, a); done {
+		if b, seen, err := m.reported(looks, l, a); seen == seenDone {
 			return b, err
 		}
 		if shown.IsZero() && atComposer(m.readVisible(looks, l.ref)) {
@@ -128,15 +129,22 @@ func (m *Manager) awaitReport(ctx context.Context, l launch, first execx.Process
 	if err := ctx.Err(); err != nil {
 		return a, fmt.Errorf("agents: start in pane %s: the wait for its agent's first report: %w", pane, err)
 	}
-	proven := waited() && atComposer(m.readVisible(looks, l.ref))
-	if proven {
-		same := m.silentProcess(looks, pane, l.kind).Same(first)
-		if b, done, err := m.reported(looks, l, a); done {
+	seen := seenNothing
+	if waited() && atComposer(m.readVisible(looks, l.ref)) {
+		var b herdr.AgentInfo
+		var err error
+		b, seen, err = m.stillSilent(looks, l, first, a)
+		if seen == seenSilent && atComposer(m.readVisible(looks, l.ref)) {
+			m.startOver(ctx, l.sess) // it can wait for a pass, so the look after it is the last before the signal
+			b, seen, err = m.stillSilent(looks, l, first, a)
+		} else if seen == seenSilent {
+			seen = seenNothing
+		}
+		if seen == seenDone {
 			return b, err
 		}
-		proven = same && atComposer(m.readVisible(looks, l.ref)) && !m.hooksWorkedSince(l.sess.ID, l.at)
 	}
-	if !proven {
+	if seen != seenSilent {
 		m.logf("agents: start of %s in pane %s: its agent reported no status within %s, and is not proven to be the one launched, silent and at rest at its composer: left as it is",
 			l.role, pane, m.now().Sub(began).Round(time.Second))
 		return a, nil
@@ -144,25 +152,49 @@ func (m *Manager) awaitReport(ctx context.Context, l launch, first execx.Process
 	return a, m.endSilent(ctx, l, first, began)
 }
 
-// reported reads whether l's agent reported its status: then a with it, done.
-// A pane back at its shell is done too, with the error of an agent that ended
-// in its start; one that shows neither (another program, a failed read) is
-// not.
-func (m *Manager) reported(ctx context.Context, l launch, a herdr.AgentInfo) (_ herdr.AgentInfo, done bool, err error) {
+// seen is what a look at a launched agent's pane shows (reported).
+type seen int
+
+const (
+	seenNothing seen = iota // nothing certain: a failed read, another program
+	seenSilent              // the agent runs and reports no status
+	seenDone                // it reported, or its start failed (with an error)
+)
+
+// reported looks at l's pane for its agent's first report: a with it, once
+// there is one. A pane back at its shell, or gone, is a start that failed, with
+// that error.
+func (m *Manager) reported(ctx context.Context, l launch, a herdr.AgentInfo) (herdr.AgentInfo, seen, error) {
 	p, err := m.d.Herdr.PaneGet(ctx, l.ref.pane)
-	if err != nil || p.NoStatus {
-		return a, false, nil //nolint:nilerr // the next look reads it again
-	}
-	if p.Agent == l.kind {
+	switch {
+	case isGone(err):
+		return a, seenDone, fmt.Errorf("agents: start %s in %s: %w", l.ref.name, l.ref.pane, err)
+	case err != nil:
+		return a, seenNothing, nil //nolint:nilerr // the next look reads it again
+	case p.NoStatus:
+		return a, seenSilent, nil
+	case p.Agent == l.kind:
 		a.AgentStatus = p.AgentStatus
-		return a, true, nil
+		return a, seenDone, nil
 	}
 	if pi, err := m.d.Herdr.PaneProcessInfo(ctx, l.ref.pane); err != nil || !herdr.IdleShell(pi) {
-		return a, false, nil //nolint:nilerr // as above
+		return a, seenNothing, nil //nolint:nilerr // as above
 	}
 	m.startOver(ctx, l.sess)
-	return a, true, fmt.Errorf("agents: start %s in %s: %w", l.ref.name, l.ref.pane, &herdr.Error{Method: "agent.start", Code: herdr.CodeAgentNotFound,
+	return a, seenDone, fmt.Errorf("agents: start %s in %s: %w", l.ref.name, l.ref.pane, &herdr.Error{Method: "agent.start", Code: herdr.CodeAgentNotFound,
 		Message: "the agent ended in its startup: its shell is back in the foreground"})
+}
+
+// stillSilent is reported's look, silent only while first, by pid and start,
+// leads the pane and l's hooks named no prompt since the launch. The process
+// table, which can be slow, is read first.
+func (m *Manager) stillSilent(ctx context.Context, l launch, first execx.Process, a herdr.AgentInfo) (herdr.AgentInfo, seen, error) {
+	same := m.silentProcess(ctx, l.ref.pane, l.kind).Same(first)
+	a, what, err := m.reported(ctx, l, a)
+	if what == seenSilent && (!same || m.hooksWorkedSince(l.sess.ID, l.at)) {
+		what = seenNothing
+	}
+	return a, what, err
 }
 
 // atComposer reports whether a screen that was read shows a composer, whatever
@@ -172,12 +204,12 @@ func atComposer(text string, err error) bool {
 }
 
 // endSilent ends first, l's silent agent, with one SIGTERM and returns the
-// start's error. The row is starting again before the signal (startOver), and
-// once more after it, for a pass may see the process as it ends.
+// start's error. The caller put the row back to starting (startOver) and proved
+// the agent right before; the row goes back once more after the signal, for a
+// pass may see the process as it ends.
 func (m *Manager) endSilent(ctx context.Context, l launch, first execx.Process, began time.Time) error {
 	pane := l.ref.pane
 	m.dropHooksOf(l.sess.ID, first.PID)
-	m.startOver(ctx, l.sess)
 	if err := m.signal(first.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		m.dropHooksOf(l.sess.ID, 0)
 		return fmt.Errorf("agents: start in pane %s: its agent never reported its status: signal pid %d: %w", pane, first.PID, err)

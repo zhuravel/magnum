@@ -365,16 +365,33 @@ func TestASilentStartWithoutItsProofsGetsNoSignal(t *testing.T) {
 		c.observedOnce()
 		c.at(10*time.Second, do)
 	}
-	// slowly has do happen while the last look reads the process table.
-	slowly := func(c *silentClaudes, do func()) {
+	// during has do happen while the process table is read for the nth time:
+	// 1 is the launch's, 2 the proof's, 3 the last look's, right before the
+	// signal and after the row went back to starting.
+	during := func(c *silentClaudes, n int, do func()) {
 		c.ps(func(read int, out string) (string, error) {
-			if read == 2 {
+			if read == n {
 				do()
 			}
 			return out, nil
 		})
 	}
-	reports := []string{"a report at the last look", "a report during the process table"} // and the start uses it
+	slowly := func(c *silentClaudes, do func()) { during(c, 2, do) }
+	unread := func(c *silentClaudes, n int) {
+		f := &failingGet{Shim: c.e.m.d.Herdr.(*herdrshim.Shim)}
+		c.e.m.d.Herdr = f
+		during(c, n, func() { f.err = errors.New("no answer") })
+	}
+	atLastLook := func(c *silentClaudes, do func()) {
+		c.observedOnce()
+		during(c, 3, func() {
+			if got := c.e.session(RoleClaude).State; got != store.SessionStarting {
+				t.Errorf("the row is %s at the last look, want it starting already", got)
+			}
+			do()
+		})
+	}
+	reports := []string{"a report at the last look", "a report during the process table", "a report right before the signal"} // and the start uses it
 	for name, set := range map[string]func(c *silentClaudes){
 		"a trust dialog":  func(c *silentClaudes) { c.screen = claudeTrustScreen },
 		"another dialog":  func(c *silentClaudes) { late(c, func() { show(c.b, c.pane, codexHooksScreen) }) },
@@ -391,9 +408,25 @@ func TestASilentStartWithoutItsProofsGetsNoSignal(t *testing.T) {
 		"a report during the process table": func(c *silentClaudes) {
 			slowly(c, func() { c.b.SetStatus(c.pane, KindClaude, terminal.StatusIdle) })
 		},
-		"a dialog during the process table": func(c *silentClaudes) { slowly(c, func() { show(c.b, c.pane, codexHooksScreen) }) },
-		"a turn during the process table":   func(c *silentClaudes) { slowly(c, func() { show(c.b, c.pane, rawComposerScreen(t)) }) },
-		"a turn on its screen":              func(c *silentClaudes) { late(c, func() { show(c.b, c.pane, rawComposerScreen(t)) }) },
+		"a report right before the signal": func(c *silentClaudes) {
+			atLastLook(c, func() { c.b.SetStatus(c.pane, KindClaude, terminal.StatusIdle) })
+		},
+		"a prompt right before the signal": func(c *silentClaudes) {
+			atLastLook(c, func() { c.hook(agenthooks.NameUserPromptSubmit, claudeSID, firstClaude) })
+		},
+		"another process right before the signal": func(c *silentClaudes) {
+			c.ps(func(read int, out string) (string, error) {
+				if read > 2 {
+					out = strings.Replace(out, "12:00:01", "12:00:40", 1)
+				}
+				return out, nil
+			})
+		},
+		"a status that cannot be read":                         func(c *silentClaudes) { unread(c, 2) },
+		"a status that cannot be read right before the signal": func(c *silentClaudes) { unread(c, 3) },
+		"a dialog during the process table":                    func(c *silentClaudes) { slowly(c, func() { show(c.b, c.pane, codexHooksScreen) }) },
+		"a turn during the process table":                      func(c *silentClaudes) { slowly(c, func() { show(c.b, c.pane, rawComposerScreen(t)) }) },
+		"a turn on its screen":                                 func(c *silentClaudes) { late(c, func() { show(c.b, c.pane, rawComposerScreen(t)) }) },
 		"a prompt its hooks named": func(c *silentClaudes) {
 			late(c, func() { c.hook(agenthooks.NameUserPromptSubmit, claudeSID, firstClaude) })
 		},
@@ -431,6 +464,37 @@ func TestASilentStartWithoutItsProofsGetsNoSignal(t *testing.T) {
 				t.Fatalf("status %q, want the report's", st)
 			}
 		})
+	}
+}
+
+// failingGet is a shim whose PaneGet fails with err once it is set.
+type failingGet struct {
+	*herdrshim.Shim
+	err error
+}
+
+func (f *failingGet) PaneGet(ctx context.Context, pane string) (herdr.Pane, error) {
+	if f.err != nil {
+		return herdr.Pane{}, f.err
+	}
+	return f.Shim.PaneGet(ctx, pane)
+}
+
+// A pane that goes away in the wait ends it: the start fails with that, and
+// writes no live row for a pane that does not exist.
+func TestAPaneGoneInTheWaitFailsItsStart(t *testing.T) {
+	c := newSilentClaudes(t)
+	f := &failingGet{Shim: c.e.m.d.Herdr.(*herdrshim.Shim)}
+	c.e.m.d.Herdr = f
+	c.at(20*time.Second, func() {
+		f.err = &herdr.Error{Method: "pane.get", Code: herdr.CodePaneNotFound, Message: "no such pane"}
+	})
+	if err := c.start(""); !herdr.IsCode(err, herdr.CodePaneNotFound) || errors.Is(err, ErrNeverReported) {
+		t.Fatalf("StartAgent = %v, want pane_not_found", err)
+	}
+	c.ended()
+	if took := c.e.clock.Now().Sub(c.launches[0]); took > 25*time.Second || !slices.Equal(c.rows(), []string{store.SessionStarting}) {
+		t.Fatalf("the start ended after %s, rows %v; want at once, and no live row", took, c.rows())
 	}
 }
 

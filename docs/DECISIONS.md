@@ -9861,12 +9861,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - After the trust dialog and the composer gate, the start waits for the first report: 30 s (`reportWait`) from the
     first look that shows the composer, 60 s (`reportLimit`) at most with the last looks. Claude Code alone, only where
     the backend needs a status (`herdr.Pane.NoStatus`), and only for a Manager that can signal (`Deps.Signal`; the pane
-    agents' have the App's). One whose process ends in the wait is a failed start.
+    agents' have the App's). One whose process ends or whose
+    pane goes away in the wait is a failed start.
   - One still silent then gets one SIGTERM, on these proofs: its screen shows a composer, no dialog and no turn, a
     program of its kind leads the pane, and that is the process, by pid and start, seen right after the launch. Status
     and screen are read once more after the process table, and its hooks must have named no prompt since the launch.
-    Without one of them the start goes on as before, with a log line. No key is typed: the screen cannot tell a draft
-    from a placeholder.
+    The row then goes back to starting, which can wait for a pass, so process, status and hooks are looked at a last
+    time right before the signal. A status that cannot be read is not silence. Without one of the proofs the start goes
+    on as before, with a log line, and marks its row live. No key is typed: the screen cannot tell a draft from a
+    placeholder.
   - The start then fails (`ErrNeverReported`), and StartAgent runs it once more, whole, with the same arguments
     (`agents.silent_restarted`). Silent twice, the caller gets the failure, and the pane is a shell.
   - The row goes from live back to starting, compare-and-set, before the signal and again once the shell is back. An
@@ -9881,6 +9884,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Accepted: a park between the two starts can be undone by the second: a park needs the PR's reservation.
   - Accepted: a daemon that is told to stop during the wait finishes it, the second start too.
   - Accepted: when a model's limit ends between the two starts, the factory's launch record can name the other model.
+  - Accepted: a resume that is silent twice falls to the caller's fresh start, which loses the conversation.
+  - Accepted: Rex is not covered: it types into an agent of any status.
+  - Accepted: a session id that still waits for its transcript is lost when the signal fails.
+  - Accepted: a late hook of the ended process whose ancestors no longer name it is not dropped.
+  - Accepted: "esc to interrupt" in a message the screen shows reads as a turn, so that silent agent stays, as before.
   - Rejected: quitting with keys (an enter could submit a draft), and quitting a silent agent found later (built first,
     dropped: nothing proves which process that is, nor that it rests).
   - Tests: `silent_test.go` (agents and herdrshim).
