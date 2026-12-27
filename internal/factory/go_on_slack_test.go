@@ -21,7 +21,8 @@ func slackWait(t *testing.T, key, stage string, b because) (*harness, registry.T
 	for _, typ := range config.FactoryStageTypes {
 		h.stage(typ, idleStage)
 	}
-	return h, h.waitAt(h.task(key, registry.TaskActive, stage).ID, b)
+	task := h.waitAt(h.task(key, registry.TaskActive, stage).ID, b)
+	return h, task
 }
 
 // waitAt has task id wait on you for b.
@@ -317,6 +318,15 @@ func TestAGoOnIsNotOfferedWhereItWouldDecideSomething(t *testing.T) {
 	stages := func(st ...config.FactoryStage) config.FactoryKind { return config.FactoryKind{Stages: st} }
 	coding := config.FactoryStage{Name: "coding", Type: config.FactoryStageAgents, End: config.FactoryEndProof}
 	review := config.FactoryStage{Name: "local_review", Type: config.FactoryStageReview, End: config.FactoryEndClean}
+	second := config.FactoryStage{Name: "second_review", Type: config.FactoryStageReview, End: config.FactoryEndClean}
+	at := func(s registry.Span, minute int) registry.Span {
+		s.At = time.Date(2026, 11, 3, 10, minute, 0, 0, time.UTC)
+		return s
+	}
+	stop := func(minute int) registry.Question {
+		return registry.Question{TaskID: 7, Revision: 2, State: registry.QuestionAnswered, Kind: registry.QuestionStop, Answer: optionDrop,
+			Answered: at(now, minute).At}
+	}
 	ready := config.FactoryStage{Name: "ready", Type: config.FactoryStageDecision, Decision: config.FactoryDecisionReadyPush}
 	for name, tc := range map[string]struct {
 		task  registry.Task
@@ -326,7 +336,7 @@ func TestAGoOnIsNotOfferedWhereItWouldDecideSomething(t *testing.T) {
 		words string // "" when it is offered
 	}{
 		"a plain wait":             {task, kind, []registry.Span{now}, nil, ""},
-		"answered questions":       {task, kind, []registry.Span{now}, []registry.Question{{TaskID: 7, Revision: 2, State: registry.QuestionAnswered}}, ""},
+		"answered questions":       {task, kind, []registry.Span{now}, []registry.Question{{TaskID: 7, Revision: 2, State: registry.QuestionAnswered, Kind: registry.QuestionOrdinary}}, ""},
 		"an older revision's":      {task, kind, []registry.Span{now}, []registry.Question{open(1, registry.QuestionOrdinary)}, ""},
 		"an open question":         {task, kind, []registry.Span{now}, []registry.Question{open(2, registry.QuestionOrdinary)}, "1 open question"},
 		"a stop's question":        {task, kind, []registry.Span{now}, []registry.Question{open(2, registry.QuestionUnknown)}, "1 open question"},
@@ -339,9 +349,16 @@ func TestAGoOnIsNotOfferedWhereItWouldDecideSomething(t *testing.T) {
 		"after a review":           {task, kind, []registry.Span{span(5, registry.TaskActive, "local_review", because{}), now}, nil, "reviewed before"},
 		"after QA":                 {task, kind, []registry.Span{span(5, registry.TaskActive, "qa", because{}), now}, nil, "reviewed before"},
 		"after an unknown stage":   {task, kind, []registry.Span{span(5, registry.TaskActive, "gone", because{}), now}, nil, "reviewed before"},
-		"no review ahead":          {task, stages(coding, ready), []registry.Span{now}, nil, "no review"},
-		"a review after the card":  {task, stages(coding, ready, review), []registry.Span{now}, nil, "no review"},
-		"no known kind":            {task, config.FactoryKind{}, []registry.Span{now}, nil, "in magnum"},
+		"between two reviews":      {task, stages(review, coding, second, ready), []registry.Span{span(5, registry.TaskActive, "local_review", because{}), now}, nil, "reviewed before"},
+		"before two reviews":       {task, stages(coding, review, second, ready), []registry.Span{now}, nil, ""},
+		"a stop answered now":      {task, kind, []registry.Span{at(now, 10)}, []registry.Question{stop(11)}, "not carried out yet"},
+		"a stop answered before other words": {task, kind, []registry.Span{at(span(8, registry.TaskNeedsYou, "coding", becauseAgentFile), 10), at(now, 12)},
+			[]registry.Question{stop(11)}, "not carried out yet"},
+		"a stop answered before the wait": {task, kind, []registry.Span{at(span(8, registry.TaskActive, "coding", because{}), 10), at(now, 12)},
+			[]registry.Question{stop(9)}, ""},
+		"no review ahead":         {task, stages(coding, ready), []registry.Span{now}, nil, "no review"},
+		"a review after the card": {task, stages(coding, ready, review), []registry.Span{now}, nil, "no review"},
+		"no known kind":           {task, config.FactoryKind{}, []registry.Span{now}, nil, "in magnum"},
 	} {
 		w, err := GoOnOffer(tc.task, tc.kind, tc.spans, tc.qs)
 		switch {
@@ -451,4 +468,77 @@ func TestARefusedGoOnSentAgainStaysRefused(t *testing.T) {
 	h.buttonsOn()
 	h.refusedGoOn(p, "are off")
 	h.mustGoOn(h.goOnClick(task, "another click"))
+}
+
+// droppedStop is a task at coding whose stop's question you answered with
+// the drop, stored by a daemon that died before anything carried it out.
+func droppedStop(t *testing.T, key string) (*harness, registry.Task) {
+	t.Helper()
+	h, task := slackWait(t, key, "coding", becauseAgentFile)
+	if err := h.e.askStop(h.ctx, task, lostQuestion(registry.Attempt{ID: "a1", Stage: "coding", N: 1}, "fx-writer", "it exits")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.AnswerBatch(h.ctx, task.ID, h.reload(task.ID).QuestionRev, map[int]string{0: optionDrop}); err != nil {
+		t.Fatal(err)
+	}
+	task = h.reload(task.ID)
+	return h, task
+}
+
+// An answer to a stop that is not carried out yet is your decision: neither
+// the rule nor the daemon lets a click go on past it, also once the task
+// came back to you since, or when stops.json holds the drop whose end did
+// not apply.
+func TestAGoOnIsRefusedWhileAStopsAnswerIsNotCarriedOut(t *testing.T) {
+	h, task := droppedStop(t, "PR-12821")
+	qs, err := h.reg.Questions(h.ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind := config.DefaultFactoryKinds()["bug"]
+	if _, err := GoOnOffer(task, kind, h.spansOf(task.ID), qs); err == nil || !strings.Contains(err.Error(), "not carried out yet") {
+		t.Errorf("the rule: %v, want no go-on offered", err)
+	}
+	h.refusedGoOn(h.goOnClick(task, "a"), "not carried out yet")
+
+	// The task went to work on the answer, and came back before it was read.
+	if err := h.reg.TransitionTask(h.ctx, task.ID, nil, registry.TaskActive, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Add(time.Minute)
+	task = h.waitAt(task.ID, becauseStageFailing)
+	h.refusedGoOn(h.goOnClick(task, "b"), "not carried out yet")
+
+	rec, err := readStops(h.e.d.Layout.FactoryTaskDir(task.ID))
+	if err != nil || len(rec.Asks) != 1 || rec.Asks[0].Decision != "" {
+		t.Fatalf("stops.json holds %+v (%v), want the answer still to carry out", rec.Asks, err)
+	}
+	rec.Asks[0].Decision = decideDrop
+	if err := writeStops(h.e.d.Layout.FactoryTaskDir(task.ID), rec); err != nil {
+		t.Fatal(err)
+	}
+	h.refusedGoOn(h.goOnClick(task, "c"), "not carried out yet")
+
+	h.taskFile(task.ID, stopsFile, "{")
+	h.refusedGoOn(h.goOnClick(task, "d"), "cannot be read")
+}
+
+// What follows a go-on from Slack writes no decision over the answer to a
+// stop: the drop is carried out. Your retry in magnum closes the stop as it
+// did.
+func TestAGoOnFromSlackLeavesAStopsAnswerToBeCarriedOut(t *testing.T) {
+	h, task := droppedStop(t, "PR-12822")
+	id := h.cutGoOn(h.goOnClick(task, "click"))
+	h.tick()
+	if q := h.request(id); q.State != registry.RequestDone {
+		t.Fatalf("the request is %s: %q, want it done", q.State, q.Result)
+	}
+	if got := h.reload(task.ID); got.State != registry.TaskStopped {
+		t.Errorf("the task is %s waiting %q, want it dropped as you answered", got.State, got.WaitsWhat)
+	}
+
+	h, task = droppedStop(t, "PR-12823")
+	if q := h.retry(task.ID); q.State != registry.RequestDone || h.reload(task.ID).State != registry.TaskActive {
+		t.Errorf("your retry is %s: %q, want it to go on as before", q.State, q.Result)
+	}
 }

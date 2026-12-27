@@ -74,9 +74,11 @@ var goOnStages = []goOnStage{
 // configured, spans are its spans (oldest first) and qs its questions, of
 // every revision. There is none when t does not wait on you; while a
 // question is open (a stop's too, which a retry in magnum closes: that is a
-// decision); at a stage that is not one of goOnStages; when no local review
+// decision); while an answer to a stop, given since t came to you, is not
+// carried out (a retry would replace it; the daemon also reads its record of
+// the stops for an older one, uncarriedStop); at a stage that is not one of goOnStages; when no local review
 // stands between the stage and the first decision or effect, or the task
-// was at a review before (its next pass may lead to the ready card without
+// was at any review before (its next pass may lead to the ready card without
 // another round); and while changes that may be yours stay in its copy, which
 // the go-on may put back.
 func GoOnOffer(t registry.Task, kind config.FactoryKind, spans []registry.Span, qs []registry.Question) (registry.Wait, error) {
@@ -95,6 +97,9 @@ func GoOnOffer(t registry.Task, kind config.FactoryKind, spans []registry.Span, 
 	if open > 0 {
 		return none("has " + plural(open, "open question") + ", which a go-on does not answer")
 	}
+	if stopAnsweredNow(spans, qs) {
+		return registry.Wait{}, uncarriedAnswer(t)
+	}
 	at := stageIndex(kind, t.Stage)
 	if at < 0 || !runsAgainOnly(kind.Stages[at]) {
 		return none("waits at " + cmp.Or(t.Stage, "its start") + ", where to go on may decide something")
@@ -105,7 +110,10 @@ func GoOnOffer(t registry.Task, kind config.FactoryKind, spans []registry.Span, 
 	}
 	if slices.ContainsFunc(spans, func(s registry.Span) bool {
 		i := stageIndex(kind, s.Stage)
-		return i >= review || i < 0 && s.Stage != ""
+		if i < 0 {
+			return s.Stage != ""
+		}
+		return i >= review || kind.Stages[i].Type == config.FactoryStageReview
 	}) {
 		return none("was reviewed before, so to go on may lead to its push")
 	}
@@ -120,6 +128,40 @@ func GoOnOffer(t registry.Task, kind config.FactoryKind, spans []registry.Span, 
 		return none("waits on you since a time that is not known")
 	}
 	return w, nil
+}
+
+// stopAnsweredNow reports whether you answered a stop's question in qs since
+// the task with spans last came to you: its answer moves the task to work
+// before anything reads it, so nothing carried it out.
+func stopAnsweredNow(spans []registry.Span, qs []registry.Question) bool {
+	i := len(spans)
+	for i > 0 && spans[i-1].To == registry.TaskNeedsYou {
+		i--
+	}
+	return i < len(spans) && slices.ContainsFunc(qs, func(q registry.Question) bool {
+		return q.State == registry.QuestionAnswered && q.Decides(registry.QuestionStop, registry.QuestionFault) && !q.Answered.Before(spans[i].At)
+	})
+}
+
+// uncarriedAnswer refuses a go-on of task t, whose answer to a stop is not
+// carried out yet.
+func uncarriedAnswer(t registry.Task) error {
+	return fmt.Errorf("%s has your answer to its stop, which is not carried out yet and which a go-on could replace: look at it in magnum", TaskKey(t))
+}
+
+// uncarriedStop refuses a go-on of task t, whose questions are qs, while
+// stops.json holds a stop whose answer is not carried out (stopAsk.uncarried)
+// or cannot be read.
+func (e *Engine) uncarriedStop(t registry.Task, qs []registry.Question) error {
+	rec, err := readStops(e.d.Layout.FactoryTaskDir(t.ID))
+	if err != nil {
+		e.log.Warn("read the stops of a task for a click in Slack", "task", t.ID, "err", err)
+		return fmt.Errorf("the record of %s's stops cannot be read: do it in magnum", TaskKey(t))
+	}
+	if slices.ContainsFunc(rec.Asks, func(a stopAsk) bool { return a.uncarried(qs) }) {
+		return uncarriedAnswer(t)
+	}
+	return nil
 }
 
 // runsAgainOnly reports whether st is one of goOnStages.
@@ -187,7 +229,8 @@ func (e *Engine) goOnFromSlack(ctx context.Context, p RetryPayload) (string, err
 }
 
 // mayGoOn refuses p before it moves anything: the click is not yours
-// (mayClick), the wait is over, or it may not go on from Slack (GoOnOffer).
+// (mayClick), the wait is over, it may not go on from Slack (GoOnOffer), or
+// your answer to a stop is not carried out (uncarriedStop).
 func (e *Engine) mayGoOn(ctx context.Context, p RetryPayload) error {
 	if err := e.mayClick(*p.By); err != nil {
 		return err
@@ -207,14 +250,17 @@ func (e *Engine) mayGoOn(ctx context.Context, p RetryPayload) error {
 	if err != nil {
 		return err
 	}
-	_, err = GoOnOffer(t, e.cfg.Factory.Kinds[t.Kind], spans, qs)
-	return err
+	if _, err := GoOnOffer(t, e.cfg.Factory.Kinds[t.Kind], spans, qs); err != nil {
+		return err
+	}
+	return e.uncarriedStop(t, qs)
 }
 
 // finishGoOn does what follows the go-on from wait w, which the registry
 // stored, and says what it did. Once the task left work since (it waits
 // again, or ended), what follows is not that go-on's any more, and is left
-// alone.
+// alone. The answer to a stop that is not carried out stays: the task's next
+// pass carries it out.
 func (e *Engine) finishGoOn(ctx context.Context, w registry.Wait) (string, error) {
 	t, err := e.reg.TaskByID(ctx, w.TaskID)
 	if err != nil {
@@ -237,7 +283,11 @@ func (e *Engine) finishGoOn(ctx context.Context, w registry.Wait) (string, error
 		if _, unchanged := e.sameFailure(ctx, was); unchanged { // the command's line stays on the Mac
 			same = unchangedWords
 		}
-		e.wentOn(ctx, t)
+		qs, err := e.reg.Questions(ctx, t.ID)
+		if err != nil {
+			return "", err
+		}
+		e.wentOn(ctx, t, func(a stopAsk) bool { return a.uncarried(qs) })
 	}
 	return goesOnAt(was) + same + e.pausedNote(), nil
 }
