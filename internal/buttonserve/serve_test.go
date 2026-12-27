@@ -34,7 +34,7 @@ func TestAQuestionGoesToAButtonAndTheClickToTheStoredAnswer(t *testing.T) {
 	if o := w.Offers[0]; o.Label != "One day before" || o.Style != buttonwire.StylePrimary || len(w.Offers) != 6 {
 		t.Fatalf("the buttons are %+v, want the recommended one first in green, and 6", w.Offers)
 	}
-	r.wants("the click", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateDone, "1 answer")
+	r.wants("the click", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateDone, wordsDone)
 	if q := r.question(id, 1, 0); q.State != registry.QuestionAnswered || q.Answer != "One day before" || q.AnsweredVia != registry.AnsweredViaSlack {
 		t.Fatalf("the stored answer is %+v", q)
 	}
@@ -92,7 +92,7 @@ func TestAnAnswerInMagnumWinsOverALaterClickAndEndsTheMessage(t *testing.T) {
 	r.tick()
 	r.wants("the click", r.take(takeOf(offerOf(t, w, "Now"), "e1", "")), buttonwire.StateUsed, "Already answered in magnum", "“Never”")
 	l := r.until("the end", func(l buttonwire.List) bool { return len(l.Ended) == 1 })
-	if !strings.Contains(l.Ended[0].Words, "Answered in magnum at ") || !strings.Contains(l.Ended[0].Words, "“Never”") || l.Ended[0].Revision != w.Revision {
+	if !strings.HasPrefix(l.Ended[0].Words, "Answered in magnum at ") || strings.Contains(l.Ended[0].Words, "Never") || l.Ended[0].Revision != w.Revision {
 		t.Errorf("the end is %+v", l.Ended[0])
 	}
 }
@@ -129,18 +129,18 @@ func TestARestartBetweenTheClickAndItsResultLosesNothingAndSendsNothingTwice(t *
 		requests int
 		words    string
 	}{
-		"written down, not sent": {func(*rig, click) {}, 1, "1 answer"},
+		"written down, not sent": {func(*rig, click) {}, 1, wordsDone},
 		"sent": {func(r *rig, c click) {
 			if err := r.server.enqueue(r.t.Context(), c); err != nil {
 				r.t.Fatal(err)
 			}
-		}, 1, "1 answer"},
+		}, 1, wordsDone},
 		"sent and answered": {func(r *rig, c click) {
 			if err := r.server.enqueue(r.t.Context(), c); err != nil {
 				r.t.Fatal(err)
 			}
 			r.tick()
-		}, 1, "1 answer"},
+		}, 1, wordsDone},
 		"sent, and its offer forgotten since": {func(r *rig, c click) {
 			if err := r.server.enqueue(r.t.Context(), c); err != nil {
 				r.t.Fatal(err)
@@ -148,7 +148,7 @@ func TestARestartBetweenTheClickAndItsResultLosesNothingAndSendsNothingTwice(t *
 			if _, err := r.journal.db.ExecContext(r.t.Context(), "DELETE FROM offers"); err != nil {
 				r.t.Fatal(err)
 			}
-		}, 1, "1 answer"},
+		}, 1, wordsDone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -709,8 +709,7 @@ func TestALostJournalStartsAboveTheRevisionsSlackKnows(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r.set(func() { r.ahead = 2 * time.Second })
-	r.serve()
+	r.serve() // within the same second
 	if w := r.waits(id); w.Revision <= old.Revision {
 		t.Errorf("the revision is %d after %d", w.Revision, old.Revision)
 	}
@@ -839,5 +838,184 @@ func TestItDoesNotStartWhileTheButtonsAreOff(t *testing.T) {
 	t.Parallel()
 	if _, err := New(Options{Config: config.Defaults()}); !errors.Is(err, ErrOff) {
 		t.Errorf("New: %v, want ErrOff", err)
+	}
+}
+
+// Serve's words about an end go to the channel: they never hold an answer. The one who clicked too late hears it alone.
+func TestNoAnswerIsInTheWordsOfAnEndOrOfAClickThatCounts(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.wants("the form", r.take(takeOf(offerOf(t, w, "Answer in my words"), "e1", "On the launch day")), buttonwire.StateDone, wordsDone)
+	l := r.until("the end", func(l buttonwire.List) bool { return len(l.Ended) == 1 })
+	if words := l.Ended[0].Words; !strings.HasPrefix(words, "Answered from Slack at ") || strings.Contains(words, "launch") {
+		t.Errorf("the end says %q", words)
+	}
+	r.wants("a later click", r.take(takeOf(offerOf(t, w, "Now"), "e2", "")), buttonwire.StateUsed, "“On the launch day”")
+}
+
+func TestAClickThatEndedKeepsTheNumberOfItsOptionAndNotItsLabel(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("Which one?", "The first", "Use password=hunter22secret"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.wants("the click", r.take(takeOf(w.Offers[1], "e1", "")), buttonwire.StateDone)
+	if q := r.question(id, 1, 0); q.Answer != "Use password=hunter22secret" {
+		t.Errorf("the answer is %q", q.Answer)
+	}
+	var option string
+	var number int
+	if err := r.journal.db.QueryRowContext(t.Context(), "SELECT option, number FROM clicks").Scan(&option, &number); err != nil || option != "" || number != 2 {
+		t.Errorf("the click keeps %q and number %d, %v; want no label and number 2", option, number, err)
+	}
+}
+
+func TestAClickCountsFromTheTimeOfItsPress(t *testing.T) {
+	now := time.Date(2026, 12, 28, 0, 1, 0, 0, time.Local)
+	for name, tc := range map[string]struct{ press, want time.Time }{
+		"before midnight": {now.Add(-2 * time.Minute), now.Add(-2 * time.Minute)},
+		"no time":         {time.Time{}, now},
+		"the future":      {now.Add(time.Hour), now},
+		"long ago":        {now.Add(-24 * time.Hour), now.Add(-requestOver)},
+	} {
+		if got := pressed(tc.press, now); !got.Equal(tc.want) {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	w := r.post(r.waits(id))
+	late := takeOf(offerOf(t, w, "Remind me in 1 hour"), "e1", "")
+	late.At = r.now().Add(-20 * time.Minute)
+	r.wants("a reminder that came late", r.take(late), buttonwire.StateDone, "Quiet until "+at(late.At.Add(time.Hour)))
+	old := takeOf(offerOf(t, w, "Now"), "e2", "")
+	old.At = r.now().Add(-requestLife - 30*time.Second)
+	r.wants("an answer that came too late", r.take(old), buttonwire.StateRefused, "Nothing was done")
+}
+
+func TestADueReminderDoesNotPassToTheNextQuestion(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"), ordinary("Who?", "Ann"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.wants("the reminder", r.take(takeOf(offerOf(t, w, "Remind me in 1 hour"), "e1", "")), buttonwire.StateDone)
+	r.stop()
+	if _, err := r.reg.EnqueueRequest(t.Context(), factory.ReqAnswer, factory.AnswerPayload{TaskID: id, Revision: 1, Answers: map[int]string{0: "Now"}, Surface: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	r.set(func() { r.ahead = 61 * time.Minute })
+	r.serve()
+	if next := r.waits(id); next.Question != "Who?" || next.Reminded != 0 {
+		t.Errorf("the next question is %+v, want it with no reminder", next)
+	}
+}
+
+// The journal is lost, and the task still needs you, with nothing to answer: its card is over.
+func TestACardThatALostJournalForgotEndsWhenItsTaskWaitsOnSomethingElse(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	r.post(r.waits(id))
+	r.stop()
+	if _, err := r.journal.db.ExecContext(t.Context(), "DELETE FROM waits"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.rawDB().ExecContext(t.Context(), "UPDATE questions SET state = 'answered', answer = 'Now' WHERE task_id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	r.serve()
+	r.list()
+	r.server.look(t.Context())
+	if l := r.list(); len(l.Ended) != 1 {
+		t.Errorf("the list is %+v, want the end of the card", l)
+	}
+}
+
+// A new journal may start on a clock that went back: the card's revision is what the next one must be above.
+func TestALostJournalRisesAboveTheCardThatSlackShows(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	old := r.post(r.waits(id))
+	r.stop()
+	for _, q := range []string{"DELETE FROM waits", "DELETE FROM offers"} {
+		if _, err := r.journal.db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.set(func() { r.ahead = -time.Minute })
+	r.serve()
+	r.list()
+	w := r.waits(id)
+	if w.Revision <= old.Revision {
+		t.Errorf("the revision is %d, want it above the card's %d", w.Revision, old.Revision)
+	}
+	r.post(w)
+	r.list()
+	if again := r.waits(id); again.Revision != w.Revision {
+		t.Errorf("the revision goes on to %d after %d", again.Revision, w.Revision)
+	}
+}
+
+// Another process has the id that the daemon's lock names: it looks alive, and takes no request.
+func TestAClickEndsInTimeWhenTheDaemonOnlyLooksAlive(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.set(func() { r.held = true })
+	r.change(func(o *Options) { o.Timing.First = time.Millisecond })
+	res := r.take(takeOf(offerOf(t, w, "Now"), "e1", ""))
+	for len(r.requests()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	r.set(func() { r.ahead = requestOver + time.Minute })
+	end := time.Now().Add(5 * time.Second)
+	for res.State == buttonwire.StateRunning && time.Now().Before(end) {
+		res = *r.ask(buttonwire.Request{Type: buttonwire.RequestResult, Receipt: res.Receipt}).Result
+	}
+	r.wants("the click", res, buttonwire.StateRefused, "Choose again")
+}
+
+func TestAQuestionIsShownWithoutALinkThatSlackMayNotGet(t *testing.T) {
+	r := newRig(t)
+	r.cfg.Board.Trackers = []string{"http://tracker.example/browse/PR-{num}"}
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	if w := r.waits(id); w.Link != "" || w.Question != "When?" {
+		t.Errorf("the wait is %+v, want it without a link", w)
+	}
+}
+
+// asks.json says who a question waits on, whatever its kind. While it does not read, the message stays as it is.
+func TestAQuestionYouAskedOfSomeoneElseHidesNoneOfYours(t *testing.T) {
+	r := newRig(t)
+	first, second := ordinary("When?", "Now"), ordinary("Who?", "Ann")
+	first.Kind, second.Kind = "", ""
+	id := r.asks("PR-1", first, second)
+	asks := filepath.Join(r.layout.FactoryTaskDir(id), "asks.json")
+	write := func(s string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(asks), 0o700), os.WriteFile(asks, []byte(s), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`[{"text":"When?"}]`)
+	r.serve()
+	w := r.post(r.waits(id))
+	if w.Question != "Who?" {
+		t.Errorf("the wait asks %q, want yours", w.Question)
+	}
+	write(`{`)
+	r.server.look(t.Context())
+	if l := r.list(); len(l.Ended) != 0 || slices.ContainsFunc(l.Waits, func(w buttonwire.Wait) bool { return w.Question != "Who?" }) {
+		t.Errorf("with an asks.json that does not read the list is %+v", l)
+	}
+	write(`[{"text":"When?"},{"text":"Who?"}]`)
+	if w = r.waits(id); w.Question != "When?" || len(w.Offers) != 0 || !strings.Contains(w.Context, "someone else") {
+		t.Errorf("with both asked of someone else the wait is %+v", w)
 	}
 }

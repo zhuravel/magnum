@@ -16,6 +16,8 @@ import (
 
 	"github.com/zhuravel/magnum/internal/buttonserve"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/needyou"
 )
 
@@ -118,6 +120,9 @@ func runButtonsServe(c *Context, uid int, socket string) int {
 	log := slog.New(slog.NewTextHandler(c.Stderr, nil))
 	s, err := buttonserve.New(buttonserve.Options{
 		Config: c.Config, Journal: journal, FactoryDB: c.Layout.FactoryDB(), Needs: func(ctx context.Context) []needyou.Item { return buttonsNeeds(ctx, c) },
+		Asked: func(task int64, revision int, qs []registry.Question) (map[int]bool, error) {
+			return factory.AskedOfOthers(c.Layout, task, revision, qs)
+		},
 		Kick:  func() error { _, err := controlSys.FactoryKick(c.Layout); return err },
 		Alive: func() bool { return controlSys.FactoryAlive(c.Layout) > 0 },
 		Peer:  peer, Commit: engine.CurrentBuild(c.Version, "").Revision, Log: log, Now: inspNow, Timing: buttonsSys.Timing(),

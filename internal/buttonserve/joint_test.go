@@ -5,6 +5,7 @@ package buttonserve
 // checks are not the kernel's, so it runs on macOS too.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"log/slog"
@@ -197,7 +198,7 @@ func TestJointTheRecommendedButtonStoresItsAnswerAndTheMessageSaysSo(t *testing.
 	}
 	j.slack.Deliver("e1", j.slack.Click(ts, "One day before"))
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”", "1 answer")
+	j.closed(ts, "chose, ", "“One day before”", wordsDone)
 	if n := len(j.slack.Made("chat.postMessage")); n != 1 {
 		t.Errorf("%d messages, want 1", n)
 	}
@@ -211,7 +212,7 @@ func TestJointOwnWordsGoThroughTheForm(t *testing.T) {
 	meta := slacktest.Str(j.slack.Made("views.open")[0], "view", "private_metadata")
 	j.slack.Deliver("e2", slacktest.Submission(meta, jointWords))
 	j.answered(id, jointWords, registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“Answer in my words”", "1 answer")
+	j.closed(ts, "chose, ", "“Answer in my words”", wordsDone)
 }
 
 func TestJointOneClickCountsOnceAndALaterOneHearsWhatStands(t *testing.T) {
@@ -256,9 +257,10 @@ func TestJointAnAnswerInMagnumWinsOverAStaleButton(t *testing.T) {
 	j.slack.Deliver("e1", stale)
 	slacktest.Eventually(t, "the click's outcome", func() bool { return strings.Contains(j.bridgeLog.String(), "outcome=used") })
 	j.answered(id, "Never", "", 1)
-	j.closed(ts, "nswered in magnum", "Never")
-	if strings.Contains(j.slack.Shown(ts), "chose") {
-		t.Errorf("the message says that the click counted: %s", j.slack.Shown(ts))
+	j.closed(ts, "nswered in magnum")
+	j.told("“Never”")
+	if shown := j.slack.Shown(ts); strings.Contains(shown, "chose") || strings.Contains(shown, "Never") {
+		t.Errorf("the message says that the click counted, or tells the answer: %s", shown)
 	}
 }
 
@@ -320,7 +322,7 @@ func TestJointTheBridgeRestartsBetweenAClickAndItsResult(t *testing.T) {
 	j.tick()
 	j.bridge()
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”", "1 answer")
+	j.closed(ts, "chose, ", "“One day before”", wordsDone)
 }
 
 func TestJointAStoppedDaemonTakesTheClickWhenItRuns(t *testing.T) {
@@ -333,7 +335,7 @@ func TestJointAStoppedDaemonTakesTheClickWhenItRuns(t *testing.T) {
 	j.set(func() { j.up = true })
 	j.tick()
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”", "1 answer")
+	j.closed(ts, "chose, ", "“One day before”", wordsDone)
 	if strings.Contains(j.slack.Shown(ts), "Nothing was done") {
 		t.Errorf("the message still says that nothing was done: %s", j.slack.Shown(ts))
 	}
@@ -357,9 +359,152 @@ func TestJointAReminderIsQuietThenAsksInANewMessage(t *testing.T) {
 	j.slack.Shows(again, jointQuestion)
 	j.slack.Deliver("e2", old) // the first message's button works on for 7 days, for the same question
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(again, "One day before")
+	j.closed(again, "nswered from Slack")
 	j.closed(ts)
 	if n := len(j.slack.Made("chat.postMessage")); n != 2 {
 		t.Errorf("%d messages, want 2", n)
+	}
+}
+
+// Two messages ask one question, and the form of the first one answers it: nobody reads the typed words in the channel.
+func TestJointTypedWordsStayOutOfTheChannel(t *testing.T) {
+	j, id := newJoint(t)
+	ts := j.shown(0)
+	form := j.slack.Click(ts, "Answer in my words")
+	j.slack.Deliver("e1", form)
+	slacktest.Eventually(t, "the form", func() bool { return len(j.slack.Made("views.open")) == 1 })
+	meta := slacktest.Str(j.slack.Made("views.open")[0], "view", "private_metadata")
+	j.slack.Deliver("e2", j.slack.Click(ts, "Remind me in 1 hour"))
+	j.slack.Shows(ts, "Quiet until ")
+	j.set(func() { j.ahead = 61 * time.Minute })
+	again := j.shown(1)
+	late := j.slack.Click(again, "One day before")
+	j.slack.Deliver("e3", slacktest.Submission(meta, jointWords))
+	j.answered(id, jointWords, registry.AnsweredViaSlack, 1)
+	j.closed(again, "nswered from Slack")
+	j.closed(ts)
+	j.slack.Deliver("e4", late)
+	j.told("“" + jointWords + "”")
+	for _, method := range []string{"chat.postMessage", "chat.update"} {
+		for _, m := range j.slack.Made(method) {
+			if strings.Contains(slacktest.JSON(m), jointWords) {
+				t.Errorf("%s holds the typed words: %s", method, slacktest.JSON(m))
+			}
+		}
+	}
+}
+
+// cable is the way between the bridge and serve, on a socket of its own. A test cuts it at a take.
+type cable struct {
+	serve string // serve's socket
+	mu    sync.Mutex
+	cut   func(pass func()) // called at the next take instead of passing it; the cable is dead from then on
+	dead  bool
+}
+
+// lay puts a cable before serve's socket and starts the bridge on it.
+func (j *joint) lay() *cable {
+	j.t.Helper()
+	c := &cable{serve: j.socket}
+	j.opts.Config.Socket = filepath.Join(filepath.Dir(j.socket), "cable.sock")
+	ln, err := new(net.ListenConfig).Listen(j.t.Context(), "unix", j.opts.Config.Socket)
+	if err != nil {
+		j.t.Fatal(err)
+	}
+	var open sync.WaitGroup
+	open.Go(func() {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			open.Go(func() { c.carry(client) })
+		}
+	})
+	j.t.Cleanup(func() { _ = ln.Close(); open.Wait() })
+	j.stopBridge()
+	j.bridge()
+	return c
+}
+
+// carry moves the hellos, then each request and its reply, until one side ends or the cable is cut.
+func (c *cable) carry(client net.Conn) {
+	defer func() { _ = client.Close() }()
+	server, err := new(net.Dialer).DialContext(context.Background(), "unix", c.serve)
+	if err != nil {
+		return
+	}
+	defer func() { _ = server.Close() }()
+	up, down := bufio.NewReader(client), bufio.NewReader(server)
+	for {
+		line, err := up.ReadBytes('\n')
+		if err != nil || c.cutAt(line, func() { _, _ = server.Write(line); _, _ = down.ReadBytes('\n') }) {
+			return
+		}
+		if _, err := server.Write(line); err != nil {
+			return
+		}
+		if line, err = down.ReadBytes('\n'); err != nil {
+			return
+		}
+		if _, err := client.Write(line); err != nil {
+			return
+		}
+	}
+}
+
+// cutAt says whether the cable is dead, after line.
+func (c *cable) cutAt(line []byte, pass func()) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cut != nil && bytes.Contains(line, []byte(`"type":"take"`)) {
+		c.cut(pass)
+		c.cut, c.dead = nil, true
+	}
+	return c.dead
+}
+
+// The bridge is killed, with no last save, right after Slack has its acknowledgement or once serve has the click and
+// its reply is still on the way. The next run ends the click, once.
+func TestJointAKilledBridgeLosesNoClickAndSendsNoneTwice(t *testing.T) {
+	for name, passes := range map[string]bool{"after the acknowledgement": false, "after serve took it": true} {
+		t.Run(name, func(t *testing.T) {
+			j, id := newJoint(t)
+			ts := j.shown(0)
+			c := j.lay()
+			dir, left := j.opts.Config.StateDir, t.TempDir()
+			killed := make(chan struct{})
+			c.mu.Lock()
+			c.cut = func(pass func()) {
+				defer close(killed)
+				for end := time.Now().Add(5 * time.Second); !j.slack.Acked("e1") && time.Now().Before(end); {
+					time.Sleep(time.Millisecond)
+				}
+				if passes {
+					pass()
+				}
+				if err := os.CopyFS(filepath.Join(left, "state"), os.DirFS(dir)); err != nil {
+					t.Error(err)
+				}
+			}
+			c.mu.Unlock()
+			j.slack.Deliver("e1", j.slack.Click(ts, "One day before"))
+			<-killed
+			j.stopBridge()
+			if n := len(j.requests()); (n == 1) != passes {
+				t.Errorf("%d requests before the restart", n)
+			}
+			j.restart() // serve too, from its file
+			j.opts.Config.StateDir = filepath.Join(left, "state")
+			c.mu.Lock()
+			c.dead = false
+			c.mu.Unlock()
+			j.bridge()
+			j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
+			j.closed(ts, "chose, ", "“One day before”", wordsDone)
+			if n := len(j.slack.Made("chat.postMessage")); n != 1 {
+				t.Errorf("%d messages, want 1", n)
+			}
+		})
 	}
 }

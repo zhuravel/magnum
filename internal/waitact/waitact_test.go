@@ -43,7 +43,7 @@ func TestAnOrdinaryQuestionOffersItsTextOptionsTheRecommendedFirst(t *testing.T)
 	t.Parallel()
 	q := question(0, registry.QuestionOrdinary, registry.OptionText, "drop", registry.OptionText)
 	q.Recommended = 2
-	a, ok := Of([]registry.Question{q}, 2)
+	a, ok := Of([]registry.Question{q}, 2, nil)
 	if !ok {
 		t.Fatal("no question")
 	}
@@ -64,7 +64,7 @@ func TestAnyOtherKindIsShownWithoutAButton(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"", registry.QuestionStop, registry.QuestionFault, registry.QuestionReproduction, registry.QuestionFinding,
 		registry.QuestionIntake, registry.QuestionAsked, registry.QuestionPushHold, "some later kind"} {
-		a, ok := Of([]registry.Question{question(0, kind, registry.OptionText, registry.OptionText)}, 2)
+		a, ok := Of([]registry.Question{question(0, kind, registry.OptionText, registry.OptionText)}, 2, nil)
 		if !ok || len(a.Choices) != 0 || a.Kind != "decision" || !a.Options[0].OnlyInMagnum || !a.Options[1].OnlyInMagnum || !strings.Contains(a.Context, "in magnum") {
 			t.Errorf("%q: %v %+v, want it shown with no choice", kind, ok, a)
 		}
@@ -78,17 +78,17 @@ func TestTheFirstOpenQuestionOfTheRevisionIsAskedWithItsNumber(t *testing.T) {
 	old.Revision = 1
 	first, second, third := question(0, registry.QuestionOrdinary), question(1, registry.QuestionOrdinary), question(2, registry.QuestionOrdinary)
 	qs := []registry.Question{old, first, second, third}
-	a, _ := Of(qs, 2)
+	a, _ := Of(qs, 2, nil)
 	if a.Kind != "question 1 of 3" || a.Index != 0 || a.Revision != 2 {
 		t.Errorf("asked %+v, want the first of revision 2", a)
 	}
 	qs[1].State = registry.QuestionAnswered
-	b, _ := Of(qs, 2)
+	b, _ := Of(qs, 2, nil)
 	if b.Kind != "question 2 of 3" || b.Index != 1 || b.Sign == a.Sign {
 		t.Errorf("asked %+v, want the second, with another sign", b)
 	}
 	qs[2].State, qs[3].State = registry.QuestionAnswered, registry.QuestionVoided
-	if _, ok := Of(qs, 2); ok {
+	if _, ok := Of(qs, 2, nil); ok {
 		t.Error("a question is asked with none open")
 	}
 }
@@ -96,10 +96,11 @@ func TestTheFirstOpenQuestionOfTheRevisionIsAskedWithItsNumber(t *testing.T) {
 func TestAQuestionAskedOfSomeoneElseComesAfterYours(t *testing.T) {
 	t.Parallel()
 	asked, yours := question(0, registry.QuestionAsked, registry.OptionText), question(1, registry.QuestionOrdinary, registry.OptionText)
-	if a, _ := Of([]registry.Question{asked, yours}, 2); a.Index != 1 || a.Kind != "question 2 of 2" || len(a.Choices) == 0 {
+	if a, _ := Of([]registry.Question{asked, yours}, 2, map[int]bool{0: true}); a.Index != 1 || a.Kind != "question 2 of 2" || len(a.Choices) == 0 {
 		t.Errorf("asked %+v, want yours", a)
 	}
-	if a, ok := Of([]registry.Question{asked}, 2); !ok || len(a.Choices) != 0 || !strings.Contains(a.Context, "someone else") {
+	asked.Kind = registry.QuestionOrdinary // whatever its kind says
+	if a, ok := Of([]registry.Question{asked}, 2, map[int]bool{0: true}); !ok || len(a.Choices) != 0 || !strings.Contains(a.Context, "someone else") {
 		t.Errorf("asked %+v, %v; want the other one's without a button", a, ok)
 	}
 }
@@ -110,7 +111,7 @@ func TestAChoiceNamesItsOptionByNumber(t *testing.T) {
 	long := strings.Repeat("l", 300)
 	q.Options = []registry.Option{{Label: " "}, {Label: long + "1", Effect: registry.OptionText}, {Label: "stop", Effect: "drop"}, {Label: long + "2", Effect: registry.OptionText}}
 	q.Recommended = 3
-	a, _ := Of([]registry.Question{q}, 2)
+	a, _ := Of([]registry.Question{q}, 2, nil)
 	valid(t, a)
 	if c := a.Choices; c[0].Label != c[1].Label || c[0].Number != 3 || c[0].Option != long+"2" || c[1].Number != 1 || c[1].Option != long+"1" || c[2].Number != 0 {
 		t.Errorf("choices %+v, want the numbers of the shown options they answer with", c)
@@ -119,7 +120,7 @@ func TestAChoiceNamesItsOptionByNumber(t *testing.T) {
 
 func TestTheSignChangesWithTheKindAndTheEffects(t *testing.T) {
 	t.Parallel()
-	of := func(q registry.Question) string { a, _ := Of([]registry.Question{q}, 2); return a.Sign }
+	of := func(q registry.Question) string { a, _ := Of([]registry.Question{q}, 2, nil); return a.Sign }
 	base := of(question(0, registry.QuestionOrdinary, registry.OptionText))
 	if base != of(question(0, registry.QuestionOrdinary, registry.OptionText)) {
 		t.Error("the same question has two signs")
@@ -138,11 +139,11 @@ func TestLongAndOddTextsKeepToTheProtocol(t *testing.T) {
 	q := question(0, registry.QuestionOrdinary)
 	q.Text = strings.Repeat("й", 5000) + "\x00\xff"
 	q.Context = "why\x1b[31m\n" + strings.Repeat("c", 5000)
-	for range 25 {
-		q.Options = append(q.Options, registry.Option{Label: strings.Repeat("l", 400), Means: strings.Repeat("m\n", 2000), Effect: registry.OptionText})
+	for i := range 25 {
+		q.Options = append(q.Options, registry.Option{Label: strings.Repeat("l", 400+i), Means: strings.Repeat("m\n", 2000), Effect: registry.OptionText})
 	}
 	q.Options[3].Label = " \n"
-	a, _ := Of([]registry.Question{q}, 2)
+	a, _ := Of([]registry.Question{q}, 2, nil)
 	valid(t, a)
 	if len(a.Options) != buttonwire.MaxOptions || a.Choices[0].Option != q.Options[0].Label {
 		t.Errorf("%d options, the first choice's label has %d bytes; want the most the protocol takes and the whole label", len(a.Options), len(a.Choices[0].Option))
@@ -151,7 +152,7 @@ func TestLongAndOddTextsKeepToTheProtocol(t *testing.T) {
 		t.Error("a control character is left")
 	}
 	q.Context, q.Text = "one  line\nof /Users/alice/x", "pass\u200bword=hunter2hunter2 or not?"
-	if a, _ = Of([]registry.Question{q}, 2); strings.Contains(a.Question, "hunter2") || a.Context != "one line\nof (a path)\nOptions not shown here: 5. Look in magnum." {
+	if a, _ = Of([]registry.Question{q}, 2, nil); strings.Contains(a.Question, "hunter2") || a.Context != "one line\nof (a path)\nOptions not shown here: 5. Look in magnum." {
 		t.Errorf("question %q, context %q; want the secret masked and the left out options counted", a.Question, a.Context)
 	}
 }
@@ -170,5 +171,16 @@ func TestReminders(t *testing.T) {
 		if _, ok := r.Due(now); ok {
 			t.Errorf("%q is a reminder", r)
 		}
+	}
+}
+
+// The daemon refuses a label that two options share: it cannot say which one was meant.
+func TestTwoOptionsOfOneLabelHaveNoButton(t *testing.T) {
+	t.Parallel()
+	q := question(0, registry.QuestionOrdinary, registry.OptionText, registry.OptionText, registry.OptionText)
+	q.Options[2].Label = q.Options[0].Label
+	a, _ := Of([]registry.Question{q}, 2, nil)
+	if !a.Options[0].OnlyInMagnum || a.Options[1].OnlyInMagnum || !a.Options[2].OnlyInMagnum || a.Choices[0].Number != 2 || len(a.Choices) != 5 {
+		t.Errorf("the options are %+v and the choices %+v, want a button for the second alone", a.Options, a.Choices)
 	}
 }

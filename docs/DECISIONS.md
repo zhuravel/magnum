@@ -30278,16 +30278,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     offer. After a restart the click's receipt finds its request in any state (`RequestByReceipt`), a refused one too:
     only a click with no request at all is sent again, and only for 30 minutes. A click that could not be written down
     gets an error and no outcome, so magnum-slack sends the same delivery again.
+  - A click counts once its answer is stored, whatever the daemon still does with it, and its words are fixed. A request
+    without a stored answer is over after 31 minutes, also while a process has the daemon's id: the daemon takes none that
+    old. So whether the daemon runs only chooses the words.
+  - The channel never reads an answer. The words of an end say where and when, and only the reply to a click that came too
+    late (`used`) quotes the answer: magnum-slack shows that one to the clicker alone.
+  - A click counts from its press (`Take.At`), at most 31 minutes before it arrives: "tomorrow" pressed before midnight
+    stays tomorrow. Its row keeps the option's number and, after the outcome, not the label, which can hold a secret that
+    Slack shows masked.
+  - Who a question waits on is read from asks.json, as the needs file reads it (`factory.AskedOfOthers`), not from its kind.
   - A reminder and its click's outcome are one write, bound to the message's revision, and a second reminder changes no
     first one. The list says when the last one came due (`reminded`), so magnum-slack posts a new message even when it
-    forgot the click. A question that only changes its look keeps its reminder.
+    forgot the click. A question that only changes its look keeps its reminder, and the
+    next question does not get it.
   - Ended waits are named only for the cards magnum-slack says it shows, however old, in what the open waits leave of
     the line (at least 32 KiB). A card that a lost journal does not know ends when the registry proves its task asks
     nothing.
   - A wait ends only on proof: the question is answered or voided, or the task ended. A registry, or one task, that does
     not read changes nothing.
-  - The list's revision is serve's own and starts from the clock: a due reminder and new buttons need a higher one with
-    the same question, and a lost journal must not fall below what magnum-slack knows.
+  - The list's revision is serve's own and starts from the clock, in milliseconds: a due reminder and new buttons need a
+    higher one with the same question. After a lost journal, or a clock that went back, it rises above the card that
+    magnum-slack names.
   - Up to 8 connections at a time, and one more closes the oldest. The design had one client with the newest winning, but
     magnum-slack opens a connection per question, and a list would cut a click that waits for its word.
   - Accepted: a program on magnum's own account can write an answer that says it came from Slack. That account owns the
@@ -30296,7 +30307,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The peer's user id comes from the kernel (`SO_PEERCRED`), so it runs on Linux only. A button's id is kept as a
     hash: who reads the journal can press nothing.
   - Rejected: a state on each offer (the registry's question is asked instead, which cannot disagree with itself), and
-    deciding in serve which of two clicks wins (the daemon's transaction does).
+    deciding in serve which of two clicks wins (the daemon's transaction does). More than 50 open questions are a line in
+    the log, not pages: the oldest ones come first, and an answer makes room.
   Tests: `internal/buttonserve/*_test.go` (the real protocol and the real factory engine over a registry file;
   `joint_test.go` runs the real magnum-slack bridge against the real serve, with a small Slack of `slacktest`),
   `internal/waitact/waitact_test.go`, `internal/cli/buttons_test.go`, `internal/factory/registry/offers_test.go`. No new

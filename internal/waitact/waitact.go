@@ -77,11 +77,12 @@ type Ask struct {
 }
 
 // Of is the question to show of questions (a task's, by revision and position): the first open one of revision rev that
-// you did not ask of someone else, else the first open one. The next one follows its answer. False: none is open.
-func Of(questions []registry.Question, rev int) (Ask, bool) {
+// is not in asked, the indexes of those you asked of someone else, else the first open one. The next one follows its
+// answer. False: none is open.
+func Of(questions []registry.Question, rev int, asked map[int]bool) (Ask, bool) {
 	all := slices.DeleteFunc(slices.Clone(questions), func(q registry.Question) bool { return q.Revision != rev })
 	open := func(q registry.Question) bool { return q.State == registry.QuestionOpen }
-	at := slices.IndexFunc(all, func(q registry.Question) bool { return open(q) && q.Kind != registry.QuestionAsked })
+	at := slices.IndexFunc(all, func(q registry.Question) bool { return open(q) && !asked[q.Index] })
 	if at < 0 {
 		at = slices.IndexFunc(all, open)
 	}
@@ -89,7 +90,8 @@ func Of(questions []registry.Question, rev int) (Ask, bool) {
 		return Ask{}, false
 	}
 	q := all[at]
-	ordinary := q.Kind == registry.QuestionOrdinary
+	others := asked[q.Index]
+	ordinary := q.Kind == registry.QuestionOrdinary && !others
 	a := Ask{Revision: q.Revision, Index: q.Index, TextHash: registry.QuestionTextHash(q.Text), Kind: "decision",
 		Question: Text(q.Text, buttonwire.MaxQuestion), Asked: q.Asked}
 	if ordinary {
@@ -100,7 +102,7 @@ func Of(questions []registry.Question, rev int) (Ask, bool) {
 	}
 	var answers []Choice
 	a.Options, answers = options(q, ordinary)
-	a.Context = context(q, len(q.Options)-len(a.Options))
+	a.Context = context(q, ordinary, others, len(q.Options)-len(a.Options))
 	if ordinary {
 		a.Choices = append(slices.Clone(answers), Choice{Group: buttonwire.GroupOwnWords, Label: "Answer in my words"},
 			Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 1 hour", Reminder: ReminderHour},
@@ -114,12 +116,17 @@ func Of(questions []registry.Question, rev int) (Ask, bool) {
 // options are q's options as the message lists them, in the order they were asked, and the choices of those that get
 // a button, the recommended one first.
 func options(q registry.Question, ordinary bool) (shown []buttonwire.Option, choices []Choice) {
+	labels := map[string]int{}
+	for _, o := range q.Options {
+		labels[o.Label]++
+	}
 	for i, o := range q.Options {
 		label := oneLine(o.Label, buttonwire.MaxLabel)
 		if label == "" || len(shown) == buttonwire.MaxOptions {
 			continue
 		}
-		takes, recommended := ordinary && o.Effect == registry.OptionText, i == q.Recommended
+		// The daemon refuses a label that another option has too: it does not say which one was meant.
+		takes, recommended := ordinary && o.Effect == registry.OptionText && labels[o.Label] == 1, i == q.Recommended
 		shown = append(shown, buttonwire.Option{Label: label, Means: oneLine(o.Means, buttonwire.MaxMeans), Recommended: recommended, OnlyInMagnum: !takes})
 		if !takes {
 			continue
@@ -136,11 +143,11 @@ func options(q registry.Question, ordinary bool) (shown []buttonwire.Option, cho
 }
 
 // context is where q is answered when not here, why q is asked, an example, why an option is recommended, and how many options the message leaves out.
-func context(q registry.Question, left int) string {
+func context(q registry.Question, ordinary, others bool, left int) string {
 	var parts []string
-	switch q.Kind {
-	case registry.QuestionOrdinary:
-	case registry.QuestionAsked:
+	switch {
+	case ordinary:
+	case others:
 		parts = append(parts, "You asked this of someone else. When you know the answer, give it in magnum.")
 	default:
 		parts = append(parts, "Answer in magnum: this decides more than an answer.")

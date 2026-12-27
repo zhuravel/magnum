@@ -12816,13 +12816,18 @@ the factory daemon as the same request `magnum factory answer` sends. The daemon
   open question such a kind, its buttons end. A question you asked of someone else comes after your own. A wait's key is
   the `key` of `magnum needs --json` and the `key_id` of the needs file. The other waits of `magnum needs` are not listed.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
-  in 1 hour, in 4 hours, tomorrow at 10:00. A reminder keeps the message quiet, and asks again in a new message if the
+  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. Two options with the same label get no button. A
+  reminder keeps the message quiet, and asks again in a new message if the
   question still waits. A button works for 7 days, and a question that still waits gets new ones after 5.
+- **What the channel reads.** A message never shows an answer that you typed, in Slack or in magnum: it says where and
+  when the question was answered. If you click too late, you alone read the answer that stands.
 - **When the factory daemon does not run.** The message says that nothing was done yet, and until when the daemon
   still takes the answer (30 minutes after the click). After that the buttons come back.
 - **When it cannot read the registry.** The messages stay as they are. A failed read never ends a wait.
 - **A restart** loses no click and sends none twice: `buttons.db` in the state directory (mode 0600) holds what was
-  offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id, and drops typed words once the click ended.
+  offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id.
+  Once the click ended it drops the words you typed and the option's label, and keeps the option's number. The reply to a
+  click that came too late quotes the answer that stands, with its secrets masked, and that reply stays in the file.
 
 `--peer-uid` is the user id magnum-slack runs as. Any other peer is closed unread. The socket is
 `$RUNTIME_DIRECTORY/buttons.sock` unless `--socket` names one, with mode 0660. What its systemd unit needs:
