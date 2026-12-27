@@ -30392,45 +30392,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Tests: `internal/buttonserve/go_on_test.go`, `internal/waitact/waitact_test.go`, `internal/slackbridge/parts_test.go`,
   `internal/buttonwire/wire_test.go`. No new dependencies.
 
-- **magnum takes a review from a click in Slack: a parked PR is reviewed again (2026-12-27).** It is safe to do from a
-  phone only when the button means exactly what it showed, so a click carries what its button was made for (`Expect`)
-  and the daemon compares it with its own rows. The requests of the CLI, the screens and the factory are as before;
-  every other request that says it is from Slack is refused. `OfferReviewAgain` (`internal/engine`) says what may be
-  offered or why not.
-  - **One receipt acts once.** `requests.receipt` is unique, and `click_receipts` (migration 0034) records what the
-    click did, in the transaction that compares the offer and changes the state. The record is no part of the payload,
-    which is emptied early. Both rows stay while the click is open and for at least 90 days after its end
-    (`store.ClickKeep`), whatever `keep_requests` says. A click whose request waited more than 30 minutes is refused: whoever clicked was told that
-    nothing was done. The daemon checks the team and the user against `[buttons]` before anything else.
-  - **A review is bound to its head and its attention.** The transaction compares the head, the attention's kind and its
-    start, and puts the PR in the queue as an ordinary forced review. The open click then binds the round: the target,
-    the checkout, each switch to another head and each prompt of the judge (`pipeline.RoundInput.BeforeJudge`) look at
-    the PR's head, also at an older one that a force-push went back to. Another one ends the click with "the PR has a
-    newer commit", posts nothing, and gives the PR back to its usual course. The registry holds the click, so the next
-    daemon binds its round too, and continues no judge run of before the click or of another head. Unlike
-    `magnum review`, the click passes no pause, pin, hold, snooze or mute, and clears no flag: a review request does not
-    lift the snooze for it, and a forced PR waits while the clicks cannot be read.
-    **Limit:** a judge that has its prompt when the push comes may still post its review of the older head, as in every
-    round. A paused round ends on a push too, whatever its judge got: it gets no second prompt, and magnum does not look
-    for a review it may have posted.
+- **magnum takes a review from a click in Slack: a parked PR is reviewed again (2026-12-27).** A click carries what its
+  button was made for (`Expect`: the PR, its head, the attention's kind and its start), and the daemon compares that
+  with its own rows at the moment it takes the click. From then on it is the forced review of `magnum review`, of the
+  PR's newest commit. The requests of the CLI, the screens and the factory are as before; every other request that says
+  it is from Slack is refused.
+  - **One transaction takes it.** It compares the head and the attention, forces the PR and writes the record
+    (`store.TakeReviewClick`, `click_receipts`, migration 0034). One receipt acts once, and one attention takes one click.
+    The request and the record stay for 90 days from the click at least (`store.ClickKeep`), whatever `keep_requests`
+    says. A click whose request waited more than 30 minutes is refused: whoever clicked was told that nothing was done.
+    The daemon checks the team and the user against `[buttons]` before anything else.
+  - **A click lifts nothing.** `magnum review` passes your pause, a snooze and the memory hold, takes a pin off and stops
+    a whiteboard, since you ask for it in magnum. A click is refused there, before the transaction and with nothing changed (`clickHeld`); so it
+    is during a pause of the watch or of an agent CLI that the round uses, a mute, a Codex flag, and work of the
+    factory or of magnum on the PR. What comes after the click (a pause, a push, a pin) meets an ordinary forced review.
   - **An attention goes up whole.** The PR's state, the attention's kind and the event that dates it are one write
-    (`store.RaiseAttention`), of the review daemon's attentions and the factory's alike, so no button of an earlier
-    attention fits in between, and a crash leaves none. An attention that a click took is over for every other button.
-  - **The push takes its usual course on the first look:** the trivial-push check comes before anything dismisses the
-    approval. The click stays open, with the other head noted, until that course is settled, and a daemon that starts in
-    between settles it before any round.
-  - **A refusal never holds an error's text.** A failed read is told in fixed words, and its error, which may name a
-    path, goes to the log.
+    (`store.RaiseAttention`), of the review daemon's attentions and the factory's alike. A PR that is reopened into
+    needs_attention gets a new start in the same way. So no button of an earlier attention fits, and a crash leaves none.
+  - **A refusal never holds an error's text**, nor the reason of a pause. A failed read is told in fixed words, and its
+    error, which may name a path, goes to the log.
   - **Only three attentions have the button:** a failed round, an overloaded model, a judge that posted nothing. A login,
     a held review, a fix, a busy shell or agent, a missing right have another remedy, which a new round does not give.
   - An older daemon refuses a request with these fields and does nothing, since `decode` knows no unknown field.
-  Rejected: a second record in the payload (emptied after days), a button for every attention (most would start a round
-  that fails the same way), and the release of a held slot (built and taken out before it ran: no list of what waits on
-  you names a slot, so no button would use it, and a reset from a phone must prove more about a checkout than
-  `magnum release` does), and a guard of the local edits in the checkout: an ordinary review saves them as a patch and
-  removes them too, and the README says so.
-  Tests: `internal/store/clicks_test.go`, `internal/engine/clicks_test.go`, `internal/engine/review_click_test.go`,
-  `internal/pipeline/before_judge_test.go`. No new dependencies.
+  Rejected: to bind the whole round to the offered head and end it on a push (built, and taken out before it was
+  released). The head had to be carried through dispatch, checkout, pauses, restarts and each prompt of the judge, nearly
+  every fault that two reviews found came from that, and after a push you want the newest commit reviewed anyway.
+  Rejected too: a second record in the payload (emptied after days), a button for every attention (most would start a
+  round that fails the same way), the release of a held slot (no list of what waits on you names a slot, and a reset from
+  a phone must prove more about a checkout than `magnum release` does), and a guard of the local edits in the checkout:
+  an ordinary review saves them as a patch and removes them too, and the README says so.
+  Tests: `internal/store/clicks_test.go`, `internal/engine/clicks_test.go`, `internal/engine/review_click_test.go`.
+  No new dependencies.
 - **2026-12-27: a parked PR gets a card with "Review again" in Slack.** `magnum buttons serve`
   reads magnum's registry beside the factory's, and a click becomes the `review` request that the review daemon takes
   from Slack.
@@ -30442,14 +30434,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     neither: it opens only a file that is there (`MustExist`).
   - The reason is one of magnum's fixed words by the attention's kind (`needyou.AttentionWords`). The error beside it can
     hold a command's output, so it stays in magnum. The PR's title is cleaned as a task's is.
-  - "Done" means that the review is in line. The words come from the click's record (`click_receipts`), not from the
-    request, and never claim a posted review unless the record says `reviewed`: a newer commit can still end it.
-  - Why a card is over comes from the registry: the record of a click of this journal, or the PR's open click after the
-    journal was lost, else the PR's row (reviewed since, closed, a newer commit, forced by `magnum review`).
+  - "Done" means that the click's record (`click_receipts`) is there: the review is in line. The words never claim a
+    posted review.
+  - Why a card is over comes from the registry: the record of the click that took the attention, which a lost journal
+    does not touch, else the PR's row (reviewed since, closed, a newer commit, forced by `magnum review`).
     A newer commit in the same attention edits the message; a later attention is a message of its own.
   - No card is offered for an attention that a click has taken.
   - No change of the protocol and none of the journal's schema.
-  - The card says the limit: a judge that has its prompt may still finish its review of the old commit after a push.
+  - Buttons that grow old are not renewed while a click on them runs: the new set would be a second message, whose click
+    asks for a second review.
   After a review of the whole range, for every kind of card:
   - A go-on is made of one moment. The task's spans are read first and again last, and a new one between them means that
     the task moved: all is read again. Else the words of one wait could stand on the button of the next.

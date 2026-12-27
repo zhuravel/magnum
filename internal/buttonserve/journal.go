@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -431,23 +432,10 @@ func (j *Journal) byReceipt(ctx context.Context, receipt string) (click, bool, e
 	return c, err == nil, err
 }
 
-// receipts are those of the clicks on the act of p on the card of key, the reminders aside, whatever became of them.
-func (j *Journal) receipts(ctx context.Context, key string, p purpose) ([]string, error) {
-	rows, err := j.db.QueryContext(ctx, "SELECT receipt FROM clicks WHERE key = ? AND act = ? AND expect = ? AND grp <> ? ORDER BY at",
-		key, p.act, p.expect, buttonwire.GroupRemind)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var r string
-		if err := rows.Scan(&r); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+// pending says that a click on the act of p on the card of key has no outcome yet.
+func (j *Journal) pending(ctx context.Context, key string, p purpose) (bool, error) {
+	clicks, err := j.open(ctx)
+	return slices.ContainsFunc(clicks, func(c click) bool { return c.offer.key == key && c.offer.purpose == p }), err
 }
 
 // open are the clicks without an outcome, oldest first.

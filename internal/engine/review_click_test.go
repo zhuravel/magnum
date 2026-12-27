@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
-	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/factoryread"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -76,13 +77,6 @@ func (h *harness) clickRow(receipt string) store.Click {
 	return c
 }
 
-func (h *harness) wantClickEnded(receipt, outcome string) {
-	h.t.Helper()
-	if c := h.clickRow(receipt); c.EndedAt == nil || c.Outcome != outcome {
-		h.t.Fatalf("click %s: ended %v %q, want it ended with %q", receipt, c.EndedAt, c.Outcome, outcome)
-	}
-}
-
 func TestAClickReviewsAParkedPROnce(t *testing.T) {
 	h := parkedHarness(t)
 	x := h.offered()
@@ -101,8 +95,9 @@ func TestAClickReviewsAParkedPROnce(t *testing.T) {
 	if last := in[len(in)-1]; len(in) != 2 || last.TargetSHA != "b1" || last.MaxRestarts < 1 || last.DryRun || len(last.Requested) > 0 {
 		t.Fatalf("%d rounds, the last %+v", len(in), last)
 	}
-	h.tick()
-	h.wantClickEnded("r-1", "reviewed")
+	if c := h.clickRow("r-1"); c.Head != "b1" || c.Result != res {
+		t.Errorf("the record = %+v", c)
+	}
 
 	// The same receipt again, with its first result and no second round,
 	// also when the buttons are off by then.
@@ -170,171 +165,57 @@ func TestAClickThatWaitedTooLongDoesNothing(t *testing.T) {
 	}
 }
 
-// A push after the click ends its review before anything is posted, and the
-// PR takes its usual course: a round of the new head that nobody forced.
-func TestAClickedReviewEndsOnANewerCommit(t *testing.T) {
+// Once the daemon took the click its review is the one of `magnum review`:
+// a push after it is reviewed the same way, at the same time.
+func TestAPushAfterAClickIsReviewedAsAfterMagnumReview(t *testing.T) {
 	storetest.Parallel(t)
-	usual := func(t *testing.T, h *harness) {
+	type seen struct {
+		state, reviewed string
+		forced          bool
+		rounds          int
+		in              []string
+	}
+	run := func(t *testing.T, click bool, push func(h *harness)) (out []seen) {
 		t.Helper()
-		h.wantClickEnded("r-1", store.NewerCommit)
-		rounds := h.roundsRun()
-		if pr := h.pr(2); pr.Forced || pr.State != store.PRQueued || deref(pr.ReviewedSHA) != "" {
-			t.Fatalf("after the newer commit: %s forced %v reviewed %q", pr.State, pr.Forced, deref(pr.ReviewedSHA))
+		h := parkedHarness(t)
+		if click {
+			h.clicked("r-1", h.offered())
+		} else {
+			h.enqueue(ReqReview, ReviewPayload{PRTarget: PRTarget{Ref: "2"}})
+			h.e.handleRequests(h.ctx)
 		}
-		h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"})
-		h.tick()
-		if h.roundsRun() != rounds {
-			t.Fatal("the new head did not wait for the push quiet period")
+		push(h)
+		for _, wait := range []time.Duration{0, time.Minute, 6 * time.Minute} {
+			h.advance(wait)
+			h.tick()
+			pr := h.pr(2)
+			x := seen{state: pr.State, reviewed: deref(pr.ReviewedSHA), forced: pr.Forced, rounds: h.roundsRun()}
+			for _, in := range h.rd.all() {
+				x.in = append(x.in, in.Kind+" "+in.TargetSHA)
+			}
+			out = append(out, x)
 		}
-		h.sl.moveHead = ""
-		h.advance(6 * time.Minute)
-		h.tick()
-		if pr := h.wantState(2, store.PRReviewed); deref(pr.ReviewedSHA) != "b2" {
-			t.Fatalf("reviewed %q, want the new head", deref(pr.ReviewedSHA))
-		}
+		return out
 	}
-
-	t.Run("the poll saw it before the round", func(t *testing.T) {
-		h := parkedHarness(t)
-		h.enqueue(ReqReview, clickedReview("r-1", h.offered()))
-		h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"})
-		h.tick()
-		if n := h.roundsRun(); n != 1 {
-			t.Fatalf("%d rounds: one started on the new head", n)
-		}
-		usual(t, h)
-	})
-	t.Run("the checkout found it", func(t *testing.T) {
-		h := parkedHarness(t)
-		h.sl.moveHead = "b2"
-		h.enqueue(ReqReview, clickedReview("r-1", h.offered()))
-		h.tick()
-		if n := h.roundsRun(); n != 1 {
-			t.Fatalf("%d rounds: one ran on the new head", n)
-		}
-		if pr := h.pr(2); pr.Attempts != 0 || pr.State != store.PRQueued {
-			t.Fatalf("after the checkout: %s, %d attempts", pr.State, pr.Attempts)
-		}
-		if h.hasEvent("pr:talkable/talkable#2", "engine.setup_failed") {
-			t.Error("a newer commit counts as a failed setup")
-		}
-		if sl := h.slot("review1"); sl.State != store.SlotHeld {
-			t.Errorf("slot %s, want held", sl.State)
-		}
-		// The daemon restarts before the poll sees the push.
-		h.e = New(h.d)
-		h.startup()
-		h.tick()
-		if n := h.roundsRun(); n != 1 {
-			t.Fatalf("%d rounds: the restarted daemon reviewed the new head", n)
-		}
-		usual(t, h)
-	})
-	t.Run("while the reviewers ran", func(t *testing.T) {
-		h := parkedHarness(t)
-		h.cfg.Daemon.MaxRoundRestarts = 0 // a click's round looks for a push all the same
-		h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
-			if in.MaxRestarts != 1 || in.DispatchedHead != "b1" {
-				t.Errorf("max restarts %d, dispatched %s", in.MaxRestarts, in.DispatchedHead)
-			}
-			if err := h.pushed(2, "b2"); err != nil {
-				return failRound(t, err)
-			}
-			h.e.recordPush(context.Background(), in.PR.ID, h.clock.Now()) // as the poll does
-			_, err := in.Switch(context.Background(), "b2")
-			if err == nil || !errors.Is(err, errNewerCommit) {
-				t.Errorf("the restart's checkout: %v", err)
-			}
-			err = errors.Join(errors.New("pipeline: restart on b2"), err)
-			return pipeline.RoundResult{Outcome: pipeline.OutcomeError, Error: err.Error(), TargetSHA: "b1"}, err
-		}
-		h.enqueue(ReqReview, clickedReview("r-1", h.offered()))
-		h.tick()
-		h.rd.script = nil
-		if slices.ContainsFunc(h.sl.all(), func(c string) bool { return strings.HasPrefix(c, "checkout") && strings.HasSuffix(c, ":b2") }) {
-			t.Fatalf("the slot was switched to the new head: %v", h.sl.all())
-		}
-		if pr := h.pr(2); pr.Attempts != 0 {
-			t.Errorf("a newer commit cost %d attempts", pr.Attempts)
-		}
-		h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"})
-		h.advance(time.Minute)
-		h.tick()
-		h.wantClickEnded("r-1", store.NewerCommit)
-		// A push that came during a round waits for no quiet period.
-		if pr := h.wantState(2, store.PRReviewed); pr.Forced || deref(pr.ReviewedSHA) != "b2" || h.roundsRun() != 3 {
-			t.Fatalf("after the newer commit: forced %v, reviewed %q, %d rounds", pr.Forced, deref(pr.ReviewedSHA), h.roundsRun())
-		}
-	})
-}
-
-// A restart between the transaction and the round keeps the click's round
-// and its head.
-func TestAClickedReviewSurvivesARestart(t *testing.T) {
-	storetest.Parallel(t)
-	for _, push := range []bool{false, true} {
-		h := parkedHarness(t)
-		h.clicked("r-1", h.offered())
-		h.e = New(h.d)
-		if push {
+	for name, push := range map[string]func(h *harness){
+		"no push":                func(*harness) {},
+		"the poll sees it first": func(h *harness) { h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"}) },
+		"the checkout finds it":  func(h *harness) { h.sl.moveHead = "b2" },
+		"after a daemon restart": func(h *harness) {
+			h.e = New(h.d)
 			h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"})
-		}
-		h.startup()
-		h.tick()
-		if push {
-			h.wantClickEnded("r-1", store.NewerCommit)
-			if n := h.roundsRun(); n != 1 {
-				t.Fatalf("%d rounds: the restarted daemon reviewed another head", n)
-			}
-			continue
-		}
-		h.wantState(2, store.PRReviewed)
-		in := h.rd.all()
-		if last := in[len(in)-1]; last.TargetSHA != "b1" || last.MaxRestarts < 1 {
-			t.Fatalf("round after the restart: %+v", last)
-		}
-	}
-}
-
-// A round of the click that a login, a limit or a restart paused does not go
-// on at the old head: a push ends it, whatever its judge got before, and no
-// prompt that may post follows.
-func TestAPausedClickedReviewEndsOnANewerCommit(t *testing.T) {
-	storetest.Parallel(t)
-	for name, outcome := range map[string]string{
-		"a limit cut the judge":                         pipeline.OutcomeUsageLimit,
-		"a restart cut the judge, which may still work": pipeline.OutcomeStopped,
+			h.startup()
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := parkedHarness(t)
-			h.clicked("r-1", h.offered())
-			pr := h.pr(2)
-			h.cutJudge("run-judge", "b1", outcome)
-			if err := h.st.TransitionPR(h.ctx, pr.ID, []string{store.PRQueued}, store.PRPaused, func(u *store.PRUpdate) {
-				u.Set("last_round_started_at", h.clock.Now())
-			}); err != nil {
-				t.Fatal(err)
+			got, want := run(t, true, push), run(t, false, push)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("after a click:\n%+v\nafter `magnum review`:\n%+v", got, want)
 			}
-			h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"})
-			h.tick()
-			h.wantClickEnded("r-1", store.NewerCommit)
-			if pr := h.wantState(2, store.PRQueued); pr.Forced {
-				t.Error("the PR is still forced")
-			}
-			if n := h.roundsRun(); n != 1 {
-				t.Fatalf("%d rounds: the paused one went on", n)
+			if last := got[len(got)-1]; name != "no push" && last.reviewed != "b2" {
+				t.Errorf("reviewed %q, want the newest commit", last.reviewed)
 			}
 		})
-	}
-}
-
-// cutJudge records a prompted judge run of PR #2 at head, made now, that
-// failed with outcome.
-func (h *harness) cutJudge(id, head, outcome string) {
-	h.t.Helper()
-	if _, err := h.st.CreateRun(h.ctx, store.Run{ID: id, PRID: h.pr(2).ID, Round: 9, Role: "codex-judge", Kind: "initial",
-		TargetSHA: head, State: store.RunFailed, Outcome: &outcome, SubmittedAt: new(h.clock.Now())}); err != nil {
-		h.t.Fatal(err)
 	}
 }
 
@@ -344,166 +225,6 @@ func (h *harness) exec(q string, args ...any) {
 	if _, err := h.st.DB().ExecContext(h.ctx, q, args...); err != nil {
 		h.t.Fatalf("%s: %v", q, err)
 	}
-}
-
-// A daemon that stopped while it claimed the click's round continues no
-// judge turn of before the click, of the offered head or of another.
-func TestAClickedReviewContinuesNoOlderRun(t *testing.T) {
-	storetest.Parallel(t)
-	for _, state := range []string{store.PRClaiming, store.PRPaused} {
-		for _, head := range []string{"b0", "b1"} {
-			t.Run(state+" "+head, func(t *testing.T) {
-				h := parkedHarness(t)
-				h.cutJudge("run-old", head, pipeline.OutcomeStopped)
-				h.advance(time.Minute)
-				h.clicked("r-1", h.offered())
-				if err := h.st.TransitionPR(h.ctx, h.pr(2).ID, []string{store.PRQueued}, state, nil); err != nil {
-					t.Fatal(err)
-				}
-				h.e = New(h.d)
-				h.startup()
-				h.tick()
-				h.tick()
-				in := h.rd.all()
-				if last := in[len(in)-1]; len(in) != 2 || last.Kind == pipeline.KindContinue || last.ContinueRunID != "" || last.TargetSHA != "b1" {
-					t.Fatalf("%d rounds, the last %s of %s on run %q; want a new one of b1", len(in), last.Kind, last.TargetSHA, last.ContinueRunID)
-				}
-				h.wantClickEnded("r-1", "reviewed")
-			})
-		}
-	}
-}
-
-// A turn of the click's own round, at the offered head, goes on after a
-// restart, as any other's does.
-func TestAClickedReviewContinuesItsOwnRun(t *testing.T) {
-	h := parkedHarness(t)
-	h.clicked("r-1", h.offered())
-	h.advance(time.Minute)
-	h.cutJudge("run-own", "b1", pipeline.OutcomeStopped)
-	if err := h.st.TransitionPR(h.ctx, h.pr(2).ID, []string{store.PRQueued}, store.PRReviewing, nil); err != nil {
-		t.Fatal(err)
-	}
-	h.e = New(h.d)
-	h.startup()
-	h.tick()
-	in := h.rd.all()
-	if last := in[len(in)-1]; len(in) != 2 || last.Kind != pipeline.KindContinue || last.ContinueRunID != "run-own" || last.TargetSHA != "b1" || last.BeforeJudge == nil {
-		t.Fatalf("%d rounds, the last %s of %s on run %q", len(in), last.Kind, last.TargetSHA, last.ContinueRunID)
-	}
-}
-
-// Whatever head the PR gets while the click's round works, an older one
-// too, its judge gets no prompt any more.
-func TestAClickedRoundAsksForItsHeadBeforeEachJudgePrompt(t *testing.T) {
-	h := parkedHarness(t)
-	asked := false
-	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
-		if in.BeforeJudge == nil {
-			return failRound(t, errors.New("the round asks nothing before it prompts its judge"))
-		}
-		if err := in.BeforeJudge(context.Background()); err != nil {
-			t.Errorf("at the offered head: %v", err)
-		}
-		if err := h.pushed(2, "b0"); err != nil {
-			return failRound(t, err)
-		}
-		err := in.BeforeJudge(context.Background())
-		if !errors.Is(err, errNewerCommit) {
-			t.Errorf("at another head: %v", err)
-		}
-		asked = true
-		return pipeline.RoundResult{Outcome: pipeline.OutcomeError, Error: "refused", TargetSHA: "b1"}, err
-	}
-	h.enqueue(ReqReview, clickedReview("r-1", h.offered()))
-	h.tick()
-	h.rd.script = nil
-	if pr := h.pr(2); !asked || pr.Attempts != 0 {
-		t.Errorf("asked %v, %d attempts", asked, pr.Attempts)
-	}
-	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b0"})
-	h.tick()
-	h.wantClickEnded("r-1", store.NewerCommit)
-
-	h.enqueue(ReqReview, ReviewPayload{PRTarget: PRTarget{Ref: "2"}})
-	h.tick()
-	if in := h.rd.all(); in[len(in)-1].BeforeJudge != nil {
-		t.Error("a `magnum review` is bound to its head")
-	}
-}
-
-// A pinned PR whose slot is gone waits too: the click takes no new slot.
-func TestAClickStartsNoPinnedPRWithoutASlot(t *testing.T) {
-	h := parkedHarness(t)
-	sl, err := h.st.SlotByPR(h.ctx, h.pr(2).ID)
-	if err == nil {
-		err = h.st.ReleaseSlot(h.ctx, sl.ID, []string{store.SlotHeld}, store.SlotFree, "test")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.st.UpdatePR(h.ctx, h.pr(2).ID, func(u *store.PRUpdate) { u.Set("pinned", true) }); err != nil {
-		t.Fatal(err)
-	}
-	h.clicked("r-1", h.offered())
-	h.tick()
-	if n := h.roundsRun(); n != 1 {
-		t.Fatalf("%d rounds: the click passed the pin", n)
-	}
-	if w := waitOf(t, h, 2); w.Reason != WaitPinned {
-		t.Errorf("waits for %s (%s), want %s", w.Reason, w.Detail, WaitPinned)
-	}
-	if err := h.st.UpdatePR(h.ctx, h.pr(2).ID, func(u *store.PRUpdate) { u.Set("pinned", false) }); err != nil {
-		t.Fatal(err)
-	}
-	h.tick()
-	h.wantState(2, store.PRReviewed)
-}
-
-// Whether a click forced a PR is not known while the clicks cannot be read:
-// the PR waits, and `magnum pause` keeps its force.
-func TestAForcedPRWaitsWhileTheClicksCannotBeRead(t *testing.T) {
-	h := parkedHarness(t)
-	h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
-	h.clicked("r-1", h.offered())
-	h.exec(`INSERT INTO click_receipts (receipt, action, pr_id, at) VALUES ('r-bad', 'review', ?, 'no time')`, h.pr(1).ID)
-	h.tick()
-	if n := h.roundsRun(); n != 1 {
-		t.Fatalf("%d rounds: the click passed the pause", n)
-	}
-	h.e.delKV(h.ctx, store.KVDaemonPaused)
-	h.tick()
-	if n := h.roundsRun(); n != 1 {
-		t.Fatalf("%d rounds: one started while the clicks cannot be read", n)
-	}
-	h.exec("DELETE FROM click_receipts WHERE receipt = 'r-bad'")
-	h.tick()
-	h.wantState(2, store.PRReviewed)
-}
-
-// Your snooze holds the click's round also when someone asks for a review.
-func TestAReviewRequestDoesNotLiftTheSnoozeForAClick(t *testing.T) {
-	h := parkedHarness(t)
-	h.enqueue(ReqSnooze, SnoozePayload{PRTarget: PRTarget{Ref: "2"}, Until: h.clock.Now().Add(time.Hour)})
-	h.e.handleRequests(h.ctx)
-	h.clicked("r-1", h.offered())
-	h.advance(time.Minute)
-	h.e.setKV(h.ctx, KVPRRequestAt(h.pr(2).ID), store.FormatTime(h.clock.Now()))
-	h.e.setKV(h.ctx, KVPRRequestBy(h.pr(2).ID), "alice")
-	h.advance(10 * time.Minute)
-	if _, ok := h.e.pendingRequest(h.ctx, h.pr(2)); !ok {
-		t.Fatal("no request waits")
-	}
-	h.tick()
-	if n := h.roundsRun(); n != 1 {
-		t.Fatalf("%d rounds: the request lifted the snooze for the click", n)
-	}
-	if w := waitOf(t, h, 2); w.Reason != WaitSnoozed {
-		t.Errorf("waits for %s, want %s", w.Reason, WaitSnoozed)
-	}
-	h.advance(time.Hour)
-	h.tick()
-	h.wantState(2, store.PRReviewed)
 }
 
 // The attention, its kind and since when come up with the PR's state, or
@@ -526,181 +247,152 @@ func TestAnAttentionGoesUpWhole(t *testing.T) {
 	}
 }
 
-// A push while the click waits takes its usual course on the first look: a
-// comment-only one keeps the review and its approval.
-func TestATrivialPushOnAWaitingClickKeepsTheApproval(t *testing.T) {
-	h, _ := newApprovalHarness(t, withButtons)
-	approving(h, "APPROVED")
-	h.reviewedPR(2, "b1")
-	h.rd.script = func(pipeline.RoundInput) (pipeline.RoundResult, error) {
-		return pipeline.RoundResult{Outcome: pipeline.OutcomeNeedsAttention, Error: "the judge posted nothing"}, nil
+// A reopened PR that needs attention needs it since then: a button of
+// before the close is not for it, and a new one is.
+func TestAReopenedPRHasANewAttention(t *testing.T) {
+	h := parkedHarness(t)
+	old := h.offered()
+	h.open(prSpec{n: 1, head: "base1"})
+	h.gh.closed[2] = "CLOSED"
+	for range 3 {
+		h.advance(30 * time.Second)
+		h.tick()
 	}
-	h.enqueue(ReqReview, ReviewPayload{PRTarget: PRTarget{Ref: "2"}})
+	h.wantState(2, store.PRClosed)
+	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1"})
+	h.advance(time.Minute)
 	h.tick()
 	h.wantState(2, store.PRNeedsAttention)
-	h.rd.script = nil
-	rounds := h.roundsRun()
-	h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
-	h.clicked("r-1", h.offered())
-	h.gh.files = map[string][]github.FileDelta{"b1...b2": yamlComments}
-	h.gh.compare["b1...b2"] = github.CompareStats{Commits: 1}
-	pollPR(h, time.Minute, 2, "b2")
-	if n := len(callsWith(h.gh, "dismiss:")); n != 0 {
-		t.Errorf("%d approvals dismissed for a comment-only push", n)
+	wantRefused(h, enqueue(h, ReqReview, clickedReview("r-old", old)), "needs your attention again since")
+	now := h.offered()
+	if !now.Since.After(old.Since) || now.Attention != old.Attention {
+		t.Errorf("the reopened PR's attention = %+v, before %+v", now, old)
 	}
-	pr := h.wantState(2, store.PRReviewed)
-	if deref(pr.ReviewedSHA) != "b2" || deref(pr.LastReviewEvent) != "APPROVED" || pr.Forced || h.roundsRun() != rounds {
-		t.Fatalf("reviewed %q %q, forced %v, %d rounds", deref(pr.ReviewedSHA), deref(pr.LastReviewEvent), pr.Forced, h.roundsRun())
-	}
-	h.wantClickEnded("r-1", store.NewerCommit)
-}
-
-// A daemon that stops between the end of the click's hold on the PR and the
-// push's own course takes that course after its start.
-func TestAMovedClickIsSettledAfterARestart(t *testing.T) {
-	h := parkedHarness(t)
-	h.clicked("r-1", h.offered())
-	h.exec("CREATE TRIGGER cut BEFORE UPDATE OF pending_since ON prs WHEN NEW.forced = 0 BEGIN SELECT RAISE(ABORT, 'cut'); END")
-	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2"})
-	if err := h.e.Tick(h.ctx); err != nil && !strings.Contains(err.Error(), "cut") {
-		t.Fatal(err)
-	}
-	h.settle()
-	h.exec("DROP TRIGGER cut")
-	if n := h.roundsRun(); n != 1 {
-		t.Fatalf("%d rounds before the push was settled", n)
-	}
-	h.e = New(h.d)
-	h.startup()
-	h.tick()
-	if n := h.roundsRun(); n != 1 {
-		t.Fatalf("%d rounds: the new head did not wait for the push quiet period", n)
-	}
-	h.wantClickEnded("r-1", store.NewerCommit)
-	h.advance(6 * time.Minute)
-	h.tick()
-	if pr := h.wantState(2, store.PRReviewed); deref(pr.ReviewedSHA) != "b2" || pr.Forced {
-		t.Fatalf("reviewed %q forced %v", deref(pr.ReviewedSHA), pr.Forced)
-	}
+	h.clicked("r-new", now)
 }
 
 // What magnum cannot read is told in fixed words, never with the error,
 // which may name a path.
 func TestARefusedClickNamesNoPath(t *testing.T) {
-	const secret = "open /private/example/factory.db: permission denied"
+	const secret = "open /work/example/factory.db: permission denied"
 	lease := &fakeLease{}
 	lease.set(FixLease{}, errors.New(secret))
-	h := newHarness(t, withButtons, func(h *harness) { h.d.FixLeaseOf = lease.reader(h.clock.Now) })
+	links := error(nil)
+	h := newHarness(t, withButtons, factoryServes, func(h *harness) {
+		h.d.FixLeaseOf = lease.reader(h.clock.Now)
+		read := linksReader(h.layout)
+		h.d.FactoryLinks = func(ctx context.Context) (*factoryread.Links, error) {
+			if links != nil {
+				return nil, links
+			}
+			return read(ctx)
+		}
+	})
 	h.queuedPR(2, "b1")
 	h.advance(5 * time.Minute)
 	h.parkRound()
 	x := h.offered()
-	factoryOwns(h)
-	for i, breakIt := range []func(){
-		func() {},
-		func() { h.exec("ALTER TABLE repos RENAME COLUMN owner TO owner_gone") },
+	for i, tc := range []struct {
+		name            string
+		breakIt, mendIt func()
+	}{
+		{"the stack links", func() { links = errors.New(secret) }, func() { links = nil }},
+		{"the lease", func() { factoryOwns(h) }, func() { h.e.delKV(h.ctx, fixwork.KVPRFixOwner(x.PRID)) }},
+		{"the repositories", func() { h.exec("ALTER TABLE repos RENAME COLUMN owner TO owner_gone") },
+			func() { h.exec("ALTER TABLE repos RENAME COLUMN owner_gone TO owner") }},
+		{"the slots", func() { h.exec("ALTER TABLE slots RENAME COLUMN pinned TO pinned_gone") },
+			func() { h.exec("ALTER TABLE slots RENAME COLUMN pinned_gone TO pinned") }},
 	} {
-		breakIt()
-		p := clickedReview("r-"+itoa(int64(i)), x)
-		_, err := h.e.requestReview(h.ctx, p)
+		tc.breakIt()
+		_, err := h.e.requestReview(h.ctx, clickedReview("r-"+itoa(int64(i)), x))
+		tc.mendIt()
 		if err == nil || err.Error() != clickUnread {
-			t.Errorf("told %v, want %q", err, clickUnread)
+			t.Errorf("%s: told %v, want %q", tc.name, err, clickUnread)
 		}
 	}
-	h.exec("ALTER TABLE repos RENAME COLUMN owner_gone TO owner")
+	if h.pr(2).Forced {
+		t.Error("a click that magnum could not check forced a round")
+	}
 }
 
-// Your own holds keep their force over a clicked review; `magnum review`
-// passes them as before.
-func TestAClickPassesNoHoldOfYours(t *testing.T) {
+// A click lifts, passes and interrupts nothing that `magnum review` does:
+// it is refused in fixed words, and nothing changes.
+func TestAClickIsRefusedWhileSomethingHoldsThePR(t *testing.T) {
 	storetest.Parallel(t)
+	const private = "/work/example/secret"
+	in := func(h *harness, d time.Duration) string { return store.FormatTime(h.clock.Now().Add(d)) }
+	reserve := func(h *harness, rh *roundHandle) {
+		rh.cancel = func() { h.t.Error("the click stopped the work on the PR") }
+		if !h.e.reserve(h.pr(2).ID, rh) {
+			h.t.Fatal("the PR could not be reserved")
+		}
+	}
+	free := func(h *harness) {
+		h.e.mu.Lock()
+		delete(h.e.rounds, h.pr(2).ID)
+		h.e.mu.Unlock()
+	}
 	for _, tc := range []struct {
 		name       string
 		hold, free func(h *harness)
-		reason     string
-		waits      bool // the click's answer names the hold
-		cliToo     bool // the hold holds a `magnum review` too
+		words      string
 	}{
-		{"magnum pause", func(h *harness) { h.e.setKV(h.ctx, store.KVDaemonPaused, "1") },
-			func(h *harness) { h.e.delKV(h.ctx, store.KVDaemonPaused) }, WaitPaused, true, false},
+		{"your pause", func(h *harness) {
+			h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
+			h.e.setKV(h.ctx, store.KVDaemonPausedReason, private)
+		}, func(h *harness) { h.e.delKV(h.ctx, store.KVDaemonPaused) }, "magnum is paused"},
+		{"the watch's pause", func(h *harness) { h.e.setKV(h.ctx, store.KVWatchPaused("talkable"), private) },
+			func(h *harness) { h.e.delKV(h.ctx, store.KVWatchPaused("talkable")) }, "the PR's repository are paused"},
+		{"the pause of the judge's kind", func(h *harness) {
+			h.e.setKV(h.ctx, store.KVToolPausedUntil("codex"), in(h, time.Hour))
+			h.e.setKV(h.ctx, store.KVToolPausedReason("codex"), private)
+		}, func(h *harness) { h.e.delKV(h.ctx, store.KVToolPausedUntil("codex")) }, "magnum paused codex"},
 		{"a snooze", func(h *harness) {
 			h.enqueue(ReqSnooze, SnoozePayload{PRTarget: PRTarget{Ref: "2"}, Until: h.clock.Now().Add(time.Hour)})
 			h.e.handleRequests(h.ctx)
-		}, func(h *harness) { h.advance(2 * time.Hour) }, WaitSnoozed, true, false},
-		{"a pin", func(h *harness) {
-			h.enqueue(ReqPin, TargetPayload{PRTarget: PRTarget{Ref: "2"}})
-			h.e.handleRequests(h.ctx)
-		}, func(h *harness) {
-			h.enqueue(ReqUnpin, TargetPayload{PRTarget: PRTarget{Ref: "2"}})
-			h.e.handleRequests(h.ctx)
-		}, WaitPinned, true, false},
+		}, func(h *harness) { h.e.delKV(h.ctx, KVPRSnooze(h.pr(2).ID)) }, "the PR is snoozed until"},
+		{"a mute", func(h *harness) { h.setPR("muted", true) }, func(h *harness) { h.setPR("muted", false) }, "the PR is muted"},
+		{"a pin of the PR", func(h *harness) { h.setPR("pinned", true) }, func(h *harness) { h.setPR("pinned", false) }, "the PR is pinned"},
+		{"a pin of its slot", func(h *harness) { h.exec("UPDATE slots SET pinned = 1 WHERE pr_id = ?", h.pr(2).ID) },
+			func(h *harness) { h.exec("UPDATE slots SET pinned = 0") }, "the PR is pinned"},
+		{"a whiteboard", func(h *harness) { reserve(h, &roundHandle{whiteboard: true}) }, free, "magnum writes a whiteboard"},
+		{"other work", func(h *harness) { reserve(h, &roundHandle{}) }, free, "magnum works on the PR already"},
+		{"the memory hold", func(h *harness) { h.e.mem.hold.on.Store(&MemoryHold{HighSince: h.clock.Now()}) },
+			func(h *harness) { h.e.mem.hold.on.Store(nil) }, "short of memory"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := parkedHarness(t)
+			x := h.offered()
+			dry := store.KVPRDryRun(h.pr(2).ID)
+			h.e.setKV(h.ctx, dry, store.PRNeedsAttention)
 			tc.hold(h)
-			if res := h.clicked("r-1", h.offered()); strings.Contains(res, "waiting: ") != tc.waits {
-				t.Errorf("the click was told %q", res)
+			before := h.pr(2)
+			id := enqueue(h, ReqReview, clickedReview("r-1", x))
+			wantRefused(h, id, tc.words)
+			if _, result := requestEnd(h, id); strings.Contains(result, private) {
+				t.Errorf("the click was told the reason: %q", result)
 			}
-			h.tick()
-			if n := h.roundsRun(); n != 1 {
-				t.Fatalf("%d rounds: the click passed the hold", n)
+			if after := h.pr(2); !reflect.DeepEqual(after, before) {
+				t.Errorf("the refused click changed the PR:\n%+v\n%+v", before, after)
 			}
-			if w := h.e.waitFor(h.ctx, h.pr(2), nil, h.clock.Now()); w.Reason != tc.reason {
-				t.Errorf("waits for %s (%s), want %s", w.Reason, w.Detail, tc.reason)
-			}
-			if tc.reason == WaitPinned && !h.pr(2).Pinned {
-				t.Error("the click took the pin off")
+			if _, ok := h.kvOf(dry); !ok {
+				t.Error("the refused click dropped the dry run's marker")
 			}
 			tc.free(h)
-			h.tick()
-			h.wantState(2, store.PRReviewed)
+			h.clicked("r-2", h.offered())
+			if _, ok := h.kvOf(dry); ok {
+				t.Error("the click's review would be a dry run")
+			}
 		})
 	}
-	t.Run("the operator's own review ends the click", func(t *testing.T) {
-		h := parkedHarness(t)
-		h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
-		h.clicked("r-1", h.offered())
-		h.enqueue(ReqReview, ReviewPayload{PRTarget: PRTarget{Ref: "2"}})
-		h.tick()
-		h.wantState(2, store.PRReviewed)
-		h.wantClickEnded("r-1", "another review of the PR took its place")
-	})
 }
 
-func TestAStoppedOrClosedPREndsItsClick(t *testing.T) {
-	storetest.Parallel(t)
-	t.Run("aborted", func(t *testing.T) {
-		h := parkedHarness(t)
-		h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
-		h.clicked("r-1", h.offered())
-		h.enqueue(ReqAbort, TargetPayload{PRTarget: PRTarget{Ref: "2"}})
-		h.tick()
-		h.wantClickEnded("r-1", "the review was stopped")
-	})
-	t.Run("closed", func(t *testing.T) {
-		h := parkedHarness(t)
-		h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
-		h.clicked("r-1", h.offered())
-		if err := h.st.UpdatePR(h.ctx, h.pr(2).ID, func(u *store.PRUpdate) { u.Set("gh_state", store.GHMerged) }); err != nil {
-			t.Fatal(err)
-		}
-		h.e.endReviewClicks(h.ctx)
-		h.wantClickEnded("r-1", "the PR was closed")
-		if h.pr(2).Forced {
-			t.Error("the closed PR is still forced: it would get a post-merge review")
-		}
-	})
-	t.Run("needs attention again", func(t *testing.T) {
-		h := parkedHarness(t)
-		h.enqueue(ReqReview, clickedReview("r-1", h.offered()))
-		h.advance(time.Minute)
-		h.parkRound()
-		h.clicked("r-2", h.offered())
-		h.wantClickEnded("r-1", "the review ended, and the PR needs your attention again")
-		if c := h.clickRow("r-2"); c.EndedAt != nil {
-			t.Error("the second click ended with the first")
-		}
-	})
+// setPR sets a column of PR #2.
+func (h *harness) setPR(column string, v any) {
+	h.t.Helper()
+	if err := h.st.UpdatePR(h.ctx, h.pr(2).ID, func(u *store.PRUpdate) { u.Set(column, v) }); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 // Which attentions another review can end, and what the others wait for.

@@ -152,9 +152,6 @@ func (e *Engine) runRound(ctx context.Context, job *roundJob) pipeline.RoundResu
 			e.log.Info("round setup interrupted", "pr", job.pr.ID)
 			return pipeline.RoundResult{Outcome: pipeline.OutcomeStopped} // recovery on the next start re-evaluates the claiming row
 		}
-		if errors.Is(serr.err, errNewerCommit) {
-			return e.setupMoved(fctx, job) // review_click.go
-		}
 		if ref, ok := e.prRefusalOf(fctx, job.pr.ID, serr.err); ok { // codex_refused.go: a Codex session of the PR holds a refusal
 			return e.setupRefused(fctx, job, ref)
 		}
@@ -163,10 +160,7 @@ func (e *Engine) runRound(ctx context.Context, job *roundJob) pipeline.RoundResu
 	}
 	e.noteRoundKinds(job.pr.ID, in.Roles) // codex_links.go: a flag of one of their kinds ends the round in flight
 	res, err := e.d.Rounds(job.pr.Identity).RunRound(ctx, in)
-	e.roundReturned(job.pr.ID)          // codex_links.go: past its pipeline, its review posted or not, no flag or close stops it
-	if errors.Is(err, errNewerCommit) { // review_click.go: no failure
-		res.Outcome, res.Error = pipeline.OutcomeStopped, store.NewerCommit
-	}
+	e.roundReturned(job.pr.ID) // codex_links.go: past its pipeline, its review posted or not, no flag or close stops it
 	e.finish(fctx, job, in, ws, res, err, ctx.Err() != nil)
 	e.tidyRound(fctx, job, cmp.Or(res.TargetSHA, in.TargetSHA), res.Outcome, ctx.Err() != nil) // scratch.go
 	if (res.Outcome == pipeline.OutcomePosted || res.Outcome == pipeline.OutcomeUnheard) && ctx.Err() == nil {
@@ -457,13 +451,10 @@ func (job *roundJob) checksOutInPlace() bool {
 func (e *Engine) checkout(ctx context.Context, job *roundJob, fetched string) (string, error) {
 	pr := job.pr
 	if job.kind == kindContinue && job.target != "" {
-		return job.target, e.offeredHead(ctx, job, job.target)
+		return job.target, nil
 	}
 	if job.evalHead != "" {
 		return job.evalHead, nil // RunEval's caller checked the pinned head out
-	}
-	if err := e.offeredHead(ctx, job, fetched); err != nil {
-		return "", err
 	}
 	var pool config.Pool
 	if job.pool != nil {
@@ -486,9 +477,6 @@ func (e *Engine) checkout(ctx context.Context, job *roundJob, fetched string) (s
 	target := deref(sl.CheckedOutSHA)
 	if target == "" {
 		target = pr.HeadSHA
-	}
-	if err := e.offeredHead(ctx, job, target); err != nil {
-		return "", err
 	}
 	e.headFetched(target) // the clone has it now: its links are read again (planApprovalGates)
 	if target != pr.HeadSHA {
@@ -705,9 +693,6 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 	if job.ciGated {
 		in.CIGate = e.judgeCIGate(job)
 	}
-	if job.click != nil {
-		in.BeforeJudge = e.stillOffered(job) // review_click.go
-	}
 	if rs.complete != nil {
 		in.Complete = e.completionInput(ctx, job, rs, base) // complete.go
 	}
@@ -732,9 +717,6 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 		}
 		if job.kind == kindContinue {
 			in.DispatchedHead = rs.target // a continue that became a full round kept the paused round's checkout
-		}
-		if job.click != nil {
-			in.MaxRestarts = max(1, in.MaxRestarts) // the round looks for a push, and switchHead ends it on one
 		}
 		in.Switch = e.switchHead(job, rs, base, ws)
 	}
@@ -861,9 +843,6 @@ func (e *Engine) headContext(ctx context.Context, slotPath, base, reviewed, targ
 func (e *Engine) switchHead(job *roundJob, rs roundSetup, base string, ws agents.Workspace) func(context.Context, string) (pipeline.Switched, error) {
 	kind, workspaceID := rs.kind, ws.WorkspaceID
 	return func(ctx context.Context, sha string) (pipeline.Switched, error) {
-		if err := e.offeredHead(ctx, job, sha); err != nil {
-			return pipeline.Switched{}, err
-		}
 		if err := e.st.TransitionSlot(ctx, job.slot.ID, []string{store.SlotBusy}, store.SlotHeld, nil); err != nil {
 			return pipeline.Switched{}, fmt.Errorf("slot %s to held for the checkout: %w", job.slot.Name, err)
 		}
@@ -1356,9 +1335,6 @@ func classifySetup(err error, pr store.PR, cfg *config.Config, now time.Time) *s
 // either (sharedSetupChecked): it holds the pool, not every repository's
 // rounds.
 func (e *Engine) checkoutFailed(err error, job *roundJob) *setupError {
-	if errors.Is(err, errNewerCommit) {
-		return &setupError{err: err, noCharge: true}
-	}
 	if cause := e.checkoutInfra(err, job.pr.ID, job.slot.Name, job.slot.Path); cause != "" {
 		dir := cmp.Or(job.slot.MainClone, deref(job.repo.ClonePath))
 		if dir == "" && job.pool != nil {

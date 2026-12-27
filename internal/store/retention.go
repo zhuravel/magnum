@@ -77,10 +77,9 @@ const attentionRaiseKept = `(events.level = 'warn' AND events.kind IN (?, ?)
 // never pruned, however old: it still holds its session's next prompt where
 // the backend waits for its proof.
 //
-// The request of a click in Slack stays for ClickKeep at least. What the
-// click did (click_receipts) stays that long from its end, and its request
-// with it: the same click again must find what it did the first time. A
-// click whose review has not ended keeps both, however old.
+// The request of a click in Slack and the record of what it did
+// (click_receipts) stay for ClickKeep from the click at least: the same
+// click again must find what it did the first time.
 func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duration) (PruneResult, error) {
 	var out PruneResult
 	now := s.now()
@@ -112,7 +111,7 @@ WHERE at < ?
 		}
 		if keepRequests > 0 {
 			clicks := FormatTime(now.Add(-max(keepRequests, ClickKeep)))
-			if _, err := tx.ExecContext(ctx, "DELETE FROM click_receipts WHERE ended_at < ?", clicks); err != nil {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM click_receipts WHERE at < ?", clicks); err != nil {
 				return fmt.Errorf("clicks: %w", err)
 			}
 			res, err := tx.ExecContext(ctx, `

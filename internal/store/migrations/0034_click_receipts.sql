@@ -7,21 +7,16 @@
 ALTER TABLE requests ADD COLUMN receipt TEXT NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX requests_receipt ON requests(receipt) WHERE receipt <> '';
 
--- What each click did (store.Click), written in the transaction that compares what its button was made for with the
--- rows as they are and changes the state: the same receipt again gets its own first result and does nothing. A row
--- with no ended_at still binds the review to the head it was offered for. Prune keeps it, and its request, for 90
--- days after its end at least (store.ClickKeep).
+-- Each click that magnum took (store.Click), written in the transaction that compares what its button was made for with
+-- the rows as they are and forces the review: the same receipt again gets its first result and does nothing, and one
+-- attention takes one click. Prune keeps it, and its request, for 90 days at least (store.ClickKeep).
 CREATE TABLE click_receipts (
   receipt         TEXT PRIMARY KEY CHECK (receipt <> ''),
-  action          TEXT NOT NULL CHECK (action IN ('review')),
   pr_id           INTEGER NOT NULL REFERENCES prs(id),
-  head_sha        TEXT NOT NULL DEFAULT '',   -- the head it was offered for
-  attention       TEXT NOT NULL DEFAULT '',   -- the attention's kind
-  attention_since TEXT,                       -- when that attention went up
-  result          TEXT NOT NULL DEFAULT '',   -- what the click was told first
-  moved_to        TEXT NOT NULL DEFAULT '',   -- another head its round found
+  head_sha        TEXT NOT NULL,   -- the head its button was made for
+  attention       TEXT NOT NULL,   -- the attention's kind
+  attention_since TEXT NOT NULL,   -- when that attention went up
+  result          TEXT NOT NULL,   -- what the click was told
   at              TEXT NOT NULL,
-  ended_at        TEXT,
-  outcome         TEXT NOT NULL DEFAULT ''    -- how it ended, in plain words
+  UNIQUE (pr_id, head_sha, attention, attention_since)
 );
-CREATE INDEX click_receipts_open ON click_receipts(action, pr_id) WHERE ended_at IS NULL;

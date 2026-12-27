@@ -66,9 +66,7 @@ var resumableOutcomes = []string{pipeline.OutcomeUsageLimit, pipeline.OutcomeLog
 // round the PR is in (not created before last_round_started_at, so a crash
 // between "PR to reviewing" and the new round's runs never resumes the
 // previous, finished round). Crash recovery pauses such a PR, so the turn is
-// continued (and its review found by marker) instead of prompted again. A run
-// of before the click in Slack that forced the PR is no turn of its round
-// (review_click.go).
+// continued (and its review found by marker) instead of prompted again.
 func (e *Engine) judgePrompted(ctx context.Context, pr store.PR) bool {
 	runs, err := e.st.RunsByPR(ctx, pr.ID)
 	if err != nil {
@@ -81,16 +79,6 @@ func (e *Engine) judgePrompted(ctx context.Context, pr store.PR) bool {
 	}
 	if pr.LastRoundStartedAt != nil && r.CreatedAt.Before(*pr.LastRoundStartedAt) {
 		return false
-	}
-	if pr.Forced {
-		c, ok, err := e.st.OpenReviewClick(ctx, pr.ID)
-		if err != nil {
-			e.warnUnlessStopped(ctx, err, "recovery: a click", "pr", pr.ID)
-			return false
-		}
-		if ok && r.CreatedAt.Before(c.At) {
-			return false
-		}
 	}
 	switch r.State {
 	case store.RunSubmitted, store.RunWorking, store.RunEnded:

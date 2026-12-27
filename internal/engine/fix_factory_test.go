@@ -439,8 +439,8 @@ func TestAClosedPRsFactoryReReviewEndsWithTheClose(t *testing.T) {
 	// A row the close left (a build before this one): it refuses no review,
 	// and an ignore of the closed PR ends it.
 	h.e.setKV(h.ctx, kvPRFixRef(pr.ID), rowJSON(fixRefRow{FixRef: ref, At: h.clock.Now().UTC()}))
-	if why := h.e.factoryReviewRefusal(h.ctx, h.pr(2), "talkable/talkable#2"); why != nil {
-		t.Errorf("the refusal of a closed PR's review: %v", why)
+	if why := h.e.factoryReviewRefusal(h.ctx, h.pr(2), "talkable/talkable#2"); why != "" {
+		t.Errorf("the refusal of a closed PR's review: %q", why)
 	}
 	id := h.enqueue(ReqIgnore, TargetPayload{PRTarget: PRTarget{Ref: "2"}})
 	h.handle()

@@ -429,11 +429,7 @@ func (e *Engine) waitFor(ctx context.Context, pr store.PR, global *Wait, now tim
 			return with(e.throttleWait(ctx, pr, *w, f, td, now))
 		}
 	}
-	forced := pr.Forced && !e.clickedReview(ctx, pr) // review_click.go: a click in Slack passes no hold of yours
-	if s, ok := e.snoozeOf(ctx, pr.ID, now); ok && pr.Forced && !forced {
-		return with(Wait{Reason: WaitSnoozed, Until: s.Until, Detail: "the end of its snooze"})
-	}
-	if pr.Muted && !forced {
+	if pr.Muted && !pr.Forced {
 		return with(Wait{Reason: WaitMuted, Detail: "nothing: the PR is muted"})
 	}
 	if spec := e.cfg.Daemon.QuietHours; !pr.Forced && f.FallbackAt.IsZero() && quietHoursHold(spec, now, base.DeltaCheck || e.sameHeadDue(ctx, pr) && !base.Complete) {
@@ -442,7 +438,7 @@ func (e *Engine) waitFor(ctx context.Context, pr store.PR, global *Wait, now tim
 	if global != nil {
 		return with(*global)
 	}
-	if why := e.userPause(ctx); why != "" && !forced {
+	if why := e.userPause(ctx); why != "" && !pr.Forced {
 		return with(Wait{Reason: WaitPaused, Detail: "the " + why})
 	}
 	if gate, ok := e.getKV(ctx, store.KVPRGate(pr.ID)); ok && gate != "" {
@@ -451,7 +447,7 @@ func (e *Engine) waitFor(ctx context.Context, pr store.PR, global *Wait, now tim
 	if req, ok := e.pendingRequest(ctx, pr); ok && !pr.Forced {
 		return with(Wait{Reason: WaitRequested, Subject: req.Phrase(), Detail: "the next dispatch"})
 	}
-	if mw, ok := e.memoryWait(); ok && !forced {
+	if mw, ok := e.memoryWait(); ok && !pr.Forced {
 		return with(mw) // memory_hold.go: a requested round, above, still runs
 	}
 	if base.CIRed {

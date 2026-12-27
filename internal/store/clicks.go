@@ -9,45 +9,32 @@ import (
 	"time"
 )
 
-// ClickReview is the action a click may ask for (Click.Action).
-const ClickReview = "review"
-
-// ClickKeep is how long after a click's end Prune keeps its request and its
+// ClickKeep is how long after a click Prune keeps its request and its
 // record at least, whatever [daemon] keep_requests says: longer than any message
 // offers its buttons, so a click that comes again always finds them.
 const ClickKeep = 90 * 24 * time.Hour
 
-// NewerCommit is why a click for a review ends when the PR's head is not
-// the one it was offered for.
+// NewerCommit refuses a click for a review of a PR whose head is not the
+// one its button was made for.
 const NewerCommit = "the PR has a newer commit"
 
-// Click is what one click in Slack did, by its Receipt: Action, on the PR
-// PRID, at the Head and in the attention (its kind and since when) it was
-// offered for. While EndedAt is nil the click binds what it started. Result
-// is what it was told first, Outcome how it ended, and MovedTo the other
-// head a round of its review found.
+// Click is one click in Slack that forced a review, by its Receipt: of the
+// PR PRID, at the Head and in the attention (its kind and since when) its
+// button was made for. Result is what it was told, At when it was taken.
+// The review is an ordinary forced one: nothing binds it to the click.
 type Click struct {
 	Receipt        string
-	Action         string
 	PRID           int64
 	Head           string
 	Attention      string
 	AttentionSince time.Time
 	Result         string
-	MovedTo        string
 	At             time.Time
-	EndedAt        *time.Time
-	Outcome        string
 }
-
-// Moved reports whether the review of c is over for head, the PR's head
-// now: that is another one than it was offered for, or its round found one.
-func (c Click) Moved(head string) bool { return c.MovedTo != "" || head != c.Head }
 
 // sameOffer reports whether c and d are clicks on one offer.
 func (c Click) sameOffer(d Click) bool {
-	return c.Action == d.Action && c.PRID == d.PRID && c.Head == d.Head && c.Attention == d.Attention &&
-		FormatTime(c.AttentionSince) == FormatTime(d.AttentionSince)
+	return c.PRID == d.PRID && c.Head == d.Head && c.Attention == d.Attention && FormatTime(c.AttentionSince) == FormatTime(d.AttentionSince)
 }
 
 var (
@@ -71,21 +58,12 @@ func offerOver(format string, args ...any) error {
 	return OfferOverError{Why: fmt.Sprintf(format, args...)}
 }
 
-var clickColumns = []string{"receipt", "action", "pr_id", "head_sha", "attention", "attention_since",
-	"result", "moved_to", "at", "ended_at", "outcome"}
+var clickColumns = []string{"receipt", "pr_id", "head_sha", "attention", "attention_since", "result", "at"}
 
-func scanClick(sc scanner) (Click, error) {
-	var c Click
-	var since *time.Time
-	err := sc.Scan(&c.Receipt, &c.Action, &c.PRID, &c.Head, &c.Attention, nullTime(&since),
-		&c.Result, &c.MovedTo, timeCol(&c.At), nullTime(&c.EndedAt), &c.Outcome)
-	c.AttentionSince = Deref(since)
-	return c, err
-}
-
-// clickWhere is the newest click that where matches; ok is false for none.
+// clickWhere is the click that where matches; ok is false for none.
 func clickWhere(ctx context.Context, q querier, where string, args ...any) (c Click, ok bool, err error) {
-	c, err = scanClick(q.QueryRowContext(ctx, "SELECT "+cols("", clickColumns)+" FROM click_receipts WHERE "+where+" ORDER BY rowid DESC LIMIT 1", args...))
+	err = q.QueryRowContext(ctx, "SELECT "+cols("", clickColumns)+" FROM click_receipts WHERE "+where, args...).
+		Scan(&c.Receipt, &c.PRID, &c.Head, &c.Attention, timeCol(&c.AttentionSince), &c.Result, timeCol(&c.At))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Click{}, false, nil
 	}
@@ -101,76 +79,15 @@ func (s *Store) ClickByReceipt(ctx context.Context, receipt string) (c Click, ok
 	return clickWhere(ctx, s.db, "receipt = ?", receipt)
 }
 
-// OpenReviewClick is the click whose review of PR prID has not ended.
-func (s *Store) OpenReviewClick(ctx context.Context, prID int64) (c Click, ok bool, err error) {
-	return clickWhere(ctx, s.db, "action = ? AND pr_id = ? AND ended_at IS NULL", ClickReview, prID)
+// ClickOnOffer is the click that took the offer x was made for (its PR,
+// head and attention), whatever its receipt; ok is false while none did.
+func (s *Store) ClickOnOffer(ctx context.Context, x Click) (c Click, ok bool, err error) {
+	return clickOnOffer(ctx, s.db, x)
 }
 
-// OpenReviewClicks are the clicks whose reviews have not ended, oldest first.
-func (s *Store) OpenReviewClicks(ctx context.Context) ([]Click, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT "+cols("", clickColumns)+" FROM click_receipts WHERE action = ? AND ended_at IS NULL ORDER BY rowid", ClickReview)
-	if err != nil {
-		return nil, fmt.Errorf("open review clicks: %w", err)
-	}
-	return collect(rows, scanClick)
-}
-
-// NoteClickMoved records the other head (MovedTo) that the round of the open
-// click of receipt found: the review ends, also after a restart, whatever
-// the PR's row says by then.
-func (s *Store) NoteClickMoved(ctx context.Context, receipt, sha string) error {
-	if _, err := s.db.ExecContext(ctx, "UPDATE click_receipts SET moved_to = ? WHERE receipt = ? AND ended_at IS NULL", sha, receipt); err != nil {
-		return fmt.Errorf("note the commit a click moved to: %w", err)
-	}
-	return nil
-}
-
-// EndClick ends the click of receipt with outcome; one that ended keeps its
-// outcome.
-func (s *Store) EndClick(ctx context.Context, receipt, outcome string) error {
-	if _, err := s.db.ExecContext(ctx, "UPDATE click_receipts SET ended_at = ?, outcome = ? WHERE receipt = ? AND ended_at IS NULL",
-		FormatTime(s.now()), outcome, receipt); err != nil {
-		return fmt.Errorf("end a click: %w", err)
-	}
-	return nil
-}
-
-// takeClick runs act and records click c, in one transaction, for a receipt
-// that comes for the first time and in time (maxAge, from when its request
-// came; 0 for any age). A receipt taken before returns its record and first
-// false, and act does not run.
-func (s *Store) takeClick(ctx context.Context, c Click, maxAge time.Duration, act func(tx *sql.Tx) error) (Click, bool, error) {
-	if c.Receipt == "" || c.PRID == 0 {
-		return Click{}, false, errors.New("take a click: a receipt and a PR are required")
-	}
-	first := false
-	err := s.tx(ctx, func(tx *sql.Tx) error {
-		prev, ok, err := clickWhere(ctx, tx, "receipt = ?", c.Receipt)
-		switch {
-		case err != nil:
-			return err
-		case ok && !prev.sameOffer(c):
-			return ErrReceiptUsed
-		case ok:
-			c = prev
-			return nil
-		}
-		if err := s.clickInTime(ctx, tx, c.Receipt, maxAge); err != nil {
-			return err
-		}
-		if err := act(tx); err != nil {
-			return err
-		}
-		first, c.At = true, s.now()
-		_, err = tx.ExecContext(ctx, "INSERT INTO click_receipts ("+cols("", clickColumns)+") VALUES ("+placeholders(len(clickColumns))+")",
-			c.Receipt, c.Action, c.PRID, c.Head, c.Attention, mustDB(c.AttentionSince),
-			c.Result, c.MovedTo, FormatTime(c.At), nil, "")
-		return mapErr(err)
-	})
-	if err != nil {
-		return Click{}, false, err
-	}
-	return c, first, nil
+func clickOnOffer(ctx context.Context, q querier, x Click) (Click, bool, error) {
+	return clickWhere(ctx, q, "pr_id = ? AND head_sha = ? AND attention = ? AND attention_since = ?",
+		x.PRID, x.Head, x.Attention, FormatTime(x.AttentionSince))
 }
 
 // clickInTime refuses a receipt whose request came more than maxAge ago.
@@ -189,15 +106,16 @@ func (s *Store) clickInTime(ctx context.Context, tx *sql.Tx, receipt string, max
 }
 
 // ReviewTake is a click for a review as TakeReviewClick takes it: Click,
-// whose request came no more than MaxAge ago, moves its PR from
-// needs_attention to state To with Set applied. AttentionKey is the
-// key-value row that holds the attention's kind.
+// whose request came no more than MaxAge ago (0 for any age), moves its PR
+// from needs_attention to state To with Set applied, and the key-value rows
+// Drop go. AttentionKey is the row that holds the attention's kind.
 type ReviewTake struct {
 	Click        Click
 	MaxAge       time.Duration
 	AttentionKey string
 	To           string
 	Set          func(*PRUpdate)
+	Drop         []string
 }
 
 // TakeReviewClick takes a click for a review: in one transaction it
@@ -205,29 +123,60 @@ type ReviewTake struct {
 // offered for, moves the PR and records the click. first is false for a
 // receipt taken before, whose record is returned and nothing done. An offer
 // that no longer stands, or that another click took, is an OfferOverError,
-// a receipt of another click
-// ErrReceiptUsed, and one that came too late ErrClickExpired.
+// a receipt of another click ErrReceiptUsed, and one that came too late
+// ErrClickExpired.
 func (s *Store) TakeReviewClick(ctx context.Context, t ReviewTake) (c Click, first bool, err error) {
-	t.Click.Action = ClickReview
-	c, first, err = s.takeClick(ctx, t.Click, t.MaxAge, func(tx *sql.Tx) error {
+	c = t.Click
+	if c.Receipt == "" || c.PRID == 0 {
+		return Click{}, false, errors.New("take a click: a receipt and a PR are required")
+	}
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		prev, ok, err := clickWhere(ctx, tx, "receipt = ?", c.Receipt)
+		switch {
+		case err != nil:
+			return err
+		case ok && !prev.sameOffer(c):
+			return ErrReceiptUsed
+		case ok:
+			c = prev
+			return nil
+		}
+		if err := s.clickInTime(ctx, tx, c.Receipt, t.MaxAge); err != nil {
+			return err
+		}
 		if err := attentionStands(ctx, tx, t); err != nil {
 			return err
 		}
-		if _, taken, err := clickWhere(ctx, tx, "action = ? AND pr_id = ? AND head_sha = ? AND attention = ? AND attention_since = ?",
-			ClickReview, t.Click.PRID, t.Click.Head, t.Click.Attention, FormatTime(t.Click.AttentionSince)); err != nil || taken {
+		if _, taken, err := clickOnOffer(ctx, tx, c); err != nil || taken {
 			return cmp.Or(err, offerOver("another click took this button's review already"))
 		}
-		u := &PRUpdate{Update{table: prTable}}
-		if t.Set != nil {
-			t.Set(u)
-		}
-		u.Where("head_sha", t.Click.Head)
-		return s.apply(ctx, tx, prTable, t.Click.PRID, []string{PRNeedsAttention}, t.To, &u.Update)
+		first, c.At = true, s.now()
+		return s.forceClicked(ctx, tx, t, c)
 	})
 	if err != nil {
 		return Click{}, false, fmt.Errorf("take a click for a review of pr %d: %w", t.Click.PRID, err)
 	}
 	return c, first, nil
+}
+
+// forceClicked moves the PR of t and records its click c.
+func (s *Store) forceClicked(ctx context.Context, tx *sql.Tx, t ReviewTake, c Click) error {
+	u := &PRUpdate{Update{table: prTable}}
+	if t.Set != nil {
+		t.Set(u)
+	}
+	u.Where("head_sha", c.Head)
+	if err := s.apply(ctx, tx, prTable, c.PRID, []string{PRNeedsAttention}, t.To, &u.Update); err != nil {
+		return err
+	}
+	for _, key := range t.Drop {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM kv WHERE key = ?", key); err != nil {
+			return fmt.Errorf("delete kv %s: %w", key, err)
+		}
+	}
+	_, err := tx.ExecContext(ctx, "INSERT INTO click_receipts ("+cols("", clickColumns)+") VALUES ("+placeholders(len(clickColumns))+")",
+		c.Receipt, c.PRID, c.Head, c.Attention, FormatTime(c.AttentionSince), c.Result, FormatTime(c.At))
+	return mapErr(err)
 }
 
 // attentionStands is why the PR of t is not in the attention, or at the

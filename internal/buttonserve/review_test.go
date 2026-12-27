@@ -20,7 +20,7 @@ const (
 	parkedKey  = "example/shop#7"
 	parkedHead = "0123456789abcdef0123456789abcdef01234567"
 	newerHead  = "fedcba9876543210fedcba9876543210fedcba98"
-	inLine     = "magnum put a review of commit 0123456 in line."
+	inLine     = "magnum put the review in line."
 )
 
 // parks has a PR of example/shop need your attention of kind now, and gives its id.
@@ -127,7 +127,7 @@ func TestAParkedPRGetsAButtonAndTheClickPutsItsReviewInLine(t *testing.T) {
 	w := r.post(r.waitOf(parkedKey))
 	if w.Title != "example/shop#7: Coupon expiry" || w.Link != "https://github.com/example/shop/pull/7" || !w.Since.Equal(since) || w.AskedRevision != 0 ||
 		w.Kind != "needs your attention" || w.Question != "Its judge posted no review." || len(w.Options) != 0 || !strings.Contains(w.Context, "commit 0123456.") ||
-		!strings.Contains(w.Context, "an ordinary review of that commit, which posts on the PR as always") {
+		!strings.Contains(w.Context, "an ordinary review of the PR's newest commit, which posts on the PR as always") {
 		t.Fatalf("the wait is %+v", w)
 	}
 	if o := w.Offers[0]; o.Label != "Review again" || o.Group != buttonwire.GroupOption || o.Number != 0 || o.Style != buttonwire.StylePrimary || len(w.Offers) != 4 {
@@ -236,9 +236,8 @@ func TestALaterAttentionIsANewMessageAndTheOldButtonDoesNothing(t *testing.T) {
 	}
 }
 
-// The daemon parks a PR first and dates the attention after that. Between the two the PR shows the attention that the
-// click ended, and no message may offer it again.
-func TestAnAttentionThatIsNotDatedYetGetsNoCard(t *testing.T) {
+// One attention takes one click: a PR that is back in it with no new raise on record is not offered again.
+func TestAnAttentionThatAClickTookGetsNoCard(t *testing.T) {
 	r := newRig(t)
 	id := r.parks(7, attention.KindNoReview)
 	r.serve()
@@ -273,48 +272,64 @@ func TestANewerCommitGivesTheMessageItsOwnButtonAndTheOldOneDoesNothing(t *testi
 	}
 }
 
-// A click counts once its review is in line. How the review ended is said as the registry says it, and a review that a
-// newer commit ended is never called one.
-func TestTheEndOfAClickedReviewIsSaidAsTheRegistryHoldsIt(t *testing.T) {
-	for name, tc := range map[string]struct {
-		change     func(r *rig, id int64)
-		words, end string
-	}{
-		"reviewed":     {(*rig).reviews, "magnum reviewed commit 0123456.", ": reviewed."},
-		"newer commit": {(*rig).pushes, "in line, and it ended: the PR has a newer commit.", ": the PR has a newer commit."},
-	} {
+// The message says that the review is in line and no more, whatever became of the review before serve looked.
+func TestAClickedReviewIsSaidToBeInLineWhateverBecameOfIt(t *testing.T) {
+	for name, change := range map[string]func(r *rig, id int64){"reviewed": (*rig).reviews, "a newer commit": (*rig).pushes} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			id := r.parks(7, attention.KindNoReview)
 			r.serve()
 			w := r.post(r.waitOf(parkedKey))
 			r.stop()
-			take := takeOf(w.Offers[0], "e1", "")
-			take.Offer = hashID(take.Offer)
-			c, _, err := r.journal.begin(t.Context(), click{take: take, receipt: "receipt-1", state: buttonwire.StateRunning, outcome: wordsRuns, at: r.server.now()})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := (reviewDesk{nil, r.server}).send(t.Context(), c); err != nil {
-				t.Fatal(err)
-			}
+			r.sends(w)
 			r.tickReview()
-			tc.change(r, id)
-			r.tickReview()
+			change(r, id)
 			r.serve()
-			res := r.ends("receipt-1")
-			r.wants("the click", res, buttonwire.StateDone, tc.words)
-			if name != "reviewed" && strings.Contains(res.Words, "reviewed") {
-				t.Errorf("the words %q claim a review", res.Words)
+			if res := r.ends("receipt-1"); res.State != buttonwire.StateDone || res.Words != inLine {
+				t.Errorf("the click = %+v, want %q", res, inLine)
 			}
-			if e := r.endedPR(parkedKey); !strings.HasPrefix(e.Words, "Sent for review from Slack at ") || !strings.HasSuffix(e.Words, tc.end) {
+			if e := r.endedPR(parkedKey); !strings.HasPrefix(e.Words, "Sent for review from Slack at ") || strings.Contains(e.Words, "eviewed") {
 				t.Errorf("the end is %+v", e)
-			}
-			if n := len(r.reviewRequests()); n != 1 {
-				t.Errorf("%d requests, want 1", n)
 			}
 		})
 	}
+}
+
+// sends writes a click on the first button of w down as receipt-1 and sends it, while serve is stopped.
+func (r *rig) sends(w buttonwire.Wait) {
+	r.t.Helper()
+	take := takeOf(w.Offers[0], "e1", "")
+	take.Offer = hashID(take.Offer)
+	c, _, err := r.journal.begin(r.t.Context(), click{take: take, receipt: "receipt-1", state: buttonwire.StateRunning, outcome: wordsRuns, at: r.server.now()})
+	if err == nil {
+		err = (reviewDesk{nil, r.server}).send(r.t.Context(), c)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// New buttons while a click still runs would be a second message, whose click asks for a second review.
+func TestNoOfferIsRenewedWhileItsClickIsPending(t *testing.T) {
+	r := newRig(t)
+	r.parks(7, attention.KindNoReview)
+	r.serve()
+	r.set(func() { r.held = true })
+	r.change(func(o *Options) { o.Timing.First = time.Millisecond })
+	w := r.post(r.waitOf(parkedKey))
+	res := r.take(takeOf(w.Offers[0], "e1", ""))
+	r.wants("the click", res, buttonwire.StateRunning)
+	r.server.looking.Lock()
+	if _, err := r.journal.db.ExecContext(t.Context(), "UPDATE waits SET minted_at = ?", stamp(time.Now().Add(-renewAfter-time.Minute))); err != nil {
+		t.Fatal(err)
+	}
+	r.server.looking.Unlock()
+	r.server.look(t.Context())
+	if again := r.waitOf(parkedKey); again.Revision != w.Revision {
+		t.Errorf("the card has revision %d, want %d while its click runs", again.Revision, w.Revision)
+	}
+	r.tickReview()
+	r.wants("the click", r.ends(res.Receipt), buttonwire.StateDone, inLine)
 }
 
 func TestOnlyTheAttentionsOfMagnumsRuleGetACard(t *testing.T) {
@@ -411,7 +426,7 @@ func TestARestartBetweenAReviewClickAndItsResultSendsItOnce(t *testing.T) {
 			state := r.pr(id).State
 			r.serve()
 			r.tickReview()
-			r.wants("the click", r.ends("receipt-1"), buttonwire.StateDone, "a review of commit 0123456 in line")
+			r.wants("the click", r.ends("receipt-1"), buttonwire.StateDone, inLine)
 			if n := len(r.reviewRequests()); n != 1 {
 				t.Errorf("%d requests, want 1", n)
 			}
@@ -523,10 +538,10 @@ func TestAMagnumRegistryOfAnotherBuildIsNotTouched(t *testing.T) {
 	}
 }
 
-// The journal knows no click after it was lost: magnum's registry does while the review is not over.
+// The journal knows no click after it was lost: magnum's registry does, also when the review is over.
 func TestALostJournalStillSaysThatAClickSentThePR(t *testing.T) {
 	r := newRig(t)
-	r.parks(7, attention.KindNoReview)
+	id := r.parks(7, attention.KindNoReview)
 	r.serve()
 	w := r.post(r.waitOf(parkedKey))
 	r.server.looking.Lock()
@@ -534,6 +549,7 @@ func TestALostJournalStillSaysThatAClickSentThePR(t *testing.T) {
 	if _, err := r.journal.db.ExecContext(t.Context(), "DELETE FROM clicks"); err != nil {
 		t.Fatal(err)
 	}
+	r.reviews(id)
 	r.server.looking.Unlock()
 	if e := r.endedPR(parkedKey); !strings.HasPrefix(e.Words, "Sent for review from Slack at ") {
 		t.Errorf("the end is %+v", e)
