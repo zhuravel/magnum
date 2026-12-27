@@ -521,10 +521,8 @@ func (m *Manager) markSchema(ctx context.Context, sl store.Slot, pool config.Poo
 // Guard ran again: whatever a human did since the last attempt refuses the
 // release before its next destructive step. One past its reset starts again
 // at the fetch when origin/<base> moved since (releaseOnNewBase): what failed
-// may be fixed there. A release that a click in Slack asked for, already in
-// releasing, discards nothing: until its reset is done, ClickStands runs
-// before the guard, the abort and the reset, and an error of it stops
-// there. Per-PR slots are removed instead (RemovePRWorktree semantics).
+// may be fixed there. Per-PR slots are removed instead (RemovePRWorktree
+// semantics).
 func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error {
 	if m.d.DryRun {
 		m.dryRun("release %s (%s)", slot.Name, reason)
@@ -552,9 +550,6 @@ func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool
 			return fmt.Errorf("slots: release %s: %w", sl.Name, err)
 		}
 	case slices.Contains([]string{store.SlotReleasing, store.SlotDirtySchema}, sl.State):
-		if err := m.ClickStands(ctx, sl, pool); err != nil { // release_click.go: before Guard, which may save a hold
-			return err
-		}
 		if err := m.Guard(ctx, sl); err != nil {
 			return err
 		}
@@ -565,7 +560,7 @@ func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool
 		return fmt.Errorf("slots: release %s in state %s: %w", sl.Name, sl.State, store.ErrConflict)
 	}
 	err = m.releaseSteps(ctx, subject, sl, pool, reason)
-	if _, kept := errors.AsType[ReleaseKeptError](err); err != nil && !errors.Is(err, ErrBroken) && !kept {
+	if err != nil && !errors.Is(err, ErrBroken) {
 		m.setLastError(ctx, sl.ID, err)
 	}
 	return err
@@ -582,15 +577,12 @@ func (m *Manager) releaseSteps(ctx context.Context, subject string, sl store.Slo
 		return err
 	}
 	if err := m.step(ctx, subject, "abort_in_progress", func(ctx context.Context) error {
-		if err := m.ClickStands(ctx, sl, pool); err != nil { // a click aborts nothing (release_click.go)
-			return err
-		}
 		return m.abortInProgress(ctx, sl)
 	}); err != nil {
 		return err
 	}
 	if err := m.step(ctx, subject, "reset", func(ctx context.Context) error {
-		return m.resetReleased(ctx, sl, pool) // release_click.go
+		return m.resetToBase(ctx, sl, pool, "the release's reset to origin/"+pool.Base)
 	}); err != nil {
 		return err
 	}

@@ -1,7 +1,7 @@
 package engine
 
 // "Review again" from a click in Slack (clicks.go; DECISIONS "magnum takes
-// two acts from a click in Slack"): an ordinary forced round of a PR that
+// a review from a click in Slack"): an ordinary forced round of a PR that
 // needs attention, bound to the head and the attention its button was made
 // for. While the click is open (store.OpenReviewClick) and the PR is forced,
 // every round of the PR is the click's, also after a restart of the daemon:

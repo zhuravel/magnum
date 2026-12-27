@@ -270,10 +270,6 @@ type Slots interface {
 	CheckoutFetched(ctx context.Context, slot store.Slot, pr store.PR, pool config.Pool, targetSHA, fetched string) error
 	CreatePRWorktree(ctx context.Context, watch config.Watch, repo string, pr store.PR, targetSHA string) (store.Slot, error)
 	Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error
-	// GuardClean and ClickStands guard a release that a click in Slack asked
-	// for (release_click.go): before it is taken, and before it goes on.
-	GuardClean(ctx context.Context, slot store.Slot, pool config.Pool) error
-	ClickStands(ctx context.Context, slot store.Slot, pool config.Pool) error
 	ProvisionPool(ctx context.Context, pool config.Pool, n int) error
 	NextSlotNumber(ctx context.Context, pool config.Pool) (int, error)
 	Pin(ctx context.Context, slot store.Slot) error

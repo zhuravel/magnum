@@ -501,45 +501,27 @@ func (e *Engine) evictIf(pool config.Pool, slotID int64, may func(store.Slot) bo
 			if !evictable(sl) || sl.PRID == nil || !may(sl) {
 				return nil
 			}
+			if e.d.Agents != nil {
+				pr, err := e.st.PRByID(ctx, *sl.PRID)
+				if err != nil {
+					return err
+				}
+				if err := e.d.Agents.Park(ctx, pr); err != nil {
+					e.event(ctx, "info", "slot:"+sl.Name, "slot.evict_failed", "park sessions: "+err.Error(), nil)
+					return err
+				}
+				e.closeRetiredPanes(ctx, pr) // retired_panes.go
+			}
 		} else if !may(sl) {
 			return nil
 		}
-		return e.evictReserved(ctx, pool, sl)
-	}
-}
-
-// evictReserved is evictJob's work, for a caller that holds the PR of sl. A
-// release that a click in Slack asked for is looked at again first, and one
-// that fails before the slot was reset gives the slot back
-// (release_click.go).
-func (e *Engine) evictReserved(ctx context.Context, pool config.Pool, sl store.Slot) error {
-	clicked, err := e.clickedRelease(ctx, sl, pool)
-	if err != nil {
-		return e.keepClicked(ctx, sl, err)
-	}
-	if sl.PRID != nil && e.d.Agents != nil {
-		pr, err := e.st.PRByID(ctx, *sl.PRID)
-		if err != nil {
+		if err := e.releaseSlot(ctx, sl, pool, "evicted"); err != nil {
+			e.event(ctx, "warn", "slot:"+sl.Name, "slot.evict_failed", err.Error(), nil)
 			return err
 		}
-		if err := e.d.Agents.Park(ctx, pr); err != nil {
-			e.event(ctx, "info", "slot:"+sl.Name, "slot.evict_failed", "park sessions: "+err.Error(), nil)
-			return e.keepClicked(ctx, sl, err)
-		}
-		e.closeRetiredPanes(ctx, pr) // retired_panes.go
+		e.event(ctx, "info", "slot:"+sl.Name, "slot.evicted", sl.Name+" released for another PR", nil)
+		return nil
 	}
-	reason, why := "evicted", " released for another PR"
-	if clicked {
-		reason, why = "released", " released: a click in Slack asked for it"
-	}
-	if err := e.releaseSlot(ctx, sl, pool, reason); err != nil {
-		if _, kept := errors.AsType[slots.ReleaseKeptError](err); !kept {
-			e.event(ctx, "warn", "slot:"+sl.Name, "slot.evict_failed", err.Error(), nil)
-		}
-		return e.keepClicked(ctx, sl, err)
-	}
-	e.event(ctx, "info", "slot:"+sl.Name, "slot.evicted", sl.Name+why, nil)
-	return nil
 }
 
 // evictable reports a slot evictJob may release: held, unpinned and without

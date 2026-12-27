@@ -61,7 +61,7 @@ func TestOneClickIsOneRequest(t *testing.T) {
 	if err := st.CompleteRequest(ctx, first, RequestFailed, "no"); err != nil {
 		t.Fatal(err)
 	}
-	again, err := st.EnqueueRequest(ctx, "release", clicked{"r1"})
+	again, err := st.EnqueueRequest(ctx, "fix", clicked{"r1"})
 	if err != nil || again != first {
 		t.Fatalf("the same receipt = request %d, %v; want %d", again, err, first)
 	}
@@ -180,135 +180,6 @@ func TestAClickWhoseRequestIsTooOldIsNotTaken(t *testing.T) {
 	clk.Set(t0.Add(31 * time.Minute))
 	if _, _, err := st.TakeReviewClick(ctx, take); !errors.Is(err, ErrClickExpired) {
 		t.Fatalf("err = %v, want ErrClickExpired", err)
-	}
-}
-
-// heldSlot is a held pool slot of a reviewed PR and the click for its
-// release.
-func heldSlot(t *testing.T, st *Store, receipt string) (Slot, PR, ReleaseTake) {
-	t.Helper()
-	ctx := context.Background()
-	repo := mustRepo(t, st)
-	pr := mustPR(t, st, repo.ID, 7, PRReviewed)
-	sl := mustSlot(t, st, "review2", SlotFree)
-	a, err := st.AssignSlot(ctx, pr.ID, sl.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.TransitionSlot(ctx, sl.ID, []string{SlotClaimed}, SlotHeld, nil); err != nil {
-		t.Fatal(err)
-	}
-	return sl, pr, ReleaseTake{Click: Click{Receipt: receipt, PRID: pr.ID, SlotID: sl.ID, AssignmentID: a.ID}, Steps: "slot:review2:release"}
-}
-
-func TestAReleaseClickIsTakenOnceAndEndsWithTheRelease(t *testing.T) {
-	st, _ := newStore(t)
-	ctx := context.Background()
-	sl, pr, take := heldSlot(t, st, "r1")
-	step := "reset"
-	if _, err := st.AppendEvent(ctx, Event{Subject: &take.Steps, Kind: KindStep, Step: &step, Phase: new(PhaseOK), Message: "an earlier release's"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, first, err := st.TakeReleaseClick(ctx, take); err != nil || !first {
-		t.Fatalf("take = %v, %v", first, err)
-	}
-	if cur, _ := st.SlotByID(ctx, sl.ID); cur.State != SlotReleasing || Deref(cur.PRID) != pr.ID {
-		t.Fatalf("slot = %s of %v", cur.State, cur.PRID)
-	}
-	if done, err := st.StepDone(ctx, take.Steps, step); err != nil || done {
-		t.Fatalf("the reset of an earlier release counts as done: %v, %v", done, err)
-	}
-	if _, first, err := st.TakeReleaseClick(ctx, take); err != nil || first {
-		t.Fatalf("the same receipt = %v, %v", first, err)
-	}
-	other := take
-	other.Click.Receipt = "r2"
-	_, _, err := st.TakeReleaseClick(ctx, other)
-	wantOver(t, err, "slot review2 is releasing, not held")
-	if err := st.ReleaseSlot(ctx, sl.ID, []string{SlotReleasing}, SlotFree, "released"); err != nil {
-		t.Fatal(err)
-	}
-	if c, _, _ := st.ClickByReceipt(ctx, "r1"); c.Outcome != ClickReleased || c.EndedAt == nil {
-		t.Fatalf("click = %+v", c)
-	}
-}
-
-func TestAReleaseThatDoesNotGoOnGivesTheSlotBack(t *testing.T) {
-	st, _ := newStore(t)
-	ctx := context.Background()
-	sl, pr, take := heldSlot(t, st, "r1")
-	c, _, err := st.TakeReleaseClick(ctx, take)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.EndReleaseClick(ctx, c, "it is dirty"); err != nil {
-		t.Fatal(err)
-	}
-	cur, _ := st.SlotByID(ctx, sl.ID)
-	if a, err := st.OpenAssignmentBySlot(ctx, sl.ID); cur.State != SlotHeld || Deref(cur.PRID) != pr.ID || err != nil || a.ID != take.Click.AssignmentID {
-		t.Fatalf("slot = %s of %v, assignment %d, %v", cur.State, cur.PRID, a.ID, err)
-	}
-	if c, _, _ := st.ClickByReceipt(ctx, "r1"); c.Outcome != "it is dirty" {
-		t.Fatalf("click = %+v", c)
-	}
-	if _, ok, _ := st.OpenReleaseClick(ctx, sl.ID); ok {
-		t.Fatal("the click still binds the slot")
-	}
-}
-
-func TestAReleaseClickIsForItsAssignmentAlone(t *testing.T) {
-	ctx := context.Background()
-	for name, tc := range map[string]struct {
-		change func(t *testing.T, st *Store, sl Slot, pr PR)
-		why    string
-	}{
-		"given out again to the same PR": {func(t *testing.T, st *Store, sl Slot, pr PR) {
-			t.Helper()
-			if err := st.ReleaseSlot(ctx, sl.ID, []string{SlotHeld}, SlotFree, "x"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := st.AssignSlot(ctx, pr.ID, sl.ID); err != nil {
-				t.Fatal(err)
-			}
-			if err := st.TransitionSlot(ctx, sl.ID, nil, SlotHeld, nil); err != nil {
-				t.Fatal(err)
-			}
-		}, "slot review2 was given out again since"},
-		"pinned": {func(t *testing.T, st *Store, sl Slot, _ PR) {
-			t.Helper()
-			if err := st.UpdateSlotFields(ctx, sl.ID, func(u *SlotUpdate) { u.Set("pinned", true) }); err != nil {
-				t.Fatal(err)
-			}
-		}, "slot review2 is pinned"},
-		"its PR pinned": {func(t *testing.T, st *Store, _ Slot, pr PR) {
-			t.Helper()
-			if err := st.UpdatePR(ctx, pr.ID, func(u *PRUpdate) { u.Set("pinned", true) }); err != nil {
-				t.Fatal(err)
-			}
-		}, "the PR of slot review2 is pinned"},
-		"held by a guard": {func(t *testing.T, st *Store, sl Slot, _ PR) {
-			t.Helper()
-			if err := st.UpdateSlotFields(ctx, sl.ID, func(u *SlotUpdate) { u.Set("hold_reason", "head_drift") }); err != nil {
-				t.Fatal(err)
-			}
-		}, "slot review2 is held (head_drift)"},
-		"a run in flight": {func(t *testing.T, st *Store, _ Slot, pr PR) {
-			t.Helper()
-			if _, err := st.CreateRun(ctx, Run{ID: "run-1", PRID: pr.ID, Round: 1, Role: "judge", Kind: "initial", TargetSHA: pr.HeadSHA, Identity: "zhuravel", State: RunWorking}); err != nil {
-				t.Fatal(err)
-			}
-		}, "an agent works on the PR of slot review2"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			st, _ := newStore(t)
-			sl, pr, take := heldSlot(t, st, "r1")
-			tc.change(t, st, sl, pr)
-			_, _, err := st.TakeReleaseClick(ctx, take)
-			wantOver(t, err, tc.why)
-			if cur, _ := st.SlotByID(ctx, sl.ID); cur.State != SlotHeld {
-				t.Fatalf("a refused click left the slot %s", cur.State)
-			}
-		})
 	}
 }
 

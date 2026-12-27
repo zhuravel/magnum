@@ -205,20 +205,6 @@ type TargetPayload struct {
 	// round): only a round whose request carries that same fix is stopped,
 	// or taken back while it waits in line (fix_factory.go).
 	FixRef *fixwork.FixRef `json:"fix_ref,omitempty"`
-	// Click and Expect are a click in Slack and what its button was made
-	// for (clicks.go), on a release alone.
-	Click
-	Expect *ReleaseExpect `json:"expect,omitempty"`
-}
-
-// ReleaseExpect is what a button for a release was made for: a pool slot,
-// the PR it holds and this hand-out of it, all by their registry ids.
-// Assignment is another one each time the slot is given out, also to the
-// same PR.
-type ReleaseExpect struct {
-	SlotID     int64 `json:"slot_id"`
-	PRID       int64 `json:"pr_id"`
-	Assignment int64 `json:"assignment"`
 }
 
 // CleanupPayload is a cleanup request: Plan (re-checked by Apply) or
@@ -360,14 +346,6 @@ func (e *Engine) handleRequest(ctx context.Context, req store.Request) {
 	case ReqRelease:
 		p, ok := payload[TargetPayload](e, ctx, req)
 		if !ok {
-			return
-		}
-		if err := checkClick(p.Click, p.Expect != nil); err != nil {
-			e.complete(ctx, req.ID, err, "")
-			return
-		}
-		if p.Surface == SurfaceSlack {
-			e.releaseClicked(ctx, req.ID, p) // release_click.go
 			return
 		}
 		opts := cleanup.Options{Force: p.Force}

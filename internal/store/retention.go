@@ -80,7 +80,7 @@ const attentionRaiseKept = `(events.level = 'warn' AND events.kind IN (?, ?)
 // The request of a click in Slack stays for ClickKeep at least, and so does
 // the record of what the click did (click_receipts), counted from its end:
 // the same click again must find what it did the first time. A click whose
-// review or release has not ended stays, however old.
+// review has not ended stays, however old.
 func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duration) (PruneResult, error) {
 	var out PruneResult
 	now := s.now()

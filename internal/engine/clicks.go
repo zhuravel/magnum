@@ -1,27 +1,25 @@
 package engine
 
-// Requests that a click in Slack sent (DECISIONS "magnum takes two acts from
-// a click in Slack"): a review or a release, one click for one act. Each
+// Requests that a click in Slack sent (DECISIONS "magnum takes a review from
+// a click in Slack"): a review of a parked PR, one click for one act. It
 // carries the click's receipt, who clicked and what its button was made for.
 // The daemon checks who against its own [buttons] config before anything
 // else, whatever program sent the request, and the registry compares the
 // rest with the rows as they are in the transaction that changes the state
-// (store.TakeReviewClick, store.TakeReleaseClick). No other request is taken
-// from Slack.
+// (store.TakeReviewClick). No other request is taken from Slack.
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/store"
 )
 
 // SurfaceSlack is the surface of a request a click in Slack sent. Only
-// ReqReview and ReqRelease take it.
+// ReqReview takes it.
 const SurfaceSlack = "slack"
 
 const (
@@ -72,15 +70,15 @@ func checkClick(c Click, offered bool) error {
 	return nil
 }
 
-// notFromSlack refuses req when a click in Slack sent it and it is neither a
-// review nor a release: nothing else has a button.
+// notFromSlack refuses req when a click in Slack sent it and it is no
+// review: nothing else has a button.
 func notFromSlack(req store.Request) error {
 	var p struct {
 		Surface string `json:"surface"`
 	}
-	// The two check their own, and a payload that does not parse is its
+	// A review checks its own, and a payload that does not parse is its
 	// handler's to refuse.
-	if !slices.Contains([]string{ReqReview, ReqRelease}, req.Kind) && json.Unmarshal(req.Payload, &p) == nil && p.Surface != "" {
+	if req.Kind != ReqReview && json.Unmarshal(req.Payload, &p) == nil && p.Surface != "" {
 		return fmt.Errorf("a %s request is not taken from Slack: do it in magnum", req.Kind)
 	}
 	return nil
