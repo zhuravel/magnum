@@ -467,13 +467,21 @@ func TestAReceiptThatCannotBeReadLogsNoAnswer(t *testing.T) {
 func TestARoundOfAnOlderBuildAsksItsFindings(t *testing.T) {
 	h := newHarness(t)
 	task := h.kindTask("PR-12690", "feature", "local_review")
-	cy, err := h.reg.BeginCycle(h.ctx, task.ID, "abc1234", "skill")
+	before, err := h.reg.BeginCycle(h.ctx, task.ID, "abc1233", "skill")
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := ReviewItem{ID: "F1", Title: whenQuestion.Text, Question: true}
-	h.taskFile(task.ID, "questions-local_review.json", questionsJSON(t, reviewQuestion(item, 1, 1)))
-	rf := ReviewFile{Round: 1, Findings: []ReviewItem{item}}
+	if err := h.reg.EndCycle(h.ctx, before.ID, "abc1234", "", registry.ExitCap, 0); err != nil {
+		t.Fatal(err)
+	}
+	cy, err := h.reg.BeginCycle(h.ctx, task.ID, "abc1234", "skill") // the first round of a fresh loop
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := ReviewItem{ID: "F1", Severity: "P1", Title: whenQuestion.Text, Question: true}
+	optional := ReviewItem{ID: "F2", Severity: "P3", Title: "Should the button be blue?", Question: true}
+	h.taskFile(task.ID, "questions-local_review.json", questionsJSON(t, reviewQuestion(item, 1, cy.N)))
+	rf := ReviewFile{Round: cy.N, Findings: []ReviewItem{item, optional}}
 	pass := func() {
 		t.Helper()
 		if _, err := h.e.fixPhase(h.ctx, h.reload(task.ID), config.FactoryStage{Name: "local_review", Type: config.FactoryStageReview}, cy, rf); err != nil {
@@ -483,7 +491,9 @@ func TestARoundOfAnOlderBuildAsksItsFindings(t *testing.T) {
 	pass()
 	pass()
 	if qs := h.newestQuestions(task.ID); len(qs) != 1 || qs[0].Revision != 1 || qs[0].Kind != registry.QuestionFinding {
-		t.Fatalf("questions %+v, want the finding, asked once", qs)
+		t.Fatalf("questions %+v, want the finding, asked once, and not the optional one", qs)
+	} else if !strings.Contains(fmt.Sprintf("%+v", qs[0]), "round 1") {
+		t.Errorf("the question is %+v, want it from round 1 of its loop", qs[0])
 	}
 	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 1, Answers: map[int]string{0: changeIt}})
 	if live, err := h.e.liveIDs(h.ctx, h.reload(task.ID), rf); err != nil || !slices.Equal(live, []string{"F1"}) {

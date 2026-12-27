@@ -228,7 +228,7 @@ func (r *record) settle(t *take, res buttonwire.Result, others bool, now time.Ti
 	case buttonwire.StateDone:
 		if !t.answers() {
 			if !closed {
-				r.Quiet = true
+				r.Quiet = res.Words
 				r.change(r.Phase, res.Words, now)
 			}
 			return !closed

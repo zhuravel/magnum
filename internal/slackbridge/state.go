@@ -49,8 +49,8 @@ type record struct {
 	Chose string    `json:"chose,omitempty"`
 	At    time.Time `json:"at,omitzero"`
 	Won   bool      `json:"won,omitempty"`
-	// Quiet: a later reminder was chosen, so the reminders' buttons are gone.
-	Quiet    bool      `json:"quiet,omitempty"`
+	// Quiet: serve's words on the reminder that was chosen, so the reminders' buttons are gone.
+	Quiet    string    `json:"quiet,omitempty"`
 	ClosedAt time.Time `json:"closed_at,omitzero"`
 	Messages []message `json:"messages,omitempty"`
 }
@@ -293,7 +293,7 @@ func (s *state) take(l buttonwire.List, now time.Time) bool {
 		case r != nil && w.Revision <= r.Wait.Revision:
 			continue
 		case r != nil && r.Phase == phaseOpen && !r.reminded(&w) && !r.deleted(): // a post without its answer yet is edited once it has one
-			r.Wait, r.Quiet = w, false
+			r.Wait, r.Quiet = w, ""
 			r.change(phaseOpen, "", now)
 		default:
 			if r != nil && r.Phase == phaseOpen {

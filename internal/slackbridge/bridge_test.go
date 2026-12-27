@@ -955,6 +955,30 @@ func TestAReminderKeepsTheAnswersAndComesBackAsANewMessage(t *testing.T) {
 	}
 }
 
+// A refused answer while a reminder runs says why, and until when the message is quiet stays.
+func TestARefusalKeepsUntilWhenTheMessageIsQuiet(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = func(k buttonwire.Take) buttonwire.Result {
+		if k.Offer == offerID("hour") {
+			return buttonwire.Result{State: buttonwire.StateDone, Words: "Quiet until 15:05."}
+		}
+		return buttonwire.Result{State: buttonwire.StateRefused, Words: "Not now."}
+	}
+	r.run()
+	ts := r.slack.Message(0)
+	keep := r.slack.Click(ts, "Keep it")
+	r.slack.Deliver("env-1", r.slack.Click(ts, "In 1 hour"))
+	r.slack.Shows(ts, "Quiet until 15:05.")
+	if n := strings.Count(r.slack.Shown(ts), "Quiet until"); n != 1 {
+		t.Errorf("the message says %d times until when it is quiet, want once", n)
+	}
+	r.slack.Deliver("env-2", keep)
+	r.slack.Shows(ts, "Not now.")
+	r.slack.Shows(ts, "Quiet until 15:05.")
+	r.slack.Element(ts, "Keep it")
+}
+
 // The process can end before it writes down that a reminder was chosen: serve says when one came due.
 func TestADueReminderIsANewMessageThoughNobodyRemembersItsClick(t *testing.T) {
 	t.Parallel()

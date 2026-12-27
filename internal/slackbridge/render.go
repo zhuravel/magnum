@@ -122,6 +122,9 @@ func render(r *record, id string) (string, []block) {
 		}
 	}
 	note, about := r.Note, w.Question
+	if r.Phase == phaseOpen && note != r.Quiet { // another word took the note's place, and the reminder still runs
+		note = r.Quiet + "\n" + note
+	}
 	if r.Chose != "" {
 		blocks = append(blocks, styled("<@"+r.Who+"> chose, "+when(r.At)+":"))
 		note = "“" + r.Chose + "”\n" + note
@@ -201,7 +204,7 @@ func actionBlocks(r *record, id string) []block {
 		switch {
 		case o.Group == buttonwire.GroupOwnWords:
 			answers = append(answers, button(actionOwn+strconv.Itoa(i), o))
-		case o.Group == buttonwire.GroupRemind && !r.Quiet:
+		case o.Group == buttonwire.GroupRemind && r.Quiet == "":
 			reminders = append(reminders, button(actionTake+strconv.Itoa(i), o))
 		}
 	}

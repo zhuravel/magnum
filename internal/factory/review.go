@@ -1706,6 +1706,27 @@ func (e *Engine) askFindings(ctx context.Context, t registry.Task, st config.Fac
 	return e.storeBatch(ctx, t, fresh, fmt.Sprintf("from round %d of the local review", round))
 }
 
+// askUnasked asks the product questions of rf, cycle cy's findings, that a
+// build before askFindings left in review-<n>.json alone; any other is
+// asked already. A P3 one stands there only because the verdict blocks
+// (readRound): it is not put to you (blocksLoop).
+func (e *Engine) askUnasked(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, rf ReviewFile) error {
+	var qs []ReviewItem
+	for _, i := range rf.Findings {
+		if i.Question && blockingSeverity(i.Severity) {
+			qs = append(qs, i)
+		}
+	}
+	if len(qs) == 0 {
+		return nil
+	}
+	cycles, err := e.reg.Cycles(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	return e.askFindings(ctx, t, st, qs, max(1, len(loopCycles(cycles))), cy.N) // cy is the loop's newest
+}
+
 // attemptsOf counts task t's attempts of stage st.
 func (e *Engine) attemptsOf(ctx context.Context, t registry.Task, st config.FactoryStage) (int, error) {
 	as, err := e.reg.Attempts(ctx, t.ID)
@@ -1728,15 +1749,8 @@ func (e *Engine) attemptsOf(ctx context.Context, t registry.Task, st config.Fact
 // cycle ends at the head the checks passed (closeFix), and the next round
 // runs on the next pass.
 func (e *Engine) fixPhase(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, rf ReviewFile) (bool, error) {
-	var questions []ReviewItem
-	for _, i := range rf.Findings {
-		if i.Question {
-			questions = append(questions, i)
-		}
-	}
-	if len(questions) > 0 {
-		// Asked already, but for a round that a build before askFindings left in review-<n>.json alone.
-		if err := e.askFindings(ctx, t, st, questions, rf.Round, cy.N); err != nil {
+	if slices.ContainsFunc(rf.Findings, func(i ReviewItem) bool { return i.Question }) {
+		if err := e.askUnasked(ctx, t, st, cy, rf); err != nil {
 			return false, err
 		}
 		if waits, err := e.awaitAnswers(ctx, t); err != nil || waits {
