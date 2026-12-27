@@ -178,7 +178,7 @@ func TestReminders(t *testing.T) {
 func TestTwoOptionsOfOneLabelHaveNoButton(t *testing.T) {
 	t.Parallel()
 	q := question(0, registry.QuestionOrdinary, registry.OptionText, registry.OptionText, registry.OptionText)
-	q.Options[2].Label = q.Options[0].Label
+	q.Options[2].Label = q.Options[0].Label + " " // the daemon trims it
 	a, _ := Of([]registry.Question{q}, 2, nil)
 	if !a.Options[0].OnlyInMagnum || a.Options[1].OnlyInMagnum || !a.Options[2].OnlyInMagnum || a.Choices[0].Number != 2 || len(a.Choices) != 5 {
 		t.Errorf("the options are %+v and the choices %+v, want a button for the second alone", a.Options, a.Choices)

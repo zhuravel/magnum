@@ -30248,8 +30248,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Every click is acknowledged, a refused one too, so Slack sends it no more, and one that comes again gets its first
     reply. Known limit: when the acknowledgement of a refused click is lost and magnum-slack restarts within that minute,
     Slack sends it again and it can be taken after its user heard that nothing was done.
-  - A post that may have worked keeps its id and revision, and a changed question is another message, so a click on any
-    copy finds its own question. A message that Slack lets nobody edit any more is replaced once by a new one.
+  - Each post is a message of its own with its own id and revision, so a click on any copy finds the question that copy
+    shows. A message that Slack lets nobody edit any more is replaced once by a new one, and when no message can show
+    what an answer did, its user reads it in a private note.
   - A settled card keeps its key, revision, title and messages alone, and a state that a restart would refuse is not
     written. Declined: a click that waits while the config's channel changes; its user hears that nothing was done.
   - What others wrote goes into plain_text, where Slack parses nothing.
@@ -50932,8 +50933,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The rule. The factory's code gives each question a kind where it makes it (`questions.kind`: `ordinary`, `stop`,
     `fault`, `reproduction`, `finding`, `intake`, `ask`, `push_hold`, `unknown`) and each option an effect (`effects_json`; a stop's is what
     `decideStop` decides on the label). An agent's questions file can set neither. A new revision that carries a
-    question keeps both. A finding's kind comes from the review's results in the registry, never from
-    a file's name. One the factory cannot tell is `unknown`, which decides nothing and takes no answer from Slack. The empty
+    question keeps both. A finding is what the local review stores itself, never a question of a
+    file, whatever its name, title or options. One the factory cannot tell is `unknown`, which decides nothing and takes no answer from Slack. The empty
     kind is that of a question from before the migration alone. An open question never becomes a decision in place: a
     decision in its words is asked for itself in a new revision, with its own text and options, so an answer decides only
     what you saw.
@@ -50956,7 +50957,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     first result again and a refused click stays refused. A click whose answer is stored stays pending until what
     follows the answer is done, tried again each minute with one warning, also after a restart, past the 30 minutes and
     with `[buttons]` off. The event of an answer's end says only that it answered or was refused, from any surface, and is
-    one write with the request's end and its emptied words. An option whose label another option has is refused.
+    one write with the request's end and its emptied words. An option whose label another option has,
+    a space around it aside, is refused. The transaction that stores a first answer checks the request's age again.
   - The readers. Every reader that turns an answer into a decision takes one only when its question was asked as that
     decision, wherever the answer was given (`Question.Decides`). A finding with the title of an ordinary question you
     answered is asked for itself. A question from before the kinds is read by its words as before, but never when

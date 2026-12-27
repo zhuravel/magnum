@@ -116,17 +116,14 @@ func Of(questions []registry.Question, rev int, asked map[int]bool) (Ask, bool) 
 // options are q's options as the message lists them, in the order they were asked, and the choices of those that get
 // a button, the recommended one first.
 func options(q registry.Question, ordinary bool) (shown []buttonwire.Option, choices []Choice) {
-	labels := map[string]int{}
-	for _, o := range q.Options {
-		labels[o.Label]++
-	}
 	for i, o := range q.Options {
 		label := oneLine(o.Label, buttonwire.MaxLabel)
 		if label == "" || len(shown) == buttonwire.MaxOptions {
 			continue
 		}
 		// The daemon refuses a label that another option has too: it does not say which one was meant.
-		takes, recommended := ordinary && o.Effect == registry.OptionText && labels[o.Label] == 1, i == q.Recommended
+		twice := slices.ContainsFunc(slices.Delete(slices.Clone(q.Options), i, i+1), func(x registry.Option) bool { return registry.SameLabel(x.Label, o.Label) })
+		takes, recommended := ordinary && o.Effect == registry.OptionText && !twice, i == q.Recommended
 		shown = append(shown, buttonwire.Option{Label: label, Means: oneLine(o.Means, buttonwire.MaxMeans), Recommended: recommended, OnlyInMagnum: !takes})
 		if !takes {
 			continue
