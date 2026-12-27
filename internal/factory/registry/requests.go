@@ -195,20 +195,6 @@ func (r *Registry) DoneRequests(ctx context.Context, kind string) ([]Request, er
 	return qs, nil
 }
 
-// ForgetPayload empties the payload of request id once it is done or
-// failed (a pending one is ErrConflict: the daemon still reads it), so a
-// request that carried your draft (a preview) keeps none of it.
-func (r *Registry) ForgetPayload(ctx context.Context, id int64) error {
-	res, err := r.db.ExecContext(ctx, "UPDATE requests SET payload_json = '{}' WHERE id = ? AND state <> ?", id, RequestPending)
-	if err != nil {
-		return fmt.Errorf("forget the payload of request %d: %w", id, err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("forget the payload of request %d: %w: pending or missing", id, ErrConflict)
-	}
-	return nil
-}
-
 // PruneRequests deletes the requests of kinds the daemon answered before
 // before, and the `request` events of their answers ("request <id>
 // (<kind>): ..."), and returns how many requests went. A pending request
@@ -251,19 +237,44 @@ func (r *Registry) PruneRequests(ctx context.Context, before time.Time, kinds ..
 	return n, nil
 }
 
-// CompleteRequest marks a pending request done or failed with a result
-// message. Completing a request twice is ErrConflict.
-func (r *Registry) CompleteRequest(ctx context.Context, id int64, state, result string) error {
-	if state != RequestDone && state != RequestFailed {
-		return fmt.Errorf("complete request %d: state must be done or failed, got %q", id, state)
+// RequestEnd is how a pending request ends (EndRequest): its State, done or
+// failed, and Result; whether its payload, which holds your words, goes
+// (Forget); and the Event of its end, one of no kind being none.
+type RequestEnd struct {
+	State, Result string
+	Forget        bool
+	Event         Event
+}
+
+// EndRequest ends the pending request id as end says, all of it or, with an
+// error, none: no stop of the daemon leaves an ended request with your words
+// in it, or without its event. Ending a request twice is ErrConflict.
+func (r *Registry) EndRequest(ctx context.Context, id int64, end RequestEnd) error {
+	if end.State != RequestDone && end.State != RequestFailed {
+		return fmt.Errorf("complete request %d: state must be done or failed, got %q", id, end.State)
 	}
-	res, err := r.db.ExecContext(ctx, "UPDATE requests SET state = ?, result = ?, handled_at = ? WHERE id = ? AND state = ?",
-		state, result, store.FormatTime(r.now()), id, RequestPending)
+	err := r.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE requests SET state = ?, result = ?, handled_at = ?, payload_json = CASE WHEN ? THEN '{}' ELSE payload_json END "+
+			"WHERE id = ? AND state = ?", end.State, end.Result, store.FormatTime(r.now()), end.Forget, id, RequestPending)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("%w: not pending", ErrConflict)
+		}
+		if end.Event.Kind == "" {
+			return nil
+		}
+		return r.appendEvent(ctx, tx, end.Event)
+	})
 	if err != nil {
 		return fmt.Errorf("complete request %d: %w", id, err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("complete request %d: %w: not pending", id, ErrConflict)
-	}
 	return nil
+}
+
+// CompleteRequest marks a pending request done or failed with a result
+// message (EndRequest, with nothing else).
+func (r *Registry) CompleteRequest(ctx context.Context, id int64, state, result string) error {
+	return r.EndRequest(ctx, id, RequestEnd{State: state, Result: result})
 }

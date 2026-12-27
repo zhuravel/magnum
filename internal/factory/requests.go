@@ -181,16 +181,19 @@ func (e *Engine) handleRequests(ctx context.Context) {
 	}
 	now := e.now()
 	for _, q := range reqs {
+		if now.Before(e.clickTries[q.ID]) {
+			continue
+		}
 		if age := now.Sub(q.Created); age > requestTTL {
-			if stored, err := e.clickStored(ctx, q); err != nil {
+			stored, err := e.clickStored(ctx, q)
+			switch {
+			case err != nil:
 				e.log.Warn("read what became of an old click", "request", q.ID, "err", err)
 				continue // asked again at the next tick
-			} else if stored { // a restart cut what follows its answer: it is finished, never expired
-				e.handleRequest(ctx, q)
+			case !stored: // a stored click runs again instead: it never expires
+				e.complete(ctx, q, errors.New(expiredPrefix+shortAge(age)), "")
 				continue
 			}
-			e.complete(ctx, q, errors.New(expiredPrefix+shortAge(age)), "")
-			continue
 		}
 		e.handleRequest(ctx, q)
 	}
@@ -294,32 +297,64 @@ func decode(q registry.Request, v any) error {
 // once answered, since only the inputs table keeps your words, scrubbed.
 var wordsKinds = []string{ReqPreview, ReqStart, ReqAnswer, ReqOverride, ReqDecide, ReqFixDecide}
 
-// complete marks q done with result, or failed with err's text, its secrets
-// masked (scrub.Secrets: the answer the CLI and the screen show you keeps
-// the hosts it names, a tracker's or a server's), and records it (its event
-// scrubbed whole, Engine.event); the payload of a request of your words goes
-// (wordsKinds).
+// complete ends request q (EndRequest): done with result, or failed with
+// err's text, its secrets masked (scrub.Secrets: the answer the CLI and the
+// screen show you keeps the hosts it names, a tracker's or a server's), its
+// event scrubbed whole, as Engine.event's; the payload of a request of your
+// words goes (wordsKinds). A click in Slack whose answer is stored never
+// fails: it stays pending until all that follows the answer is done
+// (tryClickAgain).
 func (e *Engine) complete(ctx context.Context, q registry.Request, err error, result string) {
-	state, phase := registry.RequestDone, registry.PhaseOK
-	if err != nil {
-		state, phase, result = registry.RequestFailed, registry.PhaseFail, scrub.Secrets(err.Error())
+	if err != nil && e.tryClickAgain(ctx, q, err) {
+		return
 	}
-	if cerr := e.reg.CompleteRequest(ctx, q.ID, state, result); cerr != nil {
+	delete(e.clickTries, q.ID)
+	end := registry.RequestEnd{State: registry.RequestDone, Result: result, Forget: slices.Contains(wordsKinds, q.Kind),
+		Event: registry.Event{Kind: "request", Phase: registry.PhaseOK}}
+	if err != nil {
+		end.State, end.Result, end.Event.Phase = registry.RequestFailed, scrub.Secrets(err.Error()), registry.PhaseFail
+	}
+	end.Event.Text = scrub.Text(fmt.Sprintf("request %d (%s): %s", q.ID, q.Kind, eventWords(q, err != nil, end.Result)))
+	if cerr := e.reg.EndRequest(ctx, q.ID, end); cerr != nil {
 		e.log.Warn("complete a factory request", "request", q.ID, "err", cerr)
-	} else if slices.Contains(wordsKinds, q.Kind) { // your words as typed, unscrubbed: the inputs keep the scrubbed copy
-		if ferr := e.reg.ForgetPayload(ctx, q.ID); ferr != nil {
-			e.log.Warn("forget a request's words", "request", q.ID, "kind", q.Kind, "err", ferr)
+		if errors.Is(cerr, registry.ErrConflict) { // whoever sent it ended it as unanswered, but it ran
+			e.event(ctx, 0, end.Event.Kind, end.Event.Phase, end.Event.Text)
 		}
 	}
-	text := result
-	if q.Kind == ReqPreview && err == nil { // the form carries your draft: the event says only that it was answered
-		text = "the new task's form, answered"
+}
+
+// eventWords is what the event of request q's end says of its result: that
+// of an answer only how it ended, on every surface, since a refusal quotes
+// the answer that stands; of a preview, whose form carries your draft, that
+// it was answered.
+func eventWords(q registry.Request, failed bool, result string) string {
+	switch {
+	case q.Kind == ReqAnswer || q.Kind == ReqOverride:
+		return map[bool]string{true: "refused", false: "answered"}[failed] + map[bool]string{true: " (a click in Slack)"}[q.Receipt != ""]
+	case q.Kind == ReqPreview && !failed:
+		return "the new task's form, answered"
 	}
-	line := fmt.Sprintf("request %d (%s): %s", q.ID, q.Kind, text)
-	if q.Receipt != "" { // a click in Slack: its result may quote an answer
-		line = clickEvent(q.ID, map[bool]string{true: "answered", false: "refused"}[err == nil])
+	return result
+}
+
+// clickRetry is the wait between two tries of what follows a stored click.
+const clickRetry = time.Minute
+
+// tryClickAgain leaves request q pending when it is a click in Slack whose
+// answer is stored and what follows the answer failed with err: it is tried
+// again after clickRetry, as after a restart, for as long as it takes, and
+// the log says so once. A click whose answer cannot be read now waits too.
+func (e *Engine) tryClickAgain(ctx context.Context, q registry.Request, err error) bool {
+	stored, serr := e.clickStored(ctx, q)
+	if serr == nil && !stored {
+		return false
 	}
-	e.event(ctx, 0, "request", phase, line)
+	if _, told := e.clickTries[q.ID]; !told {
+		e.log.Warn("what follows an answer from Slack failed: it is tried again until it is done", "request", q.ID, "every", clickRetry,
+			"err", scrub.Text(errors.Join(err, serr).Error()))
+	}
+	e.clickTries[q.ID] = e.now().Add(clickRetry)
+	return true
 }
 
 // The screen's own requests (its focus reports, the previews of what you

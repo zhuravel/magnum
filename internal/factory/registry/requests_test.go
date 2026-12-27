@@ -115,3 +115,30 @@ func TestRequestsRefuseWhatTheDaemonCannotRead(t *testing.T) {
 		t.Errorf("RequestByID of a missing request = %v, want ErrNotFound", err)
 	}
 }
+
+// A request ends whole or not at all: its state, its emptied payload and its
+// event come together, so no stop in between leaves your words or no event.
+func TestARequestEndsWithItsEventOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	r, ctx := registrytest.Open(t), t.Context()
+	id, err := r.EnqueueRequest(ctx, "answer", map[string]string{"Words": "yours"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := registry.RequestEnd{State: registry.RequestDone, Result: "ok", Forget: true, Event: registry.Event{Kind: "request", Phase: "no phase", Text: "it ended"}}
+	if err := r.EndRequest(ctx, id, end); err == nil {
+		t.Fatal("an end whose event cannot be written was taken")
+	}
+	if q, err := r.RequestByID(ctx, id); err != nil || q.State != registry.RequestPending || string(q.Payload) == "{}" {
+		t.Errorf("the request is %s with payload %s (%v), want it as it was", q.State, q.Payload, err)
+	}
+	end.Event.Phase = registry.PhaseOK
+	if err := r.EndRequest(ctx, id, end); err != nil {
+		t.Fatal(err)
+	}
+	q, err := r.RequestByID(ctx, id)
+	evs, everr := r.Events(ctx, 0, 0)
+	if err != nil || everr != nil || q.State != registry.RequestDone || string(q.Payload) != "{}" || len(evs) != 1 || evs[0].Text != "it ended" {
+		t.Errorf("request %+v, events %+v (%v, %v); want it done, its payload gone and its event", q, evs, err, everr)
+	}
+}

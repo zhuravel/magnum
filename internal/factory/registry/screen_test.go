@@ -2,7 +2,6 @@ package registry_test
 
 import (
 	"database/sql"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,16 +193,6 @@ func TestPruneDropsTheScreensOldRequestsAndTheirEvents(t *testing.T) {
 	pending := enqueue("preview", false)
 	clk.Add(25 * time.Hour)
 	fresh := enqueue("focus", true)
-
-	if err := r.ForgetPayload(ctx, oldPreview); err != nil {
-		t.Fatal(err)
-	}
-	if q, _ := r.RequestByID(ctx, oldPreview); string(q.Payload) != "{}" {
-		t.Errorf("a completed preview keeps its payload %s", q.Payload)
-	}
-	if err := r.ForgetPayload(ctx, pending); !errors.Is(err, registry.ErrConflict) {
-		t.Errorf("forgetting a pending request's payload: %v, want ErrConflict", err)
-	}
 
 	n, err := r.PruneRequests(ctx, clk.Now().Add(-24*time.Hour), "focus", "preview")
 	if err != nil || n != 2 {

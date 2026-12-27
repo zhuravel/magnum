@@ -175,11 +175,22 @@ func TestAnOfferThatDoesNotFitIsRefusedAndStoresNothing(t *testing.T) {
 		}, registry.ErrNotOrdinary},
 		"a decision in free text": {func(t *testing.T, r *registry.Registry, task registry.Task, o *registry.AnswerOffer) {
 			t.Helper()
-			if err := r.BindQuestionKind(t.Context(), mustQuestions(t, r, task.ID)[0].ID, registry.QuestionStop); err != nil {
+			qs := ordinaryTwo()
+			qs[0].Kind = registry.QuestionStop
+			if err := r.ReplaceQuestions(t.Context(), task.ID, 2, qs); err != nil {
 				t.Fatal(err)
 			}
-			o.Option = false
+			o.Revision, o.Option = 2, false
 		}, registry.ErrNotOrdinary},
+		"a label two options share": {func(t *testing.T, r *registry.Registry, task registry.Task, o *registry.AnswerOffer) {
+			t.Helper()
+			qs := ordinaryTwo()
+			qs[0].Options[1].Label = qs[0].Options[0].Label
+			if err := r.ReplaceQuestions(t.Context(), task.ID, 2, qs); err != nil {
+				t.Fatal(err)
+			}
+			o.Revision = 2
+		}, registry.ErrSameLabels},
 		"a kind not known": {func(t *testing.T, r *registry.Registry, task registry.Task, o *registry.AnswerOffer) {
 			t.Helper()
 			if err := r.ReplaceQuestions(t.Context(), task.ID, 2, askTwo()); err != nil {
@@ -213,6 +224,24 @@ func TestAnOfferThatDoesNotFitIsRefusedAndStoresNothing(t *testing.T) {
 				t.Errorf("%d receipts kept (%v), want none", n, err)
 			}
 		})
+	}
+}
+
+// An open question never becomes a decision in place: whoever answers it saw
+// another text and other options.
+func TestAnOpenQuestionIsNeverMadeADecision(t *testing.T) {
+	t.Parallel()
+	r := registrytest.Open(t)
+	task := asked(t, r, "PR-12411", ordinaryTwo())
+	id := mustQuestions(t, r, task.ID)[0].ID
+	if err := r.BindQuestionKind(t.Context(), id, registry.QuestionFinding); err == nil {
+		t.Error("it was bound to a finding")
+	}
+	if err := r.BindQuestionKind(t.Context(), id, registry.QuestionPushHold); err != nil {
+		t.Fatal(err)
+	}
+	if q := mustQuestions(t, r, task.ID)[0]; q.Kind != registry.QuestionPushHold {
+		t.Errorf("the question is %q, want it to hold the push", q.Kind)
 	}
 }
 
@@ -277,7 +306,7 @@ func TestAReceiptFindsItsRequestInEveryState(t *testing.T) {
 				}
 				again(registry.RequestPending, true, "")
 			}
-			if err := errors.Join(r.CompleteRequest(ctx, id, state, "its first result"), r.ForgetPayload(ctx, id)); err != nil {
+			if err := r.EndRequest(ctx, id, registry.RequestEnd{State: state, Result: "its first result", Forget: true}); err != nil {
 				t.Fatal(err)
 			}
 			again(state, answers, "its first result")

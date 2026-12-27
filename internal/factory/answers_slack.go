@@ -173,17 +173,10 @@ func (e *Engine) answerFromSlack(ctx context.Context, p AnswerPayload) (string, 
 	return result, nil
 }
 
-// clickEvent is the audit event of a click's request id, which ended as end
-// says ("answered", "refused"): never a word of an answer. The request keeps
-// what the clicker hears.
-func clickEvent(id int64, end string) string {
-	return fmt.Sprintf("request %d (%s): a click in Slack, %s", id, ReqAnswer, end)
-}
-
 // offerHoldsPush refuses offer o (registry.ErrNotOrdinary) when its open
 // question holds a push whatever kind it has: one coding went on that a
-// build before the kinds recorded, or one asked before its task passed its
-// last review (holdsPush). TakeOffer refuses the rest.
+// build before the kinds recorded, or one asked while a review was still
+// certain (holdsPush). TakeOffer refuses the rest.
 func (e *Engine) offerHoldsPush(ctx context.Context, o registry.AnswerOffer) error {
 	t, err := e.reg.TaskByID(ctx, o.TaskID)
 	if errors.Is(err, registry.ErrNotFound) {
@@ -204,7 +197,7 @@ func (e *Engine) offerHoldsPush(ctx context.Context, o registry.AnswerOffer) err
 	if err != nil {
 		return err
 	}
-	if e.holdsPush(t) || slices.ContainsFunc(went, asked) {
+	if e.holdsPush(ctx, t) || slices.ContainsFunc(went, asked) {
 		return registry.ErrNotOrdinary
 	}
 	return nil
@@ -218,6 +211,8 @@ func (e *Engine) offerRefused(ctx context.Context, p AnswerPayload, err error) e
 	switch {
 	case errors.Is(err, registry.ErrNotOrdinary):
 		return errors.New("this answer is a decision: answer in magnum")
+	case errors.Is(err, registry.ErrSameLabels):
+		return errors.New("two options of the question have this label: answer in magnum")
 	case errors.Is(err, registry.ErrReceiptUsed):
 		return errors.New("this click answered another question before: nothing was sent")
 	case errors.Is(err, registry.ErrStaleRevision):

@@ -20356,6 +20356,13 @@ func AlreadyAnswered(result string) (answer string, ok bool)
     question was answered before the click, and answer is the answer that stands
     (its secrets masked).
 
+func AskedOfOthers(l paths.Layout, taskID int64, revision int, questions []registry.Question) (map[int]bool, error)
+    AskedOfOthers are the open questions of revision among questions,
+    task taskID's, that you asked of someone else, by their index: the ones
+    needs-factory.json passes over (taskQuestion). It reads asks.json alone,
+    whatever the kinds of the questions. With an error it is not known who is
+    asked: no question is then known to wait on you.
+
 func Blocks(r evalrun.LocalResult) (blocks, unavailable bool, why string)
     Blocks reads local round r: blocks when a P0, P1 or P2 finding is new
     (Counts) or still open (OpenCounts), or the judge's verdict is "blocking";
@@ -24120,12 +24127,12 @@ const (
 	QuestionFinding      = "finding"      // a product question of the local review
 	QuestionIntake       = "intake"       // which issue the task is
 	QuestionAsked        = "ask"          // asked of someone else: their answer is given in magnum
+	QuestionUnknown      = "unknown"      // the factory could not tell: its answer decides nothing, and it takes none from Slack
 	QuestionPushHold     = "push_hold"    // its answer only goes to the agents, but is what the push of a finished change waits for
 )
     The kinds of a question (Question.Kind): ordinary, whose answer only goes to
-    the agents as words, or the decision its answer makes. The empty kind is not
-    known (a question asked before the kinds, or one the factory could not tell)
-    and counts as a decision.
+    the agents as words, or the decision its answer makes. The empty kind is a
+    question asked before the kinds, and no other.
 
 const (
 	// PRWorkIdle: no work on the PR.
@@ -24314,6 +24321,11 @@ var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
 var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
     ErrReceiptUsed is returned for a receipt that gave another answer before.
 
+var ErrSameLabels = errors.New("factory registry: two options of the question have this label")
+    ErrSameLabels is returned for an option from Slack whose label another
+    option of the question has too: the answer is the label alone, so it does
+    not say which one you meant.
+
 var ErrStaleRevision = errors.New("factory registry: stale question revision")
     ErrStaleRevision is returned (wrapped) when a question revision is not the
     newest one the task has: answers to older questions are never taken.
@@ -24345,9 +24357,9 @@ func FreshSchema(ctx context.Context) ([]store.SchemaObject, error)
     build's migrations, for the reverse rehome's check.
 
 func IsDecision(kind string) bool
-    IsDecision reports whether the factory reads the answer to a question of
-    kind as a decision. The answer to one that holds the push, or that you asked
-    of someone, only goes to the agents, like an ordinary one's.
+    IsDecision reports whether the factory reads the answer to a question
+    of kind as a decision. The answer to any other only goes to the agents,
+    like an ordinary one's.
 
 func JiraCommentKey(id int64, milestone string) string
     JiraCommentKey is the key of task id's Jira comment at milestone.
@@ -25069,11 +25081,10 @@ func (r *Registry) BeginWorkCycle(ctx context.Context, workID int64, headBefore,
     A missing work is ErrNotFound.
 
 func (r *Registry) BindQuestionKind(ctx context.Context, id int64, kind string) error
-    BindQuestionKind makes the open question id one of kind: the factory asks a
-    decision of its own in the same words (IsDecision), you asked it of someone,
-    or the push waits for it. Only an ordinary question takes any kind, and one
-    that holds the push or was asked of someone becomes a decision. Any other,
-    and one that is not open, keeps its kind.
+    BindQuestionKind makes the open ordinary question id one of kind: the push
+    waits for it, or you asked it of someone. It never makes a decision of one,
+    whose text and options you would not have seen: a decision is a question of
+    its own. Any other question keeps its kind.
 
 func (r *Registry) BusyPRWork(ctx context.Context) ([]PRWork, error)
     BusyPRWork are the PR work rows whose phase holds an agent or a push
@@ -25103,8 +25114,8 @@ func (r *Registry) CodexMarked(ctx context.Context) ([]PRWork, error)
     CodexMarked are the PR work rows with a Codex mark, by id.
 
 func (r *Registry) CompleteRequest(ctx context.Context, id int64, state, result string) error
-    CompleteRequest marks a pending request done or failed with a result
-    message. Completing a request twice is ErrConflict.
+    CompleteRequest marks a pending request done or failed with a result message
+    (EndRequest, with nothing else).
 
 func (r *Registry) CreateTask(ctx context.Context, t Task) (Task, error)
     CreateTask inserts t and returns the stored row, and writes the task's
@@ -25137,6 +25148,11 @@ func (r *Registry) EndCycle(ctx context.Context, id int64, headAfter, delta, exi
 func (r *Registry) EndEffect(ctx context.Context, key, state, result string) error
     EndEffect settles a begun effect as ok or fail with its result. Ending an
     effect that is not begun is ErrConflict, and an unknown key ErrNotFound.
+
+func (r *Registry) EndRequest(ctx context.Context, id int64, end RequestEnd) error
+    EndRequest ends the pending request id as end says, all of it or, with an
+    error, none: no stop of the daemon leaves an ended request with your words
+    in it, or without its event. Ending a request twice is ErrConflict.
 
 func (r *Registry) EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
     EnqueueRequest inserts a pending request with payload marshalled as JSON
@@ -25175,11 +25191,6 @@ func (r *Registry) FlagQuestion(ctx context.Context, id int64, flag, why string)
     FlagQuestion records the operator's verdict on question id: needless, needed
     or unclear, with the reason in words. A later flag replaces an earlier one.
     A missing question is ErrNotFound.
-
-func (r *Registry) ForgetPayload(ctx context.Context, id int64) error
-    ForgetPayload empties the payload of request id once it is done or failed
-    (a pending one is ErrConflict: the daemon still reads it), so a request that
-    carried your draft (a preview) keeps none of it.
 
 func (r *Registry) Inputs(ctx context.Context, taskID int64) ([]Input, error)
     Inputs returns a task's inputs in the order they were recorded.
@@ -25522,7 +25533,8 @@ func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string,
     ErrStaleRevision when the questions changed (a newer revision, or another
     text), AlreadyAnsweredError when the question is answered, ErrConflict when
     the task ended, and ErrNotOrdinary when the question, or the option, is a
-    decision. An option that the question does not have is ErrStaleRevision.
+    decision. An option that the question does not have is ErrStaleRevision,
+    and one it has twice ErrSameLabels.
 
 func (r *Registry) TakePRWorkLease(ctx context.Context, id int64, holder string, until time.Time) error
     TakePRWorkLease gives holder the lease on PR work row id until until:
@@ -25626,6 +25638,15 @@ type Request struct {
 	Receipt string    // the click in Slack that sent it, "" for none (Receipted)
 }
     Request is a CLI to daemon work item.
+
+type RequestEnd struct {
+	State, Result string
+	Forget        bool
+	Event         Event
+}
+    RequestEnd is how a pending request ends (EndRequest): its State,
+    done or failed, and Result; whether its payload, which holds your words,
+    goes (Forget); and the Event of its end, one of no kind being none.
 
 type RoleRun struct {
 	AttemptID, Role string
