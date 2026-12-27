@@ -30226,6 +30226,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAToolReportNamesVersionsAndNoEnvironment, TestAFailureTheOperatorAgentEndedIsCountedApart, TestARepairTheOperatorAgentAskedForIsNotCodes,
   TestRepairRefusesASlotPinnedOrHeldAfterItsRead, TestTheLastOffIsReadAfterTheFlagIsWritten,
   TestTheEscOfAPaneAgentIsBounded, TestCheckPromptsReadsTheOperatorPromptOnlyWhenItIsOn. No new dependencies.
+- **2026-12-27: the Slack buttons' tokens live in a program of its own, magnum-slack.** A page in Slack said that
+  something waits on you, and you had to go to magnum to answer. A message can now hold the question and its buttons.
+  This entry is the Slack side; `magnum buttons serve` and the daemons decide what a click does.
+  - A binary and a system user apart: the agents run as the account that owns magnum, which can read and replace what
+    it owns. magnum-slack holds the two tokens and passes a click on; it reads no registry, repository or login.
+  - serve's socket is in that same account's hands, so magnum-slack asks the kernel who listens: the user id, and the
+    process's cgroup, with the process held by a pidfd while the cgroup is read. The cgroup must be exactly the configured
+    path: serve's unit runs in the account's slice, where root alone makes units. A path below the account's own
+    systemd manager (`user@<uid>.service`) is refused in the config, since the account makes any unit there.
+  - The health file names magnum's question revision (`asked_revision`), not the message's, which grows for a reminder
+    too, and only while the message shows that question with open buttons: the alerts page stays silent on its word.
+  - `magnum-slack hello` finds the channel's id by a post, since `chat:write` cannot list channels. It posts once: after an
+    unknown result a second try could post twice.
+  - One connection per question to serve, so a late answer never meets another question.
+  - A click is passed on before Slack gets its acknowledgement, within 2.5 s. With no answer in time the message says
+    that the result is not known, never that nothing happened, and keeps its buttons: serve takes one choice only.
+  - A message is written down before it is posted, by a random id that its block ids hold. The scope `chat:write` cannot
+    read the channel, so after a crash between the post and its record a second message appears; a click on the
+    first still counts, since Slack sends the block id with it. At most 5 posts of a wait go without an answer.
+  - Only a wait that serve names as ended closes its message. A changed question edits the message; the next one after an
+    answer or a reminder is a new message, since Slack announces no edit.
+  - The WebSocket is github.com/coder/websocket (ISC, no dependencies of its own): Socket Mode needs one, the standard
+    library has none. The six Web API calls are net/http, with no redirect followed.
+  - Rejected: Slack's own SDK or Bolt (far more than six calls), response_url for the note to a stranger (a URL from a
+    payload; chat.postEphemeral needs no more scope), reading the channel to find a lost message (a wider scope).
+  Tests: `internal/buttonwire/wire_test.go`, `internal/slackbridge/*_test.go`, `cmd/magnum-slack/main_test.go`. New
+  dependency: github.com/coder/websocket.
 
 ## The factory (2026-11-03)
 
