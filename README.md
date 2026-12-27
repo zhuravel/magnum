@@ -12817,7 +12817,7 @@ the factory daemon as the same request `magnum factory answer` sends. The daemon
   still takes the answer (30 minutes after the click). After that the buttons come back.
 - **When it cannot read the registry.** The messages stay as they are. A failed read never ends a wait.
 - **A restart** loses no click and sends none twice: `buttons.db` in the state directory (mode 0600) holds what was
-  offered and clicked. It keeps the hash of a button's id, never the id, and drops typed words once the click ended.
+  offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id, and drops typed words once the click ended.
 
 `--peer-uid` is the user id magnum-slack runs as. Any other peer is closed unread. The socket is
 `$RUNTIME_DIRECTORY/buttons.sock` unless `--socket` names one, with mode 0660. What its systemd unit needs:

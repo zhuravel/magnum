@@ -24,7 +24,7 @@ func valid(t *testing.T, a Ask) {
 	t.Helper()
 	w := buttonwire.Wait{Key: "1", Title: "t", Kind: a.Kind, Question: a.Question, Context: a.Context, Options: a.Options, Since: a.Asked}
 	for i, c := range a.Choices {
-		w.Offers = append(w.Offers, buttonwire.Offer{ID: strings.Repeat(string(rune('a'+i)), 20), Label: c.Label, Style: c.Style, Group: c.Group})
+		w.Offers = append(w.Offers, buttonwire.Offer{ID: strings.Repeat(string(rune('a'+i)), 20), Label: c.Label, Style: c.Style, Group: c.Group, Number: c.Number})
 	}
 	if err := (buttonwire.Reply{Type: buttonwire.ReplyWaits, List: &buttonwire.List{Waits: []buttonwire.Wait{w}}}).Validate(); err != nil {
 		t.Errorf("the ask breaks the protocol: %v", err)
@@ -104,6 +104,19 @@ func TestAQuestionAskedOfSomeoneElseComesAfterYours(t *testing.T) {
 	}
 }
 
+func TestAChoiceNamesItsOptionByNumber(t *testing.T) {
+	t.Parallel()
+	q := question(0, registry.QuestionOrdinary)
+	long := strings.Repeat("l", 300)
+	q.Options = []registry.Option{{Label: " "}, {Label: long + "1", Effect: registry.OptionText}, {Label: "stop", Effect: "drop"}, {Label: long + "2", Effect: registry.OptionText}}
+	q.Recommended = 3
+	a, _ := Of([]registry.Question{q}, 2)
+	valid(t, a)
+	if c := a.Choices; c[0].Label != c[1].Label || c[0].Number != 3 || c[0].Option != long+"2" || c[1].Number != 1 || c[1].Option != long+"1" || c[2].Number != 0 {
+		t.Errorf("choices %+v, want the numbers of the shown options they answer with", c)
+	}
+}
+
 func TestTheSignChangesWithTheKindAndTheEffects(t *testing.T) {
 	t.Parallel()
 	of := func(q registry.Question) string { a, _ := Of([]registry.Question{q}, 2); return a.Sign }
@@ -111,7 +124,9 @@ func TestTheSignChangesWithTheKindAndTheEffects(t *testing.T) {
 	if base != of(question(0, registry.QuestionOrdinary, registry.OptionText)) {
 		t.Error("the same question has two signs")
 	}
-	for _, q := range []registry.Question{question(0, registry.QuestionAsked, registry.OptionText), question(0, registry.QuestionOrdinary, "skip")} {
+	recommended, why := question(0, registry.QuestionOrdinary, registry.OptionText), question(0, registry.QuestionOrdinary, registry.OptionText)
+	recommended.Recommended, why.Why = 0, "it is cheap"
+	for _, q := range []registry.Question{question(0, registry.QuestionAsked, registry.OptionText), question(0, registry.QuestionOrdinary, "skip"), recommended, why} {
 		if of(q) == base {
 			t.Errorf("%q with %+v has the sign of the ordinary question", q.Kind, q.Options)
 		}

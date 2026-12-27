@@ -20,22 +20,26 @@ import (
 // open together. When one more comes, the oldest is closed: a client that hangs never keeps a new one out.
 const maxConns = 8
 
+// CheckSocket refuses a path that no new start can make a socket of: one that is too long, or that another kind of
+// file has.
+func CheckSocket(path string) error {
+	if err := paths.CheckSocketPath(path); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().Type() != fs.ModeSocket {
+		return fmt.Errorf("%s is there and is no socket: move it away", path)
+	}
+	return nil
+}
+
 // Listen opens the socket at path, mode 0660. A socket that a run left there is replaced; anything else there is
 // refused. The caller holds the lock that keeps a second serve away.
 func Listen(ctx context.Context, path string) (*net.UnixListener, error) {
-	if err := paths.CheckSocketPath(path); err != nil {
+	if err := CheckSocket(path); err != nil {
 		return nil, err
 	}
-	switch fi, err := os.Lstat(path); {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
-	case fi.Mode().Type() != fs.ModeSocket:
-		return nil, fmt.Errorf("%s is there and is no socket: move it away", path)
-	default:
-		if err := os.Remove(path); err != nil {
-			return nil, err
-		}
 	}
 	ln, err := new(net.ListenConfig).Listen(ctx, "unix", path)
 	if err != nil {
@@ -173,9 +177,18 @@ func (s *Server) talk(ctx context.Context, c *net.UnixConn) error {
 func (s *Server) reply(ctx context.Context, req buttonwire.Request) buttonwire.Reply {
 	switch req.Type {
 	case buttonwire.RequestList:
-		return buttonwire.Reply{Type: buttonwire.ReplyWaits, List: s.waiting()}
+		l, err := s.waiting(ctx, req.Open)
+		if err != nil {
+			s.o.Log.Error("the waits that ended were not read", "err", err)
+			return buttonwire.Reply{Type: buttonwire.ReplyError, Error: "the waits were not read"}
+		}
+		return buttonwire.Reply{Type: buttonwire.ReplyWaits, List: l}
 	case buttonwire.RequestTake:
-		r := s.take(ctx, *req.Take)
+		r, err := s.take(ctx, *req.Take)
+		if err != nil {
+			s.o.Log.Error("a click was not taken", "err", err)
+			return buttonwire.Reply{Type: buttonwire.ReplyError, Error: "the click was not written down"}
+		}
 		return buttonwire.Reply{Type: buttonwire.ReplyResult, Result: &r}
 	case buttonwire.RequestResult:
 		r := s.result(ctx, req.Receipt)

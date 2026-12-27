@@ -94,6 +94,9 @@ func runButtonsServe(c *Context, uid int, socket string) int {
 		}
 		socket = filepath.Join(dir, buttonsSocket)
 	}
+	if err := buttonserve.CheckSocket(socket); err != nil {
+		return fail(buttonsExitConfig, err)
+	}
 	if err := c.Layout.EnsureDirs(); err != nil {
 		return fail(1, err)
 	}

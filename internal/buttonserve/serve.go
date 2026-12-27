@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"sync"
@@ -33,8 +34,8 @@ const (
 	// that a reminder chosen just before is due while the old ones still work.
 	offerLife  = 7 * 24 * time.Hour
 	renewAfter = 5 * 24 * time.Hour
-	// endedFor is how long an ended wait is named: longer than its buttons could live.
-	endedFor = offerLife + 24*time.Hour
+	// endedRoom is what the waits leave of a list's line for the ended ones, so neither keeps the other out.
+	endedRoom = 32 << 10
 )
 
 // Timing holds the waits of a run.
@@ -80,8 +81,9 @@ type Server struct {
 	trouble string                 // why the last read failed, "" when it did not
 
 	mu   sync.Mutex
-	list buttonwire.List
-	said time.Time // when a bad connection was last logged
+	list []buttonwire.Wait
+	lost map[string]int64 // the cards that magnum-slack shows and the journal does not know, with their revisions
+	said time.Time        // when a bad connection was last logged
 }
 
 type shownOffers struct {
@@ -193,6 +195,9 @@ func (s *Server) lookNow(ctx context.Context) error {
 		return err
 	}
 	var needs []needyou.Item
+	if err := s.endLost(ctx, known, tasks, now); err != nil {
+		return err
+	}
 	if len(tasks) > 0 {
 		needs = s.o.Needs(ctx)
 	}
@@ -213,19 +218,15 @@ func (s *Server) lookNow(ctx context.Context) error {
 			}
 			continue
 		}
-		revision, offers, err := s.show(ctx, x, ask, old, stands, now)
+		revision, reminded, offers, err := s.show(ctx, x, ask, old, stands, now)
 		if err != nil {
 			return err
 		}
 		w := s.message(x, ask, needs)
-		w.Revision, w.Offers = revision, offers
+		w.Revision, w.Offers, w.Reminded = revision, offers, reminded
 		waits = append(waits, w)
 	}
-	ended, err := s.j.ended(ctx, now.Add(-endedFor), buttonwire.MaxEnded)
-	if err != nil {
-		return err
-	}
-	list := s.fit(waits, ended)
+	list := s.fit(waits)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.list = list
@@ -235,28 +236,35 @@ func (s *Server) lookNow(ctx context.Context) error {
 // show gives the buttons of ask and the revision they belong to: a new one for another question, a due reminder and
 // buttons that grow old; the same one otherwise. After a restart the ids are not known any more, so the same
 // revision gets a second set: the first one, which a message shows, works on.
-func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, stands bool, now time.Time) (int64, []buttonwire.Offer, error) {
+func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, stands bool, now time.Time) (revision, reminded int64, buttons []buttonwire.Offer, err error) {
 	due := !old.remind.IsZero() && !now.Before(old.remind)
 	stale := old.remind.IsZero() && len(ask.Choices) > 0 && now.Sub(old.minted) >= renewAfter
 	w := old
 	if !stands || old.sign != ask.Sign || due || stale {
 		// From the clock, so a lost journal starts above every revision magnum-slack knows.
-		w = wait{key: x.key, task: x.task.ID, revision: max(old.revision+1, now.Unix()), asked: ask.Revision, idx: ask.Index, sign: ask.Sign, minted: now}
+		w = wait{key: x.key, task: x.task.ID, revision: max(old.revision+1, now.Unix()), asked: ask.Revision, idx: ask.Index, sign: ask.Sign, minted: now,
+			reminded: old.reminded}
+		switch {
+		case due:
+			w.reminded = max(old.reminded+1, now.Unix())
+		case stands && old.asked == ask.Revision && old.idx == ask.Index:
+			w.remind = old.remind // the same question in another look: the promise to ask again stands
+		}
 	} else if have, ok := s.shown[x.key]; ok && have.revision == old.revision {
-		return have.revision, have.offers, nil
+		return have.revision, old.reminded, have.offers, nil
 	}
 	rows, offers := make([]offer, len(ask.Choices)), make([]buttonwire.Offer, len(ask.Choices))
 	for i, c := range ask.Choices {
 		id := rand.Text() // 128 bits and more
-		offers[i] = buttonwire.Offer{ID: id, Label: c.Label, Style: c.Style, Group: c.Group}
+		offers[i] = buttonwire.Offer{ID: id, Label: c.Label, Style: c.Style, Group: c.Group, Number: c.Number}
 		rows[i] = offer{id: id, key: w.key, revision: w.revision, task: w.task, asked: w.asked, idx: w.idx, textHash: ask.TextHash, group: c.Group,
 			option: c.Option, reminder: c.Reminder, expires: now.Add(offerLife)}
 	}
 	if err := s.j.show(ctx, w, rows, now.Add(-offerLife)); err != nil {
-		return 0, nil, err
+		return 0, 0, nil, err
 	}
 	s.shown[x.key] = shownOffers{w.revision, offers}
-	return w.revision, offers, nil
+	return w.revision, w.reminded, offers, nil
 }
 
 // message is the wait of x as magnum-slack shows it, without its revision and buttons.
@@ -286,21 +294,24 @@ func (s *Server) link(t registry.Task) string {
 	return ""
 }
 
-// fit is the list as one line can hold it: the ended waits, then the waits, the oldest first. A wait that does not
-// fit, or that breaks the protocol, is left out, which changes nothing in Slack.
-func (s *Server) fit(waits []buttonwire.Wait, ended []wait) buttonwire.List {
-	l := buttonwire.List{Waits: []buttonwire.Wait{}, Ended: []buttonwire.Ended{}}
-	for _, w := range ended {
-		l.Ended = append(l.Ended, buttonwire.Ended{Key: w.key, Revision: w.revision, Words: w.words})
+// size is what v takes of a line, with a comma.
+func size(v any) int {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return buttonwire.MaxLine
 	}
-	size := func(v any) int {
-		b, err := json.Marshal(v)
-		if err != nil {
-			return buttonwire.MaxLine
-		}
-		return len(b) + 1
-	}
-	room := buttonwire.MaxLine - size(buttonwire.Reply{Type: buttonwire.ReplyWaits, List: &l}) - 1
+	return len(b) + 1
+}
+
+func frame() int {
+	return size(buttonwire.Reply{Type: buttonwire.ReplyWaits, List: &buttonwire.List{Waits: []buttonwire.Wait{}, Ended: []buttonwire.Ended{}}}) + 1
+}
+
+// fit is what of waits one line can hold, the oldest first, with endedRoom left. A wait that does not fit, or that
+// breaks the protocol, is left out, which changes nothing in Slack.
+func (s *Server) fit(waits []buttonwire.Wait) []buttonwire.Wait {
+	var out []buttonwire.Wait
+	room := buttonwire.MaxLine - endedRoom - frame()
 	slices.SortStableFunc(waits, func(a, b buttonwire.Wait) int { return a.Since.Compare(b.Since) })
 	for _, w := range waits {
 		one := buttonwire.Reply{Type: buttonwire.ReplyWaits, List: &buttonwire.List{Waits: []buttonwire.Wait{w}}}
@@ -309,21 +320,94 @@ func (s *Server) fit(waits []buttonwire.Wait, ended []wait) buttonwire.List {
 			continue
 		}
 		n := size(w)
-		if len(l.Waits) == buttonwire.MaxWaits || n > room {
+		if len(out) == buttonwire.MaxWaits || n > room {
 			s.o.Log.Warn("a wait was left out: the list is full", "key", w.Key)
 			continue
 		}
 		room -= n
-		l.Waits = append(l.Waits, w)
+		out = append(out, w)
 	}
-	return l
+	return out
 }
 
-// waiting is the list as the last look left it.
-func (s *Server) waiting() *buttonwire.List {
+// waiting is the list for magnum-slack, which shows the cards open: the waits as the last look left them, and which
+// of its cards are over, however long ago, as many as the line still holds. It names the others again.
+func (s *Server) waiting(ctx context.Context, open []buttonwire.Card) (*buttonwire.List, error) {
+	s.mu.Lock()
+	l := &buttonwire.List{Waits: append([]buttonwire.Wait{}, s.list...), Ended: []buttonwire.Ended{}}
+	s.mu.Unlock()
+	if len(open) == 0 {
+		return l, nil
+	}
+	known, err := s.j.waits(ctx)
+	if err != nil {
+		return nil, err
+	}
+	room := buttonwire.MaxLine - frame()
+	listed := map[string]bool{}
+	for _, w := range l.Waits {
+		room -= size(w)
+		listed[w.Key] = true
+	}
+	lost := map[string]int64{}
+	for _, c := range open {
+		w, ok := known[c.Key]
+		if !ok {
+			lost[c.Key] = c.Revision
+		}
+		if !ok || listed[c.Key] || w.ended.IsZero() {
+			continue
+		}
+		listed[c.Key] = true
+		e := buttonwire.Ended{Key: c.Key, Revision: max(w.revision, c.Revision), Words: w.words} // the key waits no more, whatever the card's revision
+		if n := size(e); n <= room && len(l.Ended) < buttonwire.MaxEnded {
+			room -= n
+			l.Ended = append(l.Ended, e)
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return &buttonwire.List{Waits: slices.Clone(s.list.Waits), Ended: slices.Clone(s.list.Ended)}
+	s.lost = lost
+	return l, nil
+}
+
+// endLost ends the waits of cards that the journal does not know, because it was lost, and that the registry proves
+// over: their task is none, or ended, or asks nothing.
+func (s *Server) endLost(ctx context.Context, known map[string]wait, tasks []seen, now time.Time) error {
+	s.mu.Lock()
+	lost := maps.Clone(s.lost)
+	s.mu.Unlock()
+	maps.DeleteFunc(lost, func(key string, _ int64) bool {
+		_, ok := known[key]
+		return ok || slices.ContainsFunc(tasks, func(x seen) bool { return x.key == key })
+	})
+	if len(lost) == 0 {
+		return nil
+	}
+	reg, err := registry.OpenReadOnly(s.o.FactoryDB)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reg.Close() }()
+	for key, revision := range lost {
+		id, _ := strconv.ParseInt(key, 10, 64) // 0 for what is no key of ours: no task has it
+		t, err := reg.TaskByID(ctx, id)
+		var qs []registry.Question
+		if err == nil {
+			qs, err = reg.Questions(ctx, id)
+		}
+		if err != nil && !errors.Is(err, registry.ErrNotFound) {
+			s.o.Log.Warn("a task's questions were not read; its wait stays as it is", "task", id, "err", err)
+			continue
+		}
+		if _, open := waitact.Of(qs, t.QuestionRev); open && !taskOver(t) {
+			continue
+		}
+		if err := s.j.endLost(ctx, key, revision, "This does not wait any more. Look in magnum.", now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // taskOver: the task ended, and its questions with it.

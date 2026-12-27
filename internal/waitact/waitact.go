@@ -56,6 +56,7 @@ func (r Reminder) Due(now time.Time) (time.Time, bool) {
 type Choice struct {
 	Group    buttonwire.Group
 	Label    string
+	Number   int // of the option, from 1 as Ask.Options lists them; 0 for the other groups
 	Style    buttonwire.Style
 	Option   string
 	Reminder Reminder
@@ -71,7 +72,7 @@ type Ask struct {
 	Options           []buttonwire.Option
 	Choices           []Choice // none: answer it in magnum
 	Asked             time.Time
-	// Sign changes when the message must: another question, or other choices.
+	// Sign changes when the message must: another question, other choices or other words.
 	Sign string
 }
 
@@ -106,7 +107,7 @@ func Of(questions []registry.Question, rev int) (Ask, bool) {
 			Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 4 hours", Reminder: ReminderFour},
 			Choice{Group: buttonwire.GroupRemind, Label: "Remind me tomorrow at 10:00", Reminder: ReminderTomorrow})
 	}
-	a.Sign = sign(q, answers)
+	a.Sign = sign(a)
 	return a, true
 }
 
@@ -123,7 +124,7 @@ func options(q registry.Question, ordinary bool) (shown []buttonwire.Option, cho
 		if !takes {
 			continue
 		}
-		c := Choice{Group: buttonwire.GroupOption, Label: label, Option: o.Label}
+		c := Choice{Group: buttonwire.GroupOption, Label: label, Number: len(shown), Option: o.Label}
 		if recommended {
 			c.Style = buttonwire.StylePrimary
 			choices = slices.Insert(choices, 0, c)
@@ -155,13 +156,9 @@ func context(q registry.Question, left int) string {
 	return Text(strings.Join(parts, "\n"), buttonwire.MaxContext)
 }
 
-func sign(q registry.Question, answers []Choice) string {
-	labels := []string{}
-	for _, c := range answers {
-		labels = append(labels, c.Option)
-	}
-	// Strings and numbers always encode.
-	b, _ := json.Marshal([]any{q.Revision, q.Index, registry.QuestionTextHash(q.Text), q.Kind, labels})
+// sign is made of all that the message shows of a, and of the whole options its buttons answer with.
+func sign(a Ask) string {
+	b, _ := json.Marshal(a) // strings, numbers and a time always encode
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
 }

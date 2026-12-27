@@ -30265,15 +30265,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Only the kind `ordinary` gets buttons, so a kind added later has none. The kind can change under a message (a
     question coding went on becomes `push_hold`): the wait gets a new revision without buttons, and a click on an old one
     is refused before it is sent, and by the daemon when it was on its way.
-  - Its journal is written before a click is sent. After a restart the receipt finds the request or the answer, and
-    only a click with neither is sent again, for as long as a daemon still takes it (30 minutes). So the registry got
-    two reads by receipt (`PendingReceipt`, `ReceiptResult`).
+  - Its journal is written before a click is sent, with what the button was made for, so following a click needs no
+    offer. After a restart the click's receipt finds its request in any state (`RequestByReceipt`), a refused one too:
+    only a click with no request at all is sent again, and only for 30 minutes. A click that could not be written down
+    gets an error and no outcome, so magnum-slack sends the same delivery again.
+  - A reminder and its click's outcome are one write, bound to the message's revision, and a second reminder changes no
+    first one. The list says when the last one came due (`reminded`), so magnum-slack posts a new message even when it
+    forgot the click. A question that only changes its look keeps its reminder.
+  - Ended waits are named only for the cards magnum-slack says it shows, however old, in what the open waits leave of
+    the line (at least 32 KiB). A card that a lost journal does not know ends when the registry proves its task asks
+    nothing.
   - A wait ends only on proof: the question is answered or voided, or the task ended. A registry, or one task, that does
     not read changes nothing.
   - The list's revision is serve's own and starts from the clock: a due reminder and new buttons need a higher one with
     the same question, and a lost journal must not fall below what magnum-slack knows.
   - Up to 8 connections at a time, and one more closes the oldest. The design had one client with the newest winning, but
     magnum-slack opens a connection per question, and a list would cut a click that waits for its word.
+  - Accepted: a program on magnum's own account can write an answer that says it came from Slack. That account owns the
+    registry and can already answer as the CLI. `answered_via` says where an answer says it came from, and nothing trusts
+    it for more: an answer marked so decides less than any other, never more.
   - The peer's user id comes from the kernel (`SO_PEERCRED`), so it runs on Linux only. A button's id is kept as a
     hash: who reads the journal can press nothing.
   - Rejected: a state on each offer (the registry's question is asked instead, which cannot disagree with itself), and

@@ -24,8 +24,8 @@ const schemaVersion = 1
 
 // schema is the journal. waits holds one row per task that ever asked, so a wait's revision never goes back.
 // offers holds each button by the sha256 of its id, never the id. posted is where a revision's message stands: a
-// wait can have several. clicks holds each click by Slack's envelope id: the words typed into a form stay only until
-// the click has its outcome.
+// wait can have several. clicks holds each click by Slack's envelope id with what its button was made for, so it
+// needs no other row to be followed or read later: the words typed into a form stay only until it has its outcome.
 const schema = `
 CREATE TABLE waits (
 	key            TEXT PRIMARY KEY,
@@ -36,6 +36,7 @@ CREATE TABLE waits (
 	sign           TEXT NOT NULL,
 	minted_at      TEXT NOT NULL,
 	remind_at      TEXT NOT NULL DEFAULT '',
+	reminded       INTEGER NOT NULL DEFAULT 0,
 	ended_at       TEXT NOT NULL DEFAULT '',
 	end_words      TEXT NOT NULL DEFAULT ''
 );
@@ -69,11 +70,21 @@ CREATE TABLE clicks (
 	channel    TEXT NOT NULL,
 	ts         TEXT NOT NULL,
 	words      TEXT NOT NULL,
-	request    INTEGER NOT NULL DEFAULT 0,
 	state      TEXT NOT NULL,
 	outcome    TEXT NOT NULL,
 	at         TEXT NOT NULL,
-	done_at    TEXT NOT NULL DEFAULT ''
+	done_at    TEXT NOT NULL DEFAULT '',
+	key            TEXT NOT NULL, -- '' and 0: no offer had this hash
+	revision       INTEGER NOT NULL,
+	task           INTEGER NOT NULL,
+	asked_revision INTEGER NOT NULL,
+	idx            INTEGER NOT NULL,
+	text_hash      TEXT NOT NULL,
+	grp            TEXT NOT NULL,
+	option         TEXT NOT NULL,
+	reminder       TEXT NOT NULL,
+	expires_at     TEXT NOT NULL,
+	posted         INTEGER NOT NULL -- its message was a posted one
 );
 CREATE INDEX clicks_open ON clicks (at) WHERE done_at = '';
 `
@@ -192,14 +203,17 @@ type wait struct {
 	sign       string
 	minted     time.Time
 	remind     time.Time // a chosen reminder that is not due yet
+	reminded   int64     // when the last one came due, in unix seconds
 	ended      time.Time
 	words      string // how it ended
 }
 
-const waitColumns = "key, task, revision, asked_revision, idx, sign, minted_at, remind_at, ended_at, end_words"
+const offerColumns = "key, revision, task, asked_revision, idx, text_hash, grp, option, reminder, expires_at"
+
+const waitColumns = "key, task, revision, asked_revision, idx, sign, minted_at, remind_at, reminded, ended_at, end_words"
 
 func scanWait(sc scanner) (w wait, err error) {
-	err = sc.Scan(&w.key, &w.task, &w.revision, &w.asked, &w.idx, &w.sign, moment{&w.minted}, moment{&w.remind}, moment{&w.ended}, &w.words)
+	err = sc.Scan(&w.key, &w.task, &w.revision, &w.asked, &w.idx, &w.sign, moment{&w.minted}, moment{&w.remind}, &w.reminded, moment{&w.ended}, &w.words)
 	return w, err
 }
 
@@ -230,21 +244,37 @@ func (j *Journal) waits(ctx context.Context) (map[string]wait, error) {
 	return out, err
 }
 
-// ended are the waits that ended after since, the newest first.
-func (j *Journal) ended(ctx context.Context, since time.Time, limit int) ([]wait, error) {
-	return queryWaits(ctx, j.db, "WHERE ended_at > ? ORDER BY ended_at DESC, key LIMIT ?", stamp(since), limit)
-}
-
 // end closes the wait of key; its reminder goes with it.
 func (j *Journal) end(ctx context.Context, key, words string, at time.Time) error {
 	_, err := j.db.ExecContext(ctx, "UPDATE waits SET ended_at = ?, end_words = ?, remind_at = '' WHERE key = ? AND ended_at = ''", stamp(at), words, key)
 	return err
 }
 
-// remind keeps the wait of key quiet until due.
-func (j *Journal) remind(ctx context.Context, key string, due time.Time) error {
-	_, err := j.db.ExecContext(ctx, "UPDATE waits SET remind_at = ? WHERE key = ? AND ended_at = ''", stamp(due), key)
+// endLost writes down that the wait of key ended, which this journal does not know (it was lost).
+func (j *Journal) endLost(ctx context.Context, key string, revision int64, words string, at time.Time) error {
+	_, err := j.db.ExecContext(ctx, `INSERT OR IGNORE INTO waits (key, task, revision, asked_revision, idx, sign, minted_at, ended_at, end_words)
+		VALUES (?, 0, ?, 0, 0, '', ?, ?, ?)`, key, revision, stamp(at), stamp(at), words)
 	return err
+}
+
+// remind keeps the wait of click c quiet until due and gives the click its outcome r, both or neither. It does
+// nothing, and gives the wait as it is, when the click's message is not the wait's newest or it is quiet already.
+func (j *Journal) remind(ctx context.Context, c click, due time.Time, r buttonwire.Result, at time.Time) (w wait, ok bool, err error) {
+	err = j.tx(ctx, func(tx *sql.Tx) error {
+		if w, err = scanWait(tx.QueryRowContext(ctx, "SELECT "+waitColumns+" FROM waits WHERE key = ?", c.offer.key)); err != nil {
+			return err
+		}
+		if w.revision != c.offer.revision || !w.ended.IsZero() || !w.remind.IsZero() {
+			return nil
+		}
+		ok = true
+		if _, err := tx.ExecContext(ctx, "UPDATE waits SET remind_at = ? WHERE key = ?", stamp(due), w.key); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, finishClick, r.State, r.Words, stamp(at), c.receipt)
+		return err
+	})
+	return w, ok && err == nil, err
 }
 
 // offer is a row of offers.
@@ -265,12 +295,12 @@ type offer struct {
 // long over.
 func (j *Journal) show(ctx context.Context, w wait, offers []offer, forget time.Time) error {
 	return j.tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO waits ("+waitColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			w.key, w.task, w.revision, w.asked, w.idx, w.sign, stamp(w.minted), stamp(w.remind), stamp(w.ended), w.words); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO waits ("+waitColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			w.key, w.task, w.revision, w.asked, w.idx, w.sign, stamp(w.minted), stamp(w.remind), w.reminded, stamp(w.ended), w.words); err != nil {
 			return err
 		}
 		for _, o := range offers {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO offers (hash, key, revision, task, asked_revision, idx, text_hash, grp, option, reminder, expires_at)
+			if _, err := tx.ExecContext(ctx, "INSERT INTO offers (hash, "+offerColumns+`)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, hashID(o.id), o.key, o.revision, o.task, o.asked, o.idx, o.textHash, o.group, o.option,
 				o.reminder, stamp(o.expires)); err != nil {
 				return err
@@ -285,16 +315,6 @@ func (j *Journal) show(ctx context.Context, w wait, offers []offer, forget time.
 	})
 }
 
-// offer is the offer with this hash; false: there is none.
-func (j *Journal) offer(ctx context.Context, hash string) (o offer, ok bool, err error) {
-	err = j.db.QueryRowContext(ctx, `SELECT key, revision, task, asked_revision, idx, text_hash, grp, option, reminder, expires_at
-		FROM offers WHERE hash = ?`, hash).Scan(&o.key, &o.revision, &o.task, &o.asked, &o.idx, &o.textHash, &o.group, &o.option, &o.reminder, moment{&o.expires})
-	if errors.Is(err, sql.ErrNoRows) {
-		return offer{}, false, nil
-	}
-	return o, err == nil, err
-}
-
 // post records that a message shows a revision this journal has offers of; it leaves out any other.
 func (j *Journal) post(ctx context.Context, p buttonwire.Posted) error {
 	_, err := j.db.ExecContext(ctx, `INSERT OR IGNORE INTO posted (key, revision, channel, ts)
@@ -302,36 +322,34 @@ func (j *Journal) post(ctx context.Context, p buttonwire.Posted) error {
 	return err
 }
 
-func (j *Journal) wasPosted(ctx context.Context, o offer, channel, ts string) (ok bool, err error) {
-	err = j.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM posted WHERE key = ? AND revision = ? AND channel = ? AND ts = ?)",
-		o.key, o.revision, channel, ts).Scan(&ok)
-	return ok, err
-}
-
 // click is a row of clicks. It is open until done is set.
 type click struct {
 	take    buttonwire.Take // Offer is the hash of the offer's id
 	receipt string
-	request int64
 	state   buttonwire.State
 	outcome string
 	at      time.Time
 	done    time.Time
+	offer   offer // what the button was made for; its key is "" when no offer had the hash
+	posted  bool  // the click's message was a posted one of the offer's revision
 }
 
 func (c click) result() buttonwire.Result {
 	return buttonwire.Result{State: c.state, Words: c.outcome, Receipt: c.receipt}
 }
 
-const clickColumns = "envelope, receipt, team, user, offer_hash, channel, ts, words, request, state, outcome, at, done_at"
+const clickColumns = "envelope, receipt, team, user, offer_hash, channel, ts, words, state, outcome, at, done_at, " +
+	offerColumns + ", posted"
 
 func scanClick(sc scanner) (c click, err error) {
-	t := &c.take
-	err = sc.Scan(&t.Envelope, &c.receipt, &t.Team, &t.User, &t.Offer, &t.Channel, &t.TS, &t.Text, &c.request, &c.state, &c.outcome, moment{&c.at}, moment{&c.done})
+	t, o := &c.take, &c.offer
+	err = sc.Scan(&t.Envelope, &c.receipt, &t.Team, &t.User, &t.Offer, &t.Channel, &t.TS, &t.Text, &c.state, &c.outcome, moment{&c.at}, moment{&c.done},
+		&o.key, &o.revision, &o.task, &o.asked, &o.idx, &o.textHash, &o.group, &o.option, &o.reminder, moment{&o.expires}, &c.posted)
 	return c, err
 }
 
-// begin writes click c down; first is false when its envelope came before, and got is the click it was.
+// begin writes click c down with the offer it took; first is false when its envelope came before, and got is the
+// click it was.
 func (j *Journal) begin(ctx context.Context, c click) (got click, first bool, err error) {
 	err = j.tx(ctx, func(tx *sql.Tx) error {
 		got, err = scanClick(tx.QueryRowContext(ctx, "SELECT "+clickColumns+" FROM clicks WHERE envelope = ?", c.take.Envelope))
@@ -339,18 +357,19 @@ func (j *Journal) begin(ctx context.Context, c click) (got click, first bool, er
 			return err
 		}
 		got, first = c, true
-		t := c.take
-		_, err := tx.ExecContext(ctx, "INSERT INTO clicks ("+clickColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.Envelope, c.receipt, t.Team,
-			t.User, t.Offer, t.Channel, t.TS, t.Text, c.request, c.state, c.outcome, stamp(c.at), stamp(c.done))
+		t, o := c.take, &got.offer
+		err = tx.QueryRowContext(ctx, "SELECT "+offerColumns+`, EXISTS (SELECT 1 FROM posted p WHERE p.key = offers.key AND p.revision = offers.revision
+			AND p.channel = ? AND p.ts = ?) FROM offers WHERE hash = ?`, t.Channel, t.TS, t.Offer).Scan(&o.key, &o.revision, &o.task, &o.asked, &o.idx,
+			&o.textHash, &o.group, &o.option, &o.reminder, moment{&o.expires}, &got.posted)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO clicks ("+clickColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.Envelope, c.receipt, t.Team,
+			t.User, t.Offer, t.Channel, t.TS, t.Text, c.state, c.outcome, stamp(c.at), stamp(c.done), o.key, o.revision, o.task, o.asked, o.idx, o.textHash,
+			o.group, o.option, o.reminder, stamp(o.expires), got.posted)
 		return err
 	})
 	return got, first, err
-}
-
-// sent keeps the request that carries the click.
-func (j *Journal) sent(ctx context.Context, receipt string, request int64) error {
-	_, err := j.db.ExecContext(ctx, "UPDATE clicks SET request = ? WHERE receipt = ?", request, receipt)
-	return err
 }
 
 // say changes the words of a click that still runs.
@@ -359,10 +378,11 @@ func (j *Journal) say(ctx context.Context, receipt, words string) error {
 	return err
 }
 
+const finishClick = "UPDATE clicks SET state = ?, outcome = ?, words = '', done_at = ? WHERE receipt = ? AND done_at = ''"
+
 // finish keeps the outcome of a click and forgets the words typed for it; the first outcome stays.
 func (j *Journal) finish(ctx context.Context, receipt string, r buttonwire.Result, at time.Time) error {
-	_, err := j.db.ExecContext(ctx, "UPDATE clicks SET state = ?, outcome = ?, words = '', done_at = ? WHERE receipt = ? AND done_at = ''",
-		r.State, r.Words, stamp(at), receipt)
+	_, err := j.db.ExecContext(ctx, finishClick, r.State, r.Words, stamp(at), receipt)
 	return err
 }
 

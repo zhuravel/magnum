@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,7 +56,8 @@ type rig struct {
 	needs   []needyou.Item
 	ticking sync.Mutex
 	peer    error
-	dbGone  string // after the registry's path: it is not there
+	cards   map[string]buttonwire.Card // what Slack shows, as magnum-slack names it
+	dbGone  string                     // after the registry's path: it is not there
 }
 
 func newRig(t *testing.T) *rig {
@@ -65,7 +68,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	r := &rig{t: t, cfg: config.Defaults(), layout: paths.Layout{Home: t.TempDir()}, socket: filepath.Join(dir, "buttons.sock"), up: true}
+	r := &rig{t: t, cfg: config.Defaults(), layout: paths.Layout{Home: t.TempDir()}, socket: filepath.Join(dir, "buttons.sock"), up: true, cards: map[string]buttonwire.Card{}}
 	r.cfg.Buttons = config.Buttons{Enabled: true, SlackTeam: team, SlackUser: user}
 	r.cfg.Board.Trackers = []string{"https://example.atlassian.net/browse/PR-{num}"}
 	r.reg = registrytest.OpenFile(t, r.layout.FactoryDB(), registry.Options{})
@@ -246,7 +249,7 @@ func (r *rig) tryAsk(req buttonwire.Request) (buttonwire.Reply, error) {
 
 func (r *rig) list() buttonwire.List {
 	r.t.Helper()
-	return *r.ask(buttonwire.Request{Type: buttonwire.RequestList}).List
+	return *r.ask(buttonwire.Request{Type: buttonwire.RequestList, Open: slices.Collect(maps.Values(r.cards))}).List
 }
 
 // until waits for the list to be as cond says.
@@ -284,6 +287,7 @@ func (r *rig) post(w buttonwire.Wait) buttonwire.Wait {
 	if rep := r.ask(buttonwire.Request{Type: buttonwire.RequestPosted, Posted: &buttonwire.Posted{Key: w.Key, Revision: w.Revision, Channel: channel, TS: ts}}); rep.Type != buttonwire.ReplyOK {
 		r.t.Fatalf("posted: %+v", rep)
 	}
+	r.cards[w.Key] = buttonwire.Card{Key: w.Key, Revision: w.Revision}
 	return w
 }
 

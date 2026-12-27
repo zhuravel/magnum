@@ -6367,6 +6367,10 @@ var ErrPeer = errors.New("the program on the socket is not magnum-slack")
 
 FUNCTIONS
 
+func CheckSocket(path string) error
+    CheckSocket refuses a path that no new start can make a socket of: one that
+    is too long, or that another kind of file has.
+
 func Listen(ctx context.Context, path string) (*net.UnixListener, error)
     Listen opens the socket at path, mode 0660. A socket that a run left there
     is replaced; anything else there is refused. The caller holds the lock that
@@ -6461,6 +6465,7 @@ const (
 	MaxLine     = 256 << 10
 	MaxWaits    = 50
 	MaxEnded    = 200
+	MaxOpen     = MaxWaits + MaxEnded
 	MaxOptions  = 20
 	MaxOffers   = 30
 	MaxKey      = 200
@@ -6509,6 +6514,13 @@ func IsTS(s string) bool
 
 
 TYPES
+
+type Card struct {
+	Key      string `json:"key"`
+	Revision int64  `json:"revision"`
+}
+    Card is the message of a wait as magnum-slack holds it: the wait's key,
+    and the newest revision it knows of it.
 
 type Conn struct {
 	// Peer is the other side's hello.
@@ -6568,14 +6580,16 @@ type List struct {
 }
     List is what waits, and what no longer does. A wait that is in neither is
     left as it is: only an entry of Ended closes a message, so a partial read of
-    the waits closes nothing. Serve names an ended wait for at least as long as
-    its offers could live (7 days).
+    the waits closes nothing. Ended answers the request's Open.
 
 type Offer struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
 	Style Style  `json:"style,omitempty"`
 	Group Group  `json:"group"`
+	// Number is the option that the offer answers, counted from 1 as the wait's Options list them; 0 for the
+	// other groups. Two options can have one label, so the label says nothing of it.
+	Number int `json:"number,omitempty"`
 }
     Offer is one button. ID is random and secret to the message: whoever sends
     it in a take, as the user serve knows, makes the choice. The label of an
@@ -6627,13 +6641,17 @@ const (
     The replies.
 
 type Request struct {
-	Type    RequestType `json:"type"`
-	Take    *Take       `json:"take,omitempty"`
-	Posted  *Posted     `json:"posted,omitempty"`
-	Receipt string      `json:"receipt,omitempty"`
+	Type RequestType `json:"type"`
+	// Open names each card that magnum-slack still shows with buttons, or whose last edit Slack has not taken.
+	// Serve names in Ended only waits that are in it, whatever their age. One that a reply has no room for comes
+	// in a later one: magnum-slack names it again until its card is closed.
+	Open    []Card  `json:"open,omitempty"`
+	Take    *Take   `json:"take,omitempty"`
+	Posted  *Posted `json:"posted,omitempty"`
+	Receipt string  `json:"receipt,omitempty"`
 }
-    Request is one line from magnum-slack. Take is set for a take alone,
-    Posted for a posted alone and Receipt for a result alone.
+    Request is one line from magnum-slack. Open is set for a list alone, Take
+    for a take alone, Posted for a posted alone and Receipt for a result alone.
 
 func (r Request) Validate() error
     Validate checks the request against the protocol.
@@ -6708,6 +6726,9 @@ type Wait struct {
 	Options       []Option  `json:"options,omitempty"`
 	Since         time.Time `json:"since"`
 	Offers        []Offer   `json:"offers,omitempty"`
+	// Reminded is when the last reminder of this wait came due, in unix seconds; 0 when none did. Above the value
+	// that magnum-slack posted the wait's message with, it asks for a new message instead of an edit.
+	Reminded int64 `json:"reminded,omitempty"`
 }
     Wait is one thing that waits on you. Revision grows each time the message
     must change: another question, or a reminder that is due. Its offers belong
@@ -20923,6 +20944,11 @@ type AnswerPayload struct {
     the batch from it. It is left out of the request when zero, so a daemon that
     predates it still takes an answer that names no time.
 
+func (p AnswerPayload) RequestReceipt() string
+    RequestReceipt is the receipt of the click in Slack that sent p,
+    "" for an answer given elsewhere: the registry keeps it on the request
+    (registry.Receipted).
+
 type ApartPR struct {
 	PR    string `json:"pr"`
 	Why   string `json:"why"`
@@ -24922,6 +24948,10 @@ type Rating struct {
     for the reason and whether the operator opened the diff before giving it (a
     rating given without opening the diff counts as noise).
 
+type Receipted interface{ RequestReceipt() string }
+    Receipted is a payload that a click in Slack sent: EnqueueRequest keeps its
+    receipt on the request.
+
 type Registry struct {
 	// Has unexported fields.
 }
@@ -25099,7 +25129,9 @@ func (r *Registry) EndEffect(ctx context.Context, key, state, result string) err
 
 func (r *Registry) EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
     EnqueueRequest inserts a pending request with payload marshalled as JSON
-    (nil = {}) and returns its id.
+    (nil = {}) and returns its id. A Receipted payload is one request for good:
+    with a receipt a request has already, nothing is inserted, whatever became
+    of that request, and its id is returned.
 
 func (r *Registry) EnsurePRWork(ctx context.Context, repo string, number int) (PRWork, error)
     EnsurePRWork returns the PR work row of PR number of repo (owner/name,
@@ -25402,6 +25434,14 @@ func (r *Registry) ReplaceQuestions(ctx context.Context, taskID int64, rev int, 
 func (r *Registry) RequestByID(ctx context.Context, id int64) (Request, error)
     RequestByID looks up a request; a missing one is ErrNotFound.
 
+func (r *Registry) RequestByReceipt(ctx context.Context, receipt string) (q Request, answered bool, err error)
+    RequestByReceipt returns the request that a click's receipt sent, pending or
+    ended, its payload emptied or not: its State and Result are what became of
+    the click. answered reports that the click's answer is stored (TakeOffer),
+    which it can be while the request is pending (what follows the answer is not
+    done) or failed (it could not be done). ErrNotFound when no request was ever
+    enqueued with receipt, so the click may be sent.
+
 func (r *Registry) Resume(ctx context.Context, taskID int64) error
     Resume closes the task's open suspension at the clock's time. A task
     with none open (it never suspended, or already resumed) is ErrNotFound,
@@ -25577,6 +25617,7 @@ type Request struct {
 	Result  string
 	Created time.Time
 	Handled time.Time // the zero time while the request is pending
+	Receipt string    // the click in Slack that sent it, "" for none (Receipted)
 }
     Request is a CLI to daemon work item.
 
@@ -59179,7 +59220,7 @@ type Ask struct {
 	Options           []buttonwire.Option
 	Choices           []Choice // none: answer it in magnum
 	Asked             time.Time
-	// Sign changes when the message must: another question, or other choices.
+	// Sign changes when the message must: another question, other choices or other words.
 	Sign string
 }
     Ask is the question a task waits on, ready for a message. Its texts keep to
@@ -59194,6 +59235,7 @@ func Of(questions []registry.Question, rev int) (Ask, bool)
 type Choice struct {
 	Group    buttonwire.Group
 	Label    string
+	Number   int // of the option, from 1 as Ask.Options lists them; 0 for the other groups
 	Style    buttonwire.Style
 	Option   string
 	Reminder Reminder

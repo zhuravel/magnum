@@ -55,7 +55,8 @@ func TestButtonsServeSaysWhyItDoesNotStartInItsExitStatus(t *testing.T) {
 		"no user id":       {nil, serve[:1], 2, "--peer-uid"},
 		"an argument":      {nil, append(slices.Clone(serve), "now"), 2, `unexpected argument "now"`},
 		"no subcommand":    {nil, nil, 2, "name a subcommand"},
-		"a file is there":  {func(_ *actHarness, dir string) { _ = os.WriteFile(filepath.Join(dir, buttonsSocket), nil, 0o600) }, serve, 1, "is no socket"},
+		"a file is there":  {func(_ *actHarness, dir string) { _ = os.WriteFile(filepath.Join(dir, buttonsSocket), nil, 0o600) }, serve, 4, "is no socket"},
+		"a long path":      {nil, []string{"serve", "--peer-uid", "1001", "--socket", "/" + strings.Repeat("s", 120)}, 4, "must be under"},
 		"another one runs": {func(h *actHarness, _ string) { h.holdButtonsLock() }, serve, 1, "another one runs"},
 	} {
 		t.Run(name, func(t *testing.T) {
