@@ -77,7 +77,8 @@ func LoadConfig(file string, owner int) (Config, error) {
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&c); err != nil {
-		return c, fmt.Errorf("%w: %s: %w", ErrConfig, file, err)
+		// The decoder's error can quote what the file holds, a token in the wrong place too.
+		return c, fmt.Errorf("%w: %s is not the JSON of this config near byte %d (an unknown key is an error too)", ErrConfig, file, d.InputOffset())
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return c, fmt.Errorf("%w: %s holds more than one JSON object", ErrConfig, file)
@@ -125,7 +126,7 @@ func (c Config) bad() string {
 		{"user", buttonwire.IsSlackID(c.User)},
 		{"channel", buttonwire.IsSlackID(c.Channel)},
 		{"state_dir", isPath(c.StateDir)},
-		{"health_file", isPath(c.HealthFile)},
+		{"health_file", isPath(c.HealthFile) && !strings.HasPrefix(c.HealthFile, c.StateDir+"/")}, // its reader has no business with the state
 	} {
 		if !k.ok {
 			return k.key

@@ -309,9 +309,6 @@ func (b *Bridge) handle(run context.Context, l *link, f frame, arrived time.Time
 		re = b.interact(limit, run, l.app, f)
 		cancel()
 	}
-	if re.silent {
-		return re.after
-	}
 	raw, err := json.Marshal(ack{f.EnvelopeID, re.payload})
 	if err == nil {
 		err = ctx.Err() // too late for Slack; a write with no time left would end the connection

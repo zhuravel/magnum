@@ -16,13 +16,12 @@ import (
 // there until its outcome is written: a restart of either program loses none.
 type take struct {
 	Take buttonwire.Take `json:"take"` // its Text is deleted once serve has it
-	// Key and Revision are the card's that the offer came from; Revision is -1 when no card shows that offer now.
-	Key      string           `json:"key"`
-	Revision int64            `json:"revision"`
-	Message  string           `json:"message"` // the message's id
-	Group    buttonwire.Group `json:"group"`
-	Label    string           `json:"label"`
-	At       time.Time        `json:"at"`
+	Key  string          `json:"key"`  // of the card that was clicked
+	// Shown is the revision that the clicked message showed; -1: unknown. The card is still the click's own while it
+	// asks that same revision.
+	Shown int64            `json:"shown"`
+	Group buttonwire.Group `json:"group"`
+	Label string           `json:"label"`
 	// Maybe: one sending of it had no answer, so serve may have it.
 	Maybe bool `json:"maybe,omitempty"`
 	// Receipt is serve's: from then on the take is not sent again but followed.
@@ -41,16 +40,13 @@ const (
 	wordsGaveUpMaybe = "magnum did not answer for 30 minutes. Nothing was done, or its result is not known. Look in magnum."
 )
 
-// maxSeen bounds the envelopes a run remembers: Slack may send one again within minutes.
-const maxSeen = 1000
-
 // answers: the take ends the question, if serve takes it.
 func (t *take) answers() bool { return t.Group != buttonwire.GroupRemind }
 
 // pending says whether an answer to the card of r, other than but, has no outcome yet.
 func (s *state) pending(r *record, but *take) bool {
 	return slices.ContainsFunc(s.Takes, func(t *take) bool {
-		return t != but && t.answers() && t.Key == r.Wait.Key && t.Revision == r.Wait.Revision
+		return t != but && t.answers() && t.Key == r.Wait.Key && t.Shown == r.Wait.Revision
 	})
 }
 
@@ -58,34 +54,20 @@ func (s *state) drop(t *take) {
 	s.Takes = slices.DeleteFunc(s.Takes, func(o *take) bool { return o == t })
 }
 
-// seenLocked remembers what an envelope got: "" when it was taken, else the words of why nothing was done.
-func (b *Bridge) seenLocked(envelope, words string) {
-	if len(b.seen) >= maxSeen {
-		clear(b.seen)
-	}
-	b.seen[envelope] = words
-}
-
-// keep writes t down. Words say why it was not, and then nothing is done with it. again: the envelope was here
-// before, and its first delivery stands.
+// keep writes t down. Words say why it was not, and then nothing is done with it. again: it is on its way from an
+// earlier run.
 func (b *Bridge) keep(t *take) (words string, again bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	envelope := t.Take.Envelope
-	if words, ok := b.seen[envelope]; ok {
-		return words, true
-	}
-	if slices.ContainsFunc(b.st.Takes, func(o *take) bool { return o.Take.Envelope == envelope }) {
+	if slices.ContainsFunc(b.st.Takes, func(o *take) bool { return o.Take.Envelope == t.Take.Envelope }) {
 		return "", true
 	}
 	if len(b.st.Takes) >= maxTakes {
-		b.seenLocked(envelope, wordsFull)
 		return wordsFull, false
 	}
 	b.st.Takes = append(b.st.Takes, t)
 	if !b.saveLocked() {
 		b.st.drop(t)
-		b.seenLocked(envelope, wordsNotKept) // not taken when it comes again: its user was told that nothing was done
 		return wordsNotKept, false
 	}
 	return "", false
@@ -118,9 +100,9 @@ func (b *Bridge) drive(ctx context.Context, t *take) {
 func (b *Bridge) advance(ctx context.Context, t *take) (buttonwire.Result, error) {
 	b.mu.Lock()
 	req := buttonwire.Request{Type: buttonwire.RequestResult, Receipt: t.Receipt}
-	var tell *untold
+	var tell *buttonwire.Posted
 	if t.Receipt == "" {
-		if time.Since(t.At) >= b.o.Timing.GiveUp {
+		if time.Since(t.Take.At) >= b.o.Timing.GiveUp {
 			defer b.mu.Unlock()
 			words := wordsGaveUp
 			if t.Maybe {
@@ -130,16 +112,13 @@ func (b *Bridge) advance(ctx context.Context, t *take) (buttonwire.Result, error
 		}
 		body := t.Take
 		req = buttonwire.Request{Type: buttonwire.RequestTake, Take: &body}
-		for _, r := range b.st.Records {
-			if m := r.message(t.Message, t.Take.TS); m != nil && !m.Told {
-				u := b.untoldLocked(r, m)
-				tell = &u
-			}
+		if t.Shown >= 0 {
+			tell = &buttonwire.Posted{Key: t.Key, Revision: t.Shown, Channel: t.Take.Channel, TS: t.Take.TS}
 		}
 	}
 	b.mu.Unlock()
-	if tell != nil { // serve takes an offer only from the message it was posted in
-		if err := b.tellOne(ctx, *tell); err != nil {
+	if tell != nil { // serve takes an offer only from the message it was posted in, and may not know it yet
+		if _, err := b.ask(ctx, buttonwire.Request{Type: buttonwire.RequestPosted, Posted: tell}); err != nil {
 			return buttonwire.Result{}, err
 		}
 	}
@@ -163,7 +142,7 @@ func (b *Bridge) unanswered(t *take, err error, first bool) {
 			t.Maybe, changed = true, true
 		}
 		b.handLocked(t, buttonwire.Result{State: buttonwire.StateRunning})
-		if r := b.st.at(t.Key, t.Revision); r != nil {
+		if r := b.st.at(t.Key, t.Shown); r != nil {
 			gen := r.Gen
 			r.settle(t, buttonwire.Result{State: buttonwire.StateRunning, Words: wordsWaits}, b.st.pending(r, t), time.Now())
 			changed = changed || r.Gen != gen
@@ -191,7 +170,7 @@ func (b *Bridge) outcome(t *take, res buttonwire.Result) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
-	r := b.st.at(t.Key, t.Revision)
+	r := b.st.at(t.Key, t.Shown)
 	if res.State == buttonwire.StateRunning {
 		b.handLocked(t, res)
 		changed := t.Receipt != res.Receipt
@@ -209,11 +188,13 @@ func (b *Bridge) outcome(t *take, res buttonwire.Result) bool {
 		return false
 	}
 	b.st.drop(t)
-	b.seenLocked(t.Take.Envelope, "")
 	b.audit(t.Take.Envelope, t.Take.Team, t.Take.User, t.Take.Offer, string(res.State))
 	inForm := b.handLocked(t, res) && res.State == buttonwire.StateRefused // the form stays open with the words
 	if !inForm && (r == nil || !r.settle(t, res, b.st.pending(r, t), now)) {
 		b.noteLocked(t.Take.User, "“"+t.Label+"”: "+res.Words)
+	}
+	if r != nil && r.Phase == phaseWorking && !b.st.pending(r, nil) {
+		r.change(phaseOpen, "", now) // the last answer on its way ended, and none of them closed the card
 	}
 	b.saveLocked()
 	wake(b.wakeSlack)
@@ -247,7 +228,7 @@ func (r *record) settle(t *take, res buttonwire.Result, others bool, now time.Ti
 		if r.Won {
 			return false
 		}
-		r.Won, r.Chose, r.At = true, t.Label, t.At
+		r.Won, r.Who, r.Chose, r.At = true, t.Take.User, t.Label, t.Take.At
 		r.change(phaseClosed, res.Words, now)
 		return true
 	case buttonwire.StateRefused, buttonwire.StateUnknown: // the question may still wait: the buttons stay
@@ -256,6 +237,8 @@ func (r *record) settle(t *take, res buttonwire.Result, others bool, now time.Ti
 		}
 		r.change(phaseOpen, res.Words, now)
 		return true
+	case buttonwire.StateUsed: // the words quote the answer that stands, for the clicker alone; the card gets its end from the list
+		return false
 	default:
 		if closed || others {
 			return false
@@ -302,7 +285,7 @@ func (b *Bridge) note(user, words string) {
 
 // noteLocked queues words for user. The same words wait once; over the bound they are dropped.
 func (b *Bridge) noteLocked(user, words string) {
-	n := notice{user, esc(words, maxSection)}
+	n := notice{user, words}
 	if slices.Contains(b.notices, n) {
 		return
 	}
@@ -325,7 +308,8 @@ func (b *Bridge) noticeLoop(ctx context.Context) {
 		}
 		n := b.notices[0]
 		b.mu.Unlock()
-		_, err := b.call(ctx, methodNotice, b.o.Bot, block{"channel": b.o.Config.Channel, "user": n.user, "text": n.words})
+		_, err := b.call(ctx, methodNotice, b.o.Bot, block{"channel": b.o.Config.Channel, "user": n.user,
+			"text": esc(n.words, maxSection), "blocks": []block{section(n.words)}})
 		if e, ok := errors.AsType[*rateLimited](err); ok {
 			pause(ctx, e.after, nil)
 			continue

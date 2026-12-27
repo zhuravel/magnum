@@ -52,8 +52,8 @@ func writeHealth(path string, h Health) error {
 	return fsx.WriteFileAtomic(path, append(b, '\n'), 0o640)
 }
 
-// sweepHealth removes the temporary files of a process that was killed while it wrote.
-func sweepHealth(path string) {
+// sweep removes the temporary files of path that a process left which was killed while it wrote.
+func sweep(path string) {
 	dir, prefix := filepath.Dir(path), "."+filepath.Base(path)+".tmp-"
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {

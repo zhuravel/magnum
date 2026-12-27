@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -70,6 +71,7 @@ type Bridge struct {
 	mu          sync.Mutex
 	st          *state
 	unsaved     bool
+	saveFailed  bool // the last save did: no click can be taken
 	stopping    bool
 	verified    bool        // the bot token is the configured team's
 	bot, app    string      // the ids of the bot user and of the app that the two tokens belong to
@@ -81,7 +83,7 @@ type Bridge struct {
 	tries       map[*record]*try
 	until       map[string]time.Time // by method: when Slack takes the next call
 	nextPost    time.Time
-	seen        map[string]string // by envelope: what this run told of it, "" for one that was taken
+	seen        map[string]any // by envelope: the payload of its acknowledgement
 	notices     []notice
 }
 
@@ -97,11 +99,12 @@ func New(o Options) (*Bridge, error) {
 	b := &Bridge{
 		o: o, api: api{o.APIBase, newHTTPClient(o.Timing.API)}, serve: HealthNoSocket,
 		wakeSlack: make(chan struct{}, 1), wakeServe: make(chan struct{}, 1), wakeHealth: make(chan struct{}, 1), wakeNotice: make(chan struct{}, 1),
-		tries: map[*record]*try{}, until: map[string]time.Time{}, seen: map[string]string{},
+		tries: map[*record]*try{}, until: map[string]time.Time{}, seen: map[string]any{},
 	}
 	if b.o.LinkOK == nil {
 		b.o.LinkOK = isSlackLink
 	}
+	sweep(filepath.Join(o.Config.StateDir, stateFile)) // one can hold the words of a form
 	st, err := loadState(o.Config.StateDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrState, err)
@@ -112,7 +115,7 @@ func New(o Options) (*Bridge, error) {
 			return nil, fmt.Errorf("%w: %w", ErrState, err)
 		}
 	}
-	sweepHealth(o.Config.HealthFile)
+	sweep(o.Config.HealthFile)
 	if err := writeHealth(o.Config.HealthFile, b.health()); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHealthFolder, err)
 	}
@@ -164,7 +167,10 @@ func (b *Bridge) backoff(fails int) time.Duration {
 // saveLocked keeps the state on disk after each change. A failure is logged and tried again by serveLoop.
 func (b *Bridge) saveLocked() bool {
 	err := b.st.save(b.o.Config.StateDir)
-	b.unsaved = err != nil
+	if b.unsaved = err != nil; b.unsaved != b.saveFailed {
+		b.saveFailed = b.unsaved
+		wake(b.wakeHealth)
+	}
 	if err != nil {
 		b.o.Log.Error("the state was not saved", "error", err)
 	}
@@ -188,7 +194,7 @@ func (b *Bridge) call(ctx context.Context, method string, token Token, body any)
 	if err == nil {
 		b.slackOK = time.Now()
 	} else if e, ok := errors.AsType[*rateLimited](err); ok {
-		b.until[method] = time.Now().Add(e.after)
+		b.until[method] = later(b.until[method], time.Now().Add(e.after))
 	}
 	return ans, err
 }
@@ -214,7 +220,7 @@ func (b *Bridge) healthLocked() Health {
 		h.State = HealthConnecting
 	}
 	for _, r := range b.st.Records {
-		if m := r.posted(); m != nil && r.buttons() && m.Buttons && m.Revision == r.Wait.Revision {
+		if m := r.posted(); m != nil && !b.saveFailed && r.buttons() && m.Buttons && m.Revision == r.Wait.Revision {
 			h.Posted = append(h.Posted, HealthPosted{r.Wait.Key, m.Asked, m.PostedAt.UTC()})
 		}
 	}
@@ -411,7 +417,7 @@ func (b *Bridge) failLocked(r *record, method string, err error) {
 // edit is called with the lock held; what it returns runs without.
 func (b *Bridge) edit(r *record, m message) func(context.Context) {
 	gen, revision, asked, buttons := r.Gen, r.Wait.Revision, r.Wait.AskedRevision, r.buttons()
-	text, blocks := render(r, m.ID, b.o.Config.User)
+	text, blocks := render(r, m.ID)
 	body := block{"channel": b.o.Config.Channel, "ts": m.TS, "text": text, "blocks": blocks, "parse": "none"}
 	return func(ctx context.Context) {
 		_, err := b.call(ctx, methodUpdate, b.o.Bot, body)
@@ -424,6 +430,11 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 		if e, ok := errors.AsType[*SlackError](err); ok && (e.Code == "message_not_found" || e.Code == "cant_update_message") {
 			b.o.Log.Info("the message is gone", "key", r.Wait.Key, "code", e.Code)
 			cur.Gone = true
+		} else if ok && e.Code == "edit_window_closed" {
+			b.o.Log.Info("the message cannot be edited any more", "key", r.Wait.Key)
+			cur.Gone = true
+			b.st.replace(r, time.Now())
+			wake(b.wakeSlack)
 		} else if err != nil {
 			b.failLocked(r, methodUpdate, err)
 			return
@@ -442,13 +453,14 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 // post is called with the lock held. The message is written down before it is posted: a click on one whose
 // answer from Slack was lost is known by the id in its block ids.
 func (b *Bridge) post(r *record) func(context.Context) {
-	id := r.draft().ID
+	posted := *r.draft()
+	id := posted.ID
 	if !b.saveLocked() {
 		r.unposted(id)
 		b.failLocked(r, methodPost, errors.New("the state was not saved"))
 		return func(context.Context) {}
 	}
-	text, blocks := render(r, id, b.o.Config.User)
+	text, blocks := render(r, id)
 	body := block{
 		"channel": b.o.Config.Channel, "text": text, "blocks": blocks, "unfurl_links": false, "unfurl_media": false,
 		"metadata": block{"event_type": "magnum_wait", "event_payload": block{"id": id}},
@@ -474,8 +486,8 @@ func (b *Bridge) post(r *record) func(context.Context) {
 			r.unposted(id)
 			b.failLocked(r, methodPost, err)
 		case m == nil && r.message(id, ans.TS) == nil: // the click was on another copy
-			r.Messages = append(r.Messages, message{ID: id, TS: ans.TS, Gen: -1, Revision: r.Wait.Revision, Asked: r.Wait.AskedRevision, Buttons: true,
-				Reminded: r.Wait.Reminded, PostedAt: time.Now()})
+			posted.TS, posted.PostedAt, posted.Maybe = ans.TS, time.Now(), false
+			r.Messages = append(r.Messages, posted)
 		case m != nil:
 			m.TS, m.PostedAt, m.Maybe = ans.TS, time.Now(), false
 		}
@@ -492,7 +504,8 @@ func (b *Bridge) post(r *record) func(context.Context) {
 func (b *Bridge) otherApp(r *record, id string, ans answer) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if ans.Message.AppID == "" || ans.Message.AppID == b.app {
+	other := func(app string) bool { return app != "" && app != b.app }
+	if !other(ans.Message.AppID) && !other(ans.Message.Profile.AppID) {
 		return false
 	}
 	b.mixed = true

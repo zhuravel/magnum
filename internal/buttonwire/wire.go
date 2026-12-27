@@ -6,7 +6,7 @@
 // magnum-slack writes Request lines and serve answers each with one Reply line, in order. A line is one JSON
 // object that ends in a newline and has at most MaxLine bytes. A reader ignores a field it does not know and
 // refuses an enum value it does not know, a count or a text over its limit, and a line that is too long: after
-// a refusal the connection is over. Every text is plain text: magnum-slack alone escapes it for Slack.
+// a refusal the connection is over. Every text is plain text: magnum-slack alone knows what Slack makes of it.
 package buttonwire
 
 import (

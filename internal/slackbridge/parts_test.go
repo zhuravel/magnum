@@ -24,16 +24,43 @@ func TestHostileTextStaysText(t *testing.T) {
 	w.Options = []buttonwire.Option{{Label: bad, Means: bad}}
 	w.Offers[0].Label = bad
 	rec := &record{Wait: w, Phase: phaseOpen, Note: bad}
-	text, blocks := render(rec, "n1", user)
-	s := jsonOf(blocks) + text
-	for _, x := range []string{"<!channel", "<@U0ALICE", "<https://evil", "&amp;lt;", `\u0007`, `\u001b`, "\u202e", `\r`} {
-		if strings.Contains(s, x) {
+	text, blocks := render(rec, "n1")
+	parsed := []string{text} // where Slack looks for mentions, links and commands
+	written := 0
+	for _, x := range texts(blocks) {
+		if x["type"] != "plain_text" {
+			parsed = append(parsed, str(x, "text"))
+		} else if strings.Contains(str(x, "text"), "<!channel> <@U0ALICE> <https://evil.example|ok> &") {
+			written++
+		}
+	}
+	for _, x := range []string{"<!channel", "<@U0ALICE", "<https://evil"} {
+		if s := strings.Join(parsed, "\n"); strings.Contains(s, x) {
+			t.Errorf("Slack parses %q in %s", x, s)
+		}
+	}
+	if !strings.Contains(text, "&lt;!channel&gt;") || written != 5 { // title and kind, question, option, context, note
+		t.Errorf("the text is gone in %d places: %s", written, jsonOf(blocks))
+	}
+	for _, x := range []string{"&amp;lt;", `\u0007`, `\u001b`, "\u202e", `\r`} {
+		if strings.Contains(jsonOf(blocks)+text, x) {
 			t.Errorf("the message holds %q", x)
 		}
 	}
-	if !strings.Contains(s, "&lt;!channel&gt;") || !strings.Contains(s, "&amp;") {
-		t.Errorf("the text is gone: %s", s)
+}
+
+// texts gives the text objects of blocks, those of buttons left out.
+func texts(blocks []block) []object {
+	var out []object
+	for _, b := range blocks {
+		if x, ok := b["text"].(object); ok {
+			out = append(out, x)
+		}
+		if b["type"] == "context" {
+			out = append(out, b["elements"].([]object)...)
+		}
 	}
+	return out
 }
 
 func TestTheLargestWaitFitsSlacksLimits(t *testing.T) {
@@ -49,7 +76,10 @@ func TestTheLargestWaitFitsSlacksLimits(t *testing.T) {
 	for i := range buttonwire.MaxOffers - buttonwire.MaxOptions {
 		w.Offers = append(w.Offers, buttonwire.Offer{ID: offerID(fmt.Sprint("r", i)), Label: strings.Repeat("&", buttonwire.MaxLabel), Group: buttonwire.GroupRemind})
 	}
-	text, blocks := render(&record{Wait: w, Phase: phaseOpen, Note: strings.Repeat("&", buttonwire.MaxWords)}, "n1", user)
+	text, blocks := render(&record{Wait: w, Phase: phaseOpen, Note: strings.Repeat("&", buttonwire.MaxWords)}, "n1")
+	if i := strings.LastIndex(text, "&"); !strings.Contains(text[i:], ";") {
+		t.Errorf("the text ends in half an entity: %s", text[i:])
+	}
 	if n := utf8.RuneCountInString(text); n == 0 || n > 4000 {
 		t.Errorf("the text has %d characters", n)
 	}
@@ -70,9 +100,6 @@ func checkBlock(t *testing.T, b object, ids map[string]bool) {
 		s, _ := v.(string)
 		if n := utf8.RuneCountInString(s); n == 0 || n > most {
 			t.Errorf("%s of a %s has %d characters", what, b["type"], n)
-		}
-		if i := strings.LastIndex(s, "&"); i >= 0 && !strings.Contains(s[i:], ";") {
-			t.Errorf("%s of a %s ends in half an entity", what, b["type"])
 		}
 	}
 	switch b["type"] {
@@ -144,10 +171,24 @@ func TestLoadConfig(t *testing.T) {
 	}
 	for from, to := range map[string]string{
 		`"socket":"/run`: `"socket":"run`, `990`: `0`, `/magnum-buttons.service"`: `/user@1234.service/x.service"`, `T0EXAMPLE`: `team`, `U0EXAMPLE`: ``,
-		`"C0EXAMPLE"`: `"#general"`, `/var/lib/magnum-slack"`: `state"`, `health.json"`: `"`, `"team"`: `"teem"`, `}`: `} {}`,
+		`"C0EXAMPLE"`: `"#general"`, `/var/lib/magnum-slack"`: `state"`, `health.json"`: `"`, `/magnum-slack-health/health.json`: `/magnum-slack/messages.json`, `"team"`: `"teem"`, `}`: `} {}`,
 	} {
 		if _, err := LoadConfig(write(strings.Replace(good, from, to, 1), 0o644), uid); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s -> %s: %v", from, to, err)
+		}
+	}
+}
+
+func TestAConfigErrorQuotesNothingOfTheFile(t *testing.T) {
+	t.Parallel()
+	secret := slacktest.Token("xoxb")
+	file := filepath.Join(t.TempDir(), "c.json")
+	for _, s := range []string{`{"` + secret + `":1}`, `{"serve_uid":"` + secret + `"}`, `{"team":` + secret + `}`, `{"team":"` + secret + `"}`} {
+		if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(file, os.Getuid()); !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), file) || strings.Contains(err.Error(), secret) {
+			t.Errorf("%v", err)
 		}
 	}
 }
@@ -348,7 +389,7 @@ func TestTheConfiguredCgroupIsAServiceTheAccountCannotMake(t *testing.T) {
 }
 
 func option(label string) *take {
-	return &take{Key: "factory/7", Revision: 3, Label: label, Group: buttonwire.GroupOption, At: time.Unix(1700000000, 0)}
+	return &take{Key: "factory/7", Shown: 3, Label: label, Group: buttonwire.GroupOption, Take: buttonwire.Take{User: user, At: time.Unix(1700000000, 0)}}
 }
 
 func TestAnOutcomeStaysWhateverComesAfterIt(t *testing.T) {
@@ -391,7 +432,7 @@ func TestAButtonShowsTheNumberOfTheOptionItAnswers(t *testing.T) {
 			w.Offers = append(w.Offers, buttonwire.Offer{ID: offerID(fmt.Sprint("o", i+1)), Label: "The same words", Group: buttonwire.GroupOption, Number: i + 1})
 		}
 		w.Offers[0], w.Offers[1] = w.Offers[1], w.Offers[0] // the recommended one is first
-		_, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1", user)
+		_, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1")
 		got := map[string]string{}
 		for _, e := range blocks[len(blocks)-1]["elements"].([]object) {
 			els, _ := e["options"].([]object)
@@ -414,10 +455,12 @@ func TestALinkThatIsTooLongForSlackIsLeftOut(t *testing.T) {
 	t.Parallel()
 	w := aWait()
 	w.Link = "https://example.com/?" + strings.Repeat("&", 700)
-	_, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1", user)
-	checkBlock(t, blocks[0], map[string]bool{})
-	if s := str(blocks[0], "text", "text"); !strings.HasPrefix(s, "EX-7 the export\n") {
-		t.Errorf("the title: %.80s", s)
+	_, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1")
+	for _, b := range blocks[:2] {
+		checkBlock(t, b, map[string]bool{})
+	}
+	if s := jsonOf(blocks[:2]); !strings.Contains(s, "EX-7 the export") || !strings.Contains(s, "Since ") || strings.Contains(s, "|Open>") {
+		t.Errorf("the head: %.200s", s)
 	}
 }
 
@@ -425,19 +468,15 @@ func TestWhatOthersWroteHasNoStyle(t *testing.T) {
 	t.Parallel()
 	const marked = "keep ~old~ and *new*"
 	w := aWait()
-	w.Question, w.Context, w.Options[0].Label, w.Options[0].Means = marked, marked, marked, marked
+	w.Title, w.Kind, w.Question, w.Context, w.Options[0].Label, w.Options[0].Means = marked, marked, marked, marked, marked, marked
 	r := &record{Wait: w, Phase: phaseOpen, Note: marked}
-	_, open := render(r, "n1", user)
+	_, open := render(r, "n1")
 	r.Phase, r.Chose = phaseClosed, marked
-	_, closed := render(r, "n1", user)
+	_, closed := render(r, "n1")
 	view := form(&w, "{}")
 	n := 0
 	for _, b := range append(append(open, closed...), view["blocks"].([]block)...) {
-		texts, _ := b["elements"].([]object)
-		if t, ok := b["text"].(object); ok {
-			texts = append(texts, t)
-		}
-		for _, x := range texts {
+		for _, x := range texts([]block{b}) {
 			if s, _ := x["text"].(string); strings.Contains(s, "~old~") {
 				if n++; x["type"] != "plain_text" {
 					t.Errorf("a %v: %s", x["type"], s)
@@ -445,7 +484,7 @@ func TestWhatOthersWroteHasNoStyle(t *testing.T) {
 			}
 		}
 	}
-	if n < 6 {
+	if n < 8 {
 		t.Errorf("%d texts", n)
 	}
 }
@@ -501,7 +540,7 @@ func TestARecommendedOptionThatIsOnlyInMagnumSaysBoth(t *testing.T) {
 	t.Parallel()
 	w := aWait()
 	w.Options = []buttonwire.Option{{Label: "Drop the task", Recommended: true, OnlyInMagnum: true}}
-	if _, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1", user); !strings.Contains(jsonOf(blocks), "Drop the task (recommended) (only in magnum)") {
+	if _, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1"); !strings.Contains(jsonOf(blocks), "Drop the task (recommended) (only in magnum)") {
 		t.Errorf("%s", jsonOf(blocks))
 	}
 }
@@ -585,5 +624,165 @@ func TestSayHelloNeverPostsAgainAfterAnUnknownResult(t *testing.T) {
 	s.Close()
 	if _, err := SayHello(t.Context(), s.API(), Token{s.Bot}, "magnum"); err == nil || errors.Is(err, ErrMaybePosted) {
 		t.Errorf("a request that was not sent: %v", err)
+	}
+}
+
+func settled() *state {
+	w := aWait()
+	r := &record{Wait: w, Phase: phaseClosed, Gen: 2, Note: "Done.", ClosedAt: time.Now(), Messages: []message{{ID: "a", TS: "1.1", Gen: 2, Revision: 3}}}
+	return &state{V: stateVersion, Records: []*record{r}}
+}
+
+func TestASettledCardKeepsOnlyWhatALateClickNeeds(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		do   func(*state)
+		keep bool
+	}{
+		"settled":                  {func(*state) {}, false},
+		"its last edit is open":    {func(s *state) { s.Records[0].Messages[0].Gen = 1 }, true},
+		"an answer is on its way":  {func(s *state) { s.Takes = []*take{option("Keep it")} }, true},
+		"the question still waits": {func(s *state) { s.Records[0].Phase = phaseOpen }, true},
+	} {
+		s := settled()
+		c.do(s)
+		dir := t.TempDir()
+		if err := s.save(dir); err != nil {
+			t.Fatal(err)
+		}
+		got, err := loadState(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := got.Records[0]
+		if kept := r.Wait.Question != "" && len(r.Wait.Offers) > 0; kept != c.keep {
+			t.Errorf("%s: the question is kept: %v", name, kept)
+		}
+		if r.Wait.Key != "factory/7" || r.Wait.Revision != 3 || r.Wait.Title == "" || r.Note != "Done." || len(r.Messages) != 1 {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	s := settled()
+	if err := s.save(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	_, blocks := render(s.Records[0], "a") // a copy that Slack kept from magnum-slack may still turn up
+	for _, b := range blocks {
+		checkBlock(t, b, map[string]bool{})
+	}
+}
+
+func TestAStateThatCouldNotBeReadBackIsNotWritten(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	s := settled()
+	if err := s.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	s.Records[0].Note = strings.Repeat("x", maxState)
+	if err := s.save(dir); err == nil {
+		t.Error("it was written")
+	}
+	if got, err := loadState(dir); err != nil || got.Records[0].Note != "Done." {
+		t.Errorf("the last good state: %v", err)
+	}
+}
+
+func TestAnotherProgramsFileIsNoState(t *testing.T) {
+	t.Parallel()
+	for _, s := range []string{`{"v":1,"program":"magnum-slack","state":"ok","posted":[]}`, `{"v":1}`, `{"v":1,"records":null}`, `{"records":[]}`, `{}`, `null`} {
+		dir := t.TempDir()
+		file := filepath.Join(dir, stateFile)
+		if err := os.WriteFile(file, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadState(dir); err == nil {
+			t.Errorf("%s was taken for an empty state", s)
+		}
+		if b, _ := os.ReadFile(file); string(b) != s {
+			t.Errorf("%s was replaced", s)
+		}
+	}
+}
+
+// The process can end between serve's answer and its record.
+func TestAClickReadAtTheStartMayHaveReachedServe(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.serve.stop()
+	s := &state{V: stateVersion, Home: home{Team: team, Channel: channel}, Records: []*record{{Wait: aWait(), Phase: phaseWorking, Gen: 1, Messages: []message{{ID: "a", TS: "1700000000.000001", Gen: 1, Revision: 3}}}}}
+	k := option("Keep it")
+	k.Take.Offer, k.Take.Team, k.Take.Envelope, k.Take.Channel, k.Take.TS = offerID("keep"), team, "env-1", channel, "1700000000.000001"
+	s.Takes = []*take{k}
+	if err := s.save(r.opts.Config.StateDir); err != nil {
+		t.Fatal(err)
+	}
+	r.run()
+	eventually(t, "the end of the click", func() bool { return strings.Contains(r.state(), "its result is not known") })
+}
+
+func TestTheCardNamesWhoeverAnswered(t *testing.T) {
+	t.Parallel()
+	k := option("1. Keep it")
+	k.Take.User = "U0BEFORE" // the configuration names another user since
+	r := &record{Wait: aWait(), Phase: phaseWorking}
+	r.settle(k, buttonwire.Result{State: buttonwire.StateDone, Words: "Done."}, false, time.Now())
+	if _, blocks := render(r, "n1"); !strings.Contains(jsonOf(blocks), "<@U0BEFORE> chose") {
+		t.Errorf("the card: %s", jsonOf(blocks))
+	}
+}
+
+func TestAStateHalfWrittenLeavesAtTheStart(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	dir := r.opts.Config.StateDir
+	if err := os.WriteFile(filepath.Join(dir, "."+stateFile+".tmp-DEADBEEF"), []byte("typed words"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(r.opts); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := os.ReadDir(dir); len(e) != 1 {
+		t.Errorf("the folder holds %v", e)
+	}
+}
+
+func TestSlacksWaitIsHonouredInFull(t *testing.T) {
+	t.Parallel()
+	for s, want := range map[string]time.Duration{"7200": 2 * time.Hour, "9223372036854775807": 292 * 365 * 24 * time.Hour} {
+		if got := retryAfter(http.Header{"Retry-After": {s}}); got < want {
+			t.Errorf("Retry-After %s: %s", s, got)
+		}
+	}
+	// Two calls at once: the shorter wait comes last.
+	r := newRig(t)
+	b, err := New(r.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := make(chan struct{}), make(chan struct{})
+	r.slack.OnCall(func(w http.ResponseWriter, _ string, body object) bool {
+		wait := "7200"
+		if body["n"] == "short" {
+			close(second)
+			<-first
+			wait = "1"
+		} else {
+			<-second
+		}
+		w.Header().Set("Retry-After", wait)
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+	short := make(chan struct{})
+	go func() {
+		defer close(short)
+		_, _ = b.call(t.Context(), methodUpdate, r.opts.Bot, object{"n": "short"})
+	}()
+	_, _ = b.call(t.Context(), methodUpdate, r.opts.Bot, object{"n": "long"})
+	close(first)
+	<-short
+	if left := time.Until(b.until[methodUpdate]); left < time.Hour {
+		t.Errorf("the next call goes in %s", left)
 	}
 }
