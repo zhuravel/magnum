@@ -190,10 +190,13 @@ func Clean(s string) string {
 // or a daemon's own files.
 var homePathRE = regexp.MustCompile(`(^|[^A-Za-z0-9._~/-])(?:file://)?/(?:Users|home|Volumes|private|root|var|tmp)(?:/[^\s"'` + "`" + `,;()<>]*)?`)
 
+// HidePaths is s with such paths hidden.
+func HidePaths(s string) string { return homePathRE.ReplaceAllString(s, "$1(a path)") }
+
 // cleanText is s cleaned, its absolute paths hidden, and cut on a word to at
 // most limit runes.
 func cleanText(s string, limit int) string {
-	s = homePathRE.ReplaceAllString(Clean(s), "$1(a path)")
+	s = HidePaths(Clean(s))
 	r := []rune(s)
 	if len(r) <= limit {
 		return s

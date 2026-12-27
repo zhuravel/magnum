@@ -12807,7 +12807,9 @@ only. It reads which questions of the factory wait on you, offers their answers 
 the factory daemon as the same request `magnum factory answer` sends. The daemon decides whether the answer counts.
 
 - **What it lists.** Only the factory's questions, one per task, the oldest first. A question that decides more than
-  an answer is listed without buttons. The other waits of `magnum needs` are not listed.
+  an answer (its kind is not `ordinary`) is listed without buttons and says "Answer in magnum". When the factory gives an
+  open question such a kind, its buttons end. A question you asked of someone else comes after your own. A wait's key is
+  the `key` of `magnum needs --json` and the `key_id` of the needs file. The other waits of `magnum needs` are not listed.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
   in 1 hour, in 4 hours, tomorrow at 10:00. A reminder keeps the message quiet, and asks again in a new message if the
   question still waits. A button works for 7 days, and a question that still waits gets new ones after 5.
@@ -12815,7 +12817,7 @@ the factory daemon as the same request `magnum factory answer` sends. The daemon
   still takes the answer (30 minutes after the click). After that the buttons come back.
 - **When it cannot read the registry.** The messages stay as they are. A failed read never ends a wait.
 - **A restart** loses no click and sends none twice: `buttons.db` in the state directory (mode 0600) holds what was
-  offered and clicked. It keeps the hash of a button's id, never the id, and drops typed words once the click ended.
+  offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id, and drops typed words once the click ended.
 
 `--peer-uid` is the user id magnum-slack runs as. Any other peer is closed unread. The socket is
 `$RUNTIME_DIRECTORY/buttons.sock` unless `--socket` names one, with mode 0660. What its systemd unit needs:

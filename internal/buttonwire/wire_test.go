@@ -2,6 +2,7 @@ package buttonwire
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"reflect"
@@ -16,8 +17,9 @@ func goodWait() Wait {
 	return Wait{
 		Key: "factory/task/7", Revision: 3, Title: "EX-7", Link: "https://example.com/EX-7", Kind: "a question", AskedRevision: 2,
 		Question: "Which one?", Since: time.Unix(1700000000, 0).UTC(),
-		Options: []Option{{Label: "Keep", Means: "nothing changes", Recommended: true}, {Label: "Drop", OnlyInMagnum: true}},
-		Offers:  []Offer{{ID: offer, Label: "Keep", Style: StylePrimary, Group: GroupOption}},
+		Options:  []Option{{Label: "Keep", Means: "nothing changes", Recommended: true}, {Label: "Drop", OnlyInMagnum: true}},
+		Offers:   []Offer{{ID: offer, Label: "Keep", Style: StylePrimary, Group: GroupOption, Number: 1}},
+		Reminded: 1700000100,
 	}
 }
 
@@ -172,6 +174,10 @@ func TestValidateRefusesWhatTheProtocolDoesNotKnow(t *testing.T) {
 		"link with a line": wait(func(w *Wait) { w.Link = "https://example.com/\nx" }),
 		"asked revision":   wait(func(w *Wait) { w.AskedRevision = -1 }),
 		"two recommended":  wait(func(w *Wait) { w.Options[0].Recommended, w.Options[1].Recommended = true, true }),
+		"number":           wait(func(w *Wait) { w.Offers[0].Number = 3 }),
+		"minus a number":   wait(func(w *Wait) { w.Offers[0].Number = -1 }),
+		"number of a form": wait(func(w *Wait) { w.Offers[0].Group = GroupOwnWords }),
+		"reminded":         wait(func(w *Wait) { w.Reminded = -1 }),
 		"no since":         wait(func(w *Wait) { w.Since = time.Time{} }),
 		"a wait twice":     Reply{Type: ReplyWaits, List: &List{Waits: []Wait{goodWait(), goodWait()}}}.Validate(),
 		"too many waits":   Reply{Type: ReplyWaits, List: &List{Waits: make([]Wait, MaxWaits+1)}}.Validate(),
@@ -184,6 +190,10 @@ func TestValidateRefusesWhatTheProtocolDoesNotKnow(t *testing.T) {
 		"request type":     Request{Type: "merge"}.Validate(),
 		"take without one": Request{Type: RequestTake}.Validate(),
 		"list with a take": Request{Type: RequestList, Take: new(Take)}.Validate(),
+		"result with open": Request{Type: RequestResult, Receipt: "r", Open: []Card{{Key: "k"}}}.Validate(),
+		"open without key": Request{Type: RequestList, Open: []Card{{Revision: 1}}}.Validate(),
+		"open revision":    Request{Type: RequestList, Open: []Card{{Key: "k", Revision: -1}}}.Validate(),
+		"too many open":    Request{Type: RequestList, Open: make([]Card, MaxOpen+1)}.Validate(),
 		"no receipt":       Request{Type: RequestResult}.Validate(),
 		"user":             take(func(k *Take) { k.User = "<@U1>" }),
 		"ts":               take(func(k *Take) { k.TS = "now" }),
@@ -193,6 +203,17 @@ func TestValidateRefusesWhatTheProtocolDoesNotKnow(t *testing.T) {
 		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
+	}
+}
+
+func TestAFullListOfOpenCardsFitsALine(t *testing.T) {
+	t.Parallel()
+	r := Request{Type: RequestList}
+	for i := range MaxOpen {
+		r.Open = append(r.Open, Card{Key: strings.Repeat("é", MaxKey-3) + fmt.Sprintf("%03d", i), Revision: 1700000000})
+	}
+	if err := raw("").WriteRequest(r); err != nil {
+		t.Fatal(err)
 	}
 }
 
