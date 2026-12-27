@@ -3,8 +3,8 @@
 -- user_version < 14.
 --
 -- questions.kind is 'ordinary' for a question whose answer only goes to the agents as words, else the decision it is
--- (registry.QuestionStop and the kinds beside it). '' is not known: every question asked before this migration, and
--- any the factory could not tell. Only an 'ordinary' one takes an answer from Slack. questions.effects_json is the
+-- (registry.QuestionStop and the kinds beside it), or 'unknown' when the factory could not tell. '' is a question asked
+-- before this migration, and no other. Only an 'ordinary' one takes an answer from Slack. questions.effects_json is the
 -- effect of each option, by its position in options_json ('text': the label goes to the agents as an answer); it is a
 -- column of its own, never a key of the options, so an agent's questions file can set neither.
 -- questions.answered_via is the surface of an answer that no reader may take as a decision ('slack'), '' for any other.

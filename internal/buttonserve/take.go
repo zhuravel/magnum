@@ -21,6 +21,7 @@ const (
 	requestOver = requestLife + time.Minute
 
 	wordsRuns    = "magnum has the answer and works on it."
+	wordsDone    = "magnum has taken the answer."
 	wordsUnknown = "magnum does not know this button any more. Nothing was done."
 	wordsExpired = "This button is too old. Nothing was done. Answer in magnum."
 	wordsNotYou  = "Only the Slack user of [buttons] may answer. Nothing was done."
@@ -43,7 +44,7 @@ func refused(words string) buttonwire.Result {
 // An error means that the click is not written down: nothing was done, and the same delivery may be sent again.
 func (s *Server) take(ctx context.Context, t buttonwire.Take) (buttonwire.Result, error) {
 	t.Offer = hashID(t.Offer)
-	c, first, err := s.j.begin(ctx, click{take: t, receipt: rand.Text(), state: buttonwire.StateRunning, outcome: wordsRuns, at: s.now()})
+	c, first, err := s.j.begin(ctx, click{take: t, receipt: rand.Text(), state: buttonwire.StateRunning, outcome: wordsRuns, at: pressed(t.At, s.now())})
 	if err != nil {
 		return buttonwire.Result{}, fmt.Errorf("a click was not written down: %w", err)
 	}
@@ -60,6 +61,18 @@ func (s *Server) take(ctx context.Context, t buttonwire.Take) (buttonwire.Result
 	case <-ctx.Done():
 	}
 	return s.result(ctx, c.receipt), nil
+}
+
+// pressed is when a click that arrives now was made: at, which magnum-slack says, but never later than now, nor
+// longer ago than a click may be on its way.
+func pressed(at, now time.Time) time.Time {
+	if at.IsZero() || at.After(now) {
+		return now
+	}
+	if first := now.Add(-requestOver); at.Before(first) {
+		return first
+	}
+	return at.Truncate(time.Millisecond)
 }
 
 // result is what became of the click of a receipt by now.
@@ -248,20 +261,16 @@ func (s *Server) step(ctx context.Context, c click) (*buttonwire.Result, error) 
 		return s.first(ctx, reg, c)
 	case err != nil:
 		return nil, err
-	case q.State == registry.RequestDone, answered && q.State == registry.RequestPending && !s.o.Alive():
-		return &buttonwire.Result{State: buttonwire.StateDone, Words: says(q.Result, "Answered.")}, nil
-	case answered && q.State == registry.RequestFailed:
-		return &buttonwire.Result{State: buttonwire.StateDone, Words: "Answered, but the factory daemon could not go on: " + says(q.Result, "no reason") +
-			" Look in magnum."}, nil
+	case answered: // it counts, whatever the daemon still does with it
+		return &buttonwire.Result{State: buttonwire.StateDone, Words: wordsDone}, nil
 	case q.State == registry.RequestFailed:
 		return s.failed(ctx, reg, c.offer, q.Result)
+	case s.now().Sub(q.Created) > requestOver: // no daemon takes it any more, also one that only looks alive
+		r := refused(wordsTooLate)
+		return &r, nil
 	}
 	words := wordsRuns
-	if !answered && !s.o.Alive() {
-		if s.now().Sub(q.Created) > requestOver {
-			r := refused(wordsTooLate)
-			return &r, nil
-		}
+	if !s.o.Alive() {
 		words = fmt.Sprintf(wordsStopped, at(q.Created.Add(requestLife)))
 	}
 	return nil, s.j.say(ctx, c.receipt, words)

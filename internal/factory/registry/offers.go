@@ -22,8 +22,7 @@ import (
 
 // The kinds of a question (Question.Kind): ordinary, whose answer only goes
 // to the agents as words, or the decision its answer makes. The empty kind
-// is not known (a question asked before the kinds, or one the factory could
-// not tell) and counts as a decision.
+// is a question asked before the kinds, and no other.
 const (
 	QuestionOrdinary     = "ordinary"
 	QuestionStop         = "stop"         // a stop of the factory's own
@@ -32,6 +31,7 @@ const (
 	QuestionFinding      = "finding"      // a product question of the local review
 	QuestionIntake       = "intake"       // which issue the task is
 	QuestionAsked        = "ask"          // asked of someone else: their answer is given in magnum
+	QuestionUnknown      = "unknown"      // the factory could not tell: its answer decides nothing, and it takes none from Slack
 	QuestionPushHold     = "push_hold"    // its answer only goes to the agents, but is what the push of a finished change waits for
 )
 
@@ -46,6 +46,11 @@ const AnsweredViaSlack = "slack"
 // ErrNotOrdinary is returned for an answer from Slack to a question, or
 // with an option, that is a decision.
 var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
+
+// ErrSameLabels is returned for an option from Slack whose label another
+// option of the question has too: the answer is the label alone, so it does
+// not say which one you meant.
+var ErrSameLabels = errors.New("factory registry: two options of the question have this label")
 
 // ErrReceiptUsed is returned for a receipt that gave another answer before.
 var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
@@ -102,24 +107,22 @@ func setEffects(options []Option, effects string) error {
 }
 
 // IsDecision reports whether the factory reads the answer to a question of
-// kind as a decision. The answer to one that holds the push, or that you
-// asked of someone, only goes to the agents, like an ordinary one's.
+// kind as a decision. The answer to any other only goes to the agents, like
+// an ordinary one's.
 func IsDecision(kind string) bool {
-	return !slices.Contains([]string{QuestionOrdinary, QuestionPushHold, QuestionAsked, ""}, kind)
+	return !slices.Contains([]string{QuestionOrdinary, QuestionPushHold, QuestionAsked, QuestionUnknown, ""}, kind)
 }
 
-// BindQuestionKind makes the open question id one of kind: the factory asks
-// a decision of its own in the same words (IsDecision), you asked it of
-// someone, or the push waits for it. Only an ordinary question takes any
-// kind, and one that holds the push or was asked of someone becomes a
-// decision. Any other, and one that is not open, keeps its kind.
+// BindQuestionKind makes the open ordinary question id one of kind: the push
+// waits for it, or you asked it of someone. It never makes a decision of
+// one, whose text and options you would not have seen: a decision is a
+// question of its own. Any other question keeps its kind.
 func (r *Registry) BindQuestionKind(ctx context.Context, id int64, kind string) error {
-	from := []any{QuestionOrdinary}
 	if IsDecision(kind) {
-		from = append(from, QuestionPushHold, QuestionAsked)
+		return fmt.Errorf("bind the kind of question %d: %s is a decision, which is asked for itself", id, kind)
 	}
-	if _, err := r.db.ExecContext(ctx, "UPDATE questions SET kind = ? WHERE id = ? AND state = ? AND kind IN ("+placeholders(len(from))+")",
-		append([]any{kind, id, QuestionOpen}, from...)...); err != nil {
+	if _, err := r.db.ExecContext(ctx, "UPDATE questions SET kind = ? WHERE id = ? AND state = ? AND kind = ?",
+		kind, id, QuestionOpen, QuestionOrdinary); err != nil {
 		return fmt.Errorf("bind the kind of question %d: %w", id, err)
 	}
 	return nil
@@ -149,7 +152,7 @@ type AnswerOffer struct {
 // text), AlreadyAnsweredError when the question is answered, ErrConflict
 // when the task ended, and ErrNotOrdinary when the question, or the option,
 // is a decision. An option that the question does not have is
-// ErrStaleRevision.
+// ErrStaleRevision, and one it has twice ErrSameLabels.
 func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string, first bool, err error) {
 	if o.Receipt == "" || strings.TrimSpace(o.Answer) == "" {
 		return "", false, fmt.Errorf("take an offer of task %d: a receipt and an answer are required", o.TaskID)
@@ -225,11 +228,18 @@ func offerFits(ctx context.Context, tx *sql.Tx, q Question, o AnswerOffer) error
 	case !o.Option:
 		return nil
 	}
-	i := slices.IndexFunc(q.Options, func(x Option) bool { return x.Label == o.Answer })
+	var fits []Option
+	for _, x := range q.Options {
+		if x.Label == o.Answer {
+			fits = append(fits, x)
+		}
+	}
 	switch {
-	case i < 0:
+	case len(fits) == 0:
 		return ErrStaleRevision
-	case q.Options[i].Effect != OptionText:
+	case len(fits) > 1:
+		return ErrSameLabels
+	case fits[0].Effect != OptionText:
 		return ErrNotOrdinary
 	}
 	return nil

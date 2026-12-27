@@ -25,7 +25,6 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
-	"github.com/zhuravel/magnum/internal/sqlitetest"
 )
 
 const team, user, channel, ts = "T0000000000", "U0000000000", "C0000000000", "1700000000.000001"
@@ -75,13 +74,7 @@ func newRig(t *testing.T) *rig {
 	r.cfg.Buttons = config.Buttons{Enabled: true, SlackTeam: team, SlackUser: user}
 	r.cfg.Board.Trackers = []string{"https://example.atlassian.net/browse/PR-{num}"}
 	r.reg = registrytest.OpenFile(t, r.layout.FactoryDB(), registry.Options{})
-	db, err := sqlitetest.Open(nil, sqlitetest.Params)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.journal, err = newJournal(t.Context(), db); err != nil {
-		t.Fatal(err)
-	}
+	r.reopen()
 	t.Cleanup(func() { _ = r.journal.Close() })
 	// Without panes no stage runs, and the requests are answered all the same.
 	r.engine = factory.New(factory.Deps{Config: r.cfg, Layout: r.layout, Registry: r.reg, Runtime: noRuntime{}, Log: slog.New(slog.DiscardHandler),
@@ -124,11 +117,27 @@ func (r *rig) kick() error {
 	return nil
 }
 
-// serve starts a server over the journal, as a new process would.
+// reopen opens the journal's file again.
+func (r *rig) reopen() {
+	r.t.Helper()
+	if r.journal != nil {
+		_ = r.journal.Close()
+	}
+	var err error
+	if r.journal, err = OpenJournal(r.t.Context(), r.layout.ButtonsDB()); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// serve starts a server over the journal's file, as a new process would.
 func (r *rig) serve() {
 	r.t.Helper()
+	r.reopen()
 	timing := Timing{Look: 20 * time.Millisecond, First: r.first, PollMin: 5 * time.Millisecond, PollMax: 20 * time.Millisecond, Idle: 10 * time.Second}
 	s, err := New(Options{Config: r.cfg, Journal: r.journal, FactoryDB: r.layout.FactoryDB() + r.dbGone, Kick: r.kick, Alive: r.alive, Commit: "abc", Now: r.now,
+		Asked: func(id int64, rev int, qs []registry.Question) (map[int]bool, error) {
+			return factory.AskedOfOthers(r.layout, id, rev, qs)
+		},
 		Timing: timing, Log: slog.New(slog.NewTextHandler(r.log, nil)),
 		Needs: func(context.Context) []needyou.Item { r.mu.Lock(); defer r.mu.Unlock(); return r.needs },
 		Peer:  func(*net.UnixConn) error { r.mu.Lock(); defer r.mu.Unlock(); return r.peer }})

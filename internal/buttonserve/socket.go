@@ -21,12 +21,18 @@ import (
 const maxConns = 8
 
 // CheckSocket refuses a path that no new start can make a socket of: one that is too long, or that another kind of
-// file has.
+// file has, or that cannot be looked at.
 func CheckSocket(path string) error {
 	if err := paths.CheckSocketPath(path); err != nil {
 		return err
 	}
-	if fi, err := os.Lstat(path); err == nil && fi.Mode().Type() != fs.ModeSocket {
+	fi, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case fi.Mode().Type() != fs.ModeSocket:
 		return fmt.Errorf("%s is there and is no socket: move it away", path)
 	}
 	return nil

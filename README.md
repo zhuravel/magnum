@@ -7003,8 +7003,8 @@ not start.
   did not reproduce, a finding of the local review, the issue a task is, and one you asked of someone else
   are decisions: you answer them in magnum. So is every question asked before this version.
 - **Never a push.** A question that the push of a finished change waits for is answered in magnum too, whatever
-  `push_when_recommended` says: one that coding went on the recommended answer of, and any question after which no
-  review or test of the change runs before the next decision.
+  `push_when_recommended` says: one that coding went on the recommended answer of, and any question once no first
+  round of the local review is still ahead of the next decision.
 - **Only words that decide nothing.** An option or your own words that magnum reads as a decision anywhere
   (`ask:<login>`, `drop`, `skip`, `accept`, `change it`, `bound 40m`) are refused.
 - **Only you.** The daemon compares the click's team and user with the two ids, whatever program sent the request.
@@ -12778,9 +12778,9 @@ else can write it. Every key is required, and an unknown key is an error:
   cgroup `serve_cgroup`. That is the complete cgroup v2 path of serve's unit, as `/proc/<pid>/cgroup` shows it after
   `0::`. A child cgroup does not count, and a path below a `user@<uid>.service` is refused, since that account can make
   any unit there. magnum-slack says nothing to any other process. This needs Linux 6.5 or later. Its own unit must not hide other users' processes (`ProtectProc=`), and serve must open the socket itself (no socket activation).
-- `state_dir` keeps which message shows which wait, and the clicks on their way, so a restart posts nothing twice and
+- `state_dir` keeps which message shows which wait (of one that is over only its title and place), and the clicks on their way, so a restart posts nothing twice and
   loses no click. Typed words are deleted from it once serve has them.
-- `health_file` is replaced every 15 seconds and at each change, with mode 0640. Its folder must exist. The file
+- `health_file` is replaced every 15 seconds and at each change, with mode 0640. Its folder must exist, outside `state_dir`. The file
   holds `written_at`, the `state` (`ok`, `connecting`, `no_socket`, `version_mismatch` or `slack_refused`),
   `slack_ok_at`, and the `posted` waits. Each has its `key` and the `revision` of the question in magnum (0 for a wait
   without a question). A wait is in `posted` only while its message shows that question with open buttons.
@@ -12816,13 +12816,18 @@ the factory daemon as the same request `magnum factory answer` sends. The daemon
   open question such a kind, its buttons end. A question you asked of someone else comes after your own. A wait's key is
   the `key` of `magnum needs --json` and the `key_id` of the needs file. The other waits of `magnum needs` are not listed.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
-  in 1 hour, in 4 hours, tomorrow at 10:00. A reminder keeps the message quiet, and asks again in a new message if the
+  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. Two options with the same label get no button. A
+  reminder keeps the message quiet, and asks again in a new message if the
   question still waits. A button works for 7 days, and a question that still waits gets new ones after 5.
+- **What the channel reads.** A message never shows an answer that you typed, in Slack or in magnum: it says where and
+  when the question was answered. If you click too late, you alone read the answer that stands.
 - **When the factory daemon does not run.** The message says that nothing was done yet, and until when the daemon
   still takes the answer (30 minutes after the click). After that the buttons come back.
 - **When it cannot read the registry.** The messages stay as they are. A failed read never ends a wait.
 - **A restart** loses no click and sends none twice: `buttons.db` in the state directory (mode 0600) holds what was
-  offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id, and drops typed words once the click ended.
+  offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id.
+  Once the click ended it drops the words you typed and the option's label, and keeps the option's number. The reply to a
+  click that came too late quotes the answer that stands, with its secrets masked, and that reply stays in the file.
 
 `--peer-uid` is the user id magnum-slack runs as. Any other peer is closed unread. The socket is
 `$RUNTIME_DIRECTORY/buttons.sock` unless `--socket` names one, with mode 0660. What its systemd unit needs:

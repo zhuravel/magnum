@@ -1,43 +1,40 @@
 package factory
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 )
 
-// Only a check that still runs before the next card keeps a question
-// ordinary: a qa stage after the PR body counts for a repository that has
-// QA, not for one without it, whose stage is skipped, nor once QA or the
-// review passed the head, which it does not look at again.
-func TestACheckThatDoesNotRunAgainLeavesTheQuestionHoldingThePush(t *testing.T) {
-	const head = "abc1234abc1234abc1234abc1234abc1234abcd"
-	qa := &config.FactoryQA{When: "bin/user-facing", URL: "http://app.example.localhost:{port}", Ready: "/up"}
+// Only a round of the local review that is certain to run before the next
+// card keeps a question ordinary: the stage is ahead and the task had no
+// round yet. QA never does, since it may find nothing to test, and a review
+// that ran once may pass the stage without another round.
+func TestOnlyAReviewCertainToRunLiftsTheHoldOfThePush(t *testing.T) {
 	for name, tc := range map[string]struct {
 		check string // the stage between the PR body and the card
-		qa    *config.FactoryQA
-		file  string // what the check left in the task's directory
-		text  string
+		ran   bool   // a round of the review ran
 		want  string
 	}{
-		"QA still to run":                 {check: "qa", qa: qa, want: registry.QuestionOrdinary},
-		"QA skipped":                      {check: "qa", want: pushHold},
-		"QA passed the head":              {check: "qa", qa: qa, file: qaSummaryFile, text: `{"version": 1, "head": "` + head + `", "outcome": "clean"}`, want: pushHold},
-		"QA passed another head":          {check: "qa", qa: qa, file: qaSummaryFile, text: `{"version": 1, "head": "0", "outcome": "clean"}`, want: registry.QuestionOrdinary},
+		"QA ahead":                        {check: "qa", want: pushHold},
 		"the review still to run":         {check: "local_review", want: registry.QuestionOrdinary},
-		"the review of the head":          {check: "local_review", file: reviewSummaryFile, text: `{"exit": "clean", "head": "` + head + `"}`, want: pushHold},
-		"a review that cannot be read":    {check: "local_review", file: reviewSummaryFile, text: "not json", want: pushHold},
-		"the review of another head":      {check: "local_review", file: reviewSummaryFile, text: `{"exit": "clean", "head": "0"}`, want: registry.QuestionOrdinary},
+		"the review ran":                  {check: "local_review", ran: true, want: pushHold},
 		"a check only after the decision": {want: pushHold},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			h.buttonsOn()
-			h.cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", QA: tc.qa}}
+			h.cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop",
+				QA: &config.FactoryQA{When: "bin/user-facing", URL: "http://app.example.localhost:{port}", Ready: "/up"}}}
 			kind := h.cfg.Factory.Kinds["feature"]
 			by := map[string]config.FactoryStage{}
 			for _, st := range kind.Stages {
@@ -50,11 +47,12 @@ func TestACheckThatDoesNotRunAgainLeavesTheQuestionHoldingThePush(t *testing.T) 
 			kind.Stages = append(kind.Stages, by["ready"], by["publish"], by["local_review"])
 			h.cfg.Factory.Kinds["feature"] = kind
 			task := h.kindTask("PR-12668", "feature", "pr_body")
-			h.moveTo(task.ID, registry.TaskActive, "pr_body", func(u *registry.TaskUpdate) { u.Set("head_sha", head) })
-			if tc.file != "" {
-				h.taskFile(task.ID, tc.file, tc.text)
+			if tc.ran {
+				if _, err := h.reg.BeginCycle(h.ctx, task.ID, "abc1234", "skill"); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{h.e.questionOf(task, whenQuestion, "fx-judge", stopsRecord{})}, "a test"); err != nil {
+			if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{questionOf(whenQuestion, "fx-judge", nil)}, "a test"); err != nil {
 				t.Fatal(err)
 			}
 			q := h.newestQuestions(task.ID)[0]
@@ -65,6 +63,51 @@ func TestACheckThatDoesNotRunAgainLeavesTheQuestionHoldingThePush(t *testing.T) 
 				t.Errorf("a click: %v", err)
 			}
 		})
+	}
+}
+
+// What follows a stored click fails (a task's directory that cannot be
+// written): the request stays pending, is not tried again before clickRetry
+// and says so once, however long it takes, and is done once it can be.
+func TestAStoredClickWaitsForWhatFollowsItsAnswer(t *testing.T) {
+	h, qs := slackTask(t, "PR-12676", whenQuestion)
+	var log bytes.Buffer
+	h.e.log = slog.New(slog.NewTextHandler(&log, nil))
+	dir := h.layout.FactoryTaskDir(qs[0].TaskID)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	id, err := h.reg.EnqueueRequest(h.ctx, ReqAnswer, click(qs[0], "click", qs[0].Options[0].Label))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := func(when string) {
+		t.Helper()
+		h.e.handleRequests(h.ctx)
+		if q, err := h.reg.RequestByID(h.ctx, id); err != nil || q.State != registry.RequestPending || string(q.Payload) == "{}" {
+			t.Fatalf("%s: the request is %s %q with payload %s (%v), want it pending, whole", when, q.State, q.Result, q.Payload, err)
+		}
+	}
+	pending("at first")
+	h.clock.Add(clickRetry)
+	pending("a try later")
+	h.clock.Add(requestTTL)
+	pending("past a request's life")
+	if n := strings.Count(log.String(), "tried again until it is done"); n != 1 {
+		t.Errorf("%d warnings, want one:\n%s", n, log.String())
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	pending("before the next try")
+	h.clock.Add(clickRetry)
+	h.e.handleRequests(h.ctx)
+	if q, err := h.reg.RequestByID(h.ctx, id); err != nil || q.State != registry.RequestDone {
+		t.Errorf("the request is %s %q (%v), want it done", q.State, q.Result, err)
+	}
+	if got := h.reload(qs[0].TaskID); got.State != registry.TaskActive {
+		t.Errorf("the task is %s waiting %q, want it at work", got.State, got.WaitsWhat)
 	}
 }
 
@@ -120,26 +163,31 @@ func TestAStoredClickIsFinishedHoweverLongTheRestartTook(t *testing.T) {
 	}
 }
 
-// The audit event of a click says which request it was and how it ended,
-// never the words of an answer; the request keeps them for the clicker,
-// with a Slack token masked.
-func TestTheEventOfAClickHoldsNoWords(t *testing.T) {
+// The audit event of an answer says which request it was and how it ended,
+// never the words of an answer, on every surface: the refusal of one that
+// lost quotes the answer that stands. The request keeps them for whoever
+// sent it, with a Slack token masked.
+func TestTheEventOfAnAnswerHoldsNoWords(t *testing.T) {
 	h, qs := slackTask(t, "PR-12671", whenQuestion, offQuestion)
 	const app = "xapp-1-A00000000-0000000000000-abcdef0123456789"
-	h.mustAnswer(AnswerPayload{TaskID: qs[0].TaskID, Revision: 1, Answers: map[int]string{0: "Tell the bakery on Main Street " + app}})
+	first := h.mustAnswer(AnswerPayload{TaskID: qs[0].TaskID, Revision: 1, Answers: map[int]string{0: "Tell the bakery on Main Street " + app}})
 	lost := h.sendAnswers(click(qs[0], "late", qs[0].Options[0].Label))
 	if !strings.Contains(lost.Result, "the bakery on Main Street") || strings.Contains(lost.Result, app) {
 		t.Errorf("the clicker hears %q, want the answer that stands without its token", lost.Result)
 	}
 	won := h.mustAnswer(typed(qs[1], "words", "Only the florist on High Street"))
+	late := h.sendAnswers(AnswerPayload{TaskID: qs[1].TaskID, Revision: 1, Answers: map[int]string{1: "All of them"}})
+	if !strings.Contains(late.Result, "the florist on High Street") {
+		t.Errorf("the screen hears %q, want the answer that stands", late.Result)
+	}
 	evs := h.eventTexts(0, "request")
 	for _, words := range []string{"bakery", "florist", "xapp", qs[0].Options[0].Label} {
 		if slices.ContainsFunc(evs, func(s string) bool { return strings.Contains(s, words) }) {
 			t.Errorf("events %q hold %q", evs, words)
 		}
 	}
-	for id, end := range map[int64]string{lost.ID: "refused", won.ID: "answered"} {
-		if want := clickEvent(id, end); !slices.Contains(evs, want) {
+	for id, end := range map[int64]string{first.ID: "answered", lost.ID: "refused (a click in Slack)", won.ID: "answered (a click in Slack)", late.ID: "refused"} {
+		if want := fmt.Sprintf("request %d (answer): %s", id, end); !slices.Contains(evs, want) {
 			t.Errorf("events %q, want %q", evs, want)
 		}
 	}
@@ -153,7 +201,7 @@ func TestAnOrdinaryAnswerInMagnumIsNoVerdictOnAFinding(t *testing.T) {
 		kind  string
 		reads bool
 	}{"ordinary": {registry.QuestionOrdinary, false}, "holding the push": {pushHold, false}, "asked of someone": {registry.QuestionAsked, false},
-		"a finding": {registry.QuestionFinding, true}, "from before the kinds": {"", true}} {
+		"one not told apart": {registry.QuestionUnknown, false}, "a finding": {registry.QuestionFinding, true}, "from before the kinds": {"", true}} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			task := h.kindTask("PR-12672", "feature", "local_review")
@@ -167,7 +215,7 @@ func TestAnOrdinaryAnswerInMagnumIsNoVerdictOnAFinding(t *testing.T) {
 			if _, read := got[QuestionKey(whenQuestion.Text)]; err != nil || read != tc.reads {
 				t.Errorf("the review reads %v (%v), want the answer read: %t", got, err, tc.reads)
 			}
-			h.taskFile(task.ID, "questions-local_review.json", questionsJSON(t, whenQuestion))
+			h.foundInReview(task.ID, ReviewItem{Title: whenQuestion.Text})
 			if asked, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil || asked == tc.reads {
 				t.Errorf("the finding was asked: %t (%v), want %t", asked, err, !tc.reads)
 			}
@@ -195,22 +243,126 @@ func TestAnAnsweredQuestionIsNotAskedAgainForItsKind(t *testing.T) {
 	}
 }
 
-// A stop asked in the words of an open question that holds the push, or that
-// you asked of someone, is decided by your answer to it.
-func TestAStopInTheWordsOfAHeldQuestionIsDecided(t *testing.T) {
-	for _, kind := range []string{registry.QuestionOrdinary, pushHold, registry.QuestionAsked} {
-		h := newHarness(t)
-		task := h.task("PR-12674", registry.TaskActive, "coding")
-		sq := lostQuestion(registry.Attempt{ID: "a1", Stage: "coding", N: 1}, "fx-writer", "it exits")
-		if err := h.reg.ReplaceQuestions(h.ctx, task.ID, 1, []registry.Question{withKind(sq.q, kind)}); err != nil {
-			t.Fatal(err)
+// foundInReview has a round of the local review of task id raise q, a
+// product question, and write it as the stage's question.
+func (h *harness) foundInReview(id int64, q ReviewItem) {
+	h.t.Helper()
+	cy, err := h.reg.BeginCycle(h.ctx, id, "abc1234", "skill")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	res := evalrun.LocalResult{Findings: []evalrun.LocalFinding{{Severity: "P1", Title: q.Title, Question: true}}}
+	if _, err := h.e.seeFindings(h.ctx, cy, res); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.e.writeReviewQuestions(h.layout.FactoryTaskDir(id), config.FactoryStage{Name: "local_review"}, []ReviewItem{q}, 1, 1); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// A decision in the words of an open question that is none (one of an
+// agent's, one the push waits for, one you asked of someone) is asked for
+// itself in a new revision, with its own options, and waits on you: the
+// card you had open is of the old revision and answers nothing. The next
+// pass asks nothing again.
+func TestADecisionInTheWordsOfAnOpenQuestionIsAskedForItself(t *testing.T) {
+	sq := lostQuestion(registry.Attempt{ID: "a1", Stage: "coding", N: 1}, "fx-writer", "it exits")
+	for _, from := range []string{registry.QuestionOrdinary, pushHold, registry.QuestionAsked, registry.QuestionUnknown} {
+		for _, kind := range []string{registry.QuestionStop, registry.QuestionFinding} {
+			t.Run(from+" to "+kind, func(t *testing.T) {
+				h := newHarness(t)
+				h.buttonsOn()
+				task := h.task("PR-12674", registry.TaskActive, "coding")
+				open := withKind(registry.Question{Text: sq.q.Text, Options: whenQuestion.Options, Recommended: -1, RaisedBy: "fx-judge"}, from)
+				other := withKind(toQuestion(offQuestion, "fx-judge"), registry.QuestionOrdinary)
+				if err := h.reg.ReplaceQuestions(h.ctx, task.ID, 1, []registry.Question{open, other}); err != nil {
+					t.Fatal(err)
+				}
+				h.taskFile(task.ID, "questions-fx-judge.json", questionsJSON(t, QuestionFile{Text: open.Text, Options: open.Options}))
+				if from == registry.QuestionAsked {
+					if err := h.e.writeAsks(task.ID, map[string]ask{QuestionKey(open.Text): {Text: open.Text, Login: "alice"}}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				decide := func() {
+					t.Helper()
+					var err error
+					if kind == registry.QuestionStop {
+						err = h.e.askStop(h.ctx, h.reload(task.ID), sq)
+					} else {
+						_, err = h.e.askQuestions(h.ctx, h.reload(task.ID), true)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				if kind == registry.QuestionFinding {
+					h.foundInReview(task.ID, ReviewItem{Title: open.Text})
+				}
+				decide()
+				decide()
+				qs := h.newestQuestions(task.ID)
+				if len(qs) != 2 || qs[0].Text != offQuestion.Text || qs[1].Revision != 2 || qs[1].Kind != kind || qs[1].Options[0].Label == open.Options[0].Label {
+					t.Fatalf("questions %+v, want the other one and the %s in its own words, once", qs, kind)
+				}
+				if asks, err := h.e.readAsks(task.ID); err != nil || len(asks) != 0 {
+					t.Errorf("asks %+v (%v), want the decision to wait on you", asks, err)
+				}
+				old := AnswerPayload{TaskID: task.ID, Revision: 1, Answers: map[int]string{0: open.Options[0].Label}}
+				if q := h.sendAnswers(old); q.State != registry.RequestFailed || !strings.Contains(q.Result, "the questions changed") {
+					t.Errorf("the card you had open is %s %q, want it refused", q.State, q.Result)
+				}
+			})
 		}
-		if err := h.e.askStop(h.ctx, h.reload(task.ID), sq); err != nil {
-			t.Fatal(err)
+	}
+}
+
+// Of one batch, the decision wins whole over an agent's question in its
+// words, whichever file comes first.
+func TestADecisionOfABatchKeepsItsOwnOptions(t *testing.T) {
+	for _, file := range []string{questionsFile, "questions-zz.json"} { // read before, and after, questions-local_review.json
+		t.Run(file, func(t *testing.T) {
+			h := newHarness(t)
+			task := h.kindTask("PR-12677", "feature", "local_review")
+			h.taskFile(task.ID, file, questionsJSON(t, whenQuestion))
+			h.foundInReview(task.ID, ReviewItem{Title: whenQuestion.Text})
+			if _, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil {
+				t.Fatal(err)
+			}
+			qs := h.newestQuestions(task.ID)
+			if len(qs) != 1 || qs[0].Kind != registry.QuestionFinding || len(qs[0].Options) != 2 || qs[0].Options[0].Label != changeIt {
+				t.Errorf("questions %+v, want the finding with its own options", qs)
+			}
+		})
+	}
+}
+
+// A file named for the review's stage, or for the factory's own roles, that
+// no review's result is behind holds an ordinary question: with the options
+// of a finding before any round, and with others in a finding's words after
+// one. The next real finding of that title is asked for itself.
+func TestAFileNamedForTheReviewMakesNoFinding(t *testing.T) {
+	h := newHarness(t)
+	task := h.kindTask("PR-12678", "feature", "coding")
+	forged := reviewQuestion(ReviewItem{Title: whenQuestion.Text}, 1, 1)
+	reviewed := map[string]bool{titleHash(whenQuestion.Text): true}
+	for name, q := range map[string]registry.Question{"before any round": questionOf(forged, "local_review", nil), "with other options": questionOf(whenQuestion, "local_review", reviewed),
+		"named for intake": questionOf(whenQuestion, intakeRole, nil), "named for the factory": questionOf(whenQuestion, factoryAsks, nil)} {
+		if q.Kind != registry.QuestionOrdinary {
+			t.Errorf("%s: the question is %q, want ordinary", name, q.Kind)
 		}
-		if qs := h.newestQuestions(task.ID); len(qs) != 1 || qs[0].Kind != registry.QuestionStop {
-			t.Errorf("from %q: questions %+v, want the one, a stop now", kind, qs)
-		}
+	}
+	h.taskFile(task.ID, "questions-local_review.json", questionsJSON(t, forged))
+	if _, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil {
+		t.Fatal(err)
+	}
+	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 1, Answers: map[int]string{0: keepIt}})
+	if got, err := h.e.answeredQuestions(h.ctx, h.reload(task.ID)); err != nil || len(got) != 0 {
+		t.Errorf("the review reads %v (%v), want no verdict", got, err)
+	}
+	h.foundInReview(task.ID, ReviewItem{Title: whenQuestion.Text})
+	if asked, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil || !asked || h.newestQuestions(task.ID)[0].Kind != registry.QuestionFinding {
+		t.Errorf("the finding was asked: %t (%v), %+v", asked, err, h.newestQuestions(task.ID))
 	}
 }
 

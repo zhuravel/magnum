@@ -171,7 +171,7 @@ func TestARevisionKeepsAndGivesTheHoldOfThePush(t *testing.T) {
 	}
 	store := func(q QuestionFile) {
 		t.Helper()
-		if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{h.e.questionOf(h.reload(task.ID), q, "fx-writer", stopsRecord{})}, "a test"); err != nil {
+		if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{questionOf(q, "fx-writer", nil)}, "a test"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -190,22 +190,22 @@ func TestARevisionKeepsAndGivesTheHoldOfThePush(t *testing.T) {
 
 	h.taskFile(task.ID, provisionalFile, "not json")
 	store(whenQuestion)
-	kinds("", pushHold, "")
+	kinds(registry.QuestionUnknown, pushHold, registry.QuestionUnknown)
 }
 
-// Past the last stage that reviews or tests the change, any open question
-// holds the push: one asked there (the PR body's role) is no ordinary one,
+// Past the local review any open question holds the push, QA's stage
+// included, which may find nothing to test: one asked there is no ordinary one,
 // and one that reached it ordinary takes no answer from Slack either.
 func TestNoQuestionPastTheLastReviewTakesAnAnswerFromSlack(t *testing.T) {
 	for stage, want := range map[string]string{"coding": registry.QuestionOrdinary, "local_review": registry.QuestionOrdinary,
-		"qa": registry.QuestionOrdinary, "pr_body": pushHold, "ready": pushHold, "publish": pushHold} {
+		"qa": pushHold, "pr_body": pushHold, "ready": pushHold, "publish": pushHold} {
 		t.Run(stage, func(t *testing.T) {
 			h := newHarness(t)
 			h.buttonsOn()
 			h.cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", QA: &config.FactoryQA{When: "bin/user-facing",
 				URL: "http://app.example.localhost:{port}", Ready: "/up"}}}
 			task := h.kindTask("PR-12666", "feature", stage)
-			if err := h.e.storeBatch(h.ctx, task, []registry.Question{h.e.questionOf(task, whenQuestion, "fx-judge", stopsRecord{})}, "a test"); err != nil {
+			if err := h.e.storeBatch(h.ctx, task, []registry.Question{questionOf(whenQuestion, "fx-judge", nil)}, "a test"); err != nil {
 				t.Fatal(err)
 			}
 			if q := h.newestQuestions(task.ID)[0]; q.Kind != want {

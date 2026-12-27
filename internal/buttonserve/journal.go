@@ -25,7 +25,8 @@ const schemaVersion = 1
 // schema is the journal. waits holds one row per task that ever asked, so a wait's revision never goes back.
 // offers holds each button by the sha256 of its id, never the id. posted is where a revision's message stands: a
 // wait can have several. clicks holds each click by Slack's envelope id with what its button was made for, so it
-// needs no other row to be followed or read later: the words typed into a form stay only until it has its outcome.
+// needs no other row to be followed or read later. The words typed into a form and the option's label, which can hold
+// what Slack shows masked, stay only until it has its outcome.
 const schema = `
 CREATE TABLE waits (
 	key            TEXT PRIMARY KEY,
@@ -49,7 +50,8 @@ CREATE TABLE offers (
 	idx            INTEGER NOT NULL,
 	text_hash      TEXT NOT NULL,
 	grp            TEXT NOT NULL,
-	option         TEXT NOT NULL,
+	number         INTEGER NOT NULL, -- of the option, from 1; 0 for the other groups
+	option         TEXT NOT NULL,    -- its label
 	reminder       TEXT NOT NULL,
 	expires_at     TEXT NOT NULL
 );
@@ -81,6 +83,7 @@ CREATE TABLE clicks (
 	idx            INTEGER NOT NULL,
 	text_hash      TEXT NOT NULL,
 	grp            TEXT NOT NULL,
+	number         INTEGER NOT NULL,
 	option         TEXT NOT NULL,
 	reminder       TEXT NOT NULL,
 	expires_at     TEXT NOT NULL,
@@ -208,7 +211,7 @@ type wait struct {
 	words      string // how it ended
 }
 
-const offerColumns = "key, revision, task, asked_revision, idx, text_hash, grp, option, reminder, expires_at"
+const offerColumns = "key, revision, task, asked_revision, idx, text_hash, grp, number, option, reminder, expires_at"
 
 const waitColumns = "key, task, revision, asked_revision, idx, sign, minted_at, remind_at, reminded, ended_at, end_words"
 
@@ -285,6 +288,7 @@ type offer struct {
 	asked, idx int
 	textHash   string
 	group      buttonwire.Group
+	number     int
 	option     string
 	reminder   waitact.Reminder
 	expires    time.Time
@@ -312,7 +316,7 @@ func (j *Journal) show(ctx context.Context, old, w wait, offers []offer, forget 
 		}
 		for _, o := range offers {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO offers (hash, "+offerColumns+`)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, hashID(o.id), o.key, o.revision, o.task, o.asked, o.idx, o.textHash, o.group, o.option,
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, hashID(o.id), o.key, o.revision, o.task, o.asked, o.idx, o.textHash, o.group, o.number, o.option,
 				o.reminder, stamp(o.expires)); err != nil {
 				return err
 			}
@@ -355,7 +359,7 @@ const clickColumns = "envelope, receipt, team, user, offer_hash, channel, ts, wo
 func scanClick(sc scanner) (c click, err error) {
 	t, o := &c.take, &c.offer
 	err = sc.Scan(&t.Envelope, &c.receipt, &t.Team, &t.User, &t.Offer, &t.Channel, &t.TS, &t.Text, &c.state, &c.outcome, moment{&c.at}, moment{&c.done},
-		&o.key, &o.revision, &o.task, &o.asked, &o.idx, &o.textHash, &o.group, &o.option, &o.reminder, moment{&o.expires}, &c.posted)
+		&o.key, &o.revision, &o.task, &o.asked, &o.idx, &o.textHash, &o.group, &o.number, &o.option, &o.reminder, moment{&o.expires}, &c.posted)
 	return c, err
 }
 
@@ -371,13 +375,13 @@ func (j *Journal) begin(ctx context.Context, c click) (got click, first bool, er
 		t, o := c.take, &got.offer
 		err = tx.QueryRowContext(ctx, "SELECT "+offerColumns+`, EXISTS (SELECT 1 FROM posted p WHERE p.key = offers.key AND p.revision = offers.revision
 			AND p.channel = ? AND p.ts = ?) FROM offers WHERE hash = ?`, t.Channel, t.TS, t.Offer).Scan(&o.key, &o.revision, &o.task, &o.asked, &o.idx,
-			&o.textHash, &o.group, &o.option, &o.reminder, moment{&o.expires}, &got.posted)
+			&o.textHash, &o.group, &o.number, &o.option, &o.reminder, moment{&o.expires}, &got.posted)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO clicks ("+clickColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.Envelope, c.receipt, t.Team,
+		_, err := tx.ExecContext(ctx, "INSERT INTO clicks ("+clickColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.Envelope, c.receipt, t.Team,
 			t.User, t.Offer, t.Channel, t.TS, t.Text, c.state, c.outcome, stamp(c.at), stamp(c.done), o.key, o.revision, o.task, o.asked, o.idx, o.textHash,
-			o.group, o.option, o.reminder, stamp(o.expires), got.posted)
+			o.group, o.number, o.option, o.reminder, stamp(o.expires), got.posted)
 		return err
 	})
 	return got, first, err
@@ -389,9 +393,9 @@ func (j *Journal) say(ctx context.Context, receipt, words string) error {
 	return err
 }
 
-const finishClick = "UPDATE clicks SET state = ?, outcome = ?, words = '', done_at = ? WHERE receipt = ? AND done_at = ''"
+const finishClick = "UPDATE clicks SET state = ?, outcome = ?, words = '', option = '', done_at = ? WHERE receipt = ? AND done_at = ''"
 
-// finish keeps the outcome of a click and forgets the words typed for it; the first outcome stays.
+// finish keeps the outcome of a click and forgets the words typed for it and its option's label; the first outcome stays.
 func (j *Journal) finish(ctx context.Context, receipt string, r buttonwire.Result, at time.Time) error {
 	_, err := j.db.ExecContext(ctx, finishClick, r.State, r.Words, stamp(at), receipt)
 	return err

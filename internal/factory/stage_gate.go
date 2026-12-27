@@ -490,11 +490,10 @@ func (e *Engine) askQuestions(ctx context.Context, t registry.Task, strict bool)
 	if err != nil {
 		return false, err
 	}
-	stops, err := readStops(dir)
-	if err != nil { // no question is known to be ordinary then: each keeps the kind "" (questionOf below)
-		e.log.Warn("read the task's stops for the kinds of its questions", "task", t.ID, "err", err)
+	reviewed, err := e.reviewedTitles(ctx, t.ID)
+	if err != nil {
+		return false, err
 	}
-	unread := err != nil
 	var fresh []registry.Question
 	batch := map[string]int{} // the questions of fresh, by their key
 	var from []string
@@ -509,24 +508,19 @@ func (e *Engine) askQuestions(ctx context.Context, t registry.Task, strict bool)
 		}
 		n := len(fresh)
 		for _, file := range qs {
-			q, k := e.questionOf(t, file, f.raisedBy, stops), QuestionKey(file.Text)
-			if unread && q.Kind == registry.QuestionOrdinary {
-				q.Kind = ""
-			}
+			q, k := questionOf(file, f.raisedBy, reviewed), QuestionKey(file.Text)
 			if i, ok := batch[k]; ok {
-				if fresh[i].Kind == registry.QuestionOrdinary {
-					fresh[i].Kind = q.Kind // the decision one of them is
+				raised := withRole(fresh[i].RaisedBy, f.raisedBy)
+				if registry.IsDecision(q.Kind) && !registry.IsDecision(fresh[i].Kind) {
+					q.RaisedBy, fresh[i] = fresh[i].RaisedBy, q // the decision, whole
 				}
-				if raised := withRole(fresh[i].RaisedBy, f.raisedBy); raised != fresh[i].RaisedBy {
+				if raised != fresh[i].RaisedBy {
 					fresh[i].RaisedBy = raised
 					repeats++
 				}
 				continue
 			}
-			if askedAs(have, cmp.Or(q.Kind, registry.QuestionOrdinary))[k] != "" {
-				if err := e.bindOpen(ctx, have, q); err != nil {
-					return false, err
-				}
+			if askedAs(have, q.Kind)[k] != "" {
 				continue
 			}
 			batch[k] = len(fresh)
@@ -559,8 +553,8 @@ func toQuestion(q QuestionFile, raisedBy string) registry.Question {
 
 // storeBatch stores qs as the task's next revision of questions, after the
 // questions of its newest revision that are still open (a revision voids
-// the open questions of the ones before it, so they come along), and
-// records why.
+// the open questions of the ones before it, so they come along: carriedWith),
+// and records why.
 func (e *Engine) storeBatch(ctx context.Context, t registry.Task, qs []registry.Question, why string) error {
 	cur, err := e.reg.TaskByID(ctx, t.ID)
 	if err != nil {
@@ -570,17 +564,16 @@ func (e *Engine) storeBatch(ctx context.Context, t registry.Task, qs []registry.
 	if err != nil {
 		return err
 	}
-	var batch []registry.Question
-	for _, q := range open {
-		batch = append(batch, carried(q))
+	along, err := e.carriedWith(t.ID, open, qs)
+	if err != nil {
+		return err
 	}
-	batch = append(batch, qs...)
 	rev := cur.QuestionRev + 1
-	if err := e.reg.ReplaceQuestions(ctx, t.ID, rev, e.withPushHolds(cur, batch)); err != nil {
+	if err := e.reg.ReplaceQuestions(ctx, t.ID, rev, e.withPushHolds(ctx, cur, slices.Concat(along, qs))); err != nil {
 		return err
 	}
 	e.event(ctx, t.ID, "questions", registry.PhaseInfo, fmt.Sprintf("revision %d: %s, %d carried over (%s)", rev,
-		plural(len(qs), "new question"), len(open), why))
+		plural(len(qs), "new question"), len(along), why))
 	return nil
 }
 

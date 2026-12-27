@@ -745,6 +745,9 @@ type Engine struct {
 	// Linear (retryJira, linkedTicket), by task: a task waits for one at a
 	// time.
 	jiraTries map[int64]*jiraTry
+	// clickTries are the next tries of what follows an answer from Slack that
+	// is stored (tryClickAgain), by request.
+	clickTries map[int64]time.Time
 	// jiraLeft is how many of the Jira tries the tick may still make
 	// (jiraTriesPerTick, none after a try Jira did not answer); the batch of
 	// reads of the tasks' issues takes what the tries leave (trackJira).
@@ -1136,6 +1139,7 @@ func New(d Deps) *Engine {
 		heavyHeld:     map[int64]*heavySlot{},
 		fixHeavy:      map[int64]*heavySlot{},
 		jiraTries:     map[int64]*jiraTry{},
+		clickTries:    map[int64]time.Time{},
 		talking:       map[int64]bool{},
 		claims:        map[int64]*claimRun{},
 		claimWaits:    map[int64]*claimWait{},
