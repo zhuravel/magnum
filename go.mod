@@ -14,7 +14,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/spf13/cobra v1.10.2
-	github.com/spf13/pflag v1.0.10
+	github.com/spf13/pflag v1.1.0
 	golang.org/x/sys v0.49.0
 	modernc.org/sqlite v1.61.0
 )
