@@ -253,13 +253,19 @@ func (e *Engine) alertNeedKey(ev registry.Event) string {
 
 // blockerKeys are the keys of the factory's blockers as what waits on you
 // (NeedItem.Key), by their holds' keys: "factory:" and the hold's key
-// scrubbed, as its words are (a service's hold names its host), and a
-// second that scrubs the same gets " (2)".
+// scrubbed, as its words are, and a second that scrubs the same gets " (2)".
+// A service's names its kind alone ("factory:infra@mysql"): its address may
+// be a socket's path.
 func (e *Engine) blockerKeys() map[string]string {
 	out := make(map[string]string, len(e.blockers))
 	taken := map[string]int{}
 	for _, k := range slices.Sorted(maps.Keys(e.blockers)) {
-		key := NeedFactory + ":" + scrub.Text(k)
+		name := k
+		if s, ok := strings.CutPrefix(k, HoldInfra+"@"); ok {
+			kind, _, _ := strings.Cut(s, " ")
+			name = HoldInfra + "@" + strings.ToLower(kind)
+		}
+		key := NeedFactory + ":" + scrub.Text(name)
 		if taken[key]++; taken[key] > 1 {
 			key += fmt.Sprintf(" (%d)", taken[key])
 		}

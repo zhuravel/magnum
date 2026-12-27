@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,14 @@ func (e *Engine) spoolWaits(ctx context.Context, tasks []registry.Task, items []
 		return
 	}
 	items = needyou.Merge(items, nil)
+	for i, it := range items { // a published task's PR call is the task's in `magnum needs`, whose home row it joins
+		if j := slices.IndexFunc(tasks, func(t registry.Task) bool {
+			return t.State == registry.TaskPublished && t.PRNumber > 0 && needyou.PRKey(t.Repo, t.PRNumber) == strings.ToLower(it.Key)
+		}); j >= 0 {
+			items[i].Kind, items[i].Task, items[i].Key = NeedTask, tasks[j].ID, strconv.FormatInt(tasks[j].ID, 10)
+			items[i].Keys = slices.Concat(it.Keys, []string{it.Key})
+		}
+	}
 	e.spoolNeeds(len(items)) // alerts_spool.go
 	if e.needsSpooled == nil || *e.needsSpooled != len(items) {
 		return // the count's record is not in place: it is tried again on the next tick
@@ -140,23 +149,30 @@ func ScrubNeed(n *alertspool.Need) {
 }
 
 // taskQuestion gives n the first question of task t that waits for your
-// answer, when the task waits on its questions: not one asked of someone
-// else in Jira. Who is asked is unknown while asks.json does not read: n
+// answer, when the task waits on its questions, or on nothing of yours but
+// one that coding went on the recommended answer of: not one asked of
+// someone else in Jira. Who is asked is unknown while asks.json does not read: n
 // then has no question, never one that is another's to answer.
 func (e *Engine) taskQuestion(ctx context.Context, t registry.Task, n *alertspool.Need) {
-	if !waitsOnQuestions(t) || !waitsOnYou(t) {
-		return
+	var open []registry.Question
+	var err error
+	switch {
+	case !waitsOnYou(t):
+		open, err = e.provisionalOpen(ctx, t)
+	case waitsOnQuestions(t):
+		if open, err = openQuestionsOf(ctx, e.reg, t); err == nil {
+			recs, _ := readProvisional(e.d.Layout.FactoryTaskDir(t.ID)) // unread: every open question holds the task (holding)
+			open = holdingQuestions(e.cfg, t, open, recs)
+		}
 	}
-	open, err := openQuestionsOf(ctx, e.reg, t)
-	if err != nil {
+	if err != nil || len(open) == 0 {
 		return // the page names the task without it
 	}
 	asks, err := e.readAsks(t.ID)
 	if err != nil {
 		return
 	}
-	recs, _ := readProvisional(e.d.Layout.FactoryTaskDir(t.ID)) // unread: every open question holds the task (holding)
-	for _, q := range holdingQuestions(e.cfg, t, open, recs) {
+	for _, q := range open {
 		if _, asked := asks[QuestionKey(q.Text)]; asked {
 			continue
 		}
@@ -175,13 +191,19 @@ func (e *Engine) taskQuestion(ctx context.Context, t registry.Task, n *alertspoo
 
 // CallNeed gives n the first call of card, a PR's call card (nil: none), as
 // the card asks it: the question of the fixer's details, else the fixer's
-// own words, its options, and the revision an answer binds to.
+// own words, its options, and the revision an answer binds to. The card's
+// items that are no call (CardQuestion.Item) take no answer, so they are no
+// question here.
 func CallNeed(card *tui.QuestionCard, n *alertspool.Need) {
-	if card == nil || len(card.Questions) == 0 {
+	if card == nil {
 		return
 	}
-	q := card.Questions[0]
-	n.Questions, n.QuestionID, n.QuestionRevision = len(card.Questions), q.Thread, card.Revision
+	calls := slices.DeleteFunc(slices.Clone(card.Questions), func(q tui.CardQuestion) bool { return q.Item != "" })
+	if len(calls) == 0 {
+		return
+	}
+	q := calls[0]
+	n.Questions, n.QuestionID, n.QuestionRevision = len(calls), q.Thread, card.Revision
 	n.Question = q.Text
 	if q.Context != "" {
 		words := q.Context
@@ -192,7 +214,7 @@ func CallNeed(card *tui.QuestionCard, n *alertspool.Need) {
 	}
 	if q.Detail != nil {
 		n.Question = q.Detail.Question
-		if q.Item == "" && q.Detail.Pick > 0 {
+		if q.Detail.Pick > 0 {
 			n.Recommended = new(q.Detail.Pick - 1)
 		}
 	}

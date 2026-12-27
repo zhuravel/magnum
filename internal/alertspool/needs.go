@@ -511,8 +511,8 @@ func (w needWire) checkValues() error {
 	switch {
 	case !needKind(w.Kind):
 		return refuse("unknown kind")
-	case !keyIDRE.MatchString(w.KeyID) || strings.TrimSpace(w.KeyID) != w.KeyID:
-		return refuse("key_id is not printable ASCII, or too long")
+	case !keyIDRE.MatchString(w.KeyID) || strings.TrimSpace(w.KeyID) != w.KeyID || homePathRE.MatchString(w.KeyID):
+		return refuse("key_id is not printable ASCII, is too long or holds a path")
 	case !commandRE.MatchString(w.Command):
 		return refuse("command is none that opens a wait")
 	case bad(w.Repo, needRepoRE), bad(w.URL, needURLRE), len(w.URL) > maxURL:

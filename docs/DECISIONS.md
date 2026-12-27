@@ -30236,10 +30236,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Slack, since each reader escapes for its own place and a text escaped twice reads wrong. The invisible characters go
     before the scrub, since one inside a token hides it from the scrub, and the cap comes last. An absolute path is
     hidden (it names an account or a disk), and a blocker and a pause have fixed words, since theirs hold a command's
-    output.
+    output. The key of a service that is down names its kind alone (`factory:infra@mysql`), in `magnum needs --json` too:
+    its address can be a socket's path. A key with a path in it leaves its item out.
+  - **Only what takes an answer is a question.** A call card's items that are no call count for nothing and never give the
+    question. A question that coding went on the recommended answer of keeps its details while it is open, when the task
+    waits on nothing else of yours.
   - **`key_id` is the key of `magnum needs --json`**, so a reader can match the two. A task keeps it over a new question;
     `question_id` and `question_revision` tell questions apart; a PR call's revision is its call card's, which binds the
-    head and the choices. A task and its PR's fix call are one item (`needyou.Merge`), so `factory_needs_you` now counts
+    head and the choices. A task and its PR's fix call are one item with the task's key, a published task's call too (`needyou.Merge`), so `factory_needs_you` now counts
     them once too, as `magnum needs` does. A key is ASCII and never cut: a cut key is another item's. The file has no ids
     for buttons: it is text alone.
   - **One bad item is left out alone.** Each item is held to the contract by itself, and the count still says it waits.
@@ -30248,14 +30252,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - **The command runs the screen itself** (`magnum factory --goto 13`, `magnum tui --goto 'example/shop#7'`), since it is
     typed into a plain SSH login. `magnum goto` asks the pane server for a window, which such a login does not show. A key
     that a shell line cannot safely carry gives the screen alone.
-  - **Writing this file never holds a tick, and neither do the reads only it needs** (questions, asks.json, the PRs'
-    titles and calls). One goroutine per daemon reads and writes, at most one at a time; while it hangs, only the newest
+  - **Writing this file never holds a tick.** One goroutine per daemon reads and writes, at most one at a time; while it hangs, only the newest
     state waits for it. It has its own lock, so a hung write holds no record either. A stop waits at most 5 seconds for
-    the last state. The promise covers this file alone: the records and the heartbeat are written by the tick, and the
-    review daemon's list is the count's own bounded read, as before.
+    the last state. The promise covers this file alone: the records and the heartbeat are written by the tick, which also
+    reads the registry, a local query like its others.
   - **How a reader knows a stale file:** its count is not the newest count record's, or its time is before that record's.
     So the daemon writes it again after each count record, also when the items are the same. It is not synced to the disk:
-    after a crash it is stale at worst.
+    after a crash it is stale at worst. **Limit:** when a crash or a failed write leaves an old file behind and the count
+    did not change, nothing in the file shows it. A page then names an old item. A reader that acts on an answer checks
+    `question_id` and `question_revision` with the daemon.
   Rejected: text in the records (their guarantee), one file for both daemons (two writers), a file per item (a reader could
   see half a change).
   Tests: `internal/alertspool/needs_test.go`, `internal/needyou/kinds_test.go`, `internal/factory/needs_file_test.go`, `internal/cli/needs_file_test.go`,

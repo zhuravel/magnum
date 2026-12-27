@@ -19933,7 +19933,9 @@ func Blocks(r evalrun.LocalResult) (blocks, unavailable bool, why string)
 func CallNeed(card *tui.QuestionCard, n *alertspool.Need)
     CallNeed gives n the first call of card, a PR's call card (nil: none),
     as the card asks it: the question of the fixer's details, else the fixer's
-    own words, its options, and the revision an answer binds to.
+    own words, its options, and the revision an answer binds to. The card's
+    items that are no call (CardQuestion.Item) take no answer, so they are no
+    question here.
 
 func CheckEnd(fact string, dir string, since time.Time, roles ...string) (ok bool, why string)
     CheckEnd reports whether end fact fact holds in task directory dir for a

@@ -7046,8 +7046,8 @@ file is one line):
   most 200 characters, never cut (an item whose key is not so is left out, and `count` still counts it). A new
   question of the same task keeps it: `question_id` and `question_revision` tell those apart. For a fixer's call
   on a PR `question_id` is the review comment's id, and the revision is its call card's: it changes with the PR's
-  head and with the calls' choices. `questions` is how many wait, `question` the first; `recommended` is the index
-  of the recommended option. While magnum cannot read whom a task's questions were asked of, the item has none.
+  head and with the calls' choices. `questions` is how many wait for an answer, `question` the first; `recommended` is
+  the index of the recommended option. A question that coding went on the recommended answer of is there too while it is open. While magnum cannot read whom a task's questions were asked of, the item has none.
 - `command` opens the item in the terminal you type it in, a plain SSH login too: `magnum factory --goto 13`
   or `magnum tui --goto 'example/shop#7'` (`magnum goto` shows the item in a window of the pane server
   instead). A pause of the review daemon, which no screen opens on, has `magnum needs`, and an item whose key a
@@ -7055,12 +7055,14 @@ file is one line):
 - The title, the question and the options come from tickets, PRs and agents: **untrusted plain text, not
   escaped**. magnum puts each on one line, drops control, bidirectional and zero-width characters, then takes
   secrets and the machine's own paths out and cuts it (title 120 characters, question 300, an option 60, at most 6 options; the file 16
-  KiB). A blocker of the factory and a pause have fixed words, never a command's output. A reader escapes it for where it shows it (for Slack `&`, `<` and `>`), and never runs or links it.
+  KiB). A blocker of the factory and a pause have fixed words, never a command's output,
+  and the key of a service that is down names its kind alone (`factory:infra@mysql`). A reader escapes it for where it shows it (for Slack `&`, `<` and `>`), and never runs or links it.
 - A file whose `count` is not the newest count record's, or whose `written_at` is before that record, is
-  stale: a reader then has the count alone. Writing this file, and reading what only this file needs, runs beside
-  the daemon's loop, so a disk that is slow or hangs there cannot hold a tick; the newest state wins, and a daemon
-  that stops waits at most 5 seconds for the last one. The records, the heartbeat and the state files a tick reads
-  anyway are still written and read by the tick itself.
+  stale: a reader then has the count alone. One stale file is not seen this way: a file that a crash or a failed
+  write left behind while the items changed and their count did not. So a reader that answers a question must check
+  `question_id` and `question_revision` with the daemon first. Writing this file never holds a tick: it runs beside
+  the daemon's loop, the newest state wins, and a daemon that stops waits at most 5 seconds for the last one. The
+  tick itself still writes the records and the heartbeat, and reads the registry.
 
 Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
 (`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while

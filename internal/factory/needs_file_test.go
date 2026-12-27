@@ -170,6 +170,53 @@ func TestATaskAndItsPRsCallAreOneItemOfTheSpool(t *testing.T) {
 	}
 }
 
+// A published task whose PR has a fixer call is one wait of the task, as
+// `magnum needs` joins the call with the task's row of home.
+func TestAPublishedTasksCallIsTheTasks(t *testing.T) {
+	r, card := heldCallRig(t)
+	task := registry.Task{ID: 13, JiraKey: "PR-12374", Title: "Fix the totals", State: registry.TaskPublished, Repo: shopPR.Repo, PRNumber: shopPR.Number}
+	r.e.spoolWaits(r.ctx, []registry.Task{task}, []NeedItem{{Key: "example/shop#7", Kind: NeedPR, Line: "example/shop#7 your call",
+		Wait: "your call", Repo: shopPR.Repo, PR: shopPR.Number}})
+	if n := r.needsFile(); len(n.Items) != 1 || n.Items[0].KeyID != "13" || n.Items[0].Key != "PR-12374" || n.Items[0].QuestionRevision != card.Revision {
+		t.Fatalf("%+v", n)
+	}
+}
+
+// An item of a call card that takes no answer is no question.
+func TestOnlyACallThatTakesAnAnswerIsAQuestion(t *testing.T) {
+	item := tui.CardQuestion{Text: "the PR's description", Item: "body"}
+	var n alertspool.Need
+	if CallNeed(&tui.QuestionCard{Revision: 5, Questions: []tui.CardQuestion{item, item}}, &n); n.Questions != 0 || n.Question != "" || n.QuestionRevision != 0 {
+		t.Fatalf("items alone: %+v", n)
+	}
+	CallNeed(&tui.QuestionCard{Revision: 5, Questions: []tui.CardQuestion{item, {Text: "keep it?", Thread: 9, Options: []tui.CardOption{{Label: "yes"}}}}}, &n)
+	if n.Questions != 1 || n.Question != "keep it?" || n.QuestionID != 9 || n.QuestionRevision != 5 || len(n.Options) != 1 {
+		t.Fatalf("%+v", n)
+	}
+}
+
+// A question that coding went on the recommended answer of stays open for
+// you, and the task's item asks it.
+func TestAProvisionalQuestionKeepsItsDetails(t *testing.T) {
+	h := newHarness(t, withSpool(filepath.Join(t.TempDir(), "alerts")))
+	task := h.gateTask("PR-12374", "feature", whenQuestion)
+	h.tick()
+	h.tick()
+	qs, err := openQuestionsOf(h.ctx, h.reg, h.reload(task.ID))
+	if err != nil || len(qs) != 1 {
+		t.Fatalf("%+v, %v", qs, err)
+	}
+	if err := writeProvisional(h.layout.FactoryTaskDir(task.ID), map[string]provisional{QuestionKey(qs[0].Text): {Text: qs[0].Text, Revision: qs[0].Revision}}); err != nil {
+		t.Fatal(err)
+	}
+	coding := h.reload(task.ID)
+	coding.State, coding.WaitsWho = registry.TaskActive, ""
+	var n alertspool.Need
+	if h.e.taskQuestion(h.ctx, coding, &n); n.Question != whenQuestion.Text || n.QuestionID != qs[0].ID || n.QuestionRevision != qs[0].Revision || n.Questions != 1 {
+		t.Fatalf("%+v", n)
+	}
+}
+
 // Who must answer is unknown while asks.json does not read: the task is
 // listed without a question.
 func TestAnUnreadAsksFileLeavesTheQuestionOut(t *testing.T) {
@@ -191,11 +238,10 @@ func TestAnUnreadAsksFileLeavesTheQuestionOut(t *testing.T) {
 }
 
 // A blocker is fixed words: its own hold a command's output, a path, a host
-// or an account. One whose key a shell line does not carry safely opens the
-// factory screen alone, on purpose.
+// or an account, and so may a service's address, which its key leaves out.
 func TestABlockerOfTheSpoolIsFixedWords(t *testing.T) {
 	h := newHarness(t, withSpool(filepath.Join(t.TempDir(), "alerts")))
-	mysql := HoldInfra + "@mysql on db.example.com:3306"
+	mysql := HoldInfra + "@MySQL on /Users/alice/shop/mysql.sock"
 	h.e.blockers[HoldDisk] = "disk: 2% free on /Users/alice/shop"
 	h.e.blockers[mysql] = "mysql down on db.example.com"
 	h.e.blockers[repoHoldKey("example/shop")] = "infra: /Volumes/Work/x: bundle install failed"
@@ -211,9 +257,9 @@ func TestABlockerOfTheSpoolIsFixedWords(t *testing.T) {
 		case hold == HoldDisk:
 			want, command = needBlockerWords[HoldDisk], "magnum factory --goto factory:disk"
 		case strings.Contains(hold, "@"):
-			want, command = "a service of the machine is down: the work that needs it waits", "magnum factory"
+			want, command = "a service of the machine is down: the work that needs it waits", "magnum factory --goto 'factory:infra@mysql'"
 		}
-		if it.Key != "factory" || it.Title != want || it.Wait != "" || it.Command != command {
+		if strings.Contains(it.KeyID, "alice") || it.Key != "factory" || it.Title != want || it.Wait != "" || it.Command != command {
 			t.Errorf("%+v, want %q, %q", it, want, command)
 		}
 	}
