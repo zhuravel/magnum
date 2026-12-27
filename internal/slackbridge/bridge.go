@@ -427,14 +427,17 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 		if cur == nil { // the state moved to another home meanwhile
 			return
 		}
-		if e, ok := errors.AsType[*SlackError](err); ok && (e.Code == "message_not_found" || e.Code == "cant_update_message") {
-			b.o.Log.Info("the message is gone", "key", r.Wait.Key, "code", e.Code)
+		if e, ok := errors.AsType[*SlackError](err); ok && slices.Contains([]string{"message_not_found", "cant_update_message", "edit_window_closed"}, e.Code) {
+			b.o.Log.Info("the message takes no edit any more", "key", r.Wait.Key, "code", e.Code)
 			cur.Gone = true
-		} else if ok && e.Code == "edit_window_closed" {
-			b.o.Log.Info("the message cannot be edited any more", "key", r.Wait.Key)
-			cur.Gone = true
-			b.st.replace(r, time.Now())
-			wake(b.wakeSlack)
+			if r.Won && r.posted() == nil {
+				b.noteLocked(r.Who, "“"+r.Chose+"”: "+r.Note)
+			}
+			// A message that somebody deleted is not posted again, but the next question is, and one behind a closed edit window.
+			if e.Code == "edit_window_closed" || cur.Revision != r.Wait.Revision {
+				b.st.replace(r, time.Now())
+				wake(b.wakeSlack)
+			}
 		} else if err != nil {
 			b.failLocked(r, methodUpdate, err)
 			return
@@ -453,8 +456,7 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 // post is called with the lock held. The message is written down before it is posted: a click on one whose
 // answer from Slack was lost is known by the id in its block ids.
 func (b *Bridge) post(r *record) func(context.Context) {
-	posted := *r.draft()
-	id := posted.ID
+	id := r.draft()
 	if !b.saveLocked() {
 		r.unposted(id)
 		b.failLocked(r, methodPost, errors.New("the state was not saved"))
@@ -480,16 +482,12 @@ func (b *Bridge) post(r *record) func(context.Context) {
 		m := r.message(id, "") // nil: a click has named its ts, or the state moved to another home
 		switch {
 		case err != nil:
-			if m != nil {
-				m.Maybe = m.Maybe || !neverPosted(err)
+			if neverPosted(err) {
+				r.unposted(id)
 			}
-			r.unposted(id)
 			b.failLocked(r, methodPost, err)
-		case m == nil && r.message(id, ans.TS) == nil: // the click was on another copy
-			posted.TS, posted.PostedAt, posted.Maybe = ans.TS, time.Now(), false
-			r.Messages = append(r.Messages, posted)
 		case m != nil:
-			m.TS, m.PostedAt, m.Maybe = ans.TS, time.Now(), false
+			m.TS, m.PostedAt = ans.TS, time.Now()
 		}
 		if err == nil {
 			delete(b.tries, r)
