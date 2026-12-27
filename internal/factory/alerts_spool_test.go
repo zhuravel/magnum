@@ -45,7 +45,7 @@ func spooled(t *testing.T, dir string) []spoolRec {
 	}
 	var names []string
 	for _, e := range ents {
-		if !e.IsDir() && !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), "needs-") && !strings.HasPrefix(e.Name(), ".") {
 			names = append(names, e.Name())
 		}
 	}

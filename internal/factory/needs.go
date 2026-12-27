@@ -381,7 +381,8 @@ func (e *Engine) saveNeeds(ctx context.Context) {
 		return
 	}
 	items := e.needsOf(ctx, tasks, e.standingAlerts(ctx, tasks))
-	e.spoolNeeds(len(items)) // alerts_spool.go
+	e.spoolNeeds(len(items))            // alerts_spool.go
+	e.spoolNeedsFile(ctx, tasks, items) // needs_file.go
 	pid := os.Getpid()
 	same, err := json.Marshal(NeedsRecord{PID: pid, Items: items})
 	if err != nil || (e.needsSaved != nil && bytes.Equal(same, e.needsSaved)) {

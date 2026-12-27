@@ -1534,6 +1534,7 @@ func newHarness(t *testing.T, edit ...func(d *Deps)) *harness {
 	h.deps = d
 	h.e = New(d)
 	t.Cleanup(h.e.stopBackground) // no claim or overlap outlives the test
+	t.Cleanup(d.Alerts.WaitNeeds) // nor a write of the spool's file of what waits on you
 	return h
 }
 
