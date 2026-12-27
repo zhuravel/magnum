@@ -25,11 +25,12 @@ import (
 // files are never written.
 
 // skewWays are the schemas the other daemon's build may have left its
-// registry at: the migration before this build's last (its table not
-// made yet), and one after it (a column and a table this build does not
-// know).
+// registry at: the migration before this build's last (0034: its column,
+// that one's index and its table not made yet), and one after it (a column
+// and a table this build does not know).
 var skewWays = map[string][]string{
-	"one schema behind": {"DROP TABLE deliveries", fmt.Sprintf("PRAGMA user_version = %d", store.LatestSchemaVersion()-1)},
+	"one schema behind": {"DROP TABLE click_receipts", "DROP INDEX requests_receipt", "ALTER TABLE requests DROP COLUMN receipt",
+		fmt.Sprintf("PRAGMA user_version = %d", store.LatestSchemaVersion()-1)},
 	"one schema ahead": {"ALTER TABLE sessions ADD COLUMN transport TEXT", "CREATE TABLE future_things (id INTEGER PRIMARY KEY)",
 		fmt.Sprintf("PRAGMA user_version = %d", store.LatestSchemaVersion()+1)},
 }
