@@ -30245,6 +30245,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     serve under one envelope until serve gives a receipt, for 30 minutes at most, over a restart of either program, and
     its receipt is followed then. After the 30 minutes the message says that nothing was done, or that the result is not
     known when one sending had no answer. Typed words leave the state once serve has them, so the message never shows them.
+  - Every click is acknowledged, a refused one too, so Slack sends it no more, and one that comes again gets its first
+    reply. Known limit: when the acknowledgement of a refused click is lost and magnum-slack restarts within that minute,
+    Slack sends it again and it can be taken after its user heard that nothing was done.
+  - A post that may have worked keeps its id and revision, and a changed question is another message, so a click on any
+    copy finds its own question. A message that Slack lets nobody edit any more is replaced once by a new one.
+  - A settled card keeps its key, revision, title and messages alone, and a state that a restart would refuse is not
+    written. Declined: a click that waits while the config's channel changes; its user hears that nothing was done.
+  - What others wrote goes into plain_text, where Slack parses nothing.
   - The message names who chose only after magnum did it. An outcome for an older revision, or of a click that lost, goes
     to its user alone and never changes another card.
   - A rotated token is refused at the start: it ends after 12 hours, and refreshing it needs a secret on the server.
@@ -50922,19 +50930,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     another person, and the local review matched any answered question by its text, so words typed for one question
     could dismiss a later finding of the same title. A list of forbidden words alone does not close that.
   - The rule. The factory's code gives each question a kind where it makes it (`questions.kind`: `ordinary`, `stop`,
-    `fault`, `reproduction`, `finding`, `intake`, `ask`, `push_hold`) and each option an effect (`effects_json`; a stop's is what
+    `fault`, `reproduction`, `finding`, `intake`, `ask`, `push_hold`, `unknown`) and each option an effect (`effects_json`; a stop's is what
     `decideStop` decides on the label). An agent's questions file can set neither. A new revision that carries a
-    question keeps both. A question from before the migration, or one the factory cannot tell, has the empty kind and
-    is not ordinary. When the factory asks a decision in the words of an open ordinary question, or you ask that
-    question of someone, the open question becomes that decision.
+    question keeps both. A finding's kind comes from the review's results in the registry, never from
+    a file's name. One the factory cannot tell is `unknown`, which decides nothing and takes no answer from Slack. The empty
+    kind is that of a question from before the migration alone. An open question never becomes a decision in place: a
+    decision in its words is asked for itself in a new revision, with its own text and options, so an answer decides only
+    what you saw.
   - A click never lifts the hold of a push. A question coding went on (`provisional_lone_answer`, or an answer from
     your past answers) is what the ready card waits for, and with `push_when_recommended` on its answer pushed the
     card at once. Such a question is `push_hold`: the gate binds the open question before it writes provisional.json,
     so a restart between the two leaves it bound and not recorded, never the reverse. A new revision keeps the kind,
-    and a question asked while a record holds its text gets it. The same holds for every open question with no
-    check of the change ahead of the next decision (the PR body's role may ask one): its answer goes straight to the
-    card. A stage the task skips is no such check, and neither is a review or a QA that already ended on the task's head.
-    When this cannot be known, the question holds the push.
+    and a question asked while a record holds its text gets it. The same holds for every open question unless
+    a first round of the local review is still ahead of the next decision (the PR body's role may ask one): its answer may
+    go straight to the card. Only that round is certain to run. QA may find nothing to test, and a review that ran once
+    has ways to pass without another round. When this cannot be known, the question holds the push.
     The click also checks both facts itself, for a question an older build recorded. The key does not count, since
     it can change after the click. An answer given before that point still moves a task on, through its checks, the
     local review and QA, to a card your rule may push.
@@ -50943,8 +50953,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     transaction then checks the revision, the text's hash, the kind and the option, stores the answer and the click's
     input and binds the receipt. The loser of two clicks hears the answer that stands. One click is one request for good:
     `requests.receipt` is unique, set at the enqueue, and stays when the request's words go, so the same receipt gets its
-    first result again and a refused click stays refused. A click whose answer is stored is finished after a restart,
-    also past the 30 minutes and with `[buttons]` off. Its audit event says only that it answered or was refused.
+    first result again and a refused click stays refused. A click whose answer is stored stays pending until what
+    follows the answer is done, tried again each minute with one warning, also after a restart, past the 30 minutes and
+    with `[buttons]` off. The event of an answer's end says only that it answered or was refused, from any surface, and is
+    one write with the request's end and its emptied words. An option whose label another option has is refused.
   - The readers. Every reader that turns an answer into a decision takes one only when its question was asked as that
     decision, wherever the answer was given (`Question.Decides`). A finding with the title of an ordinary question you
     answered is asked for itself. A question from before the kinds is read by its words as before, but never when
@@ -50952,7 +50964,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Refused words are more than needed: an option an agent labels "skip" or "keep it" gets no button. A refusal costs
     a walk to magnum; the other mistake costs a task.
   - No other request is taken from Slack: a retry, a stop or a decision of that surface is refused by its surface.
-  Tests: internal/factory/answers_slack_test.go, answers_slack_refused_test.go, answers_slack_push_test.go and answers_slack_review_test.go,
+  Tests: internal/factory/answers_slack_test.go, answers_slack_refused_test.go, answers_slack_push_test.go, answers_slack_review_test.go,
+  asked_of_others_test.go and buttons_of_the_gate_test.go,
   internal/factory/registry/offers_test.go, internal/config/buttons_test.go. Migration 0014 of the factory's registry. No new dependency.
 
 ## Learned rules

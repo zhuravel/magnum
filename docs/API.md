@@ -6370,7 +6370,7 @@ FUNCTIONS
 
 func CheckSocket(path string) error
     CheckSocket refuses a path that no new start can make a socket of: one that
-    is too long, or that another kind of file has.
+    is too long, or that another kind of file has, or that cannot be looked at.
 
 func Listen(ctx context.Context, path string) (*net.UnixListener, error)
     Listen opens the socket at path, mode 0660. A socket that a run left there
@@ -6398,6 +6398,8 @@ type Options struct {
 	FactoryDB string // the factory's registry
 	// Needs is what waits on you as `magnum needs` lists it: since when.
 	Needs func(ctx context.Context) []needyou.Item
+	// Asked is which open questions of a task's revision you asked of someone else, by index (factory.AskedOfOthers).
+	Asked func(task int64, revision int, questions []registry.Question) (map[int]bool, error)
 	// Kick wakes the factory daemon; Alive says whether one runs.
 	Kick   func() error
 	Alive  func() bool
@@ -6458,7 +6460,7 @@ each with one Reply line, in order. A line is one JSON object that ends in a
 newline and has at most MaxLine bytes. A reader ignores a field it does not know
 and refuses an enum value it does not know, a count or a text over its limit,
 and a line that is too long: after a refusal the connection is over. Every text
-is plain text: magnum-slack alone escapes it for Slack.
+is plain text: magnum-slack alone knows what Slack makes of it.
 
 CONSTANTS
 
@@ -6554,8 +6556,9 @@ type Ended struct {
 	Revision int64  `json:"revision"`
 	Words    string `json:"words"`
 }
-    Ended says that the waits of Key up to Revision are over, in words ("Ended
-    in magnum at 14:05").
+    Ended says that the waits of Key up to Revision are over, in words
+    ("Answered in magnum at 14:05"). Everybody in the channel reads them,
+    so they never quote an answer.
 
 type Group string
     Group says what an offer does.
@@ -6675,6 +6678,9 @@ type Result struct {
 	Receipt string `json:"receipt,omitempty"`
 }
     Result is the outcome of a click. Receipt is set at least while it runs.
+    The words of a used one can quote the answer that stands, so magnum-slack
+    shows them to the clicker alone; the words of every other state can stand in
+    the channel and never quote an answer.
 
 type State string
     State is what became of a click.
@@ -6710,6 +6716,9 @@ type Take struct {
 	Channel  string `json:"channel"`
 	TS       string `json:"ts"`
 	Text     string `json:"text,omitempty"`
+	// At is when magnum-slack got the click, by its own clock: serve can hear of it up to half an hour later. A take
+	// without it counts from its arrival.
+	At time.Time `json:"at,omitzero"`
 }
     Take is one click, or one form sent. Envelope is Slack's id of the delivery:
     the same one again gets the first outcome again. Text is the answer of an
@@ -59388,11 +59397,11 @@ type Ask struct {
     Ask is the question a task waits on, ready for a message. Its texts keep to
     buttonwire's limits.
 
-func Of(questions []registry.Question, rev int) (Ask, bool)
+func Of(questions []registry.Question, rev int, asked map[int]bool) (Ask, bool)
     Of is the question to show of questions (a task's, by revision and
-    position): the first open one of revision rev that you did not ask of
-    someone else, else the first open one. The next one follows its answer.
-    False: none is open.
+    position): the first open one of revision rev that is not in asked,
+    the indexes of those you asked of someone else, else the first open one.
+    The next one follows its answer. False: none is open.
 
 type Choice struct {
 	Group    buttonwire.Group

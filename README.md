@@ -7003,8 +7003,8 @@ not start.
   did not reproduce, a finding of the local review, the issue a task is, and one you asked of someone else
   are decisions: you answer them in magnum. So is every question asked before this version.
 - **Never a push.** A question that the push of a finished change waits for is answered in magnum too, whatever
-  `push_when_recommended` says: one that coding went on the recommended answer of, and any question after which no
-  review or test of the change runs before the next decision.
+  `push_when_recommended` says: one that coding went on the recommended answer of, and any question once no first
+  round of the local review is still ahead of the next decision.
 - **Only words that decide nothing.** An option or your own words that magnum reads as a decision anywhere
   (`ask:<login>`, `drop`, `skip`, `accept`, `change it`, `bound 40m`) are refused.
 - **Only you.** The daemon compares the click's team and user with the two ids, whatever program sent the request.
@@ -12778,9 +12778,9 @@ else can write it. Every key is required, and an unknown key is an error:
   cgroup `serve_cgroup`. That is the complete cgroup v2 path of serve's unit, as `/proc/<pid>/cgroup` shows it after
   `0::`. A child cgroup does not count, and a path below a `user@<uid>.service` is refused, since that account can make
   any unit there. magnum-slack says nothing to any other process. This needs Linux 6.5 or later. Its own unit must not hide other users' processes (`ProtectProc=`), and serve must open the socket itself (no socket activation).
-- `state_dir` keeps which message shows which wait, and the clicks on their way, so a restart posts nothing twice and
+- `state_dir` keeps which message shows which wait (of one that is over only its title and place), and the clicks on their way, so a restart posts nothing twice and
   loses no click. Typed words are deleted from it once serve has them.
-- `health_file` is replaced every 15 seconds and at each change, with mode 0640. Its folder must exist. The file
+- `health_file` is replaced every 15 seconds and at each change, with mode 0640. Its folder must exist, outside `state_dir`. The file
   holds `written_at`, the `state` (`ok`, `connecting`, `no_socket`, `version_mismatch` or `slack_refused`),
   `slack_ok_at`, and the `posted` waits. Each has its `key` and the `revision` of the question in magnum (0 for a wait
   without a question). A wait is in `posted` only while its message shows that question with open buttons.

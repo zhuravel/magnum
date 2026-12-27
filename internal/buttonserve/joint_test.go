@@ -198,7 +198,7 @@ func TestJointTheRecommendedButtonStoresItsAnswerAndTheMessageSaysSo(t *testing.
 	}
 	j.slack.Deliver("e1", j.slack.Click(ts, "One day before"))
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”", wordsDone)
+	j.closed(ts, "chose, ", "One day before”", wordsDone)
 	if n := len(j.slack.Made("chat.postMessage")); n != 1 {
 		t.Errorf("%d messages, want 1", n)
 	}
@@ -222,11 +222,11 @@ func TestJointOneClickCountsOnceAndALaterOneHearsWhatStands(t *testing.T) {
 	j.slack.Deliver("e1", first)
 	j.slack.Deliver("e1", first)
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”")
+	j.closed(ts, "chose, ", "One day before”")
 	j.slack.Deliver("e2", second)
 	j.told("lready answered")
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”")
+	j.closed(ts, "chose, ", "One day before”")
 }
 
 // Two clicks that both run: the message names the one that the daemon took.
@@ -240,7 +240,7 @@ func TestJointOfTwoClicksThatRunTheMessageNamesTheOneThatCounts(t *testing.T) {
 	slacktest.Eventually(t, "both requests", func() bool { return len(j.requests()) == 2 })
 	j.tick()
 	won := j.question(id, 1, 0).Answer
-	j.closed(ts, "chose, ", "“"+won+"”")
+	j.closed(ts, "chose, ", won+"”")
 	j.told("lready answered")
 	j.answered(id, won, registry.AnsweredViaSlack, 2)
 }
@@ -286,7 +286,7 @@ func TestJointAStrangersClickDoesNothing(t *testing.T) {
 	}
 	j.slack.Deliver("e3", j.slack.Click(ts, "One day before"))
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”")
+	j.closed(ts, "chose, ", "One day before”")
 }
 
 func TestJointAButtonWorksAfterARestartOfServe(t *testing.T) {
@@ -296,7 +296,7 @@ func TestJointAButtonWorksAfterARestartOfServe(t *testing.T) {
 	j.restart()
 	j.slack.Deliver("e1", old)
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”")
+	j.closed(ts, "chose, ", "One day before”")
 }
 
 func TestJointAClickWhileServeIsDownIsTakenWhenItIsBack(t *testing.T) {
@@ -309,7 +309,7 @@ func TestJointAClickWhileServeIsDownIsTakenWhenItIsBack(t *testing.T) {
 	j.bridge()
 	j.serve()
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”")
+	j.closed(ts, "chose, ", "One day before”")
 }
 
 func TestJointTheBridgeRestartsBetweenAClickAndItsResult(t *testing.T) {
@@ -322,7 +322,7 @@ func TestJointTheBridgeRestartsBetweenAClickAndItsResult(t *testing.T) {
 	j.tick()
 	j.bridge()
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”", wordsDone)
+	j.closed(ts, "chose, ", "One day before”", wordsDone)
 }
 
 func TestJointAStoppedDaemonTakesTheClickWhenItRuns(t *testing.T) {
@@ -335,7 +335,7 @@ func TestJointAStoppedDaemonTakesTheClickWhenItRuns(t *testing.T) {
 	j.set(func() { j.up = true })
 	j.tick()
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-	j.closed(ts, "chose, ", "“One day before”", wordsDone)
+	j.closed(ts, "chose, ", "One day before”", wordsDone)
 	if strings.Contains(j.slack.Shown(ts), "Nothing was done") {
 		t.Errorf("the message still says that nothing was done: %s", j.slack.Shown(ts))
 	}
@@ -356,6 +356,7 @@ func TestJointAReminderIsQuietThenAsksInANewMessage(t *testing.T) {
 	}
 	j.set(func() { j.ahead = 61 * time.Minute })
 	again := j.shown(1)
+	j.set(func() { j.ahead = 0 }) // the click is of the bridge's clock, which is the real one
 	j.slack.Shows(again, jointQuestion)
 	j.slack.Deliver("e2", old) // the first message's button works on for 7 days, for the same question
 	j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
@@ -378,6 +379,7 @@ func TestJointTypedWordsStayOutOfTheChannel(t *testing.T) {
 	j.slack.Shows(ts, "Quiet until ")
 	j.set(func() { j.ahead = 61 * time.Minute })
 	again := j.shown(1)
+	j.set(func() { j.ahead = 0 }) // the click is of the bridge's clock, which is the real one
 	late := j.slack.Click(again, "One day before")
 	j.slack.Deliver("e3", slacktest.Submission(meta, jointWords))
 	j.answered(id, jointWords, registry.AnsweredViaSlack, 1)
@@ -501,7 +503,7 @@ func TestJointAKilledBridgeLosesNoClickAndSendsNoneTwice(t *testing.T) {
 			c.mu.Unlock()
 			j.bridge()
 			j.answered(id, "One day before", registry.AnsweredViaSlack, 1)
-			j.closed(ts, "chose, ", "“One day before”", wordsDone)
+			j.closed(ts, "chose, ", "One day before”", wordsDone)
 			if n := len(j.slack.Made("chat.postMessage")); n != 1 {
 				t.Errorf("%d messages, want 1", n)
 			}
