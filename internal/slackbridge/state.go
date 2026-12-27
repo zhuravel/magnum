@@ -281,7 +281,7 @@ func (s *state) take(l buttonwire.List, now time.Time) bool {
 		switch {
 		case r != nil && w.Revision <= r.Wait.Revision:
 			continue
-		case r != nil && r.Phase == phaseOpen && !r.reminded(&w) && (r.posted() != nil || len(r.Messages) == 0):
+		case r != nil && r.Phase == phaseOpen && !r.reminded(&w) && !r.deleted(): // a post without its answer yet is edited once it has one
 			r.Wait, r.Quiet = w, false
 			r.change(phaseOpen, "", now)
 		default:

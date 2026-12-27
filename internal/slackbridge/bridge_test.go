@@ -770,6 +770,27 @@ func TestAChangedQuestionIsEditedAndTheNextOneAfterAnAnswerIsANewMessage(t *test
 	}
 }
 
+func TestAQuestionThatChangesDuringItsPostIsEdited(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	posted := make(chan struct{})
+	r.slack.OnCall(func(_ http.ResponseWriter, method string, _ object) bool {
+		if method == "chat.postMessage" {
+			<-posted
+		}
+		return false
+	})
+	r.run()
+	eventually(t, "the post", func() bool { return len(r.slack.Made("chat.postMessage")) == 1 })
+	w := aWait()
+	w.Revision, w.Question = 4, "Keep both columns?"
+	r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
+	eventually(t, "the change in the state", func() bool { return strings.Contains(r.state(), "Keep both columns?") })
+	close(posted)
+	r.slack.Shows(r.slack.Message(0), "Keep both columns?")
+	never(t, "a second message", func() bool { return len(r.slack.Made("chat.postMessage")) > 1 })
+}
+
 func TestAReminderKeepsTheAnswersAndComesBackAsANewMessage(t *testing.T) {
 	t.Parallel()
 	for name, slow := range map[string]bool{"at once": false, "slowly": true} {
