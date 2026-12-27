@@ -276,3 +276,62 @@ func TestAReceiptIsFoundWhileItsRequestWaitsAndOnceItAnswered(t *testing.T) {
 		t.Errorf("an answered request still waits: %v", err)
 	}
 }
+
+// clicked is a payload that a click sent.
+type clicked struct{ Receipt, Words string }
+
+func (c clicked) RequestReceipt() string { return c.Receipt }
+
+// A receipt is one request for good: it is found in every state of the
+// request, with the first result, also once the payload is emptied, and
+// sending it again adds nothing.
+func TestAReceiptFindsItsRequestInEveryState(t *testing.T) {
+	t.Parallel()
+	for state, answers := range map[string]bool{registry.RequestDone: true, registry.RequestFailed: false} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			r, ctx := registrytest.Open(t), t.Context()
+			task := asked(t, r, "PR-12410", ordinaryTwo())
+			if _, _, err := r.RequestByReceipt(ctx, "click"); !errors.Is(err, registry.ErrNotFound) {
+				t.Fatalf("before the click: %v, want ErrNotFound", err)
+			}
+			id, err := r.EnqueueRequest(ctx, "answer", clicked{"click", sevenDays})
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := func(want string, stored bool, result string) {
+				t.Helper()
+				if got, err := r.EnqueueRequest(ctx, "answer", clicked{"click", sevenDays}); err != nil || got != id {
+					t.Errorf("the click sent again is request %d (%v), want %d", got, err, id)
+				}
+				q, answered, err := r.RequestByReceipt(ctx, "click")
+				if err != nil || q.ID != id || q.State != want || answered != stored || q.Result != result || q.Receipt != "click" {
+					t.Errorf("the receipt finds %+v, answered %t (%v); want request %d %s, answered %t, %q", q, answered, err, id, want, stored, result)
+				}
+			}
+			again(registry.RequestPending, false, "")
+			if answers {
+				if _, _, err := r.TakeOffer(ctx, offerOf(task.ID, 1, 0, "click", sevenDays)); err != nil {
+					t.Fatal(err)
+				}
+				again(registry.RequestPending, true, "")
+			}
+			if err := errors.Join(r.CompleteRequest(ctx, id, state, "its first result"), r.ForgetPayload(ctx, id)); err != nil {
+				t.Fatal(err)
+			}
+			again(state, answers, "its first result")
+			if ps, err := r.PendingRequests(ctx, 0); err != nil || len(ps) != 0 {
+				t.Errorf("pending %+v (%v), want none", ps, err)
+			}
+		})
+	}
+	r := registrytest.Open(t)
+	if _, _, err := r.RequestByReceipt(t.Context(), ""); !errors.Is(err, registry.ErrNotFound) {
+		t.Errorf("no receipt: %v, want ErrNotFound", err)
+	}
+	for range 2 { // requests of no click are never the same one
+		if _, err := r.EnqueueRequest(t.Context(), "answer", clicked{}); err != nil {
+			t.Error(err)
+		}
+	}
+}

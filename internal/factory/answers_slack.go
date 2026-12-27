@@ -27,6 +27,16 @@ const SurfaceSlack = registry.AnsweredViaSlack
 // receiptMax bounds a click's receipt, in bytes.
 const receiptMax = 200
 
+// RequestReceipt is the receipt of the click in Slack that sent p, "" for an
+// answer given elsewhere: the registry keeps it on the request
+// (registry.Receipted).
+func (p AnswerPayload) RequestReceipt() string {
+	if p.Surface != SurfaceSlack {
+		return ""
+	}
+	return p.Receipt
+}
+
 // AnswerBy is who clicked: the ids of the Slack team and user.
 type AnswerBy struct{ Team, User string }
 

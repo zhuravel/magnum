@@ -164,7 +164,26 @@ func TestAClickSentAgainAfterARestartGetsItsFirstResult(t *testing.T) {
 		t.Errorf("%d answer inputs, want 2: a click sent again is no input", len(ins))
 	}
 	reused := click(qs[1], "click", qs[1].Options[0].Label)
-	h.refusedClick(reused, "this click answered another question before")
+	if again := h.mustAnswer(reused); again.Result != first.Result {
+		t.Errorf("the receipt with another question says %q, want its first result %q", again.Result, first.Result)
+	}
+	if _, err := h.e.answerRequest(h.ctx, reused); err == nil || !strings.Contains(err.Error(), "this click answered another question before") {
+		t.Errorf("the receipt on another question: %v, want it refused", err)
+	}
+}
+
+// A click the daemon refused never acts later: sent again, once its words
+// are gone and what refused it is over, it gets its refusal. A new click
+// answers.
+func TestARefusedClickSentAgainStaysRefused(t *testing.T) {
+	h, qs := slackTask(t, "PR-12650", whenQuestion)
+	h.cfg.Buttons = config.Buttons{}
+	p := click(qs[0], "click", qs[0].Options[0].Label)
+	h.refusedClick(p, "are off")
+	h.buttonsOn()
+	h.restart()
+	h.refusedClick(p, "are off")
+	h.mustAnswer(click(qs[0], "another click", qs[0].Options[0].Label))
 }
 
 // A restart right after a click's answer was stored loses nothing: the
@@ -219,18 +238,17 @@ func TestAClickIsRefusedUnlessItIsYoursAndSaysWhatItAnswers(t *testing.T) {
 			"blank"},
 		"not from Slack": {func(p *AnswerPayload) { p.Surface = "cli" }, "come with the surface slack alone"},
 	} {
-		p := click(qs[0], "click", qs[0].Options[0].Label)
+		p := click(qs[0], "click: "+name, qs[0].Options[0].Label)
 		tc.change(&p)
 		t.Log(name)
 		h.refusedClick(p, tc.words)
 	}
-	p := click(qs[0], "click", qs[0].Options[0].Label)
-	for _, off := range []config.Buttons{{}, {SlackTeam: slackTeam, SlackUser: slackUser}} {
+	for receipt, off := range map[string]config.Buttons{"none": {}, "ids alone": {SlackTeam: slackTeam, SlackUser: slackUser}} {
 		h.cfg.Buttons = off
-		h.refusedClick(p, "are off")
+		h.refusedClick(click(qs[0], receipt, qs[0].Options[0].Label), "are off")
 	}
 	h.buttonsOn()
-	h.mustAnswer(p)
+	h.mustAnswer(click(qs[0], "click", qs[0].Options[0].Label))
 }
 
 // Words that some reader of answers takes as a decision are refused from the
@@ -257,7 +275,7 @@ func TestWordsThatDecideAreRefusedFromSlack(t *testing.T) {
 	}
 	h.refusedClick(click(qs[0], "a", "drop"), "decide more than an answer")
 	for _, w := range words {
-		h.refusedClick(typed(qs[0], "b", w), "decide more than an answer")
+		h.refusedClick(typed(qs[0], "b: "+w, w), "decide more than an answer")
 	}
 	h.mustAnswer(click(qs[0], "c", "Rename the column"))
 }

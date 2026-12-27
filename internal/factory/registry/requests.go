@@ -29,20 +29,27 @@ type Request struct {
 	Result  string
 	Created time.Time
 	Handled time.Time // the zero time while the request is pending
+	Receipt string    // the click in Slack that sent it, "" for none (Receipted)
 }
 
-const requestColumns = "id, kind, payload_json, state, result, created_at, handled_at"
+// Receipted is a payload that a click in Slack sent: EnqueueRequest keeps
+// its receipt on the request.
+type Receipted interface{ RequestReceipt() string }
+
+const requestColumns = "id, kind, payload_json, state, result, created_at, handled_at, receipt"
 
 func scanRequest(sc scanner) (Request, error) {
 	var q Request
 	var payload string
-	err := sc.Scan(&q.ID, &q.Kind, &payload, &q.State, &q.Result, timeCol{&q.Created}, timeCol{&q.Handled})
+	err := sc.Scan(&q.ID, &q.Kind, &payload, &q.State, &q.Result, timeCol{&q.Created}, timeCol{&q.Handled}, &q.Receipt)
 	q.Payload = json.RawMessage(payload)
 	return q, err
 }
 
 // EnqueueRequest inserts a pending request with payload marshalled as JSON
-// (nil = {}) and returns its id.
+// (nil = {}) and returns its id. A Receipted payload is one request for
+// good: with a receipt a request has already, nothing is inserted, whatever
+// became of that request, and its id is returned.
 func (r *Registry) EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error) {
 	if kind == "" {
 		return 0, errors.New("enqueue request: empty kind")
@@ -55,12 +62,30 @@ func (r *Registry) EnqueueRequest(ctx context.Context, kind string, payload any)
 		}
 		body = b
 	}
-	res, err := r.db.ExecContext(ctx, "INSERT INTO requests (kind, payload_json, state, created_at) VALUES (?, ?, ?, ?)",
-		kind, string(body), RequestPending, store.FormatTime(r.now()))
+	receipt := ""
+	if x, ok := payload.(Receipted); ok {
+		receipt = x.RequestReceipt()
+	}
+	var id int64
+	err := r.tx(ctx, func(tx *sql.Tx) error {
+		if receipt != "" {
+			err := tx.QueryRowContext(ctx, "SELECT id FROM requests WHERE receipt = ?", receipt).Scan(&id)
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		res, err := tx.ExecContext(ctx, "INSERT INTO requests (kind, payload_json, state, created_at, receipt) VALUES (?, ?, ?, ?, ?)",
+			kind, string(body), RequestPending, store.FormatTime(r.now()), receipt)
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("enqueue request %s: %w", kind, err)
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 // PendingRequests returns up to limit pending requests, oldest first
