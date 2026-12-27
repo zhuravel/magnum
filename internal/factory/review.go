@@ -1661,7 +1661,9 @@ func (e *Engine) seeFindings(ctx context.Context, cy registry.Cycle, res evalrun
 }
 
 // answeredQuestions are your answers to task t's questions, by their key
-// (QuestionKey); an answer the registry keeps no text of is "answered".
+// (QuestionKey), as the verdicts on the findings of those titles; an answer
+// the registry keeps no text of is "answered". One from Slack is a verdict
+// only on a finding's own question (Question.Decides).
 func (e *Engine) answeredQuestions(ctx context.Context, t registry.Task) (map[string]string, error) {
 	qs, err := e.reg.Questions(ctx, t.ID)
 	if err != nil {
@@ -1669,7 +1671,7 @@ func (e *Engine) answeredQuestions(ctx context.Context, t registry.Task) (map[st
 	}
 	out := map[string]string{}
 	for _, q := range qs {
-		if q.State == registry.QuestionAnswered {
+		if q.State == registry.QuestionAnswered && q.Decides(registry.QuestionFinding) {
 			out[QuestionKey(q.Text)] = cmp.Or(q.Answer, "answered")
 		}
 	}

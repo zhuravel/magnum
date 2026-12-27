@@ -6981,6 +6981,33 @@ owners = ["talkable"]                # the watch owners the App is installed on;
   poll, or when no page came within `stale_after`; the daemon writes a `webhooks.unhealthy` event when a
   kind of failure starts and `webhooks.healthy` when the pages come again.
 
+### Answers from Slack: `[buttons]`
+
+The factory daemon can take an answer to a task's question that a click in Slack sent. magnum has no Slack
+client yet: this is the daemon's side, the rules that such an answer must pass. Off by default:
+
+```toml
+[buttons]
+enabled = true
+slack_team = "T0000000000"   # the workspace's id, not its name
+slack_user = "U0000000000"   # your user id there, not your name
+```
+
+While it is on, both ids are required, and an empty or malformed one refuses to load. The daemon reads them at its
+start. While it is off, every request from Slack is refused.
+
+- **Only an ordinary question.** The factory's code gives each question a kind when it asks it. A question is
+  ordinary when its answer only goes to the agents as words. The questions of a stop, a failed check, a bug that
+  did not reproduce, a finding of the local review, the issue a task is, and one you asked of someone else
+  are decisions: you answer them in magnum. So is every question asked before this version.
+- **Only words that decide nothing.** An option or your own words that magnum reads as a decision anywhere
+  (`ask:<login>`, `drop`, `skip`, `accept`, `change it`, `bound 40m`) are refused.
+- **Only you.** The daemon compares the click's team and user with the two ids, whatever program sent the request.
+- **Once.** The first answer wins, from Slack or from magnum. A later click hears "already answered" with the
+  answer that stands. The same click sent again gets its first result.
+
+Nothing else is taken from Slack: a retry, a stop, a push or a decision of that surface is refused.
+
 ### The alert spool: what needs you, for a watcher of the machine
 
 On a machine where magnum's toasts reach no one (a Linux server: no herdr sidebar, no `osascript`), both

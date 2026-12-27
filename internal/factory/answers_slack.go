@@ -1,0 +1,163 @@
+package factory
+
+// An answer from Slack (DECISIONS "The factory takes a Slack answer only to
+// an ordinary question"): a ReqAnswer of surface SurfaceSlack, one click for
+// one question. It carries the click's receipt, who clicked and what the
+// button was made for; the daemon checks who against its own [buttons]
+// config, refuses words that would decide anything, and the registry stores
+// the answer and binds the receipt in one transaction (TakeOffer). What
+// follows a stored answer is what follows one given in magnum (taken).
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
+)
+
+// SurfaceSlack is the surface of a request a click in Slack sent. Only a
+// ReqAnswer takes it.
+const SurfaceSlack = registry.AnsweredViaSlack
+
+// receiptMax bounds a click's receipt, in bytes.
+const receiptMax = 200
+
+// AnswerBy is who clicked: the ids of the Slack team and user.
+type AnswerBy struct{ Team, User string }
+
+// AnswerExpect is what a button or a form was made for: question Question
+// (from 0) of revision Revision of task TaskID, whose text has TextHash
+// (registry.QuestionTextHash), and either the label of the chosen option
+// (Option) or your own words (Words).
+type AnswerExpect struct {
+	TaskID             int64
+	Revision, Question int
+	TextHash           string
+	Option             string `json:",omitempty"`
+	Words              string `json:",omitempty"`
+}
+
+// alreadyAnsweredPrefix starts the refusal of an answer from Slack to a
+// question that is answered: the answer that stands follows, quoted.
+const alreadyAnsweredPrefix = "already answered: "
+
+// AlreadyAnswered reads the result of a refused answer from Slack: ok when
+// the question was answered before the click, and answer is the answer that
+// stands (its secrets masked).
+func AlreadyAnswered(result string) (answer string, ok bool) {
+	quoted, ok := strings.CutPrefix(result, alreadyAnsweredPrefix)
+	if !ok {
+		return "", false
+	}
+	answer, err := strconv.Unquote(quoted)
+	return answer, err == nil
+}
+
+// notFromSlack refuses request q when a click in Slack sent it and it is no
+// answer: nothing else has a button.
+func notFromSlack(q registry.Request) error {
+	var p struct{ Surface string }
+	// An answer checks its own, and a payload that does not parse is its
+	// handler's to refuse.
+	if q.Kind != ReqAnswer && json.Unmarshal(q.Payload, &p) == nil && p.Surface == SurfaceSlack {
+		return fmt.Errorf("a %s request is not taken from Slack: do it in magnum", q.Kind)
+	}
+	return nil
+}
+
+// slackAnswer checks p, an answer of surface SurfaceSlack, before anything
+// is read or done: its fields are all there and agree, it answers one
+// question, the buttons are on and the click is by the configured user. It
+// returns the answer as the registry takes it.
+func (e *Engine) slackAnswer(p AnswerPayload) (registry.AnswerOffer, error) {
+	var none registry.AnswerOffer
+	b := e.cfg.Buttons
+	switch x := p.Expect; {
+	case !b.Enabled:
+		return none, errors.New("answers from Slack are off ([buttons] enabled): answer in magnum")
+	case p.Receipt == "" || len(p.Receipt) > receiptMax || p.By == nil || x == nil || x.TextHash == "":
+		return none, errors.New("an answer from Slack names its receipt, who clicked and the question it was made for")
+	case b.SlackTeam == "" || b.SlackUser == "" || p.By.Team != b.SlackTeam || p.By.User != b.SlackUser:
+		return none, errors.New("only the Slack user of [buttons] may answer")
+	case len(p.Answers) != 1 || len(p.Needless) != 0:
+		return none, errors.New("an answer from Slack answers one question and flags none")
+	case (x.Option == "") == (x.Words == ""):
+		return none, errors.New("an answer from Slack names an option or your own words, one of the two")
+	case x.TaskID != p.TaskID || x.Revision != p.Revision || p.Answers[x.Question] != x.Option+x.Words:
+		return none, errors.New("the answer is not the one its button was made for")
+	}
+	o := registry.AnswerOffer{Receipt: p.Receipt, TaskID: p.TaskID, Revision: p.Revision, Index: p.Expect.Question,
+		TextHash: p.Expect.TextHash, Answer: p.Expect.Option + p.Expect.Words, Option: p.Expect.Option != ""}
+	if strings.TrimSpace(o.Answer) == "" {
+		return none, errors.New("the answer is blank")
+	}
+	if effect := wordsEffect(o.Answer); effect != registry.OptionText {
+		return none, fmt.Errorf("these words decide more than an answer (%s): answer in magnum", effect)
+	}
+	return o, nil
+}
+
+// answerFromSlack answers p, a click in Slack: the first one that gets to
+// an open ordinary question answers it, and any later one hears the answer
+// that stands. The same receipt again gets its own first result; one whose
+// first run a restart cut finishes what follows its answer.
+func (e *Engine) answerFromSlack(ctx context.Context, p AnswerPayload) (string, error) {
+	o, err := e.slackAnswer(p)
+	if err != nil {
+		return "", err
+	}
+	result, first, err := e.reg.TakeOffer(ctx, o)
+	if err != nil {
+		return "", e.offerRefused(ctx, p, err)
+	}
+	if result != "" {
+		return result, nil
+	}
+	t, err := e.reg.TaskByID(ctx, p.TaskID)
+	if err != nil {
+		return "", err
+	}
+	take := map[int]string{}
+	if first { // else stored before a restart, as a batch that came again
+		take[o.Index] = o.Answer
+	}
+	all, err := e.reg.Questions(ctx, t.ID)
+	if err != nil {
+		return "", err
+	}
+	if err := e.taken(ctx, t, p, questionsOfRev(all, p.Revision), take, nil); err != nil {
+		return "", err
+	}
+	if result, err = e.answered(ctx, p); err != nil {
+		return "", err
+	}
+	if err := e.reg.KeepReceiptResult(ctx, p.Receipt, result); err != nil {
+		e.log.Warn("keep the result of a click in Slack", "task", t.ID, "err", err)
+	}
+	return result, nil
+}
+
+// offerRefused says the registry's refusal err of answer p from Slack.
+func (e *Engine) offerRefused(ctx context.Context, p AnswerPayload, err error) error {
+	if taken, ok := errors.AsType[registry.AlreadyAnsweredError](err); ok {
+		return errors.New(alreadyAnsweredPrefix + strconv.Quote(taken.Answer))
+	}
+	switch {
+	case errors.Is(err, registry.ErrNotOrdinary):
+		return errors.New("this answer is a decision: answer in magnum")
+	case errors.Is(err, registry.ErrReceiptUsed):
+		return errors.New("this click answered another question before: nothing was sent")
+	case errors.Is(err, registry.ErrStaleRevision):
+		if t, terr := e.reg.TaskByID(ctx, p.TaskID); terr == nil {
+			if all, qerr := e.reg.Questions(ctx, t.ID); qerr == nil {
+				return changedAt(t, all)
+			}
+		}
+		return questionsChanged{at: e.now()}
+	}
+	return err
+}

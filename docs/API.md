@@ -7902,6 +7902,20 @@ type Board struct {
 }
     Board tunes the PR board ([board]).
 
+type Buttons struct {
+	// Enabled lets the factory take answers from Slack; false (the default)
+	// refuses every request of that surface.
+	Enabled bool `toml:"enabled"`
+	// SlackTeam and SlackUser are the ids (not the names) of the workspace
+	// and of the one user who may answer; both are required while Enabled.
+	SlackTeam string `toml:"slack_team"`
+	SlackUser string `toml:"slack_user"`
+}
+    Buttons is [buttons]: answers to the factory's questions from Slack. The
+    factory daemon takes such an answer only while it is on and only from the
+    one Slack user it names, whom it checks itself, whatever sent the request.
+    magnum holds no Slack token.
+
 type Config struct {
 	Daemon     Daemon     `toml:"daemon"`
 	Herdr      Herdr      `toml:"herdr"`
@@ -7920,6 +7934,7 @@ type Config struct {
 	Nudge      Nudge      `toml:"nudge"`
 	Webhooks   Webhooks   `toml:"webhooks"`
 	Alerts     Alerts     `toml:"alerts"`
+	Buttons    Buttons    `toml:"buttons"`
 	Jira       Jira       `toml:"jira"`
 	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
@@ -19741,6 +19756,10 @@ const SurfaceRule = registry.DecidedByRule
     standing rule (factory push_when_recommended): the decision keeps it in its
     note (registry.DecidedByRule). A request never carries it.
 
+const SurfaceSlack = registry.AnsweredViaSlack
+    SurfaceSlack is the surface of a request a click in Slack sent. Only a
+    ReqAnswer takes it.
+
 const WithdrawnResult = "no factory daemon answered, so nothing runs it"
     WithdrawnResult is the answer the CLI fails a request of the factory's
     with itself when no factory daemon answered its wake-up: nothing ran it,
@@ -19806,6 +19825,11 @@ var ReproductionOptions = []string{"give a hint", "take the other cause", "try D
 
 
 FUNCTIONS
+
+func AlreadyAnswered(result string) (answer string, ok bool)
+    AlreadyAnswered reads the result of a refused answer from Slack: ok when the
+    question was answered before the click, and answer is the answer that stands
+    (its secrets masked).
 
 func Blocks(r evalrun.LocalResult) (blocks, unavailable bool, why string)
     Blocks reads local round r: blocks when a P0, P1 or P2 finding is new
@@ -20341,6 +20365,21 @@ type AcceptanceFile struct {
     AcceptanceFile is acceptance.json, the judge's checks that prove the task,
     from the ticket: the writer and QA reuse them.
 
+type AnswerBy struct{ Team, User string }
+    AnswerBy is who clicked: the ids of the Slack team and user.
+
+type AnswerExpect struct {
+	TaskID             int64
+	Revision, Question int
+	TextHash           string
+	Option             string `json:",omitempty"`
+	Words              string `json:",omitempty"`
+}
+    AnswerExpect is what a button or a form was made for: question Question
+    (from 0) of revision Revision of task TaskID, whose text has TextHash
+    (registry.QuestionTextHash), and either the label of the chosen option
+    (Option) or your own words (Words).
+
 type AnswerPayload struct {
 	TaskID   int64
 	Revision int
@@ -20348,6 +20387,12 @@ type AnswerPayload struct {
 	Needless map[int]string
 	Surface  string
 	Shown    time.Time `json:",omitzero"`
+	// Receipt, By and Expect are an answer from Slack's (SurfaceSlack), which
+	// needs all three: the click's id, who clicked and what the button was
+	// made for. An answer of any other surface that names one is refused.
+	Receipt string        `json:",omitempty"`
+	By      *AnswerBy     `json:",omitempty"`
+	Expect  *AnswerExpect `json:",omitempty"`
 }
     AnswerPayload is a ReqAnswer: your answers to the questions of revision
     Revision of task TaskID, by question index (from 0): an option's label,
@@ -23523,6 +23568,20 @@ const (
     not have arrived, and it is never sent again.
 
 const (
+	QuestionOrdinary     = "ordinary"
+	QuestionStop         = "stop"         // a stop of the factory's own
+	QuestionFault        = "fault"        // a check that failed and named no failure of the change
+	QuestionReproduction = "reproduction" // a bug that did not reproduce
+	QuestionFinding      = "finding"      // a product question of the local review
+	QuestionIntake       = "intake"       // which issue the task is
+	QuestionAsked        = "ask"          // asked of someone else: their answer is given in magnum
+)
+    The kinds of a question (Question.Kind): ordinary, whose answer only goes to
+    the agents as words, or the decision its answer makes. The empty kind is not
+    known (a question asked before the kinds, or one the factory could not tell)
+    and counts as a decision.
+
+const (
 	// PRWorkIdle: no work on the PR.
 	PRWorkIdle = "idle"
 	// PRWorkQueued: the fix waits for [factory] fix_max_active or a copy.
@@ -23652,6 +23711,9 @@ const (
     while they work, ended when they stopped, then verified or failed by the
     stage's end fact; abandoned is an attempt a restart found and gave up.
 
+const AnsweredViaSlack = "slack"
+    AnsweredViaSlack is Question.AnsweredVia of an answer from Slack.
+
 const DecidedByRule = "rule"
     DecidedByRule is the surface of a push the factory took itself by your
     standing rule ([factory] push_when_recommended), which its decision keeps
@@ -23660,6 +23722,11 @@ const DecidedByRule = "rule"
 
 const KindRehome = store.KindRehome
     KindRehome is the kind of the event Rehome writes.
+
+const OptionText = "text"
+    OptionText is the effect (Option.Effect) of an option whose label goes
+    to the agents as an answer and does nothing else. Every other effect is a
+    decision; the empty one is not known and counts as one.
 
 const ReadyWait = "ready to push"
     ReadyWait starts what a task at its ready card waits on you for ("ready to
@@ -23693,6 +23760,13 @@ var ErrLeaseHeld = errors.New("factory registry: another holder's lease runs")
 var ErrNotFound = errors.New("factory registry: not found")
     ErrNotFound is returned (wrapped) when a looked-up row, or a row that
     another row refers to, does not exist.
+
+var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
+    ErrNotOrdinary is returned for an answer from Slack to a question, or with
+    an option, that is a decision.
+
+var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
+    ErrReceiptUsed is returned for a receipt that gave another answer before.
 
 var ErrStaleRevision = errors.New("factory registry: stale question revision")
     ErrStaleRevision is returned (wrapped) when a question revision is not the
@@ -23763,8 +23837,21 @@ func QuestionKey(text string) string
     trimmed (an agent's copy of a question changes those), so that a question
     two roles raise in the same words is one question, whichever role raised it.
 
+func QuestionTextHash(text string) string
+    QuestionTextHash is the hash of a question's text that an answer from Slack
+    names (AnswerOffer.TextHash): the sha256 of its bytes, in hex.
+
 
 TYPES
+
+type AlreadyAnsweredError struct{ Answer string }
+    AlreadyAnsweredError refuses an answer from Slack to a question that is
+    answered: Answer is the answer that stands. It is an ErrConflict.
+
+func (a AlreadyAnsweredError) Error() string
+
+func (a AlreadyAnsweredError) Is(target error) bool
+    Is reports whether target is ErrConflict.
 
 type AnswerEdit struct {
 	Answer string
@@ -23773,6 +23860,18 @@ type AnswerEdit struct {
 }
     AnswerEdit is one answer a question has had, who gave it (AnsweredByYou,
     AnsweredByPast) and when.
+
+type AnswerOffer struct {
+	Receipt         string
+	TaskID          int64
+	Revision, Index int
+	TextHash        string
+	Answer          string
+	Option          bool
+}
+    AnswerOffer is an answer from Slack: the click's Receipt, the question it
+    was offered for (its task, revision, position and the hash of its text) and
+    the Answer, the label of an option (Option) or free text.
 
 type Artifact struct {
 	TaskID int64
@@ -24089,11 +24188,14 @@ func (s LinkSource) TaskPRs(ctx context.Context, id int64) ([]stacklink.PR, erro
     TaskPRs are the PRs task id is tied to (Registry.TaskPRs).
 
 type Option struct {
-	Label string `json:"label"`
-	Means string `json:"means"`
+	Label  string `json:"label"`
+	Means  string `json:"means"`
+	Effect string `json:"-"`
 }
-    Option is one answer a question offers: its label, and what it means for the
-    question's example.
+    Option is one answer a question offers: its label, and what it means for
+    the question's example. Effect is what the factory's code does with it
+    (OptionText: nothing but hand it to the agents as an answer); no JSON
+    carries it, so an agent's file never sets it.
 
 type Options struct {
 	// Clock returns the current time; nil means time.Now. Tests replace it.
@@ -24266,9 +24368,21 @@ type Question struct {
 	// overrode (Overridden).
 	AnsweredBy string
 	CiteID     int64
+	// Kind is what the question is, as the factory's code made it
+	// (QuestionOrdinary, or the decision its answer makes; "" is not known
+	// and no ordinary one). A revision that carries the question keeps it.
+	Kind string
+	// AnsweredVia is AnsweredViaSlack for an answer from Slack, "" for any
+	// other (Decides).
+	AnsweredVia string
 }
     Question is one question of a task to the operator. A revision is the set of
     questions the agents asked at one time; Index is the position within it.
+
+func (q Question) Decides(kinds ...string) bool
+    Decides reports whether q's answer may be read as a decision of one of
+    kinds: any answer given in magnum may, by its words, as before the kinds;
+    one from Slack only when the question was asked as such a decision.
 
 func (q Question) FromPast() bool
     FromPast reports whether q's answer that stands is the answerer's, from your
@@ -24395,6 +24509,12 @@ func (r *Registry) BeginWorkCycle(ctx context.Context, workID int64, headBefore,
     last one, on the head it starts from and with the review skill's hash.
     A missing work is ErrNotFound.
 
+func (r *Registry) BindQuestionKind(ctx context.Context, id int64, kind string) error
+    BindQuestionKind makes the open ordinary question id a decision of kind:
+    the factory asks a decision of its own in the same words, or you asked it
+    of someone. A question that is not open, or is a decision already, keeps its
+    kind.
+
 func (r *Registry) BusyPRWork(ctx context.Context) ([]PRWork, error)
     BusyPRWork are the PR work rows whose phase holds an agent or a push
     (PRWorkBusy: fixing, local_review or pushing), by id: the fix loops at work,
@@ -24506,6 +24626,10 @@ func (r *Registry) JiraPlans(ctx context.Context) ([]JiraPlan, error)
     JiraPlans are every task's Jira plans, by task id and then milestone (start
     before published), each with what was seen after it. A result that does not
     decode is left zero.
+
+func (r *Registry) KeepReceiptResult(ctx context.Context, receipt, result string) error
+    KeepReceiptResult keeps result as the first result of receipt, which the
+    same receipt gets again (TakeOffer). A result kept before stays.
 
 func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error)
     LastEnded is the newest request of kinds the daemon answered, done or
@@ -24739,11 +24863,12 @@ func (r *Registry) ReplaceQuestions(ctx context.Context, taskID int64, rev int, 
     ReplaceQuestions stores qs as revision rev of the task's questions and voids
     the open questions of every earlier revision (answered ones stay), recording
     rev as the voiding revision. Each question's Index is its position in qs,
-    whatever it carries; its State is open; RaisedBy and Evidence are kept.
-    rev must be above the task's newest revision (ErrStaleRevision), so a caller
-    asks for newest+1, and it becomes the task's newest even when qs is empty:
-    an empty qs voids the open questions and asks nothing. A question needs
-    Text, and Recommended must be -1 or an index into its Options.
+    whatever it carries; its State is open; RaisedBy, Evidence, its Kind and
+    its options' effects are kept. rev must be above the task's newest revision
+    (ErrStaleRevision), so a caller asks for newest+1, and it becomes the task's
+    newest even when qs is empty: an empty qs voids the open questions and asks
+    nothing. A question needs Text, and Recommended must be -1 or an index into
+    its Options.
 
 func (r *Registry) RequestByID(ctx context.Context, id int64) (Request, error)
     RequestByID looks up a request; a missing one is ErrNotFound.
@@ -24812,6 +24937,17 @@ func (r *Registry) Suspend(ctx context.Context, s Suspension) error
     Suspend opens a suspension of s.TaskID, stamped with the clock. The task
     must exist (ErrNotFound) and have no open suspension (ErrConflict); a stage
     is required, and an empty AttemptID means no attempt.
+
+func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string, first bool, err error)
+    TakeOffer answers the question of offer o and binds its receipt, in one
+    transaction. first is false when the receipt gave this answer before:
+    nothing is stored, and result is what KeepReceiptResult kept for it ("":
+    a restart came before that). It returns ErrReceiptUsed for a receipt of
+    another answer, ErrNotFound for no such task or question, ErrStaleRevision
+    when the questions changed (a newer revision, or another text),
+    AlreadyAnsweredError when the question is answered, ErrConflict when the
+    task ended, and ErrNotOrdinary when the question, or the option, is a
+    decision. An option that the question does not have is ErrStaleRevision.
 
 func (r *Registry) TakePRWorkLease(ctx context.Context, id int64, holder string, until time.Time) error
     TakePRWorkLease gives holder the lease on PR work row id until until:

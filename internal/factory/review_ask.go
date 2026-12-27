@@ -238,7 +238,7 @@ func (e *Engine) raiseOldStop(ctx context.Context, t registry.Task) error {
 	if err != nil {
 		return err
 	}
-	asked := askedStates(have)
+	asked := askedAs(have, registry.QuestionFinding)
 	if slices.ContainsFunc(qs, func(q ReviewItem) bool { return asked[QuestionKey(q.Title)] != "" }) {
 		return nil
 	}

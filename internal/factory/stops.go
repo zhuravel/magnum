@@ -318,6 +318,10 @@ func (e *Engine) askStop(ctx context.Context, t registry.Task, sq stopQuestion) 
 	if err != nil {
 		return err
 	}
+	sq.q = sq.asStop()
+	if err := e.bindOpen(ctx, open, sq.q); err != nil {
+		return err
+	}
 	k := QuestionKey(sq.q.Text)
 	if !slices.ContainsFunc(open, func(q registry.Question) bool { return QuestionKey(q.Text) == k }) {
 		sq.q.RaisedBy, sq.q.Evidence = factoryAsks, cmp.Or(sq.q.Evidence, "the factory's own stop")
@@ -367,7 +371,7 @@ func (e *Engine) decideStops(ctx context.Context, t registry.Task) (ended bool, 
 			continue
 		}
 		q, ok := newestRow(qs, a.Text)
-		if !ok || q.State != registry.QuestionAnswered || q.Answered.Before(a.Asked.Truncate(time.Second)) {
+		if !ok || q.State != registry.QuestionAnswered || !q.Decides(registry.QuestionStop, registry.QuestionFault) || q.Answered.Before(a.Asked.Truncate(time.Second)) {
 			continue
 		}
 		a.Decision, a.Words = decideStop(*a, q.Answer)
@@ -664,8 +668,7 @@ func (e *Engine) closeStops(ctx context.Context, t registry.Task) error {
 	}
 	var batch []registry.Question
 	for _, q := range keep {
-		batch = append(batch, registry.Question{Text: q.Text, Context: q.Context, Example: q.Example, Options: q.Options,
-			Recommended: q.Recommended, Why: q.Why, RaisedBy: q.RaisedBy, Evidence: q.Evidence})
+		batch = append(batch, carried(q))
 	}
 	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, batch); err != nil {
 		return err

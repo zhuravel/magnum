@@ -1,0 +1,219 @@
+package registry
+
+// What a question is and what its options do, as the factory's code
+// resolved them when it made the question, and the answer from Slack that
+// rests on them (DECISIONS "The factory takes a Slack answer only to an
+// ordinary question"). The registry stores what it is given: which question
+// is ordinary is the factory's to say.
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// The kinds of a question (Question.Kind): ordinary, whose answer only goes
+// to the agents as words, or the decision its answer makes. The empty kind
+// is not known (a question asked before the kinds, or one the factory could
+// not tell) and counts as a decision.
+const (
+	QuestionOrdinary     = "ordinary"
+	QuestionStop         = "stop"         // a stop of the factory's own
+	QuestionFault        = "fault"        // a check that failed and named no failure of the change
+	QuestionReproduction = "reproduction" // a bug that did not reproduce
+	QuestionFinding      = "finding"      // a product question of the local review
+	QuestionIntake       = "intake"       // which issue the task is
+	QuestionAsked        = "ask"          // asked of someone else: their answer is given in magnum
+)
+
+// OptionText is the effect (Option.Effect) of an option whose label goes to
+// the agents as an answer and does nothing else. Every other effect is a
+// decision; the empty one is not known and counts as one.
+const OptionText = "text"
+
+// AnsweredViaSlack is Question.AnsweredVia of an answer from Slack.
+const AnsweredViaSlack = "slack"
+
+// ErrNotOrdinary is returned for an answer from Slack to a question, or
+// with an option, that is a decision.
+var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
+
+// ErrReceiptUsed is returned for a receipt that gave another answer before.
+var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
+
+// AlreadyAnsweredError refuses an answer from Slack to a question that is
+// answered: Answer is the answer that stands. It is an ErrConflict.
+type AlreadyAnsweredError struct{ Answer string }
+
+func (a AlreadyAnsweredError) Error() string { return fmt.Sprintf("already answered: %q", a.Answer) }
+
+// Is reports whether target is ErrConflict.
+func (a AlreadyAnsweredError) Is(target error) bool { return target == ErrConflict }
+
+// Decides reports whether q's answer may be read as a decision of one of
+// kinds: any answer given in magnum may, by its words, as before the kinds;
+// one from Slack only when the question was asked as such a decision.
+func (q Question) Decides(kinds ...string) bool {
+	return q.AnsweredVia != AnsweredViaSlack || slices.Contains(kinds, q.Kind)
+}
+
+// QuestionTextHash is the hash of a question's text that an answer from
+// Slack names (AnswerOffer.TextHash): the sha256 of its bytes, in hex.
+func QuestionTextHash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// effectsJSON is the effects of options as the registry keeps them, by
+// position.
+func effectsJSON(options []Option) (string, error) {
+	effects := make([]string, len(options))
+	for i, o := range options {
+		effects[i] = o.Effect
+	}
+	b, err := json.Marshal(effects)
+	return string(b), err
+}
+
+// setEffects gives options the effects kept for them; an option with none
+// keeps the empty effect.
+func setEffects(options []Option, effects string) error {
+	var list []string
+	if err := json.Unmarshal([]byte(effects), &list); err != nil {
+		return err
+	}
+	for i := range min(len(options), len(list)) {
+		options[i].Effect = list[i]
+	}
+	return nil
+}
+
+// BindQuestionKind makes the open ordinary question id a decision of kind:
+// the factory asks a decision of its own in the same words, or you asked it
+// of someone. A question that is not open, or is a decision already, keeps
+// its kind.
+func (r *Registry) BindQuestionKind(ctx context.Context, id int64, kind string) error {
+	if _, err := r.db.ExecContext(ctx, "UPDATE questions SET kind = ? WHERE id = ? AND state = ? AND kind = ?", kind, id, QuestionOpen,
+		QuestionOrdinary); err != nil {
+		return fmt.Errorf("bind the kind of question %d: %w", id, err)
+	}
+	return nil
+}
+
+// AnswerOffer is an answer from Slack: the click's Receipt, the question it
+// was offered for (its task, revision, position and the hash of its text)
+// and the Answer, the label of an option (Option) or free text.
+type AnswerOffer struct {
+	Receipt         string
+	TaskID          int64
+	Revision, Index int
+	TextHash        string
+	Answer          string
+	Option          bool
+}
+
+// TakeOffer answers the question of offer o and binds its receipt, in one
+// transaction. first is false when the receipt gave this answer before:
+// nothing is stored, and result is what KeepReceiptResult kept for it ("":
+// a restart came before that). It returns ErrReceiptUsed for a receipt of
+// another answer, ErrNotFound for no such task or question,
+// ErrStaleRevision when the questions changed (a newer revision, or another
+// text), AlreadyAnsweredError when the question is answered, ErrConflict
+// when the task ended, and ErrNotOrdinary when the question, or the option,
+// is a decision. An option that the question does not have is
+// ErrStaleRevision.
+func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string, first bool, err error) {
+	if o.Receipt == "" || strings.TrimSpace(o.Answer) == "" {
+		return "", false, fmt.Errorf("take an offer of task %d: a receipt and an answer are required", o.TaskID)
+	}
+	err = r.tx(ctx, func(tx *sql.Tx) error {
+		q, err := scanQuestion(tx.QueryRowContext(ctx, "SELECT "+questionColumns+" FROM questions WHERE task_id = ? AND revision = ? AND idx = ?",
+			o.TaskID, o.Revision, o.Index))
+		if err != nil {
+			return notFound(err, "question of task", o.TaskID)
+		}
+		var id int64
+		var answer string
+		switch err := tx.QueryRowContext(ctx, "SELECT question_id, answer, result FROM answer_receipts WHERE receipt = ?", o.Receipt).
+			Scan(&id, &answer, &result); {
+		case err == nil && (id != q.ID || answer != o.Answer):
+			return ErrReceiptUsed
+		case err == nil:
+			return nil
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		if err := offerFits(ctx, tx, q, o); err != nil {
+			return err
+		}
+		first = true
+		now := store.FormatTime(r.now())
+		res, err := tx.ExecContext(ctx, "UPDATE questions SET answer = ?, state = ?, answered_at = ?, answered_via = ?, took_recommendation = "+
+			tookRecommendation+" WHERE id = ? AND state = ?", o.Answer, QuestionAnswered, now, AnsweredViaSlack, o.Answer, q.ID, QuestionOpen)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return ErrConflict
+		}
+		if err := addAnswer(ctx, tx, q.ID, o.Answer, AnsweredByYou, now); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO answer_receipts (receipt, question_id, answer, at) VALUES (?, ?, ?, ?)", o.Receipt, q.ID, o.Answer, now)
+		return mapErr(err)
+	})
+	if err != nil {
+		return "", false, fmt.Errorf("take an offer of task %d: %w", o.TaskID, err)
+	}
+	return result, first, nil
+}
+
+// offerFits is why offer o may not answer q, nil when it may (TakeOffer).
+func offerFits(ctx context.Context, tx *sql.Tx, q Question, o AnswerOffer) error {
+	if QuestionTextHash(q.Text) != o.TextHash {
+		return ErrStaleRevision
+	}
+	if q.State == QuestionAnswered {
+		return AlreadyAnsweredError{Answer: q.Answer}
+	}
+	var rev int
+	var state string
+	if err := tx.QueryRowContext(ctx, "SELECT question_rev, state FROM tasks WHERE id = ?", o.TaskID).Scan(&rev, &state); err != nil {
+		return notFound(err, "task", o.TaskID)
+	}
+	switch {
+	case state == TaskDone || state == TaskStopped:
+		return fmt.Errorf("%w: the task is %s, its questions are closed", ErrConflict, state)
+	case rev != o.Revision || q.State != QuestionOpen:
+		return ErrStaleRevision
+	case q.Kind != QuestionOrdinary:
+		return ErrNotOrdinary
+	case !o.Option:
+		return nil
+	}
+	i := slices.IndexFunc(q.Options, func(x Option) bool { return x.Label == o.Answer })
+	switch {
+	case i < 0:
+		return ErrStaleRevision
+	case q.Options[i].Effect != OptionText:
+		return ErrNotOrdinary
+	}
+	return nil
+}
+
+// KeepReceiptResult keeps result as the first result of receipt, which the
+// same receipt gets again (TakeOffer). A result kept before stays.
+func (r *Registry) KeepReceiptResult(ctx context.Context, receipt, result string) error {
+	if _, err := r.db.ExecContext(ctx, "UPDATE answer_receipts SET result = ? WHERE receipt = ? AND result = ''", result, receipt); err != nil {
+		return fmt.Errorf("keep the result of a receipt: %w", err)
+	}
+	return nil
+}

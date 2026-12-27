@@ -56,6 +56,12 @@ type AnswerPayload struct {
 	Needless map[int]string
 	Surface  string
 	Shown    time.Time `json:",omitzero"`
+	// Receipt, By and Expect are an answer from Slack's (SurfaceSlack), which
+	// needs all three: the click's id, who clicked and what the button was
+	// made for. An answer of any other surface that names one is refused.
+	Receipt string        `json:",omitempty"`
+	By      *AnswerBy     `json:",omitempty"`
+	Expect  *AnswerExpect `json:",omitempty"`
 }
 
 // askPrefix starts an answer that asks someone else (AnswerPayload).
@@ -125,12 +131,7 @@ func (e *Engine) answer(ctx context.Context, p AnswerPayload) error {
 	if p.Revision != t.QuestionRev {
 		return changedAt(t, all)
 	}
-	byIndex := map[int]registry.Question{}
-	for _, q := range all {
-		if q.Revision == t.QuestionRev {
-			byIndex[q.Index] = q
-		}
-	}
+	byIndex := questionsOfRev(all, t.QuestionRev)
 	question := func(idx int) (registry.Question, error) {
 		q, ok := byIndex[idx]
 		if !ok {
@@ -226,6 +227,26 @@ func (e *Engine) answer(ctx context.Context, p AnswerPayload) error {
 			return err
 		}
 	}
+	return e.taken(ctx, t, p, byIndex, take, asks)
+}
+
+// questionsOfRev are the questions of all in revision rev, by index.
+func questionsOfRev(all []registry.Question, rev int) map[int]registry.Question {
+	byIndex := map[int]registry.Question{}
+	for _, q := range all {
+		if q.Revision == rev {
+			byIndex[q.Index] = q
+		}
+	}
+	return byIndex
+}
+
+// taken does what follows the answers take (stored) and the asks of batch p
+// of task t, whose questions are byIndex: it records the asks, writes
+// answers.md, records when the batch was shown and each input, and moves the
+// task (afterAnswers). A batch that came again after a restart takes none.
+func (e *Engine) taken(ctx context.Context, t registry.Task, p AnswerPayload, byIndex map[int]registry.Question, take map[int]string,
+	asks []pendingAsk) error {
 	if err := e.recordAsks(ctx, t, asks, take); err != nil {
 		return err
 	}
@@ -465,7 +486,7 @@ func (e *Engine) linkedByAnswer(ctx context.Context, t registry.Task) (bool, err
 		return false, err
 	}
 	return slices.ContainsFunc(qs, func(q registry.Question) bool {
-		if !isWhichIssue(q) || q.State != registry.QuestionAnswered {
+		if !isWhichIssue(q) || q.State != registry.QuestionAnswered || !q.Decides(registry.QuestionIntake) {
 			return false
 		}
 		key, err := e.namedIssue(t, q, q.Answer)
@@ -509,7 +530,7 @@ func (e *Engine) linkedAt(ctx context.Context, t registry.Task) (time.Time, erro
 		return time.Time{}, err
 	}
 	for _, q := range slices.Backward(qs) {
-		if isWhichIssue(q) && q.State == registry.QuestionAnswered {
+		if isWhichIssue(q) && q.State == registry.QuestionAnswered && q.Decides(registry.QuestionIntake) {
 			return q.Answered, nil
 		}
 	}
@@ -550,12 +571,12 @@ func (e *Engine) askIssueAgain(ctx context.Context, t registry.Task, cause error
 	if last.State != registry.QuestionOpen || last.Revision != t.QuestionRev {
 		q := registry.Question{Text: last.Text, Context: cause.Error() + ": type the key again or answer " + noIssue,
 			Example: last.Example, Options: last.Options, Recommended: last.Recommended, Why: last.Why, RaisedBy: intakeRole,
-			Evidence: last.Evidence}
+			Evidence: last.Evidence, Kind: registry.QuestionIntake}
 		if q.Recommended >= 0 && q.Recommended < len(q.Options) && ParseStart(q.Options[q.Recommended].Label, e.trackers(t.Repo)).Key == t.JiraKey {
 			q.Recommended = slices.IndexFunc(q.Options, func(o registry.Option) bool { return o.Label == noIssue })
 			q.Why = r.name + " cannot show the issue it named"
 		}
-		if err := e.storeBatch(ctx, t, []registry.Question{q}, cause.Error()); err != nil {
+		if err := e.storeBatch(ctx, t, []registry.Question{withKind(q, registry.QuestionIntake)}, cause.Error()); err != nil {
 			return err
 		}
 	}
@@ -651,9 +672,21 @@ func (e *Engine) afterAnswers(ctx context.Context, t registry.Task) error {
 // answerRequest answers a ReqAnswer: answer, then what it did and what the
 // task waits on now.
 func (e *Engine) answerRequest(ctx context.Context, p AnswerPayload) (string, error) {
+	if p.Surface == SurfaceSlack {
+		return e.answerFromSlack(ctx, p)
+	}
+	if p.Receipt != "" || p.By != nil || p.Expect != nil {
+		return "", fmt.Errorf("a receipt, who clicked and what a button was made for come with the surface %s alone", SurfaceSlack)
+	}
 	if err := e.answer(ctx, p); err != nil {
 		return "", err
 	}
+	return e.answered(ctx, p)
+}
+
+// answered says what batch p did, once taken, and what its task waits on
+// now.
+func (e *Engine) answered(ctx context.Context, p AnswerPayload) (string, error) {
 	t, err := e.reg.TaskByID(ctx, p.TaskID)
 	if err != nil {
 		return "", err
@@ -724,6 +757,10 @@ func (e *Engine) recordAsks(ctx context.Context, t registry.Task, asks []pending
 		}
 		if err := fsx.WriteFileAtomic(filepath.Join(dir, name), []byte(strings.TrimRight(text, "\n")+"\n"), 0o600); err != nil {
 			return fmt.Errorf("write the comment for %s: %w", a.login, err)
+		}
+		// Before the ask: a question that waits on someone else takes no answer from Slack.
+		if err := e.reg.BindQuestionKind(ctx, a.q.ID, registry.QuestionAsked); err != nil {
+			return err
 		}
 		have[QuestionKey(a.q.Text)] = ask{RaisedBy: a.q.RaisedBy, Text: a.q.Text, Login: a.login, Comment: name, At: e.now()}
 	}

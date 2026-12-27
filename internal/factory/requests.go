@@ -199,6 +199,10 @@ func (e *Engine) handleRequest(ctx context.Context, q registry.Request) {
 			e.complete(context.WithoutCancel(ctx), q, fmt.Errorf("the factory daemon failed on this request: %s", msg), "")
 		}
 	}()
+	if err := notFromSlack(q); err != nil { // answers_slack.go
+		e.complete(ctx, q, err, "")
+		return
+	}
 	switch q.Kind {
 	case ReqStop:
 		respond(e, ctx, q, e.stopTask)

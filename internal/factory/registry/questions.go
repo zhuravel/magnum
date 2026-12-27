@@ -30,10 +30,13 @@ const (
 )
 
 // Option is one answer a question offers: its label, and what it means for
-// the question's example.
+// the question's example. Effect is what the factory's code does with it
+// (OptionText: nothing but hand it to the agents as an answer); no JSON
+// carries it, so an agent's file never sets it.
 type Option struct {
-	Label string `json:"label"`
-	Means string `json:"means"`
+	Label  string `json:"label"`
+	Means  string `json:"means"`
+	Effect string `json:"-"`
 }
 
 // Question is one question of a task to the operator. A revision is the set
@@ -75,6 +78,13 @@ type Question struct {
 	// overrode (Overridden).
 	AnsweredBy string
 	CiteID     int64
+	// Kind is what the question is, as the factory's code made it
+	// (QuestionOrdinary, or the decision its answer makes; "" is not known
+	// and no ordinary one). A revision that carries the question keeps it.
+	Kind string
+	// AnsweredVia is AnsweredViaSlack for an answer from Slack, "" for any
+	// other (Decides).
+	AnsweredVia string
 }
 
 // Who gave an answer (Question.AnsweredBy, AnswerEdit.By): you, or the
@@ -94,19 +104,23 @@ func (q Question) FromPast() bool {
 // gave from your past answers: it keeps the cite you overrode.
 func (q Question) Overridden() bool { return q.CiteID > 0 && q.AnsweredBy == AnsweredByYou }
 
-const questionColumns = "id, task_id, revision, idx, text, context, example, options_json, recommended, why, answer, state, raised_by, evidence, asked_at, shown_at, answered_at, took_recommendation, flag, flag_why, voided_by, answered_by, cite_id"
+const questionColumns = "id, task_id, revision, idx, text, context, example, options_json, recommended, why, answer, state, raised_by, evidence, asked_at, shown_at, answered_at, took_recommendation, flag, flag_why, voided_by, answered_by, cite_id, kind, effects_json, answered_via"
 
 func scanQuestion(sc scanner) (Question, error) {
 	var q Question
-	var options string
+	var options, effects string
 	err := sc.Scan(&q.ID, &q.TaskID, &q.Revision, &q.Index, &q.Text, &q.Context, &q.Example, &options,
 		&q.Recommended, &q.Why, &q.Answer, &q.State, &q.RaisedBy, &q.Evidence, timeCol{&q.Asked}, timeCol{&q.Shown},
-		timeCol{&q.Answered}, &q.TookRecommendation, &q.Flag, &q.FlagWhy, &q.VoidedBy, &q.AnsweredBy, &q.CiteID)
+		timeCol{&q.Answered}, &q.TookRecommendation, &q.Flag, &q.FlagWhy, &q.VoidedBy, &q.AnsweredBy, &q.CiteID,
+		&q.Kind, &effects, &q.AnsweredVia)
 	if err != nil {
 		return Question{}, err
 	}
 	if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
 		return Question{}, fmt.Errorf("question %d: options: %w", q.ID, err)
+	}
+	if err := setEffects(q.Options, effects); err != nil {
+		return Question{}, fmt.Errorf("question %d: effects: %w", q.ID, err)
 	}
 	if len(q.Options) == 0 {
 		q.Options = nil
@@ -131,8 +145,8 @@ const tookRecommendation = "COALESCE(CASE WHEN recommended >= 0 THEN trim(?) = t
 // ReplaceQuestions stores qs as revision rev of the task's questions and
 // voids the open questions of every earlier revision (answered ones stay),
 // recording rev as the voiding revision. Each question's Index is its position
-// in qs, whatever it carries; its State is open; RaisedBy and Evidence are
-// kept. rev must be above the task's newest revision (ErrStaleRevision), so a
+// in qs, whatever it carries; its State is open; RaisedBy, Evidence, its
+// Kind and its options' effects are kept. rev must be above the task's newest revision (ErrStaleRevision), so a
 // caller asks for newest+1, and it becomes the task's newest even when qs is
 // empty: an empty qs voids the open questions and asks nothing. A question
 // needs Text, and Recommended must be -1 or an index into its Options.
@@ -140,7 +154,7 @@ func (r *Registry) ReplaceQuestions(ctx context.Context, taskID int64, rev int, 
 	if rev < 1 {
 		return fmt.Errorf("replace questions of task %d: %w: revision %d", taskID, ErrStaleRevision, rev)
 	}
-	optionsJSON := make([]string, len(qs))
+	optionsJSON, effects := make([]string, len(qs)), make([]string, len(qs))
 	for i, q := range qs {
 		if strings.TrimSpace(q.Text) == "" {
 			return fmt.Errorf("replace questions of task %d: question %d has no text", taskID, i)
@@ -153,6 +167,9 @@ func (r *Registry) ReplaceQuestions(ctx context.Context, taskID int64, rev int, 
 			return fmt.Errorf("replace questions of task %d: %w", taskID, err)
 		}
 		optionsJSON[i] = string(b)
+		if effects[i], err = effectsJSON(q.Options); err != nil {
+			return fmt.Errorf("replace questions of task %d: %w", taskID, err)
+		}
 	}
 	return r.tx(ctx, func(tx *sql.Tx) error {
 		newest, err := newestRevision(ctx, tx, taskID)
@@ -170,9 +187,10 @@ func (r *Registry) ReplaceQuestions(ctx context.Context, taskID int64, rev int, 
 		}
 		now := store.FormatTime(r.now())
 		for i, q := range qs {
-			_, err := tx.ExecContext(ctx, `INSERT INTO questions (task_id, revision, idx, text, context, example, options_json, recommended, why, raised_by, evidence, state, asked_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				taskID, rev, i, q.Text, q.Context, q.Example, optionsJSON[i], q.Recommended, q.Why, q.RaisedBy, q.Evidence, QuestionOpen, now)
+			_, err := tx.ExecContext(ctx, `INSERT INTO questions (task_id, revision, idx, text, context, example, options_json, recommended, why, raised_by, evidence, state, asked_at, kind, effects_json)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				taskID, rev, i, q.Text, q.Context, q.Example, optionsJSON[i], q.Recommended, q.Why, q.RaisedBy, q.Evidence, QuestionOpen, now,
+				q.Kind, effects[i])
 			if err != nil {
 				return fmt.Errorf("replace questions of task %d: %w", taskID, mapErr(err))
 			}
@@ -272,7 +290,7 @@ func (r *Registry) ReviseAnswer(ctx context.Context, taskID int64, rev, idx int,
 		if current == answer {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, "UPDATE questions SET answer = ?, took_recommendation = "+tookRecommendation+" WHERE id = ?", answer, answer, id); err != nil {
+		if _, err := tx.ExecContext(ctx, "UPDATE questions SET answer = ?, answered_via = '', took_recommendation = "+tookRecommendation+" WHERE id = ?", answer, answer, id); err != nil {
 			return fmt.Errorf("revise answer of task %d: %w", taskID, err)
 		}
 		if err := addAnswer(ctx, tx, id, answer, AnsweredByYou, store.FormatTime(r.now())); err != nil {

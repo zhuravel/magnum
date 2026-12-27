@@ -50784,6 +50784,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
   factory builds a client only when one of its repositories has MySQL databases, and the slot code asked for one
   before it saw that the pool has no database template. A pool without a template now has nothing to list or to
   drop. A pool with one still refuses to go on without a client: its databases would be left behind unseen.
+- **2026-12-27: the factory takes a Slack answer only to an ordinary question.** The daemon's side of answering a
+  factory question from Slack; the Slack client comes later. It is off by default (`[buttons]`).
+  - Why a kind. Some answers do more than answer. "drop" stops the task, "skip" waives a check, `ask:<login>` asks
+    another person, and the local review matched any answered question by its text, so words typed for one question
+    could dismiss a later finding of the same title. A list of forbidden words alone does not close that.
+  - The rule. The factory's code gives each question a kind where it makes it (`questions.kind`: `ordinary`, `stop`,
+    `fault`, `reproduction`, `finding`, `intake`, `ask`) and each option an effect (`effects_json`; a stop's is what
+    `decideStop` decides on the label). An agent's questions file can set neither. A new revision that carries a
+    question keeps both. A question from before the migration, or one the factory cannot tell, has the empty kind and
+    is not ordinary. When the factory asks a decision in the words of an open ordinary question, or you ask that
+    question of someone, the open question becomes that decision.
+  - A Slack answer carries its receipt, who clicked and what the button was made for. The daemon checks the team and
+    the user against its own config first, then refuses words some reader takes as a decision, on any question. One
+    transaction then checks the revision, the text's hash, the kind and the option, stores the answer and binds the
+    receipt. The loser of two clicks hears the answer that stands. The same receipt gets its first result again, also
+    after the request's words are gone.
+  - The readers. `questions.answered_via` marks an answer from Slack, and every reader that turns an answer into a
+    decision takes such a one only on a question of its own kind (`Question.Decides`). A finding with the title of an
+    ordinary question answered in Slack is asked for itself. An answer given in magnum is read as before.
+  - Refused words are more than needed: an option an agent labels "skip" or "keep it" gets no button. A refusal costs
+    a walk to magnum; the other mistake costs a task.
+  - No other request is taken from Slack: a retry, a stop or a decision of that surface is refused by its surface.
+  Tests: internal/factory/answers_slack_test.go and answers_slack_refused_test.go, internal/factory/registry/offers_test.go,
+  internal/config/buttons_test.go. Migration 0014 of the factory's registry. No new dependency.
 
 ## Learned rules
 

@@ -1028,7 +1028,7 @@ func (e *Engine) putWhichIssue(ctx context.Context, t registry.Task, q registry.
 		e.log.Warn("ask which issue a prompt is", "task", t.ID, "err", err)
 		return
 	}
-	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, []registry.Question{q}); err != nil {
+	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, []registry.Question{withKind(q, registry.QuestionIntake)}); err != nil {
 		e.log.Warn("ask which issue a prompt is", "task", t.ID, "err", err)
 	}
 }

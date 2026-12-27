@@ -181,7 +181,8 @@ func (e *Engine) reproductionAnswered(ctx context.Context, t registry.Task, at t
 		return false, err
 	}
 	return slices.ContainsFunc(qs, func(q registry.Question) bool {
-		return q.State == registry.QuestionAnswered && q.Answered.After(at) && offersReproduction(q.Options)
+		return q.State == registry.QuestionAnswered && q.Answered.After(at) && offersReproduction(q.Options) &&
+			q.Decides(registry.QuestionReproduction)
 	}), nil
 }
 
@@ -199,7 +200,7 @@ func (e *Engine) dropIfAnswered(ctx context.Context, t registry.Task) (dropped b
 		if !offersReproduction(q.Options) {
 			continue
 		}
-		if q.State != registry.QuestionAnswered || !isDrop(q.Answer) {
+		if q.State != registry.QuestionAnswered || !isDrop(q.Answer) || !q.Decides(registry.QuestionReproduction) {
 			return false, nil
 		}
 		return true, e.endTask(ctx, t, "dropped by you: the bug did not reproduce",
@@ -219,7 +220,7 @@ func (e *Engine) askReproduction(ctx context.Context, t registry.Task, dir strin
 			q = toQuestion(qs[i], e.reportRole(ctx, t, qs[i].RaisedBy))
 		}
 	}
-	if err := e.storeBatch(ctx, t, []registry.Question{q}, "the report names no reproduction"); err != nil {
+	if err := e.storeBatch(ctx, t, []registry.Question{withKind(q, registry.QuestionReproduction)}, "the report names no reproduction"); err != nil {
 		return err
 	}
 	_, err := e.awaitAnswers(ctx, t)
@@ -489,10 +490,11 @@ func (e *Engine) askQuestions(ctx context.Context, t registry.Task, strict bool)
 	if err != nil {
 		return false, err
 	}
-	seen := map[string]bool{}
-	for k := range askedStates(have) {
-		seen[k] = true
+	stops, err := readStops(dir)
+	if err != nil { // no question is known to be ordinary then: each keeps the kind "" (questionOf below)
+		e.log.Warn("read the task's stops for the kinds of its questions", "task", t.ID, "err", err)
 	}
+	unread := err != nil
 	var fresh []registry.Question
 	batch := map[string]int{} // the questions of fresh, by their key
 	var from []string
@@ -506,20 +508,29 @@ func (e *Engine) askQuestions(ctx context.Context, t registry.Task, strict bool)
 			continue
 		}
 		n := len(fresh)
-		for _, q := range qs {
-			k := QuestionKey(q.Text)
+		for _, file := range qs {
+			q, k := e.questionOf(t, file, f.raisedBy, stops), QuestionKey(file.Text)
+			if unread && q.Kind == registry.QuestionOrdinary {
+				q.Kind = ""
+			}
 			if i, ok := batch[k]; ok {
+				if fresh[i].Kind == registry.QuestionOrdinary {
+					fresh[i].Kind = q.Kind // the decision one of them is
+				}
 				if raised := withRole(fresh[i].RaisedBy, f.raisedBy); raised != fresh[i].RaisedBy {
 					fresh[i].RaisedBy = raised
 					repeats++
 				}
 				continue
 			}
-			if !seen[k] {
-				seen[k] = true
-				batch[k] = len(fresh)
-				fresh = append(fresh, toQuestion(q, f.raisedBy))
+			if askedAs(have, cmp.Or(q.Kind, registry.QuestionOrdinary))[k] != "" {
+				if err := e.bindOpen(ctx, have, q); err != nil {
+					return false, err
+				}
+				continue
 			}
+			batch[k] = len(fresh)
+			fresh = append(fresh, q)
 		}
 		if len(fresh) > n {
 			from = append(from, f.name)
@@ -561,8 +572,7 @@ func (e *Engine) storeBatch(ctx context.Context, t registry.Task, qs []registry.
 	}
 	var batch []registry.Question
 	for _, q := range open {
-		batch = append(batch, registry.Question{Text: q.Text, Context: q.Context, Example: q.Example, Options: q.Options,
-			Recommended: q.Recommended, Why: q.Why, RaisedBy: q.RaisedBy, Evidence: q.Evidence})
+		batch = append(batch, carried(q))
 	}
 	batch = append(batch, qs...)
 	rev := cur.QuestionRev + 1
