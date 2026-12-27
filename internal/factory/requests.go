@@ -351,9 +351,12 @@ func (e *Engine) tryClickAgain(ctx context.Context, q registry.Request, err erro
 	if serr == nil && !stored {
 		return false
 	}
+	if serr != nil {
+		err = serr // the refusal may quote an answer
+	}
 	if _, told := e.clickTries[q.ID]; !told {
 		e.log.Warn("what follows an answer from Slack failed: it is tried again until it is done", "request", q.ID, "every", clickRetry,
-			"err", scrub.Text(errors.Join(err, serr).Error()))
+			"err", scrub.Text(err.Error()))
 	}
 	e.clickTries[q.ID] = e.now().Add(clickRetry)
 	return true

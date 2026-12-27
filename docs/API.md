@@ -20422,6 +20422,13 @@ func CheckEnd(fact string, dir string, since time.Time, roles ...string) (ok boo
     The clean and pr facts are checked by the stages that own them, not here
     (not done, saying so).
 
+func CheckImports(ctx context.Context, l paths.Layout, cfg *config.Config) (ImportCheck, error)
+    CheckImports is `magnum factory fix --imported` over the registries of
+    layout l, configured by cfg (the file's doc). It opens magnum's registry
+    read only and the factory's with mode=ro (registry.OpenReadOnly), never
+    migrating either, reads no GitHub and writes nothing, so it runs beside both
+    daemons. No factory registry has imported nothing.
+
 func CheckPrompts(cfg *config.Config) error
     CheckPrompts renders the prompt of every factory role ([[factory.role]]),
     every agents stage's own prompt (FactoryStage.Prompt), the amend turn's
@@ -20453,6 +20460,12 @@ func CodexFlagLines(ctx context.Context, cfg *config.Config, reg *registry.Regis
     registry cannot be read) or whose work the factory marked ("example/shop#7:
     Codex flagged · never reviewed again"). A PR that the watch's judge_fallback
     of cfg reviews has nothing to tell and is not named.
+
+func CompareFixes(ctx context.Context, l paths.Layout, cfg *config.Config) (FixCompare, error)
+    CompareFixes is `magnum factory fix --compare` over magnum's registry of
+    layout l, configured by cfg (the file's doc). It opens magnum's registry
+    read only and never migrates it, opens no registry of the factory's, reads
+    no GitHub, runs no git and writes nothing, so it runs beside both daemons.
 
 func ConfirmSentence(t registry.Task, frees string, starts string) string
     ConfirmSentence is the y/N question of the ready card's push: the branch it
@@ -20714,17 +20727,51 @@ func ReadDrain(l paths.Layout) (string, error)
     ReadDrain is the drain asked of the factory daemon of layout l ("" for
     none).
 
+func ReadHolds(l paths.Layout) ([]Hold, error)
+    ReadHolds are the holds of the machine in force as the factory daemon last
+    saved them (holds.json in layout l): the running daemon's, which saves them
+    before it writes its pidfile (a write that fails leaves the last run's until
+    a tick saves them).
+
+func ReadMemProcs(ctx context.Context, r execx.Runner) ([]MemProc, error)
+    ReadMemProcs reads the process table through r for the memory hold:
+    `ps -A -o pid= -o ppid= -o rss= -o etime= -o comm=` for the ids,
+    the resident memory, the ages and the names (each through execx.Redact),
+    then `ps -A -o pid= -o args=` to tell the brokers, both in the C locale,
+    each column under its own -o (execx.PsColumns). The arguments stay here:
+    only whether they name a broker leaves. It runs nothing else. A line it
+    cannot read is skipped.
+
+func ReadNeeds(l paths.Layout) (NeedsRecord, bool, error)
+    ReadNeeds reads needs.json in layout l; ok is false when there is none.
+    The record is the running daemon's only when its PID is.
+
 func ReadPause(l paths.Layout) (string, error)
     ReadPause is the pause asked of the factory daemon of layout l ("" for
     none).
+
+func ReadReadyCard(l paths.Layout, id int64) (ReadyCardFile, error)
+    ReadReadyCard reads the ready card of task id in layout l.
 
 func ReadRebootDrain(l paths.Layout) (string, error)
     ReadRebootDrain is the drain for a reboot asked of the factory daemon of
     layout l ("" for none).
 
+func ReadScreenFocus(l paths.Layout) (FocusPayload, error)
+    ReadScreenFocus is the screen's latest focus as the daemon keeps it
+    (Layout.FactoryFocus); none yet is the zero FocusPayload, which is not Live.
+
 func ReadSeen(l paths.Layout) (time.Time, error)
     ReadSeen is when you last saw the factory screen's home, as SaveSeen kept it
     in layout l; the zero time before the first.
+
+func ReadTick(l paths.Layout) (TickRecord, bool, error)
+    ReadTick reads the factory daemon's last tick in layout l; ok is false when
+    no daemon of this build has ticked there.
+
+func ReadWork(l paths.Layout) (WorkRecord, bool, error)
+    ReadWork reads the record the factory daemon of layout l keeps; ok is false
+    when there is none (no daemon of this build runs, or it stopped).
 
 func ReadyFlags(l paths.Layout, cfg *config.Config, tasks []registry.Task, t registry.Task, card ReadyCardFile) (flags []string, noPush string)
     ReadyFlags are the FLAGS of task t's ready card as the screen's ready card
@@ -20815,6 +20862,17 @@ func SaveSeen(l paths.Layout, at time.Time) error
     forward: an earlier time than the one kept changes nothing, and two screens
     saving at once take turns on a lock of the file's own, so the later time
     stays.
+
+func ScanMigrations(checkout string, added []string, repo config.FactoryRepo) ([]MigrationFlag, error)
+    ScanMigrations reads each of added (paths of migrations relative to
+    checkout, the task's copy at the head) and names it with its flags,
+    in order. The marker comes from repo's ghost_marker (none: no migration
+    is a gh-ost one), the sizes from its table_stats file in the checkout and
+    its large_table_rows (none: no table is large); a table_stats file that
+    is missing or not JSON is an error (a tableStatsError: the config's or the
+    machine's), since the sizes cannot be told. A migration that is no gh-ost
+    one and that the precheck has no databases for (migrationDatabases) has its
+    folder as NoDatabases.
 
 func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store, now, lastSeen time.Time, o ScreenOptions) (tui.FactoryData, error)
     ScreenData is the factory screen's data at now for an operator last seen
@@ -21592,12 +21650,6 @@ type FixCompare struct {
     apart and why; and how many differences no normalization explains (the
     command exits 1 on any, and on a PR listed apart as a failure).
 
-func CompareFixes(ctx context.Context, l paths.Layout, cfg *config.Config) (FixCompare, error)
-    CompareFixes is `magnum factory fix --compare` over magnum's registry of
-    layout l, configured by cfg (the file's doc). It opens magnum's registry
-    read only and never migrates it, opens no registry of the factory's, reads
-    no GitHub, runs no git and writes nothing, so it runs beside both daemons.
-
 type FixDecidePayload struct {
 	PRRef
 	Decide  []FixDecision
@@ -21923,10 +21975,6 @@ type FocusPayload struct {
     (Focused) or lost its terminal's focus at At. It carries no words and is no
     input of yours.
 
-func ReadScreenFocus(l paths.Layout) (FocusPayload, error)
-    ReadScreenFocus is the screen's latest focus as the daemon keeps it
-    (Layout.FactoryFocus); none yet is the zero FocusPayload, which is not Live.
-
 func (f FocusPayload) Live() bool
     Live reports whether f is the focus of a screen that still runs: it is
     focused, and its process lives as a magnum process (a pid reused by another
@@ -22016,12 +22064,6 @@ type Hold struct {
     for the check ("waits for the first check of MySQL on 127.0.0.1:3306"),
     and it is never said as needing you.
 
-func ReadHolds(l paths.Layout) ([]Hold, error)
-    ReadHolds are the holds of the machine in force as the factory daemon last
-    saved them (holds.json in layout l): the running daemon's, which saves them
-    before it writes its pidfile (a write that fails leaves the last run's until
-    a tick saves them).
-
 func StoppingHold(hs []Hold, t registry.Task) (Hold, bool)
     StoppingHold is the hold in hs that stops the next step of task t: t is a
     task the loop advances (active, or waiting) that names no wait of its own.
@@ -22062,13 +22104,6 @@ type ImportCheck struct {
     how many the import took; each PR with a difference or a record the factory
     moved since its import; each PR listed apart and why; and the differences,
     a failure apart included (the command exits 1 on any).
-
-func CheckImports(ctx context.Context, l paths.Layout, cfg *config.Config) (ImportCheck, error)
-    CheckImports is `magnum factory fix --imported` over the registries of
-    layout l, configured by cfg (the file's doc). It opens magnum's registry
-    read only and the factory's with mode=ro (registry.OpenReadOnly), never
-    migrating either, reads no GitHub and writes nothing, so it runs beside both
-    daemons. No factory registry has imported nothing.
 
 type ImportDiff struct {
 	Kind     string `json:"kind"`
@@ -22257,15 +22292,6 @@ type MemProc struct {
     resident memory in bytes, its executable's base name (never its arguments),
     whether it is a Codex app-server broker and how long it has run.
 
-func ReadMemProcs(ctx context.Context, r execx.Runner) ([]MemProc, error)
-    ReadMemProcs reads the process table through r for the memory hold:
-    `ps -A -o pid= -o ppid= -o rss= -o etime= -o comm=` for the ids,
-    the resident memory, the ages and the names (each through execx.Redact),
-    then `ps -A -o pid= -o args=` to tell the brokers, both in the C locale,
-    each column under its own -o (execx.PsColumns). The arguments stay here:
-    only whether they name a broker leaves. It runs nothing else. A line it
-    cannot read is skipped.
-
 type MergeGit interface {
 	fixwork.IsolatedGit
 	IsolatedWrite(ctx context.Context, dir string, fn func(iso string) error) error
@@ -22351,17 +22377,6 @@ type MigrationFlag struct {
     more than one table. NoDatabases is its folder when no databases are set for
     it (migrationDatabases): the precheck does not run it, and says so.
 
-func ScanMigrations(checkout string, added []string, repo config.FactoryRepo) ([]MigrationFlag, error)
-    ScanMigrations reads each of added (paths of migrations relative to
-    checkout, the task's copy at the head) and names it with its flags,
-    in order. The marker comes from repo's ghost_marker (none: no migration
-    is a gh-ost one), the sizes from its table_stats file in the checkout and
-    its large_table_rows (none: no table is large); a table_stats file that
-    is missing or not JSON is an error (a tableStatsError: the config's or the
-    machine's), since the sizes cannot be told. A migration that is no gh-ost
-    one and that the precheck has no databases for (migrationDatabases) has its
-    folder as NoDatabases.
-
 func (f MigrationFlag) Problems() []string
     Problems are what the lint flags in f, in plain words; none for a migration
     it lets go.
@@ -22387,10 +22402,6 @@ type NeedsRecord struct {
     NeedsRecord is needs.json (paths.Layout.FactoryNeeds): what waits on you
     as the daemon of pid PID listed it at At, the last time the list changed,
     oldest wait first.
-
-func ReadNeeds(l paths.Layout) (NeedsRecord, bool, error)
-    ReadNeeds reads needs.json in layout l; ok is false when there is none.
-    The record is the running daemon's only when its PID is.
 
 type OldGuard struct {
 	Path string
@@ -23271,9 +23282,6 @@ type ReadyCardFile struct {
     nil for none, and the stack the change starts from (stack.go: the task it is
     stacked on and that task's settled head), nil for none.
 
-func ReadReadyCard(l paths.Layout, id int64) (ReadyCardFile, error)
-    ReadReadyCard reads the ready card of task id in layout l.
-
 type Reservation struct {
 	TaskID int64
 	Copy   string
@@ -23820,10 +23828,6 @@ type TickRecord struct {
     when (zero while it runs: a tick may block inside its stages, so `factory
     install` waits for the new daemon's first tick to end).
 
-func ReadTick(l paths.Layout) (TickRecord, bool, error)
-    ReadTick reads the factory daemon's last tick in layout l; ok is false when
-    no daemon of this build has ticked there.
-
 type VerdictDiff struct {
 	Field     string `json:"field"`
 	Magnum    string `json:"magnum"`
@@ -23861,10 +23865,6 @@ type WorkRecord struct {
     and its acknowledgement of the drain for a reboot that holds (control.go;
     nil for none). DrainWaits are the fix loops that wait on the drain itself,
     by their PR work's id (DrainWait); none in a record of an older build.
-
-func ReadWork(l paths.Layout) (WorkRecord, bool, error)
-    ReadWork reads the record the factory daemon of layout l keeps; ok is false
-    when there is none (no daemon of this build runs, or it stopped).
 
 ```
 

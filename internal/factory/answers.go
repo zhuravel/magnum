@@ -254,7 +254,11 @@ func (e *Engine) taken(ctx context.Context, t registry.Task, p AnswerPayload, by
 			return err
 		}
 	}
-	if err := e.writeAnswers(ctx, t); err != nil {
+	write := e.writeAnswers
+	if surface == SurfaceSlack { // what fails after a click is tried again (tryClickAgain)
+		write = e.putAnswers
+	}
+	if err := write(ctx, t); err != nil {
 		return err
 	}
 	if !p.Shown.IsZero() {
@@ -840,7 +844,21 @@ func (e *Engine) writeAsks(id int64, asks map[string]ask) error {
 	return fsx.WriteFileAtomic(filepath.Join(e.d.Layout.FactoryTaskDir(id), asksFile), append(b, '\n'), 0o600)
 }
 
-// writeAnswers writes answers.md, every answered question of task t and
+// unrecorded is why answers.md, which is written, has no record.
+type unrecorded struct{ error }
+
+// writeAnswers is putAnswers for whoever does not try again: a record that
+// fails is a warning, since the answers are stored and written.
+func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
+	err := e.putAnswers(ctx, t)
+	if _, ok := errors.AsType[unrecorded](err); ok {
+		e.log.Warn("record an artifact", "task", t.ID, "file", answersFile, "err", err)
+		return nil
+	}
+	return err
+}
+
+// putAnswers writes answers.md, every answered question of task t and
 // your answer, oldest first, then each open question coding went on the
 // recommended answer of (provisionalMarkdown), then the findings of the
 // local review whose decline by the writer you accepted (acceptedMarkdown),
@@ -848,7 +866,7 @@ func (e *Engine) writeAsks(id int64, asks map[string]ask) error {
 // end fact must be newer), and it is recorded as an artifact. A task you
 // answered nothing, coding went on no answer of and you accepted no decline
 // of has none.
-func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
+func (e *Engine) putAnswers(ctx context.Context, t registry.Task) error {
 	qs, err := e.reg.Questions(ctx, t.ID)
 	if err != nil {
 		return err
@@ -887,7 +905,10 @@ func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
 	}
 	// Also for a file that holds the text already: a restart may have come before its record.
 	sum := sha256.Sum256([]byte(text))
-	return e.reg.RecordArtifact(ctx, registry.Artifact{TaskID: t.ID, Kind: "answers", Path: answersFile, SHA256: hex.EncodeToString(sum[:])})
+	if err := e.reg.RecordArtifact(ctx, registry.Artifact{TaskID: t.ID, Kind: "answers", Path: answersFile, SHA256: hex.EncodeToString(sum[:])}); err != nil {
+		return unrecorded{err}
+	}
+	return nil
 }
 
 // answersMarkdown is answers.md of questions qs (registry.AnswersMarkdown,

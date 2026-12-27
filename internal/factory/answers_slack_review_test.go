@@ -3,6 +3,7 @@ package factory
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -424,6 +425,70 @@ func TestAWrittenAnswerIsRecordedToo(t *testing.T) {
 	execSQL(t, db, "DROP TRIGGER lose_answers")
 	h.clock.Add(clickRetry)
 	handled(registry.RequestDone, 1)
+}
+
+// An answer in magnum whose answers.md is written and not recorded is done
+// all the same: nothing tries it again, so your input is kept and the task
+// goes on.
+func TestAnAnswerInMagnumGoesOnWithoutTheRecordOfItsFile(t *testing.T) {
+	h, db, _, _ := recordHarness(t, "PR-12686", "PR-12687")
+	id := h.gateTask("PR-12688", "feature", whenQuestion).ID
+	h.tick()
+	execSQL(t, db, `CREATE TRIGGER lose_answers BEFORE INSERT ON artifacts WHEN NEW.kind = 'answers' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+	h.mustAnswer(AnswerPayload{TaskID: id, Revision: 1, Answers: map[int]string{0: "Only paid orders"}})
+	if got := h.reload(id); got.State != registry.TaskActive {
+		t.Errorf("the task is %s waiting %q, want it at work", got.State, got.WaitsWhat)
+	}
+	if ins := h.answerInputs(id); len(ins) != 1 {
+		t.Errorf("inputs %+v, want your answer", ins)
+	}
+}
+
+// A click whose receipt cannot be read waits, and the log says only why the
+// read failed: the refusal quotes the answer that stands.
+func TestAReceiptThatCannotBeReadLogsNoAnswer(t *testing.T) {
+	h := newHarness(t)
+	var log bytes.Buffer
+	h.e.log = slog.New(slog.NewTextHandler(&log, nil))
+	ctx, cancel := context.WithCancel(h.ctx)
+	cancel() // the daemon stops
+	refusal := errors.New(alreadyAnsweredPrefix + `"Tell the bakery on Main Street"`)
+	if !h.e.tryClickAgain(ctx, registry.Request{ID: 1, Kind: ReqAnswer, Receipt: "click"}, refusal) {
+		t.Error("the click does not wait for its next try")
+	}
+	if got := log.String(); !strings.Contains(got, "context canceled") || strings.Contains(got, "bakery") {
+		t.Errorf("the log says %s, want the read's error alone", got)
+	}
+}
+
+// A round that an older build left in review-<n>.json, its questions in a
+// file it had not asked yet, has them asked as findings before the writer's
+// turn: your "change it" makes the finding the writer's to fix.
+func TestARoundOfAnOlderBuildAsksItsFindings(t *testing.T) {
+	h := newHarness(t)
+	task := h.kindTask("PR-12690", "feature", "local_review")
+	cy, err := h.reg.BeginCycle(h.ctx, task.ID, "abc1234", "skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := ReviewItem{ID: "F1", Title: whenQuestion.Text, Question: true}
+	h.taskFile(task.ID, "questions-local_review.json", questionsJSON(t, reviewQuestion(item, 1, 1)))
+	rf := ReviewFile{Round: 1, Findings: []ReviewItem{item}}
+	pass := func() {
+		t.Helper()
+		if _, err := h.e.fixPhase(h.ctx, h.reload(task.ID), config.FactoryStage{Name: "local_review", Type: config.FactoryStageReview}, cy, rf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass()
+	pass()
+	if qs := h.newestQuestions(task.ID); len(qs) != 1 || qs[0].Revision != 1 || qs[0].Kind != registry.QuestionFinding {
+		t.Fatalf("questions %+v, want the finding, asked once", qs)
+	}
+	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 1, Answers: map[int]string{0: changeIt}})
+	if live, err := h.e.liveIDs(h.ctx, h.reload(task.ID), rf); err != nil || !slices.Equal(live, []string{"F1"}) {
+		t.Errorf("the writer must fix %v (%v), want the finding", live, err)
+	}
 }
 
 // slowLog moves the clock at each record, as a request that takes minutes.
