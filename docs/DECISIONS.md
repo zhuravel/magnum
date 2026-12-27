@@ -30368,6 +30368,42 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestTheFileOfWhatWaitsOnYouFollowsTheWaitsWhileTheirCountHolds,
   TestAHungWriteOfTheFileOfWhatWaitsOnYouHoldsNoTick (engine). No new dependencies.
 
+- **magnum takes two acts from a click in Slack: a review of a parked PR again, and the release of a held slot
+  (2026-12-27).** Both are safe to do from a phone only when the button means exactly what it showed, so a click carries
+  what its button was made for (`Expect`) and the daemon compares it with its own rows. The requests of the CLI, the
+  screens and the factory are as before; every other request that says it is from Slack is refused. The buttons
+  themselves come later: `OfferReviewAgain` and `OfferRelease` (`internal/engine`) say what may be offered or why not.
+  - **One receipt acts once.** `requests.receipt` is unique, and `click_receipts` (migration 0034) records what the
+    click did, in the transaction that compares the offer and changes the state. The record is no part of the payload,
+    which is emptied early. Both rows stay for at least 90 days after the click ended (`store.ClickKeep`), whatever
+    `keep_requests` says. A click whose request waited more than 30 minutes is refused: whoever clicked was told that
+    nothing was done. The daemon checks the team and the user against `[buttons]` before anything else.
+  - **A review is bound to its head and its attention.** The transaction compares the head, the attention's kind and its
+    start, and puts the PR in the queue as an ordinary forced review. The open click then binds the round: the target,
+    the checkout and each switch to another head look at the PR's head, and another one ends the click with "the PR has a
+    newer commit", posts nothing, and gives the PR back to its usual course. The registry holds the click, so the next
+    daemon binds its round too. Unlike `magnum review`, it passes no pause, pin, hold, snooze or mute, and clears no flag.
+    **Limit:** a judge that has its prompt when the push comes may still post its review of the older head, as in every
+    round.
+  - **Only three attentions have the button:** a failed round, an overloaded model, a judge that posted nothing. A login,
+    a held review, a fix, a busy shell or agent, a missing right have another remedy, which a new round does not give.
+  - **A release has nothing to save.** `magnum release` saves what the checkout holds and resets it; a click refuses
+    instead (`slots.GuardClean`): any change, untracked files too, a git operation in progress, another commit than
+    magnum's, a person's agent or program. It is the eviction's release (`evictReserved`, `slots.Release`), not a second
+    one. The transaction compares the slot, its PR and its assignment, whose id is new at each hand-out, and moves the
+    slot to `releasing`, which no claim takes: that is why no new claim can race the reset. The guard runs again before
+    the sessions are parked, before a git operation would be aborted, and right before the reset, in this daemon and in
+    the next. **Limit:** a change made in the moment between that last look and the reset is saved and discarded, as by
+    `magnum release`.
+  - **What ends a release before its reset gives the slot back**, held for its PR, and it is not tried again: the card
+    says why. After the reset nothing of the PR is left in the slot, so the release goes on like every other one. A
+    session that was parked before stays parked, and resumes at the PR's next round.
+  - An older daemon refuses a request with these fields and does nothing, since `decode` knows no unknown field.
+  Rejected: a second record in the payload (emptied after days), a button for every attention (most would start a round
+  that fails the same way), and `Force` from a phone.
+  Tests: `internal/store/clicks_test.go`, `internal/engine/clicks_test.go`, `internal/engine/review_click_test.go`,
+  `internal/engine/release_click_test.go`, `internal/slots/release_click_test.go`. No new dependencies.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

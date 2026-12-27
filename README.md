@@ -7011,7 +7011,24 @@ not start.
 - **Once.** The first answer wins, from Slack or from magnum. A later click hears "already answered" with the
   answer that stands. The same click sent again gets its first result, a refusal too: press again for a new try.
 
-Nothing else is taken from Slack: a retry, a stop, a push or a decision of that surface is refused.
+Nothing else is taken from Slack there: a retry, a stop, a push or a decision of that surface is refused.
+
+The review daemon takes two acts from a click in Slack, by the same `[buttons]` and the same two ids, which it reads at
+its start. Every other request of that surface is refused. No button asks for them yet: this is the daemon's side.
+
+- **Review a parked PR again.** Only a PR that needs your attention because its round failed, the model was overloaded,
+  or the judge posted nothing. Every other attention has another remedy (a login, a decision, a Codex flag), so it is
+  answered in magnum. The click is for one commit and one attention: after a push the review ends with "the PR has a
+  newer commit" and posts nothing, also when the push comes while the round sets up or restarts. It is an ordinary
+  forced review, but it waits for your pause, snooze, mute, pin and hold, which `magnum review` passes. A judge that
+  was already asked when the push came may still post its review of the older commit.
+- **Release a held slot.** Only a slot of a pool, for the PR and the hand-out of the slot the button was made for, and
+  only when it has nothing to lose: not pinned or held, no agent at work, no program or agent of yours in it, no chat of
+  yours, no round, no fix, the commit magnum checked out, and no change in the checkout, untracked files included.
+  magnum looks again right before it resets the slot, and after a restart. What changed until then ends the release,
+  and the slot stays with its PR. `magnum release` saves such changes and goes on; a click never does.
+- **Once.** One click acts once, also over a restart. The same click again gets its first result. magnum keeps the
+  click for at least 90 days after it ended, and refuses one that waited longer than 30 minutes for the daemon.
 
 ### The alert spool: what needs you, for a watcher of the machine
 

@@ -31,7 +31,7 @@ const NewerCommit = "the PR has a newer commit"
 // when) it was offered for, for a release the slot and its assignment.
 // While EndedAt is nil the click binds what it started. Result is what it
 // was told first, Outcome how it ended, and MovedTo the other head a round
-// of its review found.
+// of its review found, or the commit its release reset the slot to.
 type Click struct {
 	Receipt        string
 	Action         string
@@ -129,12 +129,13 @@ func (s *Store) OpenReviewClicks(ctx context.Context) ([]Click, error) {
 	return collect(rows, scanClick)
 }
 
-// NoteClickMoved records that the round of the review of receipt found
-// head, another one than it was offered for: the review ends, also after a
-// restart, whatever the PR's row says by then.
-func (s *Store) NoteClickMoved(ctx context.Context, receipt, head string) error {
-	if _, err := s.db.ExecContext(ctx, "UPDATE click_receipts SET moved_to = ? WHERE receipt = ? AND ended_at IS NULL", head, receipt); err != nil {
-		return fmt.Errorf("note the newer head of a click's review: %w", err)
+// NoteClickMoved records the MovedTo of the open click of receipt. For a
+// review that is the other head its round found: the review ends, also
+// after a restart, whatever the PR's row says by then. For a release it is
+// the commit the slot was reset to: from there on the release only goes on.
+func (s *Store) NoteClickMoved(ctx context.Context, receipt, sha string) error {
+	if _, err := s.db.ExecContext(ctx, "UPDATE click_receipts SET moved_to = ? WHERE receipt = ? AND ended_at IS NULL", sha, receipt); err != nil {
+		return fmt.Errorf("note the commit a click moved to: %w", err)
 	}
 	return nil
 }
@@ -295,7 +296,7 @@ type ReleaseTake struct {
 func (s *Store) TakeReleaseClick(ctx context.Context, t ReleaseTake) (c Click, first bool, err error) {
 	t.Click.Action = ClickRelease
 	c, first, err = s.takeClick(ctx, t.Click, t.MaxAge, func(tx *sql.Tx) error {
-		if err := assignmentStands(ctx, tx, t.Click); err != nil {
+		if err := assignmentStands(ctx, tx, t.Click, SlotHeld); err != nil {
 			return err
 		}
 		u := &SlotUpdate{Update{table: slotTable}}
@@ -313,13 +314,13 @@ func (s *Store) TakeReleaseClick(ctx context.Context, t ReleaseTake) (c Click, f
 }
 
 // assignmentStands is why the slot of click c is not the one it was offered
-// for, or not free to go (OfferOverError), nil when it is.
-func assignmentStands(ctx context.Context, tx *sql.Tx, c Click) error {
+// for, in state, or not free to go (OfferOverError), nil when it is.
+func assignmentStands(ctx context.Context, tx *sql.Tx, c Click, state string) error {
 	sl, err := scanSlot(tx.QueryRowContext(ctx, "SELECT "+cols("", slotColumns)+" FROM slots WHERE id = ?", c.SlotID))
 	if err != nil {
 		return notFound(err, "slot", c.SlotID)
 	}
-	if why := slotStays(sl, c.PRID); why != "" {
+	if why := slotStays(sl, c.PRID, state); why != "" {
 		return offerOver("%s", why)
 	}
 	var assignment int64
@@ -342,16 +343,16 @@ FROM prs p WHERE p.id = ?`, append(args, c.PRID)...).Scan(&assignment, &pinned, 
 	return nil
 }
 
-// slotStays is why slot sl is no held, unpinned pool slot of the PR prID
+// slotStays is why slot sl is no unpinned pool slot of the PR prID in state
 // that nothing holds ("" when it is one).
-func slotStays(sl Slot, prID int64) string {
+func slotStays(sl Slot, prID int64, state string) string {
 	switch {
 	case sl.Kind != SlotKindPool:
 		return fmt.Sprintf("%s is a worktree of one PR, not a pool slot", sl.Name)
 	case Deref(sl.PRID) != prID:
 		return fmt.Sprintf("slot %s no longer holds the PR", sl.Name)
-	case sl.State != SlotHeld:
-		return fmt.Sprintf("slot %s is %s, not held", sl.Name, sl.State)
+	case sl.State != state:
+		return fmt.Sprintf("slot %s is %s, not %s", sl.Name, sl.State, state)
 	case sl.Pinned:
 		return fmt.Sprintf("slot %s is pinned", sl.Name)
 	case Deref(sl.HoldReason) != "":
@@ -360,12 +361,22 @@ func slotStays(sl Slot, prID int64) string {
 	return ""
 }
 
+// ReleaseClickStands is nil while the release of click c may still reset its
+// slot: the slot is releasing for the PR and the assignment of c, neither is
+// pinned, nothing holds the slot and no run of the PR is in flight. Else it
+// is an OfferOverError.
+func (s *Store) ReleaseClickStands(ctx context.Context, c Click) error {
+	return s.tx(ctx, func(tx *sql.Tx) error { return assignmentStands(ctx, tx, c, SlotReleasing) })
+}
+
 // EndReleaseClick ends the click of a release that did not go on, because
-// of why, and gives the slot back to its PR as it was (releasing to held),
-// in one transaction.
+// of why, and gives the slot back to its PR (releasing to held), in one
+// transaction. The release's own error leaves the slot's row: nothing is
+// wrong with the slot.
 func (s *Store) EndReleaseClick(ctx context.Context, c Click, why string) error {
 	err := s.tx(ctx, func(tx *sql.Tx) error {
 		u := &SlotUpdate{Update{table: slotTable}}
+		u.Set("last_error", nil)
 		if err := s.apply(ctx, tx, slotTable, c.SlotID, []string{SlotReleasing}, SlotHeld, &u.Update); err != nil {
 			return err
 		}

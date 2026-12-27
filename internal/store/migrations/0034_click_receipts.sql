@@ -21,7 +21,7 @@ CREATE TABLE click_receipts (
   slot_id         INTEGER REFERENCES slots(id),
   assignment_id   INTEGER REFERENCES assignments(id), -- release: the hand-out of the slot it was offered for
   result          TEXT NOT NULL DEFAULT '',   -- what the click was told first
-  moved_to        TEXT NOT NULL DEFAULT '',   -- review: another head its round found
+  moved_to        TEXT NOT NULL DEFAULT '',   -- review: another head its round found; release: the commit the slot was reset to
   at              TEXT NOT NULL,
   ended_at        TEXT,
   outcome         TEXT NOT NULL DEFAULT ''    -- how it ended, in plain words
