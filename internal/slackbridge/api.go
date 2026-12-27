@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -96,7 +97,10 @@ type answer struct {
 	// Channel is the id of the channel a message is in, whatever name it was sent to.
 	Channel string `json:"channel"`
 	Message struct {
-		AppID string `json:"app_id"`
+		AppID   string `json:"app_id"`
+		Profile struct {
+			AppID string `json:"app_id"`
+		} `json:"bot_profile"`
 	} `json:"message"`
 	URL    string `json:"url"`
 	TeamID string `json:"team_id"`
@@ -104,10 +108,7 @@ type answer struct {
 	scopes string
 }
 
-const (
-	maxAnswer     = 4 << 20
-	maxRetryAfter = time.Hour
-)
+const maxAnswer = 4 << 20
 
 // call makes one call of method. The token goes only into the Authorization header; an error names the method
 // and never the URL, the token or what Slack wrote in prose.
@@ -172,7 +173,7 @@ func retryAfter(h http.Header) time.Duration {
 	if err != nil || n < 1 {
 		return 30 * time.Second
 	}
-	return min(time.Duration(min(n, int(maxRetryAfter/time.Second)))*time.Second, maxRetryAfter)
+	return time.Duration(min(n, math.MaxInt64/int(time.Second))) * time.Second
 }
 
 // Who is what `magnum-slack whoami --json` prints of a bot token.

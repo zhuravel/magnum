@@ -77,7 +77,11 @@ func TestAClickIsTakenAndTheMessageSaysWhoChoseWhat(t *testing.T) {
 		t.Errorf("after the click: %s", s)
 	}
 	want := buttonwire.Take{Offer: offerID("keep"), Team: team, User: user, Envelope: "env-1", Channel: channel, TS: ts}
-	if got := r.serve.takes(); len(got) != 1 || got[0] != want {
+	got := r.serve.takes()
+	if len(got) == 1 {
+		want.At = got[0].At
+	}
+	if len(got) != 1 || got[0] != want || time.Since(want.At).Abs() > time.Minute {
 		t.Errorf("takes %+v, want %+v", got, want)
 	}
 }
@@ -190,14 +194,36 @@ func TestTwoClicksThatRunShowOnlyTheOneThatWon(t *testing.T) {
 	never(t, "a winner before magnum did anything", func() bool { return strings.Contains(r.slack.Shown(ts), "> chose") })
 	over.Store(true)
 	r.slack.Shows(ts, "The task goes on.")
-	if s := r.slack.Shown(ts); !strings.Contains(s, "“Rename it”") || !strings.Contains(s, "> chose") {
+	if s := r.slack.Shown(ts); !strings.Contains(s, "“2. Rename it”") || !strings.Contains(s, "> chose") {
 		t.Errorf("the card: %s", s)
 	}
 	eventually(t, "the loser's note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
-	if n := r.slack.Made("chat.postEphemeral")[0]; n["user"] != user || !strings.Contains(str(n, "text"), "“Keep it”: Already answered") {
+	if n := r.slack.Made("chat.postEphemeral")[0]; n["user"] != user || !strings.Contains(str(n, "text"), "“1. Keep it”: Already answered") {
 		t.Errorf("the note: %v", n)
 	}
 	never(t, "the loser's words are in the card", func() bool { return strings.Contains(r.slack.Shown(ts), "Already answered") })
+}
+
+func TestTheAnswerThatStandsIsToldToTheClickerAlone(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = func(buttonwire.Take) buttonwire.Result {
+		r.serve.set(func() {
+			r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 3, Words: "Answered in magnum."}}}
+		})
+		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already answered: “ask alice first”."}
+	}
+	r.run()
+	ts := r.slack.Message(0)
+	r.slack.Deliver("env-1", r.slack.Click(ts, "Keep it"))
+	eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+	if n := r.slack.Made("chat.postEphemeral")[0]; n["user"] != user || !strings.Contains(str(n, "text"), "ask alice first") {
+		t.Errorf("the note: %v", n)
+	}
+	r.slack.Shows(ts, "Answered in magnum.")
+	if s := jsonOf(r.slack.Made("chat.update")); strings.Contains(s, "alice") {
+		t.Errorf("the channel read the answer: %s", s)
+	}
 }
 
 func TestARedeliveredEnvelopeChangesNothing(t *testing.T) {
@@ -376,18 +402,22 @@ func TestAClickThatCannotBeWrittenDownIsNotTaken(t *testing.T) {
 	send := func() {
 		r.slack.Send(r.slack.Conn(0), object{"type": "interactive", "envelope_id": "env-1", "payload": p})
 	}
+	eventually(t, "the card in the health file", func() bool { return len(r.health().Posted) == 1 })
 	send()
+	r.slack.Ack("env-1") // so Slack does not send it again
 	eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
 	if n := r.slack.Made("chat.postEphemeral")[0]; !strings.Contains(str(n, "text"), "cannot write its state. Nothing was done.") {
 		t.Errorf("the note: %v", n)
 	}
+	eventually(t, "a health file without the card that takes no click", func() bool { return r.health().V == 1 && len(r.health().Posted) == 0 })
 	a := r.slack.Deliver("env-2", submission(ts, offerID("own"), "yes"))
 	if !strings.Contains(str(a, "payload", "errors", "answer"), "cannot write its state") {
 		t.Errorf("the form: %v", a)
 	}
 	chmod(0o700)
-	send() // Slack may send again what nobody acknowledged: its user was told that nothing was done
-	never(t, "it was acknowledged or taken", func() bool { return r.slack.Acked("env-1") || len(r.serve.takes()) > 0 })
+	eventually(t, "the card in the health file again", func() bool { return len(r.health().Posted) == 1 })
+	r.slack.Deliver("env-1", p) // the acknowledgement was lost: its user was told that nothing was done
+	never(t, "it was taken", func() bool { return len(r.serve.takes()) > 0 })
 }
 
 func TestAnOldButtonsOutcomeLeavesTheNextQuestionAlone(t *testing.T) {
@@ -404,12 +434,7 @@ func TestAnOldButtonsOutcomeLeavesTheNextQuestionAlone(t *testing.T) {
 				r.run()
 				ts := r.slack.Message(0)
 				p := click(r, ts)
-				w := aWait()
-				w.Revision, w.Question = 4, "And the index?"
-				for i := range w.Offers {
-					w.Offers[i].ID = offerID("next" + strconv.Itoa(i))
-				}
-				r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
+				r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{nextWait()} })
 				r.slack.Shows(ts, "And the index?")
 				a := r.slack.Deliver("env-1", p)
 				if state == buttonwire.StateRefused && a["payload"] != nil {
@@ -595,6 +620,19 @@ func TestAnotherChannelGetsWhatWaitsAnew(t *testing.T) {
 	never(t, "an old message was edited in the new channel", func() bool { return len(r.slack.Made("chat.update")) > 0 })
 }
 
+func TestAnAppNamedOnlyInTheProfileIsAnotherAppToo(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.slack.OnCall(func(w http.ResponseWriter, method string, _ object) bool {
+		if method == "chat.postMessage" {
+			reply(w, object{"ok": true, "ts": "1700000000.000009", "message": object{"bot_profile": object{"app_id": "A0OTHER"}}})
+		}
+		return method == "chat.postMessage"
+	})
+	r.run()
+	r.healthIs(HealthRefused)
+}
+
 func TestTokensOfTwoAppsPostNoSecondMessageAndAreARefusal(t *testing.T) {
 	t.Parallel()
 	next := aWait()
@@ -666,6 +704,93 @@ func TestOwnWordsOpenAFormWhoseSubmissionIsTheOneTake(t *testing.T) {
 		t.Fatalf("takes: %+v", k)
 	}
 	r.slack.Shows(ts, "“Answer in my words”")
+}
+
+func TestAFormsClickIsInTheLogBeforeItsAcknowledgement(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	open := make(chan struct{})
+	r.slack.OnCall(func(_ http.ResponseWriter, method string, _ object) bool {
+		if method == "views.open" {
+			<-open
+		}
+		return false
+	})
+	r.run()
+	defer close(open)
+	r.slack.Deliver("env-1", r.slack.Click(r.slack.Message(0), "Answer in my words"))
+	if s := r.log.String(); !strings.Contains(s, `"env-1"`) {
+		t.Errorf("a process that ended here would have left no trace of the click: %s", s)
+	}
+}
+
+func TestAnOldButtonOpensNoFormOfTheNextQuestion(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait()).run()
+	ts := r.slack.Message(0)
+	old := r.slack.Click(ts, "Answer in my words")
+	r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{nextWait()} })
+	r.slack.Shows(ts, "And the index?")
+	r.slack.Deliver("env-1", old)
+	eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+	if n := r.slack.Made("chat.postEphemeral")[0]; !strings.Contains(str(n, "text"), "Nothing was done") {
+		t.Errorf("the note: %v", n)
+	}
+	never(t, "a form", func() bool { return len(r.slack.Made("views.open")) > 0 })
+}
+
+// The text is in the form alone, so an empty acknowledgement, which closes the form, would lose it.
+func TestARefusedFormThatComesAgainGetsTheSameAnswer(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateRefused, "Give this one in magnum.")
+	r.run()
+	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
+	for range 2 {
+		a := r.slack.Deliver("env-1", submission(ts, offerID("own"), "yes"))
+		if str(a, "payload", "errors", "answer") != "Give this one in magnum." {
+			t.Errorf("the form: %v", a)
+		}
+	}
+	if n := len(r.serve.takes()); n != 1 {
+		t.Errorf("%d takes", n)
+	}
+}
+
+func TestTheButtonsComeBackWhenTheLastOfTwoAnswersIsRefusedInItsForm(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	form := make(chan struct{})
+	var over atomic.Bool
+	r.serve.take = func(k buttonwire.Take) buttonwire.Result {
+		if k.Text != "" {
+			<-form
+			return buttonwire.Result{State: buttonwire.StateRefused, Words: "Not this one."}
+		}
+		return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
+	}
+	r.serve.result = func(string) buttonwire.Result {
+		if over.Load() {
+			return buttonwire.Result{State: buttonwire.StateRefused, Words: "Not that one."}
+		}
+		return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
+	}
+	r.run()
+	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
+	r.slack.Deliver("env-1", r.slack.Click(ts, "Keep it"))
+	r.slack.Shows(ts, "Working on it.")
+	r.slack.Send(r.slack.Conn(0), object{"type": "interactive", "envelope_id": "env-2", "accepts_response_payload": true,
+		"payload": submission(ts, offerID("own"), "yes")})
+	eventually(t, "the form's take", func() bool { return len(r.serve.takes()) == 2 })
+	over.Store(true)
+	eventually(t, "the end of the first one", func() bool { return !strings.Contains(r.state(), "r-1") })
+	close(form)
+	if a := r.slack.Ack("env-2"); str(a, "payload", "errors", "answer") != "Not this one." {
+		t.Errorf("the form: %v", a)
+	}
+	r.slack.Element(ts, "Rename it")
 }
 
 func TestARefusedFormKeepsTheTextOpenWithTheReason(t *testing.T) {
@@ -948,6 +1073,73 @@ func TestAMessageLostBetweenThePostAndItsRecordStillTakesAClick(t *testing.T) {
 		t.Errorf("takes: %+v", k)
 	}
 	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: lost})
+}
+
+// The answer to the first post is lost and the question gets another look before the second one: both messages
+// stand, each with its own revision, and an answer on either is good.
+func TestALostMessageKeepsTheRevisionThatItShows(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
+	r.slack.OnCall(func(w http.ResponseWriter, method string, body object) bool {
+		if method != "chat.postMessage" || len(r.slack.Made(method)) > 1 {
+			return false
+		}
+		r.slack.Do(discard{http.Header{}}, method, body)
+		panic(http.ErrAbortHandler)
+	})
+	r.opts.Timing.BackoffMin, r.opts.Timing.BackoffMax = time.Second, time.Second // the new look comes before the next try
+	r.run()
+	lost := r.slack.Message(0)
+	eventually(t, "the failed post in the log", func() bool { return strings.Contains(r.log.String(), "chat.postMessage") })
+	w := nextWait()
+	w.Question = aWait().Question
+	r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
+	second := r.slack.Message(1)
+	r.slack.Element(second, "Keep it")
+	r.slack.Deliver("env-1", r.slack.Click(lost, "Keep it"))
+	eventually(t, "the take", func() bool { return len(r.serve.takes()) == 1 })
+	if k := r.serve.takes()[0]; k.TS != lost || k.Offer != offerID("keep") {
+		t.Errorf("the take: %+v", k)
+	}
+	if p := r.serve.posted(); !slices.Contains(p, buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: lost}) {
+		t.Errorf("serve does not know what the first message shows: %+v", p)
+	}
+	r.slack.Shows(lost, offerID("next0")) // it is edited as the other one
+}
+
+func TestAMessageThatCannotBeEditedAnyMoreGetsOneSuccessor(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait()).run()
+	first := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: first})
+	r.slack.OnCall(func(w http.ResponseWriter, method string, body object) bool {
+		if method != "chat.update" || body["ts"] != first {
+			return false
+		}
+		reply(w, object{"ok": false, "error": "edit_window_closed"})
+		return true
+	})
+	r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{nextWait()} })
+	second := r.slack.Message(1)
+	r.slack.Shows(second, "And the index?")
+	r.serve.set(func() {
+		r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 4, Words: "Answered in magnum."}}}
+	})
+	r.slack.Shows(second, "Answered in magnum.")
+	never(t, "a third message, or one more edit of the first", func() bool {
+		return len(r.slack.Made("chat.postMessage")) != 2 || len(r.slack.Made("chat.update")) != 2
+	})
+}
+
+// nextWait is the question after aWait's, under the same key.
+func nextWait() buttonwire.Wait {
+	w := aWait()
+	w.Revision, w.Question = 4, "And the index?"
+	for i := range w.Offers {
+		w.Offers[i].ID = offerID("next" + strconv.Itoa(i))
+	}
+	return w
 }
 
 type discard struct{ h http.Header }

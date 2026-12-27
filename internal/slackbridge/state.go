@@ -44,7 +44,8 @@ type record struct {
 	Gen int `json:"gen"`
 	// Note is the outcome or a remark, in serve's words or magnum-slack's own.
 	Note string `json:"note,omitempty"`
-	// Chose and At say what was chosen and when. Won: magnum did what was chosen, so no other click changes it.
+	// Who, Chose and At say who chose what and when. Won: magnum did it, so no other click changes it.
+	Who   string    `json:"who,omitempty"`
 	Chose string    `json:"chose,omitempty"`
 	At    time.Time `json:"at,omitzero"`
 	Won   bool      `json:"won,omitempty"`
@@ -86,18 +87,20 @@ type state struct {
 }
 
 func loadState(dir string) (*state, error) {
-	s := &state{V: stateVersion}
+	s := new(state)
 	// The save at the end is a first look at whether the directory can be written.
 	b, err := fsx.ReadRegular(filepath.Join(dir, stateFile), maxState)
 	if errors.Is(err, fs.ErrNotExist) {
+		s = &state{V: stateVersion, Records: []*record{}}
 		err = s.save(dir)
 		return s, err
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(b, s); err != nil {
-		return nil, fmt.Errorf("%s is broken (%w); without it every wait would be posted again: move it away to start anew", stateFile, err)
+	// Records is in every state that was saved: another program's JSON is none.
+	if json.Unmarshal(b, s) != nil || s.Records == nil {
+		return nil, fmt.Errorf("%s is broken; without it every wait would be posted again: move it away to start anew", stateFile)
 	}
 	if s.V != stateVersion || slices.Contains(s.Records, nil) || slices.Contains(s.Takes, nil) {
 		return nil, fmt.Errorf("%s is of another version", stateFile)
@@ -107,14 +110,27 @@ func loadState(dir string) (*state, error) {
 			r.Messages[i].Maybe = r.Messages[i].TS == "" // the process ended before Slack's answer
 		}
 	}
+	for _, t := range s.Takes {
+		t.Maybe = true // the process may have ended between serve's answer and its record
+	}
 	err = s.save(dir)
 	return s, err
 }
 
+// save writes the state. It refuses what loadState would refuse: a click that a restart could not read back is not
+// written down.
 func (s *state) save(dir string) error {
+	for _, r := range s.Records {
+		if r.Phase == phaseClosed && !r.wantsEdit() && !s.pending(r, nil) { // settled: a late click needs no more of it
+			r.Wait = buttonwire.Wait{Key: r.Wait.Key, Revision: r.Wait.Revision, Title: r.Wait.Title}
+		}
+	}
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
+	}
+	if len(b) > maxState {
+		return fmt.Errorf("%s would have more than %d bytes", stateFile, maxState)
 	}
 	return fsx.WriteFileAtomic(filepath.Join(dir, stateFile), b, 0o600)
 }
@@ -178,17 +194,16 @@ func (r *record) message(id, ts string) *message {
 	return nil
 }
 
-// draft returns the message to post: one that had no answer from Slack goes again under its own id, so a click on
-// any copy of it is known.
+// draft returns the message to post. One that had no answer from Slack goes again under its own id as long as it
+// has the same look, so a click on any copy is known; another look is another message, since the first may stand.
 func (r *record) draft() *message {
-	i := slices.IndexFunc(r.Messages, func(m message) bool { return m.TS == "" })
+	i := slices.IndexFunc(r.Messages, func(m message) bool { return m.TS == "" && m.Gen == r.Gen })
 	if i < 0 {
 		i = len(r.Messages)
-		r.Messages = append(r.Messages, message{ID: newID()})
+		r.Messages = append(r.Messages, message{ID: newID(), Gen: r.Gen, Revision: r.Wait.Revision, Asked: r.Wait.AskedRevision,
+			Buttons: r.buttons(), Reminded: r.Wait.Reminded})
 	}
-	m := &r.Messages[i]
-	m.Gen, m.Revision, m.Asked, m.Buttons, m.Reminded = r.Gen, r.Wait.Revision, r.Wait.AskedRevision, r.buttons(), r.Wait.Reminded
-	return m
+	return &r.Messages[i]
 }
 
 // unposted says that Slack surely did not take the last post of the message; one that may stand is kept.
@@ -200,6 +215,16 @@ func (r *record) unposted(id string) {
 func (r *record) reminded(w *buttonwire.Wait) bool {
 	n := len(r.Messages)
 	return n > 0 && w.Reminded > r.Messages[n-1].Reminded
+}
+
+// replace gives an open or working card that Slack lets nobody edit any more a new message; the old one stays as it is.
+func (s *state) replace(r *record, now time.Time) {
+	if r.Phase != phaseClosed && r.posted() == nil {
+		next := *r
+		next.Messages = nil
+		s.Records = append(s.Records, &next)
+		r.change(phaseClosed, "", now)
+	}
 }
 
 // newest returns the last record of key, or nil.

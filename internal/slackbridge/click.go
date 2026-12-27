@@ -55,22 +55,47 @@ type formMeta struct {
 const (
 	wordsStranger = "Only the person this magnum belongs to can answer here. Nothing was done."
 	wordsForeign  = "magnum does not know this message any more. Nothing was done."
+	wordsOldForm  = "This button is not of the question that waits now. Nothing was done: use the newest message."
 	wordsNoForm   = "The form did not open. Press the button again."
 	wordsEmpty    = "Write an answer first."
 	wordsTooLong  = "The answer is too long."
 )
 
-// reaction is what an interaction gets: payload goes back with its acknowledgement, silent keeps the
-// acknowledgement back, so that Slack shows a failure, and after runs behind it.
+// reaction is what an interaction gets: payload goes back with its acknowledgement, and after runs behind it.
 type reaction struct {
 	payload any
-	silent  bool
 	after   func(context.Context)
 }
 
-// interact works on one interaction before its acknowledgement. ctx has the time that is left for it; run is the
-// run's, for what goes on after it.
+// maxSeen bounds the envelopes a run remembers: Slack may send one again within minutes.
+const maxSeen = 1000
+
+// interact works on one interaction before its acknowledgement. Every one is acknowledged, a refused one too, and
+// an envelope that comes again, because its acknowledgement was lost, gets the first answer again and nothing else.
+//
+// Known limit: that memory ends with the run. When the acknowledgement of a refused click is lost and
+// magnum-slack restarts before Slack sends it again, the click can be taken after its user was told that nothing
+// was done. serve takes any other one only once, by its envelope.
 func (b *Bridge) interact(ctx, run context.Context, app string, f frame) reaction {
+	b.mu.Lock()
+	payload, again := b.seen[f.EnvelopeID]
+	b.mu.Unlock()
+	if again {
+		return reaction{payload: payload}
+	}
+	re := b.work(ctx, run, app, f)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.seen) >= maxSeen {
+		clear(b.seen)
+	}
+	b.seen[f.EnvelopeID] = re.payload
+	return re
+}
+
+// work is interact for an envelope that is new to this run. ctx has the time that is left for it; run is the run's,
+// for what goes on after it.
+func (b *Bridge) work(ctx, run context.Context, app string, f frame) reaction {
 	var p interaction
 	if json.Unmarshal(f.Payload, &p) != nil || p.AppID != app || !buttonwire.IsSlackID(p.User.ID) {
 		b.o.Log.Warn("an interaction that is not this app's was left out")
@@ -101,25 +126,29 @@ func (b *Bridge) interact(ctx, run context.Context, app string, f frame) reactio
 		return reaction{}
 	}
 	a := p.Actions[0]
-	t, w := b.aim(p.Container.Channel, p.Container.TS, a.Block, offer, f.EnvelopeID)
+	t, w, open := b.aim(p.Container.Channel, p.Container.TS, a.Block, offer, f.EnvelopeID)
 	if t == nil {
 		end("unknown message")
 		b.note(p.User.ID, wordsForeign)
 		return reaction{}
 	}
 	if strings.HasPrefix(a.ID, actionOwn) {
-		return reaction{after: b.openForm(t, w, p.TriggerID, end)}
+		if !open || t.Group != buttonwire.GroupOwnWords {
+			end("old button")
+			b.note(p.User.ID, wordsOldForm)
+			return reaction{}
+		}
+		end("form")
+		return reaction{after: b.openForm(t, w, p.TriggerID)}
 	}
 	if !strings.HasPrefix(a.ID, actionTake) {
 		end("unknown action")
 		return reaction{}
 	}
-	switch words, again := b.keep(t); {
-	case words != "":
+	if words, again := b.keep(t); words != "" {
 		end("not kept")
 		b.note(p.User.ID, words)
-		return reaction{silent: true}
-	case !again:
+	} else if !again {
 		b.takes.Go(func() { b.drive(run, t) })
 	}
 	return reaction{}
@@ -136,55 +165,54 @@ func (p *interaction) offer() string {
 	return p.Actions[0].Selected.Value
 }
 
-// aim finds the message a click is on and makes its take, with the wait that the message shows; nil: magnum-slack
-// keeps no such message, or the click names no offer.
-func (b *Bridge) aim(channel, ts, blockID, offer, envelope string) (*take, *buttonwire.Wait) {
+// aim finds the message a click is on and makes its take, with the wait of its card; nil: magnum-slack keeps no such
+// message, or the click names no offer. open: the offer is of the question that the card asks now.
+func (b *Bridge) aim(channel, ts, blockID, offer, envelope string) (t *take, w buttonwire.Wait, open bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	t := &take{
-		Take: buttonwire.Take{Offer: offer, Team: b.o.Config.Team, User: b.o.Config.User, Envelope: envelope, Channel: channel, TS: ts},
-		At:   time.Now(), Revision: -1, Label: "an older button", Group: buttonwire.GroupOption,
+	t = &take{
+		Take:  buttonwire.Take{Offer: offer, Team: b.o.Config.Team, User: b.o.Config.User, Envelope: envelope, Channel: channel, TS: ts, At: time.Now()},
+		Shown: -1, Label: "an older button", Group: buttonwire.GroupOption,
 	}
 	if channel != b.o.Config.Channel || (buttonwire.Request{Type: buttonwire.RequestTake, Take: &t.Take}).Validate() != nil {
-		return nil, nil
+		return nil, w, false
 	}
 	r, m := b.st.find(ts, blockID)
 	if r == nil {
-		return nil, nil
+		return nil, w, false
 	}
 	b.unsaved = true // find may have learned the message's ts
 	wake(b.wakeSlack)
 	if m.PostedAt.IsZero() {
-		m.PostedAt = t.At
+		m.PostedAt = t.Take.At
 	}
-	t.Key, t.Message = r.Wait.Key, m.ID
+	t.Key = r.Wait.Key
+	if m.Revision != r.Wait.Revision {
+		t.Shown = m.Revision // the offer is of the look before the last one, which serve must know to take it
+	}
 	for _, o := range r.Wait.Offers {
 		if o.ID != offer {
 			continue
 		}
-		t.Revision, t.Label, t.Group = r.Wait.Revision, o.Label, o.Group
+		open, t.Shown, t.Label, t.Group = r.Phase == phaseOpen, r.Wait.Revision, label(o), o.Group
 		if m.Revision != r.Wait.Revision { // the edit took, and its answer was lost: the message shows this offer
 			m.Revision, m.Asked, m.Buttons, m.Told = r.Wait.Revision, r.Wait.AskedRevision, true, false
 		}
 	}
-	w := r.Wait
-	return t, &w
+	return t, r.Wait, open
 }
 
 // openForm opens "Answer in my words". Slack's trigger is good for 3 seconds, so it goes once.
-func (b *Bridge) openForm(t *take, w *buttonwire.Wait, trigger string, end func(string)) func(context.Context) {
+func (b *Bridge) openForm(t *take, w buttonwire.Wait, trigger string) func(context.Context) {
 	meta, err := json.Marshal(formMeta{t.Take.Offer, t.Take.Channel, t.Take.TS})
 	return func(ctx context.Context) {
 		if err == nil {
-			_, err = b.call(ctx, "views.open", b.o.Bot, block{"trigger_id": trigger, "view": form(w, string(meta))})
+			_, err = b.call(ctx, "views.open", b.o.Bot, block{"trigger_id": trigger, "view": form(&w, string(meta))})
 		}
 		if err != nil {
-			end("no form")
-			b.o.Log.Warn("the form did not open", "error", err)
+			b.o.Log.Warn("the form did not open", "envelope", t.Take.Envelope, "error", err)
 			b.note(t.Take.User, wordsNoForm)
-			return
 		}
-		end("form")
 	}
 }
 
@@ -212,7 +240,7 @@ func (b *Bridge) sent(ctx, run context.Context, p *interaction, f frame, end fun
 		end("too long")
 		return stay(wordsTooLong)
 	}
-	t, _ := b.aim(meta.Channel, meta.TS, "", meta.Offer, f.EnvelopeID)
+	t, _, _ := b.aim(meta.Channel, meta.TS, "", meta.Offer, f.EnvelopeID)
 	if t == nil {
 		end("unknown message")
 		return stay(wordsForeign)
@@ -244,11 +272,4 @@ func (b *Bridge) sent(ctx, run context.Context, p *interaction, f frame, end fun
 	default:
 	}
 	return reaction{}
-}
-
-func cut(s string, limit int) string {
-	if r := []rune(s); len(r) > limit {
-		return string(r[:limit-1]) + "…"
-	}
-	return s
 }
