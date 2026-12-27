@@ -779,7 +779,7 @@ func (e *Engine) onDryRun(ctx context.Context, job *roundJob, pr store.PR, in pi
 			to = store.PRReviewed
 		}
 	}
-	err := e.st.TransitionPR(ctx, pr.ID, from, to, func(u *store.PRUpdate) {
+	err := e.backTo(ctx, prSubject(job.repo, pr.Number), pr.ID, from, to, "dry run done", func(u *store.PRUpdate) {
 		u.Set("forced", false)
 		u.Set("attempts", 0)
 		u.Set("next_attempt_at", nil)

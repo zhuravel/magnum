@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -271,6 +272,60 @@ func TestAReopenedPRHasANewAttention(t *testing.T) {
 	h.clicked("r-new", now)
 }
 
+// So does one that a review with --no-post put back: that round came between
+// the button and the click.
+func TestADryRunLeavesANewAttention(t *testing.T) {
+	h := parkedHarness(t)
+	old := h.offered()
+	h.advance(time.Minute)
+	h.rd.script = func(pipeline.RoundInput) (pipeline.RoundResult, error) {
+		return pipeline.RoundResult{Outcome: pipeline.OutcomeDryRun, Event: "COMMENTED"}, nil
+	}
+	h.enqueue(ReqReview, ReviewPayload{PRTarget: PRTarget{Ref: "2"}, DryRun: true})
+	h.tick()
+	h.wantState(2, store.PRNeedsAttention)
+	if n := h.roundsRun(); n != 2 {
+		t.Fatalf("%d rounds, want the dry run too", n)
+	}
+	h.rd.script = nil
+	wantRefused(h, enqueue(h, ReqReview, clickedReview("r-old", old)), "needs your attention again since")
+	h.clicked("r-new", h.offered())
+}
+
+// A `magnum open` that ends while the click is checked pins the PR before it
+// lets go of it: the click sees the pin.
+func TestAClickSeesThePinOfAnOpenThatJustEnded(t *testing.T) {
+	lease := &fakeLease{}
+	h := newHarness(t, withButtons, func(h *harness) { h.d.FixLeaseOf = lease.reader(h.clock.Now) })
+	h.queuedPR(2, "b1")
+	h.advance(5 * time.Minute)
+	h.parkRound()
+	x := h.offered()
+	factoryOwns(h)
+	read := h.e.d.FixLeaseOf
+	h.e.d.FixLeaseOf = func(ctx context.Context, repo string, number int) (FixLease, error) { // the last look before the reservation's
+		h.setPR("pinned", true)
+		return read(ctx, repo, number)
+	}
+	wantRefused(h, enqueue(h, ReqReview, clickedReview("r-1", x)), "the PR is pinned")
+}
+
+// Only a pause of a CLI that the forced round would start refuses the click.
+func TestAClickPassesThePauseOfACLIItsRoundDoesNotUse(t *testing.T) {
+	h := parkedHarness(t)
+	for i := range h.cfg.Roles {
+		if r := &h.cfg.Roles[i]; r.Kind == config.KindClaude {
+			r.Runs = config.RunsManual
+		}
+	}
+	x := h.offered()
+	h.e.setKV(h.ctx, store.KVToolPausedUntil(config.KindClaude), store.FormatTime(h.clock.Now().Add(time.Hour)))
+	h.e.addRequested(h.ctx, h.pr(2).ID, "claude-review")
+	wantRefused(h, enqueue(h, ReqReview, clickedReview("r-1", x)), "magnum paused claude")
+	h.e.delKV(h.ctx, store.KVPRRoles(h.pr(2).ID))
+	h.clicked("r-2", x)
+}
+
 // What magnum cannot read is told in fixed words, never with the error,
 // which may name a path.
 func TestARefusedClickNamesNoPath(t *testing.T) {
@@ -357,6 +412,15 @@ func TestAClickIsRefusedWhileSomethingHoldsThePR(t *testing.T) {
 			func(h *harness) { h.exec("UPDATE slots SET pinned = 0") }, "the PR is pinned"},
 		{"a whiteboard", func(h *harness) { reserve(h, &roundHandle{whiteboard: true}) }, free, "magnum writes a whiteboard"},
 		{"other work", func(h *harness) { reserve(h, &roundHandle{}) }, free, "magnum works on the PR already"},
+		{"the staging resolver", func(h *harness) {
+			if !h.e.reserveSlotWork(h.pr(2).ID, resolveHeld) {
+				h.t.Fatal("the PR's slot could not be reserved")
+			}
+		}, func(h *harness) { h.e.endEviction(h.pr(2).ID) }, "magnum works on the PR already"},
+		{"a memory hold that lets a round start", func(h *harness) {
+			h.e.mem.level = MemoryWarn
+			h.e.mem.hold.on.Store(&MemoryHold{HighSince: h.clock.Now(), Rounds: 1})
+		}, func(h *harness) { h.e.mem.hold.on.Store(nil) }, "short of memory"},
 		{"the memory hold", func(h *harness) { h.e.mem.hold.on.Store(&MemoryHold{HighSince: h.clock.Now()}) },
 			func(h *harness) { h.e.mem.hold.on.Store(nil) }, "short of memory"},
 	} {

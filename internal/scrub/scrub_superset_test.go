@@ -30,6 +30,7 @@ const (
 	maskWhole maskKind = iota // the whole match
 	maskValue                 // the third group, the value of a key-value pair
 	maskAuth                  // Redact: all of a match but the name of an Authorization header
+	maskTail                  // all of a match but its first group, where that took part
 )
 
 // trackedPass is a pass of the scrub: its pattern, the part it replaces and the mask it writes.
@@ -53,6 +54,8 @@ func (p trackedPass) apply(cells []cell) []cell {
 		switch p.kind {
 		case maskValue:
 			from = m[6]
+		case maskTail:
+			from = max(m[0], m[3])
 		case maskAuth:
 			if i := strings.IndexByte(text[m[0]:m[1]], ':'); i >= 0 && strings.HasPrefix(strings.ToLower(text[m[0]:m[1]]), "authorization") {
 				from, mask = m[0]+i+1, " <redacted>"
@@ -103,6 +106,8 @@ func tracked(replay []scrubPass) []trackedPass {
 		switch {
 		case p.with == "":
 			passes = append(passes, trackedPass{p.re, maskAuth, "<redacted>"})
+		case p.re == scrubSlackHook:
+			passes = append(passes, trackedPass{p.re, maskTail, strings.TrimPrefix(p.with, "$1")})
 		case strings.HasPrefix(p.with, "$1$2"):
 			passes = append(passes, trackedPass{p.re, maskValue, strings.TrimPrefix(p.with, "$1$2")})
 		default:

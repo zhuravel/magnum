@@ -229,7 +229,7 @@ func TestAReviewAgainSaysTheReasonInMagnumsWordsAndIsBoundToItsAttention(t *test
 	head := "0123456789abcdef0123456789abcdef01234567"
 	a := ReviewAgain(`{"pr_id":7}`, attention.KindFailed, head, since)
 	if a.Act != ActReviewAgain || a.Expect != `{"pr_id":7}` || a.Question != "Its review kept failing." || a.Kind != "needs your attention" || !a.Asked.Equal(since) ||
-		!strings.Contains(a.Context, "commit 0123456.") || !strings.HasSuffix(a.Context, "“Review again” starts an ordinary review of the PR's newest commit, which posts on the PR as always.") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
+		!strings.Contains(a.Context, "commit 0123456.") || !strings.HasSuffix(a.Context, "“Review again” starts an ordinary review of the PR's newest commit, under the usual rules for posting.") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
 		t.Errorf("the card is %+v", a)
 	}
 	if len(a.Choices) != 4 || a.Choices[0].Label != "Review again" || a.Choices[0].Group != buttonwire.GroupOption || a.Choices[0].Number != 0 {
@@ -255,17 +255,26 @@ func TestAPathOfTheMachineIsHiddenAndARouteIsNot(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		"Read file:///workspace/customer/plan":        "Read (a path)",
-		"Read (file:///workspace/a,b/customer), then": "Read ((a path)), then",
-		"Read FILE://build-host/workspace/plan now":   "Read (a path) now",
-		"Read `file:/workspace/o'brien/plan`.":        "Read `(a path)`.",
-		"file://localhost/srv/a file:///workspace/b":  "(a path) (a path)",
+		"Read file:///workspace/customer/plan":                 "Read (a path)",
+		"Read (file:///workspace/a,b/customer), then":          "Read ((a path)), then",
+		"Read FILE://build-host/workspace/plan now":            "Read (a path) now",
+		"Read `file:/workspace/o'brien/plan`.":                 "Read `(a path)`.",
+		`Repair "/srv/Client Work/customer-a/payroll.csv" now`: `Repair "(a path)" now`,
+		"Repair `/home/alice/My Files/b, c.csv`, then `x y`":   "Repair `(a path)`, then `x y`",
+		`Repair '/data/o'brien & co/a b' and 'c d'`:            `Repair '(a path)' and 'c d'`,
+		"Repair “/Volumes/My Disk/a (b)” now":                  "Repair “(a path)” now",
+		`Repair "file:///srv/Client Work/a" now`:               `Repair "(a path)" now`,
+		`Repair "file:///workspace/a b" now`:                   `Repair "(a path)" now`,
+		`Open "/srv/Client Work`:                               `Open "(a path) Work`,
+		`Open "file:/a and token="hunter two" x`:               `Open "(a path) and token=<redacted> x`,
+		`Open "/srv/a and token="hunter two" x`:                `Open "(a path) and token=<redacted> x`,
+		"file://localhost/srv/a file:///workspace/b":           "(a path) (a path)",
 	} {
 		if got := Text(in, 100); got != want {
 			t.Errorf("%q became %q, want %q", in, got, want)
 		}
 	}
-	for _, s := range []string{"A profile:/x stays", "Add /api/v1/coupons", "Move app/data/export", "Drop /datasets/new and /users/7", "and/or", "Serve /data"} {
+	for _, s := range []string{"A profile:/x stays", "Add /api/v1/coupons", "Move app/data/export", "Drop /datasets/new and /users/7", "and/or", "Serve /data", `Drop "/datasets/new one" and "/api/v1 or v2"`} {
 		if got := Text(s, 100); got != s {
 			t.Errorf("%q became %q", s, got)
 		}

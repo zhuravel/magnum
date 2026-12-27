@@ -4,8 +4,8 @@ It is internal/scrub/scrub.go (Text, which the factory's runtime.Scrub calls) af
 Authorization values and private keys; AWS, Slack, OpenAI, Anthropic, GitLab, Stripe, Google and npm keys; the values
 of password=, token: and the like (the key stays), in three passes: the pairs as they were before R58, the pairs under
 a quoted key as JSON, YAML and TOML write one, "password": "x", and the pairs with an env-style name, DB_PASSWORD=x;
-then (R60) the password of a URL (postgres://app:x@host), the user of an http URL (a Sentry DSN's key), the password
-of curl -u and mysql -p, and the value of an all-caps name that ends in a key word (PGPASSWORD=x, but not the names of
+then a Slack webhook's URL, whole; then (R60) the password of a URL (postgres://app:x@host), the user of an http URL
+(a Sentry DSN's key), the password of curl -u and mysql -p, and the value of an all-caps name that ends in a key word (PGPASSWORD=x, but not the names of
 an allow list, BYPASS=1); emails; host names and IPv4 addresses. Each pattern is the Go one word for word, in the
 lists below, and go() compiles it with Go's meaning. It masks every byte the Go scrub masks; it masks more only where
 a run of host characters is longer than a host name may be, and where a run of non-space characters is still over
@@ -159,6 +159,8 @@ ENV_GO = r"""(?i)((?:\b|_)""" + KEYS_GO + r""")(\s*[=:]\s*)""" + QUOTED_VALUE_GO
 # R60: the passes after those, in the order scrub() runs them (scrub.go's comments say what each reads and leaves).
 # The pass of joined names runs last, since a name with no value takes the first word of the next line for its value,
 # and that word must already be masked text when a command or a URL starts it.
+# A Slack webhook's URL goes whole.
+SLACK_HOOK_GO = r"(?i)(?:(?:https?:\\?/\\?/)?\bhooks\.slack(?:-gov)?\.com(?::\d+)?|([a-z0-9._%+@-]hooks\.slack(?:-gov)?\.com))\\?/(?:services|workflows|triggers)\\?/[a-z0-9_/\\%.~+=-]*"
 URL_PASS_GO = r'''(://[^\s/?#@:"']*:)[^\s/?#"']+@'''
 URL_USER_GO = r"(https?://)[A-Za-z0-9._~%+=-]+@"
 SPAN_CHAR_GO = r"(?:[^\n|;&\\]|&[^&\n]|\\[\s\S])"
@@ -209,6 +211,7 @@ TOKENS = go("|".join(TOKENS_GO))
 PAIRS = go(PAIRS_GO)
 QUOTED = go(QUOTED_GO)
 ENV = go(ENV_GO)
+SLACK_HOOK = go(SLACK_HOOK_GO)
 URL_PASS = go(URL_PASS_GO)
 URL_USER = go(URL_USER_GO)
 CURL = go(CURL_GO)
@@ -368,6 +371,7 @@ def scrub(text):
     text = TOKENS.sub("<redacted>", redact(text or ""))
     for pairs in (PAIRS, QUOTED, ENV):
         text = pairs.sub(r"\1\2<redacted>", text)
+    text = SLACK_HOOK.sub(r"\1<redacted>", text)
     for url in (URL_PASS, URL_USER):
         text = url.sub(r"\1<redacted>@", text)
     text = command(command(text, CURL_WORD, CURL), MYSQL_WORD, MYSQL)
@@ -392,7 +396,8 @@ if __name__ == "__main__":
         serve(sys.stdin.buffer, sys.stdout.buffer)
     elif sys.argv[1:] == ["--patterns"]:
         json.dump({"redact": REDACT_GO, "tokens": TOKENS_GO, "pairs": [PAIRS_GO], "quoted": [QUOTED_GO],
-                   "env": [ENV_GO], "url_pass": [URL_PASS_GO], "url_user": [URL_USER_GO], "curl": [CURL_GO],
+                   "env": [ENV_GO], "slack_hook": [SLACK_HOOK_GO], "url_pass": [URL_PASS_GO],
+                   "url_user": [URL_USER_GO], "curl": [CURL_GO],
                    "mysql": [MYSQL_GO], "joined": [JOINED_GO], "joined_kept": [JOINED_KEPT_GO],
                    "email": [EMAIL_GO], "userinfo_host": [USERINFO_HOST_GO], "host": [HOST_GO]}, sys.stdout)
     else:

@@ -1101,15 +1101,7 @@ func (e *Engine) reopen(ctx context.Context, repo store.Repo, w config.Watch, pr
 		u.Set("merged_at", nil)
 		u.Set("closed_at", nil)
 	}
-	var err error
-	if to == store.PRNeedsAttention { // its attention is a new one: no button of before the close is for it
-		kind, _ := e.getKV(ctx, KVPRAttention(pr.ID))
-		err = e.raiseAttention(ctx, pr.ID, []string{pr.State}, kind,
-			eventOf("warn", subject, store.EventPRNeedsAttention, "reopened: the PR needs your attention again", nil), set)
-	} else {
-		err = e.st.TransitionPR(ctx, pr.ID, []string{pr.State}, to, set)
-	}
-	if err != nil {
+	if err := e.backTo(ctx, subject, pr.ID, []string{pr.State}, to, "reopened", set); err != nil {
 		return err
 	}
 	e.event(ctx, "info", subject, "pr.reopened", fmt.Sprintf("reopened: %s → %s", pr.State, to), nil)

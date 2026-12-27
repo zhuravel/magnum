@@ -15,7 +15,7 @@ import (
 // last two take keys the first does not, so the first runs first, on the text it saw before: a pass that takes a
 // new key with no value may take the name of the next key for its value (the separator crosses a line break), and
 // the next value would then show where the first pass masked it. The passes R60 adds run after them, for what they
-// cannot see, in this order: scrubURLPassword, scrubURLUser, scrubCurlUser, scrubMySQLPassword, scrubJoinedEnv (by
+// cannot see, in this order: scrubSlackHook, scrubURLPassword, scrubURLUser, scrubCurlUser, scrubMySQLPassword, scrubJoinedEnv (by
 // maskJoinedEnv). The last runs last for the same reason: a name with no value takes the first word of the next
 // line for its value, and that word must already be masked text when a command or a URL starts it.
 
@@ -66,6 +66,10 @@ var (
 	// scrubKeyWords, and the key word may also follow an underscore
 	// (DB_PASSWORD=, GITHUB_TOKEN:) or sit in a longer name that it ends.
 	scrubEnvPairs = regexp.MustCompile(`(?i)((?:\b|_)` + scrubKeyWords + `)(\s*[=:]\s*)(` + scrubQuotedValue + `|\S+)`)
+	// scrubSlackHook is a Slack webhook's URL (hooks.slack.com/services/…, /workflows/… and /triggers/…), masked whole:
+	// whoever has it may post, and the host pass would hide the host alone. A slash may be escaped, as JSON writes it.
+	// A host or an address that only ends in that name keeps it, for the host and email passes to mask as one.
+	scrubSlackHook = regexp.MustCompile(`(?i)(?:(?:https?:\\?/\\?/)?\bhooks\.slack(?:-gov)?\.com(?::\d+)?|([a-z0-9._%+@-]hooks\.slack(?:-gov)?\.com))\\?/(?:services|workflows|triggers)\\?/[a-z0-9_/\\%.~+=-]*`)
 	// scrubURLPassword is the password in a URL's userinfo, scheme://user:password@host (R60). The scheme, the user
 	// before the colon and the host stay; the user may be empty (redis://:pw@host). The password runs to the last @
 	// before the first slash, question mark, number sign, white space or quote, so a password that holds an @ goes
@@ -112,9 +116,9 @@ var (
 
 // Secrets masks the secrets in text and leaves emails and host names: execx.Redact (GitHub tokens, JWTs,
 // Authorization values, private keys), then AWS keys and other token shapes, then the values of password=, token: and
-// the like, also under a quoted key ("password": "x") and an env-style name (DB_PASSWORD=x), then (R60) the password
-// of a URL (postgres://app:x@host), the user of an http URL (a Sentry DSN's key), the password of curl -u and
-// mysql -p, and the value of an all-caps name that ends in a key word (PGPASSWORD=x). The key stays. It is for text
+// the like, also under a quoted key ("password": "x") and an env-style name (DB_PASSWORD=x), then a Slack webhook's
+// URL, then (R60) the password of a URL (postgres://app:x@host), the user of an http URL (a Sentry DSN's key), the
+// password of curl -u and mysql -p, and the value of an all-caps name that ends in a key word (PGPASSWORD=x). The key stays. It is for text
 // where a host or an address is what the reader needs, such as a failing test's output in a CI log.
 func Secrets(text string) string {
 	text = execx.Redact(text)
@@ -122,6 +126,7 @@ func Secrets(text string) string {
 	text = scrubPairs.ReplaceAllString(text, "$1$2<redacted>")
 	text = scrubQuotedPairs.ReplaceAllString(text, "$1$2<redacted>")
 	text = scrubEnvPairs.ReplaceAllString(text, "$1$2<redacted>")
+	text = scrubSlackHook.ReplaceAllString(text, "$1<redacted>")
 	text = scrubURLPassword.ReplaceAllString(text, "$1<redacted>@")
 	text = scrubURLUser.ReplaceAllString(text, "$1<redacted>@")
 	text = scrubCurlUser.ReplaceAllString(text, "$1$2<redacted>")

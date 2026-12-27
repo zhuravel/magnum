@@ -18,6 +18,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -215,15 +216,21 @@ func (e *Engine) clickHeld(ctx context.Context, repo store.Repo, pr store.PR) (s
 			return "", err
 		}
 	}
-	slot, has, err := e.slotOf(ctx, pr.ID)
-	if err != nil {
-		return "", err
-	}
 	if why, err := e.clickFlagged(ctx, pr); why != "" || err != nil {
 		return why, err
 	}
 	if why, err := e.clickBusy(ctx, repo, pr); why != "" || err != nil {
 		return why, err
+	}
+	// The pins are read once no other work holds the PR: a `magnum open` pins
+	// it right before it lets go of it.
+	pr, err := e.st.PRByID(ctx, pr.ID)
+	if err != nil {
+		return "", err
+	}
+	slot, has, err := e.slotOf(ctx, pr.ID)
+	if err != nil {
+		return "", err
 	}
 	if e.userPause(ctx) != "" {
 		return "magnum is paused: resume it first", nil
@@ -231,7 +238,15 @@ func (e *Engine) clickHeld(ctx context.Context, repo store.Repo, pr store.PR) (s
 	if v, _ := e.getKV(ctx, store.KVWatchPaused(repo.WatchOwner)); v != "" {
 		return "the reviews of the PR's repository are paused: resume them in magnum first", nil
 	}
-	if kind, _ := e.pausedKind(ctx, agentKinds(e.rolesForPR(ctx, e.cfg.WatchFor(repo.FullName()), pr.ID))); kind != "" {
+	// The roles of the forced round, as dispatch picks them: a forced round is
+	// no delta check, completion or local check.
+	kind := kindFor(pr)
+	toRun, err := e.jobRoles(ctx, e.cfg.WatchFor(repo.FullName()), &roundJob{pr: pr, kind: kind,
+		sameHead: kind == pipeline.KindRereview && e.sameHeadDue(ctx, pr)})
+	if err != nil {
+		return "", err
+	}
+	if kind, _ := e.kindPause(ctx, agentKinds(toRun)); kind != "" {
 		return "magnum paused " + kind + ", which reviews the PR: wait for the end of the pause, or resume it in magnum", nil
 	}
 	if s, ok := e.snoozeOf(ctx, pr.ID, e.now()); ok {
@@ -240,7 +255,7 @@ func (e *Engine) clickHeld(ctx context.Context, repo store.Repo, pr store.PR) (s
 	if isPinned(pr, slot, has) {
 		return "the PR is pinned: unpin it in magnum first", nil
 	}
-	if h := e.mem.hold.on.Load(); h != nil && e.memoryHoldFull(*h) {
+	if e.mem.hold.on.Load() != nil { // also one that lets a round start: dispatch counts no forced round against it
 		return "the machine is short of memory, so magnum starts no review now: try again later", nil
 	}
 	return "", nil
@@ -274,7 +289,7 @@ func (e *Engine) clickBusy(ctx context.Context, repo store.Repo, pr store.PR) (s
 	switch {
 	case e.whiteboardHolds(pr.ID):
 		return "magnum writes a whiteboard of the PR: try again when it is done", nil
-	case slices.Contains(store.InFlightStates, pr.State) || e.roundActive(pr.ID):
+	case slices.Contains(store.InFlightStates, pr.State) || e.reserved(pr.ID):
 		return "magnum works on the PR already", nil
 	}
 	return "", nil

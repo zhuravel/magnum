@@ -37,6 +37,21 @@ func TestSecretsKeepsAHostAndAnEmailAndMasksTheSecrets(t *testing.T) {
 	}
 }
 
+// A Slack webhook's URL is a credential: it goes whole, with its host.
+func TestASlackWebhookIsMaskedWhole(t *testing.T) {
+	const host = "hooks.slack." + "com"
+	for _, url := range []string{"https://" + host + "/services/TMADEUP/BMADEUP/MADEUPword", host + "/workflows/TMADEUP/AMADEUP/1/MADEUPword",
+		"https://" + host + "/triggers/EMADEUP/1/MADEUPword", `https:\/\/` + host + `\/services\/TMADEUP\/BMADEUP\/MADEUPword`} {
+		in, want := "Post to <"+url+"|here>, or \""+url+"\"", `Post to <<redacted>|here>, or "<redacted>"`
+		if text, secrets := Text(in), Secrets(in); text != want || secrets != want {
+			t.Errorf("%s:\nText:    %q\nSecrets: %q\nwant:    %q", url, text, secrets, want)
+		}
+	}
+	if s := "see https://" + host + "/docs"; Secrets(s) != s {
+		t.Errorf("Secrets changed %q to %q", s, Secrets(s))
+	}
+}
+
 // secretsPassesOf are the replay's passes up to the email pass: Secrets's.
 func secretsPassesOf(redact *regexp.Regexp) []scrubPass {
 	var passes []scrubPass

@@ -127,7 +127,7 @@ func TestAParkedPRGetsAButtonAndTheClickPutsItsReviewInLine(t *testing.T) {
 	w := r.post(r.waitOf(parkedKey))
 	if w.Title != "example/shop#7: Coupon expiry" || w.Link != "https://github.com/example/shop/pull/7" || w.Since.IsZero() || w.Since.Equal(stale) || w.AskedRevision != 0 ||
 		w.Kind != "needs your attention" || w.Question != "Its judge posted no review." || len(w.Options) != 0 || !strings.Contains(w.Context, "commit 0123456.") ||
-		!strings.Contains(w.Context, "an ordinary review of the PR's newest commit, which posts on the PR as always") {
+		!strings.Contains(w.Context, "an ordinary review of the PR's newest commit, under the usual rules for posting") {
 		t.Fatalf("the wait is %+v", w)
 	}
 	if o := w.Offers[0]; o.Label != "Review again" || o.Group != buttonwire.GroupOption || o.Number != 0 || o.Style != buttonwire.StylePrimary || len(w.Offers) != 4 {
@@ -330,6 +330,46 @@ func TestNoOfferIsRenewedWhileItsClickIsPending(t *testing.T) {
 	}
 	r.tickReview()
 	r.wants("the click", r.ends(res.Receipt), buttonwire.StateDone, inLine)
+}
+
+// A reminder that falls due while a click runs comes after it, and only when the wait still stands.
+func TestADueReminderWaitsForTheClickThatRuns(t *testing.T) {
+	for name, taken := range map[string]bool{"the click is taken": true, "the click is refused": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			id := r.parks(7, attention.KindNoReview)
+			r.serve()
+			w := r.post(r.waitOf(parkedKey))
+			r.wants("the reminder", r.take(takeOf(offerOf(t, w, "Remind me in 1 hour"), "e1", "")), buttonwire.StateDone, "Quiet until ")
+			r.set(func() { r.held = true })
+			r.change(func(o *Options) { o.Timing.First = time.Millisecond })
+			res := r.take(takeOf(w.Offers[0], "e2", ""))
+			r.wants("the click", res, buttonwire.StateRunning)
+			r.server.looking.Lock()
+			if _, err := r.journal.db.ExecContext(t.Context(), "UPDATE waits SET remind_at = ?", stamp(time.Now().Add(-time.Minute))); err != nil {
+				t.Fatal(err)
+			}
+			r.server.looking.Unlock()
+			r.server.look(t.Context())
+			if again := r.waitOf(parkedKey); again.Revision != w.Revision || again.Reminded != w.Reminded {
+				t.Errorf("the reminder came while the click runs: %+v", again)
+			}
+			if !taken {
+				r.setPR(id, func(u *store.PRUpdate) { u.Set("pinned", true) })
+			}
+			r.tickReview()
+			if taken {
+				r.wants("the click", r.ends(res.Receipt), buttonwire.StateDone, inLine)
+				r.endedPR(parkedKey)
+				return
+			}
+			r.wants("the click", r.ends(res.Receipt), buttonwire.StateRefused, "the PR is pinned")
+			r.server.look(t.Context())
+			if due := r.waitOf(parkedKey); due.Revision == w.Revision || due.Reminded <= w.Reminded || len(due.Offers) != 4 {
+				t.Errorf("after the click the wait is %+v, want the reminder's new message", due)
+			}
+		})
+	}
 }
 
 func TestOnlyTheAttentionsOfMagnumsRuleGetACard(t *testing.T) {

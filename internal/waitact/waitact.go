@@ -147,7 +147,7 @@ func ReviewAgain(expect, kind, head string, since time.Time) Ask {
 	words, _ := needyou.AttentionWords(kind)
 	a := Ask{Act: ActReviewAgain, Expect: expect, Kind: "needs your attention", Asked: since,
 		Question: Text(strings.ToUpper(words[:1])+words[1:]+".", buttonwire.MaxQuestion),
-		Context:  Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of the PR's newest commit, which posts on the PR as always.", buttonwire.MaxContext),
+		Context:  Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of the PR's newest commit, under the usual rules for posting.", buttonwire.MaxContext),
 		Choices:  withReminders(Choice{Group: buttonwire.GroupOption, Label: "Review again", Style: buttonwire.StylePrimary})}
 	a.Sign = sign(a)
 	return a
@@ -222,6 +222,34 @@ var systemPath = regexp.MustCompile(`(^|[^A-Za-z0-9._~/-])(?:file://)?/(?:srv|op
 // sentence or a quote is of the URI only when more of it follows.
 var fileURI = regexp.MustCompile(`(?i)(^|[^a-z0-9])file:/(?:[.!?:,;()<>"'` + "`" + `]*[^\s.!?:,;()<>"'` + "`" + `])*`)
 
+// quotedPath finds a path below a root of systemPath or HidePaths that starts right after a quote, up to the quote that
+// closes it, for it may hold spaces. An apostrophe inside a word closes nothing.
+var quotedPath = quoted(`(?:file://)?/(?:srv|opt|etc|usr|mnt|data|run|proc|sys|bin|sbin|nix|Library|System|Applications|Users|home|Volumes|private|root|var|tmp)/`, "")
+
+// quotedURI finds a quoted file: URI in the same way. It runs before the scrub, so it leaves one that holds an equals
+// sign or a second colon: a secret's key may be in there, when a quote before it was never closed.
+var quotedURI = quoted(`(?i:file):/`, "=:")
+
+// quoted finds what starts with start right after a quote, up to the closing one, on a line, with none of not in it.
+func quoted(start, not string) *regexp.Regexp {
+	var ways []string
+	for _, q := range []string{`""`, "``", `''`, "“”", "‘’"} {
+		r := []rune(q)
+		in := "[^\n" + string(r[1]) + not + "]*"
+		if r[1] == '\'' || r[1] == '’' {
+			in += "(?:" + string(r[1]) + `[\pL\pN]` + in + ")*"
+		}
+		ways = append(ways, string(r[0])+start+in+string(r[1]))
+	}
+	return regexp.MustCompile(strings.Join(ways, "|"))
+}
+
+// hideQuoted is a match of quoted with the path between its quotes hidden.
+func hideQuoted(m string) string {
+	r := []rune(m)
+	return string(r[0]) + "(a path)" + string(r[len(r)-1])
+}
+
 // Text is s as a message may hold it, cleaned as the alert spool cleans its needs file, but with its line breaks: no
 // invisible characters, its secrets masked, its absolute paths hidden, at most limit characters.
 func Text(s string, limit int) string {
@@ -229,8 +257,10 @@ func Text(s string, limit int) string {
 	for i, l := range lines {
 		lines[i] = alertspool.Clean(l) // first: a character that shows nothing would hide a secret from the scrub
 	}
-	s = fileURI.ReplaceAllString(strings.Join(lines, "\n"), "$1(a path)") // before the scrub, which can change its host
-	s = alertspool.HidePaths(systemPath.ReplaceAllString(scrub.Text(s), "$1(a path)"))
+	s = quotedURI.ReplaceAllStringFunc(strings.Join(lines, "\n"), hideQuoted)
+	s = fileURI.ReplaceAllString(s, "$1(a path)") // before the scrub, which can change its host
+	s = quotedPath.ReplaceAllStringFunc(scrub.Text(s), hideQuoted)
+	s = alertspool.HidePaths(systemPath.ReplaceAllString(s, "$1(a path)"))
 	return textx.Clip(strings.TrimSpace(s), limit)
 }
 

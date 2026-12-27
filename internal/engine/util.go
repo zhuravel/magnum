@@ -163,6 +163,18 @@ func (e *Engine) raiseAttention(ctx context.Context, prID int64, from []string, 
 	return nil
 }
 
+// backTo returns the PR to the state it had before (to). When that is
+// needs_attention, its attention, of the kind it had, is a new one from now
+// on: no button of the earlier one is for it.
+func (e *Engine) backTo(ctx context.Context, subject string, prID int64, from []string, to, why string, set func(*store.PRUpdate)) error {
+	if to != store.PRNeedsAttention {
+		return e.st.TransitionPR(ctx, prID, from, to, set)
+	}
+	kind, _ := e.getKV(ctx, KVPRAttention(prID))
+	return e.raiseAttention(ctx, prID, from, kind,
+		eventOf("warn", subject, store.EventPRNeedsAttention, why+": the PR needs your attention again", nil), set)
+}
+
 // prSubject is the audit subject of a PR, shared with the pipeline
 // ("pr:owner/name#N").
 func prSubject(repo store.Repo, number int) string {

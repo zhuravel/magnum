@@ -30404,11 +30404,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     The daemon checks the team and the user against `[buttons]` before anything else.
   - **A click lifts nothing.** `magnum review` passes your pause, a snooze and the memory hold, takes a pin off and stops
     a whiteboard, since you ask for it in magnum. A click is refused there, before the transaction and with nothing changed (`clickHeld`); so it
-    is during a pause of the watch or of an agent CLI that the round uses, a mute, a Codex flag, and work of the
-    factory or of magnum on the PR. What comes after the click (a pause, a push, a pin) meets an ordinary forced review.
+    is during any memory hold (dispatch counts no forced round against one), a pause of the watch or of an agent CLI
+    that the round would use (`jobRoles`, dispatch's own choice), a mute, a Codex flag, and work of the factory or of
+    magnum on the PR, the staging resolver's too. The pins are read after that work, for an open pins the PR as it
+    ends. What comes after the click (a pause, a push, a pin) meets an ordinary forced review.
   - **An attention goes up whole.** The PR's state, the attention's kind and the event that dates it are one write
     (`store.RaiseAttention`), of the review daemon's attentions and the factory's alike. A PR that is reopened into
-    needs_attention gets a new start in the same way. So no button of an earlier attention fits, and a crash leaves none.
+    needs_attention, or that a `--no-post` review puts back there, gets a new start in the same way. So no
+    button of an earlier attention fits, and a crash leaves none.
   - **A refusal never holds an error's text**, nor the reason of a pause. A failed read is told in fixed words, and its
     error, which may name a path, goes to the log.
   - **Only three attentions have the button:** a failed round, an overloaded model, a judge that posted nothing. A login,
@@ -30441,9 +30444,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     A newer commit in the same attention edits the message; a later attention is a message of its own.
   - No card is offered for an attention that a click has taken.
   - No change of the protocol and none of the journal's schema.
-  - Buttons that grow old are not renewed while a click on them runs: the new set would be a second message, whose click
-    asks for a second review.
+  - Buttons that grow old are not renewed while a click on them runs, and a due reminder waits for its end: the new set
+    would be a second message, whose click asks for a second review.
   After a review of the whole range, for every kind of card:
+  - The scrub masks a Slack webhook's URL whole, for a card's text and for all else that it cleans: whoever reads the
+    URL may post. A path in quotes is hidden up to the closing quote, since a folder's name may hold a space.
   - A go-on is made of one moment. The task's spans are read first and again last, and a new one between them means that
     the task moved: all is read again. Else the words of one wait could stand on the button of the next.
     The questions are read with the task they belong to in the same way: between two batches the card would end and come back.

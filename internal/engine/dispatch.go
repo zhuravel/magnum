@@ -241,11 +241,25 @@ func (e *Engine) roundActive(prID int64) bool {
 func (e *Engine) reserve(prID int64, h *roundHandle) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, ok := e.rounds[prID]; ok || e.evicting[prID] != "" {
+	if e.reservedNow(prID) {
 		return false
 	}
 	e.rounds[prID] = h
 	return true
+}
+
+// reservedNow reports whether a round, an open or slot work holds the PR.
+// The caller holds e.mu.
+func (e *Engine) reservedNow(prID int64) bool {
+	_, ok := e.rounds[prID]
+	return ok || e.evicting[prID] != ""
+}
+
+// reserved is reservedNow for a caller without e.mu.
+func (e *Engine) reserved(prID int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.reservedNow(prID)
 }
 
 // unreserve drops the PR's round reservation and cancels its context.
@@ -271,7 +285,7 @@ func (e *Engine) reserveEviction(prID int64) bool {
 func (e *Engine) reserveSlotWork(prID int64, why string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, ok := e.rounds[prID]; ok || e.evicting[prID] != "" {
+	if e.reservedNow(prID) {
 		return false
 	}
 	e.evicting[prID] = why
@@ -681,20 +695,10 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 		job.continueRunID, job.round, job.target = "", 0, ""
 	}
 
-	// The roles the round runs decide which pauses and Codex limit apply
-	// (the judge alone of a delta check or a re-review of the same head, and
-	// the roles a completion runs with it).
-	roles := e.rolesForPR(ctx, w, pr.ID)
-	toRun, err := pipeline.RolesToRun(ctx, e.st, e.cfg, pr, roles, e.requestedRoles(ctx, pr.ID), job.kind)
+	toRun, err := e.jobRoles(ctx, w, job)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "dispatch: roles", "subject", subject)
 		return false, 0, gate{}
-	}
-	switch {
-	case job.complete != nil:
-		toRun = pipeline.CompletionRoles(roles, toRun, job.complete.rerun())
-	case job.deltaCheck || job.sameHead || job.localCheck:
-		toRun = judgeAlone(toRun)
 	}
 	if kind, why := e.kindPause(ctx, agentKinds(toRun)); why != "" { // the wait's sentence names the command (Wait.Sentence)
 		return false, 0, gate{reason: WaitKind, kind: kind, text: why}
@@ -746,6 +750,23 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 	e.dropScopeHoldForRound(ctx, repo, pr)                                    // held_review.go: a newer round reviews again
 	e.launch(ctx, rctx, job)
 	return true, codex, gate{}
+}
+
+// jobRoles are the roles the round of job runs, which decide the pauses and
+// the Codex limit that apply to it: the judge alone of a delta check or a
+// re-review of the same head, and the roles a completion runs with it.
+func (e *Engine) jobRoles(ctx context.Context, w *config.Watch, job *roundJob) ([]config.Role, error) {
+	roles := e.rolesForPR(ctx, w, job.pr.ID)
+	toRun, err := pipeline.RolesToRun(ctx, e.st, e.cfg, job.pr, roles, e.requestedRoles(ctx, job.pr.ID), job.kind)
+	switch {
+	case err != nil:
+		return nil, err
+	case job.complete != nil:
+		return pipeline.CompletionRoles(roles, toRun, job.complete.rerun()), nil
+	case job.deltaCheck || job.sameHead || job.localCheck:
+		return judgeAlone(toRun), nil
+	}
+	return toRun, nil
 }
 
 // slotGate checks the PR's own slot before a round: the zero gate when the

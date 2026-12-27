@@ -12865,15 +12865,17 @@ the click counts.
 - **Review again.** A PR that needs your attention gets a card only where the review daemon would take the click: its
   review kept failing, the agents' service stayed overloaded, or its judge posted no review. The card says which of these
   in magnum's own words, the commit and since when. The error itself stays in magnum. The click starts an ordinary review
-  of the PR's newest commit, which posts as always. The message then says that the review is in line, and no more.
-  A newer commit before the click gives the same message a new button.
+  of the PR's newest commit, under the usual rules for posting. The message then says that the review is in line, and no
+  more. A newer commit before the click gives the same message a new button, if the same attention still stands.
   When the PR needs you again after another review, that is a new message.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
   in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" and "Review again" have the same reminders. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
-  question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5, but not while a click on it runs.
-- **What the channel reads.** Secrets and the absolute paths of a machine (`/home/…`, `/srv/…`, `/etc/…`) are masked, and
-  so is every `file:` link; a route such as `/api/v1/coupons` stays. A message never shows an answer that you typed, in Slack or in magnum: it says where and
+  question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets
+  new ones after 5. Neither these nor a due reminder come while a click on it runs.
+- **What the channel reads.** Secrets and the absolute paths of a machine (`/home/…`, `/srv/…`, `/etc/…`, in
+  quotes up to the closing one) are masked, and so is every `file:` link; a route such as `/api/v1/coupons` stays.
+  A message never shows an answer that you typed, in Slack or in magnum: it says where and
   when the question was answered. If you click too late, you alone read the answer that stands.
 - **When you press an old button** and the task or the PR still waits on you, only in other words, nothing is done. The
   message says why, stays open and gets the new words and buttons.

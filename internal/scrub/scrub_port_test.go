@@ -219,6 +219,7 @@ func scrubPasses(redact *regexp.Regexp) []scrubPass {
 		{scrubPairs, "$1$2<redacted>", nil},
 		{scrubQuotedPairs, "$1$2<redacted>", nil},
 		{scrubEnvPairs, "$1$2<redacted>", nil},
+		{scrubSlackHook, "$1<redacted>", nil},
 		{scrubURLPassword, "$1<redacted>@", nil},
 		{scrubURLUser, "$1<redacted>@", nil},
 		{scrubCurlUser, "$1$2<redacted>", nil},
@@ -417,6 +418,7 @@ func TestEvidenceScrubHoldsTheGoScrubsPatterns(t *testing.T) {
 		"pairs":         scrubPats["scrubPairs"],
 		"quoted":        scrubPats["scrubQuotedPairs"],
 		"env":           scrubPats["scrubEnvPairs"],
+		"slack_hook":    scrubPats["scrubSlackHook"],
 		"url_pass":      scrubPats["scrubURLPassword"],
 		"url_user":      scrubPats["scrubURLUser"],
 		"curl":          scrubPats["scrubCurlUser"],
@@ -600,6 +602,12 @@ var scrubSeeds = []scrubSeed{
 	{"- mysql --password ", "p", 5000, ""},
 	{"- curl ", "&", 3000, " -u a:b"},
 	{"- curl ", "\\\n", 1500, " -u a:b"},
+	// Slack webhooks' URLs, built from parts so that no scanner takes them for real ones.
+	{"- https://hooks.slack." + "com/services/TMADEUP/BMADEUP/MADEUP and hooks.slack." + "com/workflows/TMADEUP/A/1/MADEUP\n", "", 0,
+		`{"url":"https:\/\/HOOKS.slack.` + `com\/triggers\/EMADEUP\/1\/MADEUP"} token=https://hooks.slack.` + "com/services/x \nhook\u017f.\u017flac\u212a.com/\u017fervices/MADEUP/a\u017fk\n"},
+	{"- ", "hooks.slack.", 400, "com/services/MADEUP"},
+	{"- hooks.slack." + "com/services/", "a", 5000, " x"},
+	{"- alice@hooks.slack." + "com/services/MADEUP https://a:b@hooks.slack." + "com/services/MADEUP", "", 0, ""},
 	{"curl -\u017fu a:b -u\u00e9x:y\n", "", 0, "mysql\u212a -pMADEUP \u017fmysql -pMADEUP2 curl\u00e9 -u a:b\n"},
 }
 
