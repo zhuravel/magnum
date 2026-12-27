@@ -127,15 +127,20 @@ func (e *Engine) attentionKey(prID int64, why string) string {
 // needsAttentionKeyed is needsAttention with the urgent toast's dedupe key
 // and window (one toast per key within window): the fix job gives each loop
 // cycle its own key, so a second loop's failure on a PR the first left in
-// needs_attention is toasted too. The attention's kind goes with the
-// daemon's run (kvPRAttentionRun), which the next start compares with its
+// needs_attention is toasted too. The attention's kind and the event that
+// raises it are written with the PR's state (store.RaiseAttention); the kind
+// goes with the daemon's run (kvPRAttentionRun), which the next start compares with its
 // own (retryParked).
 func (e *Engine) needsAttentionKeyed(ctx context.Context, job *roundJob, pr store.PR, from []string, why, msg string, extra func(*store.PRUpdate), key string, window time.Duration) {
 	if job.postMerge {
 		e.postMergeFailed(ctx, job, pr, from, why, msg, extra)
 		return
 	}
-	err := e.st.TransitionPR(ctx, pr.ID, from, store.PRNeedsAttention, func(u *store.PRUpdate) {
+	label := fmt.Sprintf("%s#%d", job.repo.Name, pr.Number)
+	reason := attention.Explain(why, msg, label)
+	ev := eventOf("warn", prSubject(job.repo, pr.Number), store.EventPRNeedsAttention, attentionEventMsg(why, msg),
+		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix})
+	err := e.raiseAttention(ctx, pr.ID, from, why, ev, func(u *store.PRUpdate) {
 		u.Set("last_error", msg)
 		u.Set("forced", false)
 		u.Set("next_attempt_at", nil)
@@ -148,15 +153,10 @@ func (e *Engine) needsAttentionKeyed(ctx context.Context, job *roundJob, pr stor
 		return
 	}
 	e.delKV(ctx, store.KVPRDryRun(pr.ID), kvPRRedecide(pr.ID)) // the forced request ended with it
-	e.setKV(ctx, KVPRAttention(pr.ID), why)
 	e.recordAttentionRun(ctx, pr.ID, e.runFingerprint())
 	if job.hasSlot {
 		_ = e.st.TransitionSlot(ctx, job.slot.ID, []string{store.SlotClaimed, store.SlotBusy}, store.SlotHeld, nil)
 	}
-	label := fmt.Sprintf("%s#%d", job.repo.Name, pr.Number)
-	reason := attention.Explain(why, msg, label)
-	e.event(ctx, "warn", prSubject(job.repo, pr.Number), store.EventPRNeedsAttention, attentionEventMsg(why, msg),
-		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix})
 	e.mustAct(ctx, phonePR(job.repo.FullName(), pr, why), key, "magnum: "+label+" needs attention", attentionToast(reason), window)
 	e.revealAttention(ctx, pr.ID, nil, why, key)
 }

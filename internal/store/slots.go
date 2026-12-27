@@ -210,10 +210,7 @@ func (s *Store) ReleaseSlot(ctx context.Context, slotID int64, from []string, to
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE assignments SET ended_at = ?, end_reason = ? WHERE slot_id = ? AND ended_at IS NULL",
 			FormatTime(s.now()), reason, slotID)
-		if err != nil {
-			return err
-		}
-		return s.endSlotClicks(ctx, tx, slotID, ClickReleased)
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("release slot %d %v -> %s: %w", slotID, from, to, err)
@@ -240,10 +237,7 @@ func (s *Store) BreakSlot(ctx context.Context, slotID int64, from []string, reas
 		if !pinned {
 			u.Set("pr_id", nil)
 		}
-		if err := s.apply(ctx, tx, slotTable, slotID, from, SlotBroken, &u.Update); err != nil {
-			return err
-		}
-		if err := s.endSlotClicks(ctx, tx, slotID, "the slot broke while it was released"); err != nil || pinned {
+		if err := s.apply(ctx, tx, slotTable, slotID, from, SlotBroken, &u.Update); err != nil || pinned {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE assignments SET ended_at = ?, end_reason = ? WHERE slot_id = ? AND ended_at IS NULL",

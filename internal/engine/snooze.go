@@ -78,6 +78,13 @@ func (e *Engine) snoozeOf(ctx context.Context, prID int64, now time.Time) (Snooz
 	return s, true
 }
 
+// snoozed reports whether the PR's snooze holds at now, whoever asks for a
+// review of it.
+func (e *Engine) snoozed(ctx context.Context, prID int64, now time.Time) bool {
+	_, ok := e.snoozeOf(ctx, prID, now)
+	return ok
+}
+
 // snoozeHolds reports whether a snooze holds pr's next round at now: one
 // that has not ended, on a PR nobody forced and no review request waits
 // for (both pass it).

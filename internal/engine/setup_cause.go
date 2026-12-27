@@ -150,8 +150,7 @@ func slotSignature(cause string, sl store.Slot) string {
 // resets failed, each recorded by its own round.
 func notSetups(err error) bool {
 	_, hold := slots.AsHold(err)
-	_, kept := errors.AsType[slots.ReleaseKeptError](err) // a click's release that did not go on (release_click.go)
-	return hold || kept || errors.Is(err, store.ErrConflict) || errors.Is(err, slots.ErrLowDisk) || errors.Is(err, agents.ErrHumanActive) ||
+	return hold || errors.Is(err, store.ErrConflict) || errors.Is(err, slots.ErrLowDisk) || errors.Is(err, agents.ErrHumanActive) ||
 		errors.Is(err, agents.ErrBusy) || errors.Is(err, context.Canceled) || infraCause(err) != "" ||
 		(errors.Is(err, slots.ErrBroken) && strings.Contains(err.Error(), " schema reset failed in "))
 }

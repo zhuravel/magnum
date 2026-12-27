@@ -1039,6 +1039,9 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 // forced one is due now; else the watch's rules, the review it had and what
 // the push changed decide.
 func (e *Engine) settleNewHead(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, now time.Time) error {
+	if c, moved := e.movedClick(ctx, pr); moved && c.Receipt != "" && !e.roundActive(pr.ID) {
+		return e.returnMoved(ctx, c, pr) // review_click.go: back here, no longer forced
+	}
 	why := "new head " + textx.ShortSHA(pr.HeadSHA)
 	if !pr.Forced {
 		if dec := e.classify(ctx, w, pr, now); !dec.Eligible {

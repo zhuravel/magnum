@@ -42,8 +42,15 @@ type turn struct {
 // submitAndWait sends text for run and waits for the turn to end. A run that
 // Submit left pending (refused) is abandoned here. (Submit itself answers a
 // first-launch trust dialog that rejected the prompt and re-sends once.)
+// RoundInput.BeforeJudge may refuse the judge's, before Submit.
 func (rd *round) submitAndWait(ctx context.Context, run store.Run, text string, timeout time.Duration, resultFile string, ids map[string]bool) turn {
-	serr := rd.r.Agents.Submit(ctx, run, text)
+	var serr error
+	if rd.in.BeforeJudge != nil && run.Role == rd.judge.Name {
+		serr = rd.in.BeforeJudge(ctx)
+	}
+	if serr == nil {
+		serr = rd.r.Agents.Submit(ctx, run, text)
+	}
 	if serr != nil {
 		cur, err := rd.r.Store.RunByID(context.WithoutCancel(ctx), run.ID)
 		if ctx.Err() != nil {

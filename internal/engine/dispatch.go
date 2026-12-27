@@ -338,12 +338,15 @@ func (e *Engine) dispatch(ctx context.Context, ts tickState) {
 	}
 	cands = append(cands, queued...)
 	cands = append(cands, e.relaxedCandidates(ctx, params, queued, now)...)
-	clicked := e.clickedReviews(ctx) // review_click.go
+	clicked, clicksErr := e.clickedReviews(ctx) // review_click.go
 
 	working := ts.workingCodex
 	for _, pr := range cands {
 		if e.flagHolds(ctx, pr) {
 			continue // Codex flagged it and no fallback judge takes over: no round of any kind (codex_flag.go)
+		}
+		if clicksErr != nil && pr.Forced {
+			continue // whether a click in Slack forced it is not known: your holds would lose their force
 		}
 		held := pr // what holds the PR as one nobody forced, when a click in Slack forced it
 		held.Forced = pr.Forced && !clicked[pr.ID]
@@ -359,8 +362,8 @@ func (e *Engine) dispatch(ctx context.Context, ts tickState) {
 				text: fmt.Sprintf("%s%d rounds running (max_concurrent_reviews %d)", gateCapacity, e.reviewRounds()+e.plannedRounds(), limit)})
 			continue
 		}
-		if e.snoozeHolds(ctx, held, now) {
-			continue // waitFor says why (snooze.go)
+		if e.snoozeHolds(ctx, held, now) || clicked[pr.ID] && e.snoozed(ctx, pr.ID, now) {
+			continue // waitFor says why (snooze.go); a review request lifts none for a click's round
 		}
 		if e.fixHolds(ctx, pr) {
 			continue // waitFor says why (fix.go)
@@ -376,6 +379,9 @@ func (e *Engine) dispatch(ctx context.Context, ts tickState) {
 		}
 		e.migrateIdentity(ctx, &pr, repo, w)
 		g := e.prGate(ctx, pr, repo, w, ts, now)
+		if g.text == "" && clicked[pr.ID] && pr.Pinned { // also without a slot, whose own pin slotGate reads
+			g = e.pinGate(ctx, pr, "the PR", prSubject(repo, pr.Number))
+		}
 		started, codex := false, 0
 		if g.text == "" {
 			started, codex, g = e.startRound(ctx, pr, repo, w, working)
@@ -812,11 +818,17 @@ func (e *Engine) pinWait(ctx context.Context, pr store.PR, slot store.Slot, subj
 	if deref(pr.LastError) == "slot "+slot.Name+" is pinned (magnum unpin)" && !e.d.DryRun {
 		_ = e.st.UpdatePR(ctx, pr.ID, func(u *store.PRUpdate) { u.Set("last_error", nil) })
 	}
+	return e.pinGate(ctx, pr, "slot "+slot.Name, subject)
+}
+
+// pinGate is pinWait's gate of what ("slot review1", or "the PR" for one a
+// click in Slack forced, which waits on its pin without a slot too).
+func (e *Engine) pinGate(ctx context.Context, pr store.PR, what, subject string) gate {
 	if h, held := e.openHold(ctx, pr.ID); held && pr.Pinned { // open_hold.go: a hold ends by itself
 		end := h.End(e.cfg.Daemon, pr.HumanActiveAt)
-		return gate{reason: WaitPinned, text: "slot " + slot.Name + " is " + heldWords(end, e.now()), by: "magnum open", at: h.At, until: end}
+		return gate{reason: WaitPinned, text: what + " is " + heldWords(end, e.now()), by: "magnum open", at: h.At, until: end}
 	}
-	why := "slot " + slot.Name + " is pinned"
+	why := what + " is pinned"
 	by, at := e.pinOrigin(ctx, subject) // review_unpin.go
 	if by != "" {
 		why += " by " + by + " since " + pastClock(at, e.now())
@@ -941,7 +953,8 @@ func (e *Engine) planStart(ctx context.Context, job *roundJob, subject string) b
 
 // prepareContinue fills the paused round's identity: its round number,
 // marker (the judge run whose id the review carries) and target. A pause
-// before the judge was prompted restarts the round instead.
+// before the judge was prompted restarts the round instead, and so does a
+// click in Slack whose judge run is of before the click or of another head.
 func (e *Engine) prepareContinue(ctx context.Context, job *roundJob) bool {
 	runs, err := e.st.RunsByPR(ctx, job.pr.ID)
 	if err != nil {
@@ -949,7 +962,7 @@ func (e *Engine) prepareContinue(ctx context.Context, job *roundJob) bool {
 		return false
 	}
 	j := e.latestJudge(runs)
-	if j.prompted == nil {
+	if j.prompted == nil || job.click != nil && !ofClick(*job.click, j) {
 		job.kind = kindFor(job.pr)
 		return true
 	}

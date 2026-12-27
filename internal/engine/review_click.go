@@ -1,7 +1,7 @@
 package engine
 
 // "Review again" from a click in Slack (clicks.go; DECISIONS "magnum takes
-// two acts from a click in Slack"): an ordinary forced round of a PR that
+// a review from a click in Slack"): an ordinary forced round of a PR that
 // needs attention, bound to the head and the attention its button was made
 // for. While the click is open (store.OpenReviewClick) and the PR is forced,
 // every round of the PR is the click's, also after a restart of the daemon:
@@ -157,10 +157,10 @@ func (e *Engine) reviewClicked(ctx context.Context, p ReviewPayload) (string, er
 		Click: store.Click{Receipt: p.Receipt, PRID: x.PRID, Head: x.Head, Attention: x.Attention, AttentionSince: x.Since}}
 	if _, taken, err := e.st.ClickByReceipt(ctx, p.Receipt); err != nil || taken {
 		if err != nil {
-			return "", err
+			return "", e.clickFailed(ctx, err, p.Click)
 		}
 		c, _, err := e.st.TakeReviewClick(ctx, take) // its first result, and nothing done
-		return c.Result, clickRefused(err)
+		return c.Result, e.clickRefused(ctx, err, p.Click)
 	}
 	t, err := e.reviewOffered(ctx, p)
 	if err != nil {
@@ -168,7 +168,7 @@ func (e *Engine) reviewClicked(ctx context.Context, p ReviewPayload) (string, er
 	}
 	e.endReviewClick(ctx, t.pr.ID, "the review ended, and the PR needs your attention again") // an earlier click, whose round is over
 	if _, err := e.markDryRun(ctx, t.pr, false); err != nil {
-		return "", err
+		return "", e.clickFailed(ctx, err, p.Click)
 	}
 	e.delKV(ctx, kvPRRedecide(t.pr.ID)) // this request is a review, whatever an earlier one asked
 	take.To = claimableState(t.pr)
@@ -176,7 +176,7 @@ func (e *Engine) reviewClicked(ctx context.Context, p ReviewPayload) (string, er
 	take.Set = forcedNow
 	c, first, err := e.st.TakeReviewClick(ctx, take)
 	if err != nil {
-		return "", clickRefused(err)
+		return "", e.clickRefused(ctx, err, p.Click)
 	}
 	if !first {
 		return c.Result, nil
@@ -192,18 +192,18 @@ func (e *Engine) reviewClicked(ctx context.Context, p ReviewPayload) (string, er
 }
 
 // reviewOffered is the PR of p when the button of p would be made for it
-// now, else why not.
+// now, else why not, never with the error of a failed read (clickFailed).
 func (e *Engine) reviewOffered(ctx context.Context, p ReviewPayload) (reviewTarget, error) {
 	_, pr, err := e.resolve(ctx, p.PRTarget)
 	if err != nil {
-		return reviewTarget{}, err
+		return reviewTarget{}, e.clickFailed(ctx, err, p.Click)
 	}
 	if pr.ID != p.Expect.PRID {
 		return reviewTarget{}, errors.New("the button was made for another PR")
 	}
 	f, err := ReviewAgainFactsOf(ctx, e.st, e.cfg, pr.ID)
 	if err != nil {
-		return reviewTarget{}, err
+		return reviewTarget{}, e.clickFailed(ctx, err, p.Click)
 	}
 	now, why := OfferReviewAgain(f)
 	switch {
@@ -214,7 +214,11 @@ func (e *Engine) reviewOffered(ctx context.Context, p ReviewPayload) (reviewTarg
 	case now.Attention != p.Expect.Attention || !now.Since.Equal(p.Expect.Since):
 		return reviewTarget{}, errors.New("the PR needs your attention again since, so this button is of an earlier time")
 	}
-	return e.reviewTarget(ctx, p)
+	t, err := e.reviewTarget(ctx, p)
+	if unread, ok := errors.AsType[unreadError](err); ok {
+		return reviewTarget{}, e.clickFailed(ctx, unread, p.Click)
+	}
+	return t, err
 }
 
 // forcedNow makes a PR's next round a forced one, due now.
@@ -267,17 +271,40 @@ func (e *Engine) clickedReview(ctx context.Context, pr store.PR) bool {
 }
 
 // clickedReviews are the PRs whose review a click asked for and that has
-// not ended.
-func (e *Engine) clickedReviews(ctx context.Context) map[int64]bool {
+// not ended. On an error no forced PR may start: which of them a click
+// forced is not known.
+func (e *Engine) clickedReviews(ctx context.Context) (map[int64]bool, error) {
 	clicks, err := e.st.OpenReviewClicks(ctx)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "dispatch: clicks")
+		return nil, err
 	}
 	out := map[int64]bool{}
 	for _, c := range clicks {
 		out[c.PRID] = true
 	}
-	return out
+	return out, nil
+}
+
+// ofClick reports whether the judge turn of j may go on for c: it was made
+// after the click, at the head it was offered for.
+func ofClick(c store.Click, j roundJudge) bool {
+	return !j.prompted.CreatedAt.Before(c.At) && j.prompted.TargetSHA == c.Head && j.marker.TargetSHA == c.Head
+}
+
+// movedClick is the open click that forced pr's next round when pr's head is
+// not the one it was offered for (store.Click.Moved): the push ends it. A
+// click that cannot be read counts as moved, with no receipt.
+func (e *Engine) movedClick(ctx context.Context, pr store.PR) (store.Click, bool) {
+	if !pr.Forced {
+		return store.Click{}, false
+	}
+	c, ok, err := e.st.OpenReviewClick(ctx, pr.ID)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "a click's PR has a new head", "pr", pr.ID)
+		return store.Click{}, true
+	}
+	return c, ok && c.Moved(pr.HeadSHA)
 }
 
 // bindClick binds job to the click that asked for its round, if one did. It
@@ -294,7 +321,7 @@ func (e *Engine) bindClick(ctx context.Context, job *roundJob) bool {
 		return false
 	case !ok:
 		return true
-	case job.pr.GHState != store.GHOpen || e.clickMoved(ctx, c, job.pr):
+	case job.pr.GHState != store.GHOpen || c.Moved(job.pr.HeadSHA):
 		return false
 	}
 	job.click = &c
@@ -315,6 +342,20 @@ func (e *Engine) offeredHead(ctx context.Context, job *roundJob, head string) er
 	return errNewerCommit
 }
 
+// stillOffered asks, right before each prompt of the judge of job's clicked
+// round, whether the PR's head is still the offered one: the registry's,
+// which a force-push back to an older commit moves too, and no restart of
+// the round looks for that. errNewerCommit ends the round.
+func (e *Engine) stillOffered(job *roundJob) func(context.Context) error {
+	return func(ctx context.Context) error {
+		pr, err := e.st.PRByID(ctx, job.pr.ID)
+		if err != nil {
+			return fmt.Errorf("the head of a click's PR: %w", err)
+		}
+		return e.offeredHead(ctx, job, pr.HeadSHA)
+	}
+}
+
 // setupMoved settles a clicked round whose checkout found another head: no
 // failure and no attempt, and its slot is held again.
 func (e *Engine) setupMoved(ctx context.Context, job *roundJob) pipeline.RoundResult {
@@ -329,43 +370,11 @@ func (e *Engine) setupMoved(ctx context.Context, job *roundJob) pipeline.RoundRe
 	return pipeline.RoundResult{Outcome: pipeline.OutcomeStopped, Error: store.NewerCommit}
 }
 
-// clickMoved reports whether the review of c is over because pr's head is
-// not the offered one. A paused round whose judge may have posted its
-// review already, or may be about to, is not: that review is of the offered
-// head, and continuing the round adopts it.
-func (e *Engine) clickMoved(ctx context.Context, c store.Click, pr store.PR) bool {
-	if !c.Moved(pr.HeadSHA) {
-		return false
-	}
-	return pr.State != store.PRPaused || c.MovedTo != "" || !e.judgeMayPost(ctx, pr)
-}
-
-// judgeMayPost reports whether the judge of pr's paused round has posted
-// its review, or may be at work on it: anything but a turn that a limit, a
-// login or an overload ended without one.
-func (e *Engine) judgeMayPost(ctx context.Context, pr store.PR) bool {
-	if !e.judgePrompted(ctx, pr) {
-		return false
-	}
-	runs, err := e.st.RunsByPR(ctx, pr.ID)
-	if err != nil {
-		return true
-	}
-	j := e.latestJudge(runs)
-	if j.prompted == nil {
-		return false
-	}
-	if j.prompted.State != store.RunFailed || deref(j.prompted.Outcome) == pipeline.OutcomeStopped {
-		return true
-	}
-	role, ok := e.cfg.RoleByNameOrAlias(nil, j.prompted.Role)
-	repo, err := e.st.RepoByID(ctx, pr.RepoID)
-	return !ok || err != nil || e.judgePosted(repo, pr, j, role)
-}
-
 // endReviewClicks ends, on the tick and before dispatch, the clicks whose
 // review is over: its round ended, the PR closed, or the PR's head is not
-// the offered one any more, which gives the PR back to its usual course.
+// the offered one any more, which gives the PR back to its usual course. A
+// paused round ends too, whatever its judge got: no prompt that may post the
+// older head's review follows.
 func (e *Engine) endReviewClicks(ctx context.Context) {
 	if e.d.DryRun {
 		return
@@ -383,6 +392,10 @@ func (e *Engine) endReviewClicks(ctx context.Context) {
 		switch {
 		case err != nil:
 			e.warnUnlessStopped(ctx, err, "a click's PR", "pr", c.PRID)
+		case !pr.Forced && c.MovedTo != "" && pr.HeadSHA != c.Head && pr.GHState == store.GHOpen && slices.Contains(waitingInLine, pr.State):
+			if err := e.settleMoved(ctx, c, pr.ID); err != nil { // the daemon stopped, or failed, in returnMoved
+				e.warnUnlessStopped(ctx, err, "the push that ended a click's review", "pr", pr.ID)
+			}
 		case !pr.Forced:
 			e.endReviewClick(ctx, pr.ID, clickedEnd(c, pr))
 		case pr.GHState != store.GHOpen:
@@ -391,13 +404,16 @@ func (e *Engine) endReviewClicks(ctx context.Context) {
 				continue
 			}
 			e.endReviewClick(ctx, pr.ID, "the PR was closed")
-		case slices.Contains([]string{store.PRQueued, store.PRRereviewPending, store.PRPaused}, pr.State) && e.clickMoved(ctx, c, pr):
+		case (pr.State == store.PRPaused || slices.Contains(waitingInLine, pr.State)) && c.Moved(pr.HeadSHA):
 			if err := e.returnMoved(ctx, c, pr); err != nil {
 				e.log.Info("a clicked review found a newer commit: the PR moved on", "pr", pr.ID, "err", err)
 			}
 		}
 	}
 }
+
+// waitingInLine are the states of a PR that waits for its next round.
+var waitingInLine = []string{store.PRQueued, store.PRRereviewPending}
 
 // clickedEnd is how the review of c ended, from its PR, which no round of
 // the click holds any more.
@@ -415,42 +431,50 @@ func clickedEnd(c store.Click, pr store.PR) string {
 
 // returnMoved ends the review of c, whose PR has a newer commit: the PR is
 // no longer forced, and the push takes its usual course, at once when the
-// poll saw it, else once it does.
+// poll saw it, else once it does. The click is open, and knows the other
+// head, until that is done (settleMoved): a daemon that stops in between
+// goes on with it at its start (endReviewClicks), before any round.
 func (e *Engine) returnMoved(ctx context.Context, c store.Click, pr store.PR) error {
-	repo, err := e.st.RepoByID(ctx, pr.RepoID)
-	if err != nil {
+	if err := e.st.NoteClickMoved(ctx, c.Receipt, cmp.Or(c.MovedTo, pr.HeadSHA)); err != nil {
 		return err
 	}
-	seen, now := pr.HeadSHA != c.Head, e.now()
-	err = e.st.TransitionPR(ctx, pr.ID, []string{pr.State}, claimableState(pr), func(u *store.PRUpdate) {
+	err := e.st.TransitionPR(ctx, pr.ID, []string{pr.State}, claimableState(pr), func(u *store.PRUpdate) {
 		u.Where("head_sha", pr.HeadSHA)
 		u.Set("forced", false)
 		u.Set("attempts", 0)
 		u.Set("last_error", nil)
-		if seen {
-			u.Set("next_attempt_at", nil)
-		} else {
-			u.Set("next_attempt_at", now.Add(newerCommitRetry))
-		}
+		u.Set("next_attempt_at", e.now().Add(newerCommitRetry)) // the push's course sets its own time
 	})
 	if err != nil {
 		return err
 	}
-	e.endReviewClick(ctx, pr.ID, store.NewerCommit)
 	e.delKV(ctx, KVPRDeltaCheck(pr.ID), kvPRFullPassRound(pr.ID), kvPRApprovalHoldRound(pr.ID)) // a paused round's kind ends with it (finish)
-	head := cmp.Or(c.MovedTo, pr.HeadSHA)
-	if seen {
-		head = pr.HeadSHA
+	return e.settleMoved(ctx, c, pr.ID)
+}
+
+// settleMoved gives the push that ended the review of c its usual course,
+// once the poll saw it, then ends the click.
+func (e *Engine) settleMoved(ctx context.Context, c store.Click, prID int64) error {
+	pr, err := e.st.PRByID(ctx, prID)
+	if err != nil {
+		return err
 	}
+	repo, err := e.st.RepoByID(ctx, pr.RepoID)
+	if err != nil {
+		return err
+	}
+	head := c.MovedTo
+	if pr.HeadSHA != c.Head {
+		head = pr.HeadSHA
+		if w := e.cfg.WatchFor(repo.FullName()); w != nil {
+			if err := e.settleNewHead(ctx, repo, *w, pr, e.now()); err != nil {
+				return err
+			}
+		}
+	}
+	e.endReviewClick(ctx, pr.ID, store.NewerCommit)
 	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.click_moved",
 		fmt.Sprintf("the review a click in Slack asked for ended: %s, %s after the offered %s; the PR takes its usual course",
 			store.NewerCommit, textx.ShortSHA(head), textx.ShortSHA(c.Head)), map[string]any{"offered_sha": c.Head, "head_sha": head})
-	w := e.cfg.WatchFor(repo.FullName())
-	if !seen || w == nil {
-		return nil
-	}
-	if pr, err = e.st.PRByID(ctx, pr.ID); err != nil {
-		return err
-	}
-	return e.settleNewHead(ctx, repo, *w, pr, now)
+	return nil
 }
