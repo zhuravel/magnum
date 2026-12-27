@@ -12755,7 +12755,7 @@ question and its buttons, and a click ends the wait. It is off until the server 
 Build it from a clean checkout of a pushed commit. Two builds of the same commit with the same Go give the same bytes:
 
 ```bash
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o magnum-slack ./cmd/magnum-slack
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o bin/magnum-slack ./cmd/magnum-slack
 ```
 
 `magnum-slack run -config /etc/magnum-slack/config.json` reads one JSON object. The file belongs to root, and nobody
@@ -12818,11 +12818,13 @@ the factory daemon as the same request `magnum factory answer` sends. The daemon
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
   in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
-  question still waits. A button works for 7 days, and a question that still waits gets new ones after 5.
+  question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5.
 - **What the channel reads.** A message never shows an answer that you typed, in Slack or in magnum: it says where and
   when the question was answered. If you click too late, you alone read the answer that stands.
 - **When the factory daemon does not run.** The message says that nothing was done yet, and until when the daemon
-  still takes the answer (30 minutes after the click). After that the buttons come back.
+  still takes the answer. After that the buttons come back.
+- **Two deadlines of 30 minutes.** The first runs from your click until serve has it. The second runs from the moment
+  serve hands the answer to the factory daemon until the daemon stores it. So a click can count up to an hour later.
 - **When it cannot read the registry.** The messages stay as they are. A failed read never ends a wait.
 - **A restart** loses no click and sends none twice: `buttons.db` in the state directory (mode 0600) holds what was
   offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id.

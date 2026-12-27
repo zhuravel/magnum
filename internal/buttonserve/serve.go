@@ -240,12 +240,16 @@ func (s *Server) lookNow(ctx context.Context) error {
 			}
 			continue
 		}
-		revision, reminded, offers, err := s.show(ctx, x, ask, old, stands, lost[x.key], now)
+		shown, offers, err := s.show(ctx, x, ask, old, stands, lost[x.key], now)
 		if err != nil {
 			return err
 		}
 		w := s.message(x, ask, needs)
-		w.Revision, w.Offers, w.Reminded = revision, offers, reminded
+		w.Revision, w.Offers, w.Reminded = shown.revision, offers, shown.reminded
+		if !shown.remind.IsZero() { // a card that is made anew keeps what the click on its reminder said
+			w.Offers = slices.DeleteFunc(slices.Clone(offers), func(o buttonwire.Offer) bool { return o.Group == buttonwire.GroupRemind })
+			w.Context = waitact.Text("Quiet until "+at(shown.remind)+".\n"+w.Context, buttonwire.MaxContext)
+		}
 		waits = append(waits, w)
 	}
 	list := s.fit(waits)
@@ -255,14 +259,14 @@ func (s *Server) lookNow(ctx context.Context) error {
 	return nil
 }
 
-// show gives the buttons of ask and the revision they belong to: a new one for another question, a due reminder,
+// show gives the buttons of ask and the wait with the revision they belong to: a new one for another question, a due reminder,
 // buttons that grow old and a card above what the journal knows, which was lost; the same one otherwise. After a restart the ids are not known any more, so the same
 // revision gets a second set: the first one, which a message shows, works on.
-func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, stands bool, card int64, now time.Time) (revision, reminded int64, buttons []buttonwire.Offer, err error) {
+func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, stands bool, card int64, now time.Time) (w wait, buttons []buttonwire.Offer, err error) {
 	same := stands && old.asked == ask.Revision && old.idx == ask.Index
 	due := same && !old.remind.IsZero() && !now.Before(old.remind)
 	stale := old.remind.IsZero() && len(ask.Choices) > 0 && now.Sub(old.minted) >= renewAfter
-	w := old
+	w = old
 	if !stands || old.sign != ask.Sign || due || stale || card > old.revision {
 		// From the clock, so a lost journal starts above the revisions magnum-slack knows, also of the same second.
 		w = wait{key: x.key, task: x.task.ID, revision: max(old.revision+1, card+1, now.UnixMilli()), asked: ask.Revision, idx: ask.Index, sign: ask.Sign, minted: now,
@@ -274,7 +278,7 @@ func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, st
 			w.remind = old.remind // the same question in another look: the promise to ask again stands
 		}
 	} else if have, ok := s.shown[x.key]; ok && have.revision == old.revision {
-		return have.revision, old.reminded, have.offers, nil
+		return old, have.offers, nil
 	}
 	rows, offers := make([]offer, len(ask.Choices)), make([]buttonwire.Offer, len(ask.Choices))
 	for i, c := range ask.Choices {
@@ -284,10 +288,10 @@ func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, st
 			number: c.Number, option: c.Option, reminder: c.Reminder, expires: now.Add(offerLife)}
 	}
 	if err := s.j.show(ctx, old, w, rows, now.Add(-offerLife)); err != nil {
-		return 0, 0, nil, err
+		return w, nil, err
 	}
 	s.shown[x.key] = shownOffers{w.revision, offers}
-	return w.revision, w.reminded, offers, nil
+	return w, offers, nil
 }
 
 // message is the wait of x as magnum-slack shows it, without its revision and buttons.

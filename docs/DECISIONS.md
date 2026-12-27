@@ -30299,7 +30299,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - A reminder and its click's outcome are one write, bound to the message's revision, and a second reminder changes no
     first one. The list says when the last one came due (`reminded`), so magnum-slack posts a new message even when it
     forgot the click. A question that only changes its look keeps its reminder, and the
-    next question does not get it.
+    next question does not get it. While it runs, a card made anew says until when it is quiet and offers no other one.
   - Ended waits are named only for the cards magnum-slack says it shows, however old, in what the open waits leave of
     the line (at least 32 KiB). A card that a lost journal does not know ends when the registry proves its task asks
     nothing.
@@ -50959,6 +50959,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with `[buttons]` off. The event of an answer's end says only that it answered or was refused, from any surface, and is
     one write with the request's end and its emptied words. An option whose label another option has,
     a space around it aside, is refused. The transaction that stores a first answer checks the request's age again.
+    A record of answers.md that fails keeps only a click pending: for an answer given in magnum it is a warning.
   - The readers. Every reader that turns an answer into a decision takes one only when its question was asked as that
     decision, wherever the answer was given (`Question.Decides`). A finding with the title of an ordinary question you
     answered is asked for itself. A question from before the kinds is read by its words as before, but never when

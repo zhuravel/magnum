@@ -1019,3 +1019,34 @@ func TestAQuestionYouAskedOfSomeoneElseHidesNoneOfYours(t *testing.T) {
 		t.Errorf("with both asked of someone else the wait is %+v", w)
 	}
 }
+
+// A card that is made anew while a reminder runs says until when it is quiet and offers no second reminder.
+func TestWhileAReminderRunsNoOtherOneIsOffered(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.wants("the reminder", r.take(takeOf(offerOf(t, w, "Remind me in 1 hour"), "e1", "")), buttonwire.StateDone)
+	if _, err := r.rawDB().ExecContext(t.Context(), "UPDATE questions SET recommended = 1 WHERE task_id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	reminders := func(w buttonwire.Wait) (n int) {
+		for _, o := range w.Offers {
+			if o.Group == buttonwire.GroupRemind {
+				n++
+			}
+		}
+		return n
+	}
+	for _, when := range []string{"with another recommendation", "after a restart"} {
+		q := r.waits(id)
+		if q.Revision <= w.Revision || len(q.Offers) != 3 || reminders(q) != 0 || !strings.HasPrefix(q.Context, "Quiet until "+at(r.now().Add(time.Hour))[:6]) {
+			t.Errorf("%s the wait is %+v, want both options, the form and until when it is quiet", when, q)
+		}
+		r.restart()
+	}
+	r.set(func() { r.ahead = 61 * time.Minute })
+	if due := r.waits(id); reminders(due) != 3 || strings.Contains(due.Context, "Quiet") {
+		t.Errorf("the due reminder gives %+v, want the reminders again", due)
+	}
+}
