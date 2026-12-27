@@ -89,8 +89,12 @@ func notFromSlack(req store.Request) error {
 // taken before passes, whatever [buttons] says by now: it only gets its
 // first result, or a restart cut it and it ends.
 func (e *Engine) mayClick(ctx context.Context, c Click) error {
-	if _, taken, err := e.st.ClickByReceipt(ctx, c.Receipt); err != nil || taken {
-		return err
+	_, taken, err := e.st.ClickByReceipt(ctx, c.Receipt)
+	switch {
+	case err != nil:
+		return e.clickFailed(ctx, err, c)
+	case taken:
+		return nil
 	}
 	b := e.cfg.Buttons
 	switch {
@@ -102,16 +106,36 @@ func (e *Engine) mayClick(ctx context.Context, c Click) error {
 	return nil
 }
 
-// clickRefused says the registry's refusal err of a click in plain words.
-func clickRefused(err error) error {
+// clickUnread answers a click when magnum could not read or write what it
+// needs: the error, which may name a path, goes to the log alone.
+const clickUnread = "magnum could not read the PR's state, so nothing was done: its log says why"
+
+// unreadError is the refusal of a request because something could not be
+// read. Its text may hold the read's own error, so a click is told
+// clickUnread instead.
+type unreadError struct{ error }
+
+func (u unreadError) Unwrap() error { return u.error }
+
+// clickFailed logs err, which kept a click from its act, and is what the
+// click is told.
+func (e *Engine) clickFailed(ctx context.Context, err error, c Click) error {
+	e.warnUnlessStopped(ctx, err, "a click in Slack: nothing was done", "receipt", c.Receipt)
+	return errors.New(clickUnread)
+}
+
+// clickRefused says the registry's refusal err of click c in plain words.
+func (e *Engine) clickRefused(ctx context.Context, err error, c Click) error {
 	if over, ok := errors.AsType[store.OfferOverError](err); ok {
 		return over
 	}
 	switch {
+	case err == nil:
+		return nil
 	case errors.Is(err, store.ErrClickExpired):
 		return fmt.Errorf("the click waited longer than %s for magnum: nothing was done", humanDuration(clickTTL))
 	case errors.Is(err, store.ErrReceiptUsed):
 		return errors.New("this click did something else before: nothing was done")
 	}
-	return err
+	return e.clickFailed(ctx, err, c)
 }

@@ -348,6 +348,39 @@ func (s *Store) TransitionPR(ctx context.Context, id int64, from []string, to st
 	return s.transition(ctx, prTable, id, from, to, &u.Update)
 }
 
+// Attention is what RaiseAttention puts up with a PR's state: the kind of
+// the attention, in the key-value row Key, and the event that raises it
+// (EventPRNeedsAttention or EventFactoryAttention at level "warn"), whose
+// time is since when it is up (AttentionRaisedAt).
+type Attention struct {
+	Key, Kind string
+	Raise     Event
+}
+
+// RaiseAttention is TransitionPR to needs_attention that puts the attention
+// a up in the same transaction: no reader sees the PR there with the kind or
+// the time of an earlier attention, also after a crash.
+func (s *Store) RaiseAttention(ctx context.Context, id int64, from []string, a Attention, set func(*PRUpdate)) error {
+	u := &PRUpdate{Update{table: prTable}}
+	if set != nil {
+		set(u)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := s.apply(ctx, tx, prTable, id, from, PRNeedsAttention, &u.Update); err != nil {
+			return err
+		}
+		if err := s.setKV(ctx, tx, a.Key, a.Kind); err != nil {
+			return err
+		}
+		_, err := s.appendEvent(ctx, tx, a.Raise)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("transition prs %d %v -> %s: %w", id, from, PRNeedsAttention, err)
+	}
+	return nil
+}
+
 // UpdatePR changes non-state columns of PR id.
 func (s *Store) UpdatePR(ctx context.Context, id int64, set func(*PRUpdate)) error {
 	return s.TransitionPR(ctx, id, nil, "", set)

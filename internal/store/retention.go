@@ -77,10 +77,10 @@ const attentionRaiseKept = `(events.level = 'warn' AND events.kind IN (?, ?)
 // never pruned, however old: it still holds its session's next prompt where
 // the backend waits for its proof.
 //
-// The request of a click in Slack stays for ClickKeep at least, and so does
-// the record of what the click did (click_receipts), counted from its end:
-// the same click again must find what it did the first time. A click whose
-// review has not ended stays, however old.
+// The request of a click in Slack stays for ClickKeep at least. What the
+// click did (click_receipts) stays that long from its end, and its request
+// with it: the same click again must find what it did the first time. A
+// click whose review has not ended keeps both, however old.
 func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duration) (PruneResult, error) {
 	var out PruneResult
 	now := s.now()
@@ -112,13 +112,16 @@ WHERE at < ?
 		}
 		if keepRequests > 0 {
 			clicks := FormatTime(now.Add(-max(keepRequests, ClickKeep)))
-			res, err := tx.ExecContext(ctx, "DELETE FROM requests WHERE state IN (?, ?) AND created_at < CASE WHEN receipt = '' THEN ? ELSE ? END",
+			if _, err := tx.ExecContext(ctx, "DELETE FROM click_receipts WHERE ended_at < ?", clicks); err != nil {
+				return fmt.Errorf("clicks: %w", err)
+			}
+			res, err := tx.ExecContext(ctx, `
+DELETE FROM requests
+WHERE state IN (?, ?) AND created_at < CASE WHEN receipt = '' THEN ? ELSE ? END
+  AND NOT EXISTS (SELECT 1 FROM click_receipts c WHERE c.receipt = requests.receipt)`,
 				RequestDone, RequestFailed, FormatTime(now.Add(-keepRequests)), clicks)
 			if err != nil {
 				return fmt.Errorf("requests: %w", err)
-			}
-			if _, err := tx.ExecContext(ctx, "DELETE FROM click_receipts WHERE ended_at < ?", clicks); err != nil {
-				return fmt.Errorf("clicks: %w", err)
 			}
 			if out.Requests, err = res.RowsAffected(); err != nil {
 				return fmt.Errorf("requests: %w", err)

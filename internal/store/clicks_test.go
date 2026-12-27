@@ -215,13 +215,39 @@ func TestPruneKeepsClicks(t *testing.T) {
 	if req, rec := kept(ClickKeep - day); !req || !rec {
 		t.Fatalf("a day before its time: request %v, record %v", req, rec)
 	}
-	if req, rec := kept(ClickKeep + day); req || !rec {
-		t.Fatalf("an open click: request %v, record %v; want the record alone", req, rec)
+	if req, rec := kept(3 * ClickKeep); !req || !rec {
+		t.Fatalf("an open click: request %v, record %v; want both", req, rec)
 	}
 	if err := st.EndClick(ctx, "r1", "x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, rec := kept(2*ClickKeep + 2*day); rec {
-		t.Fatal("the record of a click that ended long ago stays")
+	if req, rec := kept(4*ClickKeep - day); !req || !rec {
+		t.Fatalf("a day before its time from the end: request %v, record %v", req, rec)
+	}
+	if req, rec := kept(4*ClickKeep + day); req || rec {
+		t.Fatalf("a click that ended long ago: request %v, record %v", req, rec)
+	}
+}
+
+// An attention that a click took is over for every other button of it, also
+// when its PR is back in the same attention with no new raise on record.
+func TestAnAttentionIsTakenByOneClick(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	pr, take := waitingPR(t, st, "r1")
+	if _, _, err := st.TakeReviewClick(ctx, take); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EndClick(ctx, "r1", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.TransitionPR(ctx, pr.ID, nil, PRNeedsAttention, func(u *PRUpdate) { u.Set("forced", false) }); err != nil {
+		t.Fatal(err)
+	}
+	take.Click.Receipt = "r2"
+	_, _, err := st.TakeReviewClick(ctx, take)
+	wantOver(t, err, "another click took this button's review already")
+	if cur, _ := st.PRByID(ctx, pr.ID); cur.State != PRNeedsAttention || cur.Forced {
+		t.Fatalf("the second click moved the PR: %s forced %v", cur.State, cur.Forced)
 	}
 }

@@ -13865,6 +13865,22 @@ func CheckPrompts(cfg *config.Config) (int, error)
     failure, joined: a template field this binary's data lacks (a prompt edited
     for a newer build) fails here instead of in a round.
 
+func CheckStale(ctx context.Context, st *store.Store, nr notes.Repo, p store.NotesProposal) (StaleCheck, error)
+    CheckStale reads p's base and proposed states and the notes now and,
+    when the notes are no longer p's base, merges both sides' changes.
+
+func ClaimDaemon(l paths.Layout) (*Claim, error)
+    ClaimDaemon takes the daemon lock (Layout.Lock) for a daemon that is about
+    to build its App, and, when it got it, starts the agents' hook listener on
+    Layout.HookSocket (paths.CheckSocketPath first; Listen replaces a socket an
+    earlier daemon left, since the lock's holder owns the path, and leaves alone
+    a file that is no socket). The lock taken by another process is no error:
+    the claim says so (Held), and Run exits as when it finds the lock taken
+    itself. A path too long for a Unix socket and a listener that cannot start
+    are no errors either: the claim has no listener and says why (Off), so the
+    daemon makes no pane with the hook env and polls. Only a lock that cannot be
+    taken at all is an error.
+
 func ClaudeKinds(cfg *config.Config) []string
     ClaudeKinds are cfg's declared agent kinds backed by Claude Code, whose
     usage-limit pause a change of Claude login lifts.
@@ -13880,6 +13896,20 @@ func ClearModelLimits(ctx context.Context, st *store.Store, kind string) ([]stri
 
 func ContentOf(s notes.State) store.NotesContent
     ContentOf is a notes state as the registry stores it.
+
+func CountLearnInputs(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout) (LearnInputs, error)
+    CountLearnInputs counts LearnInputs in st for `magnum status`,
+    which runs outside the daemon: the editor's rows by the corpus's test
+    (storedReplayTest: cfg's watches, the refused replays under layout and the
+    flags the registry records). Without a config (nil) no watch is known:
+    every row of the editor's kinds counts, and none as outside. An error when
+    the registry or the list of refused replays cannot be read.
+
+func CountLearnOutside(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout) (LearnOutside, error)
+    CountLearnOutside counts LearnOutside in st for `magnum learn`, which runs
+    outside the daemon (storedReplayTest: cfg's watches, the refused replays
+    under layout and the flags the registry records). An error when the registry
+    or the list of refused replays cannot be read.
 
 func CriticAttempts(ctx context.Context, st *store.Store, id int64) (int, error)
     CriticAttempts counts proposal id's undecided critiques: at
@@ -13938,6 +13968,16 @@ func FixCalls(st FixState, prURL, ref string) []attention.FixCall
     FixCalls are the calls of the findings the fixer of the loop st left to the
     author, with those its earlier cycles carry, as the loop's end names them
     (fixwork.FixCalls).
+
+func FixInFlight(ctx context.Context, st *store.Store, cfg *config.Config, now time.Time) ([]UndrainedPR, error)
+    FixInFlight is the morning list (`magnum fix --drained`, the doctor): every
+    PR the registry st holds fix work in flight for, by repository and number,
+    with each record's action, and whether a handover waits for it (cfg names
+    the operator's own PRs and resolves the requests' refs). A PR GitHub merged
+    or closed is not in it, whatever records it left: it hands nothing over,
+    no fix of it starts again, and the list would hold it as waiting on your
+    action for good. The daemon's own reservations are not in the registry:
+    fixQuiet adds them.
 
 func FixLeaseUnreads(ctx context.Context, st *store.Store) (map[int64]LeaseUnread, error)
     FixLeaseUnreads are the PRs whose factory lease magnum could not read
@@ -14434,6 +14474,13 @@ func PRSubject(repo store.Repo, number int) string
 func ParseBootTime(out string) (time.Time, error)
     ParseBootTime reads `sysctl -n kern.boottime`'s output.
 
+func ParseFixReport(text string, runID string) (FixReport, error)
+    ParseFixReport reads the fixer's report of the run runID
+    (fixwork.ParseFixReport).
+
+func ParseOperatorRuns(v string) ([]OperatorRun, error)
+    ParseOperatorRuns reads KVOperatorRuns's value, oldest first.
+
 func PinnedSince(ctx context.Context, st *store.Store) (map[string]time.Time, error)
     PinnedSince is when each subject that is pinned now was pinned, by the
     registry's pin events: "pr:owner/name#N" for a PR pinned by `magnum open`,
@@ -14466,10 +14513,20 @@ func ProposalStale(ctx context.Context, st *store.Store, nr notes.Repo, p store.
     state of its base version. It reads the version's listing from the registry
     and hashes the files on disk, never a version's content.
 
+func ReadBoot(ctx context.Context, r execx.Runner) (BootID, error)
+    ReadBoot reads the Mac's boot through r, read only: `sysctl -n
+    kern.bootsessionuuid` and `sysctl -n kern.boottime` ("{ sec = 1762940000,
+    usec = 123456 } Wed Nov 12 10:13:20 2026"). Either may fail alone; an error
+    when neither names the boot (another system, sysctl missing).
+
 func ReadDaemonConfigSum(ctx context.Context, st *store.Store) (string, bool)
     ReadDaemonConfigSum reads KVDaemonConfigSum: the hex SHA-256 of the user
     config the running daemon loaded, "" when it read none; false when no daemon
     recorded one (one older than the record, or none ever ran).
+
+func ReadEvidenceMap(path string) (m EvidenceMap, ok bool, err error)
+    ReadEvidenceMap reads the evidence map at path (pipeline.EvidenceMapPath);
+    ok is false when there is none.
 
 func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, full string, pr store.PR) (waits.MergeFacts, error)
     ReadMergeFacts are the facts of pr's merge (of repository full) that
@@ -14486,6 +14543,24 @@ func ReadMergeFacts(ctx context.Context, st *store.Store, cfg *config.Config, fu
     its watch to read that with. A registry that fails is an error, beside the
     facts pr itself tells (its merge state and approvals), which still judge:
     a block GitHub reads stays a block nothing tells you can pass.
+
+func ReadProcBoot(root string) (BootID, error)
+    ReadProcBoot reads Linux's boot from the /proc mounted at root, read only:
+    the kernel's boot id (sys/kernel/random/boot_id, a new UUID at every boot)
+    and the boot time (stat's "btime <seconds>" line). Either may fail alone;
+    an error when neither names the boot. The boot id decides (BootID.Other):
+    Linux's btime is the clock minus the uptime, so a step of the clock moves it
+    by a second or two on the same boot.
+
+func ReadSlotAutoRepair(ctx context.Context, st *store.Store, slotID int64) (r SlotAutoRepair, ok bool, err error)
+    ReadSlotAutoRepair is pool slot slotID's last automatic repair; ok is false
+    when it has none, or a record that cannot be read (the next repair writes a
+    new one). err is the registry's read error.
+
+func ReadSystemBoot(ctx context.Context, r execx.Runner, goos, procRoot string) (BootID, error)
+    ReadSystemBoot reads the boot of a machine that runs goos: macOS's two
+    sysctl reads through r (ReadBoot), and anywhere else the files of the /proc
+    mounted at procRoot (ReadProcBoot), with no command run.
 
 func ReadWebhooks(ctx context.Context, st *store.Store) (WebhooksHealth, []WebhooksHour)
     ReadWebhooks reads what the consumer recorded: the stream's health and the
@@ -14524,6 +14599,22 @@ func RestartableSessions(ctx context.Context, st *store.Store, cfg *config.Confi
     role's; "all" = any kind; a shell role's pane never), of PR prID unless it
     is 0, and pinned counts those it leaves alone because their PR or its slot
     is pinned. The settings screen counts them for its question.
+
+func ReviewAgainFactsOf(ctx context.Context, st *store.Store, cfg *config.Config, prID int64) (ReviewAgainFacts, error)
+    ReviewAgainFactsOf reads the facts of the PR prID from the registry.
+
+func ReviewFrom(ctx context.Context, st *store.Store, maxLine int, full string, p store.NotesProposal, check StaleCheck) (NotesReviewView, error)
+    ReviewFrom is ReviewProposal from p's states as check read them (a restore
+    not proposed yet has no states in the registry to read): the notes' and
+    the archive's diffs, the harness changes with the curator's reasons,
+    the sections, the misses it was given with what it did with them, the sizes
+    before and after (of the proposal against its base, or of a clean merge
+    against the notes now) and what an apply would lose.
+
+func ReviewProposal(ctx context.Context, st *store.Store, maxLine int, full string, nr notes.Repo, p store.NotesProposal) (NotesReviewView, error)
+    ReviewProposal reviews proposal p of full's notes nr: its base and proposed
+    states, the notes now and, when they are no longer its base (stale), its
+    merge with their changes since. maxLine is notes max_line, for the sizes.
 
 func SkewNote(daemon Build, cliVersion string, modTime func(path string) (time.Time, bool)) string
     SkewNote says when the running daemon is older than what is built: the CLI's
@@ -14856,25 +14947,6 @@ type BootID struct {
     boot) and its boot time (kern.boottime, /proc/stat's btime), either empty
     when it could not be read.
 
-func ReadBoot(ctx context.Context, r execx.Runner) (BootID, error)
-    ReadBoot reads the Mac's boot through r, read only: `sysctl -n
-    kern.bootsessionuuid` and `sysctl -n kern.boottime` ("{ sec = 1762940000,
-    usec = 123456 } Wed Nov 12 10:13:20 2026"). Either may fail alone; an error
-    when neither names the boot (another system, sysctl missing).
-
-func ReadProcBoot(root string) (BootID, error)
-    ReadProcBoot reads Linux's boot from the /proc mounted at root, read only:
-    the kernel's boot id (sys/kernel/random/boot_id, a new UUID at every boot)
-    and the boot time (stat's "btime <seconds>" line). Either may fail alone;
-    an error when neither names the boot. The boot id decides (BootID.Other):
-    Linux's btime is the clock minus the uptime, so a step of the clock moves it
-    by a second or two on the same boot.
-
-func ReadSystemBoot(ctx context.Context, r execx.Runner, goos, procRoot string) (BootID, error)
-    ReadSystemBoot reads the boot of a machine that runs goos: macOS's two
-    sysctl reads through r (ReadBoot), and anywhere else the files of the /proc
-    mounted at procRoot (ReadProcBoot), with no command run.
-
 func (b BootID) Known() bool
     Known reports whether b names a boot.
 
@@ -14939,18 +15011,6 @@ type Claim struct {
     the daemon lock and, when it got it, the hook listener on Layout.HookSocket.
     Run takes the lock it holds (Options.Claim) and serves the listener; Release
     gives both up.
-
-func ClaimDaemon(l paths.Layout) (*Claim, error)
-    ClaimDaemon takes the daemon lock (Layout.Lock) for a daemon that is about
-    to build its App, and, when it got it, starts the agents' hook listener on
-    Layout.HookSocket (paths.CheckSocketPath first; Listen replaces a socket an
-    earlier daemon left, since the lock's holder owns the path, and leaves alone
-    a file that is no socket). The lock taken by another process is no error:
-    the claim says so (Held), and Run exits as when it finds the lock taken
-    itself. A path too long for a Unix socket and a listener that cannot start
-    are no errors either: the claim has no listener and says why (Off), so the
-    daemon makes no pane with the hook env and polls. Only a lock that cannot be
-    taken at all is an error.
 
 func (c *Claim) Held() bool
     Held reports whether another process held the daemon lock.
@@ -15922,10 +15982,6 @@ type EvidenceMap struct {
 }
     EvidenceMap is a PR's evidence map: what its rounds examined, merged.
 
-func ReadEvidenceMap(path string) (m EvidenceMap, ok bool, err error)
-    ReadEvidenceMap reads the evidence map at path (pipeline.EvidenceMapPath);
-    ok is false when there is none.
-
 func (m EvidenceMap) Counts() EvidenceCounts
     Counts counts m's entries (EvidenceCounts).
 
@@ -16038,10 +16094,6 @@ type FixRecord struct {
 
 type FixReport = fixwork.FixReport
     FixReport is what the fixer reports: fixwork.FixReport.
-
-func ParseFixReport(text string, runID string) (FixReport, error)
-    ParseFixReport reads the fixer's report of the run runID
-    (fixwork.ParseFixReport).
 
 type FixState = fixwork.FixState
     FixState is where a PR's fix loop is (KVPRFix): fixwork.FixState.
@@ -16407,14 +16459,6 @@ type LearnInputs struct {
     declined a correct finding) and a repository decline that is no miss feed no
     job; `magnum misses` lists them.
 
-func CountLearnInputs(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout) (LearnInputs, error)
-    CountLearnInputs counts LearnInputs in st for `magnum status`,
-    which runs outside the daemon: the editor's rows by the corpus's test
-    (storedReplayTest: cfg's watches, the refused replays under layout and the
-    flags the registry records). Without a config (nil) no watch is known:
-    every row of the editor's kinds counts, and none as outside. An error when
-    the registry or the list of refused replays cannot be read.
-
 type LearnOutside struct {
 	Flagged   int `json:"flagged"`
 	Unwatched int `json:"unwatched"`
@@ -16426,12 +16470,6 @@ type LearnOutside struct {
     covers its repository. Such a row stays new, is never written to inputs.json
     and wakes no edit; lifting the flag or watching the repository brings it
     back.
-
-func CountLearnOutside(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout) (LearnOutside, error)
-    CountLearnOutside counts LearnOutside in st for `magnum learn`, which runs
-    outside the daemon (storedReplayTest: cfg's watches, the refused replays
-    under layout and the flags the registry records). An error when the registry
-    or the list of refused replays cannot be read.
 
 func (o LearnOutside) Line() string
     Line says the count in one line, for `magnum learn` and the editor's
@@ -16876,19 +16914,6 @@ type NotesReviewView struct {
 }
     NotesReviewView is a proposal as a review shows it.
 
-func ReviewFrom(ctx context.Context, st *store.Store, maxLine int, full string, p store.NotesProposal, check StaleCheck) (NotesReviewView, error)
-    ReviewFrom is ReviewProposal from p's states as check read them (a restore
-    not proposed yet has no states in the registry to read): the notes' and
-    the archive's diffs, the harness changes with the curator's reasons,
-    the sections, the misses it was given with what it did with them, the sizes
-    before and after (of the proposal against its base, or of a clean merge
-    against the notes now) and what an apply would lose.
-
-func ReviewProposal(ctx context.Context, st *store.Store, maxLine int, full string, nr notes.Repo, p store.NotesProposal) (NotesReviewView, error)
-    ReviewProposal reviews proposal p of full's notes nr: its base and proposed
-    states, the notes now and, when they are no longer its base (stale), its
-    merge with their changes since. maxLine is notes max_line, for the sizes.
-
 func (v NotesReviewView) Target() (notes.State, bool)
     Target is what an apply of the reviewed proposal writes: the proposed state,
     or a stale one's clean merge (false when it conflicts).
@@ -16962,9 +16987,6 @@ type OperatorRun struct {
 	Steps    []OperatorStepResult `json:"steps,omitempty"`
 }
     OperatorRun is one run of the agent (KVOperatorRuns).
-
-func ParseOperatorRuns(v string) ([]OperatorRun, error)
-    ParseOperatorRuns reads KVOperatorRuns's value, oldest first.
 
 type OperatorStepResult struct {
 	Step   string `json:"step"`
@@ -17298,9 +17320,6 @@ type ReviewAgainFacts struct {
     ReviewAgainFacts are what decides whether a button may offer another review
     of a PR (ReviewAgainFactsOf reads them).
 
-func ReviewAgainFactsOf(ctx context.Context, st *store.Store, cfg *config.Config, prID int64) (ReviewAgainFacts, error)
-    ReviewAgainFactsOf reads the facts of the PR prID from the registry.
-
 type ReviewExpect struct {
 	PRID      int64     `json:"pr_id"`
 	Head      string    `json:"head"`
@@ -17594,11 +17613,6 @@ type SlotAutoRepair struct {
 }
     SlotAutoRepair is the daemon's last automatic repair of a pool slot
     (KVSlotAutoRepair).
-
-func ReadSlotAutoRepair(ctx context.Context, st *store.Store, slotID int64) (r SlotAutoRepair, ok bool, err error)
-    ReadSlotAutoRepair is pool slot slotID's last automatic repair; ok is false
-    when it has none, or a record that cannot be read (the next repair writes a
-    new one). err is the registry's read error.
 
 type Slots interface {
 	Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)
@@ -17996,10 +18010,6 @@ type StaleCheck struct {
     and, when it is, the three-way merge of the notes' changes since its base
     and its own.
 
-func CheckStale(ctx context.Context, st *store.Store, nr notes.Repo, p store.NotesProposal) (StaleCheck, error)
-    CheckStale reads p's base and proposed states and the notes now and,
-    when the notes are no longer p's base, merges both sides' changes.
-
 type Stalemate struct {
 	Threads []StalemateThread `json:"threads"`
 	Since   time.Time         `json:"since,omitzero"`
@@ -18077,16 +18087,6 @@ type UndrainedPR struct {
     UndrainedPR is a PR with fix work in flight (FixInFlight): its row's id,
     repository, number and link, whether a handover waits for it (Handing),
     and its records.
-
-func FixInFlight(ctx context.Context, st *store.Store, cfg *config.Config, now time.Time) ([]UndrainedPR, error)
-    FixInFlight is the morning list (`magnum fix --drained`, the doctor): every
-    PR the registry st holds fix work in flight for, by repository and number,
-    with each record's action, and whether a handover waits for it (cfg names
-    the operator's own PRs and resolves the requests' refs). A PR GitHub merged
-    or closed is not in it, whatever records it left: it hands nothing over,
-    no fix of it starts again, and the list would hold it as waiting on your
-    action for good. The daemon's own reservations are not in the registry:
-    fixQuiet adds them.
 
 func (u UndrainedPR) Label() string
     Label is the PR as owner/name#N.
@@ -43515,6 +43515,13 @@ type RoundInput struct {
 	// its prompt for the review, the candidates prompt after an own pass
 	// (judgeAgain), once for each; nil = such a prompt fails as any other.
 	RestartJudge func(ctx context.Context) error
+	// BeforeJudge is asked right before each prompt of the judge is sent,
+	// its own pass, a restart's, a nudge and a continuation included: an
+	// error sends nothing, abandons the prompt's run and ends the round with
+	// that error (wrapped). The engine sets it for a round a click in Slack
+	// asked for, whose head must still be the offered one. nil = every
+	// prompt is sent.
+	BeforeJudge func(ctx context.Context) error
 
 	DryRun bool // the judge posts nothing; GitHub is not consulted
 	// Blind (magnum eval, with DryRun): the round replays a pinned head to
@@ -50077,9 +50084,9 @@ const (
     (ReviewSummary.Verdict).
 
 const ClickKeep = 90 * 24 * time.Hour
-    ClickKeep is how long Prune keeps a click's request and its record at least,
-    whatever [daemon] keep_requests says: longer than any message offers its
-    buttons, so a click that comes again always finds them.
+    ClickKeep is how long after a click's end Prune keeps its request and its
+    record at least, whatever [daemon] keep_requests says: longer than any
+    message offers its buttons, so a click that comes again always finds them.
 
 const ClickReview = "review"
     ClickReview is the action a click may ask for (Click.Action).
@@ -50560,6 +50567,15 @@ type Assignment struct {
 	EndReason *string    `json:"end_reason"`
 }
     Assignment records that a PR's code (and databases) lived in a slot.
+
+type Attention struct {
+	Key, Kind string
+	Raise     Event
+}
+    Attention is what RaiseAttention puts up with a PR's state: the kind of
+    the attention, in the key-value row Key, and the event that raises it
+    (EventPRNeedsAttention or EventFactoryAttention at level "warn"), whose time
+    is since when it is up (AttentionRaisedAt).
 
 type AutoApproval struct {
 	ID   int64 `json:"id"`
@@ -53207,10 +53223,10 @@ func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duratio
     never pruned, however old: it still holds its session's next prompt where
     the backend waits for its proof.
 
-    The request of a click in Slack stays for ClickKeep at least, and so does
-    the record of what the click did (click_receipts), counted from its end:
+    The request of a click in Slack stays for ClickKeep at least. What the click
+    did (click_receipts) stays that long from its end, and its request with it:
     the same click again must find what it did the first time. A click whose
-    review has not ended stays, however old.
+    review has not ended keeps both, however old.
 
 func (s *Store) PruneDeliveries(ctx context.Context, keep time.Duration) (int64, error)
     PruneDeliveries deletes the settled delivery records created more than keep
@@ -53218,6 +53234,11 @@ func (s *Store) PruneDeliveries(ctx context.Context, keep time.Duration) (int64,
     a keep of zero or less prunes nothing. It is for a registry whose events are
     kept for good (the factory's agents store), and returns how many records it
     deleted.
+
+func (s *Store) RaiseAttention(ctx context.Context, id int64, from []string, a Attention, set func(*PRUpdate)) error
+    RaiseAttention is TransitionPR to needs_attention that puts the attention a
+    up in the same transaction: no reader sees the PR there with the kind or the
+    time of an earlier attention, also after a crash.
 
 func (s *Store) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error)
     RecentRequests returns every pending request (up to RecentPendingMax) and
@@ -53461,8 +53482,8 @@ func (s *Store) TakeReviewClick(ctx context.Context, t ReviewTake) (c Click, fir
     the PR's head and its attention with the ones the click was offered for,
     moves the PR and records the click. first is false for a receipt taken
     before, whose record is returned and nothing done. An offer that no longer
-    stands is an OfferOverError, a receipt of another click ErrReceiptUsed,
-    and one that came too late ErrClickExpired.
+    stands, or that another click took, is an OfferOverError, a receipt of
+    another click ErrReceiptUsed, and one that came too late ErrClickExpired.
 
 func (s *Store) TakeSpareSlot(ctx context.Context, slotID int64, to, key, value string) error
     TakeSpareSlot atomically moves pool slot slotID from free (unpinned,

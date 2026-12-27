@@ -457,7 +457,7 @@ func (job *roundJob) checksOutInPlace() bool {
 func (e *Engine) checkout(ctx context.Context, job *roundJob, fetched string) (string, error) {
 	pr := job.pr
 	if job.kind == kindContinue && job.target != "" {
-		return job.target, nil
+		return job.target, e.offeredHead(ctx, job, job.target)
 	}
 	if job.evalHead != "" {
 		return job.evalHead, nil // RunEval's caller checked the pinned head out
@@ -704,6 +704,9 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 	}
 	if job.ciGated {
 		in.CIGate = e.judgeCIGate(job)
+	}
+	if job.click != nil {
+		in.BeforeJudge = e.stillOffered(job) // review_click.go
 	}
 	if rs.complete != nil {
 		in.Complete = e.completionInput(ctx, job, rs, base) // complete.go

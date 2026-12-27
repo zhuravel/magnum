@@ -552,7 +552,9 @@ func (e *Engine) raiseFactoryAttention(ctx context.Context, repo store.Repo, pr 
 	if already {
 		return fmt.Sprintf("%s needs you for that already", label), nil
 	}
-	err := e.st.TransitionPR(ctx, pr.ID, []string{store.PRReviewed}, store.PRNeedsAttention, func(u *store.PRUpdate) {
+	ev := eventOf("warn", prSubject(repo, pr.Number), store.EventFactoryAttention, "the factory raised the PR's attention ("+p.Cause+"): "+msg,
+		map[string]any{"cause": p.Cause, "raise": true})
+	err := e.raiseAttention(ctx, pr.ID, []string{store.PRReviewed}, attention.KindFix, ev, func(u *store.PRUpdate) {
 		u.Set("last_error", msg)
 		u.Set("next_attempt_at", nil)
 	})
@@ -560,9 +562,6 @@ func (e *Engine) raiseFactoryAttention(ctx context.Context, repo store.Repo, pr 
 		e.delKV(ctx, kvPRAttentionBy(pr.ID)) // no attention of the factory's went up
 		return "", fmt.Errorf("%s moved on meanwhile: %w", label, err)
 	}
-	e.setKV(ctx, KVPRAttention(pr.ID), attention.KindFix)
-	e.event(ctx, "warn", prSubject(repo, pr.Number), store.EventFactoryAttention, "the factory raised the PR's attention ("+p.Cause+"): "+msg,
-		map[string]any{"cause": p.Cause, "raise": true})
 	return fmt.Sprintf("%s needs you: %s", label, msg), nil
 }
 
@@ -592,7 +591,9 @@ func (e *Engine) replaceFactoryAttention(ctx context.Context, repo store.Repo, p
 	if err := e.markFactoryAttention(ctx, pr.ID, msg, p.Cause); err != nil {
 		return "", fmt.Errorf("%s: the factory's mark of its attention cannot be written (%w): nothing changed", label, err)
 	}
-	err = e.st.TransitionPR(ctx, pr.ID, []string{store.PRNeedsAttention}, store.PRNeedsAttention, func(u *store.PRUpdate) {
+	ev := eventOf("warn", prSubject(repo, pr.Number), store.EventFactoryAttention, "the factory replaced its attention of the PR ("+p.Cause+"): "+msg,
+		map[string]any{"cause": p.Cause, "raise": true, "replaced": true})
+	err = e.raiseAttention(ctx, pr.ID, []string{store.PRNeedsAttention}, attention.KindFix, ev, func(u *store.PRUpdate) {
 		u.Set("last_error", msg)
 		u.Where("last_error", was)
 	})
@@ -602,8 +603,5 @@ func (e *Engine) replaceFactoryAttention(ctx context.Context, repo store.Repo, p
 		}
 		return "", fmt.Errorf("%s moved on meanwhile: %w", label, err)
 	}
-	e.setKV(ctx, KVPRAttention(pr.ID), attention.KindFix)
-	e.event(ctx, "warn", prSubject(repo, pr.Number), store.EventFactoryAttention, "the factory replaced its attention of the PR ("+p.Cause+"): "+msg,
-		map[string]any{"cause": p.Cause, "raise": true, "replaced": true})
 	return fmt.Sprintf("%s needs you: %s (in place of the factory's earlier attention)", label, msg), nil
 }

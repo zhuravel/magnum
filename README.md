@@ -7035,11 +7035,18 @@ release of a slot too.
 - **Review a parked PR again.** Only a PR that needs your attention because its round failed, the model was overloaded,
   or the judge posted nothing. Every other attention has another remedy (a login, a decision, a Codex flag), so it is
   answered in magnum. The click is for one commit and one attention: after a push the review ends with "the PR has a
-  newer commit" and posts nothing, also when the push comes while the round sets up or restarts. It is an ordinary
-  forced review, but it waits for your pause, snooze, mute, pin and hold, which `magnum review` passes. A judge that
-  was already asked when the push came may still post its review of the older commit.
-- **Once.** One click acts once, also over a restart. The same click again gets its first result. magnum keeps the
-  click for at least 90 days after it ended, and refuses one that waited longer than 30 minutes for the daemon.
+  newer commit" and posts nothing, also when the push comes while the round sets up, restarts or is paused, and also
+  when a force-push goes back to an older commit. The push then takes its usual course, so a comment-only one keeps the
+  review and its approval. It is an ordinary forced review, but it waits for your pause, snooze, mute, pin and hold,
+  which `magnum review` passes. A judge that was already asked when the push came may still post its review of the older
+  commit.
+- **Local edits in the checkout go, as before any ordinary review.** The round checks the PR's head out in its slot.
+  Changes to tracked files that magnum may discard there are saved first as a patch (`changes.diff`, which `saved.txt`
+  explains) and then removed from the checkout. The button does not ask about them.
+- **Once.** One click acts once, also over a restart, and one card takes one click. The same click again gets its first
+  result. magnum keeps the click while its review is open and for at least 90 days after it ended, and refuses one that
+  waited longer than 30 minutes for the daemon. When magnum cannot read what it needs, the answer says only that, and
+  the error is in the daemon's log.
 
 ### The alert spool: what needs you, for a watcher of the machine
 

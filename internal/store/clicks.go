@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -11,8 +12,8 @@ import (
 // ClickReview is the action a click may ask for (Click.Action).
 const ClickReview = "review"
 
-// ClickKeep is how long Prune keeps a click's request and its record at
-// least, whatever [daemon] keep_requests says: longer than any message
+// ClickKeep is how long after a click's end Prune keeps its request and its
+// record at least, whatever [daemon] keep_requests says: longer than any message
 // offers its buttons, so a click that comes again always finds them.
 const ClickKeep = 90 * 24 * time.Hour
 
@@ -203,13 +204,18 @@ type ReviewTake struct {
 // compares the PR's head and its attention with the ones the click was
 // offered for, moves the PR and records the click. first is false for a
 // receipt taken before, whose record is returned and nothing done. An offer
-// that no longer stands is an OfferOverError, a receipt of another click
+// that no longer stands, or that another click took, is an OfferOverError,
+// a receipt of another click
 // ErrReceiptUsed, and one that came too late ErrClickExpired.
 func (s *Store) TakeReviewClick(ctx context.Context, t ReviewTake) (c Click, first bool, err error) {
 	t.Click.Action = ClickReview
 	c, first, err = s.takeClick(ctx, t.Click, t.MaxAge, func(tx *sql.Tx) error {
 		if err := attentionStands(ctx, tx, t); err != nil {
 			return err
+		}
+		if _, taken, err := clickWhere(ctx, tx, "action = ? AND pr_id = ? AND head_sha = ? AND attention = ? AND attention_since = ?",
+			ClickReview, t.Click.PRID, t.Click.Head, t.Click.Attention, FormatTime(t.Click.AttentionSince)); err != nil || taken {
+			return cmp.Or(err, offerOver("another click took this button's review already"))
 		}
 		u := &PRUpdate{Update{table: prTable}}
 		if t.Set != nil {

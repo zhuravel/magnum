@@ -583,7 +583,7 @@ func (e *Engine) reviewTarget(ctx context.Context, p ReviewPayload) (reviewTarge
 	}
 	switch st, fixing, err := e.fixState(ctx, pr.ID); { // fix.go: the loop forces its own re-review
 	case err != nil:
-		return reviewTarget{}, fmt.Errorf("%s: %w", label, err)
+		return reviewTarget{}, unreadError{fmt.Errorf("%s: %w", label, err)}
 	case fixing:
 		return reviewTarget{}, fmt.Errorf("%s: %s", label, fixRunningSentence(st))
 	}
@@ -591,8 +591,8 @@ func (e *Engine) reviewTarget(ctx context.Context, p ReviewPayload) (reviewTarge
 		if why := e.fixRefRefusal(ctx, pr, label, p); why != "" {
 			return reviewTarget{}, errors.New(why)
 		}
-	} else if why := e.factoryReviewRefusal(ctx, pr, label); why != "" { // fix_lease.go: the factory's push asks for its own re-review
-		return reviewTarget{}, errors.New(why)
+	} else if err := e.factoryReviewRefusal(ctx, pr, label); err != nil { // fix_lease.go: the factory's push asks for its own re-review
+		return reviewTarget{}, err
 	}
 	w := e.cfg.WatchFor(repo.FullName())
 	merged := postMerge(pr)

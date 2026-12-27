@@ -126,6 +126,20 @@ func (e *Engine) kvTime(ctx context.Context, key string) (time.Time, bool) {
 
 // event appends an audit row (redacted) and mirrors it to the log.
 func (e *Engine) event(ctx context.Context, level, subject, kind, msg string, data map[string]any) {
+	ev := eventOf(level, subject, kind, msg, data)
+	if _, err := e.st.AppendEvent(ctx, ev); err != nil {
+		e.warnUnlessStopped(ctx, err, "append event", "kind", kind)
+	}
+	e.logEvent(ctx, ev)
+}
+
+// logEvent writes ev, which the audit log has, to the daemon's log.
+func (e *Engine) logEvent(ctx context.Context, ev store.Event) {
+	e.log.Log(ctx, execx.EventLevel(ev.Level), ev.Message, "subject", deref(ev.Subject), "kind", ev.Kind)
+}
+
+// eventOf is the event as the audit log keeps it, redacted.
+func eventOf(level, subject, kind, msg string, data map[string]any) store.Event {
 	msg = execx.Redact(msg)
 	ev := store.Event{Level: level, Kind: kind, Message: msg}
 	if subject != "" {
@@ -136,10 +150,17 @@ func (e *Engine) event(ctx context.Context, level, subject, kind, msg string, da
 			ev.Data = json.RawMessage(execx.Redact(string(b)))
 		}
 	}
-	if _, err := e.st.AppendEvent(ctx, ev); err != nil {
-		e.warnUnlessStopped(ctx, err, "append event", "kind", kind)
+	return ev
+}
+
+// raiseAttention moves pr from one of from to needs_attention, in an
+// attention of kind that ev raises, in one write (store.RaiseAttention).
+func (e *Engine) raiseAttention(ctx context.Context, prID int64, from []string, kind string, ev store.Event, set func(*store.PRUpdate)) error {
+	if err := e.st.RaiseAttention(ctx, prID, from, store.Attention{Key: KVPRAttention(prID), Kind: kind, Raise: ev}, set); err != nil {
+		return err
 	}
-	e.log.Log(ctx, execx.EventLevel(level), msg, "subject", subject, "kind", kind)
+	e.logEvent(ctx, ev)
+	return nil
 }
 
 // prSubject is the audit subject of a PR, shared with the pipeline
