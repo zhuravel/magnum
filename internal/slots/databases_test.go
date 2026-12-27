@@ -125,3 +125,43 @@ func TestNonTalkablePoolDatabases(t *testing.T) {
 		t.Fatal("another slot's database was dropped")
 	}
 }
+
+// The factory has no MySQL client when none of its repositories has MySQL
+// databases: a copy of a Postgres-only repository was never claimed.
+func TestAPoolWithoutDatabasesNeedsNoMySQLClient(t *testing.T) {
+	h := newHarness(t)
+	h.m.d.MySQL = nil
+	h.pool.Databases, h.pool.Teardown = nil, nil // the fake teardown drops the first database of the list
+	sl, _ := h.claimedCheckout(7, h.shaPR7)
+	if err := h.m.Release(h.ctx, sl, h.pool, "test"); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if sl = h.slot("review1"); sl.State != store.SlotFree {
+		t.Fatalf("state = %s, want free", sl.State)
+	}
+	if err := h.m.Remove(h.ctx, sl, h.pool, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if got := h.slot("review1").State; got != store.SlotRemoved {
+		t.Fatalf("state = %s, want removed", got)
+	}
+}
+
+func TestAPoolWithDatabasesRefusesToGoOnWithoutAMySQLClient(t *testing.T) {
+	const want = "no MySQL client configured"
+	h := newHarness(t)
+	h.m.d.MySQL = nil
+	if err := h.m.ProvisionPool(h.ctx, h.pool, 1); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("ProvisionPool = %v, want %q", err, want)
+	}
+
+	h.m.d.MySQL = h.my
+	sl := h.provisioned(2)
+	h.m.d.MySQL = nil
+	if err := h.m.Remove(h.ctx, sl, h.pool, false); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Remove = %v, want %q", err, want)
+	}
+	if !h.my.has("talkable_test__review2") {
+		t.Fatal("a database went without a client")
+	}
+}

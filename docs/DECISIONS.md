@@ -50779,6 +50779,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     step a small fix, Opus did not, so the default is Opus; a call took about 20 seconds.
   - Tests: internal/factory/verdicts_test.go and seen_notes_test.go. New configuration table
     `[factory.finding_verdict]`, new prompt `finding-verdict.md`. No migration, no new dependency.
+- **2026-12-27: a repository without MySQL databases needs no MySQL client.** The first factory task of a server
+  whose factory serves only a Postgres repository stopped at its copy: "slots: no MySQL client configured". The
+  factory builds a client only when one of its repositories has MySQL databases, and the slot code asked for one
+  before it saw that the pool has no database template. A pool without a template now has nothing to list or to
+  drop. A pool with one still refuses to go on without a client: its databases would be left behind unseen.
 
 ## Learned rules
 

@@ -718,9 +718,6 @@ func (m *Manager) markRemoved(ctx context.Context, sl store.Slot, reason string)
 // dropLeftovers drops the pool databases of the slot that still exist (after
 // teardown) through the pool's drop guard and records them as dropped.
 func (m *Manager) dropLeftovers(ctx context.Context, sl store.Slot, pool config.Pool) error {
-	if m.d.MySQL == nil {
-		return errors.New("slots: no MySQL client configured")
-	}
 	want := pool.DBNames(SlotDBSlug(sl))
 	present, err := m.presentDatabases(ctx, pool, want)
 	if err != nil {
@@ -751,8 +748,13 @@ func (m *Manager) dropLeftovers(ctx context.Context, sl store.Slot, pool config.
 }
 
 // listDatabases lists the pool's databases (ListPoolDatabases); templates
-// that cannot be listed are logged.
+// that cannot be listed are logged. A pool without a template has none and
+// needs no MySQL client: the factory has no client when none of its
+// repositories has MySQL databases.
 func (m *Manager) listDatabases(ctx context.Context, pool config.Pool) ([]mysqlx.Database, error) {
+	if len(pool.Databases) == 0 {
+		return nil, nil
+	}
 	if m.d.MySQL == nil {
 		return nil, errors.New("slots: no MySQL client configured")
 	}
