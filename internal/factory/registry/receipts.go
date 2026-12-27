@@ -7,9 +7,9 @@ import (
 	"fmt"
 )
 
-// What became of a click in Slack, for `magnum buttons serve` after its own
-// restart: it sends a request again only when the registry holds neither
-// the request nor the receipt.
+// What became of a click in Slack, found by its receipt: for `magnum buttons
+// serve`, which sends a click again only when no request holds its receipt,
+// and for the daemon, which finishes one whose answer is stored.
 
 // RequestByReceipt returns the request that a click's receipt sent, pending
 // or ended, its payload emptied or not: its State and Result are what became
@@ -30,18 +30,6 @@ func (r *Registry) RequestByReceipt(ctx context.Context, receipt string) (q Requ
 	}
 	q.Payload = json.RawMessage(payload)
 	return q, answered, nil
-}
-
-// PendingReceipt returns the pending request of kind whose payload names
-// receipt; ErrNotFound when none does. A request the daemon answered keeps
-// no payload, so its receipt is ReceiptResult's.
-func (r *Registry) PendingReceipt(ctx context.Context, kind, receipt string) (Request, error) {
-	q, err := scanRequest(r.db.QueryRowContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE state = '"+RequestPending+
-		"' AND kind = ? AND json_extract(payload_json, '$.Receipt') = ? ORDER BY id LIMIT 1", kind, receipt))
-	if err != nil {
-		return Request{}, notFound(err, "pending request of receipt", receipt)
-	}
-	return q, nil
 }
 
 // ReceiptResult returns the first result of the answer that receipt gave

@@ -238,45 +238,6 @@ func TestAQuestionFromBeforeTheKindsIsNotOrdinary(t *testing.T) {
 	}
 }
 
-// What `magnum buttons serve` reads after its own restart: the request that
-// waits with a receipt, then the receipt's result once it is kept.
-func TestAReceiptIsFoundWhileItsRequestWaitsAndOnceItAnswered(t *testing.T) {
-	t.Parallel()
-	r, ctx := registrytest.Open(t), t.Context()
-	task := asked(t, r, "PR-12409", ordinaryTwo())
-	id, err := r.EnqueueRequest(ctx, "answer", struct{ Receipt string }{"click"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if q, err := r.PendingReceipt(ctx, "answer", "click"); err != nil || q.ID != id {
-		t.Errorf("the waiting request is %+v, %v; want %d", q, err, id)
-	}
-	for _, other := range [][2]string{{"answer", "other"}, {"retry", "click"}} {
-		if _, err := r.PendingReceipt(ctx, other[0], other[1]); !errors.Is(err, registry.ErrNotFound) {
-			t.Errorf("%v: %v, want ErrNotFound", other, err)
-		}
-	}
-	if _, err := r.ReceiptResult(ctx, "click"); !errors.Is(err, registry.ErrNotFound) {
-		t.Errorf("the result before the answer: %v, want ErrNotFound", err)
-	}
-	if _, _, err := r.TakeOffer(ctx, offerOf(task.ID, 1, 0, "click", sevenDays)); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := r.ReceiptResult(ctx, "click"); err != nil || got != "" {
-		t.Errorf("the result of a stored answer is %q, %v; want none yet", got, err)
-	}
-	if err := errors.Join(r.KeepReceiptResult(ctx, "click", "1 answer"), r.CompleteRequest(ctx, id, registry.RequestDone, "1 answer"),
-		r.ForgetPayload(ctx, id)); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := r.ReceiptResult(ctx, "click"); err != nil || got != "1 answer" {
-		t.Errorf("the result is %q, %v; want the first one", got, err)
-	}
-	if _, err := r.PendingReceipt(ctx, "answer", "click"); !errors.Is(err, registry.ErrNotFound) {
-		t.Errorf("an answered request still waits: %v", err)
-	}
-}
-
 // clicked is a payload that a click sent.
 type clicked struct{ Receipt, Words string }
 
