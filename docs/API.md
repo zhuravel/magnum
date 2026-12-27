@@ -6415,8 +6415,9 @@ type PeerCheck func(c *net.UnixConn) error
     PeerCheck is nil when the other end of a connection may use the socket.
     It runs before anything is read or written.
 
-func NewPeerCheck(int) (PeerCheck, error)
-    NewPeerCheck fails here (ErrNoPeerCheck).
+func NewPeerCheck(uid int) (PeerCheck, error)
+    NewPeerCheck takes connections of user id uid alone, by the kernel's word
+    (SO_PEERCRED: the process that connected).
 
 type Server struct {
 	// Has unexported fields.
@@ -46555,8 +46556,9 @@ type PeerCheck interface {
     PeerCheck says who is at the other end of a connection, before anything is
     written to it or read from it.
 
-func NewPeerCheck(int, string) (PeerCheck, error)
-    NewPeerCheck fails here: the check needs Linux's cgroups and systemd.
+func NewPeerCheck(uid int, cgroup string) (PeerCheck, error)
+    NewPeerCheck is the check of the kernel's word for the peer: its user id and
+    its cgroup.
 
 type SlackError struct {
 	Method string
