@@ -95,7 +95,8 @@ func (e *Engine) slackOffer(ctx context.Context, p AnswerPayload) (registry.Answ
 		return none, errors.New("the answer is not the one its button was made for")
 	}
 	o := registry.AnswerOffer{Receipt: p.Receipt, TaskID: p.TaskID, Revision: p.Revision, Index: p.Expect.Question,
-		TextHash: p.Expect.TextHash, Answer: p.Expect.Option + p.Expect.Words, Option: p.Expect.Option != ""}
+		TextHash: p.Expect.TextHash, Answer: p.Expect.Option + p.Expect.Words, Option: p.Expect.Option != "",
+		MaxAge: requestTTL}
 	if strings.TrimSpace(o.Answer) == "" {
 		return none, errors.New("the answer is blank")
 	}
@@ -211,6 +212,8 @@ func (e *Engine) offerRefused(ctx context.Context, p AnswerPayload, err error) e
 	switch {
 	case errors.Is(err, registry.ErrNotOrdinary):
 		return errors.New("this answer is a decision: answer in magnum")
+	case errors.Is(err, registry.ErrOfferExpired):
+		return errors.New(expiredPrefix + shortAge(requestTTL))
 	case errors.Is(err, registry.ErrSameLabels):
 		return errors.New("two options of the question have this label: answer in magnum")
 	case errors.Is(err, registry.ErrReceiptUsed):

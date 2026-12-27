@@ -4,7 +4,7 @@ package factory
 // the local review for you (at its cap, at its round limit, or at your end)
 // whose round has product questions open raises them at once, as the
 // review stage's questions, exactly as a round that goes on raises its own
-// (writeReviewQuestions, one revision: askQuestions). When nothing but
+// (askFindings, one revision). When nothing but
 // them keeps the stop for you (unsafeWhy finds nothing against it), your
 // answers are its go-on (reviewStop.ByAnswers): the task waits on the
 // questions, the NEEDS YOU line names them ("1 product question from the
@@ -248,7 +248,7 @@ func (e *Engine) raiseOldStop(ctx context.Context, t registry.Task) error {
 	}
 	loop := append(loopCycles(cycles[:len(cycles)-1]), last)
 	s.Asked, s.ByAnswers = true, ok && unsafeWhy(dir, loop, res) == ""
-	if err := e.writeReviewQuestions(dir, st, qs, len(loop), last.N); err != nil {
+	if err := e.askFindings(ctx, t, st, qs, len(loop), last.N); err != nil {
 		return err
 	}
 	if err := writeJSON(filepath.Join(dir, reviewStopFile), s); err != nil {

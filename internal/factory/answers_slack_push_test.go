@@ -171,7 +171,7 @@ func TestARevisionKeepsAndGivesTheHoldOfThePush(t *testing.T) {
 	}
 	store := func(q QuestionFile) {
 		t.Helper()
-		if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{questionOf(q, "fx-writer", nil)}, "a test"); err != nil {
+		if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{questionOf(q, "fx-writer")}, "a test"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -205,7 +205,7 @@ func TestNoQuestionPastTheLastReviewTakesAnAnswerFromSlack(t *testing.T) {
 			h.cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", QA: &config.FactoryQA{When: "bin/user-facing",
 				URL: "http://app.example.localhost:{port}", Ready: "/up"}}}
 			task := h.kindTask("PR-12666", "feature", stage)
-			if err := h.e.storeBatch(h.ctx, task, []registry.Question{questionOf(whenQuestion, "fx-judge", nil)}, "a test"); err != nil {
+			if err := h.e.storeBatch(h.ctx, task, []registry.Question{questionOf(whenQuestion, "fx-judge")}, "a test"); err != nil {
 				t.Fatal(err)
 			}
 			if q := h.newestQuestions(task.ID)[0]; q.Kind != want {

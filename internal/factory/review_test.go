@@ -1043,7 +1043,7 @@ const nitTitle = "A comment says cents"
 
 // left_blocks is about defects: a P3 the judge marked a product question
 // stays a leftover as without the setting. The loop ends clean, the question
-// is among the leftovers and no questions file is written for you.
+// is among the leftovers and is not asked of you.
 func TestLeftBlocksLeavesAP3ProductQuestionAmongTheLeftovers(t *testing.T) {
 	question := nitFinding
 	question.Title, question.Question = "Should archived campaigns copy too", true
@@ -1058,8 +1058,8 @@ func TestLeftBlocksLeavesAP3ProductQuestionAmongTheLeftovers(t *testing.T) {
 	if got := r.reload(task.ID); got.Stage != "pr_body" || sum.Exit != registry.ExitClean || len(sum.Leftovers) != 1 || !sum.Leftovers[0].Question {
 		t.Fatalf("task %s at %s, summary %+v, want a clean exit with the question left", got.State, got.Stage, sum)
 	}
-	if ps := r.rt.promptsTo("fx-writer"); len(ps) != 0 || fileIn(r.layout.FactoryTaskDir(task.ID), roleQuestionsFile("local_review")) {
-		t.Errorf("writer prompts %+v, questions file %v, want neither", ps, fileIn(r.layout.FactoryTaskDir(task.ID), roleQuestionsFile("local_review")))
+	if ps := r.rt.promptsTo("fx-writer"); len(ps) != 0 || r.reload(task.ID).QuestionRev != 0 {
+		t.Errorf("writer prompts %+v, questions at revision %d, want neither", ps, r.reload(task.ID).QuestionRev)
 	}
 	if q := r.findings(task.ID)[Fingerprint(question)]; q.Blocking {
 		t.Errorf("the P3 question %+v, want it not to block", q)
