@@ -185,7 +185,7 @@ func TestAnOfferThatDoesNotFitIsRefusedAndStoresNothing(t *testing.T) {
 		"a label two options share": {func(t *testing.T, r *registry.Registry, task registry.Task, o *registry.AnswerOffer) {
 			t.Helper()
 			qs := ordinaryTwo()
-			qs[0].Options[1].Label = qs[0].Options[0].Label
+			qs[0].Options[1].Label = qs[0].Options[0].Label + " "
 			if err := r.ReplaceQuestions(t.Context(), task.ID, 2, qs); err != nil {
 				t.Fatal(err)
 			}

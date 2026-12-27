@@ -52,6 +52,11 @@ var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
 // not say which one you meant.
 var ErrSameLabels = errors.New("factory registry: two options of the question have this label")
 
+// SameLabel reports whether a and b are the label of one option as an answer
+// names it: a space around it makes no other label, as the record of whether
+// you took the recommendation reads it (tookRecommendation).
+func SameLabel(a, b string) bool { return strings.TrimSpace(a) == strings.TrimSpace(b) }
+
 // ErrReceiptUsed is returned for a receipt that gave another answer before.
 var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
 
@@ -230,7 +235,7 @@ func offerFits(ctx context.Context, tx *sql.Tx, q Question, o AnswerOffer) error
 	}
 	var fits []Option
 	for _, x := range q.Options {
-		if x.Label == o.Answer {
+		if SameLabel(x.Label, o.Answer) {
 			fits = append(fits, x)
 		}
 	}
