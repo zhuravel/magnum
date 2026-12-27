@@ -501,6 +501,15 @@ func TestARoundOfAnOlderBuildAsksItsFindings(t *testing.T) {
 	}
 }
 
+// An optional question that a blocking verdict left with the writer is put
+// to you by no stop of the loop either.
+func TestAStopAsksNoOptionalQuestion(t *testing.T) {
+	left := []ReviewItem{{ID: "F1", Severity: "P2", Question: true}, {ID: "F2", Severity: "P3", Question: true}, {ID: "F3", Severity: "P1"}}
+	if qs := stopQuestions(reviewStop{Findings: left}); len(qs) != 1 || qs[0].ID != "F1" {
+		t.Errorf("the stop asks %+v, want the P2 question alone", qs)
+	}
+}
+
 // slowLog moves the clock at each record, as a request that takes minutes.
 type slowLog struct {
 	slog.Handler

@@ -50,7 +50,7 @@ type record struct {
 	At    time.Time `json:"at,omitzero"`
 	Won   bool      `json:"won,omitempty"`
 	// Quiet: serve's words on the reminder that was chosen, so the reminders' buttons are gone.
-	Quiet    string    `json:"quiet,omitempty"`
+	Quiet    string    `json:"quiet_words,omitempty"`
 	ClosedAt time.Time `json:"closed_at,omitzero"`
 	Messages []message `json:"messages,omitempty"`
 }

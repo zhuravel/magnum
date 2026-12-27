@@ -1708,15 +1708,9 @@ func (e *Engine) askFindings(ctx context.Context, t registry.Task, st config.Fac
 
 // askUnasked asks the product questions of rf, cycle cy's findings, that a
 // build before askFindings left in review-<n>.json alone; any other is
-// asked already. A P3 one stands there only because the verdict blocks
-// (readRound): it is not put to you (blocksLoop).
+// asked already.
 func (e *Engine) askUnasked(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, rf ReviewFile) error {
-	var qs []ReviewItem
-	for _, i := range rf.Findings {
-		if i.Question && blockingSeverity(i.Severity) {
-			qs = append(qs, i)
-		}
-	}
+	qs := putToYou(rf.Findings)
 	if len(qs) == 0 {
 		return nil
 	}
@@ -1724,7 +1718,21 @@ func (e *Engine) askUnasked(ctx context.Context, t registry.Task, st config.Fact
 	if err != nil {
 		return err
 	}
-	return e.askFindings(ctx, t, st, qs, max(1, len(loopCycles(cycles))), cy.N) // cy is the loop's newest
+	before := slices.DeleteFunc(cycles, func(c registry.Cycle) bool { return c.N >= cy.N })
+	return e.askFindings(ctx, t, st, qs, len(loopCycles(before))+1, cy.N)
+}
+
+// putToYou are the product questions among the writer's findings items that
+// you answer. A P3 one stands there only because the verdict blocks
+// (readRound): the work does not wait for its answer (blocksLoop).
+func putToYou(items []ReviewItem) []ReviewItem {
+	var out []ReviewItem
+	for _, i := range items {
+		if i.Question && blockingSeverity(i.Severity) {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 // attemptsOf counts task t's attempts of stage st.

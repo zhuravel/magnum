@@ -496,12 +496,7 @@ func (e *Engine) capFix(ctx context.Context, t registry.Task, st config.FactoryS
 			return rf, false, err
 		}
 	}
-	var qs []ReviewItem
-	for _, i := range rf.Findings {
-		if i.Question {
-			qs = append(qs, i)
-		}
-	}
+	qs := putToYou(rf.Findings)
 	stop, stopped := readReviewStop(dir)
 	if stopped && stop.Cycle != cy.ID {
 		stopped = false

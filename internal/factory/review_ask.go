@@ -40,16 +40,9 @@ var stopQuestionsWaitRe = regexp.MustCompile(`^\d+ product questions?` + regexp.
 // review's last round").
 const stopQuestionsFrom = " from the local review's last round"
 
-// stopQuestions are the product questions among the findings of stop s.
-func stopQuestions(s reviewStop) []ReviewItem {
-	var out []ReviewItem
-	for _, i := range s.Findings {
-		if i.Question {
-			out = append(out, i)
-		}
-	}
-	return out
-}
+// stopQuestions are the product questions among the findings of stop s that
+// are put to you.
+func stopQuestions(s reviewStop) []ReviewItem { return putToYou(s.Findings) }
 
 // raiseStop raises the product questions stop s of task t wrote as the
 // review stage's questions (askQuestions: one revision, nothing asked
