@@ -60,13 +60,12 @@ type record struct {
 type message struct {
 	ID       string    `json:"id"`
 	TS       string    `json:"ts,omitempty"`
-	Gen      int       `json:"gen"`             // the look it shows
-	Revision int64     `json:"revision"`        // the revision it shows
-	Asked    int64     `json:"asked"`           // the question's revision in magnum that it shows
-	Buttons  bool      `json:"buttons"`         // it shows buttons
-	Reminded int64     `json:"reminded"`        // the wait's last reminder when it was posted
-	Maybe    bool      `json:"maybe,omitempty"` // no TS, and a post of it may have worked
-	Told     bool      `json:"told"`            // serve knows that it shows that revision
+	Gen      int       `json:"gen"`      // the look it shows
+	Revision int64     `json:"revision"` // the revision it shows
+	Asked    int64     `json:"asked"`    // the question's revision in magnum that it shows
+	Buttons  bool      `json:"buttons"`  // it shows buttons
+	Reminded int64     `json:"reminded"` // the wait's last reminder when it was posted
+	Told     bool      `json:"told"`     // serve knows that it shows that revision
 	Gone     bool      `json:"gone,omitempty"`
 	PostedAt time.Time `json:"posted_at,omitzero"`
 }
@@ -104,11 +103,6 @@ func loadState(dir string) (*state, error) {
 	}
 	if s.V != stateVersion || slices.Contains(s.Records, nil) || slices.Contains(s.Takes, nil) {
 		return nil, fmt.Errorf("%s is of another version", stateFile)
-	}
-	for _, r := range s.Records {
-		for i := range r.Messages {
-			r.Messages[i].Maybe = r.Messages[i].TS == "" // the process ended before Slack's answer
-		}
 	}
 	for _, t := range s.Takes {
 		t.Maybe = true // the process may have ended between serve's answer and its record
@@ -194,21 +188,17 @@ func (r *record) message(id, ts string) *message {
 	return nil
 }
 
-// draft returns the message to post. One that had no answer from Slack goes again under its own id as long as it
-// has the same look, so a click on any copy is known; another look is another message, since the first may stand.
-func (r *record) draft() *message {
-	i := slices.IndexFunc(r.Messages, func(m message) bool { return m.TS == "" && m.Gen == r.Gen })
-	if i < 0 {
-		i = len(r.Messages)
-		r.Messages = append(r.Messages, message{ID: newID(), Gen: r.Gen, Revision: r.Wait.Revision, Asked: r.Wait.AskedRevision,
-			Buttons: r.buttons(), Reminded: r.Wait.Reminded})
-	}
-	return &r.Messages[i]
+// draft writes down one more message, to be posted once: an earlier one without an answer from Slack may stand and
+// shows what it showed.
+func (r *record) draft() string {
+	r.Messages = append(r.Messages, message{ID: newID(), Gen: r.Gen, Revision: r.Wait.Revision, Asked: r.Wait.AskedRevision,
+		Buttons: r.buttons(), Reminded: r.Wait.Reminded})
+	return r.Messages[len(r.Messages)-1].ID
 }
 
-// unposted says that Slack surely did not take the last post of the message; one that may stand is kept.
+// unposted forgets a draft that Slack surely did not take.
 func (r *record) unposted(id string) {
-	r.Messages = slices.DeleteFunc(r.Messages, func(m message) bool { return m.ID == id && m.TS == "" && !m.Maybe })
+	r.Messages = slices.DeleteFunc(r.Messages, func(m message) bool { return m.ID == id && m.TS == "" })
 }
 
 // reminded: a reminder of w came due after the record's newest message was posted.
@@ -217,7 +207,7 @@ func (r *record) reminded(w *buttonwire.Wait) bool {
 	return n > 0 && w.Reminded > r.Messages[n-1].Reminded
 }
 
-// replace gives an open or working card that Slack lets nobody edit any more a new message; the old one stays as it is.
+// replace gives an open or working card a new message when no old one can show it; what stands stays as it is.
 func (s *state) replace(r *record, now time.Time) {
 	if r.Phase != phaseClosed && r.posted() == nil {
 		next := *r
@@ -247,8 +237,8 @@ func (s *state) at(key string, revision int64) *record {
 	return nil
 }
 
-// find returns the record and the message of a click: the message by its ts, or, for a copy whose ts was never
-// learned, by the id in the clicked block's id. Such a copy is written down, to be edited as the others.
+// find returns the record and the message of a click: the message by its ts, or, for one whose ts was never learned,
+// by the id in the clicked block's id. Such a one is edited as the others from now on.
 func (s *state) find(ts, block string) (*record, *message) {
 	for _, r := range s.Records {
 		for i := range r.Messages {
@@ -259,16 +249,12 @@ func (s *state) find(ts, block string) (*record, *message) {
 	}
 	id, _, _ := strings.Cut(block, ".")
 	for _, r := range s.Records {
-		i := slices.IndexFunc(r.Messages, func(m message) bool { return id != "" && m.ID == id })
+		i := slices.IndexFunc(r.Messages, func(m message) bool { return id != "" && m.ID == id && m.TS == "" })
 		if i < 0 {
 			continue
 		}
-		if r.Messages[i].TS != "" {
-			r.Messages = append([]message{r.Messages[i]}, r.Messages...) // the newest one stays the last
-			i = 0
-		}
 		m := &r.Messages[i]
-		m.TS, m.Gen, m.Told, m.Gone = ts, -1, false, false
+		m.TS, m.Gen = ts, -1
 		return r, m
 	}
 	return nil, nil
@@ -311,7 +297,7 @@ func (s *state) take(l buttonwire.List, now time.Time) bool {
 			r.change(phaseOpen, "", now)
 		default:
 			if r != nil && r.Phase == phaseOpen {
-				r.change(phaseClosed, "Asked again in a newer message.", now)
+				r.change(phaseClosed, wordsNewer, now)
 			}
 			s.Records = append(s.Records, &record{Wait: w, Phase: phaseOpen, Gen: 1})
 		}

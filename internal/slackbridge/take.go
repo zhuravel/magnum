@@ -36,6 +36,7 @@ const (
 	wordsFull    = "Too many clicks wait for magnum. Nothing was done."
 	wordsWaits   = "magnum does not answer yet. It gets this as soon as it does, for 30 minutes."
 	wordsGaveUp  = "magnum did not answer for 30 minutes. Nothing was done."
+	wordsNewer   = "Asked again in a newer message."
 	// wordsGaveUpMaybe: serve may have taken the click and not said so.
 	wordsGaveUpMaybe = "magnum did not answer for 30 minutes. Nothing was done, or its result is not known. Look in magnum."
 )
@@ -190,11 +191,18 @@ func (b *Bridge) outcome(t *take, res buttonwire.Result) bool {
 	b.st.drop(t)
 	b.audit(t.Take.Envelope, t.Take.Team, t.Take.User, t.Take.Offer, string(res.State))
 	inForm := b.handLocked(t, res) && res.State == buttonwire.StateRefused // the form stays open with the words
-	if !inForm && (r == nil || !r.settle(t, res, b.st.pending(r, t), now)) {
+	if !inForm && (r == nil || !r.settle(t, res, b.st.pending(r, t), now) || r.posted() == nil) {
 		b.noteLocked(t.Take.User, "“"+t.Label+"”: "+res.Words)
 	}
-	if r != nil && r.Phase == phaseWorking && !b.st.pending(r, nil) {
-		r.change(phaseOpen, "", now) // the last answer on its way ended, and none of them closed the card
+	if r != nil && r.Phase != phaseClosed && !b.st.pending(r, nil) { // the last answer on its way ended, and none closed the card
+		if b.st.newest(t.Key) != r {
+			if r.Phase == phaseOpen { // the card had the words of a refusal
+				b.noteLocked(t.Take.User, "“"+t.Label+"”: "+res.Words)
+			}
+			r.change(phaseClosed, wordsNewer, now)
+		} else if r.Phase == phaseWorking {
+			r.change(phaseOpen, "", now)
+		}
 	}
 	b.saveLocked()
 	wake(b.wakeSlack)

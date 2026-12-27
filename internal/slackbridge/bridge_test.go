@@ -1013,17 +1013,117 @@ func TestAFailedEditIsKeptAndTriedAgainAfterARestart(t *testing.T) {
 
 func TestAMessageSomebodyDeletedIsLeftAlone(t *testing.T) {
 	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateRefused, "Not now.")
+	r.run()
+	ts := r.slack.Message(0)
+	p := r.slack.Click(ts, "Keep it")
+	r.slack.Delete(ts)
+	r.slack.Deliver("env-1", p)
+	eventually(t, "the edit", func() bool { return len(r.slack.Made("chat.update")) == 1 })
+	eventually(t, "no message in the health file", func() bool { return len(r.health().Posted) == 0 })
+	never(t, "it was tried or posted again", func() bool {
+		return len(r.slack.Made("chat.update")) > 1 || len(r.slack.Made("chat.postMessage")) > 1
+	})
+}
+
+// The message of A leaves the channel, by hand or by Slack's retention, and A is answered elsewhere: B is no message
+// that somebody deleted.
+func TestAQuestionWhoseEarlierMessageIsGoneIsPosted(t *testing.T) {
+	t.Parallel()
 	r := newRig(t, aWait()).run()
 	ts := r.slack.Message(0)
 	r.slack.Delete(ts)
 	w := aWait()
 	w.Revision, w.Question = 4, "Another?"
 	r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
-	eventually(t, "the edit", func() bool { return len(r.slack.Made("chat.update")) == 1 })
-	eventually(t, "no message in the health file", func() bool { return len(r.health().Posted) == 0 })
-	never(t, "it was tried or posted again", func() bool {
-		return len(r.slack.Made("chat.update")) > 1 || len(r.slack.Made("chat.postMessage")) > 1
-	})
+	r.slack.Shows(r.slack.Message(1), "Another?")
+	never(t, "a third message", func() bool { return len(r.slack.Made("chat.postMessage")) > 2 })
+}
+
+func TestAnAnswerWhoseMessageIsGoneIsConfirmedToItsUser(t *testing.T) {
+	t.Parallel()
+	for _, code := range []string{"message_not_found", "edit_window_closed"} {
+		t.Run(code, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, aWait())
+			r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
+			r.run()
+			p := r.slack.Click(r.slack.Message(0), "Keep it")
+			r.slack.OnCall(func(w http.ResponseWriter, method string, _ object) bool {
+				if method == "chat.update" {
+					reply(w, object{"ok": false, "error": code})
+				}
+				return method == "chat.update"
+			})
+			r.slack.Deliver("env-1", p)
+			eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+			if n := r.slack.Made("chat.postEphemeral")[0]; n["user"] != user || !strings.Contains(str(n, "text"), "“1. Keep it”: The task goes on.") {
+				t.Errorf("the note: %v", n)
+			}
+			never(t, "a second note or a second message", func() bool {
+				return len(r.slack.Made("chat.postEphemeral")) > 1 || len(r.slack.Made("chat.postMessage")) > 1
+			})
+		})
+	}
+}
+
+// The message went while the answer was on its way, so no edit is left to fail when it ends.
+func TestAnAnswerThatEndsAfterItsMessageWentIsConfirmedToItsUser(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	var over atomic.Bool
+	running := buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
+	r.serve.take = func(buttonwire.Take) buttonwire.Result { return running }
+	r.serve.result = func(string) buttonwire.Result {
+		if over.Load() {
+			return buttonwire.Result{State: buttonwire.StateDone, Words: "The task goes on."}
+		}
+		return running
+	}
+	r.run()
+	ts := r.slack.Message(0)
+	p := r.slack.Click(ts, "Keep it")
+	r.slack.Delete(ts)
+	r.slack.Deliver("env-1", p)
+	eventually(t, "the failed edit", func() bool { return strings.Contains(r.state(), `"gone":true`) })
+	over.Store(true)
+	eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+	never(t, "a new message", func() bool { return len(r.slack.Made("chat.postMessage")) > 1 })
+}
+
+func TestAnAnsweredQuestionGetsNoButtonsBackBesideTheNextOne(t *testing.T) {
+	t.Parallel()
+	for _, state := range []buttonwire.State{buttonwire.StateUsed, buttonwire.StateRefused} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, aWait())
+			var over atomic.Bool
+			running := buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
+			r.serve.take = func(buttonwire.Take) buttonwire.Result { return running }
+			r.serve.result = func(string) buttonwire.Result {
+				if over.Load() {
+					return buttonwire.Result{State: state, Words: "Too late."}
+				}
+				return running
+			}
+			r.run()
+			ts := r.slack.Message(0)
+			r.slack.Deliver("env-1", r.slack.Click(ts, "Keep it"))
+			r.slack.Shows(ts, "Working on it.")
+			r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{nextWait()} })
+			r.slack.Shows(r.slack.Message(1), "And the index?")
+			over.Store(true)
+			eventually(t, "the end of the click", func() bool { return !strings.Contains(r.state(), "r-1") })
+			eventually(t, "the last edit", func() bool { return !strings.Contains(r.slack.Shown(ts), "Working on it.") })
+			eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+			if n := r.slack.Made("chat.postEphemeral")[0]; !strings.Contains(str(n, "text"), "Too late.") {
+				t.Errorf("the note: %v", n)
+			}
+			never(t, "the old question has buttons", func() bool { return strings.Contains(r.slack.Shown(ts), `"button"`) })
+			r.slack.Element(r.slack.Message(1), "Keep it")
+		})
+	}
 }
 
 func TestARateLimitIsWaitedOut(t *testing.T) {
@@ -1074,6 +1174,33 @@ func TestAMessageLostBetweenThePostAndItsRecordStillTakesAClick(t *testing.T) {
 		t.Errorf("takes: %+v", k)
 	}
 	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: lost})
+}
+
+// The first post's answer is lost and the second message, of the same look, is edited: the first one still shows what
+// it showed.
+func TestALostMessageKeepsItsRevisionWhenItsCopyIsEdited(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
+	r.slack.OnCall(func(w http.ResponseWriter, method string, body object) bool {
+		if method != "chat.postMessage" || len(r.slack.Made(method)) > 1 {
+			return false
+		}
+		r.slack.Do(discard{http.Header{}}, method, body)
+		panic(http.ErrAbortHandler)
+	})
+	r.run()
+	lost, second := r.slack.Message(0), r.slack.Message(1)
+	w := nextWait()
+	w.Question = aWait().Question
+	r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
+	r.slack.Shows(second, offerID("next0"))
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 4, Channel: channel, TS: second})
+	r.slack.Deliver("env-1", r.slack.Click(lost, "Keep it"))
+	eventually(t, "the take", func() bool { return len(r.serve.takes()) == 1 })
+	if p := r.serve.posted(); !slices.Contains(p, buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: lost}) {
+		t.Errorf("serve does not know what the first message shows: %+v", p)
+	}
 }
 
 // The answer to the first post is lost and the question gets another look before the second one: both messages
