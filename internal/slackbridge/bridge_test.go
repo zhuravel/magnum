@@ -790,6 +790,7 @@ func TestTheButtonsComeBackWhenTheLastOfTwoAnswersIsRefusedInItsForm(t *testing.
 	if a := r.slack.Ack("env-2"); str(a, "payload", "errors", "answer") != "Not this one." {
 		t.Errorf("the form: %v", a)
 	}
+	r.slack.Shows(ts, "Rename it") // the edit comes behind the acknowledgement
 	r.slack.Element(ts, "Rename it")
 }
 
