@@ -6,8 +6,9 @@ package alertspool
 // terminal to learn which. So a reader trusts none of its text: it is plain
 // text, cleaned (cleanText) and capped here, NOT escaped for Slack or any
 // other place, and each reader escapes it (Slack: & < >) for where it shows
-// it. The daemon scrubs secrets out of it before it comes here. The records
-// keep their guarantee: none of this text is ever in one.
+// it. The daemon scrubs secrets out of it before it comes here, of the text
+// as Clean gives it, so no hidden character splits a secret the scrub looks
+// for. The records keep their guarantee: none of this text is ever in one.
 //
 // Each daemon replaces its own file (a rename) each time its waits change,
 // and with each count record it writes, so a file whose count is not the
@@ -17,8 +18,10 @@ package alertspool
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,7 +44,6 @@ const (
 	maxOption   = 60
 	maxWait     = 60
 	maxKey      = 100 // key
-	maxKeyID    = 200 // key_id
 	maxURL      = 300
 )
 
@@ -50,16 +52,22 @@ const (
 	NeedTask    = "task"
 	NeedPR      = "pr"
 	NeedFactory = "factory"
+	NeedPause   = "pause"
 )
+
+func needKind(k string) bool {
+	return k == NeedTask || k == NeedPR || k == NeedFactory || k == NeedPause
+}
 
 // Need is one thing that waits on you. Its zero fields are left out of the
 // file, but for the four every item has: KeyID, Kind, Key and Command.
 type Need struct {
 	// KeyID is the wait's stable key: the "key" of its item in `magnum
-	// needs --json` ("13", "example/shop#7"). A new question of the same
-	// task keeps it: QuestionID and QuestionRevision tell those apart.
+	// needs --json` ("13", "example/shop#7"), printable ASCII and never cut:
+	// an item whose key is not is left out. A new question of the same task
+	// keeps it: QuestionID and QuestionRevision tell those apart.
 	KeyID string
-	Kind  string // NeedTask, NeedPR or NeedFactory
+	Kind  string // NeedTask, NeedPR, NeedFactory or NeedPause
 	Wait  string // its short wait: "questions", "your call"
 	Key   string // the name you know it by: "PR-12345", "example/shop#7"
 	Title string
@@ -71,7 +79,8 @@ type Need struct {
 	// Question is the first question that waits for your answer, Questions
 	// how many do. QuestionID is the factory's id of a task's question, or
 	// the id of the review comment a fixer's call is about;
-	// QuestionRevision the revision of a task's questions (a call has none).
+	// QuestionRevision the revision its card binds an answer to: of the
+	// task's questions, or of the PR's head and the choices of its calls.
 	Question         string
 	QuestionID       int64
 	QuestionRevision int
@@ -100,6 +109,7 @@ const (
 )
 
 var (
+	keyIDRE    = regexp.MustCompile("^[\\x20-\\x7e]{1,200}$")
 	needKeyRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:#()@ -]{0,159}$`)
 	bareKeyRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]*$`)
 	commandRE  = regexp.MustCompile(`^magnum (?:needs|(?:factory|tui)(?: --goto (?:[A-Za-z0-9][A-Za-z0-9._/:-]{0,159}|'[A-Za-z0-9][A-Za-z0-9._/:#()@ -]{0,159}'))?)$`)
@@ -161,9 +171,9 @@ func invisible(r rune) bool {
 		unicode.In(r, unicode.C, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 }
 
-// cleanText is s on one line, its invisible characters gone (a tab or a
-// line's end is a space), cut on a word to at most limit runes.
-func cleanText(s string, limit int) string {
+// Clean is s on one line, its invisible characters gone (a tab or a line's
+// end is a space). A producer scrubs a text's secrets after it.
+func Clean(s string) string {
 	s = strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsSpace(r):
@@ -173,7 +183,17 @@ func cleanText(s string, limit int) string {
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(s), " ")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// homePathRE finds an absolute path whose folders name an account, a disk
+// or a daemon's own files.
+var homePathRE = regexp.MustCompile(`(^|[^A-Za-z0-9._~/-])(?:file://)?/(?:Users|home|Volumes|private|root|var|tmp)(?:/[^\s"'` + "`" + `,;()<>]*)?`)
+
+// cleanText is s cleaned, its absolute paths hidden, and cut on a word to at
+// most limit runes.
+func cleanText(s string, limit int) string {
+	s = homePathRE.ReplaceAllString(Clean(s), "$1(a path)")
 	r := []rune(s)
 	if len(r) <= limit {
 		return s
@@ -188,7 +208,7 @@ func cleanText(s string, limit int) string {
 // wire is n as the file holds it: its texts cleaned and capped, what the
 // contract does not take left out.
 func (n Need) wire() needWire {
-	w := needWire{KeyID: cleanText(n.KeyID, maxKeyID), Kind: n.Kind, Wait: cleanText(n.Wait, maxWait), Key: cleanText(n.Key, maxKey),
+	w := needWire{KeyID: n.KeyID, Kind: n.Kind, Wait: cleanText(n.Wait, maxWait), Key: cleanText(n.Key, maxKey),
 		Title: cleanText(n.Title, maxTitle), Task: max(n.Task, 0), Question: cleanText(n.Question, maxQuestion), Command: n.Command}
 	if w.Key == "" {
 		w.Key = cleanText(n.KeyID, maxKey)
@@ -225,12 +245,17 @@ func (n Need) wire() needWire {
 }
 
 // encode is the file of n for daemon d: one line of JSON of at most
-// MaxNeedsBytes. It takes the first MaxNeeds items, and drops the last ones
-// while the file is too large; Count keeps the whole number.
+// MaxNeedsBytes. It takes the first MaxNeeds items, leaves out one the
+// contract refuses, and drops the last ones while the file is too large;
+// Count keeps the whole number.
 func (n Needs) encode(d Daemon) ([]byte, error) {
 	w := needsWire{V: Version, WrittenAt: stamp(n.At), Daemon: d, Count: min(max(n.Count, 0), 10000), Items: []needWire{}}
 	for _, it := range n.Items[:min(len(n.Items), MaxNeeds, w.Count)] {
-		w.Items = append(w.Items, it.wire())
+		o := it.wire()
+		if b, err := json.Marshal(o); err != nil || checkNeed(b) != nil {
+			continue // the count still says it waits
+		}
+		w.Items = append(w.Items, o)
 	}
 	for {
 		var b bytes.Buffer
@@ -257,40 +282,31 @@ type needsFile struct {
 	failing Failing
 }
 
-type needsWrite struct{ data, same string }
+type needsWrite struct {
+	record time.Time
+	build  func() Needs
+}
 
-// PutNeeds has needs-<daemon>.json hold n, and returns at once: a goroutine
-// of its own writes, one at a time, so a slow or hung disk never holds the
-// daemon's tick. While one writes, only the newest state waits for it. The
-// daemon calls it each tick: a state the file holds already, its time aside,
-// is not written again unless record, when the daemon wrote its newest count
-// record, moved since; and a write that failed is tried again by the next
-// call, warned once while it keeps failing (Failing).
-func (s *Spool) PutNeeds(log *slog.Logger, n Needs, record time.Time) {
+// PutNeeds has needs-<daemon>.json hold what build gives, and returns at
+// once: a goroutine of its own runs build, with whatever it reads, and
+// writes the file, one at a time, so a disk that hangs on either never
+// holds the daemon's tick. While one runs, only the newest state waits for
+// it. The daemon calls it each tick: a state the file holds already, its
+// time aside, is not written again unless record, when the daemon wrote its
+// newest count record, moved since; and a write that failed is tried again
+// by the next call, warned once while it keeps failing (Failing).
+func (s *Spool) PutNeeds(log *slog.Logger, record time.Time, build func() Needs) {
 	if !s.On() {
 		return
 	}
-	data, err := n.encode(s.Daemon)
 	f := &s.needs
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err != nil { // the contract refused it: no text of it in the log
-		f.say(log, err)
-		return
+	f.next = &needsWrite{record: record, build: build}
+	if !f.busy {
+		f.busy = true
+		go s.writeNeeds(log)
 	}
-	timeless := n
-	timeless.At = time.Unix(0, 0)
-	same, _ := timeless.encode(s.Daemon) // n's own encoding passed
-	w := &needsWrite{data: string(data), same: stamp(record) + " " + string(same)}
-	if f.busy {
-		f.next = w
-		return
-	}
-	if w.same == f.written {
-		return
-	}
-	f.next, f.busy = w, true
-	go s.writeNeeds(log)
 }
 
 // say logs err, the outcome of a write, once while it stays the same.
@@ -306,7 +322,7 @@ func (s *Spool) writeNeeds(log *slog.Logger) {
 		f.mu.Lock()
 		w := f.next
 		f.next = nil
-		if w == nil || w.same == f.written {
+		if w == nil {
 			f.busy = false
 			if f.idle != nil {
 				f.idle.Broadcast()
@@ -314,16 +330,41 @@ func (s *Spool) writeNeeds(log *slog.Logger) {
 			f.mu.Unlock()
 			return
 		}
+		written := f.written
 		f.mu.Unlock()
-		err := s.replaceNeeds([]byte(w.data))
+		same, err := s.writeNeed(w, written)
 		f.say(log, err)
 		f.mu.Lock()
-		f.written = w.same
-		if err != nil {
-			f.written = ""
-		}
+		f.written = same
 		f.mu.Unlock()
 	}
+}
+
+// writeNeed writes w's state unless the file holds it, written, already. It
+// returns the identity of the state the file then holds, "" for none known.
+func (s *Spool) writeNeed(w *needsWrite, written string) (same string, err error) {
+	defer func() {
+		if p := recover(); p != nil { // a panic here would end the daemon; its value may hold text
+			same, err = "", errors.New("the build panicked")
+		}
+	}()
+	n := w.build()
+	data, err := n.encode(s.Daemon)
+	if err != nil { // the contract refused it: no text of it in the log
+		return "", err
+	}
+	n.At = time.Unix(0, 0)
+	timeless, err := n.encode(s.Daemon)
+	if err != nil {
+		return "", err
+	}
+	if same = stamp(w.record) + " " + string(timeless); same == written {
+		return same, nil
+	}
+	if err := s.replaceNeeds(data); err != nil {
+		return "", err
+	}
+	return same, nil
 }
 
 // replaceNeeds replaces the file with data by a rename inside the spool. It
@@ -345,7 +386,7 @@ func (s *Spool) replaceNeeds(data []byte) error {
 func NeedsName(d Daemon) string { return "needs-" + string(d) + ".json" }
 
 // WaitNeeds waits until no write of needs-<daemon>.json runs or waits, for
-// the tests: a daemon never waits for it.
+// the tests: a daemon waits for its bound alone (FlushNeeds).
 func (s *Spool) WaitNeeds() {
 	if !s.On() {
 		return
@@ -358,6 +399,21 @@ func (s *Spool) WaitNeeds() {
 	}
 	for f.busy {
 		f.idle.Wait()
+	}
+}
+
+// FlushNeeds waits at most limit for the writes PutNeeds began or holds, so
+// that a daemon that stops leaves its last state in the file, and a disk that
+// hangs does not hold the stop.
+func (s *Spool) FlushNeeds(limit time.Duration) {
+	if !s.On() {
+		return
+	}
+	done := make(chan struct{})
+	go func() { s.WaitNeeds(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(limit):
 	}
 }
 
@@ -397,30 +453,40 @@ func CheckNeeds(data []byte) error {
 	return nil
 }
 
+// needFields are the names of an item's fields, which a reader compares
+// with their case (encoding/json alone does not).
+var needFields = func() map[string]bool {
+	out := map[string]bool{}
+	for f := range reflect.TypeFor[needWire]().Fields() {
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		out[name] = true
+	}
+	return out
+}()
+
 // checkNeed holds one item to the contract.
 func checkNeed(raw json.RawMessage) error {
-	if bytes.Contains(raw, []byte("null")) {
-		var m map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &m); err != nil {
-			return err
-		}
-		for k, v := range m {
-			if string(v) == "null" {
-				return refuse("%s is null, not left out", k)
-			}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	for k, v := range m {
+		switch {
+		case !needFields[k]:
+			return refuse("an unknown field")
+		case string(v) == "null":
+			return refuse("%s is null, not left out", k)
 		}
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
 	var w needWire
-	if err := dec.Decode(&w); err != nil {
+	if err := json.Unmarshal(raw, &w); err != nil {
 		return err
 	}
 	for _, f := range []struct {
 		name, text string
 		limit      int
 		required   bool
-	}{{"key_id", w.KeyID, maxKeyID, true}, {"key", w.Key, maxKey, true}, {"wait", w.Wait, maxWait, false}, {"title", w.Title, maxTitle, false},
+	}{{"key", w.Key, maxKey, true}, {"wait", w.Wait, maxWait, false}, {"title", w.Title, maxTitle, false},
 		{"question", w.Question, maxQuestion, false}} {
 		if (f.required && f.text == "") || cleanText(f.text, f.limit) != f.text {
 			return refuse("%s is missing, too long or not clean", f.name)
@@ -443,8 +509,10 @@ func (w needWire) checkValues() error {
 	}
 	bad := func(s string, re *regexp.Regexp) bool { return s != "" && !re.MatchString(s) }
 	switch {
-	case w.Kind != NeedTask && w.Kind != NeedPR && w.Kind != NeedFactory:
+	case !needKind(w.Kind):
 		return refuse("unknown kind")
+	case !keyIDRE.MatchString(w.KeyID) || strings.TrimSpace(w.KeyID) != w.KeyID:
+		return refuse("key_id is not printable ASCII, or too long")
 	case !commandRE.MatchString(w.Command):
 		return refuse("command is none that opens a wait")
 	case bad(w.Repo, needRepoRE), bad(w.URL, needURLRE), len(w.URL) > maxURL:

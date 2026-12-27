@@ -31,6 +31,9 @@ const (
 	KindFactory = "factory"
 )
 
+// Kinds are the kinds of an Item, KindPause (mustact.go) among them.
+func Kinds() []string { return []string{KindTask, KindPR, KindFactory, KindPause} }
+
 // The daemons an item comes from (Item.Daemon).
 const (
 	DaemonFactory = "factory"

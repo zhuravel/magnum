@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/zhuravel/magnum/internal/needyou"
 )
 
 // goldenNeeds are the needs of the fixtures testdata/v1/needs-*.json.
@@ -20,12 +23,19 @@ var goldenNeeds = map[Daemon]Needs{
 			Questions: 4, Options: []string{"Advocates only", "Advocates and friends"}, Recommended: new(0),
 			URL: "https://jira.example.com/browse/EX-12", Command: OpenCommand(ScreenFactory, "13")},
 		{KeyID: "example/shop#7", Kind: NeedPR, Wait: "your call", Key: "example/shop#7", Title: "Fix the totals", Repo: "example/shop", PR: 7,
-			Since: at.Add(-time.Hour), URL: "https://github.com/example/shop/pull/7", Command: OpenCommand(ScreenFactory, "example/shop#7")},
+			Since: at.Add(-time.Hour), Question: "magnum's P2 at app/totals.rb:12: keep the old rounding?", QuestionID: 4322458360,
+			QuestionRevision: 4256250628, Questions: 1, Options: []string{"(a) keep it", "(b) round per line"},
+			URL: "https://github.com/example/shop/pull/7", Command: OpenCommand(ScreenFactory, "example/shop#7")},
 	}},
-	Review: {At: at.Add(time.Second), Count: 1, Items: []Need{
+	Review: {At: at.Add(time.Second), Count: 2, Items: []Need{
+		{KeyID: "pause:claude", Kind: NeedPause, Key: "claude", Title: "its login expired: log in to it", Since: at, Command: "magnum needs"},
 		{KeyID: "example/shop#9", Kind: NeedPR, Wait: "approve", Key: "example/shop#9", Title: "Add a switch to the settings", Repo: "example/shop",
 			PR: 9, Since: at, URL: "https://github.com/example/shop/pull/9", Command: OpenCommand(ScreenBoard, "example/shop#9")},
 	}},
+}
+
+func put(s *Spool, log *slog.Logger, n Needs, record time.Time) {
+	s.PutNeeds(log, record, func() Needs { return n })
 }
 
 func readNeeds(t *testing.T, dir string, d Daemon) (data []byte, w needsWire) {
@@ -49,7 +59,7 @@ func TestTheGoldenNeedsAreTheWritersOutput(t *testing.T) {
 	for d, n := range goldenNeeds {
 		s := New(filepath.Join(t.TempDir(), "alerts"), d)
 		log, out := testLog()
-		s.PutNeeds(log, n, at)
+		put(s, log, n, at)
 		s.WaitNeeds()
 		got, _ := readNeeds(t, s.Dir, d)
 		want, err := os.ReadFile(filepath.Join("testdata/v1", NeedsName(d)))
@@ -69,7 +79,7 @@ func TestTheTextOfANeedIsCleanedAndCappedAndNotEscaped(t *testing.T) {
 	s, dir := testSpool(t)
 	long := strings.Repeat("word ", 200)
 	log, _ := testLog()
-	s.PutNeeds(log, Needs{At: at, Count: 1, Items: []Need{{KeyID: "13", Kind: NeedTask, Key: "EX-12",
+	put(s, log, Needs{At: at, Count: 1, Items: []Need{{KeyID: "13", Kind: NeedTask, Key: "EX-12",
 		Title:    "a\x1b[31m \u202egnp\u2066.exe\u200b\u00ad\ufeff b\r\n\tc <!channel> & *d*",
 		Question: long, Options: []string{long, "b\x00\u2028b"}, Recommended: new(1), Command: OpenCommand(ScreenFactory, "13")}}}, at)
 	s.WaitNeeds()
@@ -97,7 +107,7 @@ func TestTheFileOfNeedsIsBounded(t *testing.T) {
 			Options: []string{wide, wide, wide, wide, wide, wide, wide, wide}, Command: "magnum factory"})
 	}
 	log, _ := testLog()
-	s.PutNeeds(log, n, at)
+	put(s, log, n, at)
 	s.WaitNeeds()
 	data, w := readNeeds(t, dir, Review)
 	if len(data) > MaxNeedsBytes || w.Count != 9 || len(w.Items) == 0 || len(w.Items) > MaxNeeds || len(w.Items[0].Options) != MaxOptions {
@@ -110,7 +120,7 @@ func TestTheFileOfNeedsIsBounded(t *testing.T) {
 func TestAValueTheContractDoesNotTakeIsLeftOut(t *testing.T) {
 	s, dir := testSpool(t)
 	log, _ := testLog()
-	s.PutNeeds(log, Needs{At: at, Count: 1, Items: []Need{{KeyID: "13", Kind: NeedTask, Repo: "not a repo", PR: -1, URL: "javascript:alert(1)",
+	put(s, log, Needs{At: at, Count: 1, Items: []Need{{KeyID: "13", Kind: NeedTask, Repo: "not a repo", PR: -1, URL: "javascript:alert(1)",
 		Question: "Which?", Options: []string{"a", "\u200b"}, Recommended: new(0), Command: "magnum factory"}}}, at)
 	s.WaitNeeds()
 	_, w := readNeeds(t, dir, Review)
@@ -145,6 +155,10 @@ func TestCheckNeedsRefusesWhatAReaderDrops(t *testing.T) {
 	for name, r := range map[string][2]string{
 		"version 2":           {`"v":1`, `"v":2`},
 		"at for written_at":   {`"written_at"`, `"at"`},
+		"count in capitals":   {`"count"`, `"Count"`},
+		"key in capitals":     {`"key_id"`, `"KEY_ID"`},
+		"long key_id":         {`"key_id":"13"`, `"key_id":"` + strings.Repeat("1", 201) + `"`},
+		"key_id not ASCII":    {`"key_id":"13"`, `"key_id":"13é"`},
 		"daemon":              {`"factory"`, `"builder"`},
 		"string count":        {`"count":2`, `"count":"2"`},
 		"more items than say": {`"count":2`, `"count":1`},
@@ -178,7 +192,7 @@ func TestCheckNeedsRefusesWhatAReaderDrops(t *testing.T) {
 func TestAnUnsetSpoolWritesNoNeeds(t *testing.T) {
 	log, _ := testLog()
 	for _, s := range []*Spool{nil, New("", Review)} {
-		s.PutNeeds(log, goldenNeeds[Review], at)
+		put(s, log, goldenNeeds[Review], at)
 		s.WaitNeeds()
 	}
 }
@@ -207,13 +221,13 @@ func TestAHungWriteOfNeedsHoldsNobodyAndTheNewestStateWins(t *testing.T) {
 	disk := newFakeDisk()
 	s.ReplaceNeeds = disk.replace
 	log, _ := testLog()
-	put := func(count int) { s.PutNeeds(log, Needs{At: at, Count: count}, at) }
-	put(1)
+	putCount := func(count int) { put(s, log, Needs{At: at, Count: count}, at) }
+	putCount(1)
 	if first := <-disk.started; !strings.Contains(first, `"count":1`) {
 		t.Fatalf("first write %s", first)
 	}
 	for n := 2; n <= 50; n++ {
-		put(n)
+		putCount(n)
 	}
 	if err := s.Write(Record{At: at, Kind: ReviewNeedsYou, Count: new(50)}); err != nil || len(records(t, dir)) != 1 {
 		t.Fatalf("a record beside a hung write: %v", err)
@@ -242,8 +256,8 @@ func TestNeedsAreWrittenOnChangeAfterACountRecordAndAfterAFailure(t *testing.T) 
 	var fail error
 	s.ReplaceNeeds = func(data []byte) error { writes = append(writes, string(data)); return fail }
 	log, out := testLog()
-	put := func(after time.Duration, count int, record time.Time) {
-		s.PutNeeds(log, Needs{At: at.Add(after), Count: count}, record)
+	putAt := func(after time.Duration, count int, record time.Time) {
+		put(s, log, Needs{At: at.Add(after), Count: count}, record)
 		s.WaitNeeds()
 	}
 	want := func(why string, n int) {
@@ -252,21 +266,21 @@ func TestNeedsAreWrittenOnChangeAfterACountRecordAndAfterAFailure(t *testing.T) 
 			t.Fatalf("%s: %d writes, want %d", why, len(writes), n)
 		}
 	}
-	put(0, 1, at)
-	put(time.Minute, 1, at)
+	putAt(0, 1, at)
+	putAt(time.Minute, 1, at)
 	want("the same state again", 1)
-	put(2*time.Minute, 1, at.Add(2*time.Minute))
+	putAt(2*time.Minute, 1, at.Add(2*time.Minute))
 	want("after a count record", 2)
 	fail = errors.New("no space left")
-	put(3*time.Minute, 2, at.Add(2*time.Minute))
-	put(4*time.Minute, 2, at.Add(2*time.Minute))
+	putAt(3*time.Minute, 2, at.Add(2*time.Minute))
+	putAt(4*time.Minute, 2, at.Add(2*time.Minute))
 	want("a failed write", 4)
 	if n := strings.Count(out.String(), "not written"); n != 1 {
 		t.Fatalf("%d warnings, want 1:\n%s", n, out)
 	}
 	fail = nil
-	put(5*time.Minute, 2, at.Add(2*time.Minute))
-	put(6*time.Minute, 2, at.Add(2*time.Minute))
+	putAt(5*time.Minute, 2, at.Add(2*time.Minute))
+	putAt(6*time.Minute, 2, at.Add(2*time.Minute))
 	want("the disk works again", 5)
 	if !strings.Contains(out.String(), "written again") {
 		t.Fatalf("no word of the recovery:\n%s", out)
@@ -282,7 +296,7 @@ func TestALinkAtTheFileOfNeedsIsNotFollowed(t *testing.T) {
 		t.Fatal(err)
 	}
 	log, _ := testLog()
-	s.PutNeeds(log, goldenNeeds[Review], at)
+	put(s, log, goldenNeeds[Review], at)
 	s.WaitNeeds()
 	fi, err := os.Lstat(filepath.Join(dir, NeedsName(Review)))
 	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o644 {
@@ -290,5 +304,79 @@ func TestALinkAtTheFileOfNeedsIsNotFollowed(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(outside); string(b) != "keep" {
 		t.Fatalf("the link's target holds %q", b)
+	}
+}
+
+// The file takes every kind needyou gives an item, a pause too.
+func TestTheFileTakesEveryKindOfWait(t *testing.T) {
+	for _, kind := range needyou.Kinds() {
+		s, dir := testSpool(t)
+		log, _ := testLog()
+		put(s, log, Needs{At: at, Count: 1, Items: []Need{{KeyID: "pause:claude", Kind: kind, Command: "magnum needs"}}}, at)
+		s.WaitNeeds()
+		if _, w := readNeeds(t, dir, Review); len(w.Items) != 1 || w.Items[0].Kind != kind {
+			t.Errorf("kind %q: %+v", kind, w)
+		}
+	}
+}
+
+// An item the contract refuses is left out alone: the others stay, and the
+// count still says it waits. A key is never cut or cleaned into another one.
+func TestAnItemTheContractRefusesIsLeftOutAlone(t *testing.T) {
+	for _, bad := range []Need{{KeyID: "13", Kind: "job"}, {KeyID: strings.Repeat("k", 201), Kind: NeedPR}, {KeyID: "factory:h\u00f6st", Kind: NeedFactory},
+		{KeyID: "", Kind: NeedPR}, {KeyID: "13\n", Kind: NeedTask}, {KeyID: "13", Kind: NeedTask, Command: "id"}} {
+		if bad.Command == "" {
+			bad.Command = "magnum factory"
+		}
+		s, dir := testSpool(t)
+		log, out := testLog()
+		put(s, log, Needs{At: at, Count: 2, Items: []Need{bad, {KeyID: "14", Kind: NeedTask, Command: "magnum factory"}}}, at)
+		s.WaitNeeds()
+		if _, w := readNeeds(t, dir, Review); w.Count != 2 || len(w.Items) != 1 || w.Items[0].KeyID != "14" || out.Len() > 0 {
+			t.Errorf("%+v: %+v, logged %s", bad, w, out)
+		}
+	}
+}
+
+// No text says where the machine keeps its files or whose account they are
+// in; a path of a site stays.
+func TestAPathOfTheMachineIsHidden(t *testing.T) {
+	for in, want := range map[string]string{
+		"/Users/alice/x.log is full":        "(a path) is full",
+		"see `/home/alice/a b`, then":       "see `(a path) b`, then",
+		"at file:///Volumes/Work/shop.":     "at (a path)",
+		"path=/private/tmp/x":               "path=(a path)",
+		"/Us\u200bers/alice/x":              "(a path)",
+		"https://example.com/home/deals ok": "https://example.com/home/deals ok",
+		"app/home/index.rb and /offers":     "app/home/index.rb and /offers",
+	} {
+		if got := cleanText(in, 100); got != want {
+			t.Errorf("%q is %q, want %q", in, got, want)
+		}
+	}
+}
+
+// What a state of the file is read from may hang as its write may: neither
+// the caller nor a second reader waits, and the newest state is built once
+// the read ends. A build that panics is a failed write.
+func TestAHungReadForNeedsHoldsNobody(t *testing.T) {
+	s, dir := testSpool(t)
+	log, out := testLog()
+	release, started := make(chan struct{}), make(chan struct{}, 9)
+	s.PutNeeds(log, at, func() Needs { started <- struct{}{}; <-release; return Needs{At: at, Count: 1} })
+	<-started
+	for n := 2; n < 20; n++ {
+		s.PutNeeds(log, at, func() Needs { started <- struct{}{}; return Needs{At: at, Count: n} })
+	}
+	s.FlushNeeds(time.Millisecond) // a stop does not wait for it either
+	close(release)
+	s.FlushNeeds(time.Minute)
+	if _, w := readNeeds(t, dir, Review); w.Count != 19 || len(started) != 1 {
+		t.Fatalf("%+v after %d more builds, want the newest state alone", w, len(started))
+	}
+	s.PutNeeds(log, at, func() Needs { panic("a title") })
+	s.WaitNeeds()
+	if !strings.Contains(out.String(), "not written") || strings.Contains(out.String(), "a title") {
+		t.Fatalf("logged %s", out)
 	}
 }
