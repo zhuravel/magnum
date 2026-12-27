@@ -238,7 +238,7 @@ func (s *state) at(key string, revision int64) *record {
 }
 
 // find returns the record and the message of a click: the message by its ts, or, for one whose ts was never learned,
-// by the id in the clicked block's id. Such a one is edited as the others from now on.
+// by the id in the clicked block's id. It shows its draft, and is edited as the others from now on.
 func (s *state) find(ts, block string) (*record, *message) {
 	for _, r := range s.Records {
 		for i := range r.Messages {
@@ -254,7 +254,7 @@ func (s *state) find(ts, block string) (*record, *message) {
 			continue
 		}
 		m := &r.Messages[i]
-		m.TS, m.Gen = ts, -1
+		m.TS = ts
 		return r, m
 	}
 	return nil, nil

@@ -1176,6 +1176,26 @@ func TestAMessageLostBetweenThePostAndItsRecordStillTakesAClick(t *testing.T) {
 	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: lost})
 }
 
+func TestAClickBeforeThePostsAnswerNeedsNoEdit(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	answer := make(chan struct{})
+	r.slack.OnCall(func(w http.ResponseWriter, method string, body object) bool {
+		if method != "chat.postMessage" {
+			return false
+		}
+		r.slack.Do(discard{http.Header{}}, method, body)
+		<-answer
+		reply(w, object{"ok": true, "ts": r.slack.Message(0)})
+		return true
+	})
+	r.run()
+	r.slack.Deliver("env-1", r.slack.Click(r.slack.Message(0), "Answer in my words"))
+	close(answer)
+	eventually(t, "the form", func() bool { return len(r.slack.Made("views.open")) == 1 })
+	never(t, "an edit that changes nothing", func() bool { return len(r.slack.Made("chat.update")) > 0 })
+}
+
 // The first post's answer is lost and the second message, of the same look, is edited: the first one still shows what
 // it showed.
 func TestALostMessageKeepsItsRevisionWhenItsCopyIsEdited(t *testing.T) {
