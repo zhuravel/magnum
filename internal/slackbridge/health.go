@@ -29,11 +29,13 @@ type Health struct {
 	State     HealthState `json:"state"`
 	// SlackOKAt is when Slack last answered well: a call, a hello or a ping.
 	SlackOKAt time.Time `json:"slack_ok_at,omitzero"`
-	// Posted lists the waits that a message in the channel shows now, at their newest revision.
+	// Posted lists the waits that can be answered in the channel now: a message shows the question that magnum
+	// asks, and its buttons are open. A wait whose click runs, or that has no button, is not in it.
 	Posted []HealthPosted `json:"posted"`
 }
 
-// HealthPosted is one of them.
+// HealthPosted is one of them. Revision is magnum's revision of the question (buttonwire.Wait's AskedRevision, 0
+// for a wait without one), not the message's, which grows for a reminder too.
 type HealthPosted struct {
 	Key      string    `json:"key"`
 	Revision int64     `json:"revision"`

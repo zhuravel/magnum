@@ -504,7 +504,7 @@ func newRig(t *testing.T, waits ...buttonwire.Wait) *rig {
 	r := &rig{t: t, slack: newSlack(t), serve: newServe(t, waits...), log: new(syncBuffer)}
 	health := t.TempDir()
 	r.opts = Options{
-		Config: Config{Socket: r.serve.path, ServeUID: 1, ServeUnit: "magnum-buttons.service", Team: team, User: user, Channel: channel,
+		Config: Config{Socket: r.serve.path, ServeUID: 1, ServeCgroup: "/system.slice/magnum-buttons.service", Team: team, User: user, Channel: channel,
 			StateDir: t.TempDir(), HealthFile: filepath.Join(health, "health.json")},
 		App: r.slack.app, Bot: r.slack.bot, Peer: anyPeer{}, Commit: "abc", Log: slog.New(slog.NewJSONHandler(r.log, nil)),
 		APIBase: r.slack.srv.URL + "/api/", LinkOK: func(u *url.URL) bool { return u.Scheme == "ws" }, Timing: testTiming(),
@@ -589,9 +589,9 @@ func eventually(t *testing.T, what string, ok func() bool) {
 // aWait is a question with two answers, one of them only in magnum, a form and a reminder.
 func aWait() buttonwire.Wait {
 	return buttonwire.Wait{
-		Key: "factory/7", Revision: 3, Title: "EX-7 the export", Link: "https://example.com/EX-7", Kind: "a question", Question: "Keep the old column?",
+		Key: "factory/7", Revision: 3, AskedRevision: 12, Title: "EX-7 the export", Link: "https://example.com/EX-7", Kind: "a question", Question: "Keep the old column?",
 		Since:   time.Unix(1700000000, 0),
-		Options: []buttonwire.Option{{Label: "Keep it", Means: "both stay"}, {Label: "Rename it"}, {Label: "Drop the task", OnlyInMagnum: true}},
+		Options: []buttonwire.Option{{Label: "Keep it", Means: "both stay", Recommended: true}, {Label: "Rename it"}, {Label: "Drop the task", OnlyInMagnum: true}},
 		Offers: []buttonwire.Offer{
 			{ID: offerID("keep"), Label: "Keep it", Style: buttonwire.StylePrimary, Group: buttonwire.GroupOption},
 			{ID: offerID("rename"), Label: "Rename it", Group: buttonwire.GroupOption},

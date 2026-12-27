@@ -4,10 +4,11 @@
 //
 //	magnum-slack run [-config /etc/magnum-slack/config.json]   work until SIGTERM
 //	magnum-slack whoami --json                                 print whose bot token it is
+//	magnum-slack hello --channel <name or id> --json           post one line there and print the channel's id
 //	magnum-slack --version                                     print the version and the commit
 //
-// The tokens are systemd credentials: $CREDENTIALS_DIRECTORY/slack-app-token and slack-bot-token. whoami reads
-// the bot's alone, and no config. The exit statuses are below.
+// The tokens are systemd credentials: $CREDENTIALS_DIRECTORY/slack-app-token and slack-bot-token. whoami and
+// hello read the bot's alone, and no config. The exit statuses are below.
 package main
 
 import (
@@ -31,17 +32,19 @@ var version string
 
 // The exit statuses. The unit should not start again by itself after 2 to 6: a person must change something.
 const (
-	exitFailed  = 1 // Slack was not reached (whoami), or the last write of the state or the health file failed
+	exitFailed  = 1 // whoami, hello: no good answer came from Slack, or the last write of the state or the health file failed
 	exitUsage   = 2
 	exitOff     = 3 // no config file or no credential: magnum-slack is not set up
 	exitConfig  = 4 // the config or a credential is there and not valid, or this is not Linux
 	exitHealth  = 5 // the health file's folder is missing or cannot be written
 	exitState   = 6 // the state directory cannot be used, or its file is broken
-	exitRefused = 7 // whoami: Slack refused the token; stderr holds its error code alone
+	exitRefused = 7 // whoami, hello: Slack refused the token or the call; stderr holds its error code alone
+	exitChannel = 8 // hello: the app cannot post in that channel; stderr says what to do
 )
 
 const usage = `usage: magnum-slack run [-config /etc/magnum-slack/config.json]
        magnum-slack whoami --json
+       magnum-slack hello --channel <name or id> --json
        magnum-slack --version
 `
 
@@ -49,7 +52,7 @@ const usage = `usage: magnum-slack run [-config /etc/magnum-slack/config.json]
 type deps struct {
 	api   string
 	owner int // the user id the config must belong to
-	peer  func(uid int, unit string) (slackbridge.PeerCheck, error)
+	peer  func(uid int, cgroup string) (slackbridge.PeerCheck, error)
 }
 
 func main() {
@@ -74,6 +77,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		if len(args) == 1 && (args[0] == "--json" || args[0] == "-json") {
 			err = whoami(ctx, getenv, stdout, d)
 		}
+	case "hello":
+		err = hello(ctx, args, getenv, stdout, d)
 	case "version", "--version", "-version":
 		v, commit := build()
 		fmt.Fprintf(stdout, "magnum-slack %s commit %s\n", v, commit)
@@ -83,6 +88,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return 0
 	}
 	if e, ok := errors.AsType[*slackbridge.SlackError](err); ok {
+		if advice := channelAdvice[e.Code]; cmd == "hello" && advice != "" {
+			fmt.Fprintf(stderr, "magnum-slack: %s: %s\n", e.Code, advice)
+			return exitChannel
+		}
 		fmt.Fprintln(stderr, e.Code)
 		return exitRefused
 	}
@@ -142,6 +151,37 @@ func whoami(ctx context.Context, getenv func(string) string, stdout io.Writer, d
 	return json.NewEncoder(stdout).Encode(who)
 }
 
+// channelAdvice says what to do about a channel that hello cannot post in, by Slack's code.
+var channelAdvice = map[string]string{
+	"channel_not_found": "the channel is private or the app is not invited. Invite the app. If that does not help, give the channel's id, which is in About in Slack",
+	"not_in_channel":    "the app is not in the channel: invite the app",
+}
+
+func hello(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, d deps) error {
+	fs := flag.NewFlagSet("hello", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	channel := fs.String("channel", "", "the channel's name or id")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if fs.NArg() > 0 || !*asJSON || *channel == "" {
+		return errUsage
+	}
+	bot, err := slackbridge.ReadToken(getenv("CREDENTIALS_DIRECTORY"), slackbridge.BotCredential)
+	if err != nil {
+		return err
+	}
+	g, err := slackbridge.SayHello(ctx, d.api, bot, *channel)
+	if errors.Is(err, slackbridge.ErrChannelName) {
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(g)
+}
+
 func serve(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, d deps) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -165,7 +205,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	if err != nil {
 		return err
 	}
-	peer, err := d.peer(cfg.ServeUID, cfg.ServeUnit)
+	peer, err := d.peer(cfg.ServeUID, cfg.ServeCgroup)
 	if err != nil {
 		return err
 	}

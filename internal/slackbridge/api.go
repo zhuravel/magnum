@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/buttonwire"
 )
 
 // SlackAPI is where Slack's Web API answers.
@@ -88,13 +90,15 @@ type api struct {
 
 // answer is what the calls here read of Slack's answers.
 type answer struct {
-	OK     bool   `json:"ok"`
-	Error  string `json:"error"`
-	TS     string `json:"ts"`
-	URL    string `json:"url"`
-	TeamID string `json:"team_id"`
-	UserID string `json:"user_id"`
-	scopes string
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+	TS    string `json:"ts"`
+	// Channel is the id of the channel a message is in, whatever name it was sent to.
+	Channel string `json:"channel"`
+	URL     string `json:"url"`
+	TeamID  string `json:"team_id"`
+	UserID  string `json:"user_id"`
+	scopes  string
 }
 
 const (
@@ -194,4 +198,41 @@ func Whoami(ctx context.Context, base string, bot Token) (Who, error) {
 		}
 	}
 	return who, nil
+}
+
+// Greeting is what `magnum-slack hello --json` prints of its message.
+type Greeting struct {
+	V         int    `json:"v"`
+	ChannelID string `json:"channel_id"`
+	TS        string `json:"ts"`
+}
+
+var (
+	// ErrChannelName says that a channel is given neither by a name of Slack's rules nor by an id.
+	ErrChannelName = errors.New("the channel is a name (lower-case letters, digits, - and _, at most 80) or an id (C...)")
+	// ErrMaybePosted says that the message may be in the channel: a second try could post it twice.
+	ErrMaybePosted = errors.New("it is not known whether the message was posted; look in the channel before you run this again")
+
+	channelName = regexp.MustCompile(`^#?[a-z0-9_-]{1,80}$`)
+	channelID   = regexp.MustCompile(`^[CG][A-Z0-9]{2,31}$`)
+)
+
+// SayHello posts one fixed line to a channel and gives the channel's id from Slack's answer. It calls Slack once,
+// whatever comes back. A refusal is a *SlackError.
+func SayHello(ctx context.Context, base string, bot Token, channel string) (Greeting, error) {
+	if !channelName.MatchString(channel) && !channelID.MatchString(channel) {
+		return Greeting{}, ErrChannelName
+	}
+	body := block{"channel": channel, "text": "magnum is connected.", "unfurl_links": false, "unfurl_media": false}
+	ans, err := api{base, newHTTPClient(15 * time.Second)}.call(ctx, methodPost, bot, body)
+	if err != nil {
+		if !neverPosted(err) {
+			err = fmt.Errorf("%w (%w)", ErrMaybePosted, err)
+		}
+		return Greeting{}, err
+	}
+	if !channelID.MatchString(ans.Channel) || !buttonwire.IsTS(ans.TS) {
+		return Greeting{}, fmt.Errorf("%w (Slack's answer names no channel or no message)", ErrMaybePosted)
+	}
+	return Greeting{V: 1, ChannelID: ans.Channel, TS: ans.TS}, nil
 }

@@ -20,9 +20,9 @@ type systemPeer struct {
 	pidfd func(fd, pid int) (int, error) // nil: the kernel's
 }
 
-// NewPeerCheck is the check of the kernel's word for the peer: its user id and its systemd system unit.
-func NewPeerCheck(uid int, unit string) (PeerCheck, error) {
-	return &systemPeer{uid: uid, in: func(cgroup string) bool { return inUnit(cgroup, unit) }}, nil
+// NewPeerCheck is the check of the kernel's word for the peer: its user id and its cgroup.
+func NewPeerCheck(uid int, cgroup string) (PeerCheck, error) {
+	return &systemPeer{uid: uid, in: func(text string) bool { return isCgroup(text, cgroup) }}, nil
 }
 
 func peerPidfd(fd, _ int) (int, error) {
@@ -70,7 +70,7 @@ func (p *systemPeer) check(fd int) error {
 		return fmt.Errorf("%w: its process ended", ErrPeer)
 	}
 	if !p.in(string(cgroup)) {
-		return fmt.Errorf("%w: it runs outside the configured unit", ErrPeer)
+		return fmt.Errorf("%w: it runs outside the configured cgroup", ErrPeer)
 	}
 	return nil
 }

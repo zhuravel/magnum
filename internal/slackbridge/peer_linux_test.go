@@ -36,12 +36,12 @@ func TestTheSystemPeerCheckReadsTheKernelsWordForThePeer(t *testing.T) {
 	if err := (&systemPeer{uid: uid + 1, in: own.in}).Check(c); !errors.Is(err, ErrPeer) {
 		t.Errorf("another uid: %v", err)
 	}
-	p, err := NewPeerCheck(uid, "magnum-buttons.service")
+	p, err := NewPeerCheck(uid, "/system.slice/magnum-buttons.service")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := p.Check(c); !errors.Is(err, ErrPeer) {
-		t.Errorf("a process outside the unit: %v", err)
+		t.Errorf("a process outside the cgroup: %v", err)
 	}
 	fallback := &systemPeer{uid: uid, in: own.in, pidfd: func(int, int) (int, error) { return 0, unix.ENOPROTOOPT }}
 	if err := fallback.Check(c); err != nil {

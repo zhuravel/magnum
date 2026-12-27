@@ -191,8 +191,8 @@ func (b *Bridge) healthLocked() Health {
 		h.State = HealthConnecting
 	}
 	for _, r := range b.st.Records {
-		if m := r.posted(); m != nil && r.Phase != phaseClosed && m.Revision == r.Wait.Revision {
-			h.Posted = append(h.Posted, HealthPosted{r.Wait.Key, m.Revision, m.PostedAt.UTC()})
+		if m := r.posted(); m != nil && r.buttons() && m.Buttons && m.Asked == r.Wait.AskedRevision {
+			h.Posted = append(h.Posted, HealthPosted{r.Wait.Key, m.Asked, m.PostedAt.UTC()})
 		}
 	}
 	return h
@@ -410,7 +410,7 @@ func (b *Bridge) failLocked(r *record, method string, err error) {
 
 // edit is called with the lock held; what it returns runs without.
 func (b *Bridge) edit(r *record, m message) func(context.Context) {
-	gen, revision := r.Gen, r.Wait.Revision
+	gen, revision, asked, buttons := r.Gen, r.Wait.Revision, r.Wait.AskedRevision, r.buttons()
 	text, blocks := render(r, m.ID, b.o.Config.User)
 	body := block{"channel": b.o.Config.Channel, "ts": m.TS, "text": text, "blocks": blocks, "parse": "none"}
 	return func(ctx context.Context) {
@@ -425,7 +425,7 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 			b.failLocked(r, methodUpdate, err)
 			return
 		} else {
-			cur.Gen = gen
+			cur.Gen, cur.Asked, cur.Buttons = gen, asked, buttons
 			if cur.Revision != revision {
 				cur.Revision, cur.Told = revision, false
 				wake(b.wakeServe)
@@ -440,7 +440,7 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 // answer from Slack was lost is known by the id in its block ids.
 func (b *Bridge) post(r *record) func(context.Context) {
 	id := newID()
-	r.Messages = append(r.Messages, message{ID: id, Gen: r.Gen, Revision: r.Wait.Revision})
+	r.Messages = append(r.Messages, message{ID: id, Gen: r.Gen, Revision: r.Wait.Revision, Asked: r.Wait.AskedRevision, Buttons: r.buttons()})
 	if !b.saveLocked() {
 		r.forget(id)
 		b.failLocked(r, methodPost, errors.New("the state was not saved"))

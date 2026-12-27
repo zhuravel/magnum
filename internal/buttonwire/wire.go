@@ -135,23 +135,28 @@ type List struct {
 
 // Wait is one thing that waits on you. Revision grows each time the message must change: another question, or
 // a reminder that is due. Its offers belong to that revision; magnum-slack shows the ones it read first.
+// AskedRevision is magnum's own: the task's question revision that the message asks, or 0 when the wait has no
+// question. It does not grow for a reminder, and it is the revision that magnum-slack's health file names.
 type Wait struct {
-	Key      string    `json:"key"`
-	Revision int64     `json:"revision"`
-	Title    string    `json:"title"`
-	Link     string    `json:"link,omitempty"` // https, or none
-	Kind     string    `json:"kind"`           // the kind of wait, in words
-	Question string    `json:"question"`
-	Context  string    `json:"context,omitempty"`
-	Options  []Option  `json:"options,omitempty"`
-	Since    time.Time `json:"since"`
-	Offers   []Offer   `json:"offers,omitempty"`
+	Key           string    `json:"key"`
+	Revision      int64     `json:"revision"`
+	AskedRevision int64     `json:"asked_revision"`
+	Title         string    `json:"title"`
+	Link          string    `json:"link,omitempty"` // https, or none
+	Kind          string    `json:"kind"`           // the kind of wait, in words
+	Question      string    `json:"question"`
+	Context       string    `json:"context,omitempty"`
+	Options       []Option  `json:"options,omitempty"`
+	Since         time.Time `json:"since"`
+	Offers        []Offer   `json:"offers,omitempty"`
 }
 
 // Option is one answer the question names.
 type Option struct {
 	Label string `json:"label"`
 	Means string `json:"means,omitempty"`
+	// Recommended: magnum advises this one; at most one option of a wait has it.
+	Recommended bool `json:"recommended,omitempty"`
 	// OnlyInMagnum: the option does more than answer, so it has no offer.
 	OnlyInMagnum bool `json:"only_in_magnum,omitempty"`
 }
@@ -345,13 +350,18 @@ func (l List) validate() error {
 }
 
 func (w *Wait) validate() error {
-	if err := firstOf(text("wait.key", w.Key, 1, MaxKey), match("wait.revision", w.Revision >= 0), text("wait.title", w.Title, 1, MaxTitle),
+	if err := firstOf(text("wait.key", w.Key, 1, MaxKey), match("wait.revision", w.Revision >= 0), match("wait.asked_revision", w.AskedRevision >= 0), text("wait.title", w.Title, 1, MaxTitle),
 		match("wait.link", isLink(w.Link)), text("wait.kind", w.Kind, 1, MaxKind), text("wait.question", w.Question, 0, MaxQuestion),
 		text("wait.context", w.Context, 0, MaxContext), match("wait.since", !w.Since.IsZero()),
 		match("too many options", len(w.Options) <= MaxOptions), match("too many offers", len(w.Offers) <= MaxOffers)); err != nil {
 		return err
 	}
+	recommended := false
 	for _, o := range w.Options {
+		if o.Recommended && recommended {
+			return invalid("two recommended options")
+		}
+		recommended = recommended || o.Recommended
 		if err := firstOf(text("option.label", o.Label, 1, MaxLabel), text("option.means", o.Means, 0, MaxMeans)); err != nil {
 			return err
 		}

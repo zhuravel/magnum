@@ -49,7 +49,7 @@ func setup(t *testing.T, slack http.HandlerFunc) *fixture {
 	write(t, filepath.Join(creds, slackbridge.BotCredential), token("xoxb"), 0o600)
 	write(t, filepath.Join(creds, slackbridge.AppCredential), token("xapp"), 0o600)
 	raw, err := json.Marshal(slackbridge.Config{
-		Socket: filepath.Join(f.dir, "s"), ServeUID: 990, ServeUnit: "magnum-buttons.service", Team: "T0EXAMPLE", User: "U0EXAMPLE", Channel: "C0EXAMPLE",
+		Socket: filepath.Join(f.dir, "s"), ServeUID: 990, ServeCgroup: "/system.slice/magnum-buttons.service", Team: "T0EXAMPLE", User: "U0EXAMPLE", Channel: "C0EXAMPLE",
 		StateDir: filepath.Join(f.dir, "state"), HealthFile: filepath.Join(f.dir, "health", "health.json"),
 	})
 	if err != nil {
@@ -118,6 +118,9 @@ func TestEachReasonNotToStartHasItsStatus(t *testing.T) {
 		"another command":   {exitUsage, nil, []string{"set-token"}},
 		"an extra argument": {exitUsage, nil, []string{"run", "-config", "x", "y"}},
 		"whoami in words":   {exitUsage, nil, []string{"whoami"}},
+		"hello, no channel": {exitUsage, nil, []string{"hello", "--json"}},
+		"hello in words":    {exitUsage, nil, []string{"hello", "--channel", "magnum"}},
+		"hello, a bad name": {exitUsage, nil, []string{"hello", "--channel", "@alice", "--json"}},
 		"no config":         {exitOff, func(_ *testing.T, f *fixture) { _ = os.Remove(f.config()) }, nil},
 		"no credentials":    {exitOff, func(_ *testing.T, f *fixture) { delete(f.env, "CREDENTIALS_DIRECTORY") }, nil},
 		"no app token": {exitOff, func(_ *testing.T, f *fixture) {
@@ -163,6 +166,42 @@ func TestVersionNamesTheCommit(t *testing.T) {
 		code, out, _ := setup(t, auth(true)).run(t, t.Context(), arg)
 		if code != 0 || !strings.HasPrefix(out, "magnum-slack ") || !strings.Contains(out, "commit ") {
 			t.Errorf("%s: exit %d, %q", arg, code, out)
+		}
+	}
+}
+
+func TestHelloPrintsTheChannelsIDAndNeedsTheBotTokenAlone(t *testing.T) {
+	t.Parallel()
+	f := setup(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"channel":"C0EXAMPLE","ts":"1700000000.000100"}`))
+	})
+	for _, p := range []string{f.config(), filepath.Join(f.env["CREDENTIALS_DIRECTORY"], slackbridge.AppCredential)} {
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := f.run(t, t.Context(), "hello", "--channel", "#magnum-page", "--json")
+	if code != 0 || out != `{"v":1,"channel_id":"C0EXAMPLE","ts":"1700000000.000100"}`+"\n" || errOut != "" {
+		t.Fatalf("exit %d, %q, %q", code, out, errOut)
+	}
+}
+
+func TestHelloSaysWhatToDoAboutAChannelItCannotReach(t *testing.T) {
+	t.Parallel()
+	for code, c := range map[string]struct {
+		exit  int
+		words string
+	}{
+		"channel_not_found": {exitChannel, "the channel's id"},
+		"not_in_channel":    {exitChannel, "invite the app"},
+		"token_revoked":     {exitRefused, "token_revoked"},
+	} {
+		f := setup(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"ok":false,"error":"` + code + `"}`))
+		})
+		exit, out, errOut := f.run(t, t.Context(), "hello", "--channel", "magnum", "--json")
+		if exit != c.exit || out != "" || !strings.Contains(errOut, c.words) {
+			t.Errorf("%s: exit %d, %q, %q", code, exit, out, errOut)
 		}
 	}
 }

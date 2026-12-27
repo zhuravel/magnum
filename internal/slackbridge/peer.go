@@ -3,7 +3,6 @@ package slackbridge
 import (
 	"errors"
 	"net"
-	"strings"
 )
 
 // ErrPeer says that the process that listens on serve's socket is not serve.
@@ -16,12 +15,6 @@ type PeerCheck interface {
 	Check(c *net.UnixConn) error
 }
 
-// inUnit says whether a process whose /proc/<pid>/cgroup reads cgroup runs in the systemd system unit. Only
-// the unified hierarchy's one line counts, and only a path straight under /system.slice: an account can start
-// a user unit of the same name, whose cgroup is under /user.slice.
-func inUnit(cgroup, unit string) bool {
-	line := strings.TrimSuffix(cgroup, "\n")
-	path, ok := strings.CutPrefix(line, "0::")
-	own := "/system.slice/" + unit
-	return ok && !strings.Contains(path, "\n") && !strings.Contains(path, "/..") && (path == own || strings.HasPrefix(path, own+"/"))
-}
+// isCgroup says whether /proc/<pid>/cgroup, which reads text, names exactly the cgroup want: the one line of the
+// unified hierarchy and nothing else, so no child of it, no longer name and no deleted one.
+func isCgroup(text, want string) bool { return text == "0::"+want+"\n" }

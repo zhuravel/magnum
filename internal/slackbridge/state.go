@@ -63,6 +63,8 @@ type message struct {
 	TS       string    `json:"ts,omitempty"`
 	Gen      int       `json:"gen"`      // the look it shows
 	Revision int64     `json:"revision"` // the revision it shows
+	Asked    int64     `json:"asked"`    // the question's revision in magnum that it shows
+	Buttons  bool      `json:"buttons"`  // it shows buttons
 	Told     bool      `json:"told"`     // serve knows that it shows that revision
 	Gone     bool      `json:"gone,omitempty"`
 	PostedAt time.Time `json:"posted_at,omitzero"`
@@ -126,6 +128,9 @@ func (r *record) deleted() bool {
 	gone := func(m message) bool { return m.Gone }
 	return slices.ContainsFunc(r.Messages, gone) && r.posted() == nil
 }
+
+// buttons: its message, as it must look now, has some.
+func (r *record) buttons() bool { return r.Phase == phaseOpen && len(r.Wait.Offers) > 0 }
 
 // wantsPost: it is open, nobody can see it, and it was not posted too often without an answer.
 func (r *record) wantsPost() bool {

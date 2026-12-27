@@ -37,7 +37,7 @@ func TestAWaitIsPostedOnceAndARestartPostsNoSecond(t *testing.T) {
 	r.healthIs(HealthOK)
 	eventually(t, "the message in the health file", func() bool {
 		p := r.health().Posted
-		return len(p) == 1 && p[0].Key == "factory/7" && p[0].Revision == 3 && !p[0].PostedAt.IsZero()
+		return len(p) == 1 && p[0].Key == "factory/7" && p[0].Revision == 12 && !p[0].PostedAt.IsZero()
 	})
 	r.stop()
 	if s := r.health().State; s == HealthOK {
@@ -53,7 +53,7 @@ func TestAWaitIsPostedOnceAndARestartPostsNoSecond(t *testing.T) {
 	if _, el := r.slack.element(ts, "Keep it"); el["style"] != "primary" {
 		t.Errorf("the recommended option is not green: %s", jsonOf(el))
 	}
-	if s := jsonOf(body); !strings.Contains(s, "only in magnum") || strings.Contains(jsonOf(body["blocks"].([]any)[len(body["blocks"].([]any))-1]), "Drop") {
+	if s := jsonOf(body); !strings.Contains(s, "Drop the task (only in magnum)") || !strings.Contains(s, "Keep it: both stay (recommended)") || strings.Contains(jsonOf(body["blocks"].([]any)[len(body["blocks"].([]any))-1]), "Drop") {
 		t.Errorf("the option that stays in magnum: %s", s)
 	}
 }

@@ -123,7 +123,7 @@ func (b *Bridge) aim(channel, ts, blockID, offer, envelope string) (target, bool
 		}
 		t.offer = o
 		if m.Revision != r.Wait.Revision { // the edit took, and its answer was lost: the message shows this offer
-			m.Revision, m.Told = r.Wait.Revision, false
+			m.Revision, m.Asked, m.Buttons, m.Told = r.Wait.Revision, r.Wait.AskedRevision, true, false
 		}
 	}
 	if !m.Told {

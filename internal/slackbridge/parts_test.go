@@ -114,7 +114,7 @@ func checkBlock(t *testing.T, b object, ids map[string]bool) {
 func TestLoadConfig(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	good := `{"socket":"/run/magnum-buttons/s","serve_uid":990,"serve_unit":"magnum-buttons.service","team":"T0EXAMPLE","user":"U0EXAMPLE",
+	good := `{"socket":"/run/magnum-buttons/s","serve_uid":990,"serve_cgroup":"/user.slice/user-1234.slice/magnum-buttons.service","team":"T0EXAMPLE","user":"U0EXAMPLE",
 		"channel":"C0EXAMPLE","state_dir":"/var/lib/magnum-slack","health_file":"/var/lib/magnum-slack-health/health.json"}`
 	write := func(s string, mode os.FileMode) string {
 		p := filepath.Join(dir, "c.json")
@@ -142,7 +142,7 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("another owner's file: %v", err)
 	}
 	for from, to := range map[string]string{
-		`"socket":"/run`: `"socket":"run`, `990`: `0`, `magnum-buttons.service"`: `../x.service"`, `T0EXAMPLE`: `team`, `U0EXAMPLE`: ``,
+		`"socket":"/run`: `"socket":"run`, `990`: `0`, `/magnum-buttons.service"`: `/user@1234.service/x.service"`, `T0EXAMPLE`: `team`, `U0EXAMPLE`: ``,
 		`"C0EXAMPLE"`: `"#general"`, `/var/lib/magnum-slack"`: `state"`, `health.json"`: `"`, `"team"`: `"teem"`, `}`: `} {}`,
 	} {
 		if _, err := LoadConfig(write(strings.Replace(good, from, to, 1), 0o644), uid); !errors.Is(err, ErrConfig) {
@@ -261,25 +261,49 @@ func TestTheClientFollowsNoRedirectAndItsErrorsNameNoURL(t *testing.T) {
 	}
 }
 
-func TestInUnitTakesOnlyTheSystemUnitsOwnCgroup(t *testing.T) {
+func TestOnlyTheExactCgroupIsServes(t *testing.T) {
 	t.Parallel()
-	const unit = "magnum-buttons.service"
+	const own = "/user.slice/user-1234.slice/magnum-buttons.service"
 	for cgroup, want := range map[string]bool{
-		"0::/system.slice/magnum-buttons.service\n":                                            true,
-		"0::/system.slice/magnum-buttons.service/child\n":                                      true,
-		"0::/system.slice/magnum-buttons.service.evil\n":                                       false,
-		"0::/system.slice/magnum-factory.service\n":                                            false,
-		"0::/user.slice/user-990.slice/user@990.service/app.slice/magnum-buttons.service\n":    false,
-		"0::/user.slice/x/system.slice/magnum-buttons.service\n":                               false,
-		"0::/system.slice/magnum-buttons.service (deleted)\n":                                  false,
-		"0::/system.slice/magnum-buttons.service/../magnum-factory.service\n":                  false,
-		"1:name=systemd:/system.slice/magnum-buttons.service\n":                                false,
-		"1:name=systemd:/system.slice/magnum-buttons.service\n0::/system.slice/cron.service\n": false,
-		"0::/system.slice/cron.service\n0::/system.slice/magnum-buttons.service\n":             false,
+		"0::" + own + "\n":       true,
+		"0::" + own + "/child\n": false,
+		"0::/user.slice/user-1234.slice/magnum-factory.service\n": false,
+		"0::" + own + ".evil\n":                                   false,
+		"0::" + own + " (deleted)\n":                              false,
+		"0::" + own + "\n\n":                                      false,
+		"0::" + own:                                               false,
+		"0::/user.slice/user-1234.slice/user@1234.service/app.slice/magnum-buttons.service\n": false,
+		"0::/user.slice/user-1234.slice/user@1234.service" + own + "\n":                       false,
+		"0::/system.slice/magnum-buttons.service\n":                                           false,
+		"1:name=systemd:" + own + "\n":                                                        false,
+		"1:name=systemd:" + own + "\n0::/system.slice/cron.service\n":                         false,
+		"0::/system.slice/cron.service\n0::" + own + "\n":                                     false,
 		"": false,
 	} {
-		if got := inUnit(cgroup, unit); got != want {
+		if got := isCgroup(cgroup, own); got != want {
 			t.Errorf("%q: %v", cgroup, got)
+		}
+	}
+}
+
+func TestTheConfiguredCgroupIsAServiceTheAccountCannotMake(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		"/user.slice/user-1234.slice/magnum-buttons.service":                             true,
+		"/system.slice/magnum-buttons.service":                                           true,
+		"user.slice/magnum-buttons.service":                                              false,
+		"/user.slice/../magnum-buttons.service":                                          false,
+		"/user.slice//magnum-buttons.service":                                            false,
+		"/user.slice/user-1234.slice":                                                    false,
+		"/user.slice/magnum-buttons.service/":                                            false,
+		"/user.slice/magnum-buttons.service (deleted)":                                   false,
+		"/user.slice/a b/magnum-buttons.service":                                         false,
+		"/user.slice/user-1234.slice/user@1234.service":                                  false,
+		"/user.slice/user-1234.slice/user@1234.service/app.slice/magnum-buttons.service": false,
+		"/": false, "/.service": false, "": false,
+	} {
+		if got := cgroupOK(path); got != want {
+			t.Errorf("%q: %v", path, got)
 		}
 	}
 }
@@ -313,5 +337,95 @@ func TestAnOutcomeOfTheLastQuestionLeavesTheNextOneOpen(t *testing.T) {
 	r.settle(3, aWait().Offers[0], buttonwire.Result{State: buttonwire.StateDone, Words: "Done."}, time.Now())
 	if r.Phase != phaseOpen || r.Chose != "" || !strings.Contains(r.Note, "Done.") {
 		t.Errorf("%+v", r)
+	}
+}
+
+func TestARecommendedOptionThatIsOnlyInMagnumSaysBoth(t *testing.T) {
+	t.Parallel()
+	w := aWait()
+	w.Options = []buttonwire.Option{{Label: "Drop the task", Recommended: true, OnlyInMagnum: true}}
+	if _, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1", user); !strings.Contains(jsonOf(blocks), "Drop the task (recommended) (only in magnum)") {
+		t.Errorf("%s", jsonOf(blocks))
+	}
+}
+
+// The alerts page stays silent for a wait the health file names, so only a question somebody can answer counts.
+func TestTheHealthFileNamesOnlyAQuestionTheMessageShowsWithItsButtons(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(r *record)
+		want   int
+	}{
+		"as posted":                            {func(*record) {}, 1},
+		"another revision, the same question":  {func(r *record) { r.Wait.Revision++ }, 1},
+		"the next question, not shown yet":     {func(r *record) { r.Wait.Revision++; r.Wait.AskedRevision++ }, 0},
+		"a click runs":                         {func(r *record) { r.Phase = phaseWorking }, 0},
+		"closed":                               {func(r *record) { r.Phase = phaseClosed }, 0},
+		"open again, the buttons not back yet": {func(r *record) { r.Messages[0].Buttons = false }, 0},
+		"deleted":                              {func(r *record) { r.Messages[0].Gone = true }, 0},
+		"no answer from Slack yet":             {func(r *record) { r.Messages[0].TS = "" }, 0},
+	} {
+		r := &record{Wait: aWait(), Phase: phaseOpen, Messages: []message{{ID: "n", TS: "1.1", Revision: 3, Asked: 12, Buttons: true}}}
+		c.change(r)
+		h := (&Bridge{st: &state{Records: []*record{r}}}).health()
+		if len(h.Posted) != c.want || (c.want == 1 && h.Posted[0].Revision != 12) {
+			t.Errorf("%s: %+v", name, h.Posted)
+		}
+	}
+}
+
+func TestAWaitWithoutAButtonIsNotInTheHealthFile(t *testing.T) {
+	t.Parallel()
+	w := aWait()
+	w.Offers = nil
+	r := newRig(t, w).run()
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: r.slack.message(0)})
+	r.healthIs(HealthOK)
+	never(t, "a wait that nobody can answer in Slack counts as posted", func() bool { return len(r.health().Posted) > 0 })
+}
+
+func TestSayHelloPostsOnceAndGivesTheChannelsID(t *testing.T) {
+	t.Parallel()
+	s := newSlack(t)
+	for _, ch := range []string{"#magnum-page", "magnum_page2", channel} {
+		g, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, ch)
+		if err != nil || g.V != 1 || g.ChannelID != channel || !buttonwire.IsTS(g.TS) {
+			t.Errorf("%s: %+v, %v", ch, g, err)
+		}
+	}
+	posts := s.made("chat.postMessage")
+	if len(posts) != 3 || posts[0]["channel"] != "#magnum-page" || posts[0]["text"] != "magnum is connected." {
+		t.Errorf("%v", posts)
+	}
+	for _, ch := range []string{"", "#", "Magnum", "a b", "<!channel>", "U0EXAMPLE", "##x", strings.Repeat("a", 81), "#" + channel} {
+		if _, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, ch); !errors.Is(err, ErrChannelName) {
+			t.Errorf("%q: %v", ch, err)
+		}
+	}
+	if n := len(s.made("chat.postMessage")); n != 3 {
+		t.Errorf("%d posts", n)
+	}
+}
+
+func TestSayHelloNeverPostsAgainAfterAnUnknownResult(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]func(w http.ResponseWriter){
+		"no answer":        func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
+		"a gateway's page": func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) },
+		"no channel":       func(w http.ResponseWriter) { reply(w, object{"ok": true, "ts": "1.1", "channel": "#x"}) },
+	} {
+		s := newSlack(t)
+		s.onCall(func(w http.ResponseWriter, _ string, _ object) bool { answer(w); return true })
+		if _, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, "magnum"); !errors.Is(err, ErrMaybePosted) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if n := len(s.made("chat.postMessage")); n != 1 {
+			t.Errorf("%s: %d posts", name, n)
+		}
+	}
+	s := newSlack(t)
+	s.srv.Close()
+	if _, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, "magnum"); err == nil || errors.Is(err, ErrMaybePosted) {
+		t.Errorf("a request that was not sent: %v", err)
 	}
 }

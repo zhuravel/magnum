@@ -115,7 +115,7 @@ func linkText(s string) string {
 	return strings.NewReplacer("&", "&amp;", "<", "%3C", ">", "%3E", "|", "%7C").Replace(s)
 }
 
-// optionBlocks lists the options, each with what it means and whether it has no button.
+// optionBlocks lists the options, each with what it means, whether magnum recommends it and whether it has no button.
 func optionBlocks(w *buttonwire.Wait) []block {
 	var (
 		out []block
@@ -125,6 +125,9 @@ func optionBlocks(w *buttonwire.Wait) []block {
 		line := strconv.Itoa(i+1) + ". " + esc(oneLine(o.Label), 300)
 		if o.Means != "" {
 			line += ": " + esc(oneLine(o.Means), 700)
+		}
+		if o.Recommended {
+			line += " (recommended)"
 		}
 		if o.OnlyInMagnum {
 			line += " (only in magnum)"

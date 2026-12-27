@@ -14,9 +14,9 @@ const offer = "AAAAAAAAAAAAAAAAAAAAAA"
 
 func goodWait() Wait {
 	return Wait{
-		Key: "factory/task/7", Revision: 3, Title: "EX-7", Link: "https://example.com/EX-7", Kind: "a question",
+		Key: "factory/task/7", Revision: 3, Title: "EX-7", Link: "https://example.com/EX-7", Kind: "a question", AskedRevision: 2,
 		Question: "Which one?", Since: time.Unix(1700000000, 0).UTC(),
-		Options: []Option{{Label: "Keep", Means: "nothing changes"}, {Label: "Drop", OnlyInMagnum: true}},
+		Options: []Option{{Label: "Keep", Means: "nothing changes", Recommended: true}, {Label: "Drop", OnlyInMagnum: true}},
 		Offers:  []Offer{{ID: offer, Label: "Keep", Style: StylePrimary, Group: GroupOption}},
 	}
 }
@@ -170,6 +170,8 @@ func TestValidateRefusesWhatTheProtocolDoesNotKnow(t *testing.T) {
 		"script link":      wait(func(w *Wait) { w.Link = "javascript:alert(1)" }),
 		"link with a user": wait(func(w *Wait) { w.Link = "https://a:b@example.com/" }),
 		"link with a line": wait(func(w *Wait) { w.Link = "https://example.com/\nx" }),
+		"asked revision":   wait(func(w *Wait) { w.AskedRevision = -1 }),
+		"two recommended":  wait(func(w *Wait) { w.Options[0].Recommended, w.Options[1].Recommended = true, true }),
 		"no since":         wait(func(w *Wait) { w.Since = time.Time{} }),
 		"a wait twice":     Reply{Type: ReplyWaits, List: &List{Waits: []Wait{goodWait(), goodWait()}}}.Validate(),
 		"too many waits":   Reply{Type: ReplyWaits, List: &List{Waits: make([]Wait, MaxWaits+1)}}.Validate(),

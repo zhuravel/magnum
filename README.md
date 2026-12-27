@@ -12669,7 +12669,8 @@ question and its buttons, and a click ends the wait. It is off until the server 
   are a menu. "Answer in my words" opens a form. An option that does more than answer has no button: the message
   says "only in magnum". After a click the buttons go, and the message says what was chosen, when, and the result.
 - **Who may click.** One person, by the team and user ids in its config. Anybody else gets a note that only they see.
-  Their click goes only into the log of magnum-slack.
+  Their click never reaches serve. magnum-slack's own log names the user id and the time, and it is the only click
+  log for these.
 - **Why it is a program of its own.** The agents run as the account that owns magnum, so that account must not hold
   the tokens. magnum-slack runs as another system user on Linux. It reads no registry, no repository and no login.
 - **When magnum does not answer.** The message says that nothing was done or that the result is not known. The
@@ -12688,7 +12689,7 @@ else can write it. Every key is required, and an unknown key is an error:
 {
   "socket": "/run/magnum-buttons/buttons.sock",
   "serve_uid": 990,
-  "serve_unit": "magnum-buttons.service",
+  "serve_cgroup": "/user.slice/user-990.slice/magnum-buttons.service",
   "team": "T0EXAMPLE",
   "user": "U0EXAMPLE",
   "channel": "C0EXAMPLE",
@@ -12697,28 +12698,34 @@ else can write it. Every key is required, and an unknown key is an error:
 }
 ```
 
-- `socket` is serve's Unix socket. The process that listens on it must run as `serve_uid`, in the cgroup of the
-  system unit `serve_unit` under `system.slice`. magnum-slack says nothing to any other process. Its own unit must
-  not hide other users' processes (`ProtectProc=`), and serve must open the socket itself (no socket activation).
+- `socket` is serve's Unix socket. The process that listens on it must run as `serve_uid`, in exactly the
+  cgroup `serve_cgroup`. That is the complete cgroup v2 path of serve's unit, as `/proc/<pid>/cgroup` shows it after
+  `0::`. A child cgroup does not count, and a path below a `user@<uid>.service` is refused, since that account can make
+  any unit there. magnum-slack says nothing to any other process. Its own unit must not hide other users' processes (`ProtectProc=`), and serve must open the socket itself (no socket activation).
 - `state_dir` keeps which message shows which wait, so a restart posts nothing twice.
 - `health_file` is replaced every 15 seconds and at each change, with mode 0640. Its folder must exist. The file
   holds `written_at`, the `state` (`ok`, `connecting`, `no_socket`, `version_mismatch` or `slack_refused`),
-  `slack_ok_at`, and the `posted` waits, each with its key and revision.
+  `slack_ok_at`, and the `posted` waits. Each has its `key` and the `revision` of the question in magnum (0 for a wait
+  without a question). A wait is in `posted` only while its message shows that question with open buttons.
 
 The tokens are the systemd credentials `slack-app-token` and `slack-bot-token`. The Slack app needs Socket Mode and
 interactivity, the bot scope `chat:write`, and an app-level token with `connections:write`. Invite the app to the
 channel. `magnum-slack whoami --json` reads the bot token alone and prints its team, its bot user and its scopes.
+`magnum-slack hello --channel <name or id> --json` reads the bot token alone too. It posts "magnum is connected." in the
+channel and prints `{"v":1,"channel_id":"C...","ts":"..."}`: that id is the config's `channel`. A public channel can be
+given by its name, a private one by its id. It posts once and never tries again by itself.
 
 | Exit status | Meaning |
 |---|---|
 | 0 | it ended on SIGTERM, or the command worked |
-| 1 | Slack was not reached (`whoami`), or the last write at the end failed |
+| 1 | no good answer came from Slack (`whoami`, `hello`; after `hello`, look in the channel first), or the last write at the end failed |
 | 2 | the command line is not valid |
 | 3 | off: there is no config file or no credential |
 | 4 | the config or a credential is not valid, or this is not Linux |
 | 5 | the health file's folder is missing or cannot be written |
 | 6 | the state directory cannot be used, or its file is broken |
-| 7 | `whoami`: Slack refused the token; stderr holds Slack's error code |
+| 7 | `whoami`, `hello`: Slack refused the token or the call; stderr holds Slack's error code |
+| 8 | `hello`: the app cannot post in that channel; stderr says what to do (invite the app, or give the id) |
 
 ## Moving to another machine
 

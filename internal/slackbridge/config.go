@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -38,11 +39,11 @@ var (
 
 // Config is magnum-slack's config file: one JSON object, owned by root, that nobody else can write.
 type Config struct {
-	// Socket is the path of serve's Unix socket. ServeUID and ServeUnit say who must listen on it: the user
-	// id, and the systemd system unit whose cgroup the process is in.
-	Socket    string `json:"socket"`
-	ServeUID  int    `json:"serve_uid"`
-	ServeUnit string `json:"serve_unit"`
+	// Socket is the path of serve's Unix socket. ServeUID and ServeCgroup say who must listen on it: the user
+	// id, and the complete cgroup v2 path of serve's systemd unit, as /proc/<pid>/cgroup shows it after "0::".
+	Socket      string `json:"socket"`
+	ServeUID    int    `json:"serve_uid"`
+	ServeCgroup string `json:"serve_cgroup"`
 	// Team and User are the ids of the one person who may click, Channel the id of the channel.
 	Team    string `json:"team"`
 	User    string `json:"user"`
@@ -54,37 +55,42 @@ type Config struct {
 
 const maxConfig = 64 << 10
 
-// unitName takes no template instance: its cgroup is in a slice of its own.
-var unitName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*\.service$`)
+var cgroupPath = regexp.MustCompile(`^(/[A-Za-z0-9][A-Za-z0-9_.:@\\-]*)+\.service$`)
 
-// LoadConfig reads the config at path, which must belong to the user id owner (root's) and be writable by
+// cgroupOK says whether p can be the cgroup of serve's unit: the clean absolute path of a service, outside every
+// account's own systemd manager (user@<uid>.service), below which the account makes any unit it likes.
+func cgroupOK(p string) bool {
+	return cgroupPath.MatchString(p) && path.Clean(p) == p && !strings.Contains(p, "/user@")
+}
+
+// LoadConfig reads the config file, which must belong to the user id owner (root's) and be writable by
 // nobody else. A key it does not know is an error.
-func LoadConfig(path string, owner int) (Config, error) {
+func LoadConfig(file string, owner int) (Config, error) {
 	var c Config
-	fi, err := os.Lstat(path)
+	fi, err := os.Lstat(file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return c, fmt.Errorf("%w: there is no config file %s", ErrOff, path)
+		return c, fmt.Errorf("%w: there is no config file %s", ErrOff, file)
 	}
 	if err != nil {
 		return c, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != owner || fi.Mode().Perm()&0o022 != 0 {
-		return c, fmt.Errorf("%w: %s must belong to user id %d and be writable by nobody else", ErrConfig, path, owner)
+		return c, fmt.Errorf("%w: %s must belong to user id %d and be writable by nobody else", ErrConfig, file, owner)
 	}
-	b, err := fsx.ReadRegular(path, maxConfig)
+	b, err := fsx.ReadRegular(file, maxConfig)
 	if err != nil {
 		return c, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&c); err != nil {
-		return c, fmt.Errorf("%w: %s: %w", ErrConfig, path, err)
+		return c, fmt.Errorf("%w: %s: %w", ErrConfig, file, err)
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
-		return c, fmt.Errorf("%w: %s holds more than one JSON object", ErrConfig, path)
+		return c, fmt.Errorf("%w: %s holds more than one JSON object", ErrConfig, file)
 	}
 	if key := c.bad(); key != "" {
-		return c, fmt.Errorf("%w: %s: %q is missing or not valid", ErrConfig, path, key)
+		return c, fmt.Errorf("%w: %s: %q is missing or not valid", ErrConfig, file, key)
 	}
 	return c, nil
 }
@@ -98,7 +104,7 @@ func (c Config) bad() string {
 	}{
 		{"socket", isPath(c.Socket)},
 		{"serve_uid", c.ServeUID > 0},
-		{"serve_unit", unitName.MatchString(c.ServeUnit)},
+		{"serve_cgroup", cgroupOK(c.ServeCgroup)},
 		{"team", buttonwire.IsSlackID(c.Team)},
 		{"user", buttonwire.IsSlackID(c.User)},
 		{"channel", buttonwire.IsSlackID(c.Channel)},

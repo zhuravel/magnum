@@ -6365,6 +6365,8 @@ type Offer struct {
 type Option struct {
 	Label string `json:"label"`
 	Means string `json:"means,omitempty"`
+	// Recommended: magnum advises this one; at most one option of a wait has it.
+	Recommended bool `json:"recommended,omitempty"`
 	// OnlyInMagnum: the option does more than answer, so it has no offer.
 	OnlyInMagnum bool `json:"only_in_magnum,omitempty"`
 }
@@ -6476,20 +6478,24 @@ type Take struct {
     OwnWords offer and empty for any other.
 
 type Wait struct {
-	Key      string    `json:"key"`
-	Revision int64     `json:"revision"`
-	Title    string    `json:"title"`
-	Link     string    `json:"link,omitempty"` // https, or none
-	Kind     string    `json:"kind"`           // the kind of wait, in words
-	Question string    `json:"question"`
-	Context  string    `json:"context,omitempty"`
-	Options  []Option  `json:"options,omitempty"`
-	Since    time.Time `json:"since"`
-	Offers   []Offer   `json:"offers,omitempty"`
+	Key           string    `json:"key"`
+	Revision      int64     `json:"revision"`
+	AskedRevision int64     `json:"asked_revision"`
+	Title         string    `json:"title"`
+	Link          string    `json:"link,omitempty"` // https, or none
+	Kind          string    `json:"kind"`           // the kind of wait, in words
+	Question      string    `json:"question"`
+	Context       string    `json:"context,omitempty"`
+	Options       []Option  `json:"options,omitempty"`
+	Since         time.Time `json:"since"`
+	Offers        []Offer   `json:"offers,omitempty"`
 }
     Wait is one thing that waits on you. Revision grows each time the message
     must change: another question, or a reminder that is due. Its offers belong
-    to that revision; magnum-slack shows the ones it read first.
+    to that revision; magnum-slack shows the ones it read first. AskedRevision
+    is magnum's own: the task's question revision that the message asks,
+    or 0 when the wait has no question. It does not grow for a reminder,
+    and it is the revision that magnum-slack's health file names.
 
 ```
 
@@ -45940,6 +45946,12 @@ const SlackAPI = "https://slack.com/api/"
 VARIABLES
 
 var (
+	// ErrChannelName says that a channel is given neither by a name of Slack's rules nor by an id.
+	ErrChannelName = errors.New("the channel is a name (lower-case letters, digits, - and _, at most 80) or an id (C...)")
+	// ErrMaybePosted says that the message may be in the channel: a second try could post it twice.
+	ErrMaybePosted = errors.New("it is not known whether the message was posted; look in the channel before you run this again")
+)
+var (
 	// ErrOff: there is no config or no credential, so magnum-slack is not set up.
 	ErrOff = errors.New("magnum-slack is off")
 	// ErrConfig: the config or a credential is there and cannot be used.
@@ -45972,11 +45984,11 @@ func (b *Bridge) Run(ctx context.Context) error
     It is called once.
 
 type Config struct {
-	// Socket is the path of serve's Unix socket. ServeUID and ServeUnit say who must listen on it: the user
-	// id, and the systemd system unit whose cgroup the process is in.
-	Socket    string `json:"socket"`
-	ServeUID  int    `json:"serve_uid"`
-	ServeUnit string `json:"serve_unit"`
+	// Socket is the path of serve's Unix socket. ServeUID and ServeCgroup say who must listen on it: the user
+	// id, and the complete cgroup v2 path of serve's systemd unit, as /proc/<pid>/cgroup shows it after "0::".
+	Socket      string `json:"socket"`
+	ServeUID    int    `json:"serve_uid"`
+	ServeCgroup string `json:"serve_cgroup"`
 	// Team and User are the ids of the one person who may click, Channel the id of the channel.
 	Team    string `json:"team"`
 	User    string `json:"user"`
@@ -45988,9 +46000,21 @@ type Config struct {
     Config is magnum-slack's config file: one JSON object, owned by root,
     that nobody else can write.
 
-func LoadConfig(path string, owner int) (Config, error)
-    LoadConfig reads the config at path, which must belong to the user id owner
+func LoadConfig(file string, owner int) (Config, error)
+    LoadConfig reads the config file, which must belong to the user id owner
     (root's) and be writable by nobody else. A key it does not know is an error.
+
+type Greeting struct {
+	V         int    `json:"v"`
+	ChannelID string `json:"channel_id"`
+	TS        string `json:"ts"`
+}
+    Greeting is what `magnum-slack hello --json` prints of its message.
+
+func SayHello(ctx context.Context, base string, bot Token, channel string) (Greeting, error)
+    SayHello posts one fixed line to a channel and gives the channel's id from
+    Slack's answer. It calls Slack once, whatever comes back. A refusal is a
+    *SlackError.
 
 type Health struct {
 	V         int         `json:"v"`
@@ -45998,7 +46022,8 @@ type Health struct {
 	State     HealthState `json:"state"`
 	// SlackOKAt is when Slack last answered well: a call, a hello or a ping.
 	SlackOKAt time.Time `json:"slack_ok_at,omitzero"`
-	// Posted lists the waits that a message in the channel shows now, at their newest revision.
+	// Posted lists the waits that can be answered in the channel now: a message shows the question that magnum
+	// asks, and its buttons are open. A wait whose click runs, or that has no button, is not in it.
 	Posted []HealthPosted `json:"posted"`
 }
     Health is the health file. A reader looks at WrittenAt first: an old file
@@ -46009,7 +46034,9 @@ type HealthPosted struct {
 	Revision int64     `json:"revision"`
 	PostedAt time.Time `json:"posted_at"`
 }
-    HealthPosted is one of them.
+    HealthPosted is one of them. Revision is magnum's revision of the question
+    (buttonwire.Wait's AskedRevision, 0 for a wait without one), not the
+    message's, which grows for a reminder too.
 
 type HealthState string
     HealthState is magnum-slack's own word for how it goes.
