@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,8 +10,15 @@ import (
 	"time"
 )
 
+// Receipted is a payload that a click in Slack may have sent:
+// EnqueueRequest keeps its receipt ("" for a request of anything else) on
+// the request.
+type Receipted interface{ RequestReceipt() string }
+
 // EnqueueRequest inserts a pending request with payload marshalled as JSON
-// (nil = {}) and returns its id.
+// (nil = {}) and returns its id. A Receipted payload is one request for
+// good: with a receipt a request has already, nothing is inserted, whatever
+// became of that request, and its id is returned.
 func (s *Store) EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error) {
 	if kind == "" {
 		return 0, errors.New("enqueue request: empty kind")
@@ -23,12 +31,30 @@ func (s *Store) EnqueueRequest(ctx context.Context, kind string, payload any) (i
 		}
 		body = b
 	}
-	res, err := s.db.ExecContext(ctx, "INSERT INTO requests (kind, payload_json, state, created_at) VALUES (?, ?, ?, ?)",
-		kind, string(body), RequestPending, FormatTime(s.now()))
+	receipt := ""
+	if x, ok := payload.(Receipted); ok {
+		receipt = x.RequestReceipt()
+	}
+	var id int64
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if receipt != "" {
+			err := tx.QueryRowContext(ctx, "SELECT id FROM requests WHERE receipt = ?", receipt).Scan(&id)
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		res, err := tx.ExecContext(ctx, "INSERT INTO requests (kind, payload_json, state, created_at, receipt) VALUES (?, ?, ?, ?, ?)",
+			kind, string(body), RequestPending, FormatTime(s.now()), receipt)
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
 	if err != nil {
 		return 0, fmt.Errorf("enqueue request %s: %w", kind, err)
 	}
-	return res.LastInsertId()
+	return id, nil
 }
 
 // PendingRequests returns up to limit pending requests, oldest first
@@ -123,4 +149,14 @@ func (s *Store) CompleteRequest(ctx context.Context, id int64, state, result str
 		return fmt.Errorf("complete request %d: %w: not pending", id, ErrConflict)
 	}
 	return nil
+}
+
+// RequestByReceipt is the request that the click of receipt sent,
+// ErrNotFound when none did.
+func (s *Store) RequestByReceipt(ctx context.Context, receipt string) (Request, error) {
+	r, err := scanRequest(s.db.QueryRowContext(ctx, "SELECT "+cols("", requestColumns)+" FROM requests WHERE receipt = ? AND receipt <> ''", receipt))
+	if err != nil {
+		return Request{}, notFound(err, "request of receipt", receipt)
+	}
+	return r, nil
 }

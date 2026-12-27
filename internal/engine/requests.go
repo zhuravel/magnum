@@ -142,6 +142,21 @@ type ReviewPayload struct {
 	// re-review with the round as its prior round.
 	FixRef     *fixwork.FixRef     `json:"fix_ref,omitempty"`
 	LocalRound *fixwork.LocalRound `json:"local_round,omitempty"`
+	// Click and Expect are a click in Slack and what its button was made
+	// for (clicks.go): an ordinary forced round of that head, with none of
+	// the options above.
+	Click
+	Expect *ReviewExpect `json:"expect,omitempty"`
+}
+
+// ReviewExpect is what a button for a review was made for: the head Head of
+// the PR (its registry id), in the attention of kind Attention that is up
+// since Since (store.BoardRow.AttentionSince).
+type ReviewExpect struct {
+	PRID      int64     `json:"pr_id"`
+	Head      string    `json:"head"`
+	Attention string    `json:"attention"`
+	Since     time.Time `json:"since"`
 }
 
 // OpenPayload is a `magnum open` request for a PR without a live session:
@@ -190,6 +205,20 @@ type TargetPayload struct {
 	// round): only a round whose request carries that same fix is stopped,
 	// or taken back while it waits in line (fix_factory.go).
 	FixRef *fixwork.FixRef `json:"fix_ref,omitempty"`
+	// Click and Expect are a click in Slack and what its button was made
+	// for (clicks.go), on a release alone.
+	Click
+	Expect *ReleaseExpect `json:"expect,omitempty"`
+}
+
+// ReleaseExpect is what a button for a release was made for: a pool slot,
+// the PR it holds and this hand-out of it, all by their registry ids.
+// Assignment is another one each time the slot is given out, also to the
+// same PR.
+type ReleaseExpect struct {
+	SlotID     int64 `json:"slot_id"`
+	PRID       int64 `json:"pr_id"`
+	Assignment int64 `json:"assignment"`
 }
 
 // CleanupPayload is a cleanup request: Plan (re-checked by Apply) or
@@ -255,6 +284,10 @@ func (e *Engine) complete(ctx context.Context, id int64, err error, result strin
 }
 
 func (e *Engine) handleRequest(ctx context.Context, req store.Request) {
+	if err := notFromSlack(req); err != nil { // clicks.go
+		e.complete(ctx, req.ID, err, "")
+		return
+	}
 	if e.refuseUnderRebootDrain(ctx, req) { // reboot_drain.go: what would start work a reboot cuts
 		return
 	}
@@ -327,6 +360,14 @@ func (e *Engine) handleRequest(ctx context.Context, req store.Request) {
 	case ReqRelease:
 		p, ok := payload[TargetPayload](e, ctx, req)
 		if !ok {
+			return
+		}
+		if err := checkClick(p.Click, p.Expect != nil); err != nil {
+			e.complete(ctx, req.ID, err, "")
+			return
+		}
+		if p.Surface == SurfaceSlack {
+			e.releaseClicked(ctx, req.ID, p) // release_click.go
 			return
 		}
 		opts := cleanup.Options{Force: p.Force}
@@ -468,6 +509,12 @@ func (e *Engine) resolve(ctx context.Context, t PRTarget) (store.Repo, store.PR,
 // A whiteboard job holding the PR is refused with whiteboardHeld once every
 // other refusal passed: it yields to the request (answerYielding).
 func (e *Engine) requestReview(ctx context.Context, p ReviewPayload) (string, error) {
+	if err := checkClick(p.Click, p.Expect != nil); err != nil {
+		return "", err
+	}
+	if p.Surface == SurfaceSlack {
+		return e.reviewClicked(ctx, p) // review_click.go
+	}
 	repo, pr, err := e.resolve(ctx, p.PRTarget)
 	if err != nil {
 		return "", err

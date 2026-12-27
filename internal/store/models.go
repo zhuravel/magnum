@@ -587,6 +587,7 @@ type Request struct {
 	Result    *string         `json:"result"`
 	CreatedAt time.Time       `json:"created_at"`
 	HandledAt *time.Time      `json:"handled_at"`
+	Receipt   string          `json:"receipt,omitempty"` // the click in Slack that sent it, "" for none (Receipted)
 }
 
 // Event is one audit-log row (`magnum logs`).
@@ -644,8 +645,10 @@ var (
 		"identity", "reviewer_login", "state", "outcome", "report_path", "review_id", "review_event",
 		"review_commit", "review_url", "result_json", "prompt_text", "created_at", "submitted_at",
 		"working_seen_at", "ended_at", "verified_at", "error"}
-	requestColumns = []string{"id", "kind", "payload_json", "state", "result", "created_at", "handled_at"}
-	eventColumns   = []string{"id", "at", "level", "subject", "kind", "step", "phase", "message", "data_json"}
+	requestColumns = []string{"id", "kind", "payload_json", "state", "result", "created_at", "handled_at",
+		// 0034_click_receipts
+		"receipt"}
+	eventColumns = []string{"id", "at", "level", "subject", "kind", "step", "phase", "message", "data_json"}
 )
 
 // runColsWithout is cols(alias, runColumns) with the blank columns read as
@@ -752,7 +755,7 @@ func scanRun(sc scanner) (Run, error) {
 func scanRequest(sc scanner) (Request, error) {
 	var r Request
 	err := sc.Scan(&r.ID, &r.Kind, rawCol(&r.Payload), &r.State, &r.Result, timeCol(&r.CreatedAt),
-		nullTime(&r.HandledAt))
+		nullTime(&r.HandledAt), &r.Receipt)
 	return r, err
 }
 
