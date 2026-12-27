@@ -523,6 +523,17 @@ func TestAGoOnIsRefusedWhileAStopsAnswerIsNotCarriedOut(t *testing.T) {
 	h.refusedGoOn(h.goOnClick(task, "d"), "cannot be read")
 }
 
+// A review whose stage has another type in the config by now is no review to
+// the rule, but its stored cycle still counts at the next one: the daemon
+// refuses the click by the cycle.
+func TestAGoOnIsRefusedOnceAReviewCycleIsStored(t *testing.T) {
+	h, task := slackWait(t, "PR-12824", "critic", becauseStageFailing)
+	if _, err := h.reg.BeginCycle(h.ctx, task.ID, "head", "skill"); err != nil {
+		t.Fatal(err)
+	}
+	h.refusedGoOn(h.goOnClick(task, "click"), "was reviewed before")
+}
+
 // What follows a go-on from Slack writes no decision over the answer to a
 // stop: the drop is carried out. Your retry in magnum closes the stop as it
 // did.

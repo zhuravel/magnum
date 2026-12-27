@@ -51085,6 +51085,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Also refused, more than needed on purpose: any open question, a stop's too (a retry in magnum closes it, which
     waives what it asked); a task that was at any review of its kind before, also at one of two (its next pass may reach the card without another round);
     a kind with no review ahead; changes left in the copy for you to look at, which a go-on may put back.
+    The daemon also refuses a task with a stored review cycle: the config can give a stage another type while a task is under way.
   - An answer to a stop that nothing carried out yet is refused as well. A daemon can die between the answer and the pass
     that acts on it, and the task then needs you with no open question: a retry closed the stop as `retry` over the
     drop you had answered. `GoOnOffer` sees an answer given since the task came to you. The daemon also reads `stops.json`,

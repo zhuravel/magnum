@@ -229,8 +229,9 @@ func (e *Engine) goOnFromSlack(ctx context.Context, p RetryPayload) (string, err
 }
 
 // mayGoOn refuses p before it moves anything: the click is not yours
-// (mayClick), the wait is over, it may not go on from Slack (GoOnOffer), or
-// your answer to a stop is not carried out (uncarriedStop).
+// (mayClick), the wait is over, it may not go on from Slack (GoOnOffer), a
+// local review of the task is stored, or your answer to a stop is not
+// carried out (uncarriedStop).
 func (e *Engine) mayGoOn(ctx context.Context, p RetryPayload) error {
 	if err := e.mayClick(*p.By); err != nil {
 		return err
@@ -252,6 +253,13 @@ func (e *Engine) mayGoOn(ctx context.Context, p RetryPayload) error {
 	}
 	if _, err := GoOnOffer(t, e.cfg.Factory.Kinds[t.Kind], spans, qs); err != nil {
 		return err
+	}
+	cycles, err := e.reg.Cycles(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	if len(cycles) > 0 { // its review can be of a stage that the config gave another type since, which GoOnOffer cannot see
+		return fmt.Errorf("%s was reviewed before, so to go on may lead to its push: do it in magnum", TaskKey(t))
 	}
 	return e.uncarriedStop(t, qs)
 }
