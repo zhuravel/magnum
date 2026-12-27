@@ -143,8 +143,7 @@ type ReviewPayload struct {
 	FixRef     *fixwork.FixRef     `json:"fix_ref,omitempty"`
 	LocalRound *fixwork.LocalRound `json:"local_round,omitempty"`
 	// Click and Expect are a click in Slack and what its button was made
-	// for (clicks.go): an ordinary forced round of that head, with none of
-	// the options above.
+	// for (clicks.go), with none of the options above.
 	Click
 	Expect *ReviewExpect `json:"expect,omitempty"`
 }
@@ -493,12 +492,57 @@ func (e *Engine) requestReview(ctx context.Context, p ReviewPayload) (string, er
 	if p.Surface == SurfaceSlack {
 		return e.reviewClicked(ctx, p) // review_click.go
 	}
-	t, err := e.reviewTarget(ctx, p)
+	repo, pr, err := e.resolve(ctx, p.PRTarget)
 	if err != nil {
 		return "", err
 	}
-	repo, pr, w, requested, merged := t.repo, t.pr, t.w, t.requested, postMerge(t.pr)
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
+	if why := e.codexFlagRefusal(ctx, label, pr); why != "" { // codex_flag.go
+		return "", errors.New(why)
+	}
+	switch st, fixing, err := e.fixState(ctx, pr.ID); { // fix.go: the loop forces its own re-review
+	case err != nil:
+		return "", fmt.Errorf("%s: %w", label, err)
+	case fixing:
+		return "", fmt.Errorf("%s: %s", label, fixRunningSentence(st))
+	}
+	if p.FixRef != nil { // fix_factory.go: the factory's re-review of its fixer's push
+		if why := e.fixRefRefusal(ctx, pr, label, p); why != "" {
+			return "", errors.New(why)
+		}
+	} else if why := e.factoryReviewRefusal(ctx, pr, label); why != "" { // fix_lease.go: the factory's push asks for its own re-review
+		return "", errors.New(why)
+	}
+	w := e.cfg.WatchFor(repo.FullName())
+	merged := postMerge(pr)
+	switch {
+	case w == nil:
+		return "", fmt.Errorf("%s is not watched (no [[watch]] covers it)", repo.FullName())
+	case slices.Contains(store.InFlightStates, pr.State) || e.roundActiveBesidesWhiteboard(pr.ID): // a whiteboard job yields, below
+		return "", fmt.Errorf("%s: a round is already in progress (%s)", label, pr.State)
+	case merged:
+		if why := postMergeRefusal(label, pr); why != "" {
+			return "", errors.New(why)
+		}
+	case pr.GHState == store.GHClosed:
+		return "", fmt.Errorf("%s was closed without merging (%s, GitHub %s): only open or merged PRs are reviewed", label, pr.State, pr.GHState)
+	case slices.Contains(closingStates, pr.State) || pr.GHState != store.GHOpen:
+		return "", fmt.Errorf("%s is not open (%s, GitHub %s): only open or merged PRs are reviewed", label, pr.State, pr.GHState)
+	}
+	if p.As != "" && e.cfg.IdentityByName(p.As) == nil {
+		return "", fmt.Errorf("unknown identity %q", p.As)
+	}
+	asked := slices.Clone(p.Roles)
+	if p.Simplify {
+		asked = append(asked, "simplify")
+	}
+	requested, err := e.resolveRequested(repo, asked)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", label, err)
+	}
+	if e.whiteboardHolds(pr.ID) { // every other refusal passed: the job stops for the request (answerYielding)
+		return "", heldByWhiteboard(repo, pr, nil)
+	}
 	to, err := e.forceReview(ctx, repo, pr, p, requested, "magnum review")
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", label, err)
@@ -536,20 +580,6 @@ func (e *Engine) requestReview(ctx context.Context, p ReviewPayload) (string, er
 	if pos > 0 {
 		res += fmt.Sprintf(", position %d", pos)
 	}
-	res += e.reviewWaits(ctx, w, pr, posting)
-	if unpinned != "" {
-		res += "; " + unpinned
-	}
-	if slotHeld != "" {
-		res += "; waiting: " + slotHeld
-	}
-	return res, nil
-}
-
-// reviewWaits says, after "queued …", what holds a round of pr that posts
-// as identity posting: "; waiting: …", "" for nothing.
-func (e *Engine) reviewWaits(ctx context.Context, w *config.Watch, pr store.PR, posting string) string {
-	res := ""
 	if reason := e.holdReason(ctx); reason != "" { // a forced review passes `magnum pause`
 		res += "; waiting: " + reason
 	} else if reason := e.kindPauseReason(ctx, agentKinds(e.rolesForPR(ctx, w, pr.ID))); reason != "" { // the roles it runs: without Codex at the hard cap (budget_fallback.go)
@@ -558,73 +588,13 @@ func (e *Engine) reviewWaits(ctx context.Context, w *config.Watch, pr store.PR, 
 	if low, ok := e.githubLow(w.PollIdentity, posting); ok { // github_floor.go: a forced round waits for the budget too
 		res += "; waiting: " + low.text()
 	}
-	return res
-}
-
-// reviewTarget is what a review request asks a round of: the PR, its
-// repository and watch, and the roles asked for.
-type reviewTarget struct {
-	repo      store.Repo
-	pr        store.PR
-	w         *config.Watch
-	requested []string
-}
-
-// reviewTarget resolves the PR of p, or says why a round of it cannot be
-// asked for now.
-func (e *Engine) reviewTarget(ctx context.Context, p ReviewPayload) (reviewTarget, error) {
-	repo, pr, err := e.resolve(ctx, p.PRTarget)
-	if err != nil {
-		return reviewTarget{}, err
+	if unpinned != "" {
+		res += "; " + unpinned
 	}
-	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
-	if why := e.codexFlagRefusal(ctx, label, pr); why != "" { // codex_flag.go
-		return reviewTarget{}, errors.New(why)
+	if slotHeld != "" {
+		res += "; waiting: " + slotHeld
 	}
-	switch st, fixing, err := e.fixState(ctx, pr.ID); { // fix.go: the loop forces its own re-review
-	case err != nil:
-		return reviewTarget{}, unreadError{fmt.Errorf("%s: %w", label, err)}
-	case fixing:
-		return reviewTarget{}, fmt.Errorf("%s: %s", label, fixRunningSentence(st))
-	}
-	if p.FixRef != nil { // fix_factory.go: the factory's re-review of its fixer's push
-		if why := e.fixRefRefusal(ctx, pr, label, p); why != "" {
-			return reviewTarget{}, errors.New(why)
-		}
-	} else if err := e.factoryReviewRefusal(ctx, pr, label); err != nil { // fix_lease.go: the factory's push asks for its own re-review
-		return reviewTarget{}, err
-	}
-	w := e.cfg.WatchFor(repo.FullName())
-	merged := postMerge(pr)
-	switch {
-	case w == nil:
-		return reviewTarget{}, fmt.Errorf("%s is not watched (no [[watch]] covers it)", repo.FullName())
-	case slices.Contains(store.InFlightStates, pr.State) || e.roundActiveBesidesWhiteboard(pr.ID): // a whiteboard job yields, below
-		return reviewTarget{}, fmt.Errorf("%s: a round is already in progress (%s)", label, pr.State)
-	case merged:
-		if why := postMergeRefusal(label, pr); why != "" {
-			return reviewTarget{}, errors.New(why)
-		}
-	case pr.GHState == store.GHClosed:
-		return reviewTarget{}, fmt.Errorf("%s was closed without merging (%s, GitHub %s): only open or merged PRs are reviewed", label, pr.State, pr.GHState)
-	case slices.Contains(closingStates, pr.State) || pr.GHState != store.GHOpen:
-		return reviewTarget{}, fmt.Errorf("%s is not open (%s, GitHub %s): only open or merged PRs are reviewed", label, pr.State, pr.GHState)
-	}
-	if p.As != "" && e.cfg.IdentityByName(p.As) == nil {
-		return reviewTarget{}, fmt.Errorf("unknown identity %q", p.As)
-	}
-	asked := slices.Clone(p.Roles)
-	if p.Simplify {
-		asked = append(asked, "simplify")
-	}
-	requested, err := e.resolveRequested(repo, asked)
-	if err != nil {
-		return reviewTarget{}, fmt.Errorf("%s: %w", label, err)
-	}
-	if e.whiteboardHolds(pr.ID) { // every other refusal passed: the job stops for the request (answerYielding)
-		return reviewTarget{}, heldByWhiteboard(repo, pr, nil)
-	}
-	return reviewTarget{repo: repo, pr: pr, w: w, requested: requested}, nil
+	return res, nil
 }
 
 // forceReview forces pr's next round, as requestReview decided it may run:
@@ -646,7 +616,7 @@ func (e *Engine) forceReview(ctx context.Context, repo store.Repo, pr store.PR, 
 	}
 	to := claimableState(pr)
 	err = e.st.TransitionPR(ctx, pr.ID, []string{pr.State}, to, func(u *store.PRUpdate) {
-		forcedNow(u) // review_click.go
+		forcedNow(u)
 		if p.As != "" {
 			u.Set("identity", p.As)
 		}
@@ -657,7 +627,23 @@ func (e *Engine) forceReview(ctx context.Context, repo store.Repo, pr store.PR, 
 		}
 		return "", err
 	}
-	e.endReviewClick(ctx, pr.ID, "another review of the PR took its place") // review_click.go: this one is bound to no head
+	e.reviewForced(ctx, repo, pr, p, requested, by, to)
+	return to, nil
+}
+
+// forcedNow makes a PR's next round a forced one, due now.
+func forcedNow(u *store.PRUpdate) {
+	u.Set("forced", true)
+	u.Set("next_eligible_at", nil)
+	u.Set("next_attempt_at", nil)
+	u.Set("attempts", 0)
+	u.Set("skip_reason", nil)
+	u.Set("last_error", nil)
+}
+
+// reviewForced writes what p and by ask of the round that pr, now in state
+// to, was forced for (forceReview, reviewClicked).
+func (e *Engine) reviewForced(ctx context.Context, repo store.Repo, pr store.PR, p ReviewPayload, requested []string, by, to string) {
 	e.addRequested(ctx, pr.ID, requested...)
 	if p.As != "" {
 		e.setKV(ctx, KVPRIdentityPinned(pr.ID), p.As) // never migrated to the watch's identity
@@ -686,7 +672,6 @@ func (e *Engine) forceReview(ctx context.Context, repo store.Repo, pr store.PR, 
 		forced = "forced, post-merge"
 	}
 	e.event(ctx, "info", prSubject(repo, pr.Number), "pr.forced", fmt.Sprintf("%s: %s → %s (%s)", by, pr.State, to, forced), map[string]any{"by": forcedBy(by, p)})
-	return to, nil
 }
 
 // forcedBy is who asked for a forced review, for pr.forced's data: by names

@@ -454,15 +454,15 @@ func (e *Engine) factoryWaitOf(ctx context.Context, pr store.PR) (Wait, bool) {
 // records as dispatch does (noteLease). The factory's loop waiting in phase
 // reviewing refuses nothing by itself: once magnum's re-review ran, that
 // phase lasts until the factory reads its end, and a factory that stopped
-// meanwhile would hold off every review of the PR for good. A failed read is
-// an unreadError; nil = it may review. With no reader it refuses nothing.
-func (e *Engine) factoryReviewRefusal(ctx context.Context, pr store.PR, label string) error {
+// meanwhile would hold off every review of the PR for good. "" = it may
+// review. With no reader it refuses nothing.
+func (e *Engine) factoryReviewRefusal(ctx context.Context, pr store.PR, label string) string {
 	v, ok := e.leaseOf(ctx, pr)
 	if !ok {
-		return nil
+		return ""
 	}
 	if why := e.factoryRoundRefusal(ctx, pr, label); why != "" {
-		return errors.New(why)
+		return why
 	}
 	held := e.noteLease(ctx, pr, v)
 	switch {
@@ -471,20 +471,20 @@ func (e *Engine) factoryReviewRefusal(ctx context.Context, pr store.PR, label st
 		if u, ok := e.leaseUnreadOf(ctx, pr.ID); ok {
 			since = u.Since
 		}
-		return unreadError{fmt.Errorf("%s: %s (%s); ask again after %s, when magnum reviews it anyway",
-			label, wordsOf(v.source).refusal, leaseErrWords(v.err), waitClock(since.Add(fixLeaseGrace), e.now()))}
+		return fmt.Sprintf("%s: %s (%s); ask again after %s, when magnum reviews it anyway",
+			label, wordsOf(v.source).refusal, leaseErrWords(v.err), waitClock(since.Add(fixLeaseGrace), e.now()))
 	case v.fixing() && v.lease.Starting: // no turn sent yet: no fixer works, so nothing fixes it
-		return fmt.Errorf("%s: the factory's fix loop at %s waits to start (%s); its fixer's push asks for its own re-review", label,
+		return fmt.Sprintf("%s: the factory's fix loop at %s waits to start (%s); its fixer's push asks for its own re-review", label,
 			textx.ShortSHA(v.lease.Head), fixwork.StartingCycle(v.lease.StartWait, v.lease.Cycle, v.lease.Cap))
 	case v.fixing():
 		cycle := fmt.Sprintf("cycle %d", v.lease.Cycle)
 		if v.lease.Cap > 0 {
 			cycle = fmt.Sprintf("cycle %d of %d", v.lease.Cycle, v.lease.Cap)
 		}
-		return fmt.Errorf("%s: the factory fixes it (%s, %s at %s); its fixer's push asks for its own re-review", label, cycle,
+		return fmt.Sprintf("%s: the factory fixes it (%s, %s at %s); its fixer's push asks for its own re-review", label, cycle,
 			phaseWords(v.lease.Phase), textx.ShortSHA(v.lease.Head))
 	}
-	return nil
+	return ""
 }
 
 // factoryRoundRefusal is `magnum review`'s refusal of pr (label) while the

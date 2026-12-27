@@ -85,13 +85,8 @@ func (e *Engine) approvalIdentity(pr store.PR) *config.Identity {
 // a review GitHub already refused to dismiss (403, reported once) and an
 // approval kept for a delta check (keepForDeltaCheck). A dismissed review
 // is recorded as DISMISSED with a review.approval_dismissed event; any other
-// failure is retried at the next poll. Dry runs change nothing. A push that
-// ends a click's review leaves the approval to the push's own course, which
-// follows (movedClick; review_click.go).
+// failure is retried at the next poll. Dry runs change nothing.
 func (e *Engine) followApproval(ctx context.Context, repo store.Repo, pr store.PR) {
-	if _, moved := e.movedClick(ctx, pr); moved {
-		return
-	}
 	ctx = github.WithOp(ctx, opApproval) // github_cost.go
 	if p, ok := e.pendingApproval(ctx, pr.ID); ok && p.Dismiss != "" {
 		e.dismissKept(ctx, repo, pr, p, p.Dismiss) // a dismissal a round's end asked for and GitHub did not answer

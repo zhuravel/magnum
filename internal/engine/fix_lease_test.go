@@ -179,15 +179,15 @@ func TestMagnumReviewIsRefusedWhileTheFactorysReReviewIsToCome(t *testing.T) {
 		h.handle()
 		return h.request(id)
 	}
-	if why := h.e.factoryReviewRefusal(h.ctx, pr, "talkable/talkable#2"); why != nil {
-		t.Errorf("the factory's loop in phase reviewing, with nothing to come, refuses: %v", why)
+	if why := h.e.factoryReviewRefusal(h.ctx, pr, "talkable/talkable#2"); why != "" {
+		t.Errorf("the factory's loop in phase reviewing, with nothing to come, refuses: %q", why)
 	}
 	ref := fixwork.FixRef{Work: 7, Cycle: 1, Head: "b2"}
 	if !h.e.reserve(pr.ID, &roundHandle{cancel: func() {}, fixRef: &ref}) { // a round of its fix in flight
 		t.Fatal("the PR could not be reserved")
 	}
-	if why := h.e.factoryReviewRefusal(h.ctx, pr, "talkable/talkable#2"); why == nil || !strings.Contains(why.Error(), "the factory's re-review of its push of b2 (cycle 1) runs") {
-		t.Errorf("with a round of the factory's fix in flight: %v", why)
+	if why := h.e.factoryReviewRefusal(h.ctx, pr, "talkable/talkable#2"); !strings.Contains(why, "the factory's re-review of its push of b2 (cycle 1) runs") {
+		t.Errorf("with a round of the factory's fix in flight: %q", why)
 	}
 	h.e.unreserve(pr.ID)
 	if r := h.reReviewOf(ref); r.State != store.RequestDone {

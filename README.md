@@ -7035,19 +7035,19 @@ release of a slot too.
 
 - **Review a parked PR again.** Only a PR that needs your attention because its round failed, the model was overloaded,
   or the judge posted nothing. Every other attention has another remedy (a login, a decision, a Codex flag), so it is
-  answered in magnum. The click is for one commit and one attention: after a push the review ends with "the PR has a
-  newer commit" and posts nothing, also when the push comes while the round sets up, restarts or is paused, and also
-  when a force-push goes back to an older commit. The push then takes its usual course, so a comment-only one keeps the
-  review and its approval. It is an ordinary forced review, but it waits for your pause, snooze, mute, pin and hold,
-  which `magnum review` passes. A judge that was already asked when the push came may still post its review of the older
-  commit.
+  answered in magnum. The button is for one commit and one attention: after a push, or when the PR needs you again
+  since, an old button does nothing and says so. Once the daemon took the click it is the forced review of
+  `magnum review`: it reviews the PR's newest commit, and a later push, pause or pin does to it what it does to that one.
+- **A click lifts nothing.** `magnum review` passes your pause, a snooze and the memory hold, takes a pin off and stops a
+  whiteboard. A click does not: it is refused, says which of these it was, and changes nothing. It is refused too while
+  the watch or an agent CLI of the review is paused, the PR is muted, Codex flagged it, or magnum or the factory works
+  on it.
 - **Local edits in the checkout go, as before any ordinary review.** The round checks the PR's head out in its slot.
   Changes to tracked files that magnum may discard there are saved first as a patch (`changes.diff`, which `saved.txt`
   explains) and then removed from the checkout. The button does not ask about them.
 - **Once.** One click acts once, also over a restart, and one card takes one click. The same click again gets its first
-  result. magnum keeps the click while its review is open and for at least 90 days after it ended, and refuses one that
-  waited longer than 30 minutes for the daemon. When magnum cannot read what it needs, the answer says only that, and
-  the error is in the daemon's log.
+  result. magnum keeps the click for at least 90 days, and refuses one that waited longer than 30 minutes for the
+  daemon. When magnum cannot read what it needs, the answer says only that, and the error is in the daemon's log.
 
 ### The alert spool: what needs you, for a watcher of the machine
 
@@ -12864,15 +12864,14 @@ the click counts.
   always a new message, also when Slack did not see the end of the first.
 - **Review again.** A PR that needs your attention gets a card only where the review daemon would take the click: its
   review kept failing, the agents' service stayed overloaded, or its judge posted no review. The card says which of these
-  in magnum's own words, the commit and since when. The error itself stays in magnum. The click starts an ordinary review, which posts as
-  always. The message then says that the review is in line, not that it was posted. When a newer commit ends the
-  review before magnum told Slack, it says that. A judge that had its prompt by then may still post its review of the older
-  commit. A newer commit before the click gives the same message a new button.
+  in magnum's own words, the commit and since when. The error itself stays in magnum. The click starts an ordinary review
+  of the PR's newest commit, which posts as always. The message then says that the review is in line, and no more.
+  A newer commit before the click gives the same message a new button.
   When the PR needs you again after another review, that is a new message.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
   in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" and "Review again" have the same reminders. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
-  question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5.
+  question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5, but not while a click on it runs.
 - **What the channel reads.** Secrets and the absolute paths of a machine (`/home/…`, `/srv/…`, `/etc/…`) are masked, and
   so is every `file:` link; a route such as `/api/v1/coupons` stays. A message never shows an answer that you typed, in Slack or in magnum: it says where and
   when the question was answered. If you click too late, you alone read the answer that stands.

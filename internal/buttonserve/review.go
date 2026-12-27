@@ -13,7 +13,6 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/store"
-	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/waitact"
 )
 
@@ -125,18 +124,16 @@ func (s *Server) seePR(ctx context.Context, st *store.Store, key string, repo st
 			return x, err
 		}
 		x.ask = waitact.ReviewAgain(string(b), offer.Attention, offer.Head, offer.Since)
-		// The daemon parks a PR first and writes down since when after that: between the two the attention that an
-		// earlier click ended reads as this one.
-		c, err := s.taken(ctx, st, key, purpose{act: waitact.ActReviewAgain, expect: string(b)}, offer)
+		_, taken, err := st.ClickOnOffer(ctx, clickOn(offer)) // one attention takes one click
 		if err != nil {
 			return x, err
 		}
-		x.open, x.hidden = c == nil, c != nil
+		x.open, x.hidden = !taken, taken
 	} else {
 		x.hidden = suppressed(facts)
 	}
 	if old.stands() {
-		x.over, err = s.overReview(ctx, st, key, old.purpose)
+		x.over, err = s.overReview(ctx, st, old.purpose)
 	}
 	return x, err
 }
@@ -160,38 +157,23 @@ func prTitle(key string, pr store.PR) string {
 	return waitact.Text(s, buttonwire.MaxTitle)
 }
 
-// taken is the click that ended the attention x of p, as magnum's registry holds it; nil: none did. This journal
-// says which clicks to ask for, and after a lost one the registry knows the click while its review is not over.
-func (s *Server) taken(ctx context.Context, st *store.Store, key string, p purpose, x engine.ReviewExpect) (*store.Click, error) {
-	receipts, err := s.j.receipts(ctx, key, p)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range receipts {
-		if c, ok, err := st.ClickByReceipt(ctx, r); err != nil || ok {
-			return &c, err
-		}
-	}
-	c, ok, err := st.OpenReviewClick(ctx, x.PRID)
-	if err != nil || !ok || c.Head != x.Head || c.Attention != x.Attention || !c.AttentionSince.Equal(x.Since) {
-		return nil, err
-	}
-	return &c, nil
+// clickOn is the offer x as magnum's registry keeps the click that took it.
+func clickOn(x engine.ReviewExpect) store.Click {
+	return store.Click{PRID: x.PRID, Head: x.Head, Attention: x.Attention, AttentionSince: x.Since}
 }
 
 // overReview says why the attention that p was made for takes no click any more; nil while it does.
-func (s *Server) overReview(ctx context.Context, st *store.Store, key string, p purpose) (*closure, error) {
+func (s *Server) overReview(ctx context.Context, st *store.Store, p purpose) (*closure, error) {
 	var x engine.ReviewExpect
 	if err := json.Unmarshal([]byte(p.expect), &x); err != nil {
 		return nil, fmt.Errorf("the attention of a review: %w", err)
 	}
-	c, err := s.taken(ctx, st, key, p, x)
+	c, taken, err := st.ClickOnOffer(ctx, clickOn(x))
 	if err != nil {
 		return nil, err
 	}
-	if c != nil { // its outcome is magnum's own fixed words
-		why := waitact.Text(c.Outcome, 200)
-		return &closure{done: "Sent for review from Slack", why: why, answer: why, at: c.At}, nil
+	if taken {
+		return &closure{done: "Sent for review from Slack", at: c.At}, nil
 	}
 	pr, err := st.PRByID(ctx, x.PRID)
 	if err != nil {
@@ -239,13 +221,13 @@ func (d reviewDesk) sent(ctx context.Context, c click) (*request, error) {
 	if err != nil && !gone {
 		return nil, err
 	}
-	// The click's record, not the request, says that it was taken, and how its review ended. It outlives the request.
-	did, ok, err := d.ClickByReceipt(ctx, c.receipt)
+	// The click's record, not the request, says that it was taken.
+	_, ok, err := d.ClickByReceipt(ctx, c.receipt)
 	switch {
 	case err != nil:
 		return nil, err
 	case ok:
-		return &request{stored: true, done: reviewWords(did)}, nil
+		return &request{stored: true, done: wordsInLine}, nil
 	case gone:
 		return nil, nil //nolint:nilnil // no request is an answer, not a failure
 	}
@@ -253,21 +235,11 @@ func (d reviewDesk) sent(ctx context.Context, c click) (*request, error) {
 		expired: q.HandledAt != nil && q.HandledAt.Sub(q.CreatedAt) > requestLife}, nil
 }
 
-// reviewWords are the words of a click that magnum took: that its review was put in line, and once it ended, how. They
-// never say that a review was posted unless the registry does.
-func reviewWords(c store.Click) string {
-	head := textx.ShortSHA(c.Head)
-	switch {
-	case c.EndedAt == nil:
-		return "magnum put a review of commit " + head + " in line. It is for that commit alone, and a pause, a pin or a snooze of yours holds it."
-	case c.Outcome == "reviewed":
-		return "magnum reviewed commit " + head + "."
-	}
-	return "magnum put a review of commit " + head + " in line, and it ended: " + says(c.Outcome, "look in magnum") + "."
-}
+// wordsInLine are the words of a click that magnum took. They claim no more: the review is an ordinary one from then on.
+const wordsInLine = "magnum put the review in line."
 
 func (d reviewDesk) unfit(ctx context.Context, o offer) (*buttonwire.Result, error) {
-	over, err := d.s.overReview(ctx, d.Store, o.key, o.purpose)
+	over, err := d.s.overReview(ctx, d.Store, o.purpose)
 	if err != nil {
 		return nil, err
 	}

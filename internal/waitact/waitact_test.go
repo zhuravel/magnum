@@ -229,7 +229,7 @@ func TestAReviewAgainSaysTheReasonInMagnumsWordsAndIsBoundToItsAttention(t *test
 	head := "0123456789abcdef0123456789abcdef01234567"
 	a := ReviewAgain(`{"pr_id":7}`, attention.KindFailed, head, since)
 	if a.Act != ActReviewAgain || a.Expect != `{"pr_id":7}` || a.Question != "Its review kept failing." || a.Kind != "needs your attention" || !a.Asked.Equal(since) ||
-		!strings.Contains(a.Context, "commit 0123456.") || !strings.Contains(a.Context, "may still finish its review of the old one") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
+		!strings.Contains(a.Context, "commit 0123456.") || !strings.HasSuffix(a.Context, "“Review again” starts an ordinary review of the PR's newest commit, which posts on the PR as always.") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
 		t.Errorf("the card is %+v", a)
 	}
 	if len(a.Choices) != 4 || a.Choices[0].Label != "Review again" || a.Choices[0].Group != buttonwire.GroupOption || a.Choices[0].Number != 0 {

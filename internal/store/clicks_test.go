@@ -79,12 +79,19 @@ func TestAReviewClickIsTakenOnce(t *testing.T) {
 	st, clk := newStore(t)
 	ctx := context.Background()
 	pr, take := waitingPR(t, st, "r1")
+	take.Drop = []string{"dry"}
+	if err := st.SetKV(ctx, "dry", "1"); err != nil {
+		t.Fatal(err)
+	}
 	c, first, err := st.TakeReviewClick(ctx, take)
 	if err != nil || !first || c.Result != "queued" {
 		t.Fatalf("take = %+v, %v, %v", c, first, err)
 	}
 	if cur, _ := st.PRByID(ctx, pr.ID); cur.State != PRQueued || !cur.Forced {
 		t.Fatalf("PR = %s forced %v", cur.State, cur.Forced)
+	}
+	if _, ok, err := st.GetKV(ctx, "dry"); ok || err != nil {
+		t.Fatalf("the row to drop is there: %v, %v", ok, err)
 	}
 	// The same receipt gets its first result and does nothing, whatever the
 	// PR did since and however late it is.
@@ -104,18 +111,6 @@ func TestAReviewClickIsTakenOnce(t *testing.T) {
 	take.Click.Head = "other"
 	if _, _, err := st.TakeReviewClick(ctx, take); !errors.Is(err, ErrReceiptUsed) {
 		t.Fatalf("a receipt of another offer: %v", err)
-	}
-	if open, ok, err := st.OpenReviewClick(ctx, pr.ID); err != nil || !ok || open.Receipt != "r1" {
-		t.Fatalf("open = %+v, %v, %v", open, ok, err)
-	}
-	if err := st.EndClick(ctx, "r1", NewerCommit); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.EndClick(ctx, "r1", "later"); err != nil {
-		t.Fatal(err)
-	}
-	if c, _, _ := st.ClickByReceipt(ctx, "r1"); c.Outcome != NewerCommit || c.EndedAt == nil {
-		t.Fatalf("ended = %+v", c)
 	}
 }
 
@@ -183,8 +178,8 @@ func TestAClickWhoseRequestIsTooOldIsNotTaken(t *testing.T) {
 	}
 }
 
-// A click's request and record outlive the other requests: ClickKeep, and
-// for as long as what the click started has not ended.
+// A click's request and record outlive the other requests: ClickKeep from
+// the click, whatever became of its review.
 func TestPruneKeepsClicks(t *testing.T) {
 	st, clk := newStore(t)
 	ctx := context.Background()
@@ -215,17 +210,8 @@ func TestPruneKeepsClicks(t *testing.T) {
 	if req, rec := kept(ClickKeep - day); !req || !rec {
 		t.Fatalf("a day before its time: request %v, record %v", req, rec)
 	}
-	if req, rec := kept(3 * ClickKeep); !req || !rec {
-		t.Fatalf("an open click: request %v, record %v; want both", req, rec)
-	}
-	if err := st.EndClick(ctx, "r1", "x"); err != nil {
-		t.Fatal(err)
-	}
-	if req, rec := kept(4*ClickKeep - day); !req || !rec {
-		t.Fatalf("a day before its time from the end: request %v, record %v", req, rec)
-	}
-	if req, rec := kept(4*ClickKeep + day); req || rec {
-		t.Fatalf("a click that ended long ago: request %v, record %v", req, rec)
+	if req, rec := kept(ClickKeep + day); req || rec {
+		t.Fatalf("a day after its time: request %v, record %v", req, rec)
 	}
 }
 
@@ -238,8 +224,8 @@ func TestAnAttentionIsTakenByOneClick(t *testing.T) {
 	if _, _, err := st.TakeReviewClick(ctx, take); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.EndClick(ctx, "r1", "x"); err != nil {
-		t.Fatal(err)
+	if c, ok, err := st.ClickOnOffer(ctx, Click{PRID: pr.ID, Head: take.Click.Head, Attention: "failed", AttentionSince: take.Click.AttentionSince}); err != nil || !ok || c.Receipt != "r1" {
+		t.Fatalf("the click on the offer = %+v, %v, %v", c, ok, err)
 	}
 	if err := st.TransitionPR(ctx, pr.ID, nil, PRNeedsAttention, func(u *PRUpdate) { u.Set("forced", false) }); err != nil {
 		t.Fatal(err)

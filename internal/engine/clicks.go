@@ -5,7 +5,7 @@ package engine
 // carries the click's receipt, who clicked and what its button was made for.
 // The daemon checks who against its own [buttons] config before anything
 // else, whatever program sent the request, and the registry compares the
-// rest with the rows as they are in the transaction that changes the state
+// rest with the rows as they are in the transaction that forces the review
 // (store.TakeReviewClick). No other request is taken from Slack.
 
 import (
@@ -87,7 +87,7 @@ func notFromSlack(req store.Request) error {
 // mayClick refuses the click c, before any effect, while the buttons are off
 // or when somebody else than the configured user clicked. A click that was
 // taken before passes, whatever [buttons] says by now: it only gets its
-// first result, or a restart cut it and it ends.
+// first result.
 func (e *Engine) mayClick(ctx context.Context, c Click) error {
 	_, taken, err := e.st.ClickByReceipt(ctx, c.Receipt)
 	switch {
@@ -109,13 +109,6 @@ func (e *Engine) mayClick(ctx context.Context, c Click) error {
 // clickUnread answers a click when magnum could not read or write what it
 // needs: the error, which may name a path, goes to the log alone.
 const clickUnread = "magnum could not read the PR's state, so nothing was done: its log says why"
-
-// unreadError is the refusal of a request because something could not be
-// read. Its text may hold the read's own error, so a click is told
-// clickUnread instead.
-type unreadError struct{ error }
-
-func (u unreadError) Unwrap() error { return u.error }
 
 // clickFailed logs err, which kept a click from its act, and is what the
 // click is told.

@@ -1021,7 +1021,32 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 	switch pr.State {
 	case store.PRBaseline, store.PRIneligible, store.PRNeedsAttention, store.PRReviewed,
 		store.PRQueued, store.PRRereviewPending:
-		return e.settleNewHead(ctx, repo, w, pr, now)
+		why := "new head " + textx.ShortSHA(pr.HeadSHA)
+		if !pr.Forced {
+			if dec := e.classify(ctx, w, pr, now); !dec.Eligible {
+				return e.markIneligible(ctx, pr, []string{pr.State}, dec.Reason, true, now)
+			}
+			if rs := deref(pr.ReviewedSHA); rs != "" && rs == pr.HeadSHA {
+				return e.alreadyReviewed(ctx, repo, pr)
+			}
+			// A push of comments, whitespace or docs only: the review
+			// stands for the new head (and its approval with it), unless
+			// it leaves something to fix before merge (delta_open.go).
+			settled, more, err := e.settlePush(ctx, repo, w, pr)
+			if settled {
+				return err
+			}
+			if more != "" {
+				why += "; " + more
+			}
+			if followedDraft(w, pr) {
+				why += "; " + followedDraftWhy
+			}
+		}
+		// An App approval of an older commit goes before the re-review is
+		// queued.
+		e.followApproval(ctx, repo, pr)
+		return e.queue(ctx, pr, w, []string{pr.State}, true, now, why)
 	case store.PRClaiming, store.PRReviewing, store.PRVerifying, store.PRPaused:
 		e.followApproval(ctx, repo, pr)
 		// The round in flight reviews the old head: while its reviewers run
@@ -1033,41 +1058,6 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 		})
 	}
 	return nil
-}
-
-// settleNewHead moves pr, which no round holds, for the push of its head: a
-// forced one is due now; else the watch's rules, the review it had and what
-// the push changed decide.
-func (e *Engine) settleNewHead(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, now time.Time) error {
-	if c, moved := e.movedClick(ctx, pr); moved && c.Receipt != "" && !e.roundActive(pr.ID) {
-		return e.returnMoved(ctx, c, pr) // review_click.go: back here, no longer forced
-	}
-	why := "new head " + textx.ShortSHA(pr.HeadSHA)
-	if !pr.Forced {
-		if dec := e.classify(ctx, w, pr, now); !dec.Eligible {
-			return e.markIneligible(ctx, pr, []string{pr.State}, dec.Reason, true, now)
-		}
-		if rs := deref(pr.ReviewedSHA); rs != "" && rs == pr.HeadSHA {
-			return e.alreadyReviewed(ctx, repo, pr)
-		}
-		// A push of comments, whitespace or docs only: the review
-		// stands for the new head (and its approval with it), unless
-		// it leaves something to fix before merge (delta_open.go).
-		settled, more, err := e.settlePush(ctx, repo, w, pr)
-		if settled {
-			return err
-		}
-		if more != "" {
-			why += "; " + more
-		}
-		if followedDraft(w, pr) {
-			why += "; " + followedDraftWhy
-		}
-	}
-	// An App approval of an older commit goes before the re-review is
-	// queued.
-	e.followApproval(ctx, repo, pr)
-	return e.queue(ctx, pr, w, []string{pr.State}, true, now, why)
 }
 
 // alreadyReviewed settles a PR whose new head is the commit it was last
@@ -1103,14 +1093,22 @@ func (e *Engine) reopen(ctx context.Context, repo store.Repo, w config.Watch, pr
 	if slices.Contains(store.InFlightStates, to) && !e.roundActive(pr.ID) {
 		to = claimableState(pr)
 	}
-	err := e.st.TransitionPR(ctx, pr.ID, []string{pr.State}, to, func(u *store.PRUpdate) {
+	set := func(u *store.PRUpdate) {
 		u.Set("prev_state", nil)
 		u.Set("release_after", nil)
 		u.Set("missing_since", nil)
 		u.Set("confirm_count", 0)
 		u.Set("merged_at", nil)
 		u.Set("closed_at", nil)
-	})
+	}
+	var err error
+	if to == store.PRNeedsAttention { // its attention is a new one: no button of before the close is for it
+		kind, _ := e.getKV(ctx, KVPRAttention(pr.ID))
+		err = e.raiseAttention(ctx, pr.ID, []string{pr.State}, kind,
+			eventOf("warn", subject, store.EventPRNeedsAttention, "reopened: the PR needs your attention again", nil), set)
+	} else {
+		err = e.st.TransitionPR(ctx, pr.ID, []string{pr.State}, to, set)
+	}
 	if err != nil {
 		return err
 	}

@@ -493,13 +493,6 @@ type RoundInput struct {
 	// its prompt for the review, the candidates prompt after an own pass
 	// (judgeAgain), once for each; nil = such a prompt fails as any other.
 	RestartJudge func(ctx context.Context) error
-	// BeforeJudge is asked right before each prompt of the judge is sent,
-	// its own pass, a restart's, a nudge and a continuation included: an
-	// error sends nothing, abandons the prompt's run and ends the round with
-	// that error (wrapped). The engine sets it for a round a click in Slack
-	// asked for, whose head must still be the offered one. nil = every
-	// prompt is sent.
-	BeforeJudge func(ctx context.Context) error
 
 	DryRun bool // the judge posts nothing; GitHub is not consulted
 	// Blind (magnum eval, with DryRun): the round replays a pinned head to

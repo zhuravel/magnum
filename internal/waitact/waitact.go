@@ -147,9 +147,8 @@ func ReviewAgain(expect, kind, head string, since time.Time) Ask {
 	words, _ := needyou.AttentionWords(kind)
 	a := Ask{Act: ActReviewAgain, Expect: expect, Kind: "needs your attention", Asked: since,
 		Question: Text(strings.ToUpper(words[:1])+words[1:]+".", buttonwire.MaxQuestion),
-		Context: Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of that commit, which posts on the PR as always. "+
-			"A newer commit ends it, but a judge that has its prompt by then may still finish its review of the old one.", buttonwire.MaxContext),
-		Choices: withReminders(Choice{Group: buttonwire.GroupOption, Label: "Review again", Style: buttonwire.StylePrimary})}
+		Context:  Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of the PR's newest commit, which posts on the PR as always.", buttonwire.MaxContext),
+		Choices:  withReminders(Choice{Group: buttonwire.GroupOption, Label: "Review again", Style: buttonwire.StylePrimary})}
 	a.Sign = sign(a)
 	return a
 }

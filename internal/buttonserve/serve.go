@@ -398,6 +398,13 @@ func (s *Server) show(ctx context.Context, x seen, old wait, card int64, now tim
 	another = another || !old.ended.IsZero() && card <= old.revision
 	due := same && !old.remind.IsZero() && !now.Before(old.remind)
 	stale := old.remind.IsZero() && len(ask.Choices) > 0 && now.Sub(old.minted) >= renewAfter
+	if stale && same { // the click that runs may end this wait: new buttons would be a second message for it
+		pending, err := s.j.pending(ctx, x.key, old.purpose)
+		if err != nil {
+			return w, nil, err
+		}
+		stale = !pending
+	}
 	w = old
 	if !stands || old.sign != ask.Sign || due || stale || card > old.revision {
 		// From the clock, so a lost journal starts above the revisions magnum-slack knows, also of the same second.
