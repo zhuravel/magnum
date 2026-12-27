@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -23,8 +24,13 @@ import (
 // ReqReview and ReqRelease take it.
 const SurfaceSlack = "slack"
 
-// clickReceiptMax bounds a click's receipt, in bytes.
-const clickReceiptMax = 200
+const (
+	// clickReceiptMax bounds a click's receipt, in bytes.
+	clickReceiptMax = 200
+	// clickTTL is how long a click's request may wait for the daemon: after
+	// that whoever clicked was told that nothing was done.
+	clickTTL = 30 * time.Minute
+)
 
 // Click is what the request of a click in Slack carries beside what its
 // button was made for (the payload's Expect): every field, or none for a
@@ -96,4 +102,18 @@ func (e *Engine) mayClick(ctx context.Context, c Click) error {
 		return errors.New("only the Slack user of [buttons] may click")
 	}
 	return nil
+}
+
+// clickRefused says the registry's refusal err of a click in plain words.
+func clickRefused(err error) error {
+	if over, ok := errors.AsType[store.OfferOverError](err); ok {
+		return over
+	}
+	switch {
+	case errors.Is(err, store.ErrClickExpired):
+		return fmt.Errorf("the click waited longer than %s for magnum: nothing was done", humanDuration(clickTTL))
+	case errors.Is(err, store.ErrReceiptUsed):
+		return errors.New("this click did something else before: nothing was done")
+	}
+	return err
 }

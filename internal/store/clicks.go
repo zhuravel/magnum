@@ -129,10 +129,10 @@ func (s *Store) OpenReviewClicks(ctx context.Context) ([]Click, error) {
 	return collect(rows, scanClick)
 }
 
-// NoteReviewMoved records that the round of the review of receipt found
+// NoteClickMoved records that the round of the review of receipt found
 // head, another one than it was offered for: the review ends, also after a
 // restart, whatever the PR's row says by then.
-func (s *Store) NoteReviewMoved(ctx context.Context, receipt, head string) error {
+func (s *Store) NoteClickMoved(ctx context.Context, receipt, head string) error {
 	if _, err := s.db.ExecContext(ctx, "UPDATE click_receipts SET moved_to = ? WHERE receipt = ? AND ended_at IS NULL", head, receipt); err != nil {
 		return fmt.Errorf("note the newer head of a click's review: %w", err)
 	}
