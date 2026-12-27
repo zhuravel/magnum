@@ -50839,11 +50839,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     another person, and the local review matched any answered question by its text, so words typed for one question
     could dismiss a later finding of the same title. A list of forbidden words alone does not close that.
   - The rule. The factory's code gives each question a kind where it makes it (`questions.kind`: `ordinary`, `stop`,
-    `fault`, `reproduction`, `finding`, `intake`, `ask`) and each option an effect (`effects_json`; a stop's is what
+    `fault`, `reproduction`, `finding`, `intake`, `ask`, `push_hold`) and each option an effect (`effects_json`; a stop's is what
     `decideStop` decides on the label). An agent's questions file can set neither. A new revision that carries a
     question keeps both. A question from before the migration, or one the factory cannot tell, has the empty kind and
     is not ordinary. When the factory asks a decision in the words of an open ordinary question, or you ask that
     question of someone, the open question becomes that decision.
+  - A click never lifts the hold of a push. A question coding went on (`provisional_lone_answer`, or an answer from
+    your past answers) is what the ready card waits for, and with `push_when_recommended` on its answer pushed the
+    card at once. Such a question is `push_hold`: the gate binds the open question before it writes provisional.json,
+    so a restart between the two leaves it bound and not recorded, never the reverse. A new revision keeps the kind,
+    and a question asked while a record holds its text gets it. The same holds for every open question past the last
+    stage that reviews or tests the change (the PR body's role may ask one): its answer goes straight to the card.
+    The click also checks both facts itself, for a question an older build recorded. The key does not count, since
+    it can change after the click. An answer given before that point still moves a task on, through its checks, the
+    local review and QA, to a card your rule may push.
   - A Slack answer carries its receipt, who clicked and what the button was made for. The daemon checks the team and
     the user against its own config first, then refuses words some reader takes as a decision, on any question. One
     transaction then checks the revision, the text's hash, the kind and the option, stores the answer and binds the
@@ -50855,8 +50864,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Refused words are more than needed: an option an agent labels "skip" or "keep it" gets no button. A refusal costs
     a walk to magnum; the other mistake costs a task.
   - No other request is taken from Slack: a retry, a stop or a decision of that surface is refused by its surface.
-  Tests: internal/factory/answers_slack_test.go and answers_slack_refused_test.go, internal/factory/registry/offers_test.go,
-  internal/config/buttons_test.go. Migration 0014 of the factory's registry. No new dependency.
+  Tests: internal/factory/answers_slack_test.go, answers_slack_refused_test.go and answers_slack_push_test.go,
+  internal/factory/registry/offers_test.go, internal/config/buttons_test.go. Migration 0014 of the factory's registry. No new dependency.
 
 ## Learned rules
 

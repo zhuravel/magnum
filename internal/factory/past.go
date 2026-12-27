@@ -809,7 +809,7 @@ func (e *Engine) recordPastAtGate(ctx context.Context, t registry.Task, st confi
 	if !added {
 		return nil
 	}
-	return writeProvisional(dir, recs)
+	return e.recordProvisional(ctx, t, recs)
 }
 
 // pastCorpus is your past answers task t's answerer may cite at now

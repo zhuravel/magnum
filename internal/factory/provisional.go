@@ -201,7 +201,7 @@ func (e *Engine) passOnRecommendation(ctx context.Context, t registry.Task, st c
 	label := q.Options[q.Recommended].Label
 	recs[QuestionKey(q.Text)] = provisional{Text: q.Text, RaisedBy: q.RaisedBy, Revision: q.Revision, Index: q.Index, Label: label,
 		Gate: st.Name, At: e.now()}
-	if err := writeProvisional(dir, recs); err != nil {
+	if err := e.recordProvisional(ctx, t, recs); err != nil {
 		return false, err
 	}
 	if err := e.writeAnswers(ctx, t); err != nil {

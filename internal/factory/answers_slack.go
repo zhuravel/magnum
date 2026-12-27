@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -110,6 +111,9 @@ func (e *Engine) answerFromSlack(ctx context.Context, p AnswerPayload) (string, 
 	if err != nil {
 		return "", err
 	}
+	if err := e.offerHoldsPush(ctx, o); err != nil {
+		return "", e.offerRefused(ctx, p, err)
+	}
 	result, first, err := e.reg.TakeOffer(ctx, o)
 	if err != nil {
 		return "", e.offerRefused(ctx, p, err)
@@ -139,6 +143,36 @@ func (e *Engine) answerFromSlack(ctx context.Context, p AnswerPayload) (string, 
 		e.log.Warn("keep the result of a click in Slack", "task", t.ID, "err", err)
 	}
 	return result, nil
+}
+
+// offerHoldsPush refuses offer o (registry.ErrNotOrdinary) when its open
+// question holds a push whatever kind it has: one coding went on that a
+// build before the kinds recorded, or one asked before its task passed its
+// last review (holdsPush). TakeOffer refuses the rest.
+func (e *Engine) offerHoldsPush(ctx context.Context, o registry.AnswerOffer) error {
+	t, err := e.reg.TaskByID(ctx, o.TaskID)
+	if errors.Is(err, registry.ErrNotFound) {
+		return nil // TakeOffer says so
+	}
+	if err != nil {
+		return err
+	}
+	open, err := openQuestionsOf(ctx, e.reg, t)
+	if err != nil {
+		return err
+	}
+	asked := func(q registry.Question) bool { return q.Revision == o.Revision && q.Index == o.Index }
+	if !slices.ContainsFunc(open, asked) {
+		return nil // answered or replaced: TakeOffer says which
+	}
+	went, err := e.provisionalOpen(ctx, t)
+	if err != nil {
+		return err
+	}
+	if e.holdsPush(t) || slices.ContainsFunc(went, asked) {
+		return registry.ErrNotOrdinary
+	}
+	return nil
 }
 
 // offerRefused says the registry's refusal err of answer p from Slack.

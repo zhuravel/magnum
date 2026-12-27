@@ -23961,6 +23961,7 @@ const (
 	QuestionFinding      = "finding"      // a product question of the local review
 	QuestionIntake       = "intake"       // which issue the task is
 	QuestionAsked        = "ask"          // asked of someone else: their answer is given in magnum
+	QuestionPushHold     = "push_hold"    // its answer only goes to the agents, but is what the push of a finished change waits for
 )
     The kinds of a question (Question.Kind): ordinary, whose answer only goes to
     the agents as words, or the decision its answer makes. The empty kind is not

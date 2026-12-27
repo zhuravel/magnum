@@ -7002,6 +7002,9 @@ not start.
   ordinary when its answer only goes to the agents as words. The questions of a stop, a failed check, a bug that
   did not reproduce, a finding of the local review, the issue a task is, and one you asked of someone else
   are decisions: you answer them in magnum. So is every question asked before this version.
+- **Never a push.** A question that the push of a finished change waits for is answered in magnum too, whatever
+  `push_when_recommended` says: one that coding went on the recommended answer of, and any question asked past the
+  last stage that reviews or tests the change.
 - **Only words that decide nothing.** An option or your own words that magnum reads as a decision anywhere
   (`ask:<login>`, `drop`, `skip`, `accept`, `change it`, `bound 40m`) are refused.
 - **Only you.** The daemon compares the click's team and user with the two ids, whatever program sent the request.
