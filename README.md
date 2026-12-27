@@ -7019,7 +7019,7 @@ whatever `[herdr] notify`, the quiet hours and your screens' focus, and never in
 | `github_low` | an identity's GitHub budget falls below `[github] budget_floor` | until, pct (the percent of the window's points left) |
 | `memory_critical` | the review daemon's memory sample reads critical, once per run of critical | |
 | `disk_low` | a slot cannot be provisioned for lack of disk (once until one can), or the factory's disk below half its floor | |
-| `factory_needs_you` | the number of the factory's waits on you changes (the first count after its start too, 0 included) | count |
+| `factory_needs_you` | the number of the factory's waits on you changes (the first count after its start too, 0 included): its part of `magnum needs`, where a task and its own PR's wait are one item | count |
 | `self_approved` | magnum posts an approval as your own account (`auto_approve_as`) | pr |
 | `round_overdue` | a PR's review round has been due for `[daemon] round_overdue_after` and has not started, once per stall | pr, count (whole hours since it came due) |
 | `review_needs_you` | the number of the review daemon's waits on you changes (the first count after its start too, 0 included): its part of `magnum needs`, the items there that come from the review daemon (a PR the factory daemon lists too is the factory's, in `factory_needs_you`); read once a tick within 5 seconds, only while the spool is on, from the registries and local files alone; a read that fails (your own PRs not read included), panics or runs out of time writes nothing, never a 0 | count |
@@ -7040,22 +7040,27 @@ file is one line):
 
 - `count` is how many things wait, `items` the first 5 of them in the daemon's own order
   (mostly the oldest wait first). `v`, `written_at`,
-  `daemon`, `count` and `items` are always there, and in an item `key_id`, `kind` (`task`, `pr` or `factory`),
+  `daemon`, `count` and `items` are always there, and in an item `key_id`, `kind` (`task`, `pr`, `factory` or `pause`),
   `key` and `command`; any other field with nothing to say is left out, never null.
-- `key_id` is the wait's stable key, the `key` of the same item in `magnum needs --json`. A new question of
-  the same task keeps it: `question_id` and `question_revision` tell those apart (for a fixer's call on a PR,
-  `question_id` is the review comment's id and there is no revision). `questions` is how many wait, `question`
-  the first; `recommended` is the index of the recommended option.
+- `key_id` is the wait's stable key, the `key` of the same item in `magnum needs --json`: printable ASCII, at
+  most 200 characters, never cut (an item whose key is not so is left out, and `count` still counts it). A new
+  question of the same task keeps it: `question_id` and `question_revision` tell those apart. For a fixer's call
+  on a PR `question_id` is the review comment's id, and the revision is its call card's: it changes with the PR's
+  head and with the calls' choices. `questions` is how many wait, `question` the first; `recommended` is the index
+  of the recommended option. While magnum cannot read whom a task's questions were asked of, the item has none.
 - `command` opens the item in the terminal you type it in, a plain SSH login too: `magnum factory --goto 13`
   or `magnum tui --goto 'example/shop#7'` (`magnum goto` shows the item in a window of the pane server
-  instead). A pause of the review daemon, which no screen opens on, has `magnum needs`.
+  instead). A pause of the review daemon, which no screen opens on, has `magnum needs`, and an item whose key a
+  shell line cannot safely carry has the screen alone.
 - The title, the question and the options come from tickets, PRs and agents: **untrusted plain text, not
-  escaped**. magnum takes secrets out, puts each on one line, drops control, bidirectional and zero-width
-  characters and cuts it (title 120 characters, question 300, an option 60, at most 6 options; the file 16
-  KiB). A reader escapes it for where it shows it (for Slack `&`, `<` and `>`), and never runs or links it.
+  escaped**. magnum puts each on one line, drops control, bidirectional and zero-width characters, then takes
+  secrets and the machine's own paths out and cuts it (title 120 characters, question 300, an option 60, at most 6 options; the file 16
+  KiB). A blocker of the factory and a pause have fixed words, never a command's output. A reader escapes it for where it shows it (for Slack `&`, `<` and `>`), and never runs or links it.
 - A file whose `count` is not the newest count record's, or whose `written_at` is before that record, is
-  stale: a reader then has the count alone. The write runs beside the daemon's loop, so a slow or hung disk
-  cannot hold a tick; the newest state wins.
+  stale: a reader then has the count alone. Writing this file, and reading what only this file needs, runs beside
+  the daemon's loop, so a disk that is slow or hangs there cannot hold a tick; the newest state wins, and a daemon
+  that stops waits at most 5 seconds for the last one. The records, the heartbeat and the state files a tick reads
+  anyway are still written and read by the tick itself.
 
 Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
 (`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while

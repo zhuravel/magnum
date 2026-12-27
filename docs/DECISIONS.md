@@ -30233,20 +30233,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
   their key, title, first question, its options and the recommended one, the ticket's or the PR's page and a command.
   - **The text is untrusted and stays plain.** It comes from tickets, PRs and agents. magnum scrubs secrets
     (`scrub.Text`), puts it on one line, drops characters that hide or turn text, and caps it; it does not escape it for
-    Slack, since each reader escapes for its own place and a text escaped twice reads wrong.
+    Slack, since each reader escapes for its own place and a text escaped twice reads wrong. The invisible characters go
+    before the scrub, since one inside a token hides it from the scrub, and the cap comes last. An absolute path is
+    hidden (it names an account or a disk), and a blocker and a pause have fixed words, since theirs hold a command's
+    output.
   - **`key_id` is the key of `magnum needs --json`**, so a reader can match the two. A task keeps it over a new question;
-    `question_id` and `question_revision` tell questions apart. The file has no ids for buttons: it is text alone.
+    `question_id` and `question_revision` tell questions apart; a PR call's revision is its call card's, which binds the
+    head and the choices. A task and its PR's fix call are one item (`needyou.Merge`), so `factory_needs_you` now counts
+    them once too, as `magnum needs` does. A key is ASCII and never cut: a cut key is another item's. The file has no ids
+    for buttons: it is text alone.
+  - **One bad item is left out alone.** Each item is held to the contract by itself, and the count still says it waits.
+    `needyou.Kinds` is the closed set of kinds, and a test walks it. An unreadable asks.json leaves the question out,
+    since the question may be another person's.
   - **The command runs the screen itself** (`magnum factory --goto 13`, `magnum tui --goto 'example/shop#7'`), since it is
     typed into a plain SSH login. `magnum goto` asks the pane server for a window, which such a login does not show. A key
     that a shell line cannot safely carry gives the screen alone.
-  - **The write never holds a tick.** One goroutine per daemon writes, at most one at a time; while it hangs, only the
-    newest state waits for it. It has its own lock, so a hung write holds no record either.
+  - **Writing this file never holds a tick, and neither do the reads only it needs** (questions, asks.json, the PRs'
+    titles and calls). One goroutine per daemon reads and writes, at most one at a time; while it hangs, only the newest
+    state waits for it. It has its own lock, so a hung write holds no record either. A stop waits at most 5 seconds for
+    the last state. The promise covers this file alone: the records and the heartbeat are written by the tick, and the
+    review daemon's list is the count's own bounded read, as before.
   - **How a reader knows a stale file:** its count is not the newest count record's, or its time is before that record's.
     So the daemon writes it again after each count record, also when the items are the same. It is not synced to the disk:
     after a crash it is stale at worst.
   Rejected: text in the records (their guarantee), one file for both daemons (two writers), a file per item (a reader could
   see half a change).
-  Tests: `internal/alertspool/needs_test.go`, `internal/factory/needs_file_test.go`, `internal/cli/needs_file_test.go`,
+  Tests: `internal/alertspool/needs_test.go`, `internal/needyou/kinds_test.go`, `internal/factory/needs_file_test.go`, `internal/cli/needs_file_test.go`,
   TestTheFileOfWhatWaitsOnYouFollowsTheWaitsWhileTheirCountHolds,
   TestAHungWriteOfTheFileOfWhatWaitsOnYouHoldsNoTick (engine). No new dependencies.
 
