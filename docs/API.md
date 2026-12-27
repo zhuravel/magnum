@@ -1,6 +1,6 @@
 # magnum internal API
 
-Exported surface of every package under `internal/`. The package sections below are generated verbatim from `go doc -all ./internal/<pkg>` by `make api-doc`; only the text above the generated marker is hand-written (it is kept on regeneration). Run `make api-doc` whenever an exported signature or doc comment changes. `go doc ./internal/<pkg> <Symbol>` prints a single symbol.
+Exported surface of every package under `internal/`. The package sections below are generated verbatim from `go doc -all ./internal/<pkg>` by `make api-doc`, for Linux on every machine (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`); only the text above the generated marker is hand-written (it is kept on regeneration). Run `make api-doc` whenever an exported signature or doc comment changes. `go doc ./internal/<pkg> <Symbol>` prints a single symbol.
 
 Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhuravel/magnum/internal/<pkg>`. Every package is implemented.
 
