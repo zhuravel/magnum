@@ -63,9 +63,9 @@ func TestAnOrdinaryQuestionOffersItsTextOptionsTheRecommendedFirst(t *testing.T)
 func TestAnyOtherKindIsShownWithoutAButton(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"", registry.QuestionStop, registry.QuestionFault, registry.QuestionReproduction, registry.QuestionFinding,
-		registry.QuestionIntake, registry.QuestionAsked, "push_hold", "some later kind"} {
+		registry.QuestionIntake, registry.QuestionAsked, registry.QuestionPushHold, "some later kind"} {
 		a, ok := Of([]registry.Question{question(0, kind, registry.OptionText, registry.OptionText)}, 2)
-		if !ok || len(a.Choices) != 0 || a.Kind != "decision" || !a.Options[0].OnlyInMagnum || !a.Options[1].OnlyInMagnum {
+		if !ok || len(a.Choices) != 0 || a.Kind != "decision" || !a.Options[0].OnlyInMagnum || !a.Options[1].OnlyInMagnum || !strings.Contains(a.Context, "in magnum") {
 			t.Errorf("%q: %v %+v, want it shown with no choice", kind, ok, a)
 		}
 		valid(t, a)
@@ -90,6 +90,17 @@ func TestTheFirstOpenQuestionOfTheRevisionIsAskedWithItsNumber(t *testing.T) {
 	qs[2].State, qs[3].State = registry.QuestionAnswered, registry.QuestionVoided
 	if _, ok := Of(qs, 2); ok {
 		t.Error("a question is asked with none open")
+	}
+}
+
+func TestAQuestionAskedOfSomeoneElseComesAfterYours(t *testing.T) {
+	t.Parallel()
+	asked, yours := question(0, registry.QuestionAsked, registry.OptionText), question(1, registry.QuestionOrdinary, registry.OptionText)
+	if a, _ := Of([]registry.Question{asked, yours}, 2); a.Index != 1 || a.Kind != "question 2 of 2" || len(a.Choices) == 0 {
+		t.Errorf("asked %+v, want yours", a)
+	}
+	if a, ok := Of([]registry.Question{asked}, 2); !ok || len(a.Choices) != 0 || !strings.Contains(a.Context, "someone else") {
+		t.Errorf("asked %+v, %v; want the other one's without a button", a, ok)
 	}
 }
 
@@ -124,8 +135,8 @@ func TestLongAndOddTextsKeepToTheProtocol(t *testing.T) {
 	if slices.ContainsFunc([]rune(a.Question+a.Context), func(r rune) bool { return r < ' ' && r != '\n' }) {
 		t.Error("a control character is left")
 	}
-	q.Context, q.Text = "", "password=hunter2hunter2 or not?"
-	if a, _ = Of([]registry.Question{q}, 2); strings.Contains(a.Question, "hunter2") || !strings.Contains(a.Context, "Options not shown here: 5") {
+	q.Context, q.Text = "one  line\nof /Users/alice/x", "pass\u200bword=hunter2hunter2 or not?"
+	if a, _ = Of([]registry.Question{q}, 2); strings.Contains(a.Question, "hunter2") || a.Context != "one line\nof (a path)\nOptions not shown here: 5. Look in magnum." {
 		t.Errorf("question %q, context %q; want the secret masked and the left out options counted", a.Question, a.Context)
 	}
 }

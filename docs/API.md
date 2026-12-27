@@ -4993,6 +4993,9 @@ func Clean(s string) string
     Clean is s on one line, its invisible characters gone (a tab or a line's end
     is a space). A producer scrubs a text's secrets after it.
 
+func HidePaths(s string) string
+    HidePaths is s with such paths hidden.
+
 func NeedsName(d Daemon) string
     NeedsName is the name of daemon d's file of what waits on you.
 
@@ -6388,7 +6391,7 @@ type Options struct {
 	Config    *config.Config
 	Journal   *Journal
 	FactoryDB string // the factory's registry
-	// Needs is what waits on you as `magnum needs` lists it: the titles and since when.
+	// Needs is what waits on you as `magnum needs` lists it: since when.
 	Needs func(ctx context.Context) []needyou.Item
 	// Kick wakes the factory daemon; Alive says whether one runs.
 	Kick   func() error
@@ -20538,6 +20541,10 @@ func HoldWait(h Hold, now time.Time) (who, what string)
     its start (restart.go, control.go), so its wait is the reason alone,
     never a second "(since …)"; so is a service's wait for its check (Unchecked:
     "waits for the first check of MySQL on 127.0.0.1:3306").
+
+func IssueURL(cfg *config.Config, t registry.Task) string
+    IssueURL is the page of task t's issue as every screen, the needs file and
+    the Slack buttons link it; "" when it has none (issueURL).
 
 func Kick(l paths.Layout) (int, error)
     Kick asks the running factory daemon for a pass now (SIGUSR1); it returns
@@ -59156,8 +59163,9 @@ magnum. The factory daemon decides the same again for each click.
 FUNCTIONS
 
 func Text(s string, limit int) string
-    Text is s as a message may hold it: its secrets masked, valid UTF-8,
-    no control characters but the line break, at most limit characters.
+    Text is s as a message may hold it, cleaned as the alert spool cleans its
+    needs file, but with its line breaks: no invisible characters, its secrets
+    masked, its absolute paths hidden, at most limit characters.
 
 
 TYPES
@@ -59179,8 +59187,9 @@ type Ask struct {
 
 func Of(questions []registry.Question, rev int) (Ask, bool)
     Of is the question to show of questions (a task's, by revision and
-    position): the first open one of revision rev. The next one follows its
-    answer. False: none is open.
+    position): the first open one of revision rev that you did not ask of
+    someone else, else the first open one. The next one follows its answer.
+    False: none is open.
 
 type Choice struct {
 	Group    buttonwire.Group

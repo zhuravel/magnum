@@ -1137,11 +1137,15 @@ func prURL(t registry.Task, link registry.PRLink) string {
 // [[repo]]'s or [[watch]]'s first: Config.TrackersFor), as the board links
 // a PR's issue (config.Issue); "" for a task of your words, or a key no
 // template names.
-func (s *screen) issueURL(t registry.Task) string {
+func (s *screen) issueURL(t registry.Task) string { return IssueURL(s.cfg, t) }
+
+// IssueURL is the page of task t's issue as every screen, the needs file and
+// the Slack buttons link it; "" when it has none (issueURL).
+func IssueURL(cfg *config.Config, t registry.Task) string {
 	if t.JiraKey == "" {
 		return ""
 	}
-	if key, url := config.Issue(t.JiraKey, s.cfg.TrackersFor(t.Repo)); key == t.JiraKey {
+	if key, url := config.Issue(t.JiraKey, cfg.TrackersFor(t.Repo)); key == t.JiraKey {
 		return url
 	}
 	return ""

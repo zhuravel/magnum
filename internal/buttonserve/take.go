@@ -11,7 +11,6 @@ import (
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
-	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/waitact"
 )
 
@@ -26,6 +25,7 @@ const (
 	wordsExpired = "This button is too old. Nothing was done. Answer in magnum."
 	wordsNotYou  = "Only the Slack user of [buttons] may answer. Nothing was done."
 	wordsNotHere = "This button belongs to another message. Nothing was done."
+	wordsDecides = "Nothing was done: this question decides more than an answer now. Answer in magnum."
 	wordsNoRead  = "Nothing was done: magnum's registry cannot be read now. Press again later, or answer in magnum."
 	wordsNoSend  = "Nothing was done: the answer could not be handed to the factory daemon. Press again later, or answer in magnum."
 	wordsNoNote  = "Nothing was done: the click could not be written down. Press again later, or answer in magnum."
@@ -182,6 +182,10 @@ func (s *Server) ended(ctx context.Context, reg *registry.Registry, o offer) (*b
 		if q.Revision == o.asked && q.Index == o.idx && registry.QuestionTextHash(q.Text) == o.textHash {
 			if c := closed(t, qs, o.asked, o.idx); c != nil {
 				r := c.late()
+				return &r, nil
+			}
+			if q.Kind != registry.QuestionOrdinary { // it became one after the offer was made
+				r := refused(wordsDecides)
 				return &r, nil
 			}
 			return nil, nil
@@ -366,7 +370,7 @@ func (s *Server) failed(ctx context.Context, reg *registry.Registry, c click, o 
 
 // says are the daemon's words as a result may hold them.
 func says(words, none string) string {
-	if s := waitact.Text(scrub.Text(words), buttonwire.MaxWords-100); s != "" {
+	if s := waitact.Text(words, buttonwire.MaxWords-100); s != "" {
 		return s
 	}
 	return none

@@ -24,10 +24,10 @@ func TestAQuestionGoesToAButtonAndTheClickToTheStoredAnswer(t *testing.T) {
 	first.Recommended = 1
 	id := r.asks("PR-12345", first, ordinary("Who gets the mail?", "The advocate"))
 	since := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
-	r.needs = []needyou.Item{{Key: "other"}, {Key: strconv.FormatInt(id, 10), Topic: "Coupon expiry mail", Since: since}}
+	r.needs = []needyou.Item{{Key: "other"}, {Key: strconv.FormatInt(id, 10), Topic: "Coupon…", Since: since}}
 	r.serve()
 	w := r.post(r.waits(id))
-	if w.Title != "PR-12345: Coupon expiry mail" || w.Link != "https://example.atlassian.net/browse/PR-12345" || !w.Since.Equal(since) ||
+	if w.Title != "PR-12345: Coupon expiry" || w.Link != "https://example.atlassian.net/browse/PR-12345" || !w.Since.Equal(since) ||
 		w.Kind != "question 1 of 2" || w.AskedRevision != 1 || w.Question != first.Text || len(w.Options) != 2 || !w.Options[1].Recommended {
 		t.Fatalf("the wait is %+v", w)
 	}
@@ -319,8 +319,6 @@ func TestAQuestionThatDecidesHasNoButton(t *testing.T) {
 	mixed := ordinary("What about the column?", "drop", "Rename it")
 	mixed.Options[0].Effect = "drop"
 	second := r.asks("PR-2", mixed)
-	later := ordinary("When?", "Now")
-	third := r.asks("PR-3", later)
 	r.serve()
 	if w := r.waits(id); len(w.Offers) != 0 || w.Kind != "decision" || !w.Options[0].OnlyInMagnum || !w.Options[1].OnlyInMagnum {
 		t.Errorf("a stop is %+v, want it without a button", w)
@@ -328,18 +326,56 @@ func TestAQuestionThatDecidesHasNoButton(t *testing.T) {
 	if w := r.waits(second); len(w.Offers) != 5 || !w.Options[0].OnlyInMagnum || w.Options[1].OnlyInMagnum {
 		t.Errorf("a question with a drop is %+v, want 5 buttons and none for the drop", w)
 	}
-	// It becomes a decision while its message stands: the message loses its buttons, and a click on the old look is refused.
-	old := r.post(r.waits(third))
-	if err := r.reg.BindQuestionKind(t.Context(), r.question(third, 1, 0).ID, registry.QuestionAsked); err != nil {
-		t.Fatal(err)
-	}
-	if w := r.waits(third); w.Revision <= old.Revision || len(w.Offers) != 0 {
-		t.Errorf("the bound question is %+v, want a new revision without buttons", w)
-	}
-	r.wants("the old look's button", r.take(takeOf(offerOf(t, old, "Now"), "e1", "")), buttonwire.StateRefused, "Nothing was done", "answer in magnum")
 	form := r.post(r.waits(second))
 	r.wants("words that decide", r.take(takeOf(offerOf(t, form, "Answer in my words"), "e2", "drop")), buttonwire.StateRefused, "decide more than an answer")
 	r.wants("the form again", r.take(takeOf(offerOf(t, form, "Answer in my words"), "e3", "Keep both for a month")), buttonwire.StateDone)
+}
+
+// The factory binds an open question to a decision while its message stands: its offers end, and the message says where
+// to answer.
+func TestAKindThatChangesEndsTheOffersThatWereMade(t *testing.T) {
+	for _, kind := range []string{registry.QuestionPushHold, registry.QuestionAsked} {
+		t.Run(kind, func(t *testing.T) {
+			r := newRig(t)
+			id := r.asks("PR-1", ordinary("When?", "Now"))
+			r.serve()
+			old := r.post(r.waits(id))
+			// Sent while it was ordinary, and bound before the daemon took it.
+			r.set(func() { r.held = true })
+			r.change(func(o *Options) { o.Timing.First = time.Millisecond })
+			sent := r.take(takeOf(offerOf(t, old, "Now"), "e1", ""))
+			for len(r.requests()) == 0 {
+				time.Sleep(time.Millisecond)
+			}
+			if err := r.reg.BindQuestionKind(t.Context(), r.question(id, 1, 0).ID, kind); err != nil {
+				t.Fatal(err)
+			}
+			r.set(func() { r.held = false })
+			r.tick()
+			r.wants("the click on its way", r.ends(sent.Receipt), buttonwire.StateRefused, "Nothing was done", "Answer in magnum")
+			r.change(func(o *Options) { o.Timing.First = 5 * time.Second })
+			for i, label := range []string{"Now", "Answer in my words", "Remind me in 1 hour"} {
+				text := ""
+				if i == 1 {
+					text = "Later"
+				}
+				r.wants(label, r.take(takeOf(offerOf(t, old, label), "late"+strconv.Itoa(i), text)), buttonwire.StateRefused, "Nothing was done", "Answer in magnum")
+			}
+			if n := len(r.requests()); n != 1 {
+				t.Errorf("%d requests, want none for a click after the change", n)
+			}
+			if q := r.question(id, 1, 0); q.State != registry.QuestionOpen {
+				t.Errorf("the question is %s", q.State)
+			}
+			w := r.waits(id)
+			if w.Revision <= old.Revision || len(w.Offers) != 0 || !w.Options[0].OnlyInMagnum || !strings.Contains(w.Context, "in magnum") {
+				t.Errorf("the wait is %+v, want a new revision without buttons that says where to answer", w)
+			}
+			if l := r.list(); len(l.Ended) != 0 {
+				t.Errorf("the wait ended: %+v", l.Ended)
+			}
+		})
+	}
 }
 
 func TestAReminderKeepsTheMessageQuietAndAsksAgainOnlyIfTheWaitStands(t *testing.T) {

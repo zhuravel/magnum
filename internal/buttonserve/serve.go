@@ -25,7 +25,6 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/needyou"
-	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/waitact"
 )
 
@@ -57,7 +56,7 @@ type Options struct {
 	Config    *config.Config
 	Journal   *Journal
 	FactoryDB string // the factory's registry
-	// Needs is what waits on you as `magnum needs` lists it: the titles and since when.
+	// Needs is what waits on you as `magnum needs` lists it: since when.
 	Needs func(ctx context.Context) []needyou.Item
 	// Kick wakes the factory daemon; Alive says whether one runs.
 	Kick   func() error
@@ -148,7 +147,7 @@ func (s *Server) read(ctx context.Context, known map[string]wait) ([]seen, error
 	}
 	var out []seen
 	for _, t := range tasks {
-		key := strconv.FormatInt(t.ID, 10) // as needyou's item of the task
+		key := strconv.FormatInt(t.ID, 10) // the key of `magnum needs --json` and the needs file's key_id
 		if old, ok := known[key]; t.State != registry.TaskNeedsYou && (!ok || !old.ended.IsZero()) {
 			continue
 		}
@@ -265,16 +264,12 @@ func (s *Server) message(x seen, ask waitact.Ask, needs []needyou.Item) buttonwi
 	t := x.task
 	w := buttonwire.Wait{Key: x.key, AskedRevision: int64(ask.Revision), Kind: ask.Kind, Question: ask.Question, Context: ask.Context,
 		Options: ask.Options, Since: ask.Asked, Link: s.link(t)}
-	topic := needyou.Topic(scrub.Text(t.Title), t.JiraKey)
-	if i := slices.IndexFunc(needs, func(it needyou.Item) bool { return it.Key == x.key || slices.Contains(it.Keys, x.key) }); i >= 0 {
-		topic = cmp.Or(needs[i].Topic, topic)
-		if !needs[i].Since.IsZero() {
-			w.Since = needs[i].Since
-		}
+	if i := slices.IndexFunc(needs, func(it needyou.Item) bool { return it.Key == x.key || slices.Contains(it.Keys, x.key) }); i >= 0 && !needs[i].Since.IsZero() {
+		w.Since = needs[i].Since
 	}
 	w.Title = factory.TaskKey(t)
-	if topic != "" {
-		w.Title += ": " + topic
+	if title := needyou.Title(t.Title, t.JiraKey); title != "" {
+		w.Title += ": " + title
 	}
 	w.Title = waitact.Text(w.Title, buttonwire.MaxTitle)
 	return w
@@ -282,10 +277,8 @@ func (s *Server) message(x seen, ask waitact.Ask, needs []needyou.Item) buttonwi
 
 // link is the page of the task: its issue's, which the question is about, else its PR's.
 func (s *Server) link(t registry.Task) string {
-	if t.JiraKey != "" {
-		if key, url := config.Issue(t.JiraKey, s.o.Config.TrackersFor(t.Repo)); key == t.JiraKey && url != "" {
-			return url
-		}
+	if url := factory.IssueURL(s.o.Config, t); url != "" {
+		return url
 	}
 	if t.PRNumber > 0 && t.Repo != "" {
 		return fmt.Sprintf("https://github.com/%s/pull/%d", t.Repo, t.PRNumber)

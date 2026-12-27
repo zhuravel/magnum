@@ -12807,7 +12807,9 @@ only. It reads which questions of the factory wait on you, offers their answers 
 the factory daemon as the same request `magnum factory answer` sends. The daemon decides whether the answer counts.
 
 - **What it lists.** Only the factory's questions, one per task, the oldest first. A question that decides more than
-  an answer is listed without buttons. The other waits of `magnum needs` are not listed.
+  an answer (its kind is not `ordinary`) is listed without buttons and says "Answer in magnum". When the factory gives an
+  open question such a kind, its buttons end. A question you asked of someone else comes after your own. A wait's key is
+  the `key` of `magnum needs --json` and the `key_id` of the needs file. The other waits of `magnum needs` are not listed.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
   in 1 hour, in 4 hours, tomorrow at 10:00. A reminder keeps the message quiet, and asks again in a new message if the
   question still waits. A button works for 7 days, and a question that still waits gets new ones after 5.

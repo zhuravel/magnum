@@ -14,8 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/scrub"
@@ -75,11 +75,15 @@ type Ask struct {
 	Sign string
 }
 
-// Of is the question to show of questions (a task's, by revision and position): the first open one of revision rev.
-// The next one follows its answer. False: none is open.
+// Of is the question to show of questions (a task's, by revision and position): the first open one of revision rev that
+// you did not ask of someone else, else the first open one. The next one follows its answer. False: none is open.
 func Of(questions []registry.Question, rev int) (Ask, bool) {
 	all := slices.DeleteFunc(slices.Clone(questions), func(q registry.Question) bool { return q.Revision != rev })
-	at := slices.IndexFunc(all, func(q registry.Question) bool { return q.State == registry.QuestionOpen })
+	open := func(q registry.Question) bool { return q.State == registry.QuestionOpen }
+	at := slices.IndexFunc(all, func(q registry.Question) bool { return open(q) && q.Kind != registry.QuestionAsked })
+	if at < 0 {
+		at = slices.IndexFunc(all, open)
+	}
 	if at < 0 {
 		return Ask{}, false
 	}
@@ -130,9 +134,16 @@ func options(q registry.Question, ordinary bool) (shown []buttonwire.Option, cho
 	return shown, choices
 }
 
-// context is why q is asked, an example, why an option is recommended, and how many options the message leaves out.
+// context is where q is answered when not here, why q is asked, an example, why an option is recommended, and how many options the message leaves out.
 func context(q registry.Question, left int) string {
 	var parts []string
+	switch q.Kind {
+	case registry.QuestionOrdinary:
+	case registry.QuestionAsked:
+		parts = append(parts, "You asked this of someone else. When you know the answer, give it in magnum.")
+	default:
+		parts = append(parts, "Answer in magnum: this decides more than an answer.")
+	}
 	for _, p := range []struct{ head, text string }{{"", q.Context}, {"Example: ", q.Example}, {"About the recommendation: ", q.Why}} {
 		if strings.TrimSpace(p.text) != "" {
 			parts = append(parts, p.head+strings.TrimSpace(p.text))
@@ -155,21 +166,14 @@ func sign(q registry.Question, answers []Choice) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Text is s as a message may hold it: its secrets masked, valid UTF-8, no control characters but the line break, at
-// most limit characters.
+// Text is s as a message may hold it, cleaned as the alert spool cleans its needs file, but with its line breaks: no
+// invisible characters, its secrets masked, its absolute paths hidden, at most limit characters.
 func Text(s string, limit int) string {
-	s = strings.ToValidUTF8(scrub.Secrets(s), "")
-	s = strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n':
-			return r
-		case r == '\t':
-			return ' '
-		case unicode.IsControl(r):
-			return -1
-		}
-		return r
-	}, s)
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = alertspool.Clean(l) // first: a character that shows nothing would hide a secret from the scrub
+	}
+	s = alertspool.HidePaths(scrub.Text(strings.Join(lines, "\n")))
 	return textx.Clip(strings.TrimSpace(s), limit)
 }
 

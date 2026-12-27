@@ -30259,6 +30259,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - It decides nothing. A click becomes the `answer` request the CLI sends, with its receipt, and the daemon takes or
     refuses it. serve reads the registry read-only and never migrates it; its only write there is that request.
   - It lists only the factory's questions. A stop, a retry or a push from Slack needs its own rules first.
+  - The wait's key is the task's key in `magnum needs --json` and the needs file's `key_id`, and title and link come from
+    the same code. serve reads the question, its revision and its kind from the registry itself: the file can be old
+    after a crash.
+  - Only the kind `ordinary` gets buttons, so a kind added later has none. The kind can change under a message (a
+    question coding went on becomes `push_hold`): the wait gets a new revision without buttons, and a click on an old one
+    is refused before it is sent, and by the daemon when it was on its way.
   - Its journal is written before a click is sent. After a restart the receipt finds the request or the answer, and
     only a click with neither is sent again, for as long as a daemon still takes it (30 minutes). So the registry got
     two reads by receipt (`PendingReceipt`, `ReceiptResult`).
