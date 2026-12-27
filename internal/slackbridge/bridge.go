@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,8 +23,11 @@ type Timing struct {
 	Ping   time.Duration // between two pings of a Socket Mode connection
 	// PongWait is how long a ping may stay without an answer.
 	PongWait time.Duration
-	// Click bounds the way of a click to serve and back: Slack wants the acknowledgement within 3 seconds.
-	Click time.Duration
+	// Click bounds the wait of a form for serve's first word, Ack the whole way to the acknowledgement: Slack wants
+	// it within 3 seconds.
+	Click, Ack time.Duration
+	// GiveUp is how long a click that serve cannot take is sent again.
+	GiveUp time.Duration
 	// Drain is how long a connection that Slack replaces still takes what comes on it.
 	Drain time.Duration
 	// BackoffMin and BackoffMax bound the growing wait after a failure, Refused is the wait after a refusal.
@@ -35,7 +39,7 @@ type Timing struct {
 func DefaultTiming() Timing {
 	return Timing{
 		List: 5 * time.Second, Follow: 2 * time.Second, Health: 15 * time.Second, Pace: 1100 * time.Millisecond,
-		Ping: 20 * time.Second, PongWait: 10 * time.Second, Click: 2500 * time.Millisecond, Drain: 30 * time.Second,
+		Ping: 20 * time.Second, PongWait: 10 * time.Second, Click: 2300 * time.Millisecond, Ack: 2900 * time.Millisecond, GiveUp: 30 * time.Minute, Drain: 30 * time.Second,
 		BackoffMin: time.Second, BackoffMax: time.Minute, Refused: time.Minute, API: 10 * time.Second,
 	}
 }
@@ -57,14 +61,18 @@ type Bridge struct {
 	o   Options
 	api api
 
-	wakeSlack, wakeServe, wakeHealth chan struct{}
-	handlers                         sync.WaitGroup
+	wakeSlack, wakeServe, wakeHealth, wakeNotice chan struct{}
+
+	handlers sync.WaitGroup // the interactions in work
+	takes    sync.WaitGroup // the clicks on their way
 
 	mu          sync.Mutex
 	st          *state
 	unsaved     bool
 	stopping    bool
 	verified    bool        // the bot token is the configured team's
+	bot, app    string      // the ids of the bot user and of the app that the two tokens belong to
+	mixed       bool        // the two tokens are of different apps
 	links       int         // the Socket Mode connections that are up
 	linkRefused bool        // Slack refuses the connection or a token
 	serve       HealthState // HealthOK, HealthNoSocket or HealthVersion
@@ -72,6 +80,8 @@ type Bridge struct {
 	tries       map[*record]*try
 	until       map[string]time.Time // by method: when Slack takes the next call
 	nextPost    time.Time
+	seen        map[string]string // by envelope: what this run told of it, "" for one that was taken
+	notices     []notice
 }
 
 // try is a record whose post or edit failed.
@@ -85,8 +95,8 @@ type try struct {
 func New(o Options) (*Bridge, error) {
 	b := &Bridge{
 		o: o, api: api{o.APIBase, newHTTPClient(o.Timing.API)}, serve: HealthNoSocket,
-		wakeSlack: make(chan struct{}, 1), wakeServe: make(chan struct{}, 1), wakeHealth: make(chan struct{}, 1),
-		tries: map[*record]*try{}, until: map[string]time.Time{},
+		wakeSlack: make(chan struct{}, 1), wakeServe: make(chan struct{}, 1), wakeHealth: make(chan struct{}, 1), wakeNotice: make(chan struct{}, 1),
+		tries: map[*record]*try{}, until: map[string]time.Time{}, seen: map[string]string{},
 	}
 	if b.o.LinkOK == nil {
 		b.o.LinkOK = isSlackLink
@@ -96,6 +106,11 @@ func New(o Options) (*Bridge, error) {
 		return nil, fmt.Errorf("%w: %w", ErrState, err)
 	}
 	b.st = st
+	if st.move(home{o.Config.Team, o.Config.Channel, st.Home.Bot, st.Home.App}) {
+		if err := st.save(o.Config.StateDir); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrState, err)
+		}
+	}
 	sweepHealth(o.Config.HealthFile)
 	if err := writeHealth(o.Config.HealthFile, b.health()); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHealthFolder, err)
@@ -106,7 +121,7 @@ func New(o Options) (*Bridge, error) {
 // Run works until ctx ends, then finishes the clicks and the call in flight. It is called once.
 func (b *Bridge) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context){b.socketLoop, b.serveLoop, b.slackLoop, b.healthLoop} {
+	for _, loop := range []func(context.Context){b.socketLoop, b.serveLoop, b.slackLoop, b.noticeLoop, b.healthLoop} {
 		wg.Go(func() { loop(ctx) })
 	}
 	wg.Wait()
@@ -155,8 +170,14 @@ func (b *Bridge) saveLocked() bool {
 	return err == nil
 }
 
-// call makes one call of Slack's API. It outlives the end of ctx: a post that was cut off may have appeared.
+// call makes one call of Slack's API, or none while Slack takes no call of this method. It outlives the end of ctx: a post that was cut off may have appeared.
 func (b *Bridge) call(ctx context.Context, method string, token Token, body any) (answer, error) {
+	b.mu.Lock()
+	left := time.Until(b.until[method])
+	b.mu.Unlock()
+	if left > 0 {
+		return answer{}, &rateLimited{method, left}
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), b.o.Timing.API)
 	defer cancel()
 	ans, err := b.api.call(ctx, method, token, body)
@@ -178,7 +199,7 @@ func (b *Bridge) health() Health {
 
 func (b *Bridge) healthLocked() Health {
 	h := Health{V: 1, WrittenAt: time.Now().UTC(), State: HealthOK, SlackOKAt: b.slackOK.UTC(), Posted: []HealthPosted{}}
-	refusal := b.linkRefused
+	refusal := b.linkRefused || b.mixed
 	for _, t := range b.tries {
 		refusal = refusal || t.refused
 	}
@@ -191,7 +212,7 @@ func (b *Bridge) healthLocked() Health {
 		h.State = HealthConnecting
 	}
 	for _, r := range b.st.Records {
-		if m := r.posted(); m != nil && r.buttons() && m.Buttons && m.Asked == r.Wait.AskedRevision {
+		if m := r.posted(); m != nil && r.buttons() && m.Buttons && m.Revision == r.Wait.Revision {
 			h.Posted = append(h.Posted, HealthPosted{r.Wait.Key, m.Asked, m.PostedAt.UTC()})
 		}
 	}
@@ -209,7 +230,7 @@ func (b *Bridge) healthLoop(ctx context.Context) {
 	}
 }
 
-// serveLoop reads what waits, tells serve where its waits stand, and follows the clicks that run.
+// serveLoop reads what waits and tells serve where its waits stand.
 func (b *Bridge) serveLoop(ctx context.Context) {
 	var listed time.Time
 	for ctx.Err() == nil {
@@ -218,21 +239,20 @@ func (b *Bridge) serveLoop(ctx context.Context) {
 			b.list(ctx)
 		}
 		b.tell(ctx)
-		wait := b.o.Timing.List
-		if b.follow(ctx) {
-			wait = b.o.Timing.Follow
-		}
 		b.mu.Lock()
 		if b.unsaved {
 			b.saveLocked()
 		}
 		b.mu.Unlock()
-		pause(ctx, wait, b.wakeServe)
+		pause(ctx, b.o.Timing.List, b.wakeServe)
 	}
 }
 
 func (b *Bridge) list(ctx context.Context) {
-	rep, err := b.ask(ctx, buttonwire.Request{Type: buttonwire.RequestList})
+	b.mu.Lock()
+	open := b.st.open()
+	b.mu.Unlock()
+	rep, err := b.ask(ctx, buttonwire.Request{Type: buttonwire.RequestList, Open: open})
 	now := HealthOK
 	switch {
 	case errors.Is(err, buttonwire.ErrVersion):
@@ -293,38 +313,11 @@ func (b *Bridge) tellOne(ctx context.Context, u untold) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i := range u.r.Messages {
-		if m := &u.r.Messages[i]; m.ID == u.id && m.Revision == u.post.Revision {
+		if m := &u.r.Messages[i]; m.ID == u.id && m.TS == u.post.TS && m.Revision == u.post.Revision {
 			m.Told, b.unsaved = true, true
 		}
 	}
 	return nil
-}
-
-// follow asks what became of each click that runs; true: one still does.
-func (b *Bridge) follow(ctx context.Context) bool {
-	b.mu.Lock()
-	var running []*record
-	for _, r := range b.st.Records {
-		if r.Receipt != "" {
-			running = append(running, r)
-		}
-	}
-	b.mu.Unlock()
-	left := false
-	for _, r := range running {
-		rep, err := b.ask(ctx, buttonwire.Request{Type: buttonwire.RequestResult, Receipt: r.Receipt}) // this loop alone ends a receipt
-		if err != nil {
-			return true
-		}
-		b.mu.Lock()
-		if r.ended(*rep.Result, time.Now()) {
-			b.saveLocked()
-			wake(b.wakeSlack)
-		}
-		left = left || r.Receipt != ""
-		b.mu.Unlock()
-	}
-	return left
 }
 
 // slackLoop brings the messages to what the records say.
@@ -343,6 +336,8 @@ func (b *Bridge) slackLoop(ctx context.Context) {
 const (
 	methodPost   = "chat.postMessage"
 	methodUpdate = "chat.update"
+	// manyPosts is how often a post without an answer goes again soon: each may be one more message in the channel.
+	manyPosts = 5
 )
 
 // next picks the next edit or, with none due, the next post; with neither, how long to wait for one.
@@ -350,8 +345,8 @@ func (b *Bridge) next(now time.Time) (func(context.Context), time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	wait := 30 * time.Second
-	if !b.verified {
-		return nil, wait // a verified token wakes the loop
+	if b.app == "" || b.mixed {
+		return nil, wait // the first connection wakes the loop; tokens of two apps need a person and a restart
 	}
 	due := func(r *record, at time.Time) bool {
 		if t := b.tries[r]; t != nil && t.next.After(at) {
@@ -404,6 +399,9 @@ func (b *Bridge) failLocked(r *record, method string, err error) {
 	} else {
 		t.next = time.Now().Add(b.backoff(t.fails))
 	}
+	if method == methodPost && t.fails >= manyPosts && !neverPosted(err) {
+		t.next = time.Now().Add(10 * b.o.Timing.BackoffMax)
+	}
 	t.fails++
 	b.o.Log.Warn("Slack did not take a message; it is tried again", "method", method, "key", r.Wait.Key, "error", err)
 }
@@ -417,7 +415,10 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 		_, err := b.call(ctx, methodUpdate, b.o.Bot, body)
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		cur := r.message(m.ID)
+		cur := r.message(m.ID, m.TS)
+		if cur == nil { // the state moved to another home meanwhile
+			return
+		}
 		if e, ok := errors.AsType[*SlackError](err); ok && (e.Code == "message_not_found" || e.Code == "cant_update_message") {
 			b.o.Log.Info("the message is gone", "key", r.Wait.Key, "code", e.Code)
 			cur.Gone = true
@@ -439,10 +440,9 @@ func (b *Bridge) edit(r *record, m message) func(context.Context) {
 // post is called with the lock held. The message is written down before it is posted: a click on one whose
 // answer from Slack was lost is known by the id in its block ids.
 func (b *Bridge) post(r *record) func(context.Context) {
-	id := newID()
-	r.Messages = append(r.Messages, message{ID: id, Gen: r.Gen, Revision: r.Wait.Revision, Asked: r.Wait.AskedRevision, Buttons: r.buttons()})
+	id := r.draft().ID
 	if !b.saveLocked() {
-		r.forget(id)
+		r.unposted(id)
 		b.failLocked(r, methodPost, errors.New("the state was not saved"))
 		return func(context.Context) {}
 	}
@@ -457,19 +457,53 @@ func (b *Bridge) post(r *record) func(context.Context) {
 		if err == nil && !buttonwire.IsTS(ans.TS) {
 			err = errors.New(methodPost + ": Slack's answer names no message")
 		}
+		if err == nil && b.otherApp(r, id, ans) {
+			b.disown(ctx, ans.TS)
+			return
+		}
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		if err != nil {
-			if neverPosted(err) {
-				r.forget(id)
+		m := r.message(id, "") // nil: a click has named its ts, or the state moved to another home
+		switch {
+		case err != nil:
+			if m != nil {
+				m.Maybe = m.Maybe || !neverPosted(err)
 			}
+			r.unposted(id)
 			b.failLocked(r, methodPost, err)
-		} else {
-			m := r.message(id)
-			m.TS, m.PostedAt = ans.TS, time.Now()
+		case m == nil && r.message(id, ans.TS) == nil: // the click was on another copy
+			r.Messages = append(r.Messages, message{ID: id, TS: ans.TS, Gen: -1, Revision: r.Wait.Revision, Asked: r.Wait.AskedRevision, Buttons: true,
+				Reminded: r.Wait.Reminded, PostedAt: time.Now()})
+		case m != nil:
+			m.TS, m.PostedAt, m.Maybe = ans.TS, time.Now(), false
+		}
+		if err == nil {
 			delete(b.tries, r)
 			wake(b.wakeServe)
 		}
 		b.saveLocked()
+	}
+}
+
+// otherApp says whether Slack's answer to the post of message id names another app than the connection's: then the
+// clicks go to that app, and nothing more is posted. Slack tells a bot token's app with chat:write in no other call.
+func (b *Bridge) otherApp(r *record, id string, ans answer) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ans.Message.AppID == "" || ans.Message.AppID == b.app {
+		return false
+	}
+	b.mixed = true
+	r.Messages = slices.DeleteFunc(r.Messages, func(m message) bool { return m.ID == id })
+	b.saveLocked()
+	b.o.Log.Error("the app token and the bot token belong to two Slack apps, so no button can work: set both tokens of one app and start again")
+	return true
+}
+
+// disown takes the dead buttons out of a message that another app posted.
+func (b *Bridge) disown(ctx context.Context, ts string) {
+	const words = "magnum-slack is not set up yet: its two tokens belong to different apps."
+	if _, err := b.call(ctx, methodUpdate, b.o.Bot, block{"channel": b.o.Config.Channel, "ts": ts, "text": words, "blocks": []block{section(words)}}); err != nil {
+		b.o.Log.Warn("the message of the other app keeps its buttons", "error", err)
 	}
 }

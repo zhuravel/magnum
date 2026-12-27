@@ -152,6 +152,44 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestTheConfigIsReadFromTheFileWhoseOwnerWasChecked(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "c.json")
+	if err := os.WriteFile(file, []byte("checked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b, err := readOwned(file, os.Getuid(), func() { // the runtime account puts another file in its place
+		if err := errors.Join(os.Remove(file), os.WriteFile(file, []byte("other"), 0o600), os.Chmod(file, 0o666)); err != nil {
+			t.Error(err)
+		}
+	})
+	if err != nil || string(b) != "checked" {
+		t.Errorf("%q, %v", b, err)
+	}
+	link := file + ".link"
+	if err := errors.Join(os.Chmod(file, 0o600), os.Symlink(file, link)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readOwned(link, os.Getuid(), func() {}); err == nil {
+		t.Error("a symlink was followed")
+	}
+}
+
+func TestARotatedTokenIsRefusedWithTheReason(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, kind := range map[string]string{BotCredential: "xoxe.xoxb", AppCredential: "xoxe.xapp"} {
+		s := slacktest.Token(kind)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ReadToken(dir, name)
+		if !errors.Is(err, ErrConfig) || !strings.Contains(err.Error(), "rotation") || !strings.Contains(err.Error(), "12 hours") || strings.Contains(err.Error(), s) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestReadTokenNamesNoValue(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -244,7 +282,7 @@ func TestTheClientFollowsNoRedirectAndItsErrorsNameNoURL(t *testing.T) {
 	t.Parallel()
 	s := slacktest.New(t)
 	s.OnCall(func(w http.ResponseWriter, _ string, _ object) bool {
-		w.Header().Set("Location", s.API() + "auth.test?again")
+		w.Header().Set("Location", s.API()+"auth.test?again")
 		w.WriteHeader(http.StatusTemporaryRedirect)
 		return true
 	})
@@ -309,35 +347,153 @@ func TestTheConfiguredCgroupIsAServiceTheAccountCannotMake(t *testing.T) {
 	}
 }
 
+func option(label string) *take {
+	return &take{Key: "factory/7", Revision: 3, Label: label, Group: buttonwire.GroupOption, At: time.Unix(1700000000, 0)}
+}
+
 func TestAnOutcomeStaysWhateverComesAfterIt(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(1700000000, 0)
-	keep := buttonwire.Offer{Label: "Keep it", Group: buttonwire.GroupOption}
-	running := buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
 	r := &record{Wait: aWait(), Phase: phaseOpen}
-	r.settle(3, keep, running, now)
-	r.ended(buttonwire.Result{State: buttonwire.StateDone, Words: "Done."}, now)
+	r.settle(option("Keep it"), buttonwire.Result{State: buttonwire.StateDone, Words: "Done."}, false, now)
 	want := *r
-	for _, late := range []buttonwire.Result{
-		running, {State: buttonwire.StateUsed, Words: "Used."}, {State: buttonwire.StateRefused, Words: "No."}, {State: buttonwire.StateDone, Words: "Again."},
+	for _, s := range []buttonwire.State{
+		buttonwire.StateRunning, buttonwire.StateUsed, buttonwire.StateStale, buttonwire.StateRefused, buttonwire.StateUnknown, buttonwire.StateDone,
 	} {
-		r.settle(3, buttonwire.Offer{Label: "Rename it", Group: buttonwire.GroupOption}, late, now.Add(time.Hour))
-		if r.Phase != want.Phase || r.Note != want.Note || r.Chose != want.Chose || r.Gen != want.Gen || r.Receipt != "" {
-			t.Errorf("after a late %s: %+v", late.State, r)
+		shown := r.settle(option("Rename it"), buttonwire.Result{State: s, Words: "Late.", Receipt: "r"}, false, now.Add(time.Hour))
+		if r.Phase != want.Phase || r.Note != want.Note || r.Chose != want.Chose || r.Gen != want.Gen {
+			t.Errorf("after a late %s: %+v", s, r)
+		}
+		if shown != (s == buttonwire.StateRunning) { // it has no outcome yet
+			t.Errorf("a late %s: shown %v", s, shown)
 		}
 	}
 }
 
-func TestAnOutcomeOfTheLastQuestionLeavesTheNextOneOpen(t *testing.T) {
+func TestAnAnswerOnItsWayKeepsTheCardWhenAnotherOneEnds(t *testing.T) {
 	t.Parallel()
-	s := &state{Records: []*record{{Wait: aWait(), Phase: phaseOpen, Messages: []message{{ID: "n", TS: "1.1"}}}}}
-	next := aWait()
-	next.Revision = 4
-	s.take(buttonwire.List{Waits: []buttonwire.Wait{next}}, time.Now())
-	r := s.newest("factory/7")
-	r.settle(3, aWait().Offers[0], buttonwire.Result{State: buttonwire.StateDone, Words: "Done."}, time.Now())
-	if r.Phase != phaseOpen || r.Chose != "" || !strings.Contains(r.Note, "Done.") {
-		t.Errorf("%+v", r)
+	for _, s := range []buttonwire.State{buttonwire.StateUsed, buttonwire.StateStale, buttonwire.StateRefused, buttonwire.StateUnknown} {
+		r := &record{Wait: aWait(), Phase: phaseWorking, Note: "Working on it."}
+		if r.settle(option("Keep it"), buttonwire.Result{State: s, Words: "No."}, true, time.Now()) || r.Phase != phaseWorking || r.Note != "Working on it." {
+			t.Errorf("%s: %+v", s, r)
+		}
+	}
+}
+
+// The labels of two options can be the same: the number that serve gives is what tells them apart.
+func TestAButtonShowsTheNumberOfTheOptionItAnswers(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{2, 7} { // buttons, a menu
+		w := aWait()
+		w.Options, w.Offers = nil, nil
+		for i := range n {
+			w.Options = append(w.Options, buttonwire.Option{Label: "The same words", Recommended: i == 1})
+			w.Offers = append(w.Offers, buttonwire.Offer{ID: offerID(fmt.Sprint("o", i+1)), Label: "The same words", Group: buttonwire.GroupOption, Number: i + 1})
+		}
+		w.Offers[0], w.Offers[1] = w.Offers[1], w.Offers[0] // the recommended one is first
+		_, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1", user)
+		got := map[string]string{}
+		for _, e := range blocks[len(blocks)-1]["elements"].([]object) {
+			els, _ := e["options"].([]object)
+			if els == nil {
+				els = []object{e}
+			}
+			for _, o := range els {
+				got[o["value"].(string)] = str(o, "text", "text")
+			}
+		}
+		for i := range n {
+			if want := fmt.Sprintf("%d. The same words", i+1); got[offerID(fmt.Sprint("o", i+1))] != want {
+				t.Errorf("%d options: the offer of option %d says %q", n, i+1, got[offerID(fmt.Sprint("o", i+1))])
+			}
+		}
+	}
+}
+
+func TestALinkThatIsTooLongForSlackIsLeftOut(t *testing.T) {
+	t.Parallel()
+	w := aWait()
+	w.Link = "https://example.com/?" + strings.Repeat("&", 700)
+	_, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1", user)
+	checkBlock(t, blocks[0], map[string]bool{})
+	if s := str(blocks[0], "text", "text"); !strings.HasPrefix(s, "EX-7 the export\n") {
+		t.Errorf("the title: %.80s", s)
+	}
+}
+
+func TestWhatOthersWroteHasNoStyle(t *testing.T) {
+	t.Parallel()
+	const marked = "keep ~old~ and *new*"
+	w := aWait()
+	w.Question, w.Context, w.Options[0].Label, w.Options[0].Means = marked, marked, marked, marked
+	r := &record{Wait: w, Phase: phaseOpen, Note: marked}
+	_, open := render(r, "n1", user)
+	r.Phase, r.Chose = phaseClosed, marked
+	_, closed := render(r, "n1", user)
+	view := form(&w, "{}")
+	n := 0
+	for _, b := range append(append(open, closed...), view["blocks"].([]block)...) {
+		texts, _ := b["elements"].([]object)
+		if t, ok := b["text"].(object); ok {
+			texts = append(texts, t)
+		}
+		for _, x := range texts {
+			if s, _ := x["text"].(string); strings.Contains(s, "~old~") {
+				if n++; x["type"] != "plain_text" {
+					t.Errorf("a %v: %s", x["type"], s)
+				}
+			}
+		}
+	}
+	if n < 6 {
+		t.Errorf("%d texts", n)
+	}
+}
+
+func TestACardWhoseLastEditIsOpenIsNeverForgotten(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	s := &state{}
+	card := func(key string, shown int, closed time.Time) *record {
+		w := aWait()
+		w.Key = key
+		return &record{Wait: w, Phase: phaseClosed, Gen: 2, ClosedAt: closed, Messages: []message{{ID: key, TS: "1.1", Gen: shown}}}
+	}
+	s.Records = append(s.Records, card("old", 1, now.Add(-30*24*time.Hour)))
+	for i := range maxClosed + 5 {
+		s.Records = append(s.Records, card(fmt.Sprint("k", i), 1, now))
+	}
+	s.prune(now)
+	if len(s.Records) != maxClosed+6 {
+		t.Fatalf("%d cards left while Slack takes no edit", len(s.Records))
+	}
+	if open := s.open(); len(open) != maxClosed+6 || open[0] != (buttonwire.Card{Key: "old", Revision: 3}) {
+		t.Errorf("%d cards named to serve", len(open))
+	}
+	for _, r := range s.Records {
+		r.Messages[0].Gen = 2
+	}
+	s.prune(now)
+	if len(s.Records) != maxClosed || s.newest("old") != nil {
+		t.Errorf("%d cards left after the edits", len(s.Records))
+	}
+}
+
+func TestServeHearsOfAtMostWhatTheProtocolAllows(t *testing.T) {
+	t.Parallel()
+	s := &state{}
+	for i := range buttonwire.MaxOpen + 20 {
+		w := aWait()
+		w.Key = fmt.Sprint("k", i)
+		r := &record{Wait: w, Phase: phaseClosed, Gen: 2, Messages: []message{{ID: w.Key, TS: "1.1", Gen: 1}}}
+		if i >= buttonwire.MaxOpen {
+			r.Phase = phaseOpen
+		}
+		s.Records = append(s.Records, r)
+	}
+	open := s.open()
+	if len(open) != buttonwire.MaxOpen || open[0].Key != fmt.Sprint("k", buttonwire.MaxOpen) {
+		t.Errorf("%d cards, the first is %q: a card that takes an answer comes first", len(open), open[0].Key)
 	}
 }
 
@@ -358,7 +514,7 @@ func TestTheHealthFileNamesOnlyAQuestionTheMessageShowsWithItsButtons(t *testing
 		want   int
 	}{
 		"as posted":                            {func(*record) {}, 1},
-		"another revision, the same question":  {func(r *record) { r.Wait.Revision++ }, 1},
+		"another revision, not shown yet":      {func(r *record) { r.Wait.Revision++ }, 0},
 		"the next question, not shown yet":     {func(r *record) { r.Wait.Revision++; r.Wait.AskedRevision++ }, 0},
 		"a click runs":                         {func(r *record) { r.Phase = phaseWorking }, 0},
 		"closed":                               {func(r *record) { r.Phase = phaseClosed }, 0},
@@ -411,6 +567,7 @@ func TestSayHelloPostsOnceAndGivesTheChannelsID(t *testing.T) {
 func TestSayHelloNeverPostsAgainAfterAnUnknownResult(t *testing.T) {
 	t.Parallel()
 	for name, answer := range map[string]func(w http.ResponseWriter){
+		"a fault of Slack": func(w http.ResponseWriter) { reply(w, object{"ok": false, "error": "internal_error"}) },
 		"no answer":        func(http.ResponseWriter) { panic(http.ErrAbortHandler) },
 		"a gateway's page": func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) },
 		"no channel":       func(w http.ResponseWriter) { reply(w, object{"ok": true, "ts": "1.1", "channel": "#x"}) },

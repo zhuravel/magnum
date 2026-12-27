@@ -67,17 +67,10 @@ func cgroupOK(p string) bool {
 // nobody else. A key it does not know is an error.
 func LoadConfig(file string, owner int) (Config, error) {
 	var c Config
-	fi, err := os.Lstat(file)
+	b, err := readOwned(file, owner, func() {})
 	if errors.Is(err, fs.ErrNotExist) {
 		return c, fmt.Errorf("%w: there is no config file %s", ErrOff, file)
 	}
-	if err != nil {
-		return c, fmt.Errorf("%w: %w", ErrConfig, err)
-	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != owner || fi.Mode().Perm()&0o022 != 0 {
-		return c, fmt.Errorf("%w: %s must belong to user id %d and be writable by nobody else", ErrConfig, file, owner)
-	}
-	b, err := fsx.ReadRegular(file, maxConfig)
 	if err != nil {
 		return c, fmt.Errorf("%w: %w", ErrConfig, err)
 	}
@@ -93,6 +86,29 @@ func LoadConfig(file string, owner int) (Config, error) {
 		return c, fmt.Errorf("%w: %s: %q is missing or not valid", ErrConfig, file, key)
 	}
 	return c, nil
+}
+
+// readOwned reads file, whose owner, mode, kind and size it checks on the descriptor it reads from: nobody can put
+// another file between the check and the read. opened runs between the two, for a test.
+func readOwned(file string, owner int, opened func()) ([]byte, error) {
+	f, err := os.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // no symlink, and no wait on a FIFO
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || !fi.Mode().IsRegular() || int(st.Uid) != owner || fi.Mode().Perm()&0o022 != 0 {
+		return nil, fmt.Errorf("%s must be a file of user id %d that nobody else can write", file, owner)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxConfig+1))
+	if err == nil && len(b) > maxConfig {
+		err = fmt.Errorf("%s is longer than %d bytes", file, maxConfig)
+	}
+	return b, err
 }
 
 // bad names the first key whose value cannot be used, or "".
@@ -155,15 +171,17 @@ func ReadToken(dir, name string) (Token, error) {
 	if err != nil {
 		return Token{}, fmt.Errorf("%w: credential %s: %w", ErrConfig, name, err)
 	}
-	prefixes := []string{"xoxb-"}
+	prefix := "xoxb-"
 	if name == AppCredential {
-		prefixes = []string{"xapp-", "xoxe.xapp-"}
+		prefix = "xapp-"
 	}
 	s := strings.TrimSpace(string(b))
-	for _, p := range prefixes {
-		if strings.HasPrefix(s, p) && tokenShape.MatchString(s) {
-			return Token{s}, nil
-		}
+	if strings.HasPrefix(s, "xoxe") {
+		return Token{}, fmt.Errorf("%w: credential %s holds a token of an app with token rotation: it ends after 12 hours, and magnum-slack refreshes none. "+
+			"Slack cannot switch rotation off again: make a new app with it off, and set that app's tokens", ErrConfig, name)
 	}
-	return Token{}, fmt.Errorf("%w: credential %s holds no token that begins with %s", ErrConfig, name, prefixes[0])
+	if !strings.HasPrefix(s, prefix) || !tokenShape.MatchString(s) {
+		return Token{}, fmt.Errorf("%w: credential %s holds no token that begins with %s", ErrConfig, name, prefix)
+	}
+	return Token{s}, nil
 }

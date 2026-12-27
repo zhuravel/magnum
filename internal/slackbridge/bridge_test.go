@@ -1,12 +1,17 @@
 package slackbridge
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -158,37 +163,44 @@ func TestAClickOnAMessageOrAnAppMagnumDoesNotKnowGoesNowhere(t *testing.T) {
 	}
 }
 
-func TestADoubleClickShowsTheFirstOnesResult(t *testing.T) {
+// Both answers run in serve; the card names nobody before magnum did one of them, and the other one's user hears it.
+func TestTwoClicksThatRunShowOnlyTheOneThatWon(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, aWait())
-	first := make(chan struct{})
+	var over atomic.Bool
 	r.serve.take = func(k buttonwire.Take) buttonwire.Result {
-		if k.Envelope == "env-1" {
-			<-first
-			return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
-		}
-		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already answered."}
+		return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-" + k.Offer[:4]}
 	}
-	r.serve.result = func(string) buttonwire.Result {
-		return buttonwire.Result{State: buttonwire.StateDone, Words: "The task goes on."}
+	r.serve.result = func(id string) buttonwire.Result {
+		switch {
+		case !over.Load():
+			return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: id}
+		case id == "r-rena":
+			return buttonwire.Result{State: buttonwire.StateDone, Words: "The task goes on."}
+		}
+		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already answered: Rename it."}
 	}
 	r.run()
 	ts := r.slack.Message(0)
-	p := r.slack.Click(ts, "Keep it")
-	go func() {
-		eventually(t, "the second click", func() bool { return len(r.serve.takes()) == 2 })
-		close(first)
-	}()
-	c := r.slack.Conn(0)
-	r.slack.Send(c, object{"type": "interactive", "envelope_id": "env-1", "payload": p})
-	eventually(t, "the first click", func() bool { return len(r.serve.takes()) == 1 })
-	r.slack.Deliver("env-2", p)
-	r.slack.Ack("env-1")
+	keep, rename := r.slack.Click(ts, "Keep it"), r.slack.Click(ts, "Rename it")
+	r.slack.Deliver("env-1", keep)
+	r.slack.Deliver("env-2", rename)
+	eventually(t, "both takes", func() bool { return len(r.serve.takes()) == 2 })
+	r.slack.Shows(ts, "Working on it.")
+	never(t, "a winner before magnum did anything", func() bool { return strings.Contains(r.slack.Shown(ts), "> chose") })
+	over.Store(true)
 	r.slack.Shows(ts, "The task goes on.")
-	never(t, "the loser's words stayed", func() bool { return strings.Contains(r.slack.Shown(ts), "Already answered") })
+	if s := r.slack.Shown(ts); !strings.Contains(s, "“Rename it”") || !strings.Contains(s, "> chose") {
+		t.Errorf("the card: %s", s)
+	}
+	eventually(t, "the loser's note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+	if n := r.slack.Made("chat.postEphemeral")[0]; n["user"] != user || !strings.Contains(str(n, "text"), "“Keep it”: Already answered") {
+		t.Errorf("the note: %v", n)
+	}
+	never(t, "the loser's words are in the card", func() bool { return strings.Contains(r.slack.Shown(ts), "Already answered") })
 }
 
-func TestARedeliveredEnvelopeKeepsItsIDAndTheOutcome(t *testing.T) {
+func TestARedeliveredEnvelopeChangesNothing(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, aWait())
 	r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
@@ -198,10 +210,9 @@ func TestARedeliveredEnvelopeKeepsItsIDAndTheOutcome(t *testing.T) {
 	r.slack.Deliver("env-1", p)
 	r.slack.Shows(ts, "The task goes on.")
 	r.slack.Deliver("env-1", p)
-	if k := r.serve.takes(); len(k) != 2 || k[0] != k[1] {
-		t.Fatalf("takes: %+v", k)
-	}
-	never(t, "the outcome changed", func() bool { return !strings.Contains(r.slack.Shown(ts), "The task goes on.") })
+	never(t, "the outcome changed, or a second take went out", func() bool {
+		return !strings.Contains(r.slack.Shown(ts), "The task goes on.") || len(r.serve.takes()) != 1 || len(r.slack.Made("chat.postEphemeral")) > 0
+	})
 }
 
 func TestARunningClickIsFollowedToItsEndAlsoAfterARestart(t *testing.T) {
@@ -230,43 +241,376 @@ func TestARunningClickIsFollowedToItsEndAlsoAfterARestart(t *testing.T) {
 	r.slack.Shows(ts, "Done as r-1.")
 }
 
-// The words say that the result is not known: serve may have written the click down before it fell silent.
-func TestAClickWithoutAnAnswerIsAcknowledgedInTimeAndSaysThatItIsNotKnown(t *testing.T) {
+// The click is on disk before Slack hears that it arrived, so neither program's restart loses it.
+func TestAClickWhileServeIsAwayReachesItAfterARestartOfBoth(t *testing.T) {
 	t.Parallel()
-	for name, silence := range map[string]func(r *rig){
-		"a slow serve": func(r *rig) {
-			r.serve.set(func() {
-				r.serve.take = func(buttonwire.Take) buttonwire.Result {
-					time.Sleep(700 * time.Millisecond)
-					return buttonwire.Result{State: buttonwire.StateDone, Words: "Late."}
-				}
-			})
-		},
-		"no serve": func(r *rig) { r.serve.stop(); r.healthIs(HealthNoSocket) },
+	r := newRig(t, aWait())
+	r.run()
+	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
+	r.serve.stop()
+	p := r.slack.Click(ts, "Keep it")
+	start := time.Now()
+	r.slack.Deliver("env-1", p)
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("acknowledged after %s", d)
+	}
+	r.slack.Shows(ts, "magnum does not answer yet")
+	if s := r.slack.Shown(ts); strings.Contains(s, `"button"`) || strings.Contains(s, "> chose") {
+		t.Errorf("the card while the click waits: %s", s)
+	}
+	r.stop()
+	raw := r.state()
+	if !strings.Contains(raw, "env-1") {
+		t.Fatalf("the click is not in the state: %s", raw)
+	}
+	r.serve.set(func() { r.serve.take = answers(buttonwire.StateDone, "The task goes on.") })
+	r.serve.start()
+	r.run()
+	r.slack.Shows(ts, "The task goes on.")
+	if k := r.serve.takes(); len(k) != 1 || k[0].Envelope != "env-1" || k[0].Offer != offerID("keep") {
+		t.Errorf("takes: %+v", k)
+	}
+}
+
+func TestASlowServeGetsTheSameEnvelopeUntilItAnswers(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.drop = 2
+	r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
+	r.run()
+	ts := r.slack.Message(0)
+	r.slack.Deliver("env-1", r.slack.Click(ts, "Keep it"))
+	r.slack.Shows(ts, "The task goes on.")
+	if k := r.serve.takes(); len(k) != 3 || k[0] != k[1] || k[1] != k[2] {
+		t.Errorf("takes: %+v", k)
+	}
+}
+
+func TestAClickThatServeCannotTakeInTimeEndsAndIsNeverSentAgain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		drop int
+		want string
+	}{
+		"serve never had it":    {0, "Nothing was done."},
+		"serve may have had it": {1000, "its result is not known"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t, aWait())
-			r.opts.Timing.Click = 250 * time.Millisecond
+			r.serve.drop = c.drop
+			r.opts.Timing.GiveUp = 300 * time.Millisecond
 			r.run()
 			ts := r.slack.Message(0)
 			r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
-			silence(r)
-			p := r.slack.Click(ts, "Keep it")
-			start := time.Now()
-			r.slack.Deliver("env-1", p)
-			if d := time.Since(start); d > 650*time.Millisecond {
-				t.Errorf("acknowledged after %s", d)
+			if c.drop == 0 {
+				r.serve.stop()
 			}
-			r.slack.Shows(ts, "magnum does not answer")
-			s := r.slack.Shown(ts)
-			if !strings.Contains(s, "not known") || !strings.Contains(s, "Look in magnum") {
-				t.Errorf("the message: %s", s)
+			r.slack.Deliver("env-1", r.slack.Click(ts, "Keep it"))
+			r.slack.Shows(ts, "did not answer for 30 minutes")
+			r.slack.Shows(ts, c.want)
+			r.slack.Element(ts, "Keep it") // to press again
+			if c.drop == 0 {
+				r.serve.start()
 			}
-			if !strings.Contains(s, `"button"`) {
-				t.Error("no button is left to press again")
+			n := len(r.serve.takes())
+			never(t, "it was sent after its end", func() bool { return len(r.serve.takes()) > n })
+			if strings.Contains(r.state(), "env-1") {
+				t.Error("the click is still in the state")
 			}
 		})
+	}
+}
+
+func TestATextLeavesTheStateOnceServeHasIt(t *testing.T) {
+	t.Parallel()
+	const text = "keep both of them"
+	r := newRig(t, aWait())
+	r.run()
+	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
+	r.serve.stop()
+	if a := r.slack.Deliver("env-1", submission(ts, offerID("own"), text)); a["payload"] != nil {
+		t.Errorf("the form stays open though the answer is written down: %v", a)
+	}
+	if !strings.Contains(r.state(), text) {
+		t.Fatal("the text is not in the state, so a restart would lose it")
+	}
+	r.serve.set(func() {
+		r.serve.take = func(buttonwire.Take) buttonwire.Result {
+			return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
+		}
+		r.serve.result = func(string) buttonwire.Result {
+			return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
+		}
+	})
+	r.serve.start()
+	r.slack.Shows(ts, "Working on it.")
+	if k := r.serve.takes(); len(k) != 1 || k[0].Text != text {
+		t.Errorf("takes: %+v", k)
+	}
+	if s := r.state(); strings.Contains(s, text) || !strings.Contains(s, "r-1") {
+		t.Errorf("the state after serve's receipt: %s", s)
+	}
+}
+
+func TestAClickThatCannotBeWrittenDownIsNotTaken(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
+	r.run()
+	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
+	chmod := func(mode os.FileMode) {
+		if err := os.Chmod(r.opts.Config.StateDir, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmod(0o500)
+	defer chmod(0o700)
+	p := r.slack.Click(ts, "Keep it")
+	send := func() {
+		r.slack.Send(r.slack.Conn(0), object{"type": "interactive", "envelope_id": "env-1", "payload": p})
+	}
+	send()
+	eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+	if n := r.slack.Made("chat.postEphemeral")[0]; !strings.Contains(str(n, "text"), "cannot write its state. Nothing was done.") {
+		t.Errorf("the note: %v", n)
+	}
+	a := r.slack.Deliver("env-2", submission(ts, offerID("own"), "yes"))
+	if !strings.Contains(str(a, "payload", "errors", "answer"), "cannot write its state") {
+		t.Errorf("the form: %v", a)
+	}
+	chmod(0o700)
+	send() // Slack may send again what nobody acknowledged: its user was told that nothing was done
+	never(t, "it was acknowledged or taken", func() bool { return r.slack.Acked("env-1") || len(r.serve.takes()) > 0 })
+}
+
+func TestAnOldButtonsOutcomeLeavesTheNextQuestionAlone(t *testing.T) {
+	t.Parallel()
+	for name, click := range map[string]func(r *rig, ts string) object{
+		"a button": func(r *rig, ts string) object { return r.slack.Click(ts, "Keep it") },
+		"a form":   func(_ *rig, ts string) object { return submission(ts, offerID("own"), "yes") },
+	} {
+		for _, state := range []buttonwire.State{buttonwire.StateUsed, buttonwire.StateStale, buttonwire.StateDone, buttonwire.StateRefused} {
+			t.Run(name+" "+string(state), func(t *testing.T) {
+				t.Parallel()
+				r := newRig(t, aWait())
+				r.serve.take = answers(state, "The word on the old one.")
+				r.run()
+				ts := r.slack.Message(0)
+				p := click(r, ts)
+				w := aWait()
+				w.Revision, w.Question = 4, "And the index?"
+				for i := range w.Offers {
+					w.Offers[i].ID = offerID("next" + strconv.Itoa(i))
+				}
+				r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
+				r.slack.Shows(ts, "And the index?")
+				a := r.slack.Deliver("env-1", p)
+				if state == buttonwire.StateRefused && a["payload"] != nil {
+					return // the form says it
+				}
+				eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+				if n := r.slack.Made("chat.postEphemeral")[0]; !strings.Contains(str(n, "text"), "The word on the old one.") {
+					t.Errorf("the note: %v", n)
+				}
+				never(t, "the next question changed", func() bool {
+					s := r.slack.Shown(ts)
+					return strings.Contains(s, "The word on") || !strings.Contains(s, offerID("next0"))
+				})
+			})
+		}
+	}
+}
+
+func TestEachClickLeavesOneLineWithItsOutcome(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateRefused, "Not now.")
+	r.run()
+	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts}) // a form comes long after its message
+	stranger := r.slack.Click(ts, "Keep it")
+	stranger["user"] = object{"id": "U0STRANGER", "team_id": team}
+	lost := r.slack.Click(ts, "Keep it")
+	lost["container"] = object{"type": "message", "message_ts": "1600000000.000001", "channel_id": channel}
+	lost["actions"].([]any)[0].(object)["block_id"] = "x"
+	for envelope, p := range map[string]object{
+		"env-stranger": stranger, "env-lost": lost, "env-form": r.slack.Click(ts, "Answer in my words"), "env-take": r.slack.Click(ts, "Keep it"),
+		"env-sent": submission(ts, offerID("own"), "the typed words"), "env-empty": submission(ts, offerID("own"), " "),
+	} {
+		r.slack.Deliver(envelope, p)
+	}
+	hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(offerID(s)))) }
+	for envelope, want := range map[string][3]string{
+		"env-stranger": {"U0STRANGER", hash("keep"), "stranger"}, "env-lost": {user, hash("keep"), "unknown message"},
+		"env-form": {user, hash("own"), "form"}, "env-take": {user, hash("keep"), "refused"},
+		"env-sent": {user, hash("own"), "refused"}, "env-empty": {user, hash("own"), "no text"},
+	} {
+		var lines []object
+		eventually(t, "the line of "+envelope, func() bool {
+			lines = nil
+			for l := range strings.Lines(r.log.String()) {
+				var o object
+				if json.Unmarshal([]byte(l), &o) == nil && o["msg"] == "a click" && o["envelope"] == envelope {
+					lines = append(lines, o)
+				}
+			}
+			return len(lines) > 0
+		})
+		if l := lines[0]; len(lines) != 1 || l["team"] != team || l["user"] != want[0] || l["offer"] != want[1] || l["outcome"] != want[2] {
+			t.Errorf("%s: %v", envelope, lines)
+		}
+	}
+	if s := r.log.String(); strings.Contains(s, offerID("keep")) || strings.Contains(s, offerID("own")) || strings.Contains(s, "the typed words") {
+		t.Error("the log holds an offer or a text")
+	}
+}
+
+func TestSlowCallsAfterTheAcknowledgementHoldNoClickBack(t *testing.T) {
+	t.Parallel()
+	for method, change := range map[string]func(p object, i int){
+		"chat.postEphemeral": func(p object, i int) { p["user"] = object{"id": "U0STRANGER" + strconv.Itoa(i), "team_id": team} },
+		"views.open":         func(object, int) {},
+	} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, aWait())
+			release := make(chan struct{})
+			r.slack.OnCall(func(_ http.ResponseWriter, m string, _ object) bool {
+				if m == method {
+					<-release
+				}
+				return false
+			})
+			defer close(release)
+			r.run()
+			ts := r.slack.Message(0)
+			for i := range maxClicks + 5 {
+				p := r.slack.Click(ts, "Answer in my words")
+				change(p, i)
+				start := time.Now()
+				r.slack.Deliver("env-"+strconv.Itoa(i), p)
+				if d := time.Since(start); d > time.Second {
+					t.Fatalf("click %d was acknowledged after %s", i+1, d)
+				}
+			}
+		})
+	}
+}
+
+func TestANoteWaitsOutSlacksRateLimit(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.slack.OnCall(func(w http.ResponseWriter, method string, _ object) bool {
+		if method != "chat.postEphemeral" || len(r.slack.Made(method)) > 1 {
+			return false
+		}
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+		return true
+	})
+	r.run()
+	ts := r.slack.Message(0)
+	stranger := func(id string) object {
+		p := r.slack.Click(ts, "Keep it")
+		p["user"] = object{"id": id, "team_id": team}
+		return p
+	}
+	start := time.Now()
+	r.slack.Deliver("env-1", stranger("U0ONE"))
+	eventually(t, "the first try", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
+	r.slack.Deliver("env-2", stranger("U0TWO"))
+	eventually(t, "both notes", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 3 })
+	if d := time.Since(start); d < 950*time.Millisecond {
+		t.Errorf("called again after %s, Slack asked for 1 s", d)
+	}
+	if n := r.slack.Made("chat.postEphemeral"); n[1]["user"] != "U0ONE" || n[2]["user"] != "U0TWO" {
+		t.Errorf("the notes: %v", n)
+	}
+}
+
+func TestTheNotesThatWaitAreBounded(t *testing.T) {
+	t.Parallel()
+	b, err := New(newRig(t).opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxNotices + 10 {
+		b.note("U"+strconv.Itoa(i), "x")
+		b.note("U0", "x")
+	}
+	if len(b.notices) != maxNotices {
+		t.Errorf("%d notes", len(b.notices))
+	}
+}
+
+func TestSlacksAnswersOfAFaultKeepTheLostMessageAndTheWaitIsPostedInTheEnd(t *testing.T) {
+	t.Parallel()
+	const faults = 8
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
+	r.opts.Timing.BackoffMin, r.opts.Timing.BackoffMax = time.Millisecond, 2*time.Millisecond
+	r.slack.OnCall(func(w http.ResponseWriter, method string, body object) bool {
+		n := len(r.slack.Made(method))
+		if method != "chat.postMessage" || n > faults {
+			return false
+		}
+		if n == 1 { // a part of the call worked: the message stands
+			r.slack.Do(discard{http.Header{}}, method, body)
+			reply(w, object{"ok": false, "error": "internal_error"})
+			return true
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		return true
+	})
+	r.run()
+	first, last := r.slack.Message(0), r.slack.Message(1)
+	r.slack.Deliver("env-1", r.slack.Click(first, "Keep it"))
+	r.slack.Shows(first, "The task goes on.")
+	r.slack.Shows(last, "The task goes on.")
+	if n := len(r.slack.Made("chat.postMessage")); n != faults+1 {
+		t.Errorf("%d posts", n)
+	}
+}
+
+func TestAnotherChannelGetsWhatWaitsAnew(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.run()
+	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
+	r.stop()
+	r.opts.Config.Channel = "C0OTHER"
+	r.run()
+	r.slack.Message(1)
+	if p := r.slack.Made("chat.postMessage")[1]; p["channel"] != "C0OTHER" {
+		t.Errorf("the second post: %v", p["channel"])
+	}
+	never(t, "an old message was edited in the new channel", func() bool { return len(r.slack.Made("chat.update")) > 0 })
+}
+
+func TestTokensOfTwoAppsPostNoSecondMessageAndAreARefusal(t *testing.T) {
+	t.Parallel()
+	next := aWait()
+	next.Key = "factory/8"
+	r := newRig(t, aWait(), next)
+	r.slack.BotApp = "A0OTHER"
+	r.run()
+	r.healthIs(HealthRefused)
+	ts := r.slack.Message(0)
+	r.slack.Shows(ts, "different apps")
+	if strings.Contains(r.slack.Shown(ts), `"button"`) {
+		t.Error("the message keeps buttons that go nowhere")
+	}
+	never(t, "one more message", func() bool { return len(r.slack.Made("chat.postMessage")) > 1 })
+	if len(r.health().Posted) != 0 {
+		t.Error("the message counts as posted")
 	}
 }
 
@@ -321,7 +665,7 @@ func TestOwnWordsOpenAFormWhoseSubmissionIsTheOneTake(t *testing.T) {
 	if k := r.serve.takes(); len(k) != 1 || k[0].Text != "use <b> & keep both" || k[0].Offer != offerID("own") || k[0].TS != ts {
 		t.Fatalf("takes: %+v", k)
 	}
-	r.slack.Shows(ts, "use &lt;b&gt; &amp; keep both")
+	r.slack.Shows(ts, "“Answer in my words”")
 }
 
 func TestARefusedFormKeepsTheTextOpenWithTheReason(t *testing.T) {
@@ -330,14 +674,15 @@ func TestARefusedFormKeepsTheTextOpenWithTheReason(t *testing.T) {
 	r.serve.take = answers(buttonwire.StateRefused, "Give this one in magnum.")
 	r.run()
 	ts := r.slack.Message(0)
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts}) // a form comes long after its message
 	a := r.slack.Deliver("env-1", submission(ts, offerID("own"), "ask: alice"))
 	if str(a, "payload", "response_action") != "errors" || str(a, "payload", "errors", "answer") != "Give this one in magnum." {
 		t.Errorf("a refused form: %v", a)
 	}
 	r.serve.stop()
 	a = r.slack.Deliver("env-2", submission(ts, offerID("own"), "yes"))
-	if !strings.Contains(str(a, "payload", "errors", "answer"), "not known") {
-		t.Errorf("a form without an answer: %v", a)
+	if a["payload"] != nil {
+		t.Errorf("a form whose answer is written down stays open: %v", a)
 	}
 	if a = r.slack.Deliver("env-3", submission(ts, offerID("own"), " \n ")); str(a, "payload", "errors", "answer") == "" {
 		t.Errorf("an empty form: %v", a)
@@ -374,7 +719,8 @@ func TestMoreThanFiveOptionsAreAMenu(t *testing.T) {
 		t.Fatalf("the menu: %s", jsonOf(menu))
 	}
 	r.slack.Deliver("env-1", slacktest.ClickOn(ts, block, object{"type": "static_select", "action_id": menu["action_id"], "selected_option": opts[5]}))
-	if k := r.serve.takes(); len(k) != 1 || k[0].Offer != offerID("o6") {
+	eventually(t, "the take", func() bool { return len(r.serve.takes()) == 1 })
+	if k := r.serve.takes(); k[0].Offer != offerID("o6") {
 		t.Fatalf("takes: %+v", k)
 	}
 	r.slack.Shows(ts, "Answer 6")
@@ -426,24 +772,75 @@ func TestAChangedQuestionIsEditedAndTheNextOneAfterAnAnswerIsANewMessage(t *test
 
 func TestAReminderKeepsTheAnswersAndComesBackAsANewMessage(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, aWait())
-	r.serve.take = answers(buttonwire.StateDone, "Again at 15:05.")
-	r.run()
-	ts := r.slack.Message(0)
-	r.slack.Deliver("env-1", r.slack.Click(ts, "In 1 hour"))
-	r.slack.Shows(ts, "Again at 15:05.")
-	r.slack.Element(ts, "Keep it")
-	if strings.Contains(r.slack.Shown(ts), offerID("hour")) {
-		t.Error("the reminder's button stays")
+	for name, slow := range map[string]bool{"at once": false, "slowly": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, aWait())
+			done := answers(buttonwire.StateDone, "Again at 15:05.")
+			r.serve.take = done
+			if slow {
+				r.serve.take = func(buttonwire.Take) buttonwire.Result {
+					return buttonwire.Result{State: buttonwire.StateRunning, Words: "Working on it.", Receipt: "r-1"}
+				}
+				r.serve.result = func(string) buttonwire.Result { return done(buttonwire.Take{}) }
+			}
+			r.run()
+			ts := r.slack.Message(0)
+			r.slack.Deliver("env-1", r.slack.Click(ts, "In 1 hour"))
+			r.slack.Shows(ts, "Again at 15:05.")
+			r.slack.Element(ts, "Keep it")
+			if strings.Contains(r.slack.Shown(ts), offerID("hour")) {
+				t.Error("the reminder's button stays")
+			}
+			w := aWait()
+			w.Revision, w.Reminded = 4, 1700003600
+			r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
+			r.slack.Message(1)
+			r.slack.Shows(ts, "newer message")
+			if strings.Contains(r.slack.Shown(ts), `"button"`) {
+				t.Error("the old message keeps its buttons")
+			}
+			w.Revision, w.Question = 5, "Another question?"
+			r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
+			r.slack.Shows(r.slack.Message(1), "Another question?")
+			never(t, "the same reminder made one more message", func() bool { return len(r.slack.Made("chat.postMessage")) > 2 })
+		})
 	}
+}
+
+// The process can end before it writes down that a reminder was chosen: serve says when one came due.
+func TestADueReminderIsANewMessageThoughNobodyRemembersItsClick(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait()).run()
+	r.slack.Message(0)
 	w := aWait()
-	w.Revision = 4
+	w.Revision, w.Reminded = 4, 1700003600
 	r.serve.set(func() { r.serve.list.Waits = []buttonwire.Wait{w} })
 	r.slack.Message(1)
-	r.slack.Shows(ts, "newer message")
-	if strings.Contains(r.slack.Shown(ts), `"button"`) {
-		t.Error("the old message keeps its buttons")
+}
+
+func TestServeHearsWhichCardsAreOpen(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, aWait())
+	r.serve.take = answers(buttonwire.StateDone, "The task goes on.")
+	r.run()
+	ts := r.slack.Message(0)
+	named := func(cards ...buttonwire.Card) func() bool {
+		return func() bool {
+			r.serve.mu.Lock()
+			defer r.serve.mu.Unlock()
+			for _, q := range slices.Backward(r.serve.requests) {
+				if q.Type == buttonwire.RequestList {
+					return slices.Equal(q.Open, cards)
+				}
+			}
+			return false
+		}
 	}
+	eventually(t, "the open card in a list request", named(buttonwire.Card{Key: "factory/7", Revision: 3}))
+	r.slack.Deliver("env-1", r.slack.Click(ts, "Keep it"))
+	r.slack.Shows(ts, "The task goes on.")
+	eventually(t, "a list request without the closed card", named())
 }
 
 func TestAFailedEditIsKeptAndTriedAgainAfterARestart(t *testing.T) {

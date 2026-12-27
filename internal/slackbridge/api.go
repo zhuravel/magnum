@@ -43,11 +43,11 @@ func (e *rateLimited) Error() string { return e.method + ": rate limited for " +
 // errUnsent: the request never left, so Slack did nothing for it.
 var errUnsent = errors.New("the request was not sent")
 
-// neverPosted says whether a failed post surely made no message: Slack refused it, or never got it.
+// neverPosted says whether a failed post surely made no message: Slack refused it, or never got it. After a fault
+// of its own Slack says that a part of the call may have worked.
 func neverPosted(err error) bool {
-	_, refusal := errors.AsType[*SlackError](err)
 	_, limit := errors.AsType[*rateLimited](err)
-	return refusal || limit || errors.Is(err, errUnsent)
+	return refused(err) || limit || errors.Is(err, errUnsent)
 }
 
 // passing are the codes of a fault on Slack's side, which passes by itself; any other is a refusal.
@@ -95,10 +95,13 @@ type answer struct {
 	TS    string `json:"ts"`
 	// Channel is the id of the channel a message is in, whatever name it was sent to.
 	Channel string `json:"channel"`
-	URL     string `json:"url"`
-	TeamID  string `json:"team_id"`
-	UserID  string `json:"user_id"`
-	scopes  string
+	Message struct {
+		AppID string `json:"app_id"`
+	} `json:"message"`
+	URL    string `json:"url"`
+	TeamID string `json:"team_id"`
+	UserID string `json:"user_id"`
+	scopes string
 }
 
 const (
