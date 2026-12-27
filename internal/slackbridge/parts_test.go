@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/slackbridge/slacktest"
 )
 
 func TestHostileTextStaysText(t *testing.T) {
@@ -154,7 +155,7 @@ func TestLoadConfig(t *testing.T) {
 func TestReadTokenNamesNoValue(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	app, bot := fakeToken("xapp"), fakeToken("xoxb")
+	app, bot := Token{slacktest.Token("xapp")}, Token{slacktest.Token("xoxb")}
 	write := func(name, s string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o600); err != nil {
 			t.Fatal(err)
@@ -221,42 +222,42 @@ func TestNewNamesTheFolderItCannotUse(t *testing.T) {
 
 func TestWhoami(t *testing.T) {
 	t.Parallel()
-	s := newSlack(t)
-	who, err := Whoami(t.Context(), s.srv.URL+"/api/", s.bot)
+	s := slacktest.New(t)
+	who, err := Whoami(t.Context(), s.API(), Token{s.Bot})
 	if err != nil || who.V != 1 || who.TeamID != team || who.BotUserID != "UBOT" || len(who.Scopes) != 1 || who.Scopes[0] != "chat:write" {
 		t.Fatalf("%+v, %v", who, err)
 	}
-	_, err = Whoami(t.Context(), s.srv.URL+"/api/", fakeToken("xoxb-other"))
+	_, err = Whoami(t.Context(), s.API(), Token{slacktest.Token("xoxb-other")})
 	if e, ok := errors.AsType[*SlackError](err); !ok || e.Code != "invalid_auth" {
 		t.Errorf("%v", err)
 	}
-	s.onCall(func(w http.ResponseWriter, _ string, _ object) bool {
-		reply(w, object{"ok": false, "error": "Hidden Words " + s.bot.s})
+	s.OnCall(func(w http.ResponseWriter, _ string, _ object) bool {
+		reply(w, object{"ok": false, "error": "Hidden Words " + s.Bot})
 		return true
 	})
-	if _, err = Whoami(t.Context(), s.srv.URL+"/api/", s.bot); err == nil || strings.Contains(err.Error(), "Hidden") {
+	if _, err = Whoami(t.Context(), s.API(), Token{s.Bot}); err == nil || strings.Contains(err.Error(), "Hidden") {
 		t.Errorf("a code that is none: %v", err)
 	}
 }
 
 func TestTheClientFollowsNoRedirectAndItsErrorsNameNoURL(t *testing.T) {
 	t.Parallel()
-	s := newSlack(t)
-	s.onCall(func(w http.ResponseWriter, _ string, _ object) bool {
-		w.Header().Set("Location", s.srv.URL+"/api/auth.test?again")
+	s := slacktest.New(t)
+	s.OnCall(func(w http.ResponseWriter, _ string, _ object) bool {
+		w.Header().Set("Location", s.API() + "auth.test?again")
 		w.WriteHeader(http.StatusTemporaryRedirect)
 		return true
 	})
-	if _, err := Whoami(t.Context(), s.srv.URL+"/api/", s.bot); err == nil {
+	if _, err := Whoami(t.Context(), s.API(), Token{s.Bot}); err == nil {
 		t.Error("a redirect was followed")
 	}
-	if n := len(s.made("auth.test")); n != 1 {
+	if n := len(s.Made("auth.test")); n != 1 {
 		t.Errorf("%d requests", n)
 	}
-	s.srv.Close()
+	s.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if _, err := Whoami(ctx, s.srv.URL+"/api/", s.bot); err == nil || strings.Contains(err.Error(), "http") {
+	if _, err := Whoami(ctx, s.API(), Token{s.Bot}); err == nil || strings.Contains(err.Error(), "http") {
 		t.Errorf("%v", err)
 	}
 }
@@ -379,30 +380,30 @@ func TestAWaitWithoutAButtonIsNotInTheHealthFile(t *testing.T) {
 	w := aWait()
 	w.Offers = nil
 	r := newRig(t, w).run()
-	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: r.slack.message(0)})
+	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: r.slack.Message(0)})
 	r.healthIs(HealthOK)
 	never(t, "a wait that nobody can answer in Slack counts as posted", func() bool { return len(r.health().Posted) > 0 })
 }
 
 func TestSayHelloPostsOnceAndGivesTheChannelsID(t *testing.T) {
 	t.Parallel()
-	s := newSlack(t)
+	s := slacktest.New(t)
 	for _, ch := range []string{"#magnum-page", "magnum_page2", channel} {
-		g, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, ch)
+		g, err := SayHello(t.Context(), s.API(), Token{s.Bot}, ch)
 		if err != nil || g.V != 1 || g.ChannelID != channel || !buttonwire.IsTS(g.TS) {
 			t.Errorf("%s: %+v, %v", ch, g, err)
 		}
 	}
-	posts := s.made("chat.postMessage")
+	posts := s.Made("chat.postMessage")
 	if len(posts) != 3 || posts[0]["channel"] != "#magnum-page" || posts[0]["text"] != "magnum is connected." {
 		t.Errorf("%v", posts)
 	}
 	for _, ch := range []string{"", "#", "Magnum", "a b", "<!channel>", "U0EXAMPLE", "##x", strings.Repeat("a", 81), "#" + channel} {
-		if _, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, ch); !errors.Is(err, ErrChannelName) {
+		if _, err := SayHello(t.Context(), s.API(), Token{s.Bot}, ch); !errors.Is(err, ErrChannelName) {
 			t.Errorf("%q: %v", ch, err)
 		}
 	}
-	if n := len(s.made("chat.postMessage")); n != 3 {
+	if n := len(s.Made("chat.postMessage")); n != 3 {
 		t.Errorf("%d posts", n)
 	}
 }
@@ -414,18 +415,18 @@ func TestSayHelloNeverPostsAgainAfterAnUnknownResult(t *testing.T) {
 		"a gateway's page": func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) },
 		"no channel":       func(w http.ResponseWriter) { reply(w, object{"ok": true, "ts": "1.1", "channel": "#x"}) },
 	} {
-		s := newSlack(t)
-		s.onCall(func(w http.ResponseWriter, _ string, _ object) bool { answer(w); return true })
-		if _, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, "magnum"); !errors.Is(err, ErrMaybePosted) {
+		s := slacktest.New(t)
+		s.OnCall(func(w http.ResponseWriter, _ string, _ object) bool { answer(w); return true })
+		if _, err := SayHello(t.Context(), s.API(), Token{s.Bot}, "magnum"); !errors.Is(err, ErrMaybePosted) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if n := len(s.made("chat.postMessage")); n != 1 {
+		if n := len(s.Made("chat.postMessage")); n != 1 {
 			t.Errorf("%s: %d posts", name, n)
 		}
 	}
-	s := newSlack(t)
-	s.srv.Close()
-	if _, err := SayHello(t.Context(), s.srv.URL+"/api/", s.bot, "magnum"); err == nil || errors.Is(err, ErrMaybePosted) {
+	s := slacktest.New(t)
+	s.Close()
+	if _, err := SayHello(t.Context(), s.API(), Token{s.Bot}, "magnum"); err == nil || errors.Is(err, ErrMaybePosted) {
 		t.Errorf("a request that was not sent: %v", err)
 	}
 }

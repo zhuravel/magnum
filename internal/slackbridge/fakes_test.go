@@ -9,8 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,323 +18,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/slackbridge/slacktest"
 )
 
 const (
-	team    = "T0EXAMPLE"
-	user    = "U0EXAMPLE"
-	channel = "C0EXAMPLE"
-	appID   = "A0EXAMPLE"
-	secretT = "ticket-of-the-link"
+	team    = slacktest.Team
+	user    = slacktest.User
+	channel = slacktest.Channel
+	appID   = slacktest.AppID
 )
 
-// Token-shaped strings are built here, so that no file holds one.
-func fakeToken(kind string) Token {
-	return Token{strings.Join([]string{kind, "1", "for", "the", "tests", "0123456789"}, "-")}
-}
+type object = slacktest.Object
+
+// Short names of the fake Slack's helpers.
+var (
+	str        = slacktest.Str
+	jsonOf     = slacktest.JSON
+	reply      = slacktest.Reply
+	eventually = slacktest.Eventually
+)
 
 func offerID(s string) string { return (s + strings.Repeat("x", 22))[:22] }
-
-type object = map[string]any
-
-func str(v any, path ...any) string { s, _ := dig(v, path...).(string); return s }
-
-func dig(v any, path ...any) any {
-	for _, p := range path {
-		switch k := p.(type) {
-		case string:
-			m, _ := v.(object)
-			v = m[k]
-		case int:
-			l, _ := v.([]any)
-			if k >= len(l) {
-				return nil
-			}
-			v = l[k]
-		}
-	}
-	return v
-}
-
-func jsonOf(v any) string {
-	var b bytes.Buffer
-	e := json.NewEncoder(&b)
-	e.SetEscapeHTML(false)
-	_ = e.Encode(v)
-	return b.String()
-}
-
-type call struct {
-	method string
-	body   object
-}
-
-// fakeSlack is Slack's Web API and Socket Mode on loopback.
-type fakeSlack struct {
-	t   *testing.T
-	srv *httptest.Server
-	bot Token
-	app Token
-
-	mu       sync.Mutex
-	calls    []call
-	messages map[string]object // by ts, as they stand
-	order    []string
-	conns    []*fakeConn
-	acks     map[string]object
-	next     int
-	// answer, when set, may answer a call itself (true: it did).
-	answer func(w http.ResponseWriter, method string, body object) bool
-	silent bool // a connection never reads, so it answers no ping
-}
-
-type fakeConn struct {
-	ws     *websocket.Conn
-	link   string
-	closed chan struct{}
-}
-
-func newSlack(t *testing.T) *fakeSlack {
-	t.Helper()
-	s := &fakeSlack{t: t, bot: fakeToken("xoxb"), app: fakeToken("xapp"), messages: map[string]object{}, acks: map[string]object{}}
-	s.srv = httptest.NewServer(http.HandlerFunc(s.serve))
-	t.Cleanup(s.srv.Close)
-	return s
-}
-
-func (s *fakeSlack) serve(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/link" {
-		s.link(w, r)
-		return
-	}
-	method := strings.TrimPrefix(r.URL.Path, "/api/")
-	want := s.bot
-	if method == "apps.connections.open" {
-		want = s.app
-	}
-	raw, _ := io.ReadAll(r.Body)
-	var body object
-	_ = json.Unmarshal(raw, &body)
-	if strings.Contains(string(raw), want.s) || r.URL.RawQuery != "" {
-		s.t.Errorf("%s: a token or a query outside the Authorization header", method)
-	}
-	s.mu.Lock()
-	s.calls = append(s.calls, call{method, body})
-	answer := s.answer
-	s.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer "+want.s {
-		reply(w, object{"ok": false, "error": "invalid_auth"})
-		return
-	}
-	if answer != nil && answer(w, method, body) {
-		return
-	}
-	s.do(w, method, body)
-}
-
-func reply(w http.ResponseWriter, v object) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-// do is Slack's own answer.
-func (s *fakeSlack) do(w http.ResponseWriter, method string, body object) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch method {
-	case "auth.test":
-		w.Header().Set("X-OAuth-Scopes", "chat:write")
-		reply(w, object{"ok": true, "url": "https://example.slack.com/", "team": "Hidden Team", "team_id": team, "user_id": "UBOT", "bot_id": "BBOT"})
-	case "apps.connections.open":
-		s.next++
-		reply(w, object{"ok": true, "url": fmt.Sprintf("ws%s/link?ticket=%s-%d", strings.TrimPrefix(s.srv.URL, "http"), secretT, s.next)})
-	case "chat.postMessage":
-		s.next++
-		ts := fmt.Sprintf("1700000000.%06d", s.next)
-		s.messages[ts], s.order = body, append(s.order, ts)
-		reply(w, object{"ok": true, "ts": ts, "channel": channel})
-	case "chat.update":
-		ts := str(body, "ts")
-		if s.messages[ts] == nil {
-			reply(w, object{"ok": false, "error": "message_not_found"})
-			return
-		}
-		s.messages[ts] = body
-		reply(w, object{"ok": true, "ts": ts, "channel": channel})
-	default:
-		reply(w, object{"ok": true})
-	}
-}
-
-func (s *fakeSlack) link(w http.ResponseWriter, r *http.Request) {
-	ws, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return
-	}
-	c := &fakeConn{ws: ws, link: r.URL.RawQuery, closed: make(chan struct{})}
-	defer close(c.closed)
-	_ = ws.Write(r.Context(), websocket.MessageText, []byte(`{"type":"hello","num_connections":1,"connection_info":{"app_id":"`+appID+`"}}`))
-	s.mu.Lock()
-	s.conns = append(s.conns, c)
-	silent := s.silent
-	s.mu.Unlock()
-	if silent {
-		<-r.Context().Done()
-		return
-	}
-	for {
-		_, b, err := ws.Read(r.Context())
-		if err != nil {
-			return
-		}
-		var ack object
-		_ = json.Unmarshal(b, &ack)
-		s.mu.Lock()
-		s.acks[str(ack, "envelope_id")] = ack
-		s.mu.Unlock()
-	}
-}
-
-func (s *fakeSlack) conn(i int) *fakeConn {
-	s.t.Helper()
-	var c *fakeConn
-	eventually(s.t, fmt.Sprintf("connection %d", i+1), func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if len(s.conns) > i {
-			c = s.conns[i]
-		}
-		return c != nil
-	})
-	return c
-}
-
-func (s *fakeSlack) send(c *fakeConn, v any) {
-	s.t.Helper()
-	b, _ := json.Marshal(v)
-	if err := c.ws.Write(s.t.Context(), websocket.MessageText, b); err != nil {
-		s.t.Fatalf("send: %v", err)
-	}
-}
-
-// deliver sends an interaction on the newest connection and waits for its acknowledgement.
-func (s *fakeSlack) deliver(envelope string, payload object) object {
-	s.t.Helper()
-	var c *fakeConn
-	eventually(s.t, "a connection that is up", func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if len(s.conns) == 0 {
-			return false
-		}
-		c = s.conns[len(s.conns)-1]
-		select {
-		case <-c.closed:
-			return false
-		default:
-			return true
-		}
-	})
-	s.mu.Lock()
-	delete(s.acks, envelope)
-	s.mu.Unlock()
-	s.send(c, object{"type": "interactive", "envelope_id": envelope, "accepts_response_payload": payload["type"] == "view_submission", "payload": payload})
-	return s.ack(envelope)
-}
-
-func (s *fakeSlack) ack(envelope string) object {
-	s.t.Helper()
-	var a object
-	eventually(s.t, "the acknowledgement of "+envelope, func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		a = s.acks[envelope]
-		return a != nil
-	})
-	return a
-}
-
-func (s *fakeSlack) made(method string) []object {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []object
-	for _, c := range s.calls {
-		if c.method == method {
-			out = append(out, c.body)
-		}
-	}
-	return out
-}
-
-func (s *fakeSlack) onCall(f func(w http.ResponseWriter, method string, body object) bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.answer = f
-}
-
-// message waits for the i-th message posted and gives its ts.
-func (s *fakeSlack) message(i int) string {
-	s.t.Helper()
-	var ts string
-	eventually(s.t, fmt.Sprintf("message %d", i+1), func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if len(s.order) > i {
-			ts = s.order[i]
-		}
-		return ts != ""
-	})
-	return ts
-}
-
-func (s *fakeSlack) shown(ts string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return jsonOf(s.messages[ts])
-}
-
-func (s *fakeSlack) shows(ts, words string) {
-	s.t.Helper()
-	eventually(s.t, fmt.Sprintf("%q in the message", words), func() bool { return strings.Contains(s.shown(ts), words) })
-}
-
-// element finds a button or menu of a message by its label's end.
-func (s *fakeSlack) element(ts, label string) (block string, el object) {
-	s.t.Helper()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	blocks, _ := s.messages[ts]["blocks"].([]any)
-	for _, b := range blocks {
-		els, _ := dig(b, "elements").([]any)
-		for _, e := range els {
-			if strings.HasSuffix(str(e, "text", "text"), label) || strings.HasSuffix(str(e, "placeholder", "text"), label) {
-				return str(b, "block_id"), e.(object)
-			}
-		}
-	}
-	s.t.Fatalf("no %q in %s", label, jsonOf(s.messages[ts]))
-	return "", nil
-}
-
-// click makes the payload of a click on the button named label.
-func (s *fakeSlack) click(ts, label string) object {
-	s.t.Helper()
-	block, el := s.element(ts, label)
-	return clickOn(ts, block, object{"type": "button", "action_id": el["action_id"], "value": el["value"]})
-}
-
-func clickOn(ts, block string, action object) object {
-	action["block_id"], action["action_ts"] = block, "1700000001.000000"
-	return object{
-		"type": "block_actions", "api_app_id": appID, "trigger_id": "trigger-1",
-		"team": object{"id": team}, "user": object{"id": user, "team_id": team},
-		"container": object{"type": "message", "message_ts": ts, "channel_id": channel},
-		"channel":   object{"id": channel}, "message": object{"ts": ts}, "actions": []any{action},
-	}
-}
 
 // fakeServe is `magnum buttons serve` on a Unix socket.
 type fakeServe struct {
@@ -484,7 +187,7 @@ func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return 
 // rig is one magnum-slack between the two fakes. run can be called again after stop: the restart.
 type rig struct {
 	t     *testing.T
-	slack *fakeSlack
+	slack *slacktest.Slack
 	serve *fakeServe
 	opts  Options
 	log   *syncBuffer
@@ -501,13 +204,13 @@ func testTiming() Timing {
 
 func newRig(t *testing.T, waits ...buttonwire.Wait) *rig {
 	t.Helper()
-	r := &rig{t: t, slack: newSlack(t), serve: newServe(t, waits...), log: new(syncBuffer)}
+	r := &rig{t: t, slack: slacktest.New(t), serve: newServe(t, waits...), log: new(syncBuffer)}
 	health := t.TempDir()
 	r.opts = Options{
 		Config: Config{Socket: r.serve.path, ServeUID: 1, ServeCgroup: "/system.slice/magnum-buttons.service", Team: team, User: user, Channel: channel,
 			StateDir: t.TempDir(), HealthFile: filepath.Join(health, "health.json")},
-		App: r.slack.app, Bot: r.slack.bot, Peer: anyPeer{}, Commit: "abc", Log: slog.New(slog.NewJSONHandler(r.log, nil)),
-		APIBase: r.slack.srv.URL + "/api/", LinkOK: func(u *url.URL) bool { return u.Scheme == "ws" }, Timing: testTiming(),
+		App: Token{r.slack.App}, Bot: Token{r.slack.Bot}, Peer: anyPeer{}, Commit: "abc", Log: slog.New(slog.NewJSONHandler(r.log, nil)),
+		APIBase: r.slack.API(), LinkOK: func(u *url.URL) bool { return u.Scheme == "ws" }, Timing: testTiming(),
 	}
 	t.Cleanup(func() {
 		if r.stop != nil {
@@ -522,7 +225,7 @@ func (r *rig) run() *rig {
 	r.t.Helper()
 	// What the test set on the fakes before this happens before what their goroutines read under the locks.
 	r.serve.set(func() {})
-	r.slack.onCall(r.slack.answer)
+	r.slack.Made("")
 	b, err := New(r.opts)
 	if err != nil {
 		r.t.Fatal(err)
@@ -556,7 +259,7 @@ func (r *rig) noSecret() {
 			all += string(b)
 		}
 	}
-	for _, s := range []string{r.slack.app.s, r.slack.bot.s, secretT} {
+	for _, s := range []string{r.slack.App, r.slack.Bot, slacktest.Ticket} {
 		if strings.Contains(all, s) {
 			r.t.Error("a secret in the log, the state or the health file")
 		}
@@ -574,16 +277,6 @@ func (r *rig) health() Health {
 func (r *rig) healthIs(s HealthState) {
 	r.t.Helper()
 	eventually(r.t, "health "+string(s), func() bool { return r.health().State == s })
-}
-
-func eventually(t *testing.T, what string, ok func() bool) {
-	t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(3 * time.Millisecond) {
-		if ok() {
-			return
-		}
-	}
-	t.Fatalf("waited 10 s for %s", what)
 }
 
 // aWait is a question with two answers, one of them only in magnum, a form and a reminder.
