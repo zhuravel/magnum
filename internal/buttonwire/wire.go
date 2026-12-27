@@ -30,6 +30,7 @@ const (
 	MaxLine     = 256 << 10
 	MaxWaits    = 50
 	MaxEnded    = 200
+	MaxOpen     = MaxWaits + MaxEnded
 	MaxOptions  = 20
 	MaxOffers   = 30
 	MaxKey      = 200
@@ -73,13 +74,23 @@ const (
 	RequestResult RequestType = "result"
 )
 
-// Request is one line from magnum-slack. Take is set for a take alone, Posted for a posted alone and Receipt
-// for a result alone.
+// Request is one line from magnum-slack. Open is set for a list alone, Take for a take alone, Posted for a posted
+// alone and Receipt for a result alone.
 type Request struct {
-	Type    RequestType `json:"type"`
-	Take    *Take       `json:"take,omitempty"`
-	Posted  *Posted     `json:"posted,omitempty"`
-	Receipt string      `json:"receipt,omitempty"`
+	Type RequestType `json:"type"`
+	// Open names each card that magnum-slack still shows with buttons, or whose last edit Slack has not taken.
+	// Serve names in Ended only waits that are in it, whatever their age. One that a reply has no room for comes
+	// in a later one: magnum-slack names it again until its card is closed.
+	Open    []Card  `json:"open,omitempty"`
+	Take    *Take   `json:"take,omitempty"`
+	Posted  *Posted `json:"posted,omitempty"`
+	Receipt string  `json:"receipt,omitempty"`
+}
+
+// Card is the message of a wait as magnum-slack holds it: the wait's key, and the newest revision it knows of it.
+type Card struct {
+	Key      string `json:"key"`
+	Revision int64  `json:"revision"`
 }
 
 // Take is one click, or one form sent. Envelope is Slack's id of the delivery: the same one again gets the
@@ -126,8 +137,7 @@ type Reply struct {
 }
 
 // List is what waits, and what no longer does. A wait that is in neither is left as it is: only an entry of
-// Ended closes a message, so a partial read of the waits closes nothing. Serve names an ended wait for at
-// least as long as its offers could live (7 days).
+// Ended closes a message, so a partial read of the waits closes nothing. Ended answers the request's Open.
 type List struct {
 	Waits []Wait  `json:"waits"`
 	Ended []Ended `json:"ended"`
@@ -149,6 +159,9 @@ type Wait struct {
 	Options       []Option  `json:"options,omitempty"`
 	Since         time.Time `json:"since"`
 	Offers        []Offer   `json:"offers,omitempty"`
+	// Reminded is when the last reminder of this wait came due, in unix seconds; 0 when none did. Above the value
+	// that magnum-slack posted the wait's message with, it asks for a new message instead of an edit.
+	Reminded int64 `json:"reminded,omitempty"`
 }
 
 // Option is one answer the question names.
@@ -188,6 +201,9 @@ type Offer struct {
 	Label string `json:"label"`
 	Style Style  `json:"style,omitempty"`
 	Group Group  `json:"group"`
+	// Number is the option that the offer answers, counted from 1 as the wait's Options list them; 0 for the
+	// other groups. Two options can have one label, so the label says nothing of it.
+	Number int `json:"number,omitempty"`
 }
 
 // Ended says that the waits of Key up to Revision are over, in words ("Ended in magnum at 14:05").
@@ -272,10 +288,11 @@ func id(field, s string) error {
 // Validate checks the request against the protocol.
 func (r Request) Validate() error {
 	bodies := match("a body that does not belong to the type",
-		(r.Take != nil) == (r.Type == RequestTake) && (r.Posted != nil) == (r.Type == RequestPosted) && (r.Receipt != "") == (r.Type == RequestResult))
+		(r.Take != nil) == (r.Type == RequestTake) && (r.Posted != nil) == (r.Type == RequestPosted) && (r.Receipt != "") == (r.Type == RequestResult) &&
+			(len(r.Open) == 0 || r.Type == RequestList))
 	switch r.Type {
 	case RequestList:
-		return bodies
+		return firstOf(bodies, validOpen(r.Open))
 	case RequestTake:
 		if bodies != nil {
 			return bodies
@@ -291,6 +308,18 @@ func (r Request) Validate() error {
 		return firstOf(bodies, id("receipt", r.Receipt))
 	}
 	return invalid("type")
+}
+
+func validOpen(cards []Card) error {
+	if len(cards) > MaxOpen {
+		return invalid("too many open cards")
+	}
+	for _, c := range cards {
+		if err := firstOf(text("open.key", c.Key, 1, MaxKey), match("open.revision", c.Revision >= 0)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (t Take) validate() error {
@@ -352,7 +381,7 @@ func (l List) validate() error {
 func (w *Wait) validate() error {
 	if err := firstOf(text("wait.key", w.Key, 1, MaxKey), match("wait.revision", w.Revision >= 0), match("wait.asked_revision", w.AskedRevision >= 0), text("wait.title", w.Title, 1, MaxTitle),
 		match("wait.link", isLink(w.Link)), text("wait.kind", w.Kind, 1, MaxKind), text("wait.question", w.Question, 0, MaxQuestion),
-		text("wait.context", w.Context, 0, MaxContext), match("wait.since", !w.Since.IsZero()),
+		text("wait.context", w.Context, 0, MaxContext), match("wait.since", !w.Since.IsZero()), match("wait.reminded", w.Reminded >= 0),
 		match("too many options", len(w.Options) <= MaxOptions), match("too many offers", len(w.Offers) <= MaxOffers)); err != nil {
 		return err
 	}
@@ -369,7 +398,8 @@ func (w *Wait) validate() error {
 	seen := map[string]bool{}
 	for _, o := range w.Offers {
 		if err := firstOf(match("offer.id", IsOfferID(o.ID) && !seen[o.ID]), text("offer.label", o.Label, 1, MaxLabel),
-			match("offer.style", anyStyle[o.Style]), match("offer.group", anyGroup[o.Group])); err != nil {
+			match("offer.style", anyStyle[o.Style]), match("offer.group", anyGroup[o.Group]),
+			match("offer.number", o.Number >= 0 && o.Number <= len(w.Options) && (o.Number == 0 || o.Group == GroupOption))); err != nil {
 			return err
 		}
 		seen[o.ID] = true
