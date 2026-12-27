@@ -24343,6 +24343,11 @@ func FreshSchema(ctx context.Context) ([]store.SchemaObject, error)
     FreshSchema is the schema of a factory registry freshly migrated with this
     build's migrations, for the reverse rehome's check.
 
+func IsDecision(kind string) bool
+    IsDecision reports whether the factory reads the answer to a question of
+    kind as a decision. The answer to one that holds the push, or that you asked
+    of someone, only goes to the agents, like an ordinary one's.
+
 func JiraCommentKey(id int64, milestone string) string
     JiraCommentKey is the key of task id's Jira comment at milestone.
 
@@ -24413,10 +24418,13 @@ type AnswerOffer struct {
 	TextHash        string
 	Answer          string
 	Option          bool
+	Input           Input
 }
     AnswerOffer is an answer from Slack: the click's Receipt, the question it
-    was offered for (its task, revision, position and the hash of its text) and
-    the Answer, the label of an option (Option) or free text.
+    was offered for (its task, revision, position and the hash of its text)
+    and the Answer, the label of an option (Option) or free text. Input is the
+    answer as your input, whose task and role the question gives; one of no kind
+    is not recorded.
 
 type Artifact struct {
 	TaskID int64
@@ -24926,8 +24934,9 @@ type Question struct {
 
 func (q Question) Decides(kinds ...string) bool
     Decides reports whether q's answer may be read as a decision of one of
-    kinds: any answer given in magnum may, by its words, as before the kinds;
-    one from Slack only when the question was asked as such a decision.
+    kinds: only when the question was asked as one, wherever the answer was
+    given. The answer to a question whose kind is not known (one from before the
+    kinds) is read by its words, as before them, unless it is from Slack.
 
 func (q Question) FromPast() bool
     FromPast reports whether q's answer that stands is the answerer's, from your
@@ -25059,10 +25068,11 @@ func (r *Registry) BeginWorkCycle(ctx context.Context, workID int64, headBefore,
     A missing work is ErrNotFound.
 
 func (r *Registry) BindQuestionKind(ctx context.Context, id int64, kind string) error
-    BindQuestionKind makes the open ordinary question id a decision of kind:
-    the factory asks a decision of its own in the same words, or you asked it
-    of someone. A question that is not open, or is a decision already, keeps its
-    kind.
+    BindQuestionKind makes the open question id one of kind: the factory asks a
+    decision of its own in the same words (IsDecision), you asked it of someone,
+    or the push waits for it. Only an ordinary question takes any kind, and one
+    that holds the push or was asked of someone becomes a decision. Any other,
+    and one that is not open, keeps its kind.
 
 func (r *Registry) BusyPRWork(ctx context.Context) ([]PRWork, error)
     BusyPRWork are the PR work rows whose phase holds an agent or a push
@@ -25296,11 +25306,6 @@ func (r *Registry) PastOutcomes(ctx context.Context) ([]PastOutcome, error)
     newest row of the question's text in its task, QuestionKey). A shadow answer
     of a question you did not answer yet is not settled.
 
-func (r *Registry) PendingReceipt(ctx context.Context, kind, receipt string) (Request, error)
-    PendingReceipt returns the pending request of kind whose payload names
-    receipt; ErrNotFound when none does. A request the daemon answered keeps no
-    payload, so its receipt is ReceiptResult's.
-
 func (r *Registry) PendingRequests(ctx context.Context, limit int) ([]Request, error)
     PendingRequests returns up to limit pending requests, oldest first (limit <=
     0 = all), so a consumer can skip a request it already handed to a background
@@ -25508,14 +25513,14 @@ func (r *Registry) Suspend(ctx context.Context, s Suspension) error
     is required, and an empty AttemptID means no attempt.
 
 func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string, first bool, err error)
-    TakeOffer answers the question of offer o and binds its receipt, in one
-    transaction. first is false when the receipt gave this answer before:
-    nothing is stored, and result is what KeepReceiptResult kept for it ("":
-    a restart came before that). It returns ErrReceiptUsed for a receipt of
-    another answer, ErrNotFound for no such task or question, ErrStaleRevision
-    when the questions changed (a newer revision, or another text),
-    AlreadyAnsweredError when the question is answered, ErrConflict when the
-    task ended, and ErrNotOrdinary when the question, or the option, is a
+    TakeOffer answers the question of offer o, records its input and binds
+    its receipt, in one transaction. first is false when the receipt gave this
+    answer before: nothing is stored, and result is what KeepReceiptResult
+    kept for it ("": a restart came before that). It returns ErrReceiptUsed
+    for a receipt of another answer, ErrNotFound for no such task or question,
+    ErrStaleRevision when the questions changed (a newer revision, or another
+    text), AlreadyAnsweredError when the question is answered, ErrConflict when
+    the task ended, and ErrNotOrdinary when the question, or the option, is a
     decision. An option that the question does not have is ErrStaleRevision.
 
 func (r *Registry) TakePRWorkLease(ctx context.Context, id int64, holder string, until time.Time) error
