@@ -576,7 +576,7 @@ func (e *Engine) storeBatch(ctx context.Context, t registry.Task, qs []registry.
 	}
 	batch = append(batch, qs...)
 	rev := cur.QuestionRev + 1
-	if err := e.reg.ReplaceQuestions(ctx, t.ID, rev, batch); err != nil {
+	if err := e.reg.ReplaceQuestions(ctx, t.ID, rev, e.withPushHolds(cur, batch)); err != nil {
 		return err
 	}
 	e.event(ctx, t.ID, "questions", registry.PhaseInfo, fmt.Sprintf("revision %d: %s, %d carried over (%s)", rev,

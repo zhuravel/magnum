@@ -670,7 +670,7 @@ func (e *Engine) closeStops(ctx context.Context, t registry.Task) error {
 	for _, q := range keep {
 		batch = append(batch, carried(q))
 	}
-	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, batch); err != nil {
+	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, e.withPushHolds(cur, batch)); err != nil {
 		return err
 	}
 	e.event(ctx, t.ID, "stop", registry.PhaseInfo, fmt.Sprintf("your retry closed %s", plural(len(open)-len(keep), "stop question")))

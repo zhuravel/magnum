@@ -32,6 +32,7 @@ const (
 	QuestionFinding      = "finding"      // a product question of the local review
 	QuestionIntake       = "intake"       // which issue the task is
 	QuestionAsked        = "ask"          // asked of someone else: their answer is given in magnum
+	QuestionPushHold     = "push_hold"    // its answer only goes to the agents, but is what the push of a finished change waits for
 )
 
 // OptionText is the effect (Option.Effect) of an option whose label goes to

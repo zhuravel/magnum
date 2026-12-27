@@ -148,6 +148,67 @@ func wordsEffect(words string) string {
 	return registry.OptionText
 }
 
+// holdsPush reports whether an open question of task t, at its stage, is
+// what the push of a finished change waits for: no stage from there on
+// reviews or tests the change again, so the answer leads straight to the
+// ready card, which your standing rule may push (push_when_recommended, on
+// now or later).
+func (e *Engine) holdsPush(t registry.Task) bool {
+	kind := e.cfg.Factory.Kinds[t.Kind]
+	i := stageIndex(kind, t.Stage)
+	coding, ok := e.writerStage(t)
+	return ok && i > stageIndex(kind, coding.Name) &&
+		!slices.ContainsFunc(kind.Stages[i:], func(st config.FactoryStage) bool {
+			return st.Type == config.FactoryStageReview || st.Type == config.FactoryStageQA
+		})
+}
+
+// withPushHolds is batch, a new revision of task t's questions, with each
+// ordinary question that holds the push of that kind: one coding went on
+// (provisional.json holds its text), or any past the last review
+// (holdsPush). While the record cannot be read no question is known to be
+// ordinary.
+func (e *Engine) withPushHolds(t registry.Task, batch []registry.Question) []registry.Question {
+	recs, err := readProvisional(e.d.Layout.FactoryTaskDir(t.ID))
+	if err != nil {
+		e.log.Warn("read the questions coding went on for the kinds of a new revision", "task", t.ID, "err", err)
+	}
+	past := e.holdsPush(t)
+	for i, q := range batch {
+		if q.Kind != registry.QuestionOrdinary {
+			continue
+		}
+		_, went := recs[QuestionKey(q.Text)]
+		switch {
+		case went || past:
+			batch[i].Kind = registry.QuestionPushHold
+		case err != nil:
+			batch[i].Kind = ""
+		}
+	}
+	return batch
+}
+
+// recordProvisional keeps recs as task t's provisional.json, the record of
+// what coding went on. It makes the open ordinary questions recs holds hold
+// the push first (registry.QuestionPushHold), so no moment, and no restart,
+// leaves a question recorded that still takes an answer from Slack.
+func (e *Engine) recordProvisional(ctx context.Context, t registry.Task, recs map[string]provisional) error {
+	open, err := e.openQuestions(ctx, t.ID)
+	if err != nil {
+		return err
+	}
+	for _, q := range open {
+		if _, went := recs[QuestionKey(q.Text)]; !went {
+			continue
+		}
+		if err := e.reg.BindQuestionKind(ctx, q.ID, registry.QuestionPushHold); err != nil {
+			return err
+		}
+	}
+	return writeProvisional(e.d.Layout.FactoryTaskDir(t.ID), recs)
+}
+
 // carried is question q as a new revision carries it: what it asks, and its
 // kind and its options' effects.
 func carried(q registry.Question) registry.Question {
